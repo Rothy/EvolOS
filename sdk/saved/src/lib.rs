@@ -158,6 +158,15 @@ mod tests {
     }
 
     #[test]
+    fn a_report_fills_its_file() {
+        let data = fill_report("one\n").unwrap();
+        assert_eq!(data.len(), REPORT_BYTES);
+        assert_eq!(core::str::from_utf8(&data).unwrap().trim_end(), "one");
+        assert!(fill_report(&"x".repeat(REPORT_BYTES)).is_some());
+        assert_eq!(fill_report(&"x".repeat(REPORT_BYTES + 1)), None);
+    }
+
+    #[test]
     fn the_checksum_is_the_usual_one() {
         assert_eq!(checksum(&[b"1234", b"56789"]), 0xCBF4_3926);
     }

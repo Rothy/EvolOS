@@ -422,11 +422,10 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 ### Next work packages
 
 1. A first ability with a contract and its own cell, to try out the central idea. It describes itself like the [actions](adr/0013-one-list-of-actions.md) that the model can already ask for.
-2. Reports from real PCs for the driver of [Intel network cards](../drivers/net/e1000e/driver.toml), then drivers for more cards, chosen by what hardware reports show.
-3. The list of devices in this PC, readable with a command in the chat. It shows which drivers are missing.
-4. Installation on a disk as an option, never without a clear yes. It should also make the start faster than from a USB stick.
-5. A second view next to the chat, as a description without code.
-6. Hardware reports for version 0.2 from more PCs.
+2. Reports from real PCs for the driver of [Intel network cards](../drivers/net/e1000e/driver.toml), then drivers for more devices, chosen by the [lists of hardware](usb-stick.md#see-your-hardware) that people send.
+3. Installation on a disk as an option, never without a clear yes. It should also make the start faster than from a USB stick.
+4. A second view next to the chat, as a description without code.
+5. Hardware reports for version 0.2 from more PCs.
 
 ## 11. Repository structure
 

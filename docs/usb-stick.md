@@ -41,6 +41,16 @@ You do not need a tool such as Rufus. At the first start, EvolOS adds the folder
 
 Loading the model can take a minute on a slow stick. Select **Shut down** at the top right, or type `shut down`, to turn off the PC. Without the stick, it starts as usual again.
 
+## See your hardware
+
+Type `show hardware`. EvolOS lists your devices and which of them have no driver yet. A few seconds after the start, the same list is on the stick:
+
+```text
+EVOLOS\SAVED\HARDWARE.TXT
+```
+
+Attach this file to an issue, and it helps us choose the next drivers. It contains no serial numbers.
+
 ## If it does not work
 
 | Problem | Possible cause |

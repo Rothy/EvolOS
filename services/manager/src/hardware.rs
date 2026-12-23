@@ -215,6 +215,8 @@ fn needs_driver(class: u32) -> bool {
 
 const OTHER: &str = "Other device";
 
+/// Source: PCI Code and ID Assignment Specification, checked against the list
+/// on pci-ids.ucw.cz.
 fn pci_kind(class: u32) -> &'static str {
     match (class >> 16, class >> 8 & 0xFF, class & 0xFF) {
         (0x01, 0x01, _) => "IDE disk controller",
@@ -252,6 +254,7 @@ fn pci_kind(class: u32) -> &'static str {
     }
 }
 
+/// Source: <https://www.usb.org/defined-class-codes>
 fn usb_kind(class: u32) -> &'static str {
     match class >> 16 {
         0x01 => "Sound",

@@ -17,6 +17,8 @@ EvolOS should remember the chosen models, the keyboard layout and the address af
 
 **Settings are lines of text** with a name and a value. The storage cell does not know what they mean. The chat reads them like the words of a stranger: a line it does not understand is ignored, and a model has to be in the home network.
 
+**The list of the hardware is a text file,** `HARDWARE.TXT`, because people open it on another PC and send it to us. It is saved in the same way, without the two halves: EvolOS writes it anew at every start, so nothing is lost if the power fails. It names devices, but no serial numbers.
+
 **What the user does now counts more** than what was saved. Changes are collected for a moment and written together, which is gentle to the stick. The chat speaks of saving only when it does not work.
 
 **The USB driver lends disks as numbered blocks.** Any later disk driver can offer the same service, and the storage cell stays as it is.
@@ -32,5 +34,5 @@ EvolOS should remember the chosen models, the keyboard layout and the address af
 - The settings stay readable on the stick, also on another PC. Passwords and keys must not go there before there is a safe place for them.
 - A saved server is used after a restart without asking again, because the user agreed to it before.
 - Only sticks with FAT32 and blocks of 512 bytes can be written. If the firmware cannot write to the stick, EvolOS runs on and forgets the settings when it is switched off.
-- The storage cell can reach every USB disk. The kernel cannot limit it to one file, so its code is small and the rule about the id is tested.
+- The storage cell can reach every USB disk. The kernel cannot limit it to one file, so its code is small and the rules about the id and the files are tested.
 - Conversations are not saved. They need the data service of the [plan](../plan.md#46-data-storage-and-device-cache) with encryption.

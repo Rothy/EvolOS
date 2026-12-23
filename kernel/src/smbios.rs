@@ -1,5 +1,5 @@
 //! What the maker calls the PC, from the table of the firmware.
-//! Source: System Management BIOS Reference Specification (DSP0134), 3.9.0.
+//! Source: System Management BIOS Reference Specification (DSP0134), 3.10.0.
 
 use alloc::{string::String, vec::Vec};
 

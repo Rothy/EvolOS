@@ -4,7 +4,7 @@ Thank you for helping. EvolOS is at a very early stage, so ideas and criticism a
 
 ## Ideas and questions
 
-Open an issue. Describe the problem first, then your suggestion. For hardware reports, include the device, the numbers of its network card (from the network view), what you saw on the screen and, if possible, a photo without serial numbers.
+Open an issue. Describe the problem first, then your suggestion. For hardware reports, attach the [list of your hardware](docs/usb-stick.md#see-your-hardware) and tell us what you saw on the screen and, if possible, a photo without serial numbers.
 
 ## Where things go
 

@@ -23,14 +23,14 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 |---|---|---|
 | [`boot`](../boot) | Loads everything from the stick through the firmware, then takes over the PC. Contains the code for the x86-64 processor | Kernel |
 | [`kernel`](../kernel) | Memory, threads, channels and rights. Knows no hardware and also runs in tests on your PC | Kernel |
-| [`manager`](../services/manager) | Starts the other cells, connects them and starts them again when they crash | All that the kernel can give |
+| [`manager`](../services/manager) | Starts the other cells, connects them, starts them again when they crash and lists the hardware | All that the kernel can give |
 | [`display`](../services/display) | Draws the window and the mouse pointer, turns input into keys and clicks | Screen |
 | [`ps2`](../drivers/input/ps2) | Driver for old keyboards and most built-in ones | Keyboard ports |
 | [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks and disks | USB controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
 | [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections to servers the user named or searched for | See the list of network cards |
-| [`storage`](../services/storage) | Keeps the settings on the stick from which EvolOS started | All USB disks |
+| [`storage`](../services/storage) | Keeps the settings and the list of the hardware on the stick from which EvolOS started | All USB disks |
 | [`chat`](../views/chat) | The view you see: conversation and overview of the cells, made of [`elements`](../elements) | See and end cells, switch off |
 | [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC or in the home network | None |
 | [`model`](../services/model) | Runs the language model on the processor | Read the model file |
@@ -48,6 +48,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - The picker outlives a crash of the chat or the model, so the conversation comes back.
 - Models on other computers are found, approved and ordered by the user: [ADR 0014](adr/0014-stronger-models-in-the-home-network.md).
 - Keyboard, address and chosen models are saved on the stick and survive a power cut: [ADR 0015](adr/0015-save-on-the-stick.md).
+- The manager lists all devices on the PCI bus with the cell that drives them, and the USB driver adds what is plugged in. The chat shows this list, and the stick has it as a file.
 - The model on this PC ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions.
 - The USB driver starts a device, a hub or a whole controller again when it makes trouble. After six times in a row it ignores the device until you plug it in again.
 
@@ -63,5 +64,6 @@ EvolOS is a prototype. Please do not protect real data with it.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.
 - **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt.
+- **The list of the hardware** knows devices on PCI and USB. Others, such as many touchpads, are missing.
 - **Processors:** x86-64 with a constant clock. Not with 57 bit addresses.
-- **Only settings are saved,** readable for everybody who has the stick. The conversation is gone after switching off.
+- **Only settings and the list of the hardware are saved,** readable for everybody who has the stick. The conversation is gone after switching off.

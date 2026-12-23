@@ -63,6 +63,7 @@ Your data belongs to you, not to a device or a vendor. Devices only keep an encr
 | Ask the AI to change the keyboard layout or the address, restart or switch off | Works in QEMU |
 | A crashed cell starts again while the others go on | Works in QEMU |
 | Settings that stay on the stick, even after a power cut | Works in QEMU |
+| List of your hardware and its drivers, in the chat and as a file on the stick | Works in QEMU |
 | AI in sizes from XS to XL, chosen for your hardware | Planned |
 | Network that finds its address, checks the way into the internet and says what is wrong | Works on a real PC, faults tested in QEMU |
 | Driver for [25 network cards of Intel](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |

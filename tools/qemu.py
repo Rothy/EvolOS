@@ -25,6 +25,7 @@ KEYS = {
     ".": "dot",
     ",": "comma",
     "-": "minus",
+    ":": "shift-semicolon",
     "/": "slash",
     "'": "apostrophe",
     "?": "shift-slash",

@@ -382,6 +382,28 @@ fn a_model_that_failed_gets_another_chance_later() {
 }
 
 #[test]
+fn a_model_that_failed_is_asked_again_at_once_if_there_is_no_other() {
+    let mut world = World::with(&[big()]);
+    let nothing = ModelEvent::Unavailable("no file".into());
+    world.give(Input::Local(nothing));
+    world.chat();
+    for text in ["Hi", "Again"] {
+        world.say(0, text);
+        let (id, _) = world.opened();
+        world.network(ConnectionEvent::Closed { id });
+        assert_eq!(ends(&world.chat()), [End::Interrupted]);
+        assert_eq!(world.picker.deadline(), None);
+    }
+    world.say(0, "Once more");
+    world.answer(HOME, "Hello");
+    assert_eq!(ends(&world.chat()), [End::Finished]);
+
+    world.give(Input::NetworkLost);
+    let offline = ModelEvent::Unavailable("this PC is offline".into());
+    assert_eq!(world.chat(), [ModelEvent::By(None), offline]);
+}
+
+#[test]
 fn a_missing_model_does_not_spoil_its_server() {
     let mut world = World::with(&[big(), model(HOME, "tiny")]);
     world.say(0, "Hi");
@@ -693,7 +715,7 @@ fn another_computer_helps_a_pc_without_a_model() {
     world.give(Input::LocalConnected);
     let refusal = ModelEvent::Unavailable("too little memory".into());
     world.give(Input::Local(refusal.clone()));
-    assert_eq!(world.chat(), [ModelEvent::Loading(0), refusal.clone()]);
+    assert_eq!(world.chat(), [ModelEvent::Loading(0), refusal]);
     world.choose(&[big()]);
     let named = |chat| ModelEvent::Ready {
         name: String::new(),
@@ -710,7 +732,7 @@ fn another_computer_helps_a_pc_without_a_model() {
     world.network(ConnectionEvent::Closed { id });
     let events = world.chat();
     assert_eq!(ends(&events), [End::Interrupted]);
-    assert_eq!(events.last(), Some(&refusal));
+    assert_eq!(events.last(), Some(&ModelEvent::By(Some(big()))));
 }
 
 #[test]

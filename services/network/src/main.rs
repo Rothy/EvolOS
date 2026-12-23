@@ -242,9 +242,13 @@ impl Cell {
                 break;
             }
             for event in events {
-                if let ConnectionEvent::Found(server) = event {
-                    log!("found a server at {server}");
-                    self.allowed.add(server);
+                match event {
+                    ConnectionEvent::Found(server) => {
+                        log!("found a server at {server}");
+                        self.allowed.add(server);
+                    }
+                    ConnectionEvent::Searched => log!("searched the network"),
+                    _ => {}
                 }
                 link.send(&event)?;
             }

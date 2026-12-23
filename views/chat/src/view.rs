@@ -837,8 +837,11 @@ fn footnote(message: &Message, answering: Option<&Model>, calling: bool) -> Opti
     (!parts.is_empty()).then(|| parts.join(". "))
 }
 
+/// In milliseconds. A server may send a short answer in one piece.
+const SHORTEST_MEASUREMENT: u32 = 200;
+
 fn words_per_second(speed: Speed) -> Option<String> {
-    if speed.milliseconds == 0 || speed.tokens < 5 {
+    if speed.milliseconds < SHORTEST_MEASUREMENT || speed.tokens < 5 {
         return None;
     }
     let tenths = u64::from(speed.tokens) * 10_000 / u64::from(speed.milliseconds);
@@ -1022,5 +1025,6 @@ mod tests {
         assert_eq!(speed(21, 2000).unwrap(), "10.5 tokens per second");
         assert_eq!(speed(2, 100), None);
         assert_eq!(speed(50, 0), None);
+        assert_eq!(speed(30, 8), None, "all of it came at once");
     }
 }

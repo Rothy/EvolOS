@@ -6,53 +6,32 @@ import socket
 import struct
 import threading
 
+from fake_models import ADDRESS as SERVER
+from fake_models import ModelServer
+from frames import ACK, RST, SYN, TCP, UDP, ipv4, packed, tcp, udp
+
 ROUTER = "192.168.76.1"
 ASSIGNED = "192.168.76.15"
 NETMASK = "255.255.255.0"
 ANSWER = "203.0.113.5"  # Reserved for documentation.
 
 ARP, IPV4 = 0x0806, 0x0800
-TCP, UDP = 6, 17
-SYN, SYN_ACK = 0x02, 0x12
 DNS_PORT, DHCP_SERVER, DHCP_CLIENT = 53, 67, 68
-DISCOVER, OFFER, REQUEST, ACK = 1, 2, 3, 5
+DISCOVER, OFFER, REQUEST, CONFIRM = 1, 2, 3, 5
 MAC = b"\x52\x55\x00\x00\x00\x01"
 BROADCAST = b"\xff" * 6
 
 
-def packed(address: str) -> bytes:
-    return ipaddress.IPv4Address(address).packed
-
-
-def checksum(data: bytes) -> int:
-    data += bytes(len(data) % 2)
-    total = sum(struct.unpack(f"!{len(data) // 2}H", data))
-    while total >> 16:
-        total = (total & 0xFFFF) + (total >> 16)
-    return ~total & 0xFFFF
-
-
-def ipv4(protocol: int, source: bytes, target: bytes, payload: bytes) -> bytes:
-    header = struct.pack(
-        "!BBHHHBBH4s4s", 0x45, 0, 20 + len(payload), 0, 0, 64, protocol, 0, source, target
-    )
-    return header[:10] + struct.pack("!H", checksum(header)) + header[12:] + payload
-
-
-def udp(source: int, target: int, payload: bytes) -> bytes:
-    return struct.pack("!HHHH", source, target, 8 + len(payload), 0) + payload
-
-
-def tcp(source: bytes, target: bytes, ports: tuple[int, int], sequence: int) -> bytes:
-    segment = struct.pack("!HHIIBBHHH", *ports, 1000, sequence + 1, 5 << 4, SYN_ACK, 1024, 0, 0)
-    pseudo = source + target + struct.pack("!HH", TCP, len(segment))
-    return segment[:16] + struct.pack("!H", checksum(pseudo + segment)) + segment[18:]
-
-
 class FakeNetwork:
-    def __init__(self, card: str = "virtio-net-pci", assigns: bool = True):
+    def __init__(
+        self,
+        card: str = "virtio-net-pci",
+        assigns: bool = True,
+        server: ModelServer | None = None,
+    ):
         self.card = card
         self.assigns = assigns
+        self.server = server
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
         self.senders: set[str] = set()
@@ -105,37 +84,55 @@ class FakeNetwork:
                 return
             self.guest = frame[6:12]
             kind = int.from_bytes(frame[12:14])
+            head = struct.pack("!H", kind)
+            if self.server and kind == IPV4 and frame[:6] == self.server.mac:
+                self._note(frame[14:])
+                for answer in self.server.receive(frame[14:]):
+                    self._send(self.guest + self.server.mac + head + answer)
+                continue
             answer = {ARP: self._arp, IPV4: self._ipv4}.get(kind, lambda _: None)(frame[14:])
             if answer:
-                self._send(self.guest + MAC + struct.pack("!H", kind) + answer)
+                self._send(self.guest + MAC + head + answer)
 
     def _arp(self, packet: bytes) -> bytes | None:
-        operation = int.from_bytes(packet[6:8])
-        if operation != 1 or packet[24:28] != packed(ROUTER):
+        macs = {packed(ROUTER): MAC}
+        if self.server and self.server.is_on:
+            macs[packed(SERVER)] = self.server.mac
+        operation, wanted = int.from_bytes(packet[6:8]), packet[24:28]
+        if operation != 1 or wanted not in macs:
             return None
         asker = packet[8:18]
-        return packet[:6] + b"\x00\x02" + MAC + packed(ROUTER) + asker
+        return packet[:6] + b"\x00\x02" + macs[wanted] + wanted + asker
+
+    def _note(self, packet: bytes) -> tuple[int, int]:
+        ports = struct.unpack("!HH", packet[20:24])
+        self.senders.add(str(ipaddress.IPv4Address(packet[12:16])))
+        self.targets.add((str(ipaddress.IPv4Address(packet[16:20])), ports[1]))
+        return ports
 
     def _ipv4(self, packet: bytes) -> bytes | None:
         source, target = packet[12:16], packet[16:20]
         content = packet[20 : int.from_bytes(packet[2:4])]
-        ports = struct.unpack("!HH", content[:4])
-        self.senders.add(str(ipaddress.IPv4Address(source)))
-        self.targets.add((str(ipaddress.IPv4Address(target)), ports[1]))
+        ports = self._note(packet)
         if packet[9] == UDP and ports[1] == DHCP_SERVER and self.assigns:
             answer = udp(DHCP_SERVER, DHCP_CLIENT, self._dhcp(content[8:]))
             return ipv4(UDP, packed(ROUTER), b"\xff" * 4, answer)
         if packet[9] == UDP and target == packed(ROUTER) and ports[1] == DNS_PORT:
             return ipv4(UDP, target, source, udp(DNS_PORT, ports[0], self._dns(content[8:])))
+        if packet[9] == TCP and target == packed(ROUTER) and content[13] == SYN:
+            numbers = (0, int.from_bytes(content[4:8]) + 1)
+            refusal = tcp(target, source, ports[::-1], numbers, RST | ACK)
+            return ipv4(TCP, target, source, refusal)
         if packet[9] == TCP and self.has_internet and content[13] == SYN:
-            sequence = int.from_bytes(content[4:8])
-            return ipv4(TCP, target, source, tcp(target, source, ports[::-1], sequence))
+            numbers = (1000, int.from_bytes(content[4:8]) + 1)
+            answer = tcp(target, source, ports[::-1], numbers, SYN | ACK)
+            return ipv4(TCP, target, source, answer)
         return None
 
     def _dhcp(self, question: bytes) -> bytes:
         options = question[240:]
         kind = options[options.index(b"\x35\x01") + 2]
-        reply = {DISCOVER: OFFER, REQUEST: ACK}[kind]
+        reply = {DISCOVER: OFFER, REQUEST: CONFIRM}[kind]
         head = b"\x02" + question[1:16] + packed(ASSIGNED) + packed(ROUTER) + question[24:240]
         values = [
             (53, bytes([reply])),

@@ -186,6 +186,10 @@ impl Picker {
         }
         self.lookups.go_on(now, &mut self.ids, &mut self.outputs);
         if self.has_chat && self.turn.is_none() {
+            let is_alone = matches!(self.local, Local::Unavailable(_));
+            if is_alone && self.next_remote().is_none() {
+                self.pauses.clear();
+            }
             self.tell_status();
         }
         mem::take(&mut self.outputs)
@@ -251,6 +255,10 @@ impl Picker {
         }
         match &self.local {
             Local::Loading(percent) => Some(ModelEvent::Loading(*percent)),
+            // Without a network it does not matter why this PC has no model.
+            Local::Unavailable(_) if !self.chosen.is_empty() => {
+                Some(ModelEvent::Unavailable("this PC is offline".into()))
+            }
             Local::Unavailable(reason) => Some(ModelEvent::Unavailable(reason.clone())),
             Local::Ready { name, chat, left } => (*chat == self.chat).then(|| ModelEvent::Ready {
                 name: name.clone(),

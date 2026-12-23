@@ -14,6 +14,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
+from fake_models import ADDRESS as SERVER  # noqa: E402
+from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fat32 import write_image  # noqa: E402
 from model import convert  # noqa: E402
@@ -35,6 +37,7 @@ PINK = b"\xf2\x87\x9b"
 RAISED = b"\x18\x30\x2d"
 
 LIST = ["- one", "\n- two", "\n- three"]
+REMOTE_LIST = ["- near", "\n- far"]
 SHUT_DOWN = ['{"name": "shut_down"}']
 ENDLESS = ["Again", " and again,", " and on,"]
 
@@ -227,7 +230,9 @@ def crash_while_answering(guest: Guest, person: Person) -> None:
     guest.key("ret")
     guest.expect("start model", REPLY_TIMEOUT, ready)
     ready = guest.expect("model ready", BOOT_TIMEOUT, ready)
-    lines = person.wait("a notice", lambda now: now.notices() > 0).answer_lines()
+    # An answer that never stops would not let the screen rest.
+    lines = person.look().answer_lines()
+    assert lines > 0
     person.ask("Once more")
     person.wait("another answer", lambda now: now.answer_lines() > lines)
 
@@ -242,6 +247,63 @@ def model_acts(guest: Guest, person: Person) -> None:
     person.press("right")
     guest.key("ret")
     guest.expect_power_off(REPLY_TIMEOUT)
+
+
+def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    server = network.server
+    guest.expect("model ready", BOOT_TIMEOUT)
+    guest.expect("[network] Online", BOOT_TIMEOUT)
+    before = person.look()
+    log = len(guest.output)
+    person.ask("find models")
+    log = guest.expect(f"found a server at {SERVER}:11434", REPLY_TIMEOUT, log)
+    guest.expect("searched the network", REPLY_TIMEOUT, log)
+    person.wait("the panel", Picture.shows_panel)
+    person.look()
+    # From Close over this PC to the first model that was found.
+    for key in ("tab", "tab", "ret"):
+        person.press(key)
+    person.wait("the question", Picture.shows_question)
+    assert not server.conversations
+    person.press("right")
+    person.press("ret")
+    person.look()
+    person.press("esc")
+    person.wait("the name of the model", lambda now: now.header() != before.header())
+
+    person.ask("Hello")
+    lines = len(REMOTE_LIST)
+    person.wait("the answer of the server", lambda now: now.answer_lines() == lines)
+    assert server.conversations[-1][-1] == ("user", "Hello"), server.conversations
+
+    person.look()
+    server.breaks_off = True
+    person.ask("Once more")
+    lines += 1
+    person.wait("the start of an answer", lambda now: now.answer_lines() == lines)
+    said = [text for role, text in server.conversations[-1] if role != "system"]
+    assert said == ["Hello", "".join(REMOTE_LIST), "Once more"], said
+
+    person.look()
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("picker")
+    guest.expect("start picker", REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.wait("a notice", lambda now: not now.shows_panel() and now.notices() > 0)
+    person.look()
+    server.breaks_off = False
+    person.ask("And now")
+    lines += len(REMOTE_LIST)
+    person.wait("another answer of the server", lambda now: now.answer_lines() == lines)
+
+    person.look()
+    server.is_on = False
+    person.ask("Still there")
+    lines += len(LIST)
+    person.wait("the answer of this PC", lambda now: now.answer_lines() == lines)
+    assert len(server.conversations) == 3
+    assert {ip for ip, _ in network.targets} == {"255.255.255.255", ROUTER, ANSWER, SERVER}
 
 
 def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -307,6 +369,12 @@ SCENES = [
         own_address,
         None,
         lambda: FakeNetwork(assigns=False),
+    ),
+    (
+        "lets a stronger model in the network answer, and answers alone without it",
+        strong_model,
+        {"answer": LIST},
+        lambda: FakeNetwork(server=ModelServer(REMOTE_LIST)),
     ),
     (
         "answers, and goes on after crashes of the USB driver and the chat",

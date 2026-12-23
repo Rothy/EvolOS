@@ -262,6 +262,7 @@ mod tests {
             address: None,
             router: None,
             names: None,
+            problem: None,
         };
         let mut failed = false;
         let mut check = |state: &NetworkState, question: &str, good: &dyn Fn(&str) -> bool| {

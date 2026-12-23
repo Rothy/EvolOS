@@ -1,8 +1,8 @@
-use crate::{
-    DeviceMemory, Memory,
-    queue::{AVAILABLE, Broken, DESCRIPTORS, MOST_BUFFERS, Queue, USED},
-};
+use crate::queue::{AVAILABLE, DESCRIPTORS, MOST_BUFFERS, Queue, USED};
 use alloc::vec::Vec;
+use core::time::Duration;
+use evolos_cell::{DeviceMemory, Memory};
+use evolos_protocol::{Broken, Ethernet};
 
 mod common {
     pub const DEVICE_FEATURE_SELECT: usize = 0x00;
@@ -152,21 +152,22 @@ impl<R: Memory, M: DeviceMemory> Card<R, M> {
         let place = self.state.notify[usize::from(queue)];
         self.structures.notify.write(place, queue);
     }
+}
 
-    pub fn address(&self) -> [u8; 6] {
+impl<R: Memory, M: DeviceMemory> Ethernet for Card<R, M> {
+    fn address(&self) -> [u8; 6] {
         self.state.address
     }
 
-    pub fn has_cable(&self) -> bool {
+    fn has_cable(&mut self) -> bool {
         !self.state.has_cable_state || self.structures.device.read::<u16>(CABLE_STATE) & CABLE != 0
     }
 
-    /// The device met an error it cannot leave without a reset.
-    pub fn has_stopped(&self) -> bool {
+    fn has_stopped(&mut self, _time: Duration) -> bool {
         self.structures.common.read::<u8>(common::STATUS) & status::NEEDS_RESET != 0
     }
 
-    pub fn receive(&mut self) -> Result<Option<Vec<u8>>, Broken> {
+    fn receive(&mut self) -> Result<Option<Vec<u8>>, Broken> {
         let frame = self.state.receiving.receive()?;
         if frame.is_some() && self.state.receiving.should_notify() {
             self.notify(RECEIVE);
@@ -174,8 +175,7 @@ impl<R: Memory, M: DeviceMemory> Card<R, M> {
         Ok(frame)
     }
 
-    /// Returns false if the frame is lost because the device is too slow.
-    pub fn send(&mut self, frame: &[u8]) -> Result<bool, Broken> {
+    fn send(&mut self, frame: &[u8]) -> Result<bool, Broken> {
         let sent = self.state.sending.send(frame)?;
         if sent && self.state.sending.should_notify() {
             self.notify(TRANSMIT);
@@ -215,12 +215,9 @@ fn enable<R: Memory>(structures: &Structures<R>, queue: u16, size: u16, bus: u64
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        fake::Ram,
-        queue::{BYTES, tests::Device},
-    };
+    use crate::queue::{BYTES, tests::Device};
     use core::cell::RefCell;
-    use evolos_cell::Word;
+    use evolos_cell::{Word, fake::Ram};
     use std::rc::Rc;
 
     const ADDRESS: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
@@ -383,15 +380,15 @@ mod tests {
     #[test]
     fn the_cable_and_errors_are_noticed() {
         let setup = Setup::new(NORMAL);
-        let card = setup.start().unwrap();
-        assert!(card.has_cable() && !card.has_stopped());
+        let mut card = setup.start().unwrap();
+        assert!(card.has_cable() && !card.has_stopped(Duration::ZERO));
         setup.device.ram.write(CABLE_STATE, 0u16);
         assert!(!card.has_cable());
         setup
             .common
             .ram
             .write(common::STATUS, status::NEEDS_RESET | 15);
-        assert!(card.has_stopped());
+        assert!(card.has_stopped(Duration::ZERO));
 
         let behavior = Behavior {
             features: [HAS_ADDRESS, VERSION_1],

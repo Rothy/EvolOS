@@ -1,6 +1,6 @@
 //! The rings of commands and events in the memory shared with the controller.
 
-use evolos_cell::Shared;
+use evolos_cell::{DeviceMemory, Memory, Shared};
 
 pub const PAGE: usize = 4096;
 

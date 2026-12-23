@@ -15,11 +15,11 @@ use alloc::{string::String, vec::Vec};
 use core::net::Ipv4Addr;
 use serde::{Deserialize, Serialize};
 
-pub use driver::InputDriver;
+pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
 pub use frames::{FrameJoin, split_frame};
 pub use link::{Link, ROUND};
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.
@@ -65,7 +65,10 @@ pub enum FromManager {
     /// Comes with the port 0x64.
     KeyboardCommand,
     /// Comes with the registers of a PCI device.
-    PciDevice,
+    PciDevice {
+        vendor: u16,
+        device: u16,
+    },
     /// Comes with the authority to create memory for devices, after all devices.
     Dma,
     /// Comes with the memory of the model file. The cores are what the PC has.
@@ -364,6 +367,8 @@ pub enum FrameEvent {
         cable: bool,
     },
     Frame(FramePart),
+    /// The driver gives up. Continues the sentence "The card ...".
+    Fault(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -392,7 +397,7 @@ pub enum NetworkStage {
     Online,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkState {
     pub stage: NetworkStage,
     /// The card in use, or the first one without a driver.
@@ -403,6 +408,8 @@ pub struct NetworkState {
     pub address: Option<Address>,
     pub router: Option<Ipv4Addr>,
     pub names: Option<Ipv4Addr>,
+    /// Why the driver gave up. Continues the sentence "The card ...".
+    pub problem: Option<String>,
 }
 
 /// An address and how many of its bits are the same in the whole network.

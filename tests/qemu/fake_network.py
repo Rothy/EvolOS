@@ -50,7 +50,8 @@ def tcp(source: bytes, target: bytes, ports: tuple[int, int], sequence: int) -> 
 
 
 class FakeNetwork:
-    def __init__(self, assigns: bool = True):
+    def __init__(self, card: str = "virtio-net-pci", assigns: bool = True):
+        self.card = card
         self.assigns = assigns
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
@@ -71,7 +72,7 @@ class FakeNetwork:
         remote = "remote." + address.format("remote", own)
         return (
             "-netdev", f"dgram,id=net,{local},{remote}",
-            "-device", "virtio-net-pci,netdev=net",
+            "-device", f"{self.card},netdev=net",
         )
 
     def stop(self) -> None:

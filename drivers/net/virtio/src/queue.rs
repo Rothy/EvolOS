@@ -1,10 +1,10 @@
 //! A ring of buffers that goes in one direction. Buffer and descriptor of the
 //! same number always belong together.
 
-use crate::DeviceMemory;
 use alloc::vec::Vec;
 use core::sync::atomic::{Ordering, fence};
-use evolos_protocol::MAX_FRAME;
+use evolos_cell::DeviceMemory;
+use evolos_protocol::{Broken, MAX_FRAME};
 
 pub const MOST_BUFFERS: u16 = 64;
 
@@ -26,10 +26,6 @@ const NO_INTERRUPT: u16 = 1;
 const NO_NOTIFY: u16 = 1;
 const INDEX: usize = 2;
 const RING: usize = 4;
-
-/// The device broke the rules, so nothing it says can be trusted.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Broken;
 
 pub struct Queue<M> {
     memory: M,
@@ -156,7 +152,7 @@ fn buffer(number: usize) -> usize {
 #[cfg(test)]
 pub mod tests {
     use super::*;
-    use crate::{Memory, fake::Ram};
+    use evolos_cell::{Memory, fake::Ram};
 
     const BUS: u64 = 0x1_2340_0000;
 

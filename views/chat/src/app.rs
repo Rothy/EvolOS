@@ -369,8 +369,8 @@ impl App {
 
     /// Without a working driver there is nothing to check.
     pub(crate) fn can_check(&self) -> bool {
-        self.network
-            .is_some_and(|state| state.hardware_address.is_some())
+        let state = self.network.as_ref();
+        state.is_some_and(|state| state.hardware_address.is_some())
     }
 
     pub fn model_connected(&mut self) {

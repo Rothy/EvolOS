@@ -6,6 +6,8 @@
 
 extern crate alloc;
 
+#[cfg(not(target_env = "musl"))]
+pub mod fake;
 #[cfg(target_env = "musl")]
 mod memory;
 mod shared;
@@ -22,7 +24,7 @@ use evolos_api::{
     Call, Error, ExitReason, FOREVER, MAX_LOG, MAX_MESSAGE, PowerAction, Priority, Rights,
     SpawnRequest,
 };
-pub use shared::Shared;
+pub use shared::{DeviceMemory, Memory, Shared};
 #[cfg(target_env = "musl")]
 pub use start::start;
 

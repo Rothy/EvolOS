@@ -54,6 +54,7 @@ pub fn headline(state: &NetworkState) -> &'static str {
     use NetworkStage::*;
     match state.stage {
         NoCard => "This PC has no network card",
+        NoDriver if state.problem.is_some() => "The network card does not start",
         NoDriver if has_driver(state) => "The network driver does not answer",
         NoDriver => "This network card needs a driver",
         Starting => "The network is starting",
@@ -142,6 +143,8 @@ pub fn hardware_address(bytes: [u8; 6]) -> String {
 /// Names and values for the user and for the model.
 pub fn details(state: &NetworkState) -> Vec<(&'static str, String)> {
     let mut details = Vec::new();
+    let problem = state.problem.as_ref();
+    details.extend(problem.map(|problem| ("Problem", format!("The card {problem}"))));
     if let Some(ip) = state.address {
         let origin = if state.automatic {
             "automatic"
@@ -318,6 +321,7 @@ pub(crate) mod tests {
             }),
             router: Some(Ipv4Addr::new(192, 168, 1, 1)),
             names: Some(Ipv4Addr::new(192, 168, 1, 1)),
+            problem: None,
         }
     }
 
@@ -470,6 +474,16 @@ pub(crate) mod tests {
                 assert!(facts.len() <= evolos_protocol::MAX_TEXT, "{}", facts.len());
             }
         }
+        let failed = NetworkState {
+            stage: NoDriver,
+            problem: Some("does not answer".into()),
+            ..online()
+        };
+        assert_eq!(headline(&failed), "The network card does not start");
+        assert_eq!(
+            details(&failed)[0],
+            ("Problem", "The card does not answer".into())
+        );
         assert!(facts(Some(&online())).contains("Router: 192.168.1.1\n"));
         assert_eq!(
             details(&online())[3..],

@@ -1,0 +1,154 @@
+name = "e1000e"
+memory_mib = 8
+rights = ["device", "device-memory"]
+provides = "frames"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "10d3"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "10f6"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "156f"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "1570"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15b7"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15b8"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15b9"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15d7"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15d8"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15e3"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15d6"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "0d53"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "0d55"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15bd"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15be"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15bb"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15bc"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15df"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15e0"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15e1"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15e2"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "0d4e"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "0d4f"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "0d4c"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "0d4d"
+status = "untested"

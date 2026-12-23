@@ -118,7 +118,7 @@ impl App {
         } else {
             format!("Keyboard: {}", self.layout.name())
         };
-        let (network, color) = match self.network {
+        let (network, color) = match &self.network {
             None => ("Network", MUTED),
             Some(state) => {
                 let color = match network::mood(state.stage) {

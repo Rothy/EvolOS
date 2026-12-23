@@ -5,7 +5,7 @@
 
 extern crate alloc;
 
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, random, wait};
 use evolos_network::{Network, card_in_use, without_driver};
@@ -39,6 +39,8 @@ struct Cell {
     network: Option<Network>,
     addressing: Addressing,
     without_driver_since: Duration,
+    /// Why the last driver gave up.
+    problem: Option<String>,
 }
 
 fn main() {
@@ -50,6 +52,7 @@ fn main() {
         network: None,
         addressing: Addressing::Automatic,
         without_driver_since: now(),
+        problem: None,
     };
     loop {
         cell.serve_manager();
@@ -100,13 +103,13 @@ impl Cell {
         let Some(Driver { link, join }) = &mut self.driver else {
             return Ok(());
         };
-        link.flush()?;
         for _ in 0..FRAMES_PER_ROUND {
             let time = now();
             match link.receive()? {
                 None => break,
                 Some((FrameEvent::State { address, cable }, _)) => {
                     let addressing = self.addressing;
+                    self.problem = None;
                     self.network
                         .get_or_insert_with(|| Network::new(address, addressing, random(), time))
                         .set_cable(cable, time);
@@ -116,8 +119,13 @@ impl Cell {
                         network.receive(frame);
                     }
                 }
+                Some((FrameEvent::Fault(reason), _)) => {
+                    self.problem = Some(reason);
+                    self.network = None;
+                }
             }
         }
+        link.flush()?;
         let Some(network) = &mut self.network else {
             return Ok(());
         };
@@ -138,7 +146,10 @@ impl Cell {
         let time = now();
         match &self.network {
             Some(network) => network.state(card_in_use(&self.cards), time),
-            None => without_driver(&self.cards, time.saturating_sub(self.without_driver_since)),
+            None => {
+                let waited = time.saturating_sub(self.without_driver_since);
+                without_driver(&self.cards, waited, self.problem.as_deref())
+            }
         }
     }
 
@@ -167,10 +178,10 @@ impl Cell {
             }
         }
         view.link.flush()?;
-        if view.told != Some(state) {
+        if view.told.as_ref() != Some(&state) {
             match view.link.send(&state) {
                 Ok(()) => {
-                    if view.told.map(|told| told.stage) != Some(state.stage) {
+                    if view.told.as_ref().map(|told| told.stage) != Some(state.stage) {
                         log!("{:?}", state.stage);
                     }
                     view.told = Some(state);

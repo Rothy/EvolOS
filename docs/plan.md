@@ -422,7 +422,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 
 1. A first ability with a contract and its own cell, to try out the central idea. The model may request it, for example to switch the keyboard, and fixed rules decide whether it happens.
 2. A model in the home network: a service that opens connections for other cells, with rules for each cell. The first network driver and the diagnosis exist, see [ADR 0008](adr/0008-network-explains-itself.md).
-3. A driver for a real network card, chosen by what hardware reports show.
+3. Reports from real PCs for the driver of [Intel network cards](../drivers/net/e1000e/driver.toml), then drivers for more cards, chosen by what hardware reports show.
 4. The list of devices in this PC, readable with a command in the chat. It shows which drivers are missing.
 5. Installation on a disk, which should also make the start faster than from a USB stick.
 6. A second view next to the chat, as a description without code.

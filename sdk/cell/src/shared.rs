@@ -2,6 +2,18 @@ use crate::{Handle, Registers, Word, api::Error};
 
 const PAGE: usize = crate::api::PAGE as usize;
 
+/// Registers of a device, or memory shared with it.
+pub trait Memory {
+    fn read<T: Word>(&self, offset: usize) -> T;
+    fn write<T: Word>(&self, offset: usize, value: T);
+}
+
+/// Memory of this cell that the device reaches as well.
+pub trait DeviceMemory: Memory {
+    /// Address as the device sees it.
+    fn bus(&self) -> u64;
+}
+
 /// Memory that the cell and its device both reach.
 #[derive(Clone, Copy)]
 pub struct Shared {
@@ -32,22 +44,35 @@ impl Shared {
         }
     }
 
-    /// Address as the device sees it.
-    pub fn bus(&self) -> u64 {
-        self.bus + self.start as u64
-    }
-
-    pub fn read<T: Word>(&self, offset: usize) -> T {
-        self.memory.read(self.start + offset)
-    }
-
-    pub fn write<T: Word>(&self, offset: usize, value: T) {
-        self.memory.write(self.start + offset, value);
-    }
-
     pub fn clear(&self, bytes: usize) {
         for offset in (0..bytes).step_by(8) {
             self.write(offset, 0u64);
         }
+    }
+}
+
+impl Memory for Shared {
+    fn read<T: Word>(&self, offset: usize) -> T {
+        self.memory.read(self.start + offset)
+    }
+
+    fn write<T: Word>(&self, offset: usize, value: T) {
+        self.memory.write(self.start + offset, value);
+    }
+}
+
+impl DeviceMemory for Shared {
+    fn bus(&self) -> u64 {
+        self.bus + self.start as u64
+    }
+}
+
+impl Memory for Registers<'_> {
+    fn read<T: Word>(&self, offset: usize) -> T {
+        Registers::read(self, offset)
+    }
+
+    fn write<T: Word>(&self, offset: usize, value: T) {
+        Registers::write(self, offset, value);
     }
 }

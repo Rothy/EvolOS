@@ -50,7 +50,7 @@ In addition to those of [WebAssembly](wasm-runtime-proposal.md#dependencies) and
 | Kernel | Catch faults and calls of a program from another cell | A fault ends the cell, a foreign call is not passed on | 5 and 6 |
 | Kernel | More than 32 threads for each cell | Fixed limit | 4 to 6 |
 | IPC | Data service with files and folders for each cell | Nothing is saved yet | 3 to 6 |
-| Drivers | Storage, sound, network for all cells | USB input, screen and a network driver for virtual machines | 3 to 6 |
+| Drivers | Storage, sound, network for all cells | USB input, screen, network cards of Intel and of virtual machines | 3 to 6 |
 
 ## Packages and stores
 

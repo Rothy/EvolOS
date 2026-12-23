@@ -110,6 +110,17 @@ pub struct Manifest {
     pub essential: bool,
 }
 
+impl Manifest {
+    /// A driver without its device would only take the place of another one.
+    pub fn is_needed(&self, has_device: bool) -> bool {
+        has_device
+            || !self.grants.iter().any(|grant| match grant {
+                Grant::Device(matches) => !matches.contains(&Match::Ps2),
+                _ => false,
+            })
+    }
+}
+
 pub struct Driver {
     pub cell: Manifest,
     /// Decides which service the driver is connected to.
@@ -270,7 +281,7 @@ mod tests {
 
     #[test]
     fn dangerous_rights_stay_where_they_belong() {
-        assert_eq!(holders(Grant::Dma), ["virtnet", "usb"]);
+        assert_eq!(holders(Grant::Dma), ["e1000e", "virtnet", "usb"]);
         assert_eq!(
             holders_of(|grant| matches!(grant, Grant::Device(_))),
             drivers()
@@ -294,7 +305,7 @@ mod tests {
         assert_eq!(network.grants, [Grant::NetworkCards]);
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
-            ["chat", "virtnet"]
+            ["chat", "e1000e", "virtnet"]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
     }
@@ -313,10 +324,27 @@ mod tests {
             name_of_driver(device(0x1AF4, 0x1041, 0x02_0000)),
             Some("virtnet")
         );
+        for id in [0x10D3, 0x15B8, 0x15BE] {
+            assert_eq!(
+                name_of_driver(device(0x8086, id, 0x02_0000)),
+                Some("e1000e")
+            );
+        }
         assert_eq!(name_of_driver(device(0x1AF4, 0x1042, 0x01_0000)), None);
         assert_eq!(name_of_driver(device(0x8086, 0x1041, 0x02_0000)), None);
         assert_eq!(name_of_driver(device(0x8086, 0x1000, 0x02_0000)), None);
         assert_eq!(name_of_driver(device(0x8086, 0x0001, 0x0C_0320)), None);
+    }
+
+    #[test]
+    fn drivers_are_only_needed_with_their_device() {
+        let unneeded: Vec<&str> = CELLS
+            .iter()
+            .filter(|cell| !cell.is_needed(false))
+            .map(|cell| cell.name)
+            .collect();
+        assert_eq!(unneeded, ["e1000e", "virtnet", "usb"]);
+        assert!(CELLS.iter().all(|cell| cell.is_needed(true)));
     }
 
     #[test]

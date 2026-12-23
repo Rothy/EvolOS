@@ -8,7 +8,7 @@ mod frames;
 #[cfg(test)]
 mod router;
 
-use alloc::{vec, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 use check::Check;
 use core::{net::Ipv4Addr, time::Duration};
 use evolos_protocol::{Address, Addressing, NetworkCard, NetworkStage, NetworkState};
@@ -22,6 +22,7 @@ use smoltcp::{
 
 /// How long the network may take to assign an address before the user should
 /// look into it.
+const LONGEST_PROBLEM: usize = 80;
 const PATIENCE: Duration = Duration::from_secs(8);
 const FIRST_REPEAT: Duration = Duration::from_secs(5);
 const LAST_REPEAT: Duration = Duration::from_secs(300);
@@ -76,12 +77,18 @@ pub(crate) fn instant(now: Duration) -> Instant {
     Instant::from_micros(now.as_micros() as i64)
 }
 
-/// The state while no driver works. `waited` tells for how long.
-pub fn without_driver(cards: &[NetworkCard], waited: Duration) -> NetworkState {
+/// The state while no driver works. `waited` tells for how long, `problem` what
+/// the last driver said.
+pub fn without_driver(
+    cards: &[NetworkCard],
+    waited: Duration,
+    problem: Option<&str>,
+) -> NetworkState {
     let card = card_in_use(cards);
+    let may_start = waited < PATIENCE && problem.is_none();
     let stage = match card {
         None => NetworkStage::NoCard,
-        Some(card) if card.has_driver && waited < PATIENCE => NetworkStage::Starting,
+        Some(card) if card.has_driver && may_start => NetworkStage::Starting,
         Some(_) => NetworkStage::NoDriver,
     };
     NetworkState {
@@ -92,7 +99,14 @@ pub fn without_driver(cards: &[NetworkCard], waited: Duration) -> NetworkState {
         address: None,
         router: None,
         names: None,
+        problem: problem.map(readable),
     }
+}
+
+/// Text of a driver, made fit to show.
+fn readable(text: &str) -> String {
+    let letters = text.chars().filter(|letter| !letter.is_control());
+    letters.take(LONGEST_PROBLEM).collect()
 }
 
 /// The first card with a driver, or else one with a cable.
@@ -304,6 +318,7 @@ impl Network {
             address: self.lease.map(|lease| lease.address),
             router: self.lease.and_then(|lease| lease.router),
             names: self.lease.and_then(|lease| lease.names),
+            problem: None,
         }
     }
 }
@@ -591,7 +606,7 @@ mod tests {
             has_driver,
         };
         let stage = |cards: &[NetworkCard], seconds| {
-            let state = without_driver(cards, Duration::from_secs(seconds));
+            let state = without_driver(cards, Duration::from_secs(seconds), None);
             (state.stage, state.card.map(|card| card.device))
         };
         assert_eq!(stage(&[], 0), (NetworkStage::NoCard, None));
@@ -601,5 +616,21 @@ mod tests {
         let known = [card(1, false, false), card(3, false, true)];
         assert_eq!(stage(&known, 0), (NetworkStage::Starting, Some(3)));
         assert_eq!(stage(&known, 60), (NetworkStage::NoDriver, Some(3)));
+    }
+
+    #[test]
+    fn a_driver_that_gives_up_is_reported_at_once() {
+        let card = NetworkCard {
+            vendor: 1,
+            device: 3,
+            wireless: false,
+            has_driver: true,
+        };
+        let state = without_driver(&[card], Duration::ZERO, Some("does not reset"));
+        assert_eq!(state.stage, NetworkStage::NoDriver);
+        assert_eq!(state.problem.as_deref(), Some("does not reset"));
+        let long = "a\nb\u{1b}".repeat(1000);
+        let state = without_driver(&[card], Duration::ZERO, Some(&long));
+        assert_eq!(state.problem, Some("ab".repeat(LONGEST_PROBLEM / 2)));
     }
 }

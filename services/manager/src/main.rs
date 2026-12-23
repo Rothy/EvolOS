@@ -86,7 +86,11 @@ fn find_devices(pci: &mut impl Configuration) -> (Vec<Resource>, Vec<NetworkCard
             }
             Some((cell, _)) => {
                 if let Some(registers) = pci::registers(pci, &device) {
-                    add(cell, FromManager::PciDevice, registers);
+                    let message = FromManager::PciDevice {
+                        vendor: device.vendor,
+                        device: device.device,
+                    };
+                    add(cell, message, registers);
                 }
             }
             None => {}
@@ -196,8 +200,13 @@ impl Manager {
         let time = now();
         for index in 0..CELLS.len() {
             if self.cells[index].due.is_some_and(|due| due <= time) {
+                self.cells[index].due = None;
+                let mut resources = self.resources.iter();
+                if !CELLS[index].is_needed(resources.any(|resource| resource.cell == index)) {
+                    self.set_state(index, CellState::NotNeeded);
+                    continue;
+                }
                 let cell = &mut self.cells[index];
-                cell.due = None;
                 cell.crashes.started(time);
                 cell.requests.started(time);
                 match self.start(index) {

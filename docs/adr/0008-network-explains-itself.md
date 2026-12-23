@@ -25,7 +25,7 @@ But a small model invents facts and addresses, and a wrong address cuts the PC o
 
 **[smoltcp](https://github.com/smoltcp-rs/smoltcp) for the protocols.** It is written in Rust, needs no operating system and has a permissive license. An own stack would repeat years of work on edge cases.
 
-**VirtIO as the first card.** Every check can test it in QEMU. A driver for a real card follows once we know which ones people have. The network view shows their numbers.
+**VirtIO as the first card.** Every check can test it in QEMU. For real cards we go by what hardware reports show, since the network view shows the numbers of a card. The first report named an Intel I219, so the second driver covers its whole family.
 
 ## Consequences
 

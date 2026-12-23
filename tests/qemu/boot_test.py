@@ -39,6 +39,8 @@ ENDLESS = ["Again", " and again,", " and on,"]
 
 # In the order of the panel. The manager does not show itself.
 CELLS = [name for name in ALL_CELLS if name != "manager"]
+# The driver of each network card that QEMU can emulate.
+DRIVERS = {"virtio-net-pci": "virtnet", "e1000e": "e1000e"}
 
 
 class Picture:
@@ -246,7 +248,7 @@ def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> Non
     person.wait("the panel", Picture.shows_panel)
     guest.key("esc")
 
-    for name in ("virtnet", "network"):
+    for name in (DRIVERS[network.card], "network"):
         person.wait("the chat", lambda now: not now.shows_panel())
         person.look()
         person.open_cells()
@@ -280,6 +282,12 @@ SCENES = [
         into_the_internet,
         None,
         FakeNetwork,
+    ),
+    (
+        "does the same with a network card of Intel",
+        into_the_internet,
+        None,
+        lambda: FakeNetwork("e1000e"),
     ),
     (
         "uses its own address only after a person agrees",

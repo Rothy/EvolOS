@@ -3,7 +3,7 @@
 
 use alloc::{collections::BTreeMap, format, vec::Vec};
 use core::time::Duration;
-use evolos_cell::{Handle, Registers, Shared, log, now, sleep};
+use evolos_cell::{DeviceMemory, Handle, Memory, Registers, Shared, log, now, sleep};
 use evolos_protocol::InputDriver;
 use evolos_usb::{
     descriptor::{Class, Configuration, Interface},

@@ -1,0 +1,15 @@
+[package]
+name = "evolos-e1000e"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later AND BSD-3-Clause"
+publish = false
+
+[[bin]]
+name = "e1000e"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../../sdk/cell" }
+evolos-protocol = { path = "../../../sdk/protocol" }

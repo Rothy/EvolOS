@@ -131,18 +131,23 @@ fn main() {
         }),
         router: Some(Ipv4Addr::new(192, 168, 1, 1)),
         names: Some(Ipv4Addr::new(192, 168, 1, 1)),
+        problem: None,
     };
-    app.network(state);
+    app.network(state.clone());
     app.act(Action::ToggleNetwork);
     save(&mut app, &folder, "network", (1920, 1080));
     state.stage = NetworkStage::RouterSilent;
     state.automatic = false;
-    app.network(state);
+    app.network(state.clone());
     save(&mut app, &folder, "network-fixed", (1280, 800));
     state.stage = NetworkStage::NoAddress;
     (state.address, state.router, state.names) = (None, None, None);
-    app.network(state);
+    app.network(state.clone());
     save(&mut app, &folder, "network-small", (800, 600));
+    state.stage = NetworkStage::NoDriver;
+    state.problem = Some("gets no answer from its cable port".into());
+    app.network(state);
+    save(&mut app, &folder, "network-problem", (1280, 800));
     app.act(Action::ToggleNetwork);
     for letter in "set address 192.168.1.50/24 router 192.168.1.1".chars() {
         app.write(letter);

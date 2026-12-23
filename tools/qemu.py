@@ -19,6 +19,7 @@ FIRMWARE = [
 ]
 # What the kernel only reports, but no test may accept.
 FAULTS = ("PANIC", "does not start")
+DRIVE = "if=none,format=raw"
 KEYS = {
     " ": "spc",
     "\n": "ret",
@@ -63,9 +64,15 @@ def find_firmware() -> tuple[str, str | None]:
 
 
 def command(
-    image: Path, workdir: Path, memory_mib: int, cores: int, accelerators: tuple[str, ...]
+    image: Path,
+    workdir: Path,
+    memory_mib: int,
+    cores: int,
+    accelerators: tuple[str, ...],
+    keeps: bool = False,
 ) -> list[str]:
-    """QEMU uses the first accelerator that works."""
+    """QEMU uses the first accelerator that works. Only a stick that keeps what
+    is written changes the image."""
     code, variables = find_firmware()
     flash = ["-drive", f"if=pflash,format=raw,readonly=on,file={code}"]
     if variables:
@@ -80,9 +87,9 @@ def command(
         "-smp", str(cores),
         "-m", str(memory_mib),
         *flash,
-        "-drive", f"if=none,id=stick,format=raw,snapshot=on,file={image}",
+        "-drive", f"{DRIVE},id=stick,snapshot={'off' if keeps else 'on'},file={image}",
         "-device", "qemu-xhci,id=usb",
-        "-device", "usb-storage,drive=stick,bootindex=0",
+        "-device", "usb-storage,id=plug,drive=stick,bootindex=0",
         # QEMU would add a card that leads into the network of this PC.
         "-nic", "none",
         "-no-reboot",
@@ -102,6 +109,7 @@ class Guest:
         memory_mib: int = 1024,
         cores: int = 4,
         devices: tuple[str, ...] = (),
+        keeps: bool = False,
     ):
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -111,7 +119,7 @@ class Guest:
         self.end_reason: str | None = None
         self.process = subprocess.Popen(
             [
-                *command(image, workdir, memory_mib, cores, (accelerator,)),
+                *command(image, workdir, memory_mib, cores, (accelerator,), keeps),
                 *devices,
                 "-display", "none",
                 "-serial", "stdio",
@@ -204,6 +212,13 @@ class Guest:
         self._check_faults()
         if self.end_reason != "guest-shutdown":
             raise AssertionError(f"The PC did not switch off: {self.end_reason}")
+
+    def pull_stick(self) -> None:
+        self.do("device_del plug")
+
+    def plug_stick(self, image: Path) -> None:
+        self.do(f"drive_add 0 {DRIVE},id=again,file={image.as_posix()}")
+        self.do("device_add usb-storage,id=plug,drive=again")
 
     def key(self, name: str) -> None:
         self.do(f"sendkey {name} 30")

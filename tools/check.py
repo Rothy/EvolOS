@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from build import CELL_TARGET, CELLS, KERNEL_TARGET, ROOT, find_cargo, host_target  # noqa: E402
 
-HOST = ("actions", "cell", "protocol", "kernel", "api", "elements", *CELLS)
+HOST = ("actions", "cell", "protocol", "saved", "kernel", "api", "elements", *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model", "nrconvert")
 MODEL = ROOT / "models" / "MODEL.NRM"
 QEMU_TESTS = ("probe_test.py", "boot_test.py")

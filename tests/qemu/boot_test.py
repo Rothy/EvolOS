@@ -36,6 +36,10 @@ AMBER = b"\xf2\xc1\x4e"
 PINK = b"\xf2\x87\x9b"
 RAISED = b"\x18\x30\x2d"
 
+# In sdk/saved.
+SAVED = b"EvolOS saved 1\n"
+SAVED_BYTES = 1 << 20
+
 LIST = ["- one", "\n- two", "\n- three"]
 REMOTE_LIST = ["- near", "\n- far"]
 SHUT_DOWN = ['{"name": "shut_down"}']
@@ -350,6 +354,54 @@ def own_address(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert network.senders == {"0.0.0.0", second}, network.senders
 
 
+# Each of them ends with a power cut.
+def set_settings(guest: Guest, person: Person, image: Path) -> None:
+    guest.expect("[storage] found 0 settings", BOOT_TIMEOUT)
+    us = person.wait("a warning", Picture.has_warning)
+    person.type("switch keyboard to german\n")
+    person.wait("the German layout", lambda now: now.header() != us.header())
+    guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT)
+    guest.stop()
+    shutil.copyfile(image, image.with_suffix(".old"))
+
+
+def keep_settings(guest: Guest, person: Person, image: Path) -> None:
+    log = guest.expect("[storage] found 1 settings", BOOT_TIMEOUT)
+    switch_to_us(person)
+    guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT, log)
+    guest.stop()
+
+    new, old = image.read_bytes(), image.with_suffix(".old").read_bytes()
+    start = next(at for at in range(0, len(new), 512) if new.startswith(SAVED, at))
+    end = start + SAVED_BYTES
+    assert new[:start] == old[:start] and new[end:] == old[end:], "other files are changed"
+    assert new != old
+    with image.open("r+b") as disk:
+        # The first record is in the first half, so the third one is there too.
+        disk.seek(start + new[start:end].index(b"keyboard us"))
+        disk.write(b"KEY")
+
+
+def survive_faults(guest: Guest, person: Person, image: Path) -> None:
+    log = guest.expect("[storage] found 1 settings", BOOT_TIMEOUT)
+    person.wait("a warning", Picture.has_warning)
+    guest.pull_stick()
+    log = guest.expect(": gone", REPLY_TIMEOUT, log)
+    switch_to_us(person)
+    guest.plug_stick(image)
+    guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT, log)
+    guest.stop()
+    assert b"keyboard us" in image.read_bytes()
+
+
+def switch_to_us(person: Person) -> None:
+    """Fails if the layout is not German before."""
+    german = person.wait("a warning", Picture.has_warning)
+    person.type("switch keyboard to us\n")
+    person.wait("the US layout", lambda now: now.header() != german.header())
+
+
+# Several parts use the same stick one after another, and it keeps what they write.
 SCENES = [
     ("starts, types and shuts down without a model", without_model, None, ()),
     (
@@ -377,6 +429,12 @@ SCENES = [
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST)),
     ),
     (
+        "keeps settings through power cuts, damage and a stick that is pulled out",
+        (set_settings, keep_settings, survive_faults),
+        None,
+        (),
+    ),
+    (
         "answers, and goes on after crashes of the USB driver and the chat",
         talking,
         {"answer": LIST},
@@ -397,6 +455,20 @@ SCENES = [
 ]
 
 
+def play(name: str, scene: Callable, guest: Guest, folder: Path, *more: object) -> None:
+    try:
+        scene(guest, Person(guest, folder), *more)
+    except Exception as error:
+        print(guest.output[-6000:])
+        if guest.process.poll() is None:
+            guest.screenshot(folder / FAILED.name)
+            shutil.copyfile(folder / FAILED.name, FAILED)
+            print(f"The screen: {FAILED}")
+        sys.exit(f"ERROR: {name}: {error!r}")
+    finally:
+        guest.stop()
+
+
 def run() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         folder = Path(tmp)
@@ -409,22 +481,18 @@ def run() -> None:
             build_system(folder / "stick", model)
             image = folder / "stick.img"
             write_image(folder / "stick", image)
-            network = devices() if callable(devices) else None
-            guest = Guest(image, folder, devices=network.devices() if network else devices)
-            person = Person(guest, folder)
-            try:
-                scene(guest, person, *([network] if network else []))
-            except Exception as error:
-                print(guest.output[-6000:])
-                if guest.process.poll() is None:
-                    guest.screenshot(folder / FAILED.name)
-                    shutil.copyfile(folder / FAILED.name, FAILED)
-                    print(f"The screen: {FAILED}")
-                sys.exit(f"ERROR: {name}: {error!r}")
-            finally:
-                guest.stop()
-                if network:
+            if isinstance(scene, tuple):
+                for part in scene:
+                    play(name, part, Guest(image, folder, devices=devices, keeps=True), folder, image)
+            elif callable(devices):
+                network = devices()
+                try:
+                    guest = Guest(image, folder, devices=network.devices())
+                    play(name, scene, guest, folder, network)
+                finally:
                     network.stop()
+            else:
+                play(name, scene, Guest(image, folder, devices=devices), folder)
             print(f"OK: {name}.", flush=True)
 
 

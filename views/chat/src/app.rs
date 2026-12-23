@@ -5,6 +5,7 @@ use alloc::{
     vec::Vec,
 };
 use core::ops::Range;
+use evolos_actions::{Answer, Call, Consent, Layout, may_be_call};
 use evolos_protocol::{
     Addressing, CellInfo, CellState, Computer, End, FromManager, Key, ModelEvent, ModelRequest,
     NetworkRequest, NetworkState, Speed, ToManager, WindowEvent, keys, parts,
@@ -19,8 +20,9 @@ use evolos_elements::{
 
 use crate::{
     editor::{Editor, cursor_line},
-    keyboard::Layout,
+    keyboard,
     network::{self, Wish},
+    wish::{self, sentence},
 };
 
 pub const STARTERS: [&str; 3] = [
@@ -40,11 +42,10 @@ pub enum Action {
     NewChat,
     ForgetChat,
     NextLayout,
-    UseLayout(Layout),
+    /// Does this without asking again.
+    Run(Call),
     /// Opens the question whether to switch off.
     Power,
-    ShutDown,
-    Restart,
     Cancel,
     Starter(usize),
     Latest,
@@ -54,9 +55,6 @@ pub enum Action {
     SelectCell(usize),
     EndCell(usize),
     CheckNetwork,
-    AutomaticAddress,
-    /// Uses the settings on the card.
-    UseSettings,
     /// Shows what happens when this program crashes.
     Crash,
     /// Puts the cursor where the pointer is.
@@ -70,7 +68,8 @@ pub enum Action {
 pub enum Question {
     Power,
     NewChat,
-    Network(Addressing),
+    /// Whether to do this.
+    Call(Call),
 }
 
 /// Shown beside the chat.
@@ -142,12 +141,12 @@ pub struct App {
     restored: bool,
     /// The next part of history continues the last message.
     history_open: bool,
+    /// What the user asked last. Decides what the answer may cause.
+    asked: String,
 
     pub(crate) network: Option<NetworkState>,
     /// What the user chose. A new network cell has to be told.
     addressing: Option<Addressing>,
-    /// The question about the network that the model answers.
-    network_question: Option<String>,
 
     pub(crate) panel: Option<Panel>,
     pub(crate) question: Option<Question>,
@@ -229,9 +228,9 @@ impl App {
             first_ready: false,
             restored: false,
             history_open: false,
+            asked: String::new(),
             network: None,
             addressing: None,
-            network_question: None,
             panel: None,
             question: None,
             hint: None,
@@ -340,20 +339,38 @@ impl App {
         self.ask_network(NetworkRequest::Set(addressing));
     }
 
-    /// Settings with addresses need the consent of the user.
-    fn wish(&mut self, wish: Wish) {
-        match wish {
-            Wish::Use(Addressing::Automatic) => {
-                self.use_addressing(Addressing::Automatic);
-                self.open_panel(Panel::Network);
+    /// Asks the user first where the action needs it.
+    fn request(&mut self, call: Call, by_user: bool) {
+        let asks = match call.consent() {
+            Consent::Never => false,
+            Consent::ForOthers => !by_user,
+            Consent::Always => true,
+        };
+        if asks {
+            self.question = Some(Question::Call(call));
+            self.focus = Some(Action::Cancel);
+        } else {
+            self.run(call);
+        }
+    }
+
+    /// The one place where actions happen, whoever asked for them.
+    fn run(&mut self, call: Call) {
+        if self.question.take().is_some() {
+            self.focus = None;
+        }
+        match call {
+            Call::SetKeyboard(layout) => self.layout = layout,
+            Call::SetAddress(addressing) => {
+                self.use_addressing(addressing);
+                if self.panel == Some(Panel::Network) {
+                    self.focus = None;
+                } else {
+                    self.open_panel(Panel::Network);
+                }
             }
-            Wish::Use(addressing) => {
-                self.question = Some(Question::Network(addressing));
-                self.focus = Some(Action::Cancel);
-            }
-            Wish::Unclear => {
-                self.hint = Some(alloc::format!("Write it like this: {}", network::EXAMPLE));
-            }
+            Call::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),
+            Call::ShutDown => self.effects.push(Effect::Manager(ToManager::ShutDown)),
         }
     }
 
@@ -425,27 +442,38 @@ impl App {
                     self.left = if end == End::Full { 0 } else { left };
                     self.end_answer(end, speed);
                     self.model = Model::Ready;
-                    self.read_proposal(end);
+                    self.read_answer(end);
                 }
             }
         }
     }
 
-    fn read_proposal(&mut self, end: End) {
-        let Some(question) = self.network_question.take() else {
+    /// Whether the answer that is being written is a call and not for reading.
+    pub(crate) fn is_calling(&self) -> bool {
+        let answer = self.messages.last();
+        answer.is_some_and(|answer| may_be_call(&answer.text))
+            && !evolos_actions::meant(&self.asked).is_empty()
+    }
+
+    fn read_answer(&mut self, end: End) {
+        if !self.is_calling() {
+            return;
+        }
+        let Some(message) = self.messages.last_mut() else {
             return;
         };
-        if end == End::Finished
-            && self.question.is_none()
-            && let Some(answer) = self.messages.last()
-            && let Some(wish) = network::proposal(&answer.text, &question, self.network.as_ref())
-        {
-            if wish == Wish::Use(Addressing::Automatic) {
-                self.question = Some(Question::Network(Addressing::Automatic));
-                self.focus = Some(Action::Cancel);
-            } else {
-                self.wish(wish);
+        message.page = None;
+        let answer = core::mem::take(&mut message.text);
+        if end != End::Finished {
+            return;
+        }
+        match wish::read(&answer, &self.asked, self.network.as_ref()) {
+            // The card that is open was there first.
+            Answer::Call(call) if self.question.is_none() => {
+                message.text = sentence(call);
+                self.request(call, false);
             }
+            _ => message.text = wish::UNUSABLE.into(),
         }
     }
 
@@ -462,6 +490,12 @@ impl App {
             message.text.push_str(text);
             message.page = None;
             message.result = end.map(|end| (end, Speed::default()));
+            if !user
+                && end.is_some()
+                && let Answer::Call(call) = evolos_actions::read(&message.text)
+            {
+                message.text = sentence(call);
+            }
         }
         self.history_open = end.is_none();
     }
@@ -660,7 +694,7 @@ impl App {
             }
             N if shortcut => self.act(Action::NewChat),
             _ => {
-                if let Some(letter) = self.layout.letter(key) {
+                if let Some(letter) = keyboard::letter(self.layout, key) {
                     self.editor.insert(letter);
                 }
             }
@@ -736,14 +770,15 @@ impl App {
                 self.focus = Some(Action::Cancel);
             }
             Action::NewChat | Action::ForgetChat => self.new_chat(),
-            Action::NextLayout => self.layout = self.layout.next(),
-            Action::UseLayout(layout) => self.layout = layout,
+            Action::NextLayout => {
+                let layout = keyboard::next(self.layout);
+                self.request(Call::SetKeyboard(layout), true);
+            }
+            Action::Run(call) => self.run(call),
             Action::Power => {
                 self.question = Some(Question::Power);
                 self.focus = Some(Action::Cancel);
             }
-            Action::ShutDown => self.effects.push(Effect::Manager(ToManager::ShutDown)),
-            Action::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),
             Action::Cancel => {
                 self.question = None;
                 self.focus = None;
@@ -781,16 +816,6 @@ impl App {
                     self.open_panel(Panel::Network);
                 }
             }
-            Action::AutomaticAddress => {
-                self.use_addressing(Addressing::Automatic);
-                self.focus = None;
-            }
-            Action::UseSettings => {
-                if let Some(Question::Network(addressing)) = self.question.take() {
-                    self.use_addressing(addressing);
-                    self.open_panel(Panel::Network);
-                }
-            }
             Action::EndCell(index) => {
                 let request = ToManager::EndCell(index as u8);
                 self.effects.push(Effect::Manager(request));
@@ -814,10 +839,16 @@ impl App {
             self.editor.clear();
             self.act(action);
         } else if let Some(wish) = network::wish(&text) {
-            if wish != Wish::Unclear {
-                self.editor.clear();
+            match wish {
+                Wish::Use(addressing) => {
+                    self.editor.clear();
+                    self.request(Call::SetAddress(addressing), true);
+                }
+                Wish::Unclear => {
+                    let hint = alloc::format!("Write it like this: {}", network::EXAMPLE);
+                    self.hint = Some(hint);
+                }
             }
-            self.wish(wish);
         } else if self.can_send() {
             self.editor.clear();
             self.ask(text.trim().to_string());
@@ -825,12 +856,12 @@ impl App {
     }
 
     fn ask(&mut self, text: String) {
-        self.network_question = network::is_meant(&text).then(|| text.clone());
-        if self.network_question.is_some() {
-            self.ask_model(ModelRequest::Facts {
+        let context = wish::context(&text, self.network.as_ref());
+        for part in context.iter().flat_map(|context| parts(context)) {
+            self.effects.push(Effect::Model(ModelRequest::Facts {
                 chat: self.chat,
-                text: network::facts(self.network.as_ref()),
-            });
+                text: part.to_string(),
+            }));
         }
         let mut rest = parts(&text).peekable();
         while let Some(part) = rest.next() {
@@ -842,6 +873,7 @@ impl App {
             self.effects.push(Effect::Model(request));
         }
         drop(rest);
+        self.asked.clone_from(&text);
         self.say(Author::User, text);
         self.say(Author::Model, String::new());
         self.model = Model::Reading { done: 0, total: 0 };
@@ -849,7 +881,6 @@ impl App {
     }
 
     fn new_chat(&mut self) {
-        self.network_question = None;
         self.messages.clear();
         self.question = None;
         self.focus = None;
@@ -874,7 +905,7 @@ fn command(text: &str) -> Option<Action> {
         "show cells" | "about this pc" => Some(Action::ToggleCells),
         "network" | "show network" => Some(Action::ToggleNetwork),
         "check network" | "check internet" => Some(Action::CheckNetwork),
-        other => wanted_layout(other).map(Action::UseLayout),
+        other => wanted_layout(other).map(|layout| Action::Run(Call::SetKeyboard(layout))),
     }
 }
 
@@ -1170,7 +1201,7 @@ mod tests {
         assert_eq!(app.take_effects(), []);
         click(&mut app, Action::Power);
         assert!(!is_shown(&mut app, Action::NewChat), "the card covers all");
-        click(&mut app, Action::ShutDown);
+        click(&mut app, Action::Run(Call::ShutDown));
         assert_eq!(app.take_effects(), [Effect::Manager(ToManager::ShutDown)]);
     }
 
@@ -1183,7 +1214,11 @@ mod tests {
         assert_eq!(app.layout, Layout::German);
         assert_eq!(app.take_effects(), [], "the model is not asked");
         for text in ["Switch Kezboard to US!", "english keyboard layout, please"] {
-            assert_eq!(command(text), Some(Action::UseLayout(Layout::Us)), "{text}");
+            assert_eq!(
+                command(text),
+                Some(Action::Run(Call::SetKeyboard(Layout::Us))),
+                "{text}"
+            );
         }
         for text in [
             "keyboard",
@@ -1256,11 +1291,15 @@ mod tests {
         assert_eq!(app.panel, None);
     }
 
-    fn facts(chat: u32, app: &App) -> Effect {
-        Effect::Model(ModelRequest::Facts {
-            chat,
-            text: network::facts(app.network.as_ref()),
-        })
+    fn facts(chat: u32, app: &App, question: &str) -> Vec<Effect> {
+        let context = wish::context(question, app.network.as_ref()).unwrap();
+        let facts = |text: &str| {
+            Effect::Model(ModelRequest::Facts {
+                chat,
+                text: text.into(),
+            })
+        };
+        parts(&context).map(facts).collect()
     }
 
     fn enter(app: &mut App, text: &str) {
@@ -1274,6 +1313,8 @@ mod tests {
             other => panic!("{other:?}"),
         }
     }
+
+    const AUTOMATIC: Call = Call::SetAddress(Addressing::Automatic);
 
     fn set(addressing: Addressing) -> Effect {
         Effect::Network(NetworkRequest::Set(addressing))
@@ -1289,7 +1330,7 @@ mod tests {
             "nothing is known"
         );
         app.network(online());
-        assert!(!is_shown(&mut app, Action::AutomaticAddress));
+        assert!(!is_shown(&mut app, Action::Run(AUTOMATIC)));
         click(&mut app, Action::CheckNetwork);
         assert_eq!(app.take_effects(), [Effect::Network(NetworkRequest::Check)]);
         click(&mut app, Action::ToggleCells);
@@ -1308,11 +1349,14 @@ mod tests {
         let mut app = started();
         app.model(ModelEvent::Unavailable("no file".into()));
         enter(&mut app, network::EXAMPLE);
-        assert_eq!(app.question, Some(Question::Network(usual())));
+        assert_eq!(
+            app.question,
+            Some(Question::Call(Call::SetAddress(usual())))
+        );
         press(&mut app, keys::ENTER);
         assert_eq!((app.question, app.take_effects()), (None, vec![]));
         enter(&mut app, network::EXAMPLE);
-        click(&mut app, Action::UseSettings);
+        click(&mut app, Action::Run(Call::SetAddress(usual())));
         assert_eq!(app.take_effects(), [set(usual())]);
         assert_eq!(app.panel, Some(Panel::Network));
 
@@ -1324,7 +1368,7 @@ mod tests {
             ..online()
         };
         app.network(state);
-        click(&mut app, Action::AutomaticAddress);
+        click(&mut app, Action::Run(AUTOMATIC));
         assert_eq!(app.take_effects(), [set(Addressing::Automatic)]);
     }
 
@@ -1339,7 +1383,22 @@ mod tests {
         press(&mut app, keys::BACKSPACE);
         assert!(!app.status().1);
         press(&mut app, keys::ENTER);
-        assert!(matches!(app.question, Some(Question::Network(_))));
+        assert!(matches!(app.question, Some(Question::Call(_))));
+    }
+
+    const ADDRESS: &str = r#"{"name": "set_address", "arguments": {"address": "192.168.1.50/24", "router": "192.168.1.1"}}"#;
+    const DHCP: &str = r#"{"name": "use_automatic_address", "arguments": {}}"#;
+    const GERMAN: &str = r#"{"name": "set_keyboard", "arguments": {"layout": "german"}}"#;
+    const RESTART: &str = r#"{"name": "restart", "arguments": {}}"#;
+
+    /// The user asks and the model answers.
+    fn exchange(app: &mut App, question: &str, answer: &str, end: End) {
+        enter(app, question);
+        app.take_effects();
+        app.model(text(0, answer));
+        app.view();
+        app.model(done(0, end, 90));
+        app.view();
     }
 
     #[test]
@@ -1347,7 +1406,8 @@ mod tests {
         let mut app = started();
         app.network(online());
         enter(&mut app, "Am I online?");
-        let expected = [facts(0, &app), say(0, "Am I online?")];
+        let mut expected = facts(0, &app, "Am I online?");
+        expected.push(say(0, "Am I online?"));
         assert_eq!(app.take_effects(), expected);
         assert_eq!(app.messages[0].text, "Am I online?");
         app.model(text(0, "Yes, you are."));
@@ -1356,36 +1416,86 @@ mod tests {
 
         let ask = "Could you give me the ip 192.168.1.50? The router is 192.168.1.1";
         for (end, asks) in [(End::Stopped, false), (End::Finished, true)] {
-            enter(&mut app, ask);
-            app.model(text(0, network::EXAMPLE));
-            app.model(done(0, end, 80));
+            exchange(&mut app, ask, ADDRESS, end);
             assert_eq!(app.question.is_some(), asks);
         }
-        app.take_effects();
-        assert_eq!(app.question, Some(Question::Network(usual())));
-        click(&mut app, Action::UseSettings);
+        assert_eq!(app.take_effects(), [], "a person has to agree");
+        let call = Call::SetAddress(usual());
+        assert_eq!(app.question, Some(Question::Call(call)));
+        click(&mut app, Action::Run(call));
         assert_eq!(app.take_effects(), [set(usual())]);
+    }
+
+    #[test]
+    fn the_model_uses_actions() {
+        let mut app = started();
+        enter(&mut app, "My keyboard mixes up some letters");
+        app.model(text(0, &GERMAN[..20]));
+        app.view();
+        assert!(app.is_calling(), "nobody has to read this");
+        app.model(text(0, &GERMAN[20..]));
+        app.model(done(0, End::Finished, 90));
+        assert_eq!(app.layout, Layout::German);
+        let answer = &app.messages.last().unwrap().text;
+        assert_eq!(answer, "The keyboard layout is now German.");
+
+        app.take_effects();
+        exchange(&mut app, "Can you reboot?", RESTART, End::Finished);
+        assert_eq!(app.question, Some(Question::Call(Call::Restart)));
+        press(&mut app, keys::ENTER);
+        assert_eq!((app.question, app.take_effects()), (None, vec![]));
+        exchange(&mut app, "Can you reboot?", RESTART, End::Finished);
+        click(&mut app, Action::Run(Call::Restart));
+        assert_eq!(app.take_effects(), [Effect::Manager(ToManager::Restart)]);
     }
 
     #[test]
     fn the_model_decides_nothing() {
         let mut app = started();
         for (ask, answer) in [
-            ("Fix my internet", "set address 10.0.0.5 router 10.0.0.1"),
-            ("Tell me a joke", "set automatic address"),
+            ("Fix my internet", ADDRESS),
+            ("Fix my internet", RESTART),
+            ("Tell me a joke", DHCP),
+            ("Tell me a joke", GERMAN),
+            ("Is my keyboard German?", "Then write: set address 10.0.0.5"),
+            ("Is my keyboard German?", "{\"name\": \"format\"}"),
         ] {
-            enter(&mut app, ask);
-            app.take_effects();
-            app.model(text(0, answer));
-            app.model(done(0, End::Finished, 90));
+            exchange(&mut app, ask, answer, End::Finished);
             assert_eq!((app.question, app.take_effects()), (None, vec![]), "{ask}");
+            assert_eq!(app.layout, Layout::Us);
         }
-        enter(&mut app, "Fix my internet");
-        app.take_effects();
-        app.model(text(0, "set automatic address"));
-        app.model(done(0, End::Finished, 90));
+        exchange(&mut app, "Fix my internet", DHCP, End::Finished);
         assert_eq!(app.take_effects(), [], "a person has to agree");
-        assert_eq!(app.question, Some(Question::Network(Addressing::Automatic)));
+        assert_eq!(app.question, Some(Question::Call(AUTOMATIC)));
+    }
+
+    #[test]
+    fn an_open_card_does_not_change() {
+        let mut app = started();
+        enter(&mut app, "Can you reboot?");
+        app.model(text(0, RESTART));
+        app.act(Action::Power);
+        app.model(done(0, End::Finished, 90));
+        assert_eq!(app.question, Some(Question::Power));
+        assert_eq!(app.messages.last().unwrap().text, wish::UNUSABLE);
+    }
+
+    #[test]
+    fn old_calls_do_not_happen_again() {
+        let mut app = App::new();
+        app.model_connected();
+        for (user, text) in [(true, "My keyboard is German"), (false, GERMAN)] {
+            app.model(ModelEvent::History {
+                user,
+                text: text.into(),
+                last: true,
+                end: End::Finished,
+            });
+        }
+        app.model(ready(0));
+        assert_eq!(app.layout, Layout::Us);
+        assert_eq!(app.messages[1].text, "The keyboard layout is now German.");
+        assert_eq!((app.question, app.take_effects()), (None, vec![]));
     }
 
     #[test]
@@ -1470,7 +1580,8 @@ mod tests {
                 None,
                 Some(Question::Power),
                 Some(Question::NewChat),
-                Some(Question::Network(usual())),
+                Some(Question::Call(Call::SetAddress(usual()))),
+                Some(Question::Call(Call::Restart)),
             ] {
                 app.question = question;
                 for panel in [None, Some(Panel::Cells(99)), Some(Panel::Network)] {

@@ -110,6 +110,31 @@ fn main() {
         },
     });
     save(&mut app, &folder, "answer", (1280, 800));
+    for (order, call) in [
+        (
+            "I have a German keyboard",
+            r#"{"name": "set_keyboard", "arguments": {"layout": "german"}}"#,
+        ),
+        ("Please reboot", r#"{"name": "restart"}"#),
+    ] {
+        for letter in order.chars() {
+            app.write(letter);
+        }
+        app.act(Action::Send);
+        let text = call.into();
+        app.model(ModelEvent::Text { chat, text });
+        app.model(ModelEvent::Done {
+            chat,
+            end: End::Finished,
+            left: 80,
+            speed: Speed {
+                tokens: 13,
+                milliseconds: 1_300,
+            },
+        });
+    }
+    save(&mut app, &folder, "actions", (1280, 800));
+    app.act(Action::Cancel);
     app.act(Action::ToggleCells);
     save(&mut app, &folder, "cells", (1920, 1080));
     app.act(Action::SelectCell(6));

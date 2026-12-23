@@ -9,3 +9,4 @@ pub mod editor;
 pub mod keyboard;
 pub mod network;
 mod view;
+pub mod wish;

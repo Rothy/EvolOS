@@ -6,6 +6,7 @@ use alloc::{
     vec,
     vec::Vec,
 };
+use evolos_actions::{Call, Layout};
 use evolos_protocol::{Addressing, CellInfo, CellState, End, Speed};
 
 use evolos_elements::{
@@ -23,6 +24,7 @@ use crate::{
     app::{Action, App, Author, Message, Model, Panel, Question, STARTERS},
     editor::cursor_line,
     network::{self, Mood},
+    wish::layout_name,
 };
 
 type Scene<'a> = AnyScene<'a, Action>;
@@ -114,9 +116,9 @@ impl App {
         scene.text(place, BODY, Face::Bold, TEXT, "EvolOS");
 
         let layout = if whole.width < 700 {
-            self.layout.name().to_string()
+            layout_name(self.layout).to_string()
         } else {
-            format!("Keyboard: {}", self.layout.name())
+            format!("Keyboard: {}", layout_name(self.layout))
         };
         let (network, color) = match &self.network {
             None => ("Network", MUTED),
@@ -204,6 +206,7 @@ impl App {
         let bubble_limit = (area.width * 4 / 5 - 2 * BUBBLE_X).max(1);
         let last = self.messages.len() - 1;
         let answering = self.is_answering();
+        let calling = answering && self.is_calling();
         let mut heights = Vec::with_capacity(self.messages.len());
         for (index, message) in self.messages.iter_mut().enumerate() {
             let limit = match message.author {
@@ -213,6 +216,7 @@ impl App {
             let current = matches!(message.page, Some((width, _)) if width == limit);
             if !current {
                 let page = match message.author {
+                    Author::Model if index == last && calling => rich(scene.fonts, "", limit),
                     Author::Model => rich(scene.fonts, &message.text, limit),
                     Author::User => plain(scene.fonts, &message.text, BODY, Face::Regular, limit),
                     Author::Notice => {
@@ -225,7 +229,13 @@ impl App {
             if message.author == Author::User {
                 height += 2 * BUBBLE_Y;
             }
-            if footnote(message, index == last && answering, &self.model).is_some() {
+            if footnote(
+                message,
+                (index == last && answering).then_some(&self.model),
+                calling,
+            )
+            .is_some()
+            {
                 height += SMALL.1 + 8;
             }
             heights.push(height);
@@ -259,7 +269,11 @@ impl App {
                 Author::Model => scene.page(page, (area.x, y), TEXT),
                 Author::Notice => scene.page(page, (area.x, y), AMBER),
             }
-            if let Some(note) = footnote(message, index == last && answering, &self.model) {
+            if let Some(note) = footnote(
+                message,
+                (index == last && answering).then_some(&self.model),
+                calling,
+            ) {
                 let place = (area.x, y + height - SMALL.1);
                 scene.text(place, SMALL, Face::Regular, MUTED, &note);
             }
@@ -428,7 +442,12 @@ impl App {
             if !state.automatic {
                 let place = (left + check + 10, y);
                 let label = "Automatic address";
-                scene.button(place, Action::AutomaticAddress, label, Look::Outlined);
+                scene.button(
+                    place,
+                    Action::Run(Call::SetAddress(Addressing::Automatic)),
+                    label,
+                    Look::Outlined,
+                );
             }
             y += BUTTON + 18;
         }
@@ -520,11 +539,11 @@ fn draw_question(scene: &mut Scene, whole: Rect, question: Question) {
     scene.fill(whole, 0, VEIL);
     let width = 440.min(whole.width - 2 * MARGIN).max(1);
     let facts = match question {
-        Question::Network(Addressing::Fixed {
+        Question::Call(Call::SetAddress(Addressing::Fixed {
             address,
             router,
             names,
-        }) => {
+        })) => {
             let text =
                 |ip: Option<core::net::Ipv4Addr>| ip.map_or("none".into(), |ip| ip.to_string());
             vec![
@@ -546,32 +565,45 @@ fn draw_question(scene: &mut Scene, whole: Rect, question: Question) {
     scene.outline(card, 16, LINE, 1);
     let left = card.x + 24;
     let cancel = (Action::Cancel, "Cancel", Look::Outlined);
-    let mut text = "The conversation is not saved.";
-    let (title, buttons) = match question {
+    let forgets = "The conversation is not saved.";
+    let restart = (Action::Run(Call::Restart), "Restart");
+    let shut_down = (Action::Run(Call::ShutDown), "Shut down", Look::Strong);
+    let (title, text, buttons) = match question {
         Question::Power => (
             "Shut down or restart?",
-            vec![
-                (Action::ShutDown, "Shut down", Look::Strong),
-                (Action::Restart, "Restart", Look::Outlined),
-                cancel,
-            ],
+            forgets,
+            vec![shut_down, (restart.0, restart.1, Look::Outlined), cancel],
         ),
         Question::NewChat => (
             "Start a new chat?",
+            forgets,
             vec![(Action::ForgetChat, "New chat", Look::Strong), cancel],
         ),
-        Question::Network(addressing) => {
-            text = match addressing {
-                Addressing::Automatic => "Your network then assigns it.",
-                Addressing::Fixed { .. } => "",
+        Question::Call(call) => {
+            let use_it = (Action::Run(call), "Use it", Look::Strong);
+            let (title, text, button) = match call {
+                Call::Restart => (
+                    "Restart this PC?",
+                    forgets,
+                    (restart.0, restart.1, Look::Strong),
+                ),
+                Call::ShutDown => ("Shut down this PC?", forgets, shut_down),
+                Call::SetAddress(Addressing::Automatic) => (
+                    "Use an automatic address?",
+                    "Your network then assigns it.",
+                    use_it,
+                ),
+                Call::SetAddress(_) => ("Use this address?", "", use_it),
+                Call::SetKeyboard(layout) => (
+                    "Switch the keyboard?",
+                    match layout {
+                        Layout::Us => "The layout becomes US.",
+                        Layout::German => "The layout becomes German.",
+                    },
+                    use_it,
+                ),
             };
-            (
-                match addressing {
-                    Addressing::Automatic => "Use an automatic address?",
-                    Addressing::Fixed { .. } => "Use this address?",
-                },
-                vec![(Action::UseSettings, "Use it", Look::Strong), cancel],
-            )
+            (title, text, vec![button, cancel])
         }
     };
     let place = (left, card.y + 20);
@@ -596,18 +628,23 @@ fn draw_question(scene: &mut Scene, whole: Rect, question: Question) {
 }
 
 /// The small line below an answer.
-fn footnote(message: &Message, waiting: bool, model: &Model) -> Option<String> {
+fn footnote(message: &Message, answering: Option<&Model>, calling: bool) -> Option<String> {
     if message.author != Author::Model {
         return None;
     }
-    if waiting && message.text.is_empty() {
-        return Some(match model {
-            Model::Reading { done, total } if *total > 0 => {
-                let percent = u64::from(*done) * 100 / u64::from(*total);
-                format!("Reading your message, {} percent", percent.min(100))
-            }
-            _ => "Reading your message".into(),
-        });
+    if let Some(model) = answering {
+        if calling {
+            return Some("Working on it".into());
+        }
+        if message.text.is_empty() {
+            return Some(match model {
+                Model::Reading { done, total } if *total > 0 => {
+                    let percent = u64::from(*done) * 100 / u64::from(*total);
+                    format!("Reading your message, {} percent", percent.min(100))
+                }
+                _ => "Reading your message".into(),
+            });
+        }
     }
     let (end, speed) = message.result?;
     let mut parts = vec![];

@@ -35,6 +35,7 @@ PINK = b"\xf2\x87\x9b"
 RAISED = b"\x18\x30\x2d"
 
 LIST = ["- one", "\n- two", "\n- three"]
+SHUT_DOWN = ['{"name": "shut_down"}']
 ENDLESS = ["Again", " and again,", " and on,"]
 
 # In the order of the panel. The manager does not show itself.
@@ -231,6 +232,18 @@ def crash_while_answering(guest: Guest, person: Person) -> None:
     person.wait("another answer", lambda now: now.answer_lines() > lines)
 
 
+def model_acts(guest: Guest, person: Person) -> None:
+    guest.expect("model ready", BOOT_TIMEOUT)
+    person.ask("Who are you?")
+    person.wait("an answer", lambda now: now.answer_lines() == 1)
+    assert not person.look().shows_question()
+    person.ask("Turn it off now")
+    person.wait("the question", Picture.shows_question)
+    person.press("right")
+    guest.key("ret")
+    guest.expect_power_off(REPLY_TIMEOUT)
+
+
 def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> None:
     log = guest.expect("[network] Online", BOOT_TIMEOUT)
     assert network.targets == {("255.255.255.255", 67), (ROUTER, 53), (ANSWER, 443)}
@@ -300,6 +313,12 @@ SCENES = [
         talking,
         {"answer": LIST},
         ("-device", "usb-kbd", "-device", "usb-mouse"),
+    ),
+    (
+        "lets the model switch off only if a person asks and agrees",
+        model_acts,
+        {"answer": SHUT_DOWN},
+        (),
     ),
     (
         "goes on after a crash of the model in the middle of an answer",

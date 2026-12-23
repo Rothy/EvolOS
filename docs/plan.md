@@ -154,6 +154,7 @@ A cell is the basic unit of execution, isolation and rights.
 
 - EvolOS is an **MCP host/client** that can integrate local and remote MCP servers. MCP is a tool and context protocol, not a driver ABI and not a package format.
 - Available MCPs can provide, for example, files, Git, databases, shell, browser, NAS, Azure, automation and store functions.
+- Settings of EvolOS itself are described in the same form, so one bridge can offer them to programs outside: [ADR 0013](adr/0013-one-list-of-actions.md).
 - Local and remote transports according to the supported MCP specification; versions and security requirements are negotiated explicitly.
 - Explicit permissions, provenance, sandboxing, runtime limits, audit and, where necessary, user confirmation for each MCP.
 - Treat untrusted tool output as data, not as instructions; protection against prompt injection and controls against data leaks.
@@ -420,7 +421,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 
 ### Next work packages
 
-1. A first ability with a contract and its own cell, to try out the central idea. The model may request it, for example to switch the keyboard, and fixed rules decide whether it happens.
+1. A first ability with a contract and its own cell, to try out the central idea. It describes itself like the [actions](adr/0013-one-list-of-actions.md) that the model can already ask for.
 2. A model in the home network: a service that opens connections for other cells, with rules for each cell. The first network driver and the diagnosis exist, see [ADR 0008](adr/0008-network-explains-itself.md).
 3. Reports from real PCs for the driver of [Intel network cards](../drivers/net/e1000e/driver.toml), then drivers for more cards, chosen by what hardware reports show.
 4. The list of devices in this PC, readable with a command in the chat. It shows which drivers are missing.

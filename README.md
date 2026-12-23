@@ -60,6 +60,7 @@ Your data belongs to you, not to a device or a vendor. Devices only keep an encr
 | Drivers for screen, USB keyboard and mouse, each in its own cell | Works on a real PC, even when plugged in while running |
 | Driver for PS/2 keyboards | Works in QEMU |
 | Chat with an AI model on the device, without a network | Works on a real PC, about 12 tokens per second |
+| Ask the AI to change the keyboard layout or the address, restart or switch off | Works in QEMU |
 | A crashed cell starts again while the others go on | Works in QEMU |
 | AI in sizes from XS to XL, chosen for your hardware | Planned |
 | Network that finds its address, checks the way into the internet and says what is wrong | Works on a real PC, faults tested in QEMU |

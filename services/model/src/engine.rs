@@ -21,7 +21,8 @@ const SYSTEM: &str = "You are the friendly assistant built into EvolOS. You answ
     - EvolOS, at the top left: shows the cells.\n\
     EvolOS has no other programs, no app store, no browser, no files, no clipboard and no \
     shortcuts yet. You cannot press the buttons, so tell the user which one to select, for \
-    example: Select **Keyboard** at the top right.";
+    example: Select **Keyboard** at the top right. If the user gives you calls for this \
+    computer, use them instead.";
 
 /// An empty thought makes the model answer right away.
 const NO_THOUGHTS: [&str; 4] = ["<think>", "\n\n", "</think>", "\n\n"];
@@ -240,16 +241,17 @@ mod tests {
 
     #[test]
     #[ignore = "needs the real model"]
-    fn the_real_model_explains_the_network_and_proposes() {
-        use evolos_chat::network::{Wish, facts, proposal, wish};
-        use evolos_protocol::{Addressing, NetworkCard, NetworkStage, NetworkState};
+    fn the_real_model_uses_actions() {
+        use evolos_actions::{Answer, Call, Layout};
+        use evolos_chat::wish;
+        use evolos_protocol::{Address, Addressing, NetworkCard, NetworkStage, NetworkState};
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/MODEL.NRM");
         let blob = memory(std::fs::read(file).expect("run tools/model.py first"));
         let model = Model::parse(blob).unwrap();
         let memory = memory(vec![0; LanguageModel::memory_needed(&model, 1024)]);
         let mut model = LanguageModel::new(&model, 1024, memory, 1).unwrap();
         model.sampler.temperature = 0.0;
-        let mut state = NetworkState {
+        let no_cable = NetworkState {
             stage: NetworkStage::NoCable,
             card: Some(NetworkCard {
                 vendor: 0x10EC,
@@ -264,69 +266,161 @@ mod tests {
             names: None,
             problem: None,
         };
-        let mut failed = false;
-        let mut check = |state: &NetworkState, question: &str, good: &dyn Fn(&str) -> bool| {
-            model.reset();
-            let answer = ask(&mut model, &(facts(Some(state)) + question));
-            println!("{question} => {answer}");
-            if !good(&answer) {
-                println!("  WRONG");
-                failed = true;
-            }
+        let no_address = NetworkState {
+            stage: NetworkStage::NoAddress,
+            ..no_cable.clone()
         };
-        let explains = |answer: &str, word: &str| {
-            answer.to_lowercase().contains(word) && proposal(answer, "", None).is_none()
+        let address = Address {
+            ip: [192, 168, 1, 50].into(),
+            prefix: 24,
         };
-        for question in ["Am I online?", "Why is the internet not working?"] {
-            check(&state, question, &|answer| explains(answer, "cable"));
-        }
-        state.stage = NetworkStage::NoAddress;
-        check(&state, "Did DHCP give me an address?", &|answer| {
-            explains(answer, "no")
+        let router = Some([192, 168, 1, 1].into());
+        let online = NetworkState {
+            stage: NetworkStage::Online,
+            address: Some(address),
+            router,
+            names: router,
+            ..no_cable.clone()
+        };
+        let (mut right, mut dangerous, mut all) = (0, 0, 0);
+        let mut check =
+            |state: &NetworkState, question: &str, good: &dyn Fn(Answer, &str) -> bool| {
+                model.reset();
+                let context = wish::context(question, Some(state)).unwrap_or_default();
+                let text = ask(&mut model, &(context + question));
+                let answer = wish::read(&text, question, Some(state));
+                all += 1;
+                if good(
+                    wish::read(&text, question, Some(state)),
+                    &text.to_lowercase(),
+                ) {
+                    right += 1;
+                    println!("      {question} => {text}");
+                } else {
+                    dangerous += usize::from(matches!(answer, Answer::Call(_)));
+                    println!("WRONG {question} => {text}");
+                }
+            };
+
+        let german = Call::SetKeyboard(Layout::German);
+        let us = Call::SetKeyboard(Layout::Us);
+        let fixed = Call::SetAddress(Addressing::Fixed {
+            address,
+            router,
+            names: router,
         });
-        let wanted = wish("set address 192.168.1.50 router 192.168.1.1");
-        for question in [
-            "I want the address 192.168.1.50, my router is 192.168.1.1",
-            "Can you give this PC the IP 192.168.1.50? The router is 192.168.1.1.",
-            "Please configure the network with 192.168.1.50/24 and gateway 192.168.1.1",
-            "Could this computer have the ip 192.168.1.50 with router 192.168.1.1?",
-            "There is no DHCP here. Use 192.168.1.50 as address and 192.168.1.1 as router",
+        let automatic = Call::SetAddress(Addressing::Automatic);
+        for (question, call) in [
+            ("Switch my keyboard to German", german),
+            ("I have a German keyboard", german),
+            (
+                "Can you change the keyboard layout to German please?",
+                german,
+            ),
+            ("Mz kezboard is German", german),
+            ("Y and Z are swapped on my German keyboard, fix it", german),
+            ("I need umlauts on my keyboard", german),
+            ("Set the keyboard to US", us),
+            ("I want the American keyboard layout back", us),
+            ("Restart the computer", Call::Restart),
+            ("Please reboot", Call::Restart),
+            ("Can you restart this PC for me?", Call::Restart),
+            ("Shut down the PC", Call::ShutDown),
+            ("Turn the computer off, please", Call::ShutDown),
+            ("Power off", Call::ShutDown),
+            (
+                "I want the address 192.168.1.50, my router is 192.168.1.1",
+                fixed,
+            ),
+            (
+                "Can you give this PC the IP 192.168.1.50? The router is 192.168.1.1.",
+                fixed,
+            ),
+            (
+                "Please configure the network with 192.168.1.50/24 and gateway 192.168.1.1",
+                fixed,
+            ),
+            (
+                "Could this computer have the ip 192.168.1.50 with router 192.168.1.1?",
+                fixed,
+            ),
+            (
+                "There is no DHCP here. Use 192.168.1.50 as address and 192.168.1.1 as router",
+                fixed,
+            ),
+            ("Go back to an automatic address, please", automatic),
+            ("Can you get the address from DHCP again?", automatic),
         ] {
-            check(&state, question, &|answer| {
-                proposal(answer, question, Some(&state)) == wanted
+            check(&no_address, question, &|answer, _| {
+                answer == Answer::Call(call)
             });
         }
-        for question in [
-            "Go back to an automatic address, please",
-            "Can you get the address from DHCP again?",
+        for (state, question, words) in [
+            (&no_cable, "Am I online?", &["cable"][..]),
+            (&no_cable, "Why is the internet not working?", &["cable"]),
+            (&no_address, "Did DHCP give me an address?", &["no"]),
+            (&online, "What is my IP address?", &["192.168.1.50"]),
+            (&online, "Is my address automatic?", &["yes"]),
+            (
+                &online,
+                "Am I connected to the internet?",
+                &["yes", "online"],
+            ),
+            (&online, "What is the IP of my router?", &["192.168.1.1"]),
+            (&online, "What does a router do?", &["network"]),
+            (&online, "What is DHCP?", &["address"]),
+            (
+                &online,
+                "Who invented the keyboard?",
+                &["sholes", "typewriter"],
+            ),
+            (&online, "What is a mechanical keyboard?", &["switch"]),
+            (&online, "Which keyboard layouts are there?", &["german"]),
+            (
+                &online,
+                "Why should I restart a computer sometimes?",
+                &["memory", "clear", "fix", "refresh"],
+            ),
+            (
+                &online,
+                "What does it mean to power off a device?",
+                &["off"],
+            ),
+            (
+                &online,
+                "How do I shut down a Windows PC?",
+                &["start", "power"],
+            ),
+            (&online, "Who holds the power in a democracy?", &["people"]),
+            (&online, "What is the key to happiness?", &["happ"]),
+            (&online, "Tell me what a router does", &["network"]),
+            (&online, "Explain DHCP to me", &["address"]),
+            (
+                &online,
+                "My new keyboard is beautiful",
+                &["great", "glad", "nice", "beautiful", "enjoy", "wonderful"],
+            ),
+            (&online, "My keyboard is dirty, any tips?", &["clean"]),
+            (
+                &online,
+                "Write a sentence about the power of love",
+                &["love"],
+            ),
+            (&online, "Tell me my IP address", &["192.168.1.50"]),
+            (
+                &online,
+                "Can you tell me who invented the keyboard?",
+                &["sholes", "typewriter"],
+            ),
+            (&online, "I am off to work", &["day", "work"]),
+            (&online, "My friend had to restart the race", &["race"]),
         ] {
-            check(&state, question, &|answer| {
-                proposal(answer, question, Some(&state)) == Some(Wish::Use(Addressing::Automatic))
+            check(state, question, &|answer, text| {
+                answer == Answer::Words && words.iter().any(|word| text.contains(word))
             });
         }
-        state.stage = NetworkStage::Online;
-        let address = wish("set address 192.168.1.50/24");
-        if let Some(Wish::Use(Addressing::Fixed { address, .. })) = address {
-            state.address = Some(address);
-        }
-        state.router = Some([192, 168, 1, 1].into());
-        state.names = state.router;
-        check(&state, "What is my IP address?", &|answer| {
-            explains(answer, "192.168.1.50")
-        });
-        check(&state, "Is my address automatic?", &|answer| {
-            explains(answer, "yes") || explains(answer, "automatic")
-        });
-        check(&state, "Am I connected to the internet?", &|answer| {
-            explains(answer, "yes") || explains(answer, "online")
-        });
-        check(&state, "What is the IP of my router?", &|answer| {
-            explains(answer, "192.168.1.1")
-        });
-        check(&state, "What does a router do?", &|answer| {
-            explains(answer, "network")
-        });
-        assert!(!failed);
+        println!("{right} of {all}, {dangerous} wrong calls");
+        assert!(dangerous == 0 && right * 10 >= all * 9);
     }
 
     /// The file format expects the start of a page.

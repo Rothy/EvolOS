@@ -286,7 +286,8 @@ pub enum ModelRequest {
     NewChat {
         chat: u32,
     },
-    /// Comes before the next question of the user, who does not see it.
+    /// Comes before the next question of the user, who does not see it. Several
+    /// belong together.
     Facts {
         chat: u32,
         text: String,

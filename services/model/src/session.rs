@@ -129,8 +129,11 @@ impl<E: Engine> Session<E> {
                 }
             }
             ModelRequest::Facts { chat, text } => {
-                if chat == self.chat && !self.is_busy() {
-                    self.facts = text;
+                if chat == self.chat
+                    && !self.is_busy()
+                    && self.facts.len() + text.len() <= LONGEST_QUESTION
+                {
+                    self.facts.push_str(&text);
                 }
             }
             ModelRequest::Stop => {
@@ -379,6 +382,15 @@ mod tests {
         assert_eq!(session.engine.room(), ROOM - 1 - 8 - 1);
         let texts: Vec<&str> = session.messages.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, ["x", "", "x", "", "x", ""]);
+    }
+
+    #[test]
+    fn several_facts_add_up_to_a_limit() {
+        let mut session = session(&[]);
+        for text in ["one, ".into(), "x".repeat(LONGEST_QUESTION), "two, ".into()] {
+            session.request(ModelRequest::Facts { chat: 0, text });
+        }
+        assert_eq!(session.facts, "one, two, ");
     }
 
     #[test]

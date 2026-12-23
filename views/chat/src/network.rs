@@ -1,4 +1,4 @@
-//! Says in words how the network is doing, and understands wishes about it.
+//! Says in words how the network is doing, and understands settings for it.
 
 use alloc::{
     format,
@@ -6,12 +6,10 @@ use alloc::{
     vec::Vec,
 };
 use core::net::Ipv4Addr;
+use evolos_actions::USUAL_PREFIX;
 use evolos_protocol::{Address, Addressing, NetworkCard, NetworkStage, NetworkState};
 
 pub const EXAMPLE: &str = "set address 192.168.1.50/24 router 192.168.1.1";
-
-/// What nearly every home network uses.
-const USUAL_PREFIX: u8 = 24;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wish {
@@ -167,7 +165,12 @@ pub fn is_meant(question: &str) -> bool {
         "network", "networks", "internet", "online", "offline", "wifi", "wi-fi", "wlan", "lan",
         "router", "gateway", "dhcp", "dns", "ip", "ethernet",
     ];
-    words(question).any(|word| TOPICS.contains(&word.as_str()) || ip(&word).is_some())
+    let words: Vec<String> = words(question).collect();
+    words
+        .iter()
+        .any(|word| TOPICS.contains(&word.as_str()) || ip(word).is_some())
+        // Alone, it is also what you do with a judge or a problem.
+        || words.windows(2).any(|pair| pair == ["my", "address"])
 }
 
 /// What the model needs to answer a question about the network.
@@ -185,11 +188,7 @@ pub fn facts(state: Option<&NetworkState>) -> String {
             }
         }
     }
-    facts += "Answer in one or two short sentences and only from these facts.\n\
-              You can change the address. If I ask you to use, give or set one, do not explain. \
-              Answer only with this line and my own numbers: set address ADDRESS router ROUTER\n\
-              If I want DHCP or an automatic address, do not explain. Answer only: set automatic address\n\
-              My question: ";
+    facts += "Answer in one or two short sentences and only from these facts.\n";
     facts
 }
 
@@ -277,17 +276,21 @@ fn settings(words: &[&str]) -> Option<Addressing> {
     })
 }
 
-/// Finds a wish in the answer of the model. It may only use addresses that the
-/// question or the network already contains, because models invent some.
-pub fn proposal(answer: &str, question: &str, state: Option<&NetworkState>) -> Option<Wish> {
-    let wish = answer.lines().find_map(wish)?;
-    let Wish::Use(Addressing::Fixed {
+/// Models invent addresses. Leaves out an invented name server, because the
+/// router usually is one, and refuses everything else that neither the question
+/// nor the network contains.
+pub fn without_inventions(
+    addressing: Addressing,
+    question: &str,
+    state: Option<&NetworkState>,
+) -> Option<Addressing> {
+    let Addressing::Fixed {
         address,
         router,
         names,
-    }) = wish
+    } = addressing
     else {
-        return Some(wish);
+        return Some(addressing);
     };
     let mut known: Vec<Ipv4Addr> = words(question).filter_map(|word| ip(&word)).collect();
     if let Some(state) = state {
@@ -295,9 +298,12 @@ pub fn proposal(answer: &str, question: &str, state: Option<&NetworkState>) -> O
         known.extend(state.router);
         known.extend(state.names);
     }
-    let used = [Some(address.ip), router, names];
-    let all_known = used.iter().flatten().all(|ip| known.contains(ip));
-    Some(if all_known { wish } else { Wish::Unclear })
+    let is_known = |ip: &Ipv4Addr| known.contains(ip);
+    (is_known(&address.ip) && router.as_ref().is_none_or(is_known)).then(|| Addressing::Fixed {
+        address,
+        router,
+        names: names.filter(is_known).or(router),
+    })
 }
 
 #[cfg(test)]
@@ -406,26 +412,24 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_model_cannot_invent_addresses() {
-        let question = "Could I have the address 192.168.1.50, the router is 192.168.1.1";
-        let good = fixed(OWN, 24, Some(ROUTER), Some(ROUTER));
-        let state = online();
-        assert_eq!(proposal(EXAMPLE, question, None), Some(good));
-        let wrapped = format!("Here it is:\n**{EXAMPLE}**\nDone.");
-        assert_eq!(proposal(&wrapped, question, None), Some(good));
-        assert_eq!(
-            proposal(EXAMPLE, "Keep my address", Some(&state)),
-            Some(good)
-        );
-        for question in ["Fix my network", "Use 192.168.1.50", "Use 192.168.1.5"] {
-            let answer = proposal(EXAMPLE, question, None);
-            assert_eq!(answer, Some(Wish::Unclear), "{question}");
+    fn invented_addresses_are_recognized() {
+        let addressing = |names| match fixed(OWN, 24, Some(ROUTER), Some(names)) {
+            Wish::Use(addressing) => addressing,
+            Wish::Unclear => unreachable!(),
+        };
+        let wanted = addressing(ROUTER);
+        let question = "Could I have the address 192.168.1.50/24, the router is 192.168.1.1";
+        for (question, state) in [(question, None), ("Keep my address", Some(&online()))] {
+            let read = without_inventions(wanted, question, state);
+            assert_eq!(read, Some(wanted));
+            let invented = addressing([8, 8, 8, 8]);
+            assert_eq!(without_inventions(invented, question, state), Some(wanted));
         }
-        assert_eq!(proposal("You are online.", question, Some(&state)), None);
-        assert_eq!(
-            proposal("set automatic address", "", None),
-            Some(Wish::Use(Addressing::Automatic))
-        );
+        let automatic = Addressing::Automatic;
+        assert_eq!(without_inventions(automatic, "", None), Some(automatic));
+        for question in ["Fix my network", "Use 192.168.1.50", "Use 192.168.1.5"] {
+            assert_eq!(without_inventions(wanted, question, None), None);
+        }
     }
 
     #[test]
@@ -435,10 +439,16 @@ pub(crate) mod tests {
             "Why is there no internet",
             "What is my IP?",
             "I want 192.168.1.50/24",
+            "Is my address automatic?",
         ] {
             assert!(is_meant(text), "{text}");
         }
-        for text in ["Tell me a story", "What is a ship?", "Version 1.2.3"] {
+        for text in [
+            "Tell me a story",
+            "What is a ship?",
+            "Version 1.2.3",
+            "How do I address a judge?",
+        ] {
             assert!(!is_meant(text), "{text}");
         }
     }

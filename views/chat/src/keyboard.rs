@@ -1,13 +1,7 @@
 //! Which letter a key writes.
 
+use evolos_actions::Layout;
 use evolos_protocol::{Key, keys};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Layout {
-    #[default]
-    Us,
-    German,
-}
 
 /// Keys whose letters need no table: usage of the first one, then the letters
 /// alone, with Shift and with the right Alt key.
@@ -40,56 +34,47 @@ const GERMAN: &[Row] = &[
 
 const KEYPAD: Row = (0x54, "/*-+\n1234567890", "/*-+\n1234567890", "");
 
-impl Layout {
-    pub fn name(self) -> &'static str {
-        match self {
-            Layout::Us => "US",
-            Layout::German => "German",
-        }
+pub fn next(layout: Layout) -> Layout {
+    match layout {
+        Layout::Us => Layout::German,
+        Layout::German => Layout::Us,
     }
+}
 
-    pub fn next(self) -> Self {
-        match self {
-            Layout::Us => Layout::German,
-            Layout::German => Layout::Us,
-        }
+pub fn letter(layout: Layout, key: Key) -> Option<char> {
+    const DECIMAL_KEY: u8 = 0x63;
+    // Control and the left Alt key together mean the right one on Windows.
+    let third = key.alt_graph || key.control && key.alt;
+    if (key.control || key.alt) && !third {
+        return None;
     }
-
-    pub fn letter(self, key: Key) -> Option<char> {
-        const DECIMAL_KEY: u8 = 0x63;
-        // Control and the left Alt key together mean the right one on Windows.
-        let third = key.alt_graph || key.control && key.alt;
-        if (key.control || key.alt) && !third {
-            return None;
-        }
-        if key.usage == keys::SPACE {
-            return Some(' ');
-        }
-        let (rows, decimal) = match self {
-            Layout::Us => (US, '.'),
-            Layout::German => (GERMAN, ','),
-        };
-        if key.usage == DECIMAL_KEY {
-            return Some(decimal);
-        }
-        rows.iter().chain([&KEYPAD]).find_map(|row| {
-            let (first, plain, shifted, alternative) = *row;
-            let index = usize::from(key.usage.checked_sub(first)?);
-            if third && !alternative.is_empty() {
-                return alternative
-                    .chars()
-                    .nth(index)
-                    .filter(|&letter| letter != ' ');
-            }
-            let letter = plain.chars().nth(index)?;
-            let caps_lock = key.caps_lock && letter.is_alphabetic() && letter != 'ß';
-            if key.shift != caps_lock {
-                shifted.chars().nth(index)
-            } else {
-                Some(letter)
-            }
-        })
+    if key.usage == keys::SPACE {
+        return Some(' ');
     }
+    let (rows, decimal) = match layout {
+        Layout::Us => (US, '.'),
+        Layout::German => (GERMAN, ','),
+    };
+    if key.usage == DECIMAL_KEY {
+        return Some(decimal);
+    }
+    rows.iter().chain([&KEYPAD]).find_map(|row| {
+        let (first, plain, shifted, alternative) = *row;
+        let index = usize::from(key.usage.checked_sub(first)?);
+        if third && !alternative.is_empty() {
+            return alternative
+                .chars()
+                .nth(index)
+                .filter(|&letter| letter != ' ');
+        }
+        let letter = plain.chars().nth(index)?;
+        let caps_lock = key.caps_lock && letter.is_alphabetic() && letter != 'ß';
+        if key.shift != caps_lock {
+            shifted.chars().nth(index)
+        } else {
+            Some(letter)
+        }
+    })
 }
 
 #[cfg(test)]
@@ -100,7 +85,7 @@ mod tests {
     fn write(layout: Layout, usages: &[u8], key: Key) -> String {
         usages
             .iter()
-            .filter_map(|&usage| layout.letter(Key { usage, ..key }))
+            .filter_map(|&usage| letter(layout, Key { usage, ..key }))
             .collect()
     }
 

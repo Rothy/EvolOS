@@ -1,0 +1,12 @@
+[package]
+name = "evolos-actions"
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "What a person, a program or a model may ask EvolOS to do"
+
+[dependencies]
+evolos-protocol = { path = "../protocol" }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1.0", default-features = false, features = ["alloc"] }

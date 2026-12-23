@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" role="img" aria-labelledby="t d" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title id="t">Your data and your choice of AI</title>
+  <desc id="d">A PC, an old laptop and a Raspberry Pi keep only an encrypted cache. They connect to main storage chosen by the user and to an AI model on the device, in the home network or, only with approval, in the cloud.</desc>
+  <rect width="960" height="340" rx="16" fill="#0f172a"/>
+
+  <g text-anchor="middle" font-size="17">
+    <text x="480" y="46" fill="#e2e8f0" font-size="20" font-weight="600">Your devices are replaceable</text>
+    <g fill="#1e293b" stroke="#64748b" stroke-width="2">
+      <rect x="350" y="72" width="260" height="66" rx="12"/>
+      <rect x="350" y="152" width="260" height="66" rx="12"/>
+      <rect x="350" y="232" width="260" height="66" rx="12"/>
+    </g>
+    <g fill="#e2e8f0" font-weight="600">
+      <text x="480" y="100">PC</text>
+      <text x="480" y="180">Old laptop</text>
+      <text x="480" y="260">Raspberry Pi</text>
+    </g>
+    <g fill="#94a3b8" font-size="15">
+      <text x="480" y="123">encrypted cache only</text>
+      <text x="480" y="203">encrypted cache only</text>
+      <text x="480" y="283">encrypted cache only</text>
+    </g>
+
+    <g stroke="#5eead4" stroke-width="2.5">
+      <line x1="262" y1="185" x2="348" y2="105"/>
+      <line x1="262" y1="185" x2="348" y2="185"/>
+      <line x1="262" y1="185" x2="348" y2="265"/>
+    </g>
+    <rect x="40" y="120" width="222" height="130" rx="14" fill="#115e59" stroke="#5eead4" stroke-width="2"/>
+    <text x="151" y="162" fill="#f0fdfa" font-size="20" font-weight="700">Your data</text>
+    <text x="151" y="192" fill="#99f6e4" font-size="16">NAS, own server,</text>
+    <text x="151" y="214" fill="#99f6e4" font-size="16">cloud or one device</text>
+
+    <g stroke="#a5b4fc" stroke-width="2.5">
+      <line x1="698" y1="185" x2="612" y2="105"/>
+      <line x1="698" y1="185" x2="612" y2="185"/>
+      <line x1="698" y1="185" x2="612" y2="265"/>
+    </g>
+    <rect x="698" y="105" width="222" height="160" rx="14" fill="#312e81" stroke="#a5b4fc" stroke-width="2"/>
+    <text x="809" y="145" fill="#eef2ff" font-size="20" font-weight="700">Your AI model</text>
+    <text x="809" y="177" fill="#c7d2fe" font-size="16">on the device,</text>
+    <text x="809" y="200" fill="#c7d2fe" font-size="16">in your home network,</text>
+    <text x="809" y="223" fill="#c7d2fe" font-size="16">or in the cloud</text>
+    <text x="809" y="246" fill="#c7d2fe" font-size="14">(only if you approve)</text>
+  </g>
+</svg>

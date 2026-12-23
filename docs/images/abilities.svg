@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" role="img" aria-labelledby="t d" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title id="t">Abilities instead of apps</title>
+  <desc id="d">Today, three separate apps each contain their own PDF reader. In EvolOS, one shared ability called Read PDF appears in chat, mail and files.</desc>
+  <rect width="960" height="400" rx="16" fill="#0f172a"/>
+
+  <text x="240" y="48" fill="#94a3b8" font-size="20" font-weight="600" text-anchor="middle">Today: every app builds it again</text>
+  <text x="720" y="48" fill="#5eead4" font-size="20" font-weight="600" text-anchor="middle">EvolOS: one ability, everywhere</text>
+  <line x1="480" y1="28" x2="480" y2="372" stroke="#334155" stroke-width="2"/>
+
+  <g text-anchor="middle" font-size="17">
+    <g fill="#1e293b" stroke="#475569" stroke-width="2">
+      <rect x="36" y="100" width="126" height="220" rx="12"/>
+      <rect x="177" y="100" width="126" height="220" rx="12"/>
+      <rect x="318" y="100" width="126" height="220" rx="12"/>
+    </g>
+    <g fill="#e2e8f0" font-weight="600">
+      <text x="99" y="138">Chat app</text>
+      <text x="240" y="138">Mail app</text>
+      <text x="381" y="138">File app</text>
+    </g>
+    <g fill="#7f1d1d">
+      <rect x="50" y="240" width="98" height="56" rx="8"/>
+      <rect x="191" y="240" width="98" height="56" rx="8"/>
+      <rect x="332" y="240" width="98" height="56" rx="8"/>
+    </g>
+    <g fill="#fecaca" font-size="15">
+      <text x="99" y="263">PDF</text><text x="99" y="283">reader 1</text>
+      <text x="240" y="263">PDF</text><text x="240" y="283">reader 2</text>
+      <text x="381" y="263">PDF</text><text x="381" y="283">reader 3</text>
+    </g>
+
+    <g stroke="#5eead4" stroke-width="2.5" fill="none">
+      <path d="M720 246 C720 200 579 210 579 166"/>
+      <path d="M720 246 V166"/>
+      <path d="M720 246 C720 200 861 210 861 166"/>
+    </g>
+    <g fill="#1e293b" stroke="#475569" stroke-width="2">
+      <rect x="519" y="100" width="120" height="66" rx="12"/>
+      <rect x="660" y="100" width="120" height="66" rx="12"/>
+      <rect x="801" y="100" width="120" height="66" rx="12"/>
+    </g>
+    <g fill="#e2e8f0" font-weight="600">
+      <text x="579" y="139">Chat</text>
+      <text x="720" y="139">Mail</text>
+      <text x="861" y="139">Files</text>
+    </g>
+    <rect x="610" y="246" width="220" height="74" rx="12" fill="#115e59" stroke="#5eead4" stroke-width="2"/>
+    <text x="720" y="278" fill="#f0fdfa" font-size="20" font-weight="700">Read PDF</text>
+    <text x="720" y="303" fill="#99f6e4" font-size="15">built and improved together</text>
+  </g>
+</svg>

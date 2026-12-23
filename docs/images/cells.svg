@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" role="img" aria-labelledby="t d" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+  <title id="t">Every AI task runs in its own cell</title>
+  <desc id="d">The task Reply to Anna runs in a cell. It may read mail from Anna and reply to Anna. Other mail, files and other recipients are blocked. The cell is deleted afterwards.</desc>
+  <defs>
+    <marker id="ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#5eead4"/></marker>
+  </defs>
+  <rect width="960" height="340" rx="16" fill="#0f172a"/>
+  <text x="480" y="46" fill="#e2e8f0" font-size="21" font-weight="600" text-anchor="middle">“Reply to Anna’s mail”</text>
+
+  <g text-anchor="middle" font-size="17">
+    <rect x="360" y="84" width="240" height="190" rx="24" fill="#134e4a" stroke="#5eead4" stroke-width="3" stroke-dasharray="10 7"/>
+    <text x="480" y="138" fill="#f0fdfa" font-size="22" font-weight="700">Cell</text>
+    <text x="480" y="172" fill="#99f6e4">starts with no rights,</text>
+    <text x="480" y="196" fill="#99f6e4">gets only what it needs,</text>
+    <text x="480" y="220" fill="#99f6e4">is deleted afterwards</text>
+
+    <g fill="#1e293b" stroke="#5eead4" stroke-width="2">
+      <rect x="40" y="96" width="210" height="60" rx="12"/>
+      <rect x="710" y="96" width="210" height="60" rx="12"/>
+    </g>
+    <text x="145" y="132" fill="#e2e8f0" font-weight="600">Mail from Anna</text>
+    <text x="815" y="132" fill="#e2e8f0" font-weight="600">Reply to Anna</text>
+    <g stroke="#5eead4" stroke-width="3" marker-end="url(#ok)">
+      <line x1="252" y1="126" x2="354" y2="126"/>
+      <line x1="602" y1="126" x2="704" y2="126"/>
+    </g>
+
+    <g fill="#1e293b" stroke="#f87171" stroke-width="2">
+      <rect x="40" y="202" width="210" height="60" rx="12"/>
+      <rect x="710" y="202" width="210" height="60" rx="12"/>
+    </g>
+    <text x="145" y="238" fill="#cbd5e1">Other mail and files</text>
+    <text x="815" y="238" fill="#cbd5e1">Anyone else</text>
+    <g stroke="#f87171" stroke-width="3">
+      <line x1="252" y1="232" x2="290" y2="232"/><line x1="318" y1="232" x2="354" y2="232"/>
+      <path d="M296 224 L312 240 M312 224 L296 240"/>
+      <line x1="606" y1="232" x2="642" y2="232"/><line x1="670" y1="232" x2="706" y2="232"/>
+      <path d="M648 224 L664 240 M664 224 L648 240"/>
+    </g>
+  </g>
+  <text x="480" y="312" fill="#94a3b8" font-size="16" text-anchor="middle">A malicious mail could still spoil this one reply, but not send your data to others.</text>
+</svg>

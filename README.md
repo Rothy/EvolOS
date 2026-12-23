@@ -65,7 +65,7 @@ Your data belongs to you, not to a device or a vendor. Devices only keep an encr
 | AI in sizes from XS to XL, chosen for your hardware | Planned |
 | Network that finds its address, checks the way into the internet and says what is wrong | Works on a real PC, faults tested in QEMU |
 | Driver for [25 network cards of Intel](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |
-| AI models in the home network | Planned |
+| Stronger AI models in the home network, such as Ollama: found, approved by you, and the PC goes on alone without them | Works in QEMU, also with a real Ollama |
 | Shared abilities, stores and AI-assisted builder | Planned |
 
 The real PC is an HP with an Intel Core i5-7400T and 8 GB of memory. It starts from a USB stick, with Secure Boot off. [Tell us about yours](CONTRIBUTING.md#ideas-and-questions).

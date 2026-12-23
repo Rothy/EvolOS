@@ -128,7 +128,7 @@ A cell is the basic unit of execution, isolation and rights.
 - **No silent switch to the outside:** If a model fails, EvolOS may switch to another model that has already been approved, and it shows this. Switching from the local model or home network to the cloud always needs approval, either once or as a deliberately set rule.
 - **Visible in the chat:** The user can always see which model is answering and whether data leaves the device or the home network.
 - **Works without AI:** The chat starts even if no model is reachable and then offers setup and simple fixed commands. All basic functions of the system stay usable.
-- **Finding models in the home network:** With the user's consent, a dedicated service searches only the user's own subnet for known model servers (e.g. Ollama on port 11434 or OpenAI-compatible APIs). An address can always be entered manually as well.
+- **Finding models in the home network:** With the user's consent, a dedicated service searches only the user's own subnet for known model servers (e.g. Ollama on port 11434 or OpenAI-compatible APIs). An address can always be entered manually as well. How this works today: [ADR 0014](adr/0014-stronger-models-in-the-home-network.md).
 - **Servers that are found are not automatically trusted:** The user confirms each server once. Its identity is stored where technically possible, and the user is asked again if it changes. Unencrypted connections are visibly marked. Answers from confirmed models are also only suggestions and receive no rights.
 - An inference engine for GGUF models is one possible option; porting or adapting an existing engine requires runtime support in our own OS. We do not assume that `llama.cpp` runs on the new kernel without porting.
 - The model router supports local models, remote computers (e.g. Ollama or compatible APIs), cloud/enterprise endpoints and future backends.
@@ -422,7 +422,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 ### Next work packages
 
 1. A first ability with a contract and its own cell, to try out the central idea. It describes itself like the [actions](adr/0013-one-list-of-actions.md) that the model can already ask for.
-2. A model in the home network: a service that opens connections for other cells, with rules for each cell. The first network driver and the diagnosis exist, see [ADR 0008](adr/0008-network-explains-itself.md).
+2. Saving settings, first the chosen models. The [stronger models in the home network](adr/0014-stronger-models-in-the-home-network.md) work until the PC is switched off.
 3. Reports from real PCs for the driver of [Intel network cards](../drivers/net/e1000e/driver.toml), then drivers for more cards, chosen by what hardware reports show.
 4. The list of devices in this PC, readable with a command in the chat. It shows which drivers are missing.
 5. Installation on a disk, which should also make the start faster than from a USB stick.
@@ -436,7 +436,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 | Planned | For |
 |---|---|
 | `boot/`, split by processor | ARM64 and RISC-V |
-| `services/` for storage, store, MCP and the choice of the model | One folder for each service |
+| `services/` for storage, store and MCP | One folder for each service |
 | `runtimes/wasm/` | WebAssembly for abilities and apps |
 | `schemas/` | Manifests and the description of views |
 | `docs/threat-model/`, `docs/hardware/` | Security model and tested devices |

@@ -32,5 +32,5 @@ But a small model invents facts and addresses, and a wrong address cuts the PC o
 - To check the connection, EvolOS looks up `example.com` and opens a connection to it on port 443 without sending any data. It does this until it succeeds, and then only when the user asks or the network changes.
 - A login page, as in hotels, can look like the internet.
 - Settings last until the PC is switched off, because nothing is saved yet.
-- There is no Wi-Fi, no IPv6 and no encryption (TLS) yet. A model in the home network needs a service that other cells may ask for a connection, with rules for each cell.
+- There is no Wi-Fi, no IPv6 and no encryption (TLS) yet. Connections for models in the home network came later, see [ADR 0014](0014-stronger-models-in-the-home-network.md).
 - The driver can reach all memory, like the USB driver. For drivers that we have reviewed this is acceptable for now. Drivers by strangers need the IOMMU first, see [ADR 0005](0005-folders-by-function.md).

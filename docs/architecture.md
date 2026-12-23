@@ -8,10 +8,10 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
                     manager         starts all cells, hands out rights
                        |
     ps2 ----+          |
-            +---- display ---- chat ---- model
-    usb ----+                   |
-                                |
-    virtnet ---- network -------+
+            +---- display ---- chat ---- picker ---- model
+    usb ----+                   |           |
+                                |           |
+    virtnet ---- network -------+-----------+
      or e1000e
   ------------------------------------------------
                      kernel         separates the cells, passes messages
@@ -27,8 +27,9 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice and hubs | USB controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
-| [`network`](../services/network) | Gets an address and finds out how far the way into the internet works | See the list of network cards |
+| [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections to servers the user named or searched for | See the list of network cards |
 | [`chat`](../views/chat) | The view you see: conversation and overview of the cells, made of [`elements`](../elements) | See and end cells, switch off |
+| [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC or in the home network | None |
 | [`model`](../services/model) | Runs the language model on the processor | Read the model file |
 
 Which cell gets which rights is written in [`manifest.rs`](../services/manager/src/manifest.rs), and for a driver in its [`driver.toml`](../drivers/README.md#drivertoml). The overview in EvolOS shows the same list.
@@ -41,8 +42,9 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - Messages between cells are Rust enums in [`protocol`](../sdk/protocol/src/lib.rs). A cell must expect any message, also a wrong one.
 - What a user or a model can change is one list in [`actions`](../sdk/actions/src/lib.rs), and fixed rules check every wish: [ADR 0013](adr/0013-one-list-of-actions.md).
 - If a cell crashes, the manager starts it again and waits longer each time, up to five minutes. After six crashes in a row the overview shows it as failed. Without the display or the chat nobody can use the PC, so then EvolOS stops with a message.
-- The model cell outlives a crash of the chat, so the conversation comes back.
-- The model ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions.
+- The picker outlives a crash of the chat or the model, so the conversation comes back.
+- Models on other computers are found, approved and ordered by the user: [ADR 0014](adr/0014-stronger-models-in-the-home-network.md).
+- The model on this PC ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions.
 - The USB driver starts a device, a hub or a whole controller again when it makes trouble. After six times in a row it ignores the device until you plug it in again.
 
 [`probe`](../tests/probe) is a cell that tries to break out. The [tests](testing.md) run it on every change.
@@ -52,7 +54,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 EvolOS is a prototype. Please do not protect real data with it.
 
 - **Drivers for USB and network:** Devices write into memory on their own. EvolOS does not use the IOMMU yet, so such a driver could reach all memory if it was taken over.
-- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. No other cell can open a connection yet. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
+- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Only the picker can have connections opened, without encryption and only in the home network. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.

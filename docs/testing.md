@@ -24,7 +24,7 @@ The tools find QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other l
 1. **Format and lints** for the kernel and the cells.
 2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, the network, keyboard layouts, text layout, the conversation and more. With `models/MODEL.NRM` in place, the real model has to answer too.
 3. **Isolation test** in QEMU: `probe_test.py` starts a cell that tries to break out in many ways, with one and with four cores. Only this cell may be harmed.
-4. **Boot test** in QEMU: `boot_test.py` uses EvolOS like a person, with a keyboard, a mouse and a look at the picture on the screen. It chats, crashes cells while they work and switches off. For the network, it plays a [router](../tests/qemu/fake_network.py) that sometimes assigns no address, loses the internet or sends broken frames. No test reaches your real network.
+4. **Boot test** in QEMU: `boot_test.py` uses EvolOS like a person, with a keyboard, a mouse and a look at the picture on the screen. It chats, crashes cells while they work and switches off. For the network, it plays a [router](../tests/qemu/fake_network.py) that sometimes assigns no address, loses the internet or sends broken frames, and a [computer with a stronger model](../tests/qemu/fake_models.py) that breaks off or disappears. No test reaches your real network.
 
 The boot test builds a tiny model whose answers are known in advance. If it fails, the last picture is in `target/boot-test-failed.png`.
 
@@ -32,7 +32,7 @@ QEMU is much faster with hardware acceleration. To use it in the tests, set the 
 
 ## Use it by hand
 
-`python tools/run.py` builds EvolOS and opens it in a window. The terminal shows the log of the kernel and all cells. QEMU gives EvolOS a network of its own that leads into the internet. Anything you add is passed on to QEMU, for example `python tools/run.py -m 2048` for less memory.
+`python tools/run.py` builds EvolOS and opens it in a window. The terminal shows the log of the kernel and all cells. QEMU gives EvolOS a network of its own that leads into the internet. If Ollama or LM Studio runs on your PC, write `find models at 10.0.2.2` to use it. Anything you add is passed on to QEMU, for example `python tools/run.py -m 2048` for less memory.
 
 To see the window without starting EvolOS, for example while working on its look, use [`preview.rs`](../views/chat/examples/preview.rs).
 

@@ -19,7 +19,7 @@ The model on the device is small, so that it runs on almost any PC. Many homes h
 
 **A begun answer stays.** If a server breaks off in the middle, the text stays and is marked as interrupted. Two models never write one answer.
 
-**Two cells, each with half of the power.** The cell `picker` holds the conversation and reads the answers of strangers, but has no rights at all. The cell `network` opens connections only to servers that the user or a search named, and does not look at what is sent. The model on this PC has no way into the network, and the picker is the only cell it talks to.
+**Two cells, each with half of the power.** The cell `picker` holds the conversation and reads the answers of strangers, but has no rights at all. The cell `network` opens connections only to private addresses that the user or a search named, and does not look at what is sent. The model on this PC has no way into the network, and the picker is the only cell it talks to.
 
 **Every model has the same few powers.** A stronger model may ask for the same [actions](0013-one-list-of-actions.md) as the one on this PC, and the same fixed rules check each wish. A server can therefore only do what fits the words of the user, and what needs consent still asks.
 

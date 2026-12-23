@@ -227,7 +227,7 @@ mod tests {
     #[test]
     #[ignore = "needs the real model"]
     fn the_real_model_uses_actions() {
-        use evolos_actions::{Answer, Call, Layout};
+        use evolos_actions::{Answer, Call, Layout, RemoteComputer};
         use evolos_chat::wish;
         use evolos_protocol::{Address, Addressing, NetworkCard, NetworkStage, NetworkState};
         let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/MODEL.NRM");
@@ -295,7 +295,20 @@ mod tests {
             names: router,
         });
         let automatic = Call::SetAddress(Addressing::Automatic);
+        let find = |ip: Option<[u8; 4]>| {
+            let computer = |ip: [u8; 4]| RemoteComputer {
+                ip: ip.into(),
+                port: None,
+            };
+            Call::FindModels(ip.map(computer))
+        };
         for (question, call) in [
+            ("Look for AI models in my network", find(None)),
+            ("Can you find other models?", find(None)),
+            (
+                "Please connect to the model on 192.168.1.30",
+                find(Some([192, 168, 1, 30])),
+            ),
             ("Switch my keyboard to German", german),
             ("I have a German keyboard", german),
             (
@@ -357,6 +370,12 @@ mod tests {
             (&online, "What is the IP of my router?", &["192.168.1.1"]),
             (&online, "What does a router do?", &["network"]),
             (&online, "What is DHCP?", &["address"]),
+            (&online, "What is Ollama?", &["model", "ai"]),
+            (
+                &online,
+                "How do people find models for a photo?",
+                &["model"],
+            ),
             (
                 &online,
                 "Who invented the keyboard?",

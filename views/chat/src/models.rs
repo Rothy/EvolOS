@@ -218,7 +218,7 @@ impl Models {
     /// Who writes, if that is worth a word.
     pub fn signature(&self) -> Option<String> {
         match &self.writer {
-            Some(model) => Some(model.name.clone()),
+            Some(model) => Some(alloc::format!("{} on {}", model.name, model.server.ip())),
             None => self.has_chosen().then(|| "This PC".into()),
         }
     }

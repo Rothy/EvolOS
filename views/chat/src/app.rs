@@ -1709,7 +1709,8 @@ mod tests {
         let writer = |app: &App| app.messages.last().unwrap().writer.clone();
         app.model(ModelEvent::By(Some(model(SERVER, "gemma3:4b"))));
         write(&mut app, "hello\n");
-        assert_eq!(writer(&app).unwrap(), "gemma3:4b");
+        let ip = model(SERVER, "").server.ip().to_string();
+        assert_eq!(writer(&app).unwrap(), alloc::format!("gemma3:4b on {ip}"));
         app.model(ModelEvent::By(None));
         assert_eq!(writer(&app).unwrap(), "This PC");
         app.model(text(0, "Hi"));

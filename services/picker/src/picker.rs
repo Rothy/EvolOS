@@ -16,7 +16,7 @@ use evolos_protocol::{
 
 const LONGEST_QUESTION: usize = 64 << 10;
 /// Models sometimes repeat themselves without end.
-const LONGEST_ANSWER: usize = 32 << 10;
+pub const LONGEST_ANSWER: usize = 32 << 10;
 /// Older messages are forgotten.
 const LONGEST_CONVERSATION: usize = 64 << 10;
 const MOST_MESSAGES: usize = 120;
@@ -30,6 +30,8 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 /// A large model has to be loaded first.
 const FIRST_WORD_LIMIT: Duration = Duration::from_secs(120);
 const NEXT_WORD_LIMIT: Duration = Duration::from_secs(60);
+/// For models that think before they answer.
+const THINKING_LIMIT: Duration = Duration::from_secs(600);
 /// How long a model that failed is left out.
 pub const PAUSE: Duration = Duration::from_secs(60);
 
@@ -93,6 +95,7 @@ struct Remote {
     response: http::Response,
     stream: openai::Stream,
     until: Duration,
+    asked: Duration,
     /// When the first text came.
     began: Option<Duration>,
     pieces: u32,
@@ -421,6 +424,7 @@ impl Picker {
             response: http::Response::default(),
             stream: openai::Stream::default(),
             until: self.now + CONNECT_LIMIT,
+            asked: self.now,
             began: None,
             pieces: 0,
         });
@@ -497,15 +501,8 @@ impl Picker {
         if let Some(answer) = self.messages.last_mut() {
             answer.end = end;
         }
-        let length = |messages: &[Message]| -> usize {
-            messages.iter().map(|message| message.text.len()).sum()
-        };
-        while self.messages.len() > MOST_MESSAGES
-            || self.messages.len() > 2 && length(&self.messages) > LONGEST_CONVERSATION
-        {
-            self.messages.drain(..2);
-            self.known_here = self.known_here.saturating_sub(2);
-        }
+        let forgotten = shorten(&mut self.messages);
+        self.known_here = self.known_here.saturating_sub(forgotten);
         let status = self.status();
         let left = match &status {
             Some(ModelEvent::Ready { left, .. }) => {
@@ -577,12 +574,9 @@ impl Picker {
                     self.tell(event);
                 }
             }
-            ModelEvent::Text { chat, ref text } => {
+            ModelEvent::Text { chat, text } => {
                 if is_awaited && chat == self.chat {
-                    if let Some(answer) = self.messages.last_mut() {
-                        answer.text.push_str(text);
-                    }
-                    self.tell(event);
+                    self.write(&text);
                 }
             }
             ModelEvent::Done {
@@ -611,6 +605,7 @@ impl Picker {
             return;
         }
         if !self.is_history_open {
+            shorten(&mut self.history);
             self.history.push(Message {
                 user,
                 text: String::new(),
@@ -619,7 +614,9 @@ impl Picker {
             });
         }
         if let Some(message) = self.history.last_mut() {
-            message.text.push_str(text);
+            let room = LONGEST_QUESTION.saturating_sub(message.text.len());
+            let fitting = &text[..text.floor_char_boundary(room)];
+            message.text.push_str(fitting);
             message.end = end;
         }
         self.is_history_open = !last;
@@ -718,16 +715,17 @@ impl Picker {
             return self.fail(true);
         };
         // Also counts if the model only thinks so far.
-        remote.until = now
-            + match remote.began {
-                Some(_) => NEXT_WORD_LIMIT,
-                None => FIRST_WORD_LIMIT,
-            };
+        remote.until = match remote.began {
+            Some(_) => now + NEXT_WORD_LIMIT,
+            None => (now + FIRST_WORD_LIMIT).min(remote.asked + THINKING_LIMIT),
+        };
+        let id = remote.id;
         for piece in remote.stream.add(&content) {
-            if self.remote().is_none() {
+            self.piece(piece);
+            // The next model may have its turn already.
+            if self.remote().is_none_or(|remote| remote.id != id) {
                 return;
             }
-            self.piece(piece);
         }
         let is_over = |remote: &Remote| remote.response.is_over();
         if self.remote().is_some_and(is_over) {
@@ -747,18 +745,7 @@ impl Picker {
                     remote.began.get_or_insert(now);
                     remote.pieces += 1;
                 }
-                let mut length = 0;
-                if let Some(answer) = self.messages.last_mut() {
-                    answer.text.push_str(&text);
-                    length = answer.text.len();
-                }
-                for part in parts(&text) {
-                    self.tell(ModelEvent::Text {
-                        chat: self.chat,
-                        text: part.to_string(),
-                    });
-                }
-                if length > LONGEST_ANSWER {
+                if !self.write(&text) {
                     self.finish_remote(End::TooLong);
                 }
             }
@@ -766,6 +753,25 @@ impl Picker {
             openai::Piece::End(false) => self.finish_remote(End::Finished),
             openai::Piece::Failed => self.fail(true),
         }
+    }
+
+    /// Returns whether everything fitted into the answer.
+    fn write(&mut self, text: &str) -> bool {
+        let Some(answer) = self.messages.last_mut() else {
+            return false;
+        };
+        let room = LONGEST_ANSWER.saturating_sub(answer.text.len());
+        let fitting = &text[..text.floor_char_boundary(room)];
+        answer.text.push_str(fitting);
+        if !fitting.is_empty() {
+            for part in parts(fitting) {
+                self.tell(ModelEvent::Text {
+                    chat: self.chat,
+                    text: part.to_string(),
+                });
+            }
+        }
+        fitting.len() == text.len()
     }
 
     fn finish_remote(&mut self, end: End) {
@@ -802,6 +808,23 @@ impl Picker {
             self.ask_next();
         }
     }
+}
+
+/// Forgets the oldest questions with their answers and returns how many
+/// messages that were.
+fn shorten(messages: &mut Vec<Message>) -> usize {
+    let mut length: usize = messages.iter().map(|message| message.text.len()).sum();
+    let mut forgotten = 0;
+    while messages.len() - forgotten > 2
+        && (messages.len() - forgotten > MOST_MESSAGES || length > LONGEST_CONVERSATION)
+    {
+        for message in &messages[forgotten..forgotten + 2] {
+            length -= message.text.len();
+        }
+        forgotten += 2;
+    }
+    messages.drain(..forgotten);
+    forgotten
 }
 
 /// The question with as much of the conversation as fits.

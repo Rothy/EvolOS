@@ -37,10 +37,15 @@ fn main() {
     };
     loop {
         cell.serve_manager();
-        cell.read(|cell| &mut cell.chat, Input::Chat, Input::ChatLost);
-        cell.read(|cell| &mut cell.models, Input::Models, Input::Nothing);
-        // Otherwise a chat that does not listen would fill the memory.
-        if !cell.is_chat_behind() {
+        for _ in 0..ROUND {
+            cell.read(|cell| &mut cell.chat, Input::Chat, Input::ChatLost);
+            cell.read(|cell| &mut cell.models, Input::Models, Input::Nothing);
+        }
+        for _ in 0..ROUND {
+            // Otherwise a chat that does not listen would lose its connection.
+            if cell.is_chat_behind() {
+                break;
+            }
             cell.read(|cell| &mut cell.local, Input::Local, Input::LocalLost);
             cell.read(|cell| &mut cell.network, Input::Network, Input::NetworkLost);
         }
@@ -85,6 +90,7 @@ impl Cell {
         }
     }
 
+    /// Handles one message, if there is one.
     fn read<S, R>(
         &mut self,
         link: fn(&mut Cell) -> &mut Option<Link<S, R>>,
@@ -94,17 +100,15 @@ impl Cell {
         S: Serialize,
         R: DeserializeOwned,
     {
-        for _ in 0..ROUND {
-            let Some(open) = link(self) else {
-                return;
-            };
-            match open.flush().and_then(|()| open.receive()) {
-                Ok(Some((message, _))) => self.handle(input(message)),
-                Ok(None) => return,
-                Err(_) => {
-                    *link(self) = None;
-                    return self.handle(lost);
-                }
+        let Some(open) = link(self) else {
+            return;
+        };
+        match open.flush().and_then(|()| open.receive()) {
+            Ok(Some((message, _))) => self.handle(input(message)),
+            Ok(None) => {}
+            Err(_) => {
+                *link(self) = None;
+                self.handle(lost);
             }
         }
     }

@@ -1,4 +1,7 @@
-use crate::{Input, Output, Picker, picker::PAUSE};
+use crate::{
+    Input, Output, Picker,
+    picker::{LONGEST_ANSWER, PAUSE},
+};
 use core::{net::SocketAddrV4, time::Duration};
 use evolos_protocol::{
     ConnectionEvent, ConnectionRequest, End, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent,
@@ -401,6 +404,92 @@ fn a_model_that_failed_is_asked_again_at_once_if_there_is_no_other() {
     world.give(Input::NetworkLost);
     let offline = ModelEvent::Unavailable("this PC is offline".into());
     assert_eq!(world.chat(), [ModelEvent::By(None), offline]);
+}
+
+#[test]
+fn what_follows_an_error_does_not_reach_the_next_model() {
+    let mut world = World::with(&[big(), small()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.accept(id);
+    let error = "data: {\"error\":\"no memory\"}\n\n";
+    let rest = word("I am not small");
+    world.data(id, &format!("{HEAD}{error}{rest}data: [DONE]\n\n"));
+    world.answer(OTHER, "Hello");
+    let events = world.chat();
+    assert_eq!(text(&events), "Hello");
+    assert_eq!(ends(&events), [End::Finished]);
+}
+
+#[test]
+fn a_server_that_only_keeps_the_line_busy_loses_its_turn() {
+    let mut world = World::with(&[big(), small()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.accept(id);
+    world.data(id, HEAD);
+    for _ in 0..9 {
+        world.wait(Duration::from_secs(60));
+        world.data(id, ": please wait\n\n");
+        assert!(world.network.is_empty(), "it may think for a while");
+    }
+    world.wait(Duration::from_secs(60));
+    world.answer(OTHER, "Hello");
+    assert_eq!(text(&world.chat()), "Hello");
+}
+
+#[test]
+fn no_answer_is_longer_than_allowed() {
+    let huge = "ä".repeat(LONGEST_ANSWER / 2 - 3) + "aäöü";
+    let mut world = World::with(&[big()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.accept(id);
+    world.data(id, HEAD);
+    world.data(id, &word(&huge));
+    let events = world.chat();
+    assert_eq!(text(&events).len(), LONGEST_ANSWER - 1, "whole letters");
+    assert_eq!(ends(&events), [End::TooLong]);
+
+    world.choose(&[]);
+    world.chat();
+    world.say(0, "Hi");
+    for _ in 0..100 {
+        world.give(Input::Local(said(0, &"x".repeat(LONGEST_ANSWER / 9))));
+    }
+    world.give(Input::Local(done(0, End::Finished, 80)));
+    let events = world.chat();
+    assert_eq!(text(&events).len(), LONGEST_ANSWER);
+    assert_eq!(ends(&events), [End::Finished]);
+}
+
+#[test]
+fn an_endless_history_does_not_fill_the_memory() {
+    let mut world = World::empty();
+    world.give(Input::ChatConnected);
+    world.give(Input::LocalConnected);
+    let text = "x".repeat(LONGEST_ANSWER / 2);
+    for _ in 0..1000 {
+        for user in [true, false] {
+            world.give(Input::Local(history(user, &text, End::Finished)));
+        }
+    }
+    for _ in 0..1000 {
+        world.give(Input::Local(ModelEvent::History {
+            user: true,
+            text: text.clone(),
+            last: false,
+            end: End::Finished,
+        }));
+    }
+    world.chat();
+    world.give(Input::Local(ready(3, 50)));
+    let length = |event: &ModelEvent| match event {
+        ModelEvent::History { text, .. } => text.len(),
+        _ => 0,
+    };
+    let told: usize = world.chat().iter().map(length).sum();
+    assert!(told > 0 && told <= 4 * LONGEST_ANSWER, "{told}");
 }
 
 #[test]

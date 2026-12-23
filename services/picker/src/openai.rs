@@ -6,14 +6,15 @@ use alloc::{
     vec::Vec,
 };
 use evolos_protocol::MAX_MODEL_NAME;
-use serde::Deserialize;
+use serde::{Deserialize, de::IgnoredAny};
 use serde_json::json;
 
 pub const MODELS: &str = "/v1/models";
 pub const CHAT: &str = "/v1/chat/completions";
 
 const MOST_MODELS: usize = 32;
-const LONGEST_LINE: usize = 256 << 10;
+/// Reading a line can take many times its length in memory.
+const LONGEST_LINE: usize = 64 << 10;
 
 /// Names of models that can chat, or `None` if this is no list of models.
 pub fn models(answer: &[u8]) -> Option<Vec<String>> {
@@ -60,7 +61,7 @@ pub enum Piece {
 struct Event {
     #[serde(default)]
     choices: Vec<Choice>,
-    error: Option<serde_json::Value>,
+    error: Option<IgnoredAny>,
 }
 
 #[derive(Deserialize)]
@@ -90,6 +91,7 @@ impl Stream {
         self.has_ended.then_some(Piece::End(self.is_cut))
     }
 
+    /// Nothing follows after [`Piece::End`] or [`Piece::Failed`].
     pub fn add(&mut self, data: &[u8]) -> Vec<Piece> {
         let mut pieces = Vec::new();
         for part in data.split_inclusive(|byte| *byte == b'\n') {
@@ -101,6 +103,9 @@ impl Stream {
             if part.ends_with(b"\n") {
                 let line = core::mem::take(&mut self.line);
                 pieces.extend(self.read(&line));
+                if matches!(pieces.last(), Some(Piece::End(_) | Piece::Failed)) {
+                    return pieces;
+                }
             }
         }
         pieces
@@ -161,7 +166,7 @@ impl Thoughts {
         if !is_thinking {
             let trimmed = all.trim_start();
             if BEGIN.starts_with(trimmed) && trimmed != BEGIN {
-                *self = Thoughts::Start(all);
+                *self = Thoughts::Start(trimmed.to_owned());
                 return String::new();
             }
             if !trimmed.starts_with(BEGIN) {
@@ -269,6 +274,28 @@ data: [DONE]
         let quiet =
             "data: {\"choices\":[]}\ndata: {\"choices\":[{\"delta\":{\"reasoning\":\"x\"}}]}\n";
         assert_eq!(read(quiet, 7), (String::new(), vec![]));
+    }
+
+    #[test]
+    fn nothing_counts_after_the_end_or_an_error() {
+        for (last, end) in [
+            ("data: [DONE]\n", Piece::End(false)),
+            ("data: {\"error\":1}\n", Piece::Failed),
+        ] {
+            let answer = event("a") + last + &event("b") + "data: [DONE]\n";
+            assert_eq!(read(&answer, usize::MAX), ("a".into(), vec![end]));
+        }
+    }
+
+    #[test]
+    fn endless_space_is_not_kept() {
+        let mut stream = Stream::default();
+        for _ in 0..1000 {
+            assert_eq!(stream.add(event("  \n ").as_bytes()), []);
+        }
+        assert!(matches!(&stream.thoughts, Thoughts::Start(text) if text.is_empty()));
+        let answer = stream.add(event(" Yes").as_bytes());
+        assert_eq!(answer, [Piece::Text("Yes".into())]);
     }
 
     #[test]

@@ -44,6 +44,7 @@ struct File {
 
 struct Server {
     manager: Link<ToManager, FromManager>,
+    /// Whoever asks, on behalf of the chat.
     chat: Option<Link<ModelEvent, ModelRequest>>,
     file: Option<Result<File, String>>,
 }
@@ -174,7 +175,7 @@ impl Server {
             match (message, handle) {
                 (
                     FromManager::Connect {
-                        service: Service::Model,
+                        service: Service::LocalModel,
                         version: VERSION,
                     },
                     Some(channel),

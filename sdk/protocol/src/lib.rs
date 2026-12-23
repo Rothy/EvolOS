@@ -10,14 +10,19 @@ mod driver;
 mod frames;
 pub mod keys;
 mod link;
+mod models;
 
 use alloc::{string::String, vec::Vec};
-use core::net::Ipv4Addr;
+use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
 pub use frames::{FrameJoin, split_frame};
 pub use link::{Link, ROUND};
+pub use models::{
+    ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
+    ModelsRequest, RemoteModel,
+};
 
 pub const VERSION: u32 = 2;
 
@@ -49,6 +54,14 @@ pub enum Service {
     /// The network sends [`NetworkState`], the program answers with
     /// [`NetworkRequest`].
     Network,
+    /// Like [`Service::Model`], but always the model on this PC.
+    LocalModel,
+    /// The program sends [`ModelsRequest`], the picker answers with
+    /// [`ModelsEvent`].
+    Models,
+    /// The program sends [`ConnectionRequest`], the network answers with
+    /// [`ConnectionEvent`].
+    Connections,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -298,8 +311,10 @@ pub enum ModelRequest {
 pub enum ModelEvent {
     /// Getting ready, in percent.
     Loading(u8),
-    /// Waits for a message in this conversation.
+    /// Waits for a message in this conversation. Comes again if something of it
+    /// changes.
     Ready {
+        /// The model on this PC. Empty if it is not ready but another one is.
         name: String,
         chat: u32,
         /// Like in [`ModelEvent::Done`].
@@ -333,6 +348,9 @@ pub enum ModelEvent {
         left: u8,
         speed: Speed,
     },
+    /// Who writes the answers from here on, `None` is the model on this PC.
+    /// Until the first of these, it is that one.
+    By(Option<RemoteModel>),
 }
 
 /// Why an answer is over.
@@ -344,6 +362,8 @@ pub enum End {
     TooLong,
     /// The conversation no longer fits into the memory of the model.
     Full,
+    /// The model is gone.
+    Interrupted,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -425,6 +445,11 @@ pub enum NetworkRequest {
     /// Tries again whether the internet can be reached.
     Check,
     Set(Addressing),
+    /// Looks for servers with models close to this PC, once. Other cells learn
+    /// what it finds with [`ConnectionEvent::Found`].
+    Search,
+    /// The user named this server, so other cells may connect to it.
+    Allow(SocketAddrV4),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -494,6 +519,21 @@ mod tests {
             text: "x".repeat(MAX_TEXT),
         };
         assert!(link::encode(&event).len() <= MAX_MESSAGE);
+    }
+
+    #[test]
+    fn the_longest_lists_and_data_fit_into_a_message() {
+        let model = RemoteModel {
+            server: SocketAddrV4::new(Ipv4Addr::BROADCAST, u16::MAX),
+            name: "x".repeat(MAX_MODEL_NAME),
+        };
+        let all = ModelsRequest::Use(vec![model; MAX_CHOSEN]);
+        assert!(link::encode(&all).len() <= MAX_MESSAGE);
+        let data = ConnectionEvent::Data {
+            id: u32::MAX,
+            data: vec![0xFF; MAX_TEXT],
+        };
+        assert!(link::encode(&data).len() <= MAX_MESSAGE);
     }
 
     #[test]

@@ -1,0 +1,823 @@
+//! Holds the conversation and hands each question to the best model there is.
+
+use crate::{http, lookup::Lookups, openai};
+use alloc::{
+    collections::VecDeque,
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use core::{mem, net::SocketAddrV4, time::Duration};
+use evolos_actions::ABOUT;
+use evolos_protocol::{
+    ConnectionEvent, ConnectionRequest, End, MAX_CHOSEN, MAX_TEXT, ModelEvent, ModelRequest,
+    ModelsEvent, ModelsRequest, RemoteModel, Speed, parts,
+};
+
+const LONGEST_QUESTION: usize = 64 << 10;
+/// Models sometimes repeat themselves without end.
+const LONGEST_ANSWER: usize = 32 << 10;
+/// Older messages are forgotten.
+const LONGEST_CONVERSATION: usize = 64 << 10;
+const MOST_MESSAGES: usize = 120;
+/// How much of the conversation goes to another computer with a question.
+const LONGEST_CONTEXT: usize = 24 << 10;
+/// The model on this PC reads slowly, so it gets less of what it missed.
+const LONGEST_RECAP: usize = 3000;
+const LONGEST_RECAP_MESSAGE: usize = 1000;
+
+const CONNECT_LIMIT: Duration = Duration::from_secs(5);
+/// A large model has to be loaded first.
+const FIRST_WORD_LIMIT: Duration = Duration::from_secs(120);
+const NEXT_WORD_LIMIT: Duration = Duration::from_secs(60);
+/// How long a model that failed is left out.
+pub const PAUSE: Duration = Duration::from_secs(60);
+
+pub enum Input {
+    ChatConnected,
+    ChatLost,
+    Chat(ModelRequest),
+    Models(ModelsRequest),
+    LocalConnected,
+    LocalLost,
+    Local(ModelEvent),
+    NetworkConnected,
+    NetworkLost,
+    Network(ConnectionEvent),
+    /// Only time went by.
+    Nothing,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Output {
+    Chat(ModelEvent),
+    Models(ModelsEvent),
+    Local(ModelRequest),
+    Network(ConnectionRequest),
+}
+
+struct Message {
+    user: bool,
+    text: String,
+    end: End,
+    by: Option<RemoteModel>,
+}
+
+/// The model on this PC.
+enum Local {
+    Loading(u8),
+    Ready { name: String, chat: u32, left: u8 },
+    Unavailable(String),
+}
+
+struct Pause {
+    server: SocketAddrV4,
+    /// Without a name, the whole server is left out.
+    name: Option<String>,
+    until: Duration,
+}
+
+/// A question that waits for its answer.
+struct Turn {
+    facts: String,
+    /// Who else could answer, the best one first.
+    others: VecDeque<RemoteModel>,
+    /// The model on this PC answers if there is none.
+    remote: Option<Remote>,
+}
+
+struct Remote {
+    model: RemoteModel,
+    id: u32,
+    question: Vec<u8>,
+    response: http::Response,
+    stream: openai::Stream,
+    until: Duration,
+    /// When the first text came.
+    began: Option<Duration>,
+    pieces: u32,
+}
+
+pub struct Picker {
+    now: Duration,
+    outputs: Vec<Output>,
+    has_chat: bool,
+    has_network: bool,
+    local: Local,
+    /// Until its first sign of being ready, the model on this PC tells what was
+    /// said before.
+    is_local_new: bool,
+    /// Answers the model on this PC still has to finish. More than one if
+    /// nobody waits for the first any more.
+    local_owes: u32,
+    history: Vec<Message>,
+    /// The last message of it goes on.
+    is_history_open: bool,
+    /// Nothing was asked yet, so the model on this PC may know more.
+    is_fresh: bool,
+    chat: u32,
+    messages: Vec<Message>,
+    /// How many of the messages the model on this PC knows.
+    known_here: usize,
+    chosen: Vec<RemoteModel>,
+    pauses: Vec<Pause>,
+    incoming: String,
+    facts: String,
+    turn: Option<Turn>,
+    lookups: Lookups,
+    ids: u32,
+    told_by: Option<RemoteModel>,
+    told_status: Option<ModelEvent>,
+}
+
+impl Default for Picker {
+    fn default() -> Picker {
+        Picker {
+            now: Duration::ZERO,
+            outputs: Vec::new(),
+            has_chat: false,
+            has_network: false,
+            local: Local::Loading(0),
+            is_local_new: true,
+            local_owes: 0,
+            history: Vec::new(),
+            is_history_open: false,
+            is_fresh: true,
+            chat: 0,
+            messages: Vec::new(),
+            known_here: 0,
+            chosen: Vec::new(),
+            pauses: Vec::new(),
+            incoming: String::new(),
+            facts: String::new(),
+            turn: None,
+            lookups: Lookups::default(),
+            ids: 0,
+            told_by: None,
+            told_status: None,
+        }
+    }
+}
+
+impl Picker {
+    pub fn handle(&mut self, input: Input, now: Duration) -> Vec<Output> {
+        self.now = now;
+        self.pauses.retain(|pause| now < pause.until);
+        match input {
+            Input::ChatConnected => self.chat_connected(),
+            Input::ChatLost => self.chat_lost(),
+            Input::Chat(request) => self.request(request),
+            Input::Models(ModelsRequest::Ask(server)) => self.look_up(server),
+            Input::Models(ModelsRequest::Use(models)) => self.choose(models),
+            Input::LocalConnected => self.local_lost(),
+            Input::LocalLost => self.local_lost(),
+            Input::Local(event) => self.local(event),
+            Input::NetworkConnected => {
+                self.network_lost();
+                self.has_network = true;
+                self.pauses.clear();
+            }
+            Input::NetworkLost => self.network_lost(),
+            Input::Network(event) => self.network(event),
+            Input::Nothing => {}
+        }
+        if self.remote().is_some_and(|remote| now >= remote.until) {
+            self.fail(false);
+        }
+        self.lookups.go_on(now, &mut self.ids, &mut self.outputs);
+        if self.has_chat && self.turn.is_none() {
+            self.tell_status();
+        }
+        mem::take(&mut self.outputs)
+    }
+
+    /// When [`Input::Nothing`] is due if nothing else happens.
+    pub fn deadline(&self) -> Option<Duration> {
+        let pauses = self.pauses.iter().map(|pause| pause.until);
+        let answer = self.remote().map(|remote| remote.until);
+        pauses.chain(answer).chain(self.lookups.deadline()).min()
+    }
+
+    fn remote(&self) -> Option<&Remote> {
+        self.turn.as_ref()?.remote.as_ref()
+    }
+
+    // What the chat sees.
+
+    fn tell(&mut self, event: ModelEvent) {
+        self.outputs.push(Output::Chat(event));
+    }
+
+    fn tell_by(&mut self, by: Option<RemoteModel>) {
+        if self.told_by != by {
+            self.told_by.clone_from(&by);
+            self.tell(ModelEvent::By(by));
+        }
+    }
+
+    fn tell_status(&mut self) {
+        self.tell_by(self.next_remote().cloned());
+        let status = self.status();
+        if status.is_some() && status != self.told_status {
+            self.told_status.clone_from(&status);
+            self.outputs.extend(status.map(Output::Chat));
+        }
+    }
+
+    fn next_remote(&self) -> Option<&RemoteModel> {
+        self.chosen.iter().find(|model| self.is_usable(model))
+    }
+
+    fn is_usable(&self, model: &RemoteModel) -> bool {
+        let is_paused = self.pauses.iter().any(|pause| {
+            pause.server == model.server
+                && pause.name.as_ref().is_none_or(|name| *name == model.name)
+        });
+        self.has_network && !is_paused
+    }
+
+    /// `None` as long as the model on this PC gets ready for this conversation.
+    fn status(&self) -> Option<ModelEvent> {
+        if self.next_remote().is_some() {
+            let name = match &self.local {
+                Local::Ready { name, .. } => name.clone(),
+                _ => String::new(),
+            };
+            return Some(ModelEvent::Ready {
+                name,
+                chat: self.chat,
+                left: 100,
+            });
+        }
+        match &self.local {
+            Local::Loading(percent) => Some(ModelEvent::Loading(*percent)),
+            Local::Unavailable(reason) => Some(ModelEvent::Unavailable(reason.clone())),
+            Local::Ready { name, chat, left } => (*chat == self.chat).then(|| ModelEvent::Ready {
+                name: name.clone(),
+                chat: *chat,
+                left: *left,
+            }),
+        }
+    }
+
+    fn chat_connected(&mut self) {
+        self.chat_lost();
+        self.has_chat = true;
+        self.tell_history();
+    }
+
+    /// Nobody listens any more, and whoever asked the user is gone, too.
+    fn chat_lost(&mut self) {
+        self.give_up();
+        self.lookups.stop(&mut self.outputs);
+        self.incoming.clear();
+        self.facts.clear();
+        self.chosen.clear();
+        self.has_chat = false;
+        self.told_by = None;
+        self.told_status = None;
+    }
+
+    fn tell_history(&mut self) {
+        let mut events = Vec::new();
+        let mut by = None;
+        for message in &self.messages {
+            if !message.user && message.by != by {
+                by.clone_from(&message.by);
+                events.push(ModelEvent::By(by.clone()));
+            }
+            let mut rest = parts(&message.text).peekable();
+            while let Some(part) = rest.next() {
+                events.push(ModelEvent::History {
+                    user: message.user,
+                    text: part.into(),
+                    last: rest.peek().is_none(),
+                    end: message.end,
+                });
+            }
+        }
+        self.told_by = by;
+        self.outputs.extend(events.into_iter().map(Output::Chat));
+    }
+
+    fn request(&mut self, request: ModelRequest) {
+        match request {
+            ModelRequest::Say { chat, text, last } => {
+                if chat != self.chat || self.turn.is_some() {
+                    return;
+                }
+                if self.incoming.len() + text.len() <= LONGEST_QUESTION {
+                    self.incoming.push_str(&text);
+                }
+                if last {
+                    self.ask();
+                }
+            }
+            ModelRequest::Facts { chat, text } => {
+                let fits = self.facts.len() + text.len() <= LONGEST_QUESTION;
+                if chat == self.chat && self.turn.is_none() && fits {
+                    self.facts.push_str(&text);
+                }
+            }
+            ModelRequest::Stop => match self.remote() {
+                Some(_) => self.finish_remote(End::Stopped),
+                // Its answer says when it is over.
+                None if self.turn.is_some() => self.tell_local(ModelRequest::Stop),
+                None => {}
+            },
+            ModelRequest::NewChat { chat } => {
+                self.give_up();
+                self.incoming.clear();
+                self.facts.clear();
+                self.messages.clear();
+                self.is_fresh = false;
+                self.chat = chat;
+                self.told_status = None;
+                self.start_again_here();
+            }
+        }
+    }
+
+    // Who answers.
+
+    fn choose(&mut self, mut models: Vec<RemoteModel>) {
+        models.truncate(MAX_CHOSEN);
+        self.pauses.clear();
+        if let Some(turn) = &mut self.turn {
+            turn.others.retain(|model| models.contains(model));
+        }
+        let is_refused = |remote: &Remote| !models.contains(&remote.model);
+        let is_refused = self.remote().is_some_and(is_refused);
+        self.chosen = models;
+        if is_refused {
+            self.finish_remote(End::Stopped);
+        }
+    }
+
+    fn ask(&mut self) {
+        self.is_fresh = false;
+        let question = mem::take(&mut self.incoming);
+        for (user, text, end) in [
+            (true, question, End::Finished),
+            (false, String::new(), End::Stopped),
+        ] {
+            self.messages.push(Message {
+                user,
+                text,
+                end,
+                by: None,
+            });
+        }
+        self.turn = Some(Turn {
+            facts: mem::take(&mut self.facts),
+            others: self.chosen.iter().cloned().collect(),
+            remote: None,
+        });
+        self.ask_next();
+    }
+
+    fn ask_next(&mut self) {
+        let next = loop {
+            let Some(turn) = &mut self.turn else {
+                return;
+            };
+            turn.remote = None;
+            match turn.others.pop_front() {
+                Some(model) if self.is_usable(&model) => break Some(model),
+                Some(_) => {}
+                None => break None,
+            }
+        };
+        if let Some(answer) = self.messages.last_mut() {
+            answer.by.clone_from(&next);
+        }
+        self.tell_by(next.clone());
+        match next {
+            Some(model) => self.ask_remote(model),
+            None => self.ask_local(),
+        }
+    }
+
+    fn ask_remote(&mut self, model: RemoteModel) {
+        let Some(turn) = &mut self.turn else {
+            return;
+        };
+        let json = question(&model.name, &turn.facts, &self.messages);
+        self.ids += 1;
+        let id = self.ids;
+        let to = model.server;
+        turn.remote = Some(Remote {
+            question: http::post(to, openai::CHAT, &json),
+            model,
+            id,
+            response: http::Response::default(),
+            stream: openai::Stream::default(),
+            until: self.now + CONNECT_LIMIT,
+            began: None,
+            pieces: 0,
+        });
+        self.outputs
+            .push(Output::Network(ConnectionRequest::Open { id, to }));
+    }
+
+    fn ask_local(&mut self) {
+        let is_ready = matches!(self.local, Local::Ready { chat, .. } if chat == self.chat);
+        if !is_ready {
+            return self.finish(End::Interrupted, Speed::default());
+        }
+        let facts = self.turn.as_mut().map(|turn| mem::take(&mut turn.facts));
+        let facts = self.missed() + &facts.unwrap_or_default();
+        self.known_here = self.messages.len();
+        let chat = self.chat;
+        if !facts.is_empty() {
+            for part in parts(&facts) {
+                let text = part.into();
+                self.outputs
+                    .push(Output::Local(ModelRequest::Facts { chat, text }));
+            }
+        }
+        let question = self.messages[self.messages.len() - 2].text.clone();
+        let mut rest = parts(&question).peekable();
+        while let Some(part) = rest.next() {
+            self.outputs.push(Output::Local(ModelRequest::Say {
+                chat,
+                text: part.into(),
+                last: rest.peek().is_none(),
+            }));
+        }
+        self.local_owes += 1;
+    }
+
+    /// What the model on this PC did not hear, the newest of it.
+    fn missed(&self) -> String {
+        let mut lines = Vec::new();
+        let mut room = LONGEST_RECAP;
+        for message in self.messages[self.known_here..self.messages.len() - 2]
+            .iter()
+            .rev()
+            .filter(|message| !message.text.is_empty())
+        {
+            let who = if message.user { "User" } else { "You" };
+            let end = message.text.floor_char_boundary(LONGEST_RECAP_MESSAGE);
+            let line = format!("{who}: {}\n", &message.text[..end]);
+            if line.len() > room {
+                break;
+            }
+            room -= line.len();
+            lines.push(line);
+        }
+        if lines.is_empty() {
+            return String::new();
+        }
+        lines.reverse();
+        format!("This was said before:\n{}\n", lines.concat())
+    }
+
+    /// Nobody waits for the answer any more.
+    fn give_up(&mut self) {
+        let Some(turn) = self.turn.take() else {
+            return;
+        };
+        match turn.remote {
+            Some(Remote { id, .. }) => self.disconnect(id),
+            None => self.tell_local(ModelRequest::Stop),
+        }
+    }
+
+    fn finish(&mut self, end: End, speed: Speed) {
+        self.turn = None;
+        if let Some(answer) = self.messages.last_mut() {
+            answer.end = end;
+        }
+        let length = |messages: &[Message]| -> usize {
+            messages.iter().map(|message| message.text.len()).sum()
+        };
+        while self.messages.len() > MOST_MESSAGES
+            || self.messages.len() > 2 && length(&self.messages) > LONGEST_CONVERSATION
+        {
+            self.messages.drain(..2);
+            self.known_here = self.known_here.saturating_sub(2);
+        }
+        let status = self.status();
+        let left = match &status {
+            Some(ModelEvent::Ready { left, .. }) => {
+                let left = *left;
+                self.told_status = status;
+                left
+            }
+            _ => 100,
+        };
+        self.tell(ModelEvent::Done {
+            chat: self.chat,
+            end,
+            left,
+            speed,
+        });
+    }
+
+    // The model on this PC.
+
+    fn tell_local(&mut self, request: ModelRequest) {
+        self.outputs.push(Output::Local(request));
+    }
+
+    /// It forgets everything and joins the conversation of the chat.
+    fn start_again_here(&mut self) {
+        self.known_here = 0;
+        self.local_owes = 0;
+        if !self.is_local_new && matches!(self.local, Local::Ready { .. }) {
+            // Not ready until it says so for this conversation.
+            if let Local::Ready { chat, .. } = &mut self.local {
+                *chat = self.chat.wrapping_add(1);
+            }
+            self.tell_local(ModelRequest::NewChat { chat: self.chat });
+        }
+    }
+
+    fn local_lost(&mut self) {
+        self.local = Local::Loading(0);
+        self.is_local_new = true;
+        self.local_owes = 0;
+        self.known_here = 0;
+        self.history.clear();
+        self.is_history_open = false;
+        if self.turn.as_ref().is_some_and(|turn| turn.remote.is_none()) {
+            self.finish(End::Interrupted, Speed::default());
+        }
+    }
+
+    fn local(&mut self, event: ModelEvent) {
+        let is_awaited =
+            self.local_owes == 1 && self.turn.as_ref().is_some_and(|turn| turn.remote.is_none());
+        match event {
+            ModelEvent::Loading(percent) => self.local = Local::Loading(percent),
+            ModelEvent::Unavailable(reason) => self.local = Local::Unavailable(reason),
+            ModelEvent::History {
+                user,
+                text,
+                last,
+                end,
+            } => self.local_history(user, &text, last, end),
+            ModelEvent::Ready { name, chat, left } => {
+                self.local = Local::Ready { name, chat, left };
+                if mem::take(&mut self.is_local_new) {
+                    self.meet_local(chat);
+                }
+            }
+            ModelEvent::Reading { chat, .. } => {
+                if is_awaited && chat == self.chat {
+                    self.tell(event);
+                }
+            }
+            ModelEvent::Text { chat, ref text } => {
+                if is_awaited && chat == self.chat {
+                    if let Some(answer) = self.messages.last_mut() {
+                        answer.text.push_str(text);
+                    }
+                    self.tell(event);
+                }
+            }
+            ModelEvent::Done {
+                chat,
+                end,
+                left: room,
+                speed,
+            } => {
+                if chat != self.chat || self.local_owes == 0 {
+                    return;
+                }
+                self.local_owes -= 1;
+                if let Local::Ready { left, .. } = &mut self.local {
+                    *left = room;
+                }
+                if is_awaited {
+                    self.finish(end, speed);
+                }
+            }
+            ModelEvent::By(_) => {}
+        }
+    }
+
+    fn local_history(&mut self, user: bool, text: &str, last: bool, end: End) {
+        if !self.is_local_new || !self.is_fresh {
+            return;
+        }
+        if !self.is_history_open {
+            self.history.push(Message {
+                user,
+                text: String::new(),
+                end: End::Finished,
+                by: None,
+            });
+        }
+        if let Some(message) = self.history.last_mut() {
+            message.text.push_str(text);
+            message.end = end;
+        }
+        self.is_history_open = !last;
+    }
+
+    /// The first conversation is that of the model on this PC, every other one
+    /// is that of the chat.
+    fn meet_local(&mut self, chat: u32) {
+        if !self.is_fresh {
+            self.history.clear();
+            return self.start_again_here();
+        }
+        self.is_fresh = false;
+        self.chat = chat;
+        self.messages = mem::take(&mut self.history);
+        self.known_here = self.messages.len();
+        if self.has_chat {
+            self.tell_history();
+        }
+    }
+
+    // Models on other computers.
+
+    fn look_up(&mut self, server: SocketAddrV4) {
+        self.lookups.add(server);
+        if !self.has_network {
+            self.lookups.network_lost(&mut self.outputs);
+        }
+    }
+
+    fn disconnect(&mut self, id: u32) {
+        self.outputs
+            .push(Output::Network(ConnectionRequest::Close { id }));
+    }
+
+    fn network_lost(&mut self) {
+        self.has_network = false;
+        self.lookups.network_lost(&mut self.outputs);
+        if self.remote().is_some() {
+            self.fail(false);
+        }
+    }
+
+    fn network(&mut self, event: ConnectionEvent) {
+        let is_answer = |id| self.remote().is_some_and(|remote| remote.id == id);
+        match event {
+            ConnectionEvent::Found(server) => self.look_up(server),
+            ConnectionEvent::Searched => self.lookups.search_is_over(),
+            ConnectionEvent::Opened { id } if is_answer(id) => self.send_question(),
+            ConnectionEvent::Opened { id } => self.lookups.opened(id, &mut self.outputs),
+            ConnectionEvent::Data { id, data } if is_answer(id) => self.read_answer(&data),
+            ConnectionEvent::Data { id, data } => {
+                self.lookups.data(id, &data, &mut self.outputs);
+            }
+            ConnectionEvent::Closed { id } if is_answer(id) => {
+                let end = self.remote().and_then(|remote| remote.stream.end());
+                match end {
+                    Some(piece) => self.piece(piece),
+                    None => self.fail(self.was_connected()),
+                }
+            }
+            ConnectionEvent::Closed { id } => self.lookups.closed(id, &mut self.outputs),
+        }
+    }
+
+    fn remote_mut(&mut self) -> Option<&mut Remote> {
+        self.turn.as_mut()?.remote.as_mut()
+    }
+
+    /// The question leaves only over an open connection.
+    fn was_connected(&self) -> bool {
+        self.remote()
+            .is_some_and(|remote| remote.question.is_empty())
+    }
+
+    fn send_question(&mut self) {
+        let until = self.now + FIRST_WORD_LIMIT;
+        let Some(remote) = self.remote_mut() else {
+            return;
+        };
+        remote.until = until;
+        let id = remote.id;
+        for part in mem::take(&mut remote.question).chunks(MAX_TEXT) {
+            let data = part.to_vec();
+            self.outputs
+                .push(Output::Network(ConnectionRequest::Send { id, data }));
+        }
+    }
+
+    fn read_answer(&mut self, data: &[u8]) {
+        let now = self.now;
+        let Some(remote) = self.remote_mut() else {
+            return;
+        };
+        let Ok(content) = remote.response.add(data) else {
+            return self.fail(true);
+        };
+        // Also counts if the model only thinks so far.
+        remote.until = now
+            + match remote.began {
+                Some(_) => NEXT_WORD_LIMIT,
+                None => FIRST_WORD_LIMIT,
+            };
+        for piece in remote.stream.add(&content) {
+            if self.remote().is_none() {
+                return;
+            }
+            self.piece(piece);
+        }
+        let is_over = |remote: &Remote| remote.response.is_over();
+        if self.remote().is_some_and(is_over) {
+            let end = self.remote().and_then(|remote| remote.stream.end());
+            match end {
+                Some(piece) => self.piece(piece),
+                None => self.fail(true),
+            }
+        }
+    }
+
+    fn piece(&mut self, piece: openai::Piece) {
+        let now = self.now;
+        match piece {
+            openai::Piece::Text(text) => {
+                if let Some(remote) = self.remote_mut() {
+                    remote.began.get_or_insert(now);
+                    remote.pieces += 1;
+                }
+                let mut length = 0;
+                if let Some(answer) = self.messages.last_mut() {
+                    answer.text.push_str(&text);
+                    length = answer.text.len();
+                }
+                for part in parts(&text) {
+                    self.tell(ModelEvent::Text {
+                        chat: self.chat,
+                        text: part.to_string(),
+                    });
+                }
+                if length > LONGEST_ANSWER {
+                    self.finish_remote(End::TooLong);
+                }
+            }
+            openai::Piece::End(true) => self.finish_remote(End::TooLong),
+            openai::Piece::End(false) => self.finish_remote(End::Finished),
+            openai::Piece::Failed => self.fail(true),
+        }
+    }
+
+    fn finish_remote(&mut self, end: End) {
+        let now = self.now;
+        let Some(remote) = self.remote() else {
+            return;
+        };
+        let began = remote.began.unwrap_or(now);
+        let speed = Speed {
+            tokens: remote.pieces,
+            milliseconds: (now - began).as_millis() as u32,
+        };
+        self.disconnect(remote.id);
+        self.finish(end, speed);
+    }
+
+    /// The next model answers, unless a part of the answer is already there.
+    fn fail(&mut self, only_this_model: bool) {
+        let Some(remote) = self.remote() else {
+            return;
+        };
+        let has_begun = remote.began.is_some();
+        let id = remote.id;
+        let RemoteModel { server, name } = remote.model.clone();
+        self.pauses.push(Pause {
+            server,
+            name: only_this_model.then_some(name),
+            until: self.now + PAUSE,
+        });
+        if has_begun {
+            self.finish_remote(End::Interrupted);
+        } else {
+            self.disconnect(id);
+            self.ask_next();
+        }
+    }
+}
+
+/// The question with as much of the conversation as fits.
+fn question(model: &str, facts: &str, messages: &[Message]) -> String {
+    let (before, now) = messages.split_at(messages.len() - 2);
+    let question = format!("{facts}{}", now[0].text);
+    let mut said = Vec::from([("user", question.as_str())]);
+    let mut room = LONGEST_CONTEXT;
+    for pair in before.rchunks_exact(2) {
+        let [question, answer] = pair else {
+            break;
+        };
+        let length = question.text.len() + answer.text.len();
+        if length > room {
+            break;
+        }
+        // Some models insist on turns.
+        if !question.text.is_empty() && !answer.text.is_empty() {
+            room -= length;
+            said.push(("assistant", &answer.text));
+            said.push(("user", &question.text));
+        }
+    }
+    said.push(("system", ABOUT));
+    said.reverse();
+    openai::question(model, &said)
+}

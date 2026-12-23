@@ -1,0 +1,871 @@
+use crate::{Input, Output, Picker, picker::PAUSE};
+use core::{net::SocketAddrV4, time::Duration};
+use evolos_protocol::{
+    ConnectionEvent, ConnectionRequest, End, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent,
+    ModelsRequest, RemoteModel, Speed,
+};
+use serde_json::{Value, json};
+
+const HOME: &str = "192.168.1.30:11434";
+const OTHER: &str = "192.168.1.40:1234";
+
+fn server(text: &str) -> SocketAddrV4 {
+    text.parse().unwrap()
+}
+
+fn model(on: &str, name: &str) -> RemoteModel {
+    RemoteModel {
+        server: server(on),
+        name: name.into(),
+    }
+}
+
+fn big() -> RemoteModel {
+    model(HOME, "big")
+}
+
+fn small() -> RemoteModel {
+    model(OTHER, "small")
+}
+
+/// A picker with everybody around it, who only do what a test says.
+struct World {
+    picker: Picker,
+    now: Duration,
+    chat: Vec<ModelEvent>,
+    models: Vec<ModelsEvent>,
+    local: Vec<ModelRequest>,
+    network: Vec<ConnectionRequest>,
+}
+
+impl World {
+    fn empty() -> World {
+        World {
+            picker: Picker::default(),
+            now: Duration::from_secs(1000),
+            chat: Vec::new(),
+            models: Vec::new(),
+            local: Vec::new(),
+            network: Vec::new(),
+        }
+    }
+
+    /// Everybody is connected, the model on this PC is ready.
+    fn new() -> World {
+        let mut world = World::empty();
+        for input in [
+            Input::ChatConnected,
+            Input::NetworkConnected,
+            Input::LocalConnected,
+        ] {
+            world.give(input);
+        }
+        world.give(Input::Local(ready(0, 90)));
+        assert_eq!(world.chat(), [ModelEvent::Loading(0), ready(0, 90)]);
+        world
+    }
+
+    fn with(models: &[RemoteModel]) -> World {
+        let mut world = World::new();
+        world.choose(models);
+        let first = models[0].clone();
+        assert_eq!(world.chat(), [ModelEvent::By(Some(first)), ready(0, 100)]);
+        world
+    }
+
+    fn give(&mut self, input: Input) {
+        for output in self.picker.handle(input, self.now) {
+            match output {
+                Output::Chat(event) => self.chat.push(event),
+                Output::Models(event) => self.models.push(event),
+                Output::Local(request) => self.local.push(request),
+                Output::Network(request) => self.network.push(request),
+            }
+        }
+    }
+
+    fn wait(&mut self, time: Duration) {
+        self.now += time;
+        self.give(Input::Nothing);
+    }
+
+    fn chat(&mut self) -> Vec<ModelEvent> {
+        std::mem::take(&mut self.chat)
+    }
+
+    fn local(&mut self) -> Vec<ModelRequest> {
+        std::mem::take(&mut self.local)
+    }
+
+    fn models(&mut self) -> Vec<ModelsEvent> {
+        std::mem::take(&mut self.models)
+    }
+
+    fn choose(&mut self, models: &[RemoteModel]) {
+        self.give(Input::Models(ModelsRequest::Use(models.to_vec())));
+    }
+
+    fn say(&mut self, chat: u32, text: &str) {
+        self.give(Input::Chat(say(chat, text)));
+    }
+
+    fn network(&mut self, event: ConnectionEvent) {
+        self.give(Input::Network(event));
+    }
+
+    /// The only connection the picker asked for since the last look.
+    fn opened(&mut self) -> (u32, SocketAddrV4) {
+        let mut opened = self.network.drain(..).filter_map(|request| match request {
+            ConnectionRequest::Open { id, to } => Some((id, to)),
+            _ => None,
+        });
+        let first = opened.next().expect("no connection");
+        assert_eq!(opened.next(), None);
+        first
+    }
+
+    /// Lets the connection come about and returns what is sent.
+    fn accept(&mut self, id: u32) -> String {
+        self.network(ConnectionEvent::Opened { id });
+        let sent = self.network.drain(..).flat_map(|request| match request {
+            ConnectionRequest::Send { id: to, data } => {
+                assert!(to == id && data.len() <= MAX_TEXT);
+                data
+            }
+            other => panic!("{other:?}"),
+        });
+        String::from_utf8(sent.collect()).unwrap()
+    }
+
+    fn data(&mut self, id: u32, text: &str) {
+        let data = text.into();
+        self.network(ConnectionEvent::Data { id, data });
+    }
+
+    /// Answers a question on another computer from start to end.
+    fn answer(&mut self, on: &str, text: &str) -> Value {
+        let (id, to) = self.opened();
+        assert_eq!(to, server(on));
+        let question = self.accept(id);
+        self.data(id, HEAD);
+        self.data(id, &word(text));
+        self.data(id, "data: [DONE]\n\n");
+        body(&question)
+    }
+
+    /// The same on this PC.
+    fn answer_here(&mut self, chat: u32, text: &str) {
+        self.give(Input::Local(said(chat, text)));
+        self.give(Input::Local(done(chat, End::Finished, 80)));
+    }
+}
+
+const HEAD: &str = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n";
+
+fn word(text: &str) -> String {
+    let event = json!({ "choices": [{ "delta": { "content": text } }] });
+    format!("data: {event}\n\n")
+}
+
+fn body(question: &str) -> Value {
+    let (head, body) = question.split_once("\r\n\r\n").unwrap();
+    assert!(head.starts_with("POST /v1/chat/completions HTTP/1.1"));
+    serde_json::from_str(body).unwrap()
+}
+
+fn list(names: &[&str]) -> String {
+    let data: Vec<_> = names.iter().map(|name| json!({ "id": name })).collect();
+    let list = json!({ "data": data }).to_string();
+    let length = list.len();
+    format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\n\r\n{list}")
+}
+
+fn ready(chat: u32, left: u8) -> ModelEvent {
+    ModelEvent::Ready {
+        name: "local".into(),
+        chat,
+        left,
+    }
+}
+
+fn say(chat: u32, text: &str) -> ModelRequest {
+    ModelRequest::Say {
+        chat,
+        text: text.into(),
+        last: true,
+    }
+}
+
+fn facts(chat: u32, text: &str) -> ModelRequest {
+    ModelRequest::Facts {
+        chat,
+        text: text.into(),
+    }
+}
+
+fn said(chat: u32, text: &str) -> ModelEvent {
+    ModelEvent::Text {
+        chat,
+        text: text.into(),
+    }
+}
+
+fn done(chat: u32, end: End, left: u8) -> ModelEvent {
+    ModelEvent::Done {
+        chat,
+        end,
+        left,
+        speed: Speed::default(),
+    }
+}
+
+fn history(user: bool, text: &str, end: End) -> ModelEvent {
+    ModelEvent::History {
+        user,
+        text: text.into(),
+        last: true,
+        end,
+    }
+}
+
+fn ends(events: &[ModelEvent]) -> Vec<End> {
+    let end = |event: &ModelEvent| match event {
+        ModelEvent::Done { end, .. } => Some(*end),
+        _ => None,
+    };
+    events.iter().filter_map(end).collect()
+}
+
+fn text(events: &[ModelEvent]) -> String {
+    let text = |event: &ModelEvent| match event {
+        ModelEvent::Text { text, .. } => Some(text.clone()),
+        _ => None,
+    };
+    events.iter().filter_map(text).collect()
+}
+
+/// Who answers next.
+fn next_by(events: &[ModelEvent]) -> Option<RemoteModel> {
+    let by = |event: &ModelEvent| match event {
+        ModelEvent::By(by) => Some(by.clone()),
+        _ => None,
+    };
+    events.iter().rev().find_map(by).flatten()
+}
+
+#[test]
+fn without_a_choice_everything_stays_on_this_pc() {
+    let mut world = World::new();
+    world.give(Input::Chat(facts(0, "It is noon. ")));
+    world.say(0, "Hi");
+    assert_eq!(world.local(), [facts(0, "It is noon. "), say(0, "Hi")]);
+    let reading = ModelEvent::Reading {
+        chat: 0,
+        done: 1,
+        total: 9,
+    };
+    world.give(Input::Local(reading.clone()));
+    world.answer_here(0, "Hello");
+    assert_eq!(
+        world.chat(),
+        [reading, said(0, "Hello"), done(0, End::Finished, 80)]
+    );
+    world.say(0, "Go on");
+    assert_eq!(world.local(), [say(0, "Go on")], "it knows the rest");
+    assert!(world.network.is_empty());
+}
+
+#[test]
+fn the_best_model_answers() {
+    let mut world = World::with(&[big(), small()]);
+    world.give(Input::Chat(facts(0, "It is noon. ")));
+    world.say(0, "Hi");
+    let question = world.answer(HOME, "Hello");
+    assert_eq!(question["model"], "big");
+    let messages = question["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 2);
+    assert!(messages[0]["content"].as_str().unwrap().contains("EvolOS"));
+    assert_eq!(messages[1]["content"], "It is noon. Hi");
+    let events = world.chat();
+    assert_eq!(events[0], said(0, "Hello"));
+    assert!(
+        matches!(&events[1..], [ModelEvent::Done { chat: 0, end: End::Finished, left: 100, speed }]
+            if speed.tokens == 1)
+    );
+    assert!(matches!(
+        world.network[..],
+        [ConnectionRequest::Close { .. }]
+    ));
+    assert!(world.local().is_empty());
+
+    world.say(0, "And now?");
+    let question = world.answer(HOME, "Later");
+    let said: Vec<_> = question["messages"].as_array().unwrap()[1..]
+        .iter()
+        .map(|message| (message["role"].as_str(), message["content"].as_str()))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            (Some("user"), Some("Hi")),
+            (Some("assistant"), Some("Hello")),
+            (Some("user"), Some("And now?")),
+        ],
+        "facts are not repeated"
+    );
+}
+
+#[test]
+fn if_one_fails_the_next_one_answers_and_this_pc_at_last() {
+    type Failure = fn(&mut World, u32);
+    let failures: [Failure; 6] = [
+        |world, id| world.network(ConnectionEvent::Closed { id }),
+        |world, _| world.wait(Duration::from_secs(5)),
+        |world, id| {
+            world.accept(id);
+            world.data(id, "HTTP/1.1 404 Not Found\r\n\r\n");
+        },
+        |world, id| {
+            world.accept(id);
+            world.data(id, HEAD);
+            world.data(id, "data: {\"error\":\"no memory\"}\n\n");
+        },
+        |world, id| {
+            world.accept(id);
+            world.data(id, HEAD);
+            world.network(ConnectionEvent::Closed { id });
+        },
+        |world, id| {
+            world.accept(id);
+            world.wait(Duration::from_secs(120));
+        },
+    ];
+    for (number, fail) in failures.into_iter().enumerate() {
+        let mut world = World::with(&[big(), small()]);
+        world.say(0, "Hi");
+        let (id, to) = world.opened();
+        assert_eq!(to, server(HOME));
+        fail(&mut world, id);
+        assert_eq!(world.chat(), [ModelEvent::By(Some(small()))], "{number}");
+        let (id, to) = world.opened();
+        assert_eq!(to, server(OTHER));
+        fail(&mut world, id);
+        assert_eq!(world.chat(), [ModelEvent::By(None)], "{number}");
+        assert_eq!(world.local(), [say(0, "Hi")]);
+        world.answer_here(0, "Hello");
+        assert_eq!(text(&world.chat()), "Hello");
+    }
+}
+
+#[test]
+fn a_model_that_failed_gets_another_chance_later() {
+    let mut world = World::with(&[big()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.network(ConnectionEvent::Closed { id });
+    world.answer_here(0, "Hello");
+    assert_eq!(world.chat()[0], ModelEvent::By(None));
+    world.local();
+    world.network.clear();
+
+    world.say(0, "Again");
+    assert_eq!(world.local(), [say(0, "Again")]);
+    assert!(world.network.is_empty(), "not asked again right away");
+    world.answer_here(0, "Yes");
+    world.chat();
+
+    assert_eq!(world.picker.deadline(), Some(world.now + PAUSE));
+    world.wait(PAUSE);
+    assert_eq!(world.chat(), [ModelEvent::By(Some(big())), ready(0, 100)]);
+    world.say(0, "Hi");
+    world.answer(HOME, "Hello");
+}
+
+#[test]
+fn a_missing_model_does_not_spoil_its_server() {
+    let mut world = World::with(&[big(), model(HOME, "tiny")]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.accept(id);
+    world.data(id, "HTTP/1.1 404 Not Found\r\n\r\n");
+    assert_eq!(world.answer(HOME, "Hello")["model"], "tiny");
+    assert_eq!(ends(&world.chat()), [End::Finished]);
+
+    let mut world = World::with(&[big(), model(HOME, "tiny")]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.network(ConnectionEvent::Closed { id });
+    assert_eq!(world.local(), [say(0, "Hi")], "the server is off");
+}
+
+#[test]
+fn half_an_answer_stays_and_is_not_repeated() {
+    let mut world = World::with(&[big(), small()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.accept(id);
+    world.data(id, HEAD);
+    world.data(id, &word("Hel"));
+    world.network(ConnectionEvent::Closed { id });
+    let events = world.chat();
+    assert_eq!(text(&events), "Hel");
+    assert_eq!(ends(&events), [End::Interrupted]);
+    assert_eq!(next_by(&events), Some(small()));
+    assert!(world.local().is_empty());
+}
+
+#[test]
+fn a_complete_answer_needs_no_last_line() {
+    for end in ["stop", "length"] {
+        let mut world = World::with(&[big()]);
+        world.say(0, "Hi");
+        let (id, _) = world.opened();
+        world.accept(id);
+        world.data(id, HEAD);
+        world.data(id, &word("Hello"));
+        let last = json!({ "choices": [{ "delta": {}, "finish_reason": end }] });
+        world.data(id, &format!("data: {last}\n\n"));
+        world.network(ConnectionEvent::Closed { id });
+        let expected = if end == "stop" {
+            End::Finished
+        } else {
+            End::TooLong
+        };
+        assert_eq!(ends(&world.chat()), [expected]);
+    }
+}
+
+#[test]
+fn an_answer_without_end_is_cut() {
+    let mut world = World::with(&[big()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.accept(id);
+    world.data(id, HEAD);
+    for _ in 0..200 {
+        world.data(id, &word(&"ä".repeat(500)));
+    }
+    let events = world.chat();
+    assert_eq!(ends(&events), [End::TooLong]);
+    assert!(text(&events).len() < 40_000);
+    assert!(events.iter().all(|event| match event {
+        ModelEvent::Text { text, .. } => text.len() <= MAX_TEXT,
+        _ => true,
+    }));
+}
+
+#[test]
+fn stop_ends_every_answer() {
+    let mut world = World::with(&[big()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.give(Input::Chat(ModelRequest::Stop));
+    assert_eq!(ends(&world.chat()), [End::Stopped]);
+    assert_eq!(world.network, [ConnectionRequest::Close { id }]);
+    world.data(id, "late");
+    world.network(ConnectionEvent::Closed { id });
+    assert!(world.chat().is_empty());
+
+    let mut world = World::new();
+    world.say(0, "Hi");
+    world.give(Input::Chat(ModelRequest::Stop));
+    assert_eq!(world.local(), [say(0, "Hi"), ModelRequest::Stop]);
+    assert!(world.chat().is_empty(), "the model ends its answer itself");
+    world.give(Input::Local(done(0, End::Stopped, 70)));
+    assert_eq!(world.chat(), [done(0, End::Stopped, 70)]);
+}
+
+#[test]
+fn whoever_takes_over_knows_what_was_said() {
+    let mut world = World::with(&[big()]);
+    world.say(0, "I am Kim");
+    world.answer(HOME, "Hi Kim");
+    world.choose(&[]);
+    world.chat();
+    world.say(0, "Who am I?");
+    let recap = "This was said before:\nUser: I am Kim\nYou: Hi Kim\n\n";
+    assert_eq!(world.local(), [facts(0, recap), say(0, "Who am I?")]);
+    world.answer_here(0, "Kim");
+    world.say(0, "Sure?");
+    assert_eq!(world.local(), [say(0, "Sure?")], "told only once");
+    world.answer_here(0, "Yes");
+
+    world.choose(&[small()]);
+    world.network.clear();
+    world.say(0, "Bye");
+    let question = world.answer(OTHER, "Bye");
+    let messages = question["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 8);
+    assert_eq!(messages[4]["content"], "Kim");
+}
+
+#[test]
+fn what_is_told_again_stays_small() {
+    let mut world = World::with(&[big()]);
+    let long = "long ".repeat(800);
+    for _ in 0..40 {
+        world.say(0, &long);
+        world
+            .network
+            .retain(|request| matches!(request, ConnectionRequest::Open { .. }));
+        let question = world.answer(HOME, &long).to_string();
+        assert!(question.len() < 40_000);
+        world.network.clear();
+    }
+    world.choose(&[]);
+    world.say(0, "Hi");
+    let recap: usize = world
+        .local()
+        .iter()
+        .map(|request| match request {
+            ModelRequest::Facts { text, .. } => text.len(),
+            _ => 0,
+        })
+        .sum();
+    assert!((1000..3100).contains(&recap), "{recap}");
+}
+
+#[test]
+fn a_chat_that_comes_back_sees_everything() {
+    let mut world = World::with(&[big()]);
+    world.say(0, "Hi");
+    world.answer(HOME, "Hello");
+    world.choose(&[]);
+    world.say(0, "Bye");
+    world.give(Input::Local(said(0, "Good")));
+    world.chat();
+    world.local();
+    world.give(Input::ChatLost);
+    assert_eq!(world.local(), [ModelRequest::Stop]);
+    world.give(Input::ChatConnected);
+    assert_eq!(
+        world.chat(),
+        [
+            history(true, "Hi", End::Finished),
+            ModelEvent::By(Some(big())),
+            history(false, "Hello", End::Finished),
+            history(true, "Bye", End::Finished),
+            ModelEvent::By(None),
+            history(false, "Good", End::Stopped),
+            ready(0, 90),
+        ]
+    );
+
+    // The end of the answer before must not end the next one.
+    world.say(0, "Go on");
+    world.give(Input::Local(said(0, " old")));
+    world.give(Input::Local(done(0, End::Stopped, 60)));
+    assert!(world.chat().is_empty());
+    world.answer_here(0, "New");
+    assert_eq!(text(&world.chat()), "New");
+}
+
+#[test]
+fn nobody_answers_for_a_chat_that_is_gone() {
+    let mut world = World::with(&[big()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.give(Input::ChatLost);
+    assert_eq!(world.network, [ConnectionRequest::Close { id }]);
+    world.network.clear();
+    world.give(Input::ChatConnected);
+    world.chat();
+    world.say(0, "Hi");
+    assert_eq!(world.local().last(), Some(&say(0, "Hi")));
+    assert!(world.network.is_empty(), "the user has to agree again");
+}
+
+#[test]
+fn a_refused_model_stops_at_once() {
+    let mut world = World::with(&[big(), small()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.accept(id);
+    world.choose(&[small()]);
+    assert_eq!(world.network, [ConnectionRequest::Close { id }]);
+    assert_eq!(ends(&world.chat()), [End::Stopped]);
+
+    world.network.clear();
+    world.choose(&[big(), small()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.choose(&[big()]);
+    world.network(ConnectionEvent::Closed { id });
+    assert!(
+        !world
+            .network
+            .iter()
+            .any(|request| matches!(request, ConnectionRequest::Open { .. }))
+    );
+    assert_eq!(world.local().last(), Some(&say(0, "Hi")));
+}
+
+#[test]
+fn a_new_chat_begins_for_everybody() {
+    let mut world = World::new();
+    world.say(0, "Hi");
+    world.local();
+    world.give(Input::Chat(ModelRequest::NewChat { chat: 1 }));
+    assert_eq!(
+        world.local(),
+        [ModelRequest::Stop, ModelRequest::NewChat { chat: 1 }]
+    );
+    world.give(Input::Local(done(0, End::Stopped, 80)));
+    assert!(world.chat().is_empty(), "not ready yet");
+    world.give(Input::Local(ready(1, 90)));
+    assert_eq!(world.chat(), [ready(1, 90)]);
+    world.say(0, "old");
+    assert!(world.local().is_empty());
+    world.say(1, "Hi");
+    assert_eq!(world.local(), [say(1, "Hi")], "nothing of the chat before");
+
+    let mut world = World::with(&[big()]);
+    world.say(0, "I am Kim");
+    world.answer(HOME, "Hi Kim");
+    world.chat();
+    world.give(Input::Chat(ModelRequest::NewChat { chat: 1 }));
+    assert_eq!(world.chat(), [ready(1, 100)], "does not wait for this PC");
+    world.network.clear();
+    world.say(1, "Hi");
+    let question = world.answer(HOME, "Hello");
+    assert_eq!(question["messages"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn the_conversation_survives_a_crash_of_the_local_model() {
+    let mut world = World::new();
+    world.say(0, "I am Kim");
+    world.answer_here(0, "Hi Kim");
+    world.say(0, "Who am I?");
+    world.chat();
+    world.local();
+    world.give(Input::LocalLost);
+    let events = world.chat();
+    assert_eq!(ends(&events), [End::Interrupted]);
+    assert_eq!(events.last(), Some(&ModelEvent::Loading(0)));
+    world.give(Input::LocalConnected);
+    world.give(Input::Local(ModelEvent::Loading(50)));
+    world.give(Input::Local(ready(0, 100)));
+    assert_eq!(world.chat(), [ModelEvent::Loading(50)]);
+    assert_eq!(world.local(), [ModelRequest::NewChat { chat: 0 }]);
+    world.give(Input::Local(ready(0, 90)));
+    assert_eq!(world.chat(), [ready(0, 90)]);
+    world.say(0, "Go on");
+    let ModelRequest::Facts { text, .. } = &world.local()[0] else {
+        panic!("knows nothing");
+    };
+    assert!(text.contains("I am Kim") && text.contains("Who am I?"));
+}
+
+#[test]
+fn a_picker_that_crashed_learns_from_the_local_model() {
+    let mut world = World::empty();
+    world.give(Input::LocalConnected);
+    world.give(Input::ChatConnected);
+    for (text, last) in [("Hel", false), ("lo", true)] {
+        world.give(Input::Local(ModelEvent::History {
+            user: true,
+            text: text.into(),
+            last,
+            end: End::Finished,
+        }));
+    }
+    world.give(Input::Local(history(false, "Hi", End::Stopped)));
+    world.give(Input::Local(ready(7, 50)));
+    assert_eq!(
+        world.chat(),
+        [
+            ModelEvent::Loading(0),
+            history(true, "Hello", End::Finished),
+            history(false, "Hi", End::Stopped),
+            ready(7, 50),
+        ]
+    );
+    world.say(7, "Go on");
+    assert_eq!(world.local(), [say(7, "Go on")]);
+}
+
+#[test]
+fn another_computer_helps_a_pc_without_a_model() {
+    let mut world = World::empty();
+    world.give(Input::ChatConnected);
+    world.give(Input::NetworkConnected);
+    world.give(Input::LocalConnected);
+    let refusal = ModelEvent::Unavailable("too little memory".into());
+    world.give(Input::Local(refusal.clone()));
+    assert_eq!(world.chat(), [ModelEvent::Loading(0), refusal.clone()]);
+    world.choose(&[big()]);
+    let named = |chat| ModelEvent::Ready {
+        name: String::new(),
+        chat,
+        left: 100,
+    };
+    assert_eq!(world.chat(), [ModelEvent::By(Some(big())), named(0)]);
+    world.say(0, "Hi");
+    world.answer(HOME, "Hello");
+    assert_eq!(ends(&world.chat()), [End::Finished]);
+    world.network.clear();
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.network(ConnectionEvent::Closed { id });
+    let events = world.chat();
+    assert_eq!(ends(&events), [End::Interrupted]);
+    assert_eq!(events.last(), Some(&refusal));
+}
+
+#[test]
+fn without_a_network_this_pc_answers() {
+    let mut world = World::with(&[big()]);
+    world.say(0, "Hi");
+    world.give(Input::NetworkLost);
+    assert_eq!(world.chat(), [ModelEvent::By(None)]);
+    world.answer_here(0, "Hello");
+    world.chat();
+    world.say(0, "Hi");
+    world.answer_here(0, "Hello");
+    world.chat();
+    world.give(Input::NetworkConnected);
+    assert_eq!(
+        world.chat(),
+        [ModelEvent::By(Some(big())), ready(0, 100)],
+        "used again at once"
+    );
+}
+
+#[test]
+fn a_search_names_the_models_of_every_server() {
+    let mut world = World::new();
+    world.network(ConnectionEvent::Found(server(HOME)));
+    let (first, to) = world.opened();
+    assert_eq!(to, server(HOME));
+    world.network(ConnectionEvent::Found(server(OTHER)));
+    let (second, _) = world.opened();
+    world.network(ConnectionEvent::Searched);
+    let question = {
+        world.network(ConnectionEvent::Opened { id: first });
+        world.network.drain(..).next().unwrap()
+    };
+    assert!(matches!(question, ConnectionRequest::Send { data, .. }
+        if data.starts_with(b"GET /v1/models HTTP/1.1\r\n")));
+    world.data(first, &list(&["big", "tiny"]));
+    assert_eq!(
+        world.models(),
+        [
+            ModelsEvent::Found(big()),
+            ModelsEvent::Found(model(HOME, "tiny")),
+            ModelsEvent::Server {
+                server: server(HOME),
+                answers: true
+            },
+        ]
+    );
+    world.data(second, "SSH-2.0\r\n\r\n");
+    assert_eq!(
+        world.models(),
+        [
+            ModelsEvent::Server {
+                server: server(OTHER),
+                answers: false
+            },
+            ModelsEvent::Searched,
+        ]
+    );
+    assert!(world.chat().is_empty() && world.local().is_empty());
+}
+
+#[test]
+fn a_silent_server_does_not_hold_up_the_search() {
+    let mut world = World::new();
+    for port in 1..=6 {
+        world.network(ConnectionEvent::Found(SocketAddrV4::new(
+            [10, 0, 0, 9].into(),
+            port,
+        )));
+    }
+    world.network(ConnectionEvent::Searched);
+    assert_eq!(world.network.len(), 4, "a few at once");
+    for _ in 0..2 {
+        assert_eq!(
+            world.picker.deadline(),
+            Some(world.now + Duration::from_secs(5))
+        );
+        world.wait(Duration::from_secs(5));
+    }
+    let events = world.models();
+    assert_eq!(events.len(), 7);
+    assert_eq!(events[6], ModelsEvent::Searched);
+}
+
+#[test]
+fn asking_a_server_without_a_network_fails_at_once() {
+    let mut world = World::new();
+    world.give(Input::NetworkLost);
+    world.give(Input::Models(ModelsRequest::Ask(server(HOME))));
+    let failed = ModelsEvent::Server {
+        server: server(HOME),
+        answers: false,
+    };
+    assert_eq!(world.models(), [failed]);
+    assert!(world.network.is_empty());
+}
+
+/// Nobody can crash the picker or make it answer without a question.
+#[test]
+fn any_message_at_any_time_is_fine() {
+    let mut random = 1u32;
+    let mut next = move |below: u32| {
+        random = random.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (random >> 16) % below
+    };
+    for _ in 0..300 {
+        let mut world = World::empty();
+        let (mut asked, mut answered) = (0, 0);
+        for _ in 0..200 {
+            let chat = next(2);
+            let id = next(12);
+            let input = match next(26) {
+                0 => Input::ChatConnected,
+                1 => Input::ChatLost,
+                2 | 3 => {
+                    asked += 1;
+                    Input::Chat(say(chat, "Hi"))
+                }
+                4 => Input::Chat(ModelRequest::Stop),
+                5 => Input::Chat(ModelRequest::NewChat { chat }),
+                6 => Input::Chat(facts(chat, "x")),
+                7 => Input::Models(ModelsRequest::Use(vec![big(), small()])),
+                8 => Input::Models(ModelsRequest::Use(vec![])),
+                9 => Input::Models(ModelsRequest::Ask(server(HOME))),
+                10 => Input::LocalConnected,
+                11 => Input::LocalLost,
+                12 | 13 => Input::Local(ready(chat, 50)),
+                14 => Input::Local(said(chat, "x")),
+                15 => Input::Local(done(chat, End::Finished, 0)),
+                16 => Input::Local(history(chat == 0, "x", End::Full)),
+                17 => Input::NetworkConnected,
+                18 => Input::NetworkLost,
+                19 => Input::Network(ConnectionEvent::Found(server(OTHER))),
+                20 => Input::Network(ConnectionEvent::Searched),
+                21 => Input::Network(ConnectionEvent::Opened { id }),
+                22 => Input::Network(ConnectionEvent::Data {
+                    id,
+                    data: format!("{HEAD}{}", word("x")).into(),
+                }),
+                23 => Input::Network(ConnectionEvent::Data {
+                    id,
+                    data: b"data: [DONE]\n".into(),
+                }),
+                24 => Input::Network(ConnectionEvent::Closed { id }),
+                _ => {
+                    world.now += Duration::from_secs(next(100).into());
+                    Input::Nothing
+                }
+            };
+            world.give(input);
+            answered += ends(&world.chat()).len();
+            assert!(answered <= asked);
+            let deadline = world.picker.deadline();
+            assert!(deadline.is_none_or(|deadline| deadline > world.now));
+        }
+    }
+}

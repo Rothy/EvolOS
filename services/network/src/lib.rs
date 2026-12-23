@@ -1,24 +1,39 @@
-//! Finds out how far the way into the internet works, without the hardware.
+//! Finds out how far the way into the internet works and connects other cells
+//! with servers close to this PC, without the hardware.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 
+mod arp;
 mod check;
+mod connections;
 mod frames;
 #[cfg(test)]
 mod router;
+mod search;
+mod sockets;
 
-use alloc::{string::String, vec, vec::Vec};
+pub use connections::Allowed;
+
+use alloc::{string::String, vec::Vec};
 use check::Check;
-use core::{net::Ipv4Addr, time::Duration};
-use evolos_protocol::{Address, Addressing, NetworkCard, NetworkStage, NetworkState};
+use connections::Connections;
+use core::{
+    net::{Ipv4Addr, SocketAddrV4},
+    time::Duration,
+};
+use evolos_protocol::{
+    Address, Addressing, ConnectionEvent, NetworkCard, NetworkStage, NetworkState,
+};
 use frames::Frames;
+use search::Search;
 use smoltcp::{
-    iface::{Config, Interface, SocketHandle, SocketSet},
+    iface::{Config, Interface, SocketHandle},
     socket::dhcpv4,
     time::Instant,
     wire::{EthernetAddress, IpCidr, Ipv4Cidr},
 };
+use sockets::Sockets;
 
 /// How long the network may take to assign an address before the user should
 /// look into it.
@@ -33,9 +48,11 @@ const IDLE: Duration = Duration::from_secs(1);
 pub struct Network {
     interface: Interface,
     frames: Frames,
-    sockets: SocketSet<'static>,
+    sockets: Sockets,
     dhcp: SocketHandle,
     check: Check,
+    connections: Connections,
+    search: Option<Search>,
     hardware_address: [u8; 6],
     cable: bool,
     addressing: Addressing,
@@ -131,19 +148,21 @@ impl Network {
         let mut config = Config::new(EthernetAddress(hardware_address).into());
         config.random_seed = seed;
         let interface = Interface::new(config, &mut frames, instant(now));
-        let mut sockets = SocketSet::new(vec![]);
+        let mut sockets = Sockets::new(seed);
         let mut dhcp = dhcpv4::Socket::new();
         let mut patience = dhcp.get_retry_config();
         patience.discover_timeout = smoltcp::time::Duration::from_secs(2);
         dhcp.set_retry_config(patience);
-        let dhcp = sockets.add(dhcp);
-        let check = Check::new(&mut sockets, hardware_address, seed);
+        let dhcp = sockets.set.add(dhcp);
+        let check = Check::new(&mut sockets.set, hardware_address, seed);
         Network {
             interface,
             frames,
             sockets,
             dhcp,
             check,
+            connections: Connections::default(),
+            search: None,
             hardware_address,
             cable: false,
             addressing,
@@ -180,7 +199,10 @@ impl Network {
     }
 
     fn restart(&mut self, now: Duration) {
-        self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).reset();
+        self.sockets
+            .set
+            .get_mut::<dhcpv4::Socket>(self.dhcp)
+            .reset();
         self.waiting_since = now;
         let lease = match self.addressing {
             Addressing::Fixed {
@@ -194,6 +216,7 @@ impl Network {
     }
 
     fn apply(&mut self, lease: Option<Lease>, now: Duration) {
+        self.disconnect();
         self.lease = lease;
         self.interface.update_ip_addrs(|addresses| {
             addresses.clear();
@@ -213,15 +236,68 @@ impl Network {
     }
 
     fn start_check(&mut self, now: Duration) {
-        self.check.stop(&mut self.sockets);
+        self.check.stop(&mut self.sockets.set);
         self.result = None;
         self.pause = FIRST_REPEAT;
         self.next_check = self.lease.map(|_| now);
     }
 
+    /// Looks for servers with models close to this PC.
+    pub fn search(&mut self, now: Duration) {
+        self.stop_search();
+        match self.lease {
+            Some(Lease { address, .. }) => {
+                self.search = Some(Search::new(self.hardware_address, address, now));
+            }
+            None => self.connections.tell(ConnectionEvent::Searched),
+        }
+    }
+
+    fn stop_search(&mut self) {
+        if let Some(search) = self.search.take() {
+            search.stop(&mut self.sockets);
+            self.connections.tell(ConnectionEvent::Searched);
+        }
+    }
+
+    pub fn open(&mut self, id: u32, to: SocketAddrV4, allowed: &Allowed, now: Duration) {
+        if self.lease.is_none() || !allowed.contains(to) {
+            return self.connections.refuse(id);
+        }
+        let Network {
+            connections,
+            interface,
+            sockets,
+            ..
+        } = self;
+        connections.open(id, to, interface, sockets, now);
+    }
+
+    pub fn send(&mut self, id: u32, data: Vec<u8>) {
+        self.connections.send(id, data, &mut self.sockets);
+    }
+
+    pub fn close(&mut self, id: u32) {
+        self.connections.close(id, &mut self.sockets);
+    }
+
+    /// Ends everything that runs for other cells.
+    pub fn disconnect(&mut self) {
+        self.stop_search();
+        self.connections.close_all(&mut self.sockets);
+    }
+
+    /// What happened to the connections, at most this many messages.
+    pub fn take_events(&mut self, most: usize) -> Vec<ConnectionEvent> {
+        self.connections.take_events(&mut self.sockets, most)
+    }
+
     pub fn receive(&mut self, frame: Vec<u8>) {
         if let Some(Lease { router, .. }) = self.lease {
             self.check.look_at(&frame, router);
+        }
+        if let (Some(search), Some(ip)) = (&mut self.search, arp::answer(&frame)) {
+            search.answered(ip);
         }
         self.frames.arrived(frame);
     }
@@ -235,10 +311,10 @@ impl Network {
     pub fn poll(&mut self, now: Duration) {
         if !self.cable {
             self.frames.clear();
+            self.sockets.clean();
             return;
         }
-        self.interface
-            .poll(instant(now), &mut self.frames, &mut self.sockets);
+        self.exchange(now);
         if self.addressing == Addressing::Automatic {
             self.read_lease(now);
         }
@@ -252,7 +328,7 @@ impl Network {
         let result = self.check.poll(
             &lease,
             &mut self.interface,
-            &mut self.sockets,
+            &mut self.sockets.set,
             &mut self.frames,
             now,
         );
@@ -263,13 +339,33 @@ impl Network {
                 self.pause = (self.pause * 2).min(LAST_REPEAT);
             }
         }
-        // Sends what the check just asked for.
+        if let Some(search) = &mut self.search {
+            let found = search.poll(
+                &mut self.interface,
+                &mut self.sockets,
+                &mut self.frames,
+                now,
+            );
+            for server in found {
+                self.connections.tell(ConnectionEvent::Found(server));
+            }
+            if search.is_over() {
+                self.stop_search();
+            }
+        }
+        self.connections.poll(&mut self.sockets, now);
+        // Sends what was just asked for.
+        self.exchange(now);
+    }
+
+    fn exchange(&mut self, now: Duration) {
         self.interface
-            .poll(instant(now), &mut self.frames, &mut self.sockets);
+            .poll(instant(now), &mut self.frames, &mut self.sockets.set);
+        self.sockets.clean();
     }
 
     fn read_lease(&mut self, now: Duration) {
-        let lease = match self.sockets.get_mut::<dhcpv4::Socket>(self.dhcp).poll() {
+        let lease = match self.sockets.set.get_mut::<dhcpv4::Socket>(self.dhcp).poll() {
             None => return,
             Some(dhcpv4::Event::Deconfigured) => None,
             Some(dhcpv4::Event::Configured(config)) => Lease::new(
@@ -294,9 +390,11 @@ impl Network {
         if !self.cable {
             return IDLE;
         }
-        let limit = if self.check.is_running() { BUSY } else { IDLE };
+        let is_busy =
+            self.check.is_running() || self.search.is_some() || self.connections.is_connecting();
+        let limit = if is_busy { BUSY } else { IDLE };
         self.interface
-            .poll_delay(instant(now), &self.sockets)
+            .poll_delay(instant(now), &self.sockets.set)
             .map_or(limit, |delay| limit.min(delay.into()))
     }
 
@@ -326,7 +424,8 @@ impl Network {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::router::{INTERNET, Router};
+    use crate::router::{INTERNET, MODELS, Router};
+    use evolos_protocol::MAX_TEXT;
 
     const OWN: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
     const STEP: Duration = Duration::from_millis(50);
@@ -548,6 +647,145 @@ mod tests {
         });
         assert_eq!(home.seconds(20), NetworkStage::NoAddress);
         assert_eq!(home.state().address, None);
+    }
+
+    /// Waits for messages about connections, as a cell does.
+    fn events(home: &mut Home, seconds: u64) -> Vec<ConnectionEvent> {
+        let mut events = Vec::new();
+        for _ in 0..seconds * 20 {
+            home.pass(STEP);
+            events.extend(home.network.take_events(4));
+        }
+        events
+    }
+
+    fn all_data(events: &[ConnectionEvent], wanted: u32) -> Vec<u8> {
+        let parts = events.iter().filter_map(|event| match event {
+            ConnectionEvent::Data { id, data } if *id == wanted => Some(data.clone()),
+            _ => None,
+        });
+        parts.flatten().collect()
+    }
+
+    fn connected() -> (Home, Allowed) {
+        let mut home = Home::new(Router::default());
+        home.seconds(10);
+        let mut allowed = Allowed::default();
+        allowed.add(MODELS);
+        home.network.open(1, MODELS, &allowed, home.now);
+        let events = events(&mut home, 1);
+        assert_eq!(events, [ConnectionEvent::Opened { id: 1 }]);
+        (home, allowed)
+    }
+
+    #[test]
+    fn a_search_finds_models_and_nothing_else_happens_without_one() {
+        let mut home = Home::new(Router::default());
+        home.seconds(60);
+        assert_eq!(home.router.questions, [Router::ADDRESS].into());
+        assert_eq!(home.router.connections, 1, "only the check");
+        home.network.search(home.now);
+        let events = events(&mut home, 12);
+        let expected = [ConnectionEvent::Found(MODELS), ConnectionEvent::Searched];
+        assert_eq!(events, expected);
+        assert_eq!(home.router.questions.len(), 253);
+        let connections = home.router.connections;
+        assert_eq!(home.seconds(60), NetworkStage::Online);
+        assert_eq!(home.router.connections, connections, "it is over");
+        assert!(home.network.time_to_wait(home.now) >= Duration::from_millis(500));
+    }
+
+    #[test]
+    fn a_search_always_ends() {
+        let mut home = Home::new(Router::default());
+        home.network.search(home.now);
+        assert_eq!(home.network.take_events(9), [ConnectionEvent::Searched]);
+        home.seconds(10);
+        home.network.search(home.now);
+        home.seconds(1);
+        home.network.set_cable(false, home.now);
+        assert_eq!(home.network.take_events(9), [ConnectionEvent::Searched]);
+        assert_eq!(events(&mut home, 5), []);
+    }
+
+    #[test]
+    fn a_connection_carries_data_both_ways() {
+        let (mut home, _) = connected();
+        let data: Vec<u8> = (0..100_000u32).map(|number| number as u8).collect();
+        for part in data.chunks(MAX_TEXT) {
+            home.network.send(1, part.to_vec());
+        }
+        let received = events(&mut home, 60);
+        assert_eq!(all_data(&received, 1).len(), data.len());
+        assert_eq!(all_data(&received, 1), data, "the server sends it back");
+        home.router.closes = true;
+        assert_eq!(
+            events(&mut home, 2),
+            [ConnectionEvent::Closed { id: 1 }],
+            "the server ends it"
+        );
+        home.network.send(1, vec![1]);
+        home.network.close(1);
+        assert_eq!(events(&mut home, 2), []);
+    }
+
+    #[test]
+    fn only_allowed_servers_are_reached() {
+        let (mut home, allowed) = connected();
+        let before = home.router.connections;
+        let mut refused = Vec::new();
+        for (id, server) in [
+            (2, "192.168.1.1:80"),
+            (3, "192.168.1.9:11434"),
+            (4, "203.0.113.7:443"),
+        ] {
+            let server = server.parse().unwrap();
+            home.network.open(id, server, &allowed, home.now);
+            refused.push(ConnectionEvent::Closed { id });
+        }
+        assert_eq!(events(&mut home, 5), refused);
+        assert_eq!(home.router.connections, before);
+        let nobody = "192.168.1.9:11434".parse().unwrap();
+        let mut allowed = allowed;
+        allowed.add(nobody);
+        home.network.open(5, nobody, &allowed, home.now);
+        assert_eq!(events(&mut home, 2), []);
+        let closed = [ConnectionEvent::Closed { id: 5 }];
+        assert_eq!(events(&mut home, 3), closed, "nobody answers");
+    }
+
+    #[test]
+    fn other_cells_cannot_open_or_send_without_end() {
+        let (mut home, allowed) = connected();
+        for id in 1..100 {
+            home.network.open(id, MODELS, &allowed, home.now);
+        }
+        let refused = home.network.take_events(1000);
+        assert_eq!(refused.len(), 92, "one is open, seven follow");
+        for _ in 0..1000 {
+            home.network.send(1, vec![0; MAX_TEXT]);
+        }
+        let closed = ConnectionEvent::Closed { id: 1 };
+        assert!(home.network.take_events(1000).contains(&closed));
+    }
+
+    #[test]
+    fn connections_end_with_the_address() {
+        let (mut home, _) = connected();
+        home.network.set_cable(false, home.now);
+        home.network.set_cable(true, home.now);
+        let closed = ConnectionEvent::Closed { id: 1 };
+        assert_eq!(home.network.take_events(9), [closed]);
+        assert_eq!(home.seconds(10), NetworkStage::Online);
+    }
+
+    #[test]
+    fn a_server_that_is_switched_off_is_noticed() {
+        let (mut home, _) = connected();
+        assert_eq!(events(&mut home, 100), [], "silence alone is fine");
+        home.router.is_on = false;
+        let closed = [ConnectionEvent::Closed { id: 1 }];
+        assert_eq!(events(&mut home, 60), closed);
     }
 
     #[test]

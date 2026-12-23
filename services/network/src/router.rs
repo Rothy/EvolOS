@@ -2,7 +2,11 @@
 //! and also plays the internet behind it.
 
 use crate::{frames::Frames, instant};
-use core::{net::Ipv4Addr, time::Duration};
+use alloc::collections::BTreeSet;
+use core::{
+    net::{Ipv4Addr, SocketAddrV4},
+    time::Duration,
+};
 use smoltcp::{
     iface::{Config, Interface, SocketHandle, SocketSet},
     socket::{tcp, udp},
@@ -12,7 +16,16 @@ use smoltcp::{
 /// Address of the server that every name leads to.
 pub const INTERNET: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
 
+/// A server on the router that sends back what it receives.
+pub const MODELS: SocketAddrV4 = SocketAddrV4::new(Router::ADDRESS, 11434);
+
 pub struct Router {
+    pub is_on: bool,
+    /// Whether the server ends its connections.
+    pub closes: bool,
+    /// Whose addresses somebody asked for.
+    pub questions: BTreeSet<Ipv4Addr>,
+    pub models: SocketHandle,
     pub assigns: bool,
     pub knows_names: bool,
     /// What the name server says for every name.
@@ -33,6 +46,13 @@ impl Router {
     pub const GIVEN: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 50);
 
     pub fn receive(&mut self, frame: Vec<u8>) {
+        if !self.is_on {
+            return;
+        }
+        if frame[12..14] == [8, 6] && frame[21] == 1 {
+            let ip: [u8; 4] = frame[38..42].try_into().unwrap();
+            self.questions.insert(ip.into());
+        }
         const TCP: u8 = 6;
         const SYN: u8 = 2;
         if frame.len() > 47 && frame[23] == TCP && frame[47] == SYN {
@@ -48,6 +68,7 @@ impl Router {
             .poll(time, &mut self.frames, &mut self.sockets);
         self.serve_dhcp();
         self.serve_names();
+        self.serve_models();
         let server = self.sockets.get_mut::<tcp::Socket>(self.server);
         if !server.is_open() {
             server.listen((INTERNET, 443)).unwrap();
@@ -55,6 +76,24 @@ impl Router {
         self.interface
             .poll(time, &mut self.frames, &mut self.sockets);
         self.frames.take_outgoing()
+    }
+
+    fn serve_models(&mut self) {
+        let socket = self.sockets.get_mut::<tcp::Socket>(self.models);
+        if !socket.is_open() {
+            socket.listen(MODELS.port()).unwrap();
+        }
+        let room = socket.send_capacity() - socket.send_queue();
+        if socket.can_recv() {
+            let data = socket.recv(|data| {
+                let count = data.len().min(room);
+                (count, data[..count].to_vec())
+            });
+            socket.send_slice(&data.unwrap()).unwrap();
+        }
+        if socket.is_active() && (self.closes || socket.state() == tcp::State::CloseWait) {
+            socket.close();
+        }
     }
 
     fn serve_dhcp(&mut self) {
@@ -133,7 +172,13 @@ impl Default for Router {
         let (dhcp, names) = (port(67), port(53));
         let buffer = || tcp::SocketBuffer::new(vec![0; 512]);
         let server = sockets.add(tcp::Socket::new(buffer(), buffer()));
+        let buffer = || tcp::SocketBuffer::new(vec![0; 8192]);
+        let models = sockets.add(tcp::Socket::new(buffer(), buffer()));
         Router {
+            is_on: true,
+            closes: false,
+            questions: BTreeSet::new(),
+            models,
             assigns: true,
             knows_names: true,
             answer: INTERNET,

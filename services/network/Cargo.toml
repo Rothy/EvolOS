@@ -16,6 +16,8 @@ evolos-protocol = { path = "../../sdk/protocol" }
 smoltcp = { version = "0.14.0", default-features = false, features = [
     "alloc",
     "auto-icmp-echo-reply",
+    # A search meets every device of a home network.
+    "iface-neighbor-cache-count-256",
     "medium-ethernet",
     "proto-dhcpv4",
     "proto-dns",

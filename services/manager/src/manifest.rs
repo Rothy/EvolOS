@@ -184,6 +184,14 @@ const SERVICES: &[Manifest] = &[
         essential: false,
     },
     Manifest {
+        name: "picker",
+        file: "PICKER.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[],
+        essential: false,
+    },
+    Manifest {
         name: "network",
         file: "NETWORK.ELF",
         priority: Priority::Interactive,
@@ -219,12 +227,24 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Window,
     },
     Connection {
-        cells: ["chat", "model"],
+        cells: ["chat", "picker"],
         service: Service::Model,
+    },
+    Connection {
+        cells: ["chat", "picker"],
+        service: Service::Models,
+    },
+    Connection {
+        cells: ["picker", "model"],
+        service: Service::LocalModel,
     },
     Connection {
         cells: ["chat", "network"],
         service: Service::Network,
+    },
+    Connection {
+        cells: ["picker", "network"],
+        service: Service::Connections,
     },
 ];
 
@@ -232,7 +252,12 @@ pub const MODEL_FILE: &str = "MODEL.NRM";
 
 /// Names of the cells a cell can talk to.
 pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
-    CONNECTIONS.iter().filter_map(move |connection| {
+    let is_first = |(index, connection): &(usize, &Connection)| {
+        let mut before = CONNECTIONS[..*index].iter();
+        !before.any(|other| other.cells == connection.cells)
+    };
+    let all = CONNECTIONS.iter().enumerate().filter(is_first);
+    all.filter_map(move |(_, connection)| {
         let [a, b] = connection.cells;
         if a == name {
             Some(b)
@@ -292,11 +317,23 @@ mod tests {
     }
 
     #[test]
-    fn the_model_only_reads_its_file_and_talks_to_the_chat() {
+    fn the_model_only_reads_its_file_and_talks_to_the_picker() {
         assert_eq!(holders(Grant::ModelFile), ["model"]);
         let model = CELLS.iter().find(|cell| cell.name == "model").unwrap();
         assert_eq!(model.grants, [Grant::ModelFile]);
-        assert_eq!(neighbours("model").collect::<Vec<_>>(), ["chat"]);
+        assert_eq!(neighbours("model").collect::<Vec<_>>(), ["picker"]);
+    }
+
+    #[test]
+    fn the_picker_holds_no_rights_at_all() {
+        let picker = CELLS.iter().find(|cell| cell.name == "picker").unwrap();
+        assert!(picker.grants.is_empty() && !picker.essential);
+        assert_eq!(
+            neighbours("picker").collect::<Vec<_>>(),
+            ["chat", "model", "network"]
+        );
+        let chat: Vec<_> = neighbours("chat").collect();
+        assert_eq!(chat, ["display", "picker", "network"]);
     }
 
     #[test]
@@ -305,7 +342,7 @@ mod tests {
         assert_eq!(network.grants, [Grant::NetworkCards]);
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
-            ["chat", "e1000e", "virtnet"]
+            ["chat", "picker", "e1000e", "virtnet"]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
     }

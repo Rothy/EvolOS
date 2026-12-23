@@ -211,6 +211,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-picker"
+version = "0.2.0"
+dependencies = [
+ "evolos-actions",
+ "evolos-cell",
+ "evolos-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "evolos-probe"
 version = "0.2.0"
 dependencies = [

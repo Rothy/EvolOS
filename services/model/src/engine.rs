@@ -1,28 +1,13 @@
 //! Turns text into tokens, reads them and writes the answer.
 
 use alloc::vec::Vec;
+use evolos_actions::ABOUT;
 use nr_model::{
     format::Model,
     infer::{InferCtx, MAX_BATCH},
     sample::Sampler,
 };
 use nr_token::Tokenizer;
-
-const SYSTEM: &str = "You are the friendly assistant built into EvolOS. You answer questions about \
-    anything, explain things and write texts. Answer in plain language and keep it short. If you \
-    do not know something, say so. Most questions are about everyday life, not about this \
-    computer. Answer those without mentioning EvolOS.\n\n\
-    About this computer: it runs EvolOS, a free, open source operating system with its own \
-    kernel, made by a community. Every part of EvolOS runs in its own isolated cell. If one \
-    crashes, it starts again while the others go on. The screen shows this chat and these buttons:\n\
-    - Keyboard, at the top right: switches the keyboard layout between US and German.\n\
-    - Shut down, at the top right: turns the computer off or restarts it.\n\
-    - New chat, at the top right: starts a new conversation.\n\
-    - EvolOS, at the top left: shows the cells.\n\
-    EvolOS has no other programs, no app store, no browser, no files, no clipboard and no \
-    shortcuts yet. You cannot press the buttons, so tell the user which one to select, for \
-    example: Select **Keyboard** at the top right. If the user gives you calls for this \
-    computer, use them instead.";
 
 /// An empty thought makes the model answer right away.
 const NO_THOUGHTS: [&str; 4] = ["<think>", "\n\n", "</think>", "\n\n"];
@@ -92,7 +77,7 @@ impl<'m> LanguageModel<'m> {
         };
         let mut instructions = Vec::new();
         new.tokenizer
-            .encode_conversation_start(Some(SYSTEM), &mut instructions);
+            .encode_conversation_start(Some(ABOUT), &mut instructions);
         for part in instructions.chunks(BATCH) {
             new.read(part);
         }

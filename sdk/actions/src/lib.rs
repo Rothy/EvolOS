@@ -8,6 +8,12 @@
 
 extern crate alloc;
 
+mod about;
+mod computer;
+
+pub use about::ABOUT;
+pub use computer::RemoteComputer;
+
 use alloc::{
     collections::BTreeMap,
     format,
@@ -46,6 +52,8 @@ pub enum Kind {
     Choice(&'static [Choice]),
     /// Such as 192.168.1.50, or 192.168.1.50/24 if the prefix matters.
     Ip,
+    /// Another computer, such as 192.168.1.30 or 192.168.1.30:11434.
+    Computer,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -79,7 +87,7 @@ const NETWORK: &[&[&str]] = &[
     &["dns"],
 ];
 
-pub static ACTIONS: [Action; 5] = [
+pub static ACTIONS: [Action; 6] = [
     Action {
         name: "set_keyboard",
         description: "Switches the layout of the keyboard",
@@ -136,6 +144,27 @@ pub static ACTIONS: [Action; 5] = [
         description: "Lets the network assign the address of this computer with DHCP",
         parameters: &[],
         topics: NETWORK,
+        only_orders: false,
+    },
+    Action {
+        name: "find_models",
+        description: "Looks for AI models on other computers in the network",
+        parameters: &[Parameter {
+            name: "computer",
+            description: "The IP address of the computer, if the user names one",
+            kind: Kind::Computer,
+            required: false,
+        }],
+        topics: &[
+            &["find", "models"],
+            &["find", "model"],
+            &["search", "models"],
+            &["scan", "models"],
+            &["look", "models"],
+            &["other", "models"],
+            &["connect", "model"],
+            &["ollama"],
+        ],
         only_orders: false,
     },
     Action {
@@ -368,6 +397,8 @@ impl Layout {
 pub enum Call {
     SetKeyboard(Layout),
     SetAddress(Addressing),
+    /// In the whole network, or on this computer.
+    FindModels(Option<RemoteComputer>),
     Restart,
     ShutDown,
 }
@@ -388,6 +419,7 @@ impl Call {
             Call::SetKeyboard(_) => "set_keyboard",
             Call::SetAddress(Addressing::Automatic) => "use_automatic_address",
             Call::SetAddress(_) => "set_address",
+            Call::FindModels(_) => "find_models",
             Call::Restart => "restart",
             Call::ShutDown => "shut_down",
         }
@@ -396,7 +428,7 @@ impl Call {
     pub fn consent(&self) -> Consent {
         match self {
             Call::SetKeyboard(_) => Consent::Never,
-            Call::SetAddress(Addressing::Automatic) => Consent::ForOthers,
+            Call::SetAddress(Addressing::Automatic) | Call::FindModels(_) => Consent::ForOthers,
             Call::SetAddress(_) | Call::Restart | Call::ShutDown => Consent::Always,
         }
     }
@@ -455,6 +487,10 @@ impl Written {
             },
             "set_address" => self.address().map(Call::SetAddress),
             "use_automatic_address" => Some(Call::SetAddress(Addressing::Automatic)),
+            "find_models" => match self.arguments.get("computer").map(String::as_str) {
+                None | Some("") => Some(Call::FindModels(None)),
+                Some(text) => Some(Call::FindModels(Some(text.parse().ok()?))),
+            },
             "restart" => Some(Call::Restart),
             "shut_down" => Some(Call::ShutDown),
             _ => None,
@@ -512,6 +548,10 @@ mod tests {
                 fixed(router, router),
             ),
             ("{}", Answer::Call(Call::SetAddress(Addressing::Automatic))),
+            (
+                r#"{"computer": "192.168.1.30"}"#,
+                Answer::Call(Call::FindModels(Some("192.168.1.30".parse().unwrap()))),
+            ),
             ("{}", Answer::Call(Call::Restart)),
             ("{}", Answer::Call(Call::ShutDown)),
         ];
@@ -564,6 +604,22 @@ mod tests {
         ] {
             let text = format!(r#"{{"name": "set_address", "arguments": {arguments}}}"#);
             assert_eq!(read(&text), expected, "{text}");
+        }
+    }
+
+    #[test]
+    fn models_are_searched_everywhere_or_on_one_computer() {
+        let read = |arguments: &str| {
+            read(&format!(
+                r#"{{"name": "find_models", "arguments": {arguments}}}"#
+            ))
+        };
+        for arguments in ["{}", r#"{"computer": ""}"#] {
+            assert_eq!(read(arguments), Answer::Call(Call::FindModels(None)));
+        }
+        for computer in ["my server", "ollama.com", "192.168.1"] {
+            let arguments = format!(r#"{{"computer": "{computer}"}}"#);
+            assert_eq!(read(&arguments), Answer::Unusable, "{computer}");
         }
     }
 
@@ -623,6 +679,13 @@ mod tests {
         let address = ["set_address", "use_automatic_address"];
         assert_eq!(names("Fix my internet!"), address);
         assert_eq!(names("I want 192.168.1.50/24"), address[..1]);
+        for find in [
+            "Find other models in my network",
+            "Can you connect to my Ollama server?",
+            "I have Ollama running on my other PC",
+        ] {
+            assert!(names(find).contains(&"find_models"), "{find}");
+        }
         assert_eq!(names("Please reboot"), ["restart"]);
         assert_eq!(names("Turn it off."), ["shut_down"]);
         assert_eq!(names("Why is that? Restart it!"), ["restart"]);
@@ -645,6 +708,8 @@ mod tests {
             "The power is gone, my friend had to restart the race",
             "We took the day off and shut the door",
             "Write a story about a German keyboard",
+            "What is Ollama?",
+            "I am looking for a model railway",
         ] {
             assert!(names(other).is_empty(), "{other}");
         }
@@ -670,6 +735,7 @@ mod tests {
         assert_eq!(Call::ShutDown.consent(), Consent::Always);
         let automatic = Call::SetAddress(Addressing::Automatic);
         assert_eq!(automatic.consent(), Consent::ForOthers);
+        assert_eq!(Call::FindModels(None).consent(), Consent::ForOthers);
         let layout = Call::SetKeyboard(Layout::German);
         assert_eq!(layout.consent(), Consent::Never);
     }

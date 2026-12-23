@@ -1,6 +1,10 @@
 //! The elements a view is made of.
 
-use alloc::{string::ToString, vec::Vec};
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 
 use crate::{
     font::{Face, Fonts},
@@ -153,6 +157,22 @@ impl<A: Copy + PartialEq> Scene<'_, A> {
             self.outline(rect.grown(3), radius + 3, TEXT, 2);
         }
         self.hover == Some(action) && self.pressed.is_none_or(|pressed| pressed == action)
+    }
+
+    /// The start of a text that is too long for one line.
+    pub fn shortened(&mut self, size: Size, face: Face, text: &str, width: i32) -> String {
+        let style = size.style(face);
+        if self.fonts.width(style, text) <= width as f32 {
+            return text.to_string();
+        }
+        let mut short = text.to_string();
+        while short.pop().is_some() {
+            let shown = format!("{}...", short.trim_end());
+            if self.fonts.width(style, &shown) <= width as f32 {
+                return shown;
+            }
+        }
+        short
     }
 
     pub fn button_width(&mut self, label: &str) -> i32 {

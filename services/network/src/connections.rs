@@ -1,0 +1,219 @@
+//! Connections for other cells, only to servers the user agreed to.
+
+use crate::sockets::Sockets;
+use alloc::{collections::VecDeque, vec, vec::Vec};
+use core::{net::SocketAddrV4, time::Duration};
+use evolos_protocol::{ConnectionEvent, MAX_TEXT};
+use smoltcp::{iface::Interface, iface::SocketHandle, socket::tcp};
+
+const MOST: usize = 8;
+const RECEIVE: usize = 16 << 10;
+const SEND: usize = 32 << 10;
+/// Most that may wait for a slow server.
+const MOST_WAITING: usize = 128 << 10;
+const CONNECT_LIMIT: Duration = Duration::from_secs(3);
+/// Notices a server that was switched off.
+const KEEP_ALIVE: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(10);
+const TIMEOUT: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(30);
+
+/// The servers that other cells may reach.
+#[derive(Default)]
+pub struct Allowed(VecDeque<SocketAddrV4>);
+
+impl Allowed {
+    const MOST: usize = 64;
+
+    /// Never adds a server in the internet.
+    pub fn add(&mut self, server: SocketAddrV4) {
+        if server.ip().is_private() && server.port() != 0 && !self.contains(server) {
+            if self.0.len() == Self::MOST {
+                self.0.pop_front();
+            }
+            self.0.push_back(server);
+        }
+    }
+
+    pub fn contains(&self, server: SocketAddrV4) -> bool {
+        self.0.contains(&server)
+    }
+}
+
+struct Connection {
+    id: u32,
+    socket: SocketHandle,
+    since: Duration,
+    is_open: bool,
+    waiting: VecDeque<u8>,
+}
+
+#[derive(Default)]
+pub struct Connections {
+    all: Vec<Connection>,
+    events: VecDeque<ConnectionEvent>,
+}
+
+impl Connections {
+    pub fn open(
+        &mut self,
+        id: u32,
+        to: SocketAddrV4,
+        interface: &mut Interface,
+        sockets: &mut Sockets,
+        now: Duration,
+    ) {
+        let is_known = self.all.iter().any(|connection| connection.id == id);
+        if is_known || self.all.len() >= MOST {
+            return self.refuse(id);
+        }
+        let Some(socket) = sockets.connect(interface, to, (RECEIVE, SEND)) else {
+            return self.refuse(id);
+        };
+        let settings = sockets.get(socket);
+        settings.set_keep_alive(Some(KEEP_ALIVE));
+        settings.set_timeout(Some(TIMEOUT));
+        settings.set_nagle_enabled(false);
+        self.all.push(Connection {
+            id,
+            socket,
+            since: now,
+            is_open: false,
+            waiting: VecDeque::new(),
+        });
+    }
+
+    pub fn refuse(&mut self, id: u32) {
+        self.tell(ConnectionEvent::Closed { id });
+    }
+
+    pub fn tell(&mut self, event: ConnectionEvent) {
+        self.events.push_back(event);
+    }
+
+    pub fn send(&mut self, id: u32, data: Vec<u8>, sockets: &mut Sockets) {
+        let Some(connection) = self.all.iter_mut().find(|connection| connection.id == id) else {
+            return;
+        };
+        if connection.waiting.len() + data.len() > MOST_WAITING {
+            self.close(id, sockets);
+            self.refuse(id);
+        } else {
+            connection.waiting.extend(data);
+        }
+    }
+
+    pub fn close(&mut self, id: u32, sockets: &mut Sockets) {
+        self.all.retain(|connection| {
+            if connection.id == id {
+                sockets.end(connection.socket);
+            }
+            connection.id != id
+        });
+    }
+
+    pub fn close_all(&mut self, sockets: &mut Sockets) {
+        for Connection { id, socket, .. } in self.all.drain(..) {
+            sockets.end(socket);
+            self.events.push_back(ConnectionEvent::Closed { id });
+        }
+    }
+
+    pub fn is_connecting(&self) -> bool {
+        self.all.iter().any(|connection| !connection.is_open)
+    }
+
+    pub fn poll(&mut self, sockets: &mut Sockets, now: Duration) {
+        let events = &mut self.events;
+        self.all.retain_mut(|connection| {
+            let socket = sockets.get(connection.socket);
+            let state = socket.state();
+            if !connection.is_open {
+                let id = connection.id;
+                let has_failed = state == tcp::State::Closed
+                    || state == tcp::State::SynSent && now >= connection.since + CONNECT_LIMIT;
+                if has_failed {
+                    sockets.end(connection.socket);
+                    events.push_back(ConnectionEvent::Closed { id });
+                    return false;
+                }
+                if state == tcp::State::SynSent {
+                    return true;
+                }
+                connection.is_open = true;
+                events.push_back(ConnectionEvent::Opened { id });
+            }
+            while !connection.waiting.is_empty() && socket.can_send() {
+                let (part, _) = connection.waiting.as_slices();
+                let Ok(count) = socket.send_slice(part) else {
+                    break;
+                };
+                connection.waiting.drain(..count);
+            }
+            true
+        });
+    }
+
+    /// At most this many messages. What was not taken stays with the server,
+    /// so a slow cell needs no memory here.
+    pub fn take_events(&mut self, sockets: &mut Sockets, most: usize) -> Vec<ConnectionEvent> {
+        let count = most.min(self.events.len());
+        let mut events: Vec<ConnectionEvent> = self.events.drain(..count).collect();
+        self.all.retain(
+            |&Connection {
+                 id,
+                 socket,
+                 is_open,
+                 ..
+             }| {
+                if !is_open || !self.events.is_empty() {
+                    return true;
+                }
+                let stream = sockets.get(socket);
+                while stream.can_recv() {
+                    if events.len() >= most {
+                        return true;
+                    }
+                    let mut data = vec![0; MAX_TEXT];
+                    let count = stream.recv_slice(&mut data).unwrap_or(0);
+                    data.truncate(count);
+                    events.push(ConnectionEvent::Data { id, data });
+                }
+                if stream.may_recv() || events.len() >= most {
+                    return true;
+                }
+                events.push(ConnectionEvent::Closed { id });
+                sockets.end(socket);
+                false
+            },
+        );
+        events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_servers_at_home_can_be_allowed() {
+        let mut allowed = Allowed::default();
+        for (server, is_fine) in [
+            ("192.168.1.30:11434", true),
+            ("10.0.2.2:1234", true),
+            ("172.20.0.5:8000", true),
+            ("192.168.1.30:0", false),
+            ("203.0.113.7:443", false),
+            ("127.0.0.1:80", false),
+            ("255.255.255.255:80", false),
+        ] {
+            let server = server.parse().unwrap();
+            allowed.add(server);
+            assert_eq!(allowed.contains(server), is_fine, "{server}");
+        }
+        assert!(!allowed.contains("192.168.1.30:22".parse().unwrap()));
+        for port in 1..=1000 {
+            allowed.add(SocketAddrV4::new([10, 0, 0, 9].into(), port));
+        }
+        assert_eq!(allowed.0.len(), Allowed::MOST);
+        assert!(allowed.contains("10.0.0.9:1000".parse().unwrap()));
+    }
+}

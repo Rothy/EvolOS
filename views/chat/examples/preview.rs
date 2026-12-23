@@ -1,11 +1,12 @@
 //! Writes pictures of the desktop, to check its look without starting it:
 //! `cargo run -p evolos-chat --example preview --target <your PC> -- <folder>`
 
+use evolos_actions::Call;
 use evolos_chat::app::{Action, App};
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
-    Address, CellInfo, CellState, Computer, End, FromManager, ModelEvent, NetworkCard,
-    NetworkStage, NetworkState, Speed, WindowEvent,
+    Address, CellInfo, CellState, Computer, End, FromManager, ModelEvent, ModelsEvent, NetworkCard,
+    NetworkStage, NetworkState, RemoteModel, Speed, WindowEvent,
 };
 use std::{
     net::Ipv4Addr,
@@ -56,14 +57,15 @@ fn main() {
             "draw on the screen",
             "ps2, usb, chat",
         ),
-        cell("chat", Running, 0, ask, "display, model, network"),
-        cell("model", Running, 0, "read the model file", "chat"),
+        cell("chat", Running, 0, ask, "display, picker, network"),
+        cell("model", Running, 0, "read the model file", "picker"),
+        cell("picker", Running, 0, "nothing", "chat, model, network"),
         cell(
             "network",
             Running,
             0,
             "see which network cards exist",
-            "chat, virtnet",
+            "chat, picker, virtnet",
         ),
         cell("ps2", NotNeeded, 0, "keyboard ports", "display"),
         cell("virtnet", Running, 0, device, "network"),
@@ -137,7 +139,7 @@ fn main() {
     app.act(Action::Cancel);
     app.act(Action::ToggleCells);
     save(&mut app, &folder, "cells", (1920, 1080));
-    app.act(Action::SelectCell(6));
+    app.act(Action::SelectCell(7));
     save(&mut app, &folder, "cells-usb", (1280, 800));
     save(&mut app, &folder, "cells-small", (800, 600));
     let mut state = NetworkState {
@@ -159,6 +161,64 @@ fn main() {
         problem: None,
     };
     app.network(state.clone());
+    app.models_connected();
+    app.act(Action::ToggleModels);
+    save(&mut app, &folder, "models-empty", (1280, 800));
+    let search = Action::Run(Call::FindModels(None));
+    app.act(search);
+    app.models(ModelsEvent::Searched);
+    save(&mut app, &folder, "models-nothing", (1280, 800));
+    app.act(search);
+    for (server, name) in [
+        ("192.168.1.30:11434", "gemma3:27b"),
+        ("192.168.1.30:11434", "qwen3-coder:30b"),
+        (
+            "192.168.1.40:1234",
+            "mistral-small-3.2-24b-instruct-2506-with-a-long-name",
+        ),
+    ] {
+        let server = server.parse().expect("an address");
+        let name = name.into();
+        app.models(ModelsEvent::Found(RemoteModel { server, name }));
+    }
+    save(&mut app, &folder, "models-searching", (1280, 800));
+    app.models(ModelsEvent::Searched);
+    app.act(Action::UseModel(2));
+    save(&mut app, &folder, "models-question", (1280, 800));
+    app.act(Action::AllowModel(2));
+    app.act(Action::AllowModel(0));
+    let writer = Some(RemoteModel {
+        server: "192.168.1.30:11434".parse().expect("an address"),
+        name: "gemma3:27b".into(),
+    });
+    app.model(ModelEvent::By(writer));
+    save(&mut app, &folder, "models", (1920, 1080));
+    save(&mut app, &folder, "models-small", (800, 600));
+    app.act(Action::ToggleModels);
+    app.act(Action::ForgetChat);
+    app.model(ModelEvent::Ready {
+        name: "Qwen3-1.7B".into(),
+        chat: 1,
+        left: 100,
+    });
+    save(&mut app, &folder, "models-welcome", (1280, 800));
+    app.act(Action::Starter(0));
+    app.model(ModelEvent::Text {
+        chat: 1,
+        text: ANSWER.into(),
+    });
+    app.model(ModelEvent::Done {
+        chat: 1,
+        end: End::Interrupted,
+        left: 90,
+        speed: Speed {
+            tokens: 130,
+            milliseconds: 2_900,
+        },
+    });
+    save(&mut app, &folder, "models-answer", (800, 600));
+    app.act(Action::UseThisPc);
+    app.model(ModelEvent::By(None));
     app.act(Action::ToggleNetwork);
     save(&mut app, &folder, "network", (1920, 1080));
     state.stage = NetworkStage::RouterSilent;
@@ -182,7 +242,7 @@ fn main() {
     app.act(Action::Cancel);
     app.manager(FromManager::Cell {
         index: 2,
-        cell: cell("model", Failed, 5, "read the model file", "chat"),
+        cell: cell("model", Failed, 5, "read the model file", "picker"),
     });
     app.act(Action::Power);
     save(&mut app, &folder, "power", (800, 600));

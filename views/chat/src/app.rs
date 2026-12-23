@@ -8,7 +8,8 @@ use core::ops::Range;
 use evolos_actions::{Answer, Call, Consent, Layout, may_be_call};
 use evolos_protocol::{
     Addressing, CellInfo, CellState, Computer, End, FromManager, Key, ModelEvent, ModelRequest,
-    NetworkRequest, NetworkState, Speed, ToManager, WindowEvent, keys, parts,
+    ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, Speed, ToManager, WindowEvent, keys,
+    parts,
 };
 
 use evolos_elements::{
@@ -21,6 +22,7 @@ use evolos_elements::{
 use crate::{
     editor::{Editor, cursor_line},
     keyboard,
+    models::{self, Models},
     network::{self, Wish},
     wish::{self, sentence},
 };
@@ -51,10 +53,18 @@ pub enum Action {
     Latest,
     ToggleCells,
     ToggleNetwork,
+    ToggleModels,
     ClosePanel,
     SelectCell(usize),
     EndCell(usize),
     CheckNetwork,
+    /// Lets a model answer, after a question if its server is new.
+    UseModel(usize),
+    /// The user agreed that a chat goes there.
+    AllowModel(usize),
+    RemoveModel(usize),
+    /// Lets no other model answer.
+    UseThisPc,
     /// Shows what happens when this program crashes.
     Crash,
     /// Puts the cursor where the pointer is.
@@ -70,6 +80,8 @@ pub enum Question {
     NewChat,
     /// Whether to do this.
     Call(Call),
+    /// Whether a chat may go to the server of this model.
+    UseModel(usize),
 }
 
 /// Shown beside the chat.
@@ -78,11 +90,13 @@ pub enum Panel {
     /// With the details of one of them.
     Cells(usize),
     Network,
+    Models,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Model(ModelRequest),
+    Models(ModelsRequest),
     Network(NetworkRequest),
     Manager(ToManager),
     Crash,
@@ -99,6 +113,8 @@ pub enum Author {
 pub struct Message {
     pub author: Author,
     pub text: String,
+    /// Who wrote it, if that is worth a word.
+    pub(crate) writer: Option<String>,
     /// Set when the answer is over.
     pub result: Option<(End, Speed)>,
     /// The text on lines, for a certain width.
@@ -132,7 +148,9 @@ pub struct App {
     pub(crate) messages: Vec<Message>,
     pub(crate) editor: Editor,
     pub(crate) model: Model,
+    /// Of the one on this PC.
     pub(crate) model_name: String,
+    pub(crate) models: Models,
     /// Free room in this conversation, in percent.
     pub(crate) left: u8,
     chat: u32,
@@ -223,6 +241,7 @@ impl App {
             editor: Editor::default(),
             model: Model::Away,
             model_name: String::new(),
+            models: Models::default(),
             left: 100,
             chat: 0,
             first_ready: false,
@@ -269,19 +288,22 @@ impl App {
 
     /// The line below the text field, and whether it is a warning.
     pub fn status(&self) -> (String, bool) {
-        let failed = self
-            .cells
-            .iter()
-            .any(|cell| cell.name == "model" && cell.state == CellState::Failed);
+        let failed = self.cells.iter().find(|cell| {
+            let is_needed = match cell.name.as_str() {
+                "picker" => true,
+                "model" => self.models.writer.is_none(),
+                _ => false,
+            };
+            is_needed && cell.state == CellState::Failed
+        });
         if let Some(hint) = &self.hint {
             (hint.clone(), true)
         } else if self.keyboard == Some(false) {
             ("Connect a USB keyboard to write.".into(), true)
-        } else if failed {
-            (
-                "The model cell has failed. Open the cells at the top left to start it.".into(),
-                true,
-            )
+        } else if let Some(cell) = failed {
+            let name = &cell.name;
+            let text = "Open the cells at the top left to start it.";
+            (alloc::format!("The {name} cell has failed. {text}"), true)
         } else if let Model::Unavailable(reason) = &self.model {
             (alloc::format!("There is no model: {reason}."), true)
         } else if self.is_full() {
@@ -290,14 +312,18 @@ impl App {
             let text = "This chat is almost full. The model will soon need a new one.";
             (text.into(), true)
         } else {
-            match self.model {
-                Model::Away => ("The model is starting.".into(), false),
-                Model::Loading(percent) => (
-                    alloc::format!("The model is loading, {percent} percent."),
-                    false,
-                ),
-                _ => ("The model runs on this PC.".into(), false),
-            }
+            let text = match (&self.model, &self.models.writer) {
+                (Model::Away, _) => "The model is starting.".into(),
+                (Model::Loading(percent), _) => {
+                    alloc::format!("The model is loading, {percent} percent.")
+                }
+                (_, None) => "The model runs on this PC.".into(),
+                (_, Some(model)) => {
+                    let ip = model.server.ip();
+                    alloc::format!("What you write goes to {ip} in your network.")
+                }
+            };
+            (text, false)
         }
     }
 
@@ -320,10 +346,24 @@ impl App {
         if let Some(addressing) = self.addressing {
             self.ask_network(NetworkRequest::Set(addressing));
         }
+        self.effects.extend(self.models.network_connected());
     }
 
     pub fn network_lost(&mut self) {
         self.network = None;
+        self.models.network_lost();
+    }
+
+    pub fn models_connected(&mut self) {
+        self.effects.extend(self.models.connected());
+    }
+
+    pub fn models_lost(&mut self) {
+        self.models.lost();
+    }
+
+    pub fn models(&mut self, event: ModelsEvent) {
+        self.models.event(event);
     }
 
     pub fn network(&mut self, state: NetworkState) {
@@ -369,6 +409,14 @@ impl App {
                     self.open_panel(Panel::Network);
                 }
             }
+            Call::FindModels(computer) => {
+                if self.models.is_connected {
+                    self.effects.extend(self.models.find(computer));
+                } else {
+                    self.hint = Some("The search is starting. Try again in a moment.".into());
+                }
+                self.open_panel(Panel::Models);
+            }
             Call::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),
             Call::ShutDown => self.effects.push(Effect::Manager(ToManager::ShutDown)),
         }
@@ -380,7 +428,8 @@ impl App {
         self.focus = Some(match panel {
             Panel::Cells(cell) => Action::SelectCell(cell),
             Panel::Network if self.can_check() => Action::CheckNetwork,
-            Panel::Network => Action::ClosePanel,
+            Panel::Models if self.can_find() => Action::Run(Call::FindModels(None)),
+            Panel::Network | Panel::Models => Action::ClosePanel,
         });
     }
 
@@ -390,24 +439,49 @@ impl App {
         state.is_some_and(|state| state.hardware_address.is_some())
     }
 
+    /// Without an address there is nobody to find.
+    pub(crate) fn can_find(&self) -> bool {
+        let state = self.network.as_ref();
+        state.is_some_and(|state| state.address.is_some()) && !self.models.is_busy()
+    }
+
     pub fn model_connected(&mut self) {
         self.model_lost();
+        self.models.writer = None;
         self.first_ready = true;
         self.restored = false;
         self.history_open = false;
     }
 
     pub fn model_lost(&mut self) {
-        if self.is_answering() {
-            self.end_answer(End::Stopped, Speed::default());
-        }
+        self.interrupt();
         self.model = Model::Away;
+    }
+
+    fn interrupt(&mut self) {
+        if self.is_answering() {
+            self.end_answer(End::Interrupted, Speed::default());
+        }
     }
 
     pub fn model(&mut self, event: ModelEvent) {
         match event {
-            ModelEvent::Loading(percent) => self.model = Model::Loading(percent.min(100)),
-            ModelEvent::Unavailable(reason) => self.model = Model::Unavailable(reason),
+            ModelEvent::Loading(percent) => {
+                self.interrupt();
+                self.model = Model::Loading(percent.min(100));
+            }
+            ModelEvent::Unavailable(reason) => {
+                self.interrupt();
+                self.model = Model::Unavailable(reason);
+            }
+            ModelEvent::By(writer) => {
+                self.models.writer = writer;
+                if self.is_answering()
+                    && let Some(message) = self.messages.last_mut()
+                {
+                    message.writer = self.models.signature();
+                }
+            }
             ModelEvent::History {
                 user,
                 text,
@@ -515,7 +589,9 @@ impl App {
         }
         if chat == self.chat {
             self.left = left;
-            self.model = Model::Ready;
+            if !self.is_answering() {
+                self.model = Model::Ready;
+            }
         }
     }
 
@@ -544,9 +620,11 @@ impl App {
     }
 
     fn say(&mut self, author: Author, text: String) {
+        let writer = (author == Author::Model).then(|| self.models.signature());
         self.messages.push(Message {
             author,
             text,
+            writer: writer.flatten(),
             result: None,
             page: None,
         });
@@ -595,7 +673,10 @@ impl App {
         {
             self.focus = None;
             self.act(action);
-            if matches!(action, Action::ToggleCells | Action::ToggleNetwork) {
+            if matches!(
+                action,
+                Action::ToggleCells | Action::ToggleNetwork | Action::ToggleModels
+            ) {
                 self.focus = None;
             }
         }
@@ -805,7 +886,13 @@ impl App {
             Action::ToggleNetwork if self.panel != Some(Panel::Network) => {
                 self.open_panel(Panel::Network);
             }
-            Action::ToggleCells | Action::ToggleNetwork | Action::ClosePanel => {
+            Action::ToggleModels if self.panel != Some(Panel::Models) => {
+                self.open_panel(Panel::Models);
+            }
+            Action::ToggleCells
+            | Action::ToggleNetwork
+            | Action::ToggleModels
+            | Action::ClosePanel => {
                 self.panel = None;
                 self.focus = None;
             }
@@ -815,6 +902,23 @@ impl App {
                 if self.panel != Some(Panel::Network) {
                     self.open_panel(Panel::Network);
                 }
+            }
+            Action::UseModel(index) if self.models.needs_consent(index) => {
+                self.question = Some(Question::UseModel(index));
+                self.focus = Some(Action::Cancel);
+            }
+            Action::UseModel(index) | Action::AllowModel(index) => {
+                self.question = None;
+                self.focus = None;
+                self.effects.extend(self.models.choose(index));
+            }
+            Action::RemoveModel(index) => {
+                self.focus = None;
+                self.effects.extend(self.models.remove(index));
+            }
+            Action::UseThisPc => {
+                self.focus = None;
+                self.effects.extend(self.models.only_this_pc());
             }
             Action::EndCell(index) => {
                 let request = ToManager::EndCell(index as u8);
@@ -847,6 +951,17 @@ impl App {
                 Wish::Unclear => {
                     let hint = alloc::format!("Write it like this: {}", network::EXAMPLE);
                     self.hint = Some(hint);
+                }
+            }
+        } else if let Some(wish) = models::wish(&text) {
+            match wish {
+                models::Wish::Find(computer) => {
+                    self.editor.clear();
+                    self.request(Call::FindModels(computer), true);
+                }
+                models::Wish::Unclear => {
+                    let hint = "Models have to be in your own network. Write it like this: ";
+                    self.hint = Some(alloc::format!("{hint}{}", models::EXAMPLE));
                 }
             }
         } else if self.can_send() {
@@ -904,6 +1019,7 @@ fn command(text: &str) -> Option<Action> {
         "new chat" => Some(Action::NewChat),
         "show cells" | "about this pc" => Some(Action::ToggleCells),
         "network" | "show network" => Some(Action::ToggleNetwork),
+        "models" | "show models" => Some(Action::ToggleModels),
         "check network" | "check internet" => Some(Action::CheckNetwork),
         other => wanted_layout(other).map(|layout| Action::Run(Call::SetKeyboard(layout))),
     }
@@ -934,7 +1050,8 @@ fn wanted_layout(text: &str) -> Option<Layout> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::network::tests::online;
+    use crate::{models::tests::model, network::tests::online};
+    use evolos_actions::RemoteComputer;
     use std::vec;
 
     fn press(app: &mut App, usage: u8) {
@@ -1141,6 +1258,26 @@ mod tests {
     }
 
     #[test]
+    fn the_conversation_survives_a_crash_of_the_model() {
+        let mut app = started();
+        write(&mut app, "hello\n");
+        app.model(text(0, "Hi"));
+        app.model(done(0, End::Interrupted, 90));
+        app.model(ModelEvent::Loading(0));
+        assert!(!app.can_send() && !app.is_answering());
+        assert_eq!(app.messages[1].result.unwrap().0, End::Interrupted);
+        app.take_effects();
+        app.model(ready(0));
+        assert_eq!(app.messages.len(), 2, "nothing was forgotten");
+        write(&mut app, "again\n");
+        assert_eq!(app.take_effects(), [say(0, "again")]);
+        app.model(ready(0));
+        assert!(app.is_answering(), "news during an answer do not end it");
+        app.model(ModelEvent::Loading(0));
+        assert_eq!(app.messages[3].result.unwrap().0, End::Interrupted);
+    }
+
+    #[test]
     fn a_new_model_is_honest_about_what_it_forgot() {
         let mut app = started();
         write(&mut app, "hello\n");
@@ -1246,6 +1383,7 @@ mod tests {
         assert_eq!(app.focus, None, "the way ends in the text field");
         for action in [
             Action::ToggleCells,
+            Action::ToggleModels,
             Action::ToggleNetwork,
             Action::Power,
             Action::Starter(2),
@@ -1505,6 +1643,115 @@ mod tests {
         assert_eq!((app.question, app.take_effects()), (None, vec![]));
     }
 
+    const SERVER: &str = "192.168.1.30:11434";
+    const FIND: Action = Action::Run(Call::FindModels(None));
+
+    fn allow() -> Effect {
+        Effect::Network(NetworkRequest::Allow(SERVER.parse().unwrap()))
+    }
+
+    fn using(names: &[&str]) -> Effect {
+        let models = names.iter().map(|name| model(SERVER, name)).collect();
+        Effect::Models(ModelsRequest::Use(models))
+    }
+
+    fn with_models() -> App {
+        let mut app = started();
+        app.network(online());
+        app.models_connected();
+        write(&mut app, "find models\n");
+        let search = Effect::Network(NetworkRequest::Search);
+        assert_eq!(app.take_effects(), [search], "a person asked");
+        assert_eq!(app.panel, Some(Panel::Models));
+        assert!(!is_shown(&mut app, FIND), "it is already searching");
+        for name in ["gemma3:4b", "qwen3:30b"] {
+            app.models(ModelsEvent::Found(model(SERVER, name)));
+        }
+        app.models(ModelsEvent::Searched);
+        assert!(is_shown(&mut app, FIND));
+        app
+    }
+
+    #[test]
+    fn another_model_answers_only_after_a_question() {
+        let mut app = with_models();
+        click(&mut app, Action::UseModel(0));
+        assert_eq!(app.question, Some(Question::UseModel(0)));
+        press(&mut app, keys::ENTER);
+        assert_eq!((app.question, app.take_effects()), (None, vec![]));
+        click(&mut app, Action::UseModel(0));
+        click(&mut app, Action::AllowModel(0));
+        assert_eq!(app.take_effects(), [allow(), using(&["gemma3:4b"])]);
+        app.model(ModelEvent::By(Some(model(SERVER, "gemma3:4b"))));
+        assert!(app.status().0.contains("192.168.1.30"));
+        click(&mut app, Action::UseModel(1));
+        assert_eq!(app.question, None, "once for each server");
+        let both = using(&["qwen3:30b", "gemma3:4b"]);
+        assert_eq!(app.take_effects(), [allow(), both.clone()]);
+
+        app.network_connected();
+        app.models_connected();
+        assert_eq!(app.take_effects(), [allow(), both], "new cells are told");
+        click(&mut app, Action::RemoveModel(0));
+        assert_eq!(app.take_effects(), [using(&["qwen3:30b"])]);
+        click(&mut app, Action::UseThisPc);
+        assert_eq!(app.take_effects(), [using(&[])]);
+        app.model(ModelEvent::By(None));
+        assert_eq!(app.status().0, "The model runs on this PC.");
+    }
+
+    #[test]
+    fn every_answer_names_its_writer() {
+        let mut app = with_models();
+        app.act(Action::AllowModel(0));
+        press(&mut app, keys::ESCAPE);
+        app.take_effects();
+        let writer = |app: &App| app.messages.last().unwrap().writer.clone();
+        app.model(ModelEvent::By(Some(model(SERVER, "gemma3:4b"))));
+        write(&mut app, "hello\n");
+        assert_eq!(writer(&app).unwrap(), "gemma3:4b");
+        app.model(ModelEvent::By(None));
+        assert_eq!(writer(&app).unwrap(), "This PC");
+        app.model(text(0, "Hi"));
+        app.model(done(0, End::Finished, 90));
+        app.model(ModelEvent::By(Some(model(SERVER, "gemma3:4b"))));
+        assert_eq!(writer(&app).unwrap(), "This PC", "it is already written");
+        app.act(Action::UseThisPc);
+        app.model(ModelEvent::By(None));
+        write(&mut app, "hello\n");
+        assert_eq!(writer(&app), None, "nothing special");
+    }
+
+    #[test]
+    fn a_computer_is_asked_by_hand() {
+        let mut app = started();
+        app.network(online());
+        enter(&mut app, models::EXAMPLE);
+        assert!(app.status().1, "nobody is there to ask");
+        assert_eq!(app.take_effects(), []);
+        app.models_connected();
+        press(&mut app, keys::ESCAPE);
+        enter(&mut app, "connect to 192.168.1.30:11434");
+        let ask = Effect::Models(ModelsRequest::Ask(SERVER.parse().unwrap()));
+        assert_eq!(app.take_effects(), [allow(), ask]);
+        press(&mut app, keys::ESCAPE);
+        enter(&mut app, "connect to 203.0.113.7");
+        assert!(app.status().0.contains(models::EXAMPLE));
+        assert_eq!(app.take_effects(), []);
+    }
+
+    #[test]
+    fn the_model_may_only_propose_a_search() {
+        let mut app = started();
+        app.models_connected();
+        let find = r#"{"name": "find_models", "arguments": {}}"#;
+        exchange(&mut app, "Connect to my Ollama", find, End::Finished);
+        assert_eq!(app.take_effects(), [], "a person has to agree");
+        click(&mut app, FIND);
+        let search = Effect::Network(NetworkRequest::Search);
+        assert_eq!(app.take_effects(), [search]);
+    }
+
     #[test]
     fn what_the_cells_cover_cannot_be_used() {
         let mut app = started();
@@ -1572,6 +1819,10 @@ mod tests {
 
     #[test]
     fn any_screen_and_any_message_is_fine() {
+        const FIND_THERE: Call = Call::FindModels(Some(RemoteComputer {
+            ip: core::net::Ipv4Addr::new(192, 168, 1, 30),
+            port: Some(11434),
+        }));
         let mut app = started();
         app.model(ModelEvent::Text {
             chat: 0,
@@ -1581,6 +1832,12 @@ mod tests {
         write(&mut app, "x\n");
         app.model(text(0, &"unbreakable".repeat(200)));
         app.network(online());
+        for number in 0..200 {
+            let name = "long name ".repeat(number % 11);
+            app.models(ModelsEvent::Found(model("10.0.0.1:1", &name)));
+        }
+        app.act(Action::AllowModel(9));
+        app.model(ModelEvent::By(Some(model("10.0.0.1:1", &"w".repeat(100)))));
         for (width, height) in [(0, 0), (1, 1), (320, 200), (640, 480), (5000, 300)] {
             app.window(WindowEvent::Surface { width, height });
             for question in [
@@ -1589,9 +1846,17 @@ mod tests {
                 Some(Question::NewChat),
                 Some(Question::Call(Call::SetAddress(usual()))),
                 Some(Question::Call(Call::Restart)),
+                Some(Question::Call(FIND_THERE)),
+                Some(Question::UseModel(9)),
+                Some(Question::UseModel(usize::MAX)),
             ] {
                 app.question = question;
-                for panel in [None, Some(Panel::Cells(99)), Some(Panel::Network)] {
+                for panel in [
+                    None,
+                    Some(Panel::Cells(99)),
+                    Some(Panel::Network),
+                    Some(Panel::Models),
+                ] {
                     app.panel = panel;
                     app.view();
                 }

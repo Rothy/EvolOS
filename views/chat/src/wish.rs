@@ -4,7 +4,7 @@ use alloc::{format, string::String};
 use evolos_actions::{self as actions, Answer, Call, Layout};
 use evolos_protocol::{Addressing, NetworkState};
 
-use crate::network;
+use crate::{models, network};
 
 /// What the chat shows if the answer was a call that cannot be used.
 pub const UNUSABLE: &str = "That did not work. Please say it in other words.";
@@ -32,6 +32,9 @@ pub fn read(answer: &str, question: &str, state: Option<&NetworkState>) -> Answe
                 Call::SetAddress(addressing) => {
                     network::without_inventions(addressing, question, state).map(Call::SetAddress)
                 }
+                Call::FindModels(computer) => Some(Call::FindModels(models::without_inventions(
+                    computer, question,
+                ))),
                 Call::SetKeyboard(layout) => layout.is_named_in(question).then_some(call),
                 _ => Some(call),
             };
@@ -55,6 +58,8 @@ pub fn sentence(call: Call) -> String {
         Call::SetAddress(Addressing::Fixed { address, .. }) => {
             format!("Use the address {}?", network::address(address))
         }
+        Call::FindModels(None) => "Look for models in your network?".into(),
+        Call::FindModels(Some(computer)) => format!("Look for models on {computer}?"),
         Call::Restart => "Restart this PC?".into(),
         Call::ShutDown => "Shut down this PC?".into(),
     }
@@ -103,6 +108,9 @@ mod tests {
         let answer = read(layout, "I have a German keyboard", None);
         assert_eq!(answer, Answer::Unusable);
         assert_eq!(read(RESTART, "Fix my network", None), Answer::Unusable);
+        let find = r#"{"name": "find_models", "arguments": {"computer": "192.168.1.1"}}"#;
+        let everywhere = Answer::Call(Call::FindModels(None));
+        assert_eq!(read(find, "Find models in my network", None), everywhere);
         assert_eq!(read(RESTART, "Write some JSON", None), Answer::Unusable);
         assert_eq!(read("{}", "Write some JSON", None), Answer::Words);
         assert_eq!(

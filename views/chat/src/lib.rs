@@ -7,6 +7,7 @@ extern crate alloc;
 pub mod app;
 pub mod editor;
 pub mod keyboard;
+pub mod models;
 pub mod network;
 mod view;
 pub mod wish;

@@ -1,16 +1,13 @@
 //! Walks the way into the internet step by step: router, names, connection.
 
-use crate::{Lease, frames::Frames};
-use alloc::{vec, vec::Vec};
+use crate::{Lease, arp, frames::Frames, sockets::FIRST_PORT};
+use alloc::vec;
 use core::{net::Ipv4Addr, time::Duration};
 use evolos_protocol::NetworkStage;
 use smoltcp::{
     iface::{Interface, SocketHandle, SocketSet},
     socket::{dns, tcp},
-    wire::{
-        ArpOperation, ArpPacket, ArpRepr, DnsQueryType, EthernetAddress, EthernetFrame,
-        EthernetProtocol, EthernetRepr, IpAddress,
-    },
+    wire::{DnsQueryType, EthernetAddress, IpAddress},
 };
 
 /// Reserved for examples by IANA, so it belongs to no company and stays.
@@ -22,8 +19,6 @@ const NAMES_LIMIT: Duration = Duration::from_secs(6);
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 /// How often to ask for the router.
 const REPEAT: Duration = Duration::from_secs(1);
-
-const FIRST_PORT: u16 = 49152;
 
 enum Step {
     Idle,
@@ -86,21 +81,7 @@ impl Check {
 
     /// Recognizes the answer of the router.
     pub fn look_at(&mut self, frame: &[u8], router: Option<Ipv4Addr>) {
-        let answer = || {
-            let frame = EthernetFrame::new_checked(frame).ok()?;
-            if frame.ethertype() != EthernetProtocol::Arp {
-                return None;
-            }
-            ArpRepr::parse(&ArpPacket::new_checked(frame.payload()).ok()?).ok()
-        };
-        if let Some(ArpRepr::EthernetIpv4 {
-            operation: ArpOperation::Reply,
-            source_protocol_addr,
-            ..
-        }) = answer()
-        {
-            self.router_answered |= Some(source_protocol_addr) == router;
-        }
+        self.router_answered |= router.is_some() && arp::answer(frame) == router;
     }
 
     /// Returns the result once it is known.
@@ -136,7 +117,11 @@ impl Check {
                 if !self.router_answered {
                     if now >= *next {
                         *next = now + REPEAT;
-                        frames.send(question(self.hardware_address, lease.address.ip, router));
+                        frames.send(arp::question(
+                            self.hardware_address,
+                            lease.address.ip,
+                            router,
+                        ));
                     }
                     return (now >= *since + ROUTER_LIMIT).then_some(NetworkStage::RouterSilent);
                 }
@@ -183,25 +168,4 @@ impl Check {
             }
         }
     }
-}
-
-/// Asks who has the address of the router.
-fn question(own: EthernetAddress, own_ip: Ipv4Addr, router: Ipv4Addr) -> Vec<u8> {
-    let question = ArpRepr::EthernetIpv4 {
-        operation: ArpOperation::Request,
-        source_hardware_addr: own,
-        source_protocol_addr: own_ip,
-        target_hardware_addr: EthernetAddress::BROADCAST,
-        target_protocol_addr: router,
-    };
-    let header = EthernetRepr {
-        src_addr: own,
-        dst_addr: EthernetAddress::BROADCAST,
-        ethertype: EthernetProtocol::Arp,
-    };
-    let mut data = vec![0; header.buffer_len() + question.buffer_len()];
-    let mut frame = EthernetFrame::new_unchecked(&mut data);
-    header.emit(&mut frame);
-    question.emit(&mut ArpPacket::new_unchecked(frame.payload_mut()));
-    data
 }

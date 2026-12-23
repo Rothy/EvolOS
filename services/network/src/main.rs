@@ -1,5 +1,5 @@
-//! The network: talks to the driver of the card and tells the chat how far the
-//! way into the internet works.
+//! The network: talks to the driver of the card, tells the chat how far the way
+//! into the internet works, and connects the picker with models the user chose.
 #![no_std]
 #![no_main]
 
@@ -8,10 +8,11 @@ extern crate alloc;
 use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, random, wait};
-use evolos_network::{Network, card_in_use, without_driver};
+use evolos_network::{Allowed, Network, card_in_use, without_driver};
 use evolos_protocol::{
-    Addressing, FrameEvent, FrameJoin, FrameRequest, FromManager, Link, MANAGER, NetworkCard,
-    NetworkRequest, NetworkState, ROUND, Service, ToManager, VERSION, split_frame,
+    Addressing, ConnectionEvent, ConnectionRequest, FrameEvent, FrameJoin, FrameRequest,
+    FromManager, Link, MANAGER, NetworkCard, NetworkRequest, NetworkState, ROUND, Service,
+    ToManager, VERSION, split_frame,
 };
 
 evolos_cell::main!(main, heap: 8 << 20);
@@ -36,6 +37,8 @@ struct Cell {
     cards: Vec<NetworkCard>,
     driver: Option<Driver>,
     view: Option<View>,
+    picker: Option<Link<ConnectionEvent, ConnectionRequest>>,
+    allowed: Allowed,
     network: Option<Network>,
     addressing: Addressing,
     without_driver_since: Duration,
@@ -49,6 +52,8 @@ fn main() {
         cards: Vec::new(),
         driver: None,
         view: None,
+        picker: None,
+        allowed: Allowed::default(),
         network: None,
         addressing: Addressing::Automatic,
         without_driver_since: now(),
@@ -56,13 +61,27 @@ fn main() {
     };
     loop {
         cell.serve_manager();
-        if cell.serve_driver().is_err() {
-            cell.driver = None;
-            cell.network = None;
-            cell.without_driver_since = now();
+        if cell.read_driver().is_err() {
+            cell.lose_driver();
         }
+        // The user allows a server before the picker hears of it, so whatever
+        // the picker asked for until now has been allowed by the next step.
+        let requests = cell.read_picker();
         if cell.serve_view().is_err() {
             cell.view = None;
+        }
+        if requests
+            .and_then(|requests| cell.serve_picker(requests))
+            .is_err()
+        {
+            cell.picker = None;
+            if let Some(network) = &mut cell.network {
+                network.disconnect();
+                network.take_events(usize::MAX);
+            }
+        }
+        if cell.serve_driver().is_err() {
+            cell.lose_driver();
         }
         cell.sleep();
     }
@@ -78,7 +97,7 @@ impl Cell {
                 {
                     match service {
                         Service::Frames => {
-                            self.network = None;
+                            self.lose_network();
                             self.without_driver_since = now();
                             self.driver = Some(Driver {
                                 link: Link::new(channel),
@@ -86,10 +105,19 @@ impl Cell {
                             });
                         }
                         Service::Network => {
+                            // Whoever asked the user is gone, and so is the answer.
+                            self.allowed = Allowed::default();
                             self.view = Some(View {
                                 link: Link::new(channel),
                                 told: None,
                             });
+                        }
+                        Service::Connections => {
+                            if let Some(network) = &mut self.network {
+                                network.disconnect();
+                                network.take_events(usize::MAX);
+                            }
+                            self.picker = Some(Link::new(channel));
                         }
                         _ => {}
                     }
@@ -99,7 +127,7 @@ impl Cell {
         }
     }
 
-    fn serve_driver(&mut self) -> Result<(), Error> {
+    fn read_driver(&mut self) -> Result<(), Error> {
         let Some(Driver { link, join }) = &mut self.driver else {
             return Ok(());
         };
@@ -121,10 +149,19 @@ impl Cell {
                 }
                 Some((FrameEvent::Fault(reason), _)) => {
                     self.problem = Some(reason);
-                    self.network = None;
+                    self.lose_network();
+                    return Ok(());
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Does what is due and sends the frames for it.
+    fn serve_driver(&mut self) -> Result<(), Error> {
+        let Some(Driver { link, .. }) = &mut self.driver else {
+            return Ok(());
+        };
         link.flush()?;
         let Some(network) = &mut self.network else {
             return Ok(());
@@ -137,6 +174,79 @@ impl Cell {
                     Err(Error::Full) => break,
                     result => result?,
                 }
+            }
+        }
+        Ok(())
+    }
+
+    fn lose_driver(&mut self) {
+        self.driver = None;
+        self.lose_network();
+        self.without_driver_since = now();
+    }
+
+    /// Tells the picker that its connections are over.
+    fn lose_network(&mut self) {
+        let Some(mut network) = self.network.take() else {
+            return;
+        };
+        network.disconnect();
+        if let Some(link) = &mut self.picker {
+            for event in network.take_events(usize::MAX) {
+                if link.send(&event).is_err() {
+                    self.picker = None;
+                    return;
+                }
+            }
+        }
+    }
+
+    fn read_picker(&mut self) -> Result<Vec<ConnectionRequest>, Error> {
+        let mut requests = Vec::new();
+        if let Some(link) = &mut self.picker {
+            link.flush()?;
+            // Whoever does not listen is not served.
+            while requests.len() < ROUND && !link.is_behind() {
+                let Some((request, _)) = link.receive()? else {
+                    break;
+                };
+                requests.push(request);
+            }
+        }
+        Ok(requests)
+    }
+
+    fn serve_picker(&mut self, requests: Vec<ConnectionRequest>) -> Result<(), Error> {
+        let Some(link) = &mut self.picker else {
+            return Ok(());
+        };
+        let Some(network) = &mut self.network else {
+            for request in requests {
+                if let ConnectionRequest::Open { id, .. } = request {
+                    link.send(&ConnectionEvent::Closed { id })?;
+                }
+            }
+            return Ok(());
+        };
+        for request in requests {
+            match request {
+                ConnectionRequest::Open { id, to } => network.open(id, to, &self.allowed, now()),
+                ConnectionRequest::Send { id, data } => network.send(id, data),
+                ConnectionRequest::Close { id } => network.close(id),
+            }
+        }
+        network.poll(now());
+        while !link.is_behind() {
+            let events = network.take_events(ROUND);
+            if events.is_empty() {
+                break;
+            }
+            for event in events {
+                if let ConnectionEvent::Found(server) = event {
+                    log!("found a server at {server}");
+                    self.allowed.add(server);
+                }
+                link.send(&event)?;
             }
         }
         Ok(())
@@ -175,6 +285,14 @@ impl Cell {
                     }
                 }
                 NetworkRequest::Set(_) => log!("ignored settings that cannot work"),
+                NetworkRequest::Allow(server) => self.allowed.add(server),
+                NetworkRequest::Search => match (&mut self.network, &mut self.picker) {
+                    (Some(network), _) => network.search(now()),
+                    (None, Some(picker)) => {
+                        let _ = picker.send(&ConnectionEvent::Searched);
+                    }
+                    _ => {}
+                },
             }
         }
         view.link.flush()?;
@@ -208,6 +326,12 @@ impl Cell {
         if let Some(view) = &self.view {
             handles.push(view.link.handle());
             if view.link.is_behind() || view.told != Some(self.state()) {
+                limit = limit.min(RETRY);
+            }
+        }
+        if let Some(picker) = &self.picker {
+            handles.push(picker.handle());
+            if picker.is_behind() {
                 limit = limit.min(RETRY);
             }
         }

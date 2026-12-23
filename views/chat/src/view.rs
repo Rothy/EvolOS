@@ -7,7 +7,7 @@ use alloc::{
     vec::Vec,
 };
 use evolos_actions::{Call, Layout};
-use evolos_protocol::{Addressing, CellInfo, CellState, End, Speed};
+use evolos_protocol::{Addressing, CellInfo, CellState, End, RemoteModel, Speed};
 
 use evolos_elements::{
     font::{Face, is_visible},
@@ -23,6 +23,7 @@ use evolos_elements::{
 use crate::{
     app::{Action, App, Author, Message, Model, Panel, Question, STARTERS},
     editor::cursor_line,
+    models::{self, Standing},
     network::{self, Mood},
     wish::layout_name,
 };
@@ -33,6 +34,7 @@ const HEADER: i32 = 56;
 const COLUMN: i32 = 760;
 const PANEL: i32 = 420;
 const MESSAGE_GAP: i32 = 24;
+const MODEL_ROW: i32 = 60;
 
 impl App {
     /// On a narrow screen, the panel hides the chat.
@@ -89,7 +91,7 @@ impl App {
             self.draw_panel(&mut scene, panel);
         }
         if let Some(question) = self.question {
-            draw_question(&mut scene, whole, question);
+            self.draw_question(&mut scene, whole, question);
         }
 
         let Scene { items, hits, .. } = scene;
@@ -143,6 +145,7 @@ impl App {
             scene.button_width(label) + dot
         });
         let mut x = whole.width - MARGIN + 14 - widths.iter().sum::<i32>();
+        self.draw_writer(scene, area.right() + 6, x - 12);
         for ((action, label), width) in buttons.into_iter().zip(widths) {
             if action == Action::ToggleNetwork {
                 let area = Rect::new(x, y, width, BUTTON);
@@ -162,6 +165,34 @@ impl App {
         scene.fill(Rect::new(0, HEADER - 1, whole.width, 1), 0, LINE);
     }
 
+    /// The button that names who answers.
+    fn draw_writer(&self, scene: &mut Scene, left: i32, right: i32) {
+        const ARROW: i32 = 10;
+        const LEAST: i32 = 80;
+        if right - left < LEAST {
+            return;
+        }
+        let name = match (&self.models.writer, &self.model) {
+            (Some(model), _) => &model.name,
+            (None, Model::Unavailable(_)) => "No model",
+            (None, _) if self.model_name.is_empty() => "Model",
+            (None, _) => &self.model_name,
+        };
+        let room = (right - left - 28 - ARROW - 8).min(300);
+        let label = scene.shortened(BODY, Face::Regular, name, room);
+        let width = scene.button_width(&label) + ARROW + 8;
+        let area = Rect::new(left, (HEADER - BUTTON) / 2, width, BUTTON);
+        let hover = scene.active(area, 10, Action::ToggleModels);
+        if hover || self.panel == Some(Panel::Models) {
+            scene.fill(area, 10, RAISED_MORE);
+        }
+        let place = (area.x + 14, area.y + (BUTTON - BODY.1) / 2);
+        scene.text(place, BODY, Face::Regular, TEXT, &label);
+        let (x, y) = (area.right() - 14 - ARROW, area.y + BUTTON / 2 - 2);
+        scene.line((x, y), (x + ARROW / 2, y + 5), 2, MUTED);
+        scene.line((x + ARROW / 2, y + 5), (x + ARROW, y), 2, MUTED);
+    }
+
     fn draw_welcome(&mut self, scene: &mut Scene, area: Rect) {
         let has_model = !matches!(self.model, Model::Unavailable(_));
         let name = if self.model_name.is_empty() {
@@ -169,17 +200,32 @@ impl App {
         } else {
             format!("{}, a language model", self.model_name)
         };
-        let text = if has_model {
+        let mut title = "Nothing you write leaves this PC";
+        let text = if let Some(RemoteModel { server, name }) = &self.models.writer {
+            title = "Nothing you write leaves your network";
+            format!(
+                "You are talking to {name} on {}. If it is out of reach, another model takes over.",
+                server.ip()
+            )
+        } else if has_model {
             format!(
                 "You are talking to {name}. It runs in a cell of its own and reaches neither \
                  the network nor your files nor the hardware."
             )
         } else {
-            "EvolOS also runs without a language model. Put one on the stick to talk to it here."
+            "EvolOS also runs without a language model. Put one on the stick, or use one on \
+             another computer in your network."
                 .to_string()
         };
-        let starters: &[&str] = if has_model { &STARTERS } else { &[] };
-        let title = "Nothing you write leaves this PC";
+        let find = (Action::Run(Call::FindModels(None)), "Find models");
+        let starters: Vec<(Action, &str)> = if has_model {
+            let starters = STARTERS.iter().enumerate();
+            starters
+                .map(|(index, text)| (Action::Starter(index), *text))
+                .collect()
+        } else {
+            vec![find]
+        };
         let title = plain(scene.fonts, title, TITLE, Face::Bold, area.width);
         let text = plain(scene.fonts, &text, BODY, Face::Regular, area.width.min(640));
         const ROW: i32 = 44;
@@ -192,9 +238,9 @@ impl App {
         y += title.height + 10;
         scene.page(&text, (area.x, y), MUTED);
         y += text.height + 28;
-        for (index, starter) in starters.iter().enumerate() {
+        for (action, label) in starters {
             let row = Rect::new(area.x, y, area.width.min(420), ROW);
-            scene.button_in(row, Action::Starter(index), starter, Look::Filled);
+            scene.button_in(row, action, label, Look::Filled);
             y += ROW + 8;
         }
         scene.clip = whole;
@@ -408,6 +454,7 @@ impl App {
 
         let title = match self.panel {
             Some(Panel::Network) => "Network",
+            Some(Panel::Models) => "Models",
             _ => "Cells",
         };
         scene.text((left, y + 2), HEADING, Face::Bold, TEXT, title);
@@ -417,6 +464,7 @@ impl App {
         y += 42;
         y = match self.panel {
             Some(Panel::Network) => self.draw_network(scene, (left, y), width),
+            Some(Panel::Models) => self.draw_models(scene, (left, y), width),
             Some(Panel::Cells(selected)) => self.draw_cells(scene, (left, y), width, selected),
             None => y,
         };
@@ -458,6 +506,87 @@ impl App {
         }
         for (name, value) in details {
             y += draw_fact(scene, (left, y), width, name, &value);
+        }
+        y
+    }
+
+    /// Returns the lower edge.
+    fn draw_models(&self, scene: &mut Scene, (left, mut y): (i32, i32), width: i32) -> i32 {
+        let chosen = self.models.chosen();
+        let text = if chosen.is_empty() {
+            "Let a stronger model on another computer in your network answer. If it is out of \
+             reach, this PC takes over."
+        } else {
+            "The first one answers. If it is out of reach, the next one takes over."
+        };
+        y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, text, width) + 14;
+        for (index, model, standing) in chosen {
+            let remove = scene.button_width("Remove");
+            let place = (left + width - remove, y + (MODEL_ROW - BUTTON) / 2);
+            let row = Rect::new(left, y, width - remove - 6, MODEL_ROW);
+            let ip = model.server.ip();
+            let (dot, text) = match standing {
+                Standing::Answers => (Some(LIVING), format!("{ip}, answers now")),
+                Standing::OutOfReach => (Some(AMBER), format!("{ip}, out of reach")),
+                Standing::Waits => (None, ip.to_string()),
+            };
+            draw_model(scene, row, Action::UseModel(index), dot, &model.name, &text);
+            let remove = Action::RemoveModel(index);
+            scene.button(place, remove, "Remove", Look::Quiet);
+            y += MODEL_ROW + 4;
+        }
+        let (name, text) = match &self.model {
+            Model::Unavailable(_) => ("No model", "This PC"),
+            _ if self.model_name.is_empty() => ("Model", "This PC"),
+            _ if self.models.writer.is_none() => (self.model_name.as_str(), "This PC, answers now"),
+            _ => (self.model_name.as_str(), "This PC"),
+        };
+        let dot = text.ends_with("now").then_some(LIVING);
+        let row = Rect::new(left, y, width, MODEL_ROW);
+        draw_model(scene, row, Action::UseThisPc, dot, name, text);
+        y += MODEL_ROW + 14;
+
+        scene.fill(Rect::new(left, y, width, 1), 0, LINE);
+        y += 14;
+        let others = self.models.others();
+        let gap = if others.is_empty() { 0 } else { 10 };
+        if !others.is_empty() {
+            let title = "Found in your network";
+            scene.text((left, y), BODY, Face::Bold, TEXT, title);
+            y += BODY.1 + 6;
+        }
+        for (index, model) in others {
+            let row = Rect::new(left, y, width, MODEL_ROW);
+            let place = model.server.ip().to_string();
+            draw_model(
+                scene,
+                row,
+                Action::UseModel(index),
+                None,
+                &model.name,
+                &place,
+            );
+            y += MODEL_ROW + 4;
+        }
+        y += gap;
+        let headline = if self.models.is_busy() {
+            Some(("Looking for models".into(), ""))
+        } else if self.can_find() {
+            self.models.outcome.map(models::explain)
+        } else {
+            let text = "This PC is not connected to a network";
+            Some((text.into(), "Open Network at the top right to see why."))
+        };
+        if let Some((headline, advice)) = headline {
+            y += scene.paragraph((left, y), BODY, Face::Bold, TEXT, &headline, width) + 4;
+            y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, advice, width) + 14;
+        }
+        if self.can_find() {
+            let find = Action::Run(Call::FindModels(None));
+            scene.button((left, y), find, "Find models", Look::Outlined);
+            y += BUTTON + 14;
+            let text = format!("Or ask one computer. Write: {}", models::EXAMPLE);
+            y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, &text, width);
         }
         y
     }
@@ -524,6 +653,147 @@ impl App {
         }
         y
     }
+
+    fn draw_question(&self, scene: &mut Scene, whole: Rect, question: Question) {
+        scene.hits.clear();
+        scene.fill(whole, 0, VEIL);
+        let width = 440.min(whole.width - 2 * MARGIN).max(1);
+        let facts = match question {
+            Question::Call(Call::SetAddress(Addressing::Fixed {
+                address,
+                router,
+                names,
+            })) => {
+                let text =
+                    |ip: Option<core::net::Ipv4Addr>| ip.map_or("none".into(), |ip| ip.to_string());
+                vec![
+                    ("Address", network::address(address)),
+                    ("Router", text(router)),
+                    ("Names", text(names)),
+                ]
+            }
+            _ => vec![],
+        };
+        let height = if facts.is_empty() { 190 } else { 216 };
+        let card = Rect::new(
+            (whole.width - width) / 2,
+            (whole.height - height) / 2,
+            width,
+            height,
+        );
+        scene.fill(card, 16, RAISED);
+        scene.outline(card, 16, LINE, 1);
+        let left = card.x + 24;
+        let cancel = (Action::Cancel, "Cancel", Look::Outlined);
+        let forgets = "The conversation is not saved.";
+        let restart = (Action::Run(Call::Restart), "Restart");
+        let shut_down = (Action::Run(Call::ShutDown), "Shut down", Look::Strong);
+        let new_model = match question {
+            Question::UseModel(index) => self.models.get(index),
+            _ => None,
+        };
+        let title;
+        let warning;
+        let (title, text, buttons) = match question {
+            Question::Power => (
+                "Shut down or restart?",
+                forgets,
+                vec![shut_down, (restart.0, restart.1, Look::Outlined), cancel],
+            ),
+            Question::NewChat => (
+                "Start a new chat?",
+                forgets,
+                vec![(Action::ForgetChat, "New chat", Look::Strong), cancel],
+            ),
+            Question::UseModel(index) => {
+                let name = new_model.map_or("", |model| model.name.as_str());
+                let room = width - 48 - 60;
+                title = format!("Use {}?", scene.shortened(HEADING, Face::Bold, name, room));
+                let server = new_model.map(|model| model.server.to_string());
+                warning = format!(
+                    "This chat then goes to {} in your network, without encryption.",
+                    server.unwrap_or_default()
+                );
+                let use_it = (Action::AllowModel(index), "Use it", Look::Strong);
+                (title.as_str(), warning.as_str(), vec![use_it, cancel])
+            }
+            Question::Call(call) => {
+                let use_it = (Action::Run(call), "Use it", Look::Strong);
+                let (title, text, button) = match call {
+                    Call::Restart => (
+                        "Restart this PC?",
+                        forgets,
+                        (restart.0, restart.1, Look::Strong),
+                    ),
+                    Call::ShutDown => ("Shut down this PC?", forgets, shut_down),
+                    Call::SetAddress(Addressing::Automatic) => (
+                        "Use an automatic address?",
+                        "Your network then assigns it.",
+                        use_it,
+                    ),
+                    Call::SetAddress(_) => ("Use this address?", "", use_it),
+                    Call::FindModels(_) => (
+                        "Look for models?",
+                        "This PC then asks the computers in your network which models they have.",
+                        (Action::Run(call), "Look", Look::Strong),
+                    ),
+                    Call::SetKeyboard(layout) => (
+                        "Switch the keyboard?",
+                        match layout {
+                            Layout::Us => "The layout becomes US.",
+                            Layout::German => "The layout becomes German.",
+                        },
+                        use_it,
+                    ),
+                };
+                (title, text, vec![button, cancel])
+            }
+        };
+        let place = (left, card.y + 20);
+        scene.text(place, HEADING, Face::Bold, TEXT, title);
+        let mut y = card.y + 62;
+        for (name, value) in facts {
+            y += draw_fact(scene, (left, y), width - 48, name, &value);
+        }
+        scene.paragraph(
+            (left, card.y + 62),
+            BODY,
+            Face::Regular,
+            MUTED,
+            text,
+            width - 48,
+        );
+        let y = card.bottom() - 24 - BUTTON;
+        let mut x = left;
+        for (action, label, look) in buttons {
+            x += scene.button((x, y), action, label, look) + 10;
+        }
+    }
+}
+
+/// A model with its place, to choose it.
+fn draw_model(
+    scene: &mut Scene,
+    row: Rect,
+    action: Action,
+    dot: Option<u32>,
+    name: &str,
+    place: &str,
+) {
+    const DOT: i32 = 8;
+    let hover = scene.active(row, 10, action);
+    scene.fill(row, 10, if hover { RAISED_MORE } else { GROUND });
+    let (x, y) = (row.x + 14, row.y + 7);
+    let mark = Rect::new(x, y + (BODY.1 - DOT) / 2, DOT, DOT);
+    match dot {
+        Some(color) => scene.fill(mark, DOT / 2, color),
+        None => scene.outline(mark, DOT / 2, EDGE, 1),
+    }
+    let left = mark.right() + 10;
+    let room = (row.right() - 14 - left).max(0);
+    let name = scene.shortened(BODY, Face::Regular, name, room);
+    scene.text((left, y), BODY, Face::Regular, TEXT, &name);
+    scene.text((left, y + BODY.1), SMALL, Face::Regular, MUTED, place);
 }
 
 /// A name with a value beside it. Returns the height.
@@ -532,99 +802,6 @@ fn draw_fact(scene: &mut Scene, (x, y): (i32, i32), width: i32, label: &str, val
     scene.text((x, y), SMALL, Face::Regular, MUTED, label);
     let width = (width - LABEL).max(1);
     scene.paragraph((x + LABEL, y), SMALL, Face::Regular, TEXT, value, width) + 3
-}
-
-fn draw_question(scene: &mut Scene, whole: Rect, question: Question) {
-    scene.hits.clear();
-    scene.fill(whole, 0, VEIL);
-    let width = 440.min(whole.width - 2 * MARGIN).max(1);
-    let facts = match question {
-        Question::Call(Call::SetAddress(Addressing::Fixed {
-            address,
-            router,
-            names,
-        })) => {
-            let text =
-                |ip: Option<core::net::Ipv4Addr>| ip.map_or("none".into(), |ip| ip.to_string());
-            vec![
-                ("Address", network::address(address)),
-                ("Router", text(router)),
-                ("Names", text(names)),
-            ]
-        }
-        _ => vec![],
-    };
-    let height = if facts.is_empty() { 190 } else { 216 };
-    let card = Rect::new(
-        (whole.width - width) / 2,
-        (whole.height - height) / 2,
-        width,
-        height,
-    );
-    scene.fill(card, 16, RAISED);
-    scene.outline(card, 16, LINE, 1);
-    let left = card.x + 24;
-    let cancel = (Action::Cancel, "Cancel", Look::Outlined);
-    let forgets = "The conversation is not saved.";
-    let restart = (Action::Run(Call::Restart), "Restart");
-    let shut_down = (Action::Run(Call::ShutDown), "Shut down", Look::Strong);
-    let (title, text, buttons) = match question {
-        Question::Power => (
-            "Shut down or restart?",
-            forgets,
-            vec![shut_down, (restart.0, restart.1, Look::Outlined), cancel],
-        ),
-        Question::NewChat => (
-            "Start a new chat?",
-            forgets,
-            vec![(Action::ForgetChat, "New chat", Look::Strong), cancel],
-        ),
-        Question::Call(call) => {
-            let use_it = (Action::Run(call), "Use it", Look::Strong);
-            let (title, text, button) = match call {
-                Call::Restart => (
-                    "Restart this PC?",
-                    forgets,
-                    (restart.0, restart.1, Look::Strong),
-                ),
-                Call::ShutDown => ("Shut down this PC?", forgets, shut_down),
-                Call::SetAddress(Addressing::Automatic) => (
-                    "Use an automatic address?",
-                    "Your network then assigns it.",
-                    use_it,
-                ),
-                Call::SetAddress(_) => ("Use this address?", "", use_it),
-                Call::SetKeyboard(layout) => (
-                    "Switch the keyboard?",
-                    match layout {
-                        Layout::Us => "The layout becomes US.",
-                        Layout::German => "The layout becomes German.",
-                    },
-                    use_it,
-                ),
-            };
-            (title, text, vec![button, cancel])
-        }
-    };
-    let place = (left, card.y + 20);
-    scene.text(place, HEADING, Face::Bold, TEXT, title);
-    let mut y = card.y + 62;
-    for (name, value) in facts {
-        y += draw_fact(scene, (left, y), width - 48, name, &value);
-    }
-    scene.paragraph(
-        (left, card.y + 62),
-        BODY,
-        Face::Regular,
-        MUTED,
-        text,
-        width - 48,
-    );
-    let y = card.bottom() - 24 - BUTTON;
-    let mut x = left;
-    for (action, label, look) in buttons {
-        x += scene.button((x, y), action, label, look) + 10;
-    }
 }
 
 /// The small line below an answer.
@@ -647,12 +824,13 @@ fn footnote(message: &Message, answering: Option<&Model>, calling: bool) -> Opti
         }
     }
     let (end, speed) = message.result?;
-    let mut parts = vec![];
+    let mut parts: Vec<String> = message.writer.iter().cloned().collect();
     match end {
         End::Finished if !is_visible(&message.text) => parts.push("Empty answer".to_string()),
         End::Finished => {}
         End::TooLong => parts.push("Stopped, because the answer became too long".to_string()),
         End::Stopped => parts.push("Stopped".to_string()),
+        End::Interrupted => parts.push("Interrupted. Ask again to continue".to_string()),
         End::Full => parts.push("Ended here, because the chat is full".to_string()),
     }
     parts.extend(words_per_second(speed));
@@ -779,6 +957,9 @@ fn draw_map(
         if large {
             let name = scene.fonts.width(SMALL.style(Face::Regular), &cell.name) as i32;
             let place = (x - name / 2, y + radius + 6);
+            let ground = if marked[index] { RAISED_MORE } else { RAISED };
+            let label = Rect::new(place.0 - 2, place.1, name + 4, SMALL.1);
+            scene.fill(label, 0, ground);
             scene.text(place, SMALL, Face::Regular, TEXT, &cell.name);
         }
         let color = state_color(cell.state);

@@ -1,6 +1,6 @@
 # How EvolOS works today
 
-This page describes what exists. Where we want to go is in the [plan](plan.md), and why we chose this way is in the [decisions](adr/).
+This page describes what exists. Where we want to go is in the [plan](plan.md), and why we chose this way is in the [decisions](adr/). The folder [`architecture/`](architecture/) holds proposals that are not approved.
 
 ## Parts
 

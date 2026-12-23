@@ -193,7 +193,7 @@ Why the blocks are cut this way, and which of them get a cell, is in [ADR 0006](
 - **Open data:** Documents do not belong to a subject. They are stored in open, versioned formats and remain readable without the ability that was used. Unknown content is preserved and not silently deleted.
 - **Isolation:** Each ability runs in its own cell and sees only the data handed to it. A spell checker, for example, needs neither network access nor access to other documents.
 - **Servers:** Mail, game and other servers run permanently in the background and offer services over open protocols. They are operated through abilities and views. So there are mail servers and mail abilities, but no closed mail program in the style of Outlook.
-- **Apps as the exception:** Games, special software and programs that cannot yet be split up sensibly remain possible as a standalone `app`. They also run in cells and store user data in open formats where possible. What others could reuse should gradually become an ability, until no app is needed for it. Games and other 3D applications are the long-term test of whether EvolOS can run everything, see the proposal in [ADR 0009](adr/0009-portable-apps-and-3d-graphics.md).
+- **Apps as the exception:** Games, special software and programs that cannot yet be split up sensibly remain possible as a standalone `app`. They also run in cells and store user data in open formats where possible. What others could reuse should gradually become an ability, until no app is needed for it. Games and other 3D applications are the long-term test of whether EvolOS can run everything, see [Later](#later-proposals-not-approved).
 
 ### 4.8 Programming languages
 
@@ -400,6 +400,18 @@ The order is not strict. The local model of phase 4 came before the network of p
 - ARM64 port on a documented board; later RISC-V and selected mobile devices.
 - **Done:** For each platform, a reproducible boot and hardware test report, known limitations and recovery instructions.
 
+### Later: proposals, NOT APPROVED
+
+EvolOS should one day run portable apps, 3D applications and existing software, and stay independent, secure and open to everyone. These proposals show a way. They change neither the phases above nor the [next work packages](#next-work-packages), and nobody should build them yet.
+
+| Proposal | Decision | Earliest start |
+|---|---|---|
+| [WebAssembly runtime](architecture/wasm-runtime-proposal.md) | [ADR 0009](adr/0009-webassembly-runtime.md) | With the WebAssembly host of phase 3, after the first ability with a contract |
+| [GPU service and EvolOS Graphics API](architecture/graphics-api-proposal.md) | [ADR 0010](adr/0010-gpu-service-and-graphics-api.md) | Drawing on the processor after phase 3, a real GPU in phase 7 and after the IOMMU |
+| [Existing software](architecture/application-compatibility.md) | [ADR 0011](adr/0011-existing-software-without-guest-systems.md) | After phase 5, because programs need files |
+
+Each proposal has its own milestones, and each milestone needs its own approval. What today's work should keep in mind is in [ADR 0012](adr/0012-keep-the-way-open.md).
+
 **We deliberately make no promises about time.** Our own network, driver and inference ecosystem can take considerably longer than a simple kernel prototype.
 
 ## 10. Working instructions for agents
@@ -441,7 +453,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 - Network/TLS/crypto libraries and porting strategy.
 - MCP specification version and host security profile.
 - Package format, signature/trust root system, store federation protocol and decentralized discovery.
-- WASM runtime, host API and 3D graphics, see the proposal in [ADR 0009](adr/0009-portable-apps-and-3d-graphics.md), and the languages that get an SDK first.
+- WASM runtime, host API, 3D graphics and existing software, see the [proposals](#later-proposals-not-approved), and the languages that get an SDK first.
 - Abilities and views: size of individual abilities, open document formats, language for contracts, description language for views, and how several abilities work together in the same document.
 - Service catalog: management of contracts, criteria for the default selection, detection of duplicates and handover of orphaned abilities.
 - Servers: opening ports, reachability from the internet and operation on devices that do not run permanently.

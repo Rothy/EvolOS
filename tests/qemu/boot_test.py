@@ -39,6 +39,8 @@ RAISED = b"\x18\x30\x2d"
 # In sdk/saved.
 SAVED = b"EvolOS saved 1\n"
 SAVED_BYTES = 1 << 20
+REPORT = b"EvolOS hardware report 1\n"
+REPORT_BYTES = 32 << 10
 
 LIST = ["- one", "\n- two", "\n- three"]
 REMOTE_LIST = ["- near", "\n- far"]
@@ -354,6 +356,18 @@ def own_address(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert network.senders == {"0.0.0.0", second}, network.senders
 
 
+def find_block(data: bytes, start: bytes) -> int:
+    return next(at for at in range(0, len(data), 512) if data.startswith(start, at))
+
+
+def other_files(data: bytes) -> bytes:
+    """What EvolOS must never write to."""
+    for start, size in ((SAVED, SAVED_BYTES), (REPORT, REPORT_BYTES)):
+        at = find_block(data, start)
+        data = data[:at] + data[at + size :]
+    return data
+
+
 # Each of them ends with a power cut.
 def set_settings(guest: Guest, person: Person, image: Path) -> None:
     guest.expect("[storage] found 0 settings", BOOT_TIMEOUT)
@@ -361,7 +375,12 @@ def set_settings(guest: Guest, person: Person, image: Path) -> None:
     person.type("switch keyboard to german\n")
     person.wait("the German layout", lambda now: now.header() != us.header())
     guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT)
+    guest.expect("[storage] saved the hardware report", REPLY_TIMEOUT)
     guest.stop()
+    data = image.read_bytes()
+    report = data[find_block(data, REPORT) :][:REPORT_BYTES].decode()
+    for words in ("\nModel: QEMU", "\nNo driver yet\n", "USB controller: ", ", driver usb\n"):
+        assert words in report, report
     shutil.copyfile(image, image.with_suffix(".old"))
 
 
@@ -372,10 +391,10 @@ def keep_settings(guest: Guest, person: Person, image: Path) -> None:
     guest.stop()
 
     new, old = image.read_bytes(), image.with_suffix(".old").read_bytes()
-    start = next(at for at in range(0, len(new), 512) if new.startswith(SAVED, at))
-    end = start + SAVED_BYTES
-    assert new[:start] == old[:start] and new[end:] == old[end:], "other files are changed"
     assert new != old
+    assert other_files(new) == other_files(old), "other files are changed"
+    start = find_block(new, SAVED)
+    end = start + SAVED_BYTES
     with image.open("r+b") as disk:
         # The first record is in the first half, so the third one is there too.
         disk.seek(start + new[start:end].index(b"keyboard us"))

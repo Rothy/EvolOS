@@ -9,7 +9,7 @@ use evolos_actions::{Answer, Call, Consent, Layout, may_be_call};
 use evolos_protocol::{
     Addressing, CellInfo, CellState, Computer, End, FromManager, Key, ModelEvent, ModelRequest,
     ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, Saving, SettingsEvent,
-    SettingsRequest, Speed, ToManager, WindowEvent, keys, parts,
+    SettingsRequest, Speed, TextJoin, ToManager, WindowEvent, keys, parts,
 };
 
 use evolos_elements::{
@@ -92,6 +92,8 @@ pub enum Panel {
     Cells(usize),
     Network,
     Models,
+    /// All devices of this PC.
+    Hardware,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -146,6 +148,9 @@ pub struct App {
     pub(crate) layout: Layout,
     pub(crate) computer: Computer,
     pub(crate) cells: Vec<CellInfo>,
+    /// The report about it, once it is there.
+    pub(crate) hardware: Option<String>,
+    hardware_parts: TextJoin,
 
     pub(crate) messages: Vec<Message>,
     pub(crate) editor: Editor,
@@ -240,6 +245,8 @@ impl App {
             layout: Layout::default(),
             computer: Computer::default(),
             cells: Vec::new(),
+            hardware: None,
+            hardware_parts: TextJoin::default(),
             messages: Vec::new(),
             editor: Editor::default(),
             model: Model::Away,
@@ -340,6 +347,11 @@ impl App {
                     self.cells[index] = cell;
                 } else if index == self.cells.len() {
                     self.cells.push(cell);
+                }
+            }
+            FromManager::Hardware { text, last } => {
+                if let Some(report) = self.hardware_parts.add(&text, last) {
+                    self.hardware = Some(report);
                 }
             }
             _ => {}
@@ -451,6 +463,7 @@ impl App {
                 }
                 self.open_panel(Panel::Models);
             }
+            Call::ShowHardware => self.open_panel(Panel::Hardware),
             Call::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),
             Call::ShutDown => self.effects.push(Effect::Manager(ToManager::ShutDown)),
         }
@@ -463,7 +476,7 @@ impl App {
             Panel::Cells(cell) => Action::SelectCell(cell),
             Panel::Network if self.can_check() => Action::CheckNetwork,
             Panel::Models if self.can_find() => Action::Run(Call::FindModels(None)),
-            Panel::Network | Panel::Models => Action::ClosePanel,
+            Panel::Network | Panel::Models | Panel::Hardware => Action::ClosePanel,
         });
     }
 
@@ -1055,6 +1068,9 @@ fn command(text: &str) -> Option<Action> {
         "shut down" | "shutdown" | "power off" | "restart" | "reboot" => Some(Action::Power),
         "new chat" => Some(Action::NewChat),
         "show cells" | "about this pc" => Some(Action::ToggleCells),
+        "hardware" | "show hardware" | "show devices" | "show drivers" => {
+            Some(Action::Run(Call::ShowHardware))
+        }
         "network" | "show network" => Some(Action::ToggleNetwork),
         "models" | "show models" => Some(Action::ToggleModels),
         "check network" | "check internet" => Some(Action::CheckNetwork),
@@ -1087,7 +1103,7 @@ fn wanted_layout(text: &str) -> Option<Layout> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{models::tests::model, network::tests::online};
+    use crate::{hardware::tests::REPORT, models::tests::model, network::tests::online};
     use evolos_actions::RemoteComputer;
     use std::vec;
 
@@ -1471,6 +1487,39 @@ mod tests {
         assert_eq!(app.take_effects(), [effect]);
         press(&mut app, keys::ESCAPE);
         assert_eq!(app.panel, None);
+    }
+
+    #[test]
+    fn the_hardware_is_shown() {
+        let mut app = started();
+        write(&mut app, "show hardware\n");
+        assert_eq!(app.panel, Some(Panel::Hardware));
+        assert_eq!(app.take_effects(), []);
+        app.view();
+        let empty = app.panel_scroll.limit;
+        for part in [&REPORT[..30], &REPORT[30..]] {
+            app.manager(FromManager::Hardware {
+                text: part.into(),
+                last: part.len() != 30,
+            });
+        }
+        assert_eq!(app.hardware.as_deref(), Some(REPORT));
+        app.manager(FromManager::Hardware {
+            text: REPORT.to_string() + &"Sound: Intel\n".repeat(200),
+            last: true,
+        });
+        app.view();
+        assert!(app.panel_scroll.limit > empty);
+        press(&mut app, keys::ESCAPE);
+        assert_eq!(app.panel, None);
+
+        click(&mut app, Action::ToggleCells);
+        app.view();
+        app.panel_scroll.by(i32::MAX / 2);
+        click(&mut app, Action::Run(Call::ShowHardware));
+        assert_eq!(app.panel, Some(Panel::Hardware));
+        click(&mut app, Action::ToggleCells);
+        assert_eq!(app.panel, Some(Panel::Cells(1)));
     }
 
     fn facts(chat: u32, app: &App, question: &str) -> Vec<Effect> {
@@ -1930,6 +1979,7 @@ mod tests {
         }
         app.act(Action::AllowModel(9));
         app.model(ModelEvent::By(Some(model("10.0.0.1:1", &"w".repeat(100)))));
+        app.hardware = Some(REPORT.repeat(9) + &"x".repeat(2000));
         for (width, height) in [(0, 0), (1, 1), (320, 200), (640, 480), (5000, 300)] {
             app.window(WindowEvent::Surface { width, height });
             for question in [
@@ -1948,6 +1998,7 @@ mod tests {
                     Some(Panel::Cells(99)),
                     Some(Panel::Network),
                     Some(Panel::Models),
+                    Some(Panel::Hardware),
                 ] {
                     app.panel = panel;
                     app.view();

@@ -87,7 +87,22 @@ const NETWORK: &[&[&str]] = &[
     &["dns"],
 ];
 
-pub static ACTIONS: [Action; 6] = [
+const HARDWARE: &[&[&str]] = &[
+    &["show", "hardware"],
+    &["list", "hardware"],
+    &["check", "hardware"],
+    &["scan", "hardware"],
+    &["see", "hardware"],
+    &["my", "hardware"],
+    &["show", "devices"],
+    &["list", "devices"],
+    &["show", "drivers"],
+    &["list", "drivers"],
+    &["missing", "driver"],
+    &["missing", "drivers"],
+];
+
+pub static ACTIONS: [Action; 7] = [
     Action {
         name: "set_keyboard",
         description: "Switches the layout of the keyboard",
@@ -165,6 +180,13 @@ pub static ACTIONS: [Action; 6] = [
             &["connect", "model"],
             &["ollama"],
         ],
+        only_orders: false,
+    },
+    Action {
+        name: "show_hardware",
+        description: "Shows the devices of this computer and which drivers are missing",
+        parameters: &[],
+        topics: HARDWARE,
         only_orders: false,
     },
     Action {
@@ -399,6 +421,7 @@ pub enum Call {
     SetAddress(Addressing),
     /// In the whole network, or on this computer.
     FindModels(Option<RemoteComputer>),
+    ShowHardware,
     Restart,
     ShutDown,
 }
@@ -420,6 +443,7 @@ impl Call {
             Call::SetAddress(Addressing::Automatic) => "use_automatic_address",
             Call::SetAddress(_) => "set_address",
             Call::FindModels(_) => "find_models",
+            Call::ShowHardware => "show_hardware",
             Call::Restart => "restart",
             Call::ShutDown => "shut_down",
         }
@@ -427,7 +451,7 @@ impl Call {
 
     pub fn consent(&self) -> Consent {
         match self {
-            Call::SetKeyboard(_) => Consent::Never,
+            Call::SetKeyboard(_) | Call::ShowHardware => Consent::Never,
             Call::SetAddress(Addressing::Automatic) | Call::FindModels(_) => Consent::ForOthers,
             Call::SetAddress(_) | Call::Restart | Call::ShutDown => Consent::Always,
         }
@@ -491,6 +515,7 @@ impl Written {
                 None | Some("") => Some(Call::FindModels(None)),
                 Some(text) => Some(Call::FindModels(Some(text.parse().ok()?))),
             },
+            "show_hardware" => Some(Call::ShowHardware),
             "restart" => Some(Call::Restart),
             "shut_down" => Some(Call::ShutDown),
             _ => None,
@@ -552,6 +577,7 @@ mod tests {
                 r#"{"computer": "192.168.1.30"}"#,
                 Answer::Call(Call::FindModels(Some("192.168.1.30".parse().unwrap()))),
             ),
+            ("{}", Answer::Call(Call::ShowHardware)),
             ("{}", Answer::Call(Call::Restart)),
             ("{}", Answer::Call(Call::ShutDown)),
         ];
@@ -686,6 +712,9 @@ mod tests {
         ] {
             assert!(names(find).contains(&"find_models"), "{find}");
         }
+        for show in ["Show me the hardware", "I think a driver is missing"] {
+            assert_eq!(names(show), ["show_hardware"]);
+        }
         assert_eq!(names("Please reboot"), ["restart"]);
         assert_eq!(names("Turn it off."), ["shut_down"]);
         assert_eq!(names("Why is that? Restart it!"), ["restart"]);
@@ -710,6 +739,7 @@ mod tests {
             "Write a story about a German keyboard",
             "What is Ollama?",
             "I am looking for a model railway",
+            "I am a truck driver",
         ] {
             assert!(names(other).is_empty(), "{other}");
         }

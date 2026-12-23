@@ -23,6 +23,7 @@ use evolos_elements::{
 use crate::{
     app::{Action, App, Author, Message, Model, Panel, Question, STARTERS},
     editor::cursor_line,
+    hardware::{self, THIS_PC},
     models::{self, Standing},
     network::{self, Mood},
     wish::layout_name,
@@ -110,7 +111,7 @@ impl App {
         let map = Rect::new(MARGIN, y + 5, 44, 26);
         let area = Rect::new(MARGIN - 10, y, 137, BUTTON);
         let hover = scene.active(area, 10, Action::ToggleCells);
-        if hover || matches!(self.panel, Some(Panel::Cells(_))) {
+        if hover || matches!(self.panel, Some(Panel::Cells(_) | Panel::Hardware)) {
             scene.fill(area, 10, RAISED_MORE);
         }
         draw_map(scene, &self.cells, map, 3, None);
@@ -455,6 +456,7 @@ impl App {
         let title = match self.panel {
             Some(Panel::Network) => "Network",
             Some(Panel::Models) => "Models",
+            Some(Panel::Hardware) => "Hardware",
             _ => "Cells",
         };
         scene.text((left, y + 2), HEADING, Face::Bold, TEXT, title);
@@ -465,6 +467,7 @@ impl App {
         y = match self.panel {
             Some(Panel::Network) => self.draw_network(scene, (left, y), width),
             Some(Panel::Models) => self.draw_models(scene, (left, y), width),
+            Some(Panel::Hardware) => self.draw_hardware(scene, (left, y), width),
             Some(Panel::Cells(selected)) => self.draw_cells(scene, (left, y), width, selected),
             None => y,
         };
@@ -651,6 +654,35 @@ impl App {
         ] {
             y += draw_fact(scene, (left, y), width, label, value);
         }
+        y += 10;
+        let show = Action::Run(Call::ShowHardware);
+        scene.button((left, y), show, "Show hardware", Look::Outlined);
+        y + BUTTON
+    }
+
+    /// Returns the lower edge.
+    fn draw_hardware(&self, scene: &mut Scene, (left, mut y): (i32, i32), width: i32) -> i32 {
+        let Some(report) = &self.hardware else {
+            let text = "Looking for devices";
+            return y + scene.paragraph((left, y), BODY, Face::Bold, TEXT, text, width);
+        };
+        let text = format!("The stick has this list too, in {}.", hardware::FILE);
+        y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, &text, width) + 14;
+        for (heading, lines) in hardware::sections(report) {
+            scene.fill(Rect::new(left, y, width, 1), 0, LINE);
+            y += 14;
+            scene.text((left, y), BODY, Face::Bold, TEXT, heading);
+            y += BODY.1 + 6;
+            for (name, value) in lines {
+                if heading == THIS_PC {
+                    y += draw_fact(scene, (left, y), width, name, value);
+                } else {
+                    y += scene.paragraph((left, y), BODY, Face::Regular, TEXT, name, width);
+                    y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, value, width) + 8;
+                }
+            }
+            y += 10;
+        }
         y
     }
 
@@ -737,6 +769,7 @@ impl App {
                         "This PC then asks the computers in your network which models they have.",
                         (Action::Run(call), "Look", Look::Strong),
                     ),
+                    Call::ShowHardware => ("Show the hardware?", "", use_it),
                     Call::SetKeyboard(layout) => (
                         "Switch the keyboard?",
                         match layout {

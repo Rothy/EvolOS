@@ -60,6 +60,7 @@ pub fn sentence(call: Call) -> String {
         }
         Call::FindModels(None) => "Look for models in your network?".into(),
         Call::FindModels(Some(computer)) => format!("Look for models on {computer}?"),
+        Call::ShowHardware => "Here is the hardware of this PC.".into(),
         Call::Restart => "Restart this PC?".into(),
         Call::ShutDown => "Shut down this PC?".into(),
     }

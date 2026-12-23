@@ -13,6 +13,27 @@ use std::{
     path::{Path, PathBuf},
 };
 
+const HARDWARE: &str = "EvolOS hardware report 1
+
+This PC
+EvolOS: 0.2.0
+Model: Example, Book 5
+Processor: Example Processor 3.00 GHz, 4 cores
+Memory: 8064 MB
+Screen: 1920 x 1080
+Firmware: UEFI 2.5, Example
+Secure Boot: off
+
+No driver yet
+NVMe disk: Samsung, 144d:a808, class 010802, revision 00, subsystem 144d:a801, PCI 01:00.0
+Sound: Intel, 8086:a348, class 040300, revision 10, subsystem 1462:7b98, PCI 00:1f.3
+Webcam: HD Pro Webcam C920, 046d:082d, class 0e0100 0e0200 010100, USB 1-3.2
+
+With a driver
+USB controller: Intel, 8086:a36d, class 0c0330, revision 10, PCI 00:14.0, driver usb
+Input device: USB Keyboard, 046d:c31c, class 030101, USB 1-4, used as keyboard
+";
+
 const ANSWER: &str = "An operating system is the **first program** that runs on a PC. It shares \
 the machine between all other programs:\n\n1. It gives each program its own memory.\n2. It \
 decides who may use the processor.\n3. It talks to the devices, for example with a `driver`.\n\n\
@@ -142,6 +163,13 @@ fn main() {
     app.act(Action::SelectCell(7));
     save(&mut app, &folder, "cells-usb", (1280, 800));
     save(&mut app, &folder, "cells-small", (800, 600));
+    app.act(Action::Run(Call::ShowHardware));
+    app.manager(FromManager::Hardware {
+        text: HARDWARE.into(),
+        last: true,
+    });
+    save(&mut app, &folder, "hardware", (1920, 1080));
+    save(&mut app, &folder, "hardware-small", (800, 600));
     let mut state = NetworkState {
         stage: NetworkStage::Online,
         card: Some(NetworkCard {

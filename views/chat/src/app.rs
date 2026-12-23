@@ -151,6 +151,7 @@ pub struct App {
     /// The report about it, once it is there.
     pub(crate) hardware: Option<String>,
     hardware_parts: TextJoin,
+    pub(crate) is_hardware_saved: bool,
 
     pub(crate) messages: Vec<Message>,
     pub(crate) editor: Editor,
@@ -247,6 +248,7 @@ impl App {
             cells: Vec::new(),
             hardware: None,
             hardware_parts: TextJoin::default(),
+            is_hardware_saved: false,
             messages: Vec::new(),
             editor: Editor::default(),
             model: Model::Away,
@@ -387,6 +389,7 @@ impl App {
     }
 
     pub fn settings_connected(&mut self) {
+        self.is_hardware_saved = false;
         self.effects.extend(self.settings.connected());
     }
 
@@ -394,6 +397,10 @@ impl App {
         let (name, value) = match event {
             SettingsEvent::Value { name, value } => (name, value),
             SettingsEvent::Saving(Saving::Done) => return,
+            SettingsEvent::ReportSaved(is_saved) => {
+                self.is_hardware_saved = is_saved;
+                return;
+            }
             SettingsEvent::Saving(Saving::Fails) => {
                 self.hint = Some("Your settings stay until you switch this PC off.".into());
                 return;
@@ -1504,6 +1511,10 @@ mod tests {
             });
         }
         assert_eq!(app.hardware.as_deref(), Some(REPORT));
+        app.settings(SettingsEvent::ReportSaved(true));
+        assert!(app.is_hardware_saved && !app.status().1);
+        app.settings_connected();
+        assert!(!app.is_hardware_saved, "the service says it again");
         app.manager(FromManager::Hardware {
             text: REPORT.to_string() + &"Sound: Intel\n".repeat(200),
             last: true,

@@ -28,6 +28,9 @@ const MAX_SETTINGS: usize = 64;
 const DELAY: Duration = Duration::from_millis(300);
 /// How long a change may wait for the stick before the user hears of it.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// A stick that is busy or was just plugged in can fail for a moment.
+const TRIES: u32 = 5;
+const PAUSE: Duration = Duration::from_secs(1);
 /// A device that comes and goes must not wear out the stick.
 const MAX_REPORTS: u32 = 50;
 /// More than anybody plugs in.
@@ -42,10 +45,56 @@ pub trait Disks {
     fn disk(&mut self, number: u32, blocks: u64) -> Self::Disk<'_>;
 }
 
+#[derive(Clone, Copy, Default)]
+struct Attempt {
+    failures: u32,
+    due: Duration,
+}
+
+impl Attempt {
+    /// `None` if it is not worth another one.
+    fn next(self, now: Duration) -> Option<Attempt> {
+        let failures = self.failures + 1;
+        (failures < TRIES).then_some(Attempt {
+            failures,
+            due: now + PAUSE,
+        })
+    }
+}
+
+struct Waiting {
+    disk: u32,
+    blocks: u64,
+    attempt: Attempt,
+}
+
 struct OpenFile {
     disk: u32,
     blocks: u64,
     file: SettingsFile,
+    attempt: Attempt,
+}
+
+/// Tells a disk that fails from one with other files.
+struct Watched<D> {
+    disk: D,
+    has_failed: bool,
+}
+
+impl<D: Disk> Disk for Watched<D> {
+    fn read(&mut self, block: u64) -> Option<Vec<u8>> {
+        let data = self.disk.read(block);
+        self.has_failed |= data.is_none();
+        data
+    }
+
+    fn write(&mut self, block: u64, data: &[u8]) -> Option<()> {
+        self.disk.write(block, data)
+    }
+
+    fn flush(&mut self) -> Option<()> {
+        self.disk.flush()
+    }
 }
 
 #[derive(Default)]
@@ -53,7 +102,7 @@ pub struct Storage {
     /// `None` until the manager has spoken.
     files: Option<Option<SavedFiles>>,
     /// Not looked at yet.
-    disks: Vec<(u32, u64)>,
+    disks: Vec<Waiting>,
     open: Option<OpenFile>,
     settings: BTreeMap<String, String>,
     /// Set before the stick was read, so they count more.
@@ -64,8 +113,11 @@ pub struct Storage {
     saving: Option<Saving>,
     /// What the PC consists of.
     report: Option<String>,
-    /// It may not be on this stick yet.
-    is_report_new: bool,
+    /// Set while it may not be on this stick.
+    report_attempt: Option<Attempt>,
+    is_report_saved: bool,
+    /// What the user of this service heard last.
+    told_report_saved: bool,
     reports: u32,
     events: Vec<SettingsEvent>,
     notes: Vec<String>,
@@ -91,16 +143,25 @@ impl Storage {
 
     pub fn report(&mut self, text: String) {
         self.report = Some(text);
-        self.is_report_new = true;
+        self.report_is_new();
+    }
+
+    fn report_is_new(&mut self) {
+        self.report_attempt = Some(Attempt::default());
+        self.is_report_saved = false;
     }
 
     pub fn disk(&mut self, event: BlockEvent) {
         match event {
             BlockEvent::Disk { disk, blocks, .. } if self.disks.len() < MAX_DISKS => {
-                self.disks.push((disk, blocks));
+                self.disks.push(Waiting {
+                    disk,
+                    blocks,
+                    attempt: Attempt::default(),
+                });
             }
             BlockEvent::Gone { disk } => {
-                self.disks.retain(|(number, _)| *number != disk);
+                self.disks.retain(|waiting| waiting.disk != disk);
                 self.open.take_if(|open| open.disk == disk);
             }
             _ => {}
@@ -115,6 +176,7 @@ impl Storage {
     pub fn user_connected(&mut self) {
         self.events.clear();
         self.saving = None;
+        self.told_report_saved = false;
         if self.was_read {
             self.tell_all();
         }
@@ -145,18 +207,27 @@ impl Storage {
     pub fn work(&mut self, disks: &mut impl Disks, now: Duration) {
         if let Some(Some(files)) = self.files {
             while self.open.is_none()
-                && let Some((disk, blocks)) = self.disks.pop()
+                && let Some(place) = self
+                    .disks
+                    .iter()
+                    .rposition(|waiting| waiting.attempt.due <= now)
             {
-                self.open(disks, files, disk, blocks, now);
+                let waiting = self.disks.remove(place);
+                self.open(disks, files, waiting, now);
             }
-            self.save_report(disks, files);
+            self.save_report(disks, files, now);
+        }
+        if self.told_report_saved != self.is_report_saved {
+            self.told_report_saved = self.is_report_saved;
+            self.events
+                .push(SettingsEvent::ReportSaved(self.is_report_saved));
         }
         let Some(since) = self.unsaved_since else {
             return;
         };
-        if self.open.is_some() {
-            if now >= since + DELAY {
-                self.save(disks);
+        if let Some(open) = &self.open {
+            if now >= open.attempt.due.max(since + DELAY) {
+                self.save(disks, now);
             }
         } else if self.files == Some(None) || now >= since + PATIENCE {
             self.tell(Saving::Fails);
@@ -164,24 +235,47 @@ impl Storage {
     }
 
     pub fn deadline(&self) -> Option<Duration> {
-        let since = self.unsaved_since?;
-        if self.open.is_some() {
-            Some(since + DELAY)
-        } else {
-            (self.saving != Some(Saving::Fails)).then_some(since + PATIENCE)
-        }
+        let since = self.unsaved_since;
+        let (settings, other) = match &self.open {
+            Some(open) => (
+                since.map(|since| open.attempt.due.max(since + DELAY)),
+                self.report.as_ref().and(self.report_attempt),
+            ),
+            None => (
+                since
+                    .filter(|_| self.saving != Some(Saving::Fails))
+                    .map(|since| since + PATIENCE),
+                self.disks
+                    .iter()
+                    .filter(|_| matches!(self.files, Some(Some(_))))
+                    .map(|waiting| waiting.attempt)
+                    .min_by_key(|attempt| attempt.due),
+            ),
+        };
+        let other = other.map(|attempt| attempt.due);
+        settings.into_iter().chain(other).min()
     }
 
-    fn open(
-        &mut self,
-        disks: &mut impl Disks,
-        files: SavedFiles,
-        disk: u32,
-        blocks: u64,
-        now: Duration,
-    ) {
-        let mut open = disks.disk(disk, blocks);
-        let Some(file) = SettingsFile::open(&mut open, files.start, &files.id) else {
+    fn open(&mut self, disks: &mut impl Disks, files: SavedFiles, waiting: Waiting, now: Duration) {
+        let Waiting {
+            disk,
+            blocks,
+            attempt,
+        } = waiting;
+        let mut watched = Watched {
+            disk: disks.disk(disk, blocks),
+            has_failed: false,
+        };
+        let file = SettingsFile::open(&mut watched, files.start, &files.id);
+        // Without one half, the other could be the older one.
+        if watched.has_failed
+            && let Some(attempt) = attempt.next(now)
+        {
+            self.note(format!("disk {disk} cannot be read"));
+            self.disks.push(Waiting { attempt, ..waiting });
+            return;
+        }
+        let Some(file) = file else {
             self.note(format!("disk {disk} is another one"));
             return;
         };
@@ -202,28 +296,41 @@ impl Storage {
         if file.content() != write(&self.settings) {
             self.unsaved_since.get_or_insert(now);
         }
-        self.open = Some(OpenFile { disk, blocks, file });
-        self.is_report_new = true;
+        self.open = Some(OpenFile {
+            disk,
+            blocks,
+            file,
+            attempt: Attempt::default(),
+        });
+        self.report_is_new();
     }
 
-    fn save_report(&mut self, disks: &mut impl Disks, files: SavedFiles) {
+    fn save_report(&mut self, disks: &mut impl Disks, files: SavedFiles, now: Duration) {
         let (Some(open), Some(text)) = (&self.open, &self.report) else {
             return;
         };
-        if !core::mem::take(&mut self.is_report_new) || self.reports >= MAX_REPORTS {
+        let Some(attempt) = self.report_attempt.take_if(|attempt| attempt.due <= now) else {
+            return;
+        };
+        if self.reports >= MAX_REPORTS {
+            self.note("the hardware report changes too often".into());
             return;
         }
         let mut disk = disks.disk(open.disk, open.blocks);
         match report::save(&mut disk, files.start, text) {
             Ok(written) => {
                 self.reports += u32::from(written > 0);
+                self.is_report_saved = true;
                 self.note("saved the hardware report".into());
             }
-            Err(reason) => self.note(format!("the hardware report {reason}")),
+            Err(reason) => {
+                self.report_attempt = attempt.next(now);
+                self.note(format!("the hardware report {reason}"));
+            }
         }
     }
 
-    fn save(&mut self, disks: &mut impl Disks) {
+    fn save(&mut self, disks: &mut impl Disks, now: Duration) {
         let Some(open) = &mut self.open else {
             return;
         };
@@ -232,11 +339,16 @@ impl Storage {
             let mut disk = disks.disk(open.disk, open.blocks);
             if open.file.save(&mut disk, content).is_none() {
                 let disk = open.disk;
-                self.open = None;
+                if let Some(attempt) = open.attempt.next(now) {
+                    open.attempt = attempt;
+                } else {
+                    self.open = None;
+                    self.tell(Saving::Fails);
+                }
                 self.note(format!("disk {disk} does not take the settings"));
-                self.tell(Saving::Fails);
                 return;
             }
+            open.attempt = Attempt::default();
             self.note(format!("saved {} settings", self.settings.len()));
         }
         self.unsaved_since = None;
@@ -359,6 +471,20 @@ mod tests {
     const DONE: SettingsEvent = SettingsEvent::Saving(Saving::Done);
     const FAILS: SettingsEvent = SettingsEvent::Saving(Saving::Fails);
 
+    /// Until nothing is left to do.
+    fn work_on(storage: &mut Storage, shelf: &mut Shelf) -> Duration {
+        let mut time = Duration::ZERO;
+        for _ in 0..100 {
+            storage.work(shelf, time);
+            let Some(due) = storage.deadline() else {
+                return time;
+            };
+            assert!(due > time, "it would never sleep");
+            time = due;
+        }
+        panic!("it never ends");
+    }
+
     #[test]
     fn settings_are_there_after_a_restart() {
         let mut shelf = Shelf([(1, new_stick())].into());
@@ -447,7 +573,7 @@ mod tests {
         shelf.0.get_mut(&1).unwrap().writes_left = Some(0);
         for name in ["a", "b"] {
             storage.request(set(name, "1"), Duration::ZERO);
-            storage.work(&mut shelf, LATER);
+            assert!(work_on(&mut storage, &mut shelf) < PATIENCE);
         }
         assert_eq!(
             (storage.take_events(), storage.deadline()),
@@ -461,6 +587,60 @@ mod tests {
         storage.request(set("a", "1"), LATER);
         storage.work(&mut shelf, LATER);
         assert_eq!(storage.take_events(), [FAILS]);
+    }
+
+    #[test]
+    fn a_fault_that_passes_is_forgotten() {
+        let mut shelf = Shelf([(1, new_stick())].into());
+        let mut storage = started(&mut shelf, 1);
+        for (time, content) in [(LATER, "old"), (2 * LATER, "new")] {
+            storage.request(set("a", content), Duration::ZERO);
+            storage.work(&mut shelf, time);
+        }
+        let mut reads = 0;
+        loop {
+            shelf.0.get_mut(&1).unwrap().fails_after = Some(reads);
+            let mut storage = started(&mut shelf, 1);
+            if shelf.0.get_mut(&1).unwrap().fails_after.take().is_some() {
+                break;
+            }
+            assert_eq!(storage.take_events(), [], "read {reads}");
+            assert_eq!(work_on(&mut storage, &mut shelf), PAUSE);
+            assert_eq!(storage.take_events(), [value("a", "new")]);
+            reads += 1;
+        }
+        assert!(reads > 5);
+
+        storage.take_events();
+        storage.request(set("a", "newer"), 3 * LATER);
+        shelf.0.get_mut(&1).unwrap().writes_left = Some(0);
+        storage.work(&mut shelf, 4 * LATER);
+        assert_eq!(storage.take_events(), []);
+        shelf.0.get_mut(&1).unwrap().writes_left = None;
+        storage.work(&mut shelf, 4 * LATER);
+        assert_eq!(storage.take_events(), [], "too early");
+        storage.work(&mut shelf, 5 * LATER);
+        assert_eq!(storage.take_events(), [DONE]);
+    }
+
+    #[test]
+    fn the_report_gets_another_try() {
+        let mut stick = new_stick();
+        add_file(&mut stick);
+        stick.writes_left = Some(0);
+        let mut shelf = Shelf([(1, stick)].into());
+        let mut storage = started(&mut shelf, 1);
+        storage.report(format!("{REPORT_HEADER}one\n"));
+        storage.work(&mut shelf, Duration::ZERO);
+        assert_eq!(storage.take_events(), []);
+        shelf.0.get_mut(&1).unwrap().writes_left = None;
+        assert_eq!(work_on(&mut storage, &mut shelf), PAUSE);
+        assert_eq!(storage.take_events(), [SettingsEvent::ReportSaved(true)]);
+
+        shelf.0.get_mut(&1).unwrap().writes_left = Some(0);
+        storage.report(format!("{REPORT_HEADER}two\n"));
+        assert_eq!(work_on(&mut storage, &mut shelf), (TRIES - 1) * PAUSE);
+        assert_eq!(storage.take_events(), [SettingsEvent::ReportSaved(false)]);
     }
 
     #[test]
@@ -480,12 +660,17 @@ mod tests {
         }
         assert_eq!(report_on(&shelf.0[&1]), fill_report(&report(1)).unwrap());
         assert_eq!((shelf.0[&1].writes, storage.deadline()), (1, None));
-        assert_eq!(storage.take_events(), [], "nobody asked for it");
+        let is_saved = |is_saved| [SettingsEvent::ReportSaved(is_saved)];
+        assert_eq!(storage.take_events(), is_saved(true));
+        storage.user_connected();
+        storage.work(&mut shelf, Duration::ZERO);
+        assert_eq!(storage.take_events(), is_saved(true));
 
-        for disk in [2, 3] {
+        for (disk, expected) in [(2, false), (3, true)] {
             storage.disks_lost();
             storage.disk(plugged(disk));
-            storage.work(&mut shelf, Duration::ZERO);
+            work_on(&mut storage, &mut shelf);
+            assert_eq!(storage.take_events(), is_saved(expected));
         }
         assert_eq!(shelf.0[&2].writes, 0, "from an older version");
         assert_eq!(report_on(&shelf.0[&3]), fill_report(&report(1)).unwrap());
@@ -495,6 +680,7 @@ mod tests {
             storage.work(&mut shelf, Duration::ZERO);
         }
         assert_eq!(shelf.0[&3].writes, MAX_REPORTS as usize - 1);
+        assert_eq!(storage.take_events(), is_saved(false));
         storage.request(set("a", "1"), Duration::ZERO);
         storage.work(&mut shelf, LATER);
         assert_eq!(storage.take_events(), [DONE], "settings still work");

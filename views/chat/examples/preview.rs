@@ -6,7 +6,7 @@ use evolos_chat::app::{Action, App};
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
     Address, CellInfo, CellState, Computer, End, FromManager, ModelEvent, ModelsEvent, NetworkCard,
-    NetworkStage, NetworkState, RemoteModel, Speed, WindowEvent,
+    NetworkStage, NetworkState, RemoteModel, SettingsEvent, Speed, WindowEvent,
 };
 use std::{
     net::Ipv4Addr,
@@ -168,6 +168,8 @@ fn main() {
         text: HARDWARE.into(),
         last: true,
     });
+    save(&mut app, &folder, "hardware-unsaved", (1920, 1080));
+    app.settings(SettingsEvent::ReportSaved(true));
     save(&mut app, &folder, "hardware", (1920, 1080));
     save(&mut app, &folder, "hardware-small", (800, 600));
     let mut state = NetworkState {

@@ -35,7 +35,7 @@ You do not need a tool such as Rufus. At the first start, EvolOS adds the folder
 ## Start the PC from it
 
 1. **Check BitLocker:** If the Windows disk is encrypted, have the recovery key ready before you change any BIOS settings.
-2. Restart the PC and open the boot menu, usually with `F12`, `F11`, `F8`, `F9` or `Esc`, depending on the manufacturer. On a Mac, hold the `Option` key.
+2. Plug the stick directly into the PC, not into a hub, a dock or a monitor. Restart the PC and open the boot menu, usually with `F12`, `F11`, `F8`, `F9` or `Esc`, depending on the manufacturer. On a Mac, hold the `Option` key.
 3. Temporarily turn off **Secure Boot** in the BIOS, because EvolOS is not signed. Turn it back on afterwards.
 4. Select the entry with **UEFI** and the name of the stick.
 
@@ -43,7 +43,7 @@ Loading the model can take a minute on a slow stick. Select **Shut down** at the
 
 ## See your hardware
 
-Type `show hardware`. EvolOS lists your devices and which of them have no driver yet. A few seconds after the start, the same list is on the stick:
+Type `show hardware`. EvolOS lists your devices and which of them have no driver yet. As soon as the view says so, the same list is on the stick:
 
 ```text
 EVOLOS\SAVED\HARDWARE.TXT

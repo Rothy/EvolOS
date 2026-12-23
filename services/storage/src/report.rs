@@ -6,7 +6,8 @@ use evolos_saved::{FOLDER, REPORT, REPORT_BYTES, REPORT_HEADER, fill_report};
 use crate::fat::{Disk, find};
 
 /// Writes only blocks that differ, which is gentle to the stick, and returns
-/// how many. The error continues the sentence "the hardware report ...".
+/// how many. The first one is the last, because until then it says that the
+/// report is not finished. The error continues the sentence "the hardware report ...".
 pub fn save(disk: &mut impl Disk, start: u64, text: &str) -> Result<usize, &'static str> {
     let data = fill_report(text).filter(|data| data.starts_with(REPORT_HEADER.as_bytes()));
     let data = data.ok_or("is broken")?;
@@ -22,9 +23,12 @@ pub fn save(disk: &mut impl Disk, start: u64, text: &str) -> Result<usize, &'sta
 
 fn write(disk: &mut impl Disk, data: &[u8], place: impl Fn(usize) -> Option<u64>) -> Option<usize> {
     let mut written = 0;
-    for (index, new) in data.chunks(BLOCK).enumerate() {
+    for (index, new) in data.chunks(BLOCK).enumerate().rev() {
         let block = place(index)?;
         if disk.read(block)? != new {
+            if index == 0 && written > 0 {
+                disk.flush()?;
+            }
             disk.write(block, new)?;
             written += 1;
         }
@@ -45,6 +49,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::fat::tests::{START, Stick, block_of, stick};
     use alloc::{format, vec, vec::Vec};
+    use evolos_saved::unfinished_report;
 
     const CLUSTER: u32 = 200;
     const NAME: &[u8; 11] = b"HARDWARETXT";
@@ -68,11 +73,27 @@ pub(crate) mod tests {
         let long = format!("{REPORT_HEADER}{}", "device\n".repeat(200));
         assert_eq!(save(&mut stick, START, &long), Ok(3));
         assert_eq!(save(&mut stick, START, &long), Ok(0));
-        assert_eq!((stick.writes, stick.flushes), (3, 1));
+        assert_eq!((stick.writes, stick.flushes), (3, 2));
         assert_eq!(content(&stick), fill_report(&long).unwrap());
         let short = format!("{REPORT_HEADER}one\n");
         assert_eq!(save(&mut stick, START, &short), Ok(3));
         assert_eq!(content(&stick), fill_report(&short).unwrap());
+    }
+
+    #[test]
+    fn a_power_cut_leaves_the_notice() {
+        let mut stick = stick(3000);
+        let unfinished = fill_report(&unfinished_report("Model: x\n")).unwrap();
+        stick.add_file(NAME, CLUSTER, &unfinished);
+        let report = format!("{REPORT_HEADER}{}", "device\n".repeat(200));
+        for writes in 0..3 {
+            let mut cut = stick.clone();
+            cut.writes_left = Some(writes);
+            assert!(save(&mut cut, START, &report).is_err());
+            assert_eq!(content(&cut)[..BLOCK], unfinished[..BLOCK]);
+            cut.writes_left = None;
+            assert_eq!(save(&mut cut, START, &report), Ok(3 - writes));
+        }
     }
 
     #[test]

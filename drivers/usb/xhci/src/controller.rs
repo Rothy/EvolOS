@@ -34,6 +34,8 @@ const CONTROL_TIME: Duration = Duration::from_secs(1);
 const COMMAND_TIME: Duration = Duration::from_secs(5);
 /// Sticks clean up now and then before they go on.
 const DISK_TIME: Duration = Duration::from_secs(5);
+/// A new disk that is silent must not hold up the keyboard for long.
+const NEW_DISK_TIME: Duration = Duration::from_secs(2);
 
 // Pages of the shared memory
 const SLOT_TABLE: usize = 0;
@@ -421,12 +423,11 @@ impl Controller {
     }
 
     /// Only a reset helps now, and that comes with the next start of the cell.
-    /// A controller without inputs and disks is not worth that.
+    /// A controller without inputs is not worth that, because a keyboard on
+    /// another one would stop too.
     fn give_up(&mut self, reason: &str) {
-        let has_disk = self.devices.values().any(|device| device.disk.is_some());
-        let is_used = has_disk || self.inputs().next().is_some();
-        assert!(!is_used, "the controller {reason}");
-        log!("a controller without devices {reason}");
+        assert!(self.inputs().next().is_none(), "the controller {reason}");
+        log!("a controller without inputs {reason}");
         self.stopped = true;
     }
 
@@ -854,7 +855,13 @@ impl Controller {
 
     /// Looks for new and for missing devices.
     pub fn check_ports(&mut self, driver: &mut Links) {
-        if self.stopped || now() < self.next_check {
+        if self.stopped {
+            while let Some(&slot) = self.devices.keys().next() {
+                self.remove(driver, slot);
+            }
+            return;
+        }
+        if now() < self.next_check {
             return;
         }
         for port in self.ports.clone() {
@@ -1625,6 +1632,10 @@ impl Controller {
         length: u32,
     ) -> Result<u32, Fault> {
         let disk = self.disk(slot)?;
+        let limit = match disk.number {
+            Some(_) => DISK_TIME,
+            None => NEW_DISK_TIME,
+        };
         let buffer = disk.page.at(place).bus();
         let pipe = if to_the_pc {
             &mut disk.input
@@ -1641,7 +1652,7 @@ impl Controller {
             result: None,
         });
         self.ring_doorbell(slot, endpoint);
-        let end = now() + DISK_TIME;
+        let end = now() + limit;
         let result = loop {
             self.serve(driver);
             let result = self.transfer.as_ref().and_then(|it| it.result);

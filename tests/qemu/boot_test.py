@@ -365,6 +365,11 @@ def other_files(data: bytes) -> bytes:
     for start, size in ((SAVED, SAVED_BYTES), (REPORT, REPORT_BYTES)):
         at = find_block(data, start)
         data = data[:at] + data[at + size :]
+    # At every start, the firmware notes when it wrote the report.
+    # The last character of a name is the kind of the entry.
+    for name in (b"EVOLOS     0", b"SAVED      0", b"HARDWARETXT "):
+        time = data.index(name) + 22
+        data = data[:time] + data[time + 4 :]
     return data
 
 

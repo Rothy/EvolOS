@@ -9,7 +9,7 @@
 
 extern crate alloc;
 
-use alloc::vec::Vec;
+use alloc::{format, string::String, vec::Vec};
 
 /// In the folder EVOLOS of the stick.
 pub const FOLDER: &str = "SAVED";
@@ -71,6 +71,13 @@ impl Record {
             content: content.into(),
         })
     }
+}
+
+/// What the file says until the devices are known. The notice is in the first
+/// block, which is written last.
+pub fn unfinished_report(about: &str) -> String {
+    let notice = "The devices are missing, because EvolOS could not save them.";
+    format!("{REPORT_HEADER}\n{notice}\n\nThis PC\n{about}")
 }
 
 /// Makes a report as long as its file, or `None` if it is too long.
@@ -164,6 +171,14 @@ mod tests {
         assert_eq!(core::str::from_utf8(&data).unwrap().trim_end(), "one");
         assert!(fill_report(&"x".repeat(REPORT_BYTES)).is_some());
         assert_eq!(fill_report(&"x".repeat(REPORT_BYTES + 1)), None);
+    }
+
+    #[test]
+    fn an_unfinished_report_says_so() {
+        let report = unfinished_report(&"Model: x\n".repeat(100));
+        assert!(report.starts_with(REPORT_HEADER));
+        assert!(report[..BLOCK].contains("devices are missing"));
+        assert!(report.ends_with("Model: x\n"));
     }
 
     #[test]

@@ -260,7 +260,12 @@ impl Manager {
         for &grant in manifest.grants {
             self.grant(index, grant)?;
         }
-        self.connect(index)
+        self.connect(index)?;
+        if manifest.grants.contains(&Grant::Hardware) {
+            // Last, because no handle fits behind a long report.
+            self.tell_report(index)?;
+        }
+        Ok(())
     }
 
     fn grant(&mut self, index: usize, grant: Grant) -> Result<(), Error> {
@@ -328,7 +333,7 @@ impl Manager {
                 (0..CELLS.len())
                     .try_for_each(|other| self.tell(index, cell_message(other, &self.cells)))
             }
-            Grant::Hardware => self.tell_report(index),
+            Grant::Hardware => Ok(()),
             Grant::Control => Ok(()),
         }
     }

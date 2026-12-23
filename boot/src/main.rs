@@ -96,8 +96,9 @@ fn main() -> Status {
         }
     }
 
-    let mut info = boot_info(screen, processors.len(), &modules, &missing);
-    match saved::prepare() {
+    let names = names();
+    let mut info = boot_info(screen, processors.len(), &names, &modules, &missing);
+    match saved::prepare(&about(&names)) {
         Ok(line) => info += &line,
         Err(reason) => println!("nothing can be saved: {reason}"),
     }
@@ -281,6 +282,7 @@ fn find_acpi() -> Option<u64> {
 fn boot_info(
     screen: Option<Screen>,
     processors: usize,
+    names: &Names,
     modules: &[Module],
     missing: &[String],
 ) -> String {
@@ -300,8 +302,7 @@ fn boot_info(
             screen.address, screen.width, screen.height, screen.stride
         );
     }
-    let names = names();
-    for (key, name) in [("model", names.model), ("board", names.board)] {
+    for (key, name) in [("model", &names.model), ("board", &names.board)] {
         if !name.is_empty() {
             text += &format!("{key} {name}\n");
         }
@@ -315,32 +316,47 @@ fn boot_info(
     text
 }
 
+/// Lines for the hardware report, until the manager writes the whole one.
+fn about(names: &Names) -> String {
+    let memory = format!("{} MB", memory_bytes() >> 20);
+    let facts = [
+        ("Model", &*names.model),
+        ("Board", &names.board),
+        ("Processor", cpu_name().trim()),
+        ("Memory", &memory),
+    ]
+    .map(|(name, value)| (name, String::from(value)));
+    let known = facts.iter().filter(|(_, value)| !value.is_empty());
+    known
+        .map(|(name, value)| format!("{name}: {value}\n"))
+        .collect()
+}
+
+/// Some firmware has two tables, and one of them can be empty.
 fn names() -> Names {
-    let entry = [
+    [
         ConfigTableEntry::SMBIOS3_GUID,
         ConfigTableEntry::SMBIOS_GUID,
     ]
     .into_iter()
-    .find_map(|guid| {
+    .filter_map(|guid| {
         system::with_config_table(|tables| {
             let table = tables.iter().find(|table| table.guid == guid)?;
             Some(table.address.cast::<u8>()).filter(|address| !address.is_null())
         })
-    });
-    let Some(entry) = entry else {
-        return Names::default();
-    };
-    // SAFETY: The firmware gives the address of its entry point and of the
-    // table behind it, and its memory is mapped.
-    unsafe {
-        let entry = core::slice::from_raw_parts(entry, smbios::ENTRY_BYTES);
-        smbios::table(entry).map_or_else(Names::default, |(address, bytes)| {
-            Names::read(core::slice::from_raw_parts(
-                address as *const u8,
-                bytes as usize,
-            ))
-        })
-    }
+    })
+    .filter_map(|entry| {
+        // SAFETY: The firmware gives the address of its entry point and of the
+        // table behind it, and its memory is mapped.
+        unsafe {
+            let entry = core::slice::from_raw_parts(entry, smbios::ENTRY_BYTES);
+            let (address, bytes) = smbios::table(entry)?;
+            let table = core::slice::from_raw_parts(address as *const u8, bytes as usize);
+            Some(Names::read(table))
+        }
+    })
+    .find(|names| *names != Names::default())
+    .unwrap_or_default()
 }
 
 fn cpu_name() -> String {

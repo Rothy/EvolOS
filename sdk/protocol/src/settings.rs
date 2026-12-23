@@ -22,6 +22,9 @@ pub enum SettingsEvent {
     Value { name: String, value: String },
     /// Comes after every change of it.
     Saving(Saving),
+    /// Whether the stick has the newest report about the hardware. It has not
+    /// until this says so.
+    ReportSaved(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

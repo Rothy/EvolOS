@@ -214,12 +214,17 @@ pub(crate) mod tests {
         pub blocks: BTreeMap<u64, Vec<u8>>,
         /// Writes until the power is cut.
         pub writes_left: Option<usize>,
+        /// Reads that work before one fails.
+        pub fails_after: Option<usize>,
         pub writes: usize,
         pub flushes: usize,
     }
 
     impl Disk for Stick {
         fn read(&mut self, block: u64) -> Option<Vec<u8>> {
+            if let Some(left) = self.fails_after.take() {
+                self.fails_after = Some(left.checked_sub(1)?);
+            }
             Some(self.blocks.get(&block).cloned().unwrap_or(vec![0; BLOCK]))
         }
 

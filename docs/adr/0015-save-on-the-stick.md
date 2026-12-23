@@ -17,7 +17,7 @@ EvolOS should remember the chosen models, the keyboard layout and the address af
 
 **Settings are lines of text** with a name and a value. The storage cell does not know what they mean. The chat reads them like the words of a stranger: a line it does not understand is ignored, and a model has to be in the home network.
 
-**The list of the hardware is a text file,** `HARDWARE.TXT`, because people open it on another PC and send it to us. It is saved in the same way, without the two halves: EvolOS writes it anew at every start, so nothing is lost if the power fails. It names devices, but no serial numbers.
+**The list of the hardware is a text file,** `HARDWARE.TXT`, because people open it on another PC and send it to us. It needs no two halves. At every start, the boot part writes the model of the PC and a notice that the devices are missing. The storage cell then writes the whole list and replaces the notice last. So the file never shows another PC, and a list that is not finished says so. It names devices, but no serial numbers.
 
 **What the user does now counts more** than what was saved. Changes are collected for a moment and written together, which is gentle to the stick. The chat speaks of saving only when it does not work.
 

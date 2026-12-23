@@ -666,7 +666,11 @@ impl App {
             let text = "Looking for devices";
             return y + scene.paragraph((left, y), BODY, Face::Bold, TEXT, text, width);
         };
-        let text = format!("The stick has this list too, in {}.", hardware::FILE);
+        let text = if self.is_hardware_saved {
+            format!("The stick has this list too, in {}.", hardware::FILE)
+        } else {
+            "This list is not on the stick yet.".into()
+        };
         y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, &text, width) + 14;
         for (heading, lines) in hardware::sections(report) {
             scene.fill(Rect::new(left, y, width, 1), 0, LINE);

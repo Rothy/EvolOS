@@ -4,7 +4,9 @@
 
 use alloc::{format, string::String, vec, vec::Vec};
 use core::arch::x86_64::_rdtsc;
-use evolos_saved::{HALF, Id, REPORT_BYTES, REPORT_HEADER, Record, SETTINGS_BYTES, fill_report};
+use evolos_saved::{
+    HALF, Id, REPORT_BYTES, Record, SETTINGS_BYTES, fill_report, unfinished_report,
+};
 use uefi::{
     CStr16,
     boot::{self, OpenProtocolAttributes, OpenProtocolParams},
@@ -20,8 +22,9 @@ use uefi::{
 
 use crate::console::println;
 
-/// Returns the line about them for the boot information.
-pub fn prepare() -> Result<String, &'static str> {
+/// Returns the line about them for the boot information. Without the settings
+/// the stick cannot be recognized, but the lines about this PC still help.
+pub fn prepare(about: &str) -> Result<String, &'static str> {
     let mut folder =
         crate::open_folder(FileMode::ReadWrite).ok_or("the stick is write-protected")?;
     let mode = FileMode::CreateReadWrite;
@@ -30,13 +33,14 @@ pub fn prepare() -> Result<String, &'static str> {
         .ok()
         .and_then(|folder| folder.into_directory())
         .ok_or("the stick takes no new folder")?;
+    // Otherwise it could be the one of another PC.
+    if write_report(&mut folder, about).is_none() {
+        println!("the hardware report cannot be saved");
+    }
     let id = match read_id(&mut folder) {
         Some(id) => id,
         None => create(&mut folder).ok_or("the stick takes no new file")?,
     };
-    if !has_report(&mut folder) && create_report(&mut folder).is_none() {
-        println!("the hardware report cannot be saved");
-    }
     let id = u128::from_be_bytes(id);
     let start = partition_start().unwrap_or(0);
     Ok(format!("saved {id:032x} {start}\n"))
@@ -77,13 +81,14 @@ fn write(folder: &mut Directory, name: &CStr16, data: &[u8]) -> Option<()> {
     file.flush().ok()
 }
 
-fn has_report(folder: &mut Directory) -> bool {
-    let report = read(folder, REPORT, REPORT_BYTES);
-    report.is_some_and(|report| report.starts_with(REPORT_HEADER.as_bytes()))
-}
-
-fn create_report(folder: &mut Directory) -> Option<()> {
-    write(folder, REPORT, &fill_report(REPORT_HEADER)?)
+fn write_report(folder: &mut Directory, about: &str) -> Option<()> {
+    let data = fill_report(&unfinished_report(about))?;
+    if read(folder, REPORT, REPORT_BYTES).is_none() {
+        return write(folder, REPORT, &data);
+    }
+    let mut file = open(folder, REPORT, FileMode::ReadWrite)?;
+    file.write(&data).ok()?;
+    file.flush().ok()
 }
 
 /// `None` if there is no file that can be used.

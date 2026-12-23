@@ -23,7 +23,7 @@ pub fn context(question: &str, state: Option<&NetworkState>) -> Option<String> {
 }
 
 /// Reads an answer to this question. The model may only use what it was told
-/// about, and no address it made up.
+/// about, and no value it made up.
 pub fn read(answer: &str, question: &str, state: Option<&NetworkState>) -> Answer {
     let offered = actions::meant(question);
     match actions::read(answer) {
@@ -32,6 +32,7 @@ pub fn read(answer: &str, question: &str, state: Option<&NetworkState>) -> Answe
                 Call::SetAddress(addressing) => {
                     network::without_inventions(addressing, question, state).map(Call::SetAddress)
                 }
+                Call::SetKeyboard(layout) => layout.is_named_in(question).then_some(call),
                 _ => Some(call),
             };
             let was_offered = offered.iter().any(|action| action.name == call.name());
@@ -98,6 +99,9 @@ mod tests {
         for question in ["Fix my network", "I want the IP 192.168.1.50"] {
             assert_eq!(read(ADDRESS, question, None), Answer::Unusable);
         }
+        let layout = r#"{"name": "set_keyboard", "arguments": {"layout": "us"}}"#;
+        let answer = read(layout, "I have a German keyboard", None);
+        assert_eq!(answer, Answer::Unusable);
         assert_eq!(read(RESTART, "Fix my network", None), Answer::Unusable);
         assert_eq!(read(RESTART, "Write some JSON", None), Answer::Unusable);
         assert_eq!(read("{}", "Write some JSON", None), Answer::Words);

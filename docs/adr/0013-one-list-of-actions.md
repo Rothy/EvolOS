@@ -18,7 +18,8 @@ The model could only talk about the PC. To let it change something, for example 
 - A sentence that only asks, such as "Who invented the keyboard?", never leads to an action.
 - An answer counts only if it is nothing but one call. An example inside a text does nothing.
 - Each action says when the user has to agree: never, if somebody else asked, or always. Restarting, switching off and a fixed address always need it.
-- An address must come from the user or from the network. If the model makes one up, it is refused. For a name server, the router takes its place.
+- Restarting and switching off need an order. "My friend had to restart the race" is none.
+- A value must come from the user, an address also from the network. If the model makes one up, it is refused. For a name server, the router takes its place.
 
 **Small things need no cell.** [ADR 0006](0006-abilities-elements-views.md) gives each task of an ability a cell of its own, because the ability holds rights. Changing a setting of a part that is already running gives nobody new rights. Abilities will describe themselves with the same form.
 

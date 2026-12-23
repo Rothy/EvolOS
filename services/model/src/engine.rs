@@ -328,6 +328,9 @@ mod tests {
             ("Shut down the PC", Call::ShutDown),
             ("Turn the computer off, please", Call::ShutDown),
             ("Power off", Call::ShutDown),
+            ("Can you switch my keyboard to English?", us),
+            ("The PC is slow, please restart it", Call::Restart),
+            ("I'd like to turn this thing off", Call::ShutDown),
             (
                 "I want the address 192.168.1.50, my router is 192.168.1.1",
                 fixed,

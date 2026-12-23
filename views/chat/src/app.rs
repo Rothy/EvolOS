@@ -1429,7 +1429,14 @@ mod tests {
     #[test]
     fn the_model_uses_actions() {
         let mut app = started();
-        enter(&mut app, "My keyboard mixes up some letters");
+        exchange(
+            &mut app,
+            "My keyboard mixes up some letters",
+            GERMAN,
+            End::Finished,
+        );
+        assert_eq!(app.layout, Layout::Us, "nobody named a layout");
+        enter(&mut app, "My German keyboard mixes up some letters");
         app.model(text(0, &GERMAN[..20]));
         app.view();
         assert!(app.is_calling(), "nobody has to read this");

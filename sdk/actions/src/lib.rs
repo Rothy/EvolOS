@@ -27,8 +27,10 @@ pub struct Action {
     pub name: &'static str,
     pub description: &'static str,
     pub parameters: &'static [Parameter],
-    /// A question without any of these words is not about this action.
-    topics: &'static [&'static str],
+    /// A question without all words of one of these is not about this action.
+    topics: &'static [&'static [&'static str]],
+    /// Whether it has to be an order. "My friend had to restart" is none.
+    only_orders: bool,
 }
 
 #[derive(Debug)]
@@ -41,21 +43,40 @@ pub struct Parameter {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Kind {
-    Choice(&'static [&'static str]),
+    Choice(&'static [Choice]),
     /// Such as 192.168.1.50, or 192.168.1.50/24 if the prefix matters.
     Ip,
 }
 
-const NETWORK: &[&str] = &[
-    "network",
-    "internet",
-    "connection",
-    "address",
-    "ip",
-    "dhcp",
-    "router",
-    "gateway",
-    "dns",
+#[derive(Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub value: &'static str,
+    /// Without one of these words, the user did not choose it. Models make
+    /// choices up.
+    words: &'static [&'static str],
+}
+
+const LAYOUTS: &[Choice] = &[
+    Choice {
+        value: "us",
+        words: &["us", "u.s", "usa", "american", "english", "qwerty"],
+    },
+    Choice {
+        value: "german",
+        words: &["german", "germany", "umlaut", "umlauts", "qwertz"],
+    },
+];
+
+const NETWORK: &[&[&str]] = &[
+    &["network"],
+    &["internet"],
+    &["connection"],
+    &["address"],
+    &["ip"],
+    &["dhcp"],
+    &["router"],
+    &["gateway"],
+    &["dns"],
 ];
 
 pub static ACTIONS: [Action; 5] = [
@@ -65,23 +86,24 @@ pub static ACTIONS: [Action; 5] = [
         parameters: &[Parameter {
             name: "layout",
             description: "german has umlauts, and Y and Z the other way round",
-            kind: Kind::Choice(&["us", "german"]),
+            kind: Kind::Choice(LAYOUTS),
             required: true,
         }],
         topics: &[
-            "keyboard",
-            "keyboards",
+            &["keyboard"],
+            &["keyboards"],
             // On a German keyboard with the US layout, the Y key writes a Z.
-            "kezboard",
-            "layout",
-            "qwerty",
-            "qwertz",
-            "key",
-            "keys",
-            "typing",
-            "umlaut",
-            "umlauts",
+            &["kezboard"],
+            &["layout"],
+            &["qwerty"],
+            &["qwertz"],
+            &["key"],
+            &["keys"],
+            &["typing"],
+            &["umlaut"],
+            &["umlauts"],
         ],
+        only_orders: false,
     },
     Action {
         name: "set_address",
@@ -107,24 +129,35 @@ pub static ACTIONS: [Action; 5] = [
             },
         ],
         topics: NETWORK,
+        only_orders: false,
     },
     Action {
         name: "use_automatic_address",
         description: "Lets the network assign the address of this computer with DHCP",
         parameters: &[],
         topics: NETWORK,
+        only_orders: false,
     },
     Action {
         name: "restart",
         description: "Restarts this computer",
         parameters: &[],
-        topics: &["restart", "restarting", "reboot", "rebooting"],
+        topics: &[&["restart"], &["reboot"]],
+        only_orders: true,
     },
     Action {
         name: "shut_down",
         description: "Turns this computer off",
         parameters: &[],
-        topics: &["shut", "shutdown", "off", "power"],
+        topics: &[
+            &["shut", "down"],
+            &["shutdown"],
+            &["turn", "off"],
+            &["switch", "off"],
+            &["power", "off"],
+            &["power", "down"],
+        ],
+        only_orders: true,
     },
 ];
 
@@ -133,7 +166,8 @@ impl Action {
     pub fn describe(&self) -> Value {
         let schema = |parameter: &Parameter| {
             let mut schema = json!({ "type": "string", "description": parameter.description });
-            if let Kind::Choice(values) = parameter.kind {
+            if let Kind::Choice(choices) = parameter.kind {
+                let values: Vec<&str> = choices.iter().map(|choice| choice.value).collect();
                 schema["enum"] = json!(values);
             }
             schema
@@ -161,22 +195,93 @@ impl Action {
 
 /// Starts of sentences that ask for an answer and not for an action.
 const QUESTIONS: &[&str] = &[
-    "what", "whats", "who", "whose", "why", "which", "where", "how", "is", "are", "am", "was",
-    "were", "does", "did", "do i", "do you", "do we", "do they",
+    "what",
+    "whats",
+    "who",
+    "whose",
+    "why",
+    "which",
+    "where",
+    "how",
+    "is",
+    "are",
+    "am",
+    "was",
+    "were",
+    "does",
+    "did",
+    "do i",
+    "do you",
+    "do we",
+    "do they",
+    "tell",
+    "can you tell",
+    "could you tell",
+    "can you explain",
+    "could you explain",
+    "explain",
+    "describe",
+    "write",
+    "translate",
+    "i want to know",
+    "i wonder",
 ];
 
-fn only_asks(question: &str) -> bool {
-    let mut sentences = question
-        .split(['?', '!', '\n'])
-        .flat_map(|part| part.split(". "))
-        .map(|sentence| sentence.trim().to_lowercase().replace(['\'', '’'], ""))
-        .filter(|sentence| !sentence.is_empty());
-    sentences.all(|sentence| {
-        QUESTIONS.iter().any(|start| {
-            let rest = sentence.strip_prefix(start);
-            rest.is_some_and(|rest| !rest.starts_with(char::is_alphanumeric))
-        })
+/// Starts of orders for the actions that need one.
+const ORDERS: &[&str] = &[
+    "restart",
+    "reboot",
+    "shut",
+    "shutdown",
+    "turn",
+    "switch",
+    "power",
+    "do",
+    "can you",
+    "could you",
+    "would you",
+    "will you",
+    "you can",
+    "you should",
+    "i want",
+    "i need",
+    "i would like",
+    "id like",
+    "lets",
+];
+
+const FILLERS: &[&str] = &[
+    "please", "ok", "okay", "now", "and", "then", "just", "so", "hey",
+];
+
+fn starts_with_one_of(words: &[String], starts: &[&str]) -> bool {
+    starts.iter().any(|start| {
+        let mut words = words.iter();
+        start
+            .split(' ')
+            .all(|word| words.next().is_some_and(|next| next == word))
     })
+}
+
+/// The parts of a text with their words in small letters.
+fn parts(text: &str, end: fn(char) -> bool) -> impl Iterator<Item = Vec<String>> {
+    text.split(end)
+        .flat_map(|part| part.split(". "))
+        .map(words)
+        .filter(|words| !words.is_empty())
+}
+
+fn words(text: &str) -> Vec<String> {
+    text.replace(['\'', '’'], "")
+        .split(|letter: char| !letter.is_alphanumeric() && letter != '.')
+        .map(|word| word.trim_matches('.').to_lowercase())
+        .filter(|word| !word.is_empty())
+        .collect()
+}
+
+fn only_asks(question: &str) -> bool {
+    parts(question, |letter| matches!(letter, '?' | '!' | '\n'))
+        .all(|sentence| starts_with_one_of(&sentence, QUESTIONS))
 }
 
 /// The actions a question may be about. None if it only wants to know
@@ -185,21 +290,53 @@ pub fn meant(question: &str) -> Vec<&'static Action> {
     if only_asks(question) {
         return Vec::new();
     }
-    let words: Vec<String> = question
-        .split(|letter: char| !letter.is_alphanumeric() && letter != '.')
-        .map(|word| word.trim_matches('.').to_lowercase())
-        .collect();
-    let has_ip = words.iter().any(|word| word.parse::<Ipv4Addr>().is_ok());
+    let all = words(question);
+    let orders: Vec<Vec<String>> = parts(question, |letter| {
+        matches!(letter, '?' | '!' | '\n' | ',' | ';' | ':')
+    })
+    .map(|mut words| {
+        let is_filler = |word: &String| FILLERS.contains(&word.as_str());
+        let start = words.iter().take_while(|word| is_filler(word)).count();
+        words.split_off(start)
+    })
+    .filter(|words| starts_with_one_of(words, ORDERS))
+    .collect();
     ACTIONS
         .iter()
         .filter(|action| {
-            let takes_ip = action.parameters.iter().any(|one| one.kind == Kind::Ip);
-            has_ip && takes_ip
-                || words
-                    .iter()
-                    .any(|word| action.topics.contains(&word.as_str()))
+            if action.only_orders {
+                orders.iter().any(|words| action.is_topic_of(words))
+            } else {
+                action.is_topic_of(&all) && action.has_choices_in(&all)
+            }
         })
         .collect()
+}
+
+impl Action {
+    fn is_topic_of(&self, words: &[String]) -> bool {
+        let has = |word: &&str| words.iter().any(|one| one == word);
+        let takes_ip = self.parameters.iter().any(|one| one.kind == Kind::Ip);
+        takes_ip && words.iter().any(|word| word.parse::<Ipv4Addr>().is_ok())
+            || self.topics.iter().any(|topic| topic.iter().all(has))
+    }
+
+    fn has_choices_in(&self, words: &[String]) -> bool {
+        self.parameters
+            .iter()
+            .all(|parameter| match parameter.kind {
+                Kind::Choice(choices) if parameter.required => {
+                    choices.iter().any(|choice| choice.is_in(words))
+                }
+                _ => true,
+            })
+    }
+}
+
+impl Choice {
+    fn is_in(&self, words: &[String]) -> bool {
+        words.iter().any(|word| self.words.contains(&word.as_str()))
+    }
 }
 
 /// Explains to a model how to ask for these actions.
@@ -219,6 +356,12 @@ pub enum Layout {
     #[default]
     Us,
     German,
+}
+
+impl Layout {
+    pub fn is_named_in(self, question: &str) -> bool {
+        LAYOUTS[self as usize].is_in(&words(question))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -476,7 +619,7 @@ mod tests {
             let actions = meant(question);
             actions.iter().map(|action| action.name).collect()
         };
-        assert_eq!(names("My keyboard is wrong."), ["set_keyboard"]);
+        assert_eq!(names("My keyboard is German."), ["set_keyboard"]);
         let address = ["set_address", "use_automatic_address"];
         assert_eq!(names("Fix my internet!"), address);
         assert_eq!(names("I want 192.168.1.50/24"), address[..1]);
@@ -485,6 +628,9 @@ mod tests {
         assert_eq!(names("Why is that? Restart it!"), ["restart"]);
         assert_eq!(names("Do a restart"), ["restart"]);
         assert_eq!(names("Isolate me, power off"), ["shut_down"]);
+        assert_eq!(names("The PC is slow, please restart it"), ["restart"]);
+        assert_eq!(names("I'd like to turn this thing off"), ["shut_down"]);
+        assert_eq!(names("Could you please reboot?"), ["restart"]);
         for other in [
             "Tell me a joke",
             "What is a ship?",
@@ -493,8 +639,28 @@ mod tests {
             "What's a keyboard? Who invented it?",
             "is my address automatic",
             "Do you know my IP?",
+            "My new keyboard is beautiful",
+            "Can you tell me who invented the German keyboard?",
+            "I'm off to work",
+            "The power is gone, my friend had to restart the race",
+            "We took the day off and shut the door",
+            "Write a story about a German keyboard",
         ] {
             assert!(names(other).is_empty(), "{other}");
+        }
+    }
+
+    #[test]
+    fn a_layout_belongs_to_its_words() {
+        assert!(Layout::German.is_named_in("I need UMLAUTS!"));
+        assert!(!Layout::Us.is_named_in("I need UMLAUTS!"));
+        assert!(Layout::Us.is_named_in("the U.S. layout"));
+        for (index, layout) in [Layout::Us, Layout::German].into_iter().enumerate() {
+            let value = LAYOUTS[index].value;
+            assert!(layout.is_named_in(value));
+            let text =
+                format!(r#"{{"name": "set_keyboard", "arguments": {{"layout": "{value}"}}}}"#);
+            assert_eq!(read(&text), Answer::Call(Call::SetKeyboard(layout)));
         }
     }
 

@@ -18,7 +18,7 @@ const MAX_INPUT: usize = 200;
 
 #[entry]
 fn main() -> Status {
-    // Die Firmware startet den PC sonst nach fünf Minuten neu.
+    // Otherwise the firmware restarts the PC after five minutes.
     let _ = boot::set_watchdog_timer(0, 0x10000, None);
     system::with_stdin(|stdin| {
         let _ = stdin.reset(false);
@@ -31,11 +31,11 @@ fn main() -> Status {
     color(Color::LightCyan);
     println!("EvolOS {}", env!("CARGO_PKG_VERSION"));
     color(Color::LightGray);
-    println!("Vorschau vom USB-Stick. Es wird nichts auf Festplatten geschrieben.");
+    println!("Preview running from a USB stick. Nothing is written to your disks.");
     println!();
     show_info();
     println!();
-    println!("Tippe 'hilfe' und druecke Enter.");
+    println!("Type 'help' and press Enter.");
 
     loop {
         println!();
@@ -51,22 +51,22 @@ fn main() -> Status {
 fn run_command(input: &str) {
     match input.to_ascii_lowercase().as_str() {
         "" => {}
-        "hilfe" | "help" | "?" => {
-            println!("Befehle:");
-            println!("  info      Hardware anzeigen");
-            println!("  leeren    Bildschirm leeren");
-            println!("  neustart  PC neu starten");
-            println!("  aus       PC ausschalten");
+        "help" | "?" => {
+            println!("Commands:");
+            println!("  info      Show hardware");
+            println!("  clear     Clear the screen");
+            println!("  reboot    Restart the PC");
+            println!("  shutdown  Turn off the PC");
         }
         "info" => show_info(),
-        "leeren" | "clear" => system::with_stdout(|stdout| {
+        "clear" => system::with_stdout(|stdout| {
             let _ = stdout.clear();
         }),
-        "neustart" | "reboot" => runtime::reset(ResetType::COLD, Status::SUCCESS, None),
-        "aus" | "exit" => runtime::reset(ResetType::SHUTDOWN, Status::SUCCESS, None),
+        "reboot" => runtime::reset(ResetType::COLD, Status::SUCCESS, None),
+        "shutdown" | "exit" => runtime::reset(ResetType::SHUTDOWN, Status::SUCCESS, None),
         _ => {
-            println!("Noch kein Sprachmodell verbunden. Das kommt in einer spaeteren Version.");
-            println!("Mit 'hilfe' siehst du, was schon geht.");
+            println!("No language model connected yet. That will come in a later version.");
+            println!("Type 'help' to see what already works.");
         }
     }
 }
@@ -108,25 +108,25 @@ fn color(foreground: Color) {
 }
 
 fn show_info() {
-    println!("Prozessor:       {}", cpu_name().trim());
+    println!("Processor:    {}", cpu_name().trim());
     match memory_mib() {
-        Some(mib) => println!("Arbeitsspeicher: {mib} MB"),
-        None => println!("Arbeitsspeicher: unbekannt"),
+        Some(mib) => println!("Memory:       {mib} MB"),
+        None => println!("Memory:       unknown"),
     }
     match resolution() {
-        Some((width, height)) => println!("Bildschirm:      {width} x {height}"),
-        None => println!("Bildschirm:      nur Textausgabe"),
+        Some((width, height)) => println!("Display:      {width} x {height}"),
+        None => println!("Display:      text output only"),
     }
     println!(
-        "Firmware:        {} (UEFI {})",
+        "Firmware:     {} (UEFI {})",
         system::firmware_vendor(),
         system::uefi_revision()
     );
-    println!("Secure Boot:     {}", secure_boot());
+    println!("Secure Boot:  {}", secure_boot());
     match network_cards() {
-        0 => println!("Netzwerk:        von der Firmware nicht gestartet"),
+        0 => println!("Network:      not started by the firmware"),
         count => {
-            println!("Netzwerk:        {count} Schnittstelle(n) von der Firmware bereitgestellt")
+            println!("Network:      {count} interface(s) provided by the firmware")
         }
     }
 }
@@ -135,7 +135,7 @@ fn cpu_name() -> String {
     #[allow(unused_unsafe)]
     let cpuid = |leaf| unsafe { __cpuid(leaf) };
     if cpuid(0x8000_0000).eax < 0x8000_0004 {
-        return String::from("unbekannt");
+        return String::from("unknown");
     }
     let mut name = String::new();
     for leaf in 0x8000_0002..=0x8000_0004u32 {
@@ -176,8 +176,8 @@ fn resolution() -> Option<(usize, usize)> {
         agent: boot::image_handle(),
         controller: None,
     };
-    // SAFETY: Nur lesender Zugriff. Exklusives Öffnen würde der Textkonsole
-    // auf mancher Firmware den Bildschirm wegnehmen.
+    // SAFETY: Read-only access. Opening it exclusively would take the screen
+    // away from the text console on some firmware.
     let gop = unsafe {
         boot::open_protocol::<GraphicsOutput>(params, OpenProtocolAttributes::GetProtocol)
     }
@@ -192,9 +192,9 @@ fn secure_boot() -> &'static str {
         &VariableVendor::GLOBAL_VARIABLE,
         &mut buffer,
     ) {
-        Ok((value, _)) if value.first() == Some(&1) => "an",
-        Ok(_) => "aus",
-        Err(_) => "nicht vorhanden",
+        Ok((value, _)) if value.first() == Some(&1) => "on",
+        Ok(_) => "off",
+        Err(_) => "not available",
     }
 }
 

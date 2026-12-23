@@ -1,46 +1,46 @@
-# EvolOS vom USB-Stick starten
+# Start EvolOS from a USB stick
 
-Version 0.1 ist eine Vorschau: Sie startet, zeigt die erkannte Hardware und nimmt am `ai>`-Prompt Befehle an. Ein Sprachmodell, eine Installation und Netzwerkfunktionen gibt es noch nicht. EvolOS schreibt nichts auf Festplatten.
+Version 0.1 is a preview: it starts, shows the detected hardware and accepts commands at the `ai>` prompt. There is no language model, installer or networking yet. EvolOS does not write to your disks.
 
-## Voraussetzungen
+## What you need
 
-- PC oder Intel-Mac mit 64-Bit-UEFI (kein reines Legacy-BIOS, kein ARM)
-- USB-Stick; **beim Formatieren werden alle Daten darauf gelöscht**
+- A PC or Intel Mac with 64-bit UEFI (not legacy BIOS only, not ARM)
+- A USB stick; **formatting deletes everything on it**
 
-## Stick vorbereiten (Windows)
+## Prepare the stick (Windows)
 
-1. EvolOS bauen: `python tools\build.py`
-2. Stick einstecken und den Laufwerksbuchstaben genau prüfen.
-3. Im Explorer: Rechtsklick auf den Stick → **Formatieren** → Dateisystem **FAT32** → **Starten**.
-   Wird FAT32 nicht angeboten, einen Stick mit höchstens 32 GB verwenden.
-4. Den Ordner `EFI` aus `dist` auf den Stick kopieren.
+1. Build EvolOS: `python tools\build.py`
+2. Plug in the stick and check its drive letter carefully.
+3. In File Explorer, right-click the stick → **Format** → file system **FAT32** → **Start**.
+   If FAT32 is not offered, use a stick of 32 GB or less.
+4. Copy the `EFI` folder from `dist` to the stick.
 
-Auf dem Stick muss danach genau dieser Pfad existieren:
+The stick must then contain exactly this path:
 
 ```text
 EFI\BOOT\BOOTX64.EFI
 ```
 
-Ein Programm wie Rufus ist nicht nötig.
+You do not need a tool such as Rufus.
 
-## PC davon starten
+## Start the PC from it
 
-1. **BitLocker prüfen:** Ist die Windows-Festplatte verschlüsselt, vor Änderungen im BIOS den Wiederherstellungsschlüssel bereithalten.
-2. PC neu starten und das Bootmenü öffnen, je nach Hersteller meist `F12`, `F11`, `F8`, `F9` oder `Esc`. Beim Mac die Taste `Option` halten.
-3. **Secure Boot** im BIOS vorübergehend ausschalten, weil EvolOS nicht signiert ist. Danach wieder einschalten.
-4. Den Eintrag mit **UEFI** und dem Namen des Sticks auswählen.
+1. **Check BitLocker:** If the Windows disk is encrypted, have the recovery key ready before you change any BIOS settings.
+2. Restart the PC and open the boot menu, usually with `F12`, `F11`, `F8`, `F9` or `Esc`, depending on the manufacturer. On a Mac, hold the `Option` key.
+3. Temporarily turn off **Secure Boot** in the BIOS, because EvolOS is not signed. Turn it back on afterwards.
+4. Select the entry with **UEFI** and the name of the stick.
 
-Mit `aus` schaltest du den PC aus. Ohne Stick startet er wieder wie gewohnt.
+Type `shutdown` to turn off the PC. Without the stick, it starts as usual again.
 
-## Wenn es nicht klappt
+## If it does not work
 
-| Problem | Mögliche Ursache |
+| Problem | Possible cause |
 |---|---|
-| Stick erscheint nicht im Bootmenü | Nicht FAT32, falscher Pfad oder nur Legacy-Modus aktiv |
-| Meldung zu Sicherheit oder Signatur | Secure Boot ist noch an |
-| Tastatur reagiert nicht | Anderen USB-Anschluss oder kabelgebundene Tastatur probieren; Bluetooth geht nicht |
-| `y` und `z` sind vertauscht | Die Firmware nutzt meist das US-Tastaturlayout |
+| The stick is missing from the boot menu | Not FAT32, wrong path, or only legacy mode is active |
+| A message about security or signatures | Secure Boot is still on |
+| The keyboard does not respond | Try another USB port or a wired keyboard; Bluetooth does not work |
+| Some keys produce the wrong character | The firmware usually uses the US keyboard layout |
 
-## Ohne Stick testen
+## Test without a stick
 
-Mit installiertem QEMU: `python tests\qemu\boot_test.py`
+With QEMU installed: `python tests\qemu\boot_test.py`

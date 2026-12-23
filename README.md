@@ -4,13 +4,13 @@
 
 > Open source freed the code. EvolOS wants to free you from the app.
 
-[Deutsche Fassung mit allen Details](README_de.md) · [Try it from a USB stick (German)](docs/usb-stick.md) · [Contribute](CONTRIBUTING.md)
+[Full plan](docs/plan.md) · [Try it from a USB stick](docs/usb-stick.md) · [Contribute](CONTRIBUTING.md) · [Deutsch](README_de.md)
 
 > **Status: vision with an early prototype.** Version 0.1 boots in QEMU to an `ai>` prompt. It has no kernel of its own, no AI model, no network and no installer yet. Everything below describes where we want to go. "EvolOS" is a working title.
 
 ![EvolOS 0.1 running in QEMU, showing detected hardware and the ai prompt](docs/images/boot.png)
 
-*Real screenshot of version 0.1. The interface is currently in German.*
+*Real screenshot of version 0.1.*
 
 ## The idea in 30 seconds
 
@@ -45,7 +45,7 @@ Your data belongs to you, not to a device or a vendor. Devices only keep an encr
 | AI model in the home network, then on the device | Planned |
 | Shared abilities, stores and AI-assisted builder | Planned |
 
-The full plan is in the [German document](README_de.md).
+Read the [full plan](docs/plan.md) for architecture, phases and open decisions.
 
 ## Try it
 
@@ -56,7 +56,7 @@ rustup target add x86_64-unknown-uefi
 python tests/qemu/boot_test.py
 ```
 
-This builds EvolOS, boots it in QEMU and tests the prompt. To use a real USB stick, follow the [guide (German)](docs/usb-stick.md). Version 0.1 does not write to your disks.
+This builds EvolOS, boots it in QEMU and tests the prompt. To use a real USB stick, follow the [guide](docs/usb-stick.md). Version 0.1 does not write to your disks.
 
 ## Free, and staying free
 

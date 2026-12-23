@@ -2,11 +2,11 @@
 
 > **Status:** Früher Prototyp. Version 0.1 bootet in QEMU per UEFI von einem virtuellen USB-Stick bis zum `ai>`-Prompt, noch ohne eigenen Kernel, Sprachmodell, Netzwerk oder Installation. Alles Weitere in diesem Dokument ist Vision und Architekturentwurf. Keine verifizierte Hardwareunterstützung.
 >
-> **Kurzfassung auf Englisch:** [README.md](README.md) · **Lizenz:** [Übersicht](LICENSING.md)
+> **Deutsche Übersetzung.** Maßgeblich ist der englische Plan: [docs/plan.md](docs/plan.md) · **Kurzfassung auf Englisch:** [README.md](README.md) · **Lizenz:** [Übersicht](LICENSING.md)
 >
-> **Ausprobieren:** [Anleitung für den USB-Stick](docs/usb-stick.md)
+> **Ausprobieren:** [Anleitung für den USB-Stick (Englisch)](docs/usb-stick.md)
 >
-> **Arbeitsname:** EvolOS (vorläufig). Dieses README ist die initiale, maßgebliche Produkt- und Entwicklungsbeschreibung für Coding-Agenten und Mitwirkende. Es beschreibt Ziele und vorgeschlagene Lösungen; Annahmen sind nicht als bereits implementierte Eigenschaften zu behandeln.
+> **Arbeitsname:** EvolOS (vorläufig). Dieses Dokument übersetzt die maßgebliche Produkt- und Entwicklungsbeschreibung für Coding-Agenten und Mitwirkende. Es beschreibt Ziele und vorgeschlagene Lösungen; Annahmen sind nicht als bereits implementierte Eigenschaften zu behandeln.
 
 ## So soll sich EvolOS anfühlen
 
@@ -175,6 +175,21 @@ Lokale Modelle und Modelle im Netzwerk sind gleichwertige Backends. Der Nutzer w
 - **Server:** Mail-, Spiele- und andere Server laufen dauerhaft im Hintergrund und bieten Dienste über offene Protokolle an. Bedient werden sie über Subtools und Arbeitsflächen. Es gibt also Mailserver und ein Mail-Tooling, aber kein geschlossenes Mailprogramm nach Art von Outlook.
 - **Apps als Ausnahme:** Spiele, Spezialsoftware und Programme, die sich noch nicht sinnvoll zerlegen lassen, bleiben als eigenständige `app` möglich. Auch sie laufen in Zellen und speichern Nutzerdaten möglichst in offenen Formaten. Wiederverwendbare Fähigkeiten sollen nach und nach zu Subtools werden, bis Apps dafür nicht mehr nötig sind.
 
+### 4.8 Programmiersprachen
+
+| Teil | Sprache | Stand |
+|---|---|---|
+| Boot-Programm | Rust | Vorhanden |
+| Kernel, Treiber und Systemdienste | Rust; Assembler nur, wo die Hardware es erfordert | Geplant |
+| Subtools, Server und Apps | Frei wählbar, sofern sie sich nach WebAssembly übersetzen lässt und den Vertrag erfüllt, z. B. Rust, C/C++, Go, C# oder AssemblyScript | Geplant |
+| Arbeitsflächen | Kein Code, nur eine Beschreibung | Geplant |
+| Bau- und Testskripte auf dem Entwicklungsrechner | Python | Vorhanden |
+
+- **Rust ist Standard für den KI-Builder:** Der Compiler findet viele Fehler früh. Das ersetzt weder Tests noch Prüfung und Freigabe.
+- **`unsafe` klein halten:** Solche Stellen sind im Kernel und in Treibern unvermeidbar. Sie werden begrenzt, begründet und gesondert geprüft.
+- **Python und JavaScript sind möglich,** müssen aber meist ihre Laufzeitumgebung mitbringen. Das macht kleine Subtools größer und langsamer.
+- **Bestehende Programme laufen nicht automatisch:** Sie müssen neu übersetzt und oft angepasst werden.
+
 ## 5. Föderiertes Store-Ökosystem
 
 Der **Standard-Store ist nur ein Discovery-Einstiegspunkt**. Nutzer können ihn ersetzen, mehrere Stores kombinieren, selbst hosten oder vollständig lokal arbeiten. Föderation bedeutet keine automatische Vertrauensübernahme.
@@ -262,7 +277,7 @@ Beispiel: Ein Nutzer hat eine Grafikkarte ohne passenden EvolOS-Treiber.
 1. **Erkennen:** Gerät und Revision eindeutig identifizieren.
 2. **Suchen:** Lokale, private und föderierte Stores nach passenden, kompatiblen, vertrauenswürdigen Treibern durchsuchen.
 3. **Bewerten:** Dokumentation, Lizenz, vorhandene Quelltexte, Firmwarebedarf und realistische Machbarkeit prüfen.
-4. **Entwickeln:** Nur mit expliziter Nutzerzustimmung einen isolierten KI-Build-Auftrag starten. Vorhandene Komponenten bevorzugen statt neu erfinden.
+4. **Entwickeln:** Nur mit expliziter Nutzerzustimmung einen isolierten KI-Build-Auftrag starten. Vorhandene Komponenten bevorzugen statt neu erfinden. Neuer Code entsteht standardmäßig in Rust.
 5. **Verifizieren:** Statische Analyse, ABI-/Capability-Prüfung, Unit-/Integrationstests, Emulation, Fuzzing, reproduzierbarer Build, unabhängige Review; bei realer Hardware zusätzliche Tests.
 6. **Freigeben:** Neue native Treiber nur nach strenger Policy, vorzugsweise in isoliertem Userspace, installieren; keine automatische privilegierte Ausführung von KI-Code.
 7. **Teilen:** Nutzer kann Quellcode, Tests und Artefakte nach Lizenz-/IP-Prüfung freiwillig in einem gewählten Store veröffentlichen.
@@ -387,13 +402,14 @@ Erstelle ein minimales, selbst bootendes x86-64-UEFI-Rust-`no_std`-Kernelprojekt
 ```text
 EvolOS/
   README.md               # kurze englische Fassung
-  README_de.md            # vollständige Beschreibung
+  README_de.md            # deutsche Übersetzung des Plans
   LICENSE                 # GPL-3.0
   LICENSES/               # weitere Lizenztexte
   LICENSING.md
   CONTRIBUTING.md
   SECURITY.md             # später
   docs/
+    plan.md               # vollständige Beschreibung (Englisch)
     architecture/
     adr/
     threat-model/
@@ -446,7 +462,7 @@ Dies ist eine **Zielstruktur**, kein Auftrag, sofort alle leeren Module anzulege
 - Netzwerk-/TLS-/Krypto-Bibliotheken und Portierungsstrategie.
 - MCP-Spezifikationsversion und Host-Sicherheitsprofil.
 - Paketformat, Signatur-/Trust-Root-System, Store-Föderationsprotokoll und dezentrale Discovery.
-- WASM-Runtime und Host-API.
+- WASM-Runtime und Host-API sowie die Sprachen, für die es zuerst ein SDK gibt.
 - Toolings und Subtools: Zuschnitt der ersten Toolings, Größe einzelner Subtools, offene Dokumentformate, Beschreibungssprache für Oberflächen und Arbeitsflächen sowie Zusammenspiel mehrerer Subtools im selben Dokument.
 - Servicekatalog: Verwaltung der Verträge, Kriterien für die Standardauswahl, Erkennung von Dubletten und Übergabe verwaister Subtools.
 - Server: Freigabe von Ports, Erreichbarkeit aus dem Internet und Betrieb auf Geräten, die nicht dauerhaft laufen.

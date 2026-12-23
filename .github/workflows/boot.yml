@@ -1,4 +1,4 @@
-name: Boot-Test
+name: Boot test
 
 on:
   push:
@@ -13,7 +13,7 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Rust und QEMU einrichten
+      - name: Set up Rust and QEMU
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy --target x86_64-unknown-uefi
           rustup default stable

@@ -1,4 +1,4 @@
-"""Baut EvolOS und legt den Inhalt des USB-Sticks unter dist/ ab."""
+"""Builds EvolOS and places the USB stick contents in dist/."""
 
 import os
 import shutil
@@ -19,7 +19,7 @@ def find_cargo() -> str:
     fallback = Path.home() / ".cargo" / "bin" / name
     if fallback.exists():
         return str(fallback)
-    sys.exit("cargo nicht gefunden. Bitte Rust installieren: https://rustup.rs")
+    sys.exit("cargo not found. Please install Rust: https://rustup.rs")
 
 
 def build() -> Path:
@@ -36,5 +36,5 @@ def build() -> Path:
 
 if __name__ == "__main__":
     path = build()
-    print(f"Fertig: {path} ({path.stat().st_size // 1024} KB)")
-    print(f"Den Ordner EFI aus {DIST} auf einen FAT32-Stick kopieren.")
+    print(f"Done: {path} ({path.stat().st_size // 1024} KB)")
+    print(f"Copy the EFI folder from {DIST} to a FAT32 stick.")

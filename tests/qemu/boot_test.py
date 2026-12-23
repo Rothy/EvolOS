@@ -1,4 +1,4 @@
-"""Bootet EvolOS in QEMU von einem virtuellen USB-Stick und bedient den Prompt."""
+"""Boots EvolOS in QEMU from a virtual USB stick and operates the prompt."""
 
 import os
 import re
@@ -19,8 +19,8 @@ BOOT_TIMEOUT = 120
 REPLY_TIMEOUT = 20
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 FIRMWARE = [
-    # Die Windows-Version von QEMU liefert keine Variablendatei mit. Die Firmware
-    # nutzt dann ihren eingebauten, flüchtigen Ersatz.
+    # QEMU for Windows ships without a variables file. The firmware then uses
+    # its built-in volatile replacement.
     (r"C:\Program Files\qemu\share\edk2-x86_64-code.fd", None),
     ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
     ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"),
@@ -34,14 +34,14 @@ def find_qemu() -> str:
         return qemu
     if fallback.exists():
         return str(fallback)
-    sys.exit("qemu-system-x86_64 nicht gefunden.")
+    sys.exit("qemu-system-x86_64 not found.")
 
 
 def find_firmware() -> tuple[str, str | None]:
     for code, variables in FIRMWARE:
         if Path(code).exists() and (variables is None or Path(variables).exists()):
             return code, variables
-    sys.exit("UEFI-Firmware (OVMF/edk2) fuer QEMU nicht gefunden.")
+    sys.exit("UEFI firmware (OVMF/edk2) for QEMU not found.")
 
 
 class Guest:
@@ -85,17 +85,17 @@ class Guest:
         while time.monotonic() < deadline:
             text = self.text()[start:]
             if "PANIC" in text.upper():
-                raise AssertionError("Panic im Gast")
+                raise AssertionError("Guest panicked")
             if needle in text:
                 return
             if self.process.poll() is not None:
-                raise AssertionError(f"QEMU beendet, bevor {needle!r} erschien")
+                raise AssertionError(f"QEMU exited before {needle!r} appeared")
             time.sleep(0.1)
-        raise AssertionError(f"Timeout: {needle!r} nicht gesehen")
+        raise AssertionError(f"Timeout: {needle!r} not seen")
 
     def send(self, line: str) -> int:
         start = len(self.text())
-        # QEMU unter Windows verwirft "\r" auf der seriellen Schnittstelle.
+        # QEMU on Windows drops "\r" on the serial port.
         for char in line + "\n":
             self.process.stdin.write(char.encode("ascii"))
             self.process.stdin.flush()
@@ -112,25 +112,25 @@ def run() -> None:
             guest.expect("ai>", REPLY_TIMEOUT)
 
             start = guest.send("info")
-            guest.expect("Arbeitsspeicher", REPLY_TIMEOUT, start)
+            guest.expect("Memory", REPLY_TIMEOUT, start)
             guest.expect("ai>", REPLY_TIMEOUT, start + len("ai>"))
 
-            start = guest.send("hilfx\x08e")
-            guest.expect("Befehle", REPLY_TIMEOUT, start)
+            start = guest.send("helx\x08p")
+            guest.expect("Commands", REPLY_TIMEOUT, start)
 
-            start = guest.send("Hallo EvolOS")
-            guest.expect("Noch kein Sprachmodell", REPLY_TIMEOUT, start)
+            start = guest.send("Hello EvolOS")
+            guest.expect("No language model", REPLY_TIMEOUT, start)
 
-            guest.send("aus")
+            guest.send("shutdown")
             guest.process.wait(timeout=REPLY_TIMEOUT)
         except (AssertionError, subprocess.TimeoutExpired) as error:
             print(guest.text()[-4000:])
-            sys.exit(f"FEHLER: {error}")
+            sys.exit(f"ERROR: {error}")
         finally:
             if guest.process.poll() is None:
                 guest.process.kill()
                 guest.process.wait()
-    print("OK: Boot, Prompt, Befehle, Korrekturtaste und Ausschalten funktionieren.")
+    print("OK: boot, prompt, commands, backspace and shutdown work.")
 
 
 if __name__ == "__main__":

@@ -37,7 +37,7 @@ status = "untested"
 bus = "pci"
 vendor = "8086"
 device = "15b8"
-status = "untested"
+status = "tested"
 
 [[match]]
 bus = "pci"

@@ -62,8 +62,8 @@ Your data belongs to you, not to a device or a vendor. Devices only keep an encr
 | Chat with an AI model on the device, without a network | Works on a real PC, about 12 tokens per second |
 | A crashed cell starts again while the others go on | Works in QEMU |
 | AI in sizes from XS to XL, chosen for your hardware | Planned |
-| Network that finds its address, checks the way into the internet and says what is wrong | Works in QEMU |
-| Driver for [25 network cards of Intel](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Works in QEMU, ready to try on a real PC |
+| Network that finds its address, checks the way into the internet and says what is wrong | Works on a real PC, faults tested in QEMU |
+| Driver for [25 network cards of Intel](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |
 | AI models in the home network | Planned |
 | Shared abilities, stores and AI-assisted builder | Planned |
 

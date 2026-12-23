@@ -1,0 +1,9 @@
+//! The decisions of the manager, without any kernel calls.
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
+
+pub mod boot_info;
+pub mod manifest;
+pub mod pci;
+pub mod policy;

@@ -1,0 +1,36 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Set up Rust and QEMU
+        run: |
+          rustup toolchain install
+          sudo apt-get update
+          sudo apt-get install -y qemu-system-x86 ovmf
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: python3 tools/check.py
+        env:
+          EVOLOS_ACCEL: kvm
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: screen
+          path: target/boot-test-failed.png
+          if-no-files-found: ignore

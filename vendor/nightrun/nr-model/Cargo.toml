@@ -1,0 +1,21 @@
+[package]
+name = "nr-model"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[features]
+default = ["std"]
+std = ["nr-tensor/std"]
+
+[dependencies]
+libm = "0.2"
+nr-tensor = { path = "../nr-tensor", default-features = false }
+nr-token = { path = "../nr-token", default-features = false }
+
+[dev-dependencies]
+nr-token = { path = "../nr-token" }
+
+[lints.clippy]
+chunks_exact_to_as_chunks = "allow"

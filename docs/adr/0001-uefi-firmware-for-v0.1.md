@@ -1,6 +1,6 @@
 # ADR 0001: Version 0.1 uses the UEFI firmware for input and output
 
-- **Status:** Accepted, provisional
+- **Status:** Replaced by [ADR 0002](0002-own-kernel-and-cells.md)
 - **Date:** 2026-12-23
 
 ## Context

@@ -1,8 +1,25 @@
 [workspace]
-resolver = "2"
-members = ["boot"]
+resolver = "3"
+members = ["boot", "cells/*", "kernel", "kernel-api", "vendor/nightrun/*"]
 
 [profile.release]
 opt-level = "s"
 lto = true
 panic = "abort"
+
+# Drawing has to keep up with the user.
+[profile.release.package.evolos-chat]
+opt-level = 3
+
+[profile.release.package.fontdue]
+opt-level = 3
+
+# The random kernel test checks every invariant after every step.
+[profile.test]
+opt-level = 2
+
+[profile.release.package.nr-tensor]
+opt-level = 3
+
+[profile.release.package.nr-model]
+opt-level = 3

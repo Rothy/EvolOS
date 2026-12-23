@@ -1,2 +1,15 @@
 [build]
 target = "x86_64-unknown-uefi"
+
+# Cells are plain static programs without a C library. This target only
+# describes the file format and the processor, no Linux is involved.
+[target.x86_64-unknown-linux-musl]
+rustflags = [
+    "-Clinker=rust-lld",
+    "-Clinker-flavor=ld.lld",
+    "-Clink-self-contained=no",
+    "-Cdefault-linker-libraries=no",
+    # Cells start at 512 GB, which needs position independent addressing.
+    "-Crelocation-model=pic",
+    "-Clink-args=--no-pie --image-base=0x8000000000 -z separate-code",
+]

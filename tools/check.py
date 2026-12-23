@@ -1,0 +1,52 @@
+"""Runs every check a change has to pass. GitHub runs the same ones."""
+
+import subprocess
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from build import CELL_TARGET, CELLS, KERNEL_TARGET, ROOT, find_cargo, host_target  # noqa: E402
+
+HOST = ("cell", "protocol", "kernel", "api", *CELLS)
+VENDORED = ("nr-tensor", "nr-token", "nr-model", "nrconvert")
+MODEL = ROOT / "models" / "MODEL.NRM"
+QEMU_TESTS = ("probe_test.py", "boot_test.py")
+
+
+def packages(names: tuple[str, ...]) -> list[str]:
+    return [part for name in names for part in ("--package", f"evolos-{name}")]
+
+
+def cargo(*arguments: str) -> None:
+    print("cargo", *arguments, flush=True)
+    subprocess.run([find_cargo(), *arguments], cwd=ROOT, check=True)
+
+
+def clippy(target: str, *arguments: str) -> None:
+    cargo("clippy", "--locked", "--no-deps", "--target", target, *arguments, "--", "-D", "warnings")
+
+
+def main() -> None:
+    host = host_target()
+    cargo("fmt", "--all", "--check")
+    clippy(KERNEL_TARGET, "--release", *packages(("boot",)))
+    clippy(CELL_TARGET, "--release", *packages((*CELLS, "probe")))
+    clippy(host, "--lib", "--tests", "--examples", *packages(HOST))
+    cargo("test", "--locked", "--target", host, "--lib", *packages(HOST))
+    vendored = [part for name in VENDORED for part in ("--package", name)]
+    cargo("test", "--locked", "--target", host, *vendored)
+    if MODEL.exists():
+        cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored")
+    else:
+        print("Without models/MODEL.NRM the real model is not tested.", flush=True)
+    for test in QEMU_TESTS:
+        subprocess.run([sys.executable, str(ROOT / "tests" / "qemu" / test)], check=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(f"ERROR: failed with code {error.returncode}")
+    print("OK: all checks passed.")

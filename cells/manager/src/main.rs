@@ -1,0 +1,422 @@
+//! The first cell. It alone receives the authority over the PC, starts all
+//! others with a part of it and starts them again when they crash.
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+use alloc::{
+    collections::BTreeMap,
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use core::time::Duration;
+use evolos_cell::{
+    Handle, Spawn,
+    api::{Error, ExitReason, PowerAction, Rights, first},
+    log, now, text, wait,
+};
+use evolos_manager::{
+    boot_info::{BootInfo, screen_bytes},
+    manifest::{CELLS, CONNECTIONS, Grant, MODEL_FILE, neighbours},
+    pci::{self, Configuration, usb_controllers},
+    policy::Policy,
+};
+use evolos_protocol::{CellInfo, CellState, FromManager, Link, ROUND, ToManager, VERSION};
+
+evolos_cell::main!(main, heap: 1 << 20);
+
+const ENDPOINT: Rights = Rights::READ.union(Rights::WRITE);
+
+struct Ports(Handle);
+
+impl Configuration for Ports {
+    fn read(&mut self, address: u32) -> u32 {
+        let _ = self.0.port_write(0, 4, address | 1 << 31);
+        self.0.port_read(4, 4).unwrap_or(u32::MAX)
+    }
+
+    fn write(&mut self, address: u32, value: u32) {
+        let _ = self.0.port_write(0, 4, address | 1 << 31);
+        let _ = self.0.port_write(4, 4, value);
+    }
+}
+
+struct Cell {
+    state: CellState,
+    restarts: u32,
+    crashes: Policy,
+    /// Restarts that the user asked for.
+    requests: Policy,
+    /// When to start it.
+    due: Option<Duration>,
+    /// The user ended it, which is no crash.
+    ended_by_request: bool,
+    handle: Option<Handle>,
+    link: Option<Link<FromManager, ToManager>>,
+}
+
+struct Manager {
+    spawner: Handle,
+    hardware: Handle,
+    dma: Handle,
+    power: Handle,
+    info: BootInfo,
+    modules: BTreeMap<String, Handle>,
+    controllers: Vec<pci::Registers>,
+    cells: Vec<Cell>,
+}
+
+fn main() {
+    let boot_info = text(&Handle::given(first::BOOT_INFO)).expect("boot information");
+    let info = BootInfo::read(&boot_info);
+    let modules = info
+        .modules
+        .iter()
+        .enumerate()
+        .map(|(index, name)| (name.clone(), Handle::given(first::MODULES + index as u32)))
+        .collect();
+    let hardware = Handle::given(first::HARDWARE);
+    let controllers = hardware
+        .ports(0xCF8, 8)
+        .map(|ports| usb_controllers(&mut Ports(ports)))
+        .unwrap_or_default();
+    log!("found {} USB controllers", controllers.len());
+
+    let mut manager = Manager {
+        spawner: Handle::given(first::SPAWNER),
+        hardware,
+        dma: Handle::given(first::DMA),
+        power: Handle::given(first::POWER),
+        info,
+        modules,
+        controllers,
+        cells: CELLS
+            .iter()
+            .map(|_| Cell {
+                state: CellState::Restarting,
+                restarts: 0,
+                crashes: Policy::CRASHES,
+                requests: Policy::REQUESTS,
+                due: Some(Duration::ZERO),
+                ended_by_request: false,
+                handle: None,
+                link: None,
+            })
+            .collect(),
+    };
+    loop {
+        manager.start_due_cells();
+        manager.sleep();
+        for index in 0..CELLS.len() {
+            manager.serve(index);
+            manager.check_ending(index);
+        }
+    }
+}
+
+impl Manager {
+    fn sleep(&self) {
+        let mut handles: Vec<&Handle> = Vec::new();
+        for cell in &self.cells {
+            handles.extend(cell.handle.as_ref());
+            handles.extend(cell.link.as_ref().map(Link::handle));
+        }
+        let due = self.cells.iter().filter_map(|cell| cell.due).min();
+        let behind = self
+            .cells
+            .iter()
+            .any(|cell| cell.link.as_ref().is_some_and(Link::is_behind));
+        let mut limit = due.map(|due| due.saturating_sub(now()));
+        if behind {
+            let soon = Duration::from_millis(20);
+            limit = Some(limit.map_or(soon, |limit| limit.min(soon)));
+        }
+        match wait(&handles, limit) {
+            Ok(_) | Err(Error::TimedOut) => {}
+            Err(error) => panic!("cannot wait: {error:?}"),
+        }
+    }
+
+    fn start_due_cells(&mut self) {
+        let time = now();
+        for index in 0..CELLS.len() {
+            if self.cells[index].due.is_some_and(|due| due <= time) {
+                let cell = &mut self.cells[index];
+                cell.due = None;
+                cell.crashes.started(time);
+                cell.requests.started(time);
+                match self.start(index) {
+                    Ok(()) => self.set_state(index, CellState::Running),
+                    Err(error) => {
+                        log!("cannot start {}: {error:?}", CELLS[index].name);
+                        let cell = &mut self.cells[index];
+                        if let Some(half_ready) = cell.handle.take() {
+                            let _ = half_ready.kill();
+                        }
+                        cell.link = None;
+                        self.crashed(index);
+                    }
+                }
+            }
+        }
+    }
+
+    fn start(&mut self, index: usize) -> Result<(), Error> {
+        let manifest = &CELLS[index];
+        let image = self.modules.get(manifest.file).ok_or(Error::BadArgument)?;
+        let (own, other) = Handle::channel()?;
+        let handle = self.spawner.spawn(Spawn {
+            name: manifest.name,
+            image,
+            priority: manifest.priority,
+            memory_limit: manifest.memory_limit,
+            handles: [other].into(),
+        })?;
+        self.cells[index].handle = Some(handle);
+        self.cells[index].link = Some(Link::new(own));
+        for &grant in manifest.grants {
+            self.grant(index, grant)?;
+        }
+        self.connect(index)
+    }
+
+    fn grant(&mut self, index: usize, grant: Grant) -> Result<(), Error> {
+        match grant {
+            Grant::Screen => {
+                let Some((address, screen)) = self.info.screen else {
+                    log!("this PC has no usable screen");
+                    return Err(Error::BadArgument);
+                };
+                let memory = self
+                    .hardware
+                    .device_memory(address, screen_bytes(screen), true)?;
+                self.give(index, FromManager::Screen(screen), memory, ENDPOINT)
+            }
+            Grant::KeyboardPorts => {
+                // The ports between them belong to other devices.
+                let data = self.hardware.ports(0x60, 1)?;
+                self.give(index, FromManager::KeyboardData, data, ENDPOINT)?;
+                let command = self.hardware.ports(0x64, 1)?;
+                self.give(index, FromManager::KeyboardCommand, command, ENDPOINT)
+            }
+            Grant::UsbControllers => {
+                for controller in self.controllers.clone() {
+                    let (address, bytes) = (controller.address, controller.bytes);
+                    match self.hardware.device_memory(address, bytes, false) {
+                        Ok(registers) => {
+                            self.give(index, FromManager::UsbController, registers, ENDPOINT)?;
+                        }
+                        Err(error) => log!("no access to a USB controller: {error:?}"),
+                    }
+                }
+                Ok(())
+            }
+            Grant::Dma => {
+                let authority = self.dma.duplicate(Rights::ALL)?;
+                self.give(index, FromManager::Dma, authority, Rights::MANAGE)
+            }
+            Grant::ModelFile => match self.modules.get(MODEL_FILE) {
+                Some(file) => {
+                    let file = file.duplicate(Rights::ALL)?;
+                    let bytes = file.size()?;
+                    let cores = self.info.computer.cores;
+                    let message = FromManager::ModelFile { bytes, cores };
+                    self.give(index, message, file, Rights::READ)
+                }
+                None => {
+                    let missing = &self.info.missing;
+                    let reason = missing
+                        .iter()
+                        .find(|(name, _)| name == MODEL_FILE)
+                        .map_or("is not on the stick", |(_, reason)| reason);
+                    let reason = format!("{MODEL_FILE} {reason}");
+                    self.tell(index, FromManager::NoModelFile(reason))
+                }
+            },
+            Grant::Overview => {
+                self.tell(index, FromManager::Computer(self.info.computer.clone()))?;
+                (0..CELLS.len())
+                    .try_for_each(|other| self.tell(index, cell_message(other, &self.cells)))
+            }
+            Grant::Control => Ok(()),
+        }
+    }
+
+    /// Creates new channels to all neighbours that run.
+    fn connect(&mut self, index: usize) -> Result<(), Error> {
+        let name = CELLS[index].name;
+        for connection in CONNECTIONS {
+            let Some(side) = connection.cells.iter().position(|&cell| cell == name) else {
+                continue;
+            };
+            let other = CELLS
+                .iter()
+                .position(|cell| cell.name == connection.cells[1 - side])
+                .expect("checked by a test");
+            if self.cells[other].link.is_none() {
+                continue;
+            }
+            let message = FromManager::Connect {
+                service: connection.service,
+                version: VERSION,
+            };
+            let (mine, theirs) = Handle::channel()?;
+            self.give(index, message.clone(), mine, ENDPOINT)?;
+            // A neighbour that is just ending gets a new channel later.
+            let _ = self.give(other, message, theirs, ENDPOINT);
+        }
+        Ok(())
+    }
+
+    fn give(
+        &mut self,
+        index: usize,
+        message: FromManager,
+        handle: Handle,
+        rights: Rights,
+    ) -> Result<(), Error> {
+        let result = match &mut self.cells[index].link {
+            Some(link) => link.give(&message, handle, rights),
+            None => Err(Error::Closed),
+        };
+        self.end_if_stuck(index, result)
+    }
+
+    fn tell(&mut self, index: usize, message: FromManager) -> Result<(), Error> {
+        let result = match &mut self.cells[index].link {
+            Some(link) => link.send(&message),
+            None => Err(Error::Closed),
+        };
+        self.end_if_stuck(index, result)
+    }
+
+    /// A cell that does not read the messages of the manager hangs.
+    fn end_if_stuck(&mut self, index: usize, result: Result<(), Error>) -> Result<(), Error> {
+        if result == Err(Error::Full) {
+            log!("{} does not answer", CELLS[index].name);
+            if let Some(cell) = &self.cells[index].handle {
+                let _ = cell.kill();
+            }
+        }
+        result
+    }
+
+    /// Handles what a cell asks for.
+    fn serve(&mut self, index: usize) {
+        for _ in 0..ROUND {
+            let cell = &mut self.cells[index];
+            let Some(link) = &mut cell.link else {
+                return;
+            };
+            let _ = link.flush();
+            let request = match link.receive() {
+                Ok(Some((request, _))) => request,
+                Ok(None) => return,
+                Err(_) => {
+                    cell.link = None;
+                    return;
+                }
+            };
+            if !CELLS[index].grants.contains(&Grant::Control) {
+                log!("{} may not ask for {request:?}", CELLS[index].name);
+                continue;
+            }
+            match request {
+                ToManager::ShutDown => self.switch_off(PowerAction::Shutdown),
+                ToManager::Restart => self.switch_off(PowerAction::Reboot),
+                ToManager::EndCell(target) => {
+                    let target = usize::from(target);
+                    let Some(cell) = self.cells.get_mut(target) else {
+                        continue;
+                    };
+                    if let Some(handle) = &cell.handle {
+                        cell.ended_by_request = true;
+                        let _ = handle.kill();
+                    } else if cell.state != CellState::Restarting {
+                        let asked = cell.requests.ended(now()).again;
+                        cell.due = Some(cell.due.map_or(asked, |due| due.min(asked)));
+                        self.set_state(target, CellState::Restarting);
+                    }
+                }
+            }
+        }
+    }
+
+    fn switch_off(&self, action: PowerAction) {
+        if let Err(error) = self.power.power(action) {
+            log!("cannot switch off: {error:?}");
+        }
+    }
+
+    fn check_ending(&mut self, index: usize) {
+        let cell = &mut self.cells[index];
+        let Some(handle) = &cell.handle else {
+            return;
+        };
+        let Ok(Some(ending)) = handle.ending() else {
+            return;
+        };
+        cell.handle = None;
+        cell.link = None;
+        if core::mem::take(&mut cell.ended_by_request) {
+            cell.restarts += 1;
+            cell.due = Some(cell.requests.ended(now()).again);
+            self.set_state(index, CellState::Restarting);
+        } else if ending == ExitReason::Exited(0) {
+            self.set_state(index, CellState::NotNeeded);
+        } else {
+            self.crashed(index);
+        }
+    }
+
+    fn crashed(&mut self, index: usize) {
+        let manifest = &CELLS[index];
+        let cell = &mut self.cells[index];
+        let known = self.modules.contains_key(manifest.file);
+        let next = cell.crashes.ended(now());
+        if manifest.essential && (next.too_often || !known) {
+            panic!("the cell {} does not work", manifest.name);
+        }
+        cell.due = known.then_some(next.again);
+        if next.too_often || !known {
+            log!("{} does not work", manifest.name);
+            self.set_state(index, CellState::Failed);
+        } else {
+            cell.restarts += 1;
+            self.set_state(index, CellState::Restarting);
+        }
+    }
+
+    fn set_state(&mut self, index: usize, state: CellState) {
+        self.cells[index].state = state;
+        for (other, manifest) in CELLS.iter().enumerate() {
+            if manifest.grants.contains(&Grant::Overview) {
+                let _ = self.tell(other, cell_message(index, &self.cells));
+            }
+        }
+    }
+}
+
+fn cell_message(index: usize, cells: &[Cell]) -> FromManager {
+    let manifest = &CELLS[index];
+    let join = |parts: Vec<&str>| {
+        if parts.is_empty() {
+            "none".to_string()
+        } else {
+            parts.join(", ")
+        }
+    };
+    let grants = manifest.grants.iter().map(|grant| grant.description());
+    FromManager::Cell {
+        index: index as u8,
+        cell: CellInfo {
+            name: manifest.name.into(),
+            state: cells[index].state,
+            restarts: cells[index].restarts,
+            rights: join(grants.collect()),
+            talks_to: join(neighbours(manifest.name).collect()),
+        },
+    }
+}

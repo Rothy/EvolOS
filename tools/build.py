@@ -7,8 +7,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TARGET = "x86_64-unknown-uefi"
 DIST = ROOT / "dist"
+MODEL = ROOT / "models" / "MODEL.NRM"
+KERNEL_TARGET = "x86_64-unknown-uefi"
+CELL_TARGET = "x86_64-unknown-linux-musl"
+CELLS = ("manager", "display", "ps2", "usb", "chat", "model")
 
 
 def find_cargo() -> str:
@@ -22,19 +25,48 @@ def find_cargo() -> str:
     sys.exit("cargo not found. Please install Rust: https://rustup.rs")
 
 
-def build() -> Path:
+def host_target() -> str:
+    """The build is set to the kernel, so tools and tests have to name their own target."""
+    version = subprocess.run([find_cargo(), "-vV"], capture_output=True, text=True, check=True).stdout
+    return next(line.removeprefix("host: ") for line in version.splitlines() if line.startswith("host: "))
+
+
+def compile_package(package: str, target: str) -> Path:
     subprocess.run(
-        [find_cargo(), "build", "--release", "--locked", "--target", TARGET],
+        [
+            find_cargo(), "build", "--release", "--locked", "--package", package,
+            "--target", target, "--target-dir", str(ROOT / "target"),
+        ],
         cwd=ROOT,
         check=True,
     )
-    efi = DIST / "EFI" / "BOOT" / "BOOTX64.EFI"
+    return ROOT / "target" / target / "release"
+
+
+def build_system(folder: Path, model: Path | None = MODEL) -> None:
+    """Fills a folder with everything a stick needs. It works without a model too."""
+    build_folder(folder, {f"{cell.upper()}.ELF": cell for cell in CELLS})
+    target = folder / "EVOLOS" / MODEL.name
+    if model is None or not model.exists():
+        target.unlink(missing_ok=True)
+    elif not target.exists() or target.stat().st_mtime_ns != model.stat().st_mtime_ns:
+        shutil.copy2(model, target)
+
+
+def build_folder(folder: Path, cells: dict[str, str]) -> None:
+    """Fills a folder with the kernel and with cells, named by their file name."""
+    efi = folder / "EFI" / "BOOT" / "BOOTX64.EFI"
     efi.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(ROOT / "target" / TARGET / "release" / "evolos-boot.efi", efi)
-    return efi
+    shutil.copyfile(compile_package("evolos-boot", KERNEL_TARGET) / "evolos-boot.efi", efi)
+    modules = folder / "EVOLOS"
+    modules.mkdir(exist_ok=True)
+    for file_name, program in cells.items():
+        output = compile_package(f"evolos-{program}", CELL_TARGET)
+        shutil.copyfile(output / program, modules / file_name)
 
 
 if __name__ == "__main__":
-    path = build()
-    print(f"Done: {path} ({path.stat().st_size // 1024} KB)")
-    print(f"Copy the EFI folder from {DIST} to a FAT32 stick.")
+    build_system(DIST)
+    if not MODEL.exists():
+        print("There is no language model yet. Get one with: python tools/model.py")
+    print(f"Ready: copy the contents of {DIST} to a FAT32 USB stick.")

@@ -1,0 +1,7 @@
+//! The parts of the display that need no screen.
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
+
+pub mod compose;
+pub mod input;

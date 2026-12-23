@@ -1,0 +1,205 @@
+//! The desktop. It has no access to hardware, only channels to the display,
+//! the model and the manager.
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+use alloc::vec::Vec;
+use core::time::Duration;
+use evolos_cell::{Handle, api::Error, log, wait};
+use evolos_chat::{
+    app::{App, Effect},
+    paint::{Item, Picture, Rect, damage},
+};
+use evolos_protocol::{
+    Area, FromManager, Link, MANAGER, ModelEvent, ModelRequest, ROUND, Service, ToManager, VERSION,
+    WindowEvent, WindowRequest,
+};
+
+evolos_cell::main!(main, heap: 48 << 20);
+
+type Model = Link<ModelRequest, ModelEvent>;
+
+struct Window {
+    link: Link<WindowRequest, WindowEvent>,
+    surface: Option<*mut u32>,
+    picture: Picture,
+    items: Vec<Item>,
+    /// The display still copies from the surface.
+    busy: bool,
+}
+
+struct Chat {
+    app: App,
+    manager: Link<ToManager, FromManager>,
+    window: Option<Window>,
+    model: Option<Model>,
+}
+
+fn main() {
+    let mut chat = Chat {
+        app: App::new(),
+        manager: Link::new(Handle::given(MANAGER)),
+        window: None,
+        model: None,
+    };
+    loop {
+        chat.serve_manager();
+        chat.serve_window();
+        chat.serve_model();
+        chat.apply_effects();
+        chat.draw();
+        chat.sleep();
+    }
+}
+
+impl Chat {
+    fn sleep(&self) {
+        let mut handles = Vec::from([self.manager.handle()]);
+        handles.extend(self.window.as_ref().map(|window| window.link.handle()));
+        handles.extend(self.model.as_ref().map(Link::handle));
+        let behind = self.manager.is_behind() || self.model.as_ref().is_some_and(Link::is_behind);
+        let limit = behind.then_some(Duration::from_millis(10));
+        match wait(&handles, limit) {
+            Ok(_) | Err(Error::TimedOut) => {}
+            Err(error) => panic!("cannot wait: {error:?}"),
+        }
+    }
+
+    fn serve_manager(&mut self) {
+        for _ in 0..ROUND {
+            let Some((message, handle)) = self.manager.receive().expect("the manager is gone")
+            else {
+                break;
+            };
+            match (message, handle) {
+                (
+                    FromManager::Connect {
+                        service,
+                        version: VERSION,
+                    },
+                    Some(channel),
+                ) => match service {
+                    Service::Window => {
+                        self.window = Some(Window {
+                            link: Link::new(channel),
+                            surface: None,
+                            picture: Picture::new(0, 0),
+                            items: Vec::new(),
+                            busy: false,
+                        });
+                    }
+                    Service::Model => {
+                        self.model = Some(Link::new(channel));
+                        self.app.model_connected();
+                    }
+                    Service::Input => {}
+                },
+                (message, _) => self.app.manager(message),
+            }
+        }
+        self.manager.flush().expect("the manager is gone");
+    }
+
+    fn serve_window(&mut self) {
+        for _ in 0..ROUND {
+            let Some(window) = &mut self.window else {
+                return;
+            };
+            match window.link.receive() {
+                Ok(Some((event, memory))) => {
+                    window.event(event, memory);
+                    self.app.window(event);
+                }
+                Ok(None) => return,
+                Err(_) => self.window = None,
+            }
+        }
+    }
+
+    fn serve_model(&mut self) {
+        for _ in 0..ROUND {
+            let Some(model) = &mut self.model else {
+                return;
+            };
+            match model.flush().and_then(|()| model.receive()) {
+                Ok(Some((event, _))) => self.app.model(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.model = None;
+                    self.app.model_lost();
+                }
+            }
+        }
+    }
+
+    fn apply_effects(&mut self) {
+        for effect in self.app.take_effects() {
+            match effect {
+                Effect::Manager(request) => {
+                    self.manager.send(&request).expect("the manager is gone");
+                }
+                Effect::Model(request) => {
+                    let sent = self.model.as_mut().map(|model| model.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.model = None;
+                        self.app.model_lost();
+                    }
+                }
+                Effect::Crash => panic!("the user asked for a crash"),
+            }
+        }
+    }
+
+    fn draw(&mut self) {
+        let Some(window) = &mut self.window else {
+            return;
+        };
+        let Some(surface) = window.surface.filter(|_| !window.busy) else {
+            return;
+        };
+        let items = self.app.view();
+        let area = damage(&window.items, &items).intersection(window.picture.whole());
+        if !area.is_empty() {
+            window.picture.paint(&items, area, &mut self.app.fonts);
+            window.show(surface, area);
+        }
+        window.items = items;
+    }
+}
+
+impl Window {
+    fn event(&mut self, event: WindowEvent, memory: Option<Handle>) {
+        match (event, memory) {
+            (WindowEvent::Surface { width, height }, Some(memory)) => {
+                let bytes = u64::from(width) * u64::from(height) * 4;
+                assert!(memory.size().is_ok_and(|size| size >= bytes));
+                let surface = memory.map(true).expect("memory of the window");
+                self.surface = Some(surface.cast());
+                self.picture = Picture::new(width as i32, height as i32);
+                self.items.clear();
+                self.busy = false;
+                log!("window {width} x {height}");
+            }
+            (WindowEvent::Shown, _) => self.busy = false,
+            _ => {}
+        }
+    }
+
+    fn show(&mut self, surface: *mut u32, area: Rect) {
+        for y in area.y..area.bottom() {
+            let start = (y * self.picture.width + area.x) as usize;
+            let line = &self.picture.pixels[start..start + area.width as usize];
+            // SAFETY: The surface is as large as the picture and never unmapped.
+            unsafe { surface.add(start).copy_from(line.as_ptr(), line.len()) };
+        }
+        let area = Area {
+            x: area.x as u32,
+            y: area.y as u32,
+            width: area.width as u32,
+            height: area.height as u32,
+        };
+        self.busy = self.link.send(&WindowRequest::Damage(area)).is_ok();
+    }
+}

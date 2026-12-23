@@ -4,57 +4,43 @@ You do not need a second PC. EvolOS boots in QEMU, a virtual machine, from a vir
 
 | Level | When | How |
 |---|---|---|
-| Automated boot test | After every change | `python tests/qemu/boot_test.py` |
-| Virtual machine by hand | When the screen or keyboard input changes | [Command below](#use-it-by-hand) |
-| Real PC | After larger steps, and for firmware, USB, graphics or network changes | [USB stick guide](usb-stick.md) |
+| All checks | After every change | `python tools/check.py` |
+| Virtual machine by hand | When the screen or the input changes | `python tools/run.py` |
+| Real PC | After larger steps, and for firmware, USB or graphics changes | [USB stick guide](usb-stick.md) |
 
 ## What you need
 
-- [Rust](https://rustup.rs) with the target `x86_64-unknown-uefi`
-- Python 3
+- [Rust](https://rustup.rs). It fetches the version and targets in [`rust-toolchain.toml`](../rust-toolchain.toml) by itself.
+- Python 3.11 or newer
 - QEMU with UEFI firmware. The Windows version already includes it. On Debian and Ubuntu, install `qemu-system-x86` and `ovmf`.
+- For answers: the language model, once, with `python tools/model.py`. The checks do not need it.
 
-The test finds QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other location, set the environment variable `QEMU` to the full path of `qemu-system-x86_64`.
+The tools find QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other location, set the environment variable `QEMU` to the full path of `qemu-system-x86_64`.
 
-## What the boot test does
+## What the checks do
 
-1. It builds EvolOS into `dist`.
-2. It starts QEMU without a window and presents `dist` as a USB stick.
-3. It reads the screen text and types through the serial port.
-4. It waits for the start message and the `ai>` prompt, then checks `info`, a typo corrected with backspace, a sentence that is not a command, and `shutdown`.
+`tools/check.py` runs these steps and stops at the first error. GitHub runs the same script for every push and pull request.
 
-It ends with `OK` or with `ERROR` and the last output of EvolOS. A crash or a missing reply counts as an error. GitHub runs the same test for every push and pull request.
+1. **Format and lints** for the kernel and the cells.
+2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, keyboard layouts, text layout, the conversation and more. With `models/MODEL.NRM` in place, the real model has to answer too.
+3. **Isolation test** in QEMU: `probe_test.py` starts a cell that tries to break out in many ways, with one and with four cores. Only this cell may be harmed.
+4. **Boot test** in QEMU: `boot_test.py` uses EvolOS like a person, with a keyboard, a mouse and a look at the picture on the screen. It chats, crashes cells while they work and switches off.
 
-When you add or change a command, extend `run()` in [boot_test.py](../tests/qemu/boot_test.py).
+The boot test builds a tiny model whose answers are known in advance. If it fails, the last picture is in `target/boot-test-failed.png`.
+
+QEMU is much faster with hardware acceleration. To use it in the tests, set the environment variable `EVOLOS_ACCEL` to `whpx` on Windows (needs the Windows feature *Windows Hypervisor Platform*) or to `kvm` on Linux.
 
 ## Use it by hand
 
-Run this in PowerShell from the root of the repository:
+`python tools/run.py` builds EvolOS and opens it in a window. The terminal shows the log of the kernel and all cells. Anything you add is passed on to QEMU, for example `python tools/run.py -m 2048` for less memory.
 
-```powershell
-python tools\build.py
-& "C:\Program Files\qemu\qemu-system-x86_64.exe" -machine q35 -m 512 `
-  -drive "if=pflash,format=raw,readonly=on,file=C:\Program Files\qemu\share\edk2-x86_64-code.fd" `
-  -drive "if=none,id=stick,format=raw,file=fat:rw:dist" `
-  -device qemu-xhci -device "usb-storage,drive=stick,bootindex=0" `
-  -monitor stdio
-```
-
-A window opens in which you can type. The terminal shows the QEMU monitor, which is also useful for scripts and coding agents:
-
-| Monitor command | Effect |
-|---|---|
-| `sendkey h` | Presses a key, `sendkey ret` presses Enter |
-| `screendump temp/screen.ppm` | Saves a screenshot; the folder must exist, and Git ignores `temp` |
-| `quit` | Ends the virtual machine |
-
-On Linux, use the firmware paths listed in `FIRMWARE` in [boot_test.py](../tests/qemu/boot_test.py).
+To see the window without starting EvolOS, for example while working on its look, use [`preview.rs`](../cells/chat/examples/preview.rs).
 
 ## What only a real PC shows
 
 - Differences between firmware vendors, and Secure Boot
-- Real USB controllers and keyboards
+- Real USB controllers, keyboards and mice, and above all devices that answer late, wrongly or not at all
 - Screen resolution and graphics
-- Real network cards
+- The real speed of the model
 
-A green boot test therefore does not prove that EvolOS runs on a particular PC. [Hardware reports](../CONTRIBUTING.md#ideas-and-questions) are welcome. Photos from a phone can contain your location, so remove it before you publish them.
+Green checks therefore do not prove that EvolOS runs on a particular PC. [Hardware reports](../CONTRIBUTING.md#ideas-and-questions) are welcome. Photos from a phone can contain your location, so remove it before you publish them.

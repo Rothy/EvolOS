@@ -1,0 +1,12 @@
+[package]
+name = "evolos-protocol"
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Messages between EvolOS cells"
+
+[dependencies]
+evolos-cell = { path = "../runtime" }
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }

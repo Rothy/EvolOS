@@ -1,0 +1,10 @@
+[package]
+name = "nrconvert"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[dependencies]
+nr-model = { path = "../nr-model" }
+nr-token = { path = "../nr-token" }

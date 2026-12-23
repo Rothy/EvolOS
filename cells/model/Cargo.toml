@@ -1,0 +1,18 @@
+[package]
+name = "evolos-model"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "model"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../runtime" }
+evolos-protocol = { path = "../protocol" }
+nr-model = { path = "../../vendor/nightrun/nr-model", default-features = false }
+nr-tensor = { path = "../../vendor/nightrun/nr-tensor", default-features = false }
+nr-token = { path = "../../vendor/nightrun/nr-token", default-features = false }

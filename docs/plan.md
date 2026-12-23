@@ -1,6 +1,6 @@
 # EvolOS: the full plan
 
-> **Status:** Early prototype. Version 0.1 boots in QEMU via UEFI from a virtual USB stick to the `ai>` prompt, still without its own kernel, language model, network or installer. Everything else in this document is vision and architecture draft. Tested hardware is listed in the [README](../README.md#what-works-today).
+> **Status:** Early prototype. What works and which hardware was tested is listed in the [README](../README.md#what-works-today), how it works in [How EvolOS works today](architecture.md). This document is vision and architecture draft.
 >
 > **Short version:** [README.md](../README.md) · **License:** [overview](../LICENSING.md)
 >
@@ -20,11 +20,13 @@
 
 ## 1. Mission
 
-EvolOS is an **independent, AI-native, bootable operating system** that is not built on a Linux, BSD, Windows or macOS kernel. It should work on anything from minimal hardware to powerful PCs, provide basic AI functions locally and offline, and integrate local or remote LLMs, MCP tools and software components when needed.
+EvolOS is an **independent, AI-native, bootable operating system** that is not built on a Linux, BSD, Windows or macOS kernel. It should work on as much hardware as possible, from microcontrollers, phones and PCs that no longer get a current Windows or macOS to powerful workstations, provide basic AI functions locally and offline, and integrate local or remote LLMs, MCP tools and software components when needed.
+
+**The intention is to question computers as we have used them so far, and to find better solutions where they exist.** Generic operating systems start generic apps, and both carry decades of legacy. With AI, a computer can instead do exactly what its user needs. E-mail is an example: a mail is usually either an asynchronous chat or a task, so EvolOS should show it as a chat or a task instead of in a mail program. Every familiar concept has to pass this test before EvolOS adopts it.
 
 The system should be small, modular, transparent, secure and extensible by its community. Instead of recreating a classic desktop OS with a chatbot, EvolOS treats AI orchestration, abilities, permissions and dynamically available tools as central concepts.
 
-Classic systems usually run programs with the rights of the logged-in user. That is too much trust for AI agents. In EvolOS, every AI task therefore runs in its own **cell**, which starts without rights and gets only what it currently needs. Data belongs to the user and not to the device.
+Classic systems usually run programs with the rights of the logged-in user. That is too much trust, above all for AI agents. In EvolOS, every task therefore runs in its own **cell**, no matter whether a person, a program or an AI started it. A cell starts without rights and gets only what it currently needs. Data belongs to the user and not to the device.
 
 **Guiding idea:** What the base system does not include, it can find through trusted stores. If a component is missing, an AI-assisted builder can support its development. Generated code is **never considered trustworthy merely because an AI wrote it or because it compiled successfully**.
 
@@ -49,8 +51,10 @@ Classic systems usually run programs with the rights of the logged-in user. That
 | Platform | Goal | Priority / limitations |
 |---|---|---|
 | x86-64 UEFI in QEMU | First reference platform | P0 |
+| Older PCs without support for a current Windows | Bring them back to life, mainly with a model in the home network or a small local one | P1 |
 | Older Intel Macs, e.g. Mac mini 2012 | First possible physical test devices | P1; test EFI, USB, Ethernet, graphics and power management separately |
 | Other Intel Macs without T2 | Broader support for old devices | P2; drivers depend on the model |
+| Powerful workstations | Central AI node for the other devices, or a place for other heavy computing | P2; needs the network, then GPU drivers |
 | ARM64/AArch64, documented board | Second architecture | P2; own boot/HAL port |
 | Raspberry Pi | ARM test platform, mainly with a remote model | P2; depends on board and firmware; Ethernet before Wi-Fi |
 | RISC-V | Long-term architecture port | P3 |
@@ -79,7 +83,7 @@ Classic systems usually run programs with the rights of the logged-in user. That
 - **seL4 is the model** for the rights system and a possible alternative if our own kernel does not hold up. Our own kernel is not considered secure without independent review.
 - Explicit ABI/IPC versioning and fault isolation; crashes of individual services should, as far as possible, not compromise the kernel.
 - No GUI required. Initially a serial console; later a local TUI and an optional web or graphical interface.
-- Secure boot chain and update/recovery concept as development goals, not as a claim for v0.1.
+- Secure boot chain and update/recovery concept as development goals, not as a claim for the first versions.
 
 ### 4.2 Cell model
 
@@ -113,26 +117,38 @@ A cell is the basic unit of execution, isolation and rights.
 
 ### 4.4 AI runtime and orchestrator
 
-Local models and models in the network are equal backends. The user chooses one or combines several:
+**Principle:** The AI is a replaceable, isolated system service and not part of the kernel. It runs in its own cell and reaches the system only through defined interfaces. Local and external models answer behind the same interface, so each can replace the other. The user chooses one or combines several:
 
 | Mode | Suitable for | Internet needed? | Notes |
 |---|---|---|---|
 | **Local** | PCs with enough memory (guideline: from 4 GB RAM, preferably 8 GB; to be confirmed by measurements) | No | Works without a network; small models, rather slow without a GPU driver |
-| **Home network** | Older PCs, Raspberry Pi and other weak devices | No | Stronger models on another computer, e.g. via Ollama |
+| **Home network** | Older PCs, Raspberry Pi and other weak devices | No | Stronger models on another computer, e.g. via Ollama or a central Mistral server |
 | **Cloud** | Especially demanding tasks | Yes | Optional; credentials, costs and data sharing must be approved explicitly |
 
 - **No silent switch to the outside:** If a model fails, EvolOS may switch to another model that has already been approved, and it shows this. Switching from the local model or home network to the cloud always needs approval, either once or as a deliberately set rule.
 - **Visible in the chat:** The user can always see which model is answering and whether data leaves the device or the home network.
-- **Starting without a model:** The chat starts even if no model is reachable and then offers setup and simple fixed commands.
+- **Works without AI:** The chat starts even if no model is reachable and then offers setup and simple fixed commands. All basic functions of the system stay usable.
 - **Finding models in the home network:** With the user's consent, a dedicated service searches only the user's own subnet for known model servers (e.g. Ollama on port 11434 or OpenAI-compatible APIs). An address can always be entered manually as well.
 - **Servers that are found are not automatically trusted:** The user confirms each server once. Its identity is stored where technically possible, and the user is asked again if it changes. Unencrypted connections are visibly marked. Answers from confirmed models are also only suggestions and receive no rights.
-- Small, quantized local model for suitable devices and offline use, **target class about 1B to 3B parameters**; the specific model will be chosen after real tests of tool calling, memory and latency.
 - An inference engine for GGUF models is one possible option; porting or adapting an existing engine requires runtime support in our own OS. We do not assume that `llama.cpp` runs on the new kernel without porting.
 - The model router supports local models, remote computers (e.g. Ollama or compatible APIs), cloud/enterprise endpoints and future backends.
 - Separation of **LLM suggestions** and **deterministic policy and execution decisions**. A small model must not make privileged decisions alone.
 - Simple tasks run locally/offline where possible; more complex tasks can optionally be delegated to stronger models. Sending sensitive data outside requires explicit user approval.
 - Model management: loading, unloading, memory limits, context budget, resource limits, fallback, cost and privacy policies.
 - On hardware without enough memory, the system may run as a remote LLM client. Local inference is a goal for suitable devices, not a boot requirement for every platform.
+
+#### Choosing a local model
+
+| Setting | What happens |
+|---|---|
+| **Automatic** (default) | EvolOS checks memory and processor and picks the largest size that runs smoothly |
+| **Size** | The user chooses XS, S, M, L or XL at the start. Sizes the PC cannot hold are not offered |
+| **Expert** | Model, quantization, runtime and endpoint are set by hand |
+
+- **Sizes are stable, models are not:** A signed list names the recommended model for each size, with its source, hash, license and needs. It is maintained in one place and updated separately from the system, so a better model needs no new version of EvolOS.
+- **First entries:** Qwen3-0.6B for XS and Qwen3-1.7B for S, the size on the stick today. M, L and XL follow after measurements on real PCs, which also set the limits between the sizes.
+- **Updates stay under control:** EvolOS downloads a new model only with consent, verifies it and keeps the old one until the new one works.
+- **Automatic stays local:** It never chooses an external model by itself.
 
 ### 4.5 MCP host
 
@@ -179,8 +195,7 @@ Local models and models in the network are equal backends. The user chooses one 
 
 | Part | Language | Status |
 |---|---|---|
-| Boot program | Rust | Exists |
-| Kernel, drivers and system services | Rust; assembly only where the hardware requires it | Planned |
+| Kernel, drivers and system services | Rust; assembly only where the hardware requires it | Exists |
 | Subtools, servers and apps | Free choice, as long as the language compiles to WebAssembly and fulfills the contract, e.g. Rust, C/C++, Go, C# or AssemblyScript | Planned |
 | Workspaces | No code, only a description | Planned |
 | Build and test scripts on the development machine | Python | Exists |
@@ -324,6 +339,8 @@ Using the operating system and its basic local functions remains free for end us
 
 ## 9. Development steps and acceptance criteria
 
+The order is not strict. The local model of phase 4 came before the network of phase 2, see [ADR 0003](adr/0003-local-model-before-network.md).
+
 ### Phase 0: Architecture and toolchain
 
 - ADRs for kernel model, kernel interface, cell model, boot, IPC, ABI, capability system, data storage, tooling/subtool model, package schema, model router and license strategy.
@@ -335,7 +352,7 @@ Using the operating system and its basic local functions remains free for end us
 
 - x86-64 UEFI, own Rust `no_std` kernel, serial output, exception/panic handling, memory management, timer, simple scheduler/IPC.
 - No dependency on a Linux/BSD kernel in the **target image**.
-- **Done:** QEMU boots reproducibly to `ai>`; the kernel reports its version and hardware inventory; tests detect panics and timeouts.
+- **Done:** QEMU boots reproducibly to the chat; the kernel reports its version and hardware inventory; tests detect panics and timeouts.
 
 ### Phase 2: Isolated services and network
 
@@ -355,7 +372,8 @@ Using the operating system and its basic local functions remains free for end us
 ### Phase 4: Local LLM
 
 - Port a suitable compact inference runtime, load a small quantized model, measure offline chat and tool calling.
-- Document the RAM/CPU budget and actual latencies. 1B to 3B is a search range, not a guaranteed hardware requirement.
+- Measure memory and speed on real PCs and derive the sizes XS to XL from it.
+- Detect the hardware, choose the size automatically or by hand, and read the signed list of recommended models.
 - **Done:** Chat works without a network on a defined reference machine; tool calls are controlled by the host. If the model in the home network fails, the local model visibly takes over; no data is sent to the cloud without approval.
 
 ### Phase 5: User data and device cache
@@ -382,9 +400,12 @@ Using the operating system and its basic local functions remains free for end us
 
 The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 
-### First concrete work package
+### Next work packages
 
-Create a minimal, self-booting x86-64 UEFI Rust `no_std` kernel project with a QEMU boot test, the serial output `EvolOS 0.1` and an `ai>` prompt (initially without a real LLM function), documented build instructions and CI. **Do not bring forward any other features** before this boot path is stable.
+1. A first ability with a contract and its own cell, to try out the central idea. The model may request it, for example to switch the keyboard, and fixed rules decide whether it happens.
+2. Network in cells: a driver, a small network stack and a model in the home network.
+3. Installation on a disk, which should also make the start faster than from a USB stick.
+4. Hardware reports for version 0.2 from more PCs.
 
 ## 11. Proposed repository structure
 
@@ -447,7 +468,7 @@ This is a **target structure**, not an instruction to create all the empty modul
 - Cells: granularity of rights, rules for user confirmations, presentation of data provenance and use of mini VMs.
 - Login and keys: derivation from a login, separate device keys or a combination; recovery after a forgotten password or the loss of all devices. A solution without a mandatory account is a requirement.
 - Data storage: synchronization protocol, first backend and search over encrypted data.
-- Specific inference engine and first local model, based on benchmarks.
+- Limits between the model sizes XS to XL, based on benchmarks, and who maintains and signs the list of recommended models.
 - Network/TLS/crypto libraries and porting strategy.
 - MCP specification version and host security profile.
 - Package format, signature/trust root system, store federation protocol and decentralized discovery.

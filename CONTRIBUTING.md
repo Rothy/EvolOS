@@ -13,12 +13,10 @@ Open an issue. Describe the problem first, then your suggestion. For hardware re
 3. Before submitting, run:
 
    ```text
-   cargo fmt --check
-   cargo clippy --release --locked -- -D warnings
-   python tests/qemu/boot_test.py
+   python tools/check.py
    ```
 
-   [Test EvolOS locally](docs/testing.md) explains the boot test and when a real PC is needed.
+   It runs the same checks as GitHub. [Test EvolOS locally](docs/testing.md) explains them, what you need and when a real PC is needed.
 
 4. AI-generated code is welcome if you understand it, have tested it and say so in the pull request.
 

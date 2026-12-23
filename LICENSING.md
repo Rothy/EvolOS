@@ -5,10 +5,20 @@
 | Part | License |
 |---|---|
 | Operating system: boot code, kernel, system services, build tools and tests | [GPL-3.0-or-later](LICENSE) |
-| Interfaces for others: `kernel-api/`, `sdk/`, `schemas/` and ability contracts (planned, not in the repository yet) | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+| Interfaces for others: [`kernel-api/`](kernel-api), [`cells/runtime/`](cells/runtime) and [`cells/protocol/`](cells/protocol), later also `sdk/`, `schemas/` and ability contracts | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | Documentation and images | [CC-BY-4.0](LICENSES/CC-BY-4.0.txt) |
 
 Unless a file or folder says otherwise, the GPL applies.
+
+## Work of others
+
+| Part | License |
+|---|---|
+| [`vendor/nightrun/`](vendor/nightrun): engine for language models from [NightRun](https://github.com/hardrave/NIGHTRUN) | [MIT](vendor/nightrun/LICENSE) |
+| [`cells/chat/assets/`](cells/chat/assets): the fonts Atkinson Hyperlegible Next and Mono | [OFL-1.1](cells/chat/assets/OFL.txt) |
+| [`boot/assets/`](boot/assets): the font [Spleen](https://github.com/fcambus/spleen) | [BSD-2-Clause](boot/assets/SPLEEN-LICENSE) |
+| Rust packages named in [`Cargo.lock`](Cargo.lock), not in the repository | See each package |
+| Language model [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B), [converted by Unsloth](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF), not in the repository | Apache-2.0 |
 
 ## Why this combination
 

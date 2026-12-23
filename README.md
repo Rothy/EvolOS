@@ -4,59 +4,83 @@
 
 > Open source freed the code. EvolOS wants to free you from the app.
 
-[Full plan](docs/plan.md) · [Try it from a USB stick](docs/usb-stick.md) · [Contribute](CONTRIBUTING.md)
+**Do you still need an app to read e-mail?** Most mails are really a slow chat or a task. So why not see them as a chat or a task, right where you talk and work?
 
-> **Status: vision with an early prototype.** Version 0.1 boots to an `ai>` prompt in QEMU and on a first real PC. It has no kernel of its own, no AI model, no network and no installer yet. Everything below describes where we want to go. "EvolOS" is a working title.
+EvolOS questions the computer as we have always used it, and looks for better answers. E-mail is only the first question.
 
-![EvolOS 0.1 running in QEMU, showing detected hardware and the ai prompt](docs/images/boot.png)
+[Full plan](docs/plan.md) · [How it works today](docs/architecture.md) · [Try it from a USB stick](docs/usb-stick.md) · [Contribute](CONTRIBUTING.md)
 
-*Real screenshot of version 0.1.*
+> **Version 0.2** boots its own kernel into a chat with a language model that runs entirely on your PC. Every part has its own isolated cell: each driver, the window and the model. Network, storage and the first abilities come next.
+
+![A chat in EvolOS. The panel on the right shows the cells and what the model cell may do](docs/images/chat.png)
+
+*Real screenshot of version 0.2 in QEMU.*
 
 ## The idea in 30 seconds
 
-Plug in a USB stick, try it, install it, chat. You say what you need, and EvolOS puts it together from shared building blocks.
+This is where we are going.
 
-### 1. Abilities instead of apps
+### 1. A computer that does what you need
+
+Today, a generic operating system starts generic apps. Both drag decades of legacy along, and you learn to work the way they do. That made sense while software was expensive to build. AI changes that.
+
+So turn it around: say what you need, and EvolOS puts exactly that together from shared building blocks. Plug in a USB stick, try it, install it, chat.
+
+### 2. Abilities instead of apps
 
 There should be one shared "Read PDF", not hundreds. It shows up wherever you need it, and everyone improves the same one. The implementation behind it stays replaceable. Games and special software can still be apps.
 
 ![Today every app contains its own PDF reader. In EvolOS, chat, mail and files share one ability called Read PDF](docs/images/abilities.svg)
 
-### 2. Every AI task gets its own cell
+### 3. Every task gets its own cell
 
-Programs usually run with all the rights of their user. That is too much trust for an AI agent. In EvolOS, a task starts with no rights and gets only what it needs. The AI makes suggestions; fixed rules decide what is allowed.
+Programs usually run with all the rights of their user. In EvolOS, every task starts with no rights and gets only what it needs, no matter whether a person, a program or an AI started it. An AI makes suggestions; fixed rules decide what is allowed.
 
 ![The task Reply to Anna can only read mail from Anna and reply to Anna. Everything else is blocked](docs/images/cells.svg)
 
-### 3. Your data and your choice of AI
+### 4. The hardware you already have
 
-Your data belongs to you, not to a device or a vendor. Devices only keep an encrypted cache. The AI model can run on the device, on a computer at home (for example with Ollama) or, only if you approve, in the cloud.
+EvolOS should run on as much hardware as possible: the PC that no longer gets a current Windows or macOS, a phone, a Raspberry Pi, even a microcontroller. A powerful workstation can be the AI node for all of them, or take over other heavy work.
+
+### 5. Your data, your AI
+
+Your data belongs to you, not to a device or a vendor. Devices only keep an encrypted cache. The AI is a service you can swap: on the device, on a computer in your network, for example a Mistral server, or, if you approve, on the internet.
 
 ![Devices keep an encrypted cache and connect to storage and an AI model chosen by the user](docs/images/data-and-ai.svg)
+
+- **XS, S, M, L or XL:** EvolOS picks the best model for your hardware, or you choose the size. Better models arrive without a system update.
+- **Yours to tune:** Experts set the model, quantization, runtime and endpoint by hand.
+- **Never in the way:** EvolOS works without an AI too.
 
 ## What works today
 
 | | Status |
 |---|---|
-| Boot from a virtual USB stick via UEFI in QEMU | Works |
-| Hardware overview and simple commands | Works |
-| Boot on real PCs | Works on the first tested PC (Intel Core i5-7400T, 8 GB, American Megatrends UEFI 2.5, Secure Boot off). More reports welcome |
-| Own Rust microkernel and isolated cells | Planned |
-| AI model in the home network, then on the device | Planned |
+| Own Rust microkernel with isolated cells | Works on a real PC |
+| Drivers for screen, USB keyboard and mouse, each in its own cell | Works on a real PC, even when plugged in while running |
+| Driver for PS/2 keyboards | Works in QEMU |
+| Chat with an AI model on the device, without a network | Works on a real PC, about 12 tokens per second |
+| A crashed cell starts again while the others go on | Works in QEMU |
+| AI in sizes from XS to XL, chosen for your hardware | Planned |
+| Network, and AI models in the home network | Planned |
 | Shared abilities, stores and AI-assisted builder | Planned |
+
+The real PC is an HP with an Intel Core i5-7400T and 8 GB of memory. It starts from a USB stick, with Secure Boot off. [Tell us about yours](CONTRIBUTING.md#ideas-and-questions).
 
 Read the [full plan](docs/plan.md) for architecture, phases and open decisions.
 
 ## Try it
 
-You need [Rust](https://rustup.rs), Python 3 and QEMU with UEFI firmware.
+You need [Rust](https://rustup.rs), Python 3.11 or newer and QEMU with UEFI firmware.
 
 ```text
-rustup target add x86_64-unknown-uefi
-python tests/qemu/boot_test.py
+python tools/model.py
+python tools/run.py
 ```
 
-This builds EvolOS, boots it in QEMU and tests the prompt. [Test EvolOS locally](docs/testing.md) explains how the test works and how to use EvolOS in a window. To use a real USB stick, follow the [guide](docs/usb-stick.md). Version 0.1 does not write to your disks.
+The first command downloads the language model once (about 1.1 GB). The second builds EvolOS and opens it in a window. Open **EvolOS** at the top left and crash a cell to see what happens.
+
+[Test EvolOS locally](docs/testing.md) explains more. To use a real USB stick, follow the [guide](docs/usb-stick.md). EvolOS does not write to your disks. The build uses a target with Linux in its name, but only for the file format. There is no Linux in EvolOS.
 
 ## Free, and staying free
 

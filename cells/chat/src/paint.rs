@@ -1,0 +1,409 @@
+//! Shapes and how they become pixels.
+
+use alloc::{string::String, vec, vec::Vec};
+use libm::{ceilf, fabsf, floorf, hypotf, roundf};
+
+use crate::font::{Fonts, Style};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Rect {
+    pub const fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
+        Rect {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
+    pub fn right(self) -> i32 {
+        self.x + self.width
+    }
+
+    pub fn bottom(self) -> i32 {
+        self.y + self.height
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.width <= 0 || self.height <= 0
+    }
+
+    pub fn contains(self, (x, y): (i32, i32)) -> bool {
+        (self.x..self.right()).contains(&x) && (self.y..self.bottom()).contains(&y)
+    }
+
+    pub fn grown(self, by: i32) -> Self {
+        Rect::new(
+            self.x - by,
+            self.y - by,
+            self.width + 2 * by,
+            self.height + 2 * by,
+        )
+    }
+
+    pub fn intersection(self, other: Rect) -> Rect {
+        let x = self.x.max(other.x);
+        let y = self.y.max(other.y);
+        Rect {
+            x,
+            y,
+            width: (self.right().min(other.right()) - x).max(0),
+            height: (self.bottom().min(other.bottom()) - y).max(0),
+        }
+    }
+
+    pub fn union(self, other: Rect) -> Rect {
+        if self.is_empty() {
+            return other;
+        }
+        if other.is_empty() {
+            return self;
+        }
+        let x = self.x.min(other.x);
+        let y = self.y.min(other.y);
+        Rect {
+            x,
+            y,
+            width: self.right().max(other.right()) - x,
+            height: self.bottom().max(other.bottom()) - y,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    Box {
+        rect: Rect,
+        radius: i32,
+        /// The highest byte is the transparency.
+        color: u32,
+        /// Draws only a line of this width along the edge.
+        border: Option<i32>,
+    },
+    Line {
+        from: (i32, i32),
+        to: (i32, i32),
+        width: i32,
+        color: u32,
+    },
+    Text {
+        x: i32,
+        baseline: i32,
+        style: Style,
+        color: u32,
+        text: String,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Item {
+    pub shape: Shape,
+    /// Nothing outside of this is drawn.
+    pub visible: Rect,
+}
+
+/// The area that looks different after `new` has replaced `old`.
+pub fn damage(old: &[Item], new: &[Item]) -> Rect {
+    let same = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let (old, new) = (&old[same..], &new[same..]);
+    let same = old
+        .iter()
+        .rev()
+        .zip(new.iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    old[..old.len() - same]
+        .iter()
+        .chain(&new[..new.len() - same])
+        .fold(Rect::default(), |area, item| area.union(item.visible))
+}
+
+pub struct Picture {
+    pub width: i32,
+    pub height: i32,
+    pub pixels: Vec<u32>,
+}
+
+impl Picture {
+    pub fn new(width: i32, height: i32) -> Self {
+        Picture {
+            width,
+            height,
+            pixels: vec![0; (width * height) as usize],
+        }
+    }
+
+    pub fn whole(&self) -> Rect {
+        Rect::new(0, 0, self.width, self.height)
+    }
+
+    /// Draws everything inside of an area again.
+    pub fn paint(&mut self, items: &[Item], area: Rect, fonts: &mut Fonts) {
+        let area = area.intersection(self.whole());
+        for item in items {
+            let clip = item.visible.intersection(area);
+            if clip.is_empty() {
+                continue;
+            }
+            match &item.shape {
+                &Shape::Box {
+                    rect,
+                    radius,
+                    color,
+                    border,
+                } => self.draw_box(clip, rect, radius, color, border),
+                &Shape::Line {
+                    from,
+                    to,
+                    width,
+                    color,
+                } => self.draw_line(clip, from, to, width, color),
+                Shape::Text {
+                    x,
+                    baseline,
+                    style,
+                    color,
+                    text,
+                } => self.draw_text(clip, (*x, *baseline), *style, *color, text, fonts),
+            }
+        }
+    }
+
+    fn row(&mut self, y: i32, from: i32, to: i32) -> &mut [u32] {
+        let start = (y * self.width) as usize;
+        &mut self.pixels[start + from as usize..start + to as usize]
+    }
+
+    fn draw_box(&mut self, clip: Rect, rect: Rect, radius: i32, color: u32, border: Option<i32>) {
+        let clip = clip.intersection(rect);
+        let half = (rect.width as f32 / 2.0, rect.height as f32 / 2.0);
+        let radius = (radius as f32).min(half.0).min(half.1);
+        let edge = ceilf(radius) as i32;
+        for y in clip.y..clip.bottom() {
+            let straight = y >= rect.y + edge && y < rect.bottom() - edge;
+            if border.is_none() && straight {
+                let row = self.row(y, clip.x, clip.right());
+                if color >> 24 == 0 {
+                    row.fill(color);
+                } else {
+                    row.iter_mut()
+                        .for_each(|pixel| *pixel = mix(*pixel, color, 255));
+                }
+                continue;
+            }
+            let down = fabsf((y - rect.y) as f32 + 0.5 - half.1) - half.1 + radius;
+            for x in clip.x..clip.right() {
+                let across = fabsf((x - rect.x) as f32 + 0.5 - half.0) - half.0 + radius;
+                let outside = hypotf(across.max(0.0), down.max(0.0)) + across.max(down).min(0.0);
+                let distance = outside - radius;
+                let mut coverage = (0.5 - distance).clamp(0.0, 1.0);
+                if let Some(width) = border {
+                    coverage -= (0.5 - distance - width as f32).clamp(0.0, 1.0);
+                }
+                self.blend(x, y, color, coverage);
+            }
+        }
+    }
+
+    fn draw_line(&mut self, clip: Rect, from: (i32, i32), to: (i32, i32), width: i32, color: u32) {
+        let clip = clip.intersection(line_area(from, to, width));
+        let along = ((to.0 - from.0) as f32, (to.1 - from.1) as f32);
+        let length = (along.0 * along.0 + along.1 * along.1).max(1.0);
+        for y in clip.y..clip.bottom() {
+            for x in clip.x..clip.right() {
+                let here = ((x - from.0) as f32 + 0.5, (y - from.1) as f32 + 0.5);
+                let part = ((here.0 * along.0 + here.1 * along.1) / length).clamp(0.0, 1.0);
+                let distance = hypotf(here.0 - part * along.0, here.1 - part * along.1);
+                let coverage = (width as f32 / 2.0 + 0.5 - distance).clamp(0.0, 1.0);
+                self.blend(x, y, color, coverage);
+            }
+        }
+    }
+
+    fn draw_text(
+        &mut self,
+        clip: Rect,
+        (x, baseline): (i32, i32),
+        style: Style,
+        color: u32,
+        text: &str,
+        fonts: &mut Fonts,
+    ) {
+        let mut position = x as f32;
+        for letter in text.chars() {
+            let glyph = fonts.glyph(style, letter);
+            let place = Rect::new(
+                roundf(position) as i32 + glyph.left,
+                baseline - glyph.top,
+                glyph.width,
+                glyph.height,
+            );
+            position += glyph.advance;
+            let part = place.intersection(clip);
+            if part.is_empty() {
+                continue;
+            }
+            for y in part.y..part.bottom() {
+                let start = ((y - place.y) * place.width + part.x - place.x) as usize;
+                let coverage = &glyph.coverage[start..start + part.width as usize];
+                let row = (y * self.width + part.x) as usize;
+                let target = &mut self.pixels[row..row + part.width as usize];
+                for (pixel, &coverage) in target.iter_mut().zip(coverage) {
+                    *pixel = mix(*pixel, color, coverage.into());
+                }
+            }
+        }
+    }
+
+    fn blend(&mut self, x: i32, y: i32, color: u32, coverage: f32) {
+        let pixel = &mut self.pixels[(y * self.width + x) as usize];
+        *pixel = mix(*pixel, color, (coverage * 255.0) as u32);
+    }
+}
+
+pub fn line_area(from: (i32, i32), to: (i32, i32), width: i32) -> Rect {
+    let x = from.0.min(to.0);
+    let y = from.1.min(to.1);
+    let size = ((from.0 - to.0).abs(), (from.1 - to.1).abs());
+    Rect::new(x, y, size.0, size.1).grown(width / 2 + 1)
+}
+
+/// Pixels a text covers at most.
+pub fn text_area(x: i32, baseline: i32, style: Style, width: f32) -> Rect {
+    let size = style.size as i32;
+    Rect::new(
+        x - size / 4,
+        baseline - floorf(size as f32 * 1.1) as i32,
+        ceilf(width) as i32 + size / 2,
+        size * 3 / 2,
+    )
+}
+
+fn mix(below: u32, above: u32, coverage: u32) -> u32 {
+    let coverage = coverage * (255 - (above >> 24)) / 255;
+    let channel = |shift: u32| {
+        let (below, above) = (below >> shift & 0xFF, above >> shift & 0xFF);
+        ((below * (255 - coverage) + above * coverage + 127) / 255) << shift
+    };
+    channel(16) | channel(8) | channel(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::font::Face;
+
+    fn filled(x: i32, color: u32) -> Item {
+        let rect = Rect::new(x, 0, 10, 10);
+        Item {
+            shape: Shape::Box {
+                rect,
+                radius: 0,
+                color,
+                border: None,
+            },
+            visible: rect,
+        }
+    }
+
+    #[test]
+    fn only_differences_are_damage() {
+        let old = [filled(0, 1), filled(20, 1), filled(40, 1)];
+        assert!(damage(&old, &old).is_empty());
+        let changed = [filled(0, 1), filled(20, 2), filled(40, 1)];
+        assert_eq!(damage(&old, &changed), Rect::new(20, 0, 10, 10));
+        let removed = [filled(0, 1), filled(40, 1)];
+        assert_eq!(damage(&old, &removed), Rect::new(20, 0, 10, 10));
+        assert_eq!(damage(&[], &old), Rect::new(0, 0, 50, 10));
+    }
+
+    #[test]
+    fn a_repaired_area_equals_a_new_picture() {
+        let mut fonts = Fonts::new();
+        let style = Style {
+            face: Face::Regular,
+            size: 17,
+        };
+        let scene = |text: &str, x| {
+            let ring = Rect::new(x, 5, 30, 30);
+            let shapes = [
+                (Rect::new(0, 0, 200, 60), 0, 0x10_2030, None),
+                (ring, 15, 0xFF_FFFF, Some(2)),
+                (ring.grown(-6), 9, 0x80_FF80, None),
+            ];
+            let mut items: Vec<Item> = shapes
+                .into_iter()
+                .map(|(rect, radius, color, border)| Item {
+                    shape: Shape::Box {
+                        rect,
+                        radius,
+                        color,
+                        border,
+                    },
+                    visible: rect,
+                })
+                .collect();
+            items.push(Item {
+                shape: Shape::Text {
+                    x: 60,
+                    baseline: 30,
+                    style,
+                    color: 0xFF_FFFF,
+                    text: text.into(),
+                },
+                visible: text_area(60, 30, style, 130.0),
+            });
+            let (from, to) = ((10, 50), (x + 40, 20));
+            items.push(Item {
+                shape: Shape::Line {
+                    from,
+                    to,
+                    width: 3,
+                    color: 0xFF_0000,
+                },
+                visible: line_area(from, to, 3),
+            });
+            items
+        };
+        let (old, new) = (scene("Before", 5), scene("Later gÄ|", 9));
+        let mut repaired = Picture::new(200, 60);
+        repaired.paint(&old, repaired.whole(), &mut fonts);
+        repaired.paint(&new, damage(&old, &new), &mut fonts);
+        let mut fresh = Picture::new(200, 60);
+        fresh.paint(&new, fresh.whole(), &mut fonts);
+        assert!(repaired.pixels == fresh.pixels);
+
+        for place in 0..200 * 60 {
+            let area = Rect::new(place % 200, place / 200, 1 + place % 7, 1 + place % 5);
+            repaired.paint(&new, area, &mut fonts);
+        }
+        assert!(repaired.pixels == fresh.pixels);
+    }
+
+    #[test]
+    fn shapes_outside_of_the_picture_are_harmless() {
+        let mut picture = Picture::new(20, 20);
+        for place in [-1000, -15, 15, 1000] {
+            let rect = Rect::new(place, place, 30, 30);
+            let item = Item {
+                shape: Shape::Box {
+                    rect,
+                    radius: 8,
+                    color: 0xFF_FFFF,
+                    border: Some(1),
+                },
+                visible: rect,
+            };
+            let whole = picture.whole();
+            picture.paint(&[item], whole.grown(50), &mut Fonts::new());
+        }
+        assert_eq!(picture.pixels[0], 0);
+    }
+}

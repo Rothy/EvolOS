@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 340" role="img" aria-labelledby="t d" font-family="Segoe UI, Helvetica, Arial, sans-serif">
-  <title id="t">Every AI task runs in its own cell</title>
+  <title id="t">Every task runs in its own cell</title>
   <desc id="d">The task Reply to Anna runs in a cell. It may read mail from Anna and reply to Anna. Other mail, files and other recipients are blocked. The cell is deleted afterwards.</desc>
   <defs>
     <marker id="ok" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#5eead4"/></marker>

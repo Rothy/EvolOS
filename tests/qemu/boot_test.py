@@ -1,136 +1,266 @@
-"""Boots EvolOS in QEMU from a virtual USB stick and operates the prompt."""
+"""Boots EvolOS in QEMU from a virtual USB stick and uses it like a person:
+with a keyboard, a mouse and a look at the screen."""
 
-import os
-import re
 import shutil
-import subprocess
 import sys
 import tempfile
-import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
-from build import DIST, build  # noqa: E402
+from build import build_system  # noqa: E402
+from chain_model import write_gguf  # noqa: E402
+from fat32 import write_image  # noqa: E402
+from model import convert  # noqa: E402
+from qemu import Guest, key_name  # noqa: E402
 
-BOOT_TIMEOUT = 120
-REPLY_TIMEOUT = 20
-ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
-FIRMWARE = [
-    # QEMU for Windows ships without a variables file. The firmware then uses
-    # its built-in volatile replacement.
-    (r"C:\Program Files\qemu\share\edk2-x86_64-code.fd", None),
-    ("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
-    ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd"),
+BOOT_TIMEOUT = 300
+REPLY_TIMEOUT = 60
+FAILED = ROOT / "target" / "boot-test-failed.png"
+
+HEADER = 56
+COLUMN = 760
+COMPOSER = 86
+QUESTION = (440, 190)
+# Colors in cells/chat/src/view.rs.
+TEXT = b"\xe9\xf1\xec"
+AMBER = b"\xf2\xc1\x4e"
+PINK = b"\xf2\x87\x9b"
+RAISED = b"\x18\x30\x2d"
+
+LIST = ["- one", "\n- two", "\n- three"]
+ENDLESS = ["Again", " and again,", " and on,"]
+
+CELLS = ["display", "ps2", "usb", "chat", "model"]
+
+
+class Picture:
+    def __init__(self, path: Path):
+        kind, size, _, self.pixels = path.read_bytes().split(b"\n", 3)
+        assert kind == b"P6"
+        self.width, self.height = map(int, size.split())
+        self.left = (self.width - COLUMN) // 2
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, Picture) and self.pixels == other.pixels
+
+    def lines(self, color: bytes, top: int, bottom: int) -> int:
+        """Counts lines of text in the left third of the column."""
+        count, inside = 0, False
+        for y in range(top, bottom):
+            start = (y * self.width + self.left) * 3
+            row = self.pixels[start : start + COLUMN]
+            found = any(row[x : x + 3] == color for x in range(0, len(row) - 2, 3))
+            count += found and not inside
+            inside = found
+        return count
+
+    def color(self, x: int, y: int) -> bytes:
+        start = (y * self.width + x) * 3
+        return self.pixels[start : start + 3]
+
+    def shows_question(self) -> bool:
+        """Looks for the button that switches the PC off."""
+        left = (self.width - QUESTION[0]) // 2
+        bottom = (self.height + QUESTION[1]) // 2
+        return self.color(left + 30, bottom - 42) == PINK
+
+    def header(self) -> bytes:
+        return self.pixels[: HEADER * self.width * 3]
+
+    def body(self) -> bytes:
+        return self.pixels[HEADER * self.width * 3 :]
+
+    def shows_cells(self) -> bool:
+        return self.color(self.width - 3, self.height - 3) == RAISED
+
+    def answer_lines(self) -> int:
+        return self.lines(TEXT, HEADER, self.height - COMPOSER)
+
+    def notices(self) -> int:
+        return self.lines(AMBER, HEADER, self.height - COMPOSER)
+
+    def has_warning(self) -> bool:
+        return self.lines(AMBER, self.height - COMPOSER, self.height) > 0
+
+
+class Person:
+    def __init__(self, guest: Guest, folder: Path):
+        self.guest = guest
+        self.shot = folder / "screen.ppm"
+
+    def look(self) -> Picture:
+        """Waits until nothing moves."""
+        before = self.glance()
+        for _ in range(100):
+            now = self.glance()
+            if now == before:
+                return now
+            before = now
+        raise AssertionError("The screen never rests")
+
+    def glance(self) -> Picture:
+        self.guest.screenshot(self.shot)
+        return Picture(self.shot)
+
+    def wait(self, what: str, condition: Callable[[Picture], bool]) -> Picture:
+        deadline = time.monotonic() + REPLY_TIMEOUT
+        while time.monotonic() < deadline:
+            if condition(picture := self.glance()):
+                return picture
+        raise AssertionError(f"Not seen on the screen: {what}")
+
+    def press(self, key: str) -> None:
+        """Waits for a reaction, because a slow guest loses keys that come too fast."""
+        before = self.glance()
+        self.guest.key(key)
+        self.wait(f"a reaction to {key}", lambda now: now != before)
+
+    def type(self, text: str) -> None:
+        for letter in text:
+            self.press(key_name(letter))
+
+    def check_typing(self) -> None:
+        empty = self.look()
+        self.press("x")
+        self.guest.key("backspace")
+        self.wait("the empty field", lambda now: now == empty)
+
+    def ask(self, text: str) -> None:
+        self.type(f"{text}\n")
+
+    def switch_keyboard(self) -> None:
+        us = self.look()
+        self.type("switch keyboard to german\n")
+        german = self.wait("the German layout", lambda now: now.header() != us.header())
+        assert german.body() == us.body()
+        self.type("switch keyboard to us\n")
+        self.wait("the US layout", lambda now: now == us)
+
+    def shut_down(self) -> None:
+        self.type("shut down\n")
+        self.wait("the question", Picture.shows_question)
+        self.press("right")
+        self.guest.key("ret")
+        self.guest.expect_power_off(REPLY_TIMEOUT)
+
+    def open_cells(self) -> None:
+        """Chooses the chat, whose last button crashes it."""
+        self.type("show cells\n")
+        self.wait("the cells", Picture.shows_cells)
+        self.look()
+
+    def choose_cell(self, name: str) -> None:
+        """Expects the panel as it opens."""
+        way = CELLS.index(name) - CELLS.index("chat")
+        for _ in range(abs(way)):
+            self.press("tab" if way > 0 else "shift-tab")
+        self.press("ret")
+        self.look()
+
+    def restart_cell(self, name: str) -> None:
+        self.choose_cell(name)
+        for _ in range(len(CELLS) - CELLS.index(name)):
+            self.press("tab")
+        self.guest.key("ret")
+
+
+def without_model(guest: Guest, person: Person) -> None:
+    guest.expect("MODEL.NRM is not on the stick", BOOT_TIMEOUT)
+    person.wait("a warning", Picture.has_warning)
+    person.check_typing()
+    person.switch_keyboard()
+    person.shut_down()
+
+
+def talking(guest: Guest, person: Person) -> None:
+    guest.expect("model ready", BOOT_TIMEOUT)
+    guest.expect(": keyboard", BOOT_TIMEOUT)
+    person.check_typing()
+    person.ask("Hello, who are you?")
+    person.wait("the answer", lambda now: now.answer_lines() == len(LIST))
+
+    before = person.look()
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("usb")
+    guest.expect("start usb", REPLY_TIMEOUT, log)
+    guest.expect(": keyboard", REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.wait("the chat after a restart of the keyboard driver", lambda now: now == before)
+
+    log = len(guest.output)
+    person.open_cells()
+    for _ in ["model", "Restart", "Crash it"]:
+        person.press("tab")
+    guest.key("ret")
+    guest.expect("start chat", REPLY_TIMEOUT, log)
+    person.wait("the answer after a crash of the chat", lambda now: now.answer_lines() == len(LIST))
+    person.shut_down()
+
+
+def crash_while_answering(guest: Guest, person: Person) -> None:
+    ready = guest.expect("model ready", BOOT_TIMEOUT)
+    person.look()
+    person.open_cells()
+    person.choose_cell("model")
+    person.ask("Never stop")
+    person.wait("the start of an answer", lambda now: now.answer_lines() > 0)
+    guest.key("shift-tab")
+    guest.key("ret")
+    guest.expect("start model", REPLY_TIMEOUT, ready)
+    ready = guest.expect("model ready", BOOT_TIMEOUT, ready)
+    lines = person.wait("a notice", lambda now: now.notices() > 0).answer_lines()
+    person.ask("Once more")
+    person.wait("another answer", lambda now: now.answer_lines() > lines)
+
+
+SCENES = [
+    ("starts, types and shuts down without a model", without_model, None, ()),
+    (
+        "answers, and goes on after crashes of the USB driver and the chat",
+        talking,
+        {"answer": LIST},
+        ("-device", "usb-kbd", "-device", "usb-mouse"),
+    ),
+    (
+        "goes on after a crash of the model in the middle of an answer",
+        crash_while_answering,
+        {"answer": ENDLESS, "endless": True, "effort": 1 << 15},
+        (),
+    ),
 ]
 
 
-def find_qemu() -> str:
-    qemu = os.environ.get("QEMU") or shutil.which("qemu-system-x86_64")
-    fallback = Path(r"C:\Program Files\qemu\qemu-system-x86_64.exe")
-    if qemu:
-        return qemu
-    if fallback.exists():
-        return str(fallback)
-    sys.exit("qemu-system-x86_64 not found.")
-
-
-def find_firmware() -> tuple[str, str | None]:
-    for code, variables in FIRMWARE:
-        if Path(code).exists() and (variables is None or Path(variables).exists()):
-            return code, variables
-    sys.exit("UEFI firmware (OVMF/edk2) for QEMU not found.")
-
-
-class Guest:
-    def __init__(self, workdir: Path):
-        code, variables = find_firmware()
-        flash = ["-drive", f"if=pflash,format=raw,readonly=on,file={code}"]
-        if variables:
-            vars_copy = workdir / "vars.fd"
-            shutil.copyfile(variables, vars_copy)
-            flash += ["-drive", f"if=pflash,format=raw,file={vars_copy}"]
-        self.output = ""
-        self.process = subprocess.Popen(
-            [
-                find_qemu(),
-                "-machine", "q35",
-                "-m", "512",
-                *flash,
-                "-drive", f"if=none,id=stick,format=raw,file=fat:rw:{DIST}",
-                "-device", "qemu-xhci",
-                "-device", "usb-storage,drive=stick,bootindex=0",
-                "-display", "none",
-                "-serial", "stdio",
-                "-monitor", "none",
-                "-no-reboot",
-            ],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-        )
-        threading.Thread(target=self._read, daemon=True).start()
-
-    def _read(self) -> None:
-        while chunk := self.process.stdout.read(1):
-            self.output += chunk.decode("latin-1")
-
-    def text(self) -> str:
-        return ANSI.sub("", self.output)
-
-    def expect(self, needle: str, timeout: float, start: int = 0) -> None:
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            text = self.text()[start:]
-            if "PANIC" in text.upper():
-                raise AssertionError("Guest panicked")
-            if needle in text:
-                return
-            if self.process.poll() is not None:
-                raise AssertionError(f"QEMU exited before {needle!r} appeared")
-            time.sleep(0.1)
-        raise AssertionError(f"Timeout: {needle!r} not seen")
-
-    def send(self, line: str) -> int:
-        start = len(self.text())
-        # QEMU on Windows drops "\r" on the serial port.
-        for char in line + "\n":
-            self.process.stdin.write(char.encode("ascii"))
-            self.process.stdin.flush()
-            time.sleep(0.03)
-        return start
-
-
 def run() -> None:
-    build()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        guest = Guest(Path(tmp))
-        try:
-            guest.expect("EvolOS 0.1", BOOT_TIMEOUT)
-            guest.expect("ai>", REPLY_TIMEOUT)
-
-            start = guest.send("info")
-            guest.expect("Memory", REPLY_TIMEOUT, start)
-            guest.expect("ai>", REPLY_TIMEOUT, start + len("ai>"))
-
-            start = guest.send("helx\x08p")
-            guest.expect("Commands", REPLY_TIMEOUT, start)
-
-            start = guest.send("Hello EvolOS")
-            guest.expect("No language model", REPLY_TIMEOUT, start)
-
-            guest.send("shutdown")
-            guest.process.wait(timeout=REPLY_TIMEOUT)
-        except (AssertionError, subprocess.TimeoutExpired) as error:
-            print(guest.text()[-4000:])
-            sys.exit(f"ERROR: {error}")
-        finally:
-            if guest.process.poll() is None:
-                guest.process.kill()
-                guest.process.wait()
-    print("OK: boot, prompt, commands, backspace and shutdown work.")
+        folder = Path(tmp)
+        for name, scene, chain, devices in SCENES:
+            model = None
+            if chain:
+                write_gguf(folder / "chain.gguf", **chain)
+                model = folder / "chain.nrm"
+                convert(folder / "chain.gguf", model)
+            build_system(folder / "stick", model)
+            image = folder / "stick.img"
+            write_image(folder / "stick", image)
+            guest = Guest(image, folder, devices=devices)
+            person = Person(guest, folder)
+            try:
+                scene(guest, person)
+            except Exception as error:
+                print(guest.output[-6000:])
+                if guest.process.poll() is None:
+                    guest.screenshot(folder / FAILED.name)
+                    shutil.copyfile(folder / FAILED.name, FAILED)
+                    print(f"The screen: {FAILED}")
+                sys.exit(f"ERROR: {name}: {error!r}")
+            finally:
+                guest.stop()
+            print(f"OK: {name}.", flush=True)
 
 
 if __name__ == "__main__":

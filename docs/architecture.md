@@ -1,0 +1,53 @@
+# How EvolOS works today
+
+This page describes what exists. Where we want to go is in the [plan](plan.md), and why we chose this way is in the [decisions](adr/).
+
+## Parts
+
+```text
+                    manager         starts all cells, hands out rights
+                       |
+    ps2 ----+          |
+            +---- display ---- chat ---- model
+    usb ----+
+  ------------------------------------------------
+                     kernel         separates the cells, passes messages
+```
+
+| Part | Task | Rights |
+|---|---|---|
+| [`boot`](../boot) | Loads everything from the stick through the firmware, then takes over the PC. Contains the code for the x86-64 processor | Kernel |
+| [`kernel`](../kernel) | Memory, threads, channels and rights. Knows no hardware and also runs in tests on your PC | Kernel |
+| [`manager`](../cells/manager) | Starts the other cells, connects them and starts them again when they crash | All that the kernel can give |
+| [`display`](../cells/display) | Draws the window and the mouse pointer, turns input into keys and clicks | Screen |
+| [`ps2`](../cells/ps2) | Driver for old keyboards and most built-in ones | Keyboard ports |
+| [`usb`](../cells/usb) | Driver for USB keyboards, mice and hubs | USB controllers, device memory |
+| [`chat`](../cells/chat) | The window you see: conversation and overview of the cells | See and end cells, switch off |
+| [`model`](../cells/model) | Runs the language model on the processor | Read the model file |
+
+Which cell gets which rights is written in one place, [`manifest.rs`](../cells/manager/src/manifest.rs). The overview in EvolOS shows the same list.
+
+## Cells
+
+A cell is a program with its own memory. It reaches everything else through **handles**: numbers that stand for a kernel object, such as a channel or a piece of memory, together with rights. A cell can pass a handle on with the same or fewer rights, never with more. There are no user names, no global paths and no way to ask for something by name. What a cell holds no handle for does not exist for it.
+
+- The kernel calls are all in [`kernel-api`](../kernel-api/src/lib.rs). None of them knows files, keys or pictures.
+- Messages between cells are Rust enums in [`protocol`](../cells/protocol/src/lib.rs). A cell must expect any message, also a wrong one.
+- If a cell crashes, the manager starts it again and waits longer each time, up to five minutes. After six crashes in a row the overview shows it as failed. Without the display or the chat nobody can use the PC, so then EvolOS stops with a message.
+- The model cell outlives a crash of the chat, so the conversation comes back.
+- The model ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions.
+- The USB driver starts a device, a hub or a whole controller again when it makes trouble. After six times in a row it ignores the device until you plug it in again.
+
+[`probe`](../cells/probe) is a cell that tries to break out. The [tests](testing.md) run it on every change.
+
+## Known limits
+
+EvolOS is a prototype. Please do not protect real data with it.
+
+- **USB driver:** Devices write into memory on their own. EvolOS does not use the IOMMU yet, so a USB driver that was taken over could reach all memory.
+- **Taking rights back** is only possible by ending the cell.
+- **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
+- **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.
+- **USB:** Only devices that work with USB 2 speeds, and hubs up to five levels deep. The driver asks the controller regularly instead of waiting for an interrupt.
+- **Processors:** x86-64 with a constant clock. Not with 57 bit addresses.
+- **Nothing is saved.** There is no storage driver, so the conversation is gone after switching off.

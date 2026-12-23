@@ -1,24 +1,33 @@
 # Start EvolOS from a USB stick
 
-Version 0.1 is a preview: it starts, shows the detected hardware and accepts commands at the `ai>` prompt. There is no language model, installer or networking yet. EvolOS does not write to your disks.
+Version 0.2 starts into a chat with a language model that runs on your PC. Your disks stay untouched, and the conversation ends when you switch off.
 
 ## What you need
 
-- A PC or Intel Mac with 64-bit UEFI (not legacy BIOS only, not ARM)
+- A PC or Intel Mac with 64-bit UEFI (not legacy BIOS only, not ARM) and 4 GB of memory
+- A keyboard. A mouse helps but is not needed
 - A USB stick; **formatting deletes everything on it**
 
 ## Prepare the stick (Windows)
 
-1. Build EvolOS: `python tools\build.py`
+1. Get the language model once, then build EvolOS. [Test EvolOS locally](testing.md#what-you-need) lists what you need.
+
+   ```text
+   python tools\model.py
+   python tools\build.py
+   ```
+
 2. Plug in the stick and check its drive letter carefully.
 3. In File Explorer, right-click the stick → **Format** → file system **FAT32** → **Start**.
    If FAT32 is not offered, use a stick of 32 GB or less.
-4. Copy the `EFI` folder from `dist` to the stick.
+4. Copy the folders `EFI` and `EVOLOS` from `dist` to the stick.
 
-The stick must then contain exactly this path:
+The stick must then contain these paths, among others:
 
 ```text
 EFI\BOOT\BOOTX64.EFI
+EVOLOS\MANAGER.ELF
+EVOLOS\MODEL.NRM
 ```
 
 You do not need a tool such as Rufus.
@@ -30,7 +39,7 @@ You do not need a tool such as Rufus.
 3. Temporarily turn off **Secure Boot** in the BIOS, because EvolOS is not signed. Turn it back on afterwards.
 4. Select the entry with **UEFI** and the name of the stick.
 
-Type `shutdown` to turn off the PC. Without the stick, it starts as usual again.
+Loading the model can take a minute on a slow stick. Select **Shut down** at the top right, or type `shut down`, to turn off the PC. Without the stick, it starts as usual again.
 
 ## If it does not work
 
@@ -39,7 +48,8 @@ Type `shutdown` to turn off the PC. Without the stick, it starts as usual again.
 | The stick is missing from the boot menu | Not FAT32, wrong path, or only legacy mode is active |
 | A message about security or signatures | Secure Boot is still on |
 | The keyboard does not respond | Try another USB port or a wired keyboard; Bluetooth does not work |
-| Some keys produce the wrong character | The firmware usually uses the US keyboard layout |
+| Some keys produce the wrong character | Select **Keyboard** at the top right, or type `switch keyboard to German` |
+| Text on a black screen and nothing else | Please open an issue with a photo of it |
 
 ## Test without a stick
 

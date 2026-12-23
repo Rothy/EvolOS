@@ -1,188 +1,343 @@
+//! Boot loader and kernel in one file. While the firmware is still there, it
+//! loads everything from the stick. Then it takes over the PC and starts the
+//! first cell.
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
-use alloc::string::String;
-use core::arch::x86_64::__cpuid;
-use uefi::boot::{self, MemoryType, OpenProtocolAttributes, OpenProtocolParams, SearchType};
-use uefi::mem::memory_map::MemoryMap;
-use uefi::prelude::*;
-use uefi::proto::console::gop::GraphicsOutput;
-use uefi::proto::console::text::{Color, Key};
-use uefi::proto::network::snp::SimpleNetwork;
-use uefi::runtime::{self, ResetType, VariableVendor};
-use uefi::{print, println, system, Identify};
+mod acpi;
+mod apic;
+mod console;
+mod cpu;
+mod heap;
+mod machine;
 
-const MAX_INPUT: usize = 200;
+use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
+use core::{
+    arch::x86_64::__cpuid,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
+use evolos_api::{PAGE, PowerAction, first};
+use evolos_kernel::{
+    Caching, Extent, Kernel, Memory,
+    frames::{Frames, LARGE_PAGE},
+    paging::{self, NOT_EXECUTABLE, WRITABLE},
+};
+use uefi::{
+    boot::{self, AllocateType, MemoryType},
+    mem::memory_map::{MemoryMap, MemoryMapOwned},
+    prelude::*,
+    proto::{
+        console::gop::{GraphicsOutput, PixelFormat},
+        media::file::{Directory, File, FileAttribute, FileInfo, FileMode, RegularFile},
+    },
+    runtime::{self, ResetType, VariableVendor},
+    system,
+    table::cfg::ConfigTableEntry,
+};
+
+use console::{Screen, println};
+use machine::{Processor, X86};
+
+const HEAP_BYTES: usize = 64 << 20;
+const READ_BYTES: usize = 4 << 20;
+const FIRST_CELL_MEMORY: u64 = 64 << 20;
+const FIRST_CELL: &str = "MANAGER.ELF";
+/// The kernel map uses one entry of the first level.
+const MAP_END: u64 = 1 << 39;
+/// Interrupt controllers and firmware memory lie between here and 4 GB.
+const UNCACHED: (u64, u64) = (0xFE00_0000, 1 << 32);
+
+struct Module {
+    name: String,
+    address: u64,
+    bytes: u64,
+}
 
 #[entry]
 fn main() -> Status {
+    let Ok(memory) = boot::allocate_pages(
+        AllocateType::AnyPages,
+        MemoryType::LOADER_DATA,
+        HEAP_BYTES / PAGE as usize,
+    ) else {
+        return Status::OUT_OF_RESOURCES;
+    };
+    // SAFETY: The memory was just reserved and is never given back.
+    unsafe { heap::init(memory, HEAP_BYTES) }
     // Otherwise the firmware restarts the PC after five minutes.
     let _ = boot::set_watchdog_timer(0, 0x10000, None);
-    system::with_stdin(|stdin| {
-        let _ = stdin.reset(false);
-    });
-    system::with_stdout(|stdout| {
-        let _ = stdout.clear();
-        let _ = stdout.enable_cursor(true);
-    });
 
-    color(Color::LightCyan);
+    let screen = choose_screen();
+    console::init(screen);
     println!("EvolOS {}", env!("CARGO_PKG_VERSION"));
-    color(Color::LightGray);
-    println!("Preview running from a USB stick. Nothing is written to your disks.");
-    println!();
-    show_info();
-    println!();
-    println!("Type 'help' and press Enter.");
-
-    loop {
-        println!();
-        color(Color::LightGreen);
-        print!("ai> ");
-        color(Color::White);
-        let input = read_line();
-        color(Color::LightGray);
-        run_command(input.trim());
+    if let Some(feature) = cpu::missing_feature() {
+        panic!("this processor lacks {feature}");
     }
-}
+    apic::detect();
+    apic::align_clock();
+    apic::calibrate_clock(|| boot::stall(Duration::from_millis(10)));
 
-fn run_command(input: &str) {
-    match input.to_ascii_lowercase().as_str() {
-        "" => {}
-        "help" | "?" => {
-            println!("Commands:");
-            println!("  info      Show hardware");
-            println!("  clear     Clear the screen");
-            println!("  reboot    Restart the PC");
-            println!("  shutdown  Turn off the PC");
-        }
-        "info" => show_info(),
-        "clear" => system::with_stdout(|stdout| {
-            let _ = stdout.clear();
-        }),
-        "reboot" => runtime::reset(ResetType::COLD, Status::SUCCESS, None),
-        "shutdown" | "exit" => runtime::reset(ResetType::SHUTDOWN, Status::SUCCESS, None),
-        _ => {
-            println!("No language model connected yet. That will come in a later version.");
-            println!("Type 'help' to see what already works.");
-        }
-    }
-}
-
-fn read_line() -> String {
-    let mut line = String::new();
-    loop {
-        match read_key() {
-            Some(Key::Printable(key)) => match char::from(key) {
-                '\r' | '\n' => {
-                    println!();
-                    return line;
-                }
-                '\u{8}' | '\u{7f}' => {
-                    if line.pop().is_some() {
-                        print!("\u{8} \u{8}");
-                    }
-                }
-                c if !c.is_control() && line.chars().count() < MAX_INPUT => {
-                    line.push(c);
-                    print!("{c}");
-                }
-                _ => {}
-            },
-            Some(Key::Special(_)) => {}
-            None => boot::stall(core::time::Duration::from_millis(10)),
-        }
-    }
-}
-
-fn read_key() -> Option<Key> {
-    system::with_stdin(|stdin| stdin.read_key().ok().flatten())
-}
-
-fn color(foreground: Color) {
-    system::with_stdout(|stdout| {
-        let _ = stdout.set_color(foreground, Color::Black);
+    let (modules, missing) = load_modules();
+    let controllers = find_acpi().map_or_else(Default::default, |root| {
+        // SAFETY: The address comes from the firmware.
+        unsafe { acpi::controllers(root) }
     });
-}
-
-fn show_info() {
-    println!("Processor:    {}", cpu_name().trim());
-    match memory_mib() {
-        Some(mib) => println!("Memory:       {mib} MB"),
-        None => println!("Memory:       unknown"),
-    }
-    match resolution() {
-        Some((width, height)) => println!("Display:      {width} x {height}"),
-        None => println!("Display:      text output only"),
-    }
-    println!(
-        "Firmware:     {} (UEFI {})",
-        system::firmware_vendor(),
-        system::uefi_revision()
-    );
-    println!("Secure Boot:  {}", secure_boot());
-    match network_cards() {
-        0 => println!("Network:      not started by the firmware"),
-        count => {
-            println!("Network:      {count} interface(s) provided by the firmware")
+    let own = apic::own_id();
+    let mut processors = vec![own];
+    for &id in &controllers.processors {
+        // Some firmware lists a processor twice.
+        if id < 255 && !processors.contains(&id) {
+            processors.push(id);
         }
     }
+
+    let info = module(
+        "boot info",
+        boot_info(screen, processors.len(), &modules, &missing).as_bytes(),
+    );
+    let wake_page = boot::allocate_pages(
+        AllocateType::MaxAddress(0x9_F000),
+        MemoryType::LOADER_CODE,
+        1,
+    )
+    .ok()
+    .map(|page| page.as_ptr() as u64);
+
+    // SAFETY: Nothing of the firmware is used after this, except its runtime
+    // services for switching off.
+    let map = unsafe { boot::exit_boot_services(None) };
+    // SAFETY: The firmware no longer owns the hardware.
+    unsafe {
+        take_over(
+            &map,
+            screen,
+            modules,
+            info,
+            &controllers.devices,
+            processors,
+            wake_page,
+        )
+    }
 }
 
-fn cpu_name() -> String {
-    #[allow(unused_unsafe)]
-    let cpuid = |leaf| unsafe { __cpuid(leaf) };
-    if cpuid(0x8000_0000).eax < 0x8000_0004 {
-        return String::from("unknown");
+// While the firmware is there
+
+fn choose_screen() -> Option<Screen> {
+    let handle = boot::get_handle_for_protocol::<GraphicsOutput>().ok()?;
+    let mut output = boot::open_protocol_exclusive::<GraphicsOutput>(handle).ok()?;
+    let usable = |format| matches!(format, PixelFormat::Rgb | PixelFormat::Bgr);
+    let best = output
+        .modes()
+        .filter(|mode| usable(mode.info().pixel_format()))
+        .filter(|mode| {
+            let (width, height) = mode.info().resolution();
+            width <= 1920 && height <= 1200
+        })
+        .max_by_key(|mode| {
+            let (width, height) = mode.info().resolution();
+            ((width, height) == (1920, 1080), width * height)
+        });
+    if let Some(best) = best {
+        let _ = output.set_mode(&best);
     }
-    let mut name = String::new();
-    for leaf in 0x8000_0002..=0x8000_0004u32 {
-        let part = cpuid(leaf);
-        for register in [part.eax, part.ebx, part.ecx, part.edx] {
-            for byte in register.to_le_bytes() {
-                if byte != 0 {
-                    name.push(char::from(byte));
-                }
+    let info = output.current_mode_info();
+    if !usable(info.pixel_format()) {
+        return None;
+    }
+    let (width, height) = info.resolution();
+    Some(Screen {
+        address: output.frame_buffer().as_mut_ptr() as u64,
+        width,
+        height,
+        stride: info.stride(),
+        blue_first: info.pixel_format() == PixelFormat::Bgr,
+    })
+}
+
+/// Page aligned memory that survives the firmware. The rest of the last page
+/// is zero, because cells see whole pages.
+fn reserve(bytes: u64) -> Option<&'static mut [u8]> {
+    let pages = bytes.div_ceil(PAGE);
+    let spare = if bytes >= LARGE_PAGE { LARGE_PAGE } else { 0 };
+    let start = boot::allocate_pages(
+        AllocateType::AnyPages,
+        MemoryType::LOADER_DATA,
+        (pages + spare / PAGE) as usize,
+    )
+    .ok()?
+    .as_ptr() as u64;
+    let start = if spare > 0 {
+        start.next_multiple_of(LARGE_PAGE)
+    } else {
+        start
+    };
+    // SAFETY: The memory was just reserved and is never given back.
+    unsafe {
+        let last = (start + (pages - 1) * PAGE) as *mut u8;
+        last.write_bytes(0, PAGE as usize);
+        Some(core::slice::from_raw_parts_mut(
+            start as *mut u8,
+            bytes as usize,
+        ))
+    }
+}
+
+fn module(name: &str, content: &[u8]) -> Module {
+    let memory = reserve(content.len() as u64).expect("not enough memory");
+    memory.copy_from_slice(content);
+    Module {
+        name: name.into(),
+        address: memory.as_ptr() as u64,
+        bytes: content.len() as u64,
+    }
+}
+
+/// Returns what could be loaded, and for the rest its name with the reason.
+fn load_modules() -> (Vec<Module>, Vec<String>) {
+    let mut folder = open_folder().expect("folder EVOLOS not found on the stick");
+    let mut files: Vec<Box<FileInfo>> = Vec::new();
+    while let Ok(Some(file)) = folder.read_entry_boxed() {
+        if file.is_regular_file() && file.file_size() > 0 {
+            files.push(file);
+        }
+    }
+    // A model can fill all of the memory, so the cells come first.
+    files.sort_by_key(|file| file.file_size());
+    let mut modules = Vec::new();
+    let mut missing = Vec::new();
+    for info in files {
+        let name = format!("{}", info.file_name()).to_ascii_uppercase();
+        println!("load {name}, {} KB", info.file_size().div_ceil(1024));
+        match load_module(&mut folder, &info, &name) {
+            Ok(module) => modules.push(module),
+            Err(reason) => {
+                println!("{name}: {reason}");
+                missing.push(format!("{name} {reason}"));
             }
         }
     }
-    name
+    (modules, missing)
 }
 
-fn memory_mib() -> Option<u64> {
-    let map = boot::memory_map(MemoryType::LOADER_DATA).ok()?;
+fn load_module(folder: &mut Directory, info: &FileInfo, name: &str) -> Result<Module, String> {
+    let file = folder
+        .open(info.file_name(), FileMode::Read, FileAttribute::empty())
+        .ok()
+        .and_then(|file| file.into_regular_file())
+        .ok_or("cannot be opened")?;
+    let bytes = info.file_size();
+    let memory = reserve(bytes).ok_or("does not fit into the memory")?;
+    read_file(file, name, memory)?;
+    Ok(Module {
+        name: name.into(),
+        address: memory.as_ptr() as u64,
+        bytes,
+    })
+}
+
+fn open_folder() -> Option<Directory> {
+    let mut volume = boot::get_image_file_system(boot::image_handle()).ok()?;
+    let mut root = volume.open_volume().ok()?;
+    root.open(cstr16!("EVOLOS"), FileMode::Read, FileAttribute::empty())
+        .ok()?
+        .into_directory()
+}
+
+fn read_file(mut file: RegularFile, name: &str, memory: &mut [u8]) -> Result<(), String> {
+    let total = memory.len();
+    let mut done = 0;
+    while done < total {
+        let end = total.min(done + READ_BYTES);
+        match file.read(&mut memory[done..end]) {
+            Ok(bytes) if bytes > 0 => done += bytes,
+            _ => return Err(format!("cannot be read after {done} of {total} bytes")),
+        }
+        console::status(format_args!(
+            "{name}: {} %",
+            done as u64 * 100 / total as u64
+        ));
+    }
+    console::status(format_args!(""));
+    Ok(())
+}
+
+fn find_acpi() -> Option<u64> {
+    system::with_config_table(|tables| {
+        tables
+            .iter()
+            .find(|table| table.guid == ConfigTableEntry::ACPI2_GUID)
+            .map(|table| table.address as u64)
+    })
+}
+
+/// The first cell reads this text, see `evolos_api::first`.
+fn boot_info(
+    screen: Option<Screen>,
+    processors: usize,
+    modules: &[Module],
+    missing: &[String],
+) -> String {
+    let mut text = format!(
+        "version {}\ncpu {}\ncores {processors}\nmemory {}\nfirmware {} (UEFI {})\nsecure-boot {}\n",
+        env!("CARGO_PKG_VERSION"),
+        cpu_name().trim(),
+        memory_bytes(),
+        system::firmware_vendor(),
+        system::uefi_revision(),
+        secure_boot(),
+    );
+    if let Some(screen) = screen {
+        let order = if screen.blue_first { "bgr" } else { "rgb" };
+        text += &format!(
+            "screen {} {} {} {} {order}\n",
+            screen.address, screen.width, screen.height, screen.stride
+        );
+    }
+    for module in modules {
+        text += &format!("module {}\n", module.name);
+    }
+    for file in missing {
+        text += &format!("missing {file}\n");
+    }
+    text
+}
+
+fn cpu_name() -> String {
+    if __cpuid(0x8000_0000).eax < 0x8000_0004 {
+        return String::from("unknown");
+    }
+    (0x8000_0002..=0x8000_0004)
+        .map(__cpuid)
+        .flat_map(|part| [part.eax, part.ebx, part.ecx, part.edx])
+        .flat_map(u32::to_le_bytes)
+        .filter(|&byte| byte != 0)
+        .map(char::from)
+        .collect()
+}
+
+fn memory_bytes() -> u64 {
+    let Ok(map) = boot::memory_map(MemoryType::LOADER_DATA) else {
+        return 0;
+    };
     let pages: u64 = map
         .entries()
-        .filter(|entry| {
-            !matches!(
-                entry.ty,
-                MemoryType::RESERVED
-                    | MemoryType::UNUSABLE
-                    | MemoryType::MMIO
-                    | MemoryType::MMIO_PORT_SPACE
-            )
-        })
+        .filter(|entry| is_memory(entry.ty))
         .map(|entry| entry.page_count)
         .sum();
-    Some(pages * 4096 / (1024 * 1024))
+    pages * PAGE
 }
 
-fn resolution() -> Option<(usize, usize)> {
-    let handle = boot::get_handle_for_protocol::<GraphicsOutput>().ok()?;
-    let params = OpenProtocolParams {
-        handle,
-        agent: boot::image_handle(),
-        controller: None,
-    };
-    // SAFETY: Read-only access. Opening it exclusively would take the screen
-    // away from the text console on some firmware.
-    let gop = unsafe {
-        boot::open_protocol::<GraphicsOutput>(params, OpenProtocolAttributes::GetProtocol)
-    }
-    .ok()?;
-    Some(gop.current_mode_info().resolution())
+fn is_memory(kind: MemoryType) -> bool {
+    !matches!(
+        kind,
+        MemoryType::RESERVED
+            | MemoryType::UNUSABLE
+            | MemoryType::MMIO
+            | MemoryType::MMIO_PORT_SPACE
+    )
 }
 
 fn secure_boot() -> &'static str {
@@ -198,8 +353,259 @@ fn secure_boot() -> &'static str {
     }
 }
 
-fn network_cards() -> usize {
-    boot::locate_handle_buffer(SearchType::ByProtocol(&SimpleNetwork::GUID))
-        .map(|handles| handles.len())
+// After the firmware
+
+/// # Safety
+/// Runs once, after the firmware has given up the hardware.
+unsafe fn take_over(
+    map: &MemoryMapOwned,
+    screen: Option<Screen>,
+    modules: Vec<Module>,
+    info: Module,
+    device_controllers: &[u64],
+    processors: Vec<u32>,
+    wake_page: Option<u64>,
+) -> ! {
+    let ranges = |wanted: fn(MemoryType) -> bool| -> Vec<(u64, u64)> {
+        map.entries()
+            .filter(|entry| wanted(entry.ty))
+            .map(|entry| (entry.phys_start, entry.phys_start + entry.page_count * PAGE))
+            .collect()
+    };
+    let free: Vec<(u64, u64)> = ranges(|kind| kind == MemoryType::CONVENTIONAL)
+        .into_iter()
+        .map(|(start, end)| (start.max(1 << 20), end.min(MAP_END)))
+        .filter(|(start, end)| start < end)
+        .collect();
+    let memory = ranges(is_memory);
+    // Cells can still use a screen that lies higher.
+    let screen = screen.filter(|screen| screen.address + screen.bytes() <= MAP_END);
+    if screen.is_none() {
+        console::forget_screen();
+    }
+
+    let mut frames = Frames::new(free.iter().map(|&(_, end)| end).max().unwrap_or(0));
+    for &(start, end) in &free {
+        frames.release(Extent {
+            address: start,
+            bytes: end - start,
+        });
+    }
+
+    // SAFETY: The frames are free and visible, as the firmware mapped all
+    // memory at its own address and that mapping is still active.
+    unsafe {
+        let root = kernel_map(&mut frames, &free, &memory, screen);
+        let interrupts = new_page(&mut frames);
+        cpu::write_interrupt_table(interrupts);
+        let processors: Vec<Processor> = processors
+            .into_iter()
+            .enumerate()
+            .map(|(cpu, id)| {
+                let pages = frames
+                    .allocate_for_device(cpu::CPU_PAGES * PAGE)
+                    .expect("not enough memory")
+                    .address;
+                (pages as *mut u8).write_bytes(0, (cpu::CPU_PAGES * PAGE) as usize);
+                cpu::prepare(pages, cpu, root, machine::enter);
+                Processor { id, pages }
+            })
+            .collect();
+        for processor in &processors {
+            entry_map(&mut frames, interrupts, processor.pages);
+        }
+
+        cpu::activate(processors[0].pages, interrupts, root);
+        apic::mask_old_controller();
+        for &address in device_controllers {
+            apic::mask_devices(address);
+        }
+        apic::activate();
+
+        let mut reserved = vec![(apic::registers(), apic::registers() + PAGE)];
+        reserved.extend(
+            device_controllers
+                .iter()
+                .map(|&start| (start, start + PAGE)),
+        );
+        let count = processors.len();
+        let x86 = X86 {
+            frames,
+            processors,
+            memory,
+            reserved,
+            physical_end: 1 << (__cpuid(0x8000_0008).eax & 0xFF).min(52),
+        };
+        machine::run(Kernel::new(x86, count), |kernel| {
+            if let Some(page) = wake_page {
+                wake_processors(&kernel.machine.processors, page, interrupts, root);
+            }
+            start_first_cell(kernel, modules, info);
+        })
+    }
+}
+
+/// # Safety
+/// Free memory must be visible at its own address.
+unsafe fn new_page(frames: &mut Frames) -> u64 {
+    // The other processors start with 32 bits, so their table must lie low.
+    let page = frames
+        .allocate_for_device(PAGE)
+        .expect("not enough memory")
+        .address;
+    // SAFETY: Guaranteed by the caller.
+    unsafe { (page as *mut u8).write_bytes(0, PAGE as usize) }
+    page
+}
+
+/// Shows the kernel everything at its own address. What cells can write to is
+/// never executable.
+///
+/// # Safety
+/// As for [`new_page`].
+unsafe fn kernel_map(
+    frames: &mut Frames,
+    free: &[(u64, u64)],
+    memory: &[(u64, u64)],
+    screen: Option<Screen>,
+) -> u64 {
+    let screen = screen.map_or((0, 0), |screen| {
+        (screen.address, screen.address + screen.bytes())
+    });
+    let end = memory
+        .iter()
+        .chain([&screen, &UNCACHED])
+        .map(|&(_, end)| end)
+        .max()
         .unwrap_or(0)
+        .min(MAP_END);
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let root = new_page(frames);
+        for page in (0..end).step_by(LARGE_PAGE as usize) {
+            let page_end = page + LARGE_PAGE;
+            let overlaps = |(start, end): (u64, u64)| page < end && start < page_end;
+            let mut flags = WRITABLE;
+            if free
+                .iter()
+                .any(|&(start, end)| start <= page && page_end <= end)
+            {
+                flags |= NOT_EXECUTABLE;
+            }
+            if overlaps(screen) {
+                flags |= paging::cache_flags(Caching::WriteCombining);
+            } else if overlaps(UNCACHED) {
+                flags |= paging::cache_flags(Caching::Device);
+            }
+            paging::map(root, page, page, LARGE_PAGE, flags, &mut || {
+                new_page(frames)
+            });
+        }
+        root
+    }
+}
+
+/// The part of the kernel that is visible while a cell runs: only what this
+/// processor needs before it can switch to the page table of the kernel.
+///
+/// # Safety
+/// As for [`new_page`].
+unsafe fn entry_map(frames: &mut Frames, interrupts: u64, pages: u64) {
+    let (code, code_end) = cpu::entry_code();
+    assert!(code_end < MAP_END, "the kernel was loaded too high");
+    // SAFETY: Guaranteed by the caller.
+    unsafe {
+        let root = cpu::cell_root(pages);
+        let mut map = |address, bytes, flags| {
+            paging::map(root, address, address, bytes, flags, &mut || {
+                new_page(frames)
+            });
+        };
+        map(code, code_end - code, 0);
+        map(interrupts, PAGE, NOT_EXECUTABLE);
+        let bytes = cpu::VISIBLE_PAGES * PAGE;
+        map(pages, bytes, WRITABLE | NOT_EXECUTABLE);
+    }
+}
+
+static AWAKE: AtomicUsize = AtomicUsize::new(0);
+static INTERRUPTS: AtomicUsize = AtomicUsize::new(0);
+static ROOT: AtomicUsize = AtomicUsize::new(0);
+
+/// # Safety
+/// `page` must be a reserved page below 1 MB.
+unsafe fn wake_processors(processors: &[Processor], page: u64, interrupts: u64, root: u64) {
+    unsafe extern "C" {
+        static evolos_wake_start: u8;
+        static evolos_wake_long: u8;
+        static evolos_wake_end: u8;
+    }
+    INTERRUPTS.store(interrupts as usize, Ordering::Relaxed);
+    ROOT.store(root as usize, Ordering::Relaxed);
+    for (cpu, processor) in processors.iter().enumerate().skip(1) {
+        // SAFETY: The layout is described in `entry.s`. The previous processor
+        // no longer uses the page.
+        unsafe {
+            let code = &raw const evolos_wake_start;
+            let code_bytes = (&raw const evolos_wake_end).offset_from_unsigned(code);
+            let long = (&raw const evolos_wake_long).offset_from_unsigned(code) as u64;
+            (page as *mut u8).copy_from_nonoverlapping(code, code_bytes);
+            let write = |offset: u64, value: u64| ((page + offset) as *mut u64).write(value);
+            write(0xC00, root);
+            write(0xC10, 23 | (page + 0xC50) << 16);
+            write(0xC20, (page + long) | (8 << 32));
+            write(0xC30, cpu::stack_end(processor.pages));
+            write(0xC38, cpu as u64);
+            write(0xC40, processor.pages);
+            write(0xC48, processor_main as *const () as u64);
+            write(0xC50, 0);
+            write(0xC58, 0x00AF_9B00_0000_FFFF);
+            write(0xC60, 0x00CF_9300_0000_FFFF);
+        }
+        let started = apic::start(processor.id, page, || AWAKE.load(Ordering::Acquire) == cpu);
+        if !started {
+            println!("processor {} does not start", processor.id);
+            // It could still wake up and read what is meant for the next one.
+            return;
+        }
+    }
+}
+
+extern "sysv64" fn processor_main(cpu: usize, pages: u64) -> ! {
+    let interrupts = INTERRUPTS.load(Ordering::Relaxed) as u64;
+    let root = ROOT.load(Ordering::Relaxed) as u64;
+    // SAFETY: `take_over` prepared all of it for this processor.
+    unsafe { cpu::activate(pages, interrupts, root) }
+    apic::align_clock();
+    apic::activate();
+    AWAKE.store(cpu, Ordering::Release);
+    machine::join(cpu)
+}
+
+fn start_first_cell(kernel: &mut Kernel<X86>, modules: Vec<Module>, info: Module) {
+    let memory = |module: &Module| Memory::fixed(module.address, module.bytes, Caching::Normal);
+    let program = modules
+        .iter()
+        .find(|module| module.name == FIRST_CELL)
+        .unwrap_or_else(|| panic!("{FIRST_CELL} is missing on the stick"));
+    let program = memory(program);
+    const { assert!(first::MODULES == first::BOOT_INFO + 1) }
+    let handles = [&info].into_iter().chain(&modules).map(memory).collect();
+    kernel
+        .start("manager", program, FIRST_CELL_MEMORY, handles)
+        .unwrap_or_else(|_| panic!("{FIRST_CELL} is not a valid program"));
+}
+
+fn power(action: PowerAction) {
+    let kind = match action {
+        PowerAction::Shutdown => {
+            // Ports of the virtual machines QEMU and Bochs, harmless elsewhere.
+            if __cpuid(1).ecx >> 31 & 1 != 0 {
+                cpu::port_write(0x604, 2, 0x2000);
+            }
+            ResetType::SHUTDOWN
+        }
+        PowerAction::Reboot => ResetType::COLD,
+    };
+    runtime::reset(kind, Status::SUCCESS, None)
 }

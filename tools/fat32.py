@@ -1,0 +1,122 @@
+"""Writes a folder into a FAT32 disk image with one partition.
+
+QEMU can present a folder as a disk by itself, but only up to about 500 MB.
+That is too small for a language model.
+"""
+
+import struct
+import sys
+from pathlib import Path
+
+SECTOR = 512
+CLUSTER_SECTORS = 8
+CLUSTER = SECTOR * CLUSTER_SECTORS
+RESERVED = 32
+PARTITION_START = 2048
+MIN_CLUSTERS = 66000
+END_OF_CHAIN = 0x0FFFFFFF
+
+
+def short_name(name: str) -> bytes:
+    stem, _, extension = name.upper().partition(".")
+    if not 1 <= len(stem) <= 8 or len(extension) > 3 or "." in extension:
+        raise ValueError(f"{name!r} is not an 8.3 file name")
+    return stem.ljust(8).encode("ascii") + extension.ljust(3).encode("ascii")
+
+
+def entry(name: bytes, attributes: int, cluster: int, size: int) -> bytes:
+    date = (2026 - 1980) << 9 | 1 << 5 | 1
+    return struct.pack(
+        "<11sBBBHHHHHHHI",
+        name, attributes, 0, 0, 0, date, date, cluster >> 16, 0, date, cluster & 0xFFFF, size,
+    )
+
+
+class Image:
+    def __init__(self) -> None:
+        self.fat = [0x0FFFFFF8, END_OF_CHAIN]
+        self.content: list[tuple[int, Path | bytes]] = []
+
+    def allocate(self, size: int) -> int:
+        count = max(1, -(-size // CLUSTER))
+        first = len(self.fat)
+        self.fat += range(first + 1, first + count)
+        self.fat.append(END_OF_CHAIN)
+        return first
+
+    def add_folder(self, folder: Path, parent: int, own: int | None = None) -> int:
+        children = sorted(child for child in folder.iterdir() if not child.name.startswith("."))
+        own = own or self.allocate((len(children) + 2) * 32)
+        listing = b""
+        if parent >= 0:
+            listing += entry(b".          ", 0x10, own, 0) + entry(b"..         ", 0x10, parent, 0)
+        for child in children:
+            if child.is_dir():
+                # Folders directly below the root refer to it as cluster 0.
+                cluster = self.add_folder(child, 0 if parent < 0 else own)
+                listing += entry(short_name(child.name), 0x10, cluster, 0)
+            else:
+                size = child.stat().st_size
+                if size >= 1 << 32:
+                    raise ValueError(f"{child.name} is too large. FAT32 takes files below 4 GB.")
+                cluster = self.allocate(size) if size else 0
+                listing += entry(short_name(child.name), 0x20, cluster, size)
+                self.content.append((cluster, child))
+        self.content.append((own, listing))
+        return own
+
+
+def write_image(folder: Path, target: Path) -> None:
+    image = Image()
+    root = image.allocate((len(list(folder.iterdir())) + 2) * 32)
+    image.add_folder(folder, -1, root)
+
+    clusters = max(MIN_CLUSTERS, len(image.fat) + 1024)
+    fat_sectors = -(-(clusters + 2) * 4 // SECTOR)
+    data_start = RESERVED + 2 * fat_sectors
+    total = data_start + clusters * CLUSTER_SECTORS
+
+    boot = struct.pack(
+        "<3s8sHBHBHHBHHHIIIHHIHH12sBBBI11s8s",
+        b"\xeb\x58\x90", b"EVOLOS  ", SECTOR, CLUSTER_SECTORS, RESERVED, 2, 0, 0, 0xF8, 0, 63, 255,
+        PARTITION_START, total, fat_sectors, 0, 0, root, 1, 6, b"", 0x80, 0, 0x29,
+        0x45564F4C, b"EVOLOS     ", b"FAT32   ",
+    ).ljust(510, b"\0") + b"\x55\xaa"
+    info = (
+        struct.pack("<I480sIII12s", 0x41615252, b"", 0x61417272, 0xFFFFFFFF, 0xFFFFFFFF, b"")
+        + struct.pack("<I", 0xAA550000)
+    )
+    partition = struct.pack(
+        "<B3sB3sII", 0x80, b"\xfe\xff\xff", 0x0C, b"\xfe\xff\xff", PARTITION_START, total
+    )
+    fat = struct.pack(f"<{len(image.fat)}I", *image.fat)
+
+    with target.open("wb") as out:
+        out.truncate((PARTITION_START + total) * SECTOR)
+        out.seek(446)
+        out.write(partition)
+        out.seek(510)
+        out.write(b"\x55\xaa")
+        base = PARTITION_START * SECTOR
+        for copy in (0, 6):
+            out.seek(base + copy * SECTOR)
+            out.write(boot + info)
+        for copy in range(2):
+            out.seek(base + (RESERVED + copy * fat_sectors) * SECTOR)
+            out.write(fat)
+        for cluster, content in image.content:
+            if not cluster:
+                continue
+            out.seek(base + data_start * SECTOR + (cluster - 2) * CLUSTER)
+            if isinstance(content, bytes):
+                out.write(content)
+            else:
+                with content.open("rb") as source:
+                    while chunk := source.read(1 << 22):
+                        out.write(chunk)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("Usage: python tools/fat32.py FOLDER IMAGE")
+    write_image(Path(sys.argv[1]), Path(sys.argv[2]))

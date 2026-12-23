@@ -2,7 +2,7 @@
 
 > **Status:** Early prototype. Version 0.1 boots in QEMU via UEFI from a virtual USB stick to the `ai>` prompt, still without its own kernel, language model, network or installer. Everything else in this document is vision and architecture draft. No hardware support has been verified.
 >
-> **Short version:** [README.md](../README.md) · **German translation:** [README_de.md](../README_de.md) · **License:** [overview](../LICENSING.md)
+> **Short version:** [README.md](../README.md) · **License:** [overview](../LICENSING.md)
 >
 > **Try it:** [USB stick guide](usb-stick.md)
 >
@@ -380,18 +380,7 @@ Using the operating system and its basic local functions remains free for end us
 
 ## 10. Working instructions for agents
 
-A coding agent should use this document as the product goal and work **incrementally and test-driven**.
-
-1. First check the repository, toolchain and hardware/QEMU assumptions; do not claim a finished implementation.
-2. Start with **phase 0 and phase 1**. Do not use a Linux kernel, a finished Linux distribution or FreeBSD as the target OS without being asked.
-3. Make small, verifiable changes with clear commit/PR boundaries; document architecture decisions in `docs/adr/`.
-4. Add build, boot and negative tests for each milestone; record test output and known limits.
-5. Decouple drivers, model router, store and MCP host through clearly versioned interfaces.
-6. Do not add proprietary firmware files or model weights to the repository without proven rights.
-7. No unreviewed AI-generated code with kernel rights. No dangerous shell or network actions without a permission check.
-8. Do not weaken tests to get green results; prefer independent verification.
-9. Mark open architecture questions as issues or ADRs instead of silently presenting them as decided.
-10. With each delivery, state: implemented, tested, not tested, risks, next steps.
+The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 
 ### First concrete work package
 
@@ -402,7 +391,7 @@ Create a minimal, self-booting x86-64 UEFI Rust `no_std` kernel project with a Q
 ```text
 EvolOS/
   README.md               # short version
-  README_de.md            # German translation of the plan
+  AGENTS.md               # rules for coding agents
   LICENSE                 # GPL-3.0
   LICENSES/               # other license texts
   LICENSING.md

@@ -4,7 +4,7 @@
 
 > Open source freed the code. EvolOS wants to free you from the app.
 
-[Full plan](docs/plan.md) · [Try it from a USB stick](docs/usb-stick.md) · [Contribute](CONTRIBUTING.md) · [Deutsch](README_de.md)
+[Full plan](docs/plan.md) · [Try it from a USB stick](docs/usb-stick.md) · [Contribute](CONTRIBUTING.md)
 
 > **Status: vision with an early prototype.** Version 0.1 boots in QEMU to an `ai>` prompt. It has no kernel of its own, no AI model, no network and no installer yet. Everything below describes where we want to go. "EvolOS" is a working title.
 

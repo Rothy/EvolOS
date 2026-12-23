@@ -1,7 +1,7 @@
 name = "usb"
 memory_mib = 16
 rights = ["device", "device-memory"]
-provides = "input"
+provides = ["input", "blocks"]
 
 [[match]]
 bus = "pci"

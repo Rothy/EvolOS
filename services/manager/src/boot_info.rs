@@ -6,7 +6,7 @@ use alloc::{
     vec::Vec,
 };
 use evolos_cell::api::PAGE;
-use evolos_protocol::{Computer, Screen};
+use evolos_protocol::{Computer, SavedFiles, Screen};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct BootInfo {
@@ -16,6 +16,7 @@ pub struct BootInfo {
     pub modules: Vec<String>,
     /// Files that could not be loaded, with the reason.
     pub missing: Vec<(String, String)>,
+    pub saved_files: Option<SavedFiles>,
 }
 
 impl BootInfo {
@@ -43,6 +44,7 @@ impl BootInfo {
                     let (name, reason) = value.split_once(' ').unwrap_or((value, ""));
                     info.missing.push((name.to_string(), reason.to_string()));
                 }
+                "saved" => info.saved_files = saved_files(value),
                 _ => {}
             }
         }
@@ -63,6 +65,17 @@ fn screen(value: &str) -> Option<(u64, Screen)> {
     };
     let plausible = screen.width > 0 && screen.height > 0 && screen.stride >= screen.width;
     plausible.then_some((address.parse().ok()?, screen))
+}
+
+fn saved_files(value: &str) -> Option<SavedFiles> {
+    let (id, start) = value.split_once(' ')?;
+    let id = u128::from_str_radix(id, 16)
+        .ok()
+        .filter(|_| id.len() == 32)?;
+    Some(SavedFiles {
+        id: id.to_be_bytes(),
+        start: start.parse().ok()?,
+    })
 }
 
 /// Whole pages the pixels of the screen lie in.
@@ -93,6 +106,25 @@ mod tests {
             info.missing,
             [("MODEL.NRM".to_string(), "does not fit".to_string())]
         );
+    }
+
+    #[test]
+    fn the_place_of_the_saved_files_is_understood() {
+        let read = |line: &str| BootInfo::read(line).saved_files;
+        assert_eq!(
+            read("saved 0102030405060708090a0b0c0d0e0f10 2048"),
+            Some(SavedFiles {
+                id: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+                start: 2048,
+            })
+        );
+        for broken in [
+            "",
+            "saved 12 2048",
+            "saved 0102030405060708090a0b0c0d0e0f10",
+        ] {
+            assert_eq!(read(broken), None);
+        }
     }
 
     #[test]

@@ -15,6 +15,8 @@ pub enum Grant {
     ModelFile,
     /// The list of network cards.
     NetworkCards,
+    /// Where on the stick the saved files are.
+    SavedFiles,
     /// Facts about the PC and the list of cells.
     Overview,
     /// Asking the manager to end cells and to switch off.
@@ -30,6 +32,7 @@ impl Grant {
             Grant::Dma => "device memory (can reach all memory, no IOMMU yet)",
             Grant::ModelFile => "read the model file",
             Grant::NetworkCards => "see the list of network cards",
+            Grant::SavedFiles => "save on the stick (can reach all USB disks)",
             Grant::Overview => "see the list of cells",
             Grant::Control => "ask to end cells and to switch off",
         }
@@ -123,19 +126,21 @@ impl Manifest {
 
 pub struct Driver {
     pub cell: Manifest,
-    /// Decides which service the driver is connected to.
-    pub provides: Service,
+    /// Decides which services the driver is connected to.
+    pub provides: &'static [Service],
 }
 
 impl Driver {
-    const fn connection(&self) -> Connection {
-        let user = match self.provides {
+    const fn connection(&self, index: usize) -> Connection {
+        let service = self.provides[index];
+        let user = match service {
             Service::Frames => "network",
+            Service::Blocks => "storage",
             _ => "display",
         };
         Connection {
             cells: [self.cell.name, user],
-            service: self.provides,
+            service,
         }
     }
 }
@@ -199,6 +204,14 @@ const SERVICES: &[Manifest] = &[
         grants: &[Grant::NetworkCards],
         essential: false,
     },
+    Manifest {
+        name: "storage",
+        file: "STORAGE.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[Grant::SavedFiles],
+        essential: false,
+    },
 ];
 
 #[derive(Clone, Copy)]
@@ -208,17 +221,34 @@ pub struct Connection {
 }
 
 pub const CONNECTIONS: &[Connection] = &{
-    let mut all = [BETWEEN_SERVICES[0]; BETWEEN_SERVICES.len() + DRIVERS.len()];
+    let mut all = [BETWEEN_SERVICES[0]; BETWEEN_SERVICES.len() + PROVIDED];
     let mut index = 0;
-    while index < all.len() {
-        all[index] = if index < BETWEEN_SERVICES.len() {
-            BETWEEN_SERVICES[index]
-        } else {
-            DRIVERS[index - BETWEEN_SERVICES.len()].connection()
-        };
+    while index < BETWEEN_SERVICES.len() {
+        all[index] = BETWEEN_SERVICES[index];
         index += 1;
     }
+    let mut driver = 0;
+    while driver < DRIVERS.len() {
+        let mut service = 0;
+        while service < DRIVERS[driver].provides.len() {
+            all[index] = DRIVERS[driver].connection(service);
+            index += 1;
+            service += 1;
+        }
+        driver += 1;
+    }
     all
+};
+
+/// Services of all drivers together.
+const PROVIDED: usize = {
+    let mut count = 0;
+    let mut driver = 0;
+    while driver < DRIVERS.len() {
+        count += DRIVERS[driver].provides.len();
+        driver += 1;
+    }
+    count
 };
 
 const BETWEEN_SERVICES: &[Connection] = &[
@@ -245,6 +275,10 @@ const BETWEEN_SERVICES: &[Connection] = &[
     Connection {
         cells: ["picker", "network"],
         service: Service::Connections,
+    },
+    Connection {
+        cells: ["chat", "storage"],
+        service: Service::Settings,
     },
 ];
 
@@ -333,7 +367,19 @@ mod tests {
             ["chat", "model", "network"]
         );
         let chat: Vec<_> = neighbours("chat").collect();
-        assert_eq!(chat, ["display", "picker", "network"]);
+        assert_eq!(chat, ["display", "picker", "network", "storage"]);
+    }
+
+    #[test]
+    fn only_the_storage_writes_to_disks() {
+        assert_eq!(holders(Grant::SavedFiles), ["storage"]);
+        let storage = CELLS.iter().find(|cell| cell.name == "storage").unwrap();
+        assert_eq!(storage.grants, [Grant::SavedFiles]);
+        assert_eq!(neighbours("storage").collect::<Vec<_>>(), ["chat", "usb"]);
+        assert_eq!(
+            neighbours("usb").collect::<Vec<_>>(),
+            ["display", "storage"]
+        );
     }
 
     #[test]

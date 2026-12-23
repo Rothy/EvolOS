@@ -303,6 +303,7 @@ impl Manager {
             Grant::NetworkCards => {
                 self.tell(index, FromManager::NetworkCards(self.network_cards.clone()))
             }
+            Grant::SavedFiles => self.tell(index, FromManager::SavedFiles(self.info.saved_files)),
             Grant::Overview => {
                 self.tell(index, FromManager::Computer(self.info.computer.clone()))?;
                 (0..CELLS.len())

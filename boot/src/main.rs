@@ -12,6 +12,7 @@ mod console;
 mod cpu;
 mod heap;
 mod machine;
+mod saved;
 
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use core::{
@@ -94,10 +95,12 @@ fn main() -> Status {
         }
     }
 
-    let info = module(
-        "boot info",
-        boot_info(screen, processors.len(), &modules, &missing).as_bytes(),
-    );
+    let mut info = boot_info(screen, processors.len(), &modules, &missing);
+    match saved::prepare() {
+        Ok(line) => info += &line,
+        Err(reason) => println!("nothing can be saved: {reason}"),
+    }
+    let info = module("boot info", info.as_bytes());
     let wake_page = boot::allocate_pages(
         AllocateType::MaxAddress(0x9_F000),
         MemoryType::LOADER_CODE,
@@ -197,7 +200,7 @@ fn module(name: &str, content: &[u8]) -> Module {
 
 /// Returns what could be loaded, and for the rest its name with the reason.
 fn load_modules() -> (Vec<Module>, Vec<String>) {
-    let mut folder = open_folder().expect("folder EVOLOS not found on the stick");
+    let mut folder = open_folder(FileMode::Read).expect("folder EVOLOS not found on the stick");
     let mut files: Vec<Box<FileInfo>> = Vec::new();
     while let Ok(Some(file)) = folder.read_entry_boxed() {
         if file.is_regular_file() && file.file_size() > 0 {
@@ -238,10 +241,10 @@ fn load_module(folder: &mut Directory, info: &FileInfo, name: &str) -> Result<Mo
     })
 }
 
-fn open_folder() -> Option<Directory> {
+fn open_folder(mode: FileMode) -> Option<Directory> {
     let mut volume = boot::get_image_file_system(boot::image_handle()).ok()?;
     let mut root = volume.open_volume().ok()?;
-    root.open(cstr16!("EVOLOS"), FileMode::Read, FileAttribute::empty())
+    root.open(cstr16!("EVOLOS"), mode, FileAttribute::empty())
         .ok()?
         .into_directory()
 }

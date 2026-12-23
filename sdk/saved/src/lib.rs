@@ -1,0 +1,148 @@
+//! The files on the stick in which EvolOS keeps what it saves. The boot part
+//! creates them with the firmware, and the storage service writes them.
+//!
+//! The file with the settings has two halves, and each holds a whole
+//! [`Record`]. A new one replaces the older one, so a power cut leaves at least
+//! one that is complete. The halves are far apart, because the memory of a
+//! stick is erased in large pieces.
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
+
+use alloc::vec::Vec;
+
+/// In the folder EVOLOS of the stick.
+pub const FOLDER: &str = "SAVED";
+pub const SETTINGS: &str = "SETTINGS.DAT";
+
+pub const BLOCK: usize = 512;
+pub const HALF: usize = 512 << 10;
+pub const SETTINGS_BYTES: usize = 2 * HALF;
+pub const MAX_CONTENT: usize = 16 << 10;
+
+/// Drawn at random for each stick, so that no other one is written by mistake.
+pub type Id = [u8; 16];
+
+const MAGIC: &[u8; 16] = b"EvolOS saved 1\n\0";
+const HEAD: usize = 48;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Record {
+    pub id: Id,
+    /// The higher one is newer.
+    pub counter: u64,
+    pub content: Vec<u8>,
+}
+
+impl Record {
+    /// Returns whole blocks, or `None` if the content is too long.
+    pub fn write(&self) -> Option<Vec<u8>> {
+        if self.content.len() > MAX_CONTENT {
+            return None;
+        }
+        let mut data = Vec::with_capacity((HEAD + self.content.len()).next_multiple_of(BLOCK));
+        data.extend(MAGIC);
+        data.extend(self.id);
+        data.extend(self.counter.to_le_bytes());
+        data.extend((self.content.len() as u32).to_le_bytes());
+        data.extend(checksum(&[&data, &self.content]).to_le_bytes());
+        data.extend(&self.content);
+        data.resize(data.len().next_multiple_of(BLOCK), 0);
+        Some(data)
+    }
+
+    /// `None` means that it was not written to the end.
+    pub fn read(data: &[u8]) -> Option<Record> {
+        let end = content_end(data)?;
+        let (head, content) = data.get(..end)?.split_at(HEAD);
+        let (checked, sum) = head.split_at(HEAD - 4);
+        if checksum(&[checked, content]).to_le_bytes() != sum {
+            return None;
+        }
+        Some(Record {
+            id: head[16..32].try_into().ok()?,
+            counter: u64::from_le_bytes(head[32..40].try_into().ok()?),
+            content: content.into(),
+        })
+    }
+}
+
+/// Reads from the first block how many blocks the record has.
+pub fn blocks(start: &[u8]) -> Option<usize> {
+    Some(content_end(start)?.div_ceil(BLOCK))
+}
+
+fn content_end(start: &[u8]) -> Option<usize> {
+    let head = start.get(..HEAD)?;
+    let length = u32::from_le_bytes(head[40..44].try_into().ok()?) as usize;
+    (head.starts_with(MAGIC) && length <= MAX_CONTENT).then_some(HEAD + length)
+}
+
+/// CRC-32 as in Ethernet and ZIP.
+fn checksum(parts: &[&[u8]]) -> u32 {
+    const POLYNOMIAL: u32 = 0xEDB8_8320;
+    let bytes = parts.iter().copied().flatten();
+    !bytes.fold(u32::MAX, |sum, &byte| {
+        (0..8).fold(sum ^ u32::from(byte), |sum, _| {
+            sum >> 1 ^ if sum & 1 != 0 { POLYNOMIAL } else { 0 }
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(length: usize) -> Record {
+        Record {
+            id: *b"0123456789abcdef",
+            counter: 7,
+            content: (0..length).map(|index| index as u8).collect(),
+        }
+    }
+
+    #[test]
+    fn records_survive_the_way() {
+        for length in [0, 1, BLOCK - HEAD, BLOCK - HEAD + 1, MAX_CONTENT] {
+            let data = record(length).write().unwrap();
+            assert!(data.len().is_multiple_of(BLOCK) && data.len() <= HALF);
+            assert_eq!(blocks(&data[..BLOCK]), Some(data.len() / BLOCK));
+            assert_eq!(Record::read(&data), Some(record(length)));
+        }
+        assert_eq!(record(MAX_CONTENT + 1).write(), None);
+    }
+
+    #[test]
+    fn a_power_cut_is_noticed() {
+        let old = Record {
+            counter: 6,
+            content: vec![0xFF; 3000],
+            ..record(0)
+        };
+        let old = old.write().unwrap();
+        let new = record(3000).write().unwrap();
+        for written in 1..new.len() / BLOCK {
+            let mut mixed = new.clone();
+            mixed[written * BLOCK..].copy_from_slice(&old[written * BLOCK..]);
+            assert_eq!(Record::read(&mixed), None);
+        }
+    }
+
+    #[test]
+    fn every_change_is_noticed() {
+        let data = record(20).write().unwrap();
+        for place in 0..HEAD + 20 {
+            let mut broken = data.clone();
+            broken[place] ^= 0x10;
+            assert_eq!(Record::read(&broken), None, "{place}");
+        }
+        assert_eq!(Record::read(&[]), None);
+        assert_eq!(blocks(&[0; BLOCK]), None);
+        assert_eq!(blocks(&[0xFF; BLOCK]), None);
+    }
+
+    #[test]
+    fn the_checksum_is_the_usual_one() {
+        assert_eq!(checksum(&[b"1234", b"56789"]), 0xCBF4_3926);
+    }
+}

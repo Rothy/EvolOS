@@ -10,7 +10,7 @@ struct Driver {
     name: String,
     memory_mib: u64,
     rights: Vec<Right>,
-    provides: Provides,
+    provides: Vec<Provides>,
     r#match: Vec<Match>,
 }
 
@@ -21,11 +21,12 @@ enum Right {
     DeviceMemory,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Provides {
     Input,
     Frames,
+    Blocks,
 }
 
 #[derive(Deserialize)]
@@ -106,15 +107,17 @@ fn write_driver(code: &mut String, driver: &Driver) {
     if driver.rights.contains(&Right::DeviceMemory) {
         grants.push_str("Grant::Dma");
     }
-    let service = match driver.provides {
-        Provides::Input => "Input",
-        Provides::Frames => "Frames",
-    };
+    assert!(!driver.provides.is_empty(), "{name} provides nothing");
+    let services = driver
+        .provides
+        .iter()
+        .map(|it| format!("Service::{it:?}, "));
+    let services: String = services.collect();
     writeln!(
         code,
         "Driver {{ cell: Manifest {{ name: {name:?}, file: {file:?}, \
          priority: Priority::Driver, memory_limit: {} * MIB, grants: &[{grants}], \
-         essential: false }}, provides: Service::{service} }},",
+         essential: false }}, provides: &[{services}] }},",
         driver.memory_mib
     )
     .unwrap();

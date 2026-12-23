@@ -1,7 +1,7 @@
 name = "virtnet"
 memory_mib = 8
 rights = ["device", "device-memory"]
-provides = "frames"
+provides = ["frames"]
 
 [[match]]
 bus = "virtio"

@@ -1,25 +1,27 @@
-//! Driver for keyboards and mice at xHCI controllers.
+//! Driver for keyboards, mice and disks at xHCI controllers.
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
 mod controller;
+mod links;
 mod ring;
 
 use alloc::vec::Vec;
 use controller::Controller;
 use core::time::Duration;
-use evolos_cell::{log, sleep, wait};
-use evolos_protocol::{FromManager, InputDriver};
+use evolos_cell::{log, wait};
+use evolos_protocol::{BlockEvent, FromManager};
 use evolos_usb::hid;
+use links::Links;
 
 evolos_cell::main!(main, heap: 4 << 20);
 
 const POLL: Duration = Duration::from_millis(4);
 
 fn main() {
-    let mut driver = InputDriver::default();
+    let mut driver = Links::default();
     let mut found = Vec::new();
     let dma = loop {
         match driver.next_grant() {
@@ -53,12 +55,18 @@ fn main() {
             controller.serve(&mut driver);
             controller.check_ports(&mut driver);
         }
+        if let Some((connection, request)) = driver.next_request() {
+            let answer = controllers
+                .iter_mut()
+                .find_map(|controller| controller.lend(&mut driver, &request));
+            driver.answer(connection, &answer.unwrap_or(BlockEvent::Failed));
+        }
         let has = |kind: fn(&hid::Device) -> bool| {
             controllers.iter().flat_map(Controller::inputs).any(kind)
         };
         let (keyboard, mouse) = (has(hid::Device::is_keyboard), has(hid::Device::is_mouse));
         driver.set_devices(keyboard, mouse);
         driver.flush();
-        sleep(POLL);
+        driver.wait(POLL);
     }
 }

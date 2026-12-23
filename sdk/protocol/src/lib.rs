@@ -6,16 +6,19 @@
 
 extern crate alloc;
 
+mod blocks;
 mod driver;
 mod frames;
 pub mod keys;
 mod link;
 mod models;
+mod settings;
 
 use alloc::{string::String, vec::Vec};
 use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
+pub use blocks::{BLOCK, BlockEvent, BlockRequest};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
 pub use frames::{FrameJoin, split_frame};
 pub use link::{Link, ROUND};
@@ -23,6 +26,7 @@ pub use models::{
     ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
     ModelsRequest, RemoteModel,
 };
+pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 
 pub const VERSION: u32 = 2;
 
@@ -62,6 +66,12 @@ pub enum Service {
     /// The program sends [`ConnectionRequest`], the network answers with
     /// [`ConnectionEvent`].
     Connections,
+    /// The driver of a disk sends [`BlockEvent`], the storage answers with
+    /// [`BlockRequest`].
+    Blocks,
+    /// The program sends [`SettingsRequest`], the storage answers with
+    /// [`SettingsEvent`].
+    Settings,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +113,17 @@ pub enum FromManager {
     },
     /// All network cards in this PC.
     NetworkCards(Vec<NetworkCard>),
+    /// The place of the saved files, `None` if there is none.
+    SavedFiles(Option<SavedFiles>),
+}
+
+/// How to find the files that EvolOS may write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedFiles {
+    /// The file with the settings begins with it, on this one stick only.
+    pub id: [u8; 16],
+    /// First block of the partition with the files.
+    pub start: u64,
 }
 
 /// The structures of a VirtIO device that a driver needs.

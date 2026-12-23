@@ -1,0 +1,7 @@
+[package]
+name = "evolos-saved"
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "The files on the stick in which EvolOS keeps what it saves"

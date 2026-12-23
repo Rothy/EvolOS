@@ -1,7 +1,7 @@
 name = "ps2"
 memory_mib = 4
 rights = ["device"]
-provides = "input"
+provides = ["input"]
 
 [[match]]
 bus = "platform"

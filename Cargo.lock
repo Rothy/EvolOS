@@ -124,6 +124,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-api",
  "evolos-kernel",
+ "evolos-saved",
  "linked_list_allocator",
  "uefi",
 ]
@@ -244,6 +245,10 @@ dependencies = [
  "evolos-cell",
  "evolos-protocol",
 ]
+
+[[package]]
+name = "evolos-saved"
+version = "0.2.0"
 
 [[package]]
 name = "evolos-usb"

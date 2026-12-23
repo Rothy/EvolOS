@@ -19,12 +19,14 @@ use evolos_cell::{
 };
 use evolos_manager::{
     boot_info::{BootInfo, screen_bytes},
+    hardware::{About, Hardware},
     manifest::{CELLS, CONNECTIONS, Grant, MODEL_FILE, Match, driver_for, neighbours},
     pci::{self, Configuration},
     policy::Policy,
 };
 use evolos_protocol::{
     CellInfo, CellState, FromManager, Link, MAX_CARDS, NetworkCard, ROUND, ToManager, VERSION,
+    parts,
 };
 
 evolos_cell::main!(main, heap: 1 << 20);
@@ -53,11 +55,24 @@ struct Resource {
     registers: pci::Registers,
 }
 
-fn find_devices(pci: &mut impl Configuration) -> (Vec<Resource>, Vec<NetworkCard>) {
-    let mut resources: Vec<Resource> = Vec::new();
-    let mut cards = Vec::new();
+#[derive(Default)]
+struct Found {
+    resources: Vec<Resource>,
+    network_cards: Vec<NetworkCard>,
+    /// All of them, with the name of their driver.
+    devices: Vec<(pci::Device, Option<&'static str>)>,
+}
+
+fn find_devices(pci: &mut impl Configuration) -> Found {
+    let mut found = Found::default();
+    let Found {
+        resources,
+        network_cards: cards,
+        devices,
+    } = &mut found;
     for device in pci::devices(pci) {
         let driver = driver_for(&device);
+        devices.push((device, driver.map(|(cell, _)| CELLS[cell].name)));
         if device.is_network_card() && cards.len() < MAX_CARDS {
             log!("network card {:04x}:{:04x}", device.vendor, device.device);
             cards.push(NetworkCard {
@@ -96,7 +111,7 @@ fn find_devices(pci: &mut impl Configuration) -> (Vec<Resource>, Vec<NetworkCard
             None => {}
         }
     }
-    (resources, cards)
+    found
 }
 
 struct Cell {
@@ -122,6 +137,7 @@ struct Manager {
     modules: BTreeMap<String, Handle>,
     resources: Vec<Resource>,
     network_cards: Vec<NetworkCard>,
+    report: Hardware,
     cells: Vec<Cell>,
 }
 
@@ -135,7 +151,7 @@ fn main() {
         .map(|(index, name)| (name.clone(), Handle::given(first::MODULES + index as u32)))
         .collect();
     let hardware = Handle::given(first::HARDWARE);
-    let (resources, network_cards) = hardware
+    let found = hardware
         .ports(0xCF8, 8)
         .map(|ports| find_devices(&mut Ports(ports)))
         .unwrap_or_default();
@@ -147,8 +163,9 @@ fn main() {
         power: Handle::given(first::POWER),
         info,
         modules,
-        resources,
-        network_cards,
+        resources: found.resources,
+        network_cards: found.network_cards,
+        report: Hardware::new(found.devices, now()),
         cells: CELLS
             .iter()
             .map(|_| Cell {
@@ -170,6 +187,7 @@ fn main() {
             manager.serve(index);
             manager.check_ending(index);
         }
+        manager.update_report();
     }
 }
 
@@ -180,7 +198,8 @@ impl Manager {
             handles.extend(cell.handle.as_ref());
             handles.extend(cell.link.as_ref().map(Link::handle));
         }
-        let due = self.cells.iter().filter_map(|cell| cell.due).min();
+        let due = self.cells.iter().filter_map(|cell| cell.due);
+        let due = due.chain(self.report.due()).min();
         let behind = self
             .cells
             .iter()
@@ -309,8 +328,41 @@ impl Manager {
                 (0..CELLS.len())
                     .try_for_each(|other| self.tell(index, cell_message(other, &self.cells)))
             }
+            Grant::Hardware => self.tell_report(index),
             Grant::Control => Ok(()),
         }
+    }
+
+    fn update_report(&mut self) {
+        let about = About {
+            computer: &self.info.computer,
+            model: &self.info.model,
+            board: &self.info.board,
+        };
+        if !self.report.update(&about, now()) {
+            return;
+        }
+        for (index, manifest) in CELLS.iter().enumerate() {
+            if manifest.grants.contains(&Grant::Hardware) {
+                let _ = self.tell_report(index);
+            }
+        }
+    }
+
+    /// Does nothing before there is one.
+    fn tell_report(&mut self, index: usize) -> Result<(), Error> {
+        let Some(report) = self.report.text().map(String::from) else {
+            return Ok(());
+        };
+        let mut parts = parts(&report).peekable();
+        while let Some(part) = parts.next() {
+            let message = FromManager::Hardware {
+                text: part.into(),
+                last: parts.peek().is_none(),
+            };
+            self.tell(index, message)?;
+        }
+        Ok(())
     }
 
     /// Creates new channels to all neighbours that run.
@@ -388,11 +440,20 @@ impl Manager {
                     return;
                 }
             };
-            if !CELLS[index].grants.contains(&Grant::Control) {
+            let grants = CELLS[index].grants;
+            let is_allowed = match request {
+                ToManager::Attached(_) | ToManager::Detached { .. } => {
+                    grants.iter().any(|grant| matches!(grant, Grant::Device(_)))
+                }
+                _ => grants.contains(&Grant::Control),
+            };
+            if !is_allowed {
                 log!("{} may not ask for {request:?}", CELLS[index].name);
                 continue;
             }
             match request {
+                ToManager::Attached(device) => self.report.attached(index, device, now()),
+                ToManager::Detached { place } => self.report.detached(index, place, now()),
                 ToManager::ShutDown => self.switch_off(PowerAction::Shutdown),
                 ToManager::Restart => self.switch_off(PowerAction::Reboot),
                 ToManager::EndCell(target) => {
@@ -429,6 +490,7 @@ impl Manager {
         };
         cell.handle = None;
         cell.link = None;
+        self.report.forget(index, now());
         if core::mem::take(&mut cell.ended_by_request) {
             cell.restarts += 1;
             cell.due = Some(cell.requests.ended(now()).again);

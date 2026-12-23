@@ -25,6 +25,7 @@ use evolos_kernel::{
     Caching, Extent, Kernel, Memory,
     frames::{Frames, LARGE_PAGE},
     paging::{self, NOT_EXECUTABLE, WRITABLE},
+    smbios::{self, Names},
 };
 use uefi::{
     boot::{self, AllocateType, MemoryType},
@@ -299,6 +300,12 @@ fn boot_info(
             screen.address, screen.width, screen.height, screen.stride
         );
     }
+    let names = names();
+    for (key, name) in [("model", names.model), ("board", names.board)] {
+        if !name.is_empty() {
+            text += &format!("{key} {name}\n");
+        }
+    }
     for module in modules {
         text += &format!("module {}\n", module.name);
     }
@@ -306,6 +313,34 @@ fn boot_info(
         text += &format!("missing {file}\n");
     }
     text
+}
+
+fn names() -> Names {
+    let entry = [
+        ConfigTableEntry::SMBIOS3_GUID,
+        ConfigTableEntry::SMBIOS_GUID,
+    ]
+    .into_iter()
+    .find_map(|guid| {
+        system::with_config_table(|tables| {
+            let table = tables.iter().find(|table| table.guid == guid)?;
+            Some(table.address.cast::<u8>()).filter(|address| !address.is_null())
+        })
+    });
+    let Some(entry) = entry else {
+        return Names::default();
+    };
+    // SAFETY: The firmware gives the address of its entry point and of the
+    // table behind it, and its memory is mapped.
+    unsafe {
+        let entry = core::slice::from_raw_parts(entry, smbios::ENTRY_BYTES);
+        smbios::table(entry).map_or_else(Names::default, |(address, bytes)| {
+            Names::read(core::slice::from_raw_parts(
+                address as *const u8,
+                bytes as usize,
+            ))
+        })
+    }
 }
 
 fn cpu_name() -> String {

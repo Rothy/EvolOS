@@ -15,6 +15,12 @@ use alloc::vec::Vec;
 pub const FOLDER: &str = "SAVED";
 pub const SETTINGS: &str = "SETTINGS.DAT";
 
+/// The devices in the PC as text that anybody can read. Behind it are spaces.
+pub const REPORT: &str = "HARDWARE.TXT";
+pub const REPORT_BYTES: usize = 32 << 10;
+/// Only a file that begins with it is written.
+pub const REPORT_HEADER: &str = "EvolOS hardware report 1\n";
+
 pub const BLOCK: usize = 512;
 pub const HALF: usize = 512 << 10;
 pub const SETTINGS_BYTES: usize = 2 * HALF;
@@ -65,6 +71,16 @@ impl Record {
             content: content.into(),
         })
     }
+}
+
+/// Makes a report as long as its file, or `None` if it is too long.
+pub fn fill_report(text: &str) -> Option<Vec<u8>> {
+    let mut data = Vec::from(text);
+    if data.len() > REPORT_BYTES {
+        return None;
+    }
+    data.resize(REPORT_BYTES, b' ');
+    Some(data)
 }
 
 /// Reads from the first block how many blocks the record has.

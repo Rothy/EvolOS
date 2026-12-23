@@ -9,7 +9,7 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_protocol::{
     BlockEvent, BlockRequest, FromManager, Link, MANAGER, ROUND, Service, SettingsEvent,
-    SettingsRequest, ToManager, VERSION,
+    SettingsRequest, TextJoin, ToManager, VERSION,
 };
 use evolos_storage::{Disks, Storage, fat::Disk};
 
@@ -31,6 +31,7 @@ fn main() {
     let mut user: Option<Link<SettingsEvent, SettingsRequest>> = None;
     let mut blocks = Blocks::default();
     let mut storage = Storage::default();
+    let mut report = TextJoin::default();
     loop {
         for _ in 0..ROUND {
             let Some((message, handle)) = manager.receive().expect("the manager is gone") else {
@@ -38,6 +39,11 @@ fn main() {
             };
             match (message, handle) {
                 (FromManager::SavedFiles(files), _) => storage.files(files),
+                (FromManager::Hardware { text, last }, _) => {
+                    if let Some(text) = report.add(&text, last) {
+                        storage.report(text);
+                    }
+                }
                 (
                     FromManager::Connect {
                         service,

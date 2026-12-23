@@ -60,6 +60,11 @@ impl InputDriver {
         }
     }
 
+    /// Tells the manager what is plugged in. It lives without that.
+    pub fn report(&mut self, message: &ToManager) {
+        let _ = self.manager.send(message);
+    }
+
     pub fn set_devices(&mut self, keyboard: bool, mouse: bool) {
         let devices = InputEvent::Devices { keyboard, mouse };
         if devices != self.devices {
@@ -81,6 +86,7 @@ impl InputDriver {
     }
 
     pub fn flush(&mut self) {
+        let _ = self.manager.flush();
         let Some(display) = &mut self.display else {
             return;
         };

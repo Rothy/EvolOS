@@ -4,7 +4,7 @@
 
 use alloc::{format, string::String, vec, vec::Vec};
 use core::arch::x86_64::_rdtsc;
-use evolos_saved::{HALF, Id, Record, SETTINGS_BYTES};
+use evolos_saved::{HALF, Id, REPORT_BYTES, REPORT_HEADER, Record, SETTINGS_BYTES, fill_report};
 use uefi::{
     CStr16,
     boot::{self, OpenProtocolAttributes, OpenProtocolParams},
@@ -17,6 +17,8 @@ use uefi::{
     },
     runtime,
 };
+
+use crate::console::println;
 
 /// Returns the line about them for the boot information.
 pub fn prepare() -> Result<String, &'static str> {
@@ -32,26 +34,29 @@ pub fn prepare() -> Result<String, &'static str> {
         Some(id) => id,
         None => create(&mut folder).ok_or("the stick takes no new file")?,
     };
+    if !has_report(&mut folder) && create_report(&mut folder).is_none() {
+        println!("the hardware report cannot be saved");
+    }
     let id = u128::from_be_bytes(id);
     let start = partition_start().unwrap_or(0);
     Ok(format!("saved {id:032x} {start}\n"))
 }
 
 const SETTINGS: &CStr16 = cstr16!("SETTINGS.DAT");
+const REPORT: &CStr16 = cstr16!("HARDWARE.TXT");
 
-fn open_settings(folder: &mut Directory, mode: FileMode) -> Option<RegularFile> {
-    let file = folder.open(SETTINGS, mode, FileAttribute::empty()).ok()?;
+fn open(folder: &mut Directory, name: &CStr16, mode: FileMode) -> Option<RegularFile> {
+    let file = folder.open(name, mode, FileAttribute::empty()).ok()?;
     file.into_regular_file()
 }
 
-/// `None` if there is no file that can be used.
-fn read_id(folder: &mut Directory) -> Option<Id> {
-    let mut file = open_settings(folder, FileMode::Read)?;
-    let size = file.get_boxed_info::<FileInfo>().ok()?.file_size();
-    if size != SETTINGS_BYTES as u64 {
+/// `None` if there is no file of this size.
+fn read(folder: &mut Directory, name: &CStr16, size: usize) -> Option<Vec<u8>> {
+    let mut file = open(folder, name, FileMode::Read)?;
+    if file.get_boxed_info::<FileInfo>().ok()?.file_size() != size as u64 {
         return None;
     }
-    let mut data = vec![0; SETTINGS_BYTES];
+    let mut data = vec![0; size];
     let mut done = 0;
     while done < data.len() {
         match file.read(&mut data[done..]) {
@@ -59,15 +64,37 @@ fn read_id(folder: &mut Directory) -> Option<Id> {
             _ => return None,
         }
     }
+    Some(data)
+}
+
+/// Replaces a file that cannot be used.
+fn write(folder: &mut Directory, name: &CStr16, data: &[u8]) -> Option<()> {
+    if let Some(broken) = open(folder, name, FileMode::ReadWrite) {
+        broken.delete().ok()?;
+    }
+    let mut file = open(folder, name, FileMode::CreateReadWrite)?;
+    file.write(data).ok()?;
+    file.flush().ok()
+}
+
+fn has_report(folder: &mut Directory) -> bool {
+    let report = read(folder, REPORT, REPORT_BYTES);
+    report.is_some_and(|report| report.starts_with(REPORT_HEADER.as_bytes()))
+}
+
+fn create_report(folder: &mut Directory) -> Option<()> {
+    write(folder, REPORT, &fill_report(REPORT_HEADER)?)
+}
+
+/// `None` if there is no file that can be used.
+fn read_id(folder: &mut Directory) -> Option<Id> {
+    let data = read(folder, SETTINGS, SETTINGS_BYTES)?;
     let records = data.chunks(HALF).filter_map(Record::read);
     let newest = records.max_by_key(|record| record.counter)?;
     Some(newest.id)
 }
 
 fn create(folder: &mut Directory) -> Option<Id> {
-    if let Some(broken) = open_settings(folder, FileMode::ReadWrite) {
-        broken.delete().ok()?;
-    }
     let record = Record {
         id: random(),
         counter: 1,
@@ -75,10 +102,7 @@ fn create(folder: &mut Directory) -> Option<Id> {
     };
     let mut data = record.write()?;
     data.resize(SETTINGS_BYTES, 0);
-    let mut file = open_settings(folder, FileMode::CreateReadWrite)?;
-    file.write(&data).ok()?;
-    file.flush().ok()?;
-    drop(file);
+    write(folder, SETTINGS, &data)?;
     read_id(folder)
 }
 

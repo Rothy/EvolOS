@@ -19,6 +19,9 @@ pub struct Device {
     pub device: u16,
     /// Class, subclass and interface.
     pub class: u32,
+    pub revision: u8,
+    /// Vendor and number of the card or the board it is on.
+    pub subsystem: Option<(u16, u16)>,
 }
 
 impl Device {
@@ -50,6 +53,7 @@ const COMMAND: u32 = 0x04;
 const CLASS: u32 = 0x08;
 const HEADER: u32 = 0x0C;
 const FIRST_BAR: u32 = 0x10;
+const SUBSYSTEM: u32 = 0x2C;
 const FIRST_CAPABILITY: u32 = 0x34;
 const LAST_BAR: u32 = 5;
 
@@ -75,16 +79,27 @@ pub fn devices(pci: &mut impl Configuration) -> Vec<Device> {
             let address = slot | function << 8;
             let ids = pci.read(address);
             if ids != NONE {
+                let class = pci.read(address | CLASS);
+                // Bridges have something else there.
+                let is_normal = pci.read(address | HEADER) >> 16 & 0x7F == 0;
+                let subsystem = is_normal.then(|| split(pci.read(address | SUBSYSTEM)));
+                let (vendor, device) = split(ids);
                 found.push(Device {
                     address,
-                    vendor: ids as u16,
-                    device: (ids >> 16) as u16,
-                    class: pci.read(address | CLASS) >> 8,
+                    vendor,
+                    device,
+                    class: class >> 8,
+                    revision: class as u8,
+                    subsystem: subsystem.filter(|&(vendor, _)| ![0, u16::MAX].contains(&vendor)),
                 });
             }
         }
     }
     found
+}
+
+fn split(ids: u32) -> (u16, u16) {
+    (ids as u16, (ids >> 16) as u16)
 }
 
 /// Switches a device on and returns its first memory range.
@@ -357,6 +372,7 @@ mod tests {
         let far = 3 << 16 | 2 << 11;
         fake.device(far, 0x15B8_8086, 0x02_0000);
         fake.values.insert(far | HEADER, 0x80 << 16);
+        fake.values.insert(far | SUBSYSTEM, 0x83E8_103C);
         fake.controller(far | 5 << 8, 0x60_0000_0000, 0x2000);
         let found = devices(&mut fake);
         let places: Vec<u32> = found.iter().map(|device| device.address).collect();
@@ -367,7 +383,9 @@ mod tests {
                 address: far,
                 vendor: 0x8086,
                 device: 0x15B8,
-                class: 0x02_0000
+                class: 0x02_0000,
+                revision: 0x31,
+                subsystem: Some((0x103C, 0x83E8)),
             }
         );
         assert_eq!(devices(&mut Fake::default()), []);
@@ -380,6 +398,8 @@ mod tests {
             vendor: 0x8086,
             device: 1,
             class,
+            revision: 0,
+            subsystem: None,
         };
         assert!(device(0x02_0000).is_network_card() && !device(0x02_0000).is_wireless());
         assert!(device(0x02_8000).is_network_card() && device(0x02_8000).is_wireless());

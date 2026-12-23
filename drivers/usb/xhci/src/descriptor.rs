@@ -1,6 +1,7 @@
 //! Reads what a USB device says about itself.
 
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
+use evolos_protocol::MAX_CLASSES;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Endpoint {
@@ -33,8 +34,53 @@ pub struct Interface {
     pub input: Endpoint,
 }
 
+/// Which device it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub vendor: u16,
+    pub product: u16,
+    /// Class, subclass and protocol. Zero if only its interfaces have them.
+    pub class: u32,
+    /// Where its name is, or zero.
+    pub name: u8,
+}
+
+impl Identity {
+    pub const LENGTH: u16 = 18;
+
+    pub fn read(data: &[u8]) -> Option<Identity> {
+        const DEVICE: u8 = 1;
+        let data: &[u8; Self::LENGTH as usize] = data.try_into().ok()?;
+        let word = |place| u16::from_le_bytes([data[place], data[place + 1]]);
+        (data[1] == DEVICE).then(|| Identity {
+            vendor: word(8),
+            product: word(10),
+            class: class_number(data[4], data[5], data[6]),
+            name: data[15],
+        })
+    }
+}
+
+fn class_number(class: u8, subclass: u8, protocol: u8) -> u32 {
+    u32::from_be_bytes([0, class, subclass, protocol])
+}
+
+/// Reads a string of a device.
+pub fn text(data: &[u8]) -> Option<String> {
+    const STRING: u8 = 3;
+    let &[length, STRING, ..] = data else {
+        return None;
+    };
+    let (letters, _) = data.get(2..length.into())?.as_chunks();
+    let letters: Vec<u16> = letters.iter().copied().map(u16::from_le_bytes).collect();
+    Some(String::from_utf16_lossy(&letters))
+}
+
 pub struct Configuration {
     pub value: u8,
+    /// Of all interfaces, also of those this driver does not know. Each only
+    /// once.
+    pub classes: Vec<u32>,
     pub interfaces: Vec<Interface>,
 }
 
@@ -101,6 +147,7 @@ impl Configuration {
         const COMPANION: u8 = 0x30;
 
         let mut value = None;
+        let mut classes = Vec::new();
         let mut interfaces: Vec<Interface> = Vec::new();
         let mut current: Option<Draft> = None;
         while let [length, kind, ..] = *data {
@@ -111,6 +158,13 @@ impl Configuration {
                 break;
             };
             data = rest;
+            if let (INTERFACE, &[_, _, _, _, _, class, subclass, protocol, ..]) = (kind, descriptor)
+            {
+                let class = class_number(class, subclass, protocol);
+                if classes.len() < MAX_CLASSES && !classes.contains(&class) {
+                    classes.push(class);
+                }
+            }
             match (kind, descriptor) {
                 (CONFIGURATION, [_, _, _, _, _, number, ..]) => value = Some(*number),
                 (INTERFACE, [_, _, number, 0, _, class @ .., _]) => {
@@ -158,6 +212,7 @@ impl Configuration {
         interfaces.extend(current.and_then(Draft::finish));
         Some(Configuration {
             value: value?,
+            classes,
             interfaces,
         })
     }
@@ -202,6 +257,7 @@ mod tests {
     fn interfaces_are_found() {
         let configuration = Configuration::read(RECEIVER).unwrap();
         assert_eq!(configuration.value, 7);
+        assert_eq!(configuration.classes, [0x03_0101, 0x03_0102, 0xFF_0000]);
         assert_eq!(
             configuration.interfaces,
             [
@@ -281,6 +337,33 @@ mod tests {
         let without_output = &STICK[..31];
         let interfaces = Configuration::read(without_output).unwrap().interfaces;
         assert!(interfaces.is_empty());
+    }
+
+    #[test]
+    fn a_device_says_who_it_is() {
+        let webcam = [
+            18, 1, 0, 2, 0xEF, 2, 1, 64, 0x6D, 0x04, 0x2D, 0x08, 0x11, 0, 1, 2, 3, 1,
+        ];
+        let expected = Identity {
+            vendor: 0x046D,
+            product: 0x082D,
+            class: 0xEF_0201,
+            name: 2,
+        };
+        assert_eq!(Identity::read(&webcam), Some(expected));
+        assert_eq!(Identity::read(&webcam[..17]), None);
+        assert_eq!(Identity::read(&[0; 18]), None);
+    }
+
+    #[test]
+    fn names_are_read() {
+        let name = [8, 3, b'C', 0, 0xE4, 0, b'm', 0, b'?', 0];
+        assert_eq!(text(&name).unwrap(), "C\u{e4}m");
+        assert_eq!(text(&[4, 3, 0, 0xD8]).unwrap(), "\u{fffd}", "half a letter");
+        assert_eq!(text(&[2, 3]).unwrap(), "");
+        for broken in [&[][..], &[0, 3], &[1, 3, 0], &[9, 3, 0], &[4, 2, b'C', 0]] {
+            assert_eq!(text(broken), None);
+        }
     }
 
     #[test]

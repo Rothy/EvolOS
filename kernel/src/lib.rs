@@ -10,6 +10,7 @@ pub mod elf;
 pub mod frames;
 pub mod paging;
 mod slab;
+pub mod smbios;
 #[cfg(test)]
 mod tests;
 

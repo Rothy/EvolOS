@@ -263,6 +263,22 @@ pub(crate) mod tests {
         }
     }
 
+    impl Stick {
+        /// Another file in EVOLOS/SAVED, in clusters that follow each other.
+        pub fn add_file(&mut self, name: &[u8; 11], cluster: u32, content: &[u8]) {
+            let to = (cluster, content.len() as u32);
+            self.entry(block_of(4), 1, name, 0x20, to);
+            for (index, data) in content.chunks(BLOCK).enumerate() {
+                self.put(block_of(cluster) + index as u64, 0, data);
+            }
+            let count = content.len().div_ceil(PER_CLUSTER as usize * BLOCK) as u32;
+            for index in cluster..cluster + count - 1 {
+                self.link(index, index + 1);
+            }
+            self.link(cluster + count - 1, LAST_CLUSTER);
+        }
+    }
+
     pub fn block_of(cluster: u32) -> u64 {
         DATA + u64::from(cluster - FIRST_CLUSTER) * PER_CLUSTER
     }

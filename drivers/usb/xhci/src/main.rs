@@ -36,15 +36,17 @@ fn main() {
     if found.is_empty() {
         return;
     }
-    let mut controllers: Vec<Controller> = found
-        .iter()
-        .filter_map(|registers| match Controller::new(registers, &dma) {
-            Ok(controller) => Some(controller),
-            Err(reason) => {
-                log!("a controller {reason}");
-                None
-            }
-        })
+    let mut controllers: Vec<Controller> = (1..)
+        .zip(&found)
+        .filter_map(
+            |(number, registers)| match Controller::new(number, registers, &dma) {
+                Ok(controller) => Some(controller),
+                Err(reason) => {
+                    log!("a controller {reason}");
+                    None
+                }
+            },
+        )
         .collect();
     assert!(!controllers.is_empty(), "no controller works");
     loop {

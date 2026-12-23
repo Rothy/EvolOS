@@ -7,7 +7,7 @@ use alloc::{
 };
 use core::net::Ipv4Addr;
 use evolos_actions::USUAL_PREFIX;
-use evolos_protocol::{Address, Addressing, NetworkCard, NetworkStage, NetworkState};
+use evolos_protocol::{Address, Addressing, NetworkCard, NetworkStage, NetworkState, maker};
 
 pub const EXAMPLE: &str = "set address 192.168.1.50/24 router 192.168.1.1";
 
@@ -116,16 +116,7 @@ fn has_driver(state: &NetworkState) -> bool {
 }
 
 pub fn card(card: NetworkCard) -> String {
-    let maker = match card.vendor {
-        0x8086 => "Intel ",
-        0x10EC => "Realtek ",
-        0x14E4 => "Broadcom ",
-        0x168C | 0x1969 | 0x17CB => "Qualcomm ",
-        0x14C3 => "MediaTek ",
-        0x11AB => "Marvell ",
-        0x1AF4 => "VirtIO ",
-        _ => "",
-    };
+    let maker = maker(card.vendor).map_or(String::new(), |maker| format!("{maker} "));
     let kind = if card.wireless { "Wi-Fi" } else { "cable" };
     format!("{maker}{:04x}:{:04x}, {kind}", card.vendor, card.device)
 }

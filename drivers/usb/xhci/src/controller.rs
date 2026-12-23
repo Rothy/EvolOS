@@ -4,9 +4,9 @@
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{DeviceMemory, Handle, Memory, Registers, Shared, log, now, sleep};
-use evolos_protocol::{BlockEvent, BlockRequest};
+use evolos_protocol::{BlockEvent, BlockRequest, UsbDevice};
 use evolos_usb::{
-    descriptor::{Class, Configuration, Endpoint, Interface},
+    descriptor::{self, Class, Configuration, Endpoint, Identity, Interface},
     hid,
     recovery::{Troubles, translator_buffers},
     storage::{self, Command, Outcome, Trouble},
@@ -244,6 +244,8 @@ const TO_THE_PC: u8 = 0x80;
 type Completion = (u8, u8);
 
 pub struct Controller {
+    /// Counts them from one.
+    number: u8,
     registers: Registers<'static>,
     operational: usize,
     runtime: usize,
@@ -260,6 +262,8 @@ pub struct Controller {
     pending: Option<(u64, Option<Completion>)>,
     transfer: Option<Transfer>,
     devices: BTreeMap<u8, Device>,
+    /// What the device at work now says about itself.
+    about: UsbDevice,
     /// Ports with something the driver does not serve.
     ignored: Vec<Port>,
     broken: Vec<(u8, usize)>,
@@ -284,7 +288,7 @@ fn wait_for(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
 }
 
 impl Controller {
-    pub fn new(registers: &Handle, dma: &Handle) -> Result<Controller, &'static str> {
+    pub fn new(number: u8, registers: &Handle, dma: &Handle) -> Result<Controller, &'static str> {
         let registers = Registers::map(registers).map_err(|_| "no access to the registers")?;
         let read = |offset: usize| registers.read::<u32>(offset);
         let operational = (read(0) & 0xFF) as usize;
@@ -337,6 +341,7 @@ impl Controller {
         segments.write(8, Events::BLOCKS as u32);
 
         let controller = Controller {
+            number,
             registers,
             operational,
             runtime: (read(capability::RUNTIME) & !31) as usize,
@@ -351,6 +356,7 @@ impl Controller {
             pending: None,
             transfer: None,
             devices: BTreeMap::new(),
+            about: UsbDevice::default(),
             ignored: Vec::new(),
             broken: Vec::new(),
             changed_hubs: BTreeMap::new(),
@@ -908,9 +914,14 @@ impl Controller {
             return;
         };
         log!("{port:?}: does not recover");
+        let known = driver.attached(&self.path(port)).cloned();
         self.remove(driver, slot);
         if self.troubles.note(port, now()) {
             log!("{port:?}: ignored until it is plugged in again");
+            if let Some(mut device) = known {
+                device.used_as.clear();
+                driver.attach(device);
+            }
             self.ignored.push(port);
         } else {
             self.look_again(port);
@@ -936,6 +947,7 @@ impl Controller {
         if state.changed || !state.connected {
             self.ignored.retain(|&other| other != port);
             self.troubles.forget(|&other| other == port);
+            driver.detach(&self.path(port));
             if let Some(slot) = known {
                 self.remove(driver, slot);
             }
@@ -959,6 +971,10 @@ impl Controller {
         if !state.connected || !self.settles(driver, port) {
             return;
         }
+        self.about = UsbDevice {
+            place: self.path(port),
+            ..UsbDevice::default()
+        };
         for _ in 0..TRIES {
             match self.add(driver, port) {
                 Ok(()) => return,
@@ -966,6 +982,7 @@ impl Controller {
             }
         }
         self.ignored.push(port);
+        driver.attach(core::mem::take(&mut self.about));
     }
 
     /// Contacts bounce, so the device has to stay for a while.
@@ -986,6 +1003,24 @@ impl Controller {
     }
 
     // Devices
+
+    /// The way to a port, as the manager wants it.
+    fn path(&self, mut port: Port) -> Vec<u8> {
+        let mut path = Vec::new();
+        while let Port::Hub { slot, number } = port {
+            path.push(number);
+            let Some(hub) = self.devices.get(&slot) else {
+                break;
+            };
+            port = hub.place.port;
+        }
+        if let Port::Root(number) = port {
+            path.push(number);
+        }
+        path.push(self.number);
+        path.reverse();
+        path
+    }
 
     fn place(&self, port: Port, speed: u8) -> Result<Place, Fault> {
         match port {
@@ -1038,20 +1073,47 @@ impl Controller {
                 hub_failures: 0,
             },
         );
-        let result = self.set_up(driver, slot);
-        match result {
-            Ok(true) => {}
-            Ok(false) => {
+        let name = match self.set_up(driver, slot) {
+            Ok(name) => name,
+            Err(fault) => {
+                self.remove(driver, slot);
+                return Err(fault);
+            }
+        };
+        let mut about = core::mem::take(&mut self.about);
+        about.name = self.read_name(driver, slot, name).unwrap_or_default();
+        match self.devices.get(&slot).filter(|device| device.is_useful()) {
+            Some(device) => about.used_as = device.description().into(),
+            None => {
                 self.remove(driver, slot);
                 self.ignored.push(port);
             }
-            Err(_) => self.remove(driver, slot),
         }
-        result.map(drop)
+        driver.attach(about);
+        Ok(())
     }
 
-    /// Returns whether the device is of any use here.
-    fn set_up(&mut self, driver: &mut Links, slot: u8) -> Result<bool, Fault> {
+    fn read_name(&mut self, driver: &mut Links, slot: u8, name: u8) -> Option<String> {
+        const STRING: u16 = 3 << 8;
+        const ENGLISH: u16 = 0x0409;
+        const LONGEST: u16 = 255;
+        if name == 0 {
+            return None;
+        }
+        let get = request(
+            0x80,
+            GET_DESCRIPTOR,
+            STRING | u16::from(name),
+            ENGLISH,
+            LONGEST,
+        );
+        self.control(driver, slot, get).ok()?;
+        descriptor::text(&copy(&self.slot_page(slot, BUFFER), LONGEST.into()))
+    }
+
+    /// Leaves the device without interfaces if it is of no use here. Returns
+    /// where its name is, or zero.
+    fn set_up(&mut self, driver: &mut Links, slot: u8) -> Result<u8, Fault> {
         const DEVICE: u16 = 1 << 8;
         const CONFIGURATION: u16 = 2 << 8;
         const REPORT: u16 = 0x22 << 8;
@@ -1078,6 +1140,11 @@ impl Controller {
         if max_packet != first_guess {
             self.change_max_packet(driver, slot, max_packet)?;
         }
+        let get = request(0x80, GET_DESCRIPTOR, DEVICE, 0, Identity::LENGTH);
+        self.control(driver, slot, get)?;
+        let identity = Identity::read(&copy(&buffer, Identity::LENGTH.into()));
+        let identity = identity.ok_or(Fault::Nonsense)?;
+        (self.about.vendor, self.about.product) = (identity.vendor, identity.product);
 
         let get = |length| request(0x80, GET_DESCRIPTOR, CONFIGURATION, 0, length);
         self.control(driver, slot, get(9))?;
@@ -1085,13 +1152,17 @@ impl Controller {
         self.control(driver, slot, get(length))?;
         let configuration =
             Configuration::read(&copy(&buffer, length.into())).ok_or(Fault::Nonsense)?;
+        self.about.classes = configuration.classes;
+        if self.about.classes.is_empty() {
+            self.about.classes.push(identity.class);
+        }
         let mut interfaces = configuration.interfaces;
         // Hubs for USB 3 work in another way. Their part for USB 2 is a device
         // of its own.
         interfaces.retain(|info| info.class != Class::Hub || speed < SUPER_SPEED);
         interfaces.truncate(MAX_INTERFACES);
         if interfaces.is_empty() {
-            return Ok(false);
+            return Ok(identity.name);
         }
         self.open_endpoints(driver, slot, &interfaces)?;
         let value = configuration.value.into();
@@ -1165,14 +1236,12 @@ impl Controller {
             self.ring_doorbell(slot, endpoint);
         }
         let device = &self.devices[&slot];
-        let useful = !device.interfaces.is_empty() || device.disk.is_some();
-        if !useful && let Some(fault) = failure {
+        if device.is_useful() {
+            log!("{:?}: {}", device.place.port, device.description());
+        } else if let Some(fault) = failure {
             return Err(fault);
         }
-        if useful {
-            log!("{:?}: {}", device.place.port, device.description());
-        }
-        Ok(useful)
+        Ok(identity.name)
     }
 
     /// Leaves the device without a disk if there is none that works here.
@@ -1613,6 +1682,7 @@ impl Controller {
         self.broken.retain(|&(other, _)| other != slot);
         self.changed_hubs.remove(&slot);
         if let Some(mut device) = self.devices.remove(&slot) {
+            driver.detach(&self.path(device.place.port));
             for input in device
                 .interfaces
                 .iter_mut()
@@ -1627,7 +1697,7 @@ impl Controller {
             if let Some(number) = disk {
                 driver.remove_disk(number);
             }
-            if disk.is_some() || !device.interfaces.is_empty() {
+            if device.is_useful() {
                 log!("{:?}: gone", device.place.port);
             }
         }
@@ -1664,6 +1734,10 @@ impl Device {
             .map(|pipe| (pipe.index(), &pipe.ring))
             .chain(interfaces.map(|active| (active.index(), &active.ring)))
             .find_map(|(index, ring)| (index == endpoint).then_some(ring))
+    }
+
+    fn is_useful(&self) -> bool {
+        self.disk.is_some() || !self.interfaces.is_empty()
     }
 
     fn description(&self) -> &'static str {

@@ -13,6 +13,7 @@ test = false
 [dependencies]
 evolos-cell = { path = "../../sdk/cell" }
 evolos-protocol = { path = "../../sdk/protocol" }
+evolos-saved = { path = "../../sdk/saved" }
 
 [build-dependencies]
 serde = { version = "1.0.230", features = ["derive"] }

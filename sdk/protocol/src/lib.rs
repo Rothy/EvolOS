@@ -9,6 +9,7 @@ extern crate alloc;
 mod blocks;
 mod driver;
 mod frames;
+mod hardware;
 pub mod keys;
 mod link;
 mod models;
@@ -21,6 +22,7 @@ use serde::{Deserialize, Serialize};
 pub use blocks::{BLOCK, BlockEvent, BlockRequest};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
 pub use frames::{FrameJoin, split_frame};
+pub use hardware::{MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, TextJoin, UsbDevice, maker};
 pub use link::{Link, ROUND};
 pub use models::{
     ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
@@ -115,6 +117,12 @@ pub enum FromManager {
     NetworkCards(Vec<NetworkCard>),
     /// The place of the saved files, `None` if there is none.
     SavedFiles(Option<SavedFiles>),
+    /// A part of the report about all devices. A new report replaces the old
+    /// one.
+    Hardware {
+        text: String,
+        last: bool,
+    },
 }
 
 /// How to find the files that EvolOS may write.
@@ -145,12 +153,17 @@ pub struct NetworkCard {
     pub has_driver: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToManager {
     ShutDown,
     Restart,
     /// Ends a cell. The manager starts it again.
     EndCell(u8),
+    /// Replaces what was at the same place.
+    Attached(UsbDevice),
+    Detached {
+        place: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -531,6 +544,12 @@ mod tests {
         assert!(all.len() > 1 && all.iter().all(|part| part.len() <= MAX_TEXT));
         assert_eq!(all.concat(), text);
         assert_eq!(parts("").collect::<Vec<_>>(), [""]);
+        let mut join = TextJoin::default();
+        for _ in 0..2 {
+            let (last, before) = all.split_last().unwrap();
+            assert!(before.iter().all(|part| join.add(part, false).is_none()));
+            assert_eq!(join.add(last, true).as_ref(), Some(&text));
+        }
     }
 
     #[test]
@@ -566,6 +585,20 @@ mod tests {
             value: "x".repeat(MAX_SETTING_VALUE),
         };
         assert!(link::encode(&set).len() <= MAX_MESSAGE);
+        let report = FromManager::Hardware {
+            text: "x".repeat(MAX_TEXT),
+            last: true,
+        };
+        assert!(link::encode(&report).len() <= MAX_MESSAGE);
+        let device = ToManager::Attached(UsbDevice {
+            place: vec![0xFF; MAX_PLACE],
+            vendor: u16::MAX,
+            product: u16::MAX,
+            classes: vec![u32::MAX; MAX_CLASSES],
+            name: "😀".repeat(MAX_DEVICE_NAME),
+            used_as: "😀".repeat(MAX_DEVICE_NAME),
+        });
+        assert!(link::encode(&device).len() <= MAX_MESSAGE);
     }
 
     #[test]

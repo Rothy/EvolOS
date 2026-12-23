@@ -1,0 +1,404 @@
+//! The report about the devices in this PC. It shows which drivers are missing.
+//!
+//! People may publish it, so it holds no serial numbers.
+
+use alloc::{
+    collections::BTreeMap,
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use core::time::Duration;
+use evolos_protocol::{Computer, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, UsbDevice, maker};
+use evolos_saved::{REPORT_BYTES, REPORT_HEADER};
+
+use crate::pci::Device;
+
+/// Devices often come and go together, and each report is written to the stick.
+const DELAY: Duration = Duration::from_secs(3);
+/// More than anybody plugs in.
+const MAX_USB: usize = 64;
+const CUT: &str = "More devices: not shown\n";
+
+pub struct Hardware {
+    /// With the name of the cell that drives it.
+    pci: Vec<(Device, Option<&'static str>)>,
+    /// By the cell that reported them and their place.
+    usb: BTreeMap<(usize, Vec<u8>), UsbDevice>,
+    due: Option<Duration>,
+    text: Option<String>,
+}
+
+impl Hardware {
+    pub fn new(pci: Vec<(Device, Option<&'static str>)>, now: Duration) -> Self {
+        Hardware {
+            pci,
+            usb: BTreeMap::new(),
+            due: Some(now + DELAY),
+            text: None,
+        }
+    }
+
+    pub fn attached(&mut self, cell: usize, mut device: UsbDevice, now: Duration) {
+        let key = (cell, device.place.clone());
+        let has_room = self.usb.contains_key(&key) || self.usb.len() < MAX_USB;
+        if device.place.len() > MAX_PLACE || !has_room {
+            return;
+        }
+        device.classes.truncate(MAX_CLASSES);
+        for text in [&mut device.name, &mut device.used_as] {
+            let printable = text.chars().filter(|letter| !letter.is_control());
+            let cut: String = printable.take(MAX_DEVICE_NAME).collect();
+            *text = cut.trim().to_string();
+        }
+        self.usb.insert(key, device);
+        self.changed(now);
+    }
+
+    pub fn detached(&mut self, cell: usize, place: Vec<u8>, now: Duration) {
+        if self.usb.remove(&(cell, place)).is_some() {
+            self.changed(now);
+        }
+    }
+
+    /// The cell ended, so nobody would say when its devices go.
+    pub fn forget(&mut self, cell: usize, now: Duration) {
+        let before = self.usb.len();
+        self.usb.retain(|(owner, _), _| *owner != cell);
+        if self.usb.len() != before {
+            self.changed(now);
+        }
+    }
+
+    fn changed(&mut self, now: Duration) {
+        self.due.get_or_insert(now + DELAY);
+    }
+
+    /// When to call `update`.
+    pub fn due(&self) -> Option<Duration> {
+        self.due
+    }
+
+    /// Returns whether there is a new report.
+    pub fn update(&mut self, about: &About, now: Duration) -> bool {
+        if self.due.is_none_or(|due| now < due) {
+            return false;
+        }
+        self.due = None;
+        let new = Some(self.write(about));
+        let is_new = new != self.text;
+        self.text = new;
+        is_new
+    }
+
+    pub fn text(&self) -> Option<&str> {
+        self.text.as_deref()
+    }
+
+    fn write(&self, about: &About) -> String {
+        let mut sections = [
+            ("No driver yet", Vec::new()),
+            ("With a driver", Vec::new()),
+            ("Needs no driver", Vec::new()),
+        ];
+        for (device, driver) in &self.pci {
+            let (section, end) = match driver {
+                Some(driver) => (1, format!(", driver {driver}")),
+                None if needs_driver(device.class) => (0, String::new()),
+                None => (2, String::new()),
+            };
+            sections[section].1.push(pci_line(device) + &end);
+        }
+        for device in self.usb.values() {
+            let section = usize::from(!device.used_as.is_empty());
+            sections[section].1.push(usb_line(device));
+        }
+
+        let mut text = format!("{REPORT_HEADER}\nThis PC\n{}", about.lines());
+        for (heading, lines) in sections {
+            if lines.is_empty() {
+                continue;
+            }
+            text += &format!("\n{heading}\n");
+            for line in lines {
+                if text.len() + line.len() + 2 * CUT.len() > REPORT_BYTES {
+                    return text + CUT;
+                }
+                text += &line;
+                text.push('\n');
+            }
+        }
+        text
+    }
+}
+
+/// Facts for the first section.
+pub struct About<'a> {
+    pub computer: &'a Computer,
+    /// The names the maker gave them. Empty if unknown.
+    pub model: &'a str,
+    pub board: &'a str,
+}
+
+impl About<'_> {
+    fn lines(&self) -> String {
+        let computer = self.computer;
+        let processor = format!("{}, {} cores", computer.processor, computer.cores);
+        let facts = [
+            ("EvolOS", &*computer.version),
+            ("Model", self.model),
+            ("Board", self.board),
+            ("Processor", &processor),
+            ("Memory", &format!("{} MB", computer.memory_mib)),
+            ("Screen", &computer.screen),
+            ("Firmware", &computer.firmware),
+            ("Secure Boot", &computer.secure_boot),
+        ];
+        let known = facts.iter().filter(|(_, value)| !value.is_empty());
+        known
+            .map(|(name, value)| format!("{name}: {value}\n"))
+            .collect()
+    }
+}
+
+fn pci_line(device: &Device) -> String {
+    let maker = maker(device.vendor).map_or(String::new(), |maker| format!("{maker}, "));
+    let subsystem = device.subsystem.map_or(String::new(), |(vendor, id)| {
+        format!(", subsystem {vendor:04x}:{id:04x}")
+    });
+    format!(
+        "{}: {maker}{:04x}:{:04x}, class {:06x}, revision {:02x}{subsystem}, PCI {:02x}:{:02x}.{}",
+        pci_kind(device.class),
+        device.vendor,
+        device.device,
+        device.class,
+        device.revision,
+        device.address >> 16 & 0xFF,
+        device.address >> 11 & 31,
+        device.address >> 8 & 7,
+    )
+}
+
+fn usb_line(device: &UsbDevice) -> String {
+    let mut kinds = device.classes.iter().map(|&class| usb_kind(class));
+    let kind = match device.classes.as_slice() {
+        [] => "USB device without an answer",
+        _ => kinds.find(|&kind| kind != OTHER).unwrap_or(OTHER),
+    };
+    let mut line = format!("{kind}: ");
+    if !device.name.is_empty() {
+        line += &format!("{}, ", device.name);
+    }
+    if device.vendor != 0 {
+        line += &format!("{:04x}:{:04x}, ", device.vendor, device.product);
+    }
+    if !device.classes.is_empty() {
+        let classes = device.classes.iter().map(|class| format!(" {class:06x}"));
+        line += &format!("class{}, ", classes.collect::<String>());
+    }
+    let (controller, ports) = device.place.split_first().unwrap_or((&0, &[]));
+    let ports: Vec<String> = ports.iter().map(u8::to_string).collect();
+    line += &format!("USB {controller}-{}", ports.join("."));
+    if !device.used_as.is_empty() {
+        line += &format!(", used as {}", device.used_as);
+    }
+    line
+}
+
+/// The others are parts of the board that work as the firmware left them.
+fn needs_driver(class: u32) -> bool {
+    match class >> 16 {
+        0x08 => class >> 8 == 0x0805,
+        class => !matches!(class, 0x05 | 0x06 | 0x0A | 0x0B),
+    }
+}
+
+const OTHER: &str = "Other device";
+
+fn pci_kind(class: u32) -> &'static str {
+    match (class >> 16, class >> 8 & 0xFF, class & 0xFF) {
+        (0x01, 0x01, _) => "IDE disk controller",
+        (0x01, 0x04, _) => "RAID disk controller",
+        (0x01, 0x06, _) => "SATA disk controller",
+        (0x01, 0x08, _) => "NVMe disk",
+        (0x01, ..) => "Disk controller",
+        (0x02, 0x80, _) | (0x0D, 0x20 | 0x21, _) => "Wi-Fi card",
+        (0x02, ..) => "Network card",
+        (0x03, ..) => "Graphics",
+        (0x04, 0x00, _) => "Video device",
+        (0x04, ..) => "Sound",
+        (0x05, ..) => "Memory controller",
+        (0x06, ..) => "Bridge",
+        (0x07, 0x00, _) => "Serial port",
+        (0x07, 0x01, _) => "Parallel port",
+        (0x07, 0x03, _) => "Modem",
+        (0x07, ..) => "Communication controller",
+        (0x08, 0x05, _) => "Memory card reader",
+        (0x08, ..) => "System device",
+        (0x09, ..) => "Input device",
+        (0x0B, ..) => "Processor",
+        (0x0C, 0x00, _) => "FireWire controller",
+        (0x0C, 0x03, 0x00..=0x20) => "USB controller, old",
+        (0x0C, 0x03, 0x40) => "USB4 controller",
+        (0x0C, 0x03, _) => "USB controller",
+        (0x0C, 0x05, _) => "SMBus controller",
+        (0x0C, ..) => "Serial bus controller",
+        (0x0D, 0x11, _) => "Bluetooth",
+        (0x0D, ..) => "Wireless device",
+        (0x10, ..) => "Encryption device",
+        (0x11, ..) => "Signal processor",
+        (0x12, ..) => "Accelerator",
+        _ => OTHER,
+    }
+}
+
+fn usb_kind(class: u32) -> &'static str {
+    match class >> 16 {
+        0x01 => "Sound",
+        0x02 | 0x0A => "Network or modem",
+        0x03 => "Input device",
+        0x06 => "Camera",
+        0x07 => "Printer",
+        0x08 => "Disk",
+        0x09 => "Hub",
+        0x0B => "Smart card reader",
+        0x0E => "Webcam",
+        0xE0 => "Bluetooth or wireless",
+        _ => OTHER,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(address: u32, class: u32) -> Device {
+        Device {
+            address,
+            vendor: 0x8086,
+            device: 0xA348,
+            class,
+            revision: 0x10,
+            subsystem: Some((0x1462, 0x7B98)),
+        }
+    }
+
+    fn usb(place: &[u8], class: u32, name: &str, used_as: &str) -> UsbDevice {
+        UsbDevice {
+            place: place.into(),
+            vendor: 0x046D,
+            product: 0x082D,
+            classes: vec![class],
+            name: name.into(),
+            used_as: used_as.into(),
+        }
+    }
+
+    fn report(hardware: &mut Hardware, now: Duration) -> Option<String> {
+        let computer = Computer {
+            version: "0.2.0".into(),
+            processor: "Some CPU".into(),
+            cores: 4,
+            memory_mib: 8192,
+            ..Computer::default()
+        };
+        let about = About {
+            computer: &computer,
+            model: "Maker Book 5",
+            board: "",
+        };
+        let is_new = hardware.update(&about, now);
+        is_new.then(|| hardware.text().unwrap().to_string())
+    }
+
+    const LATER: Duration = Duration::from_secs(3);
+
+    #[test]
+    fn the_report_shows_what_is_missing() {
+        let sound = device(0x1F << 11 | 3 << 8, 0x04_0300);
+        let bridge = Device {
+            subsystem: None,
+            vendor: 0x1234,
+            ..device(1 << 16, 0x06_0400)
+        };
+        let usb_controller = device(0x14 << 11, 0x0C_0330);
+        let found = vec![(bridge, None), (usb_controller, Some("usb")), (sound, None)];
+        let mut hardware = Hardware::new(found, Duration::ZERO);
+        let webcam = usb(&[1, 3, 2], 0x0E_0100, "HD\n Cam ", "");
+        hardware.attached(8, webcam, Duration::ZERO);
+        hardware.attached(8, usb(&[1, 4], 0x03_0101, "", "keyboard"), Duration::ZERO);
+        assert_eq!(report(&mut hardware, LATER / 2), None);
+        assert_eq!(
+            report(&mut hardware, LATER).unwrap(),
+            "EvolOS hardware report 1\n\
+             \nThis PC\nEvolOS: 0.2.0\nModel: Maker Book 5\nProcessor: Some CPU, 4 cores\n\
+             Memory: 8192 MB\n\
+             \nNo driver yet\n\
+             Sound: Intel, 8086:a348, class 040300, revision 10, subsystem 1462:7b98, PCI 00:1f.3\n\
+             Webcam: HD Cam, 046d:082d, class 0e0100, USB 1-3.2\n\
+             \nWith a driver\n\
+             USB controller: Intel, 8086:a348, class 0c0330, revision 10, subsystem 1462:7b98, \
+             PCI 00:14.0, driver usb\n\
+             Input device: 046d:082d, class 030101, USB 1-4, used as keyboard\n\
+             \nNeeds no driver\n\
+             Bridge: 1234:a348, class 060400, revision 10, PCI 01:00.0\n"
+        );
+    }
+
+    #[test]
+    fn a_device_that_does_not_answer_is_shown() {
+        let mut hardware = Hardware::new(vec![], Duration::ZERO);
+        let silent = UsbDevice {
+            place: vec![1, 2],
+            ..UsbDevice::default()
+        };
+        hardware.attached(8, silent, Duration::ZERO);
+        let text = report(&mut hardware, LATER).unwrap();
+        assert!(text.ends_with("\nNo driver yet\nUSB device without an answer: USB 1-2\n"));
+    }
+
+    #[test]
+    fn a_report_comes_only_when_something_changed() {
+        let mut hardware = Hardware::new(vec![], Duration::ZERO);
+        let empty = report(&mut hardware, LATER).unwrap();
+        assert_eq!((hardware.due(), hardware.text()), (None, Some(&*empty)));
+
+        let stick = usb(&[1, 1], 0x08_0650, "Stick", "disk");
+        hardware.attached(8, stick.clone(), LATER);
+        hardware.attached(8, stick.clone(), 2 * LATER);
+        assert_eq!(hardware.due(), Some(2 * LATER), "even if it never rests");
+        let with_stick = report(&mut hardware, 2 * LATER).unwrap();
+        assert_eq!(with_stick.matches("Stick").count(), 1);
+
+        hardware.detached(8, vec![1, 1], 2 * LATER);
+        hardware.attached(8, stick.clone(), 2 * LATER);
+        assert_eq!(report(&mut hardware, 3 * LATER), None, "it came back");
+        hardware.detached(8, vec![1, 2], 3 * LATER);
+        hardware.detached(7, vec![1, 1], 3 * LATER);
+        hardware.forget(7, 3 * LATER);
+        assert_eq!(hardware.due(), None, "not known");
+        hardware.forget(8, 3 * LATER);
+        assert_eq!(report(&mut hardware, 4 * LATER), Some(empty));
+    }
+
+    #[test]
+    fn nonsense_does_not_fill_the_report() {
+        let many = (0..5000).map(|address| (device(address << 8, 0x04_0300), None));
+        let mut hardware = Hardware::new(many.collect(), Duration::ZERO);
+        for port in 0..=255 {
+            let name = "ä".repeat(MAX_DEVICE_NAME + 9);
+            let device = UsbDevice {
+                classes: vec![0xFF_FFFF; 100],
+                ..usb(&[1, port], 0, &name, &name)
+            };
+            hardware.attached(8, device, Duration::ZERO);
+        }
+        hardware.attached(9, usb(&[1; MAX_PLACE + 1], 0, "", ""), Duration::ZERO);
+        assert_eq!(hardware.usb.len(), MAX_USB);
+        let line = usb_line(hardware.usb.values().next().unwrap());
+        assert_eq!(line.matches('ä').count(), 2 * MAX_DEVICE_NAME);
+        assert_eq!(line.matches("ffffff").count(), MAX_CLASSES);
+        let text = report(&mut hardware, LATER).unwrap();
+        assert!(text.len() <= REPORT_BYTES && text.ends_with(CUT));
+    }
+}

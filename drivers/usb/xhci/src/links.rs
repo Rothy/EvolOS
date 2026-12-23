@@ -1,13 +1,16 @@
 //! What this driver is connected to: the manager, the display and the storage
 //! service.
 
-use alloc::{collections::BTreeMap, string::String};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::{
     ops::{Deref, DerefMut},
     time::Duration,
 };
 use evolos_cell::{Handle, wait};
-use evolos_protocol::{BlockEvent, BlockRequest, FromManager, InputDriver, Link, Service, VERSION};
+use evolos_protocol::{
+    BlockEvent, BlockRequest, FromManager, InputDriver, Link, Service, ToManager, UsbDevice,
+    VERSION,
+};
 
 type Storage = Link<BlockEvent, BlockRequest>;
 
@@ -19,6 +22,8 @@ pub struct Links {
     connection: u32,
     disks: BTreeMap<u32, (u64, String)>,
     last_disk: u32,
+    /// What the manager knows, by place.
+    attached: BTreeMap<Vec<u8>, UsbDevice>,
 }
 
 impl Deref for Links {
@@ -93,6 +98,25 @@ impl Links {
     pub fn remove_disk(&mut self, disk: u32) {
         self.disks.remove(&disk);
         self.tell(&BlockEvent::Gone { disk });
+    }
+
+    pub fn attach(&mut self, device: UsbDevice) {
+        self.report(&ToManager::Attached(device.clone()));
+        self.attached.insert(device.place.clone(), device);
+    }
+
+    pub fn attached(&self, place: &[u8]) -> Option<&UsbDevice> {
+        self.attached.get(place)
+    }
+
+    /// Also detaches everything behind it.
+    pub fn detach(&mut self, place: &[u8]) {
+        let behind = |other: &&Vec<u8>| other.starts_with(place);
+        let gone: Vec<Vec<u8>> = self.attached.keys().filter(behind).cloned().collect();
+        for place in gone {
+            self.attached.remove(&place);
+            self.report(&ToManager::Detached { place });
+        }
     }
 
     /// The next request, with the connection it came from.

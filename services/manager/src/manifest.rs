@@ -17,6 +17,8 @@ pub enum Grant {
     NetworkCards,
     /// Where on the stick the saved files are.
     SavedFiles,
+    /// The report about all devices.
+    Hardware,
     /// Facts about the PC and the list of cells.
     Overview,
     /// Asking the manager to end cells and to switch off.
@@ -33,6 +35,7 @@ impl Grant {
             Grant::ModelFile => "read the model file",
             Grant::NetworkCards => "see the list of network cards",
             Grant::SavedFiles => "save on the stick (can reach all USB disks)",
+            Grant::Hardware => "see the list of devices",
             Grant::Overview => "see the list of cells",
             Grant::Control => "ask to end cells and to switch off",
         }
@@ -177,7 +180,7 @@ const SERVICES: &[Manifest] = &[
         file: "CHAT.ELF",
         priority: Priority::Interactive,
         memory_limit: 64 * MIB,
-        grants: &[Grant::Overview, Grant::Control],
+        grants: &[Grant::Overview, Grant::Hardware, Grant::Control],
         essential: true,
     },
     Manifest {
@@ -209,7 +212,7 @@ const SERVICES: &[Manifest] = &[
         file: "STORAGE.ELF",
         priority: Priority::Interactive,
         memory_limit: 16 * MIB,
-        grants: &[Grant::SavedFiles],
+        grants: &[Grant::SavedFiles, Grant::Hardware],
         essential: false,
     },
 ];
@@ -331,6 +334,8 @@ mod tests {
             vendor,
             device,
             class,
+            revision: 0,
+            subsystem: None,
         }
     }
 
@@ -348,6 +353,7 @@ mod tests {
         assert_eq!(holders(Grant::Device(&[Match::Ps2])), ["ps2"]);
         assert_eq!(holders(Grant::Screen), ["display"]);
         assert_eq!(holders(Grant::Control), ["chat"]);
+        assert_eq!(holders(Grant::Hardware), ["chat", "storage"]);
     }
 
     #[test]
@@ -374,7 +380,7 @@ mod tests {
     fn only_the_storage_writes_to_disks() {
         assert_eq!(holders(Grant::SavedFiles), ["storage"]);
         let storage = CELLS.iter().find(|cell| cell.name == "storage").unwrap();
-        assert_eq!(storage.grants, [Grant::SavedFiles]);
+        assert_eq!(storage.grants, [Grant::SavedFiles, Grant::Hardware]);
         assert_eq!(neighbours("storage").collect::<Vec<_>>(), ["chat", "usb"]);
         assert_eq!(
             neighbours("usb").collect::<Vec<_>>(),

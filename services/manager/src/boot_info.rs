@@ -11,6 +11,9 @@ use evolos_protocol::{Computer, SavedFiles, Screen};
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct BootInfo {
     pub computer: Computer,
+    /// What the maker calls the PC and its mainboard.
+    pub model: String,
+    pub board: String,
     pub screen: Option<(u64, Screen)>,
     /// Files in the order of their handles.
     pub modules: Vec<String>,
@@ -27,6 +30,8 @@ impl BootInfo {
             match key {
                 "version" => computer.version = value.to_string(),
                 "cpu" => computer.processor = value.to_string(),
+                "model" => info.model = value.to_string(),
+                "board" => info.board = value.to_string(),
                 "cores" => computer.cores = value.parse().unwrap_or(0),
                 "memory" => {
                     computer.memory_mib = (value.parse::<u64>().unwrap_or(0) >> 20) as u32;
@@ -90,12 +95,13 @@ mod tests {
     #[test]
     fn the_text_of_the_boot_loader_is_understood() {
         let info = BootInfo::read(
-            "version 0.2.0\ncpu Some CPU @ 3 GHz\ncores 4\nmemory 8589934592\n\
+            "version 0.2.0\ncpu Some CPU @ 3 GHz\nmodel Maker Book 5\ncores 4\nmemory 8589934592\n\
              screen 3221225472 1920 1080 2048 bgr\nmodule CHAT.ELF\nmodule MODEL.ELF\n\
              missing MODEL.NRM does not fit\nfuture value\nodd",
         );
         assert_eq!(info.computer.processor, "Some CPU @ 3 GHz");
         assert_eq!((info.computer.cores, info.computer.memory_mib), (4, 8192));
+        assert_eq!((&*info.model, &*info.board), ("Maker Book 5", ""));
         assert_eq!(info.computer.screen, "1920 x 1080");
         let (address, screen) = info.screen.unwrap();
         assert_eq!((address, screen.stride), (3221225472, 2048));

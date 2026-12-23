@@ -5,6 +5,7 @@ extern crate alloc;
 
 pub mod fat;
 mod file;
+mod report;
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -27,6 +28,8 @@ const MAX_SETTINGS: usize = 64;
 const DELAY: Duration = Duration::from_millis(300);
 /// How long a change may wait for the stick before the user hears of it.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// A device that comes and goes must not wear out the stick.
+const MAX_REPORTS: u32 = 50;
 /// More than anybody plugs in.
 const MAX_DISKS: usize = 32;
 
@@ -59,6 +62,11 @@ pub struct Storage {
     unsaved_since: Option<Duration>,
     /// What the user of this service heard last.
     saving: Option<Saving>,
+    /// What the PC consists of.
+    report: Option<String>,
+    /// It may not be on this stick yet.
+    is_report_new: bool,
+    reports: u32,
     events: Vec<SettingsEvent>,
     notes: Vec<String>,
 }
@@ -79,6 +87,11 @@ impl Storage {
 
     pub fn files(&mut self, files: Option<SavedFiles>) {
         self.files = Some(files);
+    }
+
+    pub fn report(&mut self, text: String) {
+        self.report = Some(text);
+        self.is_report_new = true;
     }
 
     pub fn disk(&mut self, event: BlockEvent) {
@@ -136,6 +149,7 @@ impl Storage {
             {
                 self.open(disks, files, disk, blocks, now);
             }
+            self.save_report(disks, files);
         }
         let Some(since) = self.unsaved_since else {
             return;
@@ -189,6 +203,24 @@ impl Storage {
             self.unsaved_since.get_or_insert(now);
         }
         self.open = Some(OpenFile { disk, blocks, file });
+        self.is_report_new = true;
+    }
+
+    fn save_report(&mut self, disks: &mut impl Disks, files: SavedFiles) {
+        let (Some(open), Some(text)) = (&self.open, &self.report) else {
+            return;
+        };
+        if !core::mem::take(&mut self.is_report_new) || self.reports >= MAX_REPORTS {
+            return;
+        }
+        let mut disk = disks.disk(open.disk, open.blocks);
+        match report::save(&mut disk, files.start, text) {
+            Ok(written) => {
+                self.reports += u32::from(written > 0);
+                self.note("saved the hardware report".into());
+            }
+            Err(reason) => self.note(format!("the hardware report {reason}")),
+        }
     }
 
     fn save(&mut self, disks: &mut impl Disks) {
@@ -260,8 +292,9 @@ mod tests {
     use crate::{
         fat::tests::{START, Stick},
         file::tests::{ID, new_stick},
+        report::tests::{add_file, content as report_on},
     };
-    use evolos_saved::MAX_CONTENT;
+    use evolos_saved::{MAX_CONTENT, REPORT_HEADER, fill_report};
 
     #[derive(Default)]
     struct Shelf(BTreeMap<u32, Stick>);
@@ -428,6 +461,43 @@ mod tests {
         storage.request(set("a", "1"), LATER);
         storage.work(&mut shelf, LATER);
         assert_eq!(storage.take_events(), [FAILS]);
+    }
+
+    #[test]
+    fn the_hardware_report_is_saved() {
+        let report = |number: u32| format!("{REPORT_HEADER}device {number}\n");
+        let mut stick = new_stick();
+        add_file(&mut stick);
+        let other = stick.clone();
+        let mut shelf = Shelf([(1, stick), (2, new_stick()), (3, other)].into());
+        let mut storage = Storage::default();
+        storage.files(Some(FILES));
+        storage.report(report(1));
+        storage.work(&mut shelf, Duration::ZERO);
+        storage.disk(plugged(1));
+        for _ in 0..3 {
+            storage.work(&mut shelf, Duration::ZERO);
+        }
+        assert_eq!(report_on(&shelf.0[&1]), fill_report(&report(1)).unwrap());
+        assert_eq!((shelf.0[&1].writes, storage.deadline()), (1, None));
+        assert_eq!(storage.take_events(), [], "nobody asked for it");
+
+        for disk in [2, 3] {
+            storage.disks_lost();
+            storage.disk(plugged(disk));
+            storage.work(&mut shelf, Duration::ZERO);
+        }
+        assert_eq!(shelf.0[&2].writes, 0, "from an older version");
+        assert_eq!(report_on(&shelf.0[&3]), fill_report(&report(1)).unwrap());
+
+        for number in 0..2 * MAX_REPORTS {
+            storage.report(report(number));
+            storage.work(&mut shelf, Duration::ZERO);
+        }
+        assert_eq!(shelf.0[&3].writes, MAX_REPORTS as usize - 1);
+        storage.request(set("a", "1"), Duration::ZERO);
+        storage.work(&mut shelf, LATER);
+        assert_eq!(storage.take_events(), [DONE], "settings still work");
     }
 
     #[test]

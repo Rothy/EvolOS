@@ -1,0 +1,148 @@
+//! Turns every `driver.toml` into an entry of `DRIVERS`, see
+//! `drivers/README.md`.
+
+use serde::Deserialize;
+use std::{env, fmt::Write, fs, path::Path};
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Driver {
+    name: String,
+    memory_mib: u64,
+    rights: Vec<Right>,
+    provides: Provides,
+    r#match: Vec<Match>,
+}
+
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "kebab-case")]
+enum Right {
+    Device,
+    DeviceMemory,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Provides {
+    Input,
+    Frames,
+}
+
+#[derive(Deserialize)]
+struct Match {
+    #[serde(flatten)]
+    device: Device,
+    #[serde(rename = "status")]
+    _status: Status,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "bus", rename_all = "kebab-case", deny_unknown_fields)]
+enum Device {
+    Pci {
+        class: Option<String>,
+        vendor: Option<String>,
+        device: Option<String>,
+    },
+    Virtio {
+        id: u16,
+    },
+    Platform {
+        id: String,
+    },
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "kebab-case")]
+enum Status {
+    Tested,
+    Reported,
+    Untested,
+}
+
+fn main() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../drivers");
+    println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-changed={}", root.display());
+    let mut files = Vec::new();
+    for function in folders(&root) {
+        for driver in folders(&function) {
+            files.push(driver.join("driver.toml"));
+        }
+    }
+    files.sort();
+
+    let mut code = String::from("pub const DRIVERS: &[Driver] = &[\n");
+    for file in files {
+        let text =
+            fs::read_to_string(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        let driver: Driver =
+            toml::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        write_driver(&mut code, &driver);
+    }
+    code.push_str("];\n");
+    let target = Path::new(&env::var("OUT_DIR").unwrap()).join("drivers.rs");
+    fs::write(target, code).unwrap();
+}
+
+fn folders(path: &Path) -> Vec<std::path::PathBuf> {
+    fs::read_dir(path)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.is_dir())
+        .collect()
+}
+
+fn write_driver(code: &mut String, driver: &Driver) {
+    let name = &driver.name;
+    let file = format!("{}.ELF", name.to_uppercase());
+    assert!(
+        driver.rights.contains(&Right::Device) && !driver.r#match.is_empty(),
+        "{name} needs a device"
+    );
+    let devices: String = driver.r#match.iter().map(describe).collect();
+    let mut grants = format!("Grant::Device(&[{devices}]), ");
+    // The driver may take this as the sign that it has everything.
+    if driver.rights.contains(&Right::DeviceMemory) {
+        grants.push_str("Grant::Dma");
+    }
+    let service = match driver.provides {
+        Provides::Input => "Input",
+        Provides::Frames => "Frames",
+    };
+    writeln!(
+        code,
+        "Driver {{ cell: Manifest {{ name: {name:?}, file: {file:?}, \
+         priority: Priority::Driver, memory_limit: {} * MIB, grants: &[{grants}], \
+         essential: false }}, provides: Service::{service} }},",
+        driver.memory_mib
+    )
+    .unwrap();
+}
+
+fn describe(entry: &Match) -> String {
+    let hex = |text: &str, digits| {
+        assert_eq!(text.len(), digits, "{text} needs {digits} digits");
+        u32::from_str_radix(text, 16).unwrap_or_else(|_| panic!("{text} is not hexadecimal"))
+    };
+    match &entry.device {
+        Device::Pci {
+            class: Some(class),
+            vendor: None,
+            device: None,
+        } => format!("Match::PciClass({:#x}), ", hex(class, 6)),
+        Device::Pci {
+            class: None,
+            vendor: Some(vendor),
+            device: Some(device),
+        } => format!(
+            "Match::Pci {{ vendor: {:#x}, device: {:#x} }}, ",
+            hex(vendor, 4),
+            hex(device, 4)
+        ),
+        Device::Pci { .. } => panic!("a match needs either a class or a vendor and a device"),
+        Device::Virtio { id } => format!("Match::Virtio({id}), "),
+        Device::Platform { id } if id == "ps2" => "Match::Ps2, ".into(),
+        Device::Platform { id } => panic!("{id} is no known device"),
+    }
+}

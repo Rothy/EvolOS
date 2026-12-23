@@ -26,6 +26,6 @@ For drivers, the first idea was one folder per vendor and, inside it, one per de
 
 ## Consequences
 
-- The folders exist. The manifest, the index and the choice of a driver by id follow with the second driver for a PCI device. Until then, the [manager](../../services/manager/src/manifest.rs) connects every cell by name.
+- The [manager](../../services/manager/build.rs) builds the index from every `driver.toml` and chooses the driver. It does not know subsystems yet.
 - The USB driver still contains keyboards, mice and hubs. A driver for another kind of USB device first needs an interface between it and the controller.
 - Drivers by people we do not know need the IOMMU first. Without it, a driver for a device that writes into memory could reach everything, see [known limits](../architecture.md#known-limits).

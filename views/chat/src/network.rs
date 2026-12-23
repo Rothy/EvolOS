@@ -1,0 +1,482 @@
+//! Says in words how the network is doing, and understands wishes about it.
+
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use core::net::Ipv4Addr;
+use evolos_protocol::{Address, Addressing, NetworkCard, NetworkStage, NetworkState};
+
+pub const EXAMPLE: &str = "set address 192.168.1.50/24 router 192.168.1.1";
+
+/// What nearly every home network uses.
+const USUAL_PREFIX: u8 = 24;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Wish {
+    Use(Addressing),
+    /// About settings, but not usable.
+    Unclear,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mood {
+    Good,
+    Busy,
+    /// Somebody has to do something.
+    Problem,
+}
+
+pub fn mood(stage: NetworkStage) -> Mood {
+    use NetworkStage::*;
+    match stage {
+        Online => Mood::Good,
+        NoCard | NoDriver | Starting | Asking | Checking => Mood::Busy,
+        NoCable | NoAddress | NoRouter | RouterSilent | NamesFail | NoInternet => Mood::Problem,
+    }
+}
+
+pub fn label(stage: NetworkStage) -> &'static str {
+    use NetworkStage::*;
+    match stage {
+        NoCard | NoDriver => "No network",
+        Starting | Asking | Checking => "Connecting",
+        NoCable => "No cable",
+        NoAddress => "No address",
+        NoRouter | RouterSilent => "No router",
+        NamesFail | NoInternet => "No internet",
+        Online => "Online",
+    }
+}
+
+pub fn headline(state: &NetworkState) -> &'static str {
+    use NetworkStage::*;
+    match state.stage {
+        NoCard => "This PC has no network card",
+        NoDriver if has_driver(state) => "The network driver does not answer",
+        NoDriver => "This network card needs a driver",
+        Starting => "The network is starting",
+        NoCable => "No network cable is connected",
+        Asking => "Asking your network for an address",
+        NoAddress => "Your network assigned no address",
+        NoRouter => "No router is known",
+        RouterSilent => "The router does not answer",
+        Checking => "Checking the way to the internet",
+        NamesFail => "Internet names cannot be looked up",
+        NoInternet => "The router has no internet",
+        Online => "You are online",
+    }
+}
+
+/// What a person can do about it.
+pub fn advice(state: &NetworkState) -> Option<String> {
+    use NetworkStage::*;
+    let text = match state.stage {
+        NoCard | Starting | Asking | Checking | Online => return None,
+        NoDriver if has_driver(state) => "Restart its cell to try again.",
+        NoDriver => {
+            "Anyone can add one: the folder drivers in the EvolOS repository shows how. \
+             The numbers of the card are below."
+        }
+        NoCable => "Plug in a cable that leads to your router.",
+        NoAddress => {
+            return Some(format!(
+                "Check that the router is on. If your network has no DHCP, choose an address \
+                 yourself and write: {EXAMPLE}"
+            ));
+        }
+        NoRouter if state.automatic => {
+            "Your network assigned an address without a router. This PC reaches only devices \
+             close to it."
+        }
+        NoRouter => {
+            return Some(format!(
+                "Add the router to reach the internet. Write: {EXAMPLE}"
+            ));
+        }
+        RouterSilent if state.automatic => "Check that the router is on, or restart it.",
+        RouterSilent => {
+            "Check that the router is on. If it is, the address of the router or of this PC is \
+             wrong. An automatic address usually fixes that."
+        }
+        NamesFail if state.names.is_none() => {
+            "No name server is known. Add one to the settings, for example the router: dns \
+             192.168.1.1"
+        }
+        NamesFail => "The router answers, but the name server does not. Restart the router.",
+        NoInternet => {
+            "This PC is set up correctly. Restart the router, or ask your internet provider."
+        }
+    };
+    Some(text.to_string())
+}
+
+fn has_driver(state: &NetworkState) -> bool {
+    state.card.is_some_and(|card| card.has_driver)
+}
+
+pub fn card(card: NetworkCard) -> String {
+    let maker = match card.vendor {
+        0x8086 => "Intel ",
+        0x10EC => "Realtek ",
+        0x14E4 => "Broadcom ",
+        0x168C | 0x1969 | 0x17CB => "Qualcomm ",
+        0x14C3 => "MediaTek ",
+        0x11AB => "Marvell ",
+        0x1AF4 => "VirtIO ",
+        _ => "",
+    };
+    let kind = if card.wireless { "Wi-Fi" } else { "cable" };
+    format!("{maker}{:04x}:{:04x}, {kind}", card.vendor, card.device)
+}
+
+pub fn address(address: Address) -> String {
+    format!("{}/{}", address.ip, address.prefix)
+}
+
+pub fn hardware_address(bytes: [u8; 6]) -> String {
+    bytes.map(|byte| format!("{byte:02x}")).join(":")
+}
+
+/// Names and values for the user and for the model.
+pub fn details(state: &NetworkState) -> Vec<(&'static str, String)> {
+    let mut details = Vec::new();
+    if let Some(ip) = state.address {
+        let origin = if state.automatic {
+            "automatic"
+        } else {
+            "set by you"
+        };
+        details.push(("Address", format!("{}, {origin}", address(ip))));
+    }
+    details.extend(state.router.map(|ip| ("Router", ip.to_string())));
+    details.extend(state.names.map(|ip| ("Names", ip.to_string())));
+    details.extend(state.card.map(|known| ("Card", card(known))));
+    let hardware = state.hardware_address.map(hardware_address);
+    details.extend(hardware.map(|text| ("Card address", text)));
+    details
+}
+
+/// Whether a question may need [`facts`].
+pub fn is_meant(question: &str) -> bool {
+    const TOPICS: [&str; 15] = [
+        "network", "networks", "internet", "online", "offline", "wifi", "wi-fi", "wlan", "lan",
+        "router", "gateway", "dhcp", "dns", "ip", "ethernet",
+    ];
+    words(question).any(|word| TOPICS.contains(&word.as_str()) || ip(&word).is_some())
+}
+
+/// What the model needs to answer a question about the network.
+pub fn facts(state: Option<&NetworkState>) -> String {
+    let mut facts = String::from("Facts about the network of this PC, measured right now:\n");
+    match state {
+        None => facts.push_str("The network is starting.\n"),
+        Some(state) => {
+            facts += &format!("{}.\n", headline(state));
+            if let Some(advice) = advice(state) {
+                facts += &format!("Advice: {advice}\n");
+            }
+            for (name, value) in details(state) {
+                facts += &format!("{name}: {value}\n");
+            }
+        }
+    }
+    facts += "Answer in one or two short sentences and only from these facts.\n\
+              You can change the address. If I ask you to use, give or set one, do not explain. \
+              Answer only with this line and my own numbers: set address ADDRESS router ROUTER\n\
+              If I want DHCP or an automatic address, do not explain. Answer only: set automatic address\n\
+              My question: ";
+    facts
+}
+
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|letter: char| letter.is_whitespace() || ",;:=`*\"'()".contains(letter))
+        .map(|word| word.trim_matches(['.', '!', '?']).to_lowercase())
+        .filter(|word| !word.is_empty())
+}
+
+fn ip(word: &str) -> Option<Ipv4Addr> {
+    let (ip, _) = word.split_once('/').unwrap_or((word, ""));
+    ip.parse().ok()
+}
+
+/// Understands "set address 192.168.1.50/24 router 192.168.1.1" and "use an
+/// automatic address", but nothing else that is said about addresses.
+pub fn wish(text: &str) -> Option<Wish> {
+    const EXTRA: [&str; 18] = [
+        "please", "set", "use", "change", "the", "my", "to", "a", "an", "and", "with", "as", "ip",
+        "network", "static", "fixed", "is", "server",
+    ];
+    let mut all = words(text).skip_while(|word| word == "please").peekable();
+    if !matches!(all.peek()?.as_str(), "set" | "use" | "change") {
+        return None;
+    }
+    let words: Vec<String> = all.filter(|word| !EXTRA.contains(&word.as_str())).collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    match words[..] {
+        ["dhcp"] | ["automatic", "address"] | ["address", "automatic" | "automatically"] => {
+            return Some(Wish::Use(Addressing::Automatic));
+        }
+        [
+            "address" | "router" | "gateway" | "dns" | "names" | "mask" | "netmask",
+            ..,
+        ] => {}
+        [first, ..] if ip(first).is_some() => {}
+        _ => return None,
+    }
+    if !words.iter().any(|word| word.contains(char::is_numeric)) {
+        return None;
+    }
+    let settings = settings(&words).filter(Addressing::is_usable);
+    Some(settings.map_or(Wish::Unclear, Wish::Use))
+}
+
+fn settings(words: &[&str]) -> Option<Addressing> {
+    let (mut own, mut prefix, mut router, mut names) = (None, None, None, None);
+    let mut words = words.iter().copied();
+    while let Some(word) = words.next() {
+        let (name, value) = match ip(word) {
+            Some(_) if own.is_some() => ("router", word),
+            Some(_) => ("address", word),
+            None => (word, words.next()?),
+        };
+        let old = match name {
+            "address" => {
+                if let Some((_, bits)) = value.split_once('/') {
+                    prefix = Some(bits.parse().ok()?);
+                }
+                own.replace(ip(value)?)
+            }
+            "router" | "gateway" => router.replace(value.parse().ok()?),
+            "dns" | "names" => names.replace(value.parse().ok()?),
+            "mask" | "netmask" => {
+                let mask = value.parse::<Ipv4Addr>().ok()?.to_bits();
+                if mask.leading_ones() + mask.trailing_zeros() != 32 {
+                    return None;
+                }
+                prefix = Some(mask.leading_ones() as u8);
+                None
+            }
+            _ => return None,
+        };
+        if old.is_some() {
+            return None;
+        }
+    }
+    Some(Addressing::Fixed {
+        address: Address {
+            ip: own?,
+            prefix: prefix.unwrap_or(USUAL_PREFIX),
+        },
+        router,
+        names: names.or(router),
+    })
+}
+
+/// Finds a wish in the answer of the model. It may only use addresses that the
+/// question or the network already contains, because models invent some.
+pub fn proposal(answer: &str, question: &str, state: Option<&NetworkState>) -> Option<Wish> {
+    let wish = answer.lines().find_map(wish)?;
+    let Wish::Use(Addressing::Fixed {
+        address,
+        router,
+        names,
+    }) = wish
+    else {
+        return Some(wish);
+    };
+    let mut known: Vec<Ipv4Addr> = words(question).filter_map(|word| ip(&word)).collect();
+    if let Some(state) = state {
+        known.extend(state.address.map(|address| address.ip));
+        known.extend(state.router);
+        known.extend(state.names);
+    }
+    let used = [Some(address.ip), router, names];
+    let all_known = used.iter().flatten().all(|ip| known.contains(ip));
+    Some(if all_known { wish } else { Wish::Unclear })
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    pub fn online() -> NetworkState {
+        NetworkState {
+            stage: NetworkStage::Online,
+            card: Some(NetworkCard {
+                vendor: 0x1AF4,
+                device: 0x1041,
+                wireless: false,
+                has_driver: true,
+            }),
+            hardware_address: Some([0x52, 0x54, 0, 0x12, 0x34, 0x56]),
+            automatic: true,
+            address: Some(Address {
+                ip: Ipv4Addr::new(192, 168, 1, 50),
+                prefix: 24,
+            }),
+            router: Some(Ipv4Addr::new(192, 168, 1, 1)),
+            names: Some(Ipv4Addr::new(192, 168, 1, 1)),
+        }
+    }
+
+    pub fn fixed(ip: [u8; 4], prefix: u8, router: Option<[u8; 4]>, names: Option<[u8; 4]>) -> Wish {
+        Wish::Use(Addressing::Fixed {
+            address: Address {
+                ip: ip.into(),
+                prefix,
+            },
+            router: router.map(Into::into),
+            names: names.map(Into::into),
+        })
+    }
+
+    const OWN: [u8; 4] = [192, 168, 1, 50];
+    const ROUTER: [u8; 4] = [192, 168, 1, 1];
+
+    #[test]
+    fn settings_are_understood() {
+        let usual = fixed(OWN, 24, Some(ROUTER), Some(ROUTER));
+        for text in [
+            EXAMPLE,
+            "Set address 192.168.1.50 router 192.168.1.1.",
+            "Please set my IP address to 192.168.1.50/24, gateway 192.168.1.1!",
+            "use 192.168.1.50 with the router 192.168.1.1",
+            "set address 192.168.1.50 192.168.1.1",
+            "set address=192.168.1.50 mask=255.255.255.0 router=192.168.1.1",
+        ] {
+            assert_eq!(wish(text), Some(usual), "{text}");
+        }
+        assert_eq!(
+            wish("set address 192.168.1.50/16 dns 9.9.9.9 router 192.168.1.1"),
+            Some(fixed(OWN, 16, Some(ROUTER), Some([9, 9, 9, 9])))
+        );
+        assert_eq!(
+            wish("set address 192.168.1.50"),
+            Some(fixed(OWN, 24, None, None))
+        );
+        for text in [
+            "use dhcp",
+            "Set automatic address",
+            "please set the address to automatic",
+        ] {
+            assert_eq!(wish(text), Some(Wish::Use(Addressing::Automatic)), "{text}");
+        }
+    }
+
+    #[test]
+    fn unusable_settings_are_refused() {
+        for text in [
+            "set address 192.168.1.500",
+            "set address 192.168.1.50/33",
+            "set address 192.168.1.50/x",
+            "set address 192.168.1.255",
+            "set address 192.168.1.50 router 10.0.0.1",
+            "set address 192.168.1.50 router",
+            "set address 192.168.1.50 router 192.168.1.1/24",
+            "set address 192.168.1.50 address 192.168.1.51",
+            "set address 192.168.1.50 mask 255.0.255.0",
+            "set address 192.168.1.50 because I like it",
+            "set dns 9.9.9.9",
+        ] {
+            assert_eq!(wish(text), Some(Wish::Unclear), "{text}");
+        }
+    }
+
+    #[test]
+    fn other_texts_belong_to_the_model() {
+        for text in [
+            "",
+            "please",
+            "set",
+            "Set the table for 4 people",
+            "What is my address?",
+            "How do I set address 192.168.1.50?",
+            "Do not set address 192.168.1.50",
+            "Set the address of the letter",
+            "use an example",
+        ] {
+            assert_eq!(wish(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_model_cannot_invent_addresses() {
+        let question = "Could I have the address 192.168.1.50, the router is 192.168.1.1";
+        let good = fixed(OWN, 24, Some(ROUTER), Some(ROUTER));
+        let state = online();
+        assert_eq!(proposal(EXAMPLE, question, None), Some(good));
+        let wrapped = format!("Here it is:\n**{EXAMPLE}**\nDone.");
+        assert_eq!(proposal(&wrapped, question, None), Some(good));
+        assert_eq!(
+            proposal(EXAMPLE, "Keep my address", Some(&state)),
+            Some(good)
+        );
+        for question in ["Fix my network", "Use 192.168.1.50", "Use 192.168.1.5"] {
+            let answer = proposal(EXAMPLE, question, None);
+            assert_eq!(answer, Some(Wish::Unclear), "{question}");
+        }
+        assert_eq!(proposal("You are online.", question, Some(&state)), None);
+        assert_eq!(
+            proposal("set automatic address", "", None),
+            Some(Wish::Use(Addressing::Automatic))
+        );
+    }
+
+    #[test]
+    fn only_questions_about_the_network_get_facts() {
+        for text in [
+            "Am I online?",
+            "Why is there no internet",
+            "What is my IP?",
+            "I want 192.168.1.50/24",
+        ] {
+            assert!(is_meant(text), "{text}");
+        }
+        for text in ["Tell me a story", "What is a ship?", "Version 1.2.3"] {
+            assert!(!is_meant(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn every_state_has_words() {
+        use NetworkStage::*;
+        for stage in [
+            NoCard,
+            NoDriver,
+            Starting,
+            NoCable,
+            Asking,
+            NoAddress,
+            NoRouter,
+            RouterSilent,
+            Checking,
+            NamesFail,
+            NoInternet,
+            Online,
+        ] {
+            for automatic in [true, false] {
+                let state = NetworkState {
+                    stage,
+                    automatic,
+                    ..online()
+                };
+                assert!(!headline(&state).is_empty() && !label(stage).is_empty());
+                assert_eq!(advice(&state).is_some(), {
+                    mood(stage) == Mood::Problem || stage == NoDriver
+                });
+                let facts = facts(Some(&state));
+                assert!(facts.len() <= evolos_protocol::MAX_TEXT, "{}", facts.len());
+            }
+        }
+        assert!(facts(Some(&online())).contains("Router: 192.168.1.1\n"));
+        assert_eq!(
+            details(&online())[3..],
+            [
+                ("Card", "VirtIO 1af4:1041, cable".into()),
+                ("Card address", "52:54:00:12:34:56".into()),
+            ]
+        );
+    }
+}

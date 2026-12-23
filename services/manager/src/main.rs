@@ -19,11 +19,13 @@ use evolos_cell::{
 };
 use evolos_manager::{
     boot_info::{BootInfo, screen_bytes},
-    manifest::{CELLS, CONNECTIONS, Grant, MODEL_FILE, neighbours},
-    pci::{self, Configuration, usb_controllers},
+    manifest::{CELLS, CONNECTIONS, Grant, MODEL_FILE, Match, driver_for, neighbours},
+    pci::{self, Configuration},
     policy::Policy,
 };
-use evolos_protocol::{CellInfo, CellState, FromManager, Link, ROUND, ToManager, VERSION};
+use evolos_protocol::{
+    CellInfo, CellState, FromManager, Link, MAX_CARDS, NetworkCard, ROUND, ToManager, VERSION,
+};
 
 evolos_cell::main!(main, heap: 1 << 20);
 
@@ -41,6 +43,56 @@ impl Configuration for Ports {
         let _ = self.0.port_write(0, 4, address | 1 << 31);
         let _ = self.0.port_write(4, 4, value);
     }
+}
+
+/// Registers of a device for the cell that drives it.
+#[derive(Clone)]
+struct Resource {
+    cell: usize,
+    message: FromManager,
+    registers: pci::Registers,
+}
+
+fn find_devices(pci: &mut impl Configuration) -> (Vec<Resource>, Vec<NetworkCard>) {
+    let mut resources: Vec<Resource> = Vec::new();
+    let mut cards = Vec::new();
+    for device in pci::devices(pci) {
+        let driver = driver_for(&device);
+        if device.is_network_card() && cards.len() < MAX_CARDS {
+            log!("network card {:04x}:{:04x}", device.vendor, device.device);
+            cards.push(NetworkCard {
+                vendor: device.vendor,
+                device: device.device,
+                wireless: device.is_wireless(),
+                has_driver: driver.is_some(),
+            });
+        }
+        let mut add = |cell, message, registers| {
+            resources.push(Resource {
+                cell,
+                message,
+                registers,
+            });
+        };
+        match driver {
+            Some((cell, Match::Virtio(_))) => {
+                for structure in pci::virtio(pci, &device).into_iter().flatten() {
+                    let message = FromManager::Virtio {
+                        part: structure.part,
+                        offset: structure.offset,
+                    };
+                    add(cell, message, structure.registers);
+                }
+            }
+            Some((cell, _)) => {
+                if let Some(registers) = pci::registers(pci, &device) {
+                    add(cell, FromManager::PciDevice, registers);
+                }
+            }
+            None => {}
+        }
+    }
+    (resources, cards)
 }
 
 struct Cell {
@@ -64,7 +116,8 @@ struct Manager {
     power: Handle,
     info: BootInfo,
     modules: BTreeMap<String, Handle>,
-    controllers: Vec<pci::Registers>,
+    resources: Vec<Resource>,
+    network_cards: Vec<NetworkCard>,
     cells: Vec<Cell>,
 }
 
@@ -78,11 +131,10 @@ fn main() {
         .map(|(index, name)| (name.clone(), Handle::given(first::MODULES + index as u32)))
         .collect();
     let hardware = Handle::given(first::HARDWARE);
-    let controllers = hardware
+    let (resources, network_cards) = hardware
         .ports(0xCF8, 8)
-        .map(|ports| usb_controllers(&mut Ports(ports)))
+        .map(|ports| find_devices(&mut Ports(ports)))
         .unwrap_or_default();
-    log!("found {} USB controllers", controllers.len());
 
     let mut manager = Manager {
         spawner: Handle::given(first::SPAWNER),
@@ -91,7 +143,8 @@ fn main() {
         power: Handle::given(first::POWER),
         info,
         modules,
-        controllers,
+        resources,
+        network_cards,
         cells: CELLS
             .iter()
             .map(|_| Cell {
@@ -194,21 +247,24 @@ impl Manager {
                     .device_memory(address, screen_bytes(screen), true)?;
                 self.give(index, FromManager::Screen(screen), memory, ENDPOINT)
             }
-            Grant::KeyboardPorts => {
-                // The ports between them belong to other devices.
-                let data = self.hardware.ports(0x60, 1)?;
-                self.give(index, FromManager::KeyboardData, data, ENDPOINT)?;
-                let command = self.hardware.ports(0x64, 1)?;
-                self.give(index, FromManager::KeyboardCommand, command, ENDPOINT)
-            }
-            Grant::UsbControllers => {
-                for controller in self.controllers.clone() {
-                    let (address, bytes) = (controller.address, controller.bytes);
+            Grant::Device(matches) => {
+                if matches.contains(&Match::Ps2) {
+                    // The ports between them belong to other devices.
+                    let data = self.hardware.ports(0x60, 1)?;
+                    self.give(index, FromManager::KeyboardData, data, ENDPOINT)?;
+                    let command = self.hardware.ports(0x64, 1)?;
+                    self.give(index, FromManager::KeyboardCommand, command, ENDPOINT)?;
+                }
+                for resource in self.resources.clone() {
+                    let pci::Registers { address, bytes } = resource.registers;
+                    if resource.cell != index {
+                        continue;
+                    }
                     match self.hardware.device_memory(address, bytes, false) {
                         Ok(registers) => {
-                            self.give(index, FromManager::UsbController, registers, ENDPOINT)?;
+                            self.give(index, resource.message, registers, ENDPOINT)?;
                         }
-                        Err(error) => log!("no access to a USB controller: {error:?}"),
+                        Err(error) => log!("no access to a device: {error:?}"),
                     }
                 }
                 Ok(())
@@ -235,6 +291,9 @@ impl Manager {
                     self.tell(index, FromManager::NoModelFile(reason))
                 }
             },
+            Grant::NetworkCards => {
+                self.tell(index, FromManager::NetworkCards(self.network_cards.clone()))
+            }
             Grant::Overview => {
                 self.tell(index, FromManager::Computer(self.info.computer.clone()))?;
                 (0..CELLS.len())

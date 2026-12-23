@@ -7,13 +7,16 @@
 extern crate alloc;
 
 mod driver;
+mod frames;
 pub mod keys;
 mod link;
 
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
+use core::net::Ipv4Addr;
 use serde::{Deserialize, Serialize};
 
 pub use driver::InputDriver;
+pub use frames::{FrameJoin, split_frame};
 pub use link::{Link, ROUND};
 
 pub const VERSION: u32 = 1;
@@ -25,6 +28,12 @@ pub const MANAGER: u32 = 1;
 /// Longest text in one message. Leaves room for everything around it.
 pub const MAX_TEXT: usize = 800;
 
+/// Longest Ethernet frame, without its checksum.
+pub const MAX_FRAME: usize = 1514;
+
+/// Most network cards the manager reports.
+pub const MAX_CARDS: usize = 100;
+
 /// What two connected cells talk about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Service {
@@ -34,6 +43,12 @@ pub enum Service {
     Window,
     /// The program sends [`ModelRequest`], the model answers with [`ModelEvent`].
     Model,
+    /// The driver of a network card sends [`FrameEvent`], the network answers
+    /// with [`FrameRequest`].
+    Frames,
+    /// The network sends [`NetworkState`], the program answers with
+    /// [`NetworkRequest`].
+    Network,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -49,9 +64,9 @@ pub enum FromManager {
     KeyboardData,
     /// Comes with the port 0x64.
     KeyboardCommand,
-    /// Comes with the registers of an xHCI controller.
-    UsbController,
-    /// Comes with the authority to create memory for devices.
+    /// Comes with the registers of a PCI device.
+    PciDevice,
+    /// Comes with the authority to create memory for devices, after all devices.
     Dma,
     /// Comes with the memory of the model file. The cores are what the PC has.
     ModelFile {
@@ -65,6 +80,32 @@ pub enum FromManager {
         index: u8,
         cell: CellInfo,
     },
+    /// Comes with memory of a VirtIO device that holds this structure.
+    Virtio {
+        part: VirtioPart,
+        offset: u32,
+    },
+    /// All network cards in this PC.
+    NetworkCards(Vec<NetworkCard>),
+}
+
+/// The structures of a VirtIO device that a driver needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VirtioPart {
+    Common,
+    /// The multiplier tells how far apart the queues are.
+    Notify {
+        multiplier: u32,
+    },
+    Device,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkCard {
+    pub vendor: u16,
+    pub device: u16,
+    pub wireless: bool,
+    pub has_driver: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,6 +283,11 @@ pub enum ModelRequest {
     NewChat {
         chat: u32,
     },
+    /// Comes before the next question of the user, who does not see it.
+    Facts {
+        chat: u32,
+        text: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -302,6 +348,112 @@ pub struct Speed {
     pub milliseconds: u32,
 }
 
+/// A network frame or a part of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FramePart {
+    pub first: bool,
+    pub last: bool,
+    pub data: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FrameEvent {
+    /// Sent first and after every change.
+    State {
+        address: [u8; 6],
+        cable: bool,
+    },
+    Frame(FramePart),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FrameRequest {
+    Frame(FramePart),
+}
+
+/// How far the way into the internet works. Each step needs the ones before.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NetworkStage {
+    NoCard,
+    NoDriver,
+    /// The driver has not said anything yet.
+    Starting,
+    NoCable,
+    /// Asks the network for an address.
+    Asking,
+    /// Nobody gave an address.
+    NoAddress,
+    NoRouter,
+    RouterSilent,
+    /// Tries whether the internet can be reached.
+    Checking,
+    NamesFail,
+    NoInternet,
+    Online,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NetworkState {
+    pub stage: NetworkStage,
+    /// The card in use, or the first one without a driver.
+    pub card: Option<NetworkCard>,
+    pub hardware_address: Option<[u8; 6]>,
+    /// The network assigns the address.
+    pub automatic: bool,
+    pub address: Option<Address>,
+    pub router: Option<Ipv4Addr>,
+    pub names: Option<Ipv4Addr>,
+}
+
+/// An address and how many of its bits are the same in the whole network.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Address {
+    pub ip: Ipv4Addr,
+    pub prefix: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NetworkRequest {
+    /// Tries again whether the internet can be reached.
+    Check,
+    Set(Addressing),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Addressing {
+    Automatic,
+    Fixed {
+        address: Address,
+        router: Option<Ipv4Addr>,
+        /// Server that knows the addresses of names.
+        names: Option<Ipv4Addr>,
+    },
+}
+
+impl Addressing {
+    /// Whether a computer can use these settings at all.
+    pub fn is_usable(&self) -> bool {
+        let Addressing::Fixed {
+            address,
+            router,
+            names,
+        } = *self
+        else {
+            return true;
+        };
+        let single = |ip: Ipv4Addr| !ip.is_loopback() && (1..224).contains(&ip.octets()[0]);
+        if !single(address.ip) || !(1..=30).contains(&address.prefix) {
+            return false;
+        }
+        let hosts = u32::MAX >> address.prefix;
+        let is_host = |ip: Ipv4Addr| ![0, hosts].contains(&(ip.to_bits() & hosts));
+        let is_near = |ip: Ipv4Addr| (ip.to_bits() ^ address.ip.to_bits()) & !hosts == 0;
+        is_host(address.ip)
+            && router.is_none_or(|ip| ip != address.ip && is_near(ip) && is_host(ip))
+            && names.is_none_or(single)
+    }
+}
+
 /// Splits text into parts that fit into a message. Empty text has one part.
 pub fn parts(text: &str) -> impl Iterator<Item = &str> {
     let mut rest = Some(text);
@@ -349,6 +501,51 @@ mod tests {
             },
         };
         assert_eq!(link::decode(&link::encode(&message)), Some(message));
+    }
+
+    #[test]
+    fn unusable_addresses_are_recognized() {
+        let fixed = |ip: &str, prefix, router: &str, names: &str| Addressing::Fixed {
+            address: Address {
+                ip: ip.parse().unwrap(),
+                prefix,
+            },
+            router: router.parse().ok(),
+            names: names.parse().ok(),
+        };
+        assert!(Addressing::Automatic.is_usable());
+        assert!(fixed("192.168.1.50", 24, "192.168.1.1", "9.9.9.9").is_usable());
+        assert!(fixed("10.0.0.5", 8, "10.200.0.1", "").is_usable());
+        assert!(fixed("172.16.0.1", 30, "", "").is_usable());
+        for wrong in [
+            fixed("192.168.1.50", 0, "", ""),
+            fixed("192.168.1.50", 31, "", ""),
+            fixed("192.168.1.50", 200, "", ""),
+            fixed("192.168.1.0", 24, "", ""),
+            fixed("192.168.1.255", 24, "", ""),
+            fixed("127.0.0.1", 8, "", ""),
+            fixed("0.0.0.0", 24, "", ""),
+            fixed("224.0.0.1", 24, "", ""),
+            fixed("255.255.255.255", 24, "", ""),
+            fixed("192.168.1.50", 24, "192.168.2.1", ""),
+            fixed("192.168.1.50", 24, "192.168.1.50", ""),
+            fixed("192.168.1.50", 24, "192.168.1.255", ""),
+            fixed("192.168.1.50", 24, "", "0.0.0.0"),
+        ] {
+            assert!(!wrong.is_usable(), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn the_longest_list_of_cards_fits_into_a_message() {
+        let card = NetworkCard {
+            vendor: u16::MAX,
+            device: u16::MAX,
+            wireless: true,
+            has_driver: true,
+        };
+        let cards = FromManager::NetworkCards(vec![card; MAX_CARDS]);
+        assert!(link::encode(&cards).len() <= MAX_MESSAGE);
     }
 
     #[test]

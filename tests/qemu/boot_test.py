@@ -11,8 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
+from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
+from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fat32 import write_image  # noqa: E402
 from model import convert  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
@@ -25,6 +27,7 @@ HEADER = 56
 COLUMN = 760
 COMPOSER = 86
 QUESTION = (440, 190)
+ADDRESS_QUESTION = (440, 216)
 # Colors in elements/src/style.rs.
 TEXT = b"\xe9\xf1\xec"
 AMBER = b"\xf2\xc1\x4e"
@@ -34,7 +37,8 @@ RAISED = b"\x18\x30\x2d"
 LIST = ["- one", "\n- two", "\n- three"]
 ENDLESS = ["Again", " and again,", " and on,"]
 
-CELLS = ["display", "ps2", "usb", "chat", "model"]
+# In the order of the panel. The manager does not show itself.
+CELLS = [name for name in ALL_CELLS if name != "manager"]
 
 
 class Picture:
@@ -62,10 +66,10 @@ class Picture:
         start = (y * self.width + x) * 3
         return self.pixels[start : start + 3]
 
-    def shows_question(self) -> bool:
-        """Looks for the button that switches the PC off."""
-        left = (self.width - QUESTION[0]) // 2
-        bottom = (self.height + QUESTION[1]) // 2
+    def shows_question(self, size: tuple[int, int] = QUESTION) -> bool:
+        """Looks for the button that agrees."""
+        left = (self.width - size[0]) // 2
+        bottom = (self.height + size[1]) // 2
         return self.color(left + 30, bottom - 42) == PINK
 
     def header(self) -> bytes:
@@ -74,7 +78,7 @@ class Picture:
     def body(self) -> bytes:
         return self.pixels[HEADER * self.width * 3 :]
 
-    def shows_cells(self) -> bool:
+    def shows_panel(self) -> bool:
         return self.color(self.width - 3, self.height - 3) == RAISED
 
     def answer_lines(self) -> int:
@@ -150,7 +154,7 @@ class Person:
     def open_cells(self) -> None:
         """Chooses the chat, whose last button crashes it."""
         self.type("show cells\n")
-        self.wait("the cells", Picture.shows_cells)
+        self.wait("the cells", Picture.shows_panel)
         self.look()
 
     def choose_cell(self, name: str) -> None:
@@ -166,6 +170,13 @@ class Person:
         for _ in range(len(CELLS) - CELLS.index(name)):
             self.press("tab")
         self.guest.key("ret")
+
+    def set_address(self, address: str, agree: bool) -> None:
+        self.type(f"set address {address}/24 router {ROUTER}\n")
+        self.wait("the address", lambda now: now.shows_question(ADDRESS_QUESTION))
+        if agree:
+            self.press("right")
+        self.press("ret")
 
 
 def without_model(guest: Guest, person: Person) -> None:
@@ -194,7 +205,7 @@ def talking(guest: Guest, person: Person) -> None:
 
     log = len(guest.output)
     person.open_cells()
-    for _ in ["model", "Restart", "Crash it"]:
+    for _ in [*CELLS[CELLS.index("chat") + 1 :], "Restart", "Crash it"]:
         person.press("tab")
     guest.key("ret")
     guest.expect("start chat", REPLY_TIMEOUT, log)
@@ -218,8 +229,64 @@ def crash_while_answering(guest: Guest, person: Person) -> None:
     person.wait("another answer", lambda now: now.answer_lines() > lines)
 
 
+def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    log = guest.expect("[network] Online", BOOT_TIMEOUT)
+    assert network.targets == {("255.255.255.255", 67), (ROUTER, 53), (ANSWER, 443)}
+    network.send_garbage()
+    guest.do("set_link net off")
+    log = guest.expect("[network] NoCable", REPLY_TIMEOUT, log)
+    guest.do("set_link net on")
+    log = guest.expect("[network] Online", REPLY_TIMEOUT, log)
+
+    network.has_internet = False
+    person.type("check network\n")
+    log = guest.expect("[network] NoInternet", REPLY_TIMEOUT, log)
+    network.has_internet = True
+    log = guest.expect("[network] Online", REPLY_TIMEOUT, log)
+    person.wait("the panel", Picture.shows_panel)
+    guest.key("esc")
+
+    for name in ("virtnet", "network"):
+        person.wait("the chat", lambda now: not now.shows_panel())
+        person.look()
+        person.open_cells()
+        person.restart_cell(name)
+        log = guest.expect(f"start {name}", REPLY_TIMEOUT, log)
+        log = guest.expect("[network] Online", REPLY_TIMEOUT, log)
+        guest.key("esc")
+
+
+def own_address(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    first, second = "192.168.76.20", "192.168.76.21"
+    log = guest.expect("[network] NoAddress", BOOT_TIMEOUT)
+    person.look()
+    person.set_address(first, agree=False)
+    person.set_address(second, agree=True)
+    log = guest.expect("[network] Online", REPLY_TIMEOUT, log)
+    assert network.senders == {"0.0.0.0", second}, network.senders
+
+    person.look()
+    person.open_cells()
+    person.restart_cell("network")
+    log = guest.expect("start network", REPLY_TIMEOUT, log)
+    guest.expect("[network] Online", REPLY_TIMEOUT, log)
+    assert network.senders == {"0.0.0.0", second}, network.senders
+
+
 SCENES = [
     ("starts, types and shuts down without a model", without_model, None, ()),
+    (
+        "finds the way into the internet again after every fault",
+        into_the_internet,
+        None,
+        FakeNetwork,
+    ),
+    (
+        "uses its own address only after a person agrees",
+        own_address,
+        None,
+        lambda: FakeNetwork(assigns=False),
+    ),
     (
         "answers, and goes on after crashes of the USB driver and the chat",
         talking,
@@ -247,10 +314,11 @@ def run() -> None:
             build_system(folder / "stick", model)
             image = folder / "stick.img"
             write_image(folder / "stick", image)
-            guest = Guest(image, folder, devices=devices)
+            network = devices() if callable(devices) else None
+            guest = Guest(image, folder, devices=network.devices() if network else devices)
             person = Person(guest, folder)
             try:
-                scene(guest, person)
+                scene(guest, person, *([network] if network else []))
             except Exception as error:
                 print(guest.output[-6000:])
                 if guest.process.poll() is None:
@@ -260,6 +328,8 @@ def run() -> None:
                 sys.exit(f"ERROR: {name}: {error!r}")
             finally:
                 guest.stop()
+                if network:
+                    network.stop()
             print(f"OK: {name}.", flush=True)
 
 

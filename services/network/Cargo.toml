@@ -1,0 +1,29 @@
+[package]
+name = "evolos-network"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "network"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-protocol = { path = "../../sdk/protocol" }
+smoltcp = { version = "0.14.0", default-features = false, features = [
+    "alloc",
+    "auto-icmp-echo-reply",
+    "medium-ethernet",
+    "proto-dhcpv4",
+    "proto-dns",
+    "proto-ipv4",
+    "socket-dhcpv4",
+    "socket-dns",
+    "socket-tcp",
+] }
+
+[dev-dependencies]
+smoltcp = { version = "0.14.0", default-features = false, features = ["socket-udp"] }

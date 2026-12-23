@@ -82,6 +82,8 @@ def command(
         "-drive", f"if=none,id=stick,format=raw,snapshot=on,file={image}",
         "-device", "qemu-xhci,id=usb",
         "-device", "usb-storage,drive=stick,bootindex=0",
+        # QEMU would add a card that leads into the network of this PC.
+        "-nic", "none",
         "-no-reboot",
     ]
 

@@ -1,0 +1,9 @@
+name = "usb"
+memory_mib = 16
+rights = ["device", "device-memory"]
+provides = "input"
+
+[[match]]
+bus = "pci"
+class = "0c0330"
+status = "tested"

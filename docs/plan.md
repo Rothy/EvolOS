@@ -409,11 +409,12 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 ### Next work packages
 
 1. A first ability with a contract and its own cell, to try out the central idea. The model may request it, for example to switch the keyboard, and fixed rules decide whether it happens.
-2. Network in cells: a driver with the first `driver.toml`, a small network stack and a model in the home network.
-3. The list of devices in this PC, readable with a command in the chat. It shows which drivers are missing.
-4. Installation on a disk, which should also make the start faster than from a USB stick.
-5. A second view next to the chat, as a description without code.
-6. Hardware reports for version 0.2 from more PCs.
+2. A model in the home network: a service that opens connections for other cells, with rules for each cell. The first network driver and the diagnosis exist, see [ADR 0008](adr/0008-network-explains-itself.md).
+3. A driver for a real network card, chosen by what hardware reports show.
+4. The list of devices in this PC, readable with a command in the chat. It shows which drivers are missing.
+5. Installation on a disk, which should also make the start faster than from a USB stick.
+6. A second view next to the chat, as a description without code.
+7. Hardware reports for version 0.2 from more PCs.
 
 ## 11. Repository structure
 
@@ -422,7 +423,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 | Planned | For |
 |---|---|
 | `boot/`, split by processor | ARM64 and RISC-V |
-| `services/` for network, storage, store, MCP and the choice of the model | One folder for each service |
+| `services/` for storage, store, MCP and the choice of the model | One folder for each service |
 | `runtimes/wasm/` | WebAssembly for abilities and apps |
 | `schemas/` | Manifests and the description of views |
 | `docs/threat-model/`, `docs/hardware/` | Security model and tested devices |

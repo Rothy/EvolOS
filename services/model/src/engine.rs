@@ -14,7 +14,7 @@ const SYSTEM: &str = "You are the friendly assistant built into EvolOS. You answ
     computer. Answer those without mentioning EvolOS.\n\n\
     About this computer: it runs EvolOS, a free, open source operating system with its own \
     kernel, made by a community. Every part of EvolOS runs in its own isolated cell. If one \
-    crashes, it starts again while the others go on. The screen shows this chat and four buttons:\n\
+    crashes, it starts again while the others go on. The screen shows this chat and these buttons:\n\
     - Keyboard, at the top right: switches the keyboard layout between US and German.\n\
     - Shut down, at the top right: turns the computer off or restarts it.\n\
     - New chat, at the top right: starts a new conversation.\n\
@@ -236,6 +236,96 @@ mod tests {
             assert!(answer.contains(expected), "{answer}");
             assert!(!answer.contains("Windows"), "{answer}");
         }
+    }
+
+    #[test]
+    #[ignore = "needs the real model"]
+    fn the_real_model_explains_the_network_and_proposes() {
+        use evolos_chat::network::{Wish, facts, proposal, wish};
+        use evolos_protocol::{Addressing, NetworkCard, NetworkStage, NetworkState};
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/MODEL.NRM");
+        let blob = memory(std::fs::read(file).expect("run tools/model.py first"));
+        let model = Model::parse(blob).unwrap();
+        let memory = memory(vec![0; LanguageModel::memory_needed(&model, 1024)]);
+        let mut model = LanguageModel::new(&model, 1024, memory, 1).unwrap();
+        model.sampler.temperature = 0.0;
+        let mut state = NetworkState {
+            stage: NetworkStage::NoCable,
+            card: Some(NetworkCard {
+                vendor: 0x10EC,
+                device: 0x8168,
+                wireless: false,
+                has_driver: true,
+            }),
+            hardware_address: Some([2, 0, 0, 0, 0, 1]),
+            automatic: true,
+            address: None,
+            router: None,
+            names: None,
+        };
+        let mut failed = false;
+        let mut check = |state: &NetworkState, question: &str, good: &dyn Fn(&str) -> bool| {
+            model.reset();
+            let answer = ask(&mut model, &(facts(Some(state)) + question));
+            println!("{question} => {answer}");
+            if !good(&answer) {
+                println!("  WRONG");
+                failed = true;
+            }
+        };
+        let explains = |answer: &str, word: &str| {
+            answer.to_lowercase().contains(word) && proposal(answer, "", None).is_none()
+        };
+        for question in ["Am I online?", "Why is the internet not working?"] {
+            check(&state, question, &|answer| explains(answer, "cable"));
+        }
+        state.stage = NetworkStage::NoAddress;
+        check(&state, "Did DHCP give me an address?", &|answer| {
+            explains(answer, "no")
+        });
+        let wanted = wish("set address 192.168.1.50 router 192.168.1.1");
+        for question in [
+            "I want the address 192.168.1.50, my router is 192.168.1.1",
+            "Can you give this PC the IP 192.168.1.50? The router is 192.168.1.1.",
+            "Please configure the network with 192.168.1.50/24 and gateway 192.168.1.1",
+            "Could this computer have the ip 192.168.1.50 with router 192.168.1.1?",
+            "There is no DHCP here. Use 192.168.1.50 as address and 192.168.1.1 as router",
+        ] {
+            check(&state, question, &|answer| {
+                proposal(answer, question, Some(&state)) == wanted
+            });
+        }
+        for question in [
+            "Go back to an automatic address, please",
+            "Can you get the address from DHCP again?",
+        ] {
+            check(&state, question, &|answer| {
+                proposal(answer, question, Some(&state)) == Some(Wish::Use(Addressing::Automatic))
+            });
+        }
+        state.stage = NetworkStage::Online;
+        let address = wish("set address 192.168.1.50/24");
+        if let Some(Wish::Use(Addressing::Fixed { address, .. })) = address {
+            state.address = Some(address);
+        }
+        state.router = Some([192, 168, 1, 1].into());
+        state.names = state.router;
+        check(&state, "What is my IP address?", &|answer| {
+            explains(answer, "192.168.1.50")
+        });
+        check(&state, "Is my address automatic?", &|answer| {
+            explains(answer, "yes") || explains(answer, "automatic")
+        });
+        check(&state, "Am I connected to the internet?", &|answer| {
+            explains(answer, "yes") || explains(answer, "online")
+        });
+        check(&state, "What is the IP of my router?", &|answer| {
+            explains(answer, "192.168.1.1")
+        });
+        check(&state, "What does a router do?", &|answer| {
+            explains(answer, "network")
+        });
+        assert!(!failed);
     }
 
     /// The file format expects the start of a page.

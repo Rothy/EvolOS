@@ -22,9 +22,9 @@ The tools find QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other l
 `tools/check.py` runs these steps and stops at the first error. GitHub runs the same script for every push and pull request.
 
 1. **Format and lints** for the kernel and the cells.
-2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, keyboard layouts, text layout, the conversation and more. With `models/MODEL.NRM` in place, the real model has to answer too.
+2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, the network, keyboard layouts, text layout, the conversation and more. With `models/MODEL.NRM` in place, the real model has to answer too.
 3. **Isolation test** in QEMU: `probe_test.py` starts a cell that tries to break out in many ways, with one and with four cores. Only this cell may be harmed.
-4. **Boot test** in QEMU: `boot_test.py` uses EvolOS like a person, with a keyboard, a mouse and a look at the picture on the screen. It chats, crashes cells while they work and switches off.
+4. **Boot test** in QEMU: `boot_test.py` uses EvolOS like a person, with a keyboard, a mouse and a look at the picture on the screen. It chats, crashes cells while they work and switches off. For the network, it plays a [router](../tests/qemu/fake_network.py) that sometimes assigns no address, loses the internet or sends broken frames. No test reaches your real network.
 
 The boot test builds a tiny model whose answers are known in advance. If it fails, the last picture is in `target/boot-test-failed.png`.
 
@@ -32,7 +32,7 @@ QEMU is much faster with hardware acceleration. To use it in the tests, set the 
 
 ## Use it by hand
 
-`python tools/run.py` builds EvolOS and opens it in a window. The terminal shows the log of the kernel and all cells. Anything you add is passed on to QEMU, for example `python tools/run.py -m 2048` for less memory.
+`python tools/run.py` builds EvolOS and opens it in a window. The terminal shows the log of the kernel and all cells. QEMU gives EvolOS a network of its own that leads into the internet. Anything you add is passed on to QEMU, for example `python tools/run.py -m 2048` for less memory.
 
 To see the window without starting EvolOS, for example while working on its look, use [`preview.rs`](../views/chat/examples/preview.rs).
 
@@ -42,5 +42,6 @@ To see the window without starting EvolOS, for example while working on its look
 - Real USB controllers, keyboards and mice, and above all devices that answer late, wrongly or not at all
 - Screen resolution and graphics
 - The real speed of the model
+- Real network cards. The network view shows the numbers of yours
 
 Green checks therefore do not prove that EvolOS runs on a particular PC. [Hardware reports](../CONTRIBUTING.md#ideas-and-questions) are welcome. Photos from a phone can contain your location, so remove it before you publish them.

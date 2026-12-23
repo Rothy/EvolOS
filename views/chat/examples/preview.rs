@@ -4,9 +4,13 @@
 use evolos_chat::app::{Action, App};
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
-    CellInfo, CellState, Computer, End, FromManager, ModelEvent, Speed, WindowEvent,
+    Address, CellInfo, CellState, Computer, End, FromManager, ModelEvent, NetworkCard,
+    NetworkStage, NetworkState, Speed, WindowEvent,
 };
-use std::path::{Path, PathBuf};
+use std::{
+    net::Ipv4Addr,
+    path::{Path, PathBuf},
+};
 
 const ANSWER: &str = "An operating system is the **first program** that runs on a PC. It shares \
 the machine between all other programs:\n\n1. It gives each program its own memory.\n2. It \
@@ -41,7 +45,7 @@ fn cell(name: &str, state: CellState, restarts: u32, rights: &str, talks_to: &st
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
     let mut app = App::new();
-    let device = "USB controllers, device memory (can reach all memory, no IOMMU yet)";
+    let device = "PCI devices, device memory (can reach all memory, no IOMMU yet)";
     let ask = "see the list of cells, ask to end cells and to switch off";
     use CellState::{Failed, NotNeeded, Running};
     let cells = [
@@ -52,10 +56,18 @@ fn main() {
             "draw on the screen",
             "ps2, usb, chat",
         ),
-        cell("ps2", NotNeeded, 0, "keyboard ports", "display"),
-        cell("usb", Running, 1, device, "display"),
-        cell("chat", Running, 0, ask, "display, model"),
+        cell("chat", Running, 0, ask, "display, model, network"),
         cell("model", Running, 0, "read the model file", "chat"),
+        cell(
+            "network",
+            Running,
+            0,
+            "see which network cards exist",
+            "chat, virtnet",
+        ),
+        cell("ps2", NotNeeded, 0, "keyboard ports", "display"),
+        cell("virtnet", Running, 0, device, "network"),
+        cell("usb", Running, 1, device, "display"),
     ];
     for (index, cell) in cells.into_iter().enumerate() {
         let index = index as u8;
@@ -100,12 +112,46 @@ fn main() {
     save(&mut app, &folder, "answer", (1280, 800));
     app.act(Action::ToggleCells);
     save(&mut app, &folder, "cells", (1920, 1080));
-    app.act(Action::SelectCell(2));
+    app.act(Action::SelectCell(6));
     save(&mut app, &folder, "cells-usb", (1280, 800));
     save(&mut app, &folder, "cells-small", (800, 600));
-    app.act(Action::ToggleCells);
+    let mut state = NetworkState {
+        stage: NetworkStage::Online,
+        card: Some(NetworkCard {
+            vendor: 0x10EC,
+            device: 0x8168,
+            wireless: false,
+            has_driver: true,
+        }),
+        hardware_address: Some([0x52, 0x54, 0, 0x12, 0x34, 0x56]),
+        automatic: true,
+        address: Some(Address {
+            ip: Ipv4Addr::new(192, 168, 1, 50),
+            prefix: 24,
+        }),
+        router: Some(Ipv4Addr::new(192, 168, 1, 1)),
+        names: Some(Ipv4Addr::new(192, 168, 1, 1)),
+    };
+    app.network(state);
+    app.act(Action::ToggleNetwork);
+    save(&mut app, &folder, "network", (1920, 1080));
+    state.stage = NetworkStage::RouterSilent;
+    state.automatic = false;
+    app.network(state);
+    save(&mut app, &folder, "network-fixed", (1280, 800));
+    state.stage = NetworkStage::NoAddress;
+    (state.address, state.router, state.names) = (None, None, None);
+    app.network(state);
+    save(&mut app, &folder, "network-small", (800, 600));
+    app.act(Action::ToggleNetwork);
+    for letter in "set address 192.168.1.50/24 router 192.168.1.1".chars() {
+        app.write(letter);
+    }
+    app.act(Action::Send);
+    save(&mut app, &folder, "network-question", (800, 600));
+    app.act(Action::Cancel);
     app.manager(FromManager::Cell {
-        index: 4,
+        index: 2,
         cell: cell("model", Failed, 5, "read the model file", "chat"),
     });
     app.act(Action::Power);

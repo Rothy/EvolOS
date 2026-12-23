@@ -46,6 +46,7 @@ pub struct Session<E> {
     messages: Vec<Message>,
     /// The parts of a question so far.
     incoming: String,
+    facts: String,
     work: Work,
     events: Vec<ModelEvent>,
 }
@@ -58,6 +59,7 @@ impl<E: Engine> Session<E> {
             chat: 0,
             messages: Vec::new(),
             incoming: String::new(),
+            facts: String::new(),
             work: Work::Waiting,
             events: Vec::new(),
         }
@@ -91,6 +93,7 @@ impl<E: Engine> Session<E> {
     /// Nobody listens any more, so there is no reason to go on.
     pub fn disconnected(&mut self) {
         self.incoming.clear();
+        self.facts.clear();
         self.work = Work::Waiting;
         self.events.clear();
     }
@@ -125,6 +128,11 @@ impl<E: Engine> Session<E> {
                     self.ask(question);
                 }
             }
+            ModelRequest::Facts { chat, text } => {
+                if chat == self.chat && !self.is_busy() {
+                    self.facts = text;
+                }
+            }
             ModelRequest::Stop => {
                 if self.is_busy() {
                     self.finish(End::Stopped);
@@ -141,7 +149,8 @@ impl<E: Engine> Session<E> {
     }
 
     fn ask(&mut self, question: String) {
-        let tokens = self.engine.question(&question);
+        let facts = mem::take(&mut self.facts);
+        let tokens = self.engine.question(&(facts + &question));
         self.messages.push(Message {
             user: true,
             text: question,
@@ -347,6 +356,29 @@ mod tests {
         assert_eq!(events[..2], [reading(0), reading(BATCH as u32)]);
         assert_eq!(text(&events), "Hello");
         assert_eq!(end(&events), (End::Finished, 86, 2));
+    }
+
+    #[test]
+    fn facts_belong_to_one_question_and_stay_invisible() {
+        let mut session = session(&[]);
+        let facts = |chat| ModelRequest::Facts {
+            chat,
+            text: "facts: ".into(),
+        };
+        session.request(facts(1));
+        say(&mut session, "x");
+        assert_eq!(ROOM - 1, {
+            work(&mut session);
+            session.engine.room()
+        });
+        session.request(facts(0));
+        say(&mut session, "x");
+        work(&mut session);
+        say(&mut session, "x");
+        work(&mut session);
+        assert_eq!(session.engine.room(), ROOM - 1 - 8 - 1);
+        let texts: Vec<&str> = session.messages.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(texts, ["x", "", "x", "", "x", ""]);
     }
 
     #[test]

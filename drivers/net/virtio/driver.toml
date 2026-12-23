@@ -1,0 +1,9 @@
+name = "virtnet"
+memory_mib = 8
+rights = ["device", "device-memory"]
+provides = "frames"
+
+[[match]]
+bus = "virtio"
+id = 1
+status = "tested"

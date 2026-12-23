@@ -1,16 +1,20 @@
 //! Which cells exist and what each of them may do. Nothing else decides this.
+//! The drivers come from their `driver.toml`.
 
+use crate::pci::Device;
 use evolos_cell::api::Priority;
 use evolos_protocol::Service;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grant {
     Screen,
-    KeyboardPorts,
-    UsbControllers,
+    /// The devices that match and that no other driver matches better.
+    Device(&'static [Match]),
     /// Memory for devices. Without an IOMMU, such a device can reach all memory.
     Dma,
     ModelFile,
+    /// The list of network cards.
+    NetworkCards,
     /// Facts about the PC and the list of cells.
     Overview,
     /// Asking the manager to end cells and to switch off.
@@ -22,16 +26,79 @@ impl Grant {
     pub const fn description(self) -> &'static str {
         match self {
             Grant::Screen => "draw on the screen",
-            Grant::KeyboardPorts => "keyboard ports",
-            Grant::UsbControllers => "USB controllers",
+            Grant::Device(matches) => matches[0].description(),
             Grant::Dma => "device memory (can reach all memory, no IOMMU yet)",
             Grant::ModelFile => "read the model file",
+            Grant::NetworkCards => "see the list of network cards",
             Grant::Overview => "see the list of cells",
             Grant::Control => "ask to end cells and to switch off",
         }
     }
 }
 
+/// Which devices a driver is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Match {
+    Pci {
+        vendor: u16,
+        device: u16,
+    },
+    /// Class, subclass and interface.
+    PciClass(u32),
+    /// The kind of a VirtIO device, whatever way it is connected.
+    Virtio(u16),
+    /// The old controller for keyboards and mice at fixed ports.
+    Ps2,
+}
+
+impl Match {
+    const fn description(self) -> &'static str {
+        match self {
+            Match::PciClass(0x0C_0330) => "USB controllers",
+            Match::PciClass(_) => "devices of one class",
+            Match::Virtio(1) => "virtual network card",
+            Match::Virtio(_) => "virtual device",
+            Match::Pci { .. } => "its own device",
+            Match::Ps2 => "keyboard ports",
+        }
+    }
+
+    /// How exactly it names a device. More is better.
+    fn exactness(self, found: &Device) -> Option<u8> {
+        const VIRTIO: u16 = 0x1AF4;
+        const OLD_NETWORK_CARD: u16 = 0x1000;
+        let (fits, exactness) = match self {
+            Match::Pci { vendor, device } => ((vendor, device) == (found.vendor, found.device), 2),
+            Match::Virtio(kind) => {
+                let is_old = kind == 1 && found.device == OLD_NETWORK_CARD;
+                let is_kind = is_old || found.device.checked_sub(0x1040) == Some(kind);
+                (found.vendor == VIRTIO && is_kind, 2)
+            }
+            Match::PciClass(class) => (class == found.class, 1),
+            Match::Ps2 => (false, 0),
+        };
+        fits.then_some(exactness)
+    }
+}
+
+/// The cell that drives a device and what it matched, the most exact one.
+pub fn driver_for(device: &Device) -> Option<(usize, Match)> {
+    claims(device)
+        .max_by_key(|(_, _, exactness)| *exactness)
+        .map(|(cell, entry, _)| (cell, entry))
+}
+
+fn claims(device: &Device) -> impl Iterator<Item = (usize, Match, u8)> {
+    CELLS.iter().enumerate().flat_map(move |(index, cell)| {
+        let matches = cell.grants.iter().flat_map(|grant| match grant {
+            Grant::Device(matches) => *matches,
+            _ => &[],
+        });
+        matches.filter_map(move |entry| Some((index, *entry, entry.exactness(device)?)))
+    })
+}
+
+#[derive(Clone, Copy)]
 pub struct Manifest {
     pub name: &'static str,
     /// File in the folder EVOLOS of the stick.
@@ -43,9 +110,44 @@ pub struct Manifest {
     pub essential: bool,
 }
 
+pub struct Driver {
+    pub cell: Manifest,
+    /// Decides which service the driver is connected to.
+    pub provides: Service,
+}
+
+impl Driver {
+    const fn connection(&self) -> Connection {
+        let user = match self.provides {
+            Service::Frames => "network",
+            _ => "display",
+        };
+        Connection {
+            cells: [self.cell.name, user],
+            service: self.provides,
+        }
+    }
+}
+
 const MIB: u64 = 1 << 20;
 
-pub const CELLS: &[Manifest] = &[
+include!(concat!(env!("OUT_DIR"), "/drivers.rs"));
+
+pub const CELLS: &[Manifest] = &{
+    let mut all = [SERVICES[0]; SERVICES.len() + DRIVERS.len()];
+    let mut index = 0;
+    while index < all.len() {
+        all[index] = if index < SERVICES.len() {
+            SERVICES[index]
+        } else {
+            DRIVERS[index - SERVICES.len()].cell
+        };
+        index += 1;
+    }
+    all
+};
+
+const SERVICES: &[Manifest] = &[
     Manifest {
         name: "display",
         file: "DISPLAY.ELF",
@@ -53,22 +155,6 @@ pub const CELLS: &[Manifest] = &[
         memory_limit: 64 * MIB,
         grants: &[Grant::Screen],
         essential: true,
-    },
-    Manifest {
-        name: "ps2",
-        file: "PS2.ELF",
-        priority: Priority::Driver,
-        memory_limit: 4 * MIB,
-        grants: &[Grant::KeyboardPorts],
-        essential: false,
-    },
-    Manifest {
-        name: "usb",
-        file: "USB.ELF",
-        priority: Priority::Driver,
-        memory_limit: 16 * MIB,
-        grants: &[Grant::UsbControllers, Grant::Dma],
-        essential: false,
     },
     Manifest {
         name: "chat",
@@ -86,22 +172,37 @@ pub const CELLS: &[Manifest] = &[
         grants: &[Grant::ModelFile],
         essential: false,
     },
+    Manifest {
+        name: "network",
+        file: "NETWORK.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[Grant::NetworkCards],
+        essential: false,
+    },
 ];
 
+#[derive(Clone, Copy)]
 pub struct Connection {
     pub cells: [&'static str; 2],
     pub service: Service,
 }
 
-pub const CONNECTIONS: &[Connection] = &[
-    Connection {
-        cells: ["ps2", "display"],
-        service: Service::Input,
-    },
-    Connection {
-        cells: ["usb", "display"],
-        service: Service::Input,
-    },
+pub const CONNECTIONS: &[Connection] = &{
+    let mut all = [BETWEEN_SERVICES[0]; BETWEEN_SERVICES.len() + DRIVERS.len()];
+    let mut index = 0;
+    while index < all.len() {
+        all[index] = if index < BETWEEN_SERVICES.len() {
+            BETWEEN_SERVICES[index]
+        } else {
+            DRIVERS[index - BETWEEN_SERVICES.len()].connection()
+        };
+        index += 1;
+    }
+    all
+};
+
+const BETWEEN_SERVICES: &[Connection] = &[
     Connection {
         cells: ["display", "chat"],
         service: Service::Window,
@@ -109,6 +210,10 @@ pub const CONNECTIONS: &[Connection] = &[
     Connection {
         cells: ["chat", "model"],
         service: Service::Model,
+    },
+    Connection {
+        cells: ["chat", "network"],
+        service: Service::Network,
     },
 ];
 
@@ -134,19 +239,43 @@ mod tests {
     use evolos_cell::api::MAX_NAME;
     use std::collections::HashSet;
 
-    fn holders(grant: Grant) -> Vec<&'static str> {
+    fn holders_of(is_meant: impl Fn(&Grant) -> bool) -> Vec<&'static str> {
         CELLS
             .iter()
-            .filter(|cell| cell.grants.contains(&grant))
+            .filter(|cell| cell.grants.iter().any(&is_meant))
             .map(|cell| cell.name)
             .collect()
     }
 
+    fn holders(grant: Grant) -> Vec<&'static str> {
+        holders_of(|other| *other == grant)
+    }
+
+    fn drivers() -> Vec<&'static str> {
+        DRIVERS.iter().map(|driver| driver.cell.name).collect()
+    }
+
+    fn device(vendor: u16, device: u16, class: u32) -> Device {
+        Device {
+            address: 0,
+            vendor,
+            device,
+            class,
+        }
+    }
+
+    fn name_of_driver(device: Device) -> Option<&'static str> {
+        driver_for(&device).map(|(index, _)| CELLS[index].name)
+    }
+
     #[test]
     fn dangerous_rights_stay_where_they_belong() {
-        assert_eq!(holders(Grant::Dma), ["usb"]);
-        assert_eq!(holders(Grant::UsbControllers), ["usb"]);
-        assert_eq!(holders(Grant::KeyboardPorts), ["ps2"]);
+        assert_eq!(holders(Grant::Dma), ["virtnet", "usb"]);
+        assert_eq!(
+            holders_of(|grant| matches!(grant, Grant::Device(_))),
+            drivers()
+        );
+        assert_eq!(holders(Grant::Device(&[Match::Ps2])), ["ps2"]);
         assert_eq!(holders(Grant::Screen), ["display"]);
         assert_eq!(holders(Grant::Control), ["chat"]);
     }
@@ -160,11 +289,81 @@ mod tests {
     }
 
     #[test]
+    fn the_network_holds_no_rights_to_hardware() {
+        let network = CELLS.iter().find(|cell| cell.name == "network").unwrap();
+        assert_eq!(network.grants, [Grant::NetworkCards]);
+        assert_eq!(
+            neighbours("network").collect::<Vec<_>>(),
+            ["chat", "virtnet"]
+        );
+        assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
+    }
+
+    #[test]
+    fn devices_get_their_driver() {
+        assert_eq!(
+            name_of_driver(device(0x8086, 0xA12F, 0x0C_0330)),
+            Some("usb")
+        );
+        assert_eq!(
+            name_of_driver(device(0x1AF4, 0x1000, 0x02_0000)),
+            Some("virtnet")
+        );
+        assert_eq!(
+            name_of_driver(device(0x1AF4, 0x1041, 0x02_0000)),
+            Some("virtnet")
+        );
+        assert_eq!(name_of_driver(device(0x1AF4, 0x1042, 0x01_0000)), None);
+        assert_eq!(name_of_driver(device(0x8086, 0x1041, 0x02_0000)), None);
+        assert_eq!(name_of_driver(device(0x8086, 0x1000, 0x02_0000)), None);
+        assert_eq!(name_of_driver(device(0x8086, 0x0001, 0x0C_0320)), None);
+    }
+
+    #[test]
+    fn the_more_exact_match_wins() {
+        let found = device(0x8086, 0xA12F, 0x0C_0330);
+        let exact = Match::Pci {
+            vendor: 0x8086,
+            device: 0xA12F,
+        };
+        assert!(exact.exactness(&found) > Match::PciClass(0x0C_0330).exactness(&found));
+        assert_eq!(Match::PciClass(0x0C_0320).exactness(&found), None);
+    }
+
+    #[test]
+    fn no_two_drivers_claim_the_same_device_equally() {
+        let matches = CELLS
+            .iter()
+            .flat_map(|cell| cell.grants)
+            .flat_map(|grant| match grant {
+                Grant::Device(matches) => *matches,
+                _ => &[],
+            });
+        let mut fixed = HashSet::new();
+        for entry in matches {
+            let examples = match *entry {
+                Match::Pci { vendor, device: id } => vec![device(vendor, id, 0)],
+                Match::PciClass(class) => vec![device(0xFFFF, 0, class)],
+                Match::Virtio(1) => vec![device(0x1AF4, 0x1000, 0), device(0x1AF4, 0x1041, 0)],
+                Match::Virtio(kind) => vec![device(0x1AF4, 0x1040 + kind, 0)],
+                Match::Ps2 => {
+                    assert!(fixed.insert("ps2"));
+                    continue;
+                }
+            };
+            for example in examples {
+                assert_eq!(claims(&example).count(), 1, "{entry:?}");
+            }
+        }
+    }
+
+    #[test]
     fn names_and_connections_fit_together() {
         let names: HashSet<&str> = CELLS.iter().map(|cell| cell.name).collect();
         assert_eq!(names.len(), CELLS.len());
         for cell in CELLS {
-            assert!(cell.name.len() <= MAX_NAME);
+            // The stick has file names with up to eight characters.
+            assert!(cell.name.len() <= MAX_NAME.min(8));
             assert_eq!(cell.file, format!("{}.ELF", cell.name.to_uppercase()));
         }
         for connection in CONNECTIONS {

@@ -23,7 +23,7 @@ fn main() {
     let mut found = Vec::new();
     let dma = loop {
         match driver.next_grant() {
-            Some((FromManager::UsbController, Some(registers))) => found.push(registers),
+            Some((FromManager::PciDevice, Some(registers))) => found.push(registers),
             Some((FromManager::Dma, Some(dma))) => break dma,
             Some(_) => {}
             None => {

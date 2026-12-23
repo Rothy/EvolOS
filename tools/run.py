@@ -26,6 +26,7 @@ def main() -> None:
                 # A tablet lets the pointer enter and leave the window freely.
                 "-device", "usb-tablet",
                 "-device", "usb-kbd",
+                "-nic", "user,model=virtio-net-pci",
                 "-serial", "stdio",
                 *sys.argv[1:],
             ],

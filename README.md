@@ -10,7 +10,7 @@ EvolOS questions the computer as we have always used it, and looks for better an
 
 [Full plan](docs/plan.md) · [How it works today](docs/architecture.md) · [Try it from a USB stick](docs/usb-stick.md) · [Contribute](CONTRIBUTING.md)
 
-> **Version 0.2** boots its own kernel into a chat with a language model that runs entirely on your PC. Every part has its own isolated cell: each driver, the window and the model. Network, storage and the first abilities come next.
+> **Version 0.2** boots its own kernel into a chat with a language model that runs entirely on your PC. Every part has its own isolated cell: each driver, the window and the model. Storage and the first abilities come next.
 
 ![A chat in EvolOS. The panel on the right shows the cells and what the model cell may do](docs/images/chat.png)
 
@@ -62,7 +62,8 @@ Your data belongs to you, not to a device or a vendor. Devices only keep an encr
 | Chat with an AI model on the device, without a network | Works on a real PC, about 12 tokens per second |
 | A crashed cell starts again while the others go on | Works in QEMU |
 | AI in sizes from XS to XL, chosen for your hardware | Planned |
-| Network, and AI models in the home network | Planned |
+| Network that finds its address, checks the way into the internet and says what is wrong | Works in QEMU |
+| Network cards of real PCs, and AI models in the home network | Planned |
 | Shared abilities, stores and AI-assisted builder | Planned |
 
 The real PC is an HP with an Intel Core i5-7400T and 8 GB of memory. It starts from a USB stick, with Secure Boot off. [Tell us about yours](CONTRIBUTING.md#ideas-and-questions).

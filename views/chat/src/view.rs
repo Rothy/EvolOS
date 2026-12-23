@@ -6,7 +6,7 @@ use alloc::{
     vec,
     vec::Vec,
 };
-use evolos_protocol::{CellInfo, CellState, End, Speed};
+use evolos_protocol::{Addressing, CellInfo, CellState, End, Speed};
 
 use evolos_elements::{
     font::{Face, is_visible},
@@ -20,8 +20,9 @@ use evolos_elements::{
 };
 
 use crate::{
-    app::{Action, App, Author, Message, Model, Question, STARTERS},
+    app::{Action, App, Author, Message, Model, Panel, Question, STARTERS},
     editor::cursor_line,
+    network::{self, Mood},
 };
 
 type Scene<'a> = AnyScene<'a, Action>;
@@ -32,7 +33,7 @@ const PANEL: i32 = 420;
 const MESSAGE_GAP: i32 = 24;
 
 impl App {
-    /// On a narrow screen, the cells hide the chat.
+    /// On a narrow screen, the panel hides the chat.
     pub(crate) fn is_covered(&self) -> bool {
         self.panel.is_some() && self.size.0 < PANEL + 480
     }
@@ -105,7 +106,7 @@ impl App {
         let map = Rect::new(MARGIN, y + 5, 44, 26);
         let area = Rect::new(MARGIN - 10, y, 137, BUTTON);
         let hover = scene.active(area, 10, Action::ToggleCells);
-        if hover || self.panel.is_some() {
+        if hover || matches!(self.panel, Some(Panel::Cells(_))) {
             scene.fill(area, 10, RAISED_MORE);
         }
         draw_map(scene, &self.cells, map, 3, None);
@@ -117,15 +118,43 @@ impl App {
         } else {
             format!("Keyboard: {}", self.layout.name())
         };
+        let (network, color) = match self.network {
+            None => ("Network", MUTED),
+            Some(state) => {
+                let color = match network::mood(state.stage) {
+                    Mood::Good => LIVING,
+                    Mood::Busy => MUTED,
+                    Mood::Problem => AMBER,
+                };
+                (network::label(state.stage), color)
+            }
+        };
         let buttons = [
             (Action::NewChat, "New chat"),
+            (Action::ToggleNetwork, network),
             (Action::NextLayout, layout.as_str()),
             (Action::Power, "Shut down"),
         ];
-        let widths = buttons.map(|(_, label)| scene.button_width(label));
+        const DOT: i32 = 8;
+        let widths = buttons.map(|(action, label)| {
+            let dot = i32::from(action == Action::ToggleNetwork) * (DOT + 8);
+            scene.button_width(label) + dot
+        });
         let mut x = whole.width - MARGIN + 14 - widths.iter().sum::<i32>();
         for ((action, label), width) in buttons.into_iter().zip(widths) {
-            scene.button((x, y), action, label, Look::Quiet);
+            if action == Action::ToggleNetwork {
+                let area = Rect::new(x, y, width, BUTTON);
+                let hover = scene.active(area, 10, action);
+                if hover || self.panel == Some(Panel::Network) {
+                    scene.fill(area, 10, RAISED_MORE);
+                }
+                let dot = Rect::new(x + 14, y + (BUTTON - DOT) / 2, DOT, DOT);
+                scene.fill(dot, DOT / 2, color);
+                let place = (dot.right() + 8, y + (BUTTON - BODY.1) / 2);
+                scene.text(place, BODY, Face::Regular, TEXT, label);
+            } else {
+                scene.button((x, y), action, label, Look::Quiet);
+            }
             x += width;
         }
         scene.fill(Rect::new(0, HEADER - 1, whole.width, 1), 0, LINE);
@@ -140,8 +169,8 @@ impl App {
         };
         let text = if has_model {
             format!(
-                "You are talking to {name}. It runs in a cell of its own, without a network, \
-                 without your files and without access to the hardware."
+                "You are talking to {name}. It runs in a cell of its own and reaches neither \
+                 the network nor your files nor the hardware."
             )
         } else {
             "EvolOS also runs without a language model. Put one on the stick to talk to it here."
@@ -363,17 +392,70 @@ impl App {
         let start = area.y + 18 - self.panel_scroll.top;
         let mut y = start;
 
-        scene.text((left, y + 2), HEADING, Face::Bold, TEXT, "Cells");
+        let title = match self.panel {
+            Some(Panel::Network) => "Network",
+            _ => "Cells",
+        };
+        scene.text((left, y + 2), HEADING, Face::Bold, TEXT, title);
         let close = scene.button_width("Close");
         let place = (area.right() - 24 - close + 14, y);
-        scene.button(place, Action::CloseCells, "Close", Look::Quiet);
+        scene.button(place, Action::ClosePanel, "Close", Look::Quiet);
         y += 42;
+        y = match self.panel {
+            Some(Panel::Network) => self.draw_network(scene, (left, y), width),
+            Some(Panel::Cells(selected)) => self.draw_cells(scene, (left, y), width, selected),
+            None => y,
+        };
+        self.panel_scroll.fit(y + 18 - start, area.height - 18);
+        scene.clip = whole;
+    }
+
+    /// Returns the lower edge.
+    fn draw_network(&self, scene: &mut Scene, (left, mut y): (i32, i32), width: i32) -> i32 {
+        let Some(state) = &self.network else {
+            let text = "The network is starting";
+            return y + scene.paragraph((left, y), BODY, Face::Bold, TEXT, text, width);
+        };
+        let headline = network::headline(state);
+        y += scene.paragraph((left, y), BODY, Face::Bold, TEXT, headline, width) + 4;
+        if let Some(advice) = network::advice(state) {
+            y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, &advice, width) + 6;
+        }
+        y += 8;
+        if self.can_check() {
+            let place = (left, y);
+            let check = scene.button(place, Action::CheckNetwork, "Check again", Look::Outlined);
+            if !state.automatic {
+                let place = (left + check + 10, y);
+                let label = "Automatic address";
+                scene.button(place, Action::AutomaticAddress, label, Look::Outlined);
+            }
+            y += BUTTON + 18;
+        }
+        let details = network::details(state);
+        if !details.is_empty() {
+            scene.fill(Rect::new(left, y, width, 1), 0, LINE);
+            y += 14;
+        }
+        for (name, value) in details {
+            y += draw_fact(scene, (left, y), width, name, &value);
+        }
+        y
+    }
+
+    /// Returns the lower edge.
+    fn draw_cells(
+        &self,
+        scene: &mut Scene,
+        (left, mut y): (i32, i32),
+        width: i32,
+        selected: usize,
+    ) -> i32 {
         let text = "Every part of EvolOS runs in a cell of its own and reaches only what it is \
                     connected to. If one crashes, the others go on and it starts again.";
         y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, text, width) + 14;
 
-        let map = Rect::new(left, y, width.min(420), 170);
-        let selected = self.panel.unwrap_or(0);
+        let map = Rect::new(left, y, width.min(420), 190);
         draw_map(scene, &self.cells, map, 9, Some(selected));
         y = map.bottom() + 16;
 
@@ -421,8 +503,7 @@ impl App {
         ] {
             y += draw_fact(scene, (left, y), width, label, value);
         }
-        self.panel_scroll.fit(y + 18 - start, area.height - 18);
-        scene.clip = whole;
+        y
     }
 }
 
@@ -438,16 +519,34 @@ fn draw_question(scene: &mut Scene, whole: Rect, question: Question) {
     scene.hits.clear();
     scene.fill(whole, 0, VEIL);
     let width = 440.min(whole.width - 2 * MARGIN).max(1);
+    let facts = match question {
+        Question::Network(Addressing::Fixed {
+            address,
+            router,
+            names,
+        }) => {
+            let text =
+                |ip: Option<core::net::Ipv4Addr>| ip.map_or("none".into(), |ip| ip.to_string());
+            vec![
+                ("Address", network::address(address)),
+                ("Router", text(router)),
+                ("Names", text(names)),
+            ]
+        }
+        _ => vec![],
+    };
+    let height = if facts.is_empty() { 190 } else { 216 };
     let card = Rect::new(
         (whole.width - width) / 2,
-        (whole.height - 190) / 2,
+        (whole.height - height) / 2,
         width,
-        190,
+        height,
     );
     scene.fill(card, 16, RAISED);
     scene.outline(card, 16, LINE, 1);
     let left = card.x + 24;
     let cancel = (Action::Cancel, "Cancel", Look::Outlined);
+    let mut text = "The conversation is not saved.";
     let (title, buttons) = match question {
         Question::Power => (
             "Shut down or restart?",
@@ -461,10 +560,26 @@ fn draw_question(scene: &mut Scene, whole: Rect, question: Question) {
             "Start a new chat?",
             vec![(Action::ForgetChat, "New chat", Look::Strong), cancel],
         ),
+        Question::Network(addressing) => {
+            text = match addressing {
+                Addressing::Automatic => "Your network then assigns it.",
+                Addressing::Fixed { .. } => "",
+            };
+            (
+                match addressing {
+                    Addressing::Automatic => "Use an automatic address?",
+                    Addressing::Fixed { .. } => "Use this address?",
+                },
+                vec![(Action::UseSettings, "Use it", Look::Strong), cancel],
+            )
+        }
     };
     let place = (left, card.y + 20);
     scene.text(place, HEADING, Face::Bold, TEXT, title);
-    let text = "The conversation is not saved.";
+    let mut y = card.y + 62;
+    for (name, value) in facts {
+        y += draw_fact(scene, (left, y), width - 48, name, &value);
+    }
     scene.paragraph(
         (left, card.y + 62),
         BODY,
@@ -544,38 +659,41 @@ fn neighbours<'a>(cells: &'a [CellInfo], cell: &'a CellInfo) -> impl Iterator<It
 }
 
 /// Places the chat on the left and every other cell in a column by its
-/// distance from it, in parts of a thousand.
+/// distance from it, in parts of a thousand. Cells stay close to their
+/// neighbours, so that the lines rarely cross.
 fn places(cells: &[CellInfo]) -> Vec<(i32, i32)> {
-    let mut columns: Vec<Option<usize>> = cells
+    let mut found: Vec<(usize, usize)> = cells
         .iter()
-        .map(|cell| (cell.name == "chat").then_some(0))
+        .position(|cell| cell.name == "chat")
+        .map(|chat| (chat, 0))
+        .into_iter()
         .collect();
-    for distance in 0..cells.len() {
-        for index in 0..cells.len() {
-            if columns[index] == Some(distance) {
-                for next in neighbours(cells, &cells[index]) {
-                    columns[next].get_or_insert(distance + 1);
-                }
+    let mut done = 0;
+    while let Some(&(index, column)) = found.get(done) {
+        for next in neighbours(cells, &cells[index]) {
+            if found.iter().all(|&(other, _)| other != next) {
+                found.push((next, column + 1));
             }
         }
+        done += 1;
     }
-    let last = columns.iter().flatten().max().map_or(0, |last| last + 1);
-    let columns: Vec<usize> = columns
-        .into_iter()
-        .map(|column| column.unwrap_or(last))
-        .collect();
-    let count = columns.iter().max().map_or(1, |last| last + 1) as i32;
-    (0..cells.len())
-        .map(|index| {
-            let column = columns[index];
-            let same = |cells: &[usize]| cells.iter().filter(|&&other| other == column).count();
-            let (row, rows) = (same(&columns[..index]) as i32, same(&columns) as i32);
-            (
-                (column as i32 * 2 + 1) * 500 / count,
-                (row * 2 + 1) * 500 / rows,
-            )
-        })
-        .collect()
+    let last = found.last().map_or(0, |&(_, column)| column + 1);
+    for index in 0..cells.len() {
+        if found.iter().all(|&(other, _)| other != index) {
+            found.push((index, last));
+        }
+    }
+    let count = found.last().map_or(1, |&(_, column)| column + 1) as i32;
+    let mut places = vec![(0, 0); cells.len()];
+    for (order, &(index, column)) in found.iter().enumerate() {
+        let same = |found: &[(usize, usize)]| found.iter().filter(|cell| cell.1 == column).count();
+        let (row, rows) = (same(&found[..order]) as i32, same(&found) as i32);
+        places[index] = (
+            (column as i32 * 2 + 1) * 500 / count,
+            (row * 2 + 1) * 500 / rows,
+        );
+    }
+    places
 }
 
 /// The living picture of the system: a dot for each cell and a line for each
@@ -659,13 +777,16 @@ mod tests {
             cell("display", "ps2, usb, chat"),
             cell("ps2", "display"),
             cell("usb", "display"),
-            cell("chat", "display, model"),
+            cell("chat", "display, model, network"),
             cell("model", "chat"),
             cell("alone", "none"),
+            cell("network", "chat, card"),
+            cell("card", "network"),
         ];
         let places = places(&cells);
         let columns: Vec<i32> = places.iter().map(|place| place.0).collect();
-        assert_eq!(columns, [375, 625, 625, 125, 375, 875]);
+        assert_eq!(columns, [375, 625, 625, 125, 375, 875, 375, 625]);
+        assert!(places[2].1 < places[7].1, "next to its neighbour");
         for (index, place) in places.iter().enumerate() {
             assert!(!places[..index].contains(place));
         }

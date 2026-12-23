@@ -8,6 +8,7 @@ extern crate alloc;
 
 #[cfg(target_env = "musl")]
 mod memory;
+mod shared;
 #[cfg(target_env = "musl")]
 mod start;
 pub mod sync;
@@ -21,6 +22,7 @@ use evolos_api::{
     Call, Error, ExitReason, FOREVER, MAX_LOG, MAX_MESSAGE, PowerAction, Priority, Rights,
     SpawnRequest,
 };
+pub use shared::Shared;
 #[cfg(target_env = "musl")]
 pub use start::start;
 
@@ -83,6 +85,30 @@ pub fn exit(code: u32) -> ! {
 /// Time since the start of the system.
 pub fn now() -> Duration {
     Duration::from_nanos(plain(Call::Time, [0; 4]).unwrap_or(0))
+}
+
+/// A number nobody can guess, if the processor offers one.
+#[cfg(target_arch = "x86_64")]
+pub fn random() -> u64 {
+    use core::arch::x86_64::{__cpuid, _rdtsc};
+    const HAS_RANDOM: u32 = 1 << 30;
+    const ATTEMPTS: usize = 10;
+    if __cpuid(1).ecx & HAS_RANDOM != 0 {
+        for _ in 0..ATTEMPTS {
+            let (value, valid): (u64, u8);
+            // SAFETY: The processor has this instruction.
+            unsafe {
+                asm!("rdrand {}", "setc {}", out(reg) value, out(reg_byte) valid,
+                    options(nomem, nostack));
+            }
+            if valid == 1 {
+                return value;
+            }
+        }
+    }
+    // SAFETY: Every processor with 64 bits has this counter.
+    let counter = unsafe { _rdtsc() };
+    counter.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ now().as_nanos() as u64
 }
 
 fn deadline(limit: Option<Duration>) -> u64 {

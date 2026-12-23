@@ -3,7 +3,7 @@
 
 use alloc::{collections::BTreeMap, format, vec::Vec};
 use core::time::Duration;
-use evolos_cell::{Handle, Registers, log, now, sleep};
+use evolos_cell::{Handle, Registers, Shared, log, now, sleep};
 use evolos_protocol::InputDriver;
 use evolos_usb::{
     descriptor::{Class, Configuration, Interface},
@@ -11,7 +11,7 @@ use evolos_usb::{
     recovery::{Troubles, translator_buffers},
 };
 
-use crate::ring::{Block, Events, PAGE, Ring, Shared};
+use crate::ring::{Block, Events, PAGE, Ring};
 
 const MAX_SLOTS: usize = 32;
 const MAX_INTERFACES: usize = 4;

@@ -169,7 +169,7 @@ impl Display {
                         self.next_source += 1;
                     }
                     Service::Window => self.open_window(channel),
-                    Service::Model => {}
+                    _ => {}
                 },
                 _ => {}
             }

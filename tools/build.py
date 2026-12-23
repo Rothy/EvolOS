@@ -4,6 +4,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -11,7 +12,12 @@ DIST = ROOT / "dist"
 MODEL = ROOT / "models" / "MODEL.NRM"
 KERNEL_TARGET = "x86_64-unknown-uefi"
 CELL_TARGET = "x86_64-unknown-linux-musl"
-CELLS = ("manager", "display", "ps2", "usb", "chat", "model")
+SERVICES = ("manager", "display", "chat", "model", "network")
+DRIVERS = tuple(
+    tomllib.loads(file.read_text(encoding="utf-8"))["name"]
+    for file in sorted((ROOT / "drivers").glob("*/*/driver.toml"))
+)
+CELLS = SERVICES + DRIVERS
 
 
 def find_cargo() -> str:

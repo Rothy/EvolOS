@@ -1,0 +1,217 @@
+//! What the user set, as lines of text for the stick.
+
+use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+use evolos_actions::{Layout, RemoteComputer};
+use evolos_protocol::{Address, Addressing, MAX_CHOSEN, RemoteModel, SettingsRequest};
+
+use crate::app::Effect;
+
+const KEYBOARD: &str = "keyboard";
+const ADDRESS: &str = "address";
+/// With the place in the list behind it, beginning with 1.
+const MODEL: &str = "model.";
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Setting {
+    Keyboard(Layout),
+    Address(Addressing),
+    Model(RemoteModel),
+}
+
+/// Remembers what was set since the start. That counts more than what was
+/// saved earlier.
+#[derive(Default)]
+pub struct Settings(BTreeMap<String, String>);
+
+impl Settings {
+    pub fn keyboard(&mut self, layout: Layout) -> Vec<Effect> {
+        let value = match layout {
+            Layout::Us => "us",
+            Layout::German => "german",
+        };
+        self.set(KEYBOARD.into(), value.into())
+    }
+
+    pub fn address(&mut self, addressing: Addressing) -> Vec<Effect> {
+        let value = match addressing {
+            Addressing::Automatic => "automatic".into(),
+            Addressing::Fixed {
+                address,
+                router,
+                names,
+            } => {
+                let [router, names] =
+                    [router, names].map(|ip| ip.map_or("none".into(), |ip| format!("{ip}")));
+                format!("{}/{} {router} {names}", address.ip, address.prefix)
+            }
+        };
+        self.set(ADDRESS.into(), value)
+    }
+
+    /// The best one first.
+    pub fn models(&mut self, models: &[RemoteModel]) -> Vec<Effect> {
+        let places = 0..MAX_CHOSEN;
+        places
+            .flat_map(|place| {
+                let value = models.get(place).map(|model| {
+                    let RemoteModel { server, name } = model;
+                    format!("{server} {name}")
+                });
+                self.set(format!("{MODEL}{}", place + 1), value.unwrap_or_default())
+            })
+            .collect()
+    }
+
+    fn set(&mut self, name: String, value: String) -> Vec<Effect> {
+        if self.0.get(&name) == Some(&value) {
+            return Vec::new();
+        }
+        self.0.insert(name.clone(), value.clone());
+        [Effect::Settings(SettingsRequest::Set { name, value })].into()
+    }
+
+    /// What a new storage service has to know.
+    pub fn connected(&self) -> Vec<Effect> {
+        let all = self.0.clone().into_iter();
+        all.map(|(name, value)| Effect::Settings(SettingsRequest::Set { name, value }))
+            .collect()
+    }
+
+    /// Understands a saved setting, unless the user set something else.
+    pub fn read(&self, name: &str, value: &str) -> Option<Setting> {
+        if self.0.contains_key(name) {
+            return None;
+        }
+        match name {
+            KEYBOARD => match value {
+                "us" => Some(Setting::Keyboard(Layout::Us)),
+                "german" => Some(Setting::Keyboard(Layout::German)),
+                _ => None,
+            },
+            ADDRESS => address(value)
+                .filter(Addressing::is_usable)
+                .map(Setting::Address),
+            _ if name.starts_with(MODEL) => model(value).map(Setting::Model),
+            _ => None,
+        }
+    }
+}
+
+fn address(value: &str) -> Option<Addressing> {
+    if value == "automatic" {
+        return Some(Addressing::Automatic);
+    }
+    let mut words = value.split(' ');
+    let (ip, prefix) = words.next()?.split_once('/')?;
+    let mut server = || match words.next()? {
+        "none" => Some(None),
+        ip => ip.parse().ok().map(Some),
+    };
+    Some(Addressing::Fixed {
+        address: Address {
+            ip: ip.parse().ok()?,
+            prefix: prefix.parse().ok()?,
+        },
+        router: server()?,
+        names: server()?,
+    })
+}
+
+fn model(value: &str) -> Option<RemoteModel> {
+    let (server, name) = value.split_once(' ')?;
+    // Refuses computers outside of the own network.
+    server.parse::<RemoteComputer>().ok()?;
+    Some(RemoteModel {
+        server: server.parse().ok()?,
+        name: name.into(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::tests::model;
+    use evolos_protocol::{MAX_MODEL_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE};
+
+    fn lines(effects: Vec<Effect>) -> Vec<(String, String)> {
+        let effects = effects.into_iter();
+        effects
+            .map(|effect| match effect {
+                Effect::Settings(SettingsRequest::Set { name, value }) => (name, value),
+                other => panic!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn everything_is_understood_after_a_restart() {
+        let fixed = |router, names| Addressing::Fixed {
+            address: Address {
+                ip: [192, 168, 1, 50].into(),
+                prefix: 24,
+            },
+            router,
+            names,
+        };
+        let router = Some([192, 168, 1, 1].into());
+        let models = [
+            model("192.168.1.30:11434", "qwen3 with space"),
+            model("10.0.0.255:65535", &"x".repeat(MAX_MODEL_NAME)),
+        ];
+        let mut settings = Settings::default();
+        let mut saved = lines(settings.models(&models));
+        let mut expected: Vec<Setting> = models.map(Setting::Model).into();
+        for layout in [Layout::Us, Layout::German] {
+            saved.extend(lines(settings.keyboard(layout)));
+            expected.push(Setting::Keyboard(layout));
+        }
+        for addressing in [
+            Addressing::Automatic,
+            fixed(None, None),
+            fixed(router, None),
+            fixed(router, router),
+        ] {
+            saved.extend(lines(settings.address(addressing)));
+            expected.push(Setting::Address(addressing));
+        }
+        assert_eq!(saved.len(), expected.len() + 3, "three places are empty");
+        let empty = Settings::default();
+        let read = |(name, value): &(String, String)| {
+            assert!(name.len() <= MAX_SETTING_NAME && value.len() <= MAX_SETTING_VALUE);
+            empty.read(name, value)
+        };
+        assert_eq!(saved.iter().filter_map(read).collect::<Vec<_>>(), expected);
+    }
+
+    #[test]
+    fn what_was_set_counts_more_than_what_was_saved() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.connected(), []);
+        assert_eq!(settings.keyboard(Layout::Us).len(), 1);
+        assert_eq!(settings.keyboard(Layout::Us), [], "nothing is new");
+        assert_eq!(settings.read(KEYBOARD, "german"), None);
+        settings.models(&[]);
+        assert_eq!(settings.read("model.1", "192.168.1.30:1 a"), None);
+        assert_eq!(settings.connected().len(), 1 + MAX_CHOSEN);
+    }
+
+    #[test]
+    fn nonsense_is_ignored() {
+        let settings = Settings::default();
+        for (name, value) in [
+            ("keyboard", "klingon"),
+            ("address", ""),
+            ("address", "192.168.1.50"),
+            ("address", "192.168.1.50/24"),
+            ("address", "192.168.1.50/24 none"),
+            ("address", "192.168.1.50/240 none none"),
+            ("address", "192.168.1.255/24 none none"),
+            ("model.1", "192.168.1.30:11434"),
+            ("model.1", "192.168.1.30 a"),
+            ("model.1", "203.0.113.7:11434 a"),
+            ("color", "blue"),
+        ] {
+            assert_eq!(settings.read(name, value), None, "{name} {value}");
+        }
+    }
+}

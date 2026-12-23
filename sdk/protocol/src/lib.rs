@@ -555,6 +555,17 @@ mod tests {
             data: vec![0xFF; MAX_TEXT],
         };
         assert!(link::encode(&data).len() <= MAX_MESSAGE);
+        let write = BlockRequest::Write {
+            disk: u32::MAX,
+            block: u64::MAX,
+            data: vec![0xFF; BLOCK],
+        };
+        assert!(link::encode(&write).len() <= MAX_MESSAGE);
+        let set = SettingsRequest::Set {
+            name: "x".repeat(MAX_SETTING_NAME),
+            value: "x".repeat(MAX_SETTING_VALUE),
+        };
+        assert!(link::encode(&set).len() <= MAX_MESSAGE);
     }
 
     #[test]

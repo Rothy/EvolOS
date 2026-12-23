@@ -1,0 +1,178 @@
+//! Reads and writes the file with the settings, so that a power cut at any
+//! moment leaves one complete copy.
+
+use alloc::vec::Vec;
+use evolos_saved::{BLOCK, FOLDER, HALF, Id, Record, SETTINGS, SETTINGS_BYTES, blocks};
+
+use crate::fat::{self, Disk, Place};
+
+pub struct SettingsFile {
+    place: Place,
+    /// Which half holds the newest copy.
+    half: usize,
+    newest: Record,
+}
+
+impl SettingsFile {
+    /// `None` if this is not the stick with this number.
+    pub fn open(disk: &mut impl Disk, start: u64, id: &Id) -> Option<Self> {
+        let place = fat::find(disk, start, &["EVOLOS", FOLDER], SETTINGS)?;
+        if place.bytes as usize != SETTINGS_BYTES {
+            return None;
+        }
+        let copies = [0, 1].map(|half| read(disk, &place, half).filter(|copy| copy.id == *id));
+        let copies = copies.into_iter().enumerate();
+        let (half, newest) = copies
+            .filter_map(|(half, copy)| Some((half, copy?)))
+            .max_by_key(|(_, copy)| copy.counter)?;
+        Some(SettingsFile {
+            place,
+            half,
+            newest,
+        })
+    }
+
+    pub fn content(&self) -> &[u8] {
+        &self.newest.content
+    }
+
+    /// Writes over the older copy and checks the result.
+    pub fn save(&mut self, disk: &mut impl Disk, content: Vec<u8>) -> Option<()> {
+        let half = 1 - self.half;
+        let record = Record {
+            id: self.newest.id,
+            counter: self.newest.counter.checked_add(1)?,
+            content,
+        };
+        for (index, data) in record.write()?.chunks(BLOCK).enumerate() {
+            disk.write(self.place.block(first_block(half) + index)?, data)?;
+        }
+        disk.flush()?;
+        if read(disk, &self.place, half)? != record {
+            return None;
+        }
+        self.half = half;
+        self.newest = record;
+        Some(())
+    }
+}
+
+fn first_block(half: usize) -> usize {
+    half * HALF / BLOCK
+}
+
+fn read(disk: &mut impl Disk, place: &Place, half: usize) -> Option<Record> {
+    let first = first_block(half);
+    let mut data = disk.read(place.block(first)?)?;
+    for index in 1..blocks(&data)? {
+        data.extend(disk.read(place.block(first + index)?)?);
+    }
+    Record::read(&data)
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use crate::fat::tests::{START, Stick, find_settings, stick};
+    use alloc::vec;
+
+    pub const ID: Id = *b"0123456789abcdef";
+
+    /// As the boot part leaves it.
+    pub fn new_stick() -> Stick {
+        let mut stick = stick(SETTINGS_BYTES as u32);
+        let record = Record {
+            id: ID,
+            counter: 1,
+            content: vec![],
+        };
+        let block = find_settings(&mut stick).unwrap().block(0).unwrap();
+        stick.write(block, &record.write().unwrap()).unwrap();
+        stick.writes = 0;
+        stick
+    }
+
+    fn open(stick: &mut Stick) -> Option<SettingsFile> {
+        SettingsFile::open(stick, START, &ID)
+    }
+
+    #[test]
+    fn the_newest_copy_counts() {
+        let mut stick = new_stick();
+        for length in [0, 5, 2000, 100, 100] {
+            let mut file = open(&mut stick).unwrap();
+            let content = vec![length as u8; length];
+            file.save(&mut stick, content.clone()).unwrap();
+            assert_eq!(file.content(), content);
+            assert_eq!(open(&mut stick).unwrap().content(), content);
+        }
+        assert_eq!(stick.flushes, 5);
+    }
+
+    #[test]
+    fn a_power_cut_at_any_moment_leaves_the_last_settings() {
+        let mut stick = new_stick();
+        let mut file = open(&mut stick).unwrap();
+        file.save(&mut stick, vec![1; 3000]).unwrap();
+        file.save(&mut stick, vec![2; 3000]).unwrap();
+        for writes in 0..6 {
+            let mut cut = stick.clone();
+            cut.writes_left = Some(writes);
+            assert!(
+                open(&mut cut)
+                    .unwrap()
+                    .save(&mut cut, vec![3; 3000])
+                    .is_none()
+            );
+            cut.writes_left = None;
+            let mut file = open(&mut cut).unwrap();
+            assert_eq!(file.content(), [2; 3000], "after {writes}");
+            file.save(&mut cut, vec![4; 10]).unwrap();
+            assert_eq!(open(&mut cut).unwrap().content(), [4; 10]);
+        }
+    }
+
+    #[test]
+    fn other_files_stay_as_they_are() {
+        let mut stick = new_stick();
+        let place = find_settings(&mut stick).unwrap();
+        let before = stick.blocks.clone();
+        let mut file = open(&mut stick).unwrap();
+        for _ in 0..3 {
+            file.save(&mut stick, vec![7; 16 << 10]).unwrap();
+        }
+        let own: Vec<u64> = (0..2048).map(|index| place.block(index).unwrap()).collect();
+        for (block, data) in &stick.blocks {
+            assert!(own.contains(block) || before.get(block) == Some(data));
+        }
+    }
+
+    #[test]
+    fn another_stick_is_never_written() {
+        let mut stick = new_stick();
+        assert!(SettingsFile::open(&mut stick, START, b"another stick...").is_none());
+        assert!(open(&mut crate::fat::tests::stick(SETTINGS_BYTES as u32)).is_none());
+        assert!(open(&mut crate::fat::tests::stick(3000)).is_none());
+        assert_eq!(stick.writes, 0);
+    }
+
+    #[test]
+    fn a_stick_that_loses_data_is_noticed() {
+        struct Liar(Stick);
+        impl Disk for Liar {
+            fn read(&mut self, block: u64) -> Option<Vec<u8>> {
+                self.0.read(block)
+            }
+            fn write(&mut self, _: u64, _: &[u8]) -> Option<()> {
+                Some(())
+            }
+            fn flush(&mut self) -> Option<()> {
+                Some(())
+            }
+        }
+        let mut liar = Liar(new_stick());
+        let mut file = SettingsFile::open(&mut liar, START, &ID).unwrap();
+        assert!(file.save(&mut liar, vec![1]).is_none());
+        assert_eq!(file.content(), []);
+    }
+}

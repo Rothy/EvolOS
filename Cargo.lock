@@ -251,6 +251,15 @@ name = "evolos-saved"
 version = "0.2.0"
 
 [[package]]
+name = "evolos-storage"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "evolos-saved",
+]
+
+[[package]]
 name = "evolos-usb"
 version = "0.2.0"
 dependencies = [

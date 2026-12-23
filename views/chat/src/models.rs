@@ -72,6 +72,26 @@ impl Models {
         !self.chosen.is_empty()
     }
 
+    pub fn list(&self) -> &[RemoteModel] {
+        &self.chosen
+    }
+
+    /// Puts a model at the end that the user chose before the last restart.
+    pub fn restore(&mut self, model: RemoteModel) -> Vec<Effect> {
+        if self.chosen.len() == MAX_CHOSEN || self.chosen.contains(&model) {
+            return vec![];
+        }
+        if !self.known.contains(&model) {
+            self.known.push(model.clone());
+        }
+        let server = model.server;
+        if !self.approved.contains(&server) {
+            self.approved.push(server);
+        }
+        self.chosen.push(model);
+        vec![Effect::Network(NetworkRequest::Allow(server)), self.tell()]
+    }
+
     /// With their numbers, the best one first.
     pub fn chosen(&self) -> Vec<(usize, &RemoteModel, Standing)> {
         let writer = self

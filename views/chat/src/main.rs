@@ -1,5 +1,5 @@
 //! The desktop. It has no access to hardware, only channels to the display,
-//! the picker of models, the network and the manager.
+//! the picker of models, the network, the storage and the manager.
 #![no_std]
 #![no_main]
 
@@ -12,7 +12,8 @@ use evolos_chat::app::{App, Effect};
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
     Area, FromManager, Link, MANAGER, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest,
-    NetworkRequest, NetworkState, ROUND, Service, ToManager, VERSION, WindowEvent, WindowRequest,
+    NetworkRequest, NetworkState, ROUND, Service, SettingsEvent, SettingsRequest, ToManager,
+    VERSION, WindowEvent, WindowRequest,
 };
 
 evolos_cell::main!(main, heap: 48 << 20);
@@ -20,6 +21,7 @@ evolos_cell::main!(main, heap: 48 << 20);
 type Model = Link<ModelRequest, ModelEvent>;
 type Models = Link<ModelsRequest, ModelsEvent>;
 type Network = Link<NetworkRequest, NetworkState>;
+type Settings = Link<SettingsRequest, SettingsEvent>;
 
 struct Window {
     link: Link<WindowRequest, WindowEvent>,
@@ -37,6 +39,7 @@ struct Chat {
     model: Option<Model>,
     models: Option<Models>,
     network: Option<Network>,
+    settings: Option<Settings>,
 }
 
 fn main() {
@@ -47,6 +50,7 @@ fn main() {
         model: None,
         models: None,
         network: None,
+        settings: None,
     };
     loop {
         chat.serve_manager();
@@ -54,6 +58,7 @@ fn main() {
         chat.serve_model();
         chat.serve_models();
         chat.serve_network();
+        chat.serve_settings();
         chat.apply_effects();
         chat.draw();
         chat.sleep();
@@ -67,10 +72,12 @@ impl Chat {
         handles.extend(self.model.as_ref().map(Link::handle));
         handles.extend(self.models.as_ref().map(Link::handle));
         handles.extend(self.network.as_ref().map(Link::handle));
+        handles.extend(self.settings.as_ref().map(Link::handle));
         let behind = self.manager.is_behind()
             || self.model.as_ref().is_some_and(Link::is_behind)
             || self.models.as_ref().is_some_and(Link::is_behind)
-            || self.network.as_ref().is_some_and(Link::is_behind);
+            || self.network.as_ref().is_some_and(Link::is_behind)
+            || self.settings.as_ref().is_some_and(Link::is_behind);
         let limit = behind.then_some(Duration::from_millis(10));
         match wait(&handles, limit) {
             Ok(_) | Err(Error::TimedOut) => {}
@@ -112,6 +119,10 @@ impl Chat {
                     Service::Network => {
                         self.network = Some(Link::new(channel));
                         self.app.network_connected();
+                    }
+                    Service::Settings => {
+                        self.settings = Some(Link::new(channel));
+                        self.app.settings_connected();
                     }
                     _ => {}
                 },
@@ -185,6 +196,19 @@ impl Chat {
         }
     }
 
+    fn serve_settings(&mut self) {
+        for _ in 0..ROUND {
+            let Some(settings) = &mut self.settings else {
+                return;
+            };
+            match settings.flush().and_then(|()| settings.receive()) {
+                Ok(Some((event, _))) => self.app.settings(event),
+                Ok(None) => return,
+                Err(_) => self.settings = None,
+            }
+        }
+    }
+
     fn apply_effects(&mut self) {
         for effect in self.app.take_effects() {
             match effect {
@@ -211,6 +235,10 @@ impl Chat {
                         self.network = None;
                         self.app.network_lost();
                     }
+                }
+                Effect::Settings(request) => {
+                    self.settings
+                        .take_if(|settings| settings.send(&request).is_err());
                 }
                 Effect::Crash => panic!("the user asked for a crash"),
             }

@@ -9,5 +9,6 @@ pub mod editor;
 pub mod keyboard;
 pub mod models;
 pub mod network;
+pub mod settings;
 mod view;
 pub mod wish;

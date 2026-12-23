@@ -8,8 +8,8 @@ use core::ops::Range;
 use evolos_actions::{Answer, Call, Consent, Layout, may_be_call};
 use evolos_protocol::{
     Addressing, CellInfo, CellState, Computer, End, FromManager, Key, ModelEvent, ModelRequest,
-    ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, Speed, ToManager, WindowEvent, keys,
-    parts,
+    ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, Saving, SettingsEvent,
+    SettingsRequest, Speed, ToManager, WindowEvent, keys, parts,
 };
 
 use evolos_elements::{
@@ -24,6 +24,7 @@ use crate::{
     keyboard,
     models::{self, Models},
     network::{self, Wish},
+    settings::{Setting, Settings},
     wish::{self, sentence},
 };
 
@@ -98,6 +99,7 @@ pub enum Effect {
     Model(ModelRequest),
     Models(ModelsRequest),
     Network(NetworkRequest),
+    Settings(SettingsRequest),
     Manager(ToManager),
     Crash,
 }
@@ -165,6 +167,7 @@ pub struct App {
     pub(crate) network: Option<NetworkState>,
     /// What the user chose. A new network cell has to be told.
     addressing: Option<Addressing>,
+    settings: Settings,
 
     pub(crate) panel: Option<Panel>,
     pub(crate) question: Option<Question>,
@@ -250,6 +253,7 @@ impl App {
             asked: String::new(),
             network: None,
             addressing: None,
+            settings: Settings::default(),
             panel: None,
             question: None,
             hint: None,
@@ -370,6 +374,32 @@ impl App {
         self.network = Some(state);
     }
 
+    pub fn settings_connected(&mut self) {
+        self.effects.extend(self.settings.connected());
+    }
+
+    pub fn settings(&mut self, event: SettingsEvent) {
+        let (name, value) = match event {
+            SettingsEvent::Value { name, value } => (name, value),
+            SettingsEvent::Saving(Saving::Done) => return,
+            SettingsEvent::Saving(Saving::Fails) => {
+                self.hint = Some("Your settings stay until you switch this PC off.".into());
+                return;
+            }
+        };
+        match self.settings.read(&name, &value) {
+            Some(Setting::Keyboard(layout)) => self.layout = layout,
+            Some(Setting::Address(addressing)) => self.use_addressing(addressing),
+            Some(Setting::Model(model)) => self.effects.extend(self.models.restore(model)),
+            None => {}
+        }
+    }
+
+    fn save_models(&mut self) {
+        let models = self.models.list();
+        self.effects.extend(self.settings.models(models));
+    }
+
     fn ask_network(&mut self, request: NetworkRequest) {
         self.effects.push(Effect::Network(request));
     }
@@ -400,9 +430,13 @@ impl App {
             self.focus = None;
         }
         match call {
-            Call::SetKeyboard(layout) => self.layout = layout,
+            Call::SetKeyboard(layout) => {
+                self.layout = layout;
+                self.effects.extend(self.settings.keyboard(layout));
+            }
             Call::SetAddress(addressing) => {
                 self.use_addressing(addressing);
+                self.effects.extend(self.settings.address(addressing));
                 if self.panel == Some(Panel::Network) {
                     self.focus = None;
                 } else {
@@ -911,14 +945,17 @@ impl App {
                 self.question = None;
                 self.focus = None;
                 self.effects.extend(self.models.choose(index));
+                self.save_models();
             }
             Action::RemoveModel(index) => {
                 self.focus = None;
                 self.effects.extend(self.models.remove(index));
+                self.save_models();
             }
             Action::UseThisPc => {
                 self.focus = None;
                 self.effects.extend(self.models.only_this_pc());
+                self.save_models();
             }
             Action::EndCell(index) => {
                 let request = ToManager::EndCell(index as u8);
@@ -1092,6 +1129,13 @@ mod tests {
             });
         }
         app.view();
+    }
+
+    /// Everything but the requests to save, which have their own test.
+    fn caused(app: &mut App) -> Vec<Effect> {
+        let mut effects = app.take_effects();
+        effects.retain(|effect| !matches!(effect, Effect::Settings(_)));
+        effects
     }
 
     fn is_shown(app: &mut App, action: Action) -> bool {
@@ -1349,7 +1393,7 @@ mod tests {
         app.take_effects();
         write(&mut app, "switch keyboard to german\n");
         assert_eq!(app.layout, Layout::German);
-        assert_eq!(app.take_effects(), [], "the model is not asked");
+        assert_eq!(caused(&mut app), [], "the model is not asked");
         for text in ["Switch Kezboard to US!", "english keyboard layout, please"] {
             assert_eq!(
                 command(text),
@@ -1495,7 +1539,7 @@ mod tests {
         assert_eq!((app.question, app.take_effects()), (None, vec![]));
         enter(&mut app, network::EXAMPLE);
         click(&mut app, Action::Run(Call::SetAddress(usual())));
-        assert_eq!(app.take_effects(), [set(usual())]);
+        assert_eq!(caused(&mut app), [set(usual())]);
         assert_eq!(app.panel, Some(Panel::Network));
 
         app.network_lost();
@@ -1507,7 +1551,7 @@ mod tests {
         };
         app.network(state);
         click(&mut app, Action::Run(AUTOMATIC));
-        assert_eq!(app.take_effects(), [set(Addressing::Automatic)]);
+        assert_eq!(caused(&mut app), [set(Addressing::Automatic)]);
     }
 
     #[test]
@@ -1561,7 +1605,7 @@ mod tests {
         let call = Call::SetAddress(usual());
         assert_eq!(app.question, Some(Question::Call(call)));
         click(&mut app, Action::Run(call));
-        assert_eq!(app.take_effects(), [set(usual())]);
+        assert_eq!(caused(&mut app), [set(usual())]);
     }
 
     #[test]
@@ -1681,23 +1725,70 @@ mod tests {
         assert_eq!((app.question, app.take_effects()), (None, vec![]));
         click(&mut app, Action::UseModel(0));
         click(&mut app, Action::AllowModel(0));
-        assert_eq!(app.take_effects(), [allow(), using(&["gemma3:4b"])]);
+        assert_eq!(caused(&mut app), [allow(), using(&["gemma3:4b"])]);
         app.model(ModelEvent::By(Some(model(SERVER, "gemma3:4b"))));
         assert!(app.status().0.contains("192.168.1.30"));
         click(&mut app, Action::UseModel(1));
         assert_eq!(app.question, None, "once for each server");
         let both = using(&["qwen3:30b", "gemma3:4b"]);
-        assert_eq!(app.take_effects(), [allow(), both.clone()]);
+        assert_eq!(caused(&mut app), [allow(), both.clone()]);
 
         app.network_connected();
         app.models_connected();
         assert_eq!(app.take_effects(), [allow(), both], "new cells are told");
         click(&mut app, Action::RemoveModel(0));
-        assert_eq!(app.take_effects(), [using(&["qwen3:30b"])]);
+        assert_eq!(caused(&mut app), [using(&["qwen3:30b"])]);
         click(&mut app, Action::UseThisPc);
-        assert_eq!(app.take_effects(), [using(&[])]);
+        assert_eq!(caused(&mut app), [using(&[])]);
         app.model(ModelEvent::By(None));
         assert_eq!(app.status().0, "The model runs on this PC.");
+    }
+
+    fn saved(app: &mut App) -> Vec<(String, String)> {
+        let effects = app.take_effects().into_iter();
+        effects
+            .filter_map(|effect| match effect {
+                Effect::Settings(SettingsRequest::Set { name, value }) => Some((name, value)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn settings_survive_a_restart() {
+        let mut app = with_models();
+        app.act(Action::AllowModel(0));
+        app.act(Action::UseModel(1));
+        app.act(Action::NextLayout);
+        app.act(Action::Run(Call::SetAddress(usual())));
+        assert!(!saved(&mut app).is_empty());
+        app.settings_connected();
+        let settings = saved(&mut app);
+
+        let mut app = started();
+        for (name, value) in settings {
+            app.settings(SettingsEvent::Value { name, value });
+        }
+        assert_eq!(app.layout, Layout::German);
+        let effects = app.take_effects();
+        assert!(effects.contains(&set(usual())) && effects.contains(&allow()));
+        assert!(app.question.is_none() && app.panel.is_none() && !app.status().1);
+        app.network_connected();
+        app.models_connected();
+        let both = using(&["qwen3:30b", "gemma3:4b"]);
+        assert_eq!(app.take_effects(), [set(usual()), allow(), both]);
+
+        app.act(Action::UseThisPc);
+        let value = SettingsEvent::Value {
+            name: "model.1".into(),
+            value: alloc::format!("{SERVER} gemma3:4b"),
+        };
+        app.settings(value);
+        assert!(!app.models.has_chosen(), "the last word counts");
+        app.settings(SettingsEvent::Saving(Saving::Done));
+        assert!(!app.status().1);
+        app.settings(SettingsEvent::Saving(Saving::Fails));
+        assert!(app.status().1);
     }
 
     #[test]

@@ -1,0 +1,26 @@
+# Sources
+
+| Short | Document |
+| --- | --- |
+| xHCI | [eXtensible Host Controller Interface for Universal Serial Bus](https://www.intel.com/content/dam/www/public/us/en/documents/technical-specifications/extensible-host-controler-interface-usb-xhci.pdf), revision 1.2 |
+| USB 2 | [Universal Serial Bus Specification](https://www.usb.org/document-library/usb-20-specification), revision 2.0 |
+| USB 3 | [Universal Serial Bus 3.2 Specification](https://www.usb.org/document-library/usb-32-revision-11-june-2022) |
+| HID | [Device Class Definition for Human Interface Devices](https://www.usb.org/document-library/device-class-definition-hid-111), version 1.11 |
+| Bulk-Only | [Universal Serial Bus Mass Storage Class, Bulk-Only Transport](https://www.usb.org/document-library/mass-storage-bulk-only-10), revision 1.0 |
+| SCSI | SCSI Primary Commands (SPC-4) and SCSI Block Commands (SBC-3) of [T10](https://www.t10.org/) |
+| FreeBSD | [`sys`](https://github.com/freebsd/freebsd-src/tree/5fafd63b475cfd8a3558e7e403ad0ac0fbfec236/sys) at commit `5fafd63b475c`, BSD-2-Clause. Only compared, no code was taken |
+
+No code from Linux was used.
+
+| In the code | Source | Checked against |
+| --- | --- | --- |
+| Offsets and bits of the registers in `controller.rs` | xHCI, 5.3 to 5.6 | FreeBSD `xhcireg.h` |
+| Types and results of the entries in a ring | xHCI, 6.4.5 and 6.4.6 | FreeBSD `xhci.h` |
+| `take_over` | xHCI, 7.1 and 7.2 | FreeBSD `xhcireg.h` |
+| Lists for slots and endpoints, `interval` | xHCI, 6.2 | |
+| Reset and warm reset of a port | xHCI, 4.19.5 and 5.4.8 | FreeBSD `xhcireg.h` |
+| Requests to devices and hubs | USB 2, 9.4 and 11.24 | FreeBSD `usb.h` |
+| `descriptor.rs` | USB 2, 9.6. USB 3, 9.6.7. Bulk-Only, 4.3 | FreeBSD `usb.h` |
+| `hid.rs` | HID, 5 to 7 | |
+| Wrapper and status in `storage.rs` | Bulk-Only, 5.1 and 5.2 | FreeBSD `umass.c` |
+| Commands and troubles in `storage.rs` | SCSI | FreeBSD `scsi_all.h` |

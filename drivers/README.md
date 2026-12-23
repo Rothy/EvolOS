@@ -10,7 +10,7 @@ drivers/<function>/<driver or chip family>/
   SOURCES.md      the documents the driver was written from
 ```
 
-Functions are `input`, `net` and `usb` today. Others such as `storage`, `graphics` and `audio` start with their first driver. Vendor and device ids are data and not folders, see [ADR 0005](../docs/adr/0005-folders-by-function.md).
+Functions are `input`, `net` and `usb` today. Others such as `disk`, `graphics` and `audio` start with their first driver. Vendor and device ids are data and not folders, see [ADR 0005](../docs/adr/0005-folders-by-function.md).
 
 ## Add a driver
 
@@ -33,7 +33,7 @@ Functions are `input`, `net` and `usb` today. Others such as `storage`, `graphic
 name = "usb"                            # of the cell and of the program
 memory_mib = 16                         # the most it can use
 rights = ["device", "device-memory"]    # device-memory for devices that read and write memory
-provides = "input"                      # input or frames
+provides = ["input", "blocks"]          # input, frames or blocks
 
 [[match]]
 bus = "pci"

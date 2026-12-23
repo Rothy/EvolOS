@@ -28,7 +28,7 @@ The model on the device is small, so that it runs on almost any PC. Many homes h
 - Connections in the home network are not encrypted. The question before the first use says so.
 - With a question about the network, the measured facts go to the model that answers, also to one elsewhere.
 - A server is known by its address. If another computer gets the address, EvolOS does not notice yet.
-- The list lasts until the PC is switched off, because nothing is saved yet.
+- The list is saved as described in [ADR 0015](0015-save-on-the-stick.md).
 - When models take turns, each one gets as much of the conversation as fits.
 - If the picker crashes, the chosen models stay, but the model no longer knows the conversation. The chat says so.
 - The cloud is the next step on the same way. It needs encryption (TLS) and a safe place for keys first.

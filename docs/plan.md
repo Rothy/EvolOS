@@ -193,7 +193,7 @@ Why the blocks are cut this way, and which of them get a cell, is in [ADR 0006](
 - **Open data:** Documents do not belong to a subject. They are stored in open, versioned formats and remain readable without the ability that was used. Unknown content is preserved and not silently deleted.
 - **Isolation:** Each ability runs in its own cell and sees only the data handed to it. A spell checker, for example, needs neither network access nor access to other documents.
 - **Servers:** Mail, game and other servers run permanently in the background and offer services over open protocols. They are operated through abilities and views. So there are mail servers and mail abilities, but no closed mail program in the style of Outlook.
-- **Apps as the exception:** Games, special software and programs that cannot yet be split up sensibly remain possible as a standalone `app`. They also run in cells and store user data in open formats where possible. What others could reuse should gradually become an ability, until no app is needed for it.
+- **Apps as the exception:** Games, special software and programs that cannot yet be split up sensibly remain possible as a standalone `app`. They also run in cells and store user data in open formats where possible. What others could reuse should gradually become an ability, until no app is needed for it. Games and other 3D applications are the long-term test of whether EvolOS can run everything, see the proposal in [ADR 0009](adr/0009-portable-apps-and-3d-graphics.md).
 
 ### 4.8 Programming languages
 
@@ -441,7 +441,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 - Network/TLS/crypto libraries and porting strategy.
 - MCP specification version and host security profile.
 - Package format, signature/trust root system, store federation protocol and decentralized discovery.
-- WASM runtime and host API, and the languages that get an SDK first.
+- WASM runtime, host API and 3D graphics, see the proposal in [ADR 0009](adr/0009-portable-apps-and-3d-graphics.md), and the languages that get an SDK first.
 - Abilities and views: size of individual abilities, open document formats, language for contracts, description language for views, and how several abilities work together in the same document.
 - Service catalog: management of contracts, criteria for the default selection, detection of duplicates and handover of orphaned abilities.
 - Servers: opening ports, reachability from the internet and operation on devices that do not run permanently.

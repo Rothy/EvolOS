@@ -1,6 +1,17 @@
 [workspace]
 resolver = "3"
-members = ["boot", "cells/*", "kernel", "kernel-api", "vendor/nightrun/*"]
+members = [
+    "boot",
+    "drivers/*/*",
+    "elements",
+    "kernel",
+    "kernel-api",
+    "sdk/*",
+    "services/*",
+    "tests/probe",
+    "vendor/nightrun/*",
+    "views/*",
+]
 
 [profile.release]
 opt-level = "s"
@@ -9,6 +20,9 @@ panic = "abort"
 
 # Drawing has to keep up with the user.
 [profile.release.package.evolos-chat]
+opt-level = 3
+
+[profile.release.package.evolos-elements]
 opt-level = 3
 
 [profile.release.package.fontdue]

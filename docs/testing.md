@@ -34,7 +34,7 @@ QEMU is much faster with hardware acceleration. To use it in the tests, set the 
 
 `python tools/run.py` builds EvolOS and opens it in a window. The terminal shows the log of the kernel and all cells. Anything you add is passed on to QEMU, for example `python tools/run.py -m 2048` for less memory.
 
-To see the window without starting EvolOS, for example while working on its look, use [`preview.rs`](../cells/chat/examples/preview.rs).
+To see the window without starting EvolOS, for example while working on its look, use [`preview.rs`](../views/chat/examples/preview.rs).
 
 ## What only a real PC shows
 

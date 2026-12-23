@@ -1,0 +1,15 @@
+[package]
+name = "evolos-usb"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "usb"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../../sdk/cell" }
+evolos-protocol = { path = "../../../sdk/protocol" }

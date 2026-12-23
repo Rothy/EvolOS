@@ -13,8 +13,9 @@ Build and test commands, sign-off and pull request rules are in [CONTRIBUTING.md
 5. Run `python tools/check.py` yourself after every change. If the screen or keyboard input changes, also check a screenshot from QEMU. Ask for a test on a real PC only for what QEMU cannot show, and never report real hardware as tested without a report from a person.
 6. Never weaken a test to get a green result. Prefer independent verification.
 7. Document architecture decisions in `docs/adr/`. Mark open questions as issues or ADRs instead of silently treating them as decided.
-8. Write code, comments, documentation and interface text in English. Keep each fact in one place and link to it.
-9. Texts for users are short, confident and true. Say what EvolOS can do, and build the interface so that it explains itself.
+8. Put new parts where [CONTRIBUTING.md](CONTRIBUTING.md#where-things-go) says, and read the guide in that folder first. Search for an existing driver, ability, element or view, then combine or improve it. Build new only if nothing fits.
+9. Write code, comments, documentation and interface text in English. Keep each fact in one place and link to it.
+10. Texts for users are short, confident and true. Say what EvolOS can do, and build the interface so that it explains itself.
 
 ## Limits
 
@@ -23,6 +24,8 @@ Build and test commands, sign-off and pull request rules are in [CONTRIBUTING.md
 - Do not run unreviewed AI-generated code with kernel rights.
 - Give a cell only the rights its task needs. A cell must survive any message from another cell.
 - Do not run dangerous shell or network actions without a permission check.
+- Do not write a driver from memory. Follow the [rules for drivers](drivers/README.md#rules-for-drivers-written-with-an-ai).
+- Do not merge your own work, and open a pull request only if a person asked for it. People decide, see [ADR 0007](docs/adr/0007-use-proposes-people-decide.md).
 - Do not add proprietary firmware or model weights without proven rights.
 
 ## With each delivery

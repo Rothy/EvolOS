@@ -83,8 +83,8 @@ name = "evolos-chat"
 version = "0.2.0"
 dependencies = [
  "evolos-cell",
+ "evolos-elements",
  "evolos-protocol",
- "fontdue",
  "libm",
 ]
 
@@ -94,6 +94,14 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
+]
+
+[[package]]
+name = "evolos-elements"
+version = "0.2.0"
+dependencies = [
+ "fontdue",
+ "libm",
 ]
 
 [[package]]

@@ -6,6 +6,24 @@ Thank you for helping. EvolOS is at a very early stage, so ideas and criticism a
 
 Open an issue. Describe the problem first, then your suggestion. For hardware reports, include the device, what you saw on the screen and, if possible, a photo without serial numbers.
 
+## Where things go
+
+Every part has its own folder, so many people can work at the same time.
+
+| Folder | Content |
+|---|---|
+| [`drivers/`](drivers) | One folder per driver, sorted by function |
+| [`abilities/`](abilities) | What EvolOS can do, sorted by subject |
+| [`elements/`](elements) | How things are shown, and the style of the computer |
+| [`views/`](views) | What you see for a task. The chat is the first |
+| [`services/`](services) | What always runs: manager, display, model |
+| [`sdk/`](sdk) | What a cell needs to talk to the kernel and to other cells |
+| [`boot/`](boot), [`kernel/`](kernel), [`kernel-api/`](kernel-api) | The core. Please open an issue before you change it |
+| [`tests/`](tests), [`tools/`](tools), [`docs/`](docs) | Tests in QEMU, build and checks, documentation |
+| [`vendor/`](vendor) | Work of others |
+
+`drivers`, `abilities` and `views` have a short guide inside.
+
 ## Code
 
 1. For larger changes, open an issue first so that nobody builds the same thing twice.
@@ -18,7 +36,7 @@ Open an issue. Describe the problem first, then your suggestion. For hardware re
 
    It runs the same checks as GitHub. [Test EvolOS locally](docs/testing.md) explains them, what you need and when a real PC is needed.
 
-4. AI-generated code is welcome if you understand it, have tested it and say so in the pull request.
+4. AI-generated code is welcome if you understand it, have tested it and say so in the pull request. A person always opens the pull request and answers for it. [Drivers](drivers/README.md#rules-for-drivers-written-with-an-ai) have extra rules.
 
 ## License and sign-off
 

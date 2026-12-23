@@ -15,8 +15,8 @@
 1. The PC boots from the USB stick. EvolOS first runs directly from the stick without changing the disk and shows which hardware works.
 2. Only after the user explicitly confirms the displayed disk is it erased completely and EvolOS installed. A fixed installer does this, not the LLM.
 3. After startup, the chat appears immediately. The model runs locally, in the home network or in the cloud, depending on the device and the user's choice.
-4. In the background, EvolOS checks the network, store and primary storage. It suggests missing drivers or subtools but does not install them unasked.
-5. Instead of looking for apps, users say what they need: "I want to write a letter", later "I need footnotes". EvolOS assembles the right workspace from existing subtools and extends it, just for now or permanently.
+4. In the background, EvolOS checks the network, store and primary storage. It suggests missing drivers or abilities but does not install them unasked.
+5. Instead of looking for apps, users say what they need: "I want to write a letter", later "I need footnotes". EvolOS assembles the right view from existing abilities and extends it, just for now or permanently.
 
 ## 1. Mission
 
@@ -42,9 +42,9 @@ Classic systems usually run programs with the rights of the logged-in user. That
 8. **Commercial value funds the community:** Revenue from optional marketplace, cloud, support, certification and partner services should flow back into the community. **A general mandatory fee on every commercial use would be incompatible with OSI-compliant open source and must not be implemented as a license obligation.**
 9. **Verifiability:** Reproducible builds, signed artifacts, independent tests, documented trust boundaries and, later, formal verification of security-critical components.
 10. **Portability:** An architecture-independent core with clearly separated platform and driver layers.
-11. **Cells instead of programs with user rights:** AI sessions, loops, subtools, servers, apps and services each run in their own isolated cells. A cell starts without rights, receives them individually and, where possible, for a limited time, and can pass on at most the rights it holds itself.
+11. **Cells instead of programs with user rights:** AI sessions, loops, abilities, servers, apps and services each run in their own isolated cells. A cell starts without rights, receives them individually and, where possible, for a limited time, and can pass on at most the rights it holds itself.
 12. **Data belongs to the user, not the device:** User data is reachable from all of the user's devices. A device holds only an encrypted cache and is replaceable. The user decides where primary storage is located (NAS, own server, cloud or one of their own devices).
-13. **Abilities instead of apps:** EvolOS consists of shared toolings (such as PDF) with subtools (such as read or edit) that appear where the user needs them. Each ability has a common standard and a visible default solution; the implementation behind it remains replaceable. The local system determines the interface. Apps remain possible for cases such as games, as long as they are needed. Improving things together is the easiest path, but not an obligation.
+13. **Abilities instead of apps:** EvolOS consists of shared abilities (such as reading or editing a PDF) that appear where the user needs them. Each ability has a common standard and a visible default solution; the implementation behind it remains replaceable. The local system determines the interface. Apps remain possible for cases such as games, as long as they are needed. Improving things together is the easiest path, but not an obligation.
 
 ## 3. Target platforms
 
@@ -93,7 +93,7 @@ A cell is the basic unit of execution, isolation and rights.
 |---|---|---|
 | **Session** | Until the conversation ends | Passes on at most its own rights |
 | **Loop** | A fresh cell for each run | Only the task and intermediate state remain; limits on runtime, resources and cost |
-| **Subtool or app** (including AI-generated) | Code stays depending on activation; the cell starts on demand | Inherits **no** rights from the session that created it or from the workspace; the user grants them individually |
+| **Ability or app** (including AI-generated) | Code stays depending on activation; the cell starts on demand | Inherits **no** rights from the session that created it or from the view; the user grants them individually |
 | **Server** (e.g. mail or game server) | Runs until the user stops it | Own data and limits; incoming connections only on explicitly approved ports and networks |
 | **Service** (e.g. data, network, model) | Permanent | Small, reviewed and deterministic; AI only where it is the core of the task |
 
@@ -170,39 +170,43 @@ A cell is the basic unit of execution, isolation and rights.
 - **Devices:** Each device can be blocked individually. This cannot bring back data that has already been decrypted or copied.
 - **Backup:** A cache is not a backup. Primary storage needs an independent second copy.
 
-### 4.7 Toolings and subtools instead of apps
+### 4.7 Abilities and views instead of apps
 
-**EvolOS has abilities that appear where they are needed.** "Read PDF" is the same subtool in chat, mail and the file view.
+**EvolOS has abilities that appear where they are needed.** "Read PDF" is the same ability in chat, mail and the file view.
 
 | Building block | Purpose | Example |
 |---|---|---|
-| **Tooling** | Subject area with a shared core, so that not every subtool rebuilds it | PDF, text, mail |
-| **Subtool** | Exactly one ability within a tooling | Read PDF, edit PDF, sign PDF |
-| **Contract** | Versioned common standard for a subtool's inputs, outputs, rights and tests | "Read PDF" must not change anything |
-| **Workspace** | Assembled from subtools by EvolOS; can be adapted, saved and shared | Write a letter, process mail |
-| **Interface** | Displays everything consistently; part of the local system | Chat, menu, keyboard, speech output |
+| **Subject** | Area with a shared core, so that not every ability rebuilds it | Document, image, mail |
+| **Ability** | Exactly one thing EvolOS can do within a subject | Read PDF, edit PDF, sign PDF |
+| **Contract** | Versioned common standard for an ability's inputs, outputs, rights and tests | "Read PDF" must not change anything |
+| **Element** | One way to show something | Text, button, list, preview |
+| **Style** | One look for the whole computer | Colors, fonts, measures |
+| **View** | Elements and abilities put together for a task; can be adapted, saved and shared | Chat, write a letter, process mail |
 
+Why the blocks are cut this way, and which of them get a cell, is in [ADR 0006](adr/0006-abilities-elements-views.md).
+
+- **From a wish to a view:** The AI clarifies the details with the user, describes the process and picks a view. It searches for elements and abilities that fit and builds only what is missing, see [section 6](#6-ai-assisted-builder-find-create-test-share).
 - **One ability, one standard, replaceable implementation:** The user sees one "Read PDF". Behind it, a replacement remains possible, for example after a security flaw or as an economical variant for weak devices.
-- **The interface stays local:** Subtools do not bring their own design. They describe what they need, such as "selection", "text field" or "preview". The system displays it to suit the device, settings and accessibility needs. Special cases such as drawing canvases receive a limited area.
+- **The interface stays local:** Neither abilities nor views bring their own design. They name the elements they need, such as "selection", "text field" or "preview". The system displays them to suit the device, settings and accessibility needs. Special cases such as drawing canvases receive a limited area.
 - **Requests via chat:** The LLM translates the wish into a catalog search and suggests matches. The deterministic policy decides on installation and rights, with user confirmation where necessary. The same search can also be used without an LLM.
 - **Activation:** *Once* (only for this task), *for this document or project* or *permanently*. Afterwards the cell and its rights are removed; the verified code may stay in the cache for offline use.
-- **Open data:** Documents do not belong to a tooling. They are stored in open, versioned formats and remain readable without the subtool that was used. Unknown content is preserved and not silently deleted.
-- **Isolation:** Each subtool runs in its own cell and sees only the data handed to it. A spell checker, for example, needs neither network access nor access to other documents.
-- **Servers:** Mail, game and other servers run permanently in the background and offer services over open protocols. They are operated through subtools and workspaces. So there are mail servers and a mail tooling, but no closed mail program in the style of Outlook.
-- **Apps as the exception:** Games, special software and programs that cannot yet be split up sensibly remain possible as a standalone `app`. They also run in cells and store user data in open formats where possible. Reusable abilities should gradually become subtools until apps are no longer needed for them.
+- **Open data:** Documents do not belong to a subject. They are stored in open, versioned formats and remain readable without the ability that was used. Unknown content is preserved and not silently deleted.
+- **Isolation:** Each ability runs in its own cell and sees only the data handed to it. A spell checker, for example, needs neither network access nor access to other documents.
+- **Servers:** Mail, game and other servers run permanently in the background and offer services over open protocols. They are operated through abilities and views. So there are mail servers and mail abilities, but no closed mail program in the style of Outlook.
+- **Apps as the exception:** Games, special software and programs that cannot yet be split up sensibly remain possible as a standalone `app`. They also run in cells and store user data in open formats where possible. What others could reuse should gradually become an ability, until no app is needed for it.
 
 ### 4.8 Programming languages
 
 | Part | Language | Status |
 |---|---|---|
 | Kernel, drivers and system services | Rust; assembly only where the hardware requires it | Exists |
-| Subtools, servers and apps | Free choice, as long as the language compiles to WebAssembly and fulfills the contract, e.g. Rust, C/C++, Go, C# or AssemblyScript | Planned |
-| Workspaces | No code, only a description | Planned |
+| Abilities, servers and apps | Free choice, as long as the language compiles to WebAssembly and fulfills the contract, e.g. Rust, C/C++, Go, C# or AssemblyScript | Planned |
+| Views | No code, only a description | Planned. The chat is still a program |
 | Build and test scripts on the development machine | Python | Exists |
 
 - **Rust is the default for the AI builder:** The compiler finds many errors early. This replaces neither tests nor review and approval.
 - **Keep `unsafe` small:** Such code is unavoidable in the kernel and in drivers. It is limited, justified and reviewed separately.
-- **Python and JavaScript are possible,** but usually have to bring their runtime with them. This makes small subtools larger and slower.
+- **Python and JavaScript are possible,** but usually have to bring their runtime with them. This makes small abilities larger and slower.
 - **Existing programs do not run automatically:** They must be recompiled and often adapted.
 
 ## 5. Federated store ecosystem
@@ -212,10 +216,10 @@ The **default store is only an entry point for discovery**. Users can replace it
 ### 5.1 Package classes
 
 - `driver`: native hardware drivers, hardware IDs, firmware requirements, ABI and permissions.
-- `tooling`: subject area with a shared core and open data formats.
-- `subtool`: a single ability within a tooling; refers to a contract.
+- `ability`: a single ability within a subject; refers to a contract.
+- `element`: one way to show something, for all views.
 - `contract`: versioned contract with interface, required rights and conformance tests.
-- `workspace`: shareable workspace; only refers to subtools and brings neither its own code nor its own rights.
+- `view`: shareable view; only refers to elements and abilities and brings neither its own code nor its own rights.
 - `server`: permanently running server service with protocols, ports, data needs and resource limits.
 - `app`: standalone native or WebAssembly application for exceptions such as games.
 - `mcp`: MCP servers, tools, configurations and capability requirements.
@@ -256,7 +260,7 @@ The example is deliberately not installable. Signatures, device identities and p
 
 ### 5.4 Service catalog: shared instead of a hundred copies
 
-The catalog answers "What can EvolOS do, and who provides it?". It is organized by **toolings and abilities**, not by product names or vendors.
+The catalog answers "What can EvolOS do, and who provides it?". It is organized by **subjects and abilities**, not by product names or vendors.
 
 **Filled automatically**
 
@@ -265,24 +269,24 @@ The catalog answers "What can EvolOS do, and who provides it?". It is organized 
 - An AI may describe and translate entries and report possible duplicates. It does not decide on acceptance, merging or trust.
 - Unmet wishes can be published voluntarily as demand, without chat or document content. This shows the community what is missing.
 
-**The path of a new subtool**
+**The path of a new ability**
 
 1. **Search:** Does the ability already exist?
-2. **Combine:** Can it be assembled from existing subtools?
-3. **Improve:** Can an existing subtool be extended? Then a change proposal goes to its maintainer.
-4. **Build new:** The builder starts only if nothing fits. Anyone who publishes a similar subtool briefly explains why it is needed.
+2. **Combine:** Can it be assembled from existing abilities?
+3. **Improve:** Can an existing ability be extended? Then a change proposal goes to its maintainer.
+4. **Build new:** The builder starts only if nothing fits. Anyone who publishes a similar ability briefly explains why it is needed.
 
 **Why developing together should pay off**
 
-- By default, the chat suggests **one** suitable subtool. Alternatives are always visible and selectable.
+- By default, the chat suggests **one** suitable ability. Alternatives are always visible and selectable.
 - The selection follows open criteria such as conformance tests, security reviews, maintenance status, required rights and accessibility. Paid placement is ruled out; users and stores can set their own rules.
-- Whoever improves an existing subtool reaches its users immediately. Contributions remain traceable by name and should count when community fund money is distributed.
+- Whoever improves an existing ability reaches its users immediately. Contributions remain traceable by name and should count when community fund money is distributed.
 - Several implementations of the same contract are interchangeable, for example a fast one and an especially economical one. Users switch without losing data.
 
 **Protection against a new monopoly**
 
-- Contracts and shared tooling cores are managed openly and not controlled by a single vendor. Whoever defines what "Read PDF" means and which implementation is the default has influence; these decisions must therefore be public and open to challenge.
-- Orphaned subtools can get new maintainers through a transparent procedure. The user is shown new maintainers and additional rights; more rights require new consent.
+- Contracts and the shared cores of subjects are managed openly and not controlled by a single vendor. Whoever defines what "Read PDF" means and which implementation is the default has influence; these decisions must therefore be public and open to challenge.
+- Orphaned abilities can get new maintainers through a transparent procedure. The user is shown new maintainers and additional rights; more rights require new consent.
 - Anyone may fork within the terms of the license or run their own store. **This can reduce duplicate work, but not prevent it completely.**
 
 ## 6. AI-assisted builder: find, create, test, share
@@ -300,7 +304,9 @@ Example: A user has a graphics card without a matching EvolOS driver.
 
 **Limit:** AI alone cannot solve a missing proprietary GPU or cellular driver. Without documentation, permitted firmware and hardware access, the task may be unsolvable. Bypassing signature or boot security mechanisms is not a standard function.
 
-The same procedure applies to toolings, subtools, servers, apps, MCPs, workflows and system services. For subtools, the path from the service catalog comes first: search, combine, improve, and only then build new. AI-generated subtools, servers and apps receive their own cell and inherit no rights from the session in which they were created. For system updates, review, signed releases and rollback are mandatory.
+[ADR 0007](adr/0007-use-proposes-people-decide.md) describes how use develops EvolOS and where a person decides. The rules for drivers are in [drivers/README.md](../drivers/README.md).
+
+The same procedure applies to elements, views, abilities, servers, apps, MCPs, workflows and system services. For abilities, the path from the service catalog comes first: search, combine, improve, and only then build new. AI-generated abilities, servers and apps receive their own cell and inherit no rights from the session in which they were created. For system updates, review, signed releases and rollback are mandatory.
 
 ## 7. Security and trust model
 
@@ -327,8 +333,8 @@ Using the operating system and its basic local functions remains free for end us
 
 ### Open source and commercial participation
 
-- **Licenses:** The operating system is licensed under GPL-3.0-or-later so that nobody can turn it into a closed version. Interfaces, SDK, schemas and contracts are licensed under Apache-2.0 so that subtools, servers and apps can use any license, including a commercial one. Texts and images are licensed under CC-BY-4.0. Details: [LICENSING.md](../LICENSING.md).
-- **The operating system is free, not necessarily everything around it:** Hosting, support and individual servers or subtools may cost money. They remain optional; EvolOS must work without them.
+- **Licenses:** The operating system is licensed under GPL-3.0-or-later so that nobody can turn it into a closed version. Interfaces, SDK, schemas and contracts are licensed under Apache-2.0 so that abilities, servers and apps can use any license, including a commercial one. Texts and images are licensed under CC-BY-4.0. Details: [LICENSING.md](../LICENSING.md).
+- **The operating system is free, not necessarily everything around it:** Hosting, support and individual servers or abilities may cost money. They remain optional; EvolOS must work without them.
 - A blanket mandatory revenue share for **every** commercial use is incompatible with OSI open source principles. The project must not hide this contradiction behind unclear license wording.
 - Binding revenue shares are instead possible for **commercial offers used voluntarily**: official marketplace, hosted AI builds, enterprise services, certification, support, partnerships and corresponding separate contracts.
 - Private or alternative stores must not be blocked artificially just to enforce fees.
@@ -343,7 +349,7 @@ The order is not strict. The local model of phase 4 came before the network of p
 
 ### Phase 0: Architecture and toolchain
 
-- ADRs for kernel model, kernel interface, cell model, boot, IPC, ABI, capability system, data storage, tooling/subtool model, package schema, model router and license strategy.
+- ADRs for kernel model, kernel interface, cell model, boot, IPC, ABI, capability system, data storage, model of abilities and views, package schema, model router and license strategy.
 - Reproducible Rust build environment and QEMU test harness.
 - Documented threat models and hardware/firmware assumptions.
 - **Done:** CI can build a minimal kernel and start an automated boot test.
@@ -384,9 +390,9 @@ The order is not strict. The local model of phase 4 came before the network of p
 ### Phase 6: Federated store, service catalog and builder
 
 - Store protocol, manifest schema, signatures, several sources, offline cache, conflict resolution and trust policy.
-- Service catalog from at least two stores; as a first proof, a small text tooling with an open format, two subtools and a workspace assembled from them.
+- Service catalog from at least two stores; as a first proof, a small subject "text" with an open format, two abilities and a view assembled from them.
 - AI builder as a **separate**, isolated development service; first demo with a simple VirtIO device or a harmless WASM application.
-- **Done:** Search for, verify, install and roll back a package from a chosen store; a generated package is shared only after tests and explicit approval. A subtool requested via chat is activated once and then removed along with its rights; the document remains readable. The same subtool works in two different workspaces. Two implementations of the same contract are interchangeable.
+- **Done:** Search for, verify, install and roll back a package from a chosen store; a generated package is shared only after tests and explicit approval. An ability requested via chat is activated once and then removed along with its rights; the document remains readable. The same ability works in two different views. Two implementations of the same contract are interchangeable.
 
 ### Phase 7: Physical hardware and other architectures
 
@@ -403,61 +409,23 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 ### Next work packages
 
 1. A first ability with a contract and its own cell, to try out the central idea. The model may request it, for example to switch the keyboard, and fixed rules decide whether it happens.
-2. Network in cells: a driver, a small network stack and a model in the home network.
-3. Installation on a disk, which should also make the start faster than from a USB stick.
-4. Hardware reports for version 0.2 from more PCs.
+2. Network in cells: a driver with the first `driver.toml`, a small network stack and a model in the home network.
+3. The list of devices in this PC, readable with a command in the chat. It shows which drivers are missing.
+4. Installation on a disk, which should also make the start faster than from a USB stick.
+5. A second view next to the chat, as a description without code.
+6. Hardware reports for version 0.2 from more PCs.
 
-## 11. Proposed repository structure
+## 11. Repository structure
 
-```text
-EvolOS/
-  README.md               # short version
-  AGENTS.md               # rules for coding agents
-  LICENSE                 # GPL-3.0
-  LICENSES/               # other license texts
-  LICENSING.md
-  CONTRIBUTING.md
-  SECURITY.md             # later
-  docs/
-    plan.md               # full description
-    architecture/
-    adr/
-    threat-model/
-    hardware/
-    protocols/
-  kernel/
-  hal/
-    x86_64/
-    aarch64/
-    riscv64/
-  kernel-api/             # narrow interface and simulation
-  services/
-    device-manager/
-    capability-manager/
-    cell-manager/
-    data-service/
-    package-manager/
-    store-client/
-    service-catalog/
-    ui-shell/
-    mcp-host/
-    llm-router/
-    model-runtime/
-  runtimes/
-    wasm/
-  sdk/
-  schemas/
-  tools/
-    builder/
-  tests/
-    qemu/
-    integration/
-    security/
-  examples/
-  .github/workflows/
-```
+[CONTRIBUTING.md](../CONTRIBUTING.md#where-things-go) shows the folders. [ADR 0005](adr/0005-folders-by-function.md) explains them. A new folder starts with its first content:
 
-This is a **target structure**, not an instruction to create all the empty modules immediately.
+| Planned | For |
+|---|---|
+| `boot/`, split by processor | ARM64 and RISC-V |
+| `services/` for network, storage, store, MCP and the choice of the model | One folder for each service |
+| `runtimes/wasm/` | WebAssembly for abilities and apps |
+| `schemas/` | Manifests and the description of views |
+| `docs/threat-model/`, `docs/hardware/` | Security model and tested devices |
 
 ## 12. Open decisions
 
@@ -473,8 +441,8 @@ This is a **target structure**, not an instruction to create all the empty modul
 - MCP specification version and host security profile.
 - Package format, signature/trust root system, store federation protocol and decentralized discovery.
 - WASM runtime and host API, and the languages that get an SDK first.
-- Toolings and subtools: scope of the first toolings, size of individual subtools, open document formats, description language for interfaces and workspaces, and how several subtools work together in the same document.
-- Service catalog: management of contracts, criteria for the default selection, detection of duplicates and handover of orphaned subtools.
+- Abilities and views: size of individual abilities, open document formats, language for contracts, description language for views, and how several abilities work together in the same document.
+- Service catalog: management of contracts, criteria for the default selection, detection of duplicates and handover of orphaned abilities.
 - Servers: opening ports, reachability from the internet and operation on devices that do not run permanently.
 - Governance and community fund structure; revenue shares only for agreed services.
 - First physical test hardware and permitted firmware.
@@ -494,4 +462,4 @@ This is a **target structure**, not an instruction to create all the empty modul
 
 ## 14. Definition of long-term success
 
-A user can start EvolOS on supported hardware, interact with a model on the device or in their own network without vendor lock-in, use other models and MCPs safely, access their data from all of their own devices, assemble workspaces from shared subtools via chat, obtain software and drivers from federated stores of their choice, and have missing components developed with the help of a controlled AI builder. The community can review, improve and share these results transparently. The system remains free for end users, while voluntary commercial offers fund its sustainable development.
+A user can start EvolOS on supported hardware, interact with a model on the device or in their own network without vendor lock-in, use other models and MCPs safely, access their data from all of their own devices, assemble views from shared abilities via chat, obtain software and drivers from federated stores of their choice, and have missing components developed with the help of a controlled AI builder. The community can review, improve and share these results transparently. The system remains free for end users, while voluntary commercial offers fund its sustainable development.

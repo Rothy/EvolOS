@@ -1,0 +1,15 @@
+[package]
+name = "evolos-probe"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Test cell that tries to break out"
+
+[[bin]]
+name = "probe"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }

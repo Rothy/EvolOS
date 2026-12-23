@@ -25,7 +25,7 @@ HEADER = 56
 COLUMN = 760
 COMPOSER = 86
 QUESTION = (440, 190)
-# Colors in cells/chat/src/view.rs.
+# Colors in elements/src/style.rs.
 TEXT = b"\xe9\xf1\xec"
 AMBER = b"\xf2\xc1\x4e"
 PINK = b"\xf2\x87\x9b"

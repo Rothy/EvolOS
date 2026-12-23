@@ -18,27 +18,27 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 |---|---|---|
 | [`boot`](../boot) | Loads everything from the stick through the firmware, then takes over the PC. Contains the code for the x86-64 processor | Kernel |
 | [`kernel`](../kernel) | Memory, threads, channels and rights. Knows no hardware and also runs in tests on your PC | Kernel |
-| [`manager`](../cells/manager) | Starts the other cells, connects them and starts them again when they crash | All that the kernel can give |
-| [`display`](../cells/display) | Draws the window and the mouse pointer, turns input into keys and clicks | Screen |
-| [`ps2`](../cells/ps2) | Driver for old keyboards and most built-in ones | Keyboard ports |
-| [`usb`](../cells/usb) | Driver for USB keyboards, mice and hubs | USB controllers, device memory |
-| [`chat`](../cells/chat) | The window you see: conversation and overview of the cells | See and end cells, switch off |
-| [`model`](../cells/model) | Runs the language model on the processor | Read the model file |
+| [`manager`](../services/manager) | Starts the other cells, connects them and starts them again when they crash | All that the kernel can give |
+| [`display`](../services/display) | Draws the window and the mouse pointer, turns input into keys and clicks | Screen |
+| [`ps2`](../drivers/input/ps2) | Driver for old keyboards and most built-in ones | Keyboard ports |
+| [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice and hubs | USB controllers, device memory |
+| [`chat`](../views/chat) | The view you see: conversation and overview of the cells, made of [`elements`](../elements) | See and end cells, switch off |
+| [`model`](../services/model) | Runs the language model on the processor | Read the model file |
 
-Which cell gets which rights is written in one place, [`manifest.rs`](../cells/manager/src/manifest.rs). The overview in EvolOS shows the same list.
+Which cell gets which rights is written in one place, [`manifest.rs`](../services/manager/src/manifest.rs). The overview in EvolOS shows the same list.
 
 ## Cells
 
 A cell is a program with its own memory. It reaches everything else through **handles**: numbers that stand for a kernel object, such as a channel or a piece of memory, together with rights. A cell can pass a handle on with the same or fewer rights, never with more. There are no user names, no global paths and no way to ask for something by name. What a cell holds no handle for does not exist for it.
 
 - The kernel calls are all in [`kernel-api`](../kernel-api/src/lib.rs). None of them knows files, keys or pictures.
-- Messages between cells are Rust enums in [`protocol`](../cells/protocol/src/lib.rs). A cell must expect any message, also a wrong one.
+- Messages between cells are Rust enums in [`protocol`](../sdk/protocol/src/lib.rs). A cell must expect any message, also a wrong one.
 - If a cell crashes, the manager starts it again and waits longer each time, up to five minutes. After six crashes in a row the overview shows it as failed. Without the display or the chat nobody can use the PC, so then EvolOS stops with a message.
 - The model cell outlives a crash of the chat, so the conversation comes back.
 - The model ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions.
 - The USB driver starts a device, a hub or a whole controller again when it makes trouble. After six times in a row it ignores the device until you plug it in again.
 
-[`probe`](../cells/probe) is a cell that tries to break out. The [tests](testing.md) run it on every change.
+[`probe`](../tests/probe) is a cell that tries to break out. The [tests](testing.md) run it on every change.
 
 ## Known limits
 

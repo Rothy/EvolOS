@@ -17,6 +17,6 @@ Version 0.1 looked like a command line. Most people know chat windows, and few k
 
 ## Consequences
 
-- There is no place for a second program yet. How workspaces appear next to the chat is open.
+- There is no place for a second program yet. How other views appear next to the chat is open.
 - The model can only write text. It cannot press buttons, end cells or switch the PC off.
 - There is no screen reader yet, and no input method for languages such as Chinese or Japanese.

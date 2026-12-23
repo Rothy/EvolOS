@@ -18,6 +18,8 @@ Open an issue. Describe the problem first, then your suggestion. For hardware re
    python tests/qemu/boot_test.py
    ```
 
+   [Test EvolOS locally](docs/testing.md) explains the boot test and when a real PC is needed.
+
 4. AI-generated code is welcome if you understand it, have tested it and say so in the pull request.
 
 ## License and sign-off

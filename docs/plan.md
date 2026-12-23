@@ -1,6 +1,6 @@
 # EvolOS: the full plan
 
-> **Status:** Early prototype. Version 0.1 boots in QEMU via UEFI from a virtual USB stick to the `ai>` prompt, still without its own kernel, language model, network or installer. Everything else in this document is vision and architecture draft. No hardware support has been verified.
+> **Status:** Early prototype. Version 0.1 boots in QEMU via UEFI from a virtual USB stick to the `ai>` prompt, still without its own kernel, language model, network or installer. Everything else in this document is vision and architecture draft. Tested hardware is listed in the [README](../README.md#what-works-today).
 >
 > **Short version:** [README.md](../README.md) · **License:** [overview](../LICENSING.md)
 >

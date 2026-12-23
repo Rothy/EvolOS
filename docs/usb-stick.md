@@ -43,4 +43,4 @@ Type `shutdown` to turn off the PC. Without the stick, it starts as usual again.
 
 ## Test without a stick
 
-With QEMU installed: `python tests\qemu\boot_test.py`
+See [Test EvolOS locally](testing.md).

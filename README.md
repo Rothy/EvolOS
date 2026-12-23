@@ -6,7 +6,7 @@
 
 [Full plan](docs/plan.md) · [Try it from a USB stick](docs/usb-stick.md) · [Contribute](CONTRIBUTING.md)
 
-> **Status: vision with an early prototype.** Version 0.1 boots in QEMU to an `ai>` prompt. It has no kernel of its own, no AI model, no network and no installer yet. Everything below describes where we want to go. "EvolOS" is a working title.
+> **Status: vision with an early prototype.** Version 0.1 boots to an `ai>` prompt in QEMU and on a first real PC. It has no kernel of its own, no AI model, no network and no installer yet. Everything below describes where we want to go. "EvolOS" is a working title.
 
 ![EvolOS 0.1 running in QEMU, showing detected hardware and the ai prompt](docs/images/boot.png)
 
@@ -40,7 +40,7 @@ Your data belongs to you, not to a device or a vendor. Devices only keep an encr
 |---|---|
 | Boot from a virtual USB stick via UEFI in QEMU | Works |
 | Hardware overview and simple commands | Works |
-| Boot on real PCs | Not verified yet, reports welcome |
+| Boot on real PCs | Works on the first tested PC (Intel Core i5-7400T, 8 GB, American Megatrends UEFI 2.5, Secure Boot off). More reports welcome |
 | Own Rust microkernel and isolated cells | Planned |
 | AI model in the home network, then on the device | Planned |
 | Shared abilities, stores and AI-assisted builder | Planned |
@@ -56,7 +56,7 @@ rustup target add x86_64-unknown-uefi
 python tests/qemu/boot_test.py
 ```
 
-This builds EvolOS, boots it in QEMU and tests the prompt. To use a real USB stick, follow the [guide](docs/usb-stick.md). Version 0.1 does not write to your disks.
+This builds EvolOS, boots it in QEMU and tests the prompt. [Test EvolOS locally](docs/testing.md) explains how the test works and how to use EvolOS in a window. To use a real USB stick, follow the [guide](docs/usb-stick.md). Version 0.1 does not write to your disks.
 
 ## Free, and staying free
 

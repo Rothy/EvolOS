@@ -421,6 +421,16 @@ def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> Non
         guest.key("esc")
 
 
+def wrong_clock(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    guest.expect("[clock] time from the network", BOOT_TIMEOUT)
+    person.finish_setup()
+    person.type("check network\n")
+    # The certificate of this GitHub is valid now, but nobody trusts it.
+    guest.expect("[fetcher] Identity", REPLY_TIMEOUT)
+    assert "[fetcher] Date" not in guest.output
+    assert (network.github.names, network.github.requests) == (["github.com"], [])
+
+
 def check_time(log: str) -> None:
     line = r"started at (\d+) ms, (\d) servers agree, corrected by (-?\d+) ms\n"
     started, servers, correction = map(int, re.search(line, log).groups())
@@ -630,6 +640,12 @@ SCENES = [
         into_the_internet,
         None,
         lambda: FakeNetwork("e1000e"),
+    ),
+    (
+        "believes time servers if the clock of the PC cannot be right",
+        wrong_clock,
+        None,
+        lambda: FakeNetwork(clock="2020-01-01"),
     ),
     (
         "uses its own address only after a person agrees",

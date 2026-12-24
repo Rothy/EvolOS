@@ -30,10 +30,13 @@ class FakeNetwork:
         card: str = "virtio-net-pci",
         assigns: bool = True,
         server: ModelServer | None = None,
+        clock: str | None = None,
     ):
         self.card = card
         self.assigns = assigns
         self.server = server
+        # The date at which the clock of the PC starts.
+        self.clock = clock
         self.github = FakeGitHub(ANSWER)
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
@@ -55,6 +58,7 @@ class FakeNetwork:
         return (
             "-netdev", f"dgram,id=net,{local},{remote}",
             "-device", f"{self.card},netdev=net",
+            *(("-rtc", f"base={self.clock}") if self.clock else ()),
         )
 
     def stop(self) -> None:

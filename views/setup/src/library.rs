@@ -114,6 +114,13 @@ pub fn explain(problem: LibraryProblem, offer: &ModelOffer) -> (&'static str, St
             "The connection broke",
             format!("{source} did not answer. Check the network, then try again."),
         ),
+        LibraryProblem::Clock => (
+            "The clock of this PC is wrong",
+            format!(
+                "So {source} cannot prove who it is. Set date and time in the firmware of this \
+                 PC, then try again."
+            ),
+        ),
         LibraryProblem::WrongFile => (
             "This is not the right file",
             format!("{source} sent something else than the list names. EvolOS did not keep it."),
@@ -235,6 +242,14 @@ pub(crate) mod tests {
             state: ModelState::Running,
         });
         assert_eq!(name(&library, 16384), None);
+    }
+
+    #[test]
+    fn a_wrong_clock_is_not_blamed_on_the_network() {
+        let model = offer("large", 1, 1, ModelState::Offered);
+        let (title, text) = explain(LibraryProblem::Clock, &model);
+        assert!(title.contains("clock") && text.contains("Set date and time"));
+        assert!(!text.contains("network"));
     }
 
     #[test]

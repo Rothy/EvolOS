@@ -16,7 +16,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
        |                       | |        |    |     |
        +------- storage -------+-|--------+    |     |
                    |             |             |     |
-                 nvme            +-- clock     |     |
+                 nvme            +-- clock ----+     |
                                  |    |        |     |
     virtnet ---- network --------+----+--------+-----+
      or e1000e
@@ -36,8 +36,8 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
 | [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections: for the picker to servers the user named or searched for, for the fetcher to GitHub and Hugging Face. It also carries packets between the clock and time servers | See the list of network cards |
-| [`fetcher`](../services/fetcher) | Gets files from GitHub and Hugging Face, encrypted with TLS 1.3, and passes them on piece by piece | Know the date |
-| [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC | Know the date |
+| [`fetcher`](../services/fetcher) | Gets files from GitHub and Hugging Face, encrypted with TLS 1.3, and passes them on piece by piece. The `clock` tells it the time in case that of the PC cannot be right | Know the date |
+| [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC. The fetcher checks certificates with it if the clock of the PC cannot be right | Know the date |
 | [`library`](../services/library) | Knows the [list of language models](../services/library/models.json), loads a model onto the stick and compares every byte with the list | None |
 | [`storage`](../services/storage) | Keeps the settings, loaded models and the list of the hardware on the stick from which EvolOS started, and finds the partitions of all disks | All disks, but NVMe only for reading |
 | [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells and [EvolOS Setup](../views/setup), made of [`elements`](../elements) | See and end cells, switch off |

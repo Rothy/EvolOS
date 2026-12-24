@@ -468,18 +468,18 @@ fn a_large_file_can_break_often() {
 
 #[test]
 fn some_problems_do_not_pass() {
-    for problem in [
-        FetchProblem::Address,
-        FetchProblem::Random,
-        FetchProblem::Date,
-        FetchProblem::Identity,
-        FetchProblem::Refused(404),
-        FetchProblem::Refused(0),
+    for (problem, expected) in [
+        (FetchProblem::Address, LibraryProblem::Unreachable),
+        (FetchProblem::Random, LibraryProblem::Unreachable),
+        (FetchProblem::Date, LibraryProblem::Clock),
+        (FetchProblem::Identity, LibraryProblem::Unreachable),
+        (FetchProblem::Refused(404), LibraryProblem::Unreachable),
+        (FetchProblem::Refused(0), LibraryProblem::Unreachable),
     ] {
         let mut world = World::with(&[1; 3000]);
         world.begin();
         world.failed(problem);
-        assert_eq!(world.state(MODEL), FAILED(LibraryProblem::Unreachable));
+        assert_eq!(world.state(MODEL), FAILED(expected));
         assert_eq!(world.storage.last(), Some(&ModelFilesRequest::Drop));
     }
 }

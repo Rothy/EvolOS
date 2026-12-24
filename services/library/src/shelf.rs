@@ -353,7 +353,10 @@ impl Library {
             job.failures += 1;
         }
         if job.done == 0 && (job.failures >= TRIES || !can_pass(problem)) {
-            return self.stop(Some(LibraryProblem::Unreachable));
+            return self.stop(Some(match problem {
+                FetchProblem::Date => LibraryProblem::Clock,
+                _ => LibraryProblem::Unreachable,
+            }));
         }
         job.is_waiting = true;
         job.stage = Stage::Pause { until: now + pause };

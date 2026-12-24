@@ -2,7 +2,7 @@ use crate::{Fetcher, Input, Output};
 use alloc::{collections::VecDeque, sync::Arc};
 use core::time::Duration;
 use evolos_protocol::{
-    ConnectionEvent, FetchEvent, FetchProblem, FetchRequest, InternetRequest, MAX_TEXT,
+    ConnectionEvent, FetchEvent, FetchProblem, FetchRequest, InternetRequest, MADE, MAX_TEXT,
 };
 use rustls::{
     RootCertStore, ServerConfig, ServerConnection,
@@ -320,6 +320,35 @@ fn a_wrong_clock_is_named() {
     world.get(1, ADDRESS);
     assert_eq!(world.failed(), Some(FetchProblem::Date));
     assert!(world.opened.is_empty());
+}
+
+#[test]
+fn time_servers_only_replace_an_impossible_clock() {
+    let too_early = MADE - START.as_secs() - 1;
+    let too_late = DATE + 100 * 366 * 86_400;
+    let first = MADE - START.as_secs();
+    for (own, agreed, is_fine) in [
+        (Some(0), Some(DATE), true),
+        (Some(too_early), Some(DATE), true),
+        (None, Some(DATE), true),
+        (Some(DATE), Some(0), true),
+        (Some(DATE), Some(too_late), true),
+        (Some(too_late), Some(DATE), false),
+        (Some(first), Some(DATE), false),
+        (Some(0), Some(too_early), false),
+        (Some(0), Some(u64::MAX), false),
+        (None, Some(too_early), false),
+    ] {
+        let mut world = World::with(Fetcher::new(roots(), true, 1), &[&found(b"x")]);
+        world.input(Input::NetworkConnected);
+        for input in [own.map(Input::Date), agreed.map(Input::AgreedDate)] {
+            input.into_iter().for_each(|input| world.input(input));
+        }
+        world.get(1, ADDRESS);
+        let expected = (!is_fine).then_some(FetchProblem::Date);
+        assert_eq!(world.failed(), expected, "{own:?} {agreed:?}");
+        assert_eq!(world.file(1).is_some(), is_fine);
+    }
 }
 
 #[test]

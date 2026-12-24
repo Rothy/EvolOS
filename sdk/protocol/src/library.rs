@@ -113,4 +113,6 @@ pub enum LibraryProblem {
     Memory,
     /// It was chosen, but its file is missing or cannot be read.
     Damaged,
+    /// By the clock of this PC, the server cannot prove who it is.
+    Clock,
 }

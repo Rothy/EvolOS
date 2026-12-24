@@ -302,6 +302,7 @@ fn own_models(all: &mut Pictures) {
             "model-failed",
             ModelState::Failed(LibraryProblem::Unreachable),
         ),
+        ("model-clock", ModelState::Failed(LibraryProblem::Clock)),
         ("model-on-stick", ModelState::OnStick),
         ("model-next", ModelState::Next),
     ] {

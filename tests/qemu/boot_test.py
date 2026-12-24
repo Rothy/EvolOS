@@ -608,7 +608,7 @@ def run() -> None:
             build_system(folder / "stick", model)
             saved = folder / "stick" / "EVOLOS" / "SAVED"
             shutil.rmtree(saved, ignore_errors=True)
-            if scene[0] is start_chosen_model:
+            if isinstance(scene, tuple) and start_chosen_model in scene:
                 write_gguf(folder / "chain.gguf", REMOTE_LIST)
                 convert(folder / "chain.gguf", folder / CHOSEN)
                 choose_model(saved, folder / CHOSEN)

@@ -43,8 +43,9 @@ const MESSAGE_GAP: i32 = 24;
 const CLOCK: i32 = 240;
 /// Without this much space, it is shown small below the text field.
 const LEAST_CLOCK: i32 = 88;
-/// Without this much space, the button for views is only an icon.
-const LEAST_COMPOSER: i32 = 480;
+/// Without this much space, there is only the sign of EvolOS, and the button for
+/// views is only an icon.
+const LEAST_WORDS: i32 = 480;
 
 impl App {
     /// On a narrow screen, the panel hides the chat.
@@ -199,7 +200,7 @@ impl App {
     }
 
     fn draw_header(&mut self, scene: &mut Scene, whole: Rect) {
-        let left = self.draw_home(scene, true);
+        let left = self.draw_home(scene, whole.width >= LEAST_WORDS);
         let right = self.draw_state(scene, whole, true);
         let x = right - scene.button_width("New chat");
         let place = (x, (HEADER - BUTTON) / 2);
@@ -453,7 +454,7 @@ impl App {
 
     /// Opens and closes the mode for views. Without a model, there is none.
     fn build_button(&self, width: i32) -> Option<Button<'static, Action>> {
-        let label = if width < LEAST_COMPOSER {
+        let label = if width < LEAST_WORDS {
             ""
         } else {
             "Build a view"

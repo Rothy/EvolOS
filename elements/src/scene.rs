@@ -372,7 +372,7 @@ impl<A: Copy + PartialEq> Scene<'_, A> {
     }
 
     pub fn button_in(&mut self, rect: Rect, action: A, label: &str, look: Look) {
-        self.draw_button(rect, &Button::new(Some(action), label, look));
+        self.draw_button(rect, INSET, &Button::new(Some(action), label, look));
     }
 
     /// Buttons next to each other, on more lines if needed.
@@ -397,14 +397,17 @@ impl<A: Copy + PartialEq> Scene<'_, A> {
         }
     }
 
-    pub(crate) fn shortened_button(&mut self, rect: Rect, button: &Button<A>) {
-        let around = self.width_of(button) - self.button_width(button.label) + 2 * INSET;
+    /// A button that fills `rect`, with the label in the middle.
+    pub fn shortened_button(&mut self, rect: Rect, button: &Button<A>) {
+        let own = self.width_of(button);
+        let around = own - self.button_width(button.label) + 2 * INSET;
         let label = self.shortened(BODY, Face::Regular, button.label, rect.width - around);
         let label = label.as_str();
-        self.draw_button(rect, &Button { label, ..*button });
+        let inset = INSET + (rect.width - own).max(0) / 2;
+        self.draw_button(rect, inset, &Button { label, ..*button });
     }
 
-    fn draw_button(&mut self, rect: Rect, button: &Button<A>) {
+    fn draw_button(&mut self, rect: Rect, inset: i32, button: &Button<A>) {
         let hover = button
             .action
             .is_some_and(|action| self.active(rect, RADIUS, action));
@@ -427,13 +430,13 @@ impl<A: Copy + PartialEq> Scene<'_, A> {
         if let Some(edge) = edge {
             self.outline(rect, RADIUS, edge, 1);
         }
-        let mut x = rect.x + INSET;
+        let mut x = rect.x + inset;
         if let Some(icon) = button.icon {
             let alone = button.label.is_empty();
             let left = if alone {
                 (rect.width - ICON) / 2
             } else {
-                INSET
+                inset
             };
             let place = (rect.x + left, rect.y + (rect.height - ICON) / 2);
             self.icon(place, icon, color);

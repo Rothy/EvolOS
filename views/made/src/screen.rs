@@ -125,6 +125,7 @@ impl Screen {
             fields: &mut self.fields,
             menu: &mut self.menu,
             is_in_card: false,
+            reserved: 0,
         };
         scene.scroll(area, COLUMN, &mut self.scroll, |scene, at| {
             drawing.flow(scene, at, nodes)
@@ -154,7 +155,9 @@ impl Screen {
                     Editor::new(MOST_LETTERS)
                 };
                 editor.set(text);
-                editor.place(0);
+                if !is_line {
+                    editor.place(0);
+                }
                 editor
             });
             if editor.text() != *text {
@@ -704,6 +707,20 @@ mod tests {
             lines.len()
         };
         assert_eq!((lines(800), lines(300)), (1, 3));
+    }
+
+    #[test]
+    fn lines_of_a_list_stand_below_each_other() {
+        let desk = Desk::with(open(EVERY_ELEMENT), Rect::new(0, 0, 1024, 2000));
+        let left_of = |wanted: &str| {
+            let mut texts = desk.items.iter().filter_map(|item| match &item.shape {
+                Shape::Text { x, text, .. } if text == wanted => Some(*x),
+                _ => None,
+            });
+            texts.next().unwrap_or_else(|| panic!("no {wanted}"))
+        };
+        assert_eq!(left_of("12"), left_of("7.5"));
+        assert_eq!(left_of("7.5"), left_of("-4"));
     }
 
     #[test]

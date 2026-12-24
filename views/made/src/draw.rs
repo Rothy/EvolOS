@@ -9,6 +9,7 @@ use evolos_elements::{
     font::Face,
     icon,
     list::Column,
+    paint::Rect,
     scene::{self, Button, Look},
     select::{Choice, Menu},
     style::{BADGE, BODY, BUTTON, GAP, HEADING, ICON, LEAST_COLUMN, NEAR, SMALL},
@@ -38,6 +39,9 @@ pub struct Drawing<'a> {
     pub menu: &'a mut Option<(Id, Menu)>,
     /// A card never lies in another one.
     pub is_in_card: bool,
+    /// What buttons and marks take in the widest line of a list, so that its
+    /// columns stand below each other.
+    pub reserved: i32,
 }
 
 impl Drawing<'_> {
@@ -207,18 +211,24 @@ impl Drawing<'_> {
     /// enough width, the elements go below each other.
     fn row(&mut self, scene: &mut Scene, at: At, nodes: &[Node]) -> i32 {
         let widths: Vec<_> = nodes.iter().map(|node| own_width(scene, node)).collect();
-        let gaps = GAP * (nodes.len() as i32 - 1);
-        let fixed: i32 = widths.iter().flatten().sum();
         let wide = widths.iter().filter(|width| width.is_none()).count() as i32;
-        let left = at.width - gaps - fixed;
+        let fixed = fixed_width(scene, nodes);
+        let reserved = core::mem::take(&mut self.reserved).max(fixed);
+        let left = at.width - reserved;
         if left < wide * LEAST_COLUMN || nodes.iter().all(is_button) {
             return self.flow(scene, at, nodes);
         }
         let is_labelled = nodes.iter().any(has_label);
         let has_control = nodes.iter().any(|node| first_line(node) == Some(BUTTON));
+        let last_wide = widths.iter().rposition(Option::is_none);
         let (mut x, mut height) = (at.x, 0);
-        for (node, width) in nodes.iter().zip(widths) {
-            let width = width.unwrap_or_else(|| left / wide);
+        for (index, (node, width)) in nodes.iter().zip(widths).enumerate() {
+            let rest = if Some(index) == last_wide {
+                reserved - fixed
+            } else {
+                0
+            };
+            let width = width.unwrap_or_else(|| left / wide + rest);
             // Texts stand on the same line as the controls beside them.
             let down = match first_line(node) {
                 Some(line) if has_control && !has_label(node) => {
@@ -238,10 +248,13 @@ impl Drawing<'_> {
         const LEAST: i32 = BUTTON + NEAR;
         let mut flow = Flow::new(at);
         if across <= 1 {
+            let lines = rows.iter().filter_map(|row| line(&row.content));
+            let reserved = lines.map(|nodes| fixed_width(scene, nodes)).max();
             for (index, row) in rows.iter().enumerate() {
                 if index > 0 {
                     flow.near(|at| scene.divider(at));
                 }
+                self.reserved = line(&row.content).and(reserved).unwrap_or(0);
                 flow.near(|at| self.flow(scene, at, &row.content));
             }
             return flow.height();
@@ -255,7 +268,7 @@ impl Drawing<'_> {
                 let mut height = 0;
                 for (column, row) in (0..).zip(line) {
                     let at = At::new(at.x + column * (width + gap), at.y, width);
-                    height = height.max(self.flow(scene, at, &row.content));
+                    height = height.max(self.place(scene, at, &row.content));
                 }
                 height
             };
@@ -267,6 +280,38 @@ impl Drawing<'_> {
         }
         flow.height()
     }
+
+    /// One place of a list with more than one across. A button alone fills it.
+    fn place(&mut self, scene: &mut Scene, at: At, content: &[Node]) -> i32 {
+        let [node] = content else {
+            return self.flow(scene, at, content);
+        };
+        let Some(button) = button(node) else {
+            return self.flow(scene, at, content);
+        };
+        scene.shortened_button(Rect::new(at.x, at.y, at.width, BUTTON), &button);
+        BUTTON
+    }
+}
+
+/// The elements of a row that is alone in its place.
+fn line(content: &[Node]) -> Option<&[Node]> {
+    match content {
+        [
+            Node {
+                what: Shown::Row(nodes),
+                ..
+            },
+        ] => Some(nodes),
+        _ => None,
+    }
+}
+
+/// The gaps of a row, and the elements that do not grow.
+fn fixed_width(scene: &mut Scene, nodes: &[Node]) -> i32 {
+    let gaps = GAP * (nodes.len() as i32 - 1);
+    let widths = nodes.iter().filter_map(|node| own_width(scene, node));
+    gaps + widths.sum::<i32>()
 }
 
 fn named(label: &str) -> Field<'_> {

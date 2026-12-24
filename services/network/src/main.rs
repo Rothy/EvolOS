@@ -286,7 +286,7 @@ impl Cell {
         let Some(network) = &mut self.network else {
             for request in requests {
                 if let InternetRequest::Open { id, .. } = request {
-                    link.send(&ConnectionEvent::Closed { id })?;
+                    link.send(&ConnectionEvent::Offline { id })?;
                 }
             }
             return Ok(());

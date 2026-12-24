@@ -57,6 +57,8 @@ pub enum FetchProblem {
     Refused(u16),
     /// The connection ended too early, or the answer makes no sense.
     Broken,
+    /// This PC has no address in a network.
+    Offline,
 }
 
 /// The program numbers its connections and uses no number twice. The network

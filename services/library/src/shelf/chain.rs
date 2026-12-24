@@ -179,6 +179,14 @@ struct World {
     requests: Vec<String>,
 }
 
+fn list_with(model: &[u8]) -> Vec<u8> {
+    let mut small = entry(MODEL, model.len() as u64);
+    let hash = Sha256::digest(model);
+    let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
+    small["sha256"] = json!(hash);
+    list(&[small])
+}
+
 fn roots() -> RootCertStore {
     let mut roots = RootCertStore::empty();
     let root = CertificateDer::from_pem_slice(ROOT).unwrap();
@@ -241,14 +249,10 @@ impl Pc {
 
 impl World {
     fn new(model: Vec<u8>) -> World {
-        let mut small = entry(MODEL, model.len() as u64);
-        let hash = Sha256::digest(&model);
-        let hash: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-        small["sha256"] = json!(hash);
         let mut world = World {
             pc: Pc::start(),
             stick: Stick::new(),
-            list: list(&[small]),
+            list: list_with(&model),
             model,
             breaks_after: usize::MAX,
             requests: vec![],
@@ -460,6 +464,24 @@ fn a_connection_that_breaks_costs_only_the_rest() {
     assert!(world.stick.chosen() == Some((MODEL.into(), model)));
     assert_eq!(world.requests.len(), 3);
     assert!(world.requests[2].contains("Range: bytes=1"));
+}
+
+#[test]
+fn a_newer_file_replaces_the_old_one() {
+    let mut world = World::new(content(100_000));
+    world.ask(load());
+    world.ask(choose());
+    world.model = content(120_000);
+    world.list = list_with(&world.model);
+    world.ask(LibraryRequest::Refresh);
+    assert_eq!(world.state(), ModelState::Next, "the old one still works");
+    let id = String::from("qwen3-1.7b");
+    world.ask(LibraryRequest::Use { id });
+    assert_eq!(world.state(), ModelState::Outdated { bytes: 100_000 });
+    world.ask(load());
+    assert_eq!(world.state(), ModelState::OnStick);
+    world.ask(choose());
+    assert!(world.stick.chosen() == Some((MODEL.into(), content(120_000))));
 }
 
 #[test]

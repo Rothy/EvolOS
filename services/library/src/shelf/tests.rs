@@ -138,6 +138,14 @@ impl World {
         self.fetched(FetchEvent::Failed { id, problem });
     }
 
+    /// Until the next try. Returns how long that was.
+    fn pass(&mut self) -> Duration {
+        let before = self.now;
+        self.now = self.library.deadline().expect("there is no next try");
+        self.input(Input::Nothing);
+        self.now - before
+    }
+
     fn refresh(&mut self, list: &[u8]) {
         self.chat(LibraryRequest::Refresh);
         self.found(list.len() as u64);
@@ -341,10 +349,10 @@ fn an_interrupted_file_goes_on() {
     world.data(&content[..1000]);
     world.failed(FetchProblem::Broken);
     assert_eq!(world.library.deadline(), Some(PASSED + PAUSE));
-    assert!(matches!(
-        world.state(MODEL),
-        Some(ModelState::Loading { .. })
-    ));
+    assert_eq!(world.state(MODEL), Some(ModelState::Waiting { done: 0 }));
+    world.storage(ModelFilesEvent::Written(1000));
+    let waiting = Some(ModelState::Waiting { done: 1000 });
+    assert_eq!(world.state(MODEL), waiting);
     let before = world.fetcher.len();
     world.input(Input::Nothing);
     assert_eq!(world.fetcher.len(), before, "too early");
@@ -362,7 +370,10 @@ fn an_interrupted_file_goes_on() {
         data: vec![1; 10],
     });
     world.fetched(FetchEvent::Done { id: old });
+    assert_eq!(world.state(MODEL), waiting);
     world.found(2000);
+    let loading = ModelState::Loading { done: 1000 };
+    assert_eq!(world.state(MODEL), Some(loading));
     world.data(&content[1000..]);
     world.done();
     world.read_back(&content);
@@ -376,13 +387,84 @@ fn a_dead_network_ends_the_loading_after_some_tries() {
     world.begin();
     for _ in 1..TRIES {
         world.failed(FetchProblem::Unreachable);
-        world.now += PAUSE;
-        world.input(Input::Nothing);
+        world.pass();
     }
     world.failed(FetchProblem::Refused(503));
     assert_eq!(world.state(MODEL), FAILED(LibraryProblem::Unreachable));
     assert_eq!(world.storage.last(), Some(&ModelFilesRequest::Drop));
     assert_eq!(world.library.deadline(), None);
+}
+
+#[test]
+fn what_has_begun_waits_for_the_network() {
+    let mut world = World::with(&[1; 3000]);
+    world.begin();
+    world.found(3000);
+    world.data(&[1; 1]);
+    let problems = [
+        FetchProblem::Broken,
+        FetchProblem::Unreachable,
+        FetchProblem::Refused(503),
+        FetchProblem::Refused(403),
+        FetchProblem::Identity,
+        FetchProblem::Date,
+        FetchProblem::Unreachable,
+    ];
+    let pauses = problems.map(|problem| {
+        world.failed(problem);
+        world.pass().as_secs()
+    });
+    assert_eq!(pauses, [5, 10, 20, 40, 60, 60, 60]);
+    for _ in 0..1000 {
+        world.failed(FetchProblem::Unreachable);
+        world.pass();
+    }
+    assert!(!world.storage.contains(&ModelFilesRequest::Drop));
+    world.found(2999);
+    world.data(&[1; 2999]);
+    world.done();
+    assert_eq!(world.state(MODEL), Some(ModelState::Checking));
+
+    let mut world = World::with(&[1; 3000]);
+    world.begin();
+    world.data(&[1; 1]);
+    world.failed(FetchProblem::Unreachable);
+    world.chat(LibraryRequest::Stop);
+    assert_eq!(world.storage.last(), Some(&ModelFilesRequest::Drop));
+    assert_eq!(world.state(MODEL), Some(ModelState::Offered));
+}
+
+#[test]
+fn nobody_waits_for_a_file_that_is_gone() {
+    for has_begun in [false, true] {
+        let mut world = World::with(&[1; 3000]);
+        world.begin();
+        if has_begun {
+            world.found(3000);
+            world.data(&[1; 1]);
+        }
+        world.failed(FetchProblem::Refused(404));
+        assert_eq!(world.state(MODEL), FAILED(LibraryProblem::Gone));
+        assert_eq!(world.storage.last(), Some(&ModelFilesRequest::Drop));
+        assert_eq!(world.library.deadline(), None);
+    }
+}
+
+#[test]
+fn tries_without_an_address_do_not_count() {
+    let mut world = World::with(&[1; 3000]);
+    world.begin();
+    for _ in 0..100 {
+        world.failed(FetchProblem::Offline);
+        assert_eq!(world.state(MODEL), Some(ModelState::Waiting { done: 0 }));
+        assert_eq!(world.pass(), PAUSE, "it goes on soon after the network");
+    }
+    for _ in 1..TRIES {
+        world.failed(FetchProblem::Unreachable);
+        world.pass();
+    }
+    world.failed(FetchProblem::Unreachable);
+    assert_eq!(world.state(MODEL), FAILED(LibraryProblem::Unreachable));
 }
 
 #[test]
@@ -394,8 +476,7 @@ fn a_large_file_can_break_often() {
         world.data(part);
         world.storage.clear();
         world.failed(FetchProblem::Broken);
-        world.now += PAUSE;
-        world.input(Input::Nothing);
+        assert_eq!(world.pass(), PAUSE);
     }
     world.done();
     assert_eq!(world.state(MODEL), Some(ModelState::Checking));
@@ -403,18 +484,19 @@ fn a_large_file_can_break_often() {
 
 #[test]
 fn some_problems_do_not_pass() {
-    for problem in [
-        FetchProblem::Address,
-        FetchProblem::Random,
-        FetchProblem::Date,
-        FetchProblem::Identity,
-        FetchProblem::Refused(404),
-        FetchProblem::Refused(0),
+    for (problem, expected) in [
+        (FetchProblem::Address, LibraryProblem::Unreachable),
+        (FetchProblem::Random, LibraryProblem::Unreachable),
+        (FetchProblem::Date, LibraryProblem::Clock),
+        (FetchProblem::Identity, LibraryProblem::Unreachable),
+        (FetchProblem::Refused(404), LibraryProblem::Gone),
+        (FetchProblem::Refused(403), LibraryProblem::Unreachable),
+        (FetchProblem::Refused(0), LibraryProblem::Unreachable),
     ] {
         let mut world = World::with(&[1; 3000]);
         world.begin();
         world.failed(problem);
-        assert_eq!(world.state(MODEL), FAILED(LibraryProblem::Unreachable));
+        assert_eq!(world.state(MODEL), FAILED(expected));
         assert_eq!(world.storage.last(), Some(&ModelFilesRequest::Drop));
     }
 }
@@ -430,8 +512,7 @@ fn a_new_fetcher_goes_on_with_the_file() {
     world.input(Input::Nothing);
     assert!(world.fetcher.is_empty(), "nobody is there");
     world.input(Input::FetcherConnected);
-    world.now += PAUSE;
-    world.input(Input::Nothing);
+    world.pass();
     assert!(matches!(
         world.fetcher[..],
         [FetchRequest::GetRest { start: 2000, .. }]
@@ -556,6 +637,68 @@ fn what_is_there_is_not_loaded_again() {
     assert!(world.storage.is_empty());
     assert_eq!(world.state(MODEL), Some(ModelState::OnStick));
     assert_eq!(world.state("qwen3-1.7b"), Some(ModelState::Running));
+}
+
+#[test]
+fn an_old_file_can_be_replaced() {
+    let content = [1; 3000];
+    let mut world = World::with(&content);
+    world.storage(ModelFilesEvent::Files(vec![
+        file(MODEL, 2900),
+        file("other", 5000),
+    ]));
+    let old = Some(ModelState::Outdated { bytes: 2900 });
+    assert_eq!(world.state(MODEL), old);
+    assert_eq!(world.state("other"), Some(ModelState::OnStick));
+
+    // It is still a model that can be chosen.
+    world.chat(LibraryRequest::Use { id: MODEL.into() });
+    world.storage(ModelFilesEvent::Chosen(MODEL.into()));
+    assert_eq!(world.state(MODEL), Some(ModelState::Next));
+    world.storage(ModelFilesEvent::Chosen(String::new()));
+    assert_eq!(world.state(MODEL), old);
+
+    world.storage.clear();
+    world.get(MODEL);
+    let id = MODEL.to_string();
+    let create = ModelFilesRequest::Create {
+        id: id.clone(),
+        bytes: 3000,
+        memory_mib: 6000,
+    };
+    assert_eq!(world.storage, [ModelFilesRequest::Remove { id }, create]);
+    assert_eq!(world.state(MODEL), Some(ModelState::Loading { done: 0 }));
+    world.storage(ModelFilesEvent::Files(vec![file("other", 5000)]));
+    world.storage(ModelFilesEvent::Ready);
+    world.found(3000);
+    world.data(&content);
+    world.done();
+    world.read_back(&content);
+    world.storage(ModelFilesEvent::Kept);
+    assert_eq!(world.state(MODEL), Some(ModelState::OnStick));
+}
+
+#[test]
+fn an_old_file_stays_while_it_runs() {
+    let mut world = World::with(&[1; 3000]);
+    world.storage(ModelFilesEvent::Files(vec![file(MODEL, 2900)]));
+    world.storage(runs(MODEL, None));
+    assert_eq!(world.state(MODEL), Some(ModelState::Running));
+    world.storage.clear();
+    world.get(MODEL);
+    assert!(world.storage.is_empty());
+    let about = |world: &mut World| {
+        world.input(Input::ChatConnected);
+        let mut offers = world.chat.iter().rev().filter_map(|event| match event {
+            LibraryEvent::Offer(offer) if offer.id == MODEL => Some(offer.about.clone()),
+            _ => None,
+        });
+        offers.next().unwrap()
+    };
+    assert_eq!(about(&mut world), RUNS_OLD);
+    assert!(RUNS_OLD.is_ascii() && !RUNS_OLD.contains(['\n', '\\']));
+    world.storage(ModelFilesEvent::Files(vec![file(MODEL, 3000)]));
+    assert_ne!(about(&mut world), RUNS_OLD);
 }
 
 #[test]
@@ -808,7 +951,7 @@ fn the_list_waits_while_a_model_loads() {
     world.forget();
     world.chat(LibraryRequest::Refresh);
     assert!(world.fetcher.is_empty());
-    assert!(!world.list().unwrap().1);
+    assert!(world.list().unwrap().1, "it came from the internet before");
     let mut world = World::new();
     world.input(Input::FetcherLost);
     world.forget();
@@ -897,17 +1040,17 @@ fn a_storage_gone_mad_does_no_harm() {
                     world.done();
                 }
                 2 => world.chat(LibraryRequest::Stop),
-                3 => {
-                    world.now += PAUSE;
-                    world.input(Input::Nothing);
+                3 if world.library.deadline().is_some() => {
+                    world.pass();
                 }
+                3 if !world.fetcher.is_empty() => world.failed(FetchProblem::Broken),
                 _ => world.storage(odd[choice / 7 % odd.len()].clone()),
             }
         }
         for event in &world.chat {
             assert!(postcard::to_allocvec(event).unwrap().len() <= 1024);
             if let LibraryEvent::State {
-                state: ModelState::Loading { done },
+                state: ModelState::Loading { done } | ModelState::Waiting { done },
                 ..
             } = event
             {

@@ -11,7 +11,7 @@ use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_fetcher::{Fetcher, Input, Output};
 use evolos_protocol::{
     ConnectionEvent, FetchEvent, FetchRequest, FromManager, InternetRequest, Link, MANAGER, ROUND,
-    Service, ToManager, VERSION,
+    Service, TimeEvent, TimeRequest, TimeSource, ToManager, VERSION,
 };
 use rustls::RootCertStore;
 
@@ -34,8 +34,10 @@ struct Cell {
     programs: Vec<Program>,
     network: Option<Link<InternetRequest, ConnectionEvent>>,
     is_network_lost: bool,
+    clock: Option<Link<TimeRequest, TimeEvent>>,
     has_random: bool,
     date: Option<u64>,
+    agreed_date: Option<u64>,
     /// Of the last program.
     series: u16,
 }
@@ -50,12 +52,15 @@ fn main() {
         programs: Vec::new(),
         network: None,
         is_network_lost: false,
+        clock: None,
         has_random,
         date: None,
+        agreed_date: None,
         series: 0,
     };
     loop {
         cell.serve_manager();
+        cell.serve_clock();
         cell.serve_programs();
         cell.serve_network();
         cell.handle_all(|| Input::Nothing);
@@ -86,6 +91,7 @@ impl Cell {
                             self.is_network_lost = false;
                             self.handle_all(|| Input::NetworkConnected);
                         }
+                        Service::Time => self.clock = Some(Link::new(channel)),
                         _ => {}
                     }
                 }
@@ -112,8 +118,27 @@ impl Cell {
         if let Some(date) = self.date {
             self.handle(index, Input::Date(date));
         }
+        if let Some(date) = self.agreed_date {
+            self.handle(index, Input::AgreedDate(date));
+        }
         if self.network.is_some() {
             self.handle(index, Input::NetworkConnected);
+        }
+    }
+
+    fn serve_clock(&mut self) {
+        for _ in 0..ROUND {
+            match self.clock.as_mut().map(Link::receive) {
+                Some(Ok(Some((TimeEvent::Time { started, source }, _)))) => {
+                    if source == TimeSource::Network {
+                        let date = started / 1000;
+                        self.agreed_date = Some(date);
+                        self.handle_all(|| Input::AgreedDate(date));
+                    }
+                }
+                Some(Err(_)) => self.clock = None,
+                _ => break,
+            }
         }
     }
 
@@ -211,6 +236,7 @@ impl Cell {
 
     fn sleep(&self) {
         let mut handles = alloc::vec![self.manager.handle()];
+        handles.extend(self.clock.as_ref().map(Link::handle));
         if !self.is_network_behind() {
             handles.extend(self.programs.iter().map(|program| program.link.handle()));
         }

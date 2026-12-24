@@ -16,7 +16,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
        |                       | |        |    |     |
        +------- storage -------+-|--------+    |     |
                    |             |             |     |
-                 nvme            +-- clock     |     |
+                 nvme            +-- clock ----+     |
                                  |    |        |     |
     virtnet ---- network --------+----+--------+-----+
      or e1000e
@@ -36,8 +36,8 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
 | [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections: for the picker to servers the user named or searched for, for the fetcher to GitHub and Hugging Face. It also carries packets between the clock and time servers | See the list of network cards |
-| [`fetcher`](../services/fetcher) | Gets files from GitHub and Hugging Face, encrypted with TLS 1.3, and passes them on piece by piece | Know the date |
-| [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC | Know the date |
+| [`fetcher`](../services/fetcher) | Gets files from GitHub and Hugging Face, encrypted with TLS 1.3, and passes them on piece by piece. The `clock` tells it the time in case that of the PC cannot be right | Know the date |
+| [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC. The fetcher checks certificates with it if the clock of the PC cannot be right | Know the date |
 | [`library`](../services/library) | Knows the [list of language models](../services/library/models.json), loads a model onto the stick and compares every byte with the list | None |
 | [`storage`](../services/storage) | Keeps the settings, loaded models and the list of the hardware on the stick from which EvolOS started, and finds the partitions of all disks | All disks, but NVMe only for reading |
 | [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells and [EvolOS Setup](../views/setup), made of [`elements`](../elements) | See and end cells, switch off |
@@ -59,7 +59,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - Whoever needs something from the internet asks the `fetcher`, with the messages in [`internet.rs`](../sdk/protocol/src/internet.rs). It alone knows TLS and HTTP, and the `network` decides which servers it reaches: [ADR 0017](adr/0017-drivers-from-the-internet.md).
 - What the user sets, such as keyboard, time zone, address and chosen models, is saved on the stick and survives a power cut: [ADR 0015](adr/0015-save-on-the-stick.md).
 - A model counts only when all of it is on the stick, was read back and has the checksum from the list. Until then it has no entry in the settings, and what a power cut leaves behind is removed at the next start. The storage adds files of its own and never changes the file of somebody else: [ADR 0021](adr/0021-list-of-models.md).
-- At the start, `boot` loads the model the user chose. If it is missing, does not fit into the memory or cannot be read, it loads the included one and the library says why.
+- At the start, `boot` loads the model the user chose. If it is missing, does not fit into the memory or cannot be read, it loads the included one and the library says why. If the `model` cell refuses it later, the chat makes the included one the choice for the next start and offers a restart.
 - Settings travel block by block, and each step waits until the stick has written the one before. Models travel in pieces of 64 KB through memory that `storage` shares with the USB driver.
 - Disks inside the PC are only read. The driver has no command to write: [ADR 0016](adr/0016-read-disks-before-writing.md).
 - The manager lists all devices on the PCI bus with the cell that drives them, the USB driver adds what is plugged in, and `storage` adds the disks with their partitions. Setup shows this list, and the stick has it as a file.

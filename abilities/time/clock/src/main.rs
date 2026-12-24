@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, random, wait};
 use evolos_clock::{Clock, Input, Output};
@@ -17,11 +18,13 @@ use serde::{Serialize, de::DeserializeOwned};
 evolos_cell::main!(main, heap: 4 << 20);
 
 const RETRY: Duration = Duration::from_millis(10);
+/// More only come if the manager has gone mad.
+const MOST_PROGRAMS: usize = 4;
 
 struct Cell {
     clock: Clock,
     manager: Link<ToManager, FromManager>,
-    program: Option<Link<TimeEvent, TimeRequest>>,
+    programs: Vec<Option<Link<TimeEvent, TimeRequest>>>,
     network: Option<Link<TimeServerRequest, TimeServerEvent>>,
 }
 
@@ -29,19 +32,22 @@ fn main() {
     let mut cell = Cell {
         clock: Clock::new(random),
         manager: Link::new(Handle::given(MANAGER)),
-        program: None,
+        programs: Vec::new(),
         network: None,
     };
     loop {
         cell.serve_manager();
         for _ in 0..ROUND {
-            if let Some(request) = read(&mut cell.program) {
-                cell.handle(Input::Program(request));
+            for index in 0..cell.programs.len() {
+                if let Some(request) = read(&mut cell.programs[index]) {
+                    cell.handle(Input::Program(request));
+                }
             }
             if let Some(event) = read(&mut cell.network) {
                 cell.handle(Input::Network(event));
             }
         }
+        cell.programs.retain(Option::is_some);
         if cell.network.is_none() {
             cell.handle(Input::NetworkLost);
         }
@@ -64,7 +70,10 @@ impl Cell {
                 {
                     match service {
                         Service::Time => {
-                            self.program = Some(Link::new(channel));
+                            if self.programs.len() == MOST_PROGRAMS {
+                                self.programs.remove(0);
+                            }
+                            self.programs.push(Some(Link::new(channel)));
                             self.handle(Input::ProgramConnected);
                         }
                         Service::TimeServers => {
@@ -82,7 +91,11 @@ impl Cell {
     fn handle(&mut self, input: Input) {
         for output in self.clock.handle(input, now()) {
             match output {
-                Output::Program(event) => send(&mut self.program, &event),
+                Output::Program(event) => {
+                    for program in &mut self.programs {
+                        send(program, &event);
+                    }
+                }
                 Output::Network(request) => send(&mut self.network, &request),
                 Output::Log(text) => log!("{text}"),
             }
@@ -91,10 +104,11 @@ impl Cell {
 
     fn sleep(&self) {
         let mut handles = alloc::vec![self.manager.handle()];
-        handles.extend(self.program.as_ref().map(Link::handle));
+        let mut programs = self.programs.iter().flatten();
+        handles.extend(programs.clone().map(Link::handle));
         handles.extend(self.network.as_ref().map(Link::handle));
-        let is_behind = self.program.as_ref().is_some_and(Link::is_behind)
-            || self.network.as_ref().is_some_and(Link::is_behind);
+        let is_behind =
+            programs.any(Link::is_behind) || self.network.as_ref().is_some_and(Link::is_behind);
         let deadline = self.clock.deadline();
         let mut limit = deadline.map(|deadline| deadline.saturating_sub(now()));
         if is_behind {

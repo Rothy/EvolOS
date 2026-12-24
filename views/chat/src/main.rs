@@ -280,7 +280,7 @@ impl Chat {
                 return;
             };
             match library.flush().and_then(|()| library.receive()) {
-                Ok(Some((event, _))) => self.app.setup.library(event),
+                Ok(Some((event, _))) => self.app.library(event),
                 Ok(None) => return,
                 Err(_) => {
                     self.library = None;

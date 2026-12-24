@@ -39,7 +39,7 @@ A driver is no ordinary program. It controls a device, and most devices can read
 | `fetcher`, new | TLS, HTTP and the pieces of the file | Open a connection by itself, start anything |
 | `manager` | Checks signatures, number, size and SHA-256, and starts the driver with the rights from the list | Reach the network |
 
-The fetcher reads the data of strangers, so all it gets is the date and random numbers. The part that gives rights checks the signatures itself and believes nobody.
+The fetcher reads the data of strangers, so all it gets is the date, the time from the clock cell and random numbers. The part that gives rights checks the signatures itself and believes nobody.
 
 **TLS 1.3 with [rustls](https://github.com/rustls/rustls),** cryptography from [RustCrypto](https://github.com/RustCrypto/rustls-rustcrypto) and the certificates that Mozilla trusts. All of it is Rust and builds for our cells without an operating system. Models in the cloud will use the same way later.
 
@@ -58,7 +58,7 @@ The fetcher reads the data of strangers, so all it gets is the date and random n
 ## Consequences
 
 - The provider from RustCrypto is young and calls itself not ready for production. TLS protects the way, the signature protects the PC. Before secrets such as keys for the cloud go through it, we decide again.
-- Certificates need the date. The boot loader has to ask the firmware for it. If the clock of the PC is wrong, EvolOS says so.
+- Certificates need the date. The boot loader asks the firmware for it. If that date cannot be right, the time on which several time servers agree counts instead, see [ADR 0018](0018-time.md). If the clock of the PC is wrong in another way, EvolOS says so.
 - TLS needs numbers nobody can guess. On a processor that offers none, EvolOS does not connect.
 - Trusting a publisher is a big step as long as EvolOS does not limit what devices reach in memory. The question has to say so.
 - A malicious program on the computer of a publisher can read the passphrase and use the key. For the list of the project, one such computer is not enough, because two people have to sign.

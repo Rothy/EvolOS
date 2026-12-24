@@ -70,7 +70,7 @@ fn entry(text: &str, action: Option<u32>) -> Entry<'_, u32> {
 }
 
 /// Every element, and whether it fills its height to the edge.
-const ELEMENTS: [(&str, bool, Element); 28] = [
+const ELEMENTS: [(&str, bool, Element); 29] = [
     ("title", false, |s, at, t, _| s.heading(at, 1, t)),
     ("heading", false, |s, at, t, _| s.heading(at, 2, t)),
     ("small heading", false, |s, at, t, _| s.heading(at, 3, t)),
@@ -102,6 +102,9 @@ const ELEMENTS: [(&str, bool, Element); 28] = [
     }),
     ("long field", false, |s, at, t, a| written(s, at, t, a, 3)),
     ("number", false, number),
+    ("counter", true, |s, at, t, a| {
+        s.counter(at, t, "12", a, a.map(|action| action + 1))
+    }),
     ("slider", false, |s, at, t, a| {
         s.slider(at, t, 3.0, LIMITS, t, a)
     }),
@@ -248,7 +251,7 @@ fn what_cannot_be_used_has_no_hit() {
         assert_eq!(count(None), 0, "{name}");
         usable += usize::from(count(Some(1)) > 0);
     }
-    assert_eq!(usable, 15);
+    assert_eq!(usable, 16);
 }
 
 #[test]

@@ -212,7 +212,8 @@ fn inputs(scene: &mut Scene, at: At, menu: Option<&mut Menu>) -> i32 {
         row.height()
     });
     flow.apart(|at| {
-        let mut row = Row::new(at, &[1, 1]);
+        let mut row = Row::new(at, &[1, 1, 1]);
+        row.add(|at| scene.counter(at, "Counter", "3", to.next(), to.next()));
         row.add(|at| {
             let choices = to.choices(&["Day", "Week", "Month"]);
             scene.segments(at, "Very few choices", &choices, Some(1))

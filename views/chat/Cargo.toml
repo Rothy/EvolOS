@@ -15,4 +15,5 @@ evolos-actions = { path = "../../sdk/actions" }
 evolos-cell = { path = "../../sdk/cell" }
 evolos-elements = { path = "../../elements" }
 evolos-protocol = { path = "../../sdk/protocol" }
+evolos-setup = { path = "../setup" }
 libm = "0.2.16"

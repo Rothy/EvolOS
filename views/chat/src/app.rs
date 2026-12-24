@@ -1,31 +1,29 @@
 //! What the user sees and does, without drawing it.
 
 use alloc::{
+    format,
     string::{String, ToString},
     vec::Vec,
 };
+use core::time::Duration;
 use evolos_actions::{Answer, Call, Consent, Layout, may_be_call};
 use evolos_protocol::{
-    Addressing, CellInfo, CellState, Computer, End, FetchEvent, FetchRequest, FromManager, Key,
-    ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, Saving,
-    SettingsEvent, SettingsRequest, Speed, TextJoin, ToManager, WindowEvent, keys, parts,
+    CellInfo, CellState, End, FromManager, Key, ModelEvent, ModelRequest, SettingsEvent, Speed,
+    ToManager, WindowEvent, keys, parts,
 };
 
 use evolos_elements::{
     editor::{Edit, Editor},
-    flow::Scroll,
+    flow::{Scroll, Stop, next_stop},
     font::Fonts,
     layout::Page,
     paint::Rect,
 };
-
-use crate::{
-    keyboard,
-    models::{self, Models},
-    network::{self, Probe, Wish},
-    settings::{Setting, Settings},
-    wish::{self, sentence},
+use evolos_setup::{
+    Action as Change, Effect as Request, Section, Setup, clock, keyboard, models, network,
 };
+
+use crate::wish::{self, sentence};
 
 pub const STARTERS: [&str; 3] = [
     "Explain what an operating system does",
@@ -35,6 +33,12 @@ pub const STARTERS: [&str; 3] = [
 
 /// More would not fit into the memory of the model anyway.
 const MAX_LETTERS: usize = 6000;
+
+/// Setup only opens by itself while the PC is still starting.
+const START: Duration = Duration::from_secs(10);
+
+const CANNOT_SAVE: &str =
+    "The stick does not take changes. Your settings last until you switch this PC off.";
 
 /// Below this share of free room, in percent, the user should know.
 const LITTLE_ROOM: u8 = 20;
@@ -46,7 +50,6 @@ pub enum Action {
     /// Opens the question whether to forget this one.
     NewChat,
     ForgetChat,
-    NextLayout,
     /// Does this without asking again.
     Run(Call),
     /// Opens the question whether to switch off.
@@ -55,25 +58,26 @@ pub enum Action {
     Starter(usize),
     Latest,
     ToggleCells,
-    ToggleNetwork,
-    ToggleModels,
     ClosePanel,
     SelectCell(usize),
     EndCell(usize),
+    /// Opens Setup.
+    Open(Section),
     CheckNetwork,
-    /// Lets a model answer, after a question if its server is new.
-    UseModel(usize),
-    /// The user agreed that a chat goes there.
-    AllowModel(usize),
-    RemoveModel(usize),
-    /// Lets no other model answer.
-    UseThisPc,
     /// Shows what happens when this program crashes.
     Crash,
     /// Puts the cursor where the pointer is.
     Write,
     /// Covers what lies below.
     Nothing,
+}
+
+/// What fills the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum View {
+    #[default]
+    Chat,
+    Setup,
 }
 
 /// Asked on a card above everything else.
@@ -83,28 +87,12 @@ pub enum Question {
     NewChat,
     /// Whether to do this.
     Call(Call),
-    /// Whether a chat may go to the server of this model.
-    UseModel(usize),
-}
-
-/// Shown beside the chat.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Panel {
-    /// With the details of one of them.
-    Cells(usize),
-    Network,
-    Models,
-    /// All devices of this PC.
-    Hardware,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Effect {
     Model(ModelRequest),
-    Models(ModelsRequest),
-    Network(NetworkRequest),
-    Fetch(FetchRequest),
-    Settings(SettingsRequest),
+    Setup(Request),
     Manager(ToManager),
     Crash,
 }
@@ -148,20 +136,20 @@ pub struct App {
     pub fonts: Fonts,
     pub(crate) size: (i32, i32),
     pub(crate) keyboard: Option<bool>,
-    pub(crate) layout: Layout,
-    pub(crate) computer: Computer,
     pub(crate) cells: Vec<CellInfo>,
-    /// The report about it, once it is there.
-    pub(crate) hardware: Option<String>,
-    hardware_parts: TextJoin,
-    pub(crate) is_hardware_saved: bool,
+    pub(crate) view: View,
+    pub setup: Setup,
+    /// Setup had its chance to open by itself.
+    was_welcomed: bool,
+    /// When this program began.
+    began: Option<Duration>,
+    now: Duration,
 
     pub(crate) messages: Vec<Message>,
     pub(crate) editor: Editor,
     pub(crate) model: Model,
     /// Of the one on this PC.
     pub(crate) model_name: String,
-    pub(crate) models: Models,
     /// Free room in this conversation, in percent.
     pub(crate) left: u8,
     chat: u32,
@@ -173,19 +161,11 @@ pub struct App {
     /// What the user asked last. Decides what the answer may cause.
     asked: String,
 
-    pub(crate) network: Option<NetworkState>,
-    /// What the user chose. A new network cell has to be told.
-    addressing: Option<Addressing>,
-    can_fetch: bool,
-    pub(crate) probe: Option<Probe>,
-    /// Number of the last probe.
-    probes: u32,
-    settings: Settings,
-
-    pub(crate) panel: Option<Panel>,
+    /// The cell with its details, while the cells are shown beside the chat.
+    pub(crate) shown: Option<usize>,
     pub(crate) question: Option<Question>,
-    /// Why the last command did not work.
-    hint: Option<String>,
+    /// What the last command did, and whether it is a warning.
+    hint: Option<(String, bool)>,
     /// `None` is the text field.
     pub(crate) focus: Option<Action>,
     pub(crate) hover: Option<Action>,
@@ -193,10 +173,10 @@ pub struct App {
     pointer: (i32, i32),
     button: bool,
     pub(crate) hits: Vec<(Rect, Action)>,
+    pub(crate) stops: Vec<Stop<Action>>,
 
     pub(crate) scroll: Scroll,
     pub(crate) panel_scroll: Scroll,
-    pub(crate) panel_area: Rect,
 
     effects: Vec<Effect>,
 }
@@ -213,30 +193,23 @@ impl App {
             fonts: Fonts::new(),
             size: (0, 0),
             keyboard: None,
-            layout: Layout::default(),
-            computer: Computer::default(),
             cells: Vec::new(),
-            hardware: None,
-            hardware_parts: TextJoin::default(),
-            is_hardware_saved: false,
+            view: View::default(),
+            setup: Setup::default(),
+            was_welcomed: false,
+            began: None,
+            now: Duration::ZERO,
             messages: Vec::new(),
             editor: Editor::new(MAX_LETTERS),
             model: Model::Away,
             model_name: String::new(),
-            models: Models::default(),
             left: 100,
             chat: 0,
             first_ready: false,
             restored: false,
             history_open: false,
             asked: String::new(),
-            network: None,
-            addressing: None,
-            can_fetch: false,
-            probe: None,
-            probes: 0,
-            settings: Settings::default(),
-            panel: None,
+            shown: None,
             question: None,
             hint: None,
             focus: None,
@@ -245,18 +218,32 @@ impl App {
             pointer: (-1, -1),
             button: false,
             hits: Vec::new(),
+            stops: Vec::new(),
             scroll: Scroll {
                 follows: true,
                 ..Scroll::default()
             },
             panel_scroll: Scroll::default(),
-            panel_area: Rect::default(),
             effects: Vec::new(),
         }
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
-        core::mem::take(&mut self.effects)
+        let mut effects = core::mem::take(&mut self.effects);
+        effects.extend(self.setup.take_effects().into_iter().map(Effect::Setup));
+        effects
+    }
+
+    /// Has to come before `view`, with the steady clock.
+    pub fn tick(&mut self, now: Duration) {
+        self.began.get_or_insert(now);
+        self.now = now;
+        self.setup.clock.tick(now);
+    }
+
+    /// Until something changes by itself.
+    pub fn rest(&self) -> Option<Duration> {
+        self.setup.clock.rest()
     }
 
     pub fn is_answering(&self) -> bool {
@@ -276,36 +263,36 @@ impl App {
         let failed = self.cells.iter().find(|cell| {
             let is_needed = match cell.name.as_str() {
                 "picker" => true,
-                "model" => self.models.writer.is_none(),
+                "model" => self.setup.models.writer.is_none(),
                 _ => false,
             };
             is_needed && cell.state == CellState::Failed
         });
         if let Some(hint) = &self.hint {
-            (hint.clone(), true)
+            hint.clone()
         } else if self.keyboard == Some(false) {
             ("Connect a USB keyboard to write.".into(), true)
         } else if let Some(cell) = failed {
             let name = &cell.name;
             let text = "Open the cells at the top left to start it.";
-            (alloc::format!("The {name} cell has failed. {text}"), true)
+            (format!("The {name} cell has failed. {text}"), true)
         } else if let Model::Unavailable(reason) = &self.model {
-            (alloc::format!("There is no model: {reason}."), true)
+            (format!("There is no model: {reason}."), true)
         } else if self.is_full() {
             ("This chat is full. Start a new one.".into(), true)
         } else if self.left < LITTLE_ROOM {
             let text = "This chat is almost full. The model will soon need a new one.";
             (text.into(), true)
         } else {
-            let text = match (&self.model, &self.models.writer) {
+            let text = match (&self.model, &self.setup.models.writer) {
                 (Model::Away, _) => "The model is starting.".into(),
                 (Model::Loading(percent), _) => {
-                    alloc::format!("The model is loading, {percent} percent.")
+                    format!("The model is loading, {percent} percent.")
                 }
                 (_, None) => "The model runs on this PC.".into(),
                 (_, Some(model)) => {
                     let ip = model.server.ip();
-                    alloc::format!("What you write goes to {ip} in your network.")
+                    format!("What you write goes to {ip} in your network.")
                 }
             };
             (text, false)
@@ -314,7 +301,7 @@ impl App {
 
     pub fn manager(&mut self, message: FromManager) {
         match message {
-            FromManager::Computer(computer) => self.computer = computer,
+            FromManager::Computer(computer) => self.setup.computer = computer,
             FromManager::Cell { index, cell } => {
                 let index = usize::from(index);
                 if index < self.cells.len() {
@@ -323,110 +310,60 @@ impl App {
                     self.cells.push(cell);
                 }
             }
-            FromManager::Hardware { text, last } => {
-                if let Some(report) = self.hardware_parts.add(&text, last) {
-                    self.hardware = Some(report);
-                }
-            }
+            FromManager::Hardware { text, last } => self.setup.hardware(&text, last),
             _ => {}
         }
-    }
-
-    pub fn network_connected(&mut self) {
-        if let Some(addressing) = self.addressing {
-            self.ask_network(NetworkRequest::Set(addressing));
-        }
-        self.effects.extend(self.models.network_connected());
-    }
-
-    pub fn network_lost(&mut self) {
-        self.network = None;
-        self.models.network_lost();
-    }
-
-    pub fn models_connected(&mut self) {
-        self.effects.extend(self.models.connected());
-    }
-
-    pub fn models_lost(&mut self) {
-        self.models.lost();
-    }
-
-    pub fn models(&mut self, event: ModelsEvent) {
-        self.models.event(event);
-    }
-
-    pub fn network(&mut self, state: NetworkState) {
-        self.network = Some(state);
-    }
-
-    pub fn fetcher_connected(&mut self) {
-        self.can_fetch = true;
-        self.probe = None;
-    }
-
-    pub fn fetcher_lost(&mut self) {
-        self.can_fetch = false;
-        self.probe = None;
-    }
-
-    pub fn fetched(&mut self, event: FetchEvent) {
-        if self.probe != Some(Probe::Running) {
-            return;
-        }
-        match event {
-            FetchEvent::Found { id, .. } if id == self.probes => {
-                self.probe = Some(Probe::Reached);
-                self.effects.push(Effect::Fetch(FetchRequest::Stop));
-            }
-            FetchEvent::Failed { id, problem } if id == self.probes => {
-                self.probe = Some(Probe::Failed(problem));
-            }
-            _ => {}
-        }
-    }
-
-    pub fn settings_connected(&mut self) {
-        self.is_hardware_saved = false;
-        self.effects.extend(self.settings.connected());
     }
 
     pub fn settings(&mut self, event: SettingsEvent) {
-        let (name, value) = match event {
-            SettingsEvent::Value { name, value } => (name, value),
-            SettingsEvent::Saving(Saving::Done)
-            | SettingsEvent::AllSent
-            | SettingsEvent::Disk(_)
-            | SettingsEvent::DiskGone { .. } => return,
-            SettingsEvent::ReportSaved(is_saved) => {
-                self.is_hardware_saved = is_saved;
-                return;
-            }
-            SettingsEvent::Saving(Saving::Fails) => {
-                self.hint = Some("Your settings stay until you switch this PC off.".into());
-                return;
-            }
-        };
-        match self.settings.read(&name, &value) {
-            Some(Setting::Keyboard(layout)) => self.layout = layout,
-            Some(Setting::Address(addressing)) => self.use_addressing(addressing),
-            Some(Setting::Model(model)) => self.effects.extend(self.models.restore(model)),
-            None => {}
+        let is_all = event == SettingsEvent::AllSent;
+        let could_save = !self.setup.cannot_save;
+        self.setup.settings(event);
+        if is_all {
+            self.welcome();
+        }
+        // Setup says it by itself.
+        if could_save && self.setup.cannot_save && self.view == View::Chat {
+            self.hint = Some((CANNOT_SAVE.into(), true));
         }
     }
 
-    fn save_models(&mut self) {
-        let models = self.models.list();
-        self.effects.extend(self.settings.models(models));
+    /// Opens Setup at the first start, unless the user already does something.
+    fn welcome(&mut self) {
+        if core::mem::replace(&mut self.was_welcomed, true) {
+            return;
+        }
+        let was_restarted = self
+            .cells
+            .iter()
+            .any(|cell| cell.name == "chat" && cell.restarts > 0);
+        let is_used = !self.editor.letters().is_empty()
+            || !self.messages.is_empty()
+            || self.question.is_some()
+            || self.shown.is_some()
+            || self.view != View::Chat;
+        let is_late = self
+            .began
+            .is_none_or(|began| self.now.saturating_sub(began) > START);
+        if !self.setup.is_finished && !was_restarted && !is_used && !is_late {
+            self.open(Section::Keyboard);
+        }
     }
 
-    fn ask_network(&mut self, request: NetworkRequest) {
-        self.effects.push(Effect::Network(request));
+    pub(crate) fn open(&mut self, section: Section) {
+        // Setup keeps its place if it shows this already.
+        if self.view != View::Setup || self.setup.section() != section {
+            self.setup.open(section);
+        }
+        self.show(View::Setup);
     }
 
-    fn use_addressing(&mut self, addressing: Addressing) {
-        self.addressing = Some(addressing);
-        self.ask_network(NetworkRequest::Set(addressing));
+    fn show(&mut self, view: View) {
+        self.view = view;
+        self.shown = None;
+        self.focus = None;
+        self.hover = None;
+        self.pressed = None;
     }
 
     /// Asks the user first where the action needs it.
@@ -449,60 +386,37 @@ impl App {
         if self.question.take().is_some() {
             self.focus = None;
         }
+        self.setup.run(call);
         match call {
-            Call::SetKeyboard(layout) => {
-                self.layout = layout;
-                self.effects.extend(self.settings.keyboard(layout));
-            }
-            Call::SetAddress(addressing) => {
-                self.use_addressing(addressing);
-                self.effects.extend(self.settings.address(addressing));
-                if self.panel == Some(Panel::Network) {
-                    self.focus = None;
-                } else {
-                    self.open_panel(Panel::Network);
-                }
-            }
-            Call::FindModels(computer) => {
-                if self.models.is_connected {
-                    self.effects.extend(self.models.find(computer));
-                } else {
-                    self.hint = Some("The search is starting. Try again in a moment.".into());
-                }
-                self.open_panel(Panel::Models);
-            }
-            Call::ShowHardware => self.open_panel(Panel::Hardware),
+            Call::SetKeyboard(_) => {}
+            Call::SetAddress(_) => self.open(Section::Network),
+            Call::FindModels(_) => self.open(Section::Model),
+            Call::OpenSettings => self.open(Section::Keyboard),
+            Call::ShowHardware => self.open(Section::Hardware),
             Call::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),
             Call::ShutDown => self.effects.push(Effect::Manager(ToManager::ShutDown)),
         }
     }
 
-    fn open_panel(&mut self, panel: Panel) {
-        self.panel_scroll = Scroll::default();
-        self.panel = Some(panel);
-        self.focus = Some(match panel {
-            Panel::Cells(cell) => Action::SelectCell(cell),
-            Panel::Network if self.can_check() => Action::CheckNetwork,
-            Panel::Models if self.can_find() => Action::Run(Call::FindModels(None)),
-            Panel::Network | Panel::Models | Panel::Hardware => Action::ClosePanel,
-        });
+    /// Does what the user chose in Setup.
+    pub fn change(&mut self, change: Change) {
+        match change {
+            Change::Run(call) => self.request(call, true),
+            Change::Finish | Change::Close => {
+                self.setup.act(change);
+                self.show(View::Chat);
+            }
+            _ => self.setup.act(change),
+        }
     }
 
-    /// Without a working driver there is nothing to check.
-    pub(crate) fn can_check(&self) -> bool {
-        let state = self.network.as_ref();
-        state.is_some_and(|state| state.hardware_address.is_some())
-    }
-
-    /// Without an address there is nobody to find.
-    pub(crate) fn can_find(&self) -> bool {
-        let state = self.network.as_ref();
-        state.is_some_and(|state| state.address.is_some()) && !self.models.is_busy()
+    fn is_in_setup(&self) -> bool {
+        self.view == View::Setup && self.question.is_none()
     }
 
     pub fn model_connected(&mut self) {
         self.model_lost();
-        self.models.writer = None;
+        self.setup.models.writer = None;
         self.first_ready = true;
         self.restored = false;
         self.history_open = false;
@@ -530,11 +444,11 @@ impl App {
                 self.model = Model::Unavailable(reason);
             }
             ModelEvent::By(writer) => {
-                self.models.writer = writer;
+                self.setup.models.writer = writer;
                 if self.is_answering()
                     && let Some(message) = self.messages.last_mut()
                 {
-                    message.writer = self.models.signature();
+                    message.writer = self.setup.models.signature();
                 }
             }
             ModelEvent::History {
@@ -596,7 +510,8 @@ impl App {
         if end != End::Finished {
             return;
         }
-        match wish::read(&answer, &self.asked, self.network.as_ref(), self.layout) {
+        let (network, layout) = (self.setup.network.as_ref(), self.setup.layout);
+        match wish::read(&answer, &self.asked, network, layout) {
             // The card that is open was there first.
             Answer::Call(call) if self.question.is_none() => {
                 message.text = sentence(call);
@@ -675,7 +590,7 @@ impl App {
     }
 
     fn say(&mut self, author: Author, text: String) {
-        let writer = (author == Author::Model).then(|| self.models.signature());
+        let writer = (author == Author::Model).then(|| self.setup.models.signature());
         self.messages.push(Message {
             author,
             text,
@@ -691,8 +606,10 @@ impl App {
             WindowEvent::Devices { keyboard, .. } => self.keyboard = Some(keyboard),
             WindowEvent::Key(key) => self.key(key),
             WindowEvent::Pointer { x, y, pressed } => self.point((x as i32, y as i32), pressed),
+            WindowEvent::Wheel(steps) if self.is_in_setup() => self.setup.wheel(steps),
             WindowEvent::Wheel(steps) => {
-                let in_panel = self.panel.is_some() && self.panel_area.contains(self.pointer);
+                let in_panel =
+                    self.shown.is_some() && self.panel_scroll.area.contains(self.pointer);
                 let scroll = if in_panel {
                     &mut self.panel_scroll
                 } else {
@@ -706,6 +623,13 @@ impl App {
 
     fn point(&mut self, place: (i32, i32), button: bool) {
         self.pointer = place;
+        if self.is_in_setup() {
+            self.button = button;
+            if let Some(change) = self.setup.point(&mut self.fonts, place, button) {
+                self.change(change);
+            }
+            return;
+        }
         let hit = self
             .hits
             .iter()
@@ -724,10 +648,7 @@ impl App {
         {
             self.focus = None;
             self.act(action);
-            if matches!(
-                action,
-                Action::ToggleCells | Action::ToggleNetwork | Action::ToggleModels
-            ) {
+            if action == Action::ToggleCells {
                 self.focus = None;
             }
         }
@@ -735,6 +656,12 @@ impl App {
     }
 
     fn key(&mut self, key: Key) {
+        if self.is_in_setup() {
+            if let Some(change) = self.setup.key(&mut self.fonts, key) {
+                self.change(change);
+            }
+            return;
+        }
         match key.usage {
             keys::ESCAPE => self.escape(),
             keys::TAB => self.move_focus(!key.shift),
@@ -742,7 +669,7 @@ impl App {
                 self.move_focus(key.usage == keys::RIGHT);
             }
             keys::PAGE_UP | keys::PAGE_DOWN => {
-                let scroll = if self.panel.is_some() && self.panel_scroll.limit > 0 {
+                let scroll = if self.shown.is_some() && self.panel_scroll.limit > 0 {
                     &mut self.panel_scroll
                 } else {
                     &mut self.scroll
@@ -764,7 +691,7 @@ impl App {
     fn escape(&mut self) {
         if self.question.is_some() {
             self.act(Action::Cancel);
-        } else if self.panel.is_some() {
+        } else if self.shown.is_some() {
             self.act(Action::ClosePanel);
         } else if self.focus.is_some() {
             self.focus = None;
@@ -774,52 +701,34 @@ impl App {
     }
 
     fn move_focus(&mut self, forward: bool) {
-        let mut places: Vec<Option<Action>> = self
-            .hits
-            .iter()
-            .map(|&(_, action)| action)
-            .filter(|action| !matches!(action, Action::Nothing | Action::Write))
-            .map(Some)
-            .collect();
-        if self.question.is_none() && !self.is_covered() {
-            places.insert(0, None);
-        }
-        let count = places.len();
-        if count == 0 {
-            return;
-        }
-        let now = places.iter().position(|&place| place == self.focus);
-        let next = match (now, forward) {
-            (Some(now), true) => now + 1,
-            (Some(now), false) => now + count - 1,
-            (None, _) => 0,
+        let end = if forward {
+            self.stops.last()
+        } else {
+            self.stops.first()
         };
-        self.focus = places[next % count];
+        let is_at_end = end.is_some_and(|stop| Some(stop.action) == self.focus);
+        let has_field = self.question.is_none() && !self.is_covered();
+        if is_at_end && has_field {
+            self.focus = None;
+        } else if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
+            self.focus = Some(stop.action);
+            self.panel_scroll.show(&stop);
+        }
     }
 
     fn edit(&mut self, key: Key) {
         self.hint = None;
         const N: u8 = keys::A + 13;
-        let word = key.control;
         let shortcut = key.control && !key.alt && !key.alt_graph;
         let edit = match key.usage {
             keys::ENTER | keys::KEYPAD_ENTER if !key.shift => return self.act(Action::Send),
-            keys::ENTER | keys::KEYPAD_ENTER => Edit::Insert('\n'),
-            keys::BACKSPACE => Edit::Backspace { word },
-            keys::DELETE => Edit::Delete { word },
-            keys::LEFT => Edit::Left { word },
-            keys::RIGHT => Edit::Right { word },
-            keys::UP => Edit::Up,
-            keys::DOWN => Edit::Down,
-            keys::HOME => Edit::Home,
-            keys::END => Edit::End,
+            keys::ENTER | keys::KEYPAD_ENTER => Some(Edit::Insert('\n')),
             N if shortcut => return self.act(Action::NewChat),
-            _ => match keyboard::letter(self.layout, key) {
-                Some(letter) => Edit::Insert(letter),
-                None => return,
-            },
+            _ => keyboard::edit(self.setup.layout, key),
         };
-        self.editor.edit(&mut self.fonts, edit);
+        if let Some(edit) = edit {
+            self.editor.edit(&mut self.fonts, edit);
+        }
     }
 
     pub fn write(&mut self, letter: char) {
@@ -835,10 +744,6 @@ impl App {
                 self.focus = Some(Action::Cancel);
             }
             Action::NewChat | Action::ForgetChat => self.new_chat(),
-            Action::NextLayout => {
-                let layout = keyboard::next(self.layout);
-                self.request(Call::SetKeyboard(layout), true);
-            }
             Action::Run(call) => self.run(call),
             Action::Power => {
                 self.question = Some(Question::Power);
@@ -863,57 +768,22 @@ impl App {
                 self.scroll.follows = true;
                 self.focus = None;
             }
-            Action::ToggleCells if !matches!(self.panel, Some(Panel::Cells(_))) => {
+            Action::ToggleCells if self.shown.is_none() => {
                 let chat = self.cells.iter().position(|cell| cell.name == "chat");
-                self.open_panel(Panel::Cells(chat.unwrap_or(0)));
+                let cell = chat.unwrap_or(0);
+                self.panel_scroll = Scroll::default();
+                self.shown = Some(cell);
+                self.focus = Some(Action::SelectCell(cell));
             }
-            Action::ToggleNetwork if self.panel != Some(Panel::Network) => {
-                self.open_panel(Panel::Network);
-            }
-            Action::ToggleModels if self.panel != Some(Panel::Models) => {
-                self.open_panel(Panel::Models);
-            }
-            Action::ToggleCells
-            | Action::ToggleNetwork
-            | Action::ToggleModels
-            | Action::ClosePanel => {
-                self.panel = None;
+            Action::ToggleCells | Action::ClosePanel => {
+                self.shown = None;
                 self.focus = None;
             }
-            Action::SelectCell(index) => self.panel = Some(Panel::Cells(index)),
+            Action::SelectCell(index) => self.shown = Some(index),
+            Action::Open(section) => self.open(section),
             Action::CheckNetwork => {
-                self.ask_network(NetworkRequest::Check);
-                if self.can_fetch {
-                    self.probes = self.probes.wrapping_add(1);
-                    self.probe = Some(Probe::Running);
-                    self.effects.push(Effect::Fetch(FetchRequest::Get {
-                        id: self.probes,
-                        address: network::PROBE.into(),
-                    }));
-                }
-                if self.panel != Some(Panel::Network) {
-                    self.open_panel(Panel::Network);
-                }
-            }
-            Action::UseModel(index) if self.models.needs_consent(index) => {
-                self.question = Some(Question::UseModel(index));
-                self.focus = Some(Action::Cancel);
-            }
-            Action::UseModel(index) | Action::AllowModel(index) => {
-                self.question = None;
-                self.focus = None;
-                self.effects.extend(self.models.choose(index));
-                self.save_models();
-            }
-            Action::RemoveModel(index) => {
-                self.focus = None;
-                self.effects.extend(self.models.remove(index));
-                self.save_models();
-            }
-            Action::UseThisPc => {
-                self.focus = None;
-                self.effects.extend(self.models.only_this_pc());
-                self.save_models();
+                self.setup.check_network();
+                self.open(Section::Network);
             }
             Action::EndCell(index) => {
                 let request = ToManager::EndCell(index as u8);
@@ -932,15 +802,38 @@ impl App {
         if let Some(action) = command(&text) {
             self.editor.clear();
             self.act(action);
+            if let Action::Run(call @ Call::SetKeyboard(_)) = action {
+                self.hint = Some((sentence(call), false));
+            }
+        } else if wish::asks_for_time(&text) {
+            self.editor.clear();
+            let time = self.setup.clock.sentence();
+            let is_unknown = time.is_none();
+            let time = time.unwrap_or("EvolOS does not know the time yet.".into());
+            self.hint = Some((time, is_unknown));
+        } else if let Some(wish) = clock::wish(&text) {
+            self.editor.clear();
+            match wish {
+                clock::Wish::Use(zone) => {
+                    self.setup.set_zone(zone);
+                    let time = self.setup.clock.sentence();
+                    let text = time.unwrap_or(format!("The time zone is {} now.", zone.city()));
+                    self.hint = Some((text, false));
+                }
+                clock::Wish::Search(typed) => {
+                    self.show(View::Setup);
+                    self.setup.open_zones(&typed);
+                }
+            }
         } else if let Some(wish) = network::wish(&text) {
             match wish {
-                Wish::Use(addressing) => {
+                network::Wish::Use(addressing) => {
                     self.editor.clear();
                     self.request(Call::SetAddress(addressing), true);
                 }
-                Wish::Unclear => {
-                    let hint = alloc::format!("Write it like this: {}", network::EXAMPLE);
-                    self.hint = Some(hint);
+                network::Wish::Unclear => {
+                    let hint = format!("Write it like this: {}", network::EXAMPLE);
+                    self.hint = Some((hint, true));
                 }
             }
         } else if let Some(wish) = models::wish(&text) {
@@ -951,7 +844,7 @@ impl App {
                 }
                 models::Wish::Unclear => {
                     let hint = "Models have to be in your own network. Write it like this: ";
-                    self.hint = Some(alloc::format!("{hint}{}", models::EXAMPLE));
+                    self.hint = Some((format!("{hint}{}", models::EXAMPLE), true));
                 }
             }
         } else if self.can_send() {
@@ -961,7 +854,7 @@ impl App {
     }
 
     fn ask(&mut self, text: String) {
-        let context = wish::context(&text, self.network.as_ref(), self.layout);
+        let context = wish::context(&text, &self.setup);
         for part in context.iter().flat_map(|context| parts(context)) {
             self.effects.push(Effect::Model(ModelRequest::Facts {
                 chat: self.chat,
@@ -1007,12 +900,15 @@ fn command(text: &str) -> Option<Action> {
     match plain.trim() {
         "shut down" | "shutdown" | "power off" | "restart" | "reboot" => Some(Action::Power),
         "new chat" => Some(Action::NewChat),
-        "show cells" | "about this pc" => Some(Action::ToggleCells),
-        "hardware" | "show hardware" | "show devices" | "show drivers" => {
+        "cells" | "show cells" => Some(Action::ToggleCells),
+        "settings" | "open settings" | "show settings" | "setup" | "open setup" | "show setup" => {
+            Some(Action::Run(Call::OpenSettings))
+        }
+        "hardware" | "show hardware" | "show devices" | "show drivers" | "about this pc" => {
             Some(Action::Run(Call::ShowHardware))
         }
-        "network" | "show network" => Some(Action::ToggleNetwork),
-        "models" | "show models" => Some(Action::ToggleModels),
+        "network" | "show network" => Some(Action::Open(Section::Network)),
+        "models" | "show models" => Some(Action::Open(Section::Model)),
         "check network" | "check internet" => Some(Action::CheckNetwork),
         other => wanted_layout(other).map(|layout| Action::Run(Call::SetKeyboard(layout))),
     }
@@ -1043,9 +939,13 @@ fn wanted_layout(text: &str) -> Option<Layout> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{hardware::tests::REPORT, models::tests::model, network::tests::online};
+    use crate::wish::tests::{online, time};
     use evolos_actions::RemoteComputer;
-    use evolos_protocol::FetchProblem;
+    use evolos_elements::paint::{Item, damage};
+    use evolos_protocol::{
+        Addressing, ModelsEvent, ModelsRequest, NetworkRequest, RemoteModel, Saving,
+        SettingsRequest,
+    };
     use std::vec;
 
     fn press(app: &mut App, usage: u8) {
@@ -1091,7 +991,7 @@ mod tests {
     /// Everything but the requests to save, which have their own test.
     fn caused(app: &mut App) -> Vec<Effect> {
         let mut effects = app.take_effects();
-        effects.retain(|effect| !matches!(effect, Effect::Settings(_)));
+        effects.retain(|effect| !matches!(effect, Effect::Setup(Request::Settings(_))));
         effects
     }
 
@@ -1337,10 +1237,18 @@ mod tests {
         press(&mut app, keys::ENTER);
         assert_eq!(app.question, None, "holding Enter must not confirm");
         assert_eq!(app.take_effects(), []);
-        click(&mut app, Action::Power);
+        write(&mut app, "shut down\n");
         assert!(!is_shown(&mut app, Action::NewChat), "the card covers all");
         click(&mut app, Action::Run(Call::ShutDown));
         assert_eq!(app.take_effects(), [Effect::Manager(ToManager::ShutDown)]);
+        for call in [Call::ShutDown, Call::Restart] {
+            app.open(Section::Power);
+            app.change(Change::Run(call));
+            assert_eq!(app.question, Some(Question::Call(call)));
+            press(&mut app, keys::ENTER);
+            assert_eq!((app.question, app.take_effects()), (None, vec![]));
+            assert_eq!(app.view, View::Setup);
+        }
     }
 
     #[test]
@@ -1349,7 +1257,7 @@ mod tests {
         app.model(ready(1));
         app.take_effects();
         write(&mut app, "switch keyboard to german\n");
-        assert_eq!(app.layout, Layout::German);
+        assert_eq!(app.setup.layout, Layout::German);
         assert_eq!(caused(&mut app), [], "the model is not asked");
         for text in ["Switch Kezboard to US!", "english keyboard layout, please"] {
             assert_eq!(
@@ -1384,9 +1292,10 @@ mod tests {
         assert_eq!(app.focus, None, "the way ends in the text field");
         for action in [
             Action::ToggleCells,
-            Action::ToggleModels,
-            Action::ToggleNetwork,
-            Action::Power,
+            Action::Open(Section::Model),
+            Action::Open(Section::Network),
+            Action::Open(Section::Keyboard),
+            Action::NewChat,
             Action::Starter(2),
         ] {
             assert!(seen.contains(&action), "{action:?}");
@@ -1405,12 +1314,22 @@ mod tests {
             press(&mut app, keys::TAB);
         }
         press(&mut app, keys::ENTER);
-        assert_eq!((app.panel, app.focus), (None, None));
-        while app.focus != Some(Action::Power) {
+        assert_eq!((app.shown, app.focus), (None, None));
+        app.setup.is_finished = true;
+        while app.focus != Some(Action::Open(Section::Keyboard)) {
             press(&mut app, keys::TAB);
         }
         press(&mut app, keys::SPACE);
-        press(&mut app, keys::LEFT);
+        assert_eq!(app.view, View::Setup);
+        press(&mut app, keys::UP);
+        while app.setup.section() != Section::Power {
+            press(&mut app, keys::DOWN);
+        }
+        press(&mut app, keys::RIGHT);
+        press(&mut app, keys::RIGHT);
+        press(&mut app, keys::ENTER);
+        assert_eq!(app.question, Some(Question::Call(Call::Restart)));
+        press(&mut app, keys::RIGHT);
         press(&mut app, keys::ENTER);
         assert_eq!(app.take_effects(), [Effect::Manager(ToManager::Restart)]);
     }
@@ -1419,7 +1338,7 @@ mod tests {
     fn cells_can_be_restarted() {
         let mut app = started();
         click(&mut app, Action::ToggleCells);
-        assert_eq!(app.panel, Some(Panel::Cells(1)));
+        assert_eq!(app.shown, Some(1));
         assert!(is_shown(&mut app, Action::Crash));
         click(&mut app, Action::SelectCell(2));
         assert!(!is_shown(&mut app, Action::Crash));
@@ -1427,48 +1346,38 @@ mod tests {
         let effect = Effect::Manager(ToManager::EndCell(2));
         assert_eq!(app.take_effects(), [effect]);
         press(&mut app, keys::ESCAPE);
-        assert_eq!(app.panel, None);
+        assert_eq!(app.shown, None);
     }
 
     #[test]
     fn the_hardware_is_shown() {
         let mut app = started();
         write(&mut app, "show hardware\n");
-        assert_eq!(app.panel, Some(Panel::Hardware));
+        assert!(is_open(&app, Section::Hardware));
         assert_eq!(app.take_effects(), []);
-        app.view();
-        let empty = app.panel_scroll.limit;
-        for part in [&REPORT[..30], &REPORT[30..]] {
+        let empty = app.view();
+        for part in [
+            "EvolOS hardware report 1\n\nNo dri",
+            "ver yet\nSound: Intel\n",
+        ] {
             app.manager(FromManager::Hardware {
                 text: part.into(),
-                last: part.len() != 30,
+                last: part.starts_with("ver"),
             });
         }
-        assert_eq!(app.hardware.as_deref(), Some(REPORT));
+        assert_ne!(damage(&empty, &app.view()), Rect::default());
         app.settings(SettingsEvent::ReportSaved(true));
-        assert!(app.is_hardware_saved && !app.status().1);
-        app.settings_connected();
-        assert!(!app.is_hardware_saved, "the service says it again");
-        app.manager(FromManager::Hardware {
-            text: REPORT.to_string() + &"Sound: Intel\n".repeat(200),
-            last: true,
-        });
-        app.view();
-        assert!(app.panel_scroll.limit > empty);
+        assert!(!app.status().1);
         press(&mut app, keys::ESCAPE);
-        assert_eq!(app.panel, None);
+        assert_eq!(app.view, View::Chat);
+    }
 
-        click(&mut app, Action::ToggleCells);
-        app.view();
-        app.panel_scroll.by(i32::MAX / 2);
-        click(&mut app, Action::Run(Call::ShowHardware));
-        assert_eq!(app.panel, Some(Panel::Hardware));
-        click(&mut app, Action::ToggleCells);
-        assert_eq!(app.panel, Some(Panel::Cells(1)));
+    fn is_open(app: &App, section: Section) -> bool {
+        app.view == View::Setup && app.setup.section() == section
     }
 
     fn facts(chat: u32, app: &App, question: &str) -> Vec<Effect> {
-        let context = wish::context(question, app.network.as_ref(), app.layout).unwrap();
+        let context = wish::context(question, &app.setup).unwrap();
         let facts = |text: &str| {
             Effect::Model(ModelRequest::Facts {
                 chat,
@@ -1485,7 +1394,7 @@ mod tests {
 
     fn usual() -> Addressing {
         match network::wish(network::EXAMPLE) {
-            Some(Wish::Use(addressing)) => addressing,
+            Some(network::Wish::Use(addressing)) => addressing,
             other => panic!("{other:?}"),
         }
     }
@@ -1493,64 +1402,26 @@ mod tests {
     const AUTOMATIC: Call = Call::SetAddress(Addressing::Automatic);
 
     fn set(addressing: Addressing) -> Effect {
-        Effect::Network(NetworkRequest::Set(addressing))
+        Effect::Setup(Request::Network(NetworkRequest::Set(addressing)))
     }
 
     #[test]
     fn the_network_can_be_checked() {
         let mut app = started();
-        click(&mut app, Action::ToggleNetwork);
-        assert_eq!(app.panel, Some(Panel::Network));
-        assert!(
-            !is_shown(&mut app, Action::CheckNetwork),
-            "nothing is known"
-        );
-        app.network(online());
-        assert!(!is_shown(&mut app, Action::Run(AUTOMATIC)));
-        click(&mut app, Action::CheckNetwork);
-        assert_eq!(app.take_effects(), [Effect::Network(NetworkRequest::Check)]);
-        click(&mut app, Action::ToggleCells);
-        assert_eq!(app.panel, Some(Panel::Cells(1)));
+        let check = [Effect::Setup(Request::Network(NetworkRequest::Check))];
+        click(&mut app, Action::Open(Section::Network));
+        assert!(is_open(&app, Section::Network));
+        app.setup.network = Some(online());
+        app.change(Change::CheckNetwork);
+        assert_eq!(app.take_effects(), check);
+        press(&mut app, keys::ESCAPE);
         write(&mut app, "network\n");
-        assert_eq!(app.panel, Some(Panel::Network));
-        assert_eq!(app.focus, Some(Action::CheckNetwork));
+        assert!(is_open(&app, Section::Network));
+        assert_eq!(app.take_effects(), []);
         press(&mut app, keys::ESCAPE);
         write(&mut app, "check network\n");
-        assert_eq!(app.take_effects(), [Effect::Network(NetworkRequest::Check)]);
-        assert_eq!(app.panel, Some(Panel::Network));
-    }
-
-    #[test]
-    fn a_check_reaches_for_github() {
-        let mut app = started();
-        app.network(online());
-        assert_eq!(app.probe, None);
-        app.fetcher_connected();
-        assert_eq!(app.take_effects(), [], "never without being asked");
-        let get = |id| {
-            let address = network::PROBE.into();
-            Effect::Fetch(FetchRequest::Get { id, address })
-        };
-        write(&mut app, "check network\n");
-        let check = Effect::Network(NetworkRequest::Check);
-        assert_eq!(app.take_effects(), [check.clone(), get(1)]);
-        assert_eq!(app.probe, Some(Probe::Running));
-        app.fetched(FetchEvent::Found { id: 1, size: 9 });
-        assert_eq!(app.probe, Some(Probe::Reached));
-        assert_eq!(app.take_effects(), [Effect::Fetch(FetchRequest::Stop)]);
-        let problem = FetchProblem::Broken;
-        app.fetched(FetchEvent::Failed { id: 1, problem });
-        assert_eq!(app.probe, Some(Probe::Reached), "it broke afterwards");
-
-        click(&mut app, Action::CheckNetwork);
-        assert_eq!(app.take_effects(), [check, get(2)]);
-        let problem = FetchProblem::Date;
-        app.fetched(FetchEvent::Failed { id: 1, problem });
-        assert_eq!(app.probe, Some(Probe::Running), "an old answer");
-        app.fetched(FetchEvent::Failed { id: 2, problem });
-        assert_eq!(app.probe, Some(Probe::Failed(problem)));
-        app.fetcher_lost();
-        assert_eq!(app.probe, None);
+        assert_eq!(app.take_effects(), check);
+        assert!(is_open(&app, Section::Network));
     }
 
     #[test]
@@ -1567,17 +1438,12 @@ mod tests {
         enter(&mut app, network::EXAMPLE);
         click(&mut app, Action::Run(Call::SetAddress(usual())));
         assert_eq!(caused(&mut app), [set(usual())]);
-        assert_eq!(app.panel, Some(Panel::Network));
+        assert!(is_open(&app, Section::Network));
 
-        app.network_lost();
-        app.network_connected();
+        app.setup.network_lost();
+        app.setup.network_connected();
         assert_eq!(app.take_effects(), [set(usual())], "a new cell is told");
-        let state = NetworkState {
-            automatic: false,
-            ..online()
-        };
-        app.network(state);
-        click(&mut app, Action::Run(AUTOMATIC));
+        app.change(Change::Run(AUTOMATIC));
         assert_eq!(caused(&mut app), [set(Addressing::Automatic)]);
     }
 
@@ -1613,7 +1479,7 @@ mod tests {
     #[test]
     fn the_model_explains_the_network_and_proposes() {
         let mut app = started();
-        app.network(online());
+        app.setup.network = Some(online());
         enter(&mut app, "Am I online?");
         let mut expected = facts(0, &app, "Am I online?");
         expected.push(say(0, "Am I online?"));
@@ -1644,19 +1510,19 @@ mod tests {
             GERMAN,
             End::Finished,
         );
-        assert_eq!(app.layout, Layout::Us, "nobody named a layout");
+        assert_eq!(app.setup.layout, Layout::Us, "nobody named a layout");
         enter(&mut app, "My German keyboard mixes up some letters");
         app.model(text(0, &GERMAN[..20]));
         app.view();
         assert!(app.is_calling(), "nobody has to read this");
         app.model(text(0, &GERMAN[20..]));
         app.model(done(0, End::Finished, 90));
-        assert_eq!(app.layout, Layout::German);
+        assert_eq!(app.setup.layout, Layout::German);
         let answer = &app.messages.last().unwrap().text;
         assert_eq!(answer, "The keyboard layout is now German.");
         let us = GERMAN.replace("german", "us");
         exchange(&mut app, "Change my keyboard", &us, End::Finished);
-        assert_eq!(app.layout, Layout::Us);
+        assert_eq!(app.setup.layout, Layout::Us);
 
         app.take_effects();
         exchange(&mut app, "Can you reboot?", RESTART, End::Finished);
@@ -1681,7 +1547,7 @@ mod tests {
         ] {
             exchange(&mut app, ask, answer, End::Finished);
             assert_eq!((app.question, app.take_effects()), (None, vec![]), "{ask}");
-            assert_eq!(app.layout, Layout::Us);
+            assert_eq!(app.setup.layout, Layout::Us);
         }
         exchange(&mut app, "Fix my internet", DHCP, End::Finished);
         assert_eq!(app.take_effects(), [], "a person has to agree");
@@ -1712,7 +1578,7 @@ mod tests {
             });
         }
         app.model(ready(0));
-        assert_eq!(app.layout, Layout::Us);
+        assert_eq!(app.setup.layout, Layout::Us);
         assert_eq!(app.messages[1].text, "The keyboard layout is now German.");
         assert_eq!((app.question, app.take_effects()), (None, vec![]));
     }
@@ -1720,125 +1586,74 @@ mod tests {
     const SERVER: &str = "192.168.1.30:11434";
     const FIND: Action = Action::Run(Call::FindModels(None));
 
-    fn allow() -> Effect {
-        Effect::Network(NetworkRequest::Allow(SERVER.parse().unwrap()))
+    fn model(server: &str, name: &str) -> RemoteModel {
+        RemoteModel {
+            server: server.parse().unwrap(),
+            name: name.into(),
+        }
     }
 
-    fn using(names: &[&str]) -> Effect {
-        let models = names.iter().map(|name| model(SERVER, name)).collect();
-        Effect::Models(ModelsRequest::Use(models))
+    fn allow() -> Effect {
+        Effect::Setup(Request::Network(NetworkRequest::Allow(
+            SERVER.parse().unwrap(),
+        )))
+    }
+
+    fn search() -> Effect {
+        Effect::Setup(Request::Network(NetworkRequest::Search))
     }
 
     fn with_models() -> App {
         let mut app = started();
-        app.network(online());
-        app.models_connected();
+        app.setup.network = Some(online());
+        app.setup.models_connected();
         write(&mut app, "find models\n");
-        let search = Effect::Network(NetworkRequest::Search);
-        assert_eq!(app.take_effects(), [search], "a person asked");
-        assert_eq!(app.panel, Some(Panel::Models));
-        assert!(!is_shown(&mut app, FIND), "it is already searching");
+        assert_eq!(app.take_effects(), [search()], "a person asked");
+        assert!(is_open(&app, Section::Model));
         for name in ["gemma3:4b", "qwen3:30b"] {
-            app.models(ModelsEvent::Found(model(SERVER, name)));
+            app.setup.models(ModelsEvent::Found(model(SERVER, name)));
         }
-        app.models(ModelsEvent::Searched);
-        assert!(is_shown(&mut app, FIND));
+        app.setup.models(ModelsEvent::Searched);
         app
     }
 
     #[test]
     fn another_model_answers_only_after_a_question() {
         let mut app = with_models();
-        click(&mut app, Action::UseModel(0));
-        assert_eq!(app.question, Some(Question::UseModel(0)));
+        app.change(Change::UseModel(0));
         press(&mut app, keys::ENTER);
-        assert_eq!((app.question, app.take_effects()), (None, vec![]));
-        click(&mut app, Action::UseModel(0));
-        click(&mut app, Action::AllowModel(0));
-        assert_eq!(caused(&mut app), [allow(), using(&["gemma3:4b"])]);
+        assert_eq!(app.take_effects(), [], "holding Enter must not confirm");
+        assert_eq!(app.view, View::Setup);
+        app.change(Change::UseModel(0));
+        app.change(Change::Agree);
+        let using = ModelsRequest::Use(vec![model(SERVER, "gemma3:4b")]);
+        let using = Effect::Setup(Request::Models(using));
+        assert_eq!(caused(&mut app), [allow(), using]);
         app.model(ModelEvent::By(Some(model(SERVER, "gemma3:4b"))));
         assert!(app.status().0.contains("192.168.1.30"));
-        click(&mut app, Action::UseModel(1));
-        assert_eq!(app.question, None, "once for each server");
-        let both = using(&["qwen3:30b", "gemma3:4b"]);
-        assert_eq!(caused(&mut app), [allow(), both.clone()]);
-
-        app.network_connected();
-        app.models_connected();
-        assert_eq!(app.take_effects(), [allow(), both], "new cells are told");
-        click(&mut app, Action::RemoveModel(0));
-        assert_eq!(caused(&mut app), [using(&["qwen3:30b"])]);
-        click(&mut app, Action::UseThisPc);
-        assert_eq!(caused(&mut app), [using(&[])]);
         app.model(ModelEvent::By(None));
         assert_eq!(app.status().0, "The model runs on this PC.");
-    }
-
-    fn saved(app: &mut App) -> Vec<(String, String)> {
-        let effects = app.take_effects().into_iter();
-        effects
-            .filter_map(|effect| match effect {
-                Effect::Settings(SettingsRequest::Set { name, value }) => Some((name, value)),
-                _ => None,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn settings_survive_a_restart() {
-        let mut app = with_models();
-        app.act(Action::AllowModel(0));
-        app.act(Action::UseModel(1));
-        app.act(Action::NextLayout);
-        app.act(Action::Run(Call::SetAddress(usual())));
-        assert!(!saved(&mut app).is_empty());
-        app.settings_connected();
-        let settings = saved(&mut app);
-
-        let mut app = started();
-        for (name, value) in settings {
-            app.settings(SettingsEvent::Value { name, value });
-        }
-        assert_eq!(app.layout, Layout::German);
-        let effects = app.take_effects();
-        assert!(effects.contains(&set(usual())) && effects.contains(&allow()));
-        assert!(app.question.is_none() && app.panel.is_none() && !app.status().1);
-        app.network_connected();
-        app.models_connected();
-        let both = using(&["qwen3:30b", "gemma3:4b"]);
-        assert_eq!(app.take_effects(), [set(usual()), allow(), both]);
-
-        app.act(Action::UseThisPc);
-        let value = SettingsEvent::Value {
-            name: "model.1".into(),
-            value: alloc::format!("{SERVER} gemma3:4b"),
-        };
-        app.settings(value);
-        assert!(!app.models.has_chosen(), "the last word counts");
-        app.settings(SettingsEvent::Saving(Saving::Done));
-        assert!(!app.status().1);
-        app.settings(SettingsEvent::Saving(Saving::Fails));
-        assert!(app.status().1);
     }
 
     #[test]
     fn every_answer_names_its_writer() {
         let mut app = with_models();
-        app.act(Action::AllowModel(0));
+        app.change(Change::UseModel(0));
+        app.change(Change::Agree);
         press(&mut app, keys::ESCAPE);
         app.take_effects();
         let writer = |app: &App| app.messages.last().unwrap().writer.clone();
         app.model(ModelEvent::By(Some(model(SERVER, "gemma3:4b"))));
         write(&mut app, "hello\n");
         let ip = model(SERVER, "").server.ip().to_string();
-        assert_eq!(writer(&app).unwrap(), alloc::format!("gemma3:4b on {ip}"));
+        assert_eq!(writer(&app).unwrap(), format!("gemma3:4b on {ip}"));
         app.model(ModelEvent::By(None));
         assert_eq!(writer(&app).unwrap(), "This PC");
         app.model(text(0, "Hi"));
         app.model(done(0, End::Finished, 90));
         app.model(ModelEvent::By(Some(model(SERVER, "gemma3:4b"))));
         assert_eq!(writer(&app).unwrap(), "This PC", "it is already written");
-        app.act(Action::UseThisPc);
+        app.change(Change::UseThisPc);
         app.model(ModelEvent::By(None));
         write(&mut app, "hello\n");
         assert_eq!(writer(&app), None, "nothing special");
@@ -1847,14 +1662,15 @@ mod tests {
     #[test]
     fn a_computer_is_asked_by_hand() {
         let mut app = started();
-        app.network(online());
+        app.setup.network = Some(online());
         enter(&mut app, models::EXAMPLE);
-        assert!(app.status().1, "nobody is there to ask");
-        assert_eq!(app.take_effects(), []);
-        app.models_connected();
+        assert_eq!(app.take_effects(), [], "nobody is there to ask");
+        assert!(is_open(&app, Section::Model));
+        app.setup.models_connected();
         press(&mut app, keys::ESCAPE);
         enter(&mut app, "connect to 192.168.1.30:11434");
-        let ask = Effect::Models(ModelsRequest::Ask(SERVER.parse().unwrap()));
+        let ask = ModelsRequest::Ask(SERVER.parse().unwrap());
+        let ask = Effect::Setup(Request::Models(ask));
         assert_eq!(app.take_effects(), [allow(), ask]);
         press(&mut app, keys::ESCAPE);
         enter(&mut app, "connect to 203.0.113.7");
@@ -1865,13 +1681,194 @@ mod tests {
     #[test]
     fn the_model_may_only_propose_a_search() {
         let mut app = started();
-        app.models_connected();
+        app.setup.models_connected();
         let find = r#"{"name": "find_models", "arguments": {}}"#;
         exchange(&mut app, "Connect to my Ollama", find, End::Finished);
         assert_eq!(app.take_effects(), [], "a person has to agree");
         click(&mut app, FIND);
-        let search = Effect::Network(NetworkRequest::Search);
-        assert_eq!(app.take_effects(), [search]);
+        assert_eq!(app.take_effects(), [search()]);
+    }
+
+    fn first_start(app: &mut App) {
+        app.tick(Duration::from_secs(5));
+        app.settings(SettingsEvent::AllSent);
+    }
+
+    #[test]
+    fn setup_opens_at_the_first_start() {
+        let mut app = started();
+        first_start(&mut app);
+        assert!(is_open(&app, Section::Keyboard));
+        press(&mut app, keys::ESCAPE);
+        assert_eq!((app.view, app.take_effects()), (View::Chat, vec![]));
+        app.settings(SettingsEvent::AllSent);
+        assert_eq!(app.view, View::Chat, "only once");
+
+        let mut app = started();
+        first_start(&mut app);
+        app.view();
+        press(&mut app, keys::ENTER);
+        assert_eq!(app.view, View::Chat, "Enter is enough");
+        let finished = Effect::Setup(Request::Settings(SettingsRequest::Set {
+            name: "setup".into(),
+            value: "finished".into(),
+        }));
+        assert_eq!(app.take_effects(), [finished]);
+        write(&mut app, "hello");
+        assert_eq!(app.editor.text(), "hello");
+    }
+
+    #[test]
+    fn setup_never_disturbs() {
+        let disturbed: [fn(&mut App); 6] = [
+            |app| {
+                app.settings(SettingsEvent::Value {
+                    name: "setup".into(),
+                    value: "finished".into(),
+                });
+                assert_eq!(app.view, View::Chat);
+            },
+            |app| write(app, "h"),
+            |app| write(app, "hello\n"),
+            |app| click(app, Action::ToggleCells),
+            |app| app.tick(Duration::from_secs(60)),
+            |app| {
+                let mut cell = cell("chat", "display");
+                cell.restarts = 1;
+                app.manager(FromManager::Cell { index: 1, cell });
+            },
+        ];
+        for (number, disturb) in disturbed.iter().enumerate() {
+            let mut app = started();
+            app.tick(Duration::ZERO);
+            disturb(&mut app);
+            app.settings(SettingsEvent::AllSent);
+            assert_eq!(app.view, View::Chat, "{number}");
+        }
+        let mut app = started();
+        app.settings(SettingsEvent::AllSent);
+        assert_eq!(app.view, View::Chat, "nobody knows how late it is");
+    }
+
+    #[test]
+    fn a_stick_that_cannot_save_is_named_once() {
+        let mut app = started();
+        app.settings(SettingsEvent::Saving(Saving::Done));
+        assert!(!app.status().1);
+        app.settings(SettingsEvent::Saving(Saving::Fails));
+        assert!(app.status().1);
+        write(&mut app, "x");
+        app.settings(SettingsEvent::Saving(Saving::Fails));
+        assert!(!app.status().1);
+
+        let mut app = started();
+        app.act(Action::Open(Section::Keyboard));
+        app.settings(SettingsEvent::Saving(Saving::Fails));
+        press(&mut app, keys::ESCAPE);
+        assert!(!app.status().1, "Setup said it");
+    }
+
+    #[test]
+    fn settings_open_at_the_right_place() {
+        for (text, section) in [
+            ("Open settings", Section::Keyboard),
+            ("Hardware", Section::Hardware),
+            ("Show models", Section::Model),
+            ("Set the time zone to USA", Section::Zone),
+        ] {
+            let mut app = started();
+            enter(&mut app, text);
+            assert!(is_open(&app, section), "{text}");
+            assert!(app.editor.is_blank() && app.take_effects().is_empty());
+        }
+        let mut app = started();
+        let open = r#"{"name": "open_settings", "arguments": {}}"#;
+        exchange(&mut app, "Please open the settings", open, End::Finished);
+        assert!(is_open(&app, Section::Keyboard));
+        assert_eq!(app.messages[1].text, "Here are the settings.");
+    }
+
+    #[test]
+    fn the_clock_answers_without_a_model() {
+        let mut app = started();
+        enter(&mut app, "What time is it?");
+        assert!(app.status().1 && app.take_effects().is_empty());
+        app.setup.clock.event(time());
+        enter(&mut app, "What time is it?");
+        let utc = "It is 15:04 UTC on Thursday, 24 December 2026.";
+        assert_eq!(app.status(), (utc.into(), false));
+        enter(&mut app, "Set the time zone to Berlin");
+        let berlin = "It is 16:04 in Berlin on Thursday, 24 December 2026.";
+        assert_eq!(app.status(), (berlin.into(), false));
+        let saved = Effect::Setup(Request::Settings(SettingsRequest::Set {
+            name: "zone".into(),
+            value: "Europe/Berlin".into(),
+        }));
+        assert_eq!(app.take_effects(), [saved]);
+        assert!(app.messages.is_empty());
+    }
+
+    /// What changes on the screen when the time is known.
+    fn clock_area(app: &mut App) -> Rect {
+        app.setup.clock = clock::Clock::default();
+        app.view();
+        let before: Vec<Item> = app.view();
+        app.setup.clock.event(time());
+        damage(&before, &app.view())
+    }
+
+    #[test]
+    fn the_clock_covers_nothing() {
+        for size in [
+            (1920, 1080),
+            (1366, 768),
+            (1280, 800),
+            (1024, 768),
+            (800, 600),
+        ] {
+            let mut app = started();
+            let (width, height) = size;
+            app.window(WindowEvent::Surface { width, height });
+            app.hint = Some(("long text ".repeat(30), false));
+            write(&mut app, "hello\n");
+            app.model(text(0, &"many words ".repeat(500)));
+            for has_panel in [false, true] {
+                app.shown = has_panel.then_some(1);
+                let area = clock_area(&mut app);
+                assert_eq!(area.is_empty(), app.is_covered(), "{size:?}");
+                let screen = Rect::new(0, 0, width as i32, height as i32);
+                assert_eq!(area.intersection(screen), area, "{size:?}");
+                if area.is_empty() {
+                    continue;
+                }
+                let (field, _) = app
+                    .hits
+                    .iter()
+                    .find(|(_, action)| *action == Action::Write)
+                    .unwrap();
+                let is_beside = area.x > field.right();
+                assert!(is_beside || area.y >= field.bottom(), "{size:?}");
+                let has_room = width == 1920 || !has_panel && width > 1000;
+                assert_eq!(is_beside, has_room, "{size:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_minute_changes_only_the_clock() {
+        let mut app = started();
+        app.tick(Duration::ZERO);
+        assert_eq!(app.rest(), None, "nobody knows the time");
+        app.setup.clock.event(time());
+        assert_eq!(app.rest(), Some(Duration::from_secs(60)));
+        let area = clock_area(&mut app);
+        let before = app.view();
+        app.tick(Duration::from_secs(59));
+        assert!(damage(&before, &app.view()).is_empty());
+        app.tick(Duration::from_secs(60));
+        let changed = damage(&before, &app.view());
+        assert!(!changed.is_empty());
+        assert_eq!(changed.intersection(area), changed);
     }
 
     #[test]
@@ -1882,7 +1879,7 @@ mod tests {
             height: 600,
         });
         click(&mut app, Action::ToggleCells);
-        assert!(is_shown(&mut app, Action::Power));
+        assert!(is_shown(&mut app, Action::Open(Section::Keyboard)));
         assert!(!is_shown(&mut app, Action::Starter(0)) && !is_shown(&mut app, Action::Write));
         write(&mut app, "hello\n");
         assert!(app.editor.letters().is_empty());
@@ -1953,14 +1950,16 @@ mod tests {
         assert!(app.messages.is_empty());
         write(&mut app, "x\n");
         app.model(text(0, &"unbreakable".repeat(200)));
-        app.network(online());
+        app.setup.network = Some(online());
+        app.setup.clock.event(time());
         for number in 0..200 {
             let name = "long name ".repeat(number % 11);
-            app.models(ModelsEvent::Found(model("10.0.0.1:1", &name)));
+            app.setup
+                .models(ModelsEvent::Found(model("10.0.0.1:1", &name)));
         }
-        app.act(Action::AllowModel(9));
+        app.change(Change::UseModel(9));
+        app.change(Change::Agree);
         app.model(ModelEvent::By(Some(model("10.0.0.1:1", &"w".repeat(100)))));
-        app.hardware = Some(REPORT.repeat(9) + &"x".repeat(2000));
         for (width, height) in [(0, 0), (1, 1), (320, 200), (640, 480), (5000, 300)] {
             app.window(WindowEvent::Surface { width, height });
             for question in [
@@ -1970,18 +1969,16 @@ mod tests {
                 Some(Question::Call(Call::SetAddress(usual()))),
                 Some(Question::Call(Call::Restart)),
                 Some(Question::Call(FIND_THERE)),
-                Some(Question::UseModel(9)),
-                Some(Question::UseModel(usize::MAX)),
             ] {
                 app.question = question;
-                for panel in [
-                    None,
-                    Some(Panel::Cells(99)),
-                    Some(Panel::Network),
-                    Some(Panel::Models),
-                    Some(Panel::Hardware),
-                ] {
-                    app.panel = panel;
+                for shown in [None, Some(1), Some(99)] {
+                    app.view = View::Chat;
+                    app.shown = shown;
+                    app.view();
+                }
+                for section in Section::ALL {
+                    app.setup.open(section);
+                    app.view = View::Setup;
                     app.view();
                 }
             }

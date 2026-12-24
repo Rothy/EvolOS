@@ -1,6 +1,7 @@
-//! Which letter a key writes.
+//! What a key writes or changes in a text.
 
 use evolos_actions::Layout;
+use evolos_elements::editor::Edit;
 use evolos_protocol::{Key, keys};
 
 /// Keys whose letters need no table: usage of the first one, then the letters
@@ -34,11 +35,20 @@ const GERMAN: &[Row] = &[
 
 const KEYPAD: Row = (0x54, "/*-+\n1234567890", "/*-+\n1234567890", "");
 
-pub fn next(layout: Layout) -> Layout {
-    match layout {
-        Layout::Us => Layout::German,
-        Layout::German => Layout::Us,
-    }
+/// What a key does in a text field.
+pub fn edit(layout: Layout, key: Key) -> Option<Edit> {
+    let word = key.control;
+    Some(match key.usage {
+        keys::BACKSPACE => Edit::Backspace { word },
+        keys::DELETE => Edit::Delete { word },
+        keys::LEFT => Edit::Left { word },
+        keys::RIGHT => Edit::Right { word },
+        keys::UP => Edit::Up,
+        keys::DOWN => Edit::Down,
+        keys::HOME => Edit::Home,
+        keys::END => Edit::End,
+        _ => Edit::Insert(letter(layout, key)?),
+    })
 }
 
 pub fn letter(layout: Layout, key: Key) -> Option<char> {

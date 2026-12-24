@@ -23,6 +23,9 @@ panic = "abort"
 [profile.release.package.evolos-chat]
 opt-level = 3
 
+[profile.release.package.evolos-setup]
+opt-level = 3
+
 [profile.release.package.evolos-elements]
 opt-level = 3
 

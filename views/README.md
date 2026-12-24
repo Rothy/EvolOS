@@ -2,7 +2,7 @@
 
 A view is what you see for a task. It arranges [elements](../elements/README.md), in the one style of the computer, and connects them to [abilities](../abilities).
 
-[`chat`](chat) is the first view and the home of EvolOS. You can change it like every other part.
+[`chat`](chat) is the first view and the home of EvolOS. [`setup`](setup) is EvolOS Setup, where you set the keyboard, the time zone, the language model and the network, and see your hardware. It opens at the first start and through the gear at the top right. Both run in the same cell. You can change them like every other part.
 
 | You want to change | Place |
 |---|---|
@@ -10,6 +10,8 @@ A view is what you see for a task. It arranges [elements](../elements/README.md)
 | How an element looks everywhere, or a new one | [`elements`](../elements/README.md) |
 | What the chat shows and where | [`chat/src/view.rs`](chat/src/view.rs) |
 | What the chat does | [`chat/src/app.rs`](chat/src/app.rs) |
+| What a section of Setup shows | [`setup/src/sections.rs`](setup/src/sections.rs) |
+| What Setup does | [`setup/src/state.rs`](setup/src/state.rs) |
 
 You can look at the result [without starting EvolOS](../docs/testing.md#use-it-by-hand).
 

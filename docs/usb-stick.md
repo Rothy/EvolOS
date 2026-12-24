@@ -39,11 +39,13 @@ You do not need a tool such as Rufus. At the first start, EvolOS adds the folder
 3. Temporarily turn off **Secure Boot** in the BIOS, because EvolOS is not signed. Turn it back on afterwards.
 4. Select the entry with **UEFI** and the name of the stick.
 
-Loading the model can take a minute on a slow stick. Select **Shut down** at the top right, or type `shut down`, to turn off the PC. Without the stick, it starts as usual again.
+At the first start, EvolOS Setup opens. Nothing in it is required, and **Start using EvolOS** leads to the chat. You can open it again at any time with the gear at the top right. Loading the model can take a minute on a slow stick.
+
+To turn off the PC, type `shut down`, or open Setup and select **Power**. Without the stick, it starts as usual again.
 
 ## See your hardware
 
-Type `show hardware`. EvolOS lists your devices, which of them have no driver yet, and your disks with their partitions. As soon as the view says so, the same list is on the stick:
+Open Setup and select **Hardware**, or type `show hardware`. EvolOS lists your devices, which of them have no driver yet, and your disks with their partitions. As soon as Setup says so, the same list is on the stick:
 
 ```text
 EVOLOS\SAVED\HARDWARE.TXT
@@ -58,7 +60,7 @@ Attach this file to an issue, and it helps us choose the next drivers. It contai
 | The stick is missing from the boot menu | Not FAT32, wrong path, or only legacy mode is active |
 | A message about security or signatures | Secure Boot is still on |
 | The keyboard does not respond | Try another USB port or a wired keyboard; Bluetooth does not work |
-| Some keys produce the wrong character | Select **Keyboard** at the top right, or type `switch keyboard to German` |
+| Some keys produce the wrong character | Open Setup with the gear at the top right and select **Keyboard**, or type `switch keyboard to German` |
 | Text on a black screen and nothing else | Please open an issue with a photo of it |
 
 ## Test without a stick

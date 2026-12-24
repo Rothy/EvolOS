@@ -615,6 +615,8 @@ fn an_old_file_stays_while_it_runs() {
         offers.next().unwrap()
     };
     assert_eq!(about(&mut world), RUNS_OLD);
+    assert!(RUNS_OLD.is_ascii() && !RUNS_OLD.contains('
+'));
     world.storage(ModelFilesEvent::Files(vec![file(MODEL, 3000)]));
     assert_ne!(about(&mut world), RUNS_OLD);
 }

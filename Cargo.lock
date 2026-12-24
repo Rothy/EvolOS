@@ -495,6 +495,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-library"
+version = "0.2.0"
+dependencies = [
+ "evolos-protocol",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "evolos-manager"
 version = "0.2.0"
 dependencies = [

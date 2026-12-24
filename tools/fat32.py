@@ -4,6 +4,7 @@ QEMU can present a folder as a disk by itself, but only up to about 500 MB.
 That is too small for a language model.
 """
 
+import os
 import struct
 import sys
 from pathlib import Path
@@ -114,6 +115,9 @@ def write_image(folder: Path, target: Path) -> None:
                 with content.open("rb") as source:
                     while chunk := source.read(1 << 22):
                         out.write(chunk)
+        # A PC that starts while this is still being written can wait too long for it.
+        out.flush()
+        os.fsync(out.fileno())
 
 
 if __name__ == "__main__":

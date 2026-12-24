@@ -19,7 +19,8 @@ FIRMWARE = [
 ]
 # What the kernel only reports, but no test may accept.
 FAULTS = ("PANIC", "does not start")
-DRIVE = "if=none,format=raw"
+# A stick answers at once, even if the disk of this PC is busy.
+DRIVE = "if=none,format=raw,cache=unsafe"
 KEYS = {
     " ": "spc",
     "\n": "ret",

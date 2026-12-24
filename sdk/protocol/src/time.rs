@@ -1,6 +1,7 @@
 //! The time, and the packets that ask for it.
 
 use alloc::vec::Vec;
+use core::time::Duration;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -27,10 +28,14 @@ pub enum TimeSource {
     Network,
 }
 
+/// How many time servers the network knows. Their numbers begin at 0.
+pub const TIME_SERVERS: u8 = 4;
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TimeServerRequest {
-    /// Sends this packet to every time server that the network knows.
-    Ask { id: u32, packet: Vec<u8> },
+    /// Sends one packet to one time server. Each gets its own, so that none
+    /// can answer for another.
+    Ask { server: u8, packet: Vec<u8> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,8 +43,10 @@ pub enum TimeServerEvent {
     /// Whether the internet can be reached. Comes after every change of it.
     Online(bool),
     Answer {
-        id: u32,
         server: u8,
+        /// Both on the steady clock of all cells.
+        sent: Duration,
+        received: Duration,
         packet: Vec<u8>,
     },
 }

@@ -4,7 +4,7 @@ use alloc::{vec, vec::Vec};
 use core::net::SocketAddrV4;
 use smoltcp::{
     iface::{Interface, SocketHandle, SocketSet},
-    socket::tcp,
+    socket::{tcp, udp},
     wire::IpAddress,
 };
 
@@ -32,13 +32,31 @@ impl Sockets {
         to: SocketAddrV4,
         (receive, send): (usize, usize),
     ) -> Option<SocketHandle> {
-        self.port = self.port.wrapping_add(1);
-        let own = FIRST_PORT + self.port % (u16::MAX - FIRST_PORT);
+        let own = self.next_port();
         let buffer = |size| tcp::SocketBuffer::new(vec![0; size]);
         let mut socket = tcp::Socket::new(buffer(receive), buffer(send));
         let to = (IpAddress::Ipv4(*to.ip()), to.port());
         socket.connect(interface.context(), to, own).ok()?;
         Some(self.set.add(socket))
+    }
+
+    /// Opens a port of its own for a few packets of this size.
+    pub fn listen(&mut self, size: usize) -> Option<SocketHandle> {
+        const PACKETS: usize = 4;
+        let buffer = || {
+            udp::PacketBuffer::new(
+                vec![udp::PacketMetadata::EMPTY; PACKETS],
+                vec![0; PACKETS * size],
+            )
+        };
+        let mut socket = udp::Socket::new(buffer(), buffer());
+        socket.bind(self.next_port()).ok()?;
+        Some(self.set.add(socket))
+    }
+
+    fn next_port(&mut self) -> u16 {
+        self.port = self.port.wrapping_add(1);
+        FIRST_PORT + self.port % (u16::MAX - FIRST_PORT)
     }
 
     pub fn get(&mut self, handle: SocketHandle) -> &mut tcp::Socket<'static> {

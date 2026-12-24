@@ -7,6 +7,7 @@ use crate::{
 use alloc::vec::Vec;
 use core::{
     net::{Ipv4Addr, SocketAddrV4},
+    task::Poll,
     time::Duration,
 };
 use smoltcp::{
@@ -21,7 +22,7 @@ const SERVERS: &[&str] = &["github.com", "release-assets.githubusercontent.com"]
 const PORT: u16 = 443;
 const RECEIVE: usize = 64 << 10;
 const CONNECT_LIMIT: Duration = Duration::from_secs(10);
-const NAMES_LIMIT: Duration = Duration::from_secs(6);
+pub const NAMES_LIMIT: Duration = Duration::from_secs(6);
 
 struct Question {
     id: u32,
@@ -98,20 +99,10 @@ impl Internet {
         let mut index = 0;
         while let Some(&Question { id, query, since }) = self.questions.get(index) {
             let socket = sockets.set.get_mut::<dns::Socket>(self.names);
-            let address = match socket.get_query_result(query) {
-                Err(dns::GetQueryResultError::Pending) if now < since + NAMES_LIMIT => {
-                    index += 1;
-                    continue;
-                }
-                Err(dns::GetQueryResultError::Pending) => {
-                    socket.cancel_query(query);
-                    None
-                }
-                Err(dns::GetQueryResultError::Failed) => None,
-                Ok(addresses) => addresses
-                    .iter()
-                    .map(|&IpAddress::Ipv4(address)| address)
-                    .find(|&address| is_public(address)),
+            let Poll::Ready(address) = public_address(socket, query, now < since + NAMES_LIMIT)
+            else {
+                index += 1;
+                continue;
             };
             self.questions.remove(index);
             match address {
@@ -129,6 +120,26 @@ impl Internet {
 /// Whether EvolOS uses this server.
 pub fn is_known(server: &str) -> bool {
     SERVERS.contains(&server)
+}
+
+/// The answer to a question for a name, which ends without patience.
+pub fn public_address(
+    socket: &mut dns::Socket,
+    query: dns::QueryHandle,
+    has_patience: bool,
+) -> Poll<Option<Ipv4Addr>> {
+    Poll::Ready(match socket.get_query_result(query) {
+        Err(dns::GetQueryResultError::Pending) if has_patience => return Poll::Pending,
+        Err(dns::GetQueryResultError::Pending) => {
+            socket.cancel_query(query);
+            None
+        }
+        Err(dns::GetQueryResultError::Failed) => None,
+        Ok(addresses) => addresses
+            .iter()
+            .map(|&IpAddress::Ipv4(address)| address)
+            .find(|&address| is_public(address)),
+    })
 }
 
 /// Whoever answers for a name must not lead EvolOS to a device at home.

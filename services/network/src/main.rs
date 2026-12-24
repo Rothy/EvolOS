@@ -1,6 +1,6 @@
 //! The network: talks to the driver of the card, tells the chat how far the way
 //! into the internet works, connects the picker with models the user chose and
-//! the fetcher with a few servers in the internet.
+//! the fetcher and the clock with a few servers in the internet.
 #![no_std]
 #![no_main]
 
@@ -13,10 +13,10 @@ use evolos_network::{Allowed, Network, Side, card_in_use, is_known, without_driv
 use evolos_protocol::{
     Addressing, ConnectionEvent, ConnectionRequest, FrameEvent, FrameJoin, FrameRequest,
     FromManager, InternetRequest, Link, MANAGER, NetworkCard, NetworkRequest, NetworkState, ROUND,
-    Service, ToManager, VERSION, split_frame,
+    Service, TimeServerEvent, TimeServerRequest, ToManager, VERSION, split_frame,
 };
 
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 
 evolos_cell::main!(main, heap: 8 << 20);
 
@@ -42,6 +42,9 @@ struct Cell {
     view: Option<View>,
     picker: Option<Link<ConnectionEvent, ConnectionRequest>>,
     fetcher: Option<Link<ConnectionEvent, InternetRequest>>,
+    clock: Option<Link<TimeServerEvent, TimeServerRequest>>,
+    /// What the clock knows already.
+    told_online: bool,
     allowed: Allowed,
     network: Option<Network>,
     addressing: Addressing,
@@ -58,6 +61,8 @@ fn main() {
         view: None,
         picker: None,
         fetcher: None,
+        clock: None,
+        told_online: false,
         allowed: Allowed::default(),
         network: None,
         addressing: Addressing::Automatic,
@@ -85,6 +90,10 @@ fn main() {
         if cell.serve_fetcher().is_err() {
             cell.fetcher = None;
             cell.forget(Side::Internet);
+        }
+        if cell.serve_clock().is_err() {
+            cell.clock = None;
+            cell.forget_time();
         }
         if cell.serve_driver().is_err() {
             cell.lose_driver();
@@ -125,6 +134,11 @@ impl Cell {
                         Service::Internet => {
                             self.forget(Side::Internet);
                             self.fetcher = Some(Link::new(channel));
+                        }
+                        Service::TimeServers => {
+                            self.forget_time();
+                            self.told_online = false;
+                            self.clock = Some(Link::new(channel));
                         }
                         _ => {}
                     }
@@ -197,6 +211,12 @@ impl Cell {
         if let Some(network) = &mut self.network {
             network.disconnect(side);
             network.take_events(side, usize::MAX);
+        }
+    }
+
+    fn forget_time(&mut self) {
+        if let Some(network) = &mut self.network {
+            network.forget_time();
         }
     }
 
@@ -296,6 +316,36 @@ impl Cell {
         Ok(())
     }
 
+    fn serve_clock(&mut self) -> Result<(), Error> {
+        let is_online = self.is_online();
+        let requests = read(&mut self.clock)?;
+        let Some(link) = &mut self.clock else {
+            return Ok(());
+        };
+        if link.is_behind() {
+            return Ok(());
+        }
+        if self.told_online != is_online {
+            link.send(&TimeServerEvent::Online(is_online))?;
+            self.told_online = is_online;
+        }
+        let Some(network) = &mut self.network else {
+            return Ok(());
+        };
+        for TimeServerRequest::Ask { server, packet } in requests {
+            network.ask_time(server, packet, now());
+        }
+        network.poll(now());
+        for event in network.take_times() {
+            link.send(&event)?;
+        }
+        Ok(())
+    }
+
+    fn is_online(&self) -> bool {
+        self.network.as_ref().is_some_and(Network::is_online)
+    }
+
     fn state(&self) -> NetworkState {
         let time = now();
         match &self.network {
@@ -385,6 +435,12 @@ impl Cell {
                 limit = limit.min(RETRY);
             }
         }
+        if let Some(clock) = &self.clock {
+            handles.push(clock.handle());
+            if clock.is_behind() || self.told_online != self.is_online() {
+                limit = limit.min(RETRY);
+            }
+        }
         match wait(&handles, Some(limit)) {
             Ok(_) | Err(Error::TimedOut) => {}
             Err(error) => panic!("cannot wait: {error:?}"),
@@ -392,10 +448,8 @@ impl Cell {
     }
 }
 
-type Client<R> = Option<Link<ConnectionEvent, R>>;
-
 /// Requests of a cell. Whoever does not listen is not served.
-fn read<R: DeserializeOwned>(link: &mut Client<R>) -> Result<Vec<R>, Error> {
+fn read<S: Serialize, R: DeserializeOwned>(link: &mut Option<Link<S, R>>) -> Result<Vec<R>, Error> {
     let mut requests = Vec::new();
     if let Some(link) = link {
         link.flush()?;
@@ -409,7 +463,10 @@ fn read<R: DeserializeOwned>(link: &mut Client<R>) -> Result<Vec<R>, Error> {
     Ok(requests)
 }
 
-fn tell<R: DeserializeOwned>(link: &mut Client<R>, events: Vec<ConnectionEvent>) {
+fn tell<R: DeserializeOwned>(
+    link: &mut Option<Link<ConnectionEvent, R>>,
+    events: Vec<ConnectionEvent>,
+) {
     let is_lost = link
         .as_mut()
         .is_some_and(|link| events.iter().any(|event| link.send(event).is_err()));

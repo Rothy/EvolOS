@@ -34,6 +34,10 @@ FAILED = ROOT / "target" / "boot-test-failed.png"
 HEADER = 56
 COLUMN = 760
 COMPOSER = 86
+# Below a view, where a person asks for a change.
+FOOTER = 56
+# What the first line of the view below needs.
+BIG = 150
 # What the clock may use in the corner at the bottom right.
 CLOCK = 120
 QUESTION = (440, 190)
@@ -43,6 +47,7 @@ TEXT = b"\xe9\xf1\xec"
 AMBER = b"\xf2\xc1\x4e"
 PINK = b"\xf2\x87\x9b"
 RAISED = b"\x18\x30\x2d"
+LINE = b"\x2c\x4a\x46"
 
 # In sdk/saved.
 SAVED = b"EvolOS saved 1\n"
@@ -55,6 +60,14 @@ REPORT_BYTES = 32 << 10
 LIST = ["- one", "\n- two", "\n- three"]
 REMOTE_LIST = ["- near", "\n- far"]
 SHUT_DOWN = ['{"name": "shut_down"}']
+VIEW = [
+    '{"title":"First words",',
+    '"plan":"One word follows another.",',
+    '"values":{"word":"one"},"computed":{},',
+    '"content":[{"big":"{word}"},',
+    '{"button":"Next","look":"main",',
+    '"do":"word = \'two\'"}]}',
+]
 ENDLESS = ["Again", " and again,", " and on,"]
 
 # In the order of the panel. The manager does not show itself.
@@ -127,6 +140,13 @@ class Picture:
 
     def shows_panel(self) -> bool:
         return self.color(self.width - 3, self.height - 3) == RAISED and not self.shows_setup()
+
+    def shows_view(self) -> bool:
+        """Only the line above the footer is as wide as the screen."""
+        return self.color(3, self.height - FOOTER) == LINE
+
+    def big_line(self) -> bytes:
+        return self.part(self.left, HEADER, self.left + COLUMN, HEADER + BIG)
 
     def answer_lines(self) -> int:
         return self.lines(TEXT, HEADER, self.height - COMPOSER)
@@ -244,6 +264,12 @@ class Person:
             self.press("tab")
         self.guest.key("ret")
 
+    def open_card(self) -> None:
+        """Only the button for a new view stands between it and the text field."""
+        for _ in range(2):
+            self.press("shift-tab")
+        self.press("ret")
+
     def set_address(self, address: str, agree: bool) -> None:
         self.type(f"set address {address}/24 router {ROUTER}\n")
         self.wait("the address", lambda now: now.shows_question(ADDRESS_QUESTION))
@@ -321,6 +347,24 @@ def model_acts(guest: Guest, person: Person) -> None:
     person.press("right")
     guest.key("ret")
     guest.expect_power_off(REPLY_TIMEOUT)
+
+
+def make_view(guest: Guest, person: Person) -> None:
+    guest.expect("model ready", BOOT_TIMEOUT)
+    person.finish_setup()
+    person.ask("I need a flibber")
+    person.wait("the view", Picture.shows_view)
+    begin = person.look()
+    # The focus is on its only button.
+    person.press("ret")
+    changed = person.look()
+    assert changed.big_line() != begin.big_line()
+
+    guest.key("esc")
+    person.wait("the chat", lambda now: not now.shows_view())
+    person.look()
+    person.open_card()
+    person.wait("the view as it was", lambda now: now.big_line() == changed.big_line())
 
 
 def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -671,6 +715,12 @@ SCENES = [
         "lets the model switch off only if a person asks and agrees",
         model_acts,
         {"answer": SHUT_DOWN},
+        (),
+    ),
+    (
+        "opens a view that the model builds, and keeps what a person did in it",
+        make_view,
+        {"answer": VIEW, "knows_pairs": True},
         (),
     ),
     (

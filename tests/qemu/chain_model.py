@@ -7,6 +7,7 @@ follows. So each token leads to exactly one other.
 
 import struct
 from pathlib import Path
+from string import ascii_lowercase
 
 LAST_OF_PROMPT = "\n\n"
 END = "<|im_end|>"
@@ -59,11 +60,22 @@ def matrix(width: int, rows: list[list[int]]) -> bytes:
     return bytes(data)
 
 
-def write_gguf(target: Path, answer: list[str], endless: bool = False, effort: int = BLOCK) -> None:
-    """The parts of the answer must differ. A larger effort makes it slower."""
+def write_gguf(
+    target: Path,
+    answer: list[str],
+    endless: bool = False,
+    effort: int = BLOCK,
+    knows_pairs: bool = False,
+) -> None:
+    """The parts of the answer must differ. A larger effort makes it slower.
+
+    Every letter of a question is a token, or every two letters if it knows
+    pairs. A long prompt needs that.
+    """
     letters = letters_of_bytes()
     encode = lambda part: "".join(letters[byte] for byte in part.encode())  # noqa: E731
-    phrases = [*THOUGHTS, *answer]
+    pairs_of_letters = [(a, b) for a in " " + ascii_lowercase for b in ascii_lowercase if knows_pairs]
+    phrases = [*THOUGHTS, *answer, *map("".join, pairs_of_letters)]
     names = [*letters, *map(encode, phrases), *CONTROL]
     number = {name: index for index, name in enumerate([*letters, *phrases, *CONTROL])}
     before: list[list[int]] = [[] for _ in names]
@@ -111,7 +123,7 @@ def write_gguf(target: Path, answer: list[str], endless: bool = False, effort: i
         "tokenizer.ggml.tokens": names,
         "tokenizer.ggml.token_type": [NORMAL_TYPE] * (vocabulary - len(CONTROL))
         + [CONTROL_TYPE] * len(CONTROL),
-        "tokenizer.ggml.merges": [],
+        "tokenizer.ggml.merges": [" ".join(map(encode, pair)) for pair in pairs_of_letters],
         "tokenizer.ggml.eos_token_id": number[END],
     }
 

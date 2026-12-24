@@ -1,6 +1,6 @@
 use crate::{
     Input, Output, Picker,
-    picker::{LONGEST_ANSWER, PAUSE},
+    picker::{FIRST_WORD_LIMIT, LONGEST_ANSWER, PAUSE},
 };
 use core::{net::SocketAddrV4, time::Duration};
 use evolos_protocol::{
@@ -340,7 +340,7 @@ fn if_one_fails_the_next_one_answers_and_this_pc_at_last() {
         },
         |world, id| {
             world.accept(id);
-            world.wait(Duration::from_secs(120));
+            world.wait(FIRST_WORD_LIMIT);
         },
     ];
     for (number, fail) in failures.into_iter().enumerate() {
@@ -419,6 +419,19 @@ fn what_follows_an_error_does_not_reach_the_next_model() {
     let events = world.chat();
     assert_eq!(text(&events), "Hello");
     assert_eq!(ends(&events), [End::Finished]);
+}
+
+#[test]
+fn a_large_model_has_time_to_load() {
+    let mut world = World::with(&[big(), small()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.accept(id);
+    world.wait(Duration::from_secs(240));
+    assert!(world.network.is_empty() && world.chat().is_empty());
+    world.data(id, HEAD);
+    world.data(id, &word("Hello"));
+    assert_eq!(text(&world.chat()), "Hello");
 }
 
 #[test]

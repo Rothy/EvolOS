@@ -137,6 +137,17 @@ A cell is the basic unit of execution, isolation and rights.
 - Model management: loading, unloading, memory limits, context budget, resource limits, fallback, cost and privacy policies.
 - On hardware without enough memory, the system may run as a remote LLM client. Local inference is a goal for suitable devices, not a boot requirement for every platform.
 
+#### One strong computer for the whole home
+
+A weak device should have a good AI too, without anybody setting up much:
+
+- **An EvolOS computer can host models for the others.** It serves one or several models. Every EvolOS in the home network finds it, asks its user once and uses it. It speaks the same format as Ollama, so other systems can use it too.
+- **It can also be the gateway to the cloud.** The key for a cloud model then lies only on this computer, not on every device. Its owner decides which devices may use it, for which models, and how much they may spend.
+- **Nobody is misled about where a question goes.** Each device shows when a question leaves the home, also when it goes through the gateway, and the user has agreed to that before.
+- **Nobody needs a second computer.** An EvolOS alone can load the largest model its hardware holds, and use a cloud model directly.
+
+Before that, EvolOS needs three things: connections that others open to it, a way for two devices to recognize each other, and a safe place for keys.
+
 #### Choosing a local model
 
 | Setting | What happens |
@@ -381,6 +392,7 @@ The order is not strict. The local model of phase 4 came before the network of p
 - Port a suitable compact inference runtime, load a small quantized model, measure offline chat and tool calling.
 - Measure memory and speed on real PCs and derive the sizes XS to XL from it.
 - Detect the hardware, choose the size automatically or by hand, and read the signed list of recommended models.
+- Serve the models of one EvolOS computer to the others in the home network, first without the cloud.
 - **Done:** Chat works without a network on a defined reference machine; tool calls are controlled by the host. If the model in the home network fails, the local model visibly takes over; no data is sent to the cloud without approval.
 
 ### Phase 5: User data and device cache

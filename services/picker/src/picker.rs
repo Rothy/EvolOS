@@ -27,8 +27,8 @@ const LONGEST_RECAP: usize = 3000;
 const LONGEST_RECAP_MESSAGE: usize = 1000;
 
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
-/// A large model has to be loaded first.
-const FIRST_WORD_LIMIT: Duration = Duration::from_secs(120);
+/// A large model has to be loaded first, from a slow disk if need be.
+pub const FIRST_WORD_LIMIT: Duration = Duration::from_secs(300);
 const NEXT_WORD_LIMIT: Duration = Duration::from_secs(60);
 /// For models that think before they answer.
 const THINKING_LIMIT: Duration = Duration::from_secs(600);

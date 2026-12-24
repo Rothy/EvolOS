@@ -23,6 +23,10 @@ A driver is no ordinary program. It controls a device, and most devices can read
 
 **The signature decides, not the place.** A file from anywhere is good if it fits a signed list. So a mirror, a store of somebody else or an own server can follow without a new way of trust.
 
+**Signing costs nothing.** The key is a file with a passphrase, made and used with `ssh-keygen`, which comes with Windows, macOS and most Linux systems. It is a key only for EvolOS, not the one for the login at GitHub. EvolOS reads this format of signatures, so publishers need no program of ours. Whoever has a hardware key may use it, nobody has to.
+
+**A spare key exists from the first day.** A publisher makes two keys and publishes the public half of both. The spare one lies offline, for example on a USB stick in a drawer. It signs only one thing: which key follows the old one. So a lost or stolen key is replaced without asking everybody again.
+
 **No private key goes to GitHub.** People sign on their own computers. Whoever takes over the account or the build there still cannot publish a driver.
 
 **A person agrees to each driver** and sees the device, the publisher and the rights first. EvolOS proposes, and never installs unasked. The model can only propose too.
@@ -47,6 +51,8 @@ The fetcher reads the data of strangers, so all it gets is the date and random n
 - **Everything on the stick.** All drivers together are half a megabyte today, so space is no reason to change. New drivers without writing the stick again are.
 - **Trust GitHub and TLS alone.** Then one stolen password is enough to run code on every PC.
 - **One key of the project for all drivers.** Simple, but one person would decide what everybody can install, and one stolen key would reach every PC.
+- **A hardware key for every publisher.** Safer, because nobody can copy it. But it costs money, and a community must not begin with a bill.
+- **A key in the cloud,** such as Azure Key Vault or the secrets of GitHub. Then an account decides again, and somebody pays or holds the key for the others.
 - **Graviola or ring for the cryptography.** Both are faster and better tested. Graviola needs a processor from about 2014 on, and EvolOS wants to run on older ones. Ring needs a C compiler for every build.
 
 ## Consequences
@@ -55,6 +61,8 @@ The fetcher reads the data of strangers, so all it gets is the date and random n
 - Certificates need the date. The boot loader has to ask the firmware for it. If the clock of the PC is wrong, EvolOS says so.
 - TLS needs numbers nobody can guess. On a processor that offers none, EvolOS does not connect.
 - Trusting a publisher is a big step as long as EvolOS does not limit what devices reach in memory. The question has to say so.
-- A publisher who loses the key starts again with a new one, and people have to agree again.
+- A malicious program on the computer of a publisher can read the passphrase and use the key. For the list of the project, one such computer is not enough, because two people have to sign.
+- A publisher who loses both keys starts again, and people have to agree again.
+- Later, EvolOS itself could be the safe place: started from a stick on an old PC without a network, with a cell that signs and never gives the key away.
 - The version of the interface between cells starts to matter, because parts are no longer built together.
 - A fetched driver stays on the stick like the settings, see [ADR 0015](0015-save-on-the-stick.md), so that it works offline the next time.

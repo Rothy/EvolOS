@@ -280,6 +280,7 @@ impl App {
             if footnote(
                 message,
                 (index == last && answering).then_some(&self.model),
+                self.models.writer.as_ref(),
                 calling,
             )
             .is_some()
@@ -320,6 +321,7 @@ impl App {
             if let Some(note) = footnote(
                 message,
                 (index == last && answering).then_some(&self.model),
+                self.models.writer.as_ref(),
                 calling,
             ) {
                 let place = (area.x, y + height - SMALL.1);
@@ -846,7 +848,12 @@ fn draw_fact(scene: &mut Scene, (x, y): (i32, i32), width: i32, label: &str, val
 }
 
 /// The small line below an answer.
-fn footnote(message: &Message, answering: Option<&Model>, calling: bool) -> Option<String> {
+fn footnote(
+    message: &Message,
+    answering: Option<&Model>,
+    elsewhere: Option<&RemoteModel>,
+    calling: bool,
+) -> Option<String> {
     if message.author != Author::Model {
         return None;
     }
@@ -855,8 +862,12 @@ fn footnote(message: &Message, answering: Option<&Model>, calling: bool) -> Opti
             return Some("Working on it".into());
         }
         if message.text.is_empty() {
-            return Some(match model {
-                Model::Reading { done, total } if *total > 0 => {
+            return Some(match (elsewhere, model) {
+                (Some(RemoteModel { server, name }), _) => format!(
+                    "Waiting for {name} on {}. Loading it can take a few minutes",
+                    server.ip()
+                ),
+                (None, Model::Reading { done, total }) if *total > 0 => {
                     let percent = u64::from(*done) * 100 / u64::from(*total);
                     format!("Reading your message, {} percent", percent.min(100))
                 }
@@ -1062,6 +1073,28 @@ mod tests {
         }
         assert_eq!(map_height(&cells), 3 * CELL_ROW);
         assert!(super::places(&[]).is_empty());
+    }
+
+    #[test]
+    fn whoever_waits_knows_for_whom() {
+        let message = Message {
+            author: Author::Model,
+            text: String::new(),
+            writer: None,
+            result: None,
+            page: None,
+        };
+        let reading = Model::Reading { done: 1, total: 4 };
+        let note = |elsewhere| footnote(&message, Some(&reading), elsewhere, false).unwrap();
+        assert_eq!(note(None), "Reading your message, 25 percent");
+        let gemma = RemoteModel {
+            server: "192.168.1.30:11434".parse().unwrap(),
+            name: "gemma3:4b".into(),
+        };
+        assert_eq!(
+            note(Some(&gemma)),
+            "Waiting for gemma3:4b on 192.168.1.30. Loading it can take a few minutes"
+        );
     }
 
     #[test]

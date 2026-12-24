@@ -6,7 +6,7 @@ use super::{
     Guide, Inside, NONE, Sort, Step,
     most::{NAME, NAMES},
 };
-use crate::format::{self, ELEMENTS, Kind, PARTS, RESERVED, is_name_byte, is_name_start};
+use crate::format::{self, ELEMENTS, Holds, Kind, PARTS, RESERVED, is_name_byte, is_name_start};
 
 const VALUES: usize = 40;
 const LISTS: usize = 5;
@@ -319,10 +319,10 @@ impl Guide {
                 ]),
                 _ => Step::Refused,
             },
-            MorePairs(count) => match byte {
+            MorePairs { count, of_rows } => match byte {
                 b'}' => Step::Took,
                 b',' if count < PAIRS => {
-                    self.push(&pair(count + 1));
+                    self.push(&pair(count + 1, of_rows));
                     self.take(&[MaybeSpace])
                 }
                 _ => Step::Refused,
@@ -335,7 +335,7 @@ impl Guide {
                 }
                 _ => Step::Refused,
             },
-            Target { typed } => {
+            Target { typed, is_use } => {
                 if byte == b'"' {
                     let is_known = self.is_single(|name| name == self.typed(typed));
                     if !is_known {
@@ -344,7 +344,9 @@ impl Guide {
                         }
                         self.add_name(typed, Sort::Single);
                     }
-                    self.use_typed(typed);
+                    if is_use {
+                        self.use_typed(typed);
+                    }
                     return Step::Over;
                 }
                 let (name, length) = self.with(typed, byte);
@@ -357,7 +359,8 @@ impl Guide {
                 {
                     return Step::Refused;
                 }
-                self.take(&[Target { typed: typed + 1 }])
+                let typed = typed + 1;
+                self.take(&[Target { typed, is_use }])
             }
             _ => Step::Refused,
         }
@@ -441,10 +444,21 @@ impl Guide {
                     self.push(&[Rows(self.state.rows)]);
                     self.state.rows = list;
                 }
-                if property.kind == Kind::Statements && property.required {
-                    self.push(&[Quote(Inside::Statements { needs_one: true })]);
-                } else {
-                    self.push_kind(property.kind, depth);
+                match property.kind {
+                    Kind::Statements if property.required => {
+                        self.push(&[Quote(Inside::Statements { needs_one: true })]);
+                    }
+                    kind @ (Kind::Text | Kind::Expression)
+                        if property.per_row && property.required =>
+                    {
+                        let is_text = kind == Kind::Text;
+                        self.push(&[Quote(Inside::OfRow { is_text })]);
+                    }
+                    Kind::Pairs if property.per_row => {
+                        self.push(&pair(1, true));
+                        self.push(&[Exactly("{")]);
+                    }
+                    kind => self.push_kind(kind, depth),
                 }
             }
         }
@@ -457,7 +471,9 @@ impl Guide {
             Kind::Text => self.push(&[Quote(Inside::Template { needs_text: false })]),
             Kind::Expression => self.push(&[NumberOrQuote]),
             Kind::Statements => self.push(&[Quote(Inside::Statements { needs_one: false })]),
-            Kind::Value(_) => self.push(&[Quote(Inside::Value)]),
+            Kind::Value(holds) => self.push(&[Quote(Inside::Value {
+                is_use: holds == Holds::Flag,
+            })]),
             Kind::List => self.push(&[Quote(Inside::List)]),
             Kind::Number => self.push(&[Maybe(b'-'), Number(Digits::Needed)]),
             Kind::Options => self.push(&[
@@ -467,7 +483,7 @@ impl Guide {
             ]),
             Kind::One(all) => self.push(&[Quote(Inside::One(all))]),
             Kind::Pairs => {
-                self.push(&pair(1));
+                self.push(&pair(1, false));
                 self.push(&[Exactly("{")]);
             }
             Kind::Content => {
@@ -503,7 +519,7 @@ impl Guide {
                 entry: Entry::Field(_),
                 has_more: false,
             } => b'"',
-            Entries { .. } | MorePairs(_) | LastParts => b'}',
+            Entries { .. } | MorePairs { .. } | LastParts => b'}',
             NewName { entry, typed } if self.is_new(self.typed(typed), entry) => b'"',
             NewName { .. } => b'x',
             Start { .. } | Single => b'"',
@@ -516,7 +532,7 @@ impl Guide {
             MoreFields { .. } => b'}',
             MoreElement { element, used, .. } if has_all(element, used) => b'}',
             MoreElement { .. } => b',',
-            Target { typed } => {
+            Target { typed, .. } => {
                 let letters = self.typed(typed);
                 if self.is_single(|name| name == letters)
                     || self.can_add_value() && self.is_new(letters, Entry::Value)
@@ -553,13 +569,18 @@ fn elements(depth: u8) -> [Goal; 3] {
     ]
 }
 
-fn pair(count: u8) -> [Goal; 5] {
+fn pair(count: u8, of_rows: bool) -> [Goal; 5] {
+    let text = if of_rows {
+        Inside::OfRow { is_text: true }
+    } else {
+        Inside::Template { needs_text: false }
+    };
     [
         Quote(Inside::Plain { needs_text: true }),
         Exactly(":"),
         MaybeSpace,
-        Quote(Inside::Template { needs_text: false }),
-        MorePairs(count),
+        Quote(text),
+        MorePairs { count, of_rows },
     ]
 }
 

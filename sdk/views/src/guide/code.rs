@@ -691,7 +691,7 @@ fn block(can_else: bool) -> [Goal; 5] {
 }
 
 impl Goal {
-    fn after() -> Goal {
+    pub(super) fn after() -> Goal {
         AfterOperand {
             is_text: false,
             has_space: false,

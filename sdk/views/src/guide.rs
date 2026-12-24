@@ -27,6 +27,10 @@ mod most {
     pub const PATIENCE: u8 = 3;
 }
 
+/// Where the title may end. Small models like to call a view "D" after the
+/// examples A, B and C.
+const SHORTEST_TITLE: usize = "{\"title\":\"xyz".len();
+
 const NONE: u8 = u8::MAX;
 const NO_LIMIT: usize = usize::MAX;
 
@@ -49,7 +53,7 @@ struct State {
     names: [Name; most::NAMES],
     named: usize,
     /// One bit for each name whose value can be seen or is used by another.
-    /// A list has to be shown, or one of its rows.
+    /// What somebody types in or chooses has to be read, a list has to be shown.
     used: u128,
     /// The value that the current statement changes.
     target: u8,
@@ -99,11 +103,23 @@ struct Name {
 /// What comes in quotes.
 #[derive(Clone, Copy)]
 enum Inside {
-    Plain { needs_text: bool },
-    Template { needs_text: bool },
+    Plain {
+        needs_text: bool,
+    },
+    Template {
+        needs_text: bool,
+    },
     Expression,
-    Statements { needs_one: bool },
-    Value,
+    /// Starts with a field of the row.
+    OfRow {
+        is_text: bool,
+    },
+    Statements {
+        needs_one: bool,
+    },
+    Value {
+        is_use: bool,
+    },
     List,
     One(&'static [&'static str]),
 }
@@ -175,7 +191,10 @@ enum Goal {
     },
     LastParts,
     MoreOptions(u8),
-    MorePairs(u8),
+    MorePairs {
+        count: u8,
+        of_rows: bool,
+    },
     MoreTabs {
         count: u8,
         depth: u8,
@@ -184,6 +203,8 @@ enum Goal {
     /// The name of a value, which may be new.
     Target {
         typed: u8,
+        /// Whether naming it is enough, or something has to read it as well.
+        is_use: bool,
     },
     /// The row that is meant from now on.
     Rows(u8),
@@ -501,7 +522,7 @@ impl Guide {
             | MoreElements { .. }
             | LastParts
             | MoreOptions(_)
-            | MorePairs(_)
+            | MorePairs { .. }
             | MoreTabs { .. }
             | Target { .. } => self.step_of_parts(goal, byte),
             _ => self.step_of_code(goal, byte),
@@ -518,8 +539,10 @@ impl Guide {
         state.is_action = matches!(inside, Inside::Statements { .. });
         state.limit = match inside {
             Inside::Expression | Inside::Statements { .. } => self.text.len() + most::CODE,
-            Inside::Plain { .. } | Inside::Template { .. } => self.text.len() + most::TEXT,
-            Inside::Value | Inside::List | Inside::One(_) => NO_LIMIT,
+            Inside::Plain { .. } | Inside::Template { .. } | Inside::OfRow { .. } => {
+                self.text.len() + most::TEXT
+            }
+            Inside::Value { .. } | Inside::List | Inside::One(_) => NO_LIMIT,
         };
         if let Inside::One(all) = inside {
             // The key takes the quote at the end.
@@ -538,14 +561,30 @@ impl Guide {
                 }])
             }
             Inside::Expression => self.take(&[Goal::operand()]),
+            Inside::OfRow { is_text } => {
+                let field = Goal::word(Role::Field(self.state.rows));
+                if is_text {
+                    let more = Letters {
+                        has_braces: true,
+                        needs_text: false,
+                        in_code: false,
+                    };
+                    self.push(&[Exactly("{item."), field, Goal::after(), Exactly("}"), more]);
+                } else {
+                    self.push(&[Exactly("item."), field, Goal::after()]);
+                }
+                Step::Took
+            }
             Inside::Statements { needs_one } => self.take(&[
                 Statement {
                     is_needed: needs_one,
                 },
                 MoreStatements { in_block: false },
             ]),
-            Inside::Value if self.state.rows == NONE => self.take(&[Target { typed: 0 }]),
-            Inside::Value => self.take(&[Goal::word(Role::Row)]),
+            Inside::Value { is_use } if self.state.rows == NONE => {
+                self.take(&[Target { typed: 0, is_use }])
+            }
+            Inside::Value { .. } => self.take(&[Goal::word(Role::Row)]),
             Inside::List | Inside::One(_) => self.take(&[Goal::word(Role::List)]),
         }
     }
@@ -566,7 +605,7 @@ impl Guide {
         };
         match byte {
             b'\'' if in_code => Step::Over,
-            b'"' if in_code || needs_text => Step::Refused,
+            b'"' if in_code || needs_text || self.text.len() < SHORTEST_TITLE => Step::Refused,
             b'"' => Step::Over,
             b'{' if has_braces => {
                 self.state.opened = 0;
@@ -678,7 +717,9 @@ impl Guide {
         match goal {
             Exactly(text) => Some(text.as_bytes()[0]),
             Quote(_) | EndQuote | NumberOrQuote => Some(b'"'),
-            Letters { needs_text, .. } => needs_text.then_some(b'.'),
+            Letters { needs_text, .. } => {
+                (needs_text || self.text.len() < SHORTEST_TITLE).then_some(b'.')
+            }
             Escaped => Some(b'n'),
             Number(Digits::Needed | Digits::Point) => Some(b'0'),
             MaybeSpace | Maybe(_) | Number(_) | Rows(_) => None,

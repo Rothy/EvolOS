@@ -508,7 +508,7 @@ mod tests {
 
     const PIECES: [&[u8]; 6] = [
         b"Here is it: ",
-        b"{\"title\":\"T\",\"plan\":\"P\",",
+        b"{\"title\":\"Title\",\"plan\":\"P\",",
         b"<think>",
         b"\"values\":{\"a\":1},\"computed\":{},",
         b"\"content\":[{\"text\":\"{a}\"}]}",
@@ -534,7 +534,7 @@ mod tests {
         let events = wish(&mut session, "x");
         assert_eq!(end(&events), (End::Finished, 100, 3));
         let view = text(&events);
-        assert_eq!(evolos_views::check(&view).unwrap().title, "T");
+        assert_eq!(evolos_views::check(&view).unwrap().title, "Title");
         assert_eq!(session.engine.used, 0, "it does not fill the conversation");
         say(&mut session, "x");
         assert_eq!(text(&work(&mut session)), " Have fun!", "only one view");
@@ -550,7 +550,7 @@ mod tests {
             evolos_views::check(&text(&events)).unwrap();
         }
         let start: &[u8] =
-            b"{\"title\":\"T\",\"plan\":\"P\",\"values\":{\"a\":1},\"computed\":{},\"content\":[";
+            b"{\"title\":\"Title\",\"plan\":\"P\",\"values\":{\"a\":1},\"computed\":{},\"content\":[";
         let mut answer = vec![start];
         answer.resize(5000, b"{\"text\":\"{a}\"},");
         for room in [SHORTEST_VIEW, LONGEST_VIEW * 2] {

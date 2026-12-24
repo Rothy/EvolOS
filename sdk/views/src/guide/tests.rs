@@ -1,7 +1,7 @@
 use super::*;
 use crate::{check, tests::Random};
 
-const START: &str = r#"{"title":"T","plan":"P","values":{"a":1,"word":"x","on":false,"rows":[{"name":"","size":0,"done":false}],"others":[{"x":1},{"x":2}]},"computed":{"twice":"a * 2","all":"sum(rows, item.size)"},"content":["#;
+const START: &str = r#"{"title":"Title","plan":"P","values":{"a":1,"word":"x","on":false,"rows":[{"name":"","size":0,"done":false}],"others":[{"x":1},{"x":2}]},"computed":{"twice":"a * 2","all":"sum(rows, item.size)"},"content":["#;
 
 fn first_wrong(text: &str) -> Option<usize> {
     let mut guide = Guide::new();
@@ -42,7 +42,7 @@ fn every_element_can_be_written() {
         r#"{"button":"B","do":"a = 1","look":"danger","icon":"trash"}"#,
         r#"{"list":"rows","if":"!item.done","content":[{"checkbox":"item.done","label":"{item.name}"},{"button":"x","do":"rows.remove(item)"}],"empty":"-","across":3}"#,
         r#"{"table":"rows","columns":{"Name":"{item.name}"}}"#,
-        r#"{"chart":"rows","label":"{name}","amount":"size"}"#,
+        r#"{"chart":"rows","label":"{item.name}: {size}","amount":"item.size / a"}"#,
         r#"{"row":[{"text":"x"},{"column":[{"text":"y"}]}]}"#,
         r#"{"card":"C","content":[{"text":"x"}]},{"section":"S","content":[{"text":"x"}]}"#,
         r#"{"tabs":[{"tab":"1","content":[{"text":"x"}]},{"tab":"2","content":[{"text":"x"}]}]}"#,
@@ -250,11 +250,13 @@ fn deep_views_fit() {
 
 #[test]
 fn a_value_needs_a_use_but_not_forever() {
-    let start = r#"{"title":"T","plan":"P","values":{"a":1,"b":2,"on":false},"computed":{"c":"a + 1"},"content":["#;
+    let start = r#"{"title":"Title","plan":"P","values":{"a":1,"b":2,"on":false},"computed":{"c":"a + 1"},"content":["#;
     for (content, is_enough) in [
         (r#"{"text":"{b + c}"}"#, true),
         (r#"{"text":"{b}"}"#, false),
-        (r#"{"input":"b","label":"B"},{"text":"{c}"}"#, true),
+        (r#"{"input":"b","label":"B"},{"text":"{c}"}"#, false),
+        (r#"{"input":"b","label":"B"},{"text":"{c + b}"}"#, true),
+        (r#"{"checkbox":"b","label":"B"},{"text":"{c}"}"#, true),
         (r#"{"button":"B","do":"b = 1"},{"text":"{c}"}"#, false),
         (r#"{"button":"B","do":"b = b + 1"},{"text":"{c}"}"#, false),
         (r#"{"button":"B","do":"if (b > c) { on = b }"}"#, true),
@@ -284,7 +286,7 @@ fn a_value_needs_a_use_but_not_forever() {
 
 #[test]
 fn a_list_has_to_be_shown() {
-    let start = r#"{"title":"T","plan":"P","values":{"rows":[{"x":1}]},"computed":{"sum":"sum(rows, item.x)"},"content":["#;
+    let start = r#"{"title":"Title","plan":"P","values":{"rows":[{"x":1}]},"computed":{"sum":"sum(rows, item.x)"},"content":["#;
     for (content, is_enough) in [
         (r#"{"text":"{sum}"}"#, false),
         (r#"{"button":"{sum}","do":"rows.push({x: 1})"}"#, false),
@@ -297,6 +299,41 @@ fn a_list_has_to_be_shown() {
             "{content}"
         );
         assert_eq!(guide.allows(b"]"), is_enough, "{content}");
+    }
+}
+
+#[test]
+fn a_title_is_longer_than_a_letter() {
+    let mut guide = Guide::new();
+    assert!(guide.add(br#"{"title":"D"#));
+    assert!(!guide.allows(br#"","#));
+    assert!(guide.add(br#"ay","#));
+}
+
+#[test]
+fn bars_and_columns_come_from_the_rows() {
+    let start = r#"{"title":"Title","plan":"P","values":{"a":1,"rows":[{"x":1}]},"computed":{},"content":["#;
+    for (content, is_right) in [
+        (r#"{"chart":"rows","label":"X"#, false),
+        (r#"{"chart":"rows","label":"{a"#, false),
+        (
+            r#"{"chart":"rows","label":"{item.x} and more","amount":"a"#,
+            false,
+        ),
+        (
+            r#"{"chart":"rows","label":"{item.x}","amount":"item.x * a"}"#,
+            true,
+        ),
+        (r#"{"table":"rows","columns":{"X":"x"#, false),
+        (
+            r#"{"table":"rows","columns":{"X":"{item.x + a}","Y":"y"#,
+            false,
+        ),
+        (r#"{"table":"rows","columns":{"X":"{item.x + a} m"}}"#, true),
+    ] {
+        let mut guide = Guide::new();
+        assert!(guide.add(start.as_bytes()));
+        assert_eq!(guide.add(content.as_bytes()), is_right, "{content}");
     }
 }
 

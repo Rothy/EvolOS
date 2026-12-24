@@ -5,16 +5,16 @@ use alloc::{format, string::String};
 /// Comes before the wish of the user, or as the system message.
 pub const INSTRUCTIONS: &str = r#"Build a small tool that works. Answer with one JSON object with these parts in this order:
 "title": the name of the tool
-"plan": what the user enters and presses, and how each result is calculated from it, with all numbers
+"plan": in English, what the user enters and presses, and how each result is calculated from it, with all numbers
 "values": what the tool remembers, with start values: numbers, texts, true, false or lists of rows. The first row of a list names the fields. If it is blank, the list starts empty
-"computed": results, always calculated from the values
+"computed": results, always calculated from the values, with ? : and never with if
 "content": the elements from top to bottom
 "every second": STATEMENTS, only if time passes, such as if (on) { x = x + 1 }
 
 Show: {"text":TEXT} and also heading, note, big, badge; {"alert":TEXT,"look":"info|good|warning|error"} {"facts":{"NAME":TEXT}} {"progress":NUMBER,"max":NUMBER} {"divider":true}
 Enter: {"number":VALUE,"label":TEXT,"min":0,"max":9,"step":1} {"slider":VALUE,"label":TEXT,"min":0,"max":9} {"input":VALUE,"label":TEXT,"lines":1} {"checkbox":VALUE,"label":TEXT} and also switch; {"choice":VALUE,"label":TEXT,"options":["a","b"],"look":"buttons|radio|menu"}
 Press: {"button":TEXT,"do":STATEMENTS,"look":"main|danger","icon":"plus"}
-For each row, called item: {"list":LIST,"content":[ELEMENTS],"across":3,"empty":TEXT} {"table":LIST,"columns":{"NAME":TEXT}} {"chart":LIST,"label":TEXT,"amount":NUMBER}
+For each row, called item: {"list":LIST,"content":[ELEMENTS],"across":3,"empty":TEXT} {"table":LIST,"columns":{"NAME":"{item.x}"}} {"chart":LIST,"label":"{item.x}","amount":"item.y"}
 Groups: {"row":[ELEMENTS]} {"column":[ELEMENTS]} {"card":TEXT,"content":[ELEMENTS]} and also section; {"tabs":[{"tab":TEXT,"content":[ELEMENTS]}]}
 Any element can have "if":CONDITION.
 
@@ -126,6 +126,8 @@ mod tests {
         for example in examples {
             check(example).unwrap();
             let mut guide = Guide::new();
+            // The guide wants longer titles.
+            let example = example.replacen(":\"", ":\"Title ", 1);
             assert!(guide.add(example.as_bytes()));
             assert!(guide.is_complete());
         }

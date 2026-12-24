@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod content;
 pub mod fat;
 mod file;
 pub mod numbers;
@@ -18,8 +19,8 @@ use alloc::{
 };
 use core::time::Duration;
 use evolos_protocol::{
-    BlockEvent, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE, SavedFiles, Saving,
-    SettingsEvent, SettingsRequest, ToManager,
+    BLOCK, BlockEvent, DiskContent, DiskInfo, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE,
+    SavedFiles, Saving, SettingsEvent, SettingsRequest, ToManager,
 };
 
 use fat::Disk;
@@ -29,7 +30,7 @@ use file::SettingsFile;
 const MAX_SETTINGS: usize = 64;
 /// Several changes in a row are written once.
 const DELAY: Duration = Duration::from_millis(300);
-/// How long a change may wait for the stick before the user hears of it.
+/// How long the stick may stay away before the user hears of it.
 const PATIENCE: Duration = Duration::from_secs(20);
 /// A stick that is busy or was just plugged in can fail for a moment.
 const TRIES: u32 = 5;
@@ -109,6 +110,9 @@ pub struct Storage {
     disks: Vec<Waiting>,
     /// Not described yet, with their names.
     unknown: Vec<(String, Waiting)>,
+    known: BTreeMap<u32, DiskInfo>,
+    /// The disk with the files of this start.
+    start: Option<u32>,
     /// For the manager.
     found: Vec<ToManager>,
     open: Option<OpenFile>,
@@ -116,6 +120,9 @@ pub struct Storage {
     /// Set before the stick was read, so they count more.
     early: BTreeSet<String>,
     was_read: bool,
+    since: Option<Duration>,
+    /// The user of this service knows that no saved setting follows.
+    is_all_sent: bool,
     unsaved_since: Option<Duration>,
     /// What the user of this service heard last.
     saving: Option<Saving>,
@@ -171,7 +178,7 @@ impl Storage {
                 blocks,
                 name,
                 read_only,
-            } if self.unknown.len() < MAX_DISKS => {
+            } if self.unknown.len() + self.known.len() < MAX_DISKS => {
                 let waiting = Waiting {
                     disk,
                     blocks,
@@ -188,6 +195,10 @@ impl Storage {
                 self.disks.retain(|waiting| waiting.disk != disk);
                 self.unknown.retain(|(_, waiting)| waiting.disk != disk);
                 self.open.take_if(|open| open.disk == disk);
+                self.start.take_if(|start| *start == disk);
+                if self.known.remove(&disk).is_some() {
+                    self.events.push(SettingsEvent::DiskGone { number: disk });
+                }
                 self.found.push(ToManager::DiskGone { number: disk });
             }
             _ => {}
@@ -198,9 +209,12 @@ impl Storage {
         self.events.clear();
         self.saving = None;
         self.told_report_saved = false;
+        self.is_all_sent = false;
         if self.was_read {
             self.tell_all();
         }
+        let disks = self.known.values().cloned();
+        self.events.extend(disks.map(SettingsEvent::Disk));
     }
 
     pub fn request(&mut self, request: SettingsRequest, now: Duration) {
@@ -226,6 +240,7 @@ impl Storage {
 
     /// Does what is due.
     pub fn work(&mut self, disks: &mut impl Disks, now: Duration) {
+        let limit = *self.since.get_or_insert(now) + PATIENCE;
         if let Some(Some(files)) = self.files {
             while self.open.is_none()
                 && let Some(place) = self
@@ -237,6 +252,11 @@ impl Storage {
                 self.open(disks, files, waiting, now);
             }
             self.save_report(disks, files, now);
+        }
+        let no_more = self.was_read || self.files == Some(None) || now >= limit;
+        if no_more && !self.is_all_sent {
+            self.is_all_sent = true;
+            self.events.push(SettingsEvent::AllSent);
         }
         if self.told_report_saved != self.is_report_saved {
             self.told_report_saved = self.is_report_saved;
@@ -263,21 +283,38 @@ impl Storage {
         };
         let (name, waiting) = self.unknown.remove(due);
         let Waiting { disk, blocks, .. } = waiting;
-        let about = partitions::describe(&mut disks.disk(disk, blocks), blocks);
-        if about.is_none()
+        let mut device = disks.disk(disk, blocks);
+        let layout = partitions::read(&mut device, blocks);
+        let content = layout
+            .as_ref()
+            .and_then(|layout| content::judge(&mut device, blocks, layout));
+        drop(device);
+        if content.is_none()
             && let Some(attempt) = waiting.attempt.next(now)
         {
             self.unknown.push((name, Waiting { attempt, ..waiting }));
             return;
         }
-        let fails = || format!("{}, cannot be read", partitions::size(blocks));
-        let about = about.unwrap_or_else(fails);
+        let about = match layout {
+            Some(layout) => partitions::describe(&layout, blocks),
+            None => format!("{}, cannot be read", partitions::size(blocks)),
+        };
         self.note(format!("disk {disk}: {about}"));
         self.found.push(ToManager::Disk {
             number: disk,
-            name,
-            about,
+            name: name.clone(),
+            about: about.clone(),
         });
+        let info = DiskInfo {
+            number: disk,
+            name,
+            bytes: blocks.saturating_mul(BLOCK as u64),
+            content: content.unwrap_or(DiskContent::Unknown),
+            about,
+            is_start: self.start == Some(disk),
+        };
+        self.events.push(SettingsEvent::Disk(info.clone()));
+        self.known.insert(disk, info);
     }
 
     pub fn deadline(&self) -> Option<Duration> {
@@ -299,8 +336,11 @@ impl Storage {
             ),
         };
         let other = other.map(|attempt| attempt.due);
+        let limit = self.since.filter(|_| !self.is_all_sent);
+        let limit = limit.map(|since| since + PATIENCE);
         let unknown = self.unknown.iter().map(|(_, waiting)| waiting.attempt.due);
-        settings.into_iter().chain(other).chain(unknown).min()
+        let all = settings.into_iter().chain(other).chain(limit);
+        all.chain(unknown).min()
     }
 
     fn open(&mut self, disks: &mut impl Disks, files: SavedFiles, waiting: Waiting, now: Duration) {
@@ -342,6 +382,11 @@ impl Storage {
         ));
         if file.content() != write(&self.settings) {
             self.unsaved_since.get_or_insert(now);
+        }
+        self.start = Some(disk);
+        if let Some(info) = self.known.get_mut(&disk).filter(|info| !info.is_start) {
+            info.is_start = true;
+            self.events.push(SettingsEvent::Disk(info.clone()));
         }
         self.open = Some(OpenFile {
             disk,
@@ -523,8 +568,29 @@ mod tests {
         storage
     }
 
+    const ALL_SENT: SettingsEvent = SettingsEvent::AllSent;
     const DONE: SettingsEvent = SettingsEvent::Saving(Saving::Done);
     const FAILS: SettingsEvent = SettingsEvent::Saving(Saving::Fails);
+
+    fn is_of_disk(event: &SettingsEvent) -> bool {
+        matches!(
+            event,
+            SettingsEvent::Disk(_) | SettingsEvent::DiskGone { .. }
+        )
+    }
+
+    /// Without what is said about disks.
+    fn events(storage: &mut Storage) -> Vec<SettingsEvent> {
+        let mut events = storage.take_events();
+        events.retain(|event| !is_of_disk(event));
+        events
+    }
+
+    fn disk_events(storage: &mut Storage) -> Vec<SettingsEvent> {
+        let mut events = storage.take_events();
+        events.retain(is_of_disk);
+        events
+    }
 
     /// Until nothing is left to do.
     fn work_on(storage: &mut Storage, shelf: &mut Shelf) -> Duration {
@@ -545,7 +611,7 @@ mod tests {
     fn settings_are_there_after_a_restart() {
         let mut shelf = Shelf([(1, new_stick())].into());
         let mut storage = started(&mut shelf, 1);
-        assert_eq!(storage.take_events(), []);
+        assert_eq!(events(&mut storage), [ALL_SENT]);
         storage.request(set("keyboard", "german"), Duration::ZERO);
         storage.request(set("model.1", "192.168.1.30:11434 a b"), Duration::ZERO);
         assert_eq!(storage.deadline(), Some(DELAY));
@@ -553,25 +619,27 @@ mod tests {
         assert_eq!(shelf.0[&1].writes, 0, "more may come");
         storage.work(&mut shelf, LATER);
         assert_eq!((shelf.0[&1].writes, storage.deadline()), (1, None));
-        assert_eq!(storage.take_events(), [DONE]);
+        assert_eq!(events(&mut storage), [DONE]);
 
         storage.request(set("keyboard", "german"), LATER);
         storage.work(&mut shelf, 2 * LATER);
         assert_eq!(shelf.0[&1].writes, 1, "nothing is new");
-        assert_eq!(storage.take_events(), [DONE]);
+        assert_eq!(events(&mut storage), [DONE]);
 
         let mut storage = started(&mut shelf, 1);
         let saved = [
             value("keyboard", "german"),
             value("model.1", "192.168.1.30:11434 a b"),
+            ALL_SENT,
         ];
-        assert_eq!(storage.take_events(), saved);
+        assert_eq!(events(&mut storage), saved);
         storage.user_connected();
-        assert_eq!(storage.take_events(), saved);
+        storage.work(&mut shelf, LATER);
+        assert_eq!(events(&mut storage), saved);
         storage.request(set("keyboard", ""), Duration::ZERO);
         storage.work(&mut shelf, LATER);
         let mut storage = started(&mut shelf, 1);
-        assert_eq!(storage.take_events(), saved[1..]);
+        assert_eq!(events(&mut storage), saved[1..]);
     }
 
     #[test]
@@ -588,13 +656,13 @@ mod tests {
         storage.request(set("b", ""), Duration::ZERO);
         storage.disk(plugged(1));
         storage.work(&mut shelf, LATER);
-        assert_eq!(storage.take_events(), [], "the manager says which stick");
+        assert_eq!(events(&mut storage), [], "the manager says which stick");
         storage.files(Some(FILES));
         storage.work(&mut shelf, LATER);
-        let expected = [value("a", "new"), value("c", "old"), DONE];
-        assert_eq!(storage.take_events(), expected);
+        let expected = [value("a", "new"), value("c", "old"), ALL_SENT, DONE];
+        assert_eq!(events(&mut storage), expected);
         let mut storage = started(&mut shelf, 1);
-        assert_eq!(storage.take_events(), expected[..2]);
+        assert_eq!(events(&mut storage), expected[..3]);
     }
 
     #[test]
@@ -605,12 +673,12 @@ mod tests {
         storage.disk(plugged(2));
         storage.request(set("a", "1"), Duration::ZERO);
         storage.work(&mut shelf, LATER);
-        assert_eq!(storage.take_events(), []);
+        assert_eq!(events(&mut storage), [ALL_SENT]);
         storage.look_around(&mut shelf, LATER);
         assert_eq!(storage.deadline(), Some(PATIENCE));
         storage.work(&mut shelf, PATIENCE);
         assert_eq!(
-            (storage.take_events(), storage.deadline()),
+            (events(&mut storage), storage.deadline()),
             ([FAILS].into(), None)
         );
         assert_eq!(shelf.0[&2].writes, 0);
@@ -619,7 +687,7 @@ mod tests {
         shelf.0.insert(3, stick);
         storage.disk(plugged(3));
         storage.work(&mut shelf, PATIENCE);
-        assert_eq!(storage.take_events(), [DONE]);
+        assert_eq!(events(&mut storage), [DONE]);
         assert_eq!(shelf.0[&3].writes, 1);
     }
 
@@ -643,11 +711,11 @@ mod tests {
             read_only: true,
         });
         work_on(&mut storage, &mut shelf);
-        assert_eq!(storage.take_events(), []);
+        assert_eq!(events(&mut storage), [ALL_SENT]);
         assert_eq!(storage.take_found().len(), 1);
         storage.disk(plugged(1));
         work_on(&mut storage, &mut shelf);
-        assert_eq!(storage.take_events(), [value("a", "new")]);
+        assert_eq!(events(&mut storage), [value("a", "new")]);
     }
 
     #[test]
@@ -660,17 +728,17 @@ mod tests {
             assert!(work_on(&mut storage, &mut shelf) < PATIENCE);
         }
         assert_eq!(
-            (storage.take_events(), storage.deadline()),
-            ([FAILS].into(), None)
+            (events(&mut storage), storage.deadline()),
+            ([ALL_SENT, FAILS].into(), None)
         );
 
         let mut storage = Storage::default();
         storage.files(None);
         storage.work(&mut shelf, LATER);
-        assert_eq!(storage.take_events(), [], "nobody asked for it");
+        assert_eq!(events(&mut storage), [ALL_SENT], "nobody asked for it");
         storage.request(set("a", "1"), LATER);
         storage.work(&mut shelf, LATER);
-        assert_eq!(storage.take_events(), [FAILS]);
+        assert_eq!(events(&mut storage), [FAILS]);
     }
 
     #[test]
@@ -688,23 +756,23 @@ mod tests {
             if shelf.0.get_mut(&1).unwrap().fails_after.take().is_some() {
                 break;
             }
-            assert_eq!(storage.take_events(), [], "read {reads}");
+            assert_eq!(events(&mut storage), [], "read {reads}");
             assert_eq!(work_on(&mut storage, &mut shelf), PAUSE);
-            assert_eq!(storage.take_events(), [value("a", "new")]);
+            assert_eq!(events(&mut storage), [value("a", "new"), ALL_SENT]);
             reads += 1;
         }
         assert!(reads > 5);
 
-        storage.take_events();
+        events(&mut storage);
         storage.request(set("a", "newer"), 3 * LATER);
         shelf.0.get_mut(&1).unwrap().writes_left = Some(0);
         storage.work(&mut shelf, 4 * LATER);
-        assert_eq!(storage.take_events(), []);
+        assert_eq!(events(&mut storage), []);
         shelf.0.get_mut(&1).unwrap().writes_left = None;
         storage.work(&mut shelf, 4 * LATER);
-        assert_eq!(storage.take_events(), [], "too early");
+        assert_eq!(events(&mut storage), [], "too early");
         storage.work(&mut shelf, 5 * LATER);
-        assert_eq!(storage.take_events(), [DONE]);
+        assert_eq!(events(&mut storage), [DONE]);
     }
 
     #[test]
@@ -716,15 +784,15 @@ mod tests {
         let mut storage = started(&mut shelf, 1);
         storage.report(format!("{REPORT_HEADER}one\n"));
         storage.work(&mut shelf, Duration::ZERO);
-        assert_eq!(storage.take_events(), []);
+        assert_eq!(events(&mut storage), [ALL_SENT]);
         shelf.0.get_mut(&1).unwrap().writes_left = None;
         assert_eq!(work_on(&mut storage, &mut shelf), PAUSE);
-        assert_eq!(storage.take_events(), [SettingsEvent::ReportSaved(true)]);
+        assert_eq!(events(&mut storage), [SettingsEvent::ReportSaved(true)]);
 
         shelf.0.get_mut(&1).unwrap().writes_left = Some(0);
         storage.report(format!("{REPORT_HEADER}two\n"));
         assert_eq!(work_on(&mut storage, &mut shelf), (TRIES - 1) * PAUSE);
-        assert_eq!(storage.take_events(), [SettingsEvent::ReportSaved(false)]);
+        assert_eq!(events(&mut storage), [SettingsEvent::ReportSaved(false)]);
     }
 
     #[test]
@@ -746,17 +814,17 @@ mod tests {
         assert_eq!(report_on(&shelf.0[&1]), fill_report(&report(1)).unwrap());
         assert_eq!((shelf.0[&1].writes, storage.deadline()), (1, None));
         let is_saved = |is_saved| [SettingsEvent::ReportSaved(is_saved)];
-        assert_eq!(storage.take_events(), is_saved(true));
+        assert_eq!(events(&mut storage)[1..], is_saved(true));
         storage.user_connected();
         storage.work(&mut shelf, Duration::ZERO);
-        assert_eq!(storage.take_events(), is_saved(true));
+        assert_eq!(events(&mut storage)[1..], is_saved(true));
 
         for (disk, expected) in [(2, false), (3, true)] {
             storage.disk(BlockEvent::Gone { disk: 1 });
             storage.disk(BlockEvent::Gone { disk: 2 });
             storage.disk(plugged(disk));
             work_on(&mut storage, &mut shelf);
-            assert_eq!(storage.take_events(), is_saved(expected));
+            assert_eq!(events(&mut storage), is_saved(expected));
         }
         assert_eq!(shelf.0[&2].writes, 0, "from an older version");
         assert_eq!(report_on(&shelf.0[&3]), fill_report(&report(1)).unwrap());
@@ -766,10 +834,10 @@ mod tests {
             storage.work(&mut shelf, Duration::ZERO);
         }
         assert_eq!(shelf.0[&3].writes, MAX_REPORTS as usize - 1);
-        assert_eq!(storage.take_events(), is_saved(false));
+        assert_eq!(events(&mut storage), is_saved(false));
         storage.request(set("a", "1"), Duration::ZERO);
         storage.work(&mut shelf, LATER);
-        assert_eq!(storage.take_events(), [DONE], "settings still work");
+        assert_eq!(events(&mut storage), [DONE], "settings still work");
     }
 
     #[test]
@@ -802,6 +870,98 @@ mod tests {
         let gone = ToManager::DiskGone { number: 3 };
         let broken = found(4, "550 GB, cannot be read");
         assert_eq!(storage.take_found(), [gone, broken]);
+    }
+
+    #[test]
+    fn the_user_hears_what_is_on_the_disks() {
+        let info = |number, content, about: &str, is_start| {
+            SettingsEvent::Disk(DiskInfo {
+                number,
+                name: "stick".into(),
+                bytes: 512 << 30,
+                content,
+                about: about.into(),
+                is_start,
+            })
+        };
+        let linux = info(2, DiskContent::Linux, "550 GB, MBR, Linux 1 MB", false);
+        let empty = info(3, DiskContent::Empty, "550 GB, no partition table", false);
+        let unknown = info(4, DiskContent::Unknown, "550 GB, cannot be read", false);
+        let start = info(1, DiskContent::Data, "550 GB, no partition table", true);
+        let other = with_mbr(&[(0x83, 1, 9)]);
+        let mut shelf = Shelf([(1, new_stick()), (2, other), (3, Stick::default())].into());
+        let mut storage = started(&mut shelf, 1);
+        assert!(disk_events(&mut storage).contains(&start));
+        storage.disk(plugged(2));
+        storage.disk(plugged(3));
+        work_on(&mut storage, &mut shelf);
+        let events = disk_events(&mut storage);
+        assert_eq!(events, [linux.clone(), empty.clone()]);
+        storage.disk(BlockEvent::Gone { disk: 2 });
+        storage.disk(BlockEvent::Gone { disk: 9 });
+        let gone = |number| SettingsEvent::DiskGone { number };
+        assert_eq!(disk_events(&mut storage), [gone(2)]);
+
+        shelf.0.insert(4, Stick::default());
+        storage.disk(plugged(4));
+        for _ in 0..TRIES {
+            assert_eq!(disk_events(&mut storage), []);
+            shelf.0.get_mut(&4).unwrap().fails_after = Some(0);
+            let due = storage.deadline().unwrap();
+            storage.look_around(&mut shelf, due);
+        }
+        assert!(disk_events(&mut storage).contains(&unknown));
+        storage.user_connected();
+        assert_eq!(disk_events(&mut storage), [start.clone(), empty, unknown]);
+
+        // It was looked at before the manager said which one it is.
+        let mut storage = Storage::default();
+        storage.disk(plugged(1));
+        storage.look_around(&mut shelf, Duration::ZERO);
+        let not_yet = info(1, DiskContent::Data, "550 GB, no partition table", false);
+        assert_eq!(disk_events(&mut storage), [not_yet]);
+        storage.files(Some(FILES));
+        storage.work(&mut shelf, Duration::ZERO);
+        assert_eq!(disk_events(&mut storage), [start]);
+
+        for number in 5..5 + 2 * MAX_DISKS as u32 {
+            shelf.0.insert(number, with_mbr(&[(0x83, 1, 9)]));
+            storage.disk(plugged(number));
+            storage.look_around(&mut shelf, Duration::ZERO);
+        }
+        assert_eq!(disk_events(&mut storage).len(), MAX_DISKS - 1);
+    }
+
+    #[test]
+    fn the_user_always_hears_that_all_is_sent() {
+        let mut shelf = Shelf([(1, new_stick()), (2, Stick::default())].into());
+        // The manager is silent, there is no stick, and only another one.
+        for (files, disk) in [(None, 1), (Some(FILES), 0), (Some(FILES), 2)] {
+            let mut storage = Storage::default();
+            storage.user_connected();
+            if files.is_some() {
+                storage.files(files);
+            }
+            if disk != 0 {
+                storage.disk(plugged(disk));
+            }
+            storage.work(&mut shelf, LATER);
+            storage.look_around(&mut shelf, LATER);
+            assert_eq!(events(&mut storage), []);
+            assert_eq!(storage.deadline(), Some(LATER + PATIENCE));
+            storage.work(&mut shelf, LATER + PATIENCE);
+            assert_eq!(events(&mut storage), [ALL_SENT]);
+            assert_eq!(storage.deadline(), None);
+            storage.work(&mut shelf, 2 * PATIENCE);
+            assert_eq!(events(&mut storage), []);
+            storage.user_connected();
+            storage.work(&mut shelf, 2 * PATIENCE);
+            assert_eq!(events(&mut storage), [ALL_SENT]);
+        }
+        let mut storage = Storage::default();
+        storage.files(None);
+        storage.work(&mut shelf, Duration::ZERO);
+        assert_eq!(events(&mut storage), [ALL_SENT], "there is no file");
     }
 
     #[test]

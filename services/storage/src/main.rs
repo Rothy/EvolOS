@@ -77,11 +77,9 @@ fn main() {
             storage.disk(event);
         }
         storage.work(&mut blocks, now());
-        for event in storage.take_events() {
-            user.take_if(|user| user.send(&event).is_err());
-        }
-        user.take_if(|user| user.flush().is_err());
+        tell(&mut user, &mut storage);
         storage.look_around(&mut blocks, now());
+        tell(&mut user, &mut storage);
         for found in storage.take_found() {
             let _ = manager.send(&found);
         }
@@ -91,6 +89,13 @@ fn main() {
         }
         sleep(&manager, &user, &blocks, storage.deadline());
     }
+}
+
+fn tell(user: &mut Option<Link<SettingsEvent, SettingsRequest>>, storage: &mut Storage) {
+    for event in storage.take_events() {
+        user.take_if(|user| user.send(&event).is_err());
+    }
+    user.take_if(|user| user.flush().is_err());
 }
 
 fn sleep(

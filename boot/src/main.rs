@@ -27,6 +27,7 @@ use evolos_kernel::{
     paging::{self, NOT_EXECUTABLE, WRITABLE},
     smbios::{self, Names},
 };
+use evolos_saved::CHOSEN_MODULE;
 use uefi::{
     boot::{self, AllocateType, MemoryType},
     mem::memory_map::{MemoryMap, MemoryMapOwned},
@@ -58,6 +59,22 @@ struct Module {
     bytes: u64,
 }
 
+impl Module {
+    fn new(name: &str, memory: &'static [u8]) -> Module {
+        Module {
+            name: name.into(),
+            address: memory.as_ptr() as u64,
+            bytes: memory.len() as u64,
+        }
+    }
+}
+
+/// Why a file is not in the memory.
+enum Failure {
+    Memory,
+    File(String),
+}
+
 #[entry]
 fn main() -> Status {
     let Ok(memory) = boot::allocate_pages(
@@ -82,7 +99,7 @@ fn main() -> Status {
     apic::align_clock();
     apic::calibrate_clock(|| boot::stall(Duration::from_millis(10)));
 
-    let (modules, missing) = load_modules();
+    let (modules, missing, choice) = load_modules();
     let controllers = find_acpi().map_or_else(Default::default, |root| {
         // SAFETY: The address comes from the firmware.
         unsafe { acpi::controllers(root) }
@@ -98,6 +115,7 @@ fn main() -> Status {
 
     let names = names();
     let mut info = boot_info(screen, processors.len(), &names, &modules, &missing);
+    info += &choice;
     match saved::prepare(&about(&names)) {
         Ok(line) => info += &line,
         Err(reason) => println!("nothing can be saved: {reason}"),
@@ -163,45 +181,50 @@ fn choose_screen() -> Option<Screen> {
 }
 
 /// Page aligned memory that survives the firmware. The rest of the last page
-/// is zero, because cells see whole pages.
-fn reserve(bytes: u64) -> Option<&'static mut [u8]> {
+/// is zero, because cells see whole pages. Gives it back if it is not filled.
+fn load(
+    bytes: u64,
+    fill: impl FnOnce(&mut [u8]) -> Result<(), String>,
+) -> Result<&'static mut [u8], Failure> {
     let pages = bytes.div_ceil(PAGE);
     let spare = if bytes >= LARGE_PAGE { LARGE_PAGE } else { 0 };
-    let start = boot::allocate_pages(
-        AllocateType::AnyPages,
-        MemoryType::LOADER_DATA,
-        (pages + spare / PAGE) as usize,
-    )
-    .ok()?
-    .as_ptr() as u64;
+    let all = (pages + spare / PAGE) as usize;
+    let first = boot::allocate_pages(AllocateType::AnyPages, MemoryType::LOADER_DATA, all)
+        .map_err(|_| Failure::Memory)?;
+    let start = first.as_ptr() as u64;
     let start = if spare > 0 {
         start.next_multiple_of(LARGE_PAGE)
     } else {
         start
     };
-    // SAFETY: The memory was just reserved and is never given back.
-    unsafe {
+    // SAFETY: The memory was just reserved, and nobody else knows it.
+    let memory = unsafe {
         let last = (start + (pages - 1) * PAGE) as *mut u8;
         last.write_bytes(0, PAGE as usize);
-        Some(core::slice::from_raw_parts_mut(
-            start as *mut u8,
-            bytes as usize,
-        ))
+        core::slice::from_raw_parts_mut(start as *mut u8, bytes as usize)
+    };
+    if let Err(reason) = fill(memory) {
+        // SAFETY: Nobody uses it after this.
+        let _ = unsafe { boot::free_pages(first, all) };
+        return Err(Failure::File(reason));
     }
+    Ok(memory)
 }
 
 fn module(name: &str, content: &[u8]) -> Module {
-    let memory = reserve(content.len() as u64).expect("not enough memory");
-    memory.copy_from_slice(content);
-    Module {
-        name: name.into(),
-        address: memory.as_ptr() as u64,
-        bytes: content.len() as u64,
-    }
+    let copy = |memory: &mut [u8]| {
+        memory.copy_from_slice(content);
+        Ok(())
+    };
+    let Ok(memory) = load(content.len() as u64, copy) else {
+        panic!("not enough memory");
+    };
+    Module::new(name, memory)
 }
 
-/// Returns what could be loaded, and for the rest its name with the reason.
-fn load_modules() -> (Vec<Module>, Vec<String>) {
+/// Returns what could be loaded, for the rest its name with the reason, and
+/// the line about the chosen model.
+fn load_modules() -> (Vec<Module>, Vec<String>, String) {
     let mut folder = open_folder(FileMode::Read).expect("folder EVOLOS not found on the stick");
     let mut files: Vec<Box<FileInfo>> = Vec::new();
     while let Ok(Some(file)) = folder.read_entry_boxed() {
@@ -209,38 +232,72 @@ fn load_modules() -> (Vec<Module>, Vec<String>) {
             files.push(file);
         }
     }
-    // A model can fill all of the memory, so the cells come first.
     files.sort_by_key(|file| file.file_size());
+    let name = |file: &FileInfo| format!("{}", file.file_name()).to_ascii_uppercase();
+    // A model can fill all of the memory, so the cells come first.
+    let (cells, models): (Vec<_>, Vec<_>) = files
+        .into_iter()
+        .partition(|file| name(file).ends_with(".ELF"));
     let mut modules = Vec::new();
     let mut missing = Vec::new();
-    for info in files {
-        let name = format!("{}", info.file_name()).to_ascii_uppercase();
-        println!("load {name}, {} KB", info.file_size().div_ceil(1024));
-        match load_module(&mut folder, &info, &name) {
-            Ok(module) => modules.push(module),
-            Err(reason) => {
-                println!("{name}: {reason}");
-                missing.push(format!("{name} {reason}"));
-            }
+    let mut add = |modules: &mut Vec<Module>, files: Vec<Box<FileInfo>>| {
+        for info in files {
+            let name = name(&info);
+            let reason = match load_module(&mut folder, &info, &name) {
+                Ok(module) => {
+                    modules.push(module);
+                    continue;
+                }
+                Err(Failure::Memory) => "does not fit into the memory".into(),
+                Err(Failure::File(reason)) => reason,
+            };
+            println!("{name}: {reason}");
+            missing.push(format!("{name} {reason}"));
         }
+    };
+    add(&mut modules, cells);
+    let (chosen, choice) = load_chosen_model();
+    match chosen {
+        Some(model) => modules.push(model),
+        None => add(&mut modules, models),
     }
-    (modules, missing)
+    (modules, missing, choice)
 }
 
-fn load_module(folder: &mut Directory, info: &FileInfo, name: &str) -> Result<Module, String> {
+/// Returns also the line about it for the boot information.
+fn load_chosen_model() -> (Option<Module>, String) {
+    let Some((id, file)) = saved::chosen_model() else {
+        return (None, String::new());
+    };
+    let reason = match file {
+        None => "missing",
+        Some((model, _)) if !model.fits(memory_bytes()) => "memory",
+        Some((model, file)) => match load_file(file, model.bytes.into(), &id) {
+            Ok(memory) => {
+                let module = Module::new(CHOSEN_MODULE, memory);
+                return (Some(module), format!("running {id}\n"));
+            }
+            Err(Failure::Memory) => "memory",
+            Err(Failure::File(_)) => "unreadable",
+        },
+    };
+    println!("{id} cannot run: {reason}");
+    (None, format!("refused {reason} {id}\n"))
+}
+
+fn load_module(folder: &mut Directory, info: &FileInfo, name: &str) -> Result<Module, Failure> {
     let file = folder
         .open(info.file_name(), FileMode::Read, FileAttribute::empty())
         .ok()
         .and_then(|file| file.into_regular_file())
-        .ok_or("cannot be opened")?;
-    let bytes = info.file_size();
-    let memory = reserve(bytes).ok_or("does not fit into the memory")?;
-    read_file(file, name, memory)?;
-    Ok(Module {
-        name: name.into(),
-        address: memory.as_ptr() as u64,
-        bytes,
-    })
+        .ok_or_else(|| Failure::File("cannot be opened".into()))?;
+    let memory = load_file(file, info.file_size(), name)?;
+    Ok(Module::new(name, memory))
+}
+
+fn load_file(file: RegularFile, bytes: u64, name: &str) -> Result<&'static mut [u8], Failure> {
+    println!("load {name}, {} KB", bytes.div_ceil(1024));
+    load(bytes, |memory| read_file(file, name, memory))
 }
 
 fn open_folder(mode: FileMode) -> Option<Directory> {

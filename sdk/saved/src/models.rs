@@ -13,6 +13,11 @@ pub const CHOICE: &str = "model";
 pub const MAX_MODELS: u8 = 8;
 const FILE: &str = "storage.file.";
 
+/// Name of the boot module with the chosen model, whatever file it comes from.
+pub const CHOSEN_MODULE: &str = "CHOSEN.GGU";
+/// The firmware keeps a little of the memory for itself.
+const KEPT_MIB: u64 = 256;
+
 /// Only a file that is complete and checked has a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelFile {
@@ -41,6 +46,11 @@ impl ModelFile {
             format!("{FILE}{slot}"),
             format!("{id} {bytes} {memory_mib}"),
         )
+    }
+
+    /// Whether a PC with so many bytes of memory can run it.
+    pub fn fits(&self, memory: u64) -> bool {
+        (memory >> 20) + KEPT_MIB >= self.memory_mib.into() && memory / 4 * 3 >= self.bytes.into()
     }
 
     /// `None` for other settings.
@@ -103,6 +113,23 @@ mod tests {
         ] {
             assert_eq!(ModelFile::read(name, value), None, "{name} {value}");
         }
+    }
+
+    #[test]
+    fn a_model_needs_enough_memory() {
+        let file = |bytes, memory_mib| ModelFile {
+            bytes,
+            memory_mib,
+            ..file()
+        };
+        let nearly_4_gib = (4 << 30) - (150 << 20);
+        assert!(file(2 << 30, 4096).fits(nearly_4_gib));
+        assert!(!file(2 << 30, 4352).fits(nearly_4_gib));
+        assert!(!file(2 << 30, u32::MAX).fits(nearly_4_gib));
+        // The record could be wrong.
+        assert!(!file(3 << 30, 1).fits(nearly_4_gib));
+        assert!(!file(1, 257).fits(0));
+        assert!(file(u32::MAX, u32::MAX).fits(u64::MAX));
     }
 
     #[test]

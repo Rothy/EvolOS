@@ -2,9 +2,11 @@
 with a keyboard, a mouse and a look at the screen."""
 
 import shutil
+import struct
 import sys
 import tempfile
 import time
+import zlib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -42,6 +44,8 @@ RAISED = b"\x18\x30\x2d"
 # In sdk/saved.
 SAVED = b"EvolOS saved 1\n"
 SAVED_BYTES = 1 << 20
+CHOICE = "model chosen-1.5\nstorage.file.1 chosen-1.5 {size} {memory}\n"
+CHOSEN = "chosen.gguf"
 REPORT = b"EvolOS hardware report 1\n"
 REPORT_BYTES = 32 << 10
 
@@ -468,6 +472,50 @@ def switch_to_us(person: Person) -> None:
     person.wait("the US layout", lambda now: now.header() != german.header())
 
 
+def saved_record(counter: int, settings: str) -> bytes:
+    content = settings.encode()
+    start = SAVED.ljust(16, b"\0") + bytes(16) + struct.pack("<QI", counter, len(content))
+    return start + struct.pack("<I", zlib.crc32(start + content)) + content
+
+
+def choose_model(folder: Path, model: Path) -> None:
+    folder.mkdir()
+    shutil.copyfile(model, folder / "MODEL1.GGU")
+    choice = CHOICE.format(size=model.stat().st_size, memory=1)
+    (folder / "SETTINGS.DAT").write_bytes(saved_record(1, choice).ljust(SAVED_BYTES, b"\0"))
+
+
+def change_choice(image: Path, counter: int, size: int, memory: int) -> None:
+    with image.open("r+b") as disk:
+        disk.seek(find_block(image.read_bytes(), SAVED))
+        disk.write(saved_record(counter, CHOICE.format(size=size, memory=memory)))
+
+
+def answer_as(guest: Guest, person: Person, log: int, answer: list[str]) -> None:
+    guest.expect("model ready", BOOT_TIMEOUT, log)
+    person.ask("Hello")
+    person.wait("the answer", lambda now: now.answer_lines() >= len(answer))
+    assert person.look().answer_lines() == len(answer)
+    guest.stop()
+
+
+def start_chosen_model(guest: Guest, person: Person, image: Path) -> None:
+    log = guest.expect("load chosen-1.5, ", BOOT_TIMEOUT)
+    answer_as(guest, person, log, REMOTE_LIST)
+    change_choice(image, counter=1 << 8, size=image.with_name(CHOSEN).stat().st_size, memory=1 << 20)
+
+
+def without_enough_memory(guest: Guest, person: Person, image: Path) -> None:
+    log = guest.expect("chosen-1.5 cannot run: memory", BOOT_TIMEOUT)
+    answer_as(guest, person, log, LIST)
+    change_choice(image, counter=1 << 16, size=1, memory=1)
+
+
+def without_chosen_file(guest: Guest, person: Person, image: Path) -> None:
+    log = guest.expect("chosen-1.5 cannot run: missing", BOOT_TIMEOUT)
+    answer_as(guest, person, log, LIST)
+
+
 # Several parts use the same stick one after another, and it keeps what they write.
 SCENES = [
     ("starts, types and shuts down without a model", without_model, None, ()),
@@ -499,6 +547,12 @@ SCENES = [
         "keeps settings through power cuts, damage and a stick that is pulled out",
         (set_settings, keep_settings, survive_faults),
         None,
+        (),
+    ),
+    (
+        "starts with the model a person chose, or says why it cannot",
+        (start_chosen_model, without_enough_memory, without_chosen_file),
+        {"answer": LIST},
         (),
     ),
     (
@@ -552,6 +606,12 @@ def run() -> None:
                 model = folder / "chain.nrm"
                 convert(folder / "chain.gguf", model)
             build_system(folder / "stick", model)
+            saved = folder / "stick" / "EVOLOS" / "SAVED"
+            shutil.rmtree(saved, ignore_errors=True)
+            if scene[0] is start_chosen_model:
+                write_gguf(folder / "chain.gguf", REMOTE_LIST)
+                convert(folder / "chain.gguf", folder / CHOSEN)
+                choose_model(saved, folder / CHOSEN)
             image = folder / "stick.img"
             write_image(folder / "stick", image)
             if isinstance(scene, tuple):

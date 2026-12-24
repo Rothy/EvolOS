@@ -6,4 +6,4 @@ provides = ["input"]
 [[match]]
 bus = "platform"
 id = "ps2"
-status = "tested"
+status = "untested"

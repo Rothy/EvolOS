@@ -1,81 +1,72 @@
 # EvolOS
 
-**A free operating system built around AI. Abilities instead of apps.**
+**The operating system that belongs to everyone. It has its own AI, is made for the PC you already have, and needs no cloud and no account.**
 
-> Open source freed the code. EvolOS wants to free you from the app.
-
-**Do you still need an app to read e-mail?** Most mails are really a slow chat or a task. So why not see them as a chat or a task, right where you talk and work?
-
-EvolOS questions the computer as we have always used it, and looks for better answers. E-mail is only the first question.
-
-[Full plan](docs/plan.md) · [How it works today](docs/architecture.md) · [Try it from a USB stick](docs/usb-stick.md) · [Contribute](CONTRIBUTING.md)
-
-> **Version 0.2** boots its own kernel into a chat with a language model that runs entirely on your PC. Every part has its own isolated cell: each driver, the window and the model. The first abilities come next.
+Plug in a USB stick, start the PC, chat. There is no Windows and no Linux underneath, but our own microkernel written in Rust. Every driver and even the AI runs isolated from the rest. On an office PC with a processor from 2017, which Windows 11 does not officially support, the AI answers at about 12 tokens per second, without any network.
 
 ![A chat in EvolOS. The panel on the right shows the cells and what the model cell may do](docs/images/chat.png)
 
-*Real screenshot of version 0.2 in QEMU.*
+*Real screenshot, taken in QEMU. The panel shows the only right the AI has: to read its own model file.*
 
-## The idea in 30 seconds
+[Try it](#try-it) · [Start from a USB stick](docs/usb-stick.md) · [How it works today](docs/architecture.md) · [Full plan](docs/plan.md) · [Contribute](CONTRIBUTING.md)
 
-This is where we are going.
+## 1. No more picking sides
 
-### 1. A computer that does what you need
+Windows, macOS or Linux? Today you pick a side, and your apps, your files and your habits are tied to it. EvolOS is not one more side. The goal is one system for everything you own: the PC that no longer gets updates, the phone, the Raspberry Pi.
 
-Today, a generic operating system starts generic apps. Both drag decades of legacy along, and you learn to work the way they do. That made sense while software was expensive to build. AI changes that.
+And nobody can take it away from you. The GPL keeps it free, and everyone who contributes keeps their rights. Not even the founder can close what others have built without their consent.
 
-So turn it around: say what you need, and EvolOS puts exactly that together from shared building blocks. Plug in a USB stick, try it, install it, chat.
+## 2. Say what you need, not which app
 
-![Three ships carry the same person with the same finished task. The tankers Windows and Linux are full of apps, updates, drivers, legacy code and edge cases. EvolOS is a small yacht with an AI on board](docs/images/ships.webp)
+Why does every app bring its own PDF reader? In EvolOS there should be one shared "Read PDF" that shows up in chat, mail and files. You say what you need, and the system should put it together from such abilities. Whoever improves one improves it for everybody.
 
-### 2. Abilities instead of apps
+![The goal: today every app contains its own PDF reader. In EvolOS, chat, mail and files share one ability called Read PDF](docs/images/abilities.svg)
 
-There should be one shared "Read PDF", not hundreds. It shows up wherever you need it, and everyone improves the same one. The implementation behind it stays replaceable. Games and special software can still be apps.
+## 3. An AI you do not have to trust
 
-![Today every app contains its own PDF reader. In EvolOS, chat, mail and files share one ability called Read PDF](docs/images/abilities.svg)
+Elsewhere, an AI often gets everything its user may do. In EvolOS **the AI proposes, and fixed rules decide.** The model on your PC sits in a cell of its own, with no way into the network or to your disks. It can ask to restart the PC, but that always needs your yes.
 
-### 3. Every task gets its own cell
+This is how everything should work here: each task starts with no rights and gets only what it needs, no matter whether a person, a program or an AI started it.
 
-Programs usually run with all the rights of their user. In EvolOS, every task starts with no rights and gets only what it needs, no matter whether a person, a program or an AI started it. An AI makes suggestions; fixed rules decide what is allowed.
+![The goal: the task Reply to Anna can only read mail from Anna and reply to Anna. Everything else is blocked](docs/images/cells.svg)
 
-![The task Reply to Anna can only read mail from Anna and reply to Anna. Everything else is blocked](docs/images/cells.svg)
+## The leap at a glance
 
-### 4. The hardware you already have
+| | Computers today | EvolOS |
+|---|---|---|
+| **Programs** | Hundreds of apps, each with its own version of everything | Shared abilities, put together for what you need |
+| **Rights** | A program may do almost anything you may do | Every part has its own short list of rights ✓ |
+| **When a driver crashes** | Often the whole computer stops | Its cell starts again, the rest goes on ✓ |
+| **AI** | A service of a company, added on top | Part of the system, on your PC, replaceable ✓ |
+| **A weak PC** | Slow, then waste | Uses the stronger AI of another computer at home ✓ |
+| **Your data** | Tied to a device or a vendor | Where you decide, reachable from all your devices |
+| **Who decides** | Mostly a few large companies | You, and everyone who takes part |
 
-EvolOS should run on as much hardware as possible: the PC that no longer gets a current Windows or macOS, a phone, a Raspberry Pi, even a microcontroller. A powerful workstation can be the AI node for all of them, or take over other heavy work.
+✓ [works today](#what-works-today), the rest is where we are going. [The plan](docs/plan.md) shows the way.
 
-### 5. Your data, your AI
-
-Your data belongs to you, not to a device or a vendor. Devices only keep an encrypted cache. The AI is a service you can swap: on the device, on a computer in your network, for example a Mistral server, or, if you approve, on the internet.
-
-![Devices keep an encrypted cache and connect to storage and an AI model chosen by the user](docs/images/data-and-ai.svg)
-
-- **XS, S, M, L or XL:** EvolOS picks the best model for your hardware, or you choose the size. Better models arrive without a system update.
-- **Yours to tune:** Experts set the model, quantization, runtime and endpoint by hand.
-- **Never in the way:** EvolOS works without an AI too.
+![The goal: devices keep an encrypted cache and connect to storage and an AI model chosen by the user](docs/images/data-and-ai.svg)
 
 ## What works today
 
 | | Status |
 |---|---|
 | Own Rust microkernel with isolated cells | Works on a real PC |
-| Drivers for screen, USB keyboard and mouse, each in its own cell | Works on a real PC, even when plugged in while running |
-| Driver for PS/2 keyboards | Works in QEMU |
 | Chat with an AI model on the device, without a network | Works on a real PC, about 12 tokens per second |
-| Ask the AI to change the keyboard layout or the address, restart or switch off | Works in QEMU |
-| A crashed cell starts again while the others go on | Works in QEMU |
+| Screen, and a USB driver for keyboard and mouse, each in its own cell | Works on a real PC, even when plugged in while running |
+| Network that finds its address, checks the internet connection and says what is wrong | Works on a real PC, faults tested in QEMU |
+| Driver for [25 Intel network cards](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |
+| Driver for NVMe disks: shows size and partitions, only reads | Works on a real PC with a Samsung disk (`144d:a804`) |
 | Settings that stay on the stick, even after a power cut | Works on a real PC, power cuts tested in QEMU |
 | List of your hardware and its drivers, in the chat and as a file on the stick | Works on a real PC |
-| Driver for NVMe disks: shows size and partitions, only reads | Works on a real PC with a Samsung disk (`144d:a804`) |
-| AI in sizes from XS to XL, chosen for your hardware | Planned |
-| Network that finds its address, checks the way into the internet and says what is wrong | Works on a real PC, faults tested in QEMU |
-| Driver for [25 network cards of Intel](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |
-| Stronger AI models in the home network, such as Ollama: found, approved by you, and the PC goes on alone without them | Works in QEMU, also with a real Ollama |
-| Shared abilities, stores and AI-assisted builder | Planned |
+| Stronger AI models in the home network, such as Ollama: found, approved by you, and the PC carries on without them | Found from a real PC, answers tested in QEMU, also with a real Ollama |
+| Ask the AI to change the keyboard layout or the address, restart or switch off | Works in QEMU |
+| A crashed cell starts again while the others go on | Works in QEMU |
+| Encrypted connection to GitHub, the first step to drivers from the internet | Works in QEMU with the real GitHub |
+| Driver for PS/2 keyboards | Works in QEMU |
 
 The real PCs are an HP and a Lenovo ThinkCentre M710q, both with an Intel Core i5-7400T and 8 GB of memory. They start from a USB stick, with Secure Boot off. [Tell us about yours](CONTRIBUTING.md#ideas-and-questions).
 
-Read the [full plan](docs/plan.md) for architecture, phases and open decisions.
+**Built to be doubted.** On every push, a hostile cell tries to break out, 450,000 random steps try to confuse the kernel, and a test uses EvolOS like a person while it crashes cells and cuts the power. The drivers for USB, disk and network are written from specifications, and every register constant [has a source](drivers/README.md). [How we test](docs/testing.md)
 
 ## Try it
 
@@ -92,10 +83,7 @@ The first command downloads the language model once (about 1.1 GB). The second b
 
 ## Free, and staying free
 
-- **The operating system** is licensed under the [GNU GPL v3 or later](LICENSE). Anyone may use, study, change and share it. Anyone who distributes a modified version must pass on the same freedoms.
-- **Things around it** may cost money, for example hosting, support or individual servers and abilities. They are optional, and EvolOS must work without them.
-
-Details: [LICENSING.md](LICENSING.md)
+The operating system is licensed under the [GNU GPL v3 or later](LICENSE): use it, study it, change it, share it, and pass on the same freedoms. Services around it, such as hosting or support, may cost money, but EvolOS must work without them. [Details](LICENSING.md)
 
 ## Where we need your thoughts
 

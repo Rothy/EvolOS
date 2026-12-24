@@ -21,4 +21,4 @@ Changes in EvolOS:
 
 Some of its tests need model files that are not part of this repository. They
 end early and count as passed. EvolOS tests the real model in
-`cells/model/src/engine.rs`.
+`services/model/src/engine.rs`.

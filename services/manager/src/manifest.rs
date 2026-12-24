@@ -2,7 +2,7 @@
 //! The drivers come from their `driver.toml`.
 
 use crate::pci::Device;
-use evolos_cell::api::Priority;
+use evolos_cell::api::{MAX_WAIT, Priority};
 use evolos_protocol::Service;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,6 +151,9 @@ impl Driver {
 const MIB: u64 = 1 << 20;
 
 include!(concat!(env!("OUT_DIR"), "/drivers.rs"));
+
+/// The manager waits for each cell and for its messages.
+const _: () = assert!(2 * CELLS.len() <= MAX_WAIT);
 
 pub const CELLS: &[Manifest] = &{
     let mut all = [SERVICES[0]; SERVICES.len() + DRIVERS.len()];

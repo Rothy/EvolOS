@@ -232,8 +232,8 @@ def crash_while_answering(guest: Guest, person: Person) -> None:
     person.choose_cell("model")
     person.ask("Never stop")
     person.wait("the start of an answer", lambda now: now.answer_lines() > 0)
-    guest.key("shift-tab")
-    guest.key("ret")
+    for key in ("shift-tab", "shift-tab", "ret"):  # Over "Show hardware" to "Restart".
+        guest.key(key)
     guest.expect("start model", REPLY_TIMEOUT, ready)
     ready = guest.expect("model ready", BOOT_TIMEOUT, ready)
     # An answer that never stops would not let the screen rest.

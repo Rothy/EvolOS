@@ -34,9 +34,6 @@ pub const STARTERS: [&str; 3] = [
 /// More would not fit into the memory of the model anyway.
 const MAX_LETTERS: usize = 6000;
 
-/// Setup only opens by itself while the PC is still starting.
-const START: Duration = Duration::from_secs(10);
-
 const CANNOT_SAVE: &str =
     "The stick does not take changes. Your settings last until you switch this PC off.";
 
@@ -141,8 +138,6 @@ pub struct App {
     pub setup: Setup,
     /// Setup had its chance to open by itself.
     was_welcomed: bool,
-    /// When this program began.
-    began: Option<Duration>,
     now: Duration,
 
     pub(crate) messages: Vec<Message>,
@@ -197,7 +192,6 @@ impl App {
             view: View::default(),
             setup: Setup::default(),
             was_welcomed: false,
-            began: None,
             now: Duration::ZERO,
             messages: Vec::new(),
             editor: Editor::new(MAX_LETTERS),
@@ -236,7 +230,6 @@ impl App {
 
     /// Has to come before `view`, with the steady clock.
     pub fn tick(&mut self, now: Duration) {
-        self.began.get_or_insert(now);
         self.now = now;
         self.setup.clock.tick(now);
     }
@@ -342,10 +335,7 @@ impl App {
             || self.question.is_some()
             || self.shown.is_some()
             || self.view != View::Chat;
-        let is_late = self
-            .began
-            .is_none_or(|began| self.now.saturating_sub(began) > START);
-        if !self.setup.is_finished && !was_restarted && !is_used && !is_late {
+        if !self.setup.is_finished && !was_restarted && !is_used {
             self.open(Section::Keyboard);
         }
     }
@@ -1720,7 +1710,7 @@ mod tests {
 
     #[test]
     fn setup_never_disturbs() {
-        let disturbed: [fn(&mut App); 6] = [
+        let disturbed: [fn(&mut App); 5] = [
             |app| {
                 app.settings(SettingsEvent::Value {
                     name: "setup".into(),
@@ -1731,7 +1721,6 @@ mod tests {
             |app| write(app, "h"),
             |app| write(app, "hello\n"),
             |app| click(app, Action::ToggleCells),
-            |app| app.tick(Duration::from_secs(60)),
             |app| {
                 let mut cell = cell("chat", "display");
                 cell.restarts = 1;
@@ -1746,8 +1735,11 @@ mod tests {
             assert_eq!(app.view, View::Chat, "{number}");
         }
         let mut app = started();
+        app.tick(Duration::ZERO);
+        app.tick(Duration::from_secs(60));
+        assert_eq!(app.view, View::Chat, "nobody knows the settings yet");
         app.settings(SettingsEvent::AllSent);
-        assert_eq!(app.view, View::Chat, "nobody knows how late it is");
+        assert!(is_open(&app, Section::Keyboard), "a slow stick");
     }
 
     #[test]

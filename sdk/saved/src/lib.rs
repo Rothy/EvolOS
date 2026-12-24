@@ -102,7 +102,7 @@ fn content_end(start: &[u8]) -> Option<usize> {
 }
 
 /// CRC-32 as in Ethernet and ZIP.
-fn checksum(parts: &[&[u8]]) -> u32 {
+pub fn checksum(parts: &[&[u8]]) -> u32 {
     const POLYNOMIAL: u32 = 0xEDB8_8320;
     let bytes = parts.iter().copied().flatten();
     !bytes.fold(u32::MAX, |sum, &byte| {

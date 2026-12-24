@@ -1,6 +1,6 @@
 # Start EvolOS from a USB stick
 
-Version 0.2 starts into a chat with a language model that runs on your PC. Your disks stay untouched. EvolOS keeps your settings on the stick, and the conversation ends when you switch off.
+Version 0.2 starts into a chat with a language model that runs on your PC. Nothing is written to the disks in your PC. EvolOS keeps your settings on the stick, and the conversation ends when you switch off.
 
 ## What you need
 
@@ -43,13 +43,13 @@ Loading the model can take a minute on a slow stick. Select **Shut down** at the
 
 ## See your hardware
 
-Type `show hardware`. EvolOS lists your devices and which of them have no driver yet. As soon as the view says so, the same list is on the stick:
+Type `show hardware`. EvolOS lists your devices, which of them have no driver yet, and your disks with their partitions. As soon as the view says so, the same list is on the stick:
 
 ```text
 EVOLOS\SAVED\HARDWARE.TXT
 ```
 
-Attach this file to an issue, and it helps us choose the next drivers. It contains no serial numbers.
+Attach this file to an issue, and it helps us choose the next drivers. It contains no serial numbers and no names you gave.
 
 ## If it does not work
 

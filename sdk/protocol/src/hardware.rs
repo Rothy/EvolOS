@@ -8,6 +8,8 @@ pub const MAX_PLACE: usize = 8;
 pub const MAX_CLASSES: usize = 8;
 /// In letters.
 pub const MAX_DEVICE_NAME: usize = 64;
+/// Longest text about a disk or a problem, in letters.
+pub const MAX_ABOUT: usize = 256;
 
 /// What a driver tells the manager about a device at its controller, whether
 /// it can use it or not.

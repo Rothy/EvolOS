@@ -33,6 +33,8 @@ pub enum BlockEvent {
         disk: u32,
         blocks: u64,
         name: String,
+        /// Every wish to write fails.
+        read_only: bool,
     },
     Gone {
         disk: u32,

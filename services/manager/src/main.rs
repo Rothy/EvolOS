@@ -32,6 +32,8 @@ use evolos_protocol::{
 evolos_cell::main!(main, heap: 1 << 20);
 
 const ENDPOINT: Rights = Rights::READ.union(Rights::WRITE);
+/// Drivers give up earlier. After this, the power goes in any case.
+const LONGEST_REST: Duration = Duration::from_secs(15);
 
 struct Ports(Handle);
 
@@ -61,6 +63,8 @@ struct Found {
     network_cards: Vec<NetworkCard>,
     /// All of them, with the name of their driver.
     devices: Vec<(pci::Device, Option<&'static str>)>,
+    /// Their drivers will not see them.
+    unusable: Vec<pci::Device>,
 }
 
 fn find_devices(pci: &mut impl Configuration) -> Found {
@@ -69,6 +73,7 @@ fn find_devices(pci: &mut impl Configuration) -> Found {
         resources,
         network_cards: cards,
         devices,
+        unusable,
     } = &mut found;
     for device in pci::devices(pci) {
         let driver = driver_for(&device);
@@ -91,7 +96,11 @@ fn find_devices(pci: &mut impl Configuration) -> Found {
         };
         match driver {
             Some((cell, Match::Virtio(_))) => {
-                for structure in pci::virtio(pci, &device).into_iter().flatten() {
+                let structures = pci::virtio(pci, &device);
+                if structures.is_none() {
+                    unusable.push(device);
+                }
+                for structure in structures.into_iter().flatten() {
                     let message = FromManager::Virtio {
                         part: structure.part,
                         offset: structure.offset,
@@ -106,6 +115,8 @@ fn find_devices(pci: &mut impl Configuration) -> Found {
                         device: device.device,
                     };
                     add(cell, message, registers);
+                } else {
+                    unusable.push(device);
                 }
             }
             None => {}
@@ -124,6 +135,8 @@ struct Cell {
     due: Option<Duration>,
     /// The user ended it, which is no crash.
     ended_by_request: bool,
+    /// Its devices need some time before the power goes.
+    needs_notice: bool,
     handle: Option<Handle>,
     link: Option<Link<FromManager, ToManager>>,
 }
@@ -139,6 +152,8 @@ struct Manager {
     network_cards: Vec<NetworkCard>,
     report: Hardware,
     cells: Vec<Cell>,
+    /// What to do, at this time at the latest.
+    switching_off: Option<(PowerAction, Duration)>,
 }
 
 fn main() {
@@ -156,6 +171,13 @@ fn main() {
         .map(|ports| find_devices(&mut Ports(ports)))
         .unwrap_or_default();
 
+    let mut report = Hardware::new(found.devices, now());
+    for pci::Device { vendor, device, .. } in found.unusable {
+        let problem = format!("Device {vendor:04x}:{device:04x}: has no usable registers");
+        log!("{problem}");
+        report.problem(CELLS.len(), &problem, now());
+    }
+
     let mut manager = Manager {
         spawner: Handle::given(first::SPAWNER),
         hardware,
@@ -165,7 +187,8 @@ fn main() {
         modules,
         resources: found.resources,
         network_cards: found.network_cards,
-        report: Hardware::new(found.devices, now()),
+        report,
+        switching_off: None,
         cells: CELLS
             .iter()
             .map(|_| Cell {
@@ -175,6 +198,7 @@ fn main() {
                 requests: Policy::REQUESTS,
                 due: Some(Duration::ZERO),
                 ended_by_request: false,
+                needs_notice: false,
                 handle: None,
                 link: None,
             })
@@ -182,6 +206,7 @@ fn main() {
     };
     loop {
         manager.start_due_cells();
+        manager.switch_off_if_ready();
         manager.sleep();
         for index in 0..CELLS.len() {
             manager.serve(index);
@@ -198,8 +223,11 @@ impl Manager {
             handles.extend(cell.handle.as_ref());
             handles.extend(cell.link.as_ref().map(Link::handle));
         }
+        let is_on = self.switching_off.is_none();
         let due = self.cells.iter().filter_map(|cell| cell.due);
-        let due = due.chain(self.report.due()).min();
+        let due = due.filter(|_| is_on);
+        let switching_off = self.switching_off.map(|(_, end)| end);
+        let due = due.chain(self.report.due()).chain(switching_off).min();
         let behind = self
             .cells
             .iter()
@@ -216,6 +244,9 @@ impl Manager {
     }
 
     fn start_due_cells(&mut self) {
+        if self.switching_off.is_some() {
+            return;
+        }
         let time = now();
         for index in 0..CELLS.len() {
             if self.cells[index].due.is_some_and(|due| due <= time) {
@@ -447,8 +478,14 @@ impl Manager {
             };
             let grants = CELLS[index].grants;
             let is_allowed = match request {
-                ToManager::Attached(_) | ToManager::Detached { .. } => {
+                ToManager::Attached(_)
+                | ToManager::Detached { .. }
+                | ToManager::Problem(_)
+                | ToManager::NeedsNotice => {
                     grants.iter().any(|grant| matches!(grant, Grant::Device(_)))
+                }
+                ToManager::Disk { .. } | ToManager::DiskGone { .. } => {
+                    grants.contains(&Grant::SavedFiles)
                 }
                 _ => grants.contains(&Grant::Control),
             };
@@ -459,6 +496,19 @@ impl Manager {
             match request {
                 ToManager::Attached(device) => self.report.attached(index, device, now()),
                 ToManager::Detached { place } => self.report.detached(index, place, now()),
+                ToManager::Problem(problem) => self.report.problem(index, &problem, now()),
+                ToManager::Disk {
+                    number,
+                    name,
+                    about,
+                } => self.report.disk(index, number, &name, &about, now()),
+                ToManager::DiskGone { number } => self.report.disk_gone(index, number, now()),
+                ToManager::NeedsNotice => {
+                    self.cells[index].needs_notice = true;
+                    if self.switching_off.is_some() {
+                        let _ = self.tell(index, FromManager::SwitchOff);
+                    }
+                }
                 ToManager::ShutDown => self.switch_off(PowerAction::Shutdown),
                 ToManager::Restart => self.switch_off(PowerAction::Reboot),
                 ToManager::EndCell(target) => {
@@ -479,7 +529,25 @@ impl Manager {
         }
     }
 
-    fn switch_off(&self, action: PowerAction) {
+    fn switch_off(&mut self, action: PowerAction) {
+        if self.switching_off.is_some() {
+            return;
+        }
+        self.switching_off = Some((action, now() + LONGEST_REST));
+        for index in 0..CELLS.len() {
+            if self.cells[index].needs_notice {
+                let _ = self.tell(index, FromManager::SwitchOff);
+            }
+        }
+    }
+
+    fn switch_off_if_ready(&mut self) {
+        let mut cells = self.cells.iter();
+        let is_busy = cells.any(|cell| cell.needs_notice && cell.handle.is_some());
+        let is_ready = |end| !is_busy || now() >= end;
+        let Some((action, _)) = self.switching_off.take_if(|(_, end)| is_ready(*end)) else {
+            return;
+        };
         if let Err(error) = self.power.power(action) {
             log!("cannot switch off: {error:?}");
         }
@@ -495,6 +563,7 @@ impl Manager {
         };
         cell.handle = None;
         cell.link = None;
+        cell.needs_notice = false;
         self.report.forget(index, now());
         if core::mem::take(&mut cell.ended_by_request) {
             cell.restarts += 1;

@@ -1,10 +1,13 @@
-//! Keeps settings on the stick from which EvolOS started.
+//! Keeps settings on the stick from which EvolOS started and looks what is on
+//! all disks.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 
 pub mod fat;
 mod file;
+pub mod numbers;
+mod partitions;
 mod report;
 
 use alloc::{
@@ -15,8 +18,8 @@ use alloc::{
 };
 use core::time::Duration;
 use evolos_protocol::{
-    BlockEvent, MAX_SETTING_NAME, MAX_SETTING_VALUE, SavedFiles, Saving, SettingsEvent,
-    SettingsRequest,
+    BlockEvent, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE, SavedFiles, Saving,
+    SettingsEvent, SettingsRequest, ToManager,
 };
 
 use fat::Disk;
@@ -62,6 +65,7 @@ impl Attempt {
     }
 }
 
+#[derive(Clone, Copy)]
 struct Waiting {
     disk: u32,
     blocks: u64,
@@ -103,6 +107,10 @@ pub struct Storage {
     files: Option<Option<SavedFiles>>,
     /// Not looked at yet.
     disks: Vec<Waiting>,
+    /// Not described yet, with their names.
+    unknown: Vec<(String, Waiting)>,
+    /// For the manager.
+    found: Vec<ToManager>,
     open: Option<OpenFile>,
     settings: BTreeMap<String, String>,
     /// Set before the stick was read, so they count more.
@@ -126,6 +134,11 @@ pub struct Storage {
 impl Storage {
     pub fn take_events(&mut self) -> Vec<SettingsEvent> {
         core::mem::take(&mut self.events)
+    }
+
+    /// What is on the disks.
+    pub fn take_found(&mut self) -> Vec<ToManager> {
+        core::mem::take(&mut self.found)
     }
 
     /// Lines for the log.
@@ -153,24 +166,32 @@ impl Storage {
 
     pub fn disk(&mut self, event: BlockEvent) {
         match event {
-            BlockEvent::Disk { disk, blocks, .. } if self.disks.len() < MAX_DISKS => {
-                self.disks.push(Waiting {
+            BlockEvent::Disk {
+                disk,
+                blocks,
+                name,
+                read_only,
+            } if self.unknown.len() < MAX_DISKS => {
+                let waiting = Waiting {
                     disk,
                     blocks,
                     attempt: Attempt::default(),
-                });
+                };
+                let name = name.chars().take(MAX_DEVICE_NAME).collect();
+                self.unknown.push((name, waiting));
+                // It could be a copy of the stick.
+                if !read_only {
+                    self.disks.push(waiting);
+                }
             }
             BlockEvent::Gone { disk } => {
                 self.disks.retain(|waiting| waiting.disk != disk);
+                self.unknown.retain(|(_, waiting)| waiting.disk != disk);
                 self.open.take_if(|open| open.disk == disk);
+                self.found.push(ToManager::DiskGone { number: disk });
             }
             _ => {}
         }
-    }
-
-    pub fn disks_lost(&mut self) {
-        self.disks.clear();
-        self.open = None;
     }
 
     pub fn user_connected(&mut self) {
@@ -234,6 +255,31 @@ impl Storage {
         }
     }
 
+    /// Looks what is on one new disk. Settings are more urgent and come between.
+    pub fn look_around(&mut self, disks: &mut impl Disks, now: Duration) {
+        let mut unknown = self.unknown.iter();
+        let Some(due) = unknown.position(|(_, waiting)| waiting.attempt.due <= now) else {
+            return;
+        };
+        let (name, waiting) = self.unknown.remove(due);
+        let Waiting { disk, blocks, .. } = waiting;
+        let about = partitions::describe(&mut disks.disk(disk, blocks), blocks);
+        if about.is_none()
+            && let Some(attempt) = waiting.attempt.next(now)
+        {
+            self.unknown.push((name, Waiting { attempt, ..waiting }));
+            return;
+        }
+        let fails = || format!("{}, cannot be read", partitions::size(blocks));
+        let about = about.unwrap_or_else(fails);
+        self.note(format!("disk {disk}: {about}"));
+        self.found.push(ToManager::Disk {
+            number: disk,
+            name,
+            about,
+        });
+    }
+
     pub fn deadline(&self) -> Option<Duration> {
         let since = self.unsaved_since;
         let (settings, other) = match &self.open {
@@ -253,7 +299,8 @@ impl Storage {
             ),
         };
         let other = other.map(|attempt| attempt.due);
-        settings.into_iter().chain(other).min()
+        let unknown = self.unknown.iter().map(|(_, waiting)| waiting.attempt.due);
+        settings.into_iter().chain(other).chain(unknown).min()
     }
 
     fn open(&mut self, disks: &mut impl Disks, files: SavedFiles, waiting: Waiting, now: Duration) {
@@ -404,6 +451,7 @@ mod tests {
     use crate::{
         fat::tests::{START, Stick},
         file::tests::{ID, new_stick},
+        partitions::tests::with_mbr,
         report::tests::{add_file, content as report_on},
     };
     use evolos_saved::{MAX_CONTENT, REPORT_HEADER, fill_report};
@@ -456,15 +504,22 @@ mod tests {
             disk,
             blocks: 1 << 30,
             name: "stick".into(),
+            read_only: false,
         }
     }
 
-    fn started(shelf: &mut Shelf, disk: u32) -> Storage {
+    fn opened(shelf: &mut Shelf, disk: u32) -> Storage {
         let mut storage = Storage::default();
         storage.user_connected();
         storage.files(Some(FILES));
         storage.disk(plugged(disk));
         storage.work(shelf, Duration::ZERO);
+        storage
+    }
+
+    fn started(shelf: &mut Shelf, disk: u32) -> Storage {
+        let mut storage = opened(shelf, disk);
+        storage.look_around(shelf, Duration::ZERO);
         storage
     }
 
@@ -476,11 +531,12 @@ mod tests {
         let mut time = Duration::ZERO;
         for _ in 0..100 {
             storage.work(shelf, time);
+            storage.look_around(shelf, time);
             let Some(due) = storage.deadline() else {
                 return time;
             };
-            assert!(due > time, "it would never sleep");
-            time = due;
+            assert!(due > time || !storage.unknown.is_empty(), "it never sleeps");
+            time = time.max(due);
         }
         panic!("it never ends");
     }
@@ -550,6 +606,7 @@ mod tests {
         storage.request(set("a", "1"), Duration::ZERO);
         storage.work(&mut shelf, LATER);
         assert_eq!(storage.take_events(), []);
+        storage.look_around(&mut shelf, LATER);
         assert_eq!(storage.deadline(), Some(PATIENCE));
         storage.work(&mut shelf, PATIENCE);
         assert_eq!(
@@ -564,6 +621,33 @@ mod tests {
         storage.work(&mut shelf, PATIENCE);
         assert_eq!(storage.take_events(), [DONE]);
         assert_eq!(shelf.0[&3].writes, 1);
+    }
+
+    #[test]
+    fn a_copy_of_the_stick_that_cannot_be_written_is_only_described() {
+        let mut shelf = Shelf([(1, new_stick())].into());
+        let mut storage = started(&mut shelf, 1);
+        storage.request(set("a", "old"), Duration::ZERO);
+        storage.work(&mut shelf, LATER);
+        let copy = shelf.0[&1].clone();
+        shelf.0.insert(2, copy);
+        storage.request(set("a", "new"), LATER);
+        storage.work(&mut shelf, 2 * LATER);
+
+        let mut storage = Storage::default();
+        storage.files(Some(FILES));
+        storage.disk(BlockEvent::Disk {
+            disk: 2,
+            blocks: 1 << 30,
+            name: "copy".into(),
+            read_only: true,
+        });
+        work_on(&mut storage, &mut shelf);
+        assert_eq!(storage.take_events(), []);
+        assert_eq!(storage.take_found().len(), 1);
+        storage.disk(plugged(1));
+        work_on(&mut storage, &mut shelf);
+        assert_eq!(storage.take_events(), [value("a", "new")]);
     }
 
     #[test]
@@ -600,7 +684,7 @@ mod tests {
         let mut reads = 0;
         loop {
             shelf.0.get_mut(&1).unwrap().fails_after = Some(reads);
-            let mut storage = started(&mut shelf, 1);
+            let mut storage = opened(&mut shelf, 1);
             if shelf.0.get_mut(&1).unwrap().fails_after.take().is_some() {
                 break;
             }
@@ -658,6 +742,7 @@ mod tests {
         for _ in 0..3 {
             storage.work(&mut shelf, Duration::ZERO);
         }
+        storage.look_around(&mut shelf, Duration::ZERO);
         assert_eq!(report_on(&shelf.0[&1]), fill_report(&report(1)).unwrap());
         assert_eq!((shelf.0[&1].writes, storage.deadline()), (1, None));
         let is_saved = |is_saved| [SettingsEvent::ReportSaved(is_saved)];
@@ -667,7 +752,8 @@ mod tests {
         assert_eq!(storage.take_events(), is_saved(true));
 
         for (disk, expected) in [(2, false), (3, true)] {
-            storage.disks_lost();
+            storage.disk(BlockEvent::Gone { disk: 1 });
+            storage.disk(BlockEvent::Gone { disk: 2 });
             storage.disk(plugged(disk));
             work_on(&mut storage, &mut shelf);
             assert_eq!(storage.take_events(), is_saved(expected));
@@ -684,6 +770,38 @@ mod tests {
         storage.request(set("a", "1"), Duration::ZERO);
         storage.work(&mut shelf, LATER);
         assert_eq!(storage.take_events(), [DONE], "settings still work");
+    }
+
+    #[test]
+    fn the_manager_hears_what_is_on_the_disks() {
+        let mut shelf = Shelf([(1, new_stick()), (2, with_mbr(&[(0x83, 1, 9)]))].into());
+        let mut storage = started(&mut shelf, 1);
+        let found = |number, about: &str| ToManager::Disk {
+            number,
+            name: "stick".into(),
+            about: about.into(),
+        };
+        let first = found(1, "550 GB, no partition table");
+        assert_eq!(storage.take_found(), [first]);
+        shelf.0.get_mut(&2).unwrap().fails_after = Some(2);
+        storage.disk(plugged(2));
+        assert_eq!(work_on(&mut storage, &mut shelf), PAUSE);
+        let second = found(2, "550 GB, MBR, Linux 1 MB");
+        assert_eq!(storage.take_found(), [second]);
+
+        for number in [3, 4] {
+            shelf.0.insert(number, Stick::default());
+            storage.disk(plugged(number));
+        }
+        storage.disk(BlockEvent::Gone { disk: 3 });
+        for _ in 0..TRIES {
+            shelf.0.get_mut(&4).unwrap().fails_after = Some(0);
+            let due = storage.deadline().unwrap();
+            storage.look_around(&mut shelf, due);
+        }
+        let gone = ToManager::DiskGone { number: 3 };
+        let broken = found(4, "550 GB, cannot be read");
+        assert_eq!(storage.take_found(), [gone, broken]);
     }
 
     #[test]

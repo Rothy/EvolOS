@@ -22,7 +22,9 @@ use serde::{Deserialize, Serialize};
 pub use blocks::{BLOCK, BlockEvent, BlockRequest};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
 pub use frames::{FrameJoin, split_frame};
-pub use hardware::{MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, TextJoin, UsbDevice, maker};
+pub use hardware::{
+    MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, TextJoin, UsbDevice, maker,
+};
 pub use link::{Link, ROUND};
 pub use models::{
     ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
@@ -115,6 +117,9 @@ pub enum FromManager {
     },
     /// All network cards in this PC.
     NetworkCards(Vec<NetworkCard>),
+    /// The PC is about to lose its power. Goes to the cells that asked for it
+    /// with [`ToManager::NeedsNotice`]. They bring their devices to rest and end.
+    SwitchOff,
     /// The place of the saved files, `None` if there is none.
     SavedFiles(Option<SavedFiles>),
     /// A part of the report about all devices. A new report replaces the old
@@ -163,6 +168,20 @@ pub enum ToManager {
     Attached(UsbDevice),
     Detached {
         place: Vec<u8>,
+    },
+    /// A device this driver is for does not work. Names it and the reason.
+    Problem(String),
+    /// The power should stay on until this cell got [`FromManager::SwitchOff`]
+    /// and ended.
+    NeedsNotice,
+    /// What the storage found on a disk. Replaces what it said before.
+    Disk {
+        number: u32,
+        name: String,
+        about: String,
+    },
+    DiskGone {
+        number: u32,
     },
 }
 
@@ -599,6 +618,12 @@ mod tests {
             used_as: "😀".repeat(MAX_DEVICE_NAME),
         });
         assert!(link::encode(&device).len() <= MAX_MESSAGE);
+        let disk = ToManager::Disk {
+            number: u32::MAX,
+            name: "€".repeat(MAX_DEVICE_NAME),
+            about: "€".repeat(MAX_ABOUT),
+        };
+        assert!(link::encode(&disk).len() <= MAX_MESSAGE);
     }
 
     #[test]

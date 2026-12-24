@@ -63,14 +63,15 @@ Your data belongs to you, not to a device or a vendor. Devices only keep an encr
 | Ask the AI to change the keyboard layout or the address, restart or switch off | Works in QEMU |
 | A crashed cell starts again while the others go on | Works in QEMU |
 | Settings that stay on the stick, even after a power cut | Works in QEMU |
-| List of your hardware and its drivers, in the chat and as a file on the stick | Works in QEMU |
+| List of your hardware and its drivers, in the chat and as a file on the stick | Works on a real PC |
+| Driver for NVMe disks: shows size and partitions, only reads | Works in QEMU |
 | AI in sizes from XS to XL, chosen for your hardware | Planned |
 | Network that finds its address, checks the way into the internet and says what is wrong | Works on a real PC, faults tested in QEMU |
 | Driver for [25 network cards of Intel](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |
 | Stronger AI models in the home network, such as Ollama: found, approved by you, and the PC goes on alone without them | Works in QEMU, also with a real Ollama |
 | Shared abilities, stores and AI-assisted builder | Planned |
 
-The real PC is an HP with an Intel Core i5-7400T and 8 GB of memory. It starts from a USB stick, with Secure Boot off. [Tell us about yours](CONTRIBUTING.md#ideas-and-questions).
+The real PCs are an HP and a Lenovo ThinkCentre M710q, both with an Intel Core i5-7400T and 8 GB of memory. They start from a USB stick, with Secure Boot off. [Tell us about yours](CONTRIBUTING.md#ideas-and-questions).
 
 Read the [full plan](docs/plan.md) for architecture, phases and open decisions.
 
@@ -85,7 +86,7 @@ python tools/run.py
 
 The first command downloads the language model once (about 1.1 GB). The second builds EvolOS and opens it in a window. Open **EvolOS** at the top left and crash a cell to see what happens.
 
-[Test EvolOS locally](docs/testing.md) explains more. To use a real USB stick, follow the [guide](docs/usb-stick.md). EvolOS does not write to your disks. The build uses a target with Linux in its name, but only for the file format. There is no Linux in EvolOS.
+[Test EvolOS locally](docs/testing.md) explains more. To use a real USB stick, follow the [guide](docs/usb-stick.md). EvolOS does not write to the disks in your PC. The build uses a target with Linux in its name, but only for the file format. There is no Linux in EvolOS.
 
 ## Free, and staying free
 

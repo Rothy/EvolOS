@@ -187,12 +187,12 @@ fn short_name(name: &str) -> Option<[u8; 11]> {
     Some(short)
 }
 
-fn word(data: &[u8], place: usize) -> Option<u16> {
+pub(crate) fn word(data: &[u8], place: usize) -> Option<u16> {
     let bytes = data.get(place..place + 2)?;
     Some(u16::from_le_bytes(bytes.try_into().ok()?))
 }
 
-fn long(data: &[u8], place: usize) -> Option<u32> {
+pub(crate) fn long(data: &[u8], place: usize) -> Option<u32> {
     let bytes = data.get(place..place + 4)?;
     Some(u32::from_le_bytes(bytes.try_into().ok()?))
 }

@@ -55,7 +55,12 @@ impl Links {
                     self.storage = Some(Link::new(channel));
                     self.connection += 1;
                     for (disk, (blocks, name)) in self.disks.clone() {
-                        self.tell(&BlockEvent::Disk { disk, blocks, name });
+                        self.tell(&BlockEvent::Disk {
+                            disk,
+                            blocks,
+                            name,
+                            read_only: false,
+                        });
                     }
                 }
                 other => return Some(other),
@@ -91,7 +96,12 @@ impl Links {
         self.last_disk += 1;
         let disk = self.last_disk;
         self.disks.insert(disk, (blocks, name.clone()));
-        self.tell(&BlockEvent::Disk { disk, blocks, name });
+        self.tell(&BlockEvent::Disk {
+            disk,
+            blocks,
+            name,
+            read_only: false,
+        });
         disk
     }
 

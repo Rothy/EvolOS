@@ -1,0 +1,9 @@
+name = "nvme"
+memory_mib = 8
+rights = ["device", "device-memory"]
+provides = ["blocks"]
+
+[[match]]
+bus = "pci"
+class = "010802"
+status = "untested"

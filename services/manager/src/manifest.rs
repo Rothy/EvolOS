@@ -34,7 +34,7 @@ impl Grant {
             Grant::Dma => "device memory (can reach all memory, no IOMMU yet)",
             Grant::ModelFile => "read the model file",
             Grant::NetworkCards => "see the list of network cards",
-            Grant::SavedFiles => "save on the stick (can reach all USB disks)",
+            Grant::SavedFiles => "save on the stick (can reach all disks)",
             Grant::Hardware => "see the list of devices",
             Grant::Overview => "see the list of cells",
             Grant::Control => "ask to end cells and to switch off",
@@ -61,6 +61,7 @@ impl Match {
     const fn description(self) -> &'static str {
         match self {
             Match::PciClass(0x0C_0330) => "USB controllers",
+            Match::PciClass(0x01_0802) => "NVMe disks",
             Match::PciClass(_) => "devices of one class",
             Match::Virtio(1) => "virtual network card",
             Match::Virtio(_) => "virtual device",
@@ -348,7 +349,7 @@ mod tests {
 
     #[test]
     fn dangerous_rights_stay_where_they_belong() {
-        assert_eq!(holders(Grant::Dma), ["e1000e", "virtnet", "usb"]);
+        assert_eq!(holders(Grant::Dma), ["nvme", "e1000e", "virtnet", "usb"]);
         assert_eq!(
             holders_of(|grant| matches!(grant, Grant::Device(_))),
             drivers()
@@ -384,7 +385,11 @@ mod tests {
         assert_eq!(holders(Grant::SavedFiles), ["storage"]);
         let storage = CELLS.iter().find(|cell| cell.name == "storage").unwrap();
         assert_eq!(storage.grants, [Grant::SavedFiles, Grant::Hardware]);
-        assert_eq!(neighbours("storage").collect::<Vec<_>>(), ["chat", "usb"]);
+        assert_eq!(
+            neighbours("storage").collect::<Vec<_>>(),
+            ["chat", "nvme", "usb"]
+        );
+        assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
         assert_eq!(
             neighbours("usb").collect::<Vec<_>>(),
             ["display", "storage"]
@@ -416,6 +421,9 @@ mod tests {
             name_of_driver(device(0x1AF4, 0x1041, 0x02_0000)),
             Some("virtnet")
         );
+        let disk = device(0x144D, 0xA804, 0x01_0802);
+        assert_eq!(name_of_driver(disk), Some("nvme"));
+        assert_eq!(name_of_driver(device(0x8086, 0xA282, 0x01_0601)), None);
         for id in [0x10D3, 0x15B8, 0x15BE] {
             assert_eq!(
                 name_of_driver(device(0x8086, id, 0x02_0000)),
@@ -435,7 +443,7 @@ mod tests {
             .filter(|cell| !cell.is_needed(false))
             .map(|cell| cell.name)
             .collect();
-        assert_eq!(unneeded, ["e1000e", "virtnet", "usb"]);
+        assert_eq!(unneeded, ["nvme", "e1000e", "virtnet", "usb"]);
         assert!(CELLS.iter().all(|cell| cell.is_needed(true)));
     }
 

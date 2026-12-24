@@ -10,7 +10,7 @@ drivers/<function>/<driver or chip family>/
   SOURCES.md      the documents the driver was written from
 ```
 
-Functions are `input`, `net` and `usb` today. Others such as `disk`, `graphics` and `audio` start with their first driver. Vendor and device ids are data and not folders, see [ADR 0005](../docs/adr/0005-folders-by-function.md).
+Functions are `disk`, `input`, `net` and `usb` today. Others such as `graphics` and `audio` start with their first driver. Vendor and device ids are data and not folders, see [ADR 0005](../docs/adr/0005-folders-by-function.md).
 
 ## Add a driver
 

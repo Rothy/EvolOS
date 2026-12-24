@@ -3,13 +3,15 @@
 //! People may publish it, so it holds no serial numbers.
 
 use alloc::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     format,
     string::{String, ToString},
     vec::Vec,
 };
 use core::time::Duration;
-use evolos_protocol::{Computer, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, UsbDevice, maker};
+use evolos_protocol::{
+    Computer, MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, UsbDevice, maker,
+};
 use evolos_saved::{REPORT_BYTES, REPORT_HEADER};
 
 use crate::pci::Device;
@@ -18,6 +20,8 @@ use crate::pci::Device;
 const DELAY: Duration = Duration::from_secs(3);
 /// More than anybody plugs in.
 const MAX_USB: usize = 64;
+const MAX_DISKS: usize = 32;
+const MAX_PROBLEMS: usize = 8;
 const CUT: &str = "More devices: not shown\n";
 
 pub struct Hardware {
@@ -25,6 +29,10 @@ pub struct Hardware {
     pci: Vec<(Device, Option<&'static str>)>,
     /// By the cell that reported them and their place.
     usb: BTreeMap<(usize, Vec<u8>), UsbDevice>,
+    /// Lines by the cell that reported them and its number for the disk.
+    disks: BTreeMap<(usize, u32), String>,
+    /// With the cells that reported them.
+    problems: BTreeSet<(usize, String)>,
     due: Option<Duration>,
     text: Option<String>,
 }
@@ -34,6 +42,8 @@ impl Hardware {
         Hardware {
             pci,
             usb: BTreeMap::new(),
+            disks: BTreeMap::new(),
+            problems: BTreeSet::new(),
             due: Some(now + DELAY),
             text: None,
         }
@@ -47,9 +57,7 @@ impl Hardware {
         }
         device.classes.truncate(MAX_CLASSES);
         for text in [&mut device.name, &mut device.used_as] {
-            let printable = text.chars().filter(|letter| !letter.is_control());
-            let cut: String = printable.take(MAX_DEVICE_NAME).collect();
-            *text = cut.trim().to_string();
+            *text = clean(text, MAX_DEVICE_NAME);
         }
         self.usb.insert(key, device);
         self.changed(now);
@@ -61,11 +69,42 @@ impl Hardware {
         }
     }
 
+    pub fn disk(&mut self, cell: usize, number: u32, name: &str, about: &str, now: Duration) {
+        let key = (cell, number);
+        if !self.disks.contains_key(&key) && self.disks.len() == MAX_DISKS {
+            return;
+        }
+        let mut name = clean(name, MAX_DEVICE_NAME);
+        if name.is_empty() {
+            name = "Disk".into();
+        }
+        let line = format!("{name}: {}", clean(about, MAX_ABOUT));
+        self.disks.insert(key, line);
+        self.changed(now);
+    }
+
+    pub fn disk_gone(&mut self, cell: usize, number: u32, now: Duration) {
+        if self.disks.remove(&(cell, number)).is_some() {
+            self.changed(now);
+        }
+    }
+
+    pub fn problem(&mut self, cell: usize, problem: &str, now: Duration) {
+        let problem = (cell, clean(problem, MAX_ABOUT));
+        if self.problems.len() < MAX_PROBLEMS && self.problems.insert(problem) {
+            self.changed(now);
+        }
+    }
+
     /// The cell ended, so nobody would say when its devices go.
     pub fn forget(&mut self, cell: usize, now: Duration) {
-        let before = self.usb.len();
+        let known =
+            |hardware: &Self| hardware.usb.len() + hardware.disks.len() + hardware.problems.len();
+        let before = known(self);
         self.usb.retain(|(owner, _), _| *owner != cell);
-        if self.usb.len() != before {
+        self.disks.retain(|(owner, _), _| *owner != cell);
+        self.problems.retain(|(owner, _)| *owner != cell);
+        if known(self) != before {
             self.changed(now);
         }
     }
@@ -96,23 +135,31 @@ impl Hardware {
     }
 
     fn write(&self, about: &About) -> String {
-        let mut sections = [
-            ("No driver yet", Vec::new()),
-            ("With a driver", Vec::new()),
-            ("Needs no driver", Vec::new()),
-        ];
+        let (mut missing, mut driven, mut unneeded) = (Vec::new(), Vec::new(), Vec::new());
         for (device, driver) in &self.pci {
-            let (section, end) = match driver {
-                Some(driver) => (1, format!(", driver {driver}")),
-                None if needs_driver(device.class) => (0, String::new()),
-                None => (2, String::new()),
-            };
-            sections[section].1.push(pci_line(device) + &end);
+            let line = pci_line(device);
+            match driver {
+                Some(driver) => driven.push(format!("{line}, driver {driver}")),
+                None if needs_driver(device.class) => missing.push(line),
+                None => unneeded.push(line),
+            }
         }
         for device in self.usb.values() {
-            let section = usize::from(!device.used_as.is_empty());
-            sections[section].1.push(usb_line(device));
+            let is_used = !device.used_as.is_empty();
+            let lines = if is_used { &mut driven } else { &mut missing };
+            lines.push(usb_line(device));
         }
+        // Their numbers depend on which one was faster.
+        let mut disks: Vec<_> = self.disks.values().cloned().collect();
+        disks.sort();
+        let problems = self.problems.iter().map(|(_, problem)| problem.clone());
+        let sections = [
+            ("Problems", problems.collect()),
+            ("No driver yet", missing),
+            ("Disks", disks),
+            ("With a driver", driven),
+            ("Needs no driver", unneeded),
+        ];
 
         let mut text = format!("{REPORT_HEADER}\nThis PC\n{}", about.lines());
         for (heading, lines) in sections {
@@ -130,6 +177,12 @@ impl Hardware {
         }
         text
     }
+}
+
+fn clean(text: &str, letters: usize) -> String {
+    let printable = text.chars().filter(|letter| !letter.is_control());
+    let cut: String = printable.take(letters).collect();
+    cut.trim().to_string()
 }
 
 /// Facts for the first section.
@@ -361,6 +414,45 @@ mod tests {
     }
 
     #[test]
+    fn disks_and_problems_are_shown() {
+        let sound = device(0, 0x04_0300);
+        let mut hardware = Hardware::new(vec![(sound, None)], Duration::ZERO);
+        hardware.disk(5, 1, "Stick", "16 GB, MBR, FAT32 16 GB", Duration::ZERO);
+        hardware.disk(
+            5,
+            2,
+            "Fast\n SSD ",
+            "250 GB, GPT, EFI 105 MB\n",
+            Duration::ZERO,
+        );
+        hardware.disk(5, 3, " ", "1 GB, no partition table", Duration::ZERO);
+        hardware.disk(5, 4, "Old", "1 GB", Duration::ZERO);
+        hardware.disk_gone(5, 4, Duration::ZERO);
+        for _ in 0..2 {
+            hardware.problem(6, "NVMe disk 1: does not\n start", Duration::ZERO);
+        }
+        let text = report(&mut hardware, LATER).unwrap();
+        let expected = "\nProblems\nNVMe disk 1: does not start\n\
+             \nNo driver yet\nSound: Intel, 8086:a348, class 040300, revision 10, \
+             subsystem 1462:7b98, PCI 00:00.0\n\
+             \nDisks\nDisk: 1 GB, no partition table\nFast SSD: 250 GB, GPT, EFI 105 MB\n\
+             Stick: 16 GB, MBR, FAT32 16 GB\n";
+        assert!(text.ends_with(expected), "{text}");
+
+        hardware.disk_gone(6, 1, LATER);
+        hardware.disk_gone(5, 4, LATER);
+        assert_eq!(hardware.due(), None, "not known");
+        hardware.forget(6, LATER);
+        assert!(
+            !report(&mut hardware, 2 * LATER)
+                .unwrap()
+                .contains("Problems")
+        );
+        hardware.forget(5, 2 * LATER);
+        assert!(!report(&mut hardware, 3 * LATER).unwrap().contains("Disks"));
+    }
+
+    #[test]
     fn a_report_comes_only_when_something_changed() {
         let mut hardware = Hardware::new(vec![], Duration::ZERO);
         let empty = report(&mut hardware, LATER).unwrap();
@@ -398,6 +490,16 @@ mod tests {
         }
         hardware.attached(9, usb(&[1; MAX_PLACE + 1], 0, "", ""), Duration::ZERO);
         assert_eq!(hardware.usb.len(), MAX_USB);
+        for number in 0..1000 {
+            let long = format!("{number}{}", "ä".repeat(5000));
+            hardware.disk(5, number, &long, &long, Duration::ZERO);
+            hardware.problem(5, &long, Duration::ZERO);
+        }
+        let known = (hardware.disks.len(), hardware.problems.len());
+        assert_eq!(known, (MAX_DISKS, MAX_PROBLEMS));
+        let longest = MAX_DEVICE_NAME + ": ".len() + MAX_ABOUT;
+        let lines = hardware.disks.values();
+        assert!(lines.clone().all(|line| line.chars().count() == longest));
         let line = usb_line(hardware.usb.values().next().unwrap());
         assert_eq!(line.matches('ä').count(), 2 * MAX_DEVICE_NAME);
         assert_eq!(line.matches("ffffff").count(), MAX_CLASSES);

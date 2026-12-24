@@ -12,6 +12,8 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
     usb ----+                   |           |
        |                        |           |
        +------- storage --------+           |
+                   |            |           |
+                 nvme           |           |
                                 |           |
     virtnet ---- network -------+-----------+
      or e1000e
@@ -27,10 +29,11 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`display`](../services/display) | Draws the window and the mouse pointer, turns input into keys and clicks | Screen |
 | [`ps2`](../drivers/input/ps2) | Driver for old keyboards and most built-in ones | Keyboard ports |
 | [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks and disks | USB controllers, device memory |
+| [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It only reads | NVMe controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
 | [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections to servers the user named or searched for | See the list of network cards |
-| [`storage`](../services/storage) | Keeps the settings and the list of the hardware on the stick from which EvolOS started | All USB disks |
+| [`storage`](../services/storage) | Keeps the settings and the list of the hardware on the stick from which EvolOS started, and finds the partitions of all disks | All disks, but NVMe only for reading |
 | [`chat`](../views/chat) | The view you see: conversation and overview of the cells, made of [`elements`](../elements) | See and end cells, switch off |
 | [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC or in the home network | None |
 | [`model`](../services/model) | Runs the language model on the processor | Read the model file |
@@ -48,7 +51,8 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - The picker outlives a crash of the chat or the model, so the conversation comes back.
 - Models on other computers are found, approved and ordered by the user: [ADR 0014](adr/0014-stronger-models-in-the-home-network.md).
 - Keyboard, address and chosen models are saved on the stick and survive a power cut: [ADR 0015](adr/0015-save-on-the-stick.md).
-- The manager lists all devices on the PCI bus with the cell that drives them, and the USB driver adds what is plugged in. The chat shows this list, and the stick has it as a file.
+- Disks inside the PC are only read. The driver has no command to write: [ADR 0016](adr/0016-read-disks-before-writing.md).
+- The manager lists all devices on the PCI bus with the cell that drives them, the USB driver adds what is plugged in, and `storage` adds the disks with their partitions. The chat shows this list, and the stick has it as a file.
 - The model on this PC ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions.
 - The USB driver starts a device, a hub or a whole controller again when it makes trouble. After six times in a row it ignores the device until you plug it in again.
 
@@ -58,7 +62,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 
 EvolOS is a prototype. Please do not protect real data with it.
 
-- **Drivers for USB and network:** Devices write into memory on their own. EvolOS does not use the IOMMU yet, so such a driver could reach all memory if it was taken over.
+- **Drivers for USB, disks and network:** Devices write into memory on their own. EvolOS does not use the IOMMU yet, so such a driver could reach all memory if it was taken over.
 - **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Only the picker can have connections opened, without encryption and only to private addresses. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.

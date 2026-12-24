@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
+from fake_disks import SECRET, FakeDisks  # noqa: E402
 from fake_models import ADDRESS as SERVER  # noqa: E402
 from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
@@ -360,6 +361,38 @@ def own_address(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert network.senders == {"0.0.0.0", second}, network.senders
 
 
+def read_disks(guest: Guest, person: Person, disks: FakeDisks) -> None:
+    for about in disks.about:
+        guest.expect(f": {about}\n", BOOT_TIMEOUT)
+    stick = person.shot.with_name("stick.img")
+    expected = "".join(f"QEMU NVMe Ctrl: {about}\n" for about in sorted(disks.about))
+    deadline = time.monotonic() + REPLY_TIMEOUT
+    while f"\nDisks\n{expected}" not in (report := read_report(stick)):
+        assert time.monotonic() < deadline, report
+        time.sleep(0.5)
+    assert SECRET not in report, report
+
+    person.look()
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("nvme")
+    guest.expect("start nvme", REPLY_TIMEOUT, log)
+    for about in disks.about:
+        guest.expect(f": {about}\n", REPLY_TIMEOUT, log)
+
+    guest.key("esc")
+    person.look()
+    person.shut_down()
+    guest.expect("[nvme] the power may go", REPLY_TIMEOUT, log)
+    assert "is still busy" not in guest.output
+    disks.check_unchanged()
+
+
+def read_report(stick: Path) -> str:
+    data = stick.read_bytes()
+    return data[find_block(data, REPORT) :][:REPORT_BYTES].decode()
+
+
 def find_block(data: bytes, start: bytes) -> int:
     return next(at for at in range(0, len(data), 512) if data.startswith(start, at))
 
@@ -386,8 +419,7 @@ def set_settings(guest: Guest, person: Person, image: Path) -> None:
     guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT)
     guest.expect("[storage] saved the hardware report", REPLY_TIMEOUT)
     guest.stop()
-    data = image.read_bytes()
-    report = data[find_block(data, REPORT) :][:REPORT_BYTES].decode()
+    report = read_report(image)
     for words in ("\nModel: QEMU", "\nNo driver yet\n", "USB controller: ", ", driver usb\n"):
         assert words in report, report
     shutil.copyfile(image, image.with_suffix(".old"))
@@ -463,6 +495,12 @@ SCENES = [
         (),
     ),
     (
+        "shows what is on NVMe disks and changes nothing there",
+        read_disks,
+        None,
+        FakeDisks,
+    ),
+    (
         "answers, and goes on after crashes of the USB driver and the chat",
         talking,
         {"answer": LIST},
@@ -513,12 +551,12 @@ def run() -> None:
                 for part in scene:
                     play(name, part, Guest(image, folder, devices=devices, keeps=True), folder, image)
             elif callable(devices):
-                network = devices()
+                around = devices()
                 try:
-                    guest = Guest(image, folder, devices=network.devices())
-                    play(name, scene, guest, folder, network)
+                    guest = Guest(image, folder, devices=around.devices(), keeps=True)
+                    play(name, scene, guest, folder, around)
                 finally:
-                    network.stop()
+                    around.stop()
             else:
                 play(name, scene, Guest(image, folder, devices=devices), folder)
             print(f"OK: {name}.", flush=True)

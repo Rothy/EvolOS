@@ -197,7 +197,9 @@ impl Clock {
         self.next = now + LONGEST_PAUSE + spread;
         self.pause = SHORTEST_PAUSE;
         let started = (sample.started / MILLISECOND).max(0);
-        let error = self.time.map(|(old, _)| old as i64 - started);
+        let error = self
+            .time
+            .map(|(old, _)| i64::try_from(old).unwrap_or(i64::MAX) - started);
         let is_same = self
             .time
             .is_some_and(|(_, source)| source == TimeSource::Network)
@@ -207,12 +209,12 @@ impl Clock {
         }
         self.time = Some((started as u64, TimeSource::Network));
         outputs.extend(self.event());
-        let before = match error {
-            Some(error) => format!("the clock before was {error} ms ahead"),
-            None => String::from("there was no clock before"),
+        let correction = match error {
+            Some(error) => format!(", corrected by {} ms", -error),
+            None => String::new(),
         };
         outputs.push(Output::Log(format!(
-            "time from the network: started at {started} ms, {count} servers agree, {before}"
+            "time from the network: started at {started} ms, {count} servers agree{correction}"
         )));
     }
 }
@@ -350,7 +352,7 @@ mod tests {
         world.give(Input::Network(TimeServerEvent::Online(true)));
         assert!(world.said.iter().any(
             |output| matches!(output, Output::Log(text) if text.contains("4 servers agree")
-                && text.contains("7200000 ms ahead"))
+                && text.contains("corrected by -7200000 ms"))
         ));
         assert_eq!(world.times(), [(0, TimeSource::Network)]);
         world.give(Input::Date(1));
@@ -634,7 +636,7 @@ mod tests {
             clock.handle(input, seconds(1));
             assert!(clock.questions[0].is_open, "{sent:?} {received:?}");
         }
-        clock.handle(Input::Date(u64::MAX), seconds(1));
+        clock.handle(Input::Date(9_223_372_036_854_776), seconds(1));
         for (server, question) in (0..).zip(&questions) {
             let packet = answer(question, STARTED * 1000, STARTED * 1000);
             clock.handle(reply(server, packet), seconds(1));

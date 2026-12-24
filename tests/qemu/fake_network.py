@@ -6,6 +6,7 @@ import socket
 import struct
 import threading
 
+import fake_time
 from fake_github import FakeGitHub
 from fake_models import ADDRESS as SERVER
 from fake_models import ModelServer
@@ -121,6 +122,9 @@ class FakeNetwork:
         if packet[9] == UDP and target == packed(ROUTER) and ports[1] == DNS_PORT:
             answer = udp(DNS_PORT, ports[0], self._dns(content[8:]))
             return [ipv4(UDP, target, source, answer)]
+        if packet[9] == UDP and ports[1] == fake_time.PORT and self.has_internet:
+            time = fake_time.answer(str(ipaddress.IPv4Address(target)), content[8:])
+            return [ipv4(UDP, target, source, udp(*ports[::-1], time))] if time else []
         if packet[9] == TCP and target == packed(ROUTER) and content[13] == SYN:
             numbers = (0, int.from_bytes(content[4:8]) + 1)
             refusal = tcp(target, source, ports[::-1], numbers, RST | ACK)
@@ -145,7 +149,13 @@ class FakeNetwork:
         return head + b"".join(bytes([key, len(value)]) + value for key, value in values) + b"\xff"
 
     def _dns(self, question: bytes) -> bytes:
-        name_and_kind = question[12 : question.index(b"\0", 12) + 5]
+        end = question.index(b"\0", 12)
+        name_and_kind = question[12 : end + 5]
+        labels, at = [], 12
+        while at < end:
+            labels.append(question[at + 1 : at + 1 + question[at]].decode())
+            at += 1 + question[at]
+        address = fake_time.SERVERS.get(".".join(labels), ANSWER)
         head = question[:2] + struct.pack("!HHHHH", 0x8180, 1, 1, 0, 0)
-        record = b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 60, 4) + packed(ANSWER)
+        record = b"\xc0\x0c" + struct.pack("!HHIH", 1, 1, 60, 4) + packed(address)
         return head + name_and_kind + record

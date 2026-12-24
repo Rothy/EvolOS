@@ -1,6 +1,7 @@
 """Boots EvolOS in QEMU from a virtual USB stick and uses it like a person:
 with a keyboard, a mouse and a look at the screen."""
 
+import re
 import shutil
 import sys
 import tempfile
@@ -11,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import fake_time  # noqa: E402
 from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
@@ -314,12 +316,21 @@ def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
     lines += len(LIST)
     person.wait("the answer of this PC", lambda now: now.answer_lines() == lines)
     assert len(server.conversations) == 3
-    assert {ip for ip, _ in network.targets} == {"255.255.255.255", ROUTER, ANSWER, SERVER}
+    assert {ip for ip, _ in network.targets} == {
+        "255.255.255.255", ROUTER, ANSWER, SERVER, *fake_time.SERVERS.values()
+    }
 
 
 def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> None:
     log = guest.expect("[network] Online", BOOT_TIMEOUT)
-    assert network.targets == {("255.255.255.255", 67), (ROUTER, 53), (ANSWER, 443)}
+    guest.expect("[clock] time from the network", REPLY_TIMEOUT)
+    check_time(guest.output)
+    assert network.targets == {
+        ("255.255.255.255", 67),
+        (ROUTER, 53),
+        (ANSWER, 443),
+        *((address, fake_time.PORT) for address in fake_time.SERVERS.values()),
+    }
     network.send_garbage()
     guest.do("set_link net off")
     log = guest.expect("[network] NoCable", REPLY_TIMEOUT, log)
@@ -349,6 +360,16 @@ def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> Non
         log = guest.expect(f"start {name}", REPLY_TIMEOUT, log)
         log = guest.expect("[network] Online", REPLY_TIMEOUT, log)
         guest.key("esc")
+
+
+def check_time(log: str) -> None:
+    line = r"started at (\d+) ms, (\d) servers agree, corrected by (-?\d+) ms\n"
+    started, servers, correction = map(int, re.search(line, log).groups())
+    assert servers == 2, log
+    age = time.time() + fake_time.AHEAD - started / 1000
+    assert 0 < age < BOOT_TIMEOUT + REPLY_TIMEOUT, age
+    # The clock of a PC only knows whole seconds.
+    assert abs(correction / 1000 - fake_time.AHEAD) < 5, correction
 
 
 def own_address(guest: Guest, person: Person, network: FakeNetwork) -> None:

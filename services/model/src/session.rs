@@ -508,7 +508,7 @@ mod tests {
 
     const PIECES: [&[u8]; 6] = [
         b"Here is it: ",
-        b"{\"title\":\"T\",\"plan\":\"P\",",
+        b"{\"title\":\"T\",\"plan\":\"P\",\"blocks\":[],",
         b"<think>",
         b"\"values\":{\"a\":1},\"computed\":{},",
         b"\"content\":[{\"text\":\"{a}\"}]}",
@@ -550,7 +550,7 @@ mod tests {
             evolos_views::check(&text(&events)).unwrap();
         }
         let start: &[u8] =
-            b"{\"title\":\"T\",\"plan\":\"P\",\"values\":{\"a\":1},\"computed\":{},\"content\":[";
+            b"{\"title\":\"T\",\"plan\":\"P\",\"blocks\":[],\"values\":{\"a\":1},\"computed\":{},\"content\":[";
         let mut answer = vec![start];
         answer.resize(5000, b"{\"text\":\"{a}\"},");
         for room in [SHORTEST_VIEW, LONGEST_VIEW * 2] {

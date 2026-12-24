@@ -387,6 +387,7 @@ fn views(all: &mut Pictures) {
         all.app.window(WindowEvent::Wheel(-7));
         all.save(&format!("view-page-{page}"), USUAL);
     }
+    all.save("view-page-small", SMALL);
     all.app.act(Action::ToggleCells);
     all.save("view-cells", USUAL);
     all.app.act(Action::ToggleCells);

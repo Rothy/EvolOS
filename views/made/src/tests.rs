@@ -507,7 +507,18 @@ fn any_view(random: &mut Random) -> String {
     ];
     let mut guide = Guide::new();
     let mut text = Vec::new();
-    let start = format!(r#"{{"title":"T","plan":"P","values":{{{VALUES}}}"#);
+    let all = [
+        [
+            r#""entries","counter","timer","button""#,
+            r#""slides","list","slider","input""#,
+        ],
+        [
+            r#""table","chart","progress","number""#,
+            r#""checkbox","switch","choice","button""#,
+        ],
+    ];
+    let blocks = all[random.below(2)][random.below(2)];
+    let start = format!(r#"{{"title":"T","plan":"P","blocks":[{blocks}],"values":{{{VALUES}}}"#);
     assert!(guide.add(start.as_bytes()));
     text.extend(start.bytes());
     let size = 300 + random.below(2500);

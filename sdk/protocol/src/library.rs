@@ -68,6 +68,8 @@ pub struct ModelOffer {
     /// The PC needs that much memory altogether.
     pub memory_mib: u32,
     pub state: ModelState,
+    /// It came with EvolOS and stays.
+    pub is_included: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +96,8 @@ pub enum LibraryProblem {
     /// Not the file that the list names.
     WrongFile,
     NoRoom,
-    /// The stick cannot be written.
+    /// The stick cannot be read or written.
     Stick,
+    /// It was chosen, but this PC has too little memory for it.
+    Memory,
 }

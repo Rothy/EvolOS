@@ -13,7 +13,7 @@ use alloc::{
 };
 use core::time::Duration;
 use evolos_protocol::{
-    BLOCK, MAX_TEXT, ModelFilesEvent, ModelFilesRequest, RunningModel, is_offer_id,
+    BLOCK, MAX_TEXT, ModelFilesEvent, ModelFilesRequest, RunningModel, StickModel, is_offer_id,
 };
 use evolos_saved::{CHOICE, FOLDER, MAX_MODELS, ModelFile, model_name};
 
@@ -167,7 +167,7 @@ pub struct Models {
     attempt: Attempt,
     running: Option<RunningModel>,
     /// What the library heard last.
-    files: Option<Vec<(String, u32)>>,
+    files: Option<Vec<StickModel>>,
     choice: Option<String>,
     room: Option<u64>,
     events: Vec<ModelFilesEvent>,
@@ -255,7 +255,7 @@ impl Models {
         }
     }
 
-    fn tell_files(&mut self, files: Vec<(String, u32)>) {
+    fn tell_files(&mut self, files: Vec<StickModel>) {
         if self.files.as_ref() != Some(&files) {
             self.files = Some(files.clone());
             self.tell(ModelFilesEvent::Files(files));
@@ -604,6 +604,9 @@ impl Models {
                 self.notes
                     .push(format!("{} is not there any more", file.id));
                 lost.push(file.setting().0);
+                if home.choice() == file.id {
+                    lost.push(CHOICE.into());
+                }
             }
         }
         if !lost.is_empty() {
@@ -633,7 +636,12 @@ impl Models {
 
     fn tell_all_files<D: Disk>(&mut self, home: &Home<'_, D>) {
         let files = home.files().into_iter();
-        self.tell_files(files.map(|file| (file.id, file.bytes)).collect());
+        let files = files.map(|file| StickModel {
+            id: file.id,
+            bytes: file.bytes,
+            memory_mib: file.memory_mib,
+        });
+        self.tell_files(files.collect());
     }
 
     fn read_back<D: Disk>(

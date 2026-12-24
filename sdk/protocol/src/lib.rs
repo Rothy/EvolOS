@@ -37,7 +37,7 @@ pub use library::{
     MAX_OFFERS, ModelOffer, ModelState, is_offer_id,
 };
 pub use link::{Link, ROUND};
-pub use model_files::{ModelFilesEvent, ModelFilesRequest, RunningModel, StartProblem};
+pub use model_files::{ModelFilesEvent, ModelFilesRequest, RunningModel, StartProblem, StickModel};
 pub use models::{
     ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
     ModelsRequest, RemoteModel,
@@ -671,9 +671,17 @@ mod tests {
             bytes: u64::MAX,
             memory_mib: u32::MAX,
             state: ModelState::Loading { done: u64::MAX },
+            is_included: true,
         });
         assert!(link::encode(&offer).len() <= MAX_MESSAGE);
-        let files = ModelFilesEvent::Files(vec![("x".repeat(MAX_OFFER_ID), u32::MAX); 8]);
+        let files = ModelFilesEvent::Files(vec![
+            StickModel {
+                id: "x".repeat(MAX_OFFER_ID),
+                bytes: u32::MAX,
+                memory_mib: u32::MAX
+            };
+            8
+        ]);
         assert!(link::encode(&files).len() <= MAX_MESSAGE);
         let data = ModelFilesEvent::Data(vec![0xFF; MAX_TEXT]);
         assert!(link::encode(&data).len() <= MAX_MESSAGE);

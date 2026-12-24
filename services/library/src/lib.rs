@@ -5,5 +5,7 @@
 extern crate alloc;
 
 mod list;
+mod shelf;
 
 pub use list::{Model, Unusable, built_in, parse};
+pub use shelf::{Input, LIST, Library, Output};

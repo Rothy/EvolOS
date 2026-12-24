@@ -319,7 +319,8 @@ impl Pc {
     }
 
     fn files(&self) -> Vec<(String, u32)> {
-        self.storage.models.files.clone().unwrap()
+        let files = self.storage.models.files.iter().flatten();
+        files.map(|file| (file.id.clone(), file.bytes)).collect()
     }
 
     fn room(&self) -> u64 {
@@ -624,6 +625,7 @@ fn a_model_that_was_changed_elsewhere_is_no_model() {
     put(&mut stick, block_of(4), ENTRY + 28, &[1]);
     let mut pc = Pc::new(stick);
     assert_eq!(pc.files(), []);
+    assert!(pc.storage.own.is_empty(), "nor is it chosen");
     pc.remove("a");
     assert_eq!(pc.heard.last(), Some(&failed("a", false)));
 
@@ -669,7 +671,7 @@ fn the_choice_is_saved_and_no_program_can_set_it() {
 
     pc.storage.running_model(RunningModel {
         id: "a".into(),
-        problem: Some(StartProblem::Memory),
+        problem: Some(("b".into(), StartProblem::Memory)),
     });
     pc.remove("a");
     assert_eq!(pc.heard.last(), Some(&failed("a", false)), "it runs");

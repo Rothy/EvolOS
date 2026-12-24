@@ -225,8 +225,16 @@ const SERVICES: &[Manifest] = &[
         name: "storage",
         file: "STORAGE.ELF",
         priority: Priority::Interactive,
-        memory_limit: 16 * MIB,
+        memory_limit: 32 * MIB,
         grants: &[Grant::SavedFiles, Grant::Hardware],
+        essential: false,
+    },
+    Manifest {
+        name: "library",
+        file: "LIBRARY.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[],
         essential: false,
     },
 ];
@@ -304,6 +312,18 @@ const BETWEEN_SERVICES: &[Connection] = &[
     Connection {
         cells: ["fetcher", "network"],
         service: Service::Internet,
+    },
+    Connection {
+        cells: ["chat", "library"],
+        service: Service::Library,
+    },
+    Connection {
+        cells: ["library", "fetcher"],
+        service: Service::Files,
+    },
+    Connection {
+        cells: ["library", "storage"],
+        service: Service::ModelFiles,
     },
 ];
 
@@ -395,7 +415,12 @@ mod tests {
             ["chat", "model", "network"]
         );
         let chat: Vec<_> = neighbours("chat").collect();
-        assert_eq!(chat, ["display", "picker", "network", "fetcher", "storage"]);
+        assert_eq!(
+            chat,
+            [
+                "display", "picker", "network", "fetcher", "storage", "library"
+            ]
+        );
     }
 
     #[test]
@@ -406,7 +431,17 @@ mod tests {
         assert!(!fetcher.essential);
         assert_eq!(
             neighbours("fetcher").collect::<Vec<_>>(),
-            ["chat", "network"]
+            ["chat", "network", "library"]
+        );
+    }
+
+    #[test]
+    fn the_library_holds_no_rights_at_all() {
+        let library = CELLS.iter().find(|cell| cell.name == "library").unwrap();
+        assert!(library.grants.is_empty() && !library.essential);
+        assert_eq!(
+            neighbours("library").collect::<Vec<_>>(),
+            ["chat", "fetcher", "storage"]
         );
     }
 
@@ -417,7 +452,7 @@ mod tests {
         assert_eq!(storage.grants, [Grant::SavedFiles, Grant::Hardware]);
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
-            ["chat", "nvme", "usb"]
+            ["chat", "library", "nvme", "usb"]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
         assert_eq!(

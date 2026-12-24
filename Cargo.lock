@@ -497,9 +497,17 @@ dependencies = [
 name = "evolos-library"
 version = "0.2.0"
 dependencies = [
+ "evolos-cell",
+ "evolos-fetcher",
  "evolos-protocol",
+ "evolos-saved",
+ "evolos-storage",
+ "postcard",
+ "rustls",
+ "rustls-rustcrypto",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

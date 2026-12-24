@@ -13,7 +13,7 @@ use std::{
 };
 
 use evolos_protocol::{
-    BLOCK, BlockEvent, MAX_TEXT, ModelFilesEvent, ModelFilesRequest, SavedFiles,
+    BLOCK, BlockEvent, MAX_TEXT, ModelFilesEvent, ModelFilesRequest, SavedFiles, StickModel,
 };
 use evolos_saved::{Record, SETTINGS_BYTES};
 use evolos_storage::{Disks, Storage, fat::Disk};
@@ -61,7 +61,7 @@ struct Pc {
     storage: Storage,
     picture: Picture,
     now: Duration,
-    files: Vec<(String, u32)>,
+    files: Vec<StickModel>,
     room: u64,
 }
 
@@ -155,13 +155,13 @@ fn play(path: &str, seed: u32, writes_left: u32) {
     };
     for round in 0..if seed == 0 { 0 } else { 12 } {
         let place = random(8) as usize;
-        if let Some((id, _)) = pc.files.get(place).cloned() {
+        if let Some(StickModel { id, .. }) = pc.files.get(place).cloned() {
             pc.ask(ModelFilesRequest::Remove { id });
         }
         let most = [1, 5000, 400_000, 5_000_000][random(4) as usize];
         pc.load(seed * 100 + round, 1 + random(most));
     }
-    for (id, bytes) in &pc.files {
+    for StickModel { id, bytes, .. } in &pc.files {
         println!("{id} {bytes}");
     }
     println!("room {}", pc.room);

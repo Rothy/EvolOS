@@ -32,8 +32,8 @@ pub enum ModelFilesRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ModelFilesEvent {
-    /// All files that are complete, with their bytes. Replaces the list before.
-    Files(Vec<(String, u32)>),
+    /// All files that are complete. Replaces the list before.
+    Files(Vec<StickModel>),
     /// Free bytes for more files.
     Room(u64),
     /// What the last [`ModelFilesRequest::Use`] said.
@@ -55,13 +55,21 @@ pub enum ModelFilesEvent {
     },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StickModel {
+    pub id: String,
+    pub bytes: u32,
+    /// The PC needs that much memory altogether.
+    pub memory_mib: u32,
+}
+
 /// The model with which EvolOS started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunningModel {
     /// Empty for the one that came with EvolOS.
     pub id: String,
-    /// Why it is not the one the user chose.
-    pub problem: Option<StartProblem>,
+    /// The one the user chose, and why it does not run.
+    pub problem: Option<(String, StartProblem)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

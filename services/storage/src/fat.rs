@@ -1,4 +1,4 @@
-//! Finds a file on a disk with FAT32, without changing anything there.
+//! Files and folders on a disk with FAT32.
 //! Source: Microsoft FAT32 File System Specification, version 1.03.
 
 use alloc::vec::Vec;
@@ -11,20 +11,45 @@ pub trait Disk {
     fn write(&mut self, block: u64, data: &[u8]) -> Option<()>;
     /// Afterwards everything written survives a power cut.
     fn flush(&mut self) -> Option<()>;
+
+    /// Several blocks in a row, at most [`MANY`].
+    fn read_many(&mut self, block: u64, count: usize) -> Option<Vec<u8>> {
+        let mut data = Vec::with_capacity(count * BLOCK);
+        for index in 0..count as u64 {
+            data.extend(self.read(block + index)?);
+        }
+        Some(data)
+    }
+
+    /// As many blocks as there is data, at most [`MANY`].
+    fn write_many(&mut self, block: u64, data: &[u8]) -> Option<()> {
+        for (index, data) in data.chunks(BLOCK).enumerate() {
+            self.write(block + index as u64, data)?;
+        }
+        Some(())
+    }
 }
+
+/// Blocks in one step, so that other work never waits long.
+pub const MANY: usize = 128;
 
 /// A folder is not longer than this, even with the smallest clusters.
 const MAX_CLUSTERS: usize = 4096;
-const FIRST_CLUSTER: u32 = 2;
+pub const FIRST_CLUSTER: u32 = 2;
 /// The upper four bits have no meaning.
-const CLUSTER_BITS: u32 = 0x0FFF_FFFF;
-const LAST_CLUSTER: u32 = 0x0FFF_FFF8;
+pub const CLUSTER_BITS: u32 = 0x0FFF_FFFF;
+pub const LAST_CLUSTER: u32 = 0x0FFF_FFF8;
 /// Volumes with fewer have smaller entries in their table.
 const FEWEST_CLUSTERS: u32 = 65_525;
 
 const ENTRY: usize = 32;
 const IS_VOLUME: u8 = 0x08;
 const IS_FOLDER: u8 = 0x10;
+/// Changed since the last backup.
+const IS_NEW: u8 = 0x20;
+const WAS_REMOVED: u8 = 0xE5;
+/// January 1, 1980. EvolOS may not know the date.
+const FIRST_DAY: u16 = 1 << 5 | 1;
 
 /// Where the blocks of a file are.
 #[derive(Debug, PartialEq, Eq)]
@@ -49,46 +74,55 @@ impl Place {
     }
 }
 
+/// Where the parts of a volume are.
+#[derive(Clone, Copy, Debug)]
+pub struct Shape {
+    /// First block of the table that counts, and of the one behind it.
+    pub table: u64,
+    pub table_blocks: u64,
+    data: u64,
+    pub blocks_per_cluster: u64,
+    /// The first has the number [`FIRST_CLUSTER`].
+    pub clusters: u32,
+    top: u32,
+}
+
 struct Volume<'a, D> {
     disk: &'a mut D,
-    table: u64,
-    data: u64,
-    blocks_per_cluster: u64,
-    clusters: u32,
+    shape: Shape,
 }
 
 /// The volume begins at the block `start`. Names are written as in "A.TXT".
 pub fn find(disk: &mut impl Disk, start: u64, folders: &[&str], file: &str) -> Option<Place> {
-    let (mut volume, mut folder) = Volume::open(disk, start)?;
-    for name in folders {
-        let entry = volume.look_up(folder, name)?;
-        if entry.attributes & IS_FOLDER == 0 {
-            return None;
-        }
-        folder = entry.cluster;
-    }
-    let entry = volume.look_up(folder, file)?;
+    let shape = Shape::read(disk, start)?;
+    let mut volume = Volume { disk, shape };
+    let folder = volume.enter(folders)??;
+    let entry = volume.look_up(folder, file)??;
     if entry.attributes & IS_FOLDER != 0 {
         return None;
     }
     let clusters = volume.chain(entry.cluster)?;
-    let room = clusters.len() as u64 * volume.blocks_per_cluster * BLOCK as u64;
+    let room = clusters.len() as u64 * shape.blocks_per_cluster * BLOCK as u64;
     (room >= entry.bytes.into()).then_some(Place {
         clusters,
-        blocks_per_cluster: volume.blocks_per_cluster,
+        blocks_per_cluster: shape.blocks_per_cluster,
         bytes: entry.bytes,
     })
 }
 
-struct Entry {
+/// A file or folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Entry {
+    /// Its block and its place there.
+    place: (u64, usize),
     attributes: u8,
-    cluster: u32,
-    bytes: u32,
+    pub cluster: u32,
+    pub bytes: u32,
 }
 
-impl<'a, D: Disk> Volume<'a, D> {
-    /// Also returns the first cluster of the top folder.
-    fn open(disk: &'a mut D, start: u64) -> Option<(Self, u32)> {
+impl Shape {
+    /// `None` if there is no volume that makes sense.
+    pub fn read(disk: &mut impl Disk, start: u64) -> Option<Self> {
         let head = disk.read(start)?;
         let blocks_per_cluster = *head.get(13)?;
         let (reserved, tables) = (word(&head, 14)?, *head.get(16)?);
@@ -116,16 +150,84 @@ impl<'a, D: Disk> Volume<'a, D> {
             return None;
         }
         let first_table = start.checked_add(reserved.into())?;
-        let volume = Volume {
-            disk,
+        Some(Shape {
             table: first_table + u64::from(active) * u64::from(table_blocks),
+            table_blocks: table_blocks.into(),
             data: start.checked_add(before)?,
             blocks_per_cluster: blocks_per_cluster.into(),
             clusters,
-        };
-        Some((volume, long(&head, 44)?))
+            top: long(&head, 44)?,
+        })
     }
 
+    /// Clusters are at least [`FIRST_CLUSTER`].
+    pub fn first_block(&self, cluster: u32) -> u64 {
+        self.data + u64::from(cluster - FIRST_CLUSTER) * self.blocks_per_cluster
+    }
+
+    /// The outer `None` means that the disk cannot be read.
+    pub fn look_up(
+        &self,
+        disk: &mut impl Disk,
+        folders: &[&str],
+        name: &str,
+    ) -> Option<Option<Entry>> {
+        let mut volume = Volume { disk, shape: *self };
+        match volume.enter(folders)? {
+            Some(folder) => volume.look_up(folder, name),
+            None => Some(None),
+        }
+    }
+
+    /// Adds a file with one write. The error says why there is none.
+    pub fn add_entry(
+        &self,
+        disk: &mut impl Disk,
+        folders: &[&str],
+        name: &str,
+        (cluster, bytes): (u32, u32),
+    ) -> Result<(), &'static str> {
+        const SILENT: &str = "the folder cannot be read";
+        let mut volume = Volume { disk, shape: *self };
+        let folder = volume.enter(folders).ok_or(SILENT)?;
+        let folder = folder.ok_or("there is no folder")?;
+        if volume.look_up(folder, name).ok_or(SILENT)?.is_some() {
+            return Err("there is such a file");
+        }
+        let place = volume.free_place(folder).ok_or(SILENT)?;
+        let (block, index) = place.ok_or("the folder is full")?;
+        let mut entry = [0; ENTRY];
+        entry[..11].copy_from_slice(&short_name(name).ok_or("the name is wrong")?);
+        entry[11] = IS_NEW;
+        for day in [16, 18, 24] {
+            entry[day..day + 2].copy_from_slice(&FIRST_DAY.to_le_bytes());
+        }
+        entry[20..22].copy_from_slice(&((cluster >> 16) as u16).to_le_bytes());
+        entry[26..28].copy_from_slice(&(cluster as u16).to_le_bytes());
+        entry[28..].copy_from_slice(&bytes.to_le_bytes());
+        change_entry(disk, (block, index), |old| old.copy_from_slice(&entry))
+            .ok_or("the folder cannot be written")
+    }
+
+    /// Afterwards nothing refers to the clusters of the file.
+    pub fn remove_entry(&self, disk: &mut impl Disk, entry: &Entry) -> Option<()> {
+        change_entry(disk, entry.place, |old| old[0] = WAS_REMOVED)
+    }
+}
+
+fn change_entry(
+    disk: &mut impl Disk,
+    (block, index): (u64, usize),
+    change: impl Fn(&mut [u8]),
+) -> Option<()> {
+    let mut data = disk.read(block)?;
+    change(data.get_mut(index * ENTRY..(index + 1) * ENTRY)?);
+    disk.write(block, &data)?;
+    disk.flush()?;
+    (disk.read(block)? == data).then_some(())
+}
+
+impl<D: Disk> Volume<'_, D> {
     /// First block of every cluster of a file or folder.
     fn chain(&mut self, first: u32) -> Option<Vec<u64>> {
         let mut chain = Vec::new();
@@ -133,12 +235,12 @@ impl<'a, D: Disk> Volume<'a, D> {
         let mut cluster = first;
         loop {
             let index = cluster.checked_sub(FIRST_CLUSTER)?;
-            if index >= self.clusters || chain.len() == MAX_CLUSTERS {
+            if index >= self.shape.clusters || chain.len() == MAX_CLUSTERS {
                 return None;
             }
-            chain.push(self.data + u64::from(index) * self.blocks_per_cluster);
+            chain.push(self.shape.first_block(cluster));
             let place = cluster as usize * 4;
-            let block = self.table + (place / BLOCK) as u64;
+            let block = self.shape.table + (place / BLOCK) as u64;
             if cached.as_ref().is_none_or(|(number, _)| *number != block) {
                 cached = Some((block, self.disk.read(block)?));
             }
@@ -150,27 +252,64 @@ impl<'a, D: Disk> Volume<'a, D> {
         }
     }
 
-    fn look_up(&mut self, folder: u32, name: &str) -> Option<Entry> {
-        let name = short_name(name)?;
+    /// The first cluster of the last folder. The outer `None` means that the
+    /// disk cannot be read.
+    fn enter(&mut self, folders: &[&str]) -> Option<Option<u32>> {
+        let mut folder = self.shape.top;
+        for name in folders {
+            match self.look_up(folder, name)? {
+                Some(entry) if entry.attributes & IS_FOLDER != 0 => folder = entry.cluster,
+                _ => return Some(None),
+            }
+        }
+        Some(Some(folder))
+    }
+
+    fn look_up(&mut self, folder: u32, name: &str) -> Option<Option<Entry>> {
+        let Some(name) = short_name(name) else {
+            return Some(None);
+        };
         for cluster in self.chain(folder)? {
-            for block in cluster..cluster + self.blocks_per_cluster {
+            for block in cluster..cluster + self.shape.blocks_per_cluster {
                 let data = self.disk.read(block)?;
-                for entry in data.as_chunks::<ENTRY>().0 {
+                for (index, entry) in data.as_chunks::<ENTRY>().0.iter().enumerate() {
                     if entry[0] == 0 {
-                        return None;
+                        return Some(None);
                     }
                     if entry.starts_with(&name) && entry[11] & IS_VOLUME == 0 {
                         let high = u32::from(word(entry, 20)?);
-                        return Some(Entry {
+                        return Some(Some(Entry {
+                            place: (block, index),
                             attributes: entry[11],
                             cluster: high << 16 | u32::from(word(entry, 26)?),
                             bytes: long(entry, 28)?,
-                        });
+                        }));
                     }
                 }
             }
         }
-        None
+        Some(None)
+    }
+
+    /// Behind the first entry that was never used, there may be only others
+    /// like it. A folder where that is different gets nothing new there.
+    fn free_place(&mut self, folder: u32) -> Option<Option<(u64, usize)>> {
+        let mut unused = None;
+        for cluster in self.chain(folder)? {
+            for block in cluster..cluster + self.shape.blocks_per_cluster {
+                let data = self.disk.read(block)?;
+                for (index, entry) in data.as_chunks::<ENTRY>().0.iter().enumerate() {
+                    match (entry[0], unused) {
+                        (WAS_REMOVED, None) => return Some(Some((block, index))),
+                        (0, None) => unused = Some((block, index)),
+                        (0, Some(_)) => return Some(unused),
+                        (_, Some(_)) => return Some(None),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        Some(unused)
     }
 }
 
@@ -218,6 +357,8 @@ pub(crate) mod tests {
         pub fails_after: Option<usize>,
         pub writes: usize,
         pub flushes: usize,
+        /// What was there before the writes since the last flush.
+        unsure: Vec<(u64, Option<Vec<u8>>)>,
     }
 
     impl Disk for Stick {
@@ -234,17 +375,31 @@ pub(crate) mod tests {
                 *left = left.checked_sub(1)?;
             }
             self.writes += 1;
-            self.blocks.insert(block, data.into());
+            let old = self.blocks.insert(block, data.into());
+            self.unsure.push((block, old));
             Some(())
         }
 
         fn flush(&mut self) -> Option<()> {
             self.flushes += 1;
+            if self.writes_left != Some(0) {
+                self.unsure.clear();
+            }
             Some(())
         }
     }
 
     impl Stick {
+        /// The power is back. Any of the last writes may be lost.
+        pub fn restart(&mut self, mut seed: u32) {
+            while let Some((block, old)) = self.unsure.pop() {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                if seed >> 16 & 1 != 0 {
+                    self.blocks.insert(block, old.unwrap_or(vec![0; BLOCK]));
+                }
+            }
+        }
+
         fn put(&mut self, block: u64, place: usize, bytes: &[u8]) {
             let data = self.blocks.entry(block).or_insert(vec![0; BLOCK]);
             data[place..place + bytes.len()].copy_from_slice(bytes);

@@ -9,7 +9,11 @@
 
 extern crate alloc;
 
+mod models;
+
 use alloc::{format, string::String, vec::Vec};
+
+pub use models::{CHOICE, MAX_MODELS, ModelFile, chosen, model_name};
 
 /// In the folder EVOLOS of the stick.
 pub const FOLDER: &str = "SAVED";
@@ -102,14 +106,33 @@ fn content_end(start: &[u8]) -> Option<usize> {
 }
 
 /// CRC-32 as in Ethernet and ZIP.
+pub struct Checksum(u32);
+
+impl Default for Checksum {
+    fn default() -> Self {
+        Checksum(u32::MAX)
+    }
+}
+
+impl Checksum {
+    pub fn add(&mut self, data: &[u8]) {
+        const POLYNOMIAL: u32 = 0xEDB8_8320;
+        self.0 = data.iter().fold(self.0, |sum, &byte| {
+            (0..8).fold(sum ^ u32::from(byte), |sum, _| {
+                sum >> 1 ^ if sum & 1 != 0 { POLYNOMIAL } else { 0 }
+            })
+        });
+    }
+
+    pub fn value(&self) -> u32 {
+        !self.0
+    }
+}
+
 pub fn checksum(parts: &[&[u8]]) -> u32 {
-    const POLYNOMIAL: u32 = 0xEDB8_8320;
-    let bytes = parts.iter().copied().flatten();
-    !bytes.fold(u32::MAX, |sum, &byte| {
-        (0..8).fold(sum ^ u32::from(byte), |sum, _| {
-            sum >> 1 ^ if sum & 1 != 0 { POLYNOMIAL } else { 0 }
-        })
-    })
+    let mut sum = Checksum::default();
+    parts.iter().for_each(|part| sum.add(part));
+    sum.value()
 }
 
 #[cfg(test)]

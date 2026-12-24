@@ -15,6 +15,7 @@ mod internet;
 pub mod keys;
 mod library;
 mod link;
+mod model_files;
 mod models;
 mod settings;
 mod time;
@@ -33,9 +34,10 @@ pub use hardware::{
 pub use internet::{FetchEvent, FetchProblem, FetchRequest, InternetRequest};
 pub use library::{
     LibraryEvent, LibraryProblem, LibraryRequest, MAX_OFFER_ABOUT, MAX_OFFER_ID, MAX_OFFER_TEXT,
-    MAX_OFFERS, ModelOffer, ModelState,
+    MAX_OFFERS, ModelOffer, ModelState, is_offer_id,
 };
 pub use link::{Link, ROUND};
+pub use model_files::{ModelFilesEvent, ModelFilesRequest, RunningModel, StartProblem};
 pub use models::{
     ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
     ModelsRequest, RemoteModel,
@@ -102,7 +104,8 @@ pub enum Service {
     /// The program sends [`LibraryRequest`], the library answers with
     /// [`LibraryEvent`].
     Library,
-    /// The library keeps files of models on the stick, through the storage.
+    /// The library sends [`ModelFilesRequest`], the storage answers with
+    /// [`ModelFilesEvent`].
     ModelFiles,
 }
 
@@ -161,6 +164,8 @@ pub enum FromManager {
     Date {
         seconds: u64,
     },
+    /// Comes with the place of the saved files.
+    RunningModel(RunningModel),
 }
 
 /// How to find the files that EvolOS may write.
@@ -668,6 +673,12 @@ mod tests {
             state: ModelState::Loading { done: u64::MAX },
         });
         assert!(link::encode(&offer).len() <= MAX_MESSAGE);
+        let files = ModelFilesEvent::Files(vec![("x".repeat(MAX_OFFER_ID), u32::MAX); 8]);
+        assert!(link::encode(&files).len() <= MAX_MESSAGE);
+        let data = ModelFilesEvent::Data(vec![0xFF; MAX_TEXT]);
+        assert!(link::encode(&data).len() <= MAX_MESSAGE);
+        let write = ModelFilesRequest::Write(vec![0xFF; MAX_TEXT]);
+        assert!(link::encode(&write).len() <= MAX_MESSAGE);
         let report = FromManager::Hardware {
             text: "x".repeat(MAX_TEXT),
             last: true,

@@ -4,9 +4,11 @@
 
 extern crate alloc;
 
+mod clusters;
 mod content;
 pub mod fat;
 mod file;
+mod models;
 pub mod numbers;
 mod partitions;
 mod report;
@@ -20,11 +22,14 @@ use alloc::{
 use core::time::Duration;
 use evolos_protocol::{
     BLOCK, BlockEvent, DiskContent, DiskInfo, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE,
-    SavedFiles, Saving, SettingsEvent, SettingsRequest, ToManager,
+    ModelFilesEvent, ModelFilesRequest, RunningModel, SavedFiles, Saving, SettingsEvent,
+    SettingsRequest, ToManager, is_offer_id,
 };
+use evolos_saved::{CHOICE, ModelFile};
 
 use fat::Disk;
 use file::SettingsFile;
+use models::{Home, Models, NOTE, Settings, is_own};
 
 /// Together they always fit into the file.
 const MAX_SETTINGS: usize = 64;
@@ -50,7 +55,7 @@ pub trait Disks {
 }
 
 #[derive(Clone, Copy, Default)]
-struct Attempt {
+pub(crate) struct Attempt {
     failures: u32,
     due: Duration,
 }
@@ -116,7 +121,10 @@ pub struct Storage {
     /// For the manager.
     found: Vec<ToManager>,
     open: Option<OpenFile>,
-    settings: BTreeMap<String, String>,
+    settings: Settings,
+    /// Those of the storage itself. The stick decides what they are.
+    own: Settings,
+    models: Models,
     /// Set before the stick was read, so they count more.
     early: BTreeSet<String>,
     was_read: bool,
@@ -150,7 +158,9 @@ impl Storage {
 
     /// Lines for the log.
     pub fn take_notes(&mut self) -> Vec<String> {
-        core::mem::take(&mut self.notes)
+        let mut notes = core::mem::take(&mut self.notes);
+        notes.extend(self.models.take_notes());
+        notes
     }
 
     fn note(&mut self, line: String) {
@@ -220,7 +230,8 @@ impl Storage {
     pub fn request(&mut self, request: SettingsRequest, now: Duration) {
         let SettingsRequest::Set { name, value } = request;
         let is_new = !self.settings.contains_key(&name);
-        if !is_setting(&name, &value) || is_new && self.settings.len() >= MAX_SETTINGS {
+        let is_good = is_setting(&name, &value) && !is_own(&name);
+        if !is_good || is_new && self.settings.len() >= MAX_SETTINGS {
             self.note("refused a setting".into());
             return;
         }
@@ -317,6 +328,60 @@ impl Storage {
         self.known.insert(disk, info);
     }
 
+    pub fn library_connected(&mut self) {
+        self.models.library_connected();
+    }
+
+    pub fn running_model(&mut self, model: RunningModel) {
+        self.models.running(model);
+    }
+
+    /// For the library.
+    pub fn take_model_events(&mut self) -> Vec<ModelFilesEvent> {
+        self.models.take_events()
+    }
+
+    /// Whether [`Storage::model_request`] can take the next one now.
+    pub fn takes_model_requests(&self) -> bool {
+        self.models.is_ready() && (!self.models.is_closed() || self.is_all_sent)
+    }
+
+    pub fn model_request(&mut self, request: ModelFilesRequest, disks: &mut impl Disks) {
+        let (models, home) = self.home(disks);
+        models.request(request, home);
+    }
+
+    /// Does a small part of the work on the files with models.
+    pub fn work_on_models(&mut self, disks: &mut impl Disks, now: Duration, can_send: bool) {
+        let is_due = self.model_deadline(can_send).is_some_and(|due| due <= now);
+        let (models, home) = self.home(disks);
+        match home {
+            Some(mut home) if is_due => models.step(&mut home, now),
+            None => models.close(),
+            _ => {}
+        }
+    }
+
+    pub fn model_deadline(&self, can_send: bool) -> Option<Duration> {
+        self.models.due(can_send)
+    }
+
+    fn home<'a, D: Disks>(
+        &'a mut self,
+        disks: &'a mut D,
+    ) -> (&'a mut Models, Option<Home<'a, D::Disk<'a>>>) {
+        let start = self.files.flatten().map(|files| files.start);
+        let home = self.open.as_mut().zip(start).map(|(open, start)| Home {
+            disk: disks.disk(open.disk, open.blocks),
+            blocks: open.blocks,
+            start,
+            file: &mut open.file,
+            settings: &self.settings,
+            own: &mut self.own,
+        });
+        (&mut self.models, home)
+    }
+
     pub fn deadline(&self) -> Option<Duration> {
         let since = self.unsaved_since;
         let (settings, other) = match &self.open {
@@ -376,11 +441,13 @@ impl Storage {
             self.early.clear();
             self.tell_all();
         }
+        self.own = read_own(file.content());
+        self.models.open();
         self.note(format!(
             "found {} settings on disk {disk}",
             self.settings.len()
         ));
-        if file.content() != write(&self.settings) {
+        if file.content() != write(&self.settings, &self.own) {
             self.unsaved_since.get_or_insert(now);
         }
         self.start = Some(disk);
@@ -426,7 +493,7 @@ impl Storage {
         let Some(open) = &mut self.open else {
             return;
         };
-        let content = write(&self.settings);
+        let content = write(&self.settings, &self.own);
         if open.file.content() != content {
             let mut disk = disks.disk(open.disk, open.blocks);
             if open.file.save(&mut disk, content).is_none() {
@@ -474,18 +541,35 @@ fn is_setting(name: &str, value: &str) -> bool {
 }
 
 /// One line for each setting.
-fn write(settings: &BTreeMap<String, String>) -> Vec<u8> {
-    let lines = settings.iter();
+fn write(settings: &Settings, own: &Settings) -> Vec<u8> {
+    let lines = settings.iter().chain(own);
     let lines = lines.flat_map(|(name, value)| [name, " ", value, "\n"]);
     lines.collect::<String>().into_bytes()
 }
 
-fn read(content: &[u8]) -> BTreeMap<String, String> {
+fn lines(content: &[u8]) -> impl Iterator<Item = (&str, &str)> {
     let text = core::str::from_utf8(content).unwrap_or_default();
     let settings = text.lines().filter_map(|line| line.split_once(' '));
-    settings
-        .filter(|(name, value)| is_setting(name, value) && !value.is_empty())
+    settings.filter(|(name, value)| is_setting(name, value) && !value.is_empty())
+}
+
+/// Those of the programs.
+fn read(content: &[u8]) -> Settings {
+    lines(content)
+        .filter(|(name, _)| !is_own(name))
         .take(MAX_SETTINGS)
+        .map(|(name, value)| (name.to_string(), value.to_string()))
+        .collect()
+}
+
+fn read_own(content: &[u8]) -> Settings {
+    let is_good = |name: &str, value: &str| {
+        name == NOTE
+            || name == CHOICE && is_offer_id(value)
+            || ModelFile::read(name, value).is_some_and(|file| is_offer_id(&file.id))
+    };
+    lines(content)
+        .filter(|(name, value)| is_good(name, value))
         .map(|(name, value)| (name.to_string(), value.to_string()))
         .collect()
 }
@@ -985,7 +1069,7 @@ mod tests {
             let value = &long[1..];
             storage.request(set(&name, value), Duration::ZERO);
         }
-        let content = write(&storage.settings);
+        let content = write(&storage.settings, &storage.own);
         assert!(storage.settings.len() == MAX_SETTINGS && content.len() <= MAX_CONTENT);
         assert_eq!(read(&content), storage.settings);
 

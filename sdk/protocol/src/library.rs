@@ -15,6 +15,11 @@ pub const MAX_OFFER_TEXT: usize = 80;
 /// Longest description of a model.
 pub const MAX_OFFER_ABOUT: usize = 200;
 
+pub fn is_offer_id(id: &str) -> bool {
+    let is_allowed = |byte: u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-');
+    (1..=MAX_OFFER_ID).contains(&id.len()) && id.bytes().all(is_allowed)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LibraryRequest {
     /// Asks the repository for a newer list.

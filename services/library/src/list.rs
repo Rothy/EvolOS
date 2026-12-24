@@ -2,7 +2,7 @@
 //! is checked.
 
 use alloc::{collections::BTreeSet, string::String, vec::Vec};
-use evolos_protocol::{MAX_OFFER_ABOUT, MAX_OFFER_ID, MAX_OFFER_TEXT, MAX_OFFERS, MAX_TEXT};
+use evolos_protocol::{MAX_OFFER_ABOUT, MAX_OFFER_TEXT, MAX_OFFERS, MAX_TEXT, is_offer_id};
 use serde::Deserialize;
 
 const VERSION: u32 = 1;
@@ -110,7 +110,7 @@ fn check(entry: Entry) -> Option<Model> {
     let is_text = |text: &str, longest| {
         (1..=longest).contains(&text.len()) && !text.contains(char::is_control)
     };
-    let is_good = is_id(&entry.id)
+    let is_good = is_offer_id(&entry.id)
         && is_text(&entry.name, MAX_OFFER_TEXT)
         && is_text(&entry.about, MAX_OFFER_ABOUT)
         && is_text(&entry.license, MAX_OFFER_TEXT)
@@ -130,11 +130,6 @@ fn check(entry: Entry) -> Option<Model> {
         sha256,
         is_included: entry.included,
     })
-}
-
-fn is_id(id: &str) -> bool {
-    let is_allowed = |byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-');
-    (1..=MAX_OFFER_ID).contains(&id.len()) && id.bytes().all(is_allowed)
 }
 
 /// One exact version of a file, such as
@@ -175,6 +170,7 @@ fn is_digit(byte: u8) -> bool {
 pub mod tests {
     use super::*;
     use alloc::format;
+    use evolos_protocol::MAX_OFFER_ID;
     use serde_json::{Value, json};
 
     const VERSION_OF_FILE: &str = "0123456789abcdef0123456789abcdef01234567";

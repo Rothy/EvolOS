@@ -57,7 +57,8 @@ pub struct Partition {
     pub kind: Kind,
     /// An old PC starts from it.
     pub is_active: bool,
-    blocks: u64,
+    pub start: u64,
+    pub blocks: u64,
 }
 
 pub enum Table {
@@ -208,6 +209,7 @@ fn gpt_entry(entry: &[u8], scale: u64, blocks: u64) -> Option<Partition> {
     (start < end && end <= blocks).then(|| Partition {
         kind,
         is_active: false,
+        start,
         blocks: end - start,
     })
 }
@@ -239,6 +241,7 @@ fn mbr(first: &[u8], blocks: u64) -> Option<Vec<Partition>> {
         partitions.push(Partition {
             kind,
             is_active: entry[0] != 0,
+            start,
             blocks: count,
         });
     }

@@ -118,10 +118,11 @@ impl App {
             return;
         };
         view.state = match (check(&answer.text), end) {
-            (Ok(description), _) => {
+            (Ok(description), _) if !description.is_blank() => {
                 view.begun.title = description.title;
                 State::Ready
             }
+            (Ok(_), End::Finished) => State::Failed("The model ended before the view had content."),
             (Err(refused), End::Finished) => State::Failed(refused.user),
             (_, End::Stopped) => State::Failed("Stopped before the view was complete."),
             (_, End::Interrupted) => State::Failed("Interrupted before the view was complete."),
@@ -666,6 +667,11 @@ mod tests {
                 "no",
                 End::Finished,
                 "The model did not write a complete view.",
+            ),
+            (
+                r#"{"title":"T","plan":".","values":{},"computed":{},"content":[{"big":""}]}"#,
+                End::Finished,
+                "The model ended before the view had content.",
             ),
             (half, End::Stopped, "Stopped before the view was complete."),
             (half, End::TooLong, "The view became too long."),

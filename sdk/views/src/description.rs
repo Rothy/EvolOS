@@ -193,6 +193,38 @@ pub struct Element {
     pub what: What,
 }
 
+impl Description {
+    /// Whether nobody could ever see or press anything in it. This is what is
+    /// left when a model ends before the first element.
+    pub fn is_blank(&self) -> bool {
+        are_blank(&self.content)
+    }
+}
+
+fn are_blank(elements: &[Element]) -> bool {
+    elements.iter().all(|element| match &element.what {
+        What::Heading(text)
+        | What::Text(text)
+        | What::Note(text)
+        | What::Big(text)
+        | What::Badge(text) => text.is_blank(),
+        What::Divider => true,
+        What::Row(content) | What::Column(content) => are_blank(content),
+        What::Card { title, content } | What::Section { title, content } => {
+            title.is_blank() && are_blank(content)
+        }
+        _ => false,
+    })
+}
+
+impl Text {
+    fn is_blank(&self) -> bool {
+        let is_blank =
+            |piece: &Piece| matches!(piece, Piece::Plain(text) if text.trim().is_empty());
+        self.0.iter().all(is_blank)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum What {
     Heading(Text),

@@ -424,6 +424,27 @@ fn everything_has_a_limit() {
 }
 
 #[test]
+fn a_view_without_anything_to_see_is_blank() {
+    for (content, is_blank) in [
+        (r#"{"big":""}"#, true),
+        (
+            r#"{"divider":true},{"row":[{"text":" "},{"note":""}]}"#,
+            true,
+        ),
+        (r#"{"card":"","content":[{"text":""}]}"#, true),
+        (r#"{"card":"C","content":[{"text":""}]}"#, false),
+        (r#"{"big":"{word}"}"#, false),
+        (r#"{"text":""},{"button":"B","do":"a = 1"}"#, false),
+    ] {
+        assert_eq!(
+            check(&view(content)).unwrap().is_blank(),
+            is_blank,
+            "{content}"
+        );
+    }
+}
+
+#[test]
 fn random_text_never_stops_the_checker() {
     let good = view(
         r#"{"list":"rows","if":"!item.done","content":[{"text":"{item.name}: {round(item.size, 2)}"},{"button":"B","do":"if (a > 1) { rows.remove(item) } else { word = 'ä' }"}]}"#,

@@ -1,0 +1,179 @@
+//! The living picture of the system, which is also the logo of EvolOS.
+
+use alloc::{vec, vec::Vec};
+use evolos_elements::{
+    font::Face,
+    paint::Rect,
+    scene::Scene,
+    style::{AMBER, EDGE, LINE, LIVING, MUTED, RAISED, RAISED_MORE, SMALL, TEXT},
+};
+use evolos_protocol::{CellInfo, CellState};
+
+const CELL_ROW: i32 = 60;
+
+pub fn state_color(state: CellState) -> u32 {
+    match state {
+        CellState::Running => LIVING,
+        CellState::Restarting | CellState::Failed => AMBER,
+        CellState::NotNeeded => MUTED,
+    }
+}
+
+fn neighbours<'a>(cells: &'a [CellInfo], cell: &'a CellInfo) -> impl Iterator<Item = usize> + 'a {
+    cell.talks_to
+        .split(", ")
+        .filter_map(|name| cells.iter().position(|cell| cell.name == name))
+}
+
+/// Places the chat on the left and every other cell in a column by its
+/// distance from it, in parts of a thousand. Cells stay close to their
+/// neighbours, so that the lines rarely cross.
+fn places(cells: &[CellInfo]) -> Vec<(i32, i32)> {
+    let mut found: Vec<(usize, usize)> = cells
+        .iter()
+        .position(|cell| cell.name == "chat")
+        .map(|chat| (chat, 0))
+        .into_iter()
+        .collect();
+    let mut done = 0;
+    while let Some(&(index, column)) = found.get(done) {
+        for next in neighbours(cells, &cells[index]) {
+            if found.iter().all(|&(other, _)| other != next) {
+                found.push((next, column + 1));
+            }
+        }
+        done += 1;
+    }
+    let last = found.last().map_or(0, |&(_, column)| column + 1);
+    for index in 0..cells.len() {
+        if found.iter().all(|&(other, _)| other != index) {
+            found.push((index, last));
+        }
+    }
+    let count = found.last().map_or(1, |&(_, column)| column + 1) as i32;
+    let mut places = vec![(0, 0); cells.len()];
+    for (order, &(index, column)) in found.iter().enumerate() {
+        let same = |found: &[(usize, usize)]| found.iter().filter(|cell| cell.1 == column).count();
+        let (row, rows) = (same(&found[..order]) as i32, same(&found) as i32);
+        places[index] = (
+            (column as i32 * 2 + 1) * 500 / count,
+            (row * 2 + 1) * 500 / rows,
+        );
+    }
+    places
+}
+
+/// Leaves every cell of the fullest column room for its name.
+pub fn map_height(cells: &[CellInfo]) -> i32 {
+    let places = places(cells);
+    let rows = |column| places.iter().filter(|place| place.0 == column).count();
+    let most = places.iter().map(|place| rows(place.0)).max();
+    most.unwrap_or(0) as i32 * CELL_ROW
+}
+
+/// The number of the chosen cell, and what choosing another one does.
+pub type Choice<A> = (usize, fn(usize) -> A);
+
+/// The living picture of the system: a dot for each cell and a line for each
+/// channel. With a choice it has names and can be used.
+pub fn draw_map<A: Copy + PartialEq>(
+    scene: &mut Scene<A>,
+    cells: &[CellInfo],
+    area: Rect,
+    radius: i32,
+    choice: Option<Choice<A>>,
+) {
+    let large = choice.is_some();
+    let mut places = places(cells);
+    for (x, y) in &mut places {
+        *x = area.x + area.width * *x / 1000;
+        *y = area.y + area.height * *y / 1000;
+    }
+    let first = places.iter().map(|place| place.0).min();
+    if let Some(first) = first.filter(|_| !large) {
+        // The logo begins exactly where its area begins.
+        let left = first - radius - area.x;
+        places.iter_mut().for_each(|place| place.0 -= left);
+    }
+    let runs = |cell: &CellInfo| cell.state == CellState::Running;
+    let mut marked = vec![false; cells.len()];
+    if let Some((selected, action)) = choice {
+        for (index, &(x, y)) in places.iter().enumerate() {
+            let area = Rect::new(x - 44, y - radius - 8, 88, 2 * radius + 40);
+            let hover = scene.active(area, 10, action(index));
+            marked[index] = hover || selected == index;
+            if marked[index] {
+                scene.fill(area, 10, RAISED_MORE);
+            }
+        }
+    }
+    for (index, cell) in cells.iter().enumerate() {
+        for other in neighbours(cells, cell).filter(|&other| other > index) {
+            if large || runs(cell) && runs(&cells[other]) {
+                let connected = runs(cell) && runs(&cells[other]);
+                let color = if connected { EDGE } else { LINE };
+                let width = if radius > 4 { 2 } else { 1 };
+                scene.line(places[index], places[other], width, color);
+            }
+        }
+    }
+    for (index, (cell, &(x, y))) in cells.iter().zip(&places).enumerate() {
+        let dot = Rect::new(x - radius, y - radius, 2 * radius, 2 * radius);
+        if large {
+            let name = scene.fonts.width(SMALL.style(Face::Regular), &cell.name) as i32;
+            let place = (x - name / 2, y + radius + 6);
+            let ground = if marked[index] { RAISED_MORE } else { RAISED };
+            let label = Rect::new(place.0 - 2, place.1, name + 4, SMALL.1);
+            scene.fill(label, 0, ground);
+            scene.text(place, SMALL, Face::Regular, TEXT, &cell.name);
+        }
+        let color = state_color(cell.state);
+        if runs(cell) {
+            scene.fill(dot, radius, color);
+        } else if large {
+            let ground = if marked[index] { RAISED_MORE } else { RAISED };
+            scene.fill(dot, radius, ground);
+            scene.outline(dot, radius, color, 2);
+        } else if cell.state == CellState::Failed {
+            scene.outline(dot, radius, color, 1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cell(name: &str, talks_to: &str) -> CellInfo {
+        CellInfo {
+            name: name.into(),
+            state: CellState::Running,
+            restarts: 0,
+            rights: "none".into(),
+            talks_to: talks_to.into(),
+        }
+    }
+
+    #[test]
+    fn the_map_follows_the_connections() {
+        let cells = [
+            cell("display", "ps2, usb, chat"),
+            cell("ps2", "display"),
+            cell("usb", "display"),
+            cell("chat", "display, model, network"),
+            cell("model", "chat"),
+            cell("alone", "none"),
+            cell("network", "chat, card"),
+            cell("card", "network"),
+        ];
+        let places = places(&cells);
+        let columns: Vec<i32> = places.iter().map(|place| place.0).collect();
+        assert_eq!(columns, [375, 625, 625, 125, 375, 875, 375, 625]);
+        assert!(places[2].1 < places[7].1, "next to its neighbour");
+        for (index, place) in places.iter().enumerate() {
+            assert!(!places[..index].contains(place));
+        }
+        assert_eq!(map_height(&cells), 3 * CELL_ROW);
+        assert!(super::places(&[]).is_empty());
+    }
+}

@@ -3,11 +3,15 @@
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use evolos_actions::{Layout, RemoteComputer};
 use evolos_protocol::{Address, Addressing, MAX_CHOSEN, RemoteModel, SettingsRequest};
+use evolos_zones::{Zone, find};
 
-use crate::app::Effect;
+use crate::Effect;
 
 const KEYBOARD: &str = "keyboard";
 const ADDRESS: &str = "address";
+const ZONE: &str = "zone";
+const SETUP: &str = "setup";
+const FINISHED: &str = "finished";
 /// With the place in the list behind it, beginning with 1.
 const MODEL: &str = "model.";
 
@@ -16,6 +20,9 @@ pub enum Setting {
     Keyboard(Layout),
     Address(Addressing),
     Model(RemoteModel),
+    Zone(&'static Zone),
+    /// Setup was finished once.
+    Finished,
 }
 
 /// Remembers what was set since the start. That counts more than what was
@@ -46,6 +53,14 @@ impl Settings {
             }
         };
         self.set(ADDRESS.into(), value)
+    }
+
+    pub fn zone(&mut self, zone: &Zone) -> Vec<Effect> {
+        self.set(ZONE.into(), zone.name.into())
+    }
+
+    pub fn finished(&mut self) -> Vec<Effect> {
+        self.set(SETUP.into(), FINISHED.into())
     }
 
     /// The best one first.
@@ -91,6 +106,8 @@ impl Settings {
             ADDRESS => address(value)
                 .filter(Addressing::is_usable)
                 .map(Setting::Address),
+            ZONE => find(value).map(Setting::Zone),
+            SETUP => (value == FINISHED).then_some(Setting::Finished),
             _ if name.starts_with(MODEL) => model(value).map(Setting::Model),
             _ => None,
         }
@@ -174,6 +191,13 @@ mod tests {
             saved.extend(lines(settings.address(addressing)));
             expected.push(Setting::Address(addressing));
         }
+        for name in ["UTC", "Europe/Berlin"] {
+            let zone = find(name).unwrap();
+            saved.extend(lines(settings.zone(zone)));
+            expected.push(Setting::Zone(zone));
+        }
+        saved.extend(lines(settings.finished()));
+        expected.push(Setting::Finished);
         assert_eq!(saved.len(), expected.len() + 3, "three places are empty");
         let empty = Settings::default();
         let read = |(name, value): &(String, String)| {
@@ -209,6 +233,9 @@ mod tests {
             ("model.1", "192.168.1.30:11434"),
             ("model.1", "192.168.1.30 a"),
             ("model.1", "203.0.113.7:11434 a"),
+            ("zone", "Berlin"),
+            ("zone", ""),
+            ("setup", "started"),
             ("color", "blue"),
         ] {
             assert_eq!(settings.read(name, value), None, "{name} {value}");

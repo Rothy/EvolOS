@@ -18,7 +18,7 @@ const TOKENS: usize = 4096;
 const PAGE: usize = 4096;
 
 fn main() {
-    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/MODEL.NRM");
+    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/MODEL.GGU");
     let blob = std::fs::read(file).expect("run tools/model.py first");
     let whole = memory(blob.len());
     whole.copy_from_slice(&blob);
@@ -36,7 +36,8 @@ fn main() {
     }
     POOL.activate(helpers);
     let memory = memory(LanguageModel::memory_needed(&model, TOKENS));
-    let engine = LanguageModel::new(&model, TOKENS, memory, 1).expect("the model does not fit");
+    let engine =
+        LanguageModel::new(&model, TOKENS, memory, 1, |_| {}).expect("the model does not fit");
     let mut session = Session::new(engine, || {
         static BEGAN: OnceLock<Instant> = OnceLock::new();
         BEGAN.get_or_init(Instant::now).elapsed()

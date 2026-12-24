@@ -1,8 +1,9 @@
-//! Reads the report about the hardware for the panel.
+//! Reads the report about the hardware.
 
 /// The path in the words of a person who puts the stick into another PC.
 pub const FILE: &str = "EVOLOS/SAVED/HARDWARE.TXT";
 pub const THIS_PC: &str = "This PC";
+pub const MISSING: &str = "No driver yet";
 
 /// The headings of the report with their lines, split into a name and the rest.
 pub fn sections(report: &str) -> impl Iterator<Item = (&str, impl Iterator<Item = (&str, &str)>)> {

@@ -1,5 +1,6 @@
 //! The desktop. It has no access to hardware, only channels to the display,
-//! the picker of models, the network, the fetcher, the storage and the manager.
+//! the picker of models, the network, the fetcher, the storage, the clock, the
+//! library of models and the manager.
 #![no_std]
 #![no_main]
 
@@ -7,14 +8,16 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use core::time::Duration;
-use evolos_cell::{Handle, api::Error, log, wait};
+use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_chat::app::{App, Effect};
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
-    Area, FetchEvent, FetchRequest, FromManager, Link, MANAGER, ModelEvent, ModelRequest,
-    ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service, SettingsEvent,
-    SettingsRequest, ToManager, VERSION, WindowEvent, WindowRequest,
+    Area, FetchEvent, FetchRequest, FromManager, LibraryEvent, LibraryRequest, Link, MANAGER,
+    ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND,
+    Service, SettingsEvent, SettingsRequest, TimeEvent, TimeRequest, ToManager, VERSION,
+    WindowEvent, WindowRequest,
 };
+use evolos_setup::Effect as Request;
 
 evolos_cell::main!(main, heap: 48 << 20);
 
@@ -23,6 +26,8 @@ type Models = Link<ModelsRequest, ModelsEvent>;
 type Network = Link<NetworkRequest, NetworkState>;
 type Files = Link<FetchRequest, FetchEvent>;
 type Settings = Link<SettingsRequest, SettingsEvent>;
+type Clock = Link<TimeRequest, TimeEvent>;
+type Library = Link<LibraryRequest, LibraryEvent>;
 
 struct Window {
     link: Link<WindowRequest, WindowEvent>,
@@ -42,6 +47,8 @@ struct Chat {
     network: Option<Network>,
     files: Option<Files>,
     settings: Option<Settings>,
+    clock: Option<Clock>,
+    library: Option<Library>,
 }
 
 fn main() {
@@ -54,7 +61,10 @@ fn main() {
         network: None,
         files: None,
         settings: None,
+        clock: None,
+        library: None,
     };
+    chat.app.tick(now());
     loop {
         chat.serve_manager();
         chat.serve_window();
@@ -63,7 +73,10 @@ fn main() {
         chat.serve_network();
         chat.serve_files();
         chat.serve_settings();
+        chat.serve_clock();
+        chat.serve_library();
         chat.apply_effects();
+        chat.app.tick(now());
         chat.draw();
         chat.sleep();
     }
@@ -78,13 +91,21 @@ impl Chat {
         handles.extend(self.network.as_ref().map(Link::handle));
         handles.extend(self.files.as_ref().map(Link::handle));
         handles.extend(self.settings.as_ref().map(Link::handle));
+        handles.extend(self.clock.as_ref().map(Link::handle));
+        handles.extend(self.library.as_ref().map(Link::handle));
         let behind = self.manager.is_behind()
             || self.model.as_ref().is_some_and(Link::is_behind)
             || self.models.as_ref().is_some_and(Link::is_behind)
             || self.network.as_ref().is_some_and(Link::is_behind)
             || self.files.as_ref().is_some_and(Link::is_behind)
-            || self.settings.as_ref().is_some_and(Link::is_behind);
-        let limit = behind.then_some(Duration::from_millis(10));
+            || self.settings.as_ref().is_some_and(Link::is_behind)
+            || self.clock.as_ref().is_some_and(Link::is_behind)
+            || self.library.as_ref().is_some_and(Link::is_behind);
+        let limit = if behind {
+            Some(Duration::from_millis(10))
+        } else {
+            self.app.rest()
+        };
         match wait(&handles, limit) {
             Ok(_) | Err(Error::TimedOut) => {}
             Err(error) => panic!("cannot wait: {error:?}"),
@@ -120,19 +141,24 @@ impl Chat {
                     }
                     Service::Models => {
                         self.models = Some(Link::new(channel));
-                        self.app.models_connected();
+                        self.app.setup.models_connected();
                     }
                     Service::Network => {
                         self.network = Some(Link::new(channel));
-                        self.app.network_connected();
+                        self.app.setup.network_connected();
                     }
                     Service::Files => {
                         self.files = Some(Link::new(channel));
-                        self.app.fetcher_connected();
+                        self.app.setup.fetcher_connected();
                     }
                     Service::Settings => {
                         self.settings = Some(Link::new(channel));
-                        self.app.settings_connected();
+                        self.app.setup.settings_connected();
+                    }
+                    Service::Time => self.clock = Some(Link::new(channel)),
+                    Service::Library => {
+                        self.library = Some(Link::new(channel));
+                        self.app.setup.library_lost();
                     }
                     _ => {}
                 },
@@ -180,11 +206,11 @@ impl Chat {
                 return;
             };
             match models.flush().and_then(|()| models.receive()) {
-                Ok(Some((event, _))) => self.app.models(event),
+                Ok(Some((event, _))) => self.app.setup.models(event),
                 Ok(None) => return,
                 Err(_) => {
                     self.models = None;
-                    self.app.models_lost();
+                    self.app.setup.models_lost();
                 }
             }
         }
@@ -196,11 +222,11 @@ impl Chat {
                 return;
             };
             match network.flush().and_then(|()| network.receive()) {
-                Ok(Some((state, _))) => self.app.network(state),
+                Ok(Some((state, _))) => self.app.setup.network = Some(state),
                 Ok(None) => return,
                 Err(_) => {
                     self.network = None;
-                    self.app.network_lost();
+                    self.app.setup.network_lost();
                 }
             }
         }
@@ -212,11 +238,11 @@ impl Chat {
                 return;
             };
             match files.flush().and_then(|()| files.receive()) {
-                Ok(Some((event, _))) => self.app.fetched(event),
+                Ok(Some((event, _))) => self.app.setup.fetched(event),
                 Ok(None) => return,
                 Err(_) => {
                     self.files = None;
-                    self.app.fetcher_lost();
+                    self.app.setup.fetcher_lost();
                 }
             }
         }
@@ -235,6 +261,35 @@ impl Chat {
         }
     }
 
+    fn serve_clock(&mut self) {
+        for _ in 0..ROUND {
+            let Some(clock) = &mut self.clock else {
+                return;
+            };
+            match clock.flush().and_then(|()| clock.receive()) {
+                Ok(Some((event, _))) => self.app.setup.clock.event(event),
+                Ok(None) => return,
+                Err(_) => self.clock = None,
+            }
+        }
+    }
+
+    fn serve_library(&mut self) {
+        for _ in 0..ROUND {
+            let Some(library) = &mut self.library else {
+                return;
+            };
+            match library.flush().and_then(|()| library.receive()) {
+                Ok(Some((event, _))) => self.app.setup.library(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.library = None;
+                    self.app.setup.library_lost();
+                }
+            }
+        }
+    }
+
     fn apply_effects(&mut self) {
         for effect in self.app.take_effects() {
             match effect {
@@ -248,30 +303,40 @@ impl Chat {
                         self.app.model_lost();
                     }
                 }
-                Effect::Models(request) => {
+                Effect::Setup(Request::Models(request)) => {
                     let sent = self.models.as_mut().map(|models| models.send(&request));
                     if !matches!(sent, Some(Ok(()))) {
                         self.models = None;
-                        self.app.models_lost();
+                        self.app.setup.models_lost();
                     }
                 }
-                Effect::Network(request) => {
+                Effect::Setup(Request::Network(request)) => {
                     let sent = self.network.as_mut().map(|network| network.send(&request));
                     if !matches!(sent, Some(Ok(()))) {
                         self.network = None;
-                        self.app.network_lost();
+                        self.app.setup.network_lost();
                     }
                 }
-                Effect::Fetch(request) => {
+                Effect::Setup(Request::Fetch(request)) => {
                     let sent = self.files.as_mut().map(|files| files.send(&request));
                     if !matches!(sent, Some(Ok(()))) {
                         self.files = None;
-                        self.app.fetcher_lost();
+                        self.app.setup.fetcher_lost();
                     }
                 }
-                Effect::Settings(request) => {
+                Effect::Setup(Request::Settings(request)) => {
                     self.settings
                         .take_if(|settings| settings.send(&request).is_err());
+                }
+                Effect::Setup(Request::Time(request)) => {
+                    self.clock.take_if(|clock| clock.send(&request).is_err());
+                }
+                Effect::Setup(Request::Library(request)) => {
+                    let sent = self.library.as_mut().map(|library| library.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.library = None;
+                        self.app.setup.library_lost();
+                    }
                 }
                 Effect::Crash => panic!("the user asked for a crash"),
             }

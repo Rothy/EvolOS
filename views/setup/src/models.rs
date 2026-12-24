@@ -8,7 +8,7 @@ use evolos_protocol::{
     MAX_CHOSEN, MODEL_PORTS, ModelsEvent, ModelsRequest, NetworkRequest, RemoteModel,
 };
 
-use crate::app::Effect;
+use crate::Effect;
 
 pub const EXAMPLE: &str = "find models at 192.168.1.30";
 
@@ -147,6 +147,7 @@ impl Models {
             ModelsEvent::Found(model) => {
                 if self.known.len() < MOST && !self.known.contains(&model) {
                     self.known.push(model);
+                    self.outcome = None;
                 }
                 return;
             }
@@ -383,6 +384,10 @@ pub(crate) mod tests {
         }
         models.event(answered(STUDIO, true));
         models.event(ModelsEvent::Searched);
+        assert_eq!((models.outcome, models.others().len()), (None, 1));
+        models.find(None);
+        models.event(ModelsEvent::Searched);
+        models.event(found("192.168.1.30:11434", "late"));
         assert_eq!((models.outcome, models.others().len()), (None, 1));
         models.find(None);
         assert!(models.others().is_empty(), "it may be gone");

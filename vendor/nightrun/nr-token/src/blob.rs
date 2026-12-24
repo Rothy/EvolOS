@@ -135,6 +135,17 @@ impl<'a> Tokenizer<'a> {
         if !specials_ok {
             return Err(Error::TooShort);
         }
+        // So must the tokens that stand for bytes and come out of merges.
+        let byte_ids = blob[byte_ids_off..table_off].chunks_exact(4);
+        let results = blob[merges_off..pool_off]
+            .chunks_exact(16)
+            .map(|m| &m[8..12]);
+        if byte_ids
+            .chain(results)
+            .any(|id| u32le(id, 0) >= vocab_count)
+        {
+            return Err(Error::TooShort);
+        }
 
         Ok(Tokenizer {
             specials,

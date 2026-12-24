@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "abilities/time/*",
     "boot",
     "drivers/*/*",
     "elements",
@@ -20,6 +21,9 @@ panic = "abort"
 
 # Drawing has to keep up with the user.
 [profile.release.package.evolos-chat]
+opt-level = 3
+
+[profile.release.package.evolos-setup]
 opt-level = 3
 
 [profile.release.package.evolos-elements]

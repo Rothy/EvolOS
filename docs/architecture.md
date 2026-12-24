@@ -12,7 +12,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
     usb ----+                  | | |        |
        |                       | | |        |
        +------- storage -------+ | fetcher  |
-                   |             |    |     |
+                   |             | clock    |
                  nvme            |    |     |
                                  |    |     |
     virtnet ---- network --------+----+-----+
@@ -32,10 +32,11 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It only reads | NVMe controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
-| [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections: for the picker to servers the user named or searched for, for the fetcher to GitHub | See the list of network cards |
+| [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections: for the picker to servers the user named or searched for, for the fetcher to GitHub. It also carries packets between the clock and time servers | See the list of network cards |
 | [`fetcher`](../services/fetcher) | Gets files from GitHub, encrypted with TLS 1.3, and passes them on piece by piece | Know the date |
+| [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC | Know the date |
 | [`storage`](../services/storage) | Keeps the settings and the list of the hardware on the stick from which EvolOS started, and finds the partitions of all disks | All disks, but NVMe only for reading |
-| [`chat`](../views/chat) | The view you see: conversation and overview of the cells, made of [`elements`](../elements) | See and end cells, switch off |
+| [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells and [EvolOS Setup](../views/setup), made of [`elements`](../elements) | See and end cells, switch off |
 | [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC or in the home network | None |
 | [`model`](../services/model) | Runs the language model on the processor | Read the model file |
 
@@ -52,9 +53,9 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - The picker outlives a crash of the chat or the model, so the conversation comes back.
 - Models on other computers are found, approved and ordered by the user: [ADR 0014](adr/0014-stronger-models-in-the-home-network.md).
 - Whoever needs something from the internet asks the `fetcher`, with the messages in [`internet.rs`](../sdk/protocol/src/internet.rs). It alone knows TLS and HTTP, and the `network` decides which servers it reaches: [ADR 0017](adr/0017-drivers-from-the-internet.md).
-- Keyboard, address and chosen models are saved on the stick and survive a power cut: [ADR 0015](adr/0015-save-on-the-stick.md).
+- What the user sets, such as keyboard, time zone, address and chosen models, is saved on the stick and survives a power cut: [ADR 0015](adr/0015-save-on-the-stick.md).
 - Disks inside the PC are only read. The driver has no command to write: [ADR 0016](adr/0016-read-disks-before-writing.md).
-- The manager lists all devices on the PCI bus with the cell that drives them, the USB driver adds what is plugged in, and `storage` adds the disks with their partitions. The chat shows this list, and the stick has it as a file.
+- The manager lists all devices on the PCI bus with the cell that drives them, the USB driver adds what is plugged in, and `storage` adds the disks with their partitions. Setup shows this list, and the stick has it as a file.
 - The model on this PC ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions.
 - The USB driver starts a device, a hub or a whole controller again when it makes trouble. After six times in a row it ignores the device until you plug it in again.
 
@@ -65,7 +66,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 EvolOS is a prototype. Please do not protect real data with it.
 
 - **Drivers for USB, disks and network:** Devices write into memory on their own. EvolOS does not use the IOMMU yet, so such a driver could reach all memory if it was taken over.
-- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models go only to private addresses and are not encrypted. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, and reaches GitHub so far only when the user checks the network. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
+- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models go only to private addresses and are not encrypted. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, asks [four time servers](../abilities/time/README.md#time-servers) for the time, and reaches GitHub so far only when the user checks the network. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.

@@ -1,14 +1,13 @@
-"""Downloads the language model once and converts it for EvolOS."""
+"""Downloads the language model once."""
 
 import hashlib
-import subprocess
 import sys
 import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from build import MODEL, ROOT, find_cargo, host_target  # noqa: E402
+from build import MODEL  # noqa: E402
 
 REPOSITORY = "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF"
 REVISION = "d7f544eead698dbd1f15126ef60b45a1e1933222"
@@ -41,33 +40,12 @@ def download(target: Path) -> None:
     part.replace(target)
 
 
-def convert(source: Path, target: Path) -> None:
-    """Converts a GGUF file. Works with other small Qwen3 and Llama models too."""
-    part = target.with_suffix(".part")
-    subprocess.run(
-        [
-            find_cargo(), "run", "--release", "--locked", "--package", "nrconvert", "--target", host_target(),
-            "--", str(source), str(part),
-        ],
-        cwd=ROOT,
-        check=True,
-    )
-    part.replace(target)
-
-
 def main() -> None:
-    if len(sys.argv) > 2:
-        sys.exit("Usage: python tools/model.py [OTHER.gguf]")
     MODEL.parent.mkdir(exist_ok=True)
-    if len(sys.argv) == 2:
-        source = Path(sys.argv[1]).resolve()
-    else:
-        source = MODEL.parent / FILE
-        if not source.exists():
-            download(source)
-        elif digest(source) != SHA_256:
-            sys.exit(f"{source} is not the expected file. Delete it and try again.")
-    convert(source, MODEL)
+    if not MODEL.exists():
+        download(MODEL)
+    elif digest(MODEL) != SHA_256:
+        sys.exit(f"{MODEL} is another model. Delete it to download {FILE}.")
     print(f"The model is ready: {MODEL}")
 
 

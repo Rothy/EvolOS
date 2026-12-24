@@ -19,7 +19,7 @@ fn load_model_blob(file: &str) -> Option<Vec<u8>> {
 fn greedy_in(model_file: &str, prompt: &str, n: usize, chat: bool) -> Option<String> {
     let blob = load_model_blob(model_file)?;
     let model = nr_model::Model::parse(&blob).expect("parse model");
-    let tok = nr_token::Tokenizer::parse(model.tokenizer_blob).expect("tokenizer");
+    let tok = nr_token::Tokenizer::parse(&model.tokenizer_blob).expect("tokenizer");
 
     let mut alloc = |bytes: usize, align: usize| -> *mut u8 {
         let layout = std::alloc::Layout::from_size_align(bytes.max(1), align).unwrap();

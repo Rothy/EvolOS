@@ -10,24 +10,25 @@ use evolos_actions::{Call, Layout};
 use evolos_protocol::{Addressing, CellInfo, CellState, End, RemoteModel, Speed};
 
 use evolos_elements::{
-    font::{Face, is_visible},
-    layout::{plain, rich},
+    content::Align,
+    flow::{At, Flow},
+    font::{Face, Fonts, is_visible},
+    icon::Icon,
+    layout::{Size, plain, rich},
     paint::{Item, Rect},
-    scene::{Look, Scene as AnyScene},
+    scene::{Button, Drawn, Look, Scene as AnyScene},
     style::{
-        AMBER, BODY, BUTTON, EDGE, GROUND, HEADING, LINE, LIVING, MARGIN, MUTED, ON_PINK, PINK,
-        RAISED, RAISED_MORE, SMALL, TEXT, TITLE, VEIL,
+        AMBER, BODY, BUTTON, EDGE, GAP, GROUND, HEADING, LINE, LIVING, MARGIN, MUTED, NEAR,
+        ON_PINK, PINK, RAISED, RAISED_MORE, SMALL, TEXT, TITLE, VEIL,
     },
 };
-
-use crate::{
-    app::{Action, App, Author, Message, Model, Panel, Question, STARTERS},
-    editor::cursor_line,
-    hardware::{self, THIS_PC},
-    models::{self, Standing},
+use evolos_setup::{
+    Known, OwnModel, Section, clock,
+    map::{draw_map, map_height, state_color},
     network::{self, Mood},
-    wish::layout_name,
 };
+
+use crate::app::{Action, App, Author, Message, Model, Question, STARTERS, View};
 
 type Scene<'a> = AnyScene<'a, Action>;
 
@@ -35,30 +36,62 @@ const HEADER: i32 = 56;
 const COLUMN: i32 = 760;
 const PANEL: i32 = 420;
 const MESSAGE_GAP: i32 = 24;
-const MODEL_ROW: i32 = 60;
-const CELL_ROW: i32 = 60;
+/// How wide the time is beside the chat.
+const CLOCK: i32 = 240;
+/// Without this much space, it is shown small below the text field.
+const LEAST_CLOCK: i32 = 88;
 
 impl App {
     /// On a narrow screen, the panel hides the chat.
     pub(crate) fn is_covered(&self) -> bool {
-        self.panel.is_some() && self.size.0 < PANEL + 480
+        self.shown.is_some() && self.size.0 < PANEL + 480
     }
 
     pub fn view(&mut self) -> Vec<Item> {
         let whole = Rect::new(0, 0, self.size.0, self.size.1);
         let mut fonts = core::mem::take(&mut self.fonts);
-        let mut scene = Scene {
-            fonts: &mut fonts,
-            items: Vec::new(),
-            hits: Vec::new(),
-            clip: whole,
-            focus: self.focus,
-            hover: self.hover,
-            pressed: self.pressed,
+        let mut drawn = match self.view {
+            View::Chat => {
+                let mut scene = self.scene(&mut fonts, whole);
+                self.draw_chat(&mut scene, whole);
+                scene.finish()
+            }
+            View::Setup => {
+                let known = Known {
+                    cells: &self.cells,
+                    model: own_model(&self.model, &self.model_name),
+                    has_keyboard: self.keyboard != Some(false),
+                };
+                Drawn {
+                    items: self.setup.view(&mut fonts, self.size, &known),
+                    hits: Vec::new(),
+                    stops: Vec::new(),
+                }
+            }
         };
-        scene.fill(whole, 0, GROUND);
+        if let Some(question) = self.question {
+            let mut scene = self.scene(&mut fonts, whole);
+            self.draw_question(&mut scene, whole, question);
+            let card = scene.finish();
+            drawn.items.extend(card.items);
+            (drawn.hits, drawn.stops) = (card.hits, card.stops);
+        }
+        self.fonts = fonts;
+        (self.hits, self.stops) = (drawn.hits, drawn.stops);
+        let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
+        self.focus = self.focus.filter(|&focus| is_there(focus));
+        drawn.items
+    }
 
-        let panel = self.panel.map(|_| {
+    fn scene<'a>(&self, fonts: &'a mut Fonts, whole: Rect) -> Scene<'a> {
+        let mut scene = Scene::new(fonts, whole);
+        (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
+        scene
+    }
+
+    fn draw_chat(&mut self, scene: &mut Scene, whole: Rect) {
+        scene.fill(whole, 0, GROUND);
+        let panel = self.shown.map(|_| {
             let wide = if self.is_covered() {
                 whole.width
             } else {
@@ -74,37 +107,86 @@ impl App {
             .min(free - MARGIN - width)
             .max(0);
 
-        self.draw_header(&mut scene, whole);
-        let bottom = self.composer_top(&mut scene, whole, width);
+        let room = free - MARGIN - (x + width + GAP + NEAR);
+        let has_room = room >= LEAST_CLOCK;
+        if has_room && !self.is_covered() {
+            let room = room.min(CLOCK);
+            self.draw_clock(scene, At::new(free - MARGIN - room, whole.height, room));
+        }
+        self.draw_header(scene, whole);
+        let bottom = self.composer_top(scene, whole, width);
         let content = Rect::new(x, HEADER, width, (bottom - HEADER).max(0));
         if self.messages.is_empty() {
-            self.draw_welcome(&mut scene, content);
+            self.draw_welcome(scene, content);
         } else {
-            self.draw_messages(&mut scene, content);
+            self.draw_messages(scene, content);
         }
-        self.draw_composer(
-            &mut scene,
-            Rect::new(x, bottom, width, whole.height - bottom),
-        );
+        let composer = Rect::new(x, bottom, width, whole.height - bottom);
+        self.draw_composer(scene, composer, !has_room && !self.is_covered());
         if let Some(panel) = panel {
             if self.is_covered() {
                 scene.hits.retain(|(area, _)| area.y < HEADER);
+                scene.stops.retain(|stop| stop.area.y < HEADER);
             }
-            self.draw_panel(&mut scene, panel);
+            self.draw_panel(scene, panel);
         }
-        if let Some(question) = self.question {
-            self.draw_question(&mut scene, whole, question);
-        }
+    }
 
-        let Scene { items, hits, .. } = scene;
-        self.fonts = fonts;
-        self.hits = hits;
-        if let Some(focus) = self.focus
-            && !self.hits.iter().any(|&(_, action)| action == focus)
-        {
-            self.focus = None;
+    /// The time and the date, with their lower edge at the end of the screen.
+    fn draw_clock(&self, scene: &mut Scene, at: At) {
+        let Some(local) = self.setup.clock.local() else {
+            return;
+        };
+        let (time, date) = (local.time(false), clock::date(&local));
+        let mut fits = |size: Size, text: &str| {
+            scene.fonts.width(size.style(Face::Regular), text) <= at.width as f32
+        };
+        let (size, lines) = if fits(BODY, &date) {
+            (BODY, vec![date.as_str()])
+        } else if fits(SMALL, &date) {
+            (SMALL, vec![date.as_str()])
+        } else {
+            (SMALL, date.split(", ").collect())
+        };
+        // Drawn on nothing, it only tells its height.
+        let height = Scene::new(scene.fonts, Rect::default()).clock(at, &time, Align::End);
+        let mut y = at.y - NEAR - size.1 * lines.len() as i32;
+        scene.clock(
+            At {
+                y: y - height,
+                ..at
+            },
+            &time,
+            Align::End,
+        );
+        for line in lines {
+            let width = libm::ceilf(scene.fonts.width(size.style(Face::Regular), line)) as i32;
+            let x = at.x + at.width - width;
+            scene.text((x, y), size, Face::Regular, MUTED, line);
+            y += size.1;
         }
-        items
+    }
+
+    /// The time at the right end of a line. Returns where it begins.
+    fn draw_small_clock(&self, scene: &mut Scene, (left, right, y): (i32, i32, i32)) -> i32 {
+        /// What the text on the left needs before the date has its turn.
+        const LEAST: i32 = 340;
+        let Some(local) = self.setup.clock.local() else {
+            return right;
+        };
+        let mut start = right;
+        for (text, face, color, least) in [
+            (local.time(false), Face::Mono, TEXT, 0),
+            (clock::date(&local), Face::Regular, MUTED, LEAST),
+        ] {
+            let width = libm::ceilf(scene.fonts.width(SMALL.style(face), &text)) as i32;
+            if start - width - GAP < left + least {
+                break;
+            }
+            scene.text((start - width, y), SMALL, face, color, &text);
+            start -= width + GAP;
+        }
+        start
     }
 
     fn draw_header(&mut self, scene: &mut Scene, whole: Rect) {
@@ -112,19 +194,14 @@ impl App {
         let map = Rect::new(MARGIN, y + 5, 44, 26);
         let area = Rect::new(MARGIN - 10, y, 137, BUTTON);
         let hover = scene.active(area, 10, Action::ToggleCells);
-        if hover || matches!(self.panel, Some(Panel::Cells(_) | Panel::Hardware)) {
+        if hover || self.shown.is_some() {
             scene.fill(area, 10, RAISED_MORE);
         }
         draw_map(scene, &self.cells, map, 3, None);
         let place = (map.right() + 12, y + 5);
         scene.text(place, BODY, Face::Bold, TEXT, "EvolOS");
 
-        let layout = if whole.width < 700 {
-            layout_name(self.layout).to_string()
-        } else {
-            format!("Keyboard: {}", layout_name(self.layout))
-        };
-        let (network, color) = match &self.network {
+        let (network, color) = match &self.setup.network {
             None => ("Network", MUTED),
             Some(state) => {
                 let color = match network::mood(state.stage) {
@@ -135,64 +212,44 @@ impl App {
                 (network::label(state.stage), color)
             }
         };
-        let buttons = [
-            (Action::NewChat, "New chat"),
-            (Action::ToggleNetwork, network),
-            (Action::NextLayout, layout.as_str()),
-            (Action::Power, "Shut down"),
-        ];
+        let gear = Rect::new(whole.width - MARGIN - BUTTON + 8, y, BUTTON, BUTTON);
+        let button = Button::new(Some(Action::Open(Section::Keyboard)), "", Look::Quiet);
+        scene.buttons(At::new(gear.x, y, BUTTON), &[button.icon(Icon::Gear)]);
+
         const DOT: i32 = 8;
-        let widths = buttons.map(|(action, label)| {
-            let dot = i32::from(action == Action::ToggleNetwork) * (DOT + 8);
-            scene.button_width(label) + dot
-        });
-        let mut x = whole.width - MARGIN + 14 - widths.iter().sum::<i32>();
-        self.draw_writer(scene, area.right() + 6, x - 12);
-        for ((action, label), width) in buttons.into_iter().zip(widths) {
-            if action == Action::ToggleNetwork {
-                let area = Rect::new(x, y, width, BUTTON);
-                let hover = scene.active(area, 10, action);
-                if hover || self.panel == Some(Panel::Network) {
-                    scene.fill(area, 10, RAISED_MORE);
-                }
-                let dot = Rect::new(x + 14, y + (BUTTON - DOT) / 2, DOT, DOT);
-                scene.fill(dot, DOT / 2, color);
-                let place = (dot.right() + 8, y + (BUTTON - BODY.1) / 2);
-                scene.text(place, BODY, Face::Regular, TEXT, label);
-            } else {
-                scene.button((x, y), action, label, Look::Quiet);
-            }
-            x += width;
+        let width = scene.button_width(network) + DOT + 8;
+        let row = Rect::new(gear.x - 4 - width, y, width, BUTTON);
+        if scene.active(row, 10, Action::Open(Section::Network)) {
+            scene.fill(row, 10, RAISED_MORE);
         }
+        let dot = Rect::new(row.x + 14, y + (BUTTON - DOT) / 2, DOT, DOT);
+        scene.fill(dot, DOT / 2, color);
+        let place = (dot.right() + 8, y + (BUTTON - BODY.1) / 2);
+        scene.text(place, BODY, Face::Regular, TEXT, network);
+
+        let x = row.x - scene.button_width("New chat");
+        scene.button((x, y), Action::NewChat, "New chat", Look::Quiet);
+        self.draw_writer(scene, area.right() + 6, x - 12);
         scene.fill(Rect::new(0, HEADER - 1, whole.width, 1), 0, LINE);
     }
 
     /// The button that names who answers.
     fn draw_writer(&self, scene: &mut Scene, left: i32, right: i32) {
-        const ARROW: i32 = 10;
         const LEAST: i32 = 80;
         if right - left < LEAST {
             return;
         }
-        let name = match (&self.models.writer, &self.model) {
+        let name = match (&self.setup.models.writer, &self.model) {
             (Some(model), _) => &model.name,
             (None, Model::Unavailable(_)) => "No model",
             (None, _) if self.model_name.is_empty() => "Model",
             (None, _) => &self.model_name,
         };
-        let room = (right - left - 28 - ARROW - 8).min(300);
+        let room = (right - left - 28).min(300);
         let label = scene.shortened(BODY, Face::Regular, name, room);
-        let width = scene.button_width(&label) + ARROW + 8;
-        let area = Rect::new(left, (HEADER - BUTTON) / 2, width, BUTTON);
-        let hover = scene.active(area, 10, Action::ToggleModels);
-        if hover || self.panel == Some(Panel::Models) {
-            scene.fill(area, 10, RAISED_MORE);
-        }
-        let place = (area.x + 14, area.y + (BUTTON - BODY.1) / 2);
-        scene.text(place, BODY, Face::Regular, TEXT, &label);
-        let (x, y) = (area.right() - 14 - ARROW, area.y + BUTTON / 2 - 2);
-        scene.line((x, y), (x + ARROW / 2, y + 5), 2, MUTED);
-        scene.line((x + ARROW / 2, y + 5), (x + ARROW, y), 2, MUTED);
+        let place = (left, (HEADER - BUTTON) / 2);
+        let action = Action::Open(Section::Model);
+        scene.button(place, action, &label, Look::Quiet);
     }
 
     fn draw_welcome(&mut self, scene: &mut Scene, area: Rect) {
@@ -203,7 +260,7 @@ impl App {
             format!("{}, a language model", self.model_name)
         };
         let mut title = "Nothing you write leaves this PC";
-        let text = if let Some(RemoteModel { server, name }) = &self.models.writer {
+        let text = if let Some(RemoteModel { server, name }) = &self.setup.models.writer {
             title = "Nothing you write leaves your network";
             format!(
                 "You are talking to {name} on {}. If it is out of reach, another model takes over.",
@@ -215,18 +272,18 @@ impl App {
                  the network nor your files nor the hardware."
             )
         } else {
-            "EvolOS also runs without a language model. Put one on the stick, or use one on \
-             another computer in your network."
+            "EvolOS also runs without a language model. Choose one in EvolOS Setup, for example \
+             from another computer in your network."
                 .to_string()
         };
-        let find = (Action::Run(Call::FindModels(None)), "Find models");
+        let choose = (Action::Open(Section::Model), "Choose a model");
         let starters: Vec<(Action, &str)> = if has_model {
             let starters = STARTERS.iter().enumerate();
             starters
                 .map(|(index, text)| (Action::Starter(index), *text))
                 .collect()
         } else {
-            vec![find]
+            vec![choose]
         };
         let title = plain(scene.fonts, title, TITLE, Face::Bold, area.width);
         let text = plain(scene.fonts, &text, BODY, Face::Regular, area.width.min(640));
@@ -280,7 +337,7 @@ impl App {
             if footnote(
                 message,
                 (index == last && answering).then_some(&self.model),
-                self.models.writer.as_ref(),
+                self.setup.models.writer.as_ref(),
                 calling,
             )
             .is_some()
@@ -294,7 +351,7 @@ impl App {
             .map(|height| height + MESSAGE_GAP)
             .sum::<i32>()
             + MESSAGE_GAP;
-        self.scroll.fit(content, area.height);
+        self.scroll.fit(content, area);
 
         let whole = scene.clip;
         scene.clip = Rect::new(0, area.y, whole.width, area.height);
@@ -321,7 +378,7 @@ impl App {
             if let Some(note) = footnote(
                 message,
                 (index == last && answering).then_some(&self.model),
-                self.models.writer.as_ref(),
+                self.setup.models.writer.as_ref(),
                 calling,
             ) {
                 let place = (area.x, y + height - SMALL.1);
@@ -348,27 +405,18 @@ impl App {
 
     fn composer_top(&mut self, scene: &mut Scene, whole: Rect, width: i32) -> i32 {
         let inner = (width - 2 * Self::FIELD_PADDING - BUTTON - 16).max(1);
-        self.field.text.width = inner;
-        core::mem::swap(&mut self.fonts, scene.fonts);
-        let lines = self.field_lines().1;
-        core::mem::swap(&mut self.fonts, scene.fonts);
         let room = ((whole.height - HEADER) / 3 / BODY.1).clamp(1, 8) as usize;
-        let shown = lines.len().min(room);
-        let line = cursor_line(&lines, self.editor.cursor());
-        let last_start = lines.len() - shown;
-        self.field.skipped = self
-            .field
-            .skipped
-            .clamp((line + 1).saturating_sub(shown), line)
-            .min(last_start);
+        let shown = self.editor.fit(scene.fonts, inner).min(room);
         let height = shown as i32 * BODY.1;
-        self.field.text.height = height;
         whole.height - Self::STATUS - height - 2 * Self::FIELD_PADDING
     }
 
-    fn draw_composer(&mut self, scene: &mut Scene, area: Rect) {
-        let height = self.field.text.height;
-        let field = Rect::new(area.x, area.y, area.width, height + 2 * Self::FIELD_PADDING);
+    fn draw_composer(&mut self, scene: &mut Scene, area: Rect, has_clock: bool) {
+        let field = Rect {
+            height: area.height - Self::STATUS,
+            ..area
+        };
+        let height = field.height - 2 * Self::FIELD_PADDING;
         scene.fill(field, 16, RAISED);
         let edge = if self.focus.is_none() { EDGE } else { LINE };
         scene.outline(field, 16, edge, 1);
@@ -377,41 +425,11 @@ impl App {
         let text = Rect {
             x: field.x + 18,
             y: field.y + Self::FIELD_PADDING,
-            width: self.field.text.width,
+            width: (area.width - 2 * Self::FIELD_PADDING - BUTTON - 16).max(1),
             height,
         };
-        self.field.text = text;
-        if self.editor.letters().is_empty() {
-            let place = (text.x + 6, text.y);
-            scene.text(place, BODY, Face::Regular, MUTED, "Write a message");
-        }
-        core::mem::swap(&mut self.fonts, scene.fonts);
-        let (letters, lines) = self.field_lines();
-        core::mem::swap(&mut self.fonts, scene.fonts);
-        let cursor = self.editor.cursor();
-        let cursor_line = cursor_line(&lines, cursor);
-        let whole = scene.clip;
-        scene.clip = text.grown(3).intersection(whole);
-        let shown = (height / BODY.1) as usize;
-        let visible = lines
-            .iter()
-            .enumerate()
-            .skip(self.field.skipped)
-            .take(shown);
-        for (row, (index, line)) in visible.enumerate() {
-            let y = text.y + row as i32 * BODY.1;
-            let part: String = letters[line.clone()]
-                .iter()
-                .map(|(letter, _)| letter)
-                .collect();
-            scene.text((text.x, y), BODY, Face::Regular, TEXT, &part);
-            if index == cursor_line && self.focus.is_none() {
-                let before = letters[line.start..cursor].iter().map(|(_, width)| width);
-                let x = text.x + libm::roundf(before.sum::<f32>()) as i32;
-                scene.fill(Rect::new(x.min(text.right()), y + 3, 2, 20), 0, LIVING);
-            }
-        }
-        scene.clip = whole;
+        let focused = self.focus.is_none();
+        scene.editor(text, &mut self.editor, "Write a message", focused);
 
         let button = Rect::new(
             field.right() - BUTTON - 7,
@@ -438,266 +456,90 @@ impl App {
             scene.line((x, y - 7), (x + 6, y - 1), 2, arrow);
         }
 
-        let (status, warning) = self.status();
+        let (mut status, warning) = self.status();
         let place = (field.x + 2, field.bottom() + 6);
+        if has_clock {
+            let line = (place.0, field.right() - 2, place.1);
+            let room = self.draw_small_clock(scene, line) - place.0;
+            status = scene.shortened(SMALL, Face::Regular, &status, room);
+        }
         let color = if warning { AMBER } else { MUTED };
         scene.text(place, SMALL, Face::Regular, color, &status);
     }
 
     fn draw_panel(&mut self, scene: &mut Scene, area: Rect) {
-        self.panel_area = area;
-        let whole = scene.clip;
         scene.fill(area, 0, RAISED);
         scene.fill(Rect::new(area.x, area.y, 1, area.height), 0, LINE);
         scene.hit(area, Action::Nothing);
-        scene.clip = area;
-        let left = area.x + 24;
-        let width = (area.width - 48).max(1);
-        let start = area.y + 18 - self.panel_scroll.top;
-        let mut y = start;
-
-        let title = match self.panel {
-            Some(Panel::Network) => "Network",
-            Some(Panel::Models) => "Models",
-            Some(Panel::Hardware) => "Hardware",
-            _ => "Cells",
-        };
-        scene.text((left, y + 2), HEADING, Face::Bold, TEXT, title);
-        let close = scene.button_width("Close");
-        let place = (area.right() - 24 - close + 14, y);
-        scene.button(place, Action::ClosePanel, "Close", Look::Quiet);
-        y += 42;
-        y = match self.panel {
-            Some(Panel::Network) => self.draw_network(scene, (left, y), width),
-            Some(Panel::Models) => self.draw_models(scene, (left, y), width),
-            Some(Panel::Hardware) => self.draw_hardware(scene, (left, y), width),
-            Some(Panel::Cells(selected)) => self.draw_cells(scene, (left, y), width, selected),
-            None => y,
-        };
-        self.panel_scroll.fit(y + 18 - start, area.height - 18);
-        scene.clip = whole;
+        let mut scroll = core::mem::take(&mut self.panel_scroll);
+        scene.scroll(area, area.width - 48, &mut scroll, |scene, at| {
+            self.draw_cells(scene, at)
+        });
+        self.panel_scroll = scroll;
     }
 
-    /// Returns the lower edge.
-    fn draw_network(&self, scene: &mut Scene, (left, mut y): (i32, i32), width: i32) -> i32 {
-        let Some(state) = &self.network else {
-            let text = "The network is starting";
-            return y + scene.paragraph((left, y), BODY, Face::Bold, TEXT, text, width);
-        };
-        let headline = network::headline(state);
-        y += scene.paragraph((left, y), BODY, Face::Bold, TEXT, headline, width) + 4;
-        if let Some(advice) = network::advice(state) {
-            y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, &advice, width) + 6;
-        }
-        y += 8;
-        if self.can_check() {
-            let place = (left, y);
-            let check = scene.button(place, Action::CheckNetwork, "Check again", Look::Outlined);
-            if !state.automatic {
-                let place = (left + check + 10, y);
-                let label = "Automatic address";
-                scene.button(
-                    place,
-                    Action::Run(Call::SetAddress(Addressing::Automatic)),
-                    label,
-                    Look::Outlined,
-                );
-            }
-            y += BUTTON + 18;
-        }
-        let details = network::details(state);
-        if !details.is_empty() {
-            scene.fill(Rect::new(left, y, width, 1), 0, LINE);
-            y += 14;
-        }
-        for (name, value) in details {
-            y += draw_fact(scene, (left, y), width, name, &value);
-        }
-        if let Some(probe) = self.probe {
-            y += draw_fact(scene, (left, y), width, "GitHub", network::probe(probe));
-        }
-        y
-    }
-
-    /// Returns the lower edge.
-    fn draw_models(&self, scene: &mut Scene, (left, mut y): (i32, i32), width: i32) -> i32 {
-        let chosen = self.models.chosen();
-        let text = if chosen.is_empty() {
-            "Let a stronger model on another computer in your network answer. If it is out of \
-             reach, this PC takes over."
-        } else {
-            "The first one answers. If it is out of reach, the next one takes over."
-        };
-        y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, text, width) + 14;
-        for (index, model, standing) in chosen {
-            let remove = scene.button_width("Remove");
-            let place = (left + width - remove, y + (MODEL_ROW - BUTTON) / 2);
-            let row = Rect::new(left, y, width - remove - 6, MODEL_ROW);
-            let ip = model.server.ip();
-            let (dot, text) = match standing {
-                Standing::Answers => (Some(LIVING), format!("{ip}, answers now")),
-                Standing::OutOfReach => (Some(AMBER), format!("{ip}, out of reach")),
-                Standing::Waits => (None, ip.to_string()),
-            };
-            draw_model(scene, row, Action::UseModel(index), dot, &model.name, &text);
-            let remove = Action::RemoveModel(index);
-            scene.button(place, remove, "Remove", Look::Quiet);
-            y += MODEL_ROW + 4;
-        }
-        let (name, text) = match &self.model {
-            Model::Unavailable(_) => ("No model", "This PC"),
-            _ if self.model_name.is_empty() => ("Model", "This PC"),
-            _ if self.models.writer.is_none() => (self.model_name.as_str(), "This PC, answers now"),
-            _ => (self.model_name.as_str(), "This PC"),
-        };
-        let dot = text.ends_with("now").then_some(LIVING);
-        let row = Rect::new(left, y, width, MODEL_ROW);
-        draw_model(scene, row, Action::UseThisPc, dot, name, text);
-        y += MODEL_ROW + 14;
-
-        scene.fill(Rect::new(left, y, width, 1), 0, LINE);
-        y += 14;
-        let others = self.models.others();
-        let gap = if others.is_empty() { 0 } else { 10 };
-        if !others.is_empty() {
-            let title = "Found in your network";
-            scene.text((left, y), BODY, Face::Bold, TEXT, title);
-            y += BODY.1 + 6;
-        }
-        for (index, model) in others {
-            let row = Rect::new(left, y, width, MODEL_ROW);
-            let place = model.server.ip().to_string();
-            draw_model(
+    fn draw_cells(&self, scene: &mut Scene, at: At) -> i32 {
+        let mut flow = Flow::new(at);
+        flow.add(|at| {
+            scene.text((at.x, at.y + 2), HEADING, Face::Bold, TEXT, "Cells");
+            let place = At::new(at.x + at.width - BUTTON + 8, at.y, BUTTON);
+            let close = Button::new(Some(Action::ClosePanel), "", Look::Quiet).icon(Icon::Close);
+            scene.buttons(place, &[close])
+        });
+        flow.near(|at| {
+            let text = "Every part of EvolOS runs in a cell of its own and reaches only what it \
+                        is connected to. If one crashes, the others go on and it starts again.";
+            let place = (at.x, at.y);
+            scene.paragraph(place, SMALL, Face::Regular, MUTED, text, at.width)
+        });
+        let selected = self.shown.unwrap_or(usize::MAX);
+        flow.add(|at| {
+            let map = Rect::new(at.x, at.y, at.width.min(420), map_height(&self.cells));
+            draw_map(
                 scene,
-                row,
-                Action::UseModel(index),
-                None,
-                &model.name,
-                &place,
+                &self.cells,
+                map,
+                9,
+                Some((selected, Action::SelectCell)),
             );
-            y += MODEL_ROW + 4;
-        }
-        y += gap;
-        let headline = if self.models.is_busy() {
-            Some(("Looking for models".into(), ""))
-        } else if self.can_find() {
-            self.models.outcome.map(models::explain)
-        } else {
-            let text = "This PC is not connected to a network";
-            Some((text.into(), "Open Network at the top right to see why."))
+            map.height
+        });
+        let Some(cell) = self.cells.get(selected) else {
+            return flow.height();
         };
-        if let Some((headline, advice)) = headline {
-            y += scene.paragraph((left, y), BODY, Face::Bold, TEXT, &headline, width) + 4;
-            y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, advice, width) + 14;
-        }
-        if self.can_find() {
-            let find = Action::Run(Call::FindModels(None));
-            scene.button((left, y), find, "Find models", Look::Outlined);
-            y += BUTTON + 14;
-            let text = format!("Or ask one computer. Write: {}", models::EXAMPLE);
-            y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, &text, width);
-        }
-        y
-    }
-
-    /// Returns the lower edge.
-    fn draw_cells(
-        &self,
-        scene: &mut Scene,
-        (left, mut y): (i32, i32),
-        width: i32,
-        selected: usize,
-    ) -> i32 {
-        let text = "Every part of EvolOS runs in a cell of its own and reaches only what it is \
-                    connected to. If one crashes, the others go on and it starts again.";
-        y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, text, width) + 14;
-
-        let map = Rect::new(left, y, width.min(420), map_height(&self.cells));
-        draw_map(scene, &self.cells, map, 9, Some(selected));
-        y = map.bottom() + 16;
-
-        if let Some(cell) = self.cells.get(selected) {
-            scene.fill(Rect::new(left, y, width, 1), 0, LINE);
-            y += 14;
-            scene.text((left, y), BODY, Face::Bold, TEXT, &cell.name);
+        flow.add(|at| {
+            scene.fill(Rect::new(at.x, at.y, at.width, 1), 0, LINE);
+            1
+        });
+        flow.add(|at| {
+            scene.text((at.x, at.y), BODY, Face::Bold, TEXT, &cell.name);
             let state = state_text(cell);
-            let color = state_color(cell.state);
-            let state_width = scene.fonts.width(SMALL.style(Face::Regular), &state) as i32;
-            let place = (left + width - state_width, y + 3);
-            scene.text(place, SMALL, Face::Regular, color, &state);
-            y += BODY.1 + 6;
+            let width = scene.fonts.width(SMALL.style(Face::Regular), &state) as i32;
+            let place = (at.x + at.width - width, at.y + 3);
+            scene.text(place, SMALL, Face::Regular, state_color(cell.state), &state);
+            BODY.1
+        });
+        flow.near(|at| {
+            let mut y = at.y;
             for (label, value) in [("May", &cell.rights), ("Talks to", &cell.talks_to)] {
-                y += draw_fact(scene, (left, y), width, label, value);
+                y += draw_fact(scene, (at.x, y), at.width, label, value);
             }
-            y += 10;
+            y - at.y
+        });
+        flow.add(|at| {
             let label = match cell.state {
                 CellState::Failed | CellState::NotNeeded => "Start",
                 _ => "Restart",
             };
-            let button = Action::EndCell(selected);
-            let mut x = left + scene.button((left, y), button, label, Look::Outlined);
-            if cell.name == "chat" {
-                x += 10;
-                scene.button((x, y), Action::Crash, "Crash it", Look::Outlined);
-            }
-            y += BUTTON + 18;
-        }
-
-        let computer = &self.computer;
-        let memory = format!("{} MB", computer.memory_mib);
-        let processor = format!("{}, {} cores", computer.processor, computer.cores);
-        scene.fill(Rect::new(left, y, width, 1), 0, LINE);
-        y += 14;
-        scene.text((left, y), BODY, Face::Bold, TEXT, "This PC");
-        y += BODY.1 + 6;
-        for (label, value) in [
-            ("EvolOS", &computer.version),
-            ("Processor", &processor),
-            ("Memory", &memory),
-            ("Screen", &computer.screen),
-            ("Firmware", &computer.firmware),
-            ("Secure Boot", &computer.secure_boot),
-        ] {
-            y += draw_fact(scene, (left, y), width, label, value);
-        }
-        y += 10;
-        let show = Action::Run(Call::ShowHardware);
-        scene.button((left, y), show, "Show hardware", Look::Outlined);
-        y + BUTTON
-    }
-
-    /// Returns the lower edge.
-    fn draw_hardware(&self, scene: &mut Scene, (left, mut y): (i32, i32), width: i32) -> i32 {
-        let Some(report) = &self.hardware else {
-            let text = "Looking for devices";
-            return y + scene.paragraph((left, y), BODY, Face::Bold, TEXT, text, width);
-        };
-        let text = if self.is_hardware_saved {
-            format!("The stick has this list too, in {}.", hardware::FILE)
-        } else {
-            "This list is not on the stick yet.".into()
-        };
-        y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, &text, width) + 14;
-        for (heading, lines) in hardware::sections(report) {
-            scene.fill(Rect::new(left, y, width, 1), 0, LINE);
-            y += 14;
-            scene.text((left, y), BODY, Face::Bold, TEXT, heading);
-            y += BODY.1 + 6;
-            for (name, value) in lines {
-                if heading == THIS_PC {
-                    y += draw_fact(scene, (left, y), width, name, value);
-                } else {
-                    y += scene.paragraph((left, y), BODY, Face::Regular, TEXT, name, width);
-                    y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, value, width) + 8;
-                }
-            }
-            y += 10;
-        }
-        y
+            let restart = Button::new(Some(Action::EndCell(selected)), label, Look::Outlined);
+            let crash = Button::new(Some(Action::Crash), "Crash it", Look::Outlined);
+            let count = if cell.name == "chat" { 2 } else { 1 };
+            scene.buttons(at, &[restart, crash][..count])
+        });
+        flow.height()
     }
 
     fn draw_question(&self, scene: &mut Scene, whole: Rect, question: Question) {
-        scene.hits.clear();
         scene.fill(whole, 0, VEIL);
         let width = 440.min(whole.width - 2 * MARGIN).max(1);
         let facts = match question {
@@ -730,12 +572,6 @@ impl App {
         let forgets = "The conversation is not saved.";
         let restart = (Action::Run(Call::Restart), "Restart");
         let shut_down = (Action::Run(Call::ShutDown), "Shut down", Look::Strong);
-        let new_model = match question {
-            Question::UseModel(index) => self.models.get(index),
-            _ => None,
-        };
-        let title;
-        let warning;
         let (title, text, buttons) = match question {
             Question::Power => (
                 "Shut down or restart?",
@@ -747,18 +583,6 @@ impl App {
                 forgets,
                 vec![(Action::ForgetChat, "New chat", Look::Strong), cancel],
             ),
-            Question::UseModel(index) => {
-                let name = new_model.map_or("", |model| model.name.as_str());
-                let room = width - 48 - 60;
-                title = format!("Use {}?", scene.shortened(HEADING, Face::Bold, name, room));
-                let server = new_model.map(|model| model.server.to_string());
-                warning = format!(
-                    "This chat then goes to {} in your network, without encryption.",
-                    server.unwrap_or_default()
-                );
-                let use_it = (Action::AllowModel(index), "Use it", Look::Strong);
-                (title.as_str(), warning.as_str(), vec![use_it, cancel])
-            }
             Question::Call(call) => {
                 let use_it = (Action::Run(call), "Use it", Look::Strong);
                 let (title, text, button) = match call {
@@ -779,6 +603,7 @@ impl App {
                         "This PC then asks the computers in your network which models they have.",
                         (Action::Run(call), "Look", Look::Strong),
                     ),
+                    Call::OpenSettings => ("Open the settings?", "", use_it),
                     Call::ShowHardware => ("Show the hardware?", "", use_it),
                     Call::SetKeyboard(layout) => (
                         "Switch the keyboard?",
@@ -812,31 +637,6 @@ impl App {
             x += scene.button((x, y), action, label, look) + 10;
         }
     }
-}
-
-/// A model with its place, to choose it.
-fn draw_model(
-    scene: &mut Scene,
-    row: Rect,
-    action: Action,
-    dot: Option<u32>,
-    name: &str,
-    place: &str,
-) {
-    const DOT: i32 = 8;
-    let hover = scene.active(row, 10, action);
-    scene.fill(row, 10, if hover { RAISED_MORE } else { GROUND });
-    let (x, y) = (row.x + 14, row.y + 7);
-    let mark = Rect::new(x, y + (BODY.1 - DOT) / 2, DOT, DOT);
-    match dot {
-        Some(color) => scene.fill(mark, DOT / 2, color),
-        None => scene.outline(mark, DOT / 2, EDGE, 1),
-    }
-    let left = mark.right() + 10;
-    let room = (row.right() - 14 - left).max(0);
-    let name = scene.shortened(BODY, Face::Regular, name, room);
-    scene.text((left, y), BODY, Face::Regular, TEXT, &name);
-    scene.text((left, y + BODY.1), SMALL, Face::Regular, MUTED, place);
 }
 
 /// A name with a value beside it. Returns the height.
@@ -914,127 +714,11 @@ fn state_text(cell: &CellInfo) -> String {
     }
 }
 
-fn state_color(state: CellState) -> u32 {
-    match state {
-        CellState::Running => LIVING,
-        CellState::Restarting | CellState::Failed => AMBER,
-        CellState::NotNeeded => MUTED,
-    }
-}
-
-fn neighbours<'a>(cells: &'a [CellInfo], cell: &'a CellInfo) -> impl Iterator<Item = usize> + 'a {
-    cell.talks_to
-        .split(", ")
-        .filter_map(|name| cells.iter().position(|cell| cell.name == name))
-}
-
-/// Places the chat on the left and every other cell in a column by its
-/// distance from it, in parts of a thousand. Cells stay close to their
-/// neighbours, so that the lines rarely cross.
-fn places(cells: &[CellInfo]) -> Vec<(i32, i32)> {
-    let mut found: Vec<(usize, usize)> = cells
-        .iter()
-        .position(|cell| cell.name == "chat")
-        .map(|chat| (chat, 0))
-        .into_iter()
-        .collect();
-    let mut done = 0;
-    while let Some(&(index, column)) = found.get(done) {
-        for next in neighbours(cells, &cells[index]) {
-            if found.iter().all(|&(other, _)| other != next) {
-                found.push((next, column + 1));
-            }
-        }
-        done += 1;
-    }
-    let last = found.last().map_or(0, |&(_, column)| column + 1);
-    for index in 0..cells.len() {
-        if found.iter().all(|&(other, _)| other != index) {
-            found.push((index, last));
-        }
-    }
-    let count = found.last().map_or(1, |&(_, column)| column + 1) as i32;
-    let mut places = vec![(0, 0); cells.len()];
-    for (order, &(index, column)) in found.iter().enumerate() {
-        let same = |found: &[(usize, usize)]| found.iter().filter(|cell| cell.1 == column).count();
-        let (row, rows) = (same(&found[..order]) as i32, same(&found) as i32);
-        places[index] = (
-            (column as i32 * 2 + 1) * 500 / count,
-            (row * 2 + 1) * 500 / rows,
-        );
-    }
-    places
-}
-
-/// Leaves every cell of the fullest column room for its name.
-fn map_height(cells: &[CellInfo]) -> i32 {
-    let places = places(cells);
-    let rows = |column| places.iter().filter(|place| place.0 == column).count();
-    let most = places.iter().map(|place| rows(place.0)).max();
-    most.unwrap_or(0) as i32 * CELL_ROW
-}
-
-/// The living picture of the system: a dot for each cell and a line for each
-/// channel. With `selected`, it has names and can be used.
-fn draw_map(
-    scene: &mut Scene,
-    cells: &[CellInfo],
-    area: Rect,
-    radius: i32,
-    selected: Option<usize>,
-) {
-    let large = selected.is_some();
-    let places: Vec<(i32, i32)> = places(cells)
-        .into_iter()
-        .map(|(x, y)| {
-            (
-                area.x + area.width * x / 1000,
-                area.y + area.height * y / 1000,
-            )
-        })
-        .collect();
-    let runs = |cell: &CellInfo| cell.state == CellState::Running;
-    let mut marked = vec![false; cells.len()];
-    if large {
-        for (index, &(x, y)) in places.iter().enumerate() {
-            let area = Rect::new(x - 44, y - radius - 8, 88, 2 * radius + 40);
-            let hover = scene.active(area, 10, Action::SelectCell(index));
-            marked[index] = hover || selected == Some(index);
-            if marked[index] {
-                scene.fill(area, 10, RAISED_MORE);
-            }
-        }
-    }
-    for (index, cell) in cells.iter().enumerate() {
-        for other in neighbours(cells, cell).filter(|&other| other > index) {
-            if large || runs(cell) && runs(&cells[other]) {
-                let connected = runs(cell) && runs(&cells[other]);
-                let color = if connected { EDGE } else { LINE };
-                let width = if large { 2 } else { 1 };
-                scene.line(places[index], places[other], width, color);
-            }
-        }
-    }
-    for (index, (cell, &(x, y))) in cells.iter().zip(&places).enumerate() {
-        let dot = Rect::new(x - radius, y - radius, 2 * radius, 2 * radius);
-        if large {
-            let name = scene.fonts.width(SMALL.style(Face::Regular), &cell.name) as i32;
-            let place = (x - name / 2, y + radius + 6);
-            let ground = if marked[index] { RAISED_MORE } else { RAISED };
-            let label = Rect::new(place.0 - 2, place.1, name + 4, SMALL.1);
-            scene.fill(label, 0, ground);
-            scene.text(place, SMALL, Face::Regular, TEXT, &cell.name);
-        }
-        let color = state_color(cell.state);
-        if runs(cell) {
-            scene.fill(dot, radius, color);
-        } else if large {
-            let ground = if marked[index] { RAISED_MORE } else { RAISED };
-            scene.fill(dot, radius, ground);
-            scene.outline(dot, radius, color, 2);
-        } else if cell.state == CellState::Failed {
-            scene.outline(dot, radius, color, 1);
-        }
+fn own_model<'a>(model: &Model, name: &'a str) -> OwnModel<'a> {
+    match model {
+        _ if !name.is_empty() => OwnModel::Runs(name),
+        Model::Away | Model::Loading(_) => OwnModel::Starting,
+        _ => OwnModel::Missing,
     }
 }
 
@@ -1042,37 +726,14 @@ fn draw_map(
 mod tests {
     use super::*;
 
-    fn cell(name: &str, talks_to: &str) -> CellInfo {
-        CellInfo {
-            name: name.into(),
-            state: CellState::Running,
-            restarts: 0,
-            rights: "none".into(),
-            talks_to: talks_to.into(),
-        }
-    }
-
     #[test]
-    fn the_map_follows_the_connections() {
-        let cells = [
-            cell("display", "ps2, usb, chat"),
-            cell("ps2", "display"),
-            cell("usb", "display"),
-            cell("chat", "display, model, network"),
-            cell("model", "chat"),
-            cell("alone", "none"),
-            cell("network", "chat, card"),
-            cell("card", "network"),
-        ];
-        let places = places(&cells);
-        let columns: Vec<i32> = places.iter().map(|place| place.0).collect();
-        assert_eq!(columns, [375, 625, 625, 125, 375, 875, 375, 625]);
-        assert!(places[2].1 < places[7].1, "next to its neighbour");
-        for (index, place) in places.iter().enumerate() {
-            assert!(!places[..index].contains(place));
-        }
-        assert_eq!(map_height(&cells), 3 * CELL_ROW);
-        assert!(super::places(&[]).is_empty());
+    fn a_model_that_still_loads_is_not_missing() {
+        let failed = Model::Unavailable("its file is broken".into());
+        let model = |model: &Model| own_model(model, "");
+        assert_eq!(model(&Model::Away), OwnModel::Starting);
+        assert_eq!(model(&Model::Loading(40)), OwnModel::Starting);
+        assert_eq!(model(&failed), OwnModel::Missing);
+        assert_eq!(own_model(&Model::Ready, "Usual"), OwnModel::Runs("Usual"));
     }
 
     #[test]

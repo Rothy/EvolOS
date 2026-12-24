@@ -222,6 +222,14 @@ const SERVICES: &[Manifest] = &[
         essential: false,
     },
     Manifest {
+        name: "clock",
+        file: "CLOCK.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[Grant::Date],
+        essential: false,
+    },
+    Manifest {
         name: "storage",
         file: "STORAGE.ELF",
         priority: Priority::Interactive,
@@ -305,9 +313,18 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["fetcher", "network"],
         service: Service::Internet,
     },
+    Connection {
+        cells: ["chat", "clock"],
+        service: Service::Time,
+    },
+    Connection {
+        cells: ["clock", "network"],
+        service: Service::TimeServers,
+    },
 ];
 
-pub const MODEL_FILE: &str = "MODEL.NRM";
+/// The first one on the stick is used. Older sticks have the second one.
+pub const MODEL_FILES: [&str; 2] = ["MODEL.GGU", "MODEL.NRM"];
 
 /// Names of the cells a cell can talk to.
 pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
@@ -395,19 +412,23 @@ mod tests {
             ["chat", "model", "network"]
         );
         let chat: Vec<_> = neighbours("chat").collect();
-        assert_eq!(chat, ["display", "picker", "network", "fetcher", "storage"]);
+        assert_eq!(
+            chat,
+            [
+                "display", "picker", "network", "fetcher", "storage", "clock"
+            ]
+        );
     }
 
     #[test]
-    fn the_fetcher_only_knows_the_date() {
-        assert_eq!(holders(Grant::Date), ["fetcher"]);
-        let fetcher = CELLS.iter().find(|cell| cell.name == "fetcher").unwrap();
-        assert_eq!(fetcher.grants, [Grant::Date]);
-        assert!(!fetcher.essential);
-        assert_eq!(
-            neighbours("fetcher").collect::<Vec<_>>(),
-            ["chat", "network"]
-        );
+    fn the_fetcher_and_the_clock_only_know_the_date() {
+        assert_eq!(holders(Grant::Date), ["fetcher", "clock"]);
+        for name in ["fetcher", "clock"] {
+            let cell = CELLS.iter().find(|cell| cell.name == name).unwrap();
+            assert_eq!(cell.grants, [Grant::Date]);
+            assert!(!cell.essential);
+            assert_eq!(neighbours(name).collect::<Vec<_>>(), ["chat", "network"]);
+        }
     }
 
     #[test]
@@ -432,7 +453,7 @@ mod tests {
         assert_eq!(network.grants, [Grant::NetworkCards]);
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
-            ["chat", "picker", "fetcher", "e1000e", "virtnet"]
+            ["chat", "picker", "fetcher", "clock", "e1000e", "virtnet"]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
     }

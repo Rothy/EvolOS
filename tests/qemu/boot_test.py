@@ -1,16 +1,18 @@
 """Boots EvolOS in QEMU from a virtual USB stick and uses it like a person:
 with a keyboard, a mouse and a look at the screen."""
 
+import re
 import shutil
 import sys
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import fake_time  # noqa: E402
 from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
@@ -19,7 +21,6 @@ from fake_models import ADDRESS as SERVER  # noqa: E402
 from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fat32 import write_image  # noqa: E402
-from model import convert  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
 
 BOOT_TIMEOUT = 300
@@ -31,6 +32,8 @@ FAILED = ROOT / "target" / "boot-test-failed.png"
 HEADER = 56
 COLUMN = 760
 COMPOSER = 86
+# What the clock may use in the corner at the bottom right.
+CLOCK = 120
 QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
 # Colors in elements/src/style.rs.
@@ -64,7 +67,31 @@ class Picture:
         self.left = (self.width - COLUMN) // 2
 
     def __eq__(self, other: object) -> bool:
-        return isinstance(other, Picture) and self.pixels == other.pixels
+        """The clock goes on in a chat where nothing else happens."""
+        return isinstance(other, Picture) and self.without_clock() == other.without_clock()
+
+    def without_clock(self) -> bytes:
+        if self.shows_panel() or self.shows_setup():
+            return self.pixels
+        row, right = self.width * 3, (self.left + COLUMN) * 3
+        top = (self.height - CLOCK) * row
+        rows = (self.pixels[start : start + right] for start in range(top, len(self.pixels), row))
+        return self.pixels[:top] + b"".join(rows)
+
+    def clock(self) -> bytes:
+        return self.part(self.left + COLUMN, self.height - CLOCK, self.width, self.height)
+
+    def shows_clock(self) -> bool:
+        return TEXT in self.clock()
+
+    def field(self) -> bytes:
+        """What a person writes."""
+        bottom = self.height - COMPOSER // 2
+        return self.part(self.left, self.height - COMPOSER, self.left + COLUMN, bottom)
+
+    def part(self, left: int, top: int, right: int, bottom: int) -> bytes:
+        starts = (y * self.width * 3 for y in range(top, bottom))
+        return b"".join(self.pixels[start + left * 3 : start + right * 3] for start in starts)
 
     def lines(self, color: bytes, top: int, bottom: int) -> int:
         """Counts lines of text in the left third of the column."""
@@ -90,11 +117,12 @@ class Picture:
     def header(self) -> bytes:
         return self.pixels[: HEADER * self.width * 3]
 
-    def body(self) -> bytes:
-        return self.pixels[HEADER * self.width * 3 :]
+    def shows_setup(self) -> bool:
+        """The open section is as high as the screen."""
+        return self.color(self.width // 2, 3) == RAISED
 
     def shows_panel(self) -> bool:
-        return self.color(self.width - 3, self.height - 3) == RAISED
+        return self.color(self.width - 3, self.height - 3) == RAISED and not self.shows_setup()
 
     def answer_lines(self) -> int:
         return self.lines(TEXT, HEADER, self.height - COMPOSER)
@@ -140,6 +168,17 @@ class Person:
         self.guest.key(key)
         self.wait(f"a reaction to {key}", lambda now: now != before)
 
+    def finish_setup(self) -> None:
+        """It opens by itself on a new stick, and Enter is enough."""
+        self.wait("EvolOS Setup", Picture.shows_setup)
+        self.press("ret")
+        self.wait("the chat", lambda now: not now.shows_setup())
+
+    def close_setup(self) -> None:
+        self.wait("EvolOS Setup", Picture.shows_setup)
+        self.guest.key("esc")
+        self.wait("the chat", lambda now: not now.shows_setup())
+
     def type(self, text: str) -> None:
         for letter in text:
             self.press(key_name(letter))
@@ -153,13 +192,26 @@ class Person:
     def ask(self, text: str) -> None:
         self.type(f"{text}\n")
 
+    def write_key(self, key: str) -> bytes:
+        """Returns how the letter of this key looks."""
+        self.press(key)
+        field = self.look().field()
+        self.press("backspace")
+        return field
+
     def switch_keyboard(self) -> None:
-        us = self.look()
-        self.type("switch keyboard to german\n")
-        german = self.wait("the German layout", lambda now: now.header() != us.header())
-        assert german.body() == us.body()
-        self.type("switch keyboard to us\n")
-        self.wait("the US layout", lambda now: now == us)
+        """Only Y and Z are swapped."""
+        letters = [self.write_key(key) for key in "yzx"]
+        assert len(set(letters)) == 3
+        self.ask("switch keyboard to german")
+        assert [self.write_key(key) for key in "zyx"] == letters
+        self.ask("switch keyboard to us")
+        assert [self.write_key(key) for key in "yzx"] == letters
+
+    def set_zone(self) -> None:
+        utc = self.wait("the clock", Picture.shows_clock)
+        self.ask("set time zone to kathmandu")
+        self.wait("another time", lambda now: now.shows_clock() and now.clock() != utc.clock())
 
     def shut_down(self) -> None:
         self.type("shut down\n")
@@ -197,16 +249,21 @@ class Person:
 
 
 def without_model(guest: Guest, person: Person) -> None:
-    guest.expect("MODEL.NRM is not on the stick", BOOT_TIMEOUT)
+    guest.expect("MODEL.GGU is not on the stick", BOOT_TIMEOUT)
+    person.finish_setup()
     person.wait("a warning", Picture.has_warning)
     person.check_typing()
     person.switch_keyboard()
+    person.set_zone()
+    person.ask("open settings")
+    person.close_setup()
     person.shut_down()
 
 
 def talking(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect(": keyboard", BOOT_TIMEOUT)
+    person.finish_setup()
     person.check_typing()
     person.ask("Hello, who are you?")
     person.wait("the answer", lambda now: now.answer_lines() == len(LIST))
@@ -232,12 +289,13 @@ def talking(guest: Guest, person: Person) -> None:
 
 def crash_while_answering(guest: Guest, person: Person) -> None:
     ready = guest.expect("model ready", BOOT_TIMEOUT)
+    person.finish_setup()
     person.look()
     person.open_cells()
     person.choose_cell("model")
     person.ask("Never stop")
     person.wait("the start of an answer", lambda now: now.answer_lines() > 0)
-    for key in ("shift-tab", "shift-tab", "ret"):  # Over "Show hardware" to "Restart".
+    for key in ("shift-tab", "ret"):  # Back to "Restart".
         guest.key(key)
     guest.expect("start model", REPLY_TIMEOUT, ready)
     ready = guest.expect("model ready", BOOT_TIMEOUT, ready)
@@ -250,6 +308,7 @@ def crash_while_answering(guest: Guest, person: Person) -> None:
 
 def model_acts(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
+    person.finish_setup()
     person.ask("Who are you?")
     person.wait("an answer", lambda now: now.answer_lines() == 1)
     assert not person.look().shows_question()
@@ -264,22 +323,23 @@ def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
     server = network.server
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect("[network] Online", BOOT_TIMEOUT)
+    person.finish_setup()
     before = person.look()
     log = len(guest.output)
     person.ask("find models")
     log = guest.expect(f"found a server at {SERVER}:11434", REPLY_TIMEOUT, log)
     guest.expect("searched the network", REPLY_TIMEOUT, log)
-    person.wait("the panel", Picture.shows_panel)
+    person.wait("EvolOS Setup", Picture.shows_setup)
     person.look()
-    # From Close over this PC to the first model that was found.
-    for key in ("tab", "tab", "ret"):
-        person.press(key)
+    # Into the section, and then to the first model that was found.
+    person.press("ret")
+    person.press("ret")
     person.wait("the question", Picture.shows_question)
     assert not server.conversations
     person.press("right")
     person.press("ret")
     person.look()
-    person.press("esc")
+    person.close_setup()
     person.wait("the name of the model", lambda now: now.header() != before.header())
 
     person.ask("Hello")
@@ -314,12 +374,22 @@ def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
     lines += len(LIST)
     person.wait("the answer of this PC", lambda now: now.answer_lines() == lines)
     assert len(server.conversations) == 3
-    assert {ip for ip, _ in network.targets} == {"255.255.255.255", ROUTER, ANSWER, SERVER}
+    assert {ip for ip, _ in network.targets} == {
+        "255.255.255.255", ROUTER, ANSWER, SERVER, *fake_time.SERVERS.values()
+    }
 
 
 def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> None:
     log = guest.expect("[network] Online", BOOT_TIMEOUT)
-    assert network.targets == {("255.255.255.255", 67), (ROUTER, 53), (ANSWER, 443)}
+    person.finish_setup()
+    guest.expect("[clock] time from the network", REPLY_TIMEOUT)
+    check_time(guest.output)
+    assert network.targets == {
+        ("255.255.255.255", 67),
+        (ROUTER, 53),
+        (ANSWER, 443),
+        *((address, fake_time.PORT) for address in fake_time.SERVERS.values()),
+    }
     network.send_garbage()
     guest.do("set_link net off")
     log = guest.expect("[network] NoCable", REPLY_TIMEOUT, log)
@@ -329,17 +399,14 @@ def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> Non
     person.type("check network\n")
     log = guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
     assert (network.github.names, network.github.requests) == (["github.com"], [])
-    person.wait("the panel", Picture.shows_panel)
-    guest.key("esc")
-    person.wait("the chat", lambda now: not now.shows_panel())
+    person.close_setup()
 
     network.has_internet = False
     person.type("check network\n")
     log = guest.expect("[network] NoInternet", REPLY_TIMEOUT, log)
     network.has_internet = True
     log = guest.expect("[network] Online", REPLY_TIMEOUT, log)
-    person.wait("the panel", Picture.shows_panel)
-    guest.key("esc")
+    person.close_setup()
 
     for name in (DRIVERS[network.card], "network"):
         person.wait("the chat", lambda now: not now.shows_panel())
@@ -351,16 +418,27 @@ def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> Non
         guest.key("esc")
 
 
+def check_time(log: str) -> None:
+    line = r"started at (\d+) ms, (\d) servers agree, corrected by (-?\d+) ms\n"
+    started, servers, correction = map(int, re.search(line, log).groups())
+    assert servers == 2, log
+    age = time.time() + fake_time.AHEAD - started / 1000
+    assert 0 < age < BOOT_TIMEOUT + REPLY_TIMEOUT, age
+    # The clock of a PC only knows whole seconds.
+    assert abs(correction / 1000 - fake_time.AHEAD) < 5, correction
+
+
 def own_address(guest: Guest, person: Person, network: FakeNetwork) -> None:
     first, second = "192.168.76.20", "192.168.76.21"
     log = guest.expect("[network] NoAddress", BOOT_TIMEOUT)
-    person.look()
+    person.finish_setup()
     person.set_address(first, agree=False)
     person.set_address(second, agree=True)
     log = guest.expect("[network] Online", REPLY_TIMEOUT, log)
     assert network.senders == {"0.0.0.0", second}, network.senders
 
     person.look()
+    person.close_setup()
     person.open_cells()
     person.restart_cell("network")
     log = guest.expect("start network", REPLY_TIMEOUT, log)
@@ -379,6 +457,7 @@ def read_disks(guest: Guest, person: Person, disks: FakeDisks) -> None:
         time.sleep(0.5)
     assert SECRET not in report, report
 
+    person.finish_setup()
     person.look()
     log = len(guest.output)
     person.open_cells()
@@ -397,17 +476,26 @@ def read_disks(guest: Guest, person: Person, disks: FakeDisks) -> None:
 
 def read_report(stick: Path) -> str:
     data = stick.read_bytes()
-    return data[find_block(data, REPORT) :][:REPORT_BYTES].decode()
+    return data[find_report(data) :][:REPORT_BYTES].decode()
 
 
-def find_block(data: bytes, start: bytes) -> int:
-    return next(at for at in range(0, len(data), 512) if data.startswith(start, at))
+def find_report(data: bytes) -> int:
+    """The program that writes it contains the same words, but also zeros."""
+    return next(at for at in blocks(data, REPORT) if 0 not in data[at : at + REPORT_BYTES])
+
+
+def find_saved(data: bytes) -> int:
+    return next(blocks(data, SAVED))
+
+
+def blocks(data: bytes, start: bytes) -> Iterator[int]:
+    return (at for at in range(0, len(data), 512) if data.startswith(start, at))
 
 
 def other_files(data: bytes) -> bytes:
     """What EvolOS must never write to."""
-    for start, size in ((SAVED, SAVED_BYTES), (REPORT, REPORT_BYTES)):
-        at = find_block(data, start)
+    for find, size in ((find_saved, SAVED_BYTES), (find_report, REPORT_BYTES)):
+        at = find(data)
         data = data[:at] + data[at + size :]
     # At every start, the firmware notes when it wrote the report.
     # The last character of a name is the kind of the entry.
@@ -420,10 +508,13 @@ def other_files(data: bytes) -> bytes:
 # Each of them ends with a power cut.
 def set_settings(guest: Guest, person: Person, image: Path) -> None:
     guest.expect("[storage] found 0 settings", BOOT_TIMEOUT)
-    us = person.wait("a warning", Picture.has_warning)
-    person.type("switch keyboard to german\n")
-    person.wait("the German layout", lambda now: now.header() != us.header())
+    person.finish_setup()
     guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT)
+    person.wait("a warning", Picture.has_warning)
+    person.switch_keyboard()
+    log = len(guest.output)
+    person.ask("switch keyboard to german")
+    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
     guest.expect("[storage] saved the hardware report", REPLY_TIMEOUT)
     guest.stop()
     report = read_report(image)
@@ -433,39 +524,49 @@ def set_settings(guest: Guest, person: Person, image: Path) -> None:
 
 
 def keep_settings(guest: Guest, person: Person, image: Path) -> None:
-    log = guest.expect("[storage] found 1 settings", BOOT_TIMEOUT)
+    log = guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
     switch_to_us(person)
-    guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT, log)
+    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
     guest.stop()
 
     new, old = image.read_bytes(), image.with_suffix(".old").read_bytes()
     assert new != old
     assert other_files(new) == other_files(old), "other files are changed"
-    start = find_block(new, SAVED)
+    start = find_saved(new)
     end = start + SAVED_BYTES
     with image.open("r+b") as disk:
-        # The first record is in the first half, so the third one is there too.
         disk.seek(start + new[start:end].index(b"keyboard us"))
         disk.write(b"KEY")
 
 
 def survive_faults(guest: Guest, person: Person, image: Path) -> None:
-    log = guest.expect("[storage] found 1 settings", BOOT_TIMEOUT)
-    person.wait("a warning", Picture.has_warning)
+    log = guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    wait_without_setup(person)
     guest.pull_stick()
     log = guest.expect(": gone", REPLY_TIMEOUT, log)
     switch_to_us(person)
     guest.plug_stick(image)
-    guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT, log)
+    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
     guest.stop()
     assert b"keyboard us" in image.read_bytes()
 
 
 def switch_to_us(person: Person) -> None:
     """Fails if the layout is not German before."""
-    german = person.wait("a warning", Picture.has_warning)
-    person.type("switch keyboard to us\n")
-    person.wait("the US layout", lambda now: now.header() != german.header())
+    wait_without_setup(person)
+    german = person.write_key("y")
+    person.ask("switch keyboard to us")
+    assert person.write_key("z") == german
+
+
+def wait_without_setup(person: Person) -> None:
+    """Whoever has finished Setup never sees it again by itself."""
+
+    def is_ready(now: Picture) -> bool:
+        assert not now.shows_setup()
+        return now.has_warning()
+
+    person.wait("a warning", is_ready)
 
 
 # Several parts use the same stick one after another, and it keeps what they write.
@@ -548,9 +649,8 @@ def run() -> None:
         for name, scene, chain, devices in SCENES:
             model = None
             if chain:
-                write_gguf(folder / "chain.gguf", **chain)
-                model = folder / "chain.nrm"
-                convert(folder / "chain.gguf", model)
+                model = folder / "chain.gguf"
+                write_gguf(model, **chain)
             build_system(folder / "stick", model)
             image = folder / "stick.img"
             write_image(folder / "stick", image)

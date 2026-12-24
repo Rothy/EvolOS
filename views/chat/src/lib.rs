@@ -5,11 +5,5 @@
 extern crate alloc;
 
 pub mod app;
-pub mod editor;
-mod hardware;
-pub mod keyboard;
-pub mod models;
-pub mod network;
-pub mod settings;
 mod view;
 pub mod wish;

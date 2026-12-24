@@ -4,6 +4,10 @@ use alloc::{collections::BTreeMap, vec::Vec};
 use core::ops::Range;
 use fontdue::{Font, FontSettings};
 
+use crate::style::CLOCK;
+
+const MONO: &[u8] = include_bytes!("../assets/AtkinsonHyperlegibleMono-Regular.ttf");
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Face {
     Regular,
@@ -34,6 +38,8 @@ pub struct Glyph {
 #[derive(Default)]
 pub struct Fonts {
     faces: Vec<Font>,
+    /// The monospaced face with finer curves, as soon as large text needs it.
+    large: Option<Font>,
     glyphs: BTreeMap<(Style, u16), Glyph>,
 }
 
@@ -42,18 +48,11 @@ impl Fonts {
         let files: [&[u8]; 3] = [
             include_bytes!("../assets/AtkinsonHyperlegibleNext-Regular.ttf"),
             include_bytes!("../assets/AtkinsonHyperlegibleNext-Bold.ttf"),
-            include_bytes!("../assets/AtkinsonHyperlegibleMono-Regular.ttf"),
+            MONO,
         ];
-        let settings = FontSettings {
-            scale: 20.0,
-            ..FontSettings::default()
-        };
         Fonts {
-            faces: files
-                .iter()
-                .map(|&file| Font::from_bytes(file, settings).expect("a font file"))
-                .collect(),
-            glyphs: BTreeMap::new(),
+            faces: files.iter().map(|file| load(file, 20)).collect(),
+            ..Fonts::default()
         }
     }
 
@@ -64,6 +63,12 @@ impl Fonts {
         let index = match font.lookup_glyph_index(letter) {
             0 if is_silent(letter) => NOTHING,
             index => index,
+        };
+        let is_large = style.face == Face::Mono && style.size > 40;
+        let font = if is_large && index != NOTHING {
+            self.large.get_or_insert_with(|| load(MONO, CLOCK))
+        } else {
+            font
         };
         self.glyphs.entry((style, index)).or_insert_with(|| {
             if index == NOTHING {
@@ -117,6 +122,15 @@ impl Fonts {
             .map(|letter| self.glyph(style, letter).advance)
             .sum()
     }
+}
+
+/// Curves are smooth up to `size`.
+fn load(file: &[u8], size: u16) -> Font {
+    let settings = FontSettings {
+        scale: size.into(),
+        ..FontSettings::default()
+    };
+    Font::from_bytes(file, settings).expect("a font file")
 }
 
 /// Emojis, and letters that only control others.

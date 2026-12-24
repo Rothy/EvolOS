@@ -447,7 +447,17 @@ dependencies = [
  "evolos-cell",
  "evolos-elements",
  "evolos-protocol",
+ "evolos-setup",
  "libm",
+]
+
+[[package]]
+name = "evolos-clock"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "serde",
 ]
 
 [[package]]
@@ -521,6 +531,7 @@ dependencies = [
  "evolos-cell",
  "evolos-chat",
  "evolos-protocol",
+ "evolos-setup",
  "evolos-views",
  "nr-model",
  "nr-tensor",
@@ -586,6 +597,16 @@ name = "evolos-saved"
 version = "0.2.0"
 
 [[package]]
+name = "evolos-setup"
+version = "0.2.0"
+dependencies = [
+ "evolos-actions",
+ "evolos-elements",
+ "evolos-protocol",
+ "evolos-zones",
+]
+
+[[package]]
 name = "evolos-storage"
 version = "0.2.0"
 dependencies = [
@@ -617,6 +638,10 @@ dependencies = [
  "evolos-cell",
  "evolos-protocol",
 ]
+
+[[package]]
+name = "evolos-zones"
+version = "0.2.0"
 
 [[package]]
 name = "ff"
@@ -844,14 +869,6 @@ dependencies = [
 [[package]]
 name = "nr-token"
 version = "0.1.0"
-
-[[package]]
-name = "nrconvert"
-version = "0.1.0"
-dependencies = [
- "nr-model",
- "nr-token",
-]
 
 [[package]]
 name = "num-traits"

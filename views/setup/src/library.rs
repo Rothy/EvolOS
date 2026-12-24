@@ -74,7 +74,12 @@ impl Library {
     }
 
     pub fn has_room(&self, offer: &ModelOffer) -> bool {
-        self.room.is_none_or(|room| room >= offer.bytes)
+        let old = match offer.state {
+            ModelState::Outdated { bytes } => bytes,
+            _ => 0,
+        };
+        self.room
+            .is_none_or(|room| room.saturating_add(old) >= offer.bytes)
     }
 
     pub fn room(&self) -> Option<u64> {

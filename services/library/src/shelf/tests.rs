@@ -559,6 +559,67 @@ fn what_is_there_is_not_loaded_again() {
 }
 
 #[test]
+fn an_old_file_can_be_replaced() {
+    let content = [1; 3000];
+    let mut world = World::with(&content);
+    world.storage(ModelFilesEvent::Files(vec![
+        file(MODEL, 2900),
+        file("other", 5000),
+    ]));
+    let old = Some(ModelState::Outdated { bytes: 2900 });
+    assert_eq!(world.state(MODEL), old);
+    assert_eq!(world.state("other"), Some(ModelState::OnStick));
+
+    // It is still a model that can be chosen.
+    world.chat(LibraryRequest::Use { id: MODEL.into() });
+    world.storage(ModelFilesEvent::Chosen(MODEL.into()));
+    assert_eq!(world.state(MODEL), Some(ModelState::Next));
+    world.storage(ModelFilesEvent::Chosen(String::new()));
+    assert_eq!(world.state(MODEL), old);
+
+    world.storage.clear();
+    world.get(MODEL);
+    let id = MODEL.to_string();
+    let create = ModelFilesRequest::Create {
+        id: id.clone(),
+        bytes: 3000,
+        memory_mib: 6000,
+    };
+    assert_eq!(world.storage, [ModelFilesRequest::Remove { id }, create]);
+    assert_eq!(world.state(MODEL), Some(ModelState::Loading { done: 0 }));
+    world.storage(ModelFilesEvent::Files(vec![file("other", 5000)]));
+    world.storage(ModelFilesEvent::Ready);
+    world.found(3000);
+    world.data(&content);
+    world.done();
+    world.read_back(&content);
+    world.storage(ModelFilesEvent::Kept);
+    assert_eq!(world.state(MODEL), Some(ModelState::OnStick));
+}
+
+#[test]
+fn an_old_file_stays_while_it_runs() {
+    let mut world = World::with(&[1; 3000]);
+    world.storage(ModelFilesEvent::Files(vec![file(MODEL, 2900)]));
+    world.storage(runs(MODEL, None));
+    assert_eq!(world.state(MODEL), Some(ModelState::Running));
+    world.storage.clear();
+    world.get(MODEL);
+    assert!(world.storage.is_empty());
+    let about = |world: &mut World| {
+        world.input(Input::ChatConnected);
+        let mut offers = world.chat.iter().rev().filter_map(|event| match event {
+            LibraryEvent::Offer(offer) if offer.id == MODEL => Some(offer.about.clone()),
+            _ => None,
+        });
+        offers.next().unwrap()
+    };
+    assert_eq!(about(&mut world), RUNS_OLD);
+    world.storage(ModelFilesEvent::Files(vec![file(MODEL, 3000)]));
+    assert_ne!(about(&mut world), RUNS_OLD);
+}
+
+#[test]
 fn a_model_can_be_chosen() {
     let mut world = World::with(&[1; 3000]);
     let choose = |id: &str| LibraryRequest::Use { id: id.into() };

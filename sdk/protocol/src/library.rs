@@ -87,6 +87,12 @@ pub enum ModelState {
     Next,
     Running,
     Failed(LibraryProblem),
+    /// Its file on the stick has another size than the one in the list. It
+    /// can be used, and loading it again replaces it.
+    Outdated {
+        /// Size of the old file.
+        bytes: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

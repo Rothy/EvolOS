@@ -24,6 +24,8 @@ const TRIES: u32 = 6;
 const PAUSE: Duration = Duration::from_secs(5);
 /// With so many new bytes, the tries begin again.
 const PROGRESS: u32 = 1 << 20;
+const RUNS_OLD: &str = "There is a newer file of this model. To load it, use another model 
+    first and restart, because this file is in use.";
 
 pub enum Input {
     ChatConnected,
@@ -268,7 +270,9 @@ impl Library {
 
     fn get(&mut self, id: &str) {
         let model = self.models.iter().find(|model| model.id == id);
-        let Some(model) = model.filter(|_| self.job.is_none() && !self.is_there(id)) else {
+        let is_old = self.old_file(id).is_some() && self.running_id() != Some(id);
+        let is_wanted = self.job.is_none() && (is_old || !self.is_there(id));
+        let Some(model) = model.filter(|_| is_wanted) else {
             return;
         };
         let Ok(bytes) = model.bytes.try_into() else {
@@ -289,6 +293,10 @@ impl Library {
             return;
         }
         self.failures.remove(id);
+        self.unwanted.retain(|unwanted| unwanted != id);
+        if is_old {
+            self.store(ModelFilesRequest::Remove { id: id.into() });
+        }
         self.store(ModelFilesRequest::Create {
             id: id.into(),
             bytes,
@@ -533,6 +541,13 @@ impl Library {
         self.files.iter().flatten().find(|file| file.id == id)
     }
 
+    /// Its file, if the list names one of another size.
+    fn old_file(&self, id: &str) -> Option<&StickModel> {
+        let model = self.models.iter().find(|model| model.id == id)?;
+        let file = self.file(id).filter(|_| !self.is_included(id));
+        file.filter(|file| u64::from(file.bytes) != model.bytes)
+    }
+
     fn is_there(&self, id: &str) -> bool {
         self.is_included(id) || self.file(id).is_some()
     }
@@ -577,7 +592,11 @@ impl Library {
             return ModelState::Running;
         }
         if self.choice.as_ref().and_then(|choice| self.whole(choice)) != Some(id) {
-            return ModelState::OnStick;
+            return self
+                .old_file(id)
+                .map_or(ModelState::OnStick, |file| ModelState::Outdated {
+                    bytes: file.bytes.into(),
+                });
         }
         let problem = self.running.as_ref().and_then(|it| it.problem.as_ref());
         match problem.filter(|(chosen, _)| self.whole(chosen) == Some(id)) {
@@ -623,15 +642,17 @@ impl Library {
     }
 
     fn offer(&self, model: &Model) -> ModelOffer {
+        let state = self.state(&model.id);
+        let runs_old = state == ModelState::Running && self.old_file(&model.id).is_some();
         ModelOffer {
             id: model.id.clone(),
             name: model.name.clone(),
-            about: model.about.clone(),
+            about: if runs_old { RUNS_OLD } else { &model.about }.into(),
             license: model.license.clone(),
             source: SOURCE.into(),
             bytes: model.bytes,
             memory_mib: model.memory_mib,
-            state: self.state(&model.id),
+            state,
             is_included: self.is_included(&model.id),
         }
     }

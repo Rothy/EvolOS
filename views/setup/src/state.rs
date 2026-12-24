@@ -406,7 +406,8 @@ impl Setup {
     }
 
     pub(crate) fn can_load(&self, offer: &ModelOffer) -> bool {
-        matches!(offer.state, ModelState::Offered | ModelState::Failed(_))
+        use ModelState::{Failed, Offered, Outdated};
+        matches!(offer.state, Offered | Failed(_) | Outdated { .. })
             && !is_unusable(offer.state)
             && self.has_memory(offer)
             && self.is_online()
@@ -1088,6 +1089,36 @@ mod tests {
         }
         let remove = || Effect::Library(LibraryRequest::Remove { id: "large".into() });
         assert_eq!(screen.caused(), [remove(), remove()]);
+    }
+
+    #[test]
+    fn an_outdated_model_can_be_used_and_loaded_again() {
+        let mut screen = Screen::full();
+        screen.open(Section::Model);
+        let id = "large".to_string();
+        let bytes = 2_400_000_000;
+        let state = ModelState::Outdated { bytes };
+        screen.setup.library(LibraryEvent::State { id, state });
+        screen.setup.library(LibraryEvent::Room(100_000_000));
+        screen.click(Action::Show(2));
+        screen.click(Action::Next(2));
+        screen.click(Action::Remove(2));
+        screen.click(Action::Load(2));
+        screen.click(Action::Agree);
+        let id = || "large".into();
+        let expected = [
+            LibraryRequest::Use { id: id() },
+            LibraryRequest::Remove { id: id() },
+            LibraryRequest::Get { id: id() },
+        ];
+        assert_eq!(screen.caused(), expected.map(Effect::Library));
+        screen.setup.library(LibraryEvent::Room(99_999_999));
+        assert!(
+            !screen.is_shown(Action::Load(2)),
+            "the old one is too small"
+        );
+        screen.setup.network = None;
+        assert!(screen.is_shown(Action::Next(2)), "also without a network");
     }
 
     #[test]

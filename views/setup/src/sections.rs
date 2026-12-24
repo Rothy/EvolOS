@@ -281,6 +281,7 @@ impl Setup {
             ModelState::Next => Some((Tone::Info, "After the next start")),
             ModelState::Running => Some((Tone::Success, "Running")),
             ModelState::Failed(_) => Some((Tone::Danger, "Failed")),
+            ModelState::Outdated { .. } => Some((Tone::Warning, "Outdated")),
         };
         let size = size(offer.bytes);
         let is_open = self.shown.as_ref() == Some(&offer.id);
@@ -308,6 +309,11 @@ impl Setup {
             let (title, text) = library::explain(problem, offer);
             flow.near(|at| scene.alert(inner(at), Tone::Danger, title, &text));
         }
+        if let ModelState::Outdated { .. } = offer.state {
+            let title = "There is a newer file of this model";
+            let text = "The old one still works. Loading the new one replaces it.";
+            flow.near(|at| scene.alert(inner(at), Tone::Info, title, text));
+        }
         let facts = [
             ("Memory", needs.as_str()),
             ("License", offer.license.as_str()),
@@ -328,8 +334,12 @@ impl Setup {
                 let action = self.can_load(offer).then_some(Action::Load(place));
                 buttons.push(outlined(action, &label));
             }
-            ModelState::OnStick => {
-                if !fits {
+            ModelState::OnStick | ModelState::Outdated { .. } => {
+                if let ModelState::Outdated { .. } = offer.state {
+                    why_not = self.why_not(offer);
+                    let action = self.can_load(offer).then_some(Action::Load(place));
+                    buttons.push(outlined(action, &label));
+                } else if !fits {
                     why_not = Some(format!("{too_large}."));
                 }
                 let next = fits.then_some(Action::Next(place));

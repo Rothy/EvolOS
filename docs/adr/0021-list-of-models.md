@@ -13,7 +13,7 @@ The stick brings one small language model, so that EvolOS works without a networ
 - **EvolOS brings a copy and fetches the newer one from GitHub.** Without a network the copy is enough.
 - **The model on the stick is the default.** Setup recommends a larger one only if the memory of this PC is enough for it, and everybody may choose any other. What does not fit is shown with the reason and cannot be chosen.
 - **Nothing is loaded without a click.** The question names the size and the source.
-- **The checksum decides, not the server.** The list comes over an encrypted connection from our repository and names the checksum of each file. So the files may lie anywhere, such as at Hugging Face, and a changed file is refused.
+- **The checksum decides, not the server.** The list comes over an encrypted connection from our repository and names the checksum of each file. So it does not matter which server hands out a file, and a changed file is refused. EvolOS still only connects to servers it knows. Hugging Face sends each download on to a server near the user, so every name below `cdn.hf.co` counts as known, and the log names a server that was refused.
 - **EvolOS reads GGUF,** the format in which almost all of these models are published. So nobody has to convert a model and upload it again.
 - **A cell of its own, `library`, holds no rights.** It reads the list, compares checksums and hands the bytes to the storage, which only writes.
 - **EvolOS makes new files on the stick by itself,** unlike in [ADR 0015](0015-save-on-the-stick.md). The size of a model is not known when the firmware is still there. It does so only on the stick from which it started, and in an order that keeps all other files whole when the power fails.

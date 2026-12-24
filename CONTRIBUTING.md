@@ -22,7 +22,7 @@ Every part has its own folder, so many people can work at the same time.
 | [`tests/`](tests), [`tools/`](tools), [`docs/`](docs) | Tests in QEMU, build and checks, documentation |
 | [`vendor/`](vendor) | Work of others |
 
-`drivers`, `abilities` and `views` have a short guide inside.
+`drivers`, `abilities`, `elements` and `views` have a short guide inside.
 
 ## Code
 

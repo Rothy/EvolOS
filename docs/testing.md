@@ -34,7 +34,7 @@ QEMU is much faster with hardware acceleration. To use it in the tests, set the 
 
 `python tools/run.py` builds EvolOS and opens it in a window. The terminal shows the log of the kernel and all cells. QEMU gives EvolOS a network of its own that leads into the internet. If Ollama or LM Studio runs on your PC, write `find models at 10.0.2.2` to use it. Anything you add is passed on to QEMU, for example `python tools/run.py -m 2048` for less memory.
 
-To see the window without starting EvolOS, for example while working on its look, use [`preview.rs`](../views/chat/examples/preview.rs).
+To see the window without starting EvolOS, for example while working on its look, use [`preview.rs`](../views/chat/examples/preview.rs) for the chat and [`gallery.rs`](../elements/examples/gallery.rs) for all elements.
 
 ## What only a real PC shows
 

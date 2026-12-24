@@ -1,13 +1,13 @@
 # Views
 
-A view is what you see for a task. It arranges [elements](../elements), in the one style of the computer, and connects them to [abilities](../abilities).
+A view is what you see for a task. It arranges [elements](../elements/README.md), in the one style of the computer, and connects them to [abilities](../abilities).
 
 [`chat`](chat) is the first view and the home of EvolOS. You can change it like every other part.
 
 | You want to change | Place |
 |---|---|
 | Colors, font sizes and shared measures | [`elements/src/style.rs`](../elements/src/style.rs) |
-| How text, a line or a button looks everywhere | [`elements/src/scene.rs`](../elements/src/scene.rs) |
+| How an element looks everywhere, or a new one | [`elements`](../elements/README.md) |
 | What the chat shows and where | [`chat/src/view.rs`](chat/src/view.rs) |
 | What the chat does | [`chat/src/app.rs`](chat/src/app.rs) |
 

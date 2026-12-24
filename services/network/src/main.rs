@@ -1,5 +1,6 @@
 //! The network: talks to the driver of the card, tells the chat how far the way
-//! into the internet works, and connects the picker with models the user chose.
+//! into the internet works, connects the picker with models the user chose and
+//! the fetcher with a few servers in the internet.
 #![no_std]
 #![no_main]
 
@@ -8,12 +9,14 @@ extern crate alloc;
 use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, random, wait};
-use evolos_network::{Allowed, Network, card_in_use, without_driver};
+use evolos_network::{Allowed, Network, Side, card_in_use, is_known, without_driver};
 use evolos_protocol::{
     Addressing, ConnectionEvent, ConnectionRequest, FrameEvent, FrameJoin, FrameRequest,
-    FromManager, Link, MANAGER, NetworkCard, NetworkRequest, NetworkState, ROUND, Service,
-    ToManager, VERSION, split_frame,
+    FromManager, InternetRequest, Link, MANAGER, NetworkCard, NetworkRequest, NetworkState, ROUND,
+    Service, ToManager, VERSION, split_frame,
 };
+
+use serde::de::DeserializeOwned;
 
 evolos_cell::main!(main, heap: 8 << 20);
 
@@ -38,6 +41,7 @@ struct Cell {
     driver: Option<Driver>,
     view: Option<View>,
     picker: Option<Link<ConnectionEvent, ConnectionRequest>>,
+    fetcher: Option<Link<ConnectionEvent, InternetRequest>>,
     allowed: Allowed,
     network: Option<Network>,
     addressing: Addressing,
@@ -53,6 +57,7 @@ fn main() {
         driver: None,
         view: None,
         picker: None,
+        fetcher: None,
         allowed: Allowed::default(),
         network: None,
         addressing: Addressing::Automatic,
@@ -66,7 +71,7 @@ fn main() {
         }
         // The user allows a server before the picker hears of it, so whatever
         // the picker asked for until now has been allowed by the next step.
-        let requests = cell.read_picker();
+        let requests = read(&mut cell.picker);
         if cell.serve_view().is_err() {
             cell.view = None;
         }
@@ -75,10 +80,11 @@ fn main() {
             .is_err()
         {
             cell.picker = None;
-            if let Some(network) = &mut cell.network {
-                network.disconnect();
-                network.take_events(usize::MAX);
-            }
+            cell.forget(Side::Home);
+        }
+        if cell.serve_fetcher().is_err() {
+            cell.fetcher = None;
+            cell.forget(Side::Internet);
         }
         if cell.serve_driver().is_err() {
             cell.lose_driver();
@@ -113,11 +119,12 @@ impl Cell {
                             });
                         }
                         Service::Connections => {
-                            if let Some(network) = &mut self.network {
-                                network.disconnect();
-                                network.take_events(usize::MAX);
-                            }
+                            self.forget(Side::Home);
                             self.picker = Some(Link::new(channel));
+                        }
+                        Service::Internet => {
+                            self.forget(Side::Internet);
+                            self.fetcher = Some(Link::new(channel));
                         }
                         _ => {}
                     }
@@ -185,35 +192,30 @@ impl Cell {
         self.without_driver_since = now();
     }
 
-    /// Tells the picker that its connections are over.
+    /// Ends the connections of a cell that is gone.
+    fn forget(&mut self, side: Side) {
+        if let Some(network) = &mut self.network {
+            network.disconnect(side);
+            network.take_events(side, usize::MAX);
+        }
+    }
+
+    /// Tells the other cells that their connections are over.
     fn lose_network(&mut self) {
         let Some(mut network) = self.network.take() else {
             return;
         };
-        network.disconnect();
-        if let Some(link) = &mut self.picker {
-            for event in network.take_events(usize::MAX) {
-                if link.send(&event).is_err() {
-                    self.picker = None;
-                    return;
-                }
-            }
+        for side in [Side::Home, Side::Internet] {
+            network.disconnect(side);
         }
-    }
-
-    fn read_picker(&mut self) -> Result<Vec<ConnectionRequest>, Error> {
-        let mut requests = Vec::new();
-        if let Some(link) = &mut self.picker {
-            link.flush()?;
-            // Whoever does not listen is not served.
-            while requests.len() < ROUND && !link.is_behind() {
-                let Some((request, _)) = link.receive()? else {
-                    break;
-                };
-                requests.push(request);
-            }
-        }
-        Ok(requests)
+        tell(
+            &mut self.picker,
+            network.take_events(Side::Home, usize::MAX),
+        );
+        tell(
+            &mut self.fetcher,
+            network.take_events(Side::Internet, usize::MAX),
+        );
     }
 
     fn serve_picker(&mut self, requests: Vec<ConnectionRequest>) -> Result<(), Error> {
@@ -231,13 +233,13 @@ impl Cell {
         for request in requests {
             match request {
                 ConnectionRequest::Open { id, to } => network.open(id, to, &self.allowed, now()),
-                ConnectionRequest::Send { id, data } => network.send(id, data),
-                ConnectionRequest::Close { id } => network.close(id),
+                ConnectionRequest::Send { id, data } => network.send(Side::Home, id, data),
+                ConnectionRequest::Close { id } => network.close(Side::Home, id),
             }
         }
         network.poll(now());
         while !link.is_behind() {
-            let events = network.take_events(ROUND);
+            let events = network.take_events(Side::Home, ROUND);
             if events.is_empty() {
                 break;
             }
@@ -250,6 +252,44 @@ impl Cell {
                     ConnectionEvent::Searched => log!("searched the network"),
                     _ => {}
                 }
+                link.send(&event)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn serve_fetcher(&mut self) -> Result<(), Error> {
+        let requests = read(&mut self.fetcher)?;
+        let Some(link) = &mut self.fetcher else {
+            return Ok(());
+        };
+        let Some(network) = &mut self.network else {
+            for request in requests {
+                if let InternetRequest::Open { id, .. } = request {
+                    link.send(&ConnectionEvent::Closed { id })?;
+                }
+            }
+            return Ok(());
+        };
+        for request in requests {
+            match request {
+                InternetRequest::Open { id, server } => {
+                    if !is_known(&server) {
+                        log!("refused a connection to {server}");
+                    }
+                    network.open_internet(id, &server, now());
+                }
+                InternetRequest::Send { id, data } => network.send(Side::Internet, id, data),
+                InternetRequest::Close { id } => network.close(Side::Internet, id),
+            }
+        }
+        network.poll(now());
+        while !link.is_behind() {
+            let events = network.take_events(Side::Internet, ROUND);
+            if events.is_empty() {
+                break;
+            }
+            for event in events {
                 link.send(&event)?;
             }
         }
@@ -339,9 +379,41 @@ impl Cell {
                 limit = limit.min(RETRY);
             }
         }
+        if let Some(fetcher) = &self.fetcher {
+            handles.push(fetcher.handle());
+            if fetcher.is_behind() {
+                limit = limit.min(RETRY);
+            }
+        }
         match wait(&handles, Some(limit)) {
             Ok(_) | Err(Error::TimedOut) => {}
             Err(error) => panic!("cannot wait: {error:?}"),
         }
+    }
+}
+
+type Client<R> = Option<Link<ConnectionEvent, R>>;
+
+/// Requests of a cell. Whoever does not listen is not served.
+fn read<R: DeserializeOwned>(link: &mut Client<R>) -> Result<Vec<R>, Error> {
+    let mut requests = Vec::new();
+    if let Some(link) = link {
+        link.flush()?;
+        while requests.len() < ROUND && !link.is_behind() {
+            let Some((request, _)) = link.receive()? else {
+                break;
+            };
+            requests.push(request);
+        }
+    }
+    Ok(requests)
+}
+
+fn tell<R: DeserializeOwned>(link: &mut Client<R>, events: Vec<ConnectionEvent>) {
+    let is_lost = link
+        .as_mut()
+        .is_some_and(|link| events.iter().any(|event| link.send(event).is_err()));
+    if is_lost {
+        *link = None;
     }
 }

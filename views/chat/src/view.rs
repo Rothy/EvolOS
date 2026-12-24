@@ -36,6 +36,7 @@ const COLUMN: i32 = 760;
 const PANEL: i32 = 420;
 const MESSAGE_GAP: i32 = 24;
 const MODEL_ROW: i32 = 60;
+const CELL_ROW: i32 = 60;
 
 impl App {
     /// On a narrow screen, the panel hides the chat.
@@ -510,6 +511,9 @@ impl App {
         for (name, value) in details {
             y += draw_fact(scene, (left, y), width, name, &value);
         }
+        if let Some(probe) = self.probe {
+            y += draw_fact(scene, (left, y), width, "GitHub", network::probe(probe));
+        }
         y
     }
 
@@ -606,7 +610,7 @@ impl App {
                     connected to. If one crashes, the others go on and it starts again.";
         y += scene.paragraph((left, y), SMALL, Face::Regular, MUTED, text, width) + 14;
 
-        let map = Rect::new(left, y, width.min(420), 190);
+        let map = Rect::new(left, y, width.min(420), map_height(&self.cells));
         draw_map(scene, &self.cells, map, 9, Some(selected));
         y = map.bottom() + 16;
 
@@ -951,6 +955,14 @@ fn places(cells: &[CellInfo]) -> Vec<(i32, i32)> {
     places
 }
 
+/// Leaves every cell of the fullest column room for its name.
+fn map_height(cells: &[CellInfo]) -> i32 {
+    let places = places(cells);
+    let rows = |column| places.iter().filter(|place| place.0 == column).count();
+    let most = places.iter().map(|place| rows(place.0)).max();
+    most.unwrap_or(0) as i32 * CELL_ROW
+}
+
 /// The living picture of the system: a dot for each cell and a line for each
 /// channel. With `selected`, it has names and can be used.
 fn draw_map(
@@ -1048,6 +1060,7 @@ mod tests {
         for (index, place) in places.iter().enumerate() {
             assert!(!places[..index].contains(place));
         }
+        assert_eq!(map_height(&cells), 3 * CELL_ROW);
         assert!(super::places(&[]).is_empty());
     }
 

@@ -1,69 +1,39 @@
 """A computer in the home network that runs a server for models."""
 
 import json
-import struct
 
-from frames import ACK, FIN, RST, SYN, TCP, ipv4, packed, tcp
+from fake_server import Connection, FakeServer
 
 ADDRESS = "192.168.76.30"
 PORT = 11434
 NAME = "strong-model"
-SEGMENT = 500
 
 
-class Connection:
+class Conversation(Connection):
     def __init__(self, sequence: int):
-        self.expected = sequence + 1
-        self.sent = 1000
+        super().__init__(sequence)
         self.request = b""
-        self.has_answered = False
 
 
-class ModelServer:
+class ModelServer(FakeServer):
+    connection = Conversation
     mac = b"\x52\x55\x00\x00\x00\x30"
 
     def __init__(self, answer: list[str]):
+        super().__init__(ADDRESS, PORT)
         self.answer = answer
         self.is_on = True
         # Ends the connection in the middle of an answer.
         self.breaks_off = False
         self.conversations: list[list[tuple[str, str]]] = []
-        self.connections: dict[int, Connection] = {}
 
     def receive(self, packet: bytes) -> list[bytes]:
-        """Returns the packets that answer this one."""
-        if not self.is_on or packet[9] != TCP:
-            return []
-        content = packet[20 : int.from_bytes(packet[2:4])]
-        port, own_port, sequence = struct.unpack("!HHI", content[:8])
-        flags, data = content[13], content[(content[12] >> 4) * 4 :]
-        guest = packet[12:16]
+        return super().receive(packet) if self.is_on else []
 
-        def segment(connection: Connection, flags: int, data: bytes = b"") -> bytes:
-            numbers = (connection.sent, connection.expected)
-            whole = tcp(packed(ADDRESS), guest, (own_port, port), numbers, flags, data)
-            connection.sent += len(data) + bool(flags & (SYN | FIN))
-            return ipv4(TCP, packed(ADDRESS), guest, whole)
-
-        if flags & SYN:
-            connection = Connection(sequence)
-            if own_port != PORT:
-                return [segment(connection, RST | ACK)]
-            self.connections[port] = connection
-            return [segment(connection, SYN | ACK)]
-        connection = self.connections.get(port)
-        if connection is None or not (data or flags & FIN):
-            return []
-        if sequence == connection.expected:
-            connection.request += data
-            connection.expected += len(data) + bool(flags & FIN)
-        answers = [segment(connection, ACK)]
-        if not connection.has_answered and (answer := self._answer(connection.request)):
-            connection.has_answered = True
-            parts = [answer[at : at + SEGMENT] for at in range(0, len(answer), SEGMENT)]
-            answers += [segment(connection, ACK, part) for part in parts]
-            answers.append(segment(connection, FIN | ACK))
-        return answers
+    def talk(self, connection: Conversation, data: bytes) -> tuple[bytes, bool]:
+        connection.request += data
+        answer = self._answer(connection.request)
+        return answer or b"", answer is not None
 
     def _answer(self, request: bytes) -> bytes | None:
         """Waits for the whole request."""

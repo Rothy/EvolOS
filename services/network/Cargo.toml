@@ -13,6 +13,7 @@ test = false
 [dependencies]
 evolos-cell = { path = "../../sdk/cell" }
 evolos-protocol = { path = "../../sdk/protocol" }
+serde = { version = "1.0", default-features = false }
 smoltcp = { version = "0.14.0", default-features = false, features = [
     "alloc",
     "auto-icmp-echo-reply",

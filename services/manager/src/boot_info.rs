@@ -20,6 +20,8 @@ pub struct BootInfo {
     /// Files that could not be loaded, with the reason.
     pub missing: Vec<(String, String)>,
     pub saved_files: Option<SavedFiles>,
+    /// When the PC started, in seconds since 1970.
+    pub date: Option<u64>,
 }
 
 impl BootInfo {
@@ -49,6 +51,7 @@ impl BootInfo {
                     let (name, reason) = value.split_once(' ').unwrap_or((value, ""));
                     info.missing.push((name.to_string(), reason.to_string()));
                 }
+                "date" => info.date = seconds(value),
                 "saved" => info.saved_files = saved_files(value),
                 _ => {}
             }
@@ -81,6 +84,32 @@ fn saved_files(value: &str) -> Option<SavedFiles> {
         id: id.to_be_bytes(),
         start: start.parse().ok()?,
     })
+}
+
+/// Seconds from the start of 1970 to a date and a time.
+fn seconds(value: &str) -> Option<u64> {
+    const BEFORE_1970: u64 = 719_468;
+    let parts: Option<Vec<u64>> = value.split(' ').map(|part| part.parse().ok()).collect();
+    let &[year, month, day, hour, minute, second] = parts?.as_slice() else {
+        return None;
+    };
+    let is_date = (1970..=9999).contains(&year)
+        && (1..=12).contains(&month)
+        && (1..=31).contains(&day)
+        && hour < 24
+        && minute < 60
+        && second < 60;
+    if !is_date {
+        return None;
+    }
+    // Counts from March, so that the leap day is the last of a year.
+    let (year, month) = if month > 2 {
+        (year, month - 3)
+    } else {
+        (year - 1, month + 9)
+    };
+    let days = year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + day - 1;
+    Some((((days - BEFORE_1970) * 24 + hour) * 60 + minute) * 60 + second)
 }
 
 /// Whole pages the pixels of the screen lie in.
@@ -130,6 +159,29 @@ mod tests {
             "saved 0102030405060708090a0b0c0d0e0f10",
         ] {
             assert_eq!(read(broken), None);
+        }
+    }
+
+    #[test]
+    fn the_date_is_understood() {
+        for (date, expected) in [
+            ("1970 1 1 0 0 0", Some(0)),
+            ("2000 2 29 12 0 0", Some(951_825_600)),
+            ("2000 3 1 0 0 0", Some(951_868_800)),
+            ("2026 12 24 18 30 15", Some(1_798_137_015)),
+            ("2100 3 1 0 0 0", Some(4_107_542_400)),
+            ("1969 12 31 0 0 0", None),
+            ("2026 0 1 0 0 0", None),
+            ("2026 13 1 0 0 0", None),
+            ("2026 1 0 0 0 0", None),
+            ("2026 1 1 24 0 0", None),
+            ("2026 1 1 0 0 -1", None),
+            ("2026 1 1", None),
+            ("99999999999999999999 1 1 0 0 0", None),
+            ("", None),
+        ] {
+            let info = BootInfo::read(&format!("date {date}"));
+            assert_eq!(info.date, expected, "{date}");
         }
     }
 

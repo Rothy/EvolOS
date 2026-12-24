@@ -1,5 +1,5 @@
 //! Finds out how far the way into the internet works and connects other cells
-//! with servers close to this PC, without the hardware.
+//! with servers close to this PC and in the internet, without the hardware.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
@@ -8,14 +8,16 @@ mod arp;
 mod check;
 mod connections;
 mod frames;
+mod internet;
 #[cfg(test)]
 mod router;
 mod search;
 mod sockets;
 
 pub use connections::Allowed;
+pub use internet::is_known;
 
-use alloc::{string::String, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 use check::Check;
 use connections::Connections;
 use core::{
@@ -26,10 +28,11 @@ use evolos_protocol::{
     Address, Addressing, ConnectionEvent, NetworkCard, NetworkStage, NetworkState,
 };
 use frames::Frames;
+use internet::Internet;
 use search::Search;
 use smoltcp::{
     iface::{Config, Interface, SocketHandle},
-    socket::dhcpv4,
+    socket::{dhcpv4, dns},
     time::Instant,
     wire::{EthernetAddress, IpCidr, Ipv4Cidr},
 };
@@ -44,6 +47,16 @@ const LAST_REPEAT: Duration = Duration::from_secs(300);
 /// How often to look at the time while something is being tried.
 const BUSY: Duration = Duration::from_millis(100);
 const IDLE: Duration = Duration::from_secs(1);
+/// For answers of models at home.
+const RECEIVE: usize = 16 << 10;
+const CONNECT_LIMIT: Duration = Duration::from_secs(3);
+
+/// Where the servers of a connection are. Each side has its own numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Home,
+    Internet,
+}
 
 pub struct Network {
     interface: Interface,
@@ -51,7 +64,8 @@ pub struct Network {
     sockets: Sockets,
     dhcp: SocketHandle,
     check: Check,
-    connections: Connections,
+    home: Connections,
+    internet: Internet,
     search: Option<Search>,
     hardware_address: [u8; 6],
     cable: bool,
@@ -154,14 +168,17 @@ impl Network {
         patience.discover_timeout = smoltcp::time::Duration::from_secs(2);
         dhcp.set_retry_config(patience);
         let dhcp = sockets.set.add(dhcp);
-        let check = Check::new(&mut sockets.set, hardware_address, seed);
+        // Only one, because the first one takes the answers for all of them.
+        let names = sockets.set.add(dns::Socket::new(&[], vec![]));
+        let check = Check::new(&mut sockets.set, names, hardware_address, seed);
         Network {
             interface,
             frames,
             sockets,
             dhcp,
             check,
-            connections: Connections::default(),
+            home: Connections::new(RECEIVE, CONNECT_LIMIT),
+            internet: Internet::new(names),
             search: None,
             hardware_address,
             cable: false,
@@ -216,7 +233,8 @@ impl Network {
     }
 
     fn apply(&mut self, lease: Option<Lease>, now: Duration) {
-        self.disconnect();
+        self.disconnect(Side::Home);
+        self.disconnect(Side::Internet);
         self.lease = lease;
         self.interface.update_ip_addrs(|addresses| {
             addresses.clear();
@@ -249,47 +267,73 @@ impl Network {
             Some(Lease { address, .. }) => {
                 self.search = Some(Search::new(self.hardware_address, address, now));
             }
-            None => self.connections.tell(ConnectionEvent::Searched),
+            None => self.home.tell(ConnectionEvent::Searched),
         }
     }
 
     fn stop_search(&mut self) {
         if let Some(search) = self.search.take() {
             search.stop(&mut self.sockets);
-            self.connections.tell(ConnectionEvent::Searched);
+            self.home.tell(ConnectionEvent::Searched);
         }
     }
 
     pub fn open(&mut self, id: u32, to: SocketAddrV4, allowed: &Allowed, now: Duration) {
         if self.lease.is_none() || !allowed.contains(to) {
-            return self.connections.refuse(id);
+            return self.home.refuse(id);
         }
+        self.home
+            .open(id, to, &mut self.interface, &mut self.sockets, now);
+    }
+
+    /// Opens an encrypted connection to a server in the internet, if EvolOS
+    /// knows it.
+    pub fn open_internet(&mut self, id: u32, server: &str, now: Duration) {
+        let Some(names) = self.lease.and_then(|lease| lease.names) else {
+            return self.internet.connections.refuse(id);
+        };
         let Network {
-            connections,
+            internet,
             interface,
             sockets,
             ..
         } = self;
-        connections.open(id, to, interface, sockets, now);
+        internet.open(id, server, names, interface, sockets, now);
     }
 
-    pub fn send(&mut self, id: u32, data: Vec<u8>) {
-        self.connections.send(id, data, &mut self.sockets);
+    pub fn send(&mut self, side: Side, id: u32, data: Vec<u8>) {
+        let connections = match side {
+            Side::Home => &mut self.home,
+            Side::Internet => &mut self.internet.connections,
+        };
+        connections.send(id, data, &mut self.sockets);
     }
 
-    pub fn close(&mut self, id: u32) {
-        self.connections.close(id, &mut self.sockets);
+    pub fn close(&mut self, side: Side, id: u32) {
+        match side {
+            Side::Home => self.home.close(id, &mut self.sockets),
+            Side::Internet => self.internet.close(id, &mut self.sockets),
+        }
     }
 
-    /// Ends everything that runs for other cells.
-    pub fn disconnect(&mut self) {
-        self.stop_search();
-        self.connections.close_all(&mut self.sockets);
+    /// Ends everything that runs on this side for another cell.
+    pub fn disconnect(&mut self, side: Side) {
+        match side {
+            Side::Home => {
+                self.stop_search();
+                self.home.close_all(&mut self.sockets);
+            }
+            Side::Internet => self.internet.close_all(&mut self.sockets),
+        }
     }
 
     /// What happened to the connections, at most this many messages.
-    pub fn take_events(&mut self, most: usize) -> Vec<ConnectionEvent> {
-        self.connections.take_events(&mut self.sockets, most)
+    pub fn take_events(&mut self, side: Side, most: usize) -> Vec<ConnectionEvent> {
+        let connections = match side {
+            Side::Home => &mut self.home,
+            Side::Internet => &mut self.internet.connections,
+        };
+        connections.take_events(&mut self.sockets, most)
     }
 
     pub fn receive(&mut self, frame: Vec<u8>) {
@@ -347,13 +391,15 @@ impl Network {
                 now,
             );
             for server in found {
-                self.connections.tell(ConnectionEvent::Found(server));
+                self.home.tell(ConnectionEvent::Found(server));
             }
             if search.is_over() {
                 self.stop_search();
             }
         }
-        self.connections.poll(&mut self.sockets, now);
+        self.home.poll(&mut self.sockets, now);
+        self.internet
+            .poll(&mut self.interface, &mut self.sockets, now);
         // Sends what was just asked for.
         self.exchange(now);
     }
@@ -390,8 +436,10 @@ impl Network {
         if !self.cable {
             return IDLE;
         }
-        let is_busy =
-            self.check.is_running() || self.search.is_some() || self.connections.is_connecting();
+        let is_busy = self.check.is_running()
+            || self.search.is_some()
+            || self.home.is_connecting()
+            || self.internet.is_connecting();
         let limit = if is_busy { BUSY } else { IDLE };
         self.interface
             .poll_delay(instant(now), &self.sockets.set)
@@ -426,6 +474,7 @@ mod tests {
     use super::*;
     use crate::router::{INTERNET, MODELS, Router};
     use evolos_protocol::MAX_TEXT;
+    use smoltcp::socket::tcp;
 
     const OWN: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
     const STEP: Duration = Duration::from_millis(50);
@@ -654,7 +703,7 @@ mod tests {
         let mut events = Vec::new();
         for _ in 0..seconds * 20 {
             home.pass(STEP);
-            events.extend(home.network.take_events(4));
+            events.extend(home.network.take_events(Side::Home, 4));
         }
         events
     }
@@ -699,12 +748,18 @@ mod tests {
     fn a_search_always_ends() {
         let mut home = Home::new(Router::default());
         home.network.search(home.now);
-        assert_eq!(home.network.take_events(9), [ConnectionEvent::Searched]);
+        assert_eq!(
+            home.network.take_events(Side::Home, 9),
+            [ConnectionEvent::Searched]
+        );
         home.seconds(10);
         home.network.search(home.now);
         home.seconds(1);
         home.network.set_cable(false, home.now);
-        assert_eq!(home.network.take_events(9), [ConnectionEvent::Searched]);
+        assert_eq!(
+            home.network.take_events(Side::Home, 9),
+            [ConnectionEvent::Searched]
+        );
         assert_eq!(events(&mut home, 5), []);
     }
 
@@ -713,7 +768,7 @@ mod tests {
         let (mut home, _) = connected();
         let data: Vec<u8> = (0..100_000u32).map(|number| number as u8).collect();
         for part in data.chunks(MAX_TEXT) {
-            home.network.send(1, part.to_vec());
+            home.network.send(Side::Home, 1, part.to_vec());
         }
         let received = events(&mut home, 60);
         assert_eq!(all_data(&received, 1).len(), data.len());
@@ -724,8 +779,8 @@ mod tests {
             [ConnectionEvent::Closed { id: 1 }],
             "the server ends it"
         );
-        home.network.send(1, vec![1]);
-        home.network.close(1);
+        home.network.send(Side::Home, 1, vec![1]);
+        home.network.close(Side::Home, 1);
         assert_eq!(events(&mut home, 2), []);
     }
 
@@ -760,13 +815,13 @@ mod tests {
         for id in 1..100 {
             home.network.open(id, MODELS, &allowed, home.now);
         }
-        let refused = home.network.take_events(1000);
+        let refused = home.network.take_events(Side::Home, 1000);
         assert_eq!(refused.len(), 92, "one is open, seven follow");
         for _ in 0..1000 {
-            home.network.send(1, vec![0; MAX_TEXT]);
+            home.network.send(Side::Home, 1, vec![0; MAX_TEXT]);
         }
         let closed = ConnectionEvent::Closed { id: 1 };
-        assert!(home.network.take_events(1000).contains(&closed));
+        assert!(home.network.take_events(Side::Home, 1000).contains(&closed));
     }
 
     #[test]
@@ -775,7 +830,7 @@ mod tests {
         home.network.set_cable(false, home.now);
         home.network.set_cable(true, home.now);
         let closed = ConnectionEvent::Closed { id: 1 };
-        assert_eq!(home.network.take_events(9), [closed]);
+        assert_eq!(home.network.take_events(Side::Home, 9), [closed]);
         assert_eq!(home.seconds(10), NetworkStage::Online);
     }
 
@@ -786,6 +841,99 @@ mod tests {
         home.router.is_on = false;
         let closed = [ConnectionEvent::Closed { id: 1 }];
         assert_eq!(events(&mut home, 60), closed);
+    }
+
+    fn internet_events(home: &mut Home, seconds: u64) -> Vec<ConnectionEvent> {
+        let mut events = Vec::new();
+        for _ in 0..seconds * 20 {
+            home.pass(STEP);
+            events.extend(home.network.take_events(Side::Internet, 4));
+        }
+        events
+    }
+
+    #[test]
+    fn known_servers_in_the_internet_are_reached_by_name() {
+        let mut home = Home::new(Router::default());
+        home.seconds(10);
+        home.network.open_internet(1, "github.com", home.now);
+        let opened = [ConnectionEvent::Opened { id: 1 }];
+        assert_eq!(internet_events(&mut home, 2), opened);
+        home.network.send(Side::Home, 1, b"no".to_vec());
+        home.network.send(Side::Internet, 1, b"hello".to_vec());
+        home.seconds(1);
+        let socket = home
+            .router
+            .sockets
+            .get_mut::<tcp::Socket>(home.router.server);
+        let mut data = [0; 16];
+        let count = socket.recv_slice(&mut data).unwrap();
+        assert_eq!(&data[..count], b"hello");
+        socket.send_slice(b"answer").unwrap();
+        let events = internet_events(&mut home, 1);
+        assert_eq!(all_data(&events, 1), b"answer");
+        assert_eq!(home.network.take_events(Side::Home, 9), []);
+        home.network.disconnect(Side::Home);
+        assert_eq!(internet_events(&mut home, 1), [], "the other side stays");
+        home.network.set_cable(false, home.now);
+        let closed = [ConnectionEvent::Closed { id: 1 }];
+        assert_eq!(home.network.take_events(Side::Internet, 9), closed);
+        home.network.open_internet(2, "github.com", home.now);
+        let closed = [ConnectionEvent::Closed { id: 2 }];
+        assert_eq!(home.network.take_events(Side::Internet, 9), closed);
+    }
+
+    #[test]
+    fn other_servers_in_the_internet_stay_out_of_reach() {
+        let mut home = Home::new(Router::default());
+        home.seconds(10);
+        let before = home.router.connections;
+        home.network.open_internet(1, "example.com", home.now);
+        let closed = [ConnectionEvent::Closed { id: 1 }];
+        assert_eq!(internet_events(&mut home, 1), closed);
+        home.router.answer = *MODELS.ip();
+        home.network.open_internet(2, "github.com", home.now);
+        let closed = [ConnectionEvent::Closed { id: 2 }];
+        assert_eq!(
+            internet_events(&mut home, 2),
+            closed,
+            "not a device at home"
+        );
+        assert_eq!(home.router.connections, before);
+        home.router.knows_names = false;
+        home.network.open_internet(3, "github.com", home.now);
+        assert!(home.network.time_to_wait(home.now) <= BUSY);
+        assert_eq!(internet_events(&mut home, 5), []);
+        let closed = [ConnectionEvent::Closed { id: 3 }];
+        assert_eq!(
+            internet_events(&mut home, 2),
+            closed,
+            "nobody knows the name"
+        );
+        home.router.answer = Ipv4Addr::new(9, 9, 9, 9);
+        home.router.knows_names = true;
+        home.network.open_internet(4, "github.com", home.now);
+        assert_eq!(internet_events(&mut home, 9), []);
+        let closed = [ConnectionEvent::Closed { id: 4 }];
+        assert_eq!(internet_events(&mut home, 3), closed, "nobody answers");
+    }
+
+    #[test]
+    fn a_question_for_a_name_can_be_ended() {
+        let mut home = Home::new(Router::default());
+        home.seconds(10);
+        for id in 0..100 {
+            home.network.open_internet(id, "github.com", home.now);
+        }
+        assert_eq!(home.network.take_events(Side::Internet, 1000).len(), 92);
+        for id in 0..8 {
+            home.network.close(Side::Internet, id);
+        }
+        assert_eq!(internet_events(&mut home, 15), []);
+        home.network.open_internet(200, "github.com", home.now);
+        home.network.disconnect(Side::Internet);
+        let closed = [ConnectionEvent::Closed { id: 200 }];
+        assert_eq!(internet_events(&mut home, 5), closed);
     }
 
     #[test]

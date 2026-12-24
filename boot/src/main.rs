@@ -302,6 +302,17 @@ fn boot_info(
             screen.address, screen.width, screen.height, screen.stride
         );
     }
+    if let Ok(time) = uefi::runtime::get_time() {
+        text += &format!(
+            "date {} {} {} {} {} {}\n",
+            time.year(),
+            time.month(),
+            time.day(),
+            time.hour(),
+            time.minute(),
+            time.second()
+        );
+    }
     for (key, name) in [("model", &names.model), ("board", &names.board)] {
         if !name.is_empty() {
             text += &format!("{key} {name}\n");

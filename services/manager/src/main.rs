@@ -364,6 +364,10 @@ impl Manager {
                 (0..CELLS.len())
                     .try_for_each(|other| self.tell(index, cell_message(other, &self.cells)))
             }
+            Grant::Date => match self.info.date {
+                Some(seconds) => self.tell(index, FromManager::Date { seconds }),
+                None => Ok(()),
+            },
             Grant::Hardware => Ok(()),
             Grant::Control => Ok(()),
         }

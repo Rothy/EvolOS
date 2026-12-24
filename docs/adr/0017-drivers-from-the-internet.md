@@ -1,6 +1,6 @@
 # ADR 0017: Drivers from the internet, trusted by signature
 
-- **Status:** Proposed
+- **Status:** Proposed. The first step, encrypted connections, is approved and built
 - **Date:** 2026-12-24
 
 ## Context
@@ -15,23 +15,27 @@ A driver is no ordinary program. It controls a device, and most devices can read
 
 **GitHub Releases hold the files.** The project already lives there, downloads need no account, and we run no server of our own.
 
-**One signed list says what exists.** For each driver it names the version, the devices, the rights, the interface it was built for, the size and the SHA-256 of the file. It is signed with Ed25519, and EvolOS contains the public key. The list has a number that only grows, and EvolOS never goes back to a smaller one.
+**Everybody signs only their own drivers.** Nobody holds a key for everything. Whoever publishes drivers has an own key (Ed25519) and an own signed list. For each driver it names the version, the devices, the rights, the interface it was built for, the size and the SHA-256 of the file. The list has a number that only grows, and EvolOS never goes back to a smaller one.
 
-**The signature decides, not the place.** A file from anywhere is good if it fits the signed list. So a mirror, a store of somebody else or an own server can follow without a new way of trust.
+**The person in front of the PC decides whom to trust.** EvolOS shows who signed a driver, asks before it trusts somebody new, and forgets them when told to. No publisher can speak for another one.
 
-**The private key never goes to GitHub.** A person signs on their own computer. Whoever takes over the account or the build there still cannot publish a driver.
+**The project is one publisher among them, and no single person can sign for it.** EvolOS comes with the keys of its maintainers, and the list of the project counts only with the signatures of two out of three. Two of them can also replace a lost or stolen key. Until there are three maintainers, each of them publishes under their own name.
 
-**A person agrees to each driver** and sees the device and the rights first. EvolOS proposes, and never installs unasked. The model can only propose too.
+**The signature decides, not the place.** A file from anywhere is good if it fits a signed list. So a mirror, a store of somebody else or an own server can follow without a new way of trust.
+
+**No private key goes to GitHub.** People sign on their own computers. Whoever takes over the account or the build there still cannot publish a driver.
+
+**A person agrees to each driver** and sees the device, the publisher and the rights first. EvolOS proposes, and never installs unasked. The model can only propose too.
 
 **Three cells share the work:**
 
 | Cell | Does | Cannot |
 |---|---|---|
-| `network` | Opens connections to a short fixed list of servers in the internet, port 443 only | Read what is sent |
+| `network` | Opens connections to a short fixed list of servers in the internet, port 443 only | Read what is sent, because it is encrypted |
 | `fetcher`, new | TLS, HTTP and the pieces of the file | Open a connection by itself, start anything |
-| `manager` | Checks signature, number, size and SHA-256, and starts the driver with the rights from the list | Reach the network |
+| `manager` | Checks signatures, number, size and SHA-256, and starts the driver with the rights from the list | Reach the network |
 
-The fetcher reads the data of strangers and has no rights. The part that gives rights checks the signature itself and believes nobody.
+The fetcher reads the data of strangers, so all it gets is the date and random numbers. The part that gives rights checks the signatures itself and believes nobody.
 
 **TLS 1.3 with [rustls](https://github.com/rustls/rustls),** cryptography from [RustCrypto](https://github.com/RustCrypto/rustls-rustcrypto) and the certificates that Mozilla trusts. All of it is Rust and builds for our cells without an operating system. Models in the cloud will use the same way later.
 
@@ -42,6 +46,7 @@ The fetcher reads the data of strangers and has no rights. The part that gives r
 - **An own server.** More control, but somebody has to pay for it, run it and protect it. The signature lets us move there at any time.
 - **Everything on the stick.** All drivers together are half a megabyte today, so space is no reason to change. New drivers without writing the stick again are.
 - **Trust GitHub and TLS alone.** Then one stolen password is enough to run code on every PC.
+- **One key of the project for all drivers.** Simple, but one person would decide what everybody can install, and one stolen key would reach every PC.
 - **Graviola or ring for the cryptography.** Both are faster and better tested. Graviola needs a processor from about 2014 on, and EvolOS wants to run on older ones. Ring needs a C compiler for every build.
 
 ## Consequences
@@ -49,6 +54,7 @@ The fetcher reads the data of strangers and has no rights. The part that gives r
 - The provider from RustCrypto is young and calls itself not ready for production. TLS protects the way, the signature protects the PC. Before secrets such as keys for the cloud go through it, we decide again.
 - Certificates need the date. The boot loader has to ask the firmware for it. If the clock of the PC is wrong, EvolOS says so.
 - TLS needs numbers nobody can guess. On a processor that offers none, EvolOS does not connect.
-- Whoever holds the private key carries a lot of trust. Where it is kept, and who can replace it, has to be settled before the first release.
+- Trusting a publisher is a big step as long as EvolOS does not limit what devices reach in memory. The question has to say so.
+- A publisher who loses the key starts again with a new one, and people have to agree again.
 - The version of the interface between cells starts to matter, because parts are no longer built together.
 - A fetched driver stays on the stick like the settings, see [ADR 0015](0015-save-on-the-stick.md), so that it works offline the next time.

@@ -1,0 +1,23 @@
+[package]
+name = "evolos-fetcher"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "fetcher"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-protocol = { path = "../../sdk/protocol" }
+getrandom = "0.4.4"
+rustls = { version = "0.23.49", default-features = false }
+rustls-rustcrypto = { version = "0.1.0-pre.0", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false }
+webpki-roots = "1.0.12"
+
+[dev-dependencies]
+rustls = { version = "0.23.49", default-features = false, features = ["std"] }

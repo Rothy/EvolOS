@@ -1,4 +1,4 @@
-//! Connections for other cells, only to servers the user agreed to.
+//! Connections for other cells.
 
 use crate::sockets::Sockets;
 use alloc::{collections::VecDeque, vec, vec::Vec};
@@ -6,17 +6,15 @@ use core::{net::SocketAddrV4, time::Duration};
 use evolos_protocol::{ConnectionEvent, MAX_TEXT};
 use smoltcp::{iface::Interface, iface::SocketHandle, socket::tcp};
 
-const MOST: usize = 8;
-const RECEIVE: usize = 16 << 10;
+pub const MOST: usize = 8;
 const SEND: usize = 32 << 10;
 /// Most that may wait for a slow server.
 const MOST_WAITING: usize = 128 << 10;
-const CONNECT_LIMIT: Duration = Duration::from_secs(3);
 /// Notices a server that was switched off.
 const KEEP_ALIVE: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(10);
 const TIMEOUT: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(30);
 
-/// The servers that other cells may reach.
+/// The servers at home that other cells may reach, because the user agreed.
 #[derive(Default)]
 pub struct Allowed(VecDeque<SocketAddrV4>);
 
@@ -46,13 +44,25 @@ struct Connection {
     waiting: VecDeque<u8>,
 }
 
-#[derive(Default)]
 pub struct Connections {
+    /// Size of the memory for what a server sends.
+    receive: usize,
+    /// How long a server may take to answer.
+    connect_limit: Duration,
     all: Vec<Connection>,
     events: VecDeque<ConnectionEvent>,
 }
 
 impl Connections {
+    pub fn new(receive: usize, connect_limit: Duration) -> Connections {
+        Connections {
+            receive,
+            connect_limit,
+            all: Vec::new(),
+            events: VecDeque::new(),
+        }
+    }
+
     pub fn open(
         &mut self,
         id: u32,
@@ -65,7 +75,7 @@ impl Connections {
         if is_known || self.all.len() >= MOST {
             return self.refuse(id);
         }
-        let Some(socket) = sockets.connect(interface, to, (RECEIVE, SEND)) else {
+        let Some(socket) = sockets.connect(interface, to, (self.receive, SEND)) else {
             return self.refuse(id);
         };
         let settings = sockets.get(socket);
@@ -123,13 +133,14 @@ impl Connections {
 
     pub fn poll(&mut self, sockets: &mut Sockets, now: Duration) {
         let events = &mut self.events;
+        let connect_limit = self.connect_limit;
         self.all.retain_mut(|connection| {
             let socket = sockets.get(connection.socket);
             let state = socket.state();
             if !connection.is_open {
                 let id = connection.id;
                 let has_failed = state == tcp::State::Closed
-                    || state == tcp::State::SynSent && now >= connection.since + CONNECT_LIMIT;
+                    || state == tcp::State::SynSent && now >= connection.since + connect_limit;
                 if has_failed {
                     sockets.end(connection.socket);
                     events.push_back(ConnectionEvent::Closed { id });

@@ -326,6 +326,13 @@ def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> Non
     guest.do("set_link net on")
     log = guest.expect("[network] Online", REPLY_TIMEOUT, log)
 
+    person.type("check network\n")
+    log = guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
+    assert (network.github.names, network.github.requests) == (["github.com"], [])
+    person.wait("the panel", Picture.shows_panel)
+    guest.key("esc")
+    person.wait("the chat", lambda now: not now.shows_panel())
+
     network.has_internet = False
     person.type("check network\n")
     log = guest.expect("[network] NoInternet", REPLY_TIMEOUT, log)

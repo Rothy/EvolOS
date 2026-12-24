@@ -19,6 +19,7 @@ pub enum Grant {
     SavedFiles,
     /// The report about all devices.
     Hardware,
+    Date,
     /// Facts about the PC and the list of cells.
     Overview,
     /// Asking the manager to end cells and to switch off.
@@ -36,6 +37,7 @@ impl Grant {
             Grant::NetworkCards => "see the list of network cards",
             Grant::SavedFiles => "save on the stick (can reach all disks)",
             Grant::Hardware => "see the list of devices",
+            Grant::Date => "know the date",
             Grant::Overview => "see the list of cells",
             Grant::Control => "ask to end cells and to switch off",
         }
@@ -212,6 +214,14 @@ const SERVICES: &[Manifest] = &[
         essential: false,
     },
     Manifest {
+        name: "fetcher",
+        file: "FETCHER.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[Grant::Date],
+        essential: false,
+    },
+    Manifest {
         name: "storage",
         file: "STORAGE.ELF",
         priority: Priority::Interactive,
@@ -284,8 +294,16 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Connections,
     },
     Connection {
+        cells: ["chat", "fetcher"],
+        service: Service::Files,
+    },
+    Connection {
         cells: ["chat", "storage"],
         service: Service::Settings,
+    },
+    Connection {
+        cells: ["fetcher", "network"],
+        service: Service::Internet,
     },
 ];
 
@@ -377,7 +395,19 @@ mod tests {
             ["chat", "model", "network"]
         );
         let chat: Vec<_> = neighbours("chat").collect();
-        assert_eq!(chat, ["display", "picker", "network", "storage"]);
+        assert_eq!(chat, ["display", "picker", "network", "fetcher", "storage"]);
+    }
+
+    #[test]
+    fn the_fetcher_only_knows_the_date() {
+        assert_eq!(holders(Grant::Date), ["fetcher"]);
+        let fetcher = CELLS.iter().find(|cell| cell.name == "fetcher").unwrap();
+        assert_eq!(fetcher.grants, [Grant::Date]);
+        assert!(!fetcher.essential);
+        assert_eq!(
+            neighbours("fetcher").collect::<Vec<_>>(),
+            ["chat", "network"]
+        );
     }
 
     #[test]
@@ -402,7 +432,7 @@ mod tests {
         assert_eq!(network.grants, [Grant::NetworkCards]);
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
-            ["chat", "picker", "e1000e", "virtnet"]
+            ["chat", "picker", "fetcher", "e1000e", "virtnet"]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
     }

@@ -7,9 +7,9 @@ use alloc::{
 use core::ops::Range;
 use evolos_actions::{Answer, Call, Consent, Layout, may_be_call};
 use evolos_protocol::{
-    Addressing, CellInfo, CellState, Computer, End, FromManager, Key, ModelEvent, ModelRequest,
-    ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, Saving, SettingsEvent,
-    SettingsRequest, Speed, TextJoin, ToManager, WindowEvent, keys, parts,
+    Addressing, CellInfo, CellState, Computer, End, FetchEvent, FetchRequest, FromManager, Key,
+    ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, Saving,
+    SettingsEvent, SettingsRequest, Speed, TextJoin, ToManager, WindowEvent, keys, parts,
 };
 
 use evolos_elements::{
@@ -23,7 +23,7 @@ use crate::{
     editor::{Editor, cursor_line},
     keyboard,
     models::{self, Models},
-    network::{self, Wish},
+    network::{self, Probe, Wish},
     settings::{Setting, Settings},
     wish::{self, sentence},
 };
@@ -101,6 +101,7 @@ pub enum Effect {
     Model(ModelRequest),
     Models(ModelsRequest),
     Network(NetworkRequest),
+    Fetch(FetchRequest),
     Settings(SettingsRequest),
     Manager(ToManager),
     Crash,
@@ -173,6 +174,10 @@ pub struct App {
     pub(crate) network: Option<NetworkState>,
     /// What the user chose. A new network cell has to be told.
     addressing: Option<Addressing>,
+    can_fetch: bool,
+    pub(crate) probe: Option<Probe>,
+    /// Number of the last probe.
+    probes: u32,
     settings: Settings,
 
     pub(crate) panel: Option<Panel>,
@@ -262,6 +267,9 @@ impl App {
             asked: String::new(),
             network: None,
             addressing: None,
+            can_fetch: false,
+            probe: None,
+            probes: 0,
             settings: Settings::default(),
             panel: None,
             question: None,
@@ -386,6 +394,32 @@ impl App {
 
     pub fn network(&mut self, state: NetworkState) {
         self.network = Some(state);
+    }
+
+    pub fn fetcher_connected(&mut self) {
+        self.can_fetch = true;
+        self.probe = None;
+    }
+
+    pub fn fetcher_lost(&mut self) {
+        self.can_fetch = false;
+        self.probe = None;
+    }
+
+    pub fn fetched(&mut self, event: FetchEvent) {
+        if self.probe != Some(Probe::Running) {
+            return;
+        }
+        match event {
+            FetchEvent::Found { id, .. } if id == self.probes => {
+                self.probe = Some(Probe::Reached);
+                self.effects.push(Effect::Fetch(FetchRequest::Stop));
+            }
+            FetchEvent::Failed { id, problem } if id == self.probes => {
+                self.probe = Some(Probe::Failed(problem));
+            }
+            _ => {}
+        }
     }
 
     pub fn settings_connected(&mut self) {
@@ -953,6 +987,14 @@ impl App {
             Action::SelectCell(index) => self.panel = Some(Panel::Cells(index)),
             Action::CheckNetwork => {
                 self.ask_network(NetworkRequest::Check);
+                if self.can_fetch {
+                    self.probes = self.probes.wrapping_add(1);
+                    self.probe = Some(Probe::Running);
+                    self.effects.push(Effect::Fetch(FetchRequest::Get {
+                        id: self.probes,
+                        address: network::PROBE.into(),
+                    }));
+                }
                 if self.panel != Some(Panel::Network) {
                     self.open_panel(Panel::Network);
                 }
@@ -1112,6 +1154,7 @@ mod tests {
     use super::*;
     use crate::{hardware::tests::REPORT, models::tests::model, network::tests::online};
     use evolos_actions::RemoteComputer;
+    use evolos_protocol::FetchProblem;
     use std::vec;
 
     fn press(app: &mut App, usage: u8) {
@@ -1584,6 +1627,39 @@ mod tests {
         write(&mut app, "check network\n");
         assert_eq!(app.take_effects(), [Effect::Network(NetworkRequest::Check)]);
         assert_eq!(app.panel, Some(Panel::Network));
+    }
+
+    #[test]
+    fn a_check_reaches_for_github() {
+        let mut app = started();
+        app.network(online());
+        assert_eq!(app.probe, None);
+        app.fetcher_connected();
+        assert_eq!(app.take_effects(), [], "never without being asked");
+        let get = |id| {
+            let address = network::PROBE.into();
+            Effect::Fetch(FetchRequest::Get { id, address })
+        };
+        write(&mut app, "check network\n");
+        let check = Effect::Network(NetworkRequest::Check);
+        assert_eq!(app.take_effects(), [check.clone(), get(1)]);
+        assert_eq!(app.probe, Some(Probe::Running));
+        app.fetched(FetchEvent::Found { id: 1, size: 9 });
+        assert_eq!(app.probe, Some(Probe::Reached));
+        assert_eq!(app.take_effects(), [Effect::Fetch(FetchRequest::Stop)]);
+        let problem = FetchProblem::Broken;
+        app.fetched(FetchEvent::Failed { id: 1, problem });
+        assert_eq!(app.probe, Some(Probe::Reached), "it broke afterwards");
+
+        click(&mut app, Action::CheckNetwork);
+        assert_eq!(app.take_effects(), [check, get(2)]);
+        let problem = FetchProblem::Date;
+        app.fetched(FetchEvent::Failed { id: 1, problem });
+        assert_eq!(app.probe, Some(Probe::Running), "an old answer");
+        app.fetched(FetchEvent::Failed { id: 2, problem });
+        assert_eq!(app.probe, Some(Probe::Failed(problem)));
+        app.fetcher_lost();
+        assert_eq!(app.probe, None);
     }
 
     #[test]

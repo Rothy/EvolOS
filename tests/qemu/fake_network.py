@@ -6,6 +6,7 @@ import socket
 import struct
 import threading
 
+from fake_github import FakeGitHub
 from fake_models import ADDRESS as SERVER
 from fake_models import ModelServer
 from frames import ACK, RST, SYN, TCP, UDP, ipv4, packed, tcp, udp
@@ -32,6 +33,7 @@ class FakeNetwork:
         self.card = card
         self.assigns = assigns
         self.server = server
+        self.github = FakeGitHub(ANSWER)
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
         self.senders: set[str] = set()
@@ -90,19 +92,18 @@ class FakeNetwork:
                 for answer in self.server.receive(frame[14:]):
                     self._send(self.guest + self.server.mac + head + answer)
                 continue
-            answer = {ARP: self._arp, IPV4: self._ipv4}.get(kind, lambda _: None)(frame[14:])
-            if answer:
+            for answer in {ARP: self._arp, IPV4: self._ipv4}.get(kind, lambda _: [])(frame[14:]):
                 self._send(self.guest + MAC + head + answer)
 
-    def _arp(self, packet: bytes) -> bytes | None:
+    def _arp(self, packet: bytes) -> list[bytes]:
         macs = {packed(ROUTER): MAC}
         if self.server and self.server.is_on:
             macs[packed(SERVER)] = self.server.mac
         operation, wanted = int.from_bytes(packet[6:8]), packet[24:28]
         if operation != 1 or wanted not in macs:
-            return None
+            return []
         asker = packet[8:18]
-        return packet[:6] + b"\x00\x02" + macs[wanted] + wanted + asker
+        return [packet[:6] + b"\x00\x02" + macs[wanted] + wanted + asker]
 
     def _note(self, packet: bytes) -> tuple[int, int]:
         ports = struct.unpack("!HH", packet[20:24])
@@ -110,24 +111,23 @@ class FakeNetwork:
         self.targets.add((str(ipaddress.IPv4Address(packet[16:20])), ports[1]))
         return ports
 
-    def _ipv4(self, packet: bytes) -> bytes | None:
+    def _ipv4(self, packet: bytes) -> list[bytes]:
         source, target = packet[12:16], packet[16:20]
         content = packet[20 : int.from_bytes(packet[2:4])]
         ports = self._note(packet)
         if packet[9] == UDP and ports[1] == DHCP_SERVER and self.assigns:
             answer = udp(DHCP_SERVER, DHCP_CLIENT, self._dhcp(content[8:]))
-            return ipv4(UDP, packed(ROUTER), b"\xff" * 4, answer)
+            return [ipv4(UDP, packed(ROUTER), b"\xff" * 4, answer)]
         if packet[9] == UDP and target == packed(ROUTER) and ports[1] == DNS_PORT:
-            return ipv4(UDP, target, source, udp(DNS_PORT, ports[0], self._dns(content[8:])))
+            answer = udp(DNS_PORT, ports[0], self._dns(content[8:]))
+            return [ipv4(UDP, target, source, answer)]
         if packet[9] == TCP and target == packed(ROUTER) and content[13] == SYN:
             numbers = (0, int.from_bytes(content[4:8]) + 1)
             refusal = tcp(target, source, ports[::-1], numbers, RST | ACK)
-            return ipv4(TCP, target, source, refusal)
-        if packet[9] == TCP and self.has_internet and content[13] == SYN:
-            numbers = (1000, int.from_bytes(content[4:8]) + 1)
-            answer = tcp(target, source, ports[::-1], numbers, SYN | ACK)
-            return ipv4(TCP, target, source, answer)
-        return None
+            return [ipv4(TCP, target, source, refusal)]
+        if target == packed(ANSWER) and self.has_internet:
+            return self.github.receive(packet)
+        return []
 
     def _dhcp(self, question: bytes) -> bytes:
         options = question[240:]

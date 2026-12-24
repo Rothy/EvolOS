@@ -1,5 +1,5 @@
 //! The desktop. It has no access to hardware, only channels to the display,
-//! the picker of models, the network, the storage and the manager.
+//! the picker of models, the network, the fetcher, the storage and the manager.
 #![no_std]
 #![no_main]
 
@@ -11,9 +11,9 @@ use evolos_cell::{Handle, api::Error, log, wait};
 use evolos_chat::app::{App, Effect};
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
-    Area, FromManager, Link, MANAGER, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest,
-    NetworkRequest, NetworkState, ROUND, Service, SettingsEvent, SettingsRequest, ToManager,
-    VERSION, WindowEvent, WindowRequest,
+    Area, FetchEvent, FetchRequest, FromManager, Link, MANAGER, ModelEvent, ModelRequest,
+    ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service, SettingsEvent,
+    SettingsRequest, ToManager, VERSION, WindowEvent, WindowRequest,
 };
 
 evolos_cell::main!(main, heap: 48 << 20);
@@ -21,6 +21,7 @@ evolos_cell::main!(main, heap: 48 << 20);
 type Model = Link<ModelRequest, ModelEvent>;
 type Models = Link<ModelsRequest, ModelsEvent>;
 type Network = Link<NetworkRequest, NetworkState>;
+type Files = Link<FetchRequest, FetchEvent>;
 type Settings = Link<SettingsRequest, SettingsEvent>;
 
 struct Window {
@@ -39,6 +40,7 @@ struct Chat {
     model: Option<Model>,
     models: Option<Models>,
     network: Option<Network>,
+    files: Option<Files>,
     settings: Option<Settings>,
 }
 
@@ -50,6 +52,7 @@ fn main() {
         model: None,
         models: None,
         network: None,
+        files: None,
         settings: None,
     };
     loop {
@@ -58,6 +61,7 @@ fn main() {
         chat.serve_model();
         chat.serve_models();
         chat.serve_network();
+        chat.serve_files();
         chat.serve_settings();
         chat.apply_effects();
         chat.draw();
@@ -72,11 +76,13 @@ impl Chat {
         handles.extend(self.model.as_ref().map(Link::handle));
         handles.extend(self.models.as_ref().map(Link::handle));
         handles.extend(self.network.as_ref().map(Link::handle));
+        handles.extend(self.files.as_ref().map(Link::handle));
         handles.extend(self.settings.as_ref().map(Link::handle));
         let behind = self.manager.is_behind()
             || self.model.as_ref().is_some_and(Link::is_behind)
             || self.models.as_ref().is_some_and(Link::is_behind)
             || self.network.as_ref().is_some_and(Link::is_behind)
+            || self.files.as_ref().is_some_and(Link::is_behind)
             || self.settings.as_ref().is_some_and(Link::is_behind);
         let limit = behind.then_some(Duration::from_millis(10));
         match wait(&handles, limit) {
@@ -119,6 +125,10 @@ impl Chat {
                     Service::Network => {
                         self.network = Some(Link::new(channel));
                         self.app.network_connected();
+                    }
+                    Service::Files => {
+                        self.files = Some(Link::new(channel));
+                        self.app.fetcher_connected();
                     }
                     Service::Settings => {
                         self.settings = Some(Link::new(channel));
@@ -196,6 +206,22 @@ impl Chat {
         }
     }
 
+    fn serve_files(&mut self) {
+        for _ in 0..ROUND {
+            let Some(files) = &mut self.files else {
+                return;
+            };
+            match files.flush().and_then(|()| files.receive()) {
+                Ok(Some((event, _))) => self.app.fetched(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.files = None;
+                    self.app.fetcher_lost();
+                }
+            }
+        }
+    }
+
     fn serve_settings(&mut self) {
         for _ in 0..ROUND {
             let Some(settings) = &mut self.settings else {
@@ -234,6 +260,13 @@ impl Chat {
                     if !matches!(sent, Some(Ok(()))) {
                         self.network = None;
                         self.app.network_lost();
+                    }
+                }
+                Effect::Fetch(request) => {
+                    let sent = self.files.as_mut().map(|files| files.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.files = None;
+                        self.app.fetcher_lost();
                     }
                 }
                 Effect::Settings(request) => {

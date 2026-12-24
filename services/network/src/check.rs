@@ -45,11 +45,16 @@ pub struct Check {
 }
 
 impl Check {
-    pub fn new(sockets: &mut SocketSet, hardware_address: [u8; 6], seed: u64) -> Check {
+    pub fn new(
+        sockets: &mut SocketSet,
+        names: SocketHandle,
+        hardware_address: [u8; 6],
+        seed: u64,
+    ) -> Check {
         let buffer = || tcp::SocketBuffer::new(vec![0; 512]);
         Check {
             step: Step::Idle,
-            names: sockets.add(dns::Socket::new(&[], vec![])),
+            names,
             connection: sockets.add(tcp::Socket::new(buffer(), buffer())),
             hardware_address: EthernetAddress(hardware_address),
             port: (seed >> 32) as u16,

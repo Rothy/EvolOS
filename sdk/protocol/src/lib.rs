@@ -10,6 +10,7 @@ mod blocks;
 mod driver;
 mod frames;
 mod hardware;
+mod internet;
 pub mod keys;
 mod link;
 mod models;
@@ -25,6 +26,7 @@ pub use frames::{FrameJoin, split_frame};
 pub use hardware::{
     MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, TextJoin, UsbDevice, maker,
 };
+pub use internet::{FetchEvent, FetchProblem, FetchRequest, InternetRequest};
 pub use link::{Link, ROUND};
 pub use models::{
     ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
@@ -76,6 +78,12 @@ pub enum Service {
     /// The program sends [`SettingsRequest`], the storage answers with
     /// [`SettingsEvent`].
     Settings,
+    /// The program sends [`FetchRequest`], the fetcher answers with
+    /// [`FetchEvent`].
+    Files,
+    /// The fetcher sends [`InternetRequest`], the network answers with
+    /// [`ConnectionEvent`].
+    Internet,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +135,11 @@ pub enum FromManager {
     Hardware {
         text: String,
         last: bool,
+    },
+    /// When this PC started, by its own clock, in seconds since 1970. The clock
+    /// can be wrong.
+    Date {
+        seconds: u64,
     },
 }
 
@@ -593,6 +606,21 @@ mod tests {
             data: vec![0xFF; MAX_TEXT],
         };
         assert!(link::encode(&data).len() <= MAX_MESSAGE);
+        let get = FetchRequest::Get {
+            id: u32::MAX,
+            address: "x".repeat(MAX_TEXT),
+        };
+        assert!(link::encode(&get).len() <= MAX_MESSAGE);
+        let file = FetchEvent::Data {
+            id: u32::MAX,
+            data: vec![0xFF; MAX_TEXT],
+        };
+        assert!(link::encode(&file).len() <= MAX_MESSAGE);
+        let send = InternetRequest::Send {
+            id: u32::MAX,
+            data: vec![0xFF; MAX_TEXT],
+        };
+        assert!(link::encode(&send).len() <= MAX_MESSAGE);
         let write = BlockRequest::Write {
             disk: u32::MAX,
             block: u64::MAX,

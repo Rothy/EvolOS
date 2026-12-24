@@ -7,9 +7,23 @@ use alloc::{
 };
 use core::net::Ipv4Addr;
 use evolos_actions::USUAL_PREFIX;
-use evolos_protocol::{Address, Addressing, NetworkCard, NetworkStage, NetworkState, maker};
+use evolos_protocol::{
+    Address, Addressing, FetchProblem, NetworkCard, NetworkStage, NetworkState, maker,
+};
 
 pub const EXAMPLE: &str = "set address 192.168.1.50/24 router 192.168.1.1";
+
+/// A small file that shows whether an encrypted connection to the home of
+/// EvolOS works.
+pub const PROBE: &str = "https://github.com/robots.txt";
+
+/// What came of [`PROBE`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Probe {
+    Running,
+    Reached,
+    Failed(FetchProblem),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wish {
@@ -148,6 +162,19 @@ pub fn details(state: &NetworkState) -> Vec<(&'static str, String)> {
     let hardware = state.hardware_address.map(hardware_address);
     details.extend(hardware.map(|text| ("Card address", text)));
     details
+}
+
+pub fn probe(probe: Probe) -> &'static str {
+    match probe {
+        Probe::Running => "checking",
+        // Whoever refuses has proved who they are.
+        Probe::Reached | Probe::Failed(FetchProblem::Refused(_)) => "reached, encrypted",
+        Probe::Failed(FetchProblem::Address | FetchProblem::Unreachable) => "out of reach",
+        Probe::Failed(FetchProblem::Random) => "this processor is too old for encryption",
+        Probe::Failed(FetchProblem::Date) => "the clock of this PC is wrong",
+        Probe::Failed(FetchProblem::Identity) => "somebody else answered",
+        Probe::Failed(FetchProblem::Broken) => "the connection broke",
+    }
 }
 
 /// Whether a question may need [`facts`].

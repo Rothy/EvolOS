@@ -13,6 +13,7 @@ mod internet;
 mod router;
 mod search;
 mod sockets;
+mod times;
 
 pub use connections::Allowed;
 pub use internet::is_known;
@@ -25,7 +26,7 @@ use core::{
     time::Duration,
 };
 use evolos_protocol::{
-    Address, Addressing, ConnectionEvent, NetworkCard, NetworkStage, NetworkState,
+    Address, Addressing, ConnectionEvent, NetworkCard, NetworkStage, NetworkState, TimeServerEvent,
 };
 use frames::Frames;
 use internet::Internet;
@@ -37,6 +38,7 @@ use smoltcp::{
     wire::{EthernetAddress, IpCidr, Ipv4Cidr},
 };
 use sockets::Sockets;
+use times::Times;
 
 /// How long the network may take to assign an address before the user should
 /// look into it.
@@ -66,6 +68,7 @@ pub struct Network {
     check: Check,
     home: Connections,
     internet: Internet,
+    times: Times,
     search: Option<Search>,
     hardware_address: [u8; 6],
     cable: bool,
@@ -179,6 +182,7 @@ impl Network {
             check,
             home: Connections::new(RECEIVE, CONNECT_LIMIT),
             internet: Internet::new(names),
+            times: Times::new(names),
             search: None,
             hardware_address,
             cable: false,
@@ -235,6 +239,7 @@ impl Network {
     fn apply(&mut self, lease: Option<Lease>, now: Duration) {
         self.disconnect(Side::Home);
         self.disconnect(Side::Internet);
+        self.forget_time();
         self.lease = lease;
         self.interface.update_ip_addrs(|addresses| {
             addresses.clear();
@@ -336,6 +341,28 @@ impl Network {
         connections.take_events(&mut self.sockets, most)
     }
 
+    /// Sends a packet to a time server, unless that one was asked just now.
+    pub fn ask_time(&mut self, server: u8, packet: Vec<u8>, now: Duration) {
+        if let Some(names) = self.lease.and_then(|lease| lease.names) {
+            let (interface, sockets) = (&mut self.interface, &mut self.sockets);
+            self.times
+                .ask(server, packet, names, interface, sockets, now);
+        }
+    }
+
+    pub fn take_times(&mut self) -> Vec<TimeServerEvent> {
+        self.times.take_events()
+    }
+
+    /// Drops what the clock asked for.
+    pub fn forget_time(&mut self) {
+        self.times.stop(&mut self.sockets);
+    }
+
+    pub fn is_online(&self) -> bool {
+        self.cable && self.lease.is_some() && self.result == Some(NetworkStage::Online)
+    }
+
     pub fn receive(&mut self, frame: Vec<u8>) {
         if let Some(Lease { router, .. }) = self.lease {
             self.check.look_at(&frame, router);
@@ -400,6 +427,7 @@ impl Network {
         self.home.poll(&mut self.sockets, now);
         self.internet
             .poll(&mut self.interface, &mut self.sockets, now);
+        self.times.poll(&mut self.sockets, now);
         // Sends what was just asked for.
         self.exchange(now);
     }
@@ -472,9 +500,13 @@ impl Network {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::router::{INTERNET, MODELS, Router};
-    use evolos_protocol::MAX_TEXT;
-    use smoltcp::socket::tcp;
+    use crate::router::{INTERNET, MODELS, Router, TIMES};
+    use alloc::collections::BTreeSet;
+    use evolos_protocol::{MAX_TEXT, TIME_SERVERS};
+    use smoltcp::{
+        socket::{tcp, udp},
+        wire::{IpAddress, IpEndpoint},
+    };
 
     const OWN: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
     const STEP: Duration = Duration::from_millis(50);
@@ -934,6 +966,201 @@ mod tests {
         home.network.disconnect(Side::Internet);
         let closed = [ConnectionEvent::Closed { id: 200 }];
         assert_eq!(internet_events(&mut home, 5), closed);
+    }
+
+    /// Questions that reached the time servers: which one, from where, and what.
+    fn questions(home: &mut Home) -> Vec<(Ipv4Addr, IpEndpoint, Vec<u8>)> {
+        let socket = home.router.times[0];
+        let socket = home.router.sockets.get_mut::<udp::Socket>(socket);
+        let mut questions = Vec::new();
+        while let Ok((packet, from)) = socket.recv() {
+            let IpAddress::Ipv4(server) = from.local_address.unwrap();
+            questions.push((server, from.endpoint, packet.to_vec()));
+        }
+        questions
+    }
+
+    /// Sends from a time server, or from the port next to it.
+    fn answer(home: &mut Home, port: usize, from: Ipv4Addr, to: IpEndpoint, packet: &[u8]) {
+        let socket = home.router.times[port];
+        let socket = home.router.sockets.get_mut::<udp::Socket>(socket);
+        let meta = udp::UdpMetadata {
+            local_address: Some(from.into()),
+            ..to.into()
+        };
+        socket.send_slice(packet, meta).unwrap();
+    }
+
+    fn asked(server: u8) -> (Home, IpEndpoint) {
+        let mut home = Home::new(Router::default());
+        home.seconds(10);
+        home.network.ask_time(server, vec![server; 48], home.now);
+        home.seconds(1);
+        let questions = questions(&mut home);
+        let [(address, from, packet)] = &questions[..] else {
+            panic!("{questions:?}");
+        };
+        assert_eq!(*address, TIMES[usize::from(server)]);
+        assert_eq!(*packet, [server; 48]);
+        (home, *from)
+    }
+
+    /// Server and first byte of all answers that the clock gets.
+    fn times(home: &mut Home) -> Vec<(u8, u8)> {
+        let events = home.network.take_times().into_iter();
+        events
+            .map(|event| match event {
+                TimeServerEvent::Answer {
+                    server,
+                    sent,
+                    received,
+                    packet,
+                } => {
+                    assert!(sent <= received && received <= home.now);
+                    assert_eq!(packet.len(), 48);
+                    (server, packet[0])
+                }
+                TimeServerEvent::Online(_) => panic!("only the cell tells this"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_clock_reaches_every_time_server_once() {
+        let mut home = Home::new(Router::default());
+        home.seconds(10);
+        for server in 0..TIME_SERVERS {
+            home.network.ask_time(server, vec![server; 48], home.now);
+        }
+        home.seconds(1);
+        let questions = questions(&mut home);
+        assert_eq!(questions.len(), 4);
+        for (address, from, packet) in &questions {
+            answer(&mut home, 0, *address, *from, packet);
+        }
+        home.seconds(1);
+        let mut found = times(&mut home);
+        found.sort_unstable();
+        assert_eq!(found, [(0, 0), (1, 1), (2, 2), (3, 3)]);
+        let ports: BTreeSet<u16> = questions.iter().map(|(_, from, _)| from.port).collect();
+        assert_eq!(ports.len(), 4, "each has a port of its own");
+    }
+
+    #[test]
+    fn the_time_on_the_way_does_not_include_the_name() {
+        let (mut home, from) = asked(1);
+        let start = home.now;
+        home.seconds(2);
+        answer(&mut home, 0, TIMES[1], from, &[7; 48]);
+        home.seconds(1);
+        let events = home.network.take_times();
+        let [TimeServerEvent::Answer { sent, received, .. }] = events[..] else {
+            panic!("{events:?}");
+        };
+        assert!(sent > Duration::from_secs(10) && sent < start);
+        assert!(received > start + Duration::from_secs(2) && received < home.now);
+    }
+
+    #[test]
+    fn only_the_asked_time_server_is_heard() {
+        let (mut home, from) = asked(2);
+        answer(&mut home, 0, TIMES[1], from, &[1; 48]);
+        answer(&mut home, 0, INTERNET, from, &[2; 48]);
+        answer(&mut home, 1, TIMES[2], from, &[3; 48]);
+        let elsewhere = IpEndpoint::new(from.addr, from.port + 1);
+        answer(&mut home, 0, TIMES[2], elsewhere, &[4; 48]);
+        home.seconds(1);
+        for size in [0, 1, 47, 49, 1000] {
+            answer(&mut home, 0, TIMES[2], from, &vec![5; size]);
+            home.pass(STEP);
+        }
+        assert_eq!(times(&mut home), []);
+        for _ in 0..3 {
+            answer(&mut home, 0, TIMES[2], from, &[6; 48]);
+        }
+        home.seconds(1);
+        assert_eq!(times(&mut home), [(2, 6)], "and only once");
+        answer(&mut home, 0, TIMES[2], from, &[7; 48]);
+        home.seconds(1);
+        assert_eq!(times(&mut home), []);
+    }
+
+    #[test]
+    fn late_times_are_dropped() {
+        let (mut home, from) = asked(0);
+        home.seconds(8);
+        answer(&mut home, 0, TIMES[0], from, &[1; 48]);
+        home.seconds(1);
+        assert_eq!(times(&mut home), []);
+    }
+
+    #[test]
+    fn the_clock_cannot_flood_time_servers_or_send_anything_else() {
+        let mut home = Home::new(Router::default());
+        home.network.ask_time(0, vec![0; 48], home.now);
+        home.seconds(10);
+        assert_eq!(questions(&mut home).len(), 0, "without an address");
+        for size in [0, 47, 49, 68, 100_000] {
+            home.network.ask_time(0, vec![0; size], home.now);
+        }
+        for server in TIME_SERVERS..=u8::MAX {
+            home.network.ask_time(server, vec![0; 48], home.now);
+        }
+        home.seconds(1);
+        assert_eq!(questions(&mut home).len(), 0);
+        let mut count = 0;
+        for _ in 0..1600 {
+            for server in 0..TIME_SERVERS {
+                home.network.ask_time(server, vec![0; 48], home.now);
+            }
+            home.pass(STEP);
+            count += questions(&mut home).len();
+        }
+        assert_eq!(count, 40, "each server every eight seconds");
+        assert_eq!(home.state().stage, NetworkStage::Online);
+    }
+
+    #[test]
+    fn names_of_time_servers_lead_to_different_public_addresses() {
+        let mut home = Home::new(Router::default());
+        home.seconds(10);
+        home.router.addresses.clear();
+        home.router.answer = TIMES[0];
+        for server in 0..TIME_SERVERS {
+            home.network.ask_time(server, vec![server; 48], home.now);
+        }
+        home.seconds(10);
+        assert_eq!(questions(&mut home).len(), 1, "one server is not four");
+        home.router.answer = Router::ADDRESS;
+        home.network.ask_time(0, vec![0; 48], home.now);
+        home.seconds(10);
+        assert_eq!(questions(&mut home).len(), 0, "not a device at home");
+        home.router.knows_names = false;
+        home.network.ask_time(0, vec![0; 48], home.now);
+        home.seconds(10);
+        home.router.knows_names = true;
+        home.router.answer = TIMES[0];
+        home.network.ask_time(0, vec![0; 48], home.now);
+        home.seconds(1);
+        assert_eq!(questions(&mut home).len(), 1, "works again");
+    }
+
+    #[test]
+    fn questions_for_the_time_end_with_the_clock_and_the_address() {
+        let (mut home, from) = asked(0);
+        answer(&mut home, 0, TIMES[0], from, &[1; 48]);
+        home.network.forget_time();
+        home.seconds(1);
+        assert_eq!(times(&mut home), []);
+        home.network.ask_time(1, vec![1; 48], home.now);
+        home.network.set_cable(false, home.now);
+        home.network.ask_time(2, vec![2; 48], home.now);
+        home.network.set_cable(true, home.now);
+        assert!(!home.network.is_online());
+        home.seconds(10);
+        assert!(home.network.is_online());
+        assert_eq!(questions(&mut home).len(), 0);
+        assert_eq!(times(&mut home), []);
     }
 
     #[test]

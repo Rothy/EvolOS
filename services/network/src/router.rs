@@ -1,8 +1,8 @@
 //! A home network for the tests: a router that assigns addresses, knows names
 //! and also plays the internet behind it.
 
-use crate::{frames::Frames, instant};
-use alloc::collections::BTreeSet;
+use crate::{frames::Frames, instant, times};
+use alloc::collections::{BTreeMap, BTreeSet};
 use core::{
     net::{Ipv4Addr, SocketAddrV4},
     time::Duration,
@@ -16,6 +16,14 @@ use smoltcp::{
 /// Address of the server that every name leads to.
 pub const INTERNET: Ipv4Addr = Ipv4Addr::new(203, 0, 113, 7);
 
+/// Time servers in the internet.
+pub const TIMES: [Ipv4Addr; 4] = [
+    Ipv4Addr::new(203, 0, 113, 11),
+    Ipv4Addr::new(203, 0, 113, 12),
+    Ipv4Addr::new(203, 0, 113, 13),
+    Ipv4Addr::new(203, 0, 113, 14),
+];
+
 /// A server on the router that sends back what it receives.
 pub const MODELS: SocketAddrV4 = SocketAddrV4::new(Router::ADDRESS, 11434);
 
@@ -28,8 +36,9 @@ pub struct Router {
     pub models: SocketHandle,
     pub assigns: bool,
     pub knows_names: bool,
-    /// What the name server says for every name.
+    /// What the name server says for every other name.
     pub answer: Ipv4Addr,
+    pub addresses: BTreeMap<String, Ipv4Addr>,
     pub given: Ipv4Addr,
     /// How often somebody tried to connect.
     pub connections: usize,
@@ -39,6 +48,8 @@ pub struct Router {
     pub dhcp: SocketHandle,
     pub names: SocketHandle,
     pub server: SocketHandle,
+    /// On the port of time servers and on the next one.
+    pub times: [SocketHandle; 2],
 }
 
 impl Router {
@@ -144,7 +155,15 @@ impl Router {
             answer[6..8].copy_from_slice(&[0, 1]);
             // The name of the question, an address, one minute.
             answer.extend([0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4]);
-            answer.extend(self.answer.octets());
+            let mut labels = Vec::new();
+            let mut rest = &data[12..];
+            while let [length @ 1..=63, after @ ..] = rest {
+                let (label, after) = after.split_at(usize::from(*length));
+                labels.push(str::from_utf8(label).unwrap());
+                rest = after;
+            }
+            let address = self.addresses.get(&labels.join("."));
+            answer.extend(address.unwrap_or(&self.answer).octets());
             socket.send_slice(&answer, sender.endpoint).unwrap();
         }
     }
@@ -156,7 +175,11 @@ impl Default for Router {
         let config = Config::new(EthernetAddress([2, 0, 0, 0, 0, 1]).into());
         let mut interface = Interface::new(config, &mut frames, instant(Duration::ZERO));
         interface.update_ip_addrs(|addresses| {
-            for (address, prefix) in [(Self::ADDRESS, 24), (INTERNET, 32)] {
+            let servers = TIMES.map(|address| (address, 32));
+            for (address, prefix) in [(Self::ADDRESS, 24), (INTERNET, 32)]
+                .into_iter()
+                .chain(servers)
+            {
                 let cidr = IpCidr::Ipv4(Ipv4Cidr::new(address, prefix));
                 addresses.push(cidr).unwrap();
             }
@@ -170,6 +193,7 @@ impl Default for Router {
             sockets.add(socket)
         };
         let (dhcp, names) = (port(67), port(53));
+        let times = [port(times::PORT), port(times::PORT + 1)];
         let buffer = || tcp::SocketBuffer::new(vec![0; 512]);
         let server = sockets.add(tcp::Socket::new(buffer(), buffer()));
         let buffer = || tcp::SocketBuffer::new(vec![0; 8192]);
@@ -182,6 +206,11 @@ impl Default for Router {
             assigns: true,
             knows_names: true,
             answer: INTERNET,
+            addresses: times::SERVERS
+                .map(String::from)
+                .into_iter()
+                .zip(TIMES)
+                .collect(),
             given: Self::GIVEN,
             connections: 0,
             interface,
@@ -190,6 +219,7 @@ impl Default for Router {
             dhcp,
             names,
             server,
+            times,
         }
     }
 }

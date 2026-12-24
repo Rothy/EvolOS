@@ -451,6 +451,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-clock"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "serde",
+]
+
+[[package]]
 name = "evolos-display"
 version = "0.2.0"
 dependencies = [
@@ -599,6 +608,10 @@ dependencies = [
  "evolos-cell",
  "evolos-protocol",
 ]
+
+[[package]]
+name = "evolos-zones"
+version = "0.2.0"
 
 [[package]]
 name = "ff"

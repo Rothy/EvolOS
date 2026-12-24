@@ -1,9 +1,13 @@
 # Abilities
 
-An ability is one thing EvolOS can do, such as reading a PDF, resizing an image or sending a mail. It shows up wherever it is needed. This folder is ready for the first one. The [next work packages](../docs/plan.md#next-work-packages) say where we start.
+An ability is one thing EvolOS can do, such as reading a PDF, resizing an image or sending a mail. It shows up wherever it is needed. The first one is [`time`](time). The [next work packages](../docs/plan.md#next-work-packages) say what follows. The other folders below are examples of where things will go.
 
 ```text
 abilities/
+  time/
+    README.md         what it does, may do and cannot do
+    clock/            a cell, with its own rights
+    zones/            a library, for whoever shows a time
   image/
     decode/           contract and tests for reading any image
     encode/           the same for writing
@@ -22,10 +26,13 @@ abilities/
 
 | Part | Purpose |
 |---|---|
-| Contract | Inputs, outputs and errors, with a version |
-| Manifest | Rights, limits, maintainer and, for formats, the media types |
-| Tests | Every implementation has to pass them |
-| `impl/<name>/` | An implementation. One is the default, all are replaceable |
+| `README.md` | Contract, rights, limits and tests in short |
+| Contract | The messages in [`sdk/protocol`](../sdk/protocol/src/lib.rs), or the public functions of a library |
+| Rights | For a cell, in [`manifest.rs`](../services/manager/src/manifest.rs) |
+| Tests | In the crate, and in QEMU if it is a cell |
+| `<name>/` | A crate, at `abilities/<subject>/<name>` |
+
+There is no way yet to choose between several implementations of one ability, or to add one without building EvolOS again. Contracts with a version of their own, and manifests in the folder of the ability, come with that.
 
 ## Rules
 

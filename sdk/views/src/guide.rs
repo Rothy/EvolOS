@@ -27,10 +27,6 @@ mod most {
     pub const PATIENCE: u8 = 3;
 }
 
-/// Where the title may end. Small models like to call a view "D" after the
-/// examples A, B and C.
-const SHORTEST_TITLE: usize = "{\"title\":\"xyz".len();
-
 const NONE: u8 = u8::MAX;
 const NO_LIMIT: usize = usize::MAX;
 
@@ -117,6 +113,8 @@ enum Inside {
     Statements {
         needs_one: bool,
     },
+    /// Statements that only run while something is on.
+    EachSecond,
     Value {
         is_use: bool,
     },
@@ -327,8 +325,12 @@ impl Guide {
         Self::default()
     }
 
-    /// Whether the text can go on with these bytes.
+    /// Whether a model may go on with these bytes. Small models would call a
+    /// view "D" after the examples A, B and C.
     pub fn allows(&mut self, bytes: &[u8]) -> bool {
+        if bytes == b"D" && self.text.ends_with(br#""title":""#) {
+            return false;
+        }
         let state = self.state;
         let length = self.text.len();
         let is_allowed = bytes.iter().all(|byte| self.byte(*byte));
@@ -536,9 +538,11 @@ impl Guide {
         state.target = NONE;
         state.opened = 0;
         state.operands = 0;
-        state.is_action = matches!(inside, Inside::Statements { .. });
+        state.is_action = matches!(inside, Inside::Statements { .. } | Inside::EachSecond);
         state.limit = match inside {
-            Inside::Expression | Inside::Statements { .. } => self.text.len() + most::CODE,
+            Inside::Expression | Inside::Statements { .. } | Inside::EachSecond => {
+                self.text.len() + most::CODE
+            }
             Inside::Plain { .. } | Inside::Template { .. } | Inside::OfRow { .. } => {
                 self.text.len() + most::TEXT
             }
@@ -581,6 +585,10 @@ impl Guide {
                 },
                 MoreStatements { in_block: false },
             ]),
+            Inside::EachSecond => {
+                self.push(&[MoreStatements { in_block: false }]);
+                self.while_on()
+            }
             Inside::Value { is_use } if self.state.rows == NONE => {
                 self.take(&[Target { typed: 0, is_use }])
             }
@@ -605,7 +613,7 @@ impl Guide {
         };
         match byte {
             b'\'' if in_code => Step::Over,
-            b'"' if in_code || needs_text || self.text.len() < SHORTEST_TITLE => Step::Refused,
+            b'"' if in_code || needs_text => Step::Refused,
             b'"' => Step::Over,
             b'{' if has_braces => {
                 self.state.opened = 0;
@@ -717,9 +725,7 @@ impl Guide {
         match goal {
             Exactly(text) => Some(text.as_bytes()[0]),
             Quote(_) | EndQuote | NumberOrQuote => Some(b'"'),
-            Letters { needs_text, .. } => {
-                (needs_text || self.text.len() < SHORTEST_TITLE).then_some(b'.')
-            }
+            Letters { needs_text, .. } => needs_text.then_some(b'.'),
             Escaped => Some(b'n'),
             Number(Digits::Needed | Digits::Point) => Some(b'0'),
             MaybeSpace | Maybe(_) | Number(_) | Rows(_) => None,

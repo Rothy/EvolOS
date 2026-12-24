@@ -2,7 +2,7 @@
 
 use super::{
     Goal::{self, *},
-    Guide, NONE, Sort, Step,
+    Guide, NONE, Name, Sort, Step,
 };
 use crate::{
     description::Function,
@@ -44,6 +44,8 @@ pub enum Role {
     Action(u8),
     /// What an element in the rows of a list changes.
     Row,
+    /// A value that is yes or no.
+    Switch,
 }
 
 #[derive(Clone, Copy)]
@@ -67,6 +69,29 @@ enum Meaning {
 impl Guide {
     fn can_open(&self) -> bool {
         self.state.opened < OPENED
+    }
+
+    fn is_switch(&self, at: u8, name: Name) -> bool {
+        name.sort == Sort::Single && self.is_condition(at)
+    }
+
+    pub(super) fn has_switch(&self) -> bool {
+        self.names().any(|(at, name)| self.is_switch(at, name))
+    }
+
+    pub(super) fn while_on(&mut self) -> Step {
+        self.state.blocks = 1;
+        self.push(&block(true));
+        self.take(&[
+            Exactly("if"),
+            MaybeSpace,
+            Exactly("("),
+            Maybe(b'!'),
+            Goal::word(Role::Switch),
+            Goal::after(),
+            Exactly(")"),
+            MaybeSpace,
+        ])
     }
 
     /// Goes through all words that are possible here, the most likely meaning
@@ -143,6 +168,11 @@ impl Guide {
                 see(b"remove", Meaning::Remove);
                 see(b"clear", Meaning::Clear);
                 see(b"setAll", Meaning::SetAll);
+            }
+            Role::Switch => {
+                for (_, name) in self.names().filter(|(at, name)| self.is_switch(*at, *name)) {
+                    see(self.letters_of(name), Meaning::Single);
+                }
             }
             Role::Row => {
                 see(b"item", Meaning::Item);

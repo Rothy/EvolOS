@@ -299,7 +299,7 @@ impl Guide {
             },
             LastParts => match byte {
                 b'}' => Step::Took,
-                b',' => {
+                b',' if self.has_switch() => {
                     let set = Set::Parts(PARTS.len() as u8 - 1);
                     self.take(&[
                         MaybeSpace,
@@ -406,7 +406,7 @@ impl Guide {
                         typed: 0,
                     },
                 ]),
-                _ => self.push(&[Quote(Inside::Statements { needs_one: true })]),
+                _ => self.push(&[Quote(Inside::EachSecond)]),
             },
             Set::Elements { depth } => {
                 self.state.elements += 1;

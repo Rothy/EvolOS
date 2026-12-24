@@ -1,7 +1,7 @@
 use super::*;
 use crate::{check, tests::Random};
 
-const START: &str = r#"{"title":"Title","plan":"P","values":{"a":1,"word":"x","on":false,"rows":[{"name":"","size":0,"done":false}],"others":[{"x":1},{"x":2}]},"computed":{"twice":"a * 2","all":"sum(rows, item.size)"},"content":["#;
+const START: &str = r#"{"title":"T","plan":"P","values":{"a":1,"word":"x","on":false,"rows":[{"name":"","size":0,"done":false}],"others":[{"x":1},{"x":2}]},"computed":{"twice":"a * 2","all":"sum(rows, item.size)"},"content":["#;
 
 fn first_wrong(text: &str) -> Option<usize> {
     let mut guide = Guide::new();
@@ -250,7 +250,7 @@ fn deep_views_fit() {
 
 #[test]
 fn a_value_needs_a_use_but_not_forever() {
-    let start = r#"{"title":"Title","plan":"P","values":{"a":1,"b":2,"on":false},"computed":{"c":"a + 1"},"content":["#;
+    let start = r#"{"title":"T","plan":"P","values":{"a":1,"b":2,"on":false},"computed":{"c":"a + 1"},"content":["#;
     for (content, is_enough) in [
         (r#"{"text":"{b + c}"}"#, true),
         (r#"{"text":"{b}"}"#, false),
@@ -286,7 +286,7 @@ fn a_value_needs_a_use_but_not_forever() {
 
 #[test]
 fn a_list_has_to_be_shown() {
-    let start = r#"{"title":"Title","plan":"P","values":{"rows":[{"x":1}]},"computed":{"sum":"sum(rows, item.x)"},"content":["#;
+    let start = r#"{"title":"T","plan":"P","values":{"rows":[{"x":1}]},"computed":{"sum":"sum(rows, item.x)"},"content":["#;
     for (content, is_enough) in [
         (r#"{"text":"{sum}"}"#, false),
         (r#"{"button":"{sum}","do":"rows.push({x: 1})"}"#, false),
@@ -303,16 +303,19 @@ fn a_list_has_to_be_shown() {
 }
 
 #[test]
-fn a_title_is_longer_than_a_letter() {
+fn a_title_does_not_go_on_with_the_examples() {
     let mut guide = Guide::new();
-    assert!(guide.add(br#"{"title":"D"#));
-    assert!(!guide.allows(br#"","#));
-    assert!(guide.add(br#"ay","#));
+    assert!(guide.add(br#"{"title":""#));
+    assert!(!guide.allows(b"D"));
+    assert!(guide.allows(b"Day") && guide.allows(b"E"));
+    assert!(guide.add(b"Day"));
+    assert!(guide.allows(b"s"));
 }
 
 #[test]
 fn bars_and_columns_come_from_the_rows() {
-    let start = r#"{"title":"Title","plan":"P","values":{"a":1,"rows":[{"x":1}]},"computed":{},"content":["#;
+    let start =
+        r#"{"title":"T","plan":"P","values":{"a":1,"rows":[{"x":1}]},"computed":{},"content":["#;
     for (content, is_right) in [
         (r#"{"chart":"rows","label":"X"#, false),
         (r#"{"chart":"rows","label":"{a"#, false),
@@ -338,7 +341,20 @@ fn bars_and_columns_come_from_the_rows() {
 }
 
 #[test]
-fn what_happens_each_second_comes_last() {
-    let end = r#","every second":"a = a + 1"}"#;
-    accepted(&(String::from(view(r#"{"text":"x"}"#).strip_suffix('}').unwrap()) + end));
+fn what_happens_each_second_comes_last_and_can_be_stopped() {
+    let whole = view(r#"{"text":"x"}"#);
+    let start = whole.strip_suffix('}').unwrap();
+    for (statements, is_right) in [
+        ("if (on) { a = a + 1 }", true),
+        ("if (!on && a > 0) { a -= 1 } else { a = 9 }; a += 1", true),
+        ("a = a + 1", false),
+        ("if (a > 0) { a = a - 1 }", false),
+    ] {
+        let text = format!(r#"{start},"every second":"{statements}"}}"#);
+        assert_eq!(Guide::new().add(text.as_bytes()), is_right, "{statements}");
+    }
+    let mut guide = Guide::new();
+    assert!(guide.add(br#"{"title":"T","plan":"P","values":{"a":1},"computed":{},"#));
+    assert!(guide.add(br#""content":[{"text":"{a}"}]"#));
+    assert!(!guide.allows(b","), "nothing can be on");
 }

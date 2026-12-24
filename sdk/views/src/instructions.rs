@@ -126,8 +126,6 @@ mod tests {
         for example in examples {
             check(example).unwrap();
             let mut guide = Guide::new();
-            // The guide wants longer titles.
-            let example = example.replacen(":\"", ":\"Title ", 1);
             assert!(guide.add(example.as_bytes()));
             assert!(guide.is_complete());
         }

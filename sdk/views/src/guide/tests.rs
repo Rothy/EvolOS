@@ -99,6 +99,8 @@ fn mistakes_cannot_be_written() {
         (r#"{"button":"B","do":"twice = 1"}"#, "twice"),
         (r#"{"button":"B","do":"return"}"#, "eturn"),
         (r#"{"button":"B","do":"rows.push({name: word})"}"#, "})"),
+        (r#"{"button":"B","do":"rows.push({name word})"}"#, " word"),
+        (r#"{"button":"B","do":"rows.setAll({size/2})"}"#, "/"),
         (r#"{"button":"B","do":"rows.remove(item)"}"#, ")\""),
         (r#"{"list":"a","#, "a\","),
         (
@@ -165,6 +167,9 @@ fn write(random: &mut Random, longest: usize, mut look: impl FnMut(&Guide)) {
         ", ",
     ];
     let mut guide = Guide::new();
+    if random.below(2) == 0 {
+        assert!(guide.add(START.as_bytes()));
+    }
     while !guide.is_complete() && guide.text.len() < longest {
         if random.below(3) > 0 {
             guide.add(pieces[random.below(pieces.len())].as_bytes());
@@ -186,7 +191,7 @@ fn every_beginning_has_an_end_that_the_checker_accepts() {
     let mut random = Random(11);
     let mut most_goals = 0;
     let mut longest = 0;
-    for round in 0..400 {
+    for round in 0..800 {
         let size = if round % 10 == 0 { 8000 } else { 1200 };
         let mut count = 0;
         write(&mut random, size, |guide| {
@@ -199,9 +204,9 @@ fn every_beginning_has_an_end_that_the_checker_accepts() {
             longest = longest.max(end.len());
             let mut whole = guide.clone();
             let is_whole = whole.add(&end) && whole.is_complete();
-            let text = String::from_utf8_lossy(&whole.text);
+            let text = str::from_utf8(&whole.text).unwrap();
             assert!(is_whole, "{text}<<<{}", String::from_utf8_lossy(&end));
-            if let Err(refused) = check(&text) {
+            if let Err(refused) = check(text) {
                 panic!("{text}\n{refused:?}");
             }
         });

@@ -7,6 +7,7 @@ use alloc::{
     vec,
     vec::Vec,
 };
+use core::cell::Cell;
 
 use crate::{
     code::{self, Named, Names, Place, Problem},
@@ -131,6 +132,7 @@ fn description(parts: &[(String, Json)]) -> Checked<Description> {
         names: Names {
             values: values.iter().map(named).collect(),
             computed: computed.iter().map(|(name, _)| name.clone()).collect(),
+            uses_time: Cell::new(false),
         },
         elements: 0,
     };
@@ -155,6 +157,7 @@ fn description(parts: &[(String, Json)]) -> Checked<Description> {
         return refused(MISTAKE, "\"content\" needs at least one element");
     }
     Ok(Description {
+        needs_time: checker.names.uses_time.get() || !every_second.is_empty(),
         title,
         values,
         computed,

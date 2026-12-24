@@ -481,6 +481,9 @@ impl Guide {
                 },
                 Meaning::Field(at),
             ) => {
+                if byte != b':' {
+                    return Step::Refused;
+                }
                 return self.take(&[
                     MaybeSpace,
                     Goal::operand(),

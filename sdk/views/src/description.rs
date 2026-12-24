@@ -10,6 +10,8 @@ pub struct Description {
     /// The order in which computed values can be calculated.
     pub order: Vec<usize>,
     pub every_second: Vec<Statement>,
+    /// Whether something happens every second or depends on the time.
+    pub needs_time: bool,
     pub content: Vec<Element>,
 }
 

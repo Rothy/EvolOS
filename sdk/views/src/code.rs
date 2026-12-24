@@ -8,6 +8,7 @@ use alloc::{
     vec,
     vec::Vec,
 };
+use core::cell::Cell;
 
 use crate::{
     description::{Expression, Function, Operator, Piece, Single, Statement, Target, Text},
@@ -32,6 +33,8 @@ pub struct Named {
 pub struct Names {
     pub values: Vec<Named>,
     pub computed: Vec<String>,
+    /// Whether any calculation asked for the time.
+    pub uses_time: Cell<bool>,
 }
 
 enum Found {
@@ -514,7 +517,10 @@ impl<'a> Reader<'a> {
         match name.as_str() {
             "true" => return Ok(Expression::Single(Single::Flag(true))),
             "false" => return Ok(Expression::Single(Single::Flag(false))),
-            "now" => return Ok(Expression::Now),
+            "now" => {
+                self.names.uses_time.set(true);
+                return Ok(Expression::Now);
+            }
             "null" | "undefined" => return Ok(Expression::Single(Single::Text(String::new()))),
             "item" => return Ok(Expression::Item(self.field_of_item()?)),
             _ => {}

@@ -1,0 +1,371 @@
+//! What can be seen of a view right now.
+
+use alloc::{string::String, vec::Vec};
+use evolos_views::description::{
+    AlertLook, ButtonLook, ChoiceLook, Element, Expression, Icon, Single, Text, What,
+};
+
+use crate::{
+    Id, Made,
+    calculate::Calculator,
+    single::{is_equal, is_true, number, shown},
+    state,
+};
+
+/// One element with its current content.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Node {
+    pub id: Id,
+    pub what: Shown,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shown {
+    Heading(String),
+    Text(String),
+    Note(String),
+    /// Large text in letters of the same width.
+    Big(String),
+    Badge(String),
+    Alert {
+        text: String,
+        look: AlertLook,
+    },
+    /// Titles and texts.
+    Facts(Vec<(String, String)>),
+    /// From 0 to 1.
+    Progress(f32),
+    Divider,
+    Input {
+        label: String,
+        text: String,
+        lines: u8,
+    },
+    /// A field with minus and plus.
+    Number {
+        label: String,
+        text: String,
+    },
+    Slider {
+        label: String,
+        text: String,
+        value: f64,
+        min: f64,
+        max: f64,
+    },
+    Checkbox {
+        label: String,
+        is_on: bool,
+    },
+    Switch {
+        label: String,
+        is_on: bool,
+    },
+    Choice {
+        label: String,
+        options: Vec<String>,
+        chosen: Option<usize>,
+        look: ChoiceLook,
+    },
+    Button {
+        label: String,
+        look: ButtonLook,
+        icon: Option<Icon>,
+    },
+    List {
+        /// How many rows stand side by side.
+        across: u8,
+        rows: Vec<Row>,
+        /// What to show without rows. Can be empty.
+        empty: String,
+    },
+    Table {
+        titles: Vec<String>,
+        rows: Vec<Vec<String>>,
+        empty: String,
+    },
+    Chart {
+        bars: Vec<Bar>,
+        empty: String,
+    },
+    Row(Vec<Node>),
+    Column(Vec<Node>),
+    Card {
+        title: String,
+        content: Vec<Node>,
+    },
+    /// Without content while it is closed.
+    Section {
+        title: String,
+        is_open: bool,
+        content: Vec<Node>,
+    },
+    /// Only with the content of the chosen tab.
+    Tabs {
+        titles: Vec<String>,
+        chosen: usize,
+        content: Vec<Node>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Row {
+    /// Stays the same as long as the row exists.
+    pub key: u32,
+    pub content: Vec<Node>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Bar {
+    pub label: String,
+    /// Always finite, but can be below 0.
+    pub amount: f64,
+    pub text: String,
+}
+
+/// Counts elements in the order of the description.
+pub fn count(content: &[Element]) -> u16 {
+    let below = |element: &Element| match &element.what {
+        What::List { content, .. }
+        | What::Row(content)
+        | What::Column(content)
+        | What::Card { content, .. }
+        | What::Section { content, .. } => count(content),
+        What::Tabs(tabs) => tabs.iter().map(|(_, content)| count(content)).sum(),
+        _ => 0,
+    };
+    content.iter().map(|element| 1 + below(element)).sum()
+}
+
+/// Writes elements down, from a view with its current values.
+#[derive(Clone, Copy)]
+pub struct Writer<'a> {
+    pub made: &'a Made,
+    pub calculator: Calculator<'a>,
+    /// The key of the row, 0 outside of lists.
+    pub key: u32,
+}
+
+impl Writer<'_> {
+    /// `first` is the number of the first element.
+    pub fn nodes(&self, content: &[Element], first: u16) -> Vec<Node> {
+        let mut nodes = Vec::new();
+        let mut element = first;
+        for one in content {
+            let id = Id {
+                element,
+                row: self.key,
+            };
+            element += count(core::slice::from_ref(one));
+            // A node takes much more room than one step of a calculation.
+            if !self.calculator.steps.take(128) {
+                break;
+            }
+            let condition = one.condition.as_ref();
+            if condition.is_none_or(|condition| self.calculator.is_true(condition)) {
+                let what = self.shown(&one.what, id);
+                nodes.push(Node { id, what });
+            }
+        }
+        nodes
+    }
+
+    fn text(&self, text: &Text) -> String {
+        self.calculator.text(text)
+    }
+
+    fn pairs(&self, pairs: &[(String, Text)]) -> Vec<(String, String)> {
+        let pairs = pairs.iter();
+        pairs
+            .map(|(title, text)| (title.clone(), self.text(text)))
+            .collect()
+    }
+
+    /// The rows of a list that are to be seen.
+    fn rows(&self, list: usize, filter: Option<&Expression>) -> impl Iterator<Item = Self> {
+        let rows = self.calculator.state.rows(list).iter();
+        rows.take_while(|_| self.calculator.steps.take(128))
+            .map(|row: &state::Row| Writer {
+                calculator: self.calculator.in_row(&row.fields),
+                key: row.key,
+                ..*self
+            })
+            .filter(move |row| filter.is_none_or(|filter| row.calculator.is_true(filter)))
+    }
+
+    fn empty(&self, is_empty: bool, text: &Text) -> String {
+        if is_empty {
+            self.text(text)
+        } else {
+            String::new()
+        }
+    }
+
+    fn shown(&self, what: &What, id: Id) -> Shown {
+        let first = id.element + 1;
+        match what {
+            What::Heading(text) => Shown::Heading(self.text(text)),
+            What::Text(text) => Shown::Text(self.text(text)),
+            What::Note(text) => Shown::Note(self.text(text)),
+            What::Big(text) => Shown::Big(self.text(text)),
+            What::Badge(text) => Shown::Badge(self.text(text)),
+            What::Alert { text, look } => Shown::Alert {
+                text: self.text(text),
+                look: *look,
+            },
+            What::Facts(facts) => Shown::Facts(self.pairs(facts)),
+            What::Progress { value, max } => {
+                let part = self.calculator.number(value) / self.calculator.number(max);
+                Shown::Progress(if part.is_nan() {
+                    0.0
+                } else {
+                    part.clamp(0.0, 1.0) as f32
+                })
+            }
+            What::Divider => Shown::Divider,
+            What::Input { field, lines } => Shown::Input {
+                label: self.text(&field.label),
+                text: self.made.typed(id, self.calculator.target(field.target)),
+                lines: *lines,
+            },
+            What::Number { field, .. } => Shown::Number {
+                label: self.text(&field.label),
+                text: self.made.typed(id, self.calculator.target(field.target)),
+            },
+            What::Slider { field, range } => {
+                let value = number(&self.calculator.target(field.target));
+                let (min, max) = (range.min.unwrap_or(0.0), range.max.unwrap_or(100.0));
+                Shown::Slider {
+                    label: self.text(&field.label),
+                    text: shown(value),
+                    value: if value.is_nan() {
+                        min
+                    } else {
+                        value.max(min).min(max)
+                    },
+                    min,
+                    max,
+                }
+            }
+            What::Checkbox(field) => Shown::Checkbox {
+                label: self.text(&field.label),
+                is_on: is_true(&self.calculator.target(field.target)),
+            },
+            What::Switch(field) => Shown::Switch {
+                label: self.text(&field.label),
+                is_on: is_true(&self.calculator.target(field.target)),
+            },
+            What::Choice {
+                field,
+                options,
+                look,
+            } => {
+                let value = self.calculator.target(field.target);
+                let is_chosen = |option: &String| is_equal(&Single::Text(option.clone()), &value);
+                Shown::Choice {
+                    label: self.text(&field.label),
+                    options: options.clone(),
+                    chosen: options.iter().position(is_chosen),
+                    look: *look,
+                }
+            }
+            What::Button {
+                label, look, icon, ..
+            } => Shown::Button {
+                label: self.text(label),
+                look: *look,
+                icon: *icon,
+            },
+            What::List {
+                list,
+                across,
+                content,
+                empty,
+                filter,
+            } => {
+                let rows: Vec<Row> = self
+                    .rows(*list, filter.as_ref())
+                    .map(|row| Row {
+                        key: row.key,
+                        content: row.nodes(content, first),
+                    })
+                    .collect();
+                Shown::List {
+                    across: *across,
+                    empty: self.empty(rows.is_empty(), empty),
+                    rows,
+                }
+            }
+            What::Table {
+                list,
+                columns,
+                empty,
+                filter,
+            } => {
+                let rows: Vec<Vec<String>> = self
+                    .rows(*list, filter.as_ref())
+                    .map(|row| columns.iter().map(|(_, text)| row.text(text)).collect())
+                    .collect();
+                Shown::Table {
+                    titles: columns.iter().map(|(title, _)| title.clone()).collect(),
+                    empty: self.empty(rows.is_empty(), empty),
+                    rows,
+                }
+            }
+            What::Chart {
+                list,
+                label,
+                amount,
+                empty,
+                filter,
+            } => {
+                let bars: Vec<Bar> = self
+                    .rows(*list, filter.as_ref())
+                    .map(|row| {
+                        let amount = row.calculator.number(amount);
+                        Bar {
+                            label: row.text(label),
+                            amount: if amount.is_finite() { amount } else { 0.0 },
+                            text: shown(amount),
+                        }
+                    })
+                    .collect();
+                Shown::Chart {
+                    empty: self.empty(bars.is_empty(), empty),
+                    bars,
+                }
+            }
+            What::Row(content) => Shown::Row(self.nodes(content, first)),
+            What::Column(content) => Shown::Column(self.nodes(content, first)),
+            What::Card { title, content } => Shown::Card {
+                title: self.text(title),
+                content: self.nodes(content, first),
+            },
+            What::Section { title, content } => {
+                let is_open = self.made.chosen(id) == 0;
+                Shown::Section {
+                    title: self.text(title),
+                    is_open,
+                    content: if is_open {
+                        self.nodes(content, first)
+                    } else {
+                        Vec::new()
+                    },
+                }
+            }
+            What::Tabs(tabs) => {
+                let chosen = self.made.chosen(id);
+                let before = tabs.iter().take(chosen);
+                let first = first + before.map(|(_, content)| count(content)).sum::<u16>();
+                Shown::Tabs {
+                    titles: tabs.iter().map(|(title, _)| self.text(title)).collect(),
+                    chosen,
+                    content: tabs
+                        .get(chosen)
+                        .map(|(_, content)| self.nodes(content, first))
+                        .unwrap_or_default(),
+                }
+            }
+        }
+    }
+}

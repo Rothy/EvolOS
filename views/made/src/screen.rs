@@ -82,7 +82,6 @@ impl Screen {
         self.focus = None;
         self.hover = None;
         self.pressed = None;
-        self.is_down = false;
     }
 
     pub fn has_focus(&self) -> bool {

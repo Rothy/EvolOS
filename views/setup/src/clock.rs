@@ -60,6 +60,13 @@ impl Clock {
         self.unix().map(|unix| zone.local(unix))
     }
 
+    /// Milliseconds since 1970, as a clock on the wall counts them.
+    pub fn on_the_wall(&self) -> Option<u64> {
+        let (unix, local) = (self.unix()?, self.local()?);
+        let offset = i64::from(local.offset_minutes) * MINUTE as i64;
+        Some(unix.saturating_add_signed(offset))
+    }
+
     pub fn source(&self) -> Option<TimeSource> {
         self.started.map(|(_, source)| source)
     }
@@ -164,6 +171,8 @@ pub(crate) mod tests {
         clock.tick(Duration::from_secs(35));
         let local = clock.local().unwrap();
         assert_eq!(local.time(false), "16:05");
+        let hour = 60 * MINUTE;
+        assert_eq!(clock.on_the_wall(), Some(CHRISTMAS_EVE + 30_000 + hour));
         assert_eq!(date(&local), "Thursday, 24 December");
         let sentence = "It is 16:05 in Berlin on Thursday, 24 December 2026.";
         assert_eq!(clock.sentence().unwrap(), sentence);

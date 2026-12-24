@@ -40,6 +40,7 @@ A language model builds a view by describing it in JSON. This crate knows the fo
 |---|---|
 | `check` | Reads a complete description. Says in one sentence for the user and one for the model what is wrong |
 | `Guide` | Looks at each piece of text while a model writes, and only lets through what can become a valid description. `close` completes it when the room gets short |
+| `begun` | Reads the title and counts the elements of a description that a model still writes |
 | `INSTRUCTIONS` | Explains the format to a model |
 | `about_open_view` | Comes before a wish that changes an open view |
 | `schema` | The format as JSON schema, for models on other computers |

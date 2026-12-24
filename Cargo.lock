@@ -446,8 +446,10 @@ dependencies = [
  "evolos-actions",
  "evolos-cell",
  "evolos-elements",
+ "evolos-made",
  "evolos-protocol",
  "evolos-setup",
+ "evolos-views",
  "libm",
 ]
 

@@ -389,7 +389,7 @@ impl<A: Copy + PartialEq> Scene<'_, A> {
         if buttons.is_empty() { 0 } else { y + BUTTON }
     }
 
-    pub(crate) fn width_of(&mut self, button: &Button<A>) -> i32 {
+    pub fn width_of(&mut self, button: &Button<A>) -> i32 {
         match (button.icon, button.label) {
             (Some(_), "") => BUTTON,
             (Some(_), label) => self.button_width(label) + ICON + NEAR,

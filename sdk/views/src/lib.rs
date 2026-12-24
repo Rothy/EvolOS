@@ -6,6 +6,7 @@
 
 extern crate alloc;
 
+mod begun;
 mod check;
 mod code;
 pub mod description;
@@ -15,6 +16,7 @@ mod instructions;
 mod json;
 mod schema;
 
+pub use begun::{Begun, begun, looks_like_view};
 pub use check::{Refused, check};
 pub use description::Description;
 pub use guide::Guide;

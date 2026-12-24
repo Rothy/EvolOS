@@ -2,6 +2,7 @@
 //! a status.
 
 use alloc::{string::String, vec::Vec};
+use evolos_protocol::MANY_BLOCKS;
 
 /// The only size of a block this driver knows.
 pub const BLOCK: usize = 512;
@@ -16,6 +17,8 @@ pub struct Command {
     code_length: u8,
     pub length: u32,
     pub to_the_pc: bool,
+    /// Fewer bytes are a failure.
+    is_exact: bool,
 }
 
 impl Command {
@@ -25,6 +28,7 @@ impl Command {
             code_length,
             length,
             to_the_pc,
+            is_exact: false,
         }
     }
 
@@ -35,18 +39,23 @@ impl Command {
     /// Everything written so far shall survive a power cut.
     pub const FLUSH: Command = Command::new([0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0], 10, 0, false);
 
-    pub const fn read(block: u32) -> Command {
-        Command::one_block(0x28, block, true)
+    /// Reads this many blocks in a row.
+    pub const fn read(block: u32, count: u16) -> Command {
+        Command::blocks(0x28, block, count, true)
     }
 
-    pub const fn write(block: u32) -> Command {
-        Command::one_block(0x2A, block, false)
+    pub const fn write(block: u32, count: u16) -> Command {
+        Command::blocks(0x2A, block, count, false)
     }
 
-    const fn one_block(operation: u8, block: u32, to_the_pc: bool) -> Command {
+    const fn blocks(operation: u8, block: u32, count: u16, to_the_pc: bool) -> Command {
         let [a, b, c, d] = block.to_be_bytes();
-        let code = [operation, 0, a, b, c, d, 0, 0, 1, 0];
-        Command::new(code, 10, BLOCK as u32, to_the_pc)
+        let [high, low] = count.to_be_bytes();
+        let code = [operation, 0, a, b, c, d, 0, high, low, 0];
+        Command {
+            is_exact: true,
+            ..Command::new(code, 10, count as u32 * BLOCK as u32, to_the_pc)
+        }
     }
 
     /// The device repeats the tag in its status.
@@ -60,6 +69,15 @@ impl Command {
         wrapper[15..25].copy_from_slice(&self.code);
         wrapper
     }
+}
+
+/// Checks a wish for blocks of a disk with this many.
+pub fn range(block: u64, count: u32, blocks: u64) -> Option<(u32, u16)> {
+    let end = block.checked_add(count.into())?;
+    if count == 0 || count as usize > MANY_BLOCKS || end > blocks {
+        return None;
+    }
+    Some((block.try_into().ok()?, count.try_into().ok()?))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,8 +101,7 @@ pub fn outcome(status: &[u8], tag: u32, command: &Command, moved: u32) -> Outcom
     let is_complete = word(8) == Some(0) && moved == command.length;
     match status[12] {
         0 if is_complete => Outcome::Passed,
-        // Shorter answers are normal for everything but blocks.
-        0 if command.to_the_pc && command.length != BLOCK as u32 => Outcome::Passed,
+        0 if command.to_the_pc && !command.is_exact => Outcome::Passed,
         0 | 1 => Outcome::Failed,
         _ => Outcome::Broken,
     }
@@ -158,15 +175,39 @@ mod tests {
 
     #[test]
     fn a_command_is_wrapped() {
-        let wrapper = Command::read(0x0102_0304).wrap(0x0A0B_0C0D);
+        let wrapper = Command::read(0x0102_0304, 1).wrap(0x0A0B_0C0D);
         let mut expected = [0; WRAPPER];
         expected[..15].copy_from_slice(&[
             0x55, 0x53, 0x42, 0x43, 0x0D, 0x0C, 0x0B, 0x0A, 0, 2, 0, 0, 0x80, 0, 10,
         ]);
         expected[15..25].copy_from_slice(&[0x28, 0, 1, 2, 3, 4, 0, 0, 1, 0]);
         assert_eq!(wrapper, expected);
-        let wrapper = Command::write(5).wrap(1);
+        let wrapper = Command::write(5, 0x0180).wrap(1);
         assert_eq!((wrapper[12], wrapper[15], wrapper[20]), (0, 0x2A, 5));
+        assert_eq!(wrapper[8..12], [0, 0, 3, 0]);
+        assert_eq!(wrapper[22..24], [1, 0x80]);
+    }
+
+    #[test]
+    fn only_blocks_of_the_disk_are_used() {
+        const LARGE: u64 = 1 << 32;
+        assert_eq!(range(0, 1, 100), Some((0, 1)));
+        assert_eq!(range(99, 1, 100), Some((99, 1)));
+        assert_eq!(range(LARGE - 128, 128, LARGE), Some((u32::MAX - 127, 128)));
+        for (block, count) in [
+            (0, 0),
+            (100, 1),
+            (99, 2),
+            (0, 129),
+            (0, u32::MAX),
+            (u64::MAX, 1),
+            (LARGE, 1),
+        ] {
+            assert_eq!(range(block, count, 100), None, "{block} {count}");
+        }
+        assert_eq!(range(0, 1, 0), None);
+        assert_eq!(range(LARGE, 1, u64::MAX), None);
+        assert_eq!(range(0, 129, LARGE), None);
     }
 
     fn status(tag: u32, rest: u32, code: u8) -> Vec<u8> {
@@ -179,7 +220,7 @@ mod tests {
 
     #[test]
     fn only_a_matching_status_counts() {
-        let write = Command::write(0);
+        let write = Command::write(0, 1);
         assert_eq!(outcome(&status(7, 0, 0), 7, &write, 512), Outcome::Passed);
         assert_eq!(outcome(&status(7, 0, 1), 7, &write, 512), Outcome::Failed);
         assert_eq!(outcome(&status(7, 0, 2), 7, &write, 512), Outcome::Broken);
@@ -194,8 +235,11 @@ mod tests {
     #[test]
     fn half_a_block_is_a_failure() {
         let ends = |command: &Command, rest, moved| outcome(&status(1, rest, 0), 1, command, moved);
-        assert_eq!(ends(&Command::write(0), 256, 512), Outcome::Failed);
-        assert_eq!(ends(&Command::read(0), 0, 100), Outcome::Failed);
+        assert_eq!(ends(&Command::write(0, 1), 256, 512), Outcome::Failed);
+        assert_eq!(ends(&Command::read(0, 1), 0, 100), Outcome::Failed);
+        assert_eq!(ends(&Command::read(0, 128), 0, 65536), Outcome::Passed);
+        assert_eq!(ends(&Command::read(0, 128), 512, 65024), Outcome::Failed);
+        assert_eq!(ends(&Command::write(0, 128), 512, 65536), Outcome::Failed);
         assert_eq!(ends(&Command::SENSE, 4, 14), Outcome::Passed);
     }
 

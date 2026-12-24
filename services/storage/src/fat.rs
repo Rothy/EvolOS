@@ -2,7 +2,7 @@
 //! Source: Microsoft FAT32 File System Specification, version 1.03.
 
 use alloc::vec::Vec;
-use evolos_protocol::BLOCK;
+use evolos_protocol::{BLOCK, MANY_BLOCKS};
 
 /// One disk.
 pub trait Disk {
@@ -14,6 +14,16 @@ pub trait Disk {
 
     /// Several blocks in a row, at most [`MANY`].
     fn read_many(&mut self, block: u64, count: usize) -> Option<Vec<u8>> {
+        self.read_each(block, count)
+    }
+
+    /// As many blocks as there is data, at most [`MANY`].
+    fn write_many(&mut self, block: u64, data: &[u8]) -> Option<()> {
+        self.write_each(block, data)
+    }
+
+    /// The same with one request for each block.
+    fn read_each(&mut self, block: u64, count: usize) -> Option<Vec<u8>> {
         let mut data = Vec::with_capacity(count * BLOCK);
         for index in 0..count as u64 {
             data.extend(self.read(block + index)?);
@@ -21,8 +31,7 @@ pub trait Disk {
         Some(data)
     }
 
-    /// As many blocks as there is data, at most [`MANY`].
-    fn write_many(&mut self, block: u64, data: &[u8]) -> Option<()> {
+    fn write_each(&mut self, block: u64, data: &[u8]) -> Option<()> {
         for (index, data) in data.chunks(BLOCK).enumerate() {
             self.write(block + index as u64, data)?;
         }
@@ -31,7 +40,7 @@ pub trait Disk {
 }
 
 /// Blocks in one step, so that other work never waits long.
-pub const MANY: usize = 128;
+pub const MANY: usize = MANY_BLOCKS;
 
 /// A folder is not longer than this, even with the smallest clusters.
 const MAX_CLUSTERS: usize = 4096;

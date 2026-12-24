@@ -24,7 +24,7 @@ use alloc::{string::String, vec::Vec};
 use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
-pub use blocks::{BLOCK, BlockEvent, BlockRequest};
+pub use blocks::{BLOCK, BlockEvent, BlockRequest, MANY_BLOCKS};
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
 pub use frames::{FrameJoin, split_frame};

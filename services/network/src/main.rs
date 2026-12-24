@@ -22,7 +22,7 @@ evolos_cell::main!(main, heap: 8 << 20);
 
 /// Frames are more urgent and more numerous than other messages.
 const FRAMES_PER_ROUND: usize = 4 * ROUND;
-const RETRY: Duration = Duration::from_millis(20);
+const RETRY: Duration = Duration::from_millis(1);
 
 struct Driver {
     link: Link<FrameRequest, FrameEvent>,

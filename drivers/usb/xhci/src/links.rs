@@ -6,10 +6,10 @@ use core::{
     ops::{Deref, DerefMut},
     time::Duration,
 };
-use evolos_cell::{Handle, wait};
+use evolos_cell::{Handle, Registers, wait};
 use evolos_protocol::{
-    BlockEvent, BlockRequest, FromManager, InputDriver, Link, Service, ToManager, UsbDevice,
-    VERSION,
+    BLOCK, BlockEvent, BlockRequest, FromManager, InputDriver, Link, MANY_BLOCKS, Service,
+    ToManager, UsbDevice, VERSION,
 };
 
 type Storage = Link<BlockEvent, BlockRequest>;
@@ -20,6 +20,8 @@ pub struct Links {
     storage: Option<Storage>,
     /// Counts connections, because an answer belongs to the one that asked.
     connection: u32,
+    /// For requests with many blocks.
+    shared: Option<Registers<'static>>,
     disks: BTreeMap<u32, (u64, String)>,
     last_disk: u32,
     /// What the manager knows, by place.
@@ -54,6 +56,7 @@ impl Links {
                 ) => {
                     self.storage = Some(Link::new(channel));
                     self.connection += 1;
+                    self.shared = None;
                     for (disk, (blocks, name)) in self.disks.clone() {
                         self.tell(&BlockEvent::Disk {
                             disk,
@@ -132,12 +135,34 @@ impl Links {
     /// The next request, with the connection it came from.
     pub fn next_request(&mut self) -> Option<(u32, BlockRequest)> {
         match self.storage.as_mut()?.receive() {
+            Ok(Some((BlockRequest::Share, memory))) => {
+                let is_accepted = memory.is_some_and(|memory| self.share(&memory));
+                self.tell(if is_accepted {
+                    &BlockEvent::Done
+                } else {
+                    &BlockEvent::Failed
+                });
+                None
+            }
             Ok(message) => message.map(|(request, _)| (self.connection, request)),
             Err(_) => {
                 self.storage = None;
                 None
             }
         }
+    }
+
+    /// Only once for a connection, because it stays visible forever.
+    fn share(&mut self, memory: &Handle) -> bool {
+        if self.shared.is_some() || memory.size() != Ok((MANY_BLOCKS * BLOCK) as u64) {
+            return false;
+        }
+        self.shared = Registers::map(memory).ok();
+        self.shared.is_some()
+    }
+
+    pub fn shared(&self) -> Option<Registers<'static>> {
+        self.shared
     }
 
     pub fn answer(&mut self, connection: u32, event: &BlockEvent) {

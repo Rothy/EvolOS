@@ -94,7 +94,10 @@ impl<R: Memory, M: DeviceMemory, P: FnMut(Duration) -> Duration> Disks<R, M, P> 
             BlockRequest::Read { disk, block } => (disk, block),
             // Nothing was written that could get lost.
             BlockRequest::Flush { .. } => return (BlockEvent::Done, None),
-            BlockRequest::Write { .. } => return (BlockEvent::Failed, None),
+            BlockRequest::Write { .. }
+            | BlockRequest::Share
+            | BlockRequest::ReadMany { .. }
+            | BlockRequest::WriteMany { .. } => return (BlockEvent::Failed, None),
         };
         let mut entries = self.entries.iter();
         let is_there = |entry: &&Entry| entry.number == disk && block < entry.disk.blocks;
@@ -189,6 +192,14 @@ mod tests {
             data: vec![0; 512],
         };
         assert_eq!(disks.answer(&write), (BlockEvent::Failed, None));
+        let write_many = BlockRequest::WriteMany {
+            disk: 1,
+            block: 0,
+            count: 1,
+        };
+        for refused in [BlockRequest::Share, write_many] {
+            assert_eq!(disks.answer(&refused), (BlockEvent::Failed, None));
+        }
         let flush = BlockRequest::Flush { disk: 1 };
         assert_eq!(disks.answer(&flush), (BlockEvent::Done, None));
         for nonsense in [read(0, 0), read(2, 0), read(1, 1000), read(1, u64::MAX)] {

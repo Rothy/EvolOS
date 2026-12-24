@@ -16,7 +16,7 @@ use evolos_protocol::{
 
 evolos_cell::main!(main, heap: 8 << 20);
 
-const RETRY: Duration = Duration::from_millis(10);
+const RETRY: Duration = Duration::from_millis(1);
 
 struct Cell {
     library: Library,

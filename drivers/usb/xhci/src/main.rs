@@ -58,9 +58,13 @@ fn main() {
             controller.check_ports(&mut driver);
         }
         if let Some((connection, request)) = driver.next_request() {
-            let answer = controllers
-                .iter_mut()
-                .find_map(|controller| controller.lend(&mut driver, &request));
+            let mut places = controllers.iter().enumerate();
+            let place = places.find_map(|(index, it)| Some((index, it.slot_for(&request)?)));
+            let answer = place.and_then(|(index, slot)| {
+                controllers.swap(0, index);
+                let (owner, others) = controllers.split_first_mut()?;
+                Some(owner.lend(&mut driver, others, slot, &request))
+            });
             driver.answer(connection, &answer.unwrap_or(BlockEvent::Failed));
         }
         let has = |kind: fn(&hid::Device) -> bool| {

@@ -27,8 +27,13 @@ pub trait Engine {
     /// Writes the next token, or `None` at the end of the answer. There has to
     /// be room for it.
     fn write(&mut self) -> Option<&[u8]>;
+    /// Writes the most likely token that is allowed, or `None` if none is.
+    fn write_allowed(&mut self, allows: &mut dyn FnMut(&[u8]) -> bool) -> Option<&[u8]>;
     /// How many tokens still fit.
     fn room(&self) -> usize;
+    /// Goes to the place in the conversation where this much room is left.
+    /// What was read there must not have been replaced.
+    fn go_to(&mut self, room: usize);
     /// How many tokens fit into an empty conversation.
     fn size(&self) -> usize;
 }
@@ -141,13 +146,55 @@ impl Engine for LanguageModel<'_> {
         Some(self.tokenizer.token_bytes(token))
     }
 
+    fn write_allowed(&mut self, allows: &mut dyn FnMut(&[u8]) -> bool) -> Option<&[u8]> {
+        let tokenizer = &self.tokenizer;
+        let token = most_likely(self.context.logits(), |token| {
+            let bytes = tokenizer.token_bytes(token);
+            !bytes.is_empty()
+                && !tokenizer.is_control(token)
+                && !tokenizer.is_stop(token)
+                && allows(bytes)
+        })?;
+        self.context.forward(token);
+        Some(self.tokenizer.token_bytes(token))
+    }
+
     fn room(&self) -> usize {
         self.context.remaining()
+    }
+
+    fn go_to(&mut self, room: usize) {
+        self.context.pos = self.context.dims.ctx - room;
     }
 
     fn size(&self) -> usize {
         self.context.dims.ctx - self.start
     }
+}
+
+/// The most likely token that fits. Looks at a few first, because nearly
+/// always one of them does.
+fn most_likely(logits: &[f32], mut fits: impl FnMut(u32) -> bool) -> Option<u32> {
+    let order = |one: &u32, other: &u32| {
+        let likely = |token: &u32| logits[*token as usize];
+        likely(other).total_cmp(&likely(one))
+    };
+    let mut all: Vec<u32> = (0..logits.len() as u32).collect();
+    let mut rest = all.as_mut_slice();
+    let mut few = 64;
+    while !rest.is_empty() {
+        if few < rest.len() {
+            rest.select_nth_unstable_by(few, order);
+        }
+        let (first, after) = rest.split_at_mut(few.min(rest.len()));
+        first.sort_unstable_by(order);
+        if let Some(token) = first.iter().copied().find(|token| fits(*token)) {
+            return Some(token);
+        }
+        rest = after;
+        few *= 16;
+    }
+    None
 }
 
 /// The tokenizer takes quadratic time for text without gaps, so it never gets
@@ -180,6 +227,21 @@ mod tests {
         assert!(all.iter().all(|piece| piece.len() <= 1000));
         assert!(all[1..].iter().all(|piece| piece.starts_with(' ')));
         assert_eq!(all.concat(), text);
+    }
+
+    #[test]
+    fn the_most_likely_token_that_fits_is_found() {
+        let logits: Vec<f32> = (0..10_000).map(|n| ((n * 7919) % 10_007) as f32).collect();
+        for limit in [1.0, 50.0, 5_000.0, 1e9] {
+            let fits = |token: u32| logits[token as usize] < limit;
+            let best = (0..10_000)
+                .filter(|token| fits(*token))
+                .max_by(|a, b| logits[*a as usize].total_cmp(&logits[*b as usize]));
+            assert_eq!(most_likely(&logits, fits), best);
+        }
+        assert_eq!(most_likely(&logits, |_| false), None);
+        assert_eq!(most_likely(&[f32::NAN, 1.0], |token| token == 1), Some(1));
+        assert_eq!(most_likely(&[], |_| true), None);
     }
 
     #[test]

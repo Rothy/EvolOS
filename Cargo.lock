@@ -521,6 +521,7 @@ dependencies = [
  "evolos-cell",
  "evolos-chat",
  "evolos-protocol",
+ "evolos-views",
  "nr-model",
  "nr-tensor",
  "nr-token",

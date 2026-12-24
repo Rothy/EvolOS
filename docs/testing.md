@@ -13,7 +13,7 @@ You do not need a second PC. EvolOS boots in QEMU, a virtual machine, from a vir
 - [Rust](https://rustup.rs). It fetches the version and targets in [`rust-toolchain.toml`](../rust-toolchain.toml) by itself.
 - Python 3.11 or newer
 - QEMU with UEFI firmware. The Windows version already includes it. On Debian and Ubuntu, install `qemu-system-x86` and `ovmf`.
-- For answers: the language model, once, with `python tools/model.py`. The checks do not need it.
+- For answers: the language model, once, with `python tools/model.py`. The checks do not need it. [Tested models](../services/model/README.md#tested-models) lists others and how to test one.
 
 The tools find QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other location, set the environment variable `QEMU` to the full path of `qemu-system-x86_64`.
 

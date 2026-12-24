@@ -1,17 +1,17 @@
-//! Writes pictures of the desktop, to check its look without starting it:
+//! Writes pictures of the chat and of Setup, to check their look without
+//! starting EvolOS:
 //! `cargo run -p evolos-chat --example preview --target <your PC> -- <folder>`
 
-use evolos_actions::Call;
+use evolos_actions::{Call, Layout};
 use evolos_chat::app::{Action, App};
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
-    Address, CellInfo, CellState, Computer, End, FromManager, ModelEvent, ModelsEvent, NetworkCard,
-    NetworkStage, NetworkState, RemoteModel, SettingsEvent, Speed, WindowEvent,
+    Address, CellInfo, CellState, Computer, DiskContent, DiskInfo, End, FromManager, LibraryEvent,
+    LibraryProblem, ModelEvent, ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage,
+    NetworkState, RemoteModel, Saving, SettingsEvent, Speed, TimeEvent, TimeSource, WindowEvent,
 };
-use std::{
-    net::Ipv4Addr,
-    path::{Path, PathBuf},
-};
+use evolos_setup::{Action as Change, Section};
+use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
 
 const HARDWARE: &str = "EvolOS hardware report 1
 
@@ -25,11 +25,11 @@ Firmware: UEFI 2.5, Example
 Secure Boot: off
 
 No driver yet
-NVMe disk: Samsung, 144d:a808, class 010802, revision 00, subsystem 144d:a801, PCI 01:00.0
 Sound: Intel, 8086:a348, class 040300, revision 10, subsystem 1462:7b98, PCI 00:1f.3
 Webcam: HD Pro Webcam C920, 046d:082d, class 0e0100 0e0200 010100, USB 1-3.2
 
 With a driver
+NVMe disk: Samsung, 144d:a808, class 010802, revision 00, subsystem 144d:a801, PCI 01:00.0
 USB controller: Intel, 8086:a36d, class 0c0330, revision 10, PCI 00:14.0, driver usb
 Input device: USB Keyboard, 046d:c31c, class 030101, USB 1-4, used as keyboard
 ";
@@ -40,139 +40,130 @@ decides who may use the processor.\n3. It talks to the devices, for example with
 ```\nlet cell = spawner.spawn(\"chat\");\ncell.kill();\n```\n\nWithout it, every program would \
 have to do all of this alone.";
 
-fn save(app: &mut App, folder: &Path, name: &str, size: (u32, u32)) {
-    let (width, height) = size;
-    app.window(WindowEvent::Surface { width, height });
-    app.view();
-    let items = app.view();
-    let mut picture = Picture::new(width as i32, height as i32);
-    picture.paint(&items, picture.whole(), &mut app.fonts);
-    let mut data = format!("P6 {width} {height} 255\n").into_bytes();
-    for pixel in picture.pixels {
-        data.extend_from_slice(&pixel.to_be_bytes()[1..]);
-    }
-    std::fs::write(folder.join(format!("{name}.ppm")), data).expect("the picture");
+type Size = (u32, u32);
+const WIDE: Size = (1920, 1080);
+const USUAL: Size = (1366, 768);
+const OLD: Size = (1024, 768);
+const SMALL: Size = (800, 600);
+const SIZES: [Size; 5] = [WIDE, USUAL, (1280, 800), OLD, SMALL];
+
+const OWN: &str = "Qwen3 1.7B";
+const LARGE: &str = "qwen3-4b";
+
+struct Pictures {
+    app: App,
+    folder: PathBuf,
 }
 
-fn cell(name: &str, state: CellState, restarts: u32, rights: &str, talks_to: &str) -> CellInfo {
-    CellInfo {
-        name: name.into(),
-        state,
-        restarts,
-        rights: rights.into(),
-        talks_to: talks_to.into(),
-    }
-}
-
-fn main() {
-    let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
-    let mut app = App::new();
-    let device = "PCI devices, device memory (can reach all memory, no IOMMU yet)";
-    let ask = "see the list of cells, ask to end cells and to switch off";
-    use CellState::{Failed, NotNeeded, Running};
-    let cells = [
-        cell(
-            "display",
-            Running,
-            0,
-            "draw on the screen",
-            "ps2, usb, chat",
-        ),
-        cell("chat", Running, 0, ask, "display, picker, network"),
-        cell("model", Running, 0, "read the model file", "picker"),
-        cell("picker", Running, 0, "nothing", "chat, model, network"),
-        cell(
-            "network",
-            Running,
-            0,
-            "see which network cards exist",
-            "chat, picker, virtnet",
-        ),
-        cell("ps2", NotNeeded, 0, "keyboard ports", "display"),
-        cell("virtnet", Running, 0, device, "network"),
-        cell("usb", Running, 1, device, "display"),
-    ];
-    for (index, cell) in cells.into_iter().enumerate() {
-        let index = index as u8;
-        app.manager(FromManager::Cell { index, cell });
-    }
-    app.manager(FromManager::Computer(Computer {
-        version: "0.2.0".into(),
-        processor: "Example Processor 3.00 GHz".into(),
-        cores: 4,
-        memory_mib: 8064,
-        firmware: "UEFI 2.5, Example".into(),
-        secure_boot: "off".into(),
-        screen: "1920 x 1080".into(),
-    }));
-    app.window(WindowEvent::Devices {
-        keyboard: true,
-        mouse: true,
-    });
-    app.model_connected();
-    app.model(ModelEvent::Loading(40));
-    save(&mut app, &folder, "loading", (800, 600));
-    app.model(ModelEvent::Ready {
-        name: "Qwen3-1.7B".into(),
-        chat: 0,
-        left: 100,
-    });
-    save(&mut app, &folder, "welcome", (1920, 1080));
-    app.act(Action::Starter(0));
-    save(&mut app, &folder, "reading", (1280, 800));
-    let chat = 0;
-    let text = ANSWER.into();
-    app.model(ModelEvent::Text { chat, text });
-    app.model(ModelEvent::Done {
-        chat,
-        end: End::Finished,
-        left: 90,
-        speed: Speed {
-            tokens: 130,
-            milliseconds: 12_400,
-        },
-    });
-    save(&mut app, &folder, "answer", (1280, 800));
-    for (order, call) in [
-        (
-            "I have a German keyboard",
-            r#"{"name": "set_keyboard", "arguments": {"layout": "german"}}"#,
-        ),
-        ("Please reboot", r#"{"name": "restart"}"#),
-    ] {
-        for letter in order.chars() {
-            app.write(letter);
+impl Pictures {
+    fn save(&mut self, name: &str, (width, height): Size) {
+        let app = &mut self.app;
+        app.window(WindowEvent::Surface { width, height });
+        app.view();
+        let items = app.view();
+        let mut picture = Picture::new(width as i32, height as i32);
+        picture.paint(&items, picture.whole(), &mut app.fonts);
+        let mut data = format!("P6 {width} {height} 255\n").into_bytes();
+        for pixel in picture.pixels {
+            data.extend_from_slice(&pixel.to_be_bytes()[1..]);
         }
-        app.act(Action::Send);
-        let text = call.into();
-        app.model(ModelEvent::Text { chat, text });
-        app.model(ModelEvent::Done {
+        std::fs::write(self.folder.join(format!("{name}.ppm")), data).expect("the picture");
+    }
+
+    fn section(&mut self, section: Section, name: &str, size: Size) {
+        self.app.act(Action::Open(section));
+        self.save(name, size);
+    }
+
+    /// The lower end of the open section.
+    fn end(&mut self, name: &str, size: Size) {
+        let (width, height) = size;
+        self.app.window(WindowEvent::Surface { width, height });
+        self.app.view();
+        self.app.setup.wheel(-1000);
+        self.save(name, size);
+    }
+
+    fn state(&mut self, state: ModelState) {
+        let id = LARGE.into();
+        self.app.setup.library(LibraryEvent::State { id, state });
+    }
+
+    fn time(&mut self, source: TimeSource) {
+        // 24 December 2026, 15:04 UTC.
+        let started = 1_798_124_640_000;
+        let clock = &mut self.app.setup.clock;
+        clock.event(TimeEvent::Time { started, source });
+    }
+
+    fn answer(&mut self, text: &str) {
+        let (chat, text) = (0, text.into());
+        self.app.model(ModelEvent::Text { chat, text });
+        self.app.model(ModelEvent::Done {
             chat,
             end: End::Finished,
-            left: 80,
+            left: 90,
             speed: Speed {
-                tokens: 13,
-                milliseconds: 1_300,
+                tokens: 130,
+                milliseconds: 12_400,
             },
         });
     }
-    save(&mut app, &folder, "actions", (1280, 800));
-    app.act(Action::Cancel);
-    app.act(Action::ToggleCells);
-    save(&mut app, &folder, "cells", (1920, 1080));
-    app.act(Action::SelectCell(7));
-    save(&mut app, &folder, "cells-usb", (1280, 800));
-    save(&mut app, &folder, "cells-small", (800, 600));
-    app.act(Action::Run(Call::ShowHardware));
-    app.manager(FromManager::Hardware {
-        text: HARDWARE.into(),
-        last: true,
-    });
-    save(&mut app, &folder, "hardware-unsaved", (1920, 1080));
-    app.settings(SettingsEvent::ReportSaved(true));
-    save(&mut app, &folder, "hardware", (1920, 1080));
-    save(&mut app, &folder, "hardware-small", (800, 600));
-    let mut state = NetworkState {
+
+    fn enter(&mut self, text: &str) {
+        for letter in text.chars() {
+            self.app.write(letter);
+        }
+        self.app.act(Action::Send);
+    }
+}
+
+fn offers() -> [ModelOffer; 4] {
+    let offer = |id: &str, name: &str, about: &str, bytes, memory_mib, state| ModelOffer {
+        id: id.into(),
+        name: name.into(),
+        about: about.into(),
+        license: "Apache-2.0".into(),
+        source: "huggingface.co".into(),
+        bytes,
+        memory_mib,
+        state,
+    };
+    use ModelState::{Offered, Running};
+    let small = "The smallest and fastest one. Good for short questions, but it makes more \
+                 mistakes.";
+    let own = "Comes with EvolOS. Understands everyday questions and answers quickly on most PCs.";
+    let large = "Knows more and makes fewer mistakes, but takes about twice as long for each \
+                 answer.";
+    [
+        offer("small", "Qwen3 0.6B", small, 396_705_472, 1280, Offered),
+        offer("own", OWN, own, 1_107_409_472, 1920, Running),
+        offer(LARGE, "Qwen3 4B", large, 2_497_281_312, 5632, Offered),
+        offer("example", "Example", large, 4_100_000_000, 10_240, Offered),
+    ]
+}
+
+fn disks() -> [DiskInfo; 5] {
+    let disk = |number, name: &str, bytes, content| DiskInfo {
+        number,
+        name: name.into(),
+        bytes,
+        content,
+        about: String::new(),
+        is_start: number == 1,
+    };
+    use DiskContent::{Data, Empty, Unknown, Windows};
+    [
+        disk(1, "SanDisk Ultra", 61_530_439_680, Data),
+        disk(2, "Samsung SSD 980 1TB", 1_000_204_886_016, Windows),
+        disk(3, "WD Blue SN570 500GB", 500_107_862_016, Empty),
+        disk(4, "Example Card 16GB", 15_931_539_456, Empty),
+        disk(5, "ST2000DM008", 2_000_398_934_016, Unknown),
+    ]
+}
+
+fn network() -> NetworkState {
+    NetworkState {
         stage: NetworkStage::Online,
         card: Some(NetworkCard {
             vendor: 0x10EC,
@@ -189,98 +180,237 @@ fn main() {
         router: Some(Ipv4Addr::new(192, 168, 1, 1)),
         names: Some(Ipv4Addr::new(192, 168, 1, 1)),
         problem: None,
-    };
-    app.network(state.clone());
-    app.models_connected();
-    app.act(Action::ToggleModels);
-    save(&mut app, &folder, "models-empty", (1280, 800));
-    let search = Action::Run(Call::FindModels(None));
-    app.act(search);
-    app.models(ModelsEvent::Searched);
-    save(&mut app, &folder, "models-nothing", (1280, 800));
-    app.act(search);
+    }
+}
+
+fn remote(server: &str, name: &str) -> RemoteModel {
+    RemoteModel {
+        server: server.parse().expect("an address"),
+        name: name.into(),
+    }
+}
+
+fn start(app: &mut App) {
+    let device = "PCI devices, device memory (can reach all memory, no IOMMU yet)";
+    let ask = "see the list of cells, ask to end cells and to switch off";
+    let screen = "draw on the screen";
+    let cards = "see which network cards exist";
+    use CellState::{NotNeeded, Running};
+    let cells = [
+        ("display", Running, 0, screen, "ps2, usb, chat"),
+        ("chat", Running, 0, ask, "display, picker, network"),
+        ("model", Running, 0, "read the model file", "picker"),
+        ("picker", Running, 0, "nothing", "chat, model, network"),
+        ("network", Running, 0, cards, "chat, picker, virtnet"),
+        ("ps2", NotNeeded, 0, "keyboard ports", "display"),
+        ("virtnet", Running, 0, device, "network"),
+        ("usb", Running, 1, device, "display"),
+    ];
+    for (index, (name, state, restarts, rights, talks_to)) in (0..).zip(cells) {
+        let cell = CellInfo {
+            name: name.into(),
+            state,
+            restarts,
+            rights: rights.into(),
+            talks_to: talks_to.into(),
+        };
+        app.manager(FromManager::Cell { index, cell });
+    }
+    app.manager(FromManager::Computer(Computer {
+        version: "0.2.0".into(),
+        processor: "Example Processor 3.00 GHz".into(),
+        cores: 4,
+        memory_mib: 8064,
+        firmware: "UEFI 2.5, Example".into(),
+        secure_boot: "off".into(),
+        screen: "1920 x 1080".into(),
+    }));
+    app.window(WindowEvent::Devices {
+        keyboard: true,
+        mouse: true,
+    });
+    app.tick(Duration::ZERO);
+    app.model_connected();
+}
+
+fn first_start(all: &mut Pictures) {
+    all.app.model(ModelEvent::Loading(40));
+    all.save("loading", SMALL);
+    all.app.settings(SettingsEvent::AllSent);
+    all.save("first-without-anything", OLD);
+    all.app.model(ModelEvent::Ready {
+        name: OWN.into(),
+        chat: 0,
+        left: 100,
+    });
+    all.app.setup.network = Some(network());
+    all.app.setup.models_connected();
+    all.time(TimeSource::Computer);
+    all.app.manager(FromManager::Hardware {
+        text: HARDWARE.into(),
+        last: true,
+    });
+    for size in SIZES {
+        all.save(&format!("first-{}", size.0), size);
+    }
+    all.app.settings(SettingsEvent::Saving(Saving::Fails));
+    all.save("cannot-save", OLD);
+    all.save("cannot-save-small", SMALL);
+    all.app.settings(SettingsEvent::Saving(Saving::Done));
+}
+
+fn zones(all: &mut Pictures) {
+    all.section(Section::Zone, "zone-pc", OLD);
+    all.time(TimeSource::Network);
+    all.app.setup.open_zones("ber");
+    all.save("zone-search", OLD);
+    all.app.settings(SettingsEvent::Value {
+        name: "zone".into(),
+        value: "Europe/Berlin".into(),
+    });
+    all.section(Section::Zone, "zone", WIDE);
+    all.save("zone-small", SMALL);
+}
+
+fn own_models(all: &mut Pictures) {
+    all.section(Section::Model, "model-alone", OLD);
+    let (offers, is_new) = (offers(), true);
+    let count = offers.len() as u8;
+    all.app.setup.library(LibraryEvent::List { count, is_new });
+    for offer in offers {
+        all.app.setup.library(LibraryEvent::Offer(offer));
+    }
+    all.app.setup.library(LibraryEvent::Room(9_000_000_000));
+    all.save("model", WIDE);
+    all.save("model-usual", USUAL);
+    all.app.setup.act(Change::Show(2));
+    all.save("model-open", OLD);
+    all.save("model-small", SMALL);
+    all.app.setup.act(Change::Show(3));
+    all.save("model-too-large", WIDE);
+    all.app.setup.act(Change::Show(2));
+    all.app.setup.act(Change::Load(2));
+    all.save("model-question", OLD);
+    all.app.setup.act(Change::Agree);
+    let done = 1_100_000_000;
+    for (name, state) in [
+        ("model-loading", ModelState::Loading { done }),
+        ("model-checking", ModelState::Checking),
+        (
+            "model-failed",
+            ModelState::Failed(LibraryProblem::Unreachable),
+        ),
+        ("model-on-stick", ModelState::OnStick),
+        ("model-next", ModelState::Next),
+    ] {
+        all.state(state);
+        all.save(name, USUAL);
+    }
+}
+
+fn other_models(all: &mut Pictures) {
+    all.app.setup.run(Call::FindModels(None));
+    all.app.setup.models(ModelsEvent::Searched);
+    all.end("others-nothing", OLD);
+    let long = "mistral-small-3.2-24b-instruct-2506-with-a-long-name";
     for (server, name) in [
         ("192.168.1.30:11434", "gemma3:27b"),
         ("192.168.1.30:11434", "qwen3-coder:30b"),
-        (
-            "192.168.1.40:1234",
-            "mistral-small-3.2-24b-instruct-2506-with-a-long-name",
-        ),
+        ("192.168.1.40:1234", long),
     ] {
-        let server = server.parse().expect("an address");
-        let name = name.into();
-        app.models(ModelsEvent::Found(RemoteModel { server, name }));
+        let model = remote(server, name);
+        all.app.setup.models(ModelsEvent::Found(model));
     }
-    save(&mut app, &folder, "models-searching", (1280, 800));
-    app.models(ModelsEvent::Searched);
-    app.act(Action::UseModel(2));
-    save(&mut app, &folder, "models-question", (1280, 800));
-    app.act(Action::AllowModel(2));
-    app.act(Action::AllowModel(0));
-    let writer = Some(RemoteModel {
-        server: "192.168.1.30:11434".parse().expect("an address"),
-        name: "gemma3:27b".into(),
-    });
-    app.model(ModelEvent::By(writer));
-    save(&mut app, &folder, "models", (1920, 1080));
-    save(&mut app, &folder, "models-small", (800, 600));
-    app.act(Action::ToggleModels);
-    app.act(Action::ForgetChat);
-    app.model(ModelEvent::Ready {
-        name: "Qwen3-1.7B".into(),
-        chat: 1,
-        left: 100,
-    });
-    save(&mut app, &folder, "models-welcome", (1280, 800));
-    app.act(Action::Starter(0));
-    app.model(ModelEvent::Text {
-        chat: 1,
-        text: ANSWER.into(),
-    });
-    app.model(ModelEvent::Done {
-        chat: 1,
-        end: End::Interrupted,
-        left: 90,
-        speed: Speed {
-            tokens: 130,
-            milliseconds: 2_900,
-        },
-    });
-    save(&mut app, &folder, "models-answer", (800, 600));
-    app.act(Action::UseThisPc);
-    app.model(ModelEvent::By(None));
-    app.act(Action::ToggleNetwork);
-    save(&mut app, &folder, "network", (1920, 1080));
+    all.app.setup.act(Change::UseModel(2));
+    all.save("others-question", OLD);
+    all.app.setup.act(Change::Agree);
+    all.app.setup.act(Change::UseModel(0));
+    all.app.setup.act(Change::Agree);
+    let writer = Some(remote("192.168.1.30:11434", "gemma3:27b"));
+    all.app.model(ModelEvent::By(writer));
+    all.end("others", OLD);
+}
+
+fn devices(all: &mut Pictures) {
+    all.section(Section::Network, "network", OLD);
+    let mut state = network();
     state.stage = NetworkStage::RouterSilent;
     state.automatic = false;
-    app.network(state.clone());
-    save(&mut app, &folder, "network-fixed", (1280, 800));
-    state.stage = NetworkStage::NoAddress;
-    (state.address, state.router, state.names) = (None, None, None);
-    app.network(state.clone());
-    save(&mut app, &folder, "network-small", (800, 600));
+    all.app.setup.network = Some(state.clone());
+    all.save("network-fixed", USUAL);
     state.stage = NetworkStage::NoDriver;
+    (state.address, state.router, state.names) = (None, None, None);
     state.problem = Some("gets no answer from its cable port".into());
-    app.network(state);
-    save(&mut app, &folder, "network-problem", (1280, 800));
-    app.act(Action::ToggleNetwork);
-    for letter in "set address 192.168.1.50/24 router 192.168.1.1".chars() {
-        app.write(letter);
+    all.app.setup.network = Some(state);
+    all.save("network-problem", SMALL);
+    all.app.setup.network = Some(network());
+
+    all.section(Section::Hardware, "hardware", WIDE);
+    all.app.settings(SettingsEvent::ReportSaved(true));
+    all.save("hardware-saved", OLD);
+    all.section(Section::Place, "place-without-disks", OLD);
+    for disk in disks() {
+        all.app.settings(SettingsEvent::Disk(disk));
     }
-    app.act(Action::Send);
-    save(&mut app, &folder, "network-question", (800, 600));
-    app.act(Action::Cancel);
-    app.manager(FromManager::Cell {
-        index: 2,
-        cell: cell("model", Failed, 5, "read the model file", "picker"),
-    });
-    app.act(Action::Power);
-    save(&mut app, &folder, "power", (800, 600));
-    app.act(Action::Cancel);
-    app.act(Action::NewChat);
-    save(&mut app, &folder, "new-chat", (800, 600));
-    app.act(Action::ForgetChat);
+    all.save("place", WIDE);
+    all.save("place-old", OLD);
+    all.save("place-small", SMALL);
+}
+
+fn chat(all: &mut Pictures) {
+    for size in SIZES {
+        all.save(&format!("welcome-{}", size.0), size);
+    }
+    all.app.model(ModelEvent::By(None));
+    all.app.act(Action::Starter(0));
+    all.save("reading", USUAL);
+    all.answer(ANSWER);
+    for size in SIZES {
+        all.save(&format!("answer-{}", size.0), size);
+    }
+    all.enter("I have a German keyboard");
+    all.answer(r#"{"name": "set_keyboard", "arguments": {"layout": "german"}}"#);
+    assert_eq!(all.app.setup.layout, Layout::German);
+    all.enter("Please reboot");
+    all.answer(r#"{"name": "restart"}"#);
+    all.save("actions", USUAL);
+    all.app.act(Action::Cancel);
+    all.enter("what time is it");
+    all.save("time", OLD);
+    all.app.act(Action::ToggleCells);
+    all.save("cells", WIDE);
+    all.app.act(Action::SelectCell(7));
+    all.save("cells-usb", USUAL);
+    all.save("cells-small", SMALL);
+    all.app.act(Action::ToggleCells);
+    all.enter("set address 192.168.1.50/24 router 192.168.1.1");
+    all.save("address-question", SMALL);
+    all.app.act(Action::Cancel);
+    all.app.act(Action::NewChat);
+    all.save("new-chat", SMALL);
+    all.app.act(Action::ForgetChat);
     let reason = "MODEL.NRM is not on the stick".into();
-    app.model(ModelEvent::Unavailable(reason));
-    save(&mut app, &folder, "no-model", (1280, 800));
+    all.app.model(ModelEvent::Unavailable(reason));
+    all.save("no-model", USUAL);
+}
+
+fn main() {
+    let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
+    let app = App::new();
+    let mut all = Pictures { app, folder };
+    start(&mut all.app);
+    first_start(&mut all);
+    zones(&mut all);
+    own_models(&mut all);
+    other_models(&mut all);
+    devices(&mut all);
+    all.app.change(Change::Finish);
+    all.section(Section::Keyboard, "later", OLD);
+    all.section(Section::Power, "power", WIDE);
+    all.save("power-small", SMALL);
+    all.app.change(Change::Run(Call::ShutDown));
+    all.save("power-question", OLD);
+    all.app.act(Action::Cancel);
+    all.app.change(Change::Close);
+    chat(&mut all);
 }

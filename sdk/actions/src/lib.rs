@@ -144,7 +144,15 @@ const HARDWARE: &[&[&str]] = &[
     &["missing", "drivers"],
 ];
 
-pub static ACTIONS: [Action; 7] = [
+const SETTINGS: &[&[&str]] = &[
+    &["settings"],
+    &["open", "setup"],
+    &["show", "setup"],
+    &["time", "zone"],
+    &["timezone"],
+];
+
+pub static ACTIONS: [Action; 8] = [
     Action {
         name: "set_keyboard",
         description: "Switches the layout of the keyboard",
@@ -223,6 +231,13 @@ pub static ACTIONS: [Action; 7] = [
             &["connect", "model"],
             &["ollama"],
         ],
+        only_orders: false,
+    },
+    Action {
+        name: "open_settings",
+        description: "Opens the settings: keyboard, time zone, language model, network and power",
+        parameters: &[],
+        topics: SETTINGS,
         only_orders: false,
     },
     Action {
@@ -494,6 +509,7 @@ pub enum Call {
     SetAddress(Addressing),
     /// In the whole network, or on this computer.
     FindModels(Option<RemoteComputer>),
+    OpenSettings,
     ShowHardware,
     Restart,
     ShutDown,
@@ -516,6 +532,7 @@ impl Call {
             Call::SetAddress(Addressing::Automatic) => "use_automatic_address",
             Call::SetAddress(_) => "set_address",
             Call::FindModels(_) => "find_models",
+            Call::OpenSettings => "open_settings",
             Call::ShowHardware => "show_hardware",
             Call::Restart => "restart",
             Call::ShutDown => "shut_down",
@@ -524,7 +541,7 @@ impl Call {
 
     pub fn consent(&self) -> Consent {
         match self {
-            Call::SetKeyboard(_) | Call::ShowHardware => Consent::Never,
+            Call::SetKeyboard(_) | Call::OpenSettings | Call::ShowHardware => Consent::Never,
             Call::SetAddress(Addressing::Automatic) | Call::FindModels(_) => Consent::ForOthers,
             Call::SetAddress(_) | Call::Restart | Call::ShutDown => Consent::Always,
         }
@@ -588,6 +605,7 @@ impl Written {
                 None | Some("") => Some(Call::FindModels(None)),
                 Some(text) => Some(Call::FindModels(Some(text.parse().ok()?))),
             },
+            "open_settings" => Some(Call::OpenSettings),
             "show_hardware" => Some(Call::ShowHardware),
             "restart" => Some(Call::Restart),
             "shut_down" => Some(Call::ShutDown),
@@ -650,6 +668,7 @@ mod tests {
                 r#"{"computer": "192.168.1.30"}"#,
                 Answer::Call(Call::FindModels(Some("192.168.1.30".parse().unwrap()))),
             ),
+            ("{}", Answer::Call(Call::OpenSettings)),
             ("{}", Answer::Call(Call::ShowHardware)),
             ("{}", Answer::Call(Call::Restart)),
             ("{}", Answer::Call(Call::ShutDown)),
@@ -796,6 +815,9 @@ mod tests {
         }
         for show in ["Show me the hardware", "I think a driver is missing"] {
             assert_eq!(names(show), ["show_hardware"]);
+        }
+        for open in ["Open the settings", "My time zone is wrong"] {
+            assert_eq!(names(open), ["open_settings"]);
         }
         assert_eq!(names("Please reboot"), ["restart"]);
         assert_eq!(names("Turn it off."), ["shut_down"]);

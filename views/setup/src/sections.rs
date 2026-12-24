@@ -1,0 +1,621 @@
+//! What each section shows.
+
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use core::mem::take;
+use evolos_actions::{Call, Layout};
+use evolos_elements::{
+    content::Tone,
+    field::Field as Words,
+    flow::{At, Flow},
+    icon::Icon,
+    list::Entry,
+    scene::{Button, Look, Scene as AnyScene},
+    select::Choice,
+};
+use evolos_protocol::{Addressing, ModelOffer, ModelState, TimeSource};
+
+use crate::{
+    Action, Field, Known, OwnModel, Section, Setup,
+    disks::{self, Verdict},
+    hardware::{self, MISSING, THIS_PC},
+    library, memory,
+    models::{self, Standing},
+    network::{self, Mood},
+    size,
+    state::{FEW_ZONES, Question, zone_action},
+    view::layout_name,
+};
+
+type Scene<'a> = AnyScene<'a, Action>;
+
+fn outlined(action: Option<Action>, label: &str) -> Button<'_, Action> {
+    Button::new(action, label, Look::Outlined)
+}
+
+const NEXT: &str = "Use after the next start";
+
+fn load(offer: &ModelOffer) -> String {
+    format!("Load {}", size(offer.bytes))
+}
+
+impl Setup {
+    /// Returns the height.
+    pub(crate) fn draw_section(&mut self, scene: &mut Scene, at: At, known: &Known) -> i32 {
+        let mut flow = Flow::new(at);
+        match self.section {
+            Section::Keyboard => self.draw_keyboard(scene, &mut flow, known),
+            Section::Zone => self.draw_zone(scene, &mut flow),
+            Section::Model => {
+                self.draw_own_models(scene, &mut flow, known);
+                self.draw_other_models(scene, &mut flow);
+            }
+            Section::Network => self.draw_network(scene, &mut flow),
+            Section::Hardware => self.draw_hardware(scene, &mut flow),
+            Section::Place => self.draw_place(scene, &mut flow),
+            Section::Power => draw_power(scene, &mut flow),
+        }
+        flow.height()
+    }
+
+    fn draw_keyboard(&mut self, scene: &mut Scene, flow: &mut Flow, known: &Known) {
+        if !known.has_keyboard {
+            let text = "Plug in a USB keyboard. Until then, everything here works with the mouse.";
+            flow.add(|at| scene.alert(at, Tone::Warning, "No keyboard found", text));
+        }
+        const LAYOUTS: [Layout; 2] = [Layout::Us, Layout::German];
+        let choices = LAYOUTS.map(|layout| {
+            let action = Action::Run(Call::SetKeyboard(layout));
+            Choice::new(layout_name(layout), Some(action))
+        });
+        let selected = LAYOUTS.iter().position(|&layout| layout == self.layout);
+        flow.add(|at| scene.segments(at, "Layout", &choices, selected));
+        let text = "Look at the top row of letters: it begins with QWERTY on a US keyboard and \
+                    with QWERTZ on a German one.";
+        flow.near(|at| scene.note(at, text));
+        let words = Words {
+            label: "Try it",
+            placeholder: "Write anything",
+            error: "",
+        };
+        flow.add(|at| {
+            let action = Some(Action::Write(Field::Try));
+            scene.field(at, &words, &mut self.trial, action)
+        });
+    }
+
+    fn draw_zone(&mut self, scene: &mut Scene, flow: &mut Flow) {
+        let zone = self.clock.zone;
+        if let Some(local) = self.clock.local() {
+            flow.add(|at| scene.heading(at, 1, &local.time(false)));
+            let text = format!("{} in {}", local.date(), zone.city());
+            flow.near(|at| scene.body(at, &text));
+        } else {
+            let text = "The clock appears as soon as this PC or the network tells the time.";
+            flow.add(|at| scene.alert(at, Tone::Info, "The time is not known yet", text));
+            flow.add(|at| scene.body(at, &zone.label()));
+        }
+
+        let words = Words {
+            label: "Your city or country",
+            placeholder: "",
+            error: "",
+        };
+        flow.add(|at| {
+            let action = Some(Action::Write(Field::Zone));
+            scene.field(at, &words, &mut self.zone_search, action)
+        });
+        let found = self.found_zones();
+        let shown = if self.shows_all_zones {
+            found.len()
+        } else {
+            found.len().min(FEW_ZONES)
+        };
+        let rows: Vec<(String, String)> = found[..shown]
+            .iter()
+            .map(|zone| {
+                let local = self.clock.local_in(zone);
+                (
+                    zone.label(),
+                    local.map_or(String::new(), |local| local.time(false)),
+                )
+            })
+            .collect();
+        let entries: Vec<Entry<Action>> = found
+            .iter()
+            .zip(&rows)
+            .map(|(found, (label, time))| Entry {
+                title: label,
+                detail: found.places,
+                trailing: time,
+                is_selected: found.name == zone.name,
+                action: Some(zone_action(found)),
+                ..Entry::default()
+            })
+            .collect();
+        flow.near(|at| scene.list(at, &entries));
+        if found.is_empty() && !self.zone_search.is_blank() {
+            let text = "No zone has this name. Try a larger city nearby.";
+            flow.near(|at| scene.note(at, text));
+        } else if found.len() > shown {
+            let text = format!(
+                "{} more. Write more letters to find yours.",
+                found.len() - shown
+            );
+            flow.near(|at| scene.note(at, &text));
+        }
+        if !self.shows_all_zones {
+            let all = outlined(Some(Action::AllZones), "Show all time zones");
+            flow.add(|at| scene.buttons(at, &[all]));
+        }
+
+        let text = match self.clock.source() {
+            None => return,
+            Some(TimeSource::Network) => "The time comes from the network.",
+            Some(TimeSource::Computer) => {
+                "The time comes from the clock of this PC, which may be wrong. With an internet \
+                 connection, EvolOS takes the time from there."
+            }
+        };
+        flow.apart(|at| scene.note(at, text));
+        let check = self.clock.can_check().then_some(Action::CheckTime);
+        flow.add(|at| scene.buttons(at, &[outlined(check, "Check the time")]));
+    }
+
+    fn draw_own_models(&mut self, scene: &mut Scene, flow: &mut Flow, known: &Known) {
+        let text = match (&self.models.writer, known.model) {
+            (Some(model), _) => format!("{} on {} answers you.", model.name, model.server.ip()),
+            (None, OwnModel::Runs(name)) => format!(
+                "{name} answers you. It runs on this PC, also without a network. You need \
+                 nothing else."
+            ),
+            (None, OwnModel::Starting) => "The language model is starting. It runs on this PC, \
+                                           also without a network. You need not wait for it."
+                .into(),
+            (None, OwnModel::Missing) => {
+                "No language model runs. EvolOS works without one, but nobody \
+                             answers what you write."
+                    .into()
+            }
+        };
+        flow.add(|at| scene.body(at, &text));
+
+        let offers = self.library.offers();
+        for offer in offers {
+            let (label, part) = match offer.state {
+                ModelState::Loading { done } => {
+                    let done = done.min(offer.bytes);
+                    let part = done as f64 / offer.bytes.max(1) as f64;
+                    let label = format!(
+                        "Loading {}, {} of {}",
+                        offer.name,
+                        size(done),
+                        size(offer.bytes)
+                    );
+                    (label, part)
+                }
+                ModelState::Checking => (format!("Checking {}", offer.name), 1.0),
+                _ => continue,
+            };
+            flow.add(|at| scene.progress(at, &label, part));
+            let stop = outlined(Some(Action::StopLoading), "Stop loading");
+            flow.near(|at| scene.buttons(at, &[stop]));
+        }
+        if let Some(next) = self.library.next() {
+            let title = format!("{} is ready", next.name);
+            let text = "It answers you after the next start.";
+            flow.add(|at| scene.alert(at, Tone::Success, &title, text));
+            let restart = outlined(Some(Action::Run(Call::Restart)), "Restart now");
+            flow.near(|at| scene.buttons(at, &[restart]));
+        } else if let Some((offer, label)) = self.recommendation() {
+            let title = format!("Recommended for this PC: {}", offer.name);
+            let has = memory(self.computer.memory_mib);
+            let is_possible = offer.state != ModelState::Offered || self.is_online();
+            let how = if is_possible {
+                ""
+            } else {
+                " Connect this PC to the internet to load it."
+            };
+            let text = format!(
+                "It needs {} of memory, and this PC has {has}. Larger models answer better, but \
+                 slower.{how}",
+                memory(offer.memory_mib)
+            );
+            flow.add(|at| scene.alert(at, Tone::Info, &title, &text));
+            if is_possible {
+                let button = outlined(Some(Action::Recommended), &label);
+                flow.near(|at| scene.buttons(at, &[button]));
+            }
+        }
+        if offers.is_empty() {
+            return;
+        }
+
+        flow.apart(|at| scene.heading(at, 3, "Models for this PC"));
+        flow.near(|at| {
+            let mut rows = Flow::new(at);
+            for (place, offer) in offers.iter().enumerate() {
+                if place > 0 {
+                    rows.near(|at| scene.divider(at));
+                }
+                rows.near(|at| self.draw_offer(scene, at, place, offer));
+            }
+            rows.height()
+        });
+    }
+
+    /// The model and the next step to it. Only the memory of this PC decides.
+    fn recommendation(&self) -> Option<(&ModelOffer, String)> {
+        let offer = self.library.recommended(self.computer.memory_mib)?;
+        match offer.state {
+            _ if self.library.is_loading() => None,
+            ModelState::Offered if self.library.has_room(offer) => Some((offer, load(offer))),
+            ModelState::OnStick => Some((offer, NEXT.into())),
+            _ => None,
+        }
+    }
+
+    fn draw_offer(&self, scene: &mut Scene, at: At, place: usize, offer: &ModelOffer) -> i32 {
+        let fits = self.has_memory(offer);
+        let needs = memory(offer.memory_mib);
+        let has = memory(self.computer.memory_mib);
+        let too_large = format!("Needs {needs} of memory, this PC has {has}");
+        let badge = match offer.state {
+            ModelState::Offered => None,
+            ModelState::Loading { .. } => Some((Tone::Info, "Loading")),
+            ModelState::Checking => Some((Tone::Info, "Checking")),
+            ModelState::OnStick => Some((Tone::Plain, "On the stick")),
+            ModelState::Next => Some((Tone::Info, "After the next start")),
+            ModelState::Running => Some((Tone::Success, "Running")),
+            ModelState::Failed(_) => Some((Tone::Danger, "Failed")),
+        };
+        let size = size(offer.bytes);
+        let is_open = self.shown.as_ref() == Some(&offer.id);
+        let entry = Entry {
+            title: &offer.name,
+            detail: match (is_open, fits) {
+                (true, _) => "",
+                (_, true) => &offer.about,
+                (_, false) => &too_large,
+            },
+            trailing: &size,
+            badge,
+            action: Some(Action::Show(place)),
+            ..Entry::default()
+        };
+        let mut flow = Flow::new(at);
+        flow.add(|at| scene.list(at, &[entry]));
+        if !is_open {
+            return flow.height();
+        }
+
+        const INDENT: i32 = 14;
+        let inner = |at: At| At::new(at.x + INDENT, at.y, at.width - 2 * INDENT);
+        if let ModelState::Failed(problem) = offer.state {
+            let (title, text) = library::explain(problem, offer);
+            flow.near(|at| scene.alert(inner(at), Tone::Danger, title, &text));
+        }
+        let facts = [
+            ("Memory", needs.as_str()),
+            ("License", offer.license.as_str()),
+            ("Source", offer.source.as_str()),
+        ];
+        flow.near(|at| scene.body(inner(at), &offer.about));
+        flow.near(|at| scene.facts(inner(at), &facts));
+
+        let label = load(offer);
+        let mut buttons = Vec::new();
+        let mut why_not = None;
+        match offer.state {
+            ModelState::Offered | ModelState::Failed(_) => {
+                why_not = self.why_not(offer);
+                let action = self.can_load(offer).then_some(Action::Load(place));
+                buttons.push(outlined(action, &label));
+            }
+            ModelState::OnStick => {
+                if !fits {
+                    why_not = Some(format!("{too_large}."));
+                }
+                let next = fits.then_some(Action::Next(place));
+                buttons.push(outlined(next, NEXT));
+                buttons.push(outlined(
+                    Some(Action::Remove(place)),
+                    "Remove from the stick",
+                ));
+            }
+            ModelState::Running if self.library.next().is_some() => {
+                buttons.push(outlined(Some(Action::Next(place)), "Keep using this one"));
+            }
+            _ => {}
+        }
+        if let Some(text) = why_not {
+            flow.add(|at| scene.note(inner(at), &text));
+        }
+        flow.add(|at| scene.buttons(inner(at), &buttons));
+        flow.near(|_| 1);
+        flow.height()
+    }
+
+    /// Why a model cannot be loaded now.
+    fn why_not(&self, offer: &ModelOffer) -> Option<String> {
+        if !self.has_memory(offer) {
+            let (needs, has) = (memory(offer.memory_mib), memory(self.computer.memory_mib));
+            return Some(format!("It needs {needs} of memory. This PC has {has}."));
+        }
+        if self.library.is_loading() {
+            return Some("Another model is loading. This one can follow.".into());
+        }
+        if !self.library.has_room(offer) {
+            let room = self.library.room().map_or(String::new(), size);
+            let needs = size(offer.bytes);
+            return Some(format!(
+                "It needs {needs} on the stick, but only {room} are free."
+            ));
+        }
+        let text = "Connect this PC to the internet to load it.";
+        (!self.is_online()).then(|| text.into())
+    }
+
+    fn draw_other_models(&mut self, scene: &mut Scene, flow: &mut Flow) {
+        flow.apart(|at| scene.heading(at, 3, "On other computers in your network"));
+        let chosen = self.models.chosen();
+        let text = if chosen.is_empty() {
+            "A stronger model on another computer can answer. If it is out of reach, this PC \
+             takes over."
+        } else {
+            "The first one answers. If it is out of reach, the next one takes over, and this PC \
+             at the end."
+        };
+        flow.near(|at| scene.note(at, text));
+        let ip = |index: usize| {
+            let model = self.models.get(index);
+            model.map_or(String::new(), |model| model.server.ip().to_string())
+        };
+        let rows: Vec<String> = chosen.iter().map(|&(index, ..)| ip(index)).collect();
+        let entries: Vec<Entry<Action>> = chosen
+            .iter()
+            .zip(&rows)
+            .map(|(&(index, model, standing), ip)| Entry {
+                title: &model.name,
+                detail: ip,
+                badge: match standing {
+                    Standing::Answers => Some((Tone::Success, "Answers now")),
+                    Standing::OutOfReach => Some((Tone::Warning, "Out of reach")),
+                    Standing::Waits => None,
+                },
+                button: Some(outlined(Some(Action::RemoveModel(index)), "Remove")),
+                action: Some(Action::UseModel(index)),
+                ..Entry::default()
+            })
+            .collect();
+        flow.near(|at| scene.list(at, &entries));
+        if !chosen.is_empty() {
+            let only = outlined(Some(Action::UseThisPc), "Let only this PC answer");
+            flow.near(|at| scene.buttons(at, &[only]));
+        }
+
+        let others = self.models.others();
+        let rows: Vec<String> = others.iter().map(|&(index, _)| ip(index)).collect();
+        let entries: Vec<Entry<Action>> = others
+            .iter()
+            .zip(&rows)
+            .map(|(&(index, model), ip)| Entry {
+                title: &model.name,
+                detail: ip,
+                button: Some(outlined(Some(Action::UseModel(index)), "Use")),
+                ..Entry::default()
+            })
+            .collect();
+        if !entries.is_empty() {
+            flow.add(|at| scene.note(at, "Found in your network"));
+            flow.near(|at| scene.list(at, &entries));
+        }
+
+        let can_find = self.can_find();
+        let news = if self.models.is_busy() {
+            Some(("Looking for models".into(), ""))
+        } else if !self.has_address() {
+            let text = "The section Network says why.";
+            Some(("This PC is not connected to a network".into(), text))
+        } else if !self.models.is_connected {
+            Some(("The search is starting".into(), ""))
+        } else {
+            self.models.outcome.map(models::explain)
+        };
+        if let Some((title, text)) = news {
+            flow.add(|at| scene.alert(at, Tone::Info, &title, text));
+        }
+        let find = can_find.then_some(Action::Run(Call::FindModels(None)));
+        flow.add(|at| scene.buttons(at, &[outlined(find, "Find models")]));
+
+        let error = if self.is_computer_wrong {
+            "Write an address in your network, like 192.168.1.30."
+        } else {
+            ""
+        };
+        let words = Words {
+            label: "Or ask one computer",
+            placeholder: "192.168.1.30",
+            error,
+        };
+        flow.add(|at| {
+            let mut remote = take(&mut self.remote);
+            let action = can_find.then_some(Action::Write(Field::Computer));
+            let height = scene.field(at, &words, &mut remote, action);
+            self.remote = remote;
+            height
+        });
+        let ask = can_find && !self.remote.is_blank();
+        let ask = ask.then_some(Action::FindOnComputer);
+        flow.near(|at| scene.buttons(at, &[outlined(ask, "Ask it")]));
+    }
+
+    fn draw_network(&self, scene: &mut Scene, flow: &mut Flow) {
+        let Some(state) = &self.network else {
+            flow.add(|at| scene.body(at, "The network is starting."));
+            return;
+        };
+        let tone = match network::mood(state.stage) {
+            _ if state.problem.is_some() => Tone::Warning,
+            Mood::Good => Tone::Success,
+            Mood::Busy => Tone::Info,
+            Mood::Problem => Tone::Warning,
+        };
+        let advice = network::advice(state).unwrap_or_default();
+        flow.add(|at| scene.alert(at, tone, network::headline(state), &advice));
+        let details = network::details(state);
+        let mut facts: Vec<(&str, &str)> = details
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        facts.extend(self.probe.map(|probe| ("GitHub", network::probe(probe))));
+        flow.add(|at| scene.facts(at, &facts));
+        if !self.can_check() {
+            return;
+        }
+        let automatic = Action::Run(Call::SetAddress(Addressing::Automatic));
+        let mut buttons = Vec::from([outlined(Some(Action::CheckNetwork), "Check again")]);
+        if !state.automatic {
+            buttons.push(outlined(Some(automatic), "Automatic address"));
+        }
+        flow.add(|at| scene.buttons(at, &buttons));
+        let text = format!(
+            "For an address of your own, write in the chat: {}",
+            network::EXAMPLE
+        );
+        flow.add(|at| scene.note(at, &text));
+    }
+
+    fn draw_hardware(&self, scene: &mut Scene, flow: &mut Flow) {
+        let Some(report) = &self.hardware else {
+            flow.add(|at| scene.body(at, "EvolOS is looking for devices."));
+            return;
+        };
+        let text = match self.missing_drivers() {
+            None | Some(0) => "Every device that needs a driver has one.",
+            Some(1) => "One device does not work yet, because it has no driver.",
+            Some(_) => "Some devices do not work yet, because they have no driver.",
+        };
+        flow.add(|at| scene.body(at, text));
+        let text = if self.is_hardware_saved {
+            format!("The stick has this list too, in {}.", hardware::FILE)
+        } else {
+            "This list is not on the stick yet.".into()
+        };
+        flow.near(|at| scene.note(at, &text));
+        for (heading, lines) in hardware::sections(report) {
+            let lines: Vec<(&str, &str)> = lines.collect();
+            flow.apart(|at| scene.heading(at, 3, heading));
+            if heading == THIS_PC {
+                flow.near(|at| scene.facts(at, &lines));
+                continue;
+            }
+            let badge = (heading == MISSING).then_some((Tone::Warning, "No driver"));
+            let entries: Vec<Entry<Action>> = lines
+                .iter()
+                .map(|&(title, detail)| Entry {
+                    title,
+                    detail,
+                    badge,
+                    ..Entry::default()
+                })
+                .collect();
+            flow.near(|at| scene.list(at, &entries));
+        }
+    }
+
+    fn draw_place(&self, scene: &mut Scene, flow: &mut Flow) {
+        let text = "EvolOS runs from the stick and changes nothing on the disks of this PC. It \
+                    cannot be installed on a disk yet.";
+        flow.add(|at| scene.body(at, text));
+        if self.disks.is_empty() {
+            flow.add(|at| scene.note(at, "No disk was found so far."));
+            return;
+        }
+        flow.apart(|at| scene.heading(at, 3, "Disks of this PC"));
+        let text = "Later, only an empty disk is suitable, so that nothing gets lost.";
+        flow.near(|at| scene.note(at, text));
+        let rows: Vec<(String, String)> = self
+            .disks
+            .iter()
+            .map(|disk| {
+                let bytes = if disk.bytes == 0 {
+                    String::new()
+                } else {
+                    size(disk.bytes)
+                };
+                (bytes, disks::reason(disk))
+            })
+            .collect();
+        let entries: Vec<Entry<Action>> = self
+            .disks
+            .iter()
+            .zip(&rows)
+            .map(|(disk, (bytes, reason))| Entry {
+                title: &disk.name,
+                detail: reason,
+                trailing: bytes,
+                badge: match disks::verdict(disk) {
+                    Verdict::Start => Some((Tone::Info, "In use")),
+                    Verdict::Suitable => Some((Tone::Success, "Suitable")),
+                    _ => Some((Tone::Plain, "Not suitable")),
+                },
+                ..Entry::default()
+            })
+            .collect();
+        flow.near(|at| scene.list(at, &entries));
+    }
+
+    /// Lies above everything else.
+    pub(crate) fn draw_question(&mut self, scene: &mut Scene) {
+        let (title, text, button) = match &self.question {
+            None => return,
+            Some(Question::Load(id)) => {
+                let Some(offer) = self.library.get(id) else {
+                    return;
+                };
+                let text = format!(
+                    "{} are loaded from {} and stay on the stick. You can go on working and \
+                     stop at any time.",
+                    size(offer.bytes),
+                    offer.source
+                );
+                (format!("Load {}?", offer.name), text, load(offer))
+            }
+            Some(Question::UseModel(index)) => {
+                let Some(model) = self.models.get(*index) else {
+                    return;
+                };
+                let text = format!(
+                    "This chat then goes to {} in your network, without encryption.",
+                    model.server
+                );
+                (format!("Use {}?", model.name), text, "Use it".into())
+            }
+        };
+        let mut scroll = take(&mut self.dialog);
+        scene.dialog(&title, &mut scroll, |scene, at| {
+            let mut flow = Flow::new(at);
+            flow.add(|at| scene.body(at, &text));
+            let agree = Button::new(Some(Action::Agree), &button, Look::Strong);
+            let buttons = [agree, outlined(Some(Action::Cancel), "Cancel")];
+            flow.add(|at| scene.buttons(at, &buttons));
+            flow.height()
+        });
+        self.dialog = scroll;
+    }
+}
+
+fn draw_power(scene: &mut Scene, flow: &mut Flow) {
+    let button = |call, label| outlined(Some(Action::Run(call)), label);
+    let buttons = [
+        button(Call::ShutDown, "Shut down").icon(Icon::Power),
+        button(Call::Restart, "Restart"),
+    ];
+    flow.add(|at| scene.buttons(at, &buttons));
+    let text = "The conversation is not saved.";
+    flow.add(|at| scene.note(at, text));
+}

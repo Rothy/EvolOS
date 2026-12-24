@@ -96,7 +96,7 @@ pub fn advice(state: &NetworkState) -> Option<String> {
         NoAddress => {
             return Some(format!(
                 "Check that the router is on. If your network has no DHCP, choose an address \
-                 yourself and write: {EXAMPLE}"
+                 yourself and write in the chat: {EXAMPLE}"
             ));
         }
         NoRouter if state.automatic => {
@@ -105,7 +105,7 @@ pub fn advice(state: &NetworkState) -> Option<String> {
         }
         NoRouter => {
             return Some(format!(
-                "Add the router to reach the internet. Write: {EXAMPLE}"
+                "Add the router to reach the internet. Write in the chat: {EXAMPLE}"
             ));
         }
         RouterSilent if state.automatic => "Check that the router is on, or restart it.",
@@ -114,7 +114,7 @@ pub fn advice(state: &NetworkState) -> Option<String> {
              wrong. An automatic address usually fixes that."
         }
         NamesFail if state.names.is_none() => {
-            "No name server is known. Add one to the settings, for example the router: dns \
+            "No name server is known. Add one to the address, for example the router: dns \
              192.168.1.1"
         }
         NamesFail => "The router answers, but the name server does not. Restart the router.",

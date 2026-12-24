@@ -2,6 +2,7 @@
 
 use alloc::{
     borrow::ToOwned,
+    format,
     string::{String, ToString},
     vec::Vec,
 };
@@ -41,12 +42,21 @@ pub fn models(answer: &[u8]) -> Option<Vec<String>> {
 /// One message of a conversation: who said it, and the text.
 pub type Said<'a> = (&'static str, &'a str);
 
-pub fn question(model: &str, conversation: &[Said]) -> String {
+/// With a schema, the server lets the model write only JSON of this form.
+pub fn question(model: &str, conversation: &[Said], schema: Option<&str>) -> String {
     let messages: Vec<_> = conversation
         .iter()
         .map(|(role, content)| json!({ "role": role, "content": content }))
         .collect();
-    json!({ "model": model, "messages": messages, "stream": true }).to_string()
+    let text = json!({ "model": model, "messages": messages, "stream": true }).to_string();
+    let Some(schema) = schema else {
+        return text;
+    };
+    // The schema stays text, because its parts would lose their order.
+    let start = text.strip_suffix('}').unwrap_or(&text);
+    format!(
+        r#"{start},"response_format":{{"type":"json_schema","json_schema":{{"name":"view","strict":true,"schema":{schema}}}}}}}"#
+    )
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -192,7 +202,7 @@ impl Thoughts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use alloc::{format, vec};
+    use alloc::vec;
 
     fn event(text: &str) -> String {
         let delta = json!({ "choices": [{ "index": 0, "delta": { "content": text } }] });
@@ -234,12 +244,26 @@ mod tests {
 
     #[test]
     fn a_question_is_valid_json() {
-        let text = question("gemma3:4b", &[("system", "Be \"nice\"\n"), ("user", "Hi")]);
+        let said = [("system", "Be \"nice\"\n"), ("user", "Hi")];
+        let text = question("gemma3:4b", &said, None);
         let value: serde_json::Value = serde_json::from_str(&text).unwrap();
         assert_eq!(value["model"], "gemma3:4b");
         assert_eq!(value["stream"], true);
         assert_eq!(value["messages"][0]["content"], "Be \"nice\"\n");
         assert_eq!(value["messages"][1]["role"], "user");
+        assert!(value.get("response_format").is_none());
+    }
+
+    #[test]
+    fn a_schema_keeps_its_order() {
+        let schema = r#"{"z":1,"a":2}"#;
+        let text = question("x", &[("user", "Hi")], Some(schema));
+        let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(value["messages"][0]["content"], "Hi");
+        let format = &value["response_format"];
+        assert_eq!(format["type"], "json_schema");
+        assert_eq!(format["json_schema"]["schema"]["a"], 2);
+        assert!(text.contains(schema));
     }
 
     #[test]

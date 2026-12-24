@@ -552,6 +552,7 @@ dependencies = [
  "evolos-actions",
  "evolos-cell",
  "evolos-protocol",
+ "evolos-views",
  "serde",
  "serde_json",
 ]

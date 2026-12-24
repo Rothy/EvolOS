@@ -86,8 +86,13 @@ pub struct Setup {
     pub(crate) enters: bool,
     /// The open section moves to the top as soon as it is drawn.
     pub(crate) jumps: bool,
+    /// Somebody waits for the models in the network and has not touched
+    /// anything since.
+    pub(crate) awaits_models: bool,
     /// How far its beginning is from the top of what scrolls.
     pub(crate) open_at: i32,
+    /// Where the models on other computers begin on the screen.
+    pub(crate) others_at: i32,
     pub(crate) scroll: Scroll,
     /// Of the sections beside the open one.
     pub(crate) overview: Scroll,
@@ -134,7 +139,9 @@ impl Default for Setup {
             inside: 0..0,
             enters: false,
             jumps: false,
+            awaits_models: false,
             open_at: 0,
+            others_at: 0,
             scroll: Scroll::default(),
             overview: Scroll::default(),
             dialog: Scroll::default(),
@@ -278,6 +285,7 @@ impl Setup {
         self.shows_all_zones = false;
         self.scroll = Scroll::default();
         self.jumps = section != Section::Keyboard;
+        self.awaits_models = false;
         self.leave();
         self.button = false;
         self.focus = Some(if self.is_finished {
@@ -285,6 +293,12 @@ impl Setup {
         } else {
             Action::Finish
         });
+    }
+
+    /// Goes to the first model in the network as soon as one is found.
+    pub fn open_search(&mut self) {
+        self.open(Section::Model);
+        self.awaits_models = true;
     }
 
     pub fn section(&self) -> Section {
@@ -549,6 +563,7 @@ impl Setup {
     }
 
     pub fn wheel(&mut self, steps: i32) {
+        self.awaits_models = false;
         let scroll = if self.question.is_some() {
             &mut self.dialog
         } else if self.overview.area.contains(self.pointer) {
@@ -567,6 +582,7 @@ impl Setup {
         self.hover = hit;
         let was_pressed = core::mem::replace(&mut self.button, button);
         if button && !was_pressed {
+            self.awaits_models = false;
             self.pressed = hit;
         }
         if button || !was_pressed {
@@ -586,6 +602,7 @@ impl Setup {
     }
 
     pub fn key(&mut self, fonts: &mut Fonts, key: Key) -> Option<Action> {
+        self.awaits_models = false;
         let field = match self.focus {
             Some(Action::Write(field)) => Some(field),
             _ => None,
@@ -1010,6 +1027,42 @@ mod tests {
             LibraryRequest::Remove { id: id() },
         ];
         assert_eq!(screen.caused(), expected.map(Effect::Library));
+    }
+
+    #[test]
+    fn a_search_leads_to_the_first_model_in_the_network() {
+        let found = |screen: &mut Screen| {
+            let model = model(SERVER, "gemma3:4b");
+            screen.setup.models(ModelsEvent::Found(model));
+            screen.draw();
+        };
+        let search = || {
+            let mut screen = Screen::full();
+            screen.size = (1024, 600);
+            screen.setup.is_finished = true;
+            screen.setup.run(Call::FindModels(None));
+            screen.setup.open_search();
+            screen.draw();
+            screen
+        };
+        let is_visible = |screen: &Screen, action| {
+            let area = screen.setup.scroll.area;
+            let hit = screen.setup.hits.iter().find(|hit| hit.1 == action);
+            hit.is_some_and(|(place, _)| area.contains((place.x + 1, place.bottom() - 1)))
+        };
+        let mut screen = search();
+        let area = screen.setup.scroll.area;
+        let heading = screen.setup.others_at - area.y;
+        assert!((0..area.height / 2).contains(&heading), "{heading}");
+        found(&mut screen);
+        assert_eq!(screen.setup.focus, Some(Action::UseModel(0)));
+        assert!(is_visible(&screen, Action::UseModel(0)));
+
+        let mut screen = search();
+        screen.press(keys::TAB);
+        let focus = screen.setup.focus;
+        found(&mut screen);
+        assert_eq!(screen.setup.focus, focus, "nothing takes it away");
     }
 
     #[test]

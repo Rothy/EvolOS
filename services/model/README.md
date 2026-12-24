@@ -4,21 +4,7 @@ Runs a language model on the processor. It reads a GGUF file (version 2 or 3) in
 
 ## Tested models
 
-All of them are Q4_K_M, have the license Apache-2.0 and can be downloaded without an account. The address is `https://huggingface.co/REPOSITORY/resolve/REVISION/FILE`.
-
-| id | repository | revision | file |
-| --- | --- | --- | --- |
-| Qwen3-0.6B | unsloth/Qwen3-0.6B-GGUF | 50968a4468ef4233ed78cd7c3de230dd1d61a56b | Qwen3-0.6B-Q4_K_M.gguf |
-| Qwen3-1.7B | unsloth/Qwen3-1.7B-GGUF | d7f544eead698dbd1f15126ef60b45a1e1933222 | Qwen3-1.7B-Q4_K_M.gguf |
-| granite-4.1-3b | ibm-granite/granite-4.1-3b-GGUF | ab4701481089b58a082ef63cc1cee738887293ff | granite-4.1-3b-Q4_K_M.gguf |
-| Qwen3-4B | unsloth/Qwen3-4B-GGUF | 22c9fc8a8c7700b76a1789366280a6a5a1ad1120 | Qwen3-4B-Q4_K_M.gguf |
-
-| id | bytes | sha256 |
-| --- | --- | --- |
-| Qwen3-0.6B | 396705472 | ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a |
-| Qwen3-1.7B | 1107409472 | b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897 |
-| granite-4.1-3b | 2099501664 | 662b0626cd58f443baea23559b469df6576a81d349649c59413b36a9fb32eb29 |
-| Qwen3-4B | 2497281312 | f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a |
+[The list of models](../library/models.json) names their files, addresses and checksums. All of them are Q4_K_M, have the license Apache-2.0 and can be downloaded without an account.
 
 | id | file, MiB | 4096 tokens, MiB | sum, MiB | memory of the PC, MiB | reads, tokens per second | writes, tokens per second |
 | --- | --- | --- | --- | --- | --- | --- |

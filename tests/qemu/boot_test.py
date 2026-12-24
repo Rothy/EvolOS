@@ -335,8 +335,7 @@ def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
     guest.expect("searched the network", REPLY_TIMEOUT, log)
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.look()
-    # Into the section, and then to the first model that was found.
-    person.press("ret")
+    # The focus is on the first model that was found.
     person.press("ret")
     person.wait("the question", Picture.shows_question)
     assert not server.conversations
@@ -588,7 +587,7 @@ def choose_model(folder: Path, model: Path) -> None:
 
 def change_choice(image: Path, counter: int, size: int, memory: int) -> None:
     with image.open("r+b") as disk:
-        disk.seek(find_block(image.read_bytes(), SAVED))
+        disk.seek(find_saved(image.read_bytes()))
         disk.write(saved_record(counter, CHOICE.format(size=size, memory=memory)))
 
 

@@ -269,7 +269,7 @@ impl Setup {
     }
 
     fn draw_offer(&self, scene: &mut Scene, at: At, place: usize, offer: &ModelOffer) -> i32 {
-        let fits = self.has_memory(offer);
+        let fits = self.has_memory(offer) || offer.state == ModelState::Running;
         let needs = memory(offer.memory_mib);
         let has = memory(self.computer.memory_mib);
         let too_large = format!("Needs {needs} of memory, this PC has {has}");
@@ -372,7 +372,10 @@ impl Setup {
     }
 
     fn draw_other_models(&mut self, scene: &mut Scene, flow: &mut Flow) {
-        flow.apart(|at| scene.heading(at, 3, "On other computers in your network"));
+        flow.apart(|at| {
+            self.others_at = at.y;
+            scene.heading(at, 3, "On other computers in your network")
+        });
         let chosen = self.models.chosen();
         let text = if chosen.is_empty() {
             "A stronger model on another computer can answer. If it is out of reach, this PC \

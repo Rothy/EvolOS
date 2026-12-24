@@ -15,7 +15,7 @@
     {
       "id": "qwen3-1.7b",
       "name": "Qwen3 1.7B",
-      "about": "Comes with EvolOS. Understands everyday questions and answers quickly on most PCs.",
+      "about": "Comes with EvolOS. Answers everyday questions, quickly on most PCs.",
       "license": "Apache-2.0",
       "architecture": "qwen3",
       "bytes": 1107409472,

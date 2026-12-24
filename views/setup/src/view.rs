@@ -83,6 +83,17 @@ impl Setup {
             self.show(&stop);
             items = self.draw(fonts, whole, known);
         }
+        if self.awaits_models && self.section == Section::Model {
+            self.scroll.by(self.others_at - self.scroll.area.y);
+            let found = self.models.others().first().map(|&(index, _)| index);
+            let found = found.map(Action::UseModel);
+            let stop = self.stops.iter().find(|stop| Some(stop.action) == found);
+            if let Some(&stop) = stop {
+                self.awaits_models = false;
+                self.focus = Some(stop.action);
+            }
+            items = self.draw(fonts, whole, known);
+        }
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
         if self.focus.is_some_and(|focus| !is_there(focus)) {
             self.focus = Some(match self.question {

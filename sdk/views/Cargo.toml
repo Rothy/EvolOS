@@ -1,0 +1,11 @@
+[package]
+name = "evolos-views"
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "The format of a view that a language model writes, and its checkers"
+
+[dependencies]
+serde = { version = "1.0", default-features = false, features = ["alloc"] }
+serde_json = { version = "1.0", default-features = false, features = ["alloc"] }

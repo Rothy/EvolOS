@@ -23,6 +23,8 @@ from qemu import Guest, key_name  # noqa: E402
 
 BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
+# Seconds without a change. Two pictures can be the same while a new one is drawn.
+REST = 0.5
 FAILED = ROOT / "target" / "boot-test-failed.png"
 
 HEADER = 56
@@ -110,12 +112,14 @@ class Person:
 
     def look(self) -> Picture:
         """Waits until nothing moves."""
-        before = self.glance()
-        for _ in range(100):
+        before, since = self.glance(), time.monotonic()
+        deadline = since + REPLY_TIMEOUT
+        while time.monotonic() < deadline:
             now = self.glance()
-            if now == before:
+            if now != before:
+                before, since = now, time.monotonic()
+            elif time.monotonic() - since >= REST:
                 return now
-            before = now
         raise AssertionError("The screen never rests")
 
     def glance(self) -> Picture:

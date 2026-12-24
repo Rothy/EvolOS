@@ -40,7 +40,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC | Know the date |
 | [`library`](../services/library) | Knows the [list of language models](../services/library/models.json), loads a model onto the stick and compares every byte with the list | None |
 | [`storage`](../services/storage) | Keeps the settings, loaded models and the list of the hardware on the stick from which EvolOS started, and finds the partitions of all disks | All disks, but NVMe only for reading |
-| [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells and [EvolOS Setup](../views/setup), made of [`elements`](../elements) | See and end cells, switch off |
+| [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [EvolOS Setup](../views/setup) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
 | [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC or in the home network | None |
 | [`model`](../services/model) | Runs the language model on the processor | Read the model file |
 
@@ -63,6 +63,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - Settings travel block by block, and each step waits until the stick has written the one before. Models travel in pieces of 64 KB through memory that `storage` shares with the USB driver.
 - Disks inside the PC are only read. The driver has no command to write: [ADR 0016](adr/0016-read-disks-before-writing.md).
 - The manager lists all devices on the PCI bus with the cell that drives them, the USB driver adds what is plugged in, and `storage` adds the disks with their partitions. Setup shows this list, and the stick has it as a file.
+- If the user wants to have something to use, the model describes a view in data. On this PC, only what can become a valid description leaves the model. The chat checks every description as a whole, calculates and draws it itself, so a view has no rights and no program of its own: [ADR 0020](adr/0020-views-by-the-model.md).
 - The model on this PC ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions.
 - The USB driver starts a device, a hub or a whole controller again when it makes trouble. After six times in a row it ignores the device until you plug it in again.
 

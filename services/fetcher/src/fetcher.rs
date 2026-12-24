@@ -200,6 +200,7 @@ impl Fetcher {
             ConnectionEvent::Opened { id } if Some(id) == connection => self.ask(now),
             ConnectionEvent::Data { id, data } if Some(id) == connection => self.read(&data, now),
             ConnectionEvent::Closed { id } if Some(id) == connection => return self.lose(),
+            ConnectionEvent::Offline { id } if Some(id) == connection => Err(FetchProblem::Offline),
             _ => return,
         };
         if let Err(problem) = result {

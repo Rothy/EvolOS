@@ -1005,12 +1005,15 @@ mod tests {
 
         let state = |state| LibraryEvent::State { id: id(), state };
         let done = 2_000_000_000;
-        screen.setup.library(state(ModelState::Loading { done }));
-        assert!(!screen.is_shown(Action::Load(2)));
-        screen.click(Action::Show(0));
-        assert!(!screen.is_shown(Action::Load(0)), "one after the other");
-        screen.click(Action::StopLoading);
-        assert_eq!(screen.caused(), [Effect::Library(LibraryRequest::Stop)]);
+        for new in [ModelState::Loading { done }, ModelState::Waiting { done }] {
+            screen.setup.library(state(new));
+            screen.setup.shown = Some(id());
+            assert!(!screen.is_shown(Action::Load(2)));
+            screen.click(Action::Show(0));
+            assert!(!screen.is_shown(Action::Load(0)), "one after the other");
+            screen.click(Action::StopLoading);
+            assert_eq!(screen.caused(), [Effect::Library(LibraryRequest::Stop)]);
+        }
 
         screen.setup.library(state(ModelState::OnStick));
         screen.click(Action::Show(2));
@@ -1425,12 +1428,14 @@ mod tests {
         let mut screen = Screen::full();
         for (number, text) in (0..5000).zip(strange().iter().cycle()) {
             let done = u64::MAX - number;
-            let state = match number % 6 {
+            let state = match number % 8 {
                 0 => ModelState::Loading { done },
                 1 => ModelState::Failed(LibraryProblem::NoRoom),
                 2 => ModelState::Next,
                 3 => ModelState::Running,
                 4 => ModelState::Offered,
+                5 => ModelState::Waiting { done },
+                6 => ModelState::Outdated { bytes: done },
                 _ => ModelState::Checking,
             };
             let mut offer = offer(&format!("{number}{text}"), number % 3, u32::MAX, state);

@@ -138,6 +138,14 @@ impl World {
         self.fetched(FetchEvent::Failed { id, problem });
     }
 
+    /// Until the next try. Returns how long that was.
+    fn pass(&mut self) -> Duration {
+        let before = self.now;
+        self.now = self.library.deadline().expect("there is no next try");
+        self.input(Input::Nothing);
+        self.now - before
+    }
+
     fn refresh(&mut self, list: &[u8]) {
         self.chat(LibraryRequest::Refresh);
         self.found(list.len() as u64);
@@ -341,10 +349,10 @@ fn an_interrupted_file_goes_on() {
     world.data(&content[..1000]);
     world.failed(FetchProblem::Broken);
     assert_eq!(world.library.deadline(), Some(PASSED + PAUSE));
-    assert!(matches!(
-        world.state(MODEL),
-        Some(ModelState::Loading { .. })
-    ));
+    assert_eq!(world.state(MODEL), Some(ModelState::Waiting { done: 0 }));
+    world.storage(ModelFilesEvent::Written(1000));
+    let waiting = Some(ModelState::Waiting { done: 1000 });
+    assert_eq!(world.state(MODEL), waiting);
     let before = world.fetcher.len();
     world.input(Input::Nothing);
     assert_eq!(world.fetcher.len(), before, "too early");
@@ -362,7 +370,10 @@ fn an_interrupted_file_goes_on() {
         data: vec![1; 10],
     });
     world.fetched(FetchEvent::Done { id: old });
+    assert_eq!(world.state(MODEL), waiting);
     world.found(2000);
+    let loading = ModelState::Loading { done: 1000 };
+    assert_eq!(world.state(MODEL), Some(loading));
     world.data(&content[1000..]);
     world.done();
     world.read_back(&content);
@@ -376,13 +387,68 @@ fn a_dead_network_ends_the_loading_after_some_tries() {
     world.begin();
     for _ in 1..TRIES {
         world.failed(FetchProblem::Unreachable);
-        world.now += PAUSE;
-        world.input(Input::Nothing);
+        world.pass();
     }
     world.failed(FetchProblem::Refused(503));
     assert_eq!(world.state(MODEL), FAILED(LibraryProblem::Unreachable));
     assert_eq!(world.storage.last(), Some(&ModelFilesRequest::Drop));
     assert_eq!(world.library.deadline(), None);
+}
+
+#[test]
+fn what_has_begun_waits_for_the_network() {
+    let mut world = World::with(&[1; 3000]);
+    world.begin();
+    world.found(3000);
+    world.data(&[1; 1]);
+    let problems = [
+        FetchProblem::Broken,
+        FetchProblem::Unreachable,
+        FetchProblem::Refused(503),
+        FetchProblem::Refused(404),
+        FetchProblem::Identity,
+        FetchProblem::Date,
+        FetchProblem::Unreachable,
+    ];
+    let pauses = problems.map(|problem| {
+        world.failed(problem);
+        world.pass().as_secs()
+    });
+    assert_eq!(pauses, [5, 10, 20, 40, 60, 60, 60]);
+    for _ in 0..1000 {
+        world.failed(FetchProblem::Unreachable);
+        world.pass();
+    }
+    assert!(!world.storage.contains(&ModelFilesRequest::Drop));
+    world.found(2999);
+    world.data(&[1; 2999]);
+    world.done();
+    assert_eq!(world.state(MODEL), Some(ModelState::Checking));
+
+    let mut world = World::with(&[1; 3000]);
+    world.begin();
+    world.data(&[1; 1]);
+    world.failed(FetchProblem::Unreachable);
+    world.chat(LibraryRequest::Stop);
+    assert_eq!(world.storage.last(), Some(&ModelFilesRequest::Drop));
+    assert_eq!(world.state(MODEL), Some(ModelState::Offered));
+}
+
+#[test]
+fn tries_without_an_address_do_not_count() {
+    let mut world = World::with(&[1; 3000]);
+    world.begin();
+    for _ in 0..100 {
+        world.failed(FetchProblem::Offline);
+        assert_eq!(world.state(MODEL), Some(ModelState::Waiting { done: 0 }));
+        assert_eq!(world.pass(), PAUSE, "it goes on soon after the network");
+    }
+    for _ in 1..TRIES {
+        world.failed(FetchProblem::Unreachable);
+        world.pass();
+    }
+    world.failed(FetchProblem::Unreachable);
+    assert_eq!(world.state(MODEL), FAILED(LibraryProblem::Unreachable));
 }
 
 #[test]
@@ -394,8 +460,7 @@ fn a_large_file_can_break_often() {
         world.data(part);
         world.storage.clear();
         world.failed(FetchProblem::Broken);
-        world.now += PAUSE;
-        world.input(Input::Nothing);
+        assert_eq!(world.pass(), PAUSE);
     }
     world.done();
     assert_eq!(world.state(MODEL), Some(ModelState::Checking));
@@ -430,8 +495,7 @@ fn a_new_fetcher_goes_on_with_the_file() {
     world.input(Input::Nothing);
     assert!(world.fetcher.is_empty(), "nobody is there");
     world.input(Input::FetcherConnected);
-    world.now += PAUSE;
-    world.input(Input::Nothing);
+    world.pass();
     assert!(matches!(
         world.fetcher[..],
         [FetchRequest::GetRest { start: 2000, .. }]
@@ -959,17 +1023,17 @@ fn a_storage_gone_mad_does_no_harm() {
                     world.done();
                 }
                 2 => world.chat(LibraryRequest::Stop),
-                3 => {
-                    world.now += PAUSE;
-                    world.input(Input::Nothing);
+                3 if world.library.deadline().is_some() => {
+                    world.pass();
                 }
+                3 if !world.fetcher.is_empty() => world.failed(FetchProblem::Broken),
                 _ => world.storage(odd[choice / 7 % odd.len()].clone()),
             }
         }
         for event in &world.chat {
             assert!(postcard::to_allocvec(event).unwrap().len() <= 1024);
             if let LibraryEvent::State {
-                state: ModelState::Loading { done },
+                state: ModelState::Loading { done } | ModelState::Waiting { done },
                 ..
             } = event
             {

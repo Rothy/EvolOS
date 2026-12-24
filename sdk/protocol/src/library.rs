@@ -93,6 +93,11 @@ pub enum ModelState {
         /// Size of the old file.
         bytes: u64,
     },
+    /// The network or the server is away. So many bytes are on the stick, and
+    /// the loading goes on by itself.
+    Waiting {
+        done: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

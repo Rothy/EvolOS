@@ -69,7 +69,8 @@ impl Library {
 
     /// Only one model is loaded at a time.
     pub fn is_loading(&self) -> bool {
-        let is_loading = |state| matches!(state, ModelState::Loading { .. } | ModelState::Checking);
+        use ModelState::{Checking, Loading, Waiting};
+        let is_loading = |state| matches!(state, Loading { .. } | Waiting { .. } | Checking);
         self.offers.iter().any(|offer| is_loading(offer.state))
     }
 

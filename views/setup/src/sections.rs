@@ -186,12 +186,14 @@ impl Setup {
 
         let offers = self.library.offers();
         for offer in offers {
+            let is_waiting = matches!(offer.state, ModelState::Waiting { .. });
             let (label, part) = match offer.state {
-                ModelState::Loading { done } => {
+                ModelState::Loading { done } | ModelState::Waiting { done } => {
                     let done = done.min(offer.bytes);
                     let part = done as f64 / offer.bytes.max(1) as f64;
                     let label = format!(
-                        "Loading {}, {} of {}",
+                        "{} {}, {} of {}",
+                        if is_waiting { "Paused" } else { "Loading" },
                         offer.name,
                         size(done),
                         size(offer.bytes)
@@ -202,6 +204,10 @@ impl Setup {
                 _ => continue,
             };
             flow.add(|at| scene.progress(at, &label, part));
+            if is_waiting {
+                let text = "Waiting for the network. Loading goes on by itself.";
+                flow.near(|at| scene.note(at, text));
+            }
             let stop = outlined(Some(Action::StopLoading), "Stop loading");
             flow.near(|at| scene.buttons(at, &[stop]));
         }
@@ -282,6 +288,7 @@ impl Setup {
             ModelState::Running => Some((Tone::Success, "Running")),
             ModelState::Failed(_) => Some((Tone::Danger, "Failed")),
             ModelState::Outdated { .. } => Some((Tone::Warning, "Outdated")),
+            ModelState::Waiting { .. } => Some((Tone::Warning, "Waiting")),
         };
         let size = size(offer.bytes);
         let is_open = self.shown.as_ref() == Some(&offer.id);

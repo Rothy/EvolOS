@@ -19,9 +19,12 @@ use crate::list::{MAX_LIST, Model, SOURCE, built_in, parse};
 /// The newest list.
 pub const LIST: &str =
     "https://raw.githubusercontent.com/Rothy/EvolOS/main/services/library/models.json";
-/// A server or the network can be away for a moment.
-const TRIES: u32 = 6;
+/// So many tries without a single byte. What has begun goes on until the user
+/// ends it, because it can be gigabytes.
+const TRIES: u32 = 4;
+/// Doubles with each failure.
 const PAUSE: Duration = Duration::from_secs(5);
+const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 /// With so many new bytes, the tries begin again.
 const PROGRESS: u32 = 1 << 20;
 const RUNS_OLD: &str = "There is a newer file of this model. To load it, use another model \
@@ -76,6 +79,8 @@ struct Job {
     failures: u32,
     /// Where the last try began.
     begin: u32,
+    /// Since the last failure, no server had the file.
+    is_waiting: bool,
 }
 
 /// The newest list is on its way.
@@ -151,7 +156,7 @@ impl Library {
             Input::FetcherLost => {
                 self.has_fetcher = false;
                 self.end_refresh(None);
-                self.try_later(now);
+                self.try_later(FetchProblem::Unreachable, now);
             }
             Input::StorageConnected => {
                 self.lose_storage();
@@ -287,6 +292,7 @@ impl Library {
             written: 0,
             failures: 0,
             begin: 0,
+            is_waiting: false,
         };
         if !self.has_storage {
             self.failures.insert(id.into(), LibraryProblem::Stick);
@@ -326,11 +332,11 @@ impl Library {
         if self.has_fetcher {
             self.outputs.push(Output::Fetcher(request));
         } else {
-            self.try_later(now);
+            self.try_later(FetchProblem::Unreachable, now);
         }
     }
 
-    fn try_later(&mut self, now: Duration) {
+    fn try_later(&mut self, problem: FetchProblem, now: Duration) {
         let Some(job) = &mut self.job else {
             return;
         };
@@ -340,12 +346,17 @@ impl Library {
         if job.done - job.begin >= PROGRESS {
             job.failures = 0;
         }
-        job.failures += 1;
-        if job.failures >= TRIES {
-            self.stop(Some(LibraryProblem::Unreachable));
-        } else {
-            job.stage = Stage::Pause { until: now + PAUSE };
+        let mut pause = PAUSE;
+        // Without an address, nobody was asked.
+        if problem != FetchProblem::Offline {
+            pause = LONGEST_PAUSE.min(PAUSE * (1 << job.failures.min(4)));
+            job.failures += 1;
         }
+        if job.done == 0 && (job.failures >= TRIES || !can_pass(problem)) {
+            return self.stop(Some(LibraryProblem::Unreachable));
+        }
+        job.is_waiting = true;
+        job.stage = Stage::Pause { until: now + pause };
     }
 
     /// Forgets the file, and says why if the user did not want it.
@@ -383,7 +394,7 @@ impl Library {
         }
         let left = job.bytes - job.done;
         match event {
-            FetchEvent::Found { size, .. } if size == u64::from(left) => {}
+            FetchEvent::Found { size, .. } if size == u64::from(left) => job.is_waiting = false,
             FetchEvent::Data { data, .. } if data.len() <= left as usize => {
                 job.sum.update(&data);
                 job.done += data.len() as u32;
@@ -403,10 +414,8 @@ impl Library {
             FetchEvent::Found { .. } | FetchEvent::Data { .. } => {
                 self.stop(Some(LibraryProblem::WrongFile));
             }
-            FetchEvent::Failed { problem, .. } if !can_pass(problem) => {
-                self.stop(Some(LibraryProblem::Unreachable));
-            }
-            FetchEvent::Done { .. } | FetchEvent::Failed { .. } => self.try_later(now),
+            FetchEvent::Done { .. } => self.try_later(FetchProblem::Broken, now),
+            FetchEvent::Failed { problem, .. } => self.try_later(problem, now),
         }
     }
 
@@ -579,6 +588,9 @@ impl Library {
         {
             return match job.stage {
                 Stage::ReadBack | Stage::Keep => ModelState::Checking,
+                _ if job.is_waiting => ModelState::Waiting {
+                    done: job.written.into(),
+                },
                 _ => ModelState::Loading {
                     done: job.written.into(),
                 },
@@ -690,7 +702,7 @@ impl Library {
 /// Whether the same wish can work later.
 fn can_pass(problem: FetchProblem) -> bool {
     match problem {
-        FetchProblem::Unreachable | FetchProblem::Broken => true,
+        FetchProblem::Unreachable | FetchProblem::Broken | FetchProblem::Offline => true,
         FetchProblem::Refused(status) => status == 429 || status >= 500,
         FetchProblem::Address
         | FetchProblem::Random

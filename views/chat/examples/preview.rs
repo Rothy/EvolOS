@@ -296,6 +296,7 @@ fn own_models(all: &mut Pictures) {
     let done = 1_100_000_000;
     for (name, state) in [
         ("model-loading", ModelState::Loading { done }),
+        ("model-waiting", ModelState::Waiting { done }),
         ("model-checking", ModelState::Checking),
         (
             "model-failed",

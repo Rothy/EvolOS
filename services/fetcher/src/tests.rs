@@ -339,19 +339,27 @@ fn without_a_network_nothing_is_reachable() {
     world.get(1, ADDRESS);
     assert_eq!(world.failed(), Some(FetchProblem::Unreachable));
 
-    let mut fetcher = World::new(&[]).fetcher;
-    let address = ADDRESS.into();
-    let get = FetchRequest::Get { id: 1, address };
-    let outputs = fetcher.handle(Input::Program(get), START);
-    let [Output::Network(InternetRequest::Open { id, .. })] = outputs[..] else {
-        panic!("{outputs:?}");
-    };
-    let closed = Input::Network(ConnectionEvent::Closed { id });
-    let problem = FetchProblem::Unreachable;
-    assert_eq!(
-        fetcher.handle(closed, START).last(),
-        Some(&Output::Program(FetchEvent::Failed { id: 1, problem }))
-    );
+    type Answer = fn(u32) -> ConnectionEvent;
+    let ways: [(Answer, FetchProblem); 2] = [
+        (
+            |id| ConnectionEvent::Closed { id },
+            FetchProblem::Unreachable,
+        ),
+        (|id| ConnectionEvent::Offline { id }, FetchProblem::Offline),
+    ];
+    for (answer, problem) in ways {
+        let mut fetcher = World::new(&[]).fetcher;
+        let address = ADDRESS.into();
+        let get = FetchRequest::Get { id: 1, address };
+        let outputs = fetcher.handle(Input::Program(get), START);
+        let [Output::Network(InternetRequest::Open { id, .. })] = outputs[..] else {
+            panic!("{outputs:?}");
+        };
+        assert_eq!(
+            fetcher.handle(Input::Network(answer(id)), START).last(),
+            Some(&Output::Program(FetchEvent::Failed { id: 1, problem }))
+        );
+    }
 }
 
 #[test]

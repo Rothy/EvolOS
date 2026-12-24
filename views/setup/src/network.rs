@@ -169,7 +169,9 @@ pub fn probe(probe: Probe) -> &'static str {
         Probe::Running => "checking",
         // Whoever refuses has proved who they are.
         Probe::Reached | Probe::Failed(FetchProblem::Refused(_)) => "reached, encrypted",
-        Probe::Failed(FetchProblem::Address | FetchProblem::Unreachable) => "out of reach",
+        Probe::Failed(
+            FetchProblem::Address | FetchProblem::Unreachable | FetchProblem::Offline,
+        ) => "out of reach",
         Probe::Failed(FetchProblem::Random) => "this processor is too old for encryption",
         Probe::Failed(FetchProblem::Date) => "the clock of this PC is wrong",
         Probe::Failed(FetchProblem::Identity) => "somebody else answered",

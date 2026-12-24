@@ -16,7 +16,7 @@ use alloc::{rc::Rc, string::String, vec::Vec};
 pub use evolos_views::description::{AlertLook, ButtonLook, ChoiceLook, Icon};
 use evolos_views::description::{Description, Element, Entry, Expression, Range, Single, What};
 
-use calculate::{Calculator, Steps, refresh};
+use calculate::{Evaluator, Steps, refresh};
 use state::{Place, State};
 pub use tree::{Bar, Node, Row, Shown};
 
@@ -111,7 +111,7 @@ impl Made {
         let steps = Steps::new(LOOK_STEPS);
         let writer = tree::Writer {
             made: self,
-            calculator: self.calculator(None, &steps),
+            evaluator: self.evaluator(None, &steps),
             key: 0,
         };
         writer.nodes(&self.view.content, 0)
@@ -173,9 +173,9 @@ impl Made {
             Some(_) => self.state.fields(place).is_some(),
             None => id.row == 0,
         };
-        let calculator = self.calculator(place, steps);
+        let evaluator = self.evaluator(place, steps);
         let mut conditions = found.conditions.iter();
-        (is_there && conditions.all(|condition| calculator.is_true(condition)))
+        (is_there && conditions.all(|condition| evaluator.is_true(condition)))
             .then_some((found.element, place))
     }
 
@@ -183,7 +183,7 @@ impl Made {
         let Some((element, place)) = self.find(view, id, steps) else {
             return;
         };
-        let current = |field: &Entry| self.calculator(place, steps).target(field.target);
+        let current = |field: &Entry| self.evaluator(place, steps).target(field.target);
         let (field, new) = match (&element.what, event) {
             (What::Button { press, .. }, Event::Press(_)) => {
                 self.state.run(view, press, place, steps);
@@ -264,7 +264,7 @@ impl Made {
             _ => true,
         };
         self.state.set(view, field.target, place, new);
-        let value = self.calculator(place, steps).target(field.target);
+        let value = self.evaluator(place, steps).target(field.target);
         self.state.run(view, &field.change, place, steps);
         self.draft = is_as_typed.then_some(Draft {
             id,
@@ -286,15 +286,15 @@ impl Made {
             return;
         };
         let is_too_small = range.min.is_some_and(|min| *number < min);
-        if is_too_small && self.calculator(place, steps).target(field.target) == draft.value {
+        if is_too_small && self.evaluator(place, steps).target(field.target) == draft.value {
             let new = within(range, *number);
             self.state.set(view, field.target, place, new);
             self.state.run(view, &field.change, place, steps);
         }
     }
 
-    fn calculator<'a>(&'a self, place: Option<Place>, steps: &'a Steps) -> Calculator<'a> {
-        Calculator {
+    fn evaluator<'a>(&'a self, place: Option<Place>, steps: &'a Steps) -> Evaluator<'a> {
+        Evaluator {
             view: &self.view,
             state: &self.state,
             steps,

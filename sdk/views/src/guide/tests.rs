@@ -21,7 +21,7 @@ fn accepted(text: &str) {
 
 fn view(content: &str) -> String {
     format!(
-        "{START}{content},{{\"text\":\"{{a + word + on + twice + all + count(rows) + count(others)}}\"}}]}}"
+        "{START}{content},{{\"text\":\"{{a + word + on + twice + all + rows[0].size + others[0].x}}\"}}]}}"
     )
 }
 
@@ -279,6 +279,24 @@ fn a_value_needs_a_use_but_not_forever() {
             }
         }
         assert!(guide.add(b"]}") && guide.is_complete(), "{content}");
+    }
+}
+
+#[test]
+fn a_list_has_to_be_shown() {
+    let start = r#"{"title":"T","plan":"P","values":{"rows":[{"x":1}]},"computed":{"sum":"sum(rows, item.x)"},"content":["#;
+    for (content, is_enough) in [
+        (r#"{"text":"{sum}"}"#, false),
+        (r#"{"button":"{sum}","do":"rows.push({x: 1})"}"#, false),
+        (r#"{"list":"rows","content":[{"text":"{sum}"}]}"#, true),
+        (r#"{"text":"{sum} {rows[0].x}"}"#, true),
+    ] {
+        let mut guide = Guide::new();
+        assert!(
+            guide.add(format!("{start}{content}").as_bytes()),
+            "{content}"
+        );
+        assert_eq!(guide.allows(b"]"), is_enough, "{content}");
     }
 }
 

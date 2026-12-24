@@ -630,7 +630,18 @@ impl<'a> Reader<'a> {
             return Ok(count(list));
         }
         let Some(calculation) = CALCULATIONS.iter().find(|one| one.name == name) else {
-            return Err(format!("there is no function `{name}`"));
+            if name == "if" {
+                return Err(
+                    "`if` is a statement, a calculation is written as CONDITION ? A : B".into(),
+                );
+            }
+            let known: Vec<&str> = (SUMMARIES.iter().map(|one| one.name))
+                .chain(CALCULATIONS.iter().map(|one| one.name))
+                .collect();
+            let known = known.join(", ");
+            return Err(format!(
+                "there is no function `{name}`, the functions are: {known}"
+            ));
         };
         if calculation.function == Function::Random && !self.place.is_action {
             return Err("`random` only works in \"do\" and in \"every second\"".into());

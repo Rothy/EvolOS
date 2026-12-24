@@ -7,7 +7,7 @@ use evolos_views::description::{
 
 use crate::{
     Id, Made,
-    calculate::Calculator,
+    calculate::Evaluator,
     single::{is_equal, is_true, number, shown},
     state,
 };
@@ -141,7 +141,7 @@ pub fn count(content: &[Element]) -> u16 {
 #[derive(Clone, Copy)]
 pub struct Writer<'a> {
     pub made: &'a Made,
-    pub calculator: Calculator<'a>,
+    pub evaluator: Evaluator<'a>,
     /// The key of the row, 0 outside of lists.
     pub key: u32,
 }
@@ -158,11 +158,11 @@ impl Writer<'_> {
             };
             element += count(core::slice::from_ref(one));
             // A node takes much more room than one step of a calculation.
-            if !self.calculator.steps.take(128) {
+            if !self.evaluator.steps.take(128) {
                 break;
             }
             let condition = one.condition.as_ref();
-            if condition.is_none_or(|condition| self.calculator.is_true(condition)) {
+            if condition.is_none_or(|condition| self.evaluator.is_true(condition)) {
                 let what = self.shown(&one.what, id);
                 nodes.push(Node { id, what });
             }
@@ -171,7 +171,7 @@ impl Writer<'_> {
     }
 
     fn text(&self, text: &Text) -> String {
-        self.calculator.text(text)
+        self.evaluator.text(text)
     }
 
     fn pairs(&self, pairs: &[(String, Text)]) -> Vec<(String, String)> {
@@ -183,14 +183,14 @@ impl Writer<'_> {
 
     /// The rows of a list that are to be seen.
     fn rows(&self, list: usize, filter: Option<&Expression>) -> impl Iterator<Item = Self> {
-        let rows = self.calculator.state.rows(list).iter();
-        rows.take_while(|_| self.calculator.steps.take(128))
+        let rows = self.evaluator.state.rows(list).iter();
+        rows.take_while(|_| self.evaluator.steps.take(128))
             .map(|row: &state::Row| Writer {
-                calculator: self.calculator.in_row(&row.fields),
+                evaluator: self.evaluator.in_row(&row.fields),
                 key: row.key,
                 ..*self
             })
-            .filter(move |row| filter.is_none_or(|filter| row.calculator.is_true(filter)))
+            .filter(move |row| filter.is_none_or(|filter| row.evaluator.is_true(filter)))
     }
 
     fn empty(&self, is_empty: bool, text: &Text) -> String {
@@ -215,7 +215,7 @@ impl Writer<'_> {
             },
             What::Facts(facts) => Shown::Facts(self.pairs(facts)),
             What::Progress { value, max } => {
-                let part = self.calculator.number(value) / self.calculator.number(max);
+                let part = self.evaluator.number(value) / self.evaluator.number(max);
                 Shown::Progress(if part.is_nan() {
                     0.0
                 } else {
@@ -225,15 +225,15 @@ impl Writer<'_> {
             What::Divider => Shown::Divider,
             What::Input { field, lines } => Shown::Input {
                 label: self.text(&field.label),
-                text: self.made.typed(id, self.calculator.target(field.target)),
+                text: self.made.typed(id, self.evaluator.target(field.target)),
                 lines: *lines,
             },
             What::Number { field, .. } => Shown::Number {
                 label: self.text(&field.label),
-                text: self.made.typed(id, self.calculator.target(field.target)),
+                text: self.made.typed(id, self.evaluator.target(field.target)),
             },
             What::Slider { field, range } => {
-                let value = number(&self.calculator.target(field.target));
+                let value = number(&self.evaluator.target(field.target));
                 let (min, max) = (range.min.unwrap_or(0.0), range.max.unwrap_or(100.0));
                 Shown::Slider {
                     label: self.text(&field.label),
@@ -249,18 +249,18 @@ impl Writer<'_> {
             }
             What::Checkbox(field) => Shown::Checkbox {
                 label: self.text(&field.label),
-                is_on: is_true(&self.calculator.target(field.target)),
+                is_on: is_true(&self.evaluator.target(field.target)),
             },
             What::Switch(field) => Shown::Switch {
                 label: self.text(&field.label),
-                is_on: is_true(&self.calculator.target(field.target)),
+                is_on: is_true(&self.evaluator.target(field.target)),
             },
             What::Choice {
                 field,
                 options,
                 look,
             } => {
-                let value = self.calculator.target(field.target);
+                let value = self.evaluator.target(field.target);
                 let is_chosen = |option: &String| is_equal(&Single::Text(option.clone()), &value);
                 Shown::Choice {
                     label: self.text(&field.label),
@@ -322,7 +322,7 @@ impl Writer<'_> {
                 let bars: Vec<Bar> = self
                     .rows(*list, filter.as_ref())
                     .map(|row| {
-                        let amount = row.calculator.number(amount);
+                        let amount = row.evaluator.number(amount);
                         Bar {
                             label: row.text(label),
                             amount: if amount.is_finite() { amount } else { 0.0 },

@@ -426,7 +426,8 @@ impl Guide {
             Some(meaning) => {
                 match (role, meaning) {
                     (Role::Statement { .. }, _) => self.change_typed(typed),
-                    (_, Meaning::Single | Meaning::List(_)) => self.use_typed(typed),
+                    (_, Meaning::Single) | (Role::List, _) => self.use_typed(typed),
+                    (_, Meaning::List(_)) if byte == b'[' => self.use_typed(typed),
                     _ => {}
                 }
                 self.after_word(role, meaning, byte)

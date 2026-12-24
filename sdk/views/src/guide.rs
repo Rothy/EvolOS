@@ -49,6 +49,7 @@ struct State {
     names: [Name; most::NAMES],
     named: usize,
     /// One bit for each name whose value can be seen or is used by another.
+    /// A list has to be shown, or one of its rows.
     used: u128,
     /// The value that the current statement changes.
     target: u8,

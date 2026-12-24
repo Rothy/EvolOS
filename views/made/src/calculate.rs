@@ -35,7 +35,7 @@ impl Steps {
 
 /// Everything a calculation can see.
 #[derive(Clone, Copy)]
-pub struct Calculator<'a> {
+pub struct Evaluator<'a> {
     pub view: &'a Description,
     pub state: &'a State,
     pub steps: &'a Steps,
@@ -50,9 +50,9 @@ pub fn fields_of(view: &Description, list: usize) -> &[Field] {
     }
 }
 
-impl<'a> Calculator<'a> {
+impl<'a> Evaluator<'a> {
     pub fn in_row(self, row: &'a [Single]) -> Self {
-        Calculator {
+        Evaluator {
             row: Some(row),
             ..self
         }
@@ -334,13 +334,13 @@ pub fn refresh(view: &Description, state: &mut State, steps: &Steps) {
         let Some(Computed { expression, .. }) = view.computed.get(*at) else {
             continue;
         };
-        let calculator = Calculator {
+        let evaluator = Evaluator {
             view,
             state,
             steps,
             row: None,
         };
-        let result = calculator.single(expression);
+        let result = evaluator.single(expression);
         if let Some(place) = state.computed.get_mut(*at) {
             *place = result;
         }

@@ -5,7 +5,7 @@ use core::cell::Cell;
 use evolos_views::description::{Description, Expression, Single, Start, Statement, Target};
 
 use crate::{
-    calculate::{Calculator, Steps, fields_of, refresh},
+    calculate::{Evaluator, Steps, fields_of, refresh},
     single::{self, blank},
 };
 
@@ -182,21 +182,21 @@ impl State {
                     then,
                     otherwise,
                 } => {
-                    let is_true = self.calculator(view, place, steps).is_true(condition);
+                    let is_true = self.evaluator(view, place, steps).is_true(condition);
                     let chosen = if is_true { then } else { otherwise };
                     if !self.run(view, chosen, place, steps) {
                         return false;
                     }
                 }
                 Statement::Set(target, new) => {
-                    let new = self.calculator(view, place, steps).single(new);
+                    let new = self.evaluator(view, place, steps).single(new);
                     self.set(view, *target, place, new);
                 }
                 Statement::Push { list, fields } => {
                     let blanks = fields_of(view, *list).iter();
                     let mut row: Vec<Single> = blanks.map(|field| field.blank.clone()).collect();
-                    let calculator = self.calculator(view, place, steps);
-                    fill(&calculator, *list, fields, &mut row);
+                    let evaluator = self.evaluator(view, place, steps);
+                    fill(&evaluator, *list, fields, &mut row);
                     let count: usize = (0..self.values.len()).map(|at| self.rows(at).len()).sum();
                     if count < MOST_ROWS && self.has_room(&row) {
                         let row = self.row(row);
@@ -216,10 +216,10 @@ impl State {
                     }
                 }
                 Statement::Remove { list, condition } => {
-                    let calculator = self.calculator(view, place, steps);
+                    let evaluator = self.evaluator(view, place, steps);
                     let rows = self.rows(*list).iter();
                     let removed: Vec<u32> = rows
-                        .filter(|row| calculator.in_row(&row.fields).is_true(condition))
+                        .filter(|row| evaluator.in_row(&row.fields).is_true(condition))
                         .map(|row| row.key)
                         .collect();
                     // Half of an answer must not decide what is lost.
@@ -228,11 +228,11 @@ impl State {
                     }
                 }
                 Statement::SetAll { list, fields } => {
-                    let calculator = self.calculator(view, place, steps);
+                    let evaluator = self.evaluator(view, place, steps);
                     let mut new: Vec<Vec<Single>> = Vec::new();
                     for row in self.rows(*list) {
                         let mut changed = row.fields.clone();
-                        fill(&calculator.in_row(&row.fields), *list, fields, &mut changed);
+                        fill(&evaluator.in_row(&row.fields), *list, fields, &mut changed);
                         new.push(changed);
                     }
                     if !steps.are_left() || !self.has_room(&new.concat()) {
@@ -248,13 +248,13 @@ impl State {
         true
     }
 
-    fn calculator<'a>(
+    fn evaluator<'a>(
         &'a self,
         view: &'a Description,
         place: Option<Place>,
         steps: &'a Steps,
-    ) -> Calculator<'a> {
-        Calculator {
+    ) -> Evaluator<'a> {
+        Evaluator {
             view,
             state: self,
             steps,
@@ -263,11 +263,11 @@ impl State {
     }
 }
 
-fn fill(calculator: &Calculator, list: usize, fields: &[(usize, Expression)], row: &mut [Single]) {
+fn fill(evaluator: &Evaluator, list: usize, fields: &[(usize, Expression)], row: &mut [Single]) {
     for (field, expression) in fields {
-        let began = fields_of(calculator.view, list).get(*field);
+        let began = fields_of(evaluator.view, list).get(*field);
         if let (Some(began), Some(place)) = (began, row.get_mut(*field)) {
-            *place = like(&began.blank, calculator.single(expression));
+            *place = like(&began.blank, evaluator.single(expression));
         }
     }
 }

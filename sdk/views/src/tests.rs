@@ -354,6 +354,7 @@ fn mistakes_are_named() {
         (&button("a = 'x' * 2"), "cannot calculate with a text"),
         (&button("a = 2 - 'x'"), "cannot calculate with a text"),
         (&button("a = eval(word)"), "no function `eval`"),
+        (&button("a = if (on) { 1 }"), "CONDITION ? A : B"),
         (&button("a = round()"), "wrong number of arguments"),
         (&button("a = count(b)"), "needs a list first"),
         (&button("a = 1 @ 2"), "`@` does not belong"),

@@ -55,6 +55,12 @@ impl Library {
         offers.find(|offer| offer.state == ModelState::Running)
     }
 
+    /// The one that came with EvolOS, if it can take over.
+    pub fn included(&self) -> Option<(usize, &ModelOffer)> {
+        let mut offers = self.offers.iter().enumerate();
+        offers.find(|(_, offer)| offer.is_included && offer.state == ModelState::OnStick)
+    }
+
     /// The one that takes over with the next start.
     pub fn next(&self) -> Option<&ModelOffer> {
         let mut offers = self.offers.iter();
@@ -88,6 +94,12 @@ impl Library {
     }
 }
 
+/// Whether the file is on the stick although the model did not start.
+pub fn is_unusable(state: ModelState) -> bool {
+    use LibraryProblem::{Damaged, Memory};
+    matches!(state, ModelState::Failed(Memory | Damaged))
+}
+
 /// What went wrong, and what a person can do.
 pub fn explain(problem: LibraryProblem, offer: &ModelOffer) -> (&'static str, String) {
     let ModelOffer { source, bytes, .. } = offer;
@@ -111,6 +123,15 @@ pub fn explain(problem: LibraryProblem, offer: &ModelOffer) -> (&'static str, St
             "The stick does not take the model",
             "It may be write protected or damaged. Restart this PC, then try again.".into(),
         ),
+        LibraryProblem::Memory => (
+            "It did not fit into the memory",
+            "The model that came with EvolOS answers instead.".into(),
+        ),
+        LibraryProblem::Damaged => (
+            "The stick does not give it back",
+            "The model that came with EvolOS answers instead. Remove this one, then load it again."
+                .into(),
+        ),
     }
 }
 
@@ -129,6 +150,7 @@ pub(crate) mod tests {
             bytes,
             memory_mib,
             state,
+            is_included: id == "usual",
         }
     }
 

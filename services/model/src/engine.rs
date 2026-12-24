@@ -251,6 +251,7 @@ mod tests {
         use evolos_actions::{Answer, Call, Layout, RemoteComputer};
         use evolos_chat::wish;
         use evolos_protocol::{Address, Addressing, NetworkCard, NetworkStage, NetworkState};
+        use evolos_setup::Setup;
         let mut model = real_model();
         let no_cable = NetworkState {
             stage: NetworkStage::NoCable,
@@ -287,7 +288,9 @@ mod tests {
         let mut check =
             |state: &NetworkState, question: &str, good: &dyn Fn(Answer, &str) -> bool| {
                 model.reset();
-                let context = wish::context(question, Some(state), Layout::Us).unwrap_or_default();
+                let mut setup = Setup::default();
+                setup.network = Some(state.clone());
+                let context = wish::context(question, &setup).unwrap_or_default();
                 let text = ask(&mut model, &(context + question));
                 let answer = wish::read(&text, question, Some(state), Layout::Us);
                 all += 1;

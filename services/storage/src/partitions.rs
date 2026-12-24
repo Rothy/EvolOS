@@ -26,30 +26,87 @@ const GIGA: u64 = 1000 * MEGA;
 const TEN_GIGA: u64 = 10 * GIGA;
 const TERA: u64 = 1000 * GIGA;
 
-struct Partition {
-    kind: &'static str,
-    blocks: u64,
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Efi,
+    WindowsReserved,
+    WindowsRecovery,
+    Data,
+    Fat32,
+    Linux,
+    LinuxSwap,
+    Other,
+}
+
+impl Kind {
+    fn name(self) -> &'static str {
+        match self {
+            Kind::Efi => "EFI",
+            Kind::WindowsReserved => "Windows reserved",
+            Kind::WindowsRecovery => "Windows recovery",
+            Kind::Data => "data",
+            Kind::Fat32 => "FAT32",
+            Kind::Linux => "Linux",
+            Kind::LinuxSwap => "Linux swap",
+            Kind::Other => "other",
+        }
+    }
+}
+
+pub struct Partition {
+    pub kind: Kind,
+    /// An old PC starts from it.
+    pub is_active: bool,
+    pub start: u64,
+    pub blocks: u64,
+}
+
+pub enum Table {
+    None,
+    Mbr,
+    /// With the blocks that hold its two headers.
+    Gpt([u64; 2]),
+}
+
+pub struct Layout {
+    pub table: Table,
+    pub partitions: Vec<Partition>,
 }
 
 /// `None` if the disk cannot be read.
-pub fn describe(disk: &mut impl Disk, blocks: u64) -> Option<String> {
+pub fn read(disk: &mut impl Disk, blocks: u64) -> Option<Layout> {
     let first = disk.read(0)?;
-    let (table, partitions) = match gpt(disk, blocks)? {
-        Some(partitions) => ("GPT", partitions),
-        None => match mbr(&first, blocks) {
-            Some(partitions) => ("MBR", partitions),
-            None => return Some(format!("{}, no partition table", size(blocks))),
+    if let Some(layout) = gpt(disk, blocks)? {
+        return Some(layout);
+    }
+    Some(match mbr(&first, blocks) {
+        Some(partitions) => Layout {
+            table: Table::Mbr,
+            partitions,
         },
+        None => Layout {
+            table: Table::None,
+            partitions: Vec::new(),
+        },
+    })
+}
+
+pub fn describe(layout: &Layout, blocks: u64) -> String {
+    let Layout { table, partitions } = layout;
+    let table = match table {
+        Table::None => return format!("{}, no partition table", size(blocks)),
+        Table::Mbr => "MBR",
+        Table::Gpt(_) => "GPT",
     };
     let mut parts = Vec::from([size(blocks), table.to_string()]);
     let shown = partitions.iter().take(MOST_SHOWN);
-    parts.extend(shown.map(|partition| format!("{} {}", partition.kind, size(partition.blocks))));
+    parts.extend(shown.map(|it| format!("{} {}", it.kind.name(), size(it.blocks))));
     match partitions.len() {
         0 => parts.push("no partitions".into()),
         count if count > MOST_SHOWN => parts.push(format!("{} more", count - MOST_SHOWN)),
         _ => {}
     }
-    Some(parts.join(", "))
+    parts.join(", ")
 }
 
 /// With decimal units, like the makers of disks.
@@ -69,14 +126,14 @@ pub fn size(blocks: u64) -> String {
 }
 
 /// The outer `None` means that the disk cannot be read.
-fn gpt(disk: &mut impl Disk, blocks: u64) -> Option<Option<Vec<Partition>>> {
+fn gpt(disk: &mut impl Disk, blocks: u64) -> Option<Option<Layout>> {
     // On disks with blocks of 4096 bytes everything counts in those.
     for scale in [1, 8] {
         if scale >= blocks {
             break;
         }
         let header = disk.read(scale)?;
-        let Some((table, count, bytes)) = gpt_header(&header) else {
+        let Some((table, count, bytes)) = gpt_header(&header, 1) else {
             continue;
         };
         let mut partitions = Vec::new();
@@ -97,13 +154,17 @@ fn gpt(disk: &mut impl Disk, blocks: u64) -> Option<Option<Vec<Partition>>> {
                 .map(|(_, data)| &data[place as usize % BLOCK..]);
             partitions.extend(entry.and_then(|entry| gpt_entry(entry, scale, blocks)));
         }
-        return Some(Some(partitions));
+        let other = longer(&header, 32)?.saturating_mul(scale);
+        return Some(Some(Layout {
+            table: Table::Gpt([scale, other]),
+            partitions,
+        }));
     }
     Some(None)
 }
 
 /// Where the table is, how many entries it has and how long they are.
-fn gpt_header(header: &[u8]) -> Option<(u64, u32, u32)> {
+pub fn gpt_header(header: &[u8], own_place: u64) -> Option<(u64, u32, u32)> {
     let bytes = long(header, 12)? as usize;
     if !header.starts_with(b"EFI PART") || !(HEADER_BYTES..=BLOCK).contains(&bytes) {
         return None;
@@ -112,7 +173,7 @@ fn gpt_header(header: &[u8]) -> Option<(u64, u32, u32)> {
     let sum = checksum(&[&header[..16], &[0; 4], &header[20..bytes]]);
     let entry_bytes = long(header, 84)?;
     let is_good = sum == long(header, 16)?
-        && longer(header, 24)? == 1
+        && longer(header, 24)? == own_place
         && entry_bytes >= FEWEST_ENTRY_BYTES
         && entry_bytes.is_power_of_two();
     let count = long(header, 80)?.min(MOST_ENTRIES);
@@ -128,20 +189,27 @@ fn gpt_entry(entry: &[u8], scale: u64, blocks: u64) -> Option<Partition> {
     );
     let kind = match kind {
         (0, 0, 0, 0) => return None,
-        (0xC12A_7328, 0xF81F, 0x11D2, 0xBA4B_00A0_C93E_C93B) => "EFI",
-        (0xE3C9_E316, 0x0B5C, 0x4DB8, 0x817D_F92D_F002_15AE) => "Windows reserved",
-        (0xEBD0_A0A2, 0xB9E5, 0x4433, 0x87C0_68B6_B726_99C7) => "data",
-        (0xDE94_BBA4, 0x06D1, 0x4D40, 0xA16A_BFD5_0179_D6AC) => "Windows recovery",
+        (0xC12A_7328, 0xF81F, 0x11D2, 0xBA4B_00A0_C93E_C93B) => Kind::Efi,
+        (0xE3C9_E316, 0x0B5C, 0x4DB8, 0x817D_F92D_F002_15AE) => Kind::WindowsReserved,
+        (0xEBD0_A0A2, 0xB9E5, 0x4433, 0x87C0_68B6_B726_99C7) => Kind::Data,
+        (0xDE94_BBA4, 0x06D1, 0x4D40, 0xA16A_BFD5_0179_D6AC) => Kind::WindowsRecovery,
         (0x0FC6_3DAF, 0x8483, 0x4772, 0x8E79_3D69_D847_7DE4)
-        | (0x4F68_BCE3, 0xE8CD, 0x4DB1, 0x96E7_FBCA_F984_B709) => "Linux",
-        (0x0657_FD6D, 0xA4AB, 0x43C4, 0x84E5_0933_C84B_4F4F) => "Linux swap",
-        _ => "other",
+        | (0x4F68_BCE3, 0xE8CD, 0x4DB1, 0x96E7_FBCA_F984_B709)
+        // LVM, LUKS, RAID and the home folders
+        | (0xE6D6_D379, 0xF507, 0x44C2, 0xA23C_238F_2A3D_F928)
+        | (0xCA7D_7CCB, 0x63ED, 0x4C53, 0x861C_1742_5360_59CC)
+        | (0xA19D_880F, 0x05FC, 0x4D3B, 0xA006_743F_0F84_911E)
+        | (0x933A_C7E1, 0x2EB4, 0x4F13, 0xB844_0E14_E2AE_F915) => Kind::Linux,
+        (0x0657_FD6D, 0xA4AB, 0x43C4, 0x84E5_0933_C84B_4F4F) => Kind::LinuxSwap,
+        _ => Kind::Other,
     };
     let (first, last) = (longer(entry, 32)?, longer(entry, 40)?);
     let end = last.checked_add(1)?.checked_mul(scale)?;
     let start = first.checked_mul(scale)?;
     (start < end && end <= blocks).then(|| Partition {
         kind,
+        is_active: false,
+        start,
         blocks: end - start,
     })
 }
@@ -161,16 +229,19 @@ fn mbr(first: &[u8], blocks: u64) -> Option<Vec<Partition>> {
             0x00 => continue,
             // It protects a GPT, which is damaged if this is reached.
             0xEE => return None,
-            0x07 => "data",
-            0x0B | 0x0C => "FAT32",
-            0x27 => "Windows recovery",
-            0x82 => "Linux swap",
-            0x83 => "Linux",
-            0xEF => "EFI",
-            _ => "other",
+            0x07 => Kind::Data,
+            0x0B | 0x0C => Kind::Fat32,
+            0x27 => Kind::WindowsRecovery,
+            0x82 => Kind::LinuxSwap,
+            // Also LVM, LUKS and RAID
+            0x83 | 0x8E | 0xE8 | 0xFD => Kind::Linux,
+            0xEF => Kind::Efi,
+            _ => Kind::Other,
         };
         partitions.push(Partition {
             kind,
+            is_active: entry[0] != 0,
+            start,
             blocks: count,
         });
     }
@@ -188,12 +259,12 @@ pub(crate) mod tests {
     use crate::fat::tests::Stick;
     use alloc::vec;
 
-    const BLOCKS: u64 = 488_397_168;
-    const EFI: [u8; 16] = *b"\x28\x73\x2A\xC1\x1F\xF8\xD2\x11\xBA\x4B\x00\xA0\xC9\x3E\xC9\x3B";
-    const DATA: [u8; 16] = *b"\xA2\xA0\xD0\xEB\xE5\xB9\x33\x44\x87\xC0\x68\xB6\xB7\x26\x99\xC7";
+    pub const BLOCKS: u64 = 488_397_168;
+    pub const EFI: [u8; 16] = *b"\x28\x73\x2A\xC1\x1F\xF8\xD2\x11\xBA\x4B\x00\xA0\xC9\x3E\xC9\x3B";
+    pub const DATA: [u8; 16] = *b"\xA2\xA0\xD0\xEB\xE5\xB9\x33\x44\x87\xC0\x68\xB6\xB7\x26\x99\xC7";
 
     /// Header and entries, for blocks that are `scale` times as long.
-    fn with_gpt(scale: u64, entry_bytes: usize, entries: &[([u8; 16], u64, u64)]) -> Stick {
+    pub fn with_gpt(scale: u64, entry_bytes: usize, entries: &[([u8; 16], u64, u64)]) -> Stick {
         let mut header = vec![0; BLOCK];
         let mut put = |place: usize, bytes: &[u8]| {
             header[place..place + bytes.len()].copy_from_slice(bytes);
@@ -220,7 +291,7 @@ pub(crate) mod tests {
         stick
     }
 
-    fn signed(mut header: Vec<u8>) -> Vec<u8> {
+    pub fn signed(mut header: Vec<u8>) -> Vec<u8> {
         header[16..20].fill(0);
         let sum = checksum(&[&header[..92]]);
         header[16..20].copy_from_slice(&sum.to_le_bytes());
@@ -242,7 +313,7 @@ pub(crate) mod tests {
     }
 
     fn about(mut stick: Stick, blocks: u64) -> String {
-        let text = describe(&mut stick, blocks).unwrap();
+        let text = describe(&read(&mut stick, blocks).unwrap(), blocks);
         assert_eq!(stick.writes, 0);
         text
     }
@@ -361,7 +432,7 @@ pub(crate) mod tests {
         for reads in 0..34 {
             let mut stick = with_gpt(1, 128, &[]);
             stick.fails_after = Some(reads);
-            assert_eq!(describe(&mut stick, BLOCKS), None, "{reads}");
+            assert!(read(&mut stick, BLOCKS).is_none(), "{reads}");
         }
     }
 }

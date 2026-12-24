@@ -20,7 +20,7 @@ use crate::{
     Action, Effect, Field, Section,
     clock::Clock,
     disks, keyboard,
-    library::Library,
+    library::{Library, is_unusable},
     models::Models,
     network::{self, Probe},
     settings::{Setting, Settings},
@@ -393,6 +393,7 @@ impl Setup {
 
     pub(crate) fn can_load(&self, offer: &ModelOffer) -> bool {
         matches!(offer.state, ModelState::Offered | ModelState::Failed(_))
+            && !is_unusable(offer.state)
             && self.has_memory(offer)
             && self.is_online()
             && self.library.has_room(offer)
@@ -718,6 +719,7 @@ mod tests {
         setup: Setup,
         fonts: Fonts,
         size: (i32, i32),
+        has_model: bool,
     }
 
     impl Screen {
@@ -728,6 +730,7 @@ mod tests {
                 setup,
                 fonts: Fonts::new(),
                 size: (1024, 768),
+                has_model: true,
             };
             screen.draw();
             screen
@@ -755,7 +758,10 @@ mod tests {
         fn draw(&mut self) {
             let known = Known {
                 cells: &[],
-                model: OwnModel::Runs("Usual"),
+                model: match self.has_model {
+                    true => OwnModel::Runs("Usual"),
+                    false => OwnModel::Missing,
+                },
                 has_keyboard: true,
             };
             self.setup.view(&mut self.fonts, self.size, &known);
@@ -1004,6 +1010,50 @@ mod tests {
             LibraryRequest::Remove { id: id() },
         ];
         assert_eq!(screen.caused(), expected.map(Effect::Library));
+    }
+
+    #[test]
+    fn only_what_a_person_loaded_can_be_removed() {
+        let mut screen = Screen::full();
+        screen.open(Section::Model);
+        let change = |screen: &mut Screen, id: &str, state| {
+            let id = id.into();
+            screen.setup.library(LibraryEvent::State { id, state });
+        };
+        change(&mut screen, "usual", ModelState::OnStick);
+        screen.click(Action::Show(1));
+        assert!(screen.is_shown(Action::Next(1)));
+        assert!(!screen.is_shown(Action::Remove(1)), "it came with EvolOS");
+
+        screen.click(Action::Show(2));
+        for problem in [LibraryProblem::Memory, LibraryProblem::Damaged] {
+            change(&mut screen, "large", ModelState::Failed(problem));
+            assert!(!screen.is_shown(Action::Load(2)), "it is there already");
+            screen.setup.act(Action::Load(2));
+            assert_eq!(screen.setup.question, None);
+            screen.click(Action::Remove(2));
+        }
+        let remove = || Effect::Library(LibraryRequest::Remove { id: "large".into() });
+        assert_eq!(screen.caused(), [remove(), remove()]);
+    }
+
+    #[test]
+    fn the_included_model_replaces_one_that_does_not_run() {
+        let mut screen = Screen::full();
+        screen.open(Section::Model);
+        for (id, state) in [
+            ("usual", ModelState::OnStick),
+            ("large", ModelState::Running),
+        ] {
+            let id = id.into();
+            screen.setup.library(LibraryEvent::State { id, state });
+        }
+        assert!(!screen.is_shown(Action::Next(1)), "the large one answers");
+        screen.has_model = false;
+        screen.click(Action::Next(1));
+        let id = "usual".into();
+        let expected = Effect::Library(LibraryRequest::Use { id });
+        assert_eq!(screen.caused(), [expected]);
     }
 
     #[test]

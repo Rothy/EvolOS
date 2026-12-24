@@ -6,7 +6,7 @@ use alloc::{
     vec::Vec,
 };
 use evolos_cell::api::PAGE;
-use evolos_protocol::{Computer, SavedFiles, Screen};
+use evolos_protocol::{Computer, RunningModel, SavedFiles, Screen, StartProblem, is_offer_id};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct BootInfo {
@@ -20,6 +20,7 @@ pub struct BootInfo {
     /// Files that could not be loaded, with the reason.
     pub missing: Vec<(String, String)>,
     pub saved_files: Option<SavedFiles>,
+    pub running_model: RunningModel,
     /// When the PC started, in seconds since 1970.
     pub date: Option<u64>,
 }
@@ -53,6 +54,9 @@ impl BootInfo {
                 }
                 "date" => info.date = seconds(value),
                 "saved" => info.saved_files = saved_files(value),
+                "running" if is_offer_id(value) => info.running_model.id = Some(value.to_string()),
+                "refused" => info.running_model.problem = start_problem(value),
+                "included" => included(value, &mut info.running_model),
                 _ => {}
             }
         }
@@ -84,6 +88,32 @@ fn saved_files(value: &str) -> Option<SavedFiles> {
         id: id.to_be_bytes(),
         start: start.parse().ok()?,
     })
+}
+
+fn start_problem(value: &str) -> Option<(String, StartProblem)> {
+    let (reason, id) = value.split_once(' ')?;
+    let problem = reason_of(reason)?;
+    is_offer_id(id).then(|| (id.to_string(), problem))
+}
+
+fn reason_of(word: &str) -> Option<StartProblem> {
+    match word {
+        "missing" => Some(StartProblem::Missing),
+        "memory" => Some(StartProblem::Memory),
+        "unreadable" => Some(StartProblem::Unreadable),
+        _ => None,
+    }
+}
+
+/// The model that came with EvolOS has no id here.
+fn included(state: &str, model: &mut RunningModel) {
+    model.has_included = true;
+    if state == "runs" {
+        model.id = Some(String::new());
+    } else if let Some(problem) = reason_of(state) {
+        // What hinders the chosen one is more important.
+        model.problem.get_or_insert((String::new(), problem));
+    }
 }
 
 /// Seconds from the start of 1970 to a date and a time.
@@ -159,6 +189,55 @@ mod tests {
             "saved 0102030405060708090a0b0c0d0e0f10",
         ] {
             assert_eq!(read(broken), None);
+        }
+    }
+
+    #[test]
+    fn the_running_model_is_understood() {
+        let read = |line: &str| BootInfo::read(line).running_model;
+        assert_eq!(
+            read("running a-1.5"),
+            RunningModel {
+                id: Some("a-1.5".into()),
+                problem: None,
+                has_included: false,
+            }
+        );
+        for (reason, problem) in [
+            ("missing", StartProblem::Missing),
+            ("memory", StartProblem::Memory),
+            ("unreadable", StartProblem::Unreadable),
+        ] {
+            assert_eq!(
+                read(&format!("refused {reason} a-1.5")),
+                RunningModel {
+                    id: None,
+                    problem: Some(("a-1.5".into(), problem)),
+                    has_included: false,
+                }
+            );
+        }
+        let both = read("refused memory a-1.5\nincluded runs");
+        assert_eq!((both.id.as_deref(), both.has_included), (Some(""), true));
+        assert_eq!(both.problem, Some(("a-1.5".into(), StartProblem::Memory)));
+        let waits = read("running a-1.5\nincluded waits");
+        assert_eq!((&*waits.id.unwrap(), waits.has_included), ("a-1.5", true));
+        let fails = read("included memory");
+        assert_eq!((fails.id, fails.has_included), (None, true));
+        assert_eq!(fails.problem, Some(("".into(), StartProblem::Memory)));
+        let both = read("refused missing a-1.5\nincluded unreadable");
+        assert_eq!(both.problem, Some(("a-1.5".into(), StartProblem::Missing)));
+        for broken in [
+            "",
+            "running",
+            "running a b",
+            "running ../a",
+            "refused memory",
+            "refused memory ",
+            "refused memory a b",
+            "refused other a",
+        ] {
+            assert_eq!(read(broken), RunningModel::default(), "{broken}");
         }
     }
 

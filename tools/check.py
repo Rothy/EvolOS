@@ -10,7 +10,7 @@ from build import CELL_TARGET, CELLS, KERNEL_TARGET, MODEL, ROOT, find_cargo, ho
 
 HOST = ("actions", "cell", "protocol", "saved", "zones", "setup", "kernel", "api", "elements", *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
-QEMU_TESTS = ("probe_test.py", "boot_test.py")
+SCRIPTS = ("fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py")
 
 
 def packages(names: tuple[str, ...]) -> list[str]:
@@ -39,8 +39,8 @@ def main() -> None:
         cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored")
     else:
         print("Without models/MODEL.GGU the real model is not tested.", flush=True)
-    for test in QEMU_TESTS:
-        subprocess.run([sys.executable, str(ROOT / "tests" / "qemu" / test)], check=True)
+    for script in SCRIPTS:
+        subprocess.run([sys.executable, str(ROOT / "tests" / script)], check=True)
 
 
 if __name__ == "__main__":

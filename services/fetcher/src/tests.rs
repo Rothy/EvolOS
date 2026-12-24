@@ -59,7 +59,7 @@ struct World {
 
 impl World {
     fn new(answers: &[&[u8]]) -> World {
-        let mut world = World::with(Fetcher::new(roots(), true), answers);
+        let mut world = World::with(Fetcher::new(roots(), true, 1), answers);
         world.input(Input::Date(DATE));
         world.input(Input::NetworkConnected);
         world
@@ -212,6 +212,50 @@ fn a_file_arrives_unchanged() {
     }
 }
 
+fn get_rest(world: &mut World, id: u32, start: u64) {
+    let address = ADDRESS.into();
+    let request = FetchRequest::GetRest { id, address, start };
+    world.input(Input::Program(request));
+}
+
+const REST: &[u8] =
+    b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 2-4/5\r\n\r\nllo";
+
+#[test]
+fn an_interrupted_file_goes_on() {
+    let mut world = World::new(&[MOVED, REST]);
+    get_rest(&mut world, 1, 2);
+    assert_eq!(world.file(1).as_deref(), Some(&b"llo"[..]));
+    for request in &world.requests {
+        assert!(request.contains("\r\nRange: bytes=2-\r\n"), "{request}");
+    }
+    let mut world = World::new(&[&found(b"hello")]);
+    get_rest(&mut world, 1, 0);
+    assert_eq!(world.file(1).as_deref(), Some(&b"hello"[..]));
+    assert!(!world.requests[0].contains("Range"));
+}
+
+#[test]
+fn another_part_than_asked_for_is_refused() {
+    for (start, answer) in [(1, REST), (0, REST), (2, &found(b"hello"))] {
+        let mut world = World::new(&[answer]);
+        get_rest(&mut world, 1, start);
+        assert_eq!(world.failed(), Some(FetchProblem::Broken), "{start}");
+    }
+}
+
+#[test]
+fn several_fetchers_can_share_a_network() {
+    let open = |series| {
+        let mut world = World::with(Fetcher::new(roots(), true, series), &[]);
+        world.input(Input::Date(DATE));
+        world.input(Input::NetworkConnected);
+        world.get(1, ADDRESS);
+        world.connection.unwrap().0
+    };
+    assert_ne!(open(1), open(2));
+}
+
 #[test]
 fn a_file_can_be_somewhere_else() {
     let mut world = World::new(&[MOVED, &found(b"hello")]);
@@ -234,7 +278,7 @@ fn a_file_that_is_always_somewhere_else_is_given_up() {
 
 #[test]
 fn only_a_server_that_proves_its_name_is_asked() {
-    let mut stranger = World::with(Fetcher::new(RootCertStore::empty(), true), &[MOVED]);
+    let mut stranger = World::with(Fetcher::new(RootCertStore::empty(), true, 1), &[MOVED]);
     stranger.input(Input::Date(DATE));
     stranger.input(Input::NetworkConnected);
     stranger.get(1, ADDRESS);
@@ -247,6 +291,7 @@ fn only_a_server_that_proves_its_name_is_asked() {
                 roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
             },
             true,
+            1,
         ),
         &[MOVED],
     );
@@ -270,7 +315,7 @@ fn a_wrong_clock_is_named() {
         assert_eq!(world.failed(), Some(FetchProblem::Date), "{date}");
         assert!(world.requests.is_empty());
     }
-    let mut world = World::with(Fetcher::new(roots(), true), &[]);
+    let mut world = World::with(Fetcher::new(roots(), true, 1), &[]);
     world.input(Input::NetworkConnected);
     world.get(1, ADDRESS);
     assert_eq!(world.failed(), Some(FetchProblem::Date));
@@ -279,7 +324,7 @@ fn a_wrong_clock_is_named() {
 
 #[test]
 fn nothing_is_sent_without_secure_random_numbers() {
-    let mut world = World::with(Fetcher::new(roots(), false), &[]);
+    let mut world = World::with(Fetcher::new(roots(), false, 1), &[]);
     world.input(Input::Date(DATE));
     world.input(Input::NetworkConnected);
     world.get(1, ADDRESS);
@@ -289,7 +334,7 @@ fn nothing_is_sent_without_secure_random_numbers() {
 
 #[test]
 fn without_a_network_nothing_is_reachable() {
-    let mut world = World::with(Fetcher::new(roots(), true), &[]);
+    let mut world = World::with(Fetcher::new(roots(), true, 1), &[]);
     world.input(Input::Date(DATE));
     world.get(1, ADDRESS);
     assert_eq!(world.failed(), Some(FetchProblem::Unreachable));

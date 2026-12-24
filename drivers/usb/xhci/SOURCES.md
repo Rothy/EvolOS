@@ -16,6 +16,7 @@ No code from Linux was used.
 | --- | --- | --- |
 | Offsets and bits of the registers in `controller.rs` | xHCI, 5.3 to 5.6 | FreeBSD `xhcireg.h` |
 | Types and results of the entries in a ring | xHCI, 6.4.5 and 6.4.6 | FreeBSD `xhci.h` |
+| Size and place of the data of a disk | xHCI, 6.4.1 | FreeBSD `xhci.h`, `XHCI_TD_PAYLOAD_MAX` |
 | `take_over` | xHCI, 7.1 and 7.2 | FreeBSD `xhcireg.h` |
 | Lists for slots and endpoints, `interval` | xHCI, 6.2 | |
 | Reset and warm reset of a port | xHCI, 4.19.5 and 5.4.8 | FreeBSD `xhcireg.h` |

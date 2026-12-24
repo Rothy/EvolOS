@@ -35,19 +35,27 @@ impl Place {
         })
     }
 
-    pub fn request(&self) -> String {
+    /// Asks for the file without its first `start` bytes.
+    pub fn request(&self, start: u64) -> String {
         let Place { server, path } = self;
+        let range = match start {
+            0 => String::new(),
+            _ => format!("Range: bytes={start}-\r\n"),
+        };
         format!(
             "GET {path} HTTP/1.1\r\nHost: {server}\r\nUser-Agent: EvolOS\r\n\
-             Accept-Encoding: identity\r\nConnection: close\r\n\r\n"
+             Accept-Encoding: identity\r\n{range}Connection: close\r\n\r\n"
         )
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Head {
-    /// A file of this size follows.
-    File(usize),
+    /// So many bytes follow, from this place in the file to its end.
+    File {
+        start: u64,
+        size: usize,
+    },
     /// It is somewhere else.
     Moved(Place),
     Refused(u16),
@@ -84,7 +92,7 @@ pub fn head(answer: &[u8]) -> Result<Option<(Head, usize)>, Malformed> {
         }
     };
     let head = match status {
-        200 => {
+        200 | 206 => {
             let is_packed = field("content-encoding")?
                 .is_some_and(|encoding| !encoding.eq_ignore_ascii_case("identity"));
             if is_packed || field("transfer-encoding")?.is_some() {
@@ -94,7 +102,13 @@ pub fn head(answer: &[u8]) -> Result<Option<(Head, usize)>, Malformed> {
             if !size.bytes().all(|digit| digit.is_ascii_digit()) {
                 return Err(Malformed);
             }
-            Head::File(size.parse().map_err(|_| Malformed)?)
+            let size = size.parse().map_err(|_| Malformed)?;
+            let start = match field("content-range")? {
+                None if status == 200 => 0,
+                Some(range) if status == 206 => rest(range, size).ok_or(Malformed)?,
+                _ => return Err(Malformed),
+            };
+            Head::File { start, size }
         }
         301 | 302 | 303 | 307 | 308 => {
             let place = field("location")?.and_then(Place::parse);
@@ -103,6 +117,19 @@ pub fn head(answer: &[u8]) -> Result<Option<(Head, usize)>, Malformed> {
         other => Head::Refused(other),
     };
     Ok(Some((head, end + END.len())))
+}
+
+/// Where the last `size` bytes of a file begin, from "bytes 5-9/10".
+fn rest(range: &str, size: usize) -> Option<u64> {
+    let (range, whole) = range.strip_prefix("bytes ")?.split_once('/')?;
+    let (start, last) = range.split_once('-')?;
+    let number = |text: &str| {
+        let is_number = text.bytes().all(|digit| digit.is_ascii_digit());
+        is_number.then(|| text.parse::<u64>().ok()).flatten()
+    };
+    let (start, last, whole) = (number(start)?, number(last)?, number(whole)?);
+    let is_rest = last.checked_add(1)? == whole && start.checked_add(size as u64)? == whole;
+    is_rest.then_some(start)
 }
 
 fn status(line: &str) -> Option<u16> {
@@ -144,7 +171,8 @@ mod tests {
     fn the_start_of_an_answer_says_what_follows() {
         let answer = b"HTTP/1.1 200 OK\r\ncontent-LENGTH: 5\r\nX: y\r\n\r\nhello";
         let (found, start) = head(answer).unwrap().unwrap();
-        assert_eq!((found, &answer[start..]), (Head::File(5), &b"hello"[..]));
+        assert_eq!(&answer[start..], b"hello");
+        assert_eq!(found, Head::File { start: 0, size: 5 });
         for end in 0..start {
             assert_eq!(head(&answer[..end]), Ok(None));
         }
@@ -156,6 +184,26 @@ mod tests {
     }
 
     #[test]
+    fn only_the_end_of_a_file_is_a_rest() {
+        assert_eq!(rest("bytes 5-9/10", 5), Some(5));
+        assert_eq!(rest("bytes 0-9/10", 10), Some(0));
+        for (range, size) in [
+            ("bytes 5-8/10", 4),
+            ("bytes 5-9/10", 4),
+            ("bytes 5-9/*", 5),
+            ("bytes */10", 5),
+            ("bytes +5-9/10", 5),
+            ("bytes -9/10", 10),
+            ("bytes 9-5/10", 5),
+            ("items 5-9/10", 5),
+            ("bytes 0-18446744073709551615/0", 0),
+            ("", 0),
+        ] {
+            assert_eq!(rest(range, size), None, "{range}");
+        }
+    }
+
+    #[test]
     fn a_strange_answer_is_refused() {
         for bad in [
             "HTTP/1.1 200 OK\r\n\r\n",
@@ -164,6 +212,9 @@ mod tests {
             "HTTP/1.1 200 OK\r\nContent-Length: 99999999999999999999999\r\n\r\n",
             "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n",
             "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Encoding: gzip\r\n\r\n",
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\n\r\n",
+            "HTTP/1.1 206 Partial Content\r\nContent-Length: 5\r\nContent-Range: bytes 0-4/9\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Range: bytes 5-9/10\r\n\r\n",
             "HTTP/1.1 302 Found\r\nLocation: http://a.b/c\r\n\r\n",
             "HTTP/1.1 302 Found\r\n\r\n",
             "HTTP/1.1 200 OK\r\nnothing\r\n\r\n",

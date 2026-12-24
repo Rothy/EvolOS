@@ -28,6 +28,7 @@ use evolos_protocol::{
     CellInfo, CellState, FromManager, Link, MAX_CARDS, NetworkCard, ROUND, ToManager, VERSION,
     parts,
 };
+use evolos_saved::CHOSEN_MODULE;
 
 evolos_cell::main!(main, heap: 1 << 20);
 
@@ -338,7 +339,7 @@ impl Manager {
                 self.give(index, FromManager::Dma, authority, Rights::MANAGE)
             }
             Grant::ModelFile => {
-                let mut files = MODEL_FILES.iter();
+                let mut files = [CHOSEN_MODULE].iter().chain(&MODEL_FILES);
                 match files.find_map(|name| self.modules.get(*name)) {
                     Some(file) => {
                         let file = file.duplicate(Rights::ALL)?;
@@ -362,7 +363,11 @@ impl Manager {
             Grant::NetworkCards => {
                 self.tell(index, FromManager::NetworkCards(self.network_cards.clone()))
             }
-            Grant::SavedFiles => self.tell(index, FromManager::SavedFiles(self.info.saved_files)),
+            Grant::SavedFiles => {
+                self.tell(index, FromManager::SavedFiles(self.info.saved_files))?;
+                let running = self.info.running_model.clone();
+                self.tell(index, FromManager::RunningModel(running))
+            }
             Grant::Overview => {
                 self.tell(index, FromManager::Computer(self.info.computer.clone()))?;
                 (0..CELLS.len())

@@ -20,3 +20,4 @@ nr-token = { path = "../../vendor/nightrun/nr-token", default-features = false }
 
 [dev-dependencies]
 evolos-chat = { path = "../../views/chat" }
+evolos-setup = { path = "../../views/setup" }

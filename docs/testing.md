@@ -23,8 +23,9 @@ The tools find QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other l
 
 1. **Format and lints** for the kernel and the cells.
 2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, NVMe commands, partitions, the network, the time, saving, keyboard layouts, text layout, the conversation and more. With `models/MODEL.GGU` in place, the real model has to answer too.
-3. **Isolation test** in QEMU: `probe_test.py` starts a cell that tries to break out in many ways, with one and with four cores. Only this cell may be harmed.
-4. **Boot test** in QEMU: `boot_test.py` uses EvolOS like a person, with a keyboard, a mouse and a look at the picture on the screen. It chats, crashes cells while they work and switches off. For the network, it plays a [router](../tests/qemu/fake_network.py) that sometimes assigns no address, loses the internet or sends broken frames, a [false GitHub](../tests/qemu/fake_github.py) whose certificate EvolOS has to refuse, [time servers](../tests/qemu/fake_time.py) that do not all tell the truth, and a [computer with a stronger model](../tests/qemu/fake_models.py) that breaks off or disappears. For the settings, it cuts the power, damages the newest copy and pulls out the stick. It also reads the list of the hardware from the stick. With two [NVMe disks](../tests/qemu/fake_disks.py), it checks that EvolOS describes them and that not one byte on them changes. No test reaches your real network.
+3. **Stick test:** `files_test.py` lets `storage` write models into a picture of a stick, cuts the power 40 times and checks with a reader of its own that no other file changed and no room is lost.
+4. **Isolation test** in QEMU: `probe_test.py` starts a cell that tries to break out in many ways, with one and with four cores. Only this cell may be harmed.
+5. **Boot test** in QEMU: `boot_test.py` uses EvolOS like a person, with a keyboard, a mouse and a look at the picture on the screen. It chats, crashes cells while they work and switches off. For the network, it plays a [router](../tests/qemu/fake_network.py) that sometimes assigns no address, loses the internet or sends broken frames, a [false GitHub](../tests/qemu/fake_github.py) whose certificate EvolOS has to refuse, [time servers](../tests/qemu/fake_time.py) that do not all tell the truth, and a [computer with a stronger model](../tests/qemu/fake_models.py) that breaks off or disappears. For the settings, it cuts the power, damages the newest copy and pulls out the stick. It starts with a chosen model, and with the included one if the chosen one is missing or too large. It also reads the list of the hardware from the stick. With two [NVMe disks](../tests/qemu/fake_disks.py), it checks that EvolOS describes them and that not one byte on them changes. No test reaches your real network.
 
 The boot test builds a tiny model whose answers are known in advance. If it fails, the last picture is in `target/boot-test-failed.png`.
 
@@ -43,5 +44,6 @@ To see the window without starting EvolOS, for example while working on its look
 - Screen resolution and graphics
 - The real speed of the model
 - Real network cards and disks. `show hardware` lists yours
+- The real speed of a stick
 
 Green checks therefore do not prove that EvolOS runs on a particular PC. [Hardware reports](../CONTRIBUTING.md#ideas-and-questions) are welcome. Photos from a phone can contain your location, so remove it before you publish them.

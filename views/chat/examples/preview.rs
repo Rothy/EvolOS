@@ -128,6 +128,7 @@ fn offers() -> [ModelOffer; 4] {
         bytes,
         memory_mib,
         state,
+        is_included: id == "own",
     };
     use ModelState::{Offered, Running};
     let small = "The smallest and fastest one. Good for short questions, but it makes more \

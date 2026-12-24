@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "models": [
+    {
+      "id": "qwen3-0.6b",
+      "name": "Qwen3 0.6B",
+      "about": "The smallest and fastest one. Good for short questions, but it makes more mistakes.",
+      "license": "Apache-2.0",
+      "architecture": "qwen3",
+      "bytes": 396705472,
+      "memory_mib": 1280,
+      "address": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/50968a4468ef4233ed78cd7c3de230dd1d61a56b/Qwen3-0.6B-Q4_K_M.gguf",
+      "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a"
+    },
+    {
+      "id": "qwen3-1.7b",
+      "name": "Qwen3 1.7B",
+      "about": "Comes with EvolOS. Understands everyday questions and answers quickly on most PCs.",
+      "license": "Apache-2.0",
+      "architecture": "qwen3",
+      "bytes": 1107409472,
+      "memory_mib": 1920,
+      "address": "https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/resolve/d7f544eead698dbd1f15126ef60b45a1e1933222/Qwen3-1.7B-Q4_K_M.gguf",
+      "sha256": "b139949c5bd74937ad8ed8c8cf3d9ffb1e99c866c823204dc42c0d91fa181897",
+      "included": true
+    },
+    {
+      "id": "granite-4.1-3b",
+      "name": "Granite 4.1 3B",
+      "about": "A larger one, made by IBM. Takes about twice as long for each answer as the one that comes with EvolOS.",
+      "license": "Apache-2.0",
+      "architecture": "granite",
+      "bytes": 2099501664,
+      "memory_mib": 5376,
+      "address": "https://huggingface.co/ibm-granite/granite-4.1-3b-GGUF/resolve/ab4701481089b58a082ef63cc1cee738887293ff/granite-4.1-3b-Q4_K_M.gguf",
+      "sha256": "662b0626cd58f443baea23559b469df6576a81d349649c59413b36a9fb32eb29"
+    },
+    {
+      "id": "qwen3-4b",
+      "name": "Qwen3 4B",
+      "about": "Knows more and makes fewer mistakes, but takes about twice as long for each answer.",
+      "license": "Apache-2.0",
+      "architecture": "qwen3",
+      "bytes": 2497281312,
+      "memory_mib": 5632,
+      "address": "https://huggingface.co/unsloth/Qwen3-4B-GGUF/resolve/22c9fc8a8c7700b76a1789366280a6a5a1ad1120/Qwen3-4B-Q4_K_M.gguf",
+      "sha256": "f6f851777709861056efcdad3af01da38b31223a3ba26e61a4f8bf3a2195813a"
+    }
+  ]
+}

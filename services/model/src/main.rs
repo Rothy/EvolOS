@@ -13,7 +13,10 @@ use evolos_cell::{
     sync::{futex_wait, futex_wake},
     wait,
 };
-use evolos_model::{engine::LanguageModel, session::Session};
+use evolos_model::{
+    engine::{DAMAGED, LanguageModel, reason},
+    session::Session,
+};
 use evolos_protocol::{
     FromManager, Link, MANAGER, ModelEvent, ModelRequest, ROUND, Service, ToManager, VERSION,
 };
@@ -25,7 +28,8 @@ evolos_cell::main!(main, heap: 16 << 20);
 /// Tokens of a conversation. The largest that fits into memory wins.
 const SIZES: [usize; 3] = [4096, 2048, 1024];
 
-const DAMAGED: &str = "the model file is damaged, please copy it to the stick again";
+/// Stays free, so that other cells can still start again.
+const SPARE: u64 = 128 << 20;
 
 /// More threads would only wait for the memory of the PC.
 const MAX_THREADS: u32 = 8;
@@ -75,11 +79,13 @@ fn load(server: &mut Server, file: &File) -> Result<LanguageModel<'static>, Stri
     server.tell(&ModelEvent::Loading(0));
     // SAFETY: Boot modules never change.
     let blob = unsafe { file.memory.map_constant() }.map_err(damaged)?;
-    let model = Model::parse(blob).map_err(damaged)?;
+    let model = Model::parse(blob).map_err(|error| {
+        log!("{error:?}");
+        reason(error)
+    })?;
     let model = Box::leak(Box::new(model));
-    let intact = model.verify_data(|done, total| {
+    let intact = model.verify_data(|_, _| {
         server.serve_manager();
-        server.tell(&ModelEvent::Loading((done * 90 / total) as u8));
     });
     if !intact {
         return Err(DAMAGED.into());
@@ -92,8 +98,12 @@ fn load(server: &mut Server, file: &File) -> Result<LanguageModel<'static>, Stri
             Some((tokens, zeroed(bytes).ok()?))
         })
         .ok_or("this PC has too little memory for the model")?;
-    let model =
-        LanguageModel::new(model, tokens, memory, now().as_nanos() as u64).map_err(damaged)?;
+    let seed = now().as_nanos() as u64;
+    let progress = |percent| {
+        server.serve_manager();
+        server.tell(&ModelEvent::Loading(percent));
+    };
+    let model = LanguageModel::new(model, tokens, memory, seed, progress).map_err(damaged)?;
     log!("model ready, {tokens} tokens");
     Ok(model)
 }
@@ -104,7 +114,9 @@ fn damaged(error: impl Debug) -> String {
 }
 
 fn zeroed(bytes: usize) -> Result<&'static mut [u8], Error> {
-    let start = Handle::memory(bytes as u64)?.map(true)?;
+    let memory = Handle::memory(bytes as u64)?;
+    Handle::memory(SPARE)?;
+    let start = memory.map(true)?;
     // SAFETY: New memory that nobody else knows, mapped until the cell ends.
     Ok(unsafe { core::slice::from_raw_parts_mut(start, bytes) })
 }

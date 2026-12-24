@@ -20,7 +20,7 @@ use evolos_cell::{
 use evolos_manager::{
     boot_info::{BootInfo, screen_bytes},
     hardware::{About, Hardware},
-    manifest::{CELLS, CONNECTIONS, Grant, MODEL_FILE, Match, driver_for, neighbours},
+    manifest::{CELLS, CONNECTIONS, Grant, MODEL_FILES, Match, driver_for, neighbours},
     pci::{self, Configuration},
     policy::Policy,
 };
@@ -337,24 +337,28 @@ impl Manager {
                 let authority = self.dma.duplicate(Rights::ALL)?;
                 self.give(index, FromManager::Dma, authority, Rights::MANAGE)
             }
-            Grant::ModelFile => match self.modules.get(MODEL_FILE) {
-                Some(file) => {
-                    let file = file.duplicate(Rights::ALL)?;
-                    let bytes = file.size()?;
-                    let cores = self.info.computer.cores;
-                    let message = FromManager::ModelFile { bytes, cores };
-                    self.give(index, message, file, Rights::READ)
+            Grant::ModelFile => {
+                let mut files = MODEL_FILES.iter();
+                match files.find_map(|name| self.modules.get(*name)) {
+                    Some(file) => {
+                        let file = file.duplicate(Rights::ALL)?;
+                        let bytes = file.size()?;
+                        let cores = self.info.computer.cores;
+                        let message = FromManager::ModelFile { bytes, cores };
+                        self.give(index, message, file, Rights::READ)
+                    }
+                    None => {
+                        let mut missing = self.info.missing.iter();
+                        let reason = missing
+                            .find(|(name, _)| MODEL_FILES.contains(&name.as_str()))
+                            .map_or(
+                                format!("{} is not on the stick", MODEL_FILES[0]),
+                                |(name, reason)| format!("{name} {reason}"),
+                            );
+                        self.tell(index, FromManager::NoModelFile(reason))
+                    }
                 }
-                None => {
-                    let missing = &self.info.missing;
-                    let reason = missing
-                        .iter()
-                        .find(|(name, _)| name == MODEL_FILE)
-                        .map_or("is not on the stick", |(_, reason)| reason);
-                    let reason = format!("{MODEL_FILE} {reason}");
-                    self.tell(index, FromManager::NoModelFile(reason))
-                }
-            },
+            }
             Grant::NetworkCards => {
                 self.tell(index, FromManager::NetworkCards(self.network_cards.clone()))
             }

@@ -95,6 +95,84 @@ pub struct Weights<'m> {
     pub output: QMat<'m>,
 }
 
+impl<'m> Weights<'m> {
+    /// Finds all tensors and checks their shapes.
+    pub fn new(model: &Model<'m>) -> Result<Weights<'m>, ParseError> {
+        let m = &model.meta;
+        let dims = dims_of(model, 0);
+
+        // Shape-checked tensor accessors.
+        let f32_tensor =
+            |kind: TensorKind, layer: usize, len: usize| -> Result<&'m [f32], ParseError> {
+                let v = model.tensor(kind, layer)?;
+                if v.dtype != TensorDtype::F32 || v.rows * v.cols != len {
+                    return Err(ParseError::MissingTensor("bad f32 tensor shape"));
+                }
+                Ok(v.f32())
+            };
+        let mat = |kind: TensorKind,
+                   layer: usize,
+                   rows: usize,
+                   cols: usize|
+         -> Result<QMat<'m>, ParseError> {
+            let v = model.tensor(kind, layer)?;
+            if v.rows != rows || v.cols != cols {
+                return Err(ParseError::MissingTensor("bad matrix shape"));
+            }
+            QMat::from_view(v)
+        };
+
+        let embed = mat(TensorKind::TokEmbed, 0, dims.vocab, dims.dim)?;
+        let is_qwen = m.arch == Arch::Qwen3;
+        // Non-Qwen families must not carry qk-norm tensors.
+        if !is_qwen && model.has_tensor(TensorKind::AttnQNorm) {
+            return Err(ParseError::MissingTensor(
+                "unexpected attn_q_norm for this arch",
+            ));
+        }
+        // Grows with the tensors that are really there.
+        let mut layers = alloc::vec::Vec::new();
+        for l in 0..dims.n_layers {
+            layers.push(LayerWeights {
+                attn_norm: f32_tensor(TensorKind::AttnNorm, l, dims.dim)?,
+                q_norm: if is_qwen {
+                    Some(f32_tensor(TensorKind::AttnQNorm, l, dims.head_dim)?)
+                } else {
+                    None
+                },
+                k_norm: if is_qwen {
+                    Some(f32_tensor(TensorKind::AttnKNorm, l, dims.head_dim)?)
+                } else {
+                    None
+                },
+                wq: mat(TensorKind::AttnQ, l, dims.att_dim, dims.dim)?,
+                wk: mat(TensorKind::AttnK, l, dims.kv_dim, dims.dim)?,
+                wv: mat(TensorKind::AttnV, l, dims.kv_dim, dims.dim)?,
+                wo: mat(TensorKind::AttnO, l, dims.dim, dims.att_dim)?,
+                ffn_norm: f32_tensor(TensorKind::FfnNorm, l, dims.dim)?,
+                w_gate: mat(TensorKind::FfnGate, l, dims.ffn_dim, dims.dim)?,
+                w_up: mat(TensorKind::FfnUp, l, dims.ffn_dim, dims.dim)?,
+                w_down: mat(TensorKind::FfnDown, l, dims.dim, dims.ffn_dim)?,
+            });
+        }
+        let out_norm = f32_tensor(TensorKind::OutputNorm, 0, dims.dim)?;
+        let output = if m.flags & crate::format::FLAG_TIED_EMBEDDINGS != 0 {
+            embed
+        } else {
+            mat(TensorKind::Output, 0, dims.vocab, dims.dim)?
+        };
+        if model.has_tensor(TensorKind::RopeFreqs) {
+            f32_tensor(TensorKind::RopeFreqs, 0, dims.head_dim / 2)?;
+        }
+        Ok(Weights {
+            embed,
+            layers,
+            out_norm,
+            output,
+        })
+    }
+}
+
 /// Prompt tokens processed per batched-prefill pass. Weight rows are
 /// reused from cache across the batch, so prompt processing reads weights
 /// ~batch-fold less often than token-at-a-time decode.
@@ -358,72 +436,7 @@ impl<'m> InferCtx<'m> {
         let m = &model.meta;
         let dims = dims_of(model, ctx);
 
-        // Shape-checked tensor accessors.
-        let f32_tensor =
-            |kind: TensorKind, layer: usize, len: usize| -> Result<&'m [f32], ParseError> {
-                let v = model.tensor(kind, layer)?;
-                let s = v.f32();
-                if s.len() != len {
-                    return Err(ParseError::MissingTensor("bad f32 tensor shape"));
-                }
-                Ok(s)
-            };
-        let mat = |kind: TensorKind,
-                   layer: usize,
-                   rows: usize,
-                   cols: usize|
-         -> Result<QMat<'m>, ParseError> {
-            let v = model.tensor(kind, layer)?;
-            if v.rows != rows || v.cols != cols {
-                return Err(ParseError::MissingTensor("bad matrix shape"));
-            }
-            QMat::from_view(v)
-        };
-
-        let embed = mat(TensorKind::TokEmbed, 0, dims.vocab, dims.dim)?;
-        let is_qwen = m.arch == Arch::Qwen3;
-        // Non-Qwen families must not carry qk-norm tensors.
-        if !is_qwen && model.has_tensor(TensorKind::AttnQNorm) {
-            return Err(ParseError::MissingTensor(
-                "unexpected attn_q_norm for this arch",
-            ));
-        }
-        let mut layers = alloc::vec::Vec::with_capacity(dims.n_layers);
-        for l in 0..dims.n_layers {
-            layers.push(LayerWeights {
-                attn_norm: f32_tensor(TensorKind::AttnNorm, l, dims.dim)?,
-                q_norm: if is_qwen {
-                    Some(f32_tensor(TensorKind::AttnQNorm, l, dims.head_dim)?)
-                } else {
-                    None
-                },
-                k_norm: if is_qwen {
-                    Some(f32_tensor(TensorKind::AttnKNorm, l, dims.head_dim)?)
-                } else {
-                    None
-                },
-                wq: mat(TensorKind::AttnQ, l, dims.att_dim, dims.dim)?,
-                wk: mat(TensorKind::AttnK, l, dims.kv_dim, dims.dim)?,
-                wv: mat(TensorKind::AttnV, l, dims.kv_dim, dims.dim)?,
-                wo: mat(TensorKind::AttnO, l, dims.dim, dims.att_dim)?,
-                ffn_norm: f32_tensor(TensorKind::FfnNorm, l, dims.dim)?,
-                w_gate: mat(TensorKind::FfnGate, l, dims.ffn_dim, dims.dim)?,
-                w_up: mat(TensorKind::FfnUp, l, dims.ffn_dim, dims.dim)?,
-                w_down: mat(TensorKind::FfnDown, l, dims.dim, dims.ffn_dim)?,
-            });
-        }
-        let out_norm = f32_tensor(TensorKind::OutputNorm, 0, dims.dim)?;
-        let output = if m.flags & crate::format::FLAG_TIED_EMBEDDINGS != 0 {
-            embed
-        } else {
-            mat(TensorKind::Output, 0, dims.vocab, dims.dim)?
-        };
-        let weights = Weights {
-            embed,
-            layers,
-            out_norm,
-            output,
-        };
+        let weights = Weights::new(model)?;
 
         // Rope frequencies: base theta spectrum, then either the GGUF's
         // precomputed frequency factors (divisors) or the header's Llama-3

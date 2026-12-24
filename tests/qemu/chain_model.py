@@ -1,8 +1,8 @@
 """Builds a tiny model whose answer is known, so a test needs no download.
 
-It goes through the same converter and the same cell as a real one. Every token
-has a place of its own in the hidden state, the layers add nothing, and the
-output names the token that follows. So each token leads to exactly one other.
+It goes through the same cell as a real one. Every token has a place of its own
+in the hidden state, the layers add nothing, and the output names the token that
+follows. So each token leads to exactly one other.
 """
 
 import struct

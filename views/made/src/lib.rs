@@ -7,20 +7,26 @@ extern crate alloc;
 
 mod calculate;
 mod draw;
+mod entries;
 mod screen;
 mod single;
+mod slides;
 mod state;
 #[cfg(test)]
 mod tests;
+mod timer;
 mod tree;
 
 use alloc::{rc::Rc, string::String, vec::Vec};
 pub use evolos_views::description::{AlertLook, ButtonLook, ChoiceLook, Icon, Range};
-use evolos_views::description::{Description, Element, Entry, Expression, Single, What};
+use evolos_views::description::{
+    Description, Element, Entry, Expression, Single, Statement, Target, What,
+};
 
-use calculate::{Evaluator, Steps, refresh};
+use calculate::{Evaluator, Steps};
 pub use screen::Screen;
 use state::{Place, State};
+use timer::Clock;
 pub use tree::{Bar, Node, Row, Shown};
 
 /// How much one event may cost, and one look at the view.
@@ -28,7 +34,7 @@ const EVENT_STEPS: u32 = 1_000_000;
 const LOOK_STEPS: u32 = 200_000;
 /// After a longer break, the view was closed. Its seconds stood still.
 const LONGEST_BREAK: f64 = 10.0;
-/// Tabs and sections that remember what the user chose.
+/// Elements that remember what the user chose.
 const MOST_CHOICES: usize = 200;
 
 /// Names an element as long as the view is open.
@@ -37,6 +43,14 @@ pub struct Id {
     pub element: u16,
     /// The key of the row in a list, 0 outside of lists.
     pub row: u32,
+    /// A button or field inside of the element, 0 for all of it.
+    pub part: u8,
+}
+
+impl Id {
+    fn part(self, part: u8) -> Self {
+        Id { part, ..self }
+    }
 }
 
 /// What the user did, or that time passed.
@@ -46,7 +60,7 @@ pub enum Event {
     Press(Id),
     /// The complete text that is now in an input or number field.
     Edit(Id, String),
-    /// Plus and minus of a number field.
+    /// Plus and minus of a number.
     More(Id),
     Less(Id),
     /// The new value of a slider.
@@ -71,8 +85,11 @@ pub struct Made {
     view: Rc<Description>,
     state: State,
     draft: Option<Draft>,
-    /// Chosen tabs, and sections with 1 for closed.
+    /// Chosen tabs and rows, and with 1 what is closed, revealed or corrected.
     choices: Vec<(Id, usize)>,
+    clocks: Vec<Clock>,
+    /// What was typed for rows that are not there yet.
+    new_texts: Vec<(Id, String)>,
 }
 
 /// An element, and what must be true for it to be seen.
@@ -90,14 +107,17 @@ impl Made {
         } else {
             0.0
         };
-        let mut state = State::new(&view, now, seed);
-        refresh(&view, &mut state, &Steps::new(EVENT_STEPS));
-        Made {
-            view: Rc::new(view),
-            state,
+        let view = Rc::new(view);
+        let mut made = Made {
+            view: Rc::clone(&view),
+            state: State::new(&view, now, seed),
             draft: None,
             choices: Vec::new(),
-        }
+            clocks: timer::clocks(&view.content),
+            new_texts: Vec::new(),
+        };
+        made.follow_lengths(&view, &Steps::new(EVENT_STEPS));
+        made
     }
 
     pub fn title(&self) -> &str {
@@ -125,7 +145,7 @@ impl Made {
         let steps = Steps::new(EVENT_STEPS);
         let view = &*Rc::clone(&self.view);
         match event {
-            Event::Time(now) => self.pass_time(now, &steps),
+            Event::Time(now) => self.pass_time(view, now, &steps),
             Event::Edit(id, text) => {
                 self.finish_draft(view, Some(id), &steps);
                 self.edit(view, id, &text, &steps);
@@ -139,10 +159,10 @@ impl Made {
                 self.change(view, id, &event, &steps);
             }
         }
-        refresh(view, &mut self.state, &steps);
+        self.follow_lengths(view, &steps);
     }
 
-    fn pass_time(&mut self, now: f64, steps: &Steps) {
+    fn pass_time(&mut self, view: &Description, now: f64, steps: &Steps) {
         let now = libm::floor(now);
         let passed = now - self.state.now;
         if !passed.is_finite() || passed == 0.0 {
@@ -158,8 +178,8 @@ impl Made {
         for _ in 0..ticks {
             self.state.now += 1.0;
             self.state.is_stale = true;
-            self.state
-                .run(&self.view, &self.view.every_second, None, steps);
+            self.tick(view, steps);
+            self.state.run(view, &view.every_second, None, steps);
         }
     }
 
@@ -170,7 +190,13 @@ impl Made {
         id: Id,
         steps: &Steps,
     ) -> Option<(&'a Element, Option<Place>)> {
-        let found = find(&view.content, id.element)?;
+        let mut found = find(&view.content, id.element)?;
+        if let What::Entries { list, filter, .. } = &found.element.what
+            && id.row != 0
+        {
+            found.list = Some(*list);
+            found.conditions.extend(filter);
+        }
         let place = found.list.map(|list| Place { list, key: id.row });
         let is_there = match place {
             Some(_) => self.state.fields(place).is_some(),
@@ -190,6 +216,18 @@ impl Made {
         let (field, new) = match (&element.what, event) {
             (What::Button { press, .. }, Event::Press(_)) => {
                 self.state.run(view, press, place, steps);
+                return;
+            }
+            (What::Entries { list, .. }, _) => {
+                self.change_entries(view, (*list, id), place, event, steps);
+                return;
+            }
+            (What::Timer { .. }, Event::Press(_)) => {
+                self.press_timer(view, id, steps);
+                return;
+            }
+            (What::Slides { list, filter, .. }, Event::Press(_)) => {
+                self.press_slides(*list, filter.as_ref(), id, steps);
                 return;
             }
             (What::Section { .. }, Event::Press(_)) => {
@@ -217,7 +255,10 @@ impl Made {
                 let steps = libm::round((value - min) / range.step);
                 (field, within(range, min + steps * range.step))
             }
-            (What::Number { field, range }, Event::More(_) | Event::Less(_)) => {
+            (
+                What::Number { field, range } | What::Counter { field, range },
+                Event::More(_) | Event::Less(_),
+            ) => {
                 let now = single::number(&current(field));
                 let now = if now.is_finite() { now } else { 0.0 };
                 let step = if matches!(event, Event::More(_)) {
@@ -237,38 +278,24 @@ impl Made {
         let Some((element, place)) = self.find(view, id, steps) else {
             return;
         };
-        let (field, typed, new) = match &element.what {
-            What::Input { field, lines } => {
-                let typed = if *lines == 1 {
-                    text.replace(['\n', '\r'], " ")
-                } else {
-                    text.into()
-                };
-                let typed = single::cut(typed);
-                (field, typed.clone(), Single::Text(typed))
-            }
+        let (target, change, (typed, new)): (Target, &[Statement], _) = match &element.what {
+            What::Input { field, lines } => (field.target, &field.change, typed_text(text, *lines)),
             What::Number { field, range } => {
-                let can_be_negative = range.min.is_none_or(|min| min < 0.0);
-                let fits = |one: &char| {
-                    matches!(one, '0'..='9' | '.' | ',') || (*one == '-' && can_be_negative)
-                };
-                let typed: String = text.chars().filter(fits).take(30).collect();
-                let new = match (single::read_number(&typed), range.max) {
-                    (Some(number), Some(max)) => Single::Number(number.min(max)),
-                    (Some(number), None) => Single::Number(number),
-                    (None, _) => single::blank(),
-                };
-                (field, typed, new)
+                (field.target, &field.change, typed_number(text, range))
             }
+            What::Entries { list, .. } => match self.edit_entries(view, (*list, id), place, text) {
+                Some((target, typed, new)) => (target, &[], (typed, new)),
+                None => return,
+            },
             _ => return,
         };
         let is_as_typed = match &new {
             Single::Number(number) => single::read_number(&typed) == Some(*number),
             _ => true,
         };
-        self.state.set(view, field.target, place, new);
-        let value = self.evaluator(place, steps).target(field.target);
-        self.state.run(view, &field.change, place, steps);
+        self.state.set(view, target, place, new);
+        let value = self.evaluator(place, steps).target(target);
+        self.state.run(view, change, place, steps);
         self.draft = is_as_typed.then_some(Draft {
             id,
             text: typed,
@@ -325,6 +352,30 @@ impl Made {
         }
         self.choices.push((id, choice));
     }
+}
+
+/// What a text field takes, and the value it means.
+fn typed_text(text: &str, lines: u8) -> (String, Single) {
+    let typed = if lines == 1 {
+        text.replace(['\n', '\r'], " ")
+    } else {
+        text.into()
+    };
+    let typed = single::cut(typed);
+    (typed.clone(), Single::Text(typed))
+}
+
+fn typed_number(text: &str, range: &Range) -> (String, Single) {
+    let can_be_negative = range.min.is_none_or(|min| min < 0.0);
+    let fits =
+        |one: &char| matches!(one, '0'..='9' | '.' | ',') || (*one == '-' && can_be_negative);
+    let typed: String = text.chars().filter(fits).take(30).collect();
+    let new = match (single::read_number(&typed), range.max) {
+        (Some(number), Some(max)) => Single::Number(number.min(max)),
+        (Some(number), None) => Single::Number(number),
+        (None, _) => single::blank(),
+    };
+    (typed, new)
 }
 
 fn within(range: &Range, number: f64) -> Single {

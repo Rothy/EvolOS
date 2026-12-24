@@ -14,6 +14,7 @@ use evolos_protocol::{Key, keys};
 use crate::{
     ButtonLook, Event, Id, Made, Node, Shown,
     draw::{Action, Drawing, choices, limits},
+    entries,
     tree::walk,
 };
 
@@ -105,7 +106,8 @@ impl Screen {
             _ if is_there(focus) => Some(focus),
             // At the end of the range, the button is gone.
             Action::More(id) | Action::Less(id) => {
-                Some(Action::Write(id)).filter(|&write| is_there(write))
+                let others = [Action::Write(id), Action::Less(id), Action::More(id)];
+                others.into_iter().find(|&other| is_there(other))
             }
             _ => None,
         });
@@ -297,7 +299,13 @@ impl Screen {
 
     fn act(&mut self, action: Action) {
         match action {
-            Action::Press(id) => self.made.handle(Event::Press(id)),
+            Action::Press(id) => {
+                self.made.handle(Event::Press(id));
+                if matches!(id.part, entries::ADD | entries::CORRECT) {
+                    let button = self.focus.map(|_| action);
+                    self.focus = self.first_field(id).map(Action::Write).or(button);
+                }
+            }
             Action::More(id) => self.made.handle(Event::More(id)),
             Action::Less(id) => self.made.handle(Event::Less(id)),
             Action::Choose(id, option) => {
@@ -372,6 +380,19 @@ impl Screen {
             }
         });
         found
+    }
+
+    /// The first field of a row that is written.
+    fn first_field(&self, of: Id) -> Option<Id> {
+        let nodes = self.made.tree();
+        let mut first = None;
+        walk(&nodes, &mut |node| {
+            let is_field = matches!(node.what, Shown::Input { .. } | Shown::Number { .. });
+            if is_field && (node.id.element, node.id.row) == (of.element, of.row) {
+                first = first.or(Some(node.id));
+            }
+        });
+        first
     }
 
     /// The Enter key in a field presses the next button, if it is the main one.
@@ -562,6 +583,39 @@ mod tests {
         desk.press(keys::BACKSPACE);
         desk.press(keys::ENTER);
         assert!(desk.shows("Nex"));
+    }
+
+    #[test]
+    fn rows_are_added_and_corrected_without_a_mouse() {
+        let content = r#"{"entries":"others"},{"text":"= {sum(others, item.x)}"}"#;
+        let mut desk = Desk::new(made(content));
+        for number in ["4", "5"] {
+            desk.write(number);
+            desk.press(keys::ENTER);
+        }
+        assert!(desk.shows("= 9") && desk.shows("X: 4"));
+        assert!(matches!(desk.focus(), Action::Write(_)), "ready for more");
+        while !matches!(desk.focus(), Action::Press(id) if id.part == entries::CORRECT) {
+            desk.press(keys::TAB);
+        }
+        desk.press(keys::ENTER);
+        assert!(!desk.shows("X: 4"));
+        desk.press(keys::END);
+        desk.write("0");
+        desk.press(keys::ENTER);
+        assert!(desk.shows("= 45") && desk.shows("X: 40"));
+        assert!(matches!(desk.focus(), Action::Press(id) if id.part == entries::CORRECT));
+    }
+
+    #[test]
+    fn a_counter_keeps_the_focus_at_the_end_of_its_range() {
+        let mut desk = Desk::new(made(r#"{"counter":"a","label":"C","max":2}"#));
+        desk.press(keys::TAB);
+        desk.press(keys::ENTER);
+        assert!(desk.shows("2"));
+        assert!(matches!(desk.focus(), Action::Less(_)));
+        desk.press(keys::ENTER);
+        assert!(desk.shows("1"));
     }
 
     #[test]

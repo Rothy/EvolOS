@@ -14,6 +14,14 @@
       {"name": "Second", "amount": 7.5, "done": false},
       {"name": "Third", "amount": -4, "done": false}
     ],
+    "entries": [
+      {"name": "Fourth", "kind": "A", "amount": 2.5, "done": false},
+      {"name": "Fifth", "kind": "B", "amount": 8, "done": true}
+    ],
+    "slides": [{"front": "Front one", "back": "Back one"}, {"front": "Front two", "back": "Back two"}],
+    "count": 5,
+    "left": 0,
+    "passed": 0,
     "fields": [{"mark": "A"}, {"mark": "B"}, {"mark": "C"}, {"mark": "D"}, {"mark": "E"}, {"mark": "F"}]
   },
   "computed": {"total": "sum(rows, item.amount)"},
@@ -57,6 +65,14 @@
     ]},
     {"section": "Fields", "content": [
       {"list": "fields", "across": 3, "content": [{"button": "{item.mark}", "do": "word = item.mark"}]}
-    ]}
+    ]},
+    {"heading": "Blocks"},
+    {"entries": "entries", "empty": "No entries yet."},
+    {"counter": "count", "label": "Count", "min": 0},
+    {"row": [
+      {"timer": "left", "label": "Down", "phases": {"First": 90, "Second": "count * 60"}},
+      {"timer": "passed", "label": "Up", "laps": true}
+    ]},
+    {"slides": "slides", "front": "{item.front}", "back": "{item.back}"}
   ]
 }

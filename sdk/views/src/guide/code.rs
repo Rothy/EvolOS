@@ -23,6 +23,8 @@ pub enum First {
     Removed {
         can_be_item: bool,
     },
+    /// It has to be a name, so that the result can change.
+    Varying,
     Other,
 }
 
@@ -116,15 +118,17 @@ impl Guide {
             }
         };
         match role {
-            Role::Operand(_) => {
+            Role::Operand(first) => {
                 let is_meant = |sort| matches!(sort, Sort::Single | Sort::List | Sort::Computed);
                 values(is_meant, &mut see);
                 if rows != NONE {
                     fields(rows, &mut see);
                     see(b"item", Meaning::Item);
                 }
-                for word in ["now", "true", "false"] {
-                    see(word.as_bytes(), Meaning::Single);
+                see(b"now", Meaning::Single);
+                if !matches!(first, First::Varying) {
+                    see(b"true", Meaning::Single);
+                    see(b"false", Meaning::Single);
                 }
                 if !self.can_open() {
                     return;
@@ -302,7 +306,10 @@ impl Guide {
             }
             Assign { has_space } => match byte {
                 b' ' if !has_space => self.take(&[Assign { has_space: true }]),
-                b'=' => self.take(&[MaybeSpace, Goal::operand()]),
+                b'=' => {
+                    let sign = self.text.len() as u16;
+                    self.take(&[MaybeSpace, Goal::operand(), Changed(sign)])
+                }
                 b'+' | b'-' => self.take(&[AssignAfter(byte)]),
                 b'*' | b'/' => self.take(&[Exactly("="), MaybeSpace, Goal::operand()]),
                 _ => Step::Refused,
@@ -312,6 +319,18 @@ impl Guide {
                 _ if byte == sign => Step::Took,
                 _ => Step::Refused,
             },
+            Changed(_) if self.state.patience == 0 => Step::Over,
+            Changed(sign) => {
+                let (left, right) = self.text.split_at(sign.into());
+                let left = left.trim_ascii_end();
+                let is_name = |byte: &u8| is_name_byte(*byte) || *byte == b'.';
+                let start = left.iter().rposition(|byte| !is_name(byte));
+                if left[start.map_or(0, |at| at + 1)..] == *right[1..].trim_ascii() {
+                    self.was_refused = true;
+                    return Step::Refused;
+                }
+                Step::Over
+            }
             MorePushed {
                 list,
                 used,
@@ -343,14 +362,19 @@ impl Guide {
         match byte {
             b'(' if self.can_open() => {
                 self.state.opened += 1;
-                self.take(&[MaybeSpace, Goal::operand(), Exactly(")"), Goal::after()])
+                let inner = Operand {
+                    can_be_text: !matches!(first, First::Varying),
+                    has_sign: false,
+                    first: first.inside(),
+                };
+                self.take(&[MaybeSpace, inner, Exactly(")"), Goal::after()])
             }
             b'!' | b'-' if !has_sign && self.can_open() => {
                 self.state.opened += 1;
                 self.take(&[Operand {
-                    can_be_text: byte == b'!',
+                    can_be_text: byte == b'!' && !matches!(first, First::Varying),
                     has_sign: true,
-                    first: First::Other,
+                    first: first.inside(),
                 }])
             }
             b'\'' if can_be_text => {
@@ -368,7 +392,7 @@ impl Guide {
                     },
                 ])
             }
-            b'0'..=b'9' => {
+            b'0'..=b'9' if !matches!(first, First::Varying) => {
                 self.state.operands += 1;
                 self.push(&[Goal::after()]);
                 self.number(byte, false)
@@ -619,6 +643,10 @@ impl Guide {
 
     pub(super) fn hint_of_code(&self, goal: Goal) -> Option<u8> {
         let byte = match goal {
+            Operand {
+                first: first @ First::Varying,
+                ..
+            } => return self.hint_of_word(Role::Operand(first), 0),
             Operand { .. } => b'0',
             Word { role, typed } => return self.hint_of_word(role, typed),
             AfterList(_) => b'.',
@@ -667,6 +695,16 @@ impl Guide {
             best = Some((worth, next.or_else(|| meaning.hint(role))));
         });
         best?.1
+    }
+}
+
+impl First {
+    /// What it means for a value in brackets or behind a sign.
+    fn inside(self) -> First {
+        match self {
+            First::Varying => First::Varying,
+            _ => First::Other,
+        }
     }
 }
 

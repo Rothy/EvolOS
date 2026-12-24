@@ -52,13 +52,14 @@ fn element(element: &Element) -> String {
 fn kind(kind: Kind) -> String {
     match kind {
         Kind::Text => text(TEXT),
-        Kind::Expression => one_of(&[plain("number"), text(TEXT)]),
+        Kind::Expression | Kind::Varying => one_of(&[plain("number"), text(TEXT)]),
         Kind::Statements => text(CODE),
         Kind::Value(_) | Kind::List => text(most::NAME),
         Kind::Number => plain("number"),
         Kind::Options => list(&text(TEXT), most::OPTIONS),
         Kind::One(all) => format!(r#"{{"enum":["{}"]}}"#, all.join("\",\"")),
         Kind::Pairs => map(&text(TEXT)),
+        Kind::Amounts => map(&self::kind(Kind::Expression)),
         Kind::Content => list(r##"{"$ref":"#/$defs/element"}"##, ROWS),
         Kind::Tabs => {
             let tab = [

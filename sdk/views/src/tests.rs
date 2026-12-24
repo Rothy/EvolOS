@@ -63,6 +63,12 @@ fn every_element_is_understood() {
         r#"{"card":"C","content":[{"text":"x"}]}"#,
         r#"{"section":"S","content":[{"text":"x"}],"if":"on"}"#,
         r#"{"tabs":[{"tab":"1","content":[{"text":"x"}]},{"tab":"2","content":[]}]}"#,
+        r#"{"entries":"rows","empty":"-","if":"!item.done"}"#,
+        r#"{"timer":"a","label":"T","seconds":"b * 60","laps":true,"do":"b = 0"}"#,
+        r#"{"timer":"a","phases":{"One":90,"Two":"b * 60"}}"#,
+        r#"{"counter":"a","label":"A","min":0,"max":9,"step":2,"do":"b = a"}"#,
+        r#"{"list":"rows","content":[{"counter":"item.size","label":"{item.name}"}]}"#,
+        r#"{"slides":"rows","front":"{item.name}","back":"{item.size}","empty":"-"}"#,
     ] {
         accepted(&view(element));
     }
@@ -320,6 +326,22 @@ fn mistakes_are_named() {
             &view(r#"{"list":"rows","content":[{"list":"rows","content":[]}]}"#),
             "another list",
         ),
+        (
+            &view(r#"{"list":"rows","content":[{"entries":"rows"}]}"#),
+            "another list",
+        ),
+        (
+            &view(r#"{"list":"rows","content":[{"timer":"a"}]}"#),
+            "cannot stand in the rows",
+        ),
+        (&view(r#"{"entries":"a"}"#), "`a` is not a list"),
+        (&view(r#"{"slides":"rows"}"#), "needs \"front\""),
+        (
+            &view(r#"{"timer":"a","seconds":1,"phases":{"One":1}}"#),
+            "not both",
+        ),
+        (&view(r#"{"timer":"a","phases":{}}"#), "names and seconds"),
+        (&view(r#"{"timer":"a","phases":{"One":[]}}"#), "calculation"),
         (
             &view(r#"{"list":"rows","content":[{"text":"{item.x}"}]}"#),
             "no field `x`, the fields are: name",

@@ -391,7 +391,7 @@ fn values_of_elements(
                         continue;
                     }
                     let start = match holds {
-                        Holds::Number => Single::Number(0.0),
+                        Holds::Number | Holds::Shown => Single::Number(0.0),
                         Holds::Text => Single::Text(first_option(entries).to_owned()),
                         Holds::Flag => Single::Flag(false),
                     };
@@ -734,6 +734,7 @@ impl Checker {
                     use Icon::*;
                     [
                         Plus, Minus, Check, Trash, Close, Up, Down, Left, Right, Search, Clock,
+                        Edit,
                     ]
                 };
                 let icon = entries.one("icon", format::ICONS, &icons)?;
@@ -794,7 +795,33 @@ impl Checker {
                     What::Section { title, content }
                 }
             }
-            _ => What::Tabs(self.tabs(entries, place, depth)?),
+            "tabs" => What::Tabs(self.tabs(entries, place, depth)?),
+            "entries" => What::Entries {
+                list,
+                empty,
+                filter,
+            },
+            "counter" => What::Counter {
+                range: range(entries)?,
+                field: self.entry(entries, place)?,
+            },
+            "timer" => self.timer(entries, place)?,
+            _ => {
+                let side = |json, property| {
+                    self.text(json, rows)
+                        .map_err(|problem| entries.problem(property, problem))
+                };
+                What::Slides {
+                    list,
+                    front: side(entries.need("front")?, "front")?,
+                    back: match entries.get("back") {
+                        None | Some(Json::Null) => None,
+                        Some(back) => Some(side(back, "back")?),
+                    },
+                    empty,
+                    filter,
+                }
+            }
         };
         Ok(what)
     }
@@ -849,6 +876,42 @@ impl Checker {
             return Err(problem());
         }
         Ok(tabs)
+    }
+
+    fn timer(&self, entries: &Entries, place: Place) -> Checked<What> {
+        if place.row_of.is_some() {
+            let problem = "a timer cannot stand in the rows of a list".to_string();
+            return Err(entries.problem("", problem.into()));
+        }
+        self.names.uses_time.set(true);
+        let seconds = |json, property: &str| {
+            self.expression(json, place)
+                .map_err(|problem| entries.problem(property, problem.into()))
+        };
+        let phases = match (entries.get("seconds"), entries.get("phases")) {
+            (Some(_), Some(_)) => {
+                let problem = "it can have \"seconds\" or \"phases\", not both".to_string();
+                return Err(entries.problem("", problem.into()));
+            }
+            (Some(json), None) => vec![(String::new(), seconds(json, "seconds")?)],
+            (None, Some(Json::Object(phases))) if !phases.is_empty() => {
+                at_most(phases.len(), most::PAIRS, "phases")?;
+                let phases = phases.iter();
+                phases
+                    .map(|(name, json)| Ok((name.clone(), seconds(json, name)?)))
+                    .collect::<Checked<_>>()?
+            }
+            (None, Some(_)) => {
+                let problem = "it has to be an object with names and seconds".to_string();
+                return Err(entries.problem("phases", problem.into()));
+            }
+            (None, None) => Vec::new(),
+        };
+        Ok(What::Timer {
+            field: self.entry(entries, place)?,
+            phases,
+            has_laps: matches!(entries.get("laps"), Some(Json::Flag(true))),
+        })
     }
 
     fn entry(&self, entries: &Entries, place: Place) -> Checked<Entry> {

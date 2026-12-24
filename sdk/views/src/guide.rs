@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use core::mem;
 
 use code::{First, Role};
-use parts::{Entry, Set};
+use parts::{Entry, Pairs, Set};
 
 /// The most of everything, for models that write on this PC.
 mod most {
@@ -106,6 +106,8 @@ enum Inside {
         needs_text: bool,
     },
     Expression,
+    /// A calculation that starts with a name.
+    Varying,
     /// Starts with a field of the row.
     OfRow {
         is_text: bool,
@@ -191,7 +193,7 @@ enum Goal {
     MoreOptions(u8),
     MorePairs {
         count: u8,
-        of_rows: bool,
+        of: Pairs,
     },
     MoreTabs {
         count: u8,
@@ -246,6 +248,8 @@ enum Goal {
         has_space: bool,
     },
     AssignAfter(u8),
+    /// A value that becomes itself does nothing. Knows where the `=` is.
+    Changed(u16),
     MorePushed {
         list: u8,
         used: u8,
@@ -540,9 +544,10 @@ impl Guide {
         state.operands = 0;
         state.is_action = matches!(inside, Inside::Statements { .. } | Inside::EachSecond);
         state.limit = match inside {
-            Inside::Expression | Inside::Statements { .. } | Inside::EachSecond => {
-                self.text.len() + most::CODE
-            }
+            Inside::Expression
+            | Inside::Varying
+            | Inside::Statements { .. }
+            | Inside::EachSecond => self.text.len() + most::CODE,
             Inside::Plain { .. } | Inside::Template { .. } | Inside::OfRow { .. } => {
                 self.text.len() + most::TEXT
             }
@@ -565,6 +570,11 @@ impl Guide {
                 }])
             }
             Inside::Expression => self.take(&[Goal::operand()]),
+            Inside::Varying => self.take(&[Operand {
+                can_be_text: false,
+                has_sign: false,
+                first: First::Varying,
+            }]),
             Inside::OfRow { is_text } => {
                 let field = Goal::word(Role::Field(self.state.rows));
                 if is_text {

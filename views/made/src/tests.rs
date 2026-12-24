@@ -16,7 +16,11 @@ pub fn open(text: &str) -> Made {
 }
 
 fn id(element: u16) -> Id {
-    Id { element, row: 0 }
+    Id {
+        element,
+        row: 0,
+        part: 0,
+    }
 }
 
 /// The text of the first element.
@@ -272,7 +276,11 @@ fn rows_keep_their_keys() {
     };
     let (keys, empty): (Vec<u32>, String) = rows(&made);
     assert_eq!((keys.len(), empty.as_str()), (2, ""));
-    let in_row = |element, row| Id { element, row };
+    let in_row = |element, row| Id {
+        element,
+        row,
+        part: 0,
+    };
     made.handle(Event::Press(in_row(1, keys[0])));
     assert_eq!(rows(&made).0, keys[1..]);
     // The row is hidden now, and the other one does not exist.
@@ -340,6 +348,50 @@ fn tables_charts_and_progress_show_lists() {
     assert_eq!(tree[2].what, Shown::Progress(0.25));
     assert_eq!(tree[3].what, Shown::Progress(0.0));
     assert_eq!(tree[4].what, Shown::Facts(vec![("F".into(), "2.5".into())]));
+}
+
+#[test]
+fn rows_with_the_same_label_share_a_bar() {
+    let made = made(
+        r#"{"chart":"rows","label":"{item.size > 1 ? 'large' : 'small'}","amount":"item.size + 0.1"}"#,
+    );
+    let Shown::Chart { bars, .. } = &made.tree()[0].what else {
+        panic!()
+    };
+    let bars: Vec<_> = bars.iter().map(|bar| (&*bar.label, bar.amount)).collect();
+    assert_eq!(bars, [("small", 1.1), ("large", 5.2)]);
+}
+
+#[test]
+fn a_counter_moves_in_its_range() {
+    let mut made = made(
+        r#"{"counter":"a","label":"{word}","min":0,"max":2,"do":"b = a"},{"text":"{b}"},{"list":"rows","content":[{"counter":"item.size","step":5}]}"#,
+    );
+    let count = |made: &Made| match &made.tree()[0].what {
+        Shown::Counter { text, label, .. } => format!("{label} {text}"),
+        other => panic!("{other:?}"),
+    };
+    for (event, expected) in [
+        (Event::Less(id(0)), "x 0"),
+        (Event::Less(id(0)), "x 0"),
+        (Event::More(id(0)), "x 1"),
+        (Event::More(id(0)), "x 2"),
+        (Event::More(id(0)), "x 2"),
+        (Event::Press(id(0)), "x 2"),
+    ] {
+        made.handle(event);
+        assert_eq!(count(&made), expected);
+    }
+    assert_eq!(made.tree()[1].what, Shown::Text("2".into()));
+    let Shown::List { rows, .. } = &made.tree()[2].what else {
+        panic!()
+    };
+    let last = rows[2].content[0].id;
+    made.handle(Event::Less(last));
+    let Shown::List { rows, .. } = &made.tree()[2].what else {
+        panic!()
+    };
+    assert!(matches!(&rows[2].content[0].what, Shown::Counter { text, .. } if text == "-2"));
 }
 
 #[test]
@@ -446,6 +498,12 @@ fn any_view(random: &mut Random) -> String {
         "round(",
         ".setAll({",
         ".remove(",
+        "entries",
+        "counter",
+        "timer",
+        "phases",
+        "slides",
+        "chart",
     ];
     let mut guide = Guide::new();
     let mut text = Vec::new();
@@ -505,6 +563,7 @@ fn no_view_and_no_event_can_break_it() {
             let mut all = vec![Id {
                 element: random.below(70_000) as u16,
                 row: random.below(5) as u32,
+                part: random.below(256) as u8,
             }];
             ids(&tree, &mut all);
             let id = all[random.below(all.len())];

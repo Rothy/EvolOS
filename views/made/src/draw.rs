@@ -119,6 +119,18 @@ impl Drawing<'_> {
                 };
                 scene.number(at, &named(label), editor, limits(range), Some(actions))
             }
+            Shown::Counter {
+                label,
+                text,
+                value,
+                range,
+            } => {
+                let less = range.min.is_none_or(|min| *value > min);
+                let more = range.max.is_none_or(|max| *value < max);
+                let less = less.then_some(Action::Less(id));
+                let more = more.then_some(Action::More(id));
+                scene.counter(at, label, text, less, more)
+            }
             Shown::Slider {
                 label,
                 text,
@@ -367,6 +379,7 @@ fn button(node: &Node) -> Option<Button<'_, Action>> {
         Some(Icon::Right) => icon::Icon::Right,
         Some(Icon::Search) => icon::Icon::Search,
         Some(Icon::Clock) => icon::Icon::Clock,
+        Some(Icon::Edit) => icon::Icon::Edit,
     };
     Some(button.icon(icon))
 }
@@ -403,6 +416,7 @@ fn first_line(node: &Node) -> Option<i32> {
         Shown::Button { .. }
         | Shown::Input { .. }
         | Shown::Number { .. }
+        | Shown::Counter { .. }
         | Shown::Slider { .. }
         | Shown::Checkbox { .. }
         | Shown::Switch { .. }

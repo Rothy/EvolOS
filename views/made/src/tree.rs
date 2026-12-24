@@ -47,6 +47,13 @@ pub enum Shown {
         text: String,
         range: Range,
     },
+    /// Minus and plus around a number.
+    Counter {
+        label: String,
+        text: String,
+        value: f64,
+        range: Range,
+    },
     Slider {
         label: String,
         text: String,
@@ -119,7 +126,7 @@ pub struct Row {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bar {
     pub label: String,
-    /// Rounded like in a text. Without a value, it is not a number.
+    /// All rows with this label together, rounded like in a text. Without a value, it is not a number.
     pub amount: f64,
 }
 
@@ -137,6 +144,15 @@ pub fn walk<'a>(nodes: &'a [Node], look: &mut impl FnMut(&'a Node)) {
             _ => {}
         }
     }
+}
+
+pub fn button(id: Id, label: &str, look: ButtonLook, icon: Option<Icon>) -> Node {
+    let what = Shown::Button {
+        label: label.into(),
+        look,
+        icon,
+    };
+    Node { id, what }
 }
 
 /// Counts elements in the order of the description.
@@ -171,6 +187,7 @@ impl Writer<'_> {
             let id = Id {
                 element,
                 row: self.key,
+                part: 0,
             };
             element += count(core::slice::from_ref(one));
             // A node takes much more room than one step of a calculation.
@@ -198,7 +215,7 @@ impl Writer<'_> {
     }
 
     /// The rows of a list that are to be seen.
-    fn rows(&self, list: usize, filter: Option<&Expression>) -> impl Iterator<Item = Self> {
+    pub fn rows(&self, list: usize, filter: Option<&Expression>) -> impl Iterator<Item = Self> {
         let rows = self.evaluator.state.rows(list).iter();
         rows.take_while(|_| self.evaluator.steps.take(128))
             .map(|row: &state::Row| Writer {
@@ -209,7 +226,7 @@ impl Writer<'_> {
             .filter(move |row| filter.is_none_or(|filter| row.evaluator.is_true(filter)))
     }
 
-    fn empty(&self, is_empty: bool, text: &Text) -> String {
+    pub fn empty(&self, is_empty: bool, text: &Text) -> String {
         if is_empty {
             self.text(text)
         } else {
@@ -249,6 +266,35 @@ impl Writer<'_> {
                 text: self.made.typed(id, self.evaluator.target(field.target)),
                 range: *range,
             },
+            What::Counter { field, range } => {
+                let value = number(&self.evaluator.target(field.target));
+                Shown::Counter {
+                    label: self.text(&field.label),
+                    text: shown(value),
+                    value,
+                    range: *range,
+                }
+            }
+            What::Entries {
+                list,
+                empty,
+                filter,
+            } => self.entries(*list, empty, filter.as_ref(), id),
+            What::Timer {
+                field,
+                phases,
+                has_laps,
+            } => self.timer(field, phases, *has_laps, id),
+            What::Slides {
+                list,
+                front,
+                back,
+                empty,
+                filter,
+            } => {
+                let sides = (front, back.as_ref());
+                self.slides((*list, filter.as_ref()), sides, empty, id)
+            }
             What::Slider { field, range } => {
                 let value = number(&self.evaluator.target(field.target));
                 let (min, max) = (range.min.unwrap_or(0.0), range.max.unwrap_or(100.0));
@@ -339,15 +385,17 @@ impl Writer<'_> {
                 empty,
                 filter,
             } => {
-                let bars: Vec<Bar> = self
-                    .rows(*list, filter.as_ref())
-                    .map(|row| Bar {
-                        label: row.text(label),
-                        amount: shown(row.evaluator.number(amount))
-                            .parse()
-                            .unwrap_or(f64::NAN),
-                    })
-                    .collect();
+                let mut bars: Vec<Bar> = Vec::new();
+                for row in self.rows(*list, filter.as_ref()) {
+                    let (label, amount) = (row.text(label), row.evaluator.number(amount));
+                    match bars.iter_mut().find(|bar| bar.label == label) {
+                        Some(bar) => bar.amount += amount,
+                        None => bars.push(Bar { label, amount }),
+                    }
+                }
+                for bar in &mut bars {
+                    bar.amount = shown(bar.amount).parse().unwrap_or(f64::NAN);
+                }
                 Shown::Chart {
                     empty: self.empty(bars.is_empty(), empty),
                     bars,

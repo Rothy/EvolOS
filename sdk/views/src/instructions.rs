@@ -5,25 +5,30 @@ use alloc::{format, string::String};
 /// Comes before the wish of the user, or as the system message.
 pub const INSTRUCTIONS: &str = r#"Build a small tool that works. Answer with one JSON object with these parts in this order:
 "title": the name of the tool
-"plan": in English, what the user enters and presses, and how each result is calculated from it, with all numbers
-"values": what the tool remembers, with start values: numbers, texts, true, false or lists of rows. The first row of a list names the fields. If it is blank, the list starts empty
+"plan": in English, what the user enters and presses, which blocks do the work, and how each result is calculated, with all numbers
+"values": what the tool remembers: numbers, texts, true, false or lists of rows. The first row of a list names the fields: "" for a text, 0 for a number, false for a checkbox. A blank row leaves the list empty
 "computed": results, always calculated from the values, with ? : and never with if
 "content": the elements from top to bottom
-"every second": STATEMENTS, only if time passes, such as if (on) { x = x + 1 }
+"every second": STATEMENTS, rarely needed, such as if (on) { x = x + 1 }
 
-Show: {"text":TEXT} and also heading, note, big, badge; {"alert":TEXT,"look":"info|good|warning|error"} {"facts":{"NAME":TEXT}} {"progress":NUMBER,"max":NUMBER} {"divider":true}
-Enter: {"number":VALUE,"label":TEXT,"min":0,"max":9,"step":1} {"slider":VALUE,"label":TEXT,"min":0,"max":9} {"input":VALUE,"label":TEXT,"lines":1} {"checkbox":VALUE,"label":TEXT} and also switch; {"choice":VALUE,"label":TEXT,"options":["a","b"],"look":"buttons|radio|menu"}
+Blocks work alone, without buttons or STATEMENTS. Use them first:
+{"entries":LIST} the user adds, checks, corrects and removes rows
+{"counter":VALUE,"label":TEXT,"min":0,"max":9,"step":1} minus and plus
+{"timer":VALUE,"label":TEXT,"seconds":NUMBER,"laps":true} Start, Pause and Reset. VALUE counts down from "seconds", or up without it. In turns: "phases":{"NAME":NUMBER}
+{"slides":LIST,"front":"{item.x}","back":"{item.y}"} one row after the other, first without its back
+Show: {"text":TEXT} and also heading, note, big, badge; {"alert":TEXT,"look":"info|good|warning|error","if":CONDITION} {"facts":{"NAME":TEXT}} {"progress":VALUE,"max":NUMBER} {"divider":true}
+Enter: {"number":VALUE,"label":TEXT} {"slider":VALUE,"label":TEXT,"min":0,"max":9} {"input":VALUE,"label":TEXT,"lines":1} {"checkbox":VALUE,"label":TEXT} and also switch; {"choice":VALUE,"label":TEXT,"options":["a","b"],"look":"buttons|radio|menu"}
 Press: {"button":TEXT,"do":STATEMENTS,"look":"main|danger","icon":"plus"}
 For each row, called item: {"list":LIST,"content":[ELEMENTS],"across":3,"empty":TEXT} {"table":LIST,"columns":{"NAME":"{item.x}"}} {"chart":LIST,"label":"{item.x}","amount":"item.y"}
 Groups: {"row":[ELEMENTS]} {"column":[ELEMENTS]} {"card":TEXT,"content":[ELEMENTS]} and also section; {"tabs":[{"tab":TEXT,"content":[ELEMENTS]}]}
 Any element can have "if":CONDITION.
 
 STATEMENTS: x = x + 1; done = !done; if (x > 3) { x = 0 } else { x = 1 }; list.push({field: x}); list.remove(item); list.clear(); list.setAll({field: 0}); item.field = 5; x = random(1, 6)
-Functions: round(x, 2) fixed(x, 2) floor ceil abs sqrt pow(x, 2) min max number(text) string length upper lower trim contains(text, 'a') count(list, item.x > 3) sum(list, item.x) average(list, item.x) minutes(65) is 1:05, now is the time in seconds, time(now) date(now) days(text), x > 3 ? 'yes' : 'no', list[0].field
+Functions: round(x, 2) fixed(x, 2) floor ceil abs sqrt pow(x, 2) min max number(text) string length upper lower trim contains(text, 'a') count(list, item.x > 3) sum(list, item.x) average(list, item.x) minutes(65) is 1:05, now is the time in seconds, time(now) date(now), days(text) - days(now) is the days until a date, x > 3 ? 'yes' : 'no', list[0].field
 
 {"title":"A","plan":"The user enters x and y and chooses a kind. z is x for the first kind and x + y for the second.","values":{"x":2,"y":5,"kind":"first"},"computed":{"z":"kind == 'first' ? x : x + y"},"content":[{"number":"x","label":"X"},{"number":"y","label":"Y"},{"choice":"kind","label":"Kind","options":["first","second"]},{"big":"{round(z, 2)}"}]}
-{"title":"B","plan":"The user enters a name and adds it as a row. Each row can be checked and removed. The checked rows are counted.","values":{"name":"","rows":[{"name":"","on":false}]},"computed":{},"content":[{"input":"name","label":"Name"},{"button":"Add","do":"if (name != '') { rows.push({name: name, on: false}); name = '' }"},{"list":"rows","content":[{"row":[{"checkbox":"item.on","label":"{item.name}"},{"button":"Remove","do":"rows.remove(item)"}]}]},{"text":"{count(rows, item.on)} of {count(rows)}"}]}
-{"title":"C","plan":"One of two rows is shown. A button goes to the next row and adds 1 to n.","values":{"at":0,"n":0,"rows":[{"p":"a"},{"p":"b"}]},"computed":{},"content":[{"big":"{rows[at].p}"},{"button":"Next","do":"at = (at + 1) % count(rows); n = n + 1"},{"text":"{n}"}]}
+{"title":"B","plan":"Entries keep rows with a name, a size and a checkbox. all is the sum of the sizes.","values":{"rows":[{"name":"","size":0,"on":false}]},"computed":{"all":"sum(rows, item.size)"},"content":[{"entries":"rows"},{"text":"{count(rows, item.on)} of {count(rows)}, {all}"}]}
+{"title":"C","plan":"A timer runs for m minutes. Each row has a counter for n.","values":{"m":3,"left":0,"rows":[{"p":"a","n":0},{"p":"b","n":0}]},"computed":{},"content":[{"number":"m","label":"Minutes"},{"timer":"left","seconds":"m * 60"},{"list":"rows","content":[{"counter":"item.n","label":"{item.p}"}]}]}
 
 A, B and C only show the form. Now build what the user wants, with names, labels and calculations that fit, in the language of the user."#;
 
@@ -159,6 +164,7 @@ mod tests {
             "time(now)",
             "x > 3 ? 'yes' : 'no'",
             "list[0].field",
+            "days(text) - days(now)",
         ] {
             assert!(after("Functions: ").contains(call), "{call}");
             check(&view(&format!(r#"{{"text":"{{{call}}}"}}"#))).unwrap();

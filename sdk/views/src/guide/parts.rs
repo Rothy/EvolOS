@@ -36,6 +36,14 @@ pub enum Set {
     One(&'static [&'static str]),
 }
 
+/// What stands behind the titles.
+#[derive(Clone, Copy)]
+pub enum Pairs {
+    Texts,
+    OfRows,
+    Amounts,
+}
+
 /// What a new name stands for.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Entry {
@@ -77,9 +85,8 @@ impl Guide {
                 let element = &ELEMENTS[usize::from(element)];
                 let all = element.all_properties().enumerate();
                 let free = all.filter(|(at, _)| used & (1 << at) == 0);
-                let is_needed = |at: usize| element.properties.get(at).is_some_and(|p| p.required);
                 free.filter(|(_, property)| fits(property.name.as_bytes()))
-                    .min_by_key(|(at, property)| (!is_needed(*at), property.name.len()))
+                    .min_by_key(|(at, property)| (!is_needed(element, *at), property.name.len()))
                     .map(|(at, property)| (at, property.name))
             }
             Set::One(all) => shortest(all.iter().copied().enumerate(), fits),
@@ -96,7 +103,8 @@ impl Guide {
             Kind::Text if element.name == "button" => has(Sort::Single) || has(Sort::List),
             _ => true,
         };
-        kind_fits && (depth < DEPTH || !element.is_group())
+        let place_fits = element.name != "timer" || !is_in_rows;
+        kind_fits && place_fits && (depth < DEPTH || !element.is_group())
     }
 
     fn can_add_value(&self) -> bool {
@@ -319,10 +327,10 @@ impl Guide {
                 ]),
                 _ => Step::Refused,
             },
-            MorePairs { count, of_rows } => match byte {
+            MorePairs { count, of } => match byte {
                 b'}' => Step::Took,
                 b',' if count < PAIRS => {
-                    self.push(&pair(count + 1, of_rows));
+                    self.push(&pair(count + 1, of));
                     self.take(&[MaybeSpace])
                 }
                 _ => Step::Refused,
@@ -429,7 +437,8 @@ impl Guide {
                 depth,
             } => {
                 let number = at;
-                let used = used | 1 << number;
+                let rival = rival(&ELEMENTS[usize::from(element)], number);
+                let used = used | 1 << number | rival;
                 self.push(&[MoreElement {
                     element,
                     used,
@@ -448,14 +457,12 @@ impl Guide {
                     Kind::Statements if property.required => {
                         self.push(&[Quote(Inside::Statements { needs_one: true })]);
                     }
-                    kind @ (Kind::Text | Kind::Expression)
-                        if property.per_row && property.required =>
-                    {
+                    kind @ (Kind::Text | Kind::Expression) if property.per_row => {
                         let is_text = kind == Kind::Text;
                         self.push(&[Quote(Inside::OfRow { is_text })]);
                     }
                     Kind::Pairs if property.per_row => {
-                        self.push(&pair(1, true));
+                        self.push(&pair(1, Pairs::OfRows));
                         self.push(&[Exactly("{")]);
                     }
                     kind => self.push_kind(kind, depth),
@@ -470,9 +477,10 @@ impl Guide {
         match kind {
             Kind::Text => self.push(&[Quote(Inside::Template { needs_text: false })]),
             Kind::Expression => self.push(&[NumberOrQuote]),
+            Kind::Varying => self.push(&[Quote(Inside::Varying)]),
             Kind::Statements => self.push(&[Quote(Inside::Statements { needs_one: false })]),
             Kind::Value(holds) => self.push(&[Quote(Inside::Value {
-                is_use: holds == Holds::Flag,
+                is_use: matches!(holds, Holds::Flag | Holds::Shown),
             })]),
             Kind::List => self.push(&[Quote(Inside::List)]),
             Kind::Number => self.push(&[Maybe(b'-'), Number(Digits::Needed)]),
@@ -483,7 +491,11 @@ impl Guide {
             ]),
             Kind::One(all) => self.push(&[Quote(Inside::One(all))]),
             Kind::Pairs => {
-                self.push(&pair(1, false));
+                self.push(&pair(1, Pairs::Texts));
+                self.push(&[Exactly("{")]);
+            }
+            Kind::Amounts => {
+                self.push(&pair(1, Pairs::Amounts));
                 self.push(&[Exactly("{")]);
             }
             Kind::Content => {
@@ -554,8 +566,29 @@ impl Guide {
 }
 
 fn has_all(element: u8, used: u8) -> bool {
-    let all = ELEMENTS[usize::from(element)].properties;
-    (all.iter().enumerate()).all(|(at, property)| !property.required || used & (1 << at) != 0)
+    let element = &ELEMENTS[usize::from(element)];
+    (0..=element.properties.len()).all(|at| !is_needed(element, at) || used & (1 << at) != 0)
+}
+
+fn is_needed(element: &format::Element, property: usize) -> bool {
+    match element.properties.get(property) {
+        Some(property) => property.required,
+        // A warning that is always there warns of nothing.
+        None => element.name == "alert",
+    }
+}
+
+/// The property that cannot stand beside this one.
+fn rival(element: &format::Element, property: usize) -> u8 {
+    let name = element.properties.get(property).map(|one| one.name);
+    let rival = match name {
+        Some("seconds") => "phases",
+        Some("phases") => "seconds",
+        _ => return 0,
+    };
+    let mut all = element.properties.iter();
+    all.position(|one| one.name == rival)
+        .map_or(0, |at| 1 << at)
 }
 
 fn elements(depth: u8) -> [Goal; 3] {
@@ -569,18 +602,18 @@ fn elements(depth: u8) -> [Goal; 3] {
     ]
 }
 
-fn pair(count: u8, of_rows: bool) -> [Goal; 5] {
-    let text = if of_rows {
-        Inside::OfRow { is_text: true }
-    } else {
-        Inside::Template { needs_text: false }
+fn pair(count: u8, of: Pairs) -> [Goal; 5] {
+    let content = match of {
+        Pairs::Texts => Quote(Inside::Template { needs_text: false }),
+        Pairs::OfRows => Quote(Inside::OfRow { is_text: true }),
+        Pairs::Amounts => NumberOrQuote,
     };
     [
         Quote(Inside::Plain { needs_text: true }),
         Exactly(":"),
         MaybeSpace,
-        Quote(text),
-        MorePairs { count, of_rows },
+        content,
+        MorePairs { count, of },
     ]
 }
 

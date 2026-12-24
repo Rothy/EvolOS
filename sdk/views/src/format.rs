@@ -31,6 +31,8 @@ pub enum Kind {
     /// Text with calculations in braces.
     Text,
     Expression,
+    /// A calculation that can change its result, so no single number.
+    Varying,
     Statements,
     /// The name of the value that the user changes.
     Value(Holds),
@@ -42,6 +44,8 @@ pub enum Kind {
     One(&'static [&'static str]),
     /// Titles and texts.
     Pairs,
+    /// Names and calculations.
+    Amounts,
     Content,
     Tabs,
     Nothing,
@@ -53,6 +57,8 @@ pub enum Holds {
     Number,
     Text,
     Flag,
+    /// A number that the element shows by itself.
+    Shown,
 }
 
 pub struct Element {
@@ -93,6 +99,13 @@ const fn per_row(name: &'static str, kind: Kind) -> Property {
     }
 }
 
+const fn may_per_row(name: &'static str, kind: Kind) -> Property {
+    Property {
+        required: false,
+        ..per_row(name, kind)
+    }
+}
+
 const fn element(name: &'static str, kind: Kind, properties: &'static [Property]) -> Element {
     Element {
         name,
@@ -106,22 +119,18 @@ pub const BUTTONS: &[&str] = &["normal", "main", "danger"];
 pub const CHOICES: &[&str] = &["buttons", "radio", "menu"];
 pub const ICONS: &[&str] = &[
     "plus", "minus", "check", "trash", "close", "up", "down", "left", "right", "search", "clock",
+    "edit",
 ];
 
-/// Every element may have this property too.
-pub const IF: Property = Property {
-    name: "if",
-    kind: Kind::Expression,
-    required: false,
-    // It only counts for elements with a list.
-    per_row: true,
-};
+/// Every element may have this property too. It is only about the rows for
+/// elements with a list.
+pub const IF: Property = may_per_row("if", Kind::Varying);
 
 const LABEL: Property = must("label", Kind::Text);
 const DO: Property = may("do", Kind::Statements);
 const EMPTY: Property = may("empty", Kind::Text);
 
-pub const ELEMENTS: [Element; 24] = [
+pub const ELEMENTS: [Element; 28] = [
     element("heading", Kind::Text, &[]),
     element("text", Kind::Text, &[]),
     element("note", Kind::Text, &[]),
@@ -129,11 +138,7 @@ pub const ELEMENTS: [Element; 24] = [
     element("badge", Kind::Text, &[]),
     element("alert", Kind::Text, &[may("look", Kind::One(ALERTS))]),
     element("facts", Kind::Pairs, &[]),
-    element(
-        "progress",
-        Kind::Expression,
-        &[must("max", Kind::Expression)],
-    ),
+    element("progress", Kind::Varying, &[must("max", Kind::Expression)]),
     element("divider", Kind::Nothing, &[]),
     element(
         "input",
@@ -211,6 +216,38 @@ pub const ELEMENTS: [Element; 24] = [
     element("card", Kind::Text, &[must("content", Kind::Content)]),
     element("section", Kind::Text, &[must("content", Kind::Content)]),
     element("tabs", Kind::Tabs, &[]),
+    element("entries", Kind::List, &[EMPTY]),
+    element(
+        "counter",
+        Kind::Value(Holds::Shown),
+        &[
+            LABEL,
+            may("min", Kind::Number),
+            may("max", Kind::Number),
+            may("step", Kind::Number),
+            DO,
+        ],
+    ),
+    element(
+        "timer",
+        Kind::Value(Holds::Shown),
+        &[
+            may("label", Kind::Text),
+            may("seconds", Kind::Expression),
+            may("phases", Kind::Amounts),
+            may("laps", Kind::Nothing),
+            DO,
+        ],
+    ),
+    element(
+        "slides",
+        Kind::List,
+        &[
+            per_row("front", Kind::Text),
+            may_per_row("back", Kind::Text),
+            EMPTY,
+        ],
+    ),
 ];
 
 impl Element {

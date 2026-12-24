@@ -383,7 +383,7 @@ fn views(all: &mut Pictures) {
     for size in SIZES.into_iter().chain([TINY]) {
         all.save(&format!("view-{}", size.0), size);
     }
-    for page in 1..=3 {
+    for page in 1..=4 {
         all.app.window(WindowEvent::Wheel(-7));
         all.save(&format!("view-page-{page}"), USUAL);
     }

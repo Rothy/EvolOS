@@ -30,7 +30,7 @@ fn every_element_can_be_written() {
     for element in [
         r#"{"heading":"H {a}"}"#,
         r#"{"text": "{a} and {twice}", "if": "on"}, {"note":"ä→"}"#,
-        r#"{"alert":"x","look":"warning"}"#,
+        r#"{"alert":"x","look":"warning","if":"a > 1"}"#,
         r#"{"facts":{"One":"{a}","Two":"\"{twice}\"\n"}}"#,
         r#"{"progress":"a","max":10}"#,
         r#"{"divider":true},{"big":"1"},{"badge":"{count(rows)}"}"#,
@@ -46,6 +46,13 @@ fn every_element_can_be_written() {
         r#"{"row":[{"text":"x"},{"column":[{"text":"y"}]}]}"#,
         r#"{"card":"C","content":[{"text":"x"}]},{"section":"S","content":[{"text":"x"}]}"#,
         r#"{"tabs":[{"tab":"1","content":[{"text":"x"}]},{"tab":"2","content":[{"text":"x"}]}]}"#,
+        r#"{"entries":"rows","empty":"-","if":"!item.done"}"#,
+        r#"{"timer":"fresh","label":"T","seconds":90,"laps":true,"do":"a += 1"}"#,
+        r#"{"timer":"a","phases":{"One":90,"Two":"a * 60"}}"#,
+        r#"{"counter":"a","label":"A","min":0,"max":9,"step":2,"do":"word = a"}"#,
+        r#"{"list":"rows","content":[{"counter":"item.size","label":"{item.name}"}]}"#,
+        r#"{"slides":"rows","front":"{item.name}","back":"{item.size}","empty":"-"}"#,
+        r#"{"progress":"-(a + 1)","max":"twice"},{"text":"x","if":"!(count(rows) > 1)"}"#,
     ] {
         accepted(&view(element));
     }
@@ -111,6 +118,21 @@ fn mistakes_cannot_be_written() {
         ),
         (r#"{"choice":"on","label":"","options":[]"#, "]"),
         (r#"{"text":"x"}}"#, "}"),
+        (r#"{"entries":"a","#, "a\","),
+        (r#"{"list":"rows","content":[{"entries":""#, "entries\":\""),
+        (r#"{"list":"rows","content":[{"timer":""#, "timer\":\""),
+        (r#"{"slides":"rows","front":"x"#, "x"),
+        (r#"{"slides":"rows","front":"{item.name}","back":"x"#, "x"),
+        (r#"{"timer":"a","phases":{"One":"x"#, "x"),
+        // It would always look the same.
+        (r#"{"progress":5"#, "5"),
+        (r#"{"progress":"5"#, "5"),
+        (r#"{"progress":"-(5"#, "5"),
+        (r#"{"text":"x","if":"true"#, "ue"),
+        (r#"{"text":"x","if":"'x'"#, "'x"),
+        (r#"{"alert":"x"}"#, "}"),
+        (r#"{"button":"B","do":"a = a;"#, ";"),
+        (r#"{"button":"B","do":"if (on) { a = 1; a = a }"#, "}"),
     ] {
         let text = format!("{START}{content}");
         let at = START.len() + content.rfind(wrong).unwrap();
@@ -167,6 +189,15 @@ fn write(random: &mut Random, longest: usize, mut look: impl FnMut(&Guide)) {
         "remove(",
         "min(",
         ", ",
+        "entries",
+        "timer",
+        "phases",
+        "counter",
+        "slides",
+        "back",
+        "alert",
+        "progress",
+        "a = a",
     ];
     let mut guide = Guide::new();
     if random.below(2) == 0 {
@@ -257,6 +288,8 @@ fn a_value_needs_a_use_but_not_forever() {
         (r#"{"input":"b","label":"B"},{"text":"{c}"}"#, false),
         (r#"{"input":"b","label":"B"},{"text":"{c + b}"}"#, true),
         (r#"{"checkbox":"b","label":"B"},{"text":"{c}"}"#, true),
+        (r#"{"counter":"b","label":"B"},{"text":"{c}"}"#, true),
+        (r#"{"timer":"b"},{"text":"{c}"}"#, true),
         (r#"{"button":"B","do":"b = 1"},{"text":"{c}"}"#, false),
         (r#"{"button":"B","do":"b = b + 1"},{"text":"{c}"}"#, false),
         (r#"{"button":"B","do":"if (b > c) { on = b }"}"#, true),
@@ -291,6 +324,7 @@ fn a_list_has_to_be_shown() {
         (r#"{"text":"{sum}"}"#, false),
         (r#"{"button":"{sum}","do":"rows.push({x: 1})"}"#, false),
         (r#"{"list":"rows","content":[{"text":"{sum}"}]}"#, true),
+        (r#"{"entries":"rows"},{"text":"{sum}"}"#, true),
         (r#"{"text":"{sum} {rows[0].x}"}"#, true),
     ] {
         let mut guide = Guide::new();

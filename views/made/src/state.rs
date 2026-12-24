@@ -127,6 +127,25 @@ impl State {
         held + size(new) <= MOST_TEXT
     }
 
+    /// Adds a row at the end. Returns whether there was room for it.
+    pub fn push(&mut self, list: usize, fields: Vec<Single>) -> bool {
+        let count: usize = (0..self.values.len()).map(|at| self.rows(at).len()).sum();
+        if count >= MOST_ROWS || !self.has_room(&fields) {
+            return false;
+        }
+        let row = self.row(fields);
+        if let Some(rows) = self.rows_mut(list) {
+            rows.push(row);
+        }
+        true
+    }
+
+    pub fn remove(&mut self, place: Place) {
+        if let Some(rows) = self.rows_mut(place.list) {
+            rows.retain(|row| row.key != place.key);
+        }
+    }
+
     /// Changes one value. It stays a number if it began as one.
     pub fn set(&mut self, view: &Description, target: Target, place: Option<Place>, new: Single) {
         let began = match (target, place) {
@@ -197,13 +216,7 @@ impl State {
                     let mut row: Vec<Single> = blanks.map(|field| field.blank.clone()).collect();
                     let evaluator = self.evaluator(view, place, steps);
                     fill(&evaluator, *list, fields, &mut row);
-                    let count: usize = (0..self.values.len()).map(|at| self.rows(at).len()).sum();
-                    if count < MOST_ROWS && self.has_room(&row) {
-                        let row = self.row(row);
-                        if let Some(rows) = self.rows_mut(*list) {
-                            rows.push(row);
-                        }
-                    }
+                    self.push(*list, row);
                 }
                 Statement::Clear { list } => {
                     if let Some(rows) = self.rows_mut(*list) {
@@ -211,8 +224,8 @@ impl State {
                     }
                 }
                 Statement::RemoveItem { list } => {
-                    if let (Some(rows), Some(place)) = (self.rows_mut(*list), place) {
-                        rows.retain(|row| row.key != place.key);
+                    if let Some(Place { key, .. }) = place {
+                        self.remove(Place { list: *list, key });
                     }
                 }
                 Statement::Remove { list, condition } => {

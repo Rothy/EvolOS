@@ -299,6 +299,35 @@ pub enum What {
         content: Vec<Element>,
     },
     Tabs(Vec<(Text, Vec<Element>)>),
+    /// A list that the user fills and corrects.
+    Entries {
+        list: usize,
+        empty: Text,
+        filter: Option<Expression>,
+    },
+    /// A number with minus and plus.
+    Counter {
+        field: Entry,
+        range: Range,
+    },
+    /// Changes its value every second while it runs. What `field` does after
+    /// a change happens whenever a phase is over.
+    Timer {
+        field: Entry,
+        /// Names and seconds. It counts up without any, and goes around with
+        /// several ones.
+        phases: Vec<(String, Expression)>,
+        has_laps: bool,
+    },
+    /// The rows of a list one after the other.
+    Slides {
+        list: usize,
+        front: Text,
+        /// Hidden until the user wants to see it.
+        back: Option<Text>,
+        empty: Text,
+        filter: Option<Expression>,
+    },
 }
 
 /// What all elements have with which the user changes a value.
@@ -355,4 +384,5 @@ pub enum Icon {
     Right,
     Search,
     Clock,
+    Edit,
 }

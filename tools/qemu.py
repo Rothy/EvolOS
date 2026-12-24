@@ -19,6 +19,9 @@ FIRMWARE = [
 ]
 # What the kernel only reports, but no test may accept.
 FAULTS = ("PANIC", "does not start")
+# On a busy PC, the firmware sometimes cannot read the stick. EvolOS does not run yet.
+UNREAD = "BdsDxe: failed to load Boot"
+STARTS = 3
 # A stick answers at once, even if the disk of this PC is busy.
 DRIVE = "if=none,format=raw,cache=unsafe"
 KEYS = {
@@ -112,16 +115,24 @@ class Guest:
         devices: tuple[str, ...] = (),
         keeps: bool = False,
     ):
+        accelerator = os.environ.get("EVOLOS_ACCEL", "tcg")
+        self.command = lambda: [
+            *command(image, workdir, memory_mib, cores, (accelerator,), keeps),
+            *devices,
+        ]
+        self.starts = 0
+        self._start()
+
+    def _start(self) -> None:
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        accelerator = os.environ.get("EVOLOS_ACCEL", "tcg")
+        self.starts += 1
         self.output = ""
         self.end_reason: str | None = None
         self.process = subprocess.Popen(
             [
-                *command(image, workdir, memory_mib, cores, (accelerator,), keeps),
-                *devices,
+                *self.command(),
                 "-display", "none",
                 "-serial", "stdio",
                 # Without this the reason for the end can get lost.
@@ -132,10 +143,12 @@ class Guest:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
-        threading.Thread(target=self._read, daemon=True).start()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
         self.control = self._connect(port).makefile("rwb")
         self.answers: queue.Queue[dict] = queue.Queue()
-        threading.Thread(target=self._listen, daemon=True).start()
+        self.listener = threading.Thread(target=self._listen, daemon=True)
+        self.listener.start()
         self._execute("qmp_capabilities")
 
     def _connect(self, port: int) -> socket.socket:
@@ -188,6 +201,14 @@ class Guest:
             if not running:
                 time.sleep(0.3)
             self._check_faults()
+            if UNREAD in self.output and self.starts < STARTS:
+                print("The firmware could not read the stick, so the PC starts again.", flush=True)
+                self.stop()
+                self.reader.join()
+                self.listener.join()
+                self._start()
+                deadline = time.monotonic() + timeout
+                continue
             position = self.output.find(needle, start)
             if position >= 0:
                 return position + len(needle)

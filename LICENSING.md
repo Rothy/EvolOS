@@ -18,6 +18,7 @@ Unless a file or folder says otherwise, the GPL applies.
 | [`elements/assets/`](elements/assets): the fonts Atkinson Hyperlegible Next and Mono | [OFL-1.1](elements/assets/OFL.txt) |
 | [`boot/assets/`](boot/assets): the font [Spleen](https://github.com/fcambus/spleen) | [BSD-2-Clause](boot/assets/SPLEEN-LICENSE) |
 | [`drivers/net/e1000e/`](drivers/net/e1000e): steps and constants from [Intel's driver in FreeBSD](drivers/net/e1000e/SOURCES.md) | [BSD-3-Clause](drivers/net/e1000e/LICENSE-INTEL) |
+| The penguin in [`ships.webp`](docs/images/ships.webp): based on Tux by Larry Ewing (lewing@isc.tamu.edu), made with The GIMP | Free to use with this credit |
 | Rust packages named in [`Cargo.lock`](Cargo.lock), not in the repository | See each package |
 | Language model [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B), [converted by Unsloth](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF), not in the repository | Apache-2.0 |
 
@@ -31,7 +32,9 @@ Unless a file or folder says otherwise, the GPL applies.
 
 It is our intent that programs which only use the published interfaces are independent works and do not have to use the GPL. The exact legal wording for this will be settled before the first stable interface is released.
 
-## Name
+## Names
+
+Windows is a trademark of Microsoft, Linux is a trademark of Linus Torvalds. EvolOS has no connection to either.
 
 These licenses do not grant rights to the project name or future logos. "EvolOS" is a working title.
 

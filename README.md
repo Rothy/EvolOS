@@ -26,6 +26,8 @@ Today, a generic operating system starts generic apps. Both drag decades of lega
 
 So turn it around: say what you need, and EvolOS puts exactly that together from shared building blocks. Plug in a USB stick, try it, install it, chat.
 
+![Three ships carry the same person with the same finished task. The tankers Windows and Linux are full of apps, updates, drivers, legacy code and edge cases. EvolOS is a small yacht with an AI on board](docs/images/ships.webp)
+
 ### 2. Abilities instead of apps
 
 There should be one shared "Read PDF", not hundreds. It shows up wherever you need it, and everyone improves the same one. The implementation behind it stays replaceable. Games and special software can still be apps.
@@ -62,9 +64,9 @@ Your data belongs to you, not to a device or a vendor. Devices only keep an encr
 | Chat with an AI model on the device, without a network | Works on a real PC, about 12 tokens per second |
 | Ask the AI to change the keyboard layout or the address, restart or switch off | Works in QEMU |
 | A crashed cell starts again while the others go on | Works in QEMU |
-| Settings that stay on the stick, even after a power cut | Works in QEMU |
+| Settings that stay on the stick, even after a power cut | Works on a real PC, power cuts tested in QEMU |
 | List of your hardware and its drivers, in the chat and as a file on the stick | Works on a real PC |
-| Driver for NVMe disks: shows size and partitions, only reads | Works in QEMU |
+| Driver for NVMe disks: shows size and partitions, only reads | Works on a real PC with a Samsung disk (`144d:a804`) |
 | AI in sizes from XS to XL, chosen for your hardware | Planned |
 | Network that finds its address, checks the way into the internet and says what is wrong | Works on a real PC, faults tested in QEMU |
 | Driver for [25 network cards of Intel](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |

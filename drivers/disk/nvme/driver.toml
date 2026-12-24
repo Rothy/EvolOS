@@ -6,4 +6,4 @@ provides = ["blocks"]
 [[match]]
 bus = "pci"
 class = "010802"
-status = "untested"
+status = "tested"

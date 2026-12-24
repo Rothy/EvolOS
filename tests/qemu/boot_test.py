@@ -63,6 +63,7 @@ SHUT_DOWN = ['{"name": "shut_down"}']
 VIEW = [
     '{"title":"First words",',
     '"plan":"One word follows another.",',
+    '"blocks":["button"],',
     '"values":{"word":"one"},"computed":{},',
     '"content":[{"big":"{word}"},',
     '{"button":"Next","look":"main",',

@@ -56,4 +56,4 @@ With the model in `models/`, on the host:
 cargo run --release --example view -p evolos-model --target x86_64-pc-windows-gnu -- "WISH"
 ```
 
-It prints the description, whether it is valid, the tokens and the time. A second text that begins with `+` changes the view before it.
+It prints the description, whether it is valid, the tokens and the time. A second text that begins with `+` changes the view before it. The environment variable `MODEL` names another model file.

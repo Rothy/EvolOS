@@ -18,7 +18,8 @@ const TOKENS: usize = 4096;
 const PAGE: usize = 4096;
 
 fn main() {
-    let file = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/MODEL.GGU");
+    let usual = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../models/MODEL.GGU");
+    let file = std::env::var_os("MODEL").map_or(usual, PathBuf::from);
     let blob = std::fs::read(file).expect("run tools/model.py first");
     let whole = memory(blob.len());
     whole.copy_from_slice(&blob);

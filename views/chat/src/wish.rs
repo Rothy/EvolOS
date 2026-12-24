@@ -10,7 +10,7 @@ use crate::{models, network};
 pub const UNUSABLE: &str = "That did not work. Please say it in other words.";
 
 /// Comes before a question that needs it: facts, and the actions it may mean.
-pub fn context(question: &str, state: Option<&NetworkState>) -> Option<String> {
+pub fn context(question: &str, state: Option<&NetworkState>, layout: Layout) -> Option<String> {
     let mut text = String::new();
     if network::is_meant(question) {
         text += &network::facts(state);
@@ -19,12 +19,19 @@ pub fn context(question: &str, state: Option<&NetworkState>) -> Option<String> {
     if !actions.is_empty() {
         text += &actions::instructions(&actions);
     }
+    if actions.iter().any(|action| action.name == "set_keyboard") {
+        let (now, other) = (layout.value(), layout.other().value());
+        text += &format!(
+            "The keyboard layout is {now} now. If I want to change it and name no layout, I mean \
+             {other}.\n"
+        );
+    }
     (!text.is_empty()).then(|| text + "My question: ")
 }
 
 /// Reads an answer to this question. The model may only use what it was told
 /// about, and no value it made up.
-pub fn read(answer: &str, question: &str, state: Option<&NetworkState>) -> Answer {
+pub fn read(answer: &str, question: &str, state: Option<&NetworkState>, current: Layout) -> Answer {
     let offered = actions::meant(question);
     match actions::read(answer) {
         Answer::Call(call) => {
@@ -35,7 +42,7 @@ pub fn read(answer: &str, question: &str, state: Option<&NetworkState>) -> Answe
                 Call::FindModels(computer) => Some(Call::FindModels(models::without_inventions(
                     computer, question,
                 ))),
-                Call::SetKeyboard(layout) => layout.is_named_in(question).then_some(call),
+                Call::SetKeyboard(layout) => layout.is_meant_in(question, current).then_some(call),
                 _ => Some(call),
             };
             let was_offered = offered.iter().any(|action| action.name == call.name());
@@ -84,10 +91,11 @@ mod tests {
     #[test]
     fn a_question_brings_what_the_model_needs() {
         let state = online();
-        let context = |question| context(question, Some(&state));
+        let context = |question| context(question, Some(&state), Layout::German);
         assert_eq!(context("Tell me a joke"), None);
         let keyboard = context("My keyboard is German").unwrap();
         assert!(keyboard.contains("set_keyboard") && !keyboard.contains("Router"));
+        assert!(keyboard.contains("layout is german now") && keyboard.contains("I mean us"));
         let network = context("Am I online?").unwrap();
         assert!(network.contains("Router: 192.168.1.1") && !network.contains("set_"));
         let both = context("Change my IP").unwrap();
@@ -96,6 +104,9 @@ mod tests {
 
     #[test]
     fn only_offered_actions_with_known_addresses_count() {
+        let read = |answer: &str, question: &str, state: Option<&NetworkState>| {
+            read(answer, question, state, Layout::Us)
+        };
         let ask = "Give me 192.168.1.50, the router is 192.168.1.1";
         assert!(matches!(read(ADDRESS, ask, None), Answer::Call(_)));
         assert!(matches!(
@@ -108,6 +119,11 @@ mod tests {
         let layout = r#"{"name": "set_keyboard", "arguments": {"layout": "us"}}"#;
         let answer = read(layout, "I have a German keyboard", None);
         assert_eq!(answer, Answer::Unusable);
+        let answer = read(layout, "Change the keyboard", None);
+        assert_eq!(answer, Answer::Unusable, "it is US already");
+        let layout = r#"{"name": "set_keyboard", "arguments": {"layout": "german"}}"#;
+        let answer = read(layout, "Change the keyboard", None);
+        assert_eq!(answer, Answer::Call(Call::SetKeyboard(Layout::German)));
         assert_eq!(read(RESTART, "Fix my network", None), Answer::Unusable);
         let find = r#"{"name": "find_models", "arguments": {"computer": "192.168.1.1"}}"#;
         let everywhere = Answer::Call(Call::FindModels(None));

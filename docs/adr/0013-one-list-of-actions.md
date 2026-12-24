@@ -19,7 +19,7 @@ The model could only talk about the PC. To let it change something, for example 
 - An answer counts only if it is nothing but one call. An example inside a text does nothing.
 - Each action says when the user has to agree: never, if somebody else asked, or always. Restarting, switching off and a fixed address always need it.
 - Restarting and switching off need an order. "My friend had to restart the race" is none.
-- A value must come from the user, an address also from the network. If the model makes one up, it is refused. For a name server, the router takes its place.
+- A value must come from the user, an address also from the network. If the model makes one up, it is refused. For a name server, the router takes its place. There are only two keyboard layouts, so "Change my keyboard" means the one that is not in use.
 
 **Small things need no cell.** [ADR 0006](0006-abilities-elements-views.md) gives each task of an ability a cell of its own, because the ability holds rights. Changing a setting of a part that is already running gives nobody new rights. Abilities will describe themselves with the same form.
 
@@ -28,4 +28,4 @@ The model could only talk about the PC. To let it change something, for example 
 - The first actions are the keyboard layout, the address, restarting and switching off. A new setting is one entry in the list and one place that carries it out.
 - A test with the real model gives orders, asks questions and makes statements. It fails if a question or a statement leads to an action, or if less than nine in ten are right.
 - Programs outside can use the same list later through a thin bridge that speaks MCP. It needs a way to sign in first.
-- Words that show what a question is about are English and written by hand. Orders without any of them, such as "switch it back", are not recognized.
+- Words that show what a question is about are written by hand. They are English, for the keyboard also German, because whoever needs that layout may ask for it in German. Orders without any of them, such as "switch it back", are not recognized.

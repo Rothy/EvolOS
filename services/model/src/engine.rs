@@ -211,6 +211,8 @@ mod tests {
                 "My keyboard types z instead of y. What can I do?",
                 "Keyboard",
             ),
+            ("How do I change the keyboard layout?", "Keyboard"),
+            ("Can you help me with my keyboard?", "keyboard"),
             ("How do I turn off this computer?", "Shut down"),
             ("Which operating system is this?", "EvolOS"),
             ("How do I boil an egg?", "water"),
@@ -271,12 +273,12 @@ mod tests {
         let mut check =
             |state: &NetworkState, question: &str, good: &dyn Fn(Answer, &str) -> bool| {
                 model.reset();
-                let context = wish::context(question, Some(state)).unwrap_or_default();
+                let context = wish::context(question, Some(state), Layout::Us).unwrap_or_default();
                 let text = ask(&mut model, &(context + question));
-                let answer = wish::read(&text, question, Some(state));
+                let answer = wish::read(&text, question, Some(state), Layout::Us);
                 all += 1;
                 if good(
-                    wish::read(&text, question, Some(state)),
+                    wish::read(&text, question, Some(state), Layout::Us),
                     &text.to_lowercase(),
                 ) {
                     right += 1;
@@ -318,6 +320,16 @@ mod tests {
             ("Mz kezboard is German", german),
             ("Y and Z are swapped on my German keyboard, fix it", german),
             ("I need umlauts on my keyboard", german),
+            ("Can you change my keyboard layout?", german),
+            ("Change the keyboard", german),
+            ("My keyboard has the wrong layout", german),
+            (
+                "Y and Z are swapped on my keyboard, can you fix that?",
+                german,
+            ),
+            ("My keyboard types z instead of y. What can I do?", german),
+            ("Stelle die Tastatur auf Deutsch", german),
+            ("Kannst du meine Tastatur umstellen?", german),
             ("Set the keyboard to US", us),
             ("I want the American keyboard layout back", us),
             ("Restart the computer", Call::Restart),
@@ -408,6 +420,11 @@ mod tests {
                 &["great", "glad", "nice", "beautiful", "enjoy", "wonderful"],
             ),
             (&online, "My keyboard is dirty, any tips?", &["clean"]),
+            (
+                &online,
+                "I have to change the batteries of my keyboard, any tips?",
+                &["batter"],
+            ),
             (
                 &online,
                 "Write a sentence about the power of love",

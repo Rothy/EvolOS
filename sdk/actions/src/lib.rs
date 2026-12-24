@@ -67,12 +67,54 @@ pub struct Choice {
 const LAYOUTS: &[Choice] = &[
     Choice {
         value: "us",
-        words: &["us", "u.s", "usa", "american", "english", "qwerty"],
+        words: &[
+            "us",
+            "u.s",
+            "usa",
+            "american",
+            "english",
+            "qwerty",
+            "englisch",
+            "englische",
+            "amerikanisch",
+        ],
     },
     Choice {
         value: "german",
-        words: &["german", "germany", "umlaut", "umlauts", "qwertz"],
+        words: &[
+            "german", "germany", "umlaut", "umlauts", "qwertz", "deutsch", "deutsche", "umlaute",
+        ],
     },
+];
+
+/// Whoever needs the German layout may also ask for it in German.
+const KEYBOARD: &[&str] = &["keyboard", "kezboard", "layout", "tastatur"];
+
+/// How many words apart is still close.
+const CLOSE: usize = 3;
+
+/// Close to the keyboard, one of these means the layout that is not in use.
+/// "I have to change the batteries of my keyboard" does not.
+const CHANGE: &[&str] = &[
+    "change",
+    "switch",
+    "toggle",
+    "swap",
+    "swapped",
+    "wrong",
+    "other",
+    "different",
+    "fix",
+    "instead",
+    "ändern",
+    "ändere",
+    "wechseln",
+    "wechsle",
+    "umstellen",
+    "andere",
+    "falsch",
+    "falsche",
+    "vertauscht",
 ];
 
 const NETWORK: &[&[&str]] = &[
@@ -125,6 +167,7 @@ pub static ACTIONS: [Action; 7] = [
             &["typing"],
             &["umlaut"],
             &["umlauts"],
+            &["tastatur"],
         ],
         only_orders: false,
     },
@@ -358,7 +401,9 @@ pub fn meant(question: &str) -> Vec<&'static Action> {
             if action.only_orders {
                 orders.iter().any(|words| action.is_topic_of(words))
             } else {
-                action.is_topic_of(&all) && action.has_choices_in(&all)
+                action.is_topic_of(&all)
+                    && (action.has_choices_in(&all)
+                        || action.name == "set_keyboard" && means_other_layout(&all))
             }
         })
         .collect()
@@ -410,9 +455,37 @@ pub enum Layout {
 }
 
 impl Layout {
-    pub fn is_named_in(self, question: &str) -> bool {
-        LAYOUTS[self as usize].is_in(&words(question))
+    pub fn other(self) -> Self {
+        match self {
+            Layout::Us => Layout::German,
+            Layout::German => Layout::Us,
+        }
     }
+
+    /// As in a call.
+    pub fn value(self) -> &'static str {
+        LAYOUTS[self as usize].value
+    }
+
+    /// Whether a question names this layout, or wants another one than the
+    /// `current` without a name.
+    pub fn is_meant_in(self, question: &str, current: Self) -> bool {
+        let words = words(question);
+        if LAYOUTS.iter().any(|layout| layout.is_in(&words)) {
+            LAYOUTS[self as usize].is_in(&words)
+        } else {
+            self != current && means_other_layout(&words)
+        }
+    }
+}
+
+fn means_other_layout(words: &[String]) -> bool {
+    let places = |list: &'static [&str]| {
+        let all = words.iter().enumerate();
+        all.filter(|(_, word)| list.contains(&word.as_str()))
+            .map(|(place, _)| place)
+    };
+    places(KEYBOARD).any(|one| places(CHANGE).any(|other| one.abs_diff(other) <= CLOSE))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -701,7 +774,16 @@ mod tests {
             let actions = meant(question);
             actions.iter().map(|action| action.name).collect()
         };
-        assert_eq!(names("My keyboard is German."), ["set_keyboard"]);
+        for layout in [
+            "My keyboard is German.",
+            "Can you change my keyboard?",
+            "The keyboard layout is wrong",
+            "My keyboard types z instead of y. What can I do?",
+            "Stelle die Tastatur auf Deutsch",
+            "Kannst du meine Tastatur umstellen?",
+        ] {
+            assert_eq!(names(layout), ["set_keyboard"], "{layout}");
+        }
         let address = ["set_address", "use_automatic_address"];
         assert_eq!(names("Fix my internet!"), address);
         assert_eq!(names("I want 192.168.1.50/24"), address[..1]);
@@ -732,6 +814,9 @@ mod tests {
             "is my address automatic",
             "Do you know my IP?",
             "My new keyboard is beautiful",
+            "How do I change the keyboard?",
+            "I lost my key and have to change the lock",
+            "I have to change the batteries of my keyboard, any tips?",
             "Can you tell me who invented the German keyboard?",
             "I'm off to work",
             "The power is gone, my friend had to restart the race",
@@ -747,12 +832,19 @@ mod tests {
 
     #[test]
     fn a_layout_belongs_to_its_words() {
-        assert!(Layout::German.is_named_in("I need UMLAUTS!"));
-        assert!(!Layout::Us.is_named_in("I need UMLAUTS!"));
-        assert!(Layout::Us.is_named_in("the U.S. layout"));
-        for (index, layout) in [Layout::Us, Layout::German].into_iter().enumerate() {
-            let value = LAYOUTS[index].value;
-            assert!(layout.is_named_in(value));
+        for current in [Layout::Us, Layout::German] {
+            let is_meant = |layout: Layout, question| layout.is_meant_in(question, current);
+            assert!(is_meant(Layout::German, "I need UMLAUTS!"));
+            assert!(!is_meant(Layout::Us, "I need UMLAUTS!"));
+            assert!(is_meant(Layout::Us, "the U.S. layout"));
+            assert!(!is_meant(Layout::German, "Change the keyboard to US"));
+            assert!(is_meant(current.other(), "Change the keyboard"));
+            assert!(!is_meant(current, "Change the keyboard"));
+            assert!(!is_meant(current.other(), "My keyboard is loud"));
+        }
+        for layout in [Layout::Us, Layout::German] {
+            let value = layout.value();
+            assert!(layout.is_meant_in(value, layout));
             let text =
                 format!(r#"{{"name": "set_keyboard", "arguments": {{"layout": "{value}"}}}}"#);
             assert_eq!(read(&text), Answer::Call(Call::SetKeyboard(layout)));

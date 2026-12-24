@@ -595,7 +595,7 @@ impl App {
         if end != End::Finished {
             return;
         }
-        match wish::read(&answer, &self.asked, self.network.as_ref()) {
+        match wish::read(&answer, &self.asked, self.network.as_ref(), self.layout) {
             // The card that is open was there first.
             Answer::Call(call) if self.question.is_none() => {
                 message.text = sentence(call);
@@ -1028,7 +1028,7 @@ impl App {
     }
 
     fn ask(&mut self, text: String) {
-        let context = wish::context(&text, self.network.as_ref());
+        let context = wish::context(&text, self.network.as_ref(), self.layout);
         for part in context.iter().flat_map(|context| parts(context)) {
             self.effects.push(Effect::Model(ModelRequest::Facts {
                 chat: self.chat,
@@ -1534,7 +1534,7 @@ mod tests {
     }
 
     fn facts(chat: u32, app: &App, question: &str) -> Vec<Effect> {
-        let context = wish::context(question, app.network.as_ref()).unwrap();
+        let context = wish::context(question, app.network.as_ref(), app.layout).unwrap();
         let facts = |text: &str| {
             Effect::Model(ModelRequest::Facts {
                 chat,
@@ -1687,6 +1687,9 @@ mod tests {
         assert_eq!(app.layout, Layout::German);
         let answer = &app.messages.last().unwrap().text;
         assert_eq!(answer, "The keyboard layout is now German.");
+        let us = GERMAN.replace("german", "us");
+        exchange(&mut app, "Change my keyboard", &us, End::Finished);
+        assert_eq!(app.layout, Layout::Us);
 
         app.take_effects();
         exchange(&mut app, "Can you reboot?", RESTART, End::Finished);

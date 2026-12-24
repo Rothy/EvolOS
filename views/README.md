@@ -19,4 +19,4 @@ You can look at the result [without starting EvolOS](../docs/testing.md#use-it-b
 - If another view could use a part too, make it an element.
 - A view never asks for rights and never imitates a message of the system.
 
-Today, a view is a program. The goal is a description without code, so that an AI can put it together and everybody can share it safely: [ADR 0006](../docs/adr/0006-abilities-elements-views.md).
+The views here are programs. A language model can also describe a view in data, which everybody can share safely. The format is in [`sdk/views`](../sdk/views), and [`made`](made) does what such a view says when somebody uses it. EvolOS does not draw these views yet. Why: [ADR 0006](../docs/adr/0006-abilities-elements-views.md) and [ADR 0020](../docs/adr/0020-views-by-the-model.md).

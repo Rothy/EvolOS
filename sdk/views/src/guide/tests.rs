@@ -1,7 +1,7 @@
 use super::*;
 use crate::{check, tests::Random};
 
-const START: &str = r#"{"title":"T","values":{"a":1,"word":"x","on":false,"rows":[{"name":"","size":0,"done":false}],"others":[{"x":1},{"x":2}]},"computed":{"twice":"a * 2","all":"sum(rows, item.size)"},"content":["#;
+const START: &str = r#"{"title":"T","plan":"P","values":{"a":1,"word":"x","on":false,"rows":[{"name":"","size":0,"done":false}],"others":[{"x":1},{"x":2}]},"computed":{"twice":"a * 2","all":"sum(rows, item.size)"},"content":["#;
 
 fn first_wrong(text: &str) -> Option<usize> {
     let mut guide = Guide::new();
@@ -20,7 +20,9 @@ fn accepted(text: &str) {
 }
 
 fn view(content: &str) -> String {
-    format!("{START}{content}]}}")
+    format!(
+        "{START}{content},{{\"text\":\"{{a + word + on + twice + all + count(rows) + count(others)}}\"}}]}}"
+    )
 }
 
 #[test]
@@ -200,12 +202,11 @@ fn every_beginning_has_an_end_that_the_checker_accepts() {
             if count % 23 != 0 && !guide.is_complete() {
                 return;
             }
-            let end = guide.closing();
-            longest = longest.max(end.len());
             let mut whole = guide.clone();
-            let is_whole = whole.add(&end) && whole.is_complete();
+            let end = whole.close();
+            longest = longest.max(end.len());
             let text = str::from_utf8(&whole.text).unwrap();
-            assert!(is_whole, "{text}<<<{}", String::from_utf8_lossy(&end));
+            assert!(whole.text.ends_with(&end) && whole.is_complete(), "{text}");
             if let Err(refused) = check(text) {
                 panic!("{text}\n{refused:?}");
             }
@@ -224,7 +225,7 @@ fn a_question_changes_nothing() {
         for piece in ["\"", "}", "a", "{\"text\"", "x\":", "ä"] {
             let is_allowed = asked.allows(piece.as_bytes());
             assert_eq!(asked.text, guide.text);
-            assert_eq!(asked.closing(), guide.closing());
+            assert_eq!(asked.clone().close(), guide.clone().close());
             assert_eq!(guide.clone().add(piece.as_bytes()), is_allowed);
         }
     });
@@ -242,6 +243,47 @@ fn deep_views_fit() {
     assert!(guide.add(text.as_bytes()));
     assert!(!guide.allows(b"on ? "));
     assert!(guide.state.count < most::GOALS - 8);
-    let whole = text + str::from_utf8(&guide.closing()).unwrap();
-    accepted(&whole);
+    let whole = text + str::from_utf8(&guide.close()).unwrap();
+    assert!(guide.is_complete());
+    check(&whole).unwrap();
+}
+
+#[test]
+fn a_value_needs_a_use_but_not_forever() {
+    let start = r#"{"title":"T","plan":"P","values":{"a":1,"b":2,"on":false},"computed":{"c":"a + 1"},"content":["#;
+    for (content, is_enough) in [
+        (r#"{"text":"{b + c}"}"#, true),
+        (r#"{"text":"{b}"}"#, false),
+        (r#"{"input":"b","label":"B"},{"text":"{c}"}"#, true),
+        (r#"{"button":"B","do":"b = 1"},{"text":"{c}"}"#, false),
+        (r#"{"button":"B","do":"b = b + 1"},{"text":"{c}"}"#, false),
+        (r#"{"button":"B","do":"if (b > c) { on = b }"}"#, true),
+        (r#"{"button":"B","do":"b = c; on = true"}"#, false),
+    ] {
+        let on = if content.contains("on = ") {
+            ""
+        } else {
+            r#","if":"on"}"#
+        };
+        let content = match on {
+            "" => String::from(content),
+            _ => String::from(&content[..content.len() - 1]) + on,
+        };
+        let mut guide = Guide::new();
+        assert!(guide.add(format!("{start}{content}").as_bytes()));
+        assert_eq!(guide.allows(b"]"), is_enough, "{content}");
+        if !is_enough {
+            for _ in 0..most::PATIENCE {
+                assert!(!guide.allows(b"]}"));
+                assert!(guide.add(br#",{"divider":true}"#));
+            }
+        }
+        assert!(guide.add(b"]}") && guide.is_complete(), "{content}");
+    }
+}
+
+#[test]
+fn what_happens_each_second_comes_last() {
+    let end = r#","every second":"a = a + 1"}"#;
+    accepted(&(String::from(view(r#"{"text":"x"}"#).strip_suffix('}').unwrap()) + end));
 }

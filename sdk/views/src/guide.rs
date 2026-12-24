@@ -9,6 +9,7 @@ mod parts;
 mod tests;
 
 use alloc::vec::Vec;
+use core::mem;
 
 use code::{First, Role};
 use parts::{Entry, Set};
@@ -23,6 +24,7 @@ mod most {
     /// Bytes of a text or calculation, before it has to come to an end.
     pub const TEXT: usize = 300;
     pub const CODE: usize = 600;
+    pub const PATIENCE: u8 = 3;
 }
 
 const NONE: u8 = u8::MAX;
@@ -35,6 +37,8 @@ const NO_LIMIT: usize = usize::MAX;
 #[derive(Clone)]
 pub struct Guide {
     text: Vec<u8>,
+    /// Whether the end was refused since the last piece.
+    was_refused: bool,
     state: State,
 }
 
@@ -44,6 +48,12 @@ struct State {
     count: usize,
     names: [Name; most::NAMES],
     named: usize,
+    /// One bit for each name whose value can be seen or is used by another.
+    used: u128,
+    /// The value that the current statement changes.
+    target: u8,
+    /// How often the end may still be refused because of a name without use.
+    patience: u8,
     /// The list whose row is `item`.
     rows: u8,
     is_action: bool,
@@ -162,6 +172,7 @@ enum Goal {
     MoreElements {
         depth: u8,
     },
+    LastParts,
     MoreOptions(u8),
     MorePairs(u8),
     MoreTabs {
@@ -235,6 +246,7 @@ impl Default for Guide {
     fn default() -> Self {
         let mut guide = Guide {
             text: Vec::new(),
+            was_refused: false,
             state: State {
                 goals: [MaybeSpace; most::GOALS],
                 count: 0,
@@ -244,6 +256,9 @@ impl Default for Guide {
                     sort: Sort::Single,
                 }; most::NAMES],
                 named: 0,
+                used: 0,
+                target: NONE,
+                patience: most::PATIENCE,
                 rows: NONE,
                 is_action: false,
                 limit: NO_LIMIT,
@@ -261,6 +276,11 @@ impl Default for Guide {
             Quote(Inside::Plain { needs_text: true }),
             Exactly(","),
             MaybeSpace,
+            Exactly("\"plan\":"),
+            MaybeSpace,
+            Quote(Inside::Plain { needs_text: true }),
+            Exactly(","),
+            MaybeSpace,
             Exactly("\"values\":"),
             MaybeSpace,
             Exactly("{"),
@@ -272,7 +292,7 @@ impl Default for Guide {
             MaybeSpace,
             Exactly("\""),
             Key {
-                set: Set::Parts(2),
+                set: Set::Parts(3),
                 typed: 0,
             },
         ]);
@@ -303,6 +323,8 @@ impl Guide {
         if !is_allowed {
             self.state = state;
             self.text.truncate(length);
+        } else if mem::take(&mut self.was_refused) {
+            self.state.patience = self.state.patience.saturating_sub(1);
         }
         is_allowed
     }
@@ -311,21 +333,25 @@ impl Guide {
         self.state.count == 0
     }
 
-    /// A short end that makes the view complete.
-    pub fn closing(&self) -> Vec<u8> {
-        let mut guide = self.clone();
-        while let Some(byte) = guide.hint() {
-            if !guide.byte(byte) {
+    /// Makes the view complete and returns what was missing.
+    pub fn close(&mut self) -> Vec<u8> {
+        let length = self.text.len();
+        self.state.patience = 0;
+        while let Some(byte) = self.hint() {
+            if !self.byte(byte) {
                 break;
             }
         }
-        guide.text.split_off(self.text.len())
+        self.text[length..].to_vec()
     }
 
     fn byte(&mut self, byte: u8) -> bool {
         let has_to_end = self.text.len() >= self.state.limit.min(most::DESCRIPTION);
-        if has_to_end && self.hint() != Some(byte) {
-            return false;
+        if has_to_end {
+            self.state.patience = 0;
+            if self.hint() != Some(byte) {
+                return false;
+            }
         }
         if self.state.letter.missing > 0 {
             return self.middle_of_letter(byte);
@@ -380,6 +406,39 @@ impl Guide {
 
     fn count_names(&self, is_meant: impl Fn(Sort) -> bool) -> usize {
         self.names().filter(|(_, name)| is_meant(name.sort)).count()
+    }
+
+    /// The value with the last typed letters as its name.
+    fn typed_value(&self, typed: u8) -> Option<u8> {
+        let letters = self.typed(typed);
+        let is_meant =
+            |name: Name| !matches!(name.sort, Sort::Field(_)) && self.letters_of(name) == letters;
+        let (at, _) = self.names().find(|(_, name)| is_meant(*name))?;
+        Some(at)
+    }
+
+    fn use_typed(&mut self, typed: u8) {
+        if let Some(at) = self.typed_value(typed)
+            && at != self.state.target
+        {
+            self.state.used |= 1 << at;
+        }
+    }
+
+    /// A condition may only matter to the statements of each second, which
+    /// come last. So it is enough to change it.
+    fn is_condition(&self, value: u8) -> bool {
+        let name = self.state.names[usize::from(value)];
+        let start = usize::from(name.start) + usize::from(name.length) + 2;
+        let text = self.text[start..].trim_ascii_start();
+        text.starts_with(b"true") || text.starts_with(b"false")
+    }
+
+    /// Whether a value would exist for nothing.
+    fn has_unused(&self) -> bool {
+        self.names().any(|(at, name)| {
+            !matches!(name.sort, Sort::Field(_)) && self.state.used & (1 << at) == 0
+        })
     }
 
     /// Makes the last typed letters a name.
@@ -439,6 +498,7 @@ impl Guide {
             | Known(_)
             | MoreElement { .. }
             | MoreElements { .. }
+            | LastParts
             | MoreOptions(_)
             | MorePairs(_)
             | MoreTabs { .. }
@@ -451,6 +511,7 @@ impl Guide {
         let state = &mut self.state;
         state.blocks = 0;
         state.statements = 0;
+        state.target = NONE;
         state.opened = 0;
         state.operands = 0;
         state.is_action = matches!(inside, Inside::Statements { .. });

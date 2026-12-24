@@ -24,6 +24,7 @@ pub fn schema() -> String {
     let parts = PARTS.iter().map(|part| {
         let schema = match part.name {
             "title" => text(most::NAME),
+            "plan" => text(TEXT),
             "values" => map(&value),
             "computed" => map(&text(TEXT)),
             "every second" => text(CODE),
@@ -124,6 +125,6 @@ mod tests {
         }
         let places = PARTS.map(|part| text.find(&format!("\"{}\":", part.name)));
         assert!(places.is_sorted() && places[0].is_some());
-        assert_eq!(schema["required"].as_array().unwrap().len(), 3);
+        assert_eq!(schema["required"].as_array().unwrap().len(), 5);
     }
 }

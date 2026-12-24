@@ -379,10 +379,13 @@ fn values_of_elements(
                 (Some(Kind::Value(holds)), Json::Text(name)) => {
                     let is_field = row_of.is_some_and(|list| {
                         let fields = named(&values[list]).fields.unwrap_or_default();
-                        fields.contains(name)
+                        fields.iter().any(|field| code::is_alike(field, name))
                     });
                     let is_known = is_field
-                        || values.iter().any(|value| value.name == *name)
+                        || values.iter().any(|value| match value.start {
+                            Start::Single(_) => code::is_alike(&value.name, name),
+                            Start::List(_) => value.name == *name,
+                        })
                         || computed.iter().any(|(other, _)| other == name);
                     if is_known || code::problem_with_name(name).is_some() {
                         continue;

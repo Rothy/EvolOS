@@ -293,9 +293,12 @@ impl<E: Engine> Session<E> {
                     } else {
                         self.engine.write_allowed(&mut allows)
                     };
-                    let bytes = bytes.map_or_else(|| guide.closing(), <[u8]>::to_vec);
-                    guide.add(&bytes);
-                    pending.extend(bytes);
+                    if let Some(bytes) = bytes {
+                        guide.add(bytes);
+                        pending.extend_from_slice(bytes);
+                    } else {
+                        pending.extend(guide.close());
+                    }
                 } else if is_over {
                     return self.finish(End::TooLong);
                 } else if let Some(bytes) = self.engine.write() {
@@ -505,9 +508,9 @@ mod tests {
 
     const PIECES: [&[u8]; 6] = [
         b"Here is it: ",
-        b"{\"title\":\"T\",",
+        b"{\"title\":\"T\",\"plan\":\"P\",",
         b"<think>",
-        b"\"values\":{\"a\":1},",
+        b"\"values\":{\"a\":1},\"computed\":{},",
         b"\"content\":[{\"text\":\"{a}\"}]}",
         b" Have fun!",
     ];
@@ -546,7 +549,8 @@ mod tests {
             assert_eq!(end(&events).0, End::Finished);
             evolos_views::check(&text(&events)).unwrap();
         }
-        let start: &[u8] = b"{\"title\":\"T\",\"values\":{\"a\":1},\"content\":[";
+        let start: &[u8] =
+            b"{\"title\":\"T\",\"plan\":\"P\",\"values\":{\"a\":1},\"computed\":{},\"content\":[";
         let mut answer = vec![start];
         answer.resize(5000, b"{\"text\":\"{a}\"},");
         for room in [SHORTEST_VIEW, LONGEST_VIEW * 2] {

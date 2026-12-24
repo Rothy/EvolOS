@@ -58,19 +58,23 @@ impl Names {
     }
 
     fn find(&self, name: &str, row_of: Option<usize>) -> Result<Found, Problem> {
-        if let Some(at) = self.values.iter().position(|value| value.name == name) {
-            let is_list = self.values[at].fields.is_some();
-            return Ok(if is_list {
-                Found::List(at)
-            } else {
-                Found::Value(at)
-            });
-        }
-        if let Some(at) = self.computed.iter().position(|computed| computed == name) {
-            return Ok(Found::Computed(at));
-        }
-        if let Some(at) = row_of.and_then(|list| position(self.fields(list), name)) {
-            return Ok(Found::Item(at));
+        let look = |fits: &dyn Fn(&str) -> bool| {
+            if let Some(at) = self.values.iter().position(|value| fits(&value.name)) {
+                let is_list = self.values[at].fields.is_some();
+                return Some(if is_list {
+                    Found::List(at)
+                } else {
+                    Found::Value(at)
+                });
+            }
+            if let Some(at) = self.computed.iter().position(|computed| fits(computed)) {
+                return Some(Found::Computed(at));
+            }
+            let mut fields = self.fields(row_of?).iter();
+            fields.position(|field| fits(field)).map(Found::Item)
+        };
+        if let Some(found) = look(&|one| one == name).or_else(|| look(&|one| is_alike(one, name))) {
+            return Ok(found);
         }
         let known: Vec<&str> = (self.values.iter().map(|value| &value.name))
             .chain(&self.computed)
@@ -94,7 +98,20 @@ impl Names {
 }
 
 fn position(names: &[String], name: &str) -> Option<usize> {
-    names.iter().position(|one| one == name)
+    let same = names.iter().position(|one| one == name);
+    same.or_else(|| names.iter().position(|one| is_alike(one, name)))
+}
+
+/// Whether two names only differ in how their words are joined, such as
+/// `some_name`, `someName` and `Some name`.
+pub fn is_alike(one: &str, other: &str) -> bool {
+    fn letters(name: &str) -> impl Iterator<Item = char> {
+        let letters = name.chars();
+        letters
+            .filter(|letter| !matches!(letter, '_' | '-' | ' '))
+            .flat_map(char::to_lowercase)
+    }
+    letters(one).eq(letters(other))
 }
 
 /// Where a text stands.
@@ -252,6 +269,9 @@ pub fn statements(source: &str, names: &Names, place: Place) -> Result<Vec<State
 /// The value that an element changes: `name` or `item.name`.
 pub fn target(source: &str, names: &Names, place: Place) -> Result<Target, Problem> {
     let mut reader = Reader::new(source, names, place)?;
+    if names.find(source, place.row_of).is_ok() {
+        return reader.target(source);
+    }
     let name = reader.name()?;
     let target = reader.target(&name)?;
     reader.end()?;

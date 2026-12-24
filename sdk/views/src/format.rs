@@ -4,12 +4,14 @@
 use crate::description::{Function, Rows};
 
 /// The parts of a view, in the order in which a model writes them.
-pub const PARTS: [Part; 5] = [
+pub const PARTS: [Part; 6] = [
     Part::new("title", true),
+    // Nobody sees it, but small models calculate better after it.
+    Part::new("plan", true),
     Part::new("values", true),
-    Part::new("computed", false),
-    Part::new("every second", false),
+    Part::new("computed", true),
     Part::new("content", true),
+    Part::new("every second", false),
 ];
 
 pub struct Part {

@@ -1,6 +1,6 @@
 use crate::{
     check,
-    description::{Expression, Single, Start, Statement, Target, What},
+    description::{Expression, Operator, Piece, Single, Start, Statement, Target, What},
     format::most,
 };
 
@@ -66,6 +66,12 @@ fn every_element_is_understood() {
     ] {
         accepted(&view(element));
     }
+}
+
+#[test]
+fn the_example_in_the_readme_is_valid() {
+    let (_, example) = include_str!("../README.md").split_once("```json").unwrap();
+    accepted(example.split_once("```").unwrap().0);
 }
 
 #[test]
@@ -242,6 +248,24 @@ fn elements_can_create_values() {
         Single::Text("p".into()),
     ];
     assert_eq!(starts, expected.map(Start::Single));
+}
+
+#[test]
+fn names_can_be_written_in_another_way() {
+    let text = r#"{"title":"T","values":{"some_value":1,"a":2,"A":3,"rows":[{"oneField":1}]},"content":[
+        {"number":"Some Value","label":""},{"text":"{someValue + A}"},
+        {"table":"rows","columns":{"F":"{item.one_field}"}}]}"#;
+    let view = check(text).unwrap();
+    assert_eq!(view.values.len(), 4);
+    let expected = Expression::Two(
+        Operator::Plus,
+        Box::new(Expression::Value(0)),
+        Box::new(Expression::Value(2)),
+    );
+    let What::Text(text) = &view.content[1].what else {
+        panic!()
+    };
+    assert_eq!(text.0, [Piece::Calculated(expected)]);
 }
 
 #[test]

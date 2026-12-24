@@ -423,8 +423,25 @@ impl Guide {
             }
         });
         match found {
-            Some(meaning) => self.after_word(role, meaning, byte),
+            Some(meaning) => {
+                match (role, meaning) {
+                    (Role::Statement { .. }, _) => self.change_typed(typed),
+                    (_, Meaning::Single | Meaning::List(_)) => self.use_typed(typed),
+                    _ => {}
+                }
+                self.after_word(role, meaning, byte)
+            }
             None => Step::Refused,
+        }
+    }
+
+    fn change_typed(&mut self, typed: u8) {
+        let value = self.typed_value(typed);
+        self.state.target = value.unwrap_or(NONE);
+        if let Some(value) = value
+            && self.is_condition(value)
+        {
+            self.state.used |= 1 << value;
         }
     }
 

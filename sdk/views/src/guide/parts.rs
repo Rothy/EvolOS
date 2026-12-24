@@ -282,10 +282,31 @@ impl Guide {
                 }
             }
             MoreElements { depth } => match byte {
+                b']' if depth == 1
+                    && self.state.patience > 0
+                    && self.state.elements < ELEMENTS_IN_ALL
+                    && self.has_unused() =>
+                {
+                    self.was_refused = true;
+                    Step::Refused
+                }
                 b']' => Step::Took,
                 b',' if self.state.elements < ELEMENTS_IN_ALL => {
                     self.push(&elements(depth));
                     self.take(&[MaybeSpace])
+                }
+                _ => Step::Refused,
+            },
+            LastParts => match byte {
+                b'}' => Step::Took,
+                b',' => {
+                    let set = Set::Parts(PARTS.len() as u8 - 1);
+                    self.take(&[
+                        MaybeSpace,
+                        Exactly("\""),
+                        Key { set, typed: 0 },
+                        Exactly("}"),
+                    ])
                 }
                 _ => Step::Refused,
             },
@@ -323,6 +344,7 @@ impl Guide {
                         }
                         self.add_name(typed, Sort::Single);
                     }
+                    self.use_typed(typed);
                     return Step::Over;
                 }
                 let (name, length) = self.with(typed, byte);
@@ -364,34 +386,24 @@ impl Guide {
             Set::One(_) => return Step::Took,
             Set::Parts(_) => match PARTS[at].name {
                 "content" => {
-                    self.push(&[Exactly("}")]);
+                    self.push(&[LastParts]);
                     self.push_kind(Kind::Content, 0);
                 }
-                name => {
-                    let from = at as u8 + 1;
-                    self.push(&[
-                        Exactly(","),
-                        MaybeSpace,
-                        Exactly("\""),
-                        Key {
-                            set: Set::Parts(from),
-                            typed: 0,
-                        },
-                    ]);
-                    self.push(if name == "computed" {
-                        const {
-                            &[
-                                Exactly("{"),
-                                Entries {
-                                    entry: Entry::Computed,
-                                    has_more: false,
-                                },
-                            ]
-                        }
-                    } else {
-                        const { &[Quote(Inside::Statements { needs_one: false })] }
-                    });
-                }
+                "computed" => self.push(&[
+                    Exactly("{"),
+                    Entries {
+                        entry: Entry::Computed,
+                        has_more: false,
+                    },
+                    Exactly(","),
+                    MaybeSpace,
+                    Exactly("\""),
+                    Key {
+                        set: Set::Parts(at as u8 + 1),
+                        typed: 0,
+                    },
+                ]),
+                _ => self.push(&[Quote(Inside::Statements { needs_one: true })]),
             },
             Set::Elements { depth } => {
                 self.state.elements += 1;
@@ -491,7 +503,7 @@ impl Guide {
                 entry: Entry::Field(_),
                 has_more: false,
             } => b'"',
-            Entries { .. } | MorePairs(_) => b'}',
+            Entries { .. } | MorePairs(_) | LastParts => b'}',
             NewName { entry, typed } if self.is_new(self.typed(typed), entry) => b'"',
             NewName { .. } => b'x',
             Start { .. } | Single => b'"',

@@ -1,0 +1,59 @@
+# Descriptions of views
+
+A language model builds a view by describing it in JSON. This crate knows the format. Why it exists: [ADR 0020](../../docs/adr/0020-views-by-the-model.md).
+
+```json
+{
+  "title": "Example",
+  "values": {"x": 1, "on": false, "rows": [{"name": "a", "size": 2}]},
+  "computed": {"total": "sum(rows, item.size) * x"},
+  "content": [
+    {"number": "x", "label": "Factor", "min": 0},
+    {"list": "rows", "content": [{"text": "{item.name}: {item.size}"}]},
+    {"button": "Add", "do": "rows.push({name: 'b', size: x})"},
+    {"big": "{round(total, 2)}"},
+    {"switch": "on", "label": "Count up"}
+  ],
+  "every second": "if (on) { x = x + 1 }"
+}
+```
+
+| Part | What it holds |
+|---|---|
+| `title` | The name of the view |
+| `plan` | How the view works, in the words of the model. Nobody sees it, but small models calculate better after writing it. The checker does not need it |
+| `values` | What the view remembers, with start values: numbers, texts, yes or no, and lists. The first row of a list names its fields. If the first row is blank, the list starts empty |
+| `computed` | Results that are always up to date. Optional |
+| `content` | The elements from top to bottom |
+| `every second` | Statements for each second. Optional |
+
+[`src/format.rs`](src/format.rs) lists every element, property, function and limit. The checkers, the schema and the tests of the instructions all read these tables, so a new element starts there.
+
+- **Texts** can hold calculations in braces.
+- **Calculations** know `+ - * / %`, comparisons, `&& || !`, `a ? b : c`, functions and the fields of lists. In a list, `item` is the row.
+- **Statements** change a value, change a list, or do so under a condition. There are no loops, so every step ends.
+- **`if`** shows an element only under a condition. For a list, a table and a chart, it chooses the rows.
+
+## What the crate offers
+
+| Name | What it does |
+|---|---|
+| `check` | Reads a complete description. Says in one sentence for the user and one for the model what is wrong |
+| `Guide` | Looks at each piece of text while a model writes, and only lets through what can become a valid description. `close` completes it when the room gets short |
+| `INSTRUCTIONS` | Explains the format to a model |
+| `about_open_view` | Comes before a wish that changes an open view |
+| `schema` | The format as JSON schema, for models on other computers |
+
+A schema cannot look into calculations and does not know names. That is why an answer from another computer always goes through `check`.
+
+What happens when somebody uses the view: [`views/made`](../../views/made).
+
+## Try a wish
+
+With the model in `models/`, on the host:
+
+```
+cargo run --release --example view -p evolos-model --target x86_64-pc-windows-gnu -- "WISH"
+```
+
+It prints the description, whether it is valid, the tokens and the time. A second text that begins with `+` changes the view before it.

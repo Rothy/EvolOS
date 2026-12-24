@@ -449,7 +449,7 @@ fn any_view(random: &mut Random) -> String {
     ];
     let mut guide = Guide::new();
     let mut text = Vec::new();
-    let start = format!(r#"{{"title":"T","values":{{{VALUES}}}"#);
+    let start = format!(r#"{{"title":"T","plan":"P","values":{{{VALUES}}}"#);
     assert!(guide.add(start.as_bytes()));
     text.extend(start.bytes());
     let size = 300 + random.below(2500);
@@ -464,7 +464,7 @@ fn any_view(random: &mut Random) -> String {
             }
         }
     }
-    text.extend(guide.closing());
+    text.extend(guide.close());
     String::from_utf8(text).unwrap()
 }
 

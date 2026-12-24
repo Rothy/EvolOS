@@ -907,6 +907,15 @@ impl Checker {
             }
             (None, None) => Vec::new(),
         };
+        let mode = match (entries.get("seconds"), phases.is_empty()) {
+            (Some(_), _) => "down",
+            (None, false) => "phases",
+            (None, true) => "up",
+        };
+        if matches!(entries.get("mode"), Some(Json::Text(other)) if other != mode) {
+            let problem = format!("the rest of the timer needs the mode \"{mode}\"");
+            return Err(entries.problem("mode", problem.into()));
+        }
         Ok(What::Timer {
             field: self.entry(entries, place)?,
             phases,

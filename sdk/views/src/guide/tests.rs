@@ -1,7 +1,16 @@
 use super::*;
-use crate::{check, tests::Random};
+use crate::{check, format::BLOCKS, tests::Random};
 
-const START: &str = r#"{"title":"T","plan":"P","values":{"a":1,"word":"x","on":false,"rows":[{"name":"","size":0,"done":false}],"others":[{"x":1},{"x":2}]},"computed":{"twice":"a * 2","all":"sum(rows, item.size)"},"content":["#;
+const START: &str = r#"{"title":"T","plan":"P","blocks":[],"values":{"a":1,"word":"x","on":false,"rows":[{"name":"","size":0,"done":false}],"others":[{"x":1},{"x":2}]},"computed":{"twice":"a * 2","all":"sum(rows, item.size)"},"content":["#;
+
+/// Chooses the blocks that the content uses.
+fn choosing(text: &str) -> String {
+    let (_, content) = text.split_once(r#""content":"#).unwrap();
+    let is_used = |block: &&&str| content.contains(&format!("\"{block}\":"));
+    let used: Vec<&str> = BLOCKS.iter().filter(is_used).copied().collect();
+    let chosen = format!("\"blocks\":[\"{}\"]", used.join("\",\""));
+    text.replacen("\"blocks\":[]", &chosen.replace("[\"\"]", "[]"), 1)
+}
 
 fn first_wrong(text: &str) -> Option<usize> {
     let mut guide = Guide::new();
@@ -20,9 +29,9 @@ fn accepted(text: &str) {
 }
 
 fn view(content: &str) -> String {
-    format!(
+    choosing(&format!(
         "{START}{content},{{\"text\":\"{{a + word + on + twice + all + rows[0].size + others[0].x}}\"}}]}}"
-    )
+    ))
 }
 
 #[test]
@@ -47,8 +56,9 @@ fn every_element_can_be_written() {
         r#"{"card":"C","content":[{"text":"x"}]},{"section":"S","content":[{"text":"x"}]}"#,
         r#"{"tabs":[{"tab":"1","content":[{"text":"x"}]},{"tab":"2","content":[{"text":"x"}]}]}"#,
         r#"{"entries":"rows","empty":"-","if":"!item.done"}"#,
-        r#"{"timer":"fresh","label":"T","seconds":90,"laps":true,"do":"a += 1"}"#,
-        r#"{"timer":"a","phases":{"One":90,"Two":"a * 60"}}"#,
+        r#"{"timer":"fresh","mode":"up","label":"T","laps":true,"do":"a += 1"}"#,
+        r#"{"timer":"a","mode":"down","seconds":90}"#,
+        r#"{"timer":"a","mode":"phases","label":"T","phases":{"One":90,"Two":"a * 60"}}"#,
         r#"{"counter":"a","label":"A","min":0,"max":9,"step":2,"do":"word = a"}"#,
         r#"{"list":"rows","content":[{"counter":"item.size","label":"{item.name}"}]}"#,
         r#"{"slides":"rows","front":"{item.name}","back":"{item.size}","empty":"-"}"#,
@@ -123,7 +133,11 @@ fn mistakes_cannot_be_written() {
         (r#"{"list":"rows","content":[{"timer":""#, "timer\":\""),
         (r#"{"slides":"rows","front":"x"#, "x"),
         (r#"{"slides":"rows","front":"{item.name}","back":"x"#, "x"),
-        (r#"{"timer":"a","phases":{"One":"x"#, "x"),
+        (r#"{"timer":"a","mode":"phases","phases":{"One":"x"#, "x"),
+        (r#"{"timer":"a","label":"#, "label"),
+        (r#"{"timer":"a","mode":"up","seconds":"#, "seconds"),
+        (r#"{"timer":"a","mode":"down","phases":"#, "phases"),
+        (r#"{"timer":"a","mode":"down"}"#, "}"),
         // It would always look the same.
         (r#"{"progress":5"#, "5"),
         (r#"{"progress":"5"#, "5"),
@@ -134,8 +148,8 @@ fn mistakes_cannot_be_written() {
         (r#"{"button":"B","do":"a = a;"#, ";"),
         (r#"{"button":"B","do":"if (on) { a = 1; a = a }"#, "}"),
     ] {
-        let text = format!("{START}{content}");
-        let at = START.len() + content.rfind(wrong).unwrap();
+        let text = choosing(&format!("{START}{content}"));
+        let at = text.rfind(wrong).unwrap();
         let found = first_wrong(&text).unwrap_or(text.len());
         assert!((at..at + 2).contains(&found), "{}", &text[..found]);
     }
@@ -192,7 +206,9 @@ fn write(random: &mut Random, longest: usize, mut look: impl FnMut(&Guide)) {
         "entries",
         "timer",
         "phases",
+        "\"mode\":\"",
         "counter",
+        "\",\"values\":{\"",
         "slides",
         "back",
         "alert",
@@ -201,7 +217,13 @@ fn write(random: &mut Random, longest: usize, mut look: impl FnMut(&Guide)) {
     ];
     let mut guide = Guide::new();
     if random.below(2) == 0 {
-        assert!(guide.add(START.as_bytes()));
+        let start = START.replace(
+            "\"blocks\":[]",
+            r#""blocks":["button","list","timer","slides"]"#,
+        );
+        assert!(guide.add(start.as_bytes()));
+    } else if random.below(2) == 0 {
+        assert!(guide.add(br#"{"title":"T","plan":"P","blocks":["entries","counter","button"]"#));
     }
     while !guide.is_complete() && guide.text.len() < longest {
         if random.below(3) > 0 {
@@ -267,10 +289,10 @@ fn deep_views_fit() {
     let group = r#"{"tabs":[{"tab":"x","content":["#;
     let deep = "if (on) { ".repeat(4) + "return } else if (on) { a = " + &"on ? ".repeat(12);
     let mut guide = Guide::new();
-    let text = format!(
+    let text = choosing(&format!(
         "{START}{}{{\"button\":\"x\",\"do\":\"{deep}",
         group.repeat(4)
-    );
+    ));
     assert!(guide.add(text.as_bytes()));
     assert!(!guide.allows(b"on ? "));
     assert!(guide.state.count < most::GOALS - 8);
@@ -281,7 +303,7 @@ fn deep_views_fit() {
 
 #[test]
 fn a_value_needs_a_use_but_not_forever() {
-    let start = r#"{"title":"T","plan":"P","values":{"a":1,"b":2,"on":false},"computed":{"c":"a + 1"},"content":["#;
+    let start = r#"{"title":"T","plan":"P","blocks":[],"values":{"a":1,"b":2,"on":false},"computed":{"c":"a + 1"},"content":["#;
     for (content, is_enough) in [
         (r#"{"text":"{b + c}"}"#, true),
         (r#"{"text":"{b}"}"#, false),
@@ -289,7 +311,7 @@ fn a_value_needs_a_use_but_not_forever() {
         (r#"{"input":"b","label":"B"},{"text":"{c + b}"}"#, true),
         (r#"{"checkbox":"b","label":"B"},{"text":"{c}"}"#, true),
         (r#"{"counter":"b","label":"B"},{"text":"{c}"}"#, true),
-        (r#"{"timer":"b"},{"text":"{c}"}"#, true),
+        (r#"{"timer":"b","mode":"up"},{"text":"{c}"}"#, true),
         (r#"{"button":"B","do":"b = 1"},{"text":"{c}"}"#, false),
         (r#"{"button":"B","do":"b = b + 1"},{"text":"{c}"}"#, false),
         (r#"{"button":"B","do":"if (b > c) { on = b }"}"#, true),
@@ -305,7 +327,7 @@ fn a_value_needs_a_use_but_not_forever() {
             _ => String::from(&content[..content.len() - 1]) + on,
         };
         let mut guide = Guide::new();
-        assert!(guide.add(format!("{start}{content}").as_bytes()));
+        assert!(guide.add(choosing(&format!("{start}{content}")).as_bytes()));
         assert_eq!(guide.allows(b"]"), is_enough, "{content}");
         if !is_enough {
             for _ in 0..most::PATIENCE {
@@ -318,8 +340,39 @@ fn a_value_needs_a_use_but_not_forever() {
 }
 
 #[test]
+fn chosen_blocks_have_to_appear() {
+    let guide = |text: &str| {
+        let mut guide = Guide::new();
+        assert!(
+            guide.add(br#"{"title":"T","plan":"P","blocks":["#),
+            "{text}"
+        );
+        assert!(guide.add(text.as_bytes()), "{text}");
+        guide
+    };
+    assert!(!guide("").allows(br#""text""#), "it only shows something");
+    assert!(!guide(r#""timer","#).allows(br#""timer""#));
+
+    let mut rows = guide(r#""entries","counter"],"values":{"a":1"#);
+    assert!(!rows.allows(b"}"), "entries need a list");
+    assert!(rows.add(br#","b":"#) && !rows.allows(b"2") && rows.allows(b"["));
+    assert!(rows.add(br#"[{"x":0}]},"computed":{},"content":[{"text":"{a}"}"#));
+    assert!(!rows.allows(b"]"));
+    assert!(!rows.allows(br#",{"button""#), "it was not chosen");
+    assert!(rows.add(br#",{""#));
+    assert!(!rows.allows(b"text") && rows.allows(b"entries") && rows.allows(b"counter"));
+    assert!(rows.add(br#"entries":"b"},{""#));
+    assert!(
+        rows.allows(b"text"),
+        "it is free until the end is refused again"
+    );
+    assert!(rows.add(br#"card":"C","content":[{"counter":"a","label":"A"}]}]}"#));
+    assert!(rows.is_complete());
+}
+
+#[test]
 fn a_list_has_to_be_shown() {
-    let start = r#"{"title":"T","plan":"P","values":{"rows":[{"x":1}]},"computed":{"sum":"sum(rows, item.x)"},"content":["#;
+    let start = r#"{"title":"T","plan":"P","blocks":[],"values":{"rows":[{"x":1}]},"computed":{"sum":"sum(rows, item.x)"},"content":["#;
     for (content, is_enough) in [
         (r#"{"text":"{sum}"}"#, false),
         (r#"{"button":"{sum}","do":"rows.push({x: 1})"}"#, false),
@@ -329,11 +382,21 @@ fn a_list_has_to_be_shown() {
     ] {
         let mut guide = Guide::new();
         assert!(
-            guide.add(format!("{start}{content}").as_bytes()),
+            guide.add(choosing(&format!("{start}{content}")).as_bytes()),
             "{content}"
         );
         assert_eq!(guide.allows(b"]"), is_enough, "{content}");
     }
+}
+
+#[test]
+fn a_list_that_nobody_sees_gets_an_element() {
+    let mut guide = Guide::new();
+    assert!(guide.add(br#"{"title":"T","plan":"P","blocks":[],"values":{"rows":[{"x":1}]},"#));
+    assert!(guide.add(br#""computed":{},"content":[{"text":"x"}"#) && !guide.allows(b"]"));
+    assert!(guide.add(br#",{""#));
+    assert!(!guide.allows(b"text") && !guide.allows(b"chart"));
+    assert!(guide.add(br#"entries":"rows"}]}"#) && guide.is_complete());
 }
 
 #[test]
@@ -348,8 +411,7 @@ fn a_title_does_not_go_on_with_the_examples() {
 
 #[test]
 fn bars_and_columns_come_from_the_rows() {
-    let start =
-        r#"{"title":"T","plan":"P","values":{"a":1,"rows":[{"x":1}]},"computed":{},"content":["#;
+    let start = r#"{"title":"T","plan":"P","blocks":[],"values":{"a":1,"rows":[{"x":1}]},"computed":{},"content":["#;
     for (content, is_right) in [
         (r#"{"chart":"rows","label":"X"#, false),
         (r#"{"chart":"rows","label":"{a"#, false),
@@ -368,9 +430,8 @@ fn bars_and_columns_come_from_the_rows() {
         ),
         (r#"{"table":"rows","columns":{"X":"{item.x + a} m"}}"#, true),
     ] {
-        let mut guide = Guide::new();
-        assert!(guide.add(start.as_bytes()));
-        assert_eq!(guide.add(content.as_bytes()), is_right, "{content}");
+        let text = choosing(&format!("{start}{content}"));
+        assert_eq!(first_wrong(&text).is_none(), is_right, "{content}");
     }
 }
 
@@ -388,7 +449,7 @@ fn what_happens_each_second_comes_last_and_can_be_stopped() {
         assert_eq!(Guide::new().add(text.as_bytes()), is_right, "{statements}");
     }
     let mut guide = Guide::new();
-    assert!(guide.add(br#"{"title":"T","plan":"P","values":{"a":1},"computed":{},"#));
+    assert!(guide.add(br#"{"title":"T","plan":"P","blocks":[],"values":{"a":1},"computed":{},"#));
     assert!(guide.add(br#""content":[{"text":"{a}"}]"#));
     assert!(!guide.allows(b","), "nothing can be on");
 }

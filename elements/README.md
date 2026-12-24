@@ -44,6 +44,7 @@ let Drawn { items, hits, stops } = scene.finish();
 | `field`, `long_field` | Text on one line or on several |
 | `number` | An exact number |
 | `slider` | A number chosen by feel |
+| `counter` | A number changed in steps, with minus and plus |
 | `switch` | On or off, at once |
 | `checkbox` | On or off, together with a button that follows |
 | `segments` | One of two to four with short names |

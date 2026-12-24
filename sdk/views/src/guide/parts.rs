@@ -6,24 +6,31 @@ use super::{
     Guide, Inside, NONE, Sort, Step,
     most::{NAME, NAMES},
 };
-use crate::format::{self, ELEMENTS, Holds, Kind, PARTS, RESERVED, is_name_byte, is_name_start};
+use crate::format::{
+    self, ELEMENTS, Holds, Kind, MODES, PARTS, RESERVED, is_name_byte, is_name_start,
+};
 
 const VALUES: usize = 40;
 const LISTS: usize = 5;
 const COMPUTED: usize = 24;
 const FIELDS: usize = 8;
 const ROWS: u8 = 12;
-const ELEMENTS_IN_ALL: u8 = 60;
+const ELEMENTS_IN_ALL: u8 = 40;
 const DEPTH: u8 = 5;
 const OPTIONS: u8 = 16;
 const PAIRS: u8 = 10;
 const TABS: u8 = 6;
+const BLOCKS: u32 = 4;
+/// The bit of the first property of a timer.
+const MODE: u8 = 1;
 
 /// Keys and other fixed texts in quotes.
 #[derive(Clone, Copy)]
 pub enum Set {
     /// The parts from this one up to the next one that is required.
     Parts(u8),
+    /// The elements that a model wants to use.
+    Blocks,
     Elements {
         depth: u8,
     },
@@ -76,21 +83,65 @@ impl Guide {
                     .last()
                     .map(|(at, part)| (at, part.name))
             }
+            Set::Blocks => {
+                let all = ELEMENTS.iter().enumerate();
+                let free = all.filter(|(at, one)| one.is_block() && !self.is_wanted(*at));
+                shortest(free.map(|(at, element)| (at, element.name)), fits)
+            }
             Set::Elements { depth } => {
                 let all = ELEMENTS.iter().enumerate();
-                let possible = all.filter(|(_, element)| self.has_place_for(element, depth));
+                let possible = all.filter(|(at, _)| self.is_possible(*at, depth));
                 shortest(possible.map(|(at, element)| (at, element.name)), fits)
             }
             Set::Properties { element, used, .. } => {
                 let element = &ELEMENTS[usize::from(element)];
                 let all = element.all_properties().enumerate();
-                let free = all.filter(|(at, _)| used & (1 << at) == 0);
+                let has_mode = !element.is_timer() || used & MODE != 0;
+                let free = all.filter(|(at, property)| {
+                    used & (1 << at) == 0 && (has_mode || property.name == "mode")
+                });
                 free.filter(|(_, property)| fits(property.name.as_bytes()))
                     .min_by_key(|(at, property)| (!is_needed(element, *at), property.name.len()))
                     .map(|(at, property)| (at, property.name))
             }
             Set::One(all) => shortest(all.iter().copied().enumerate(), fits),
         }
+    }
+
+    fn is_possible(&self, at: usize, depth: u8) -> bool {
+        let element = &ELEMENTS[at];
+        let is_chosen =
+            !element.is_block() || self.state.rows != NONE || self.state.chosen & (1 << at) != 0;
+        let shows_rows = matches!(element.name, "entries" | "slides" | "list");
+        self.has_place_for(element, depth)
+            && match self.state.is_held && depth == 1 {
+                true if self.owes_block() => self.is_wanted(at),
+                true if self.has_unused_list() => shows_rows,
+                _ => is_chosen,
+            }
+    }
+
+    fn has_unused_list(&self) -> bool {
+        self.names()
+            .any(|(at, name)| name.sort == Sort::List && self.state.used & (1 << at) == 0)
+    }
+
+    fn is_wanted(&self, element: usize) -> bool {
+        self.state.wanted & (1 << element) != 0
+    }
+
+    /// Whether an element was chosen, is missing and has a place.
+    fn owes_block(&self) -> bool {
+        let mut all = ELEMENTS.iter().enumerate();
+        all.any(|(at, element)| self.is_wanted(at) && self.has_place_for(element, 1))
+    }
+
+    /// Whether a chosen element shows rows that do not exist.
+    fn owes_list(&self) -> bool {
+        let mut all = ELEMENTS.iter().enumerate();
+        self.state.patience > 0
+            && all.any(|(at, element)| self.is_wanted(at) && element.kind == Kind::List)
+            && self.count_names(|sort| sort == Sort::List) == 0
     }
 
     fn has_place_for(&self, element: &format::Element, depth: u8) -> bool {
@@ -103,7 +154,7 @@ impl Guide {
             Kind::Text if element.name == "button" => has(Sort::Single) || has(Sort::List),
             _ => true,
         };
-        let place_fits = element.name != "timer" || !is_in_rows;
+        let place_fits = !element.is_timer() || !is_in_rows;
         kind_fits && place_fits && (depth < DEPTH || !element.is_group())
     }
 
@@ -172,6 +223,21 @@ impl Guide {
                 let typed = typed + 1;
                 self.take(&[Key { set, typed }])
             }
+            Blocks { has_more } => match byte {
+                b']' => Step::Took,
+                b',' if has_more && self.state.wanted.count_ones() < BLOCKS => {
+                    self.take(&[MaybeSpace, Exactly("\""), block()])
+                }
+                b'"' if !has_more => self.take(&[block()]),
+                _ => Step::Refused,
+            },
+            Entries {
+                entry: Entry::Value,
+                ..
+            } if byte == b'}' && self.owes_list() => {
+                self.was_refused = true;
+                Step::Refused
+            }
             Entries { entry, has_more } => match byte {
                 b'}' if has_more || !matches!(entry, Entry::Field(_)) => self.end_entries(entry),
                 b',' if has_more && self.has_room_for(entry) => {
@@ -212,6 +278,7 @@ impl Guide {
                     return Step::Refused;
                 }
                 self.state.names[usize::from(name)].sort = Sort::List;
+                self.state.is_held = false;
                 self.take(&[
                     Exactly("{"),
                     Entries {
@@ -220,6 +287,7 @@ impl Guide {
                     },
                 ])
             }
+            Start { .. } if self.state.is_held && self.owes_list() => Step::Refused,
             Start { .. } | Single => match byte {
                 b'"' => self.quote(Inside::Plain { needs_text: false }),
                 b't' => self.take(&[Exactly("rue")]),
@@ -293,7 +361,7 @@ impl Guide {
                 b']' if depth == 1
                     && self.state.patience > 0
                     && self.state.elements < ELEMENTS_IN_ALL
-                    && self.has_unused() =>
+                    && (self.has_unused() || self.owes_block()) =>
                 {
                     self.was_refused = true;
                     Step::Refused
@@ -394,7 +462,16 @@ impl Guide {
 
     fn choose(&mut self, set: Set, at: usize) -> Step {
         match set {
+            Set::One(MODES) => {
+                self.choose_mode(MODES[at]);
+                return Step::Took;
+            }
             Set::One(_) => return Step::Took,
+            Set::Blocks => {
+                self.state.chosen |= 1 << at;
+                self.state.wanted |= 1 << at;
+                return self.take(&[Blocks { has_more: true }]);
+            }
             Set::Parts(_) => match PARTS[at].name {
                 "content" => {
                     self.push(&[LastParts]);
@@ -418,6 +495,8 @@ impl Guide {
             },
             Set::Elements { depth } => {
                 self.state.elements += 1;
+                self.state.wanted &= !(1 << at);
+                self.state.is_held = false;
                 let element = at as u8;
                 self.push(&[MoreElement {
                     element,
@@ -437,8 +516,7 @@ impl Guide {
                 depth,
             } => {
                 let number = at;
-                let rival = rival(&ELEMENTS[usize::from(element)], number);
-                let used = used | 1 << number | rival;
+                let used = used | 1 << number;
                 self.push(&[MoreElement {
                     element,
                     used,
@@ -511,13 +589,31 @@ impl Guide {
     }
 
     /// The element whose name comes now belongs to this list.
-    pub(super) fn set_list(&mut self, list: u8) {
-        for goal in self.state.goals[..self.state.count].iter_mut().rev() {
-            if let MoreElement { list: of, .. } = goal {
-                *of = list;
-                return;
+    pub(super) fn set_list(&mut self, new: u8) {
+        if let Some(MoreElement { list, .. }) = self.current_element() {
+            *list = new;
+        }
+    }
+
+    /// The properties for other modes cannot follow anymore.
+    fn choose_mode(&mut self, mode: &str) {
+        if let Some(MoreElement { element, used, .. }) = self.current_element() {
+            let all = ELEMENTS[usize::from(*element)].properties.iter();
+            for (at, property) in all.enumerate() {
+                let is_other = match property.name {
+                    "laps" => mode != "up",
+                    "seconds" => mode != "down",
+                    "phases" => mode != "phases",
+                    _ => false,
+                };
+                *used |= u8::from(is_other) << at;
             }
         }
+    }
+
+    fn current_element(&mut self) -> Option<&mut Goal> {
+        let mut goals = self.state.goals[..self.state.count].iter_mut().rev();
+        goals.find(|goal| matches!(goal, MoreElement { .. }))
     }
 
     pub(super) fn hint_of_parts(&self, goal: Goal) -> Option<u8> {
@@ -531,6 +627,7 @@ impl Guide {
                 entry: Entry::Field(_),
                 has_more: false,
             } => b'"',
+            Blocks { .. } => b']',
             Entries { .. } | MorePairs { .. } | LastParts => b'}',
             NewName { entry, typed } if self.is_new(self.typed(typed), entry) => b'"',
             NewName { .. } => b'x',
@@ -572,23 +669,21 @@ fn has_all(element: u8, used: u8) -> bool {
 
 fn is_needed(element: &format::Element, property: usize) -> bool {
     match element.properties.get(property) {
+        // The mode excludes what is not needed.
+        Some(property) if element.is_timer() => {
+            matches!(property.name, "mode" | "seconds" | "phases")
+        }
         Some(property) => property.required,
         // A warning that is always there warns of nothing.
         None => element.name == "alert",
     }
 }
 
-/// The property that cannot stand beside this one.
-fn rival(element: &format::Element, property: usize) -> u8 {
-    let name = element.properties.get(property).map(|one| one.name);
-    let rival = match name {
-        Some("seconds") => "phases",
-        Some("phases") => "seconds",
-        _ => return 0,
-    };
-    let mut all = element.properties.iter();
-    all.position(|one| one.name == rival)
-        .map_or(0, |at| 1 << at)
+fn block() -> Goal {
+    Key {
+        set: Set::Blocks,
+        typed: 0,
+    }
 }
 
 fn elements(depth: u8) -> [Goal; 3] {

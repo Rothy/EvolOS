@@ -20,7 +20,7 @@ mod most {
     pub const NAMES: usize = 128;
     pub const NAME: u8 = 20;
     /// Bytes of a description, before it has to come to an end.
-    pub const DESCRIPTION: usize = 6000;
+    pub const DESCRIPTION: usize = 4000;
     /// Bytes of a text or calculation, before it has to come to an end.
     pub const TEXT: usize = 300;
     pub const CODE: usize = 600;
@@ -53,6 +53,12 @@ struct State {
     used: u128,
     /// The value that the current statement changes.
     target: u8,
+    /// One bit for each element that was chosen.
+    chosen: u32,
+    /// Those that are not there yet.
+    wanted: u32,
+    /// The end was refused, so what comes next has to be what is missing.
+    is_held: bool,
     /// How often the end may still be refused because of a name without use.
     patience: u8,
     /// The list whose row is `item`.
@@ -153,6 +159,9 @@ enum Goal {
     Key {
         set: Set,
         typed: u8,
+    },
+    Blocks {
+        has_more: bool,
     },
     Entries {
         entry: Entry,
@@ -282,6 +291,9 @@ impl Default for Guide {
                 named: 0,
                 used: 0,
                 target: NONE,
+                chosen: 0,
+                wanted: 0,
+                is_held: false,
                 patience: most::PATIENCE,
                 rows: NONE,
                 is_action: false,
@@ -305,6 +317,12 @@ impl Default for Guide {
             Quote(Inside::Plain { needs_text: true }),
             Exactly(","),
             MaybeSpace,
+            Exactly("\"blocks\":"),
+            MaybeSpace,
+            Exactly("["),
+            Blocks { has_more: false },
+            Exactly(","),
+            MaybeSpace,
             Exactly("\"values\":"),
             MaybeSpace,
             Exactly("{"),
@@ -316,7 +334,7 @@ impl Default for Guide {
             MaybeSpace,
             Exactly("\""),
             Key {
-                set: Set::Parts(3),
+                set: Set::Parts(4),
                 typed: 0,
             },
         ]);
@@ -353,6 +371,7 @@ impl Guide {
             self.text.truncate(length);
         } else if mem::take(&mut self.was_refused) {
             self.state.patience = self.state.patience.saturating_sub(1);
+            self.state.is_held = true;
         }
         is_allowed
     }
@@ -516,6 +535,7 @@ impl Guide {
                 Step::Over
             }
             Key { .. }
+            | Blocks { .. }
             | Entries { .. }
             | NewName { .. }
             | Start { .. }

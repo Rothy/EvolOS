@@ -2,7 +2,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 
-use crate::format::{ELEMENTS, Element, Kind, PARTS, most};
+use crate::format::{BLOCKS, ELEMENTS, Element, Kind, PARTS, most};
 
 /// Shorter than the checker allows, because some models repeat themselves
 /// without end and only a limit stops them.
@@ -25,6 +25,7 @@ pub fn schema() -> String {
         let schema = match part.name {
             "title" => text(most::NAME),
             "plan" => text(TEXT),
+            "blocks" => blocks(),
             "values" => map(&value),
             "computed" => map(&text(TEXT)),
             "every second" => text(CODE),
@@ -70,6 +71,11 @@ fn kind(kind: Kind) -> String {
         }
         Kind::Nothing => plain("boolean"),
     }
+}
+
+fn blocks() -> String {
+    let block = kind(Kind::One(&BLOCKS));
+    format!(r#"{{"type":"array","items":{block}}}"#)
 }
 
 fn plain(name: &str) -> String {
@@ -126,6 +132,6 @@ mod tests {
         }
         let places = PARTS.map(|part| text.find(&format!("\"{}\":", part.name)));
         assert!(places.is_sorted() && places[0].is_some());
-        assert_eq!(schema["required"].as_array().unwrap().len(), 5);
+        assert_eq!(schema["required"].as_array().unwrap().len(), 6);
     }
 }

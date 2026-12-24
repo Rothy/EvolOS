@@ -70,8 +70,8 @@
     {"entries": "entries", "empty": "No entries yet."},
     {"counter": "count", "label": "Count", "min": 0},
     {"row": [
-      {"timer": "left", "label": "Down", "phases": {"First": 90, "Second": "count * 60"}},
-      {"timer": "passed", "label": "Up", "laps": true}
+      {"timer": "left", "mode": "phases", "label": "Down", "phases": {"First": 90, "Second": "count * 60"}},
+      {"timer": "passed", "mode": "up", "label": "Up", "laps": true}
     ]},
     {"slides": "slides", "front": "{item.front}", "back": "{item.back}"}
   ]

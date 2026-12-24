@@ -11,6 +11,7 @@ let items = screen.view(&mut fonts, area);
 | Part | What it does |
 |---|---|
 | [`Made`](src/lib.rs) | Holds the values. Takes an `Event`, and `tree` says what is to be seen now |
+| [`entries.rs`](src/entries.rs), [`timer.rs`](src/timer.rs), [`slides.rs`](src/slides.rs) | The elements that bring their behavior along. They consist of the simpler parts of the tree |
 | [`Screen`](src/screen.rs) | Draws the tree and turns the mouse, keys and typed text into events |
 | [`draw.rs`](src/draw.rs) | Chooses an [element](../../elements/README.md) for each part of the tree |
 
@@ -25,6 +26,8 @@ let items = screen.view(&mut fonts, area);
 ## Limits
 
 - The values are gone when the view is closed. Saving them does not exist yet.
+- A timer counts whole seconds. It goes on while something else is open, but not after the view is closed.
+- The buttons of these elements, such as "Add" and "Start", are English in every view.
 - The description chooses the elements and their order, but no colors, sizes or places.
 
 ## Look at it

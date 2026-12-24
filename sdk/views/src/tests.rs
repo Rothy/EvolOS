@@ -65,7 +65,7 @@ fn every_element_is_understood() {
         r#"{"tabs":[{"tab":"1","content":[{"text":"x"}]},{"tab":"2","content":[]}]}"#,
         r#"{"entries":"rows","empty":"-","if":"!item.done"}"#,
         r#"{"timer":"a","label":"T","seconds":"b * 60","laps":true,"do":"b = 0"}"#,
-        r#"{"timer":"a","phases":{"One":90,"Two":"b * 60"}}"#,
+        r#"{"timer":"a","mode":"phases","phases":{"One":90,"Two":"b * 60"}}"#,
         r#"{"counter":"a","label":"A","min":0,"max":9,"step":2,"do":"b = a"}"#,
         r#"{"list":"rows","content":[{"counter":"item.size","label":"{item.name}"}]}"#,
         r#"{"slides":"rows","front":"{item.name}","back":"{item.size}","empty":"-"}"#,
@@ -341,6 +341,11 @@ fn mistakes_are_named() {
             "not both",
         ),
         (&view(r#"{"timer":"a","phases":{}}"#), "names and seconds"),
+        (
+            &view(r#"{"timer":"a","mode":"up","seconds":1}"#),
+            "\"down\"",
+        ),
+        (&view(r#"{"timer":"a","mode":"down"}"#), "\"up\""),
         (&view(r#"{"timer":"a","phases":{"One":[]}}"#), "calculation"),
         (
             &view(r#"{"list":"rows","content":[{"text":"{item.x}"}]}"#),

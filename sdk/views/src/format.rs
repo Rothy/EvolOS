@@ -4,10 +4,12 @@
 use crate::description::{Function, Rows};
 
 /// The parts of a view, in the order in which a model writes them.
-pub const PARTS: [Part; 6] = [
+pub const PARTS: [Part; 7] = [
     Part::new("title", true),
     // Nobody sees it, but small models calculate better after it.
     Part::new("plan", true),
+    // Nobody needs it either, but what a small model chose here, it has to use.
+    Part::new("blocks", true),
     Part::new("values", true),
     Part::new("computed", true),
     Part::new("content", true),
@@ -117,9 +119,18 @@ const fn element(name: &'static str, kind: Kind, properties: &'static [Property]
 pub const ALERTS: &[&str] = &["info", "good", "warning", "error"];
 pub const BUTTONS: &[&str] = &["normal", "main", "danger"];
 pub const CHOICES: &[&str] = &["buttons", "radio", "menu"];
+/// How a timer counts.
+pub const MODES: &[&str] = &["up", "down", "phases"];
 pub const ICONS: &[&str] = &[
     "plus", "minus", "check", "trash", "close", "up", "down", "left", "right", "search", "clock",
     "edit",
+];
+
+/// The elements that a model chooses before it writes values. The others only
+/// show or arrange something.
+pub const BLOCKS: [&str; 15] = [
+    "entries", "counter", "timer", "slides", "list", "table", "chart", "progress", "input",
+    "number", "slider", "checkbox", "switch", "choice", "button",
 ];
 
 /// Every element may have this property too. It is only about the rows for
@@ -232,6 +243,7 @@ pub const ELEMENTS: [Element; 28] = [
         "timer",
         Kind::Value(Holds::Shown),
         &[
+            may("mode", Kind::One(MODES)),
             may("label", Kind::Text),
             may("seconds", Kind::Expression),
             may("phases", Kind::Amounts),
@@ -261,6 +273,14 @@ impl Element {
 
     pub fn all_properties(&self) -> impl Iterator<Item = &'static Property> {
         self.properties.iter().chain([&IF])
+    }
+
+    pub fn is_timer(&self) -> bool {
+        self.name == "timer"
+    }
+
+    pub fn is_block(&self) -> bool {
+        BLOCKS.contains(&self.name)
     }
 
     /// Whether other elements belong into it.

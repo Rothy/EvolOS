@@ -16,7 +16,7 @@ const FILE: &str = "storage.file.";
 /// Name of the boot module with the chosen model, whatever file it comes from.
 pub const CHOSEN_MODULE: &str = "CHOSEN.GGU";
 /// The firmware keeps a little of the memory for itself.
-const KEPT_MIB: u64 = 256;
+const KEPT_MIB: u64 = 128;
 
 /// Only a file that is complete and checked has a line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,13 +122,13 @@ mod tests {
             memory_mib,
             ..file()
         };
-        let nearly_4_gib = (4 << 30) - (150 << 20);
+        let nearly_4_gib = (4 << 30) - (100 << 20);
         assert!(file(2 << 30, 4096).fits(nearly_4_gib));
-        assert!(!file(2 << 30, 4352).fits(nearly_4_gib));
+        assert!(!file(2 << 30, 4200).fits(nearly_4_gib));
         assert!(!file(2 << 30, u32::MAX).fits(nearly_4_gib));
         // The record could be wrong.
         assert!(!file(3 << 30, 1).fits(nearly_4_gib));
-        assert!(!file(1, 257).fits(0));
+        assert!(!file(1, 129).fits(0));
         assert!(file(u32::MAX, u32::MAX).fits(u64::MAX));
     }
 

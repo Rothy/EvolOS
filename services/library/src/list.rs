@@ -15,7 +15,7 @@ const MAX_MEMORY_MIB: u32 = 1 << 24;
 /// The only server for the files of models.
 pub const SOURCE: &str = "huggingface.co";
 /// What the model cell can run. Others stay hidden.
-const ARCHITECTURES: &[&str] = &["qwen3"];
+const ARCHITECTURES: &[&str] = &["qwen3", "llama", "granite"];
 
 const BUILT_IN: &[u8] = include_bytes!("../models.json");
 
@@ -197,7 +197,8 @@ pub mod tests {
     fn the_built_in_list_is_right() {
         let models = built_in();
         let ids: Vec<&str> = models.iter().map(|model| &*model.id).collect();
-        assert_eq!(ids, ["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b"]);
+        let expected = ["qwen3-0.6b", "qwen3-1.7b", "granite-4.1-3b", "qwen3-4b"];
+        assert_eq!(ids, expected);
         let mut included = models.iter().filter(|model| model.is_included);
         let (included, more) = (included.next().unwrap(), included.next());
         assert_eq!((&*included.id, more), ("qwen3-1.7b", None));

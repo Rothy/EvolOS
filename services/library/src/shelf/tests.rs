@@ -201,7 +201,7 @@ const FAILED: fn(LibraryProblem) -> Option<ModelState> =
 #[test]
 fn the_built_in_list_is_there_at_once() {
     let world = World::new();
-    let ids = vec!["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b"];
+    let ids = vec!["qwen3-0.6b", "qwen3-1.7b", "granite-4.1-3b", "qwen3-4b"];
     assert_eq!(world.list(), Some((ids, false)));
     assert_eq!(world.state("qwen3-0.6b"), Some(ModelState::Offered));
     assert_eq!(world.state("qwen3-1.7b"), Some(ModelState::Running));
@@ -703,7 +703,7 @@ fn a_newer_list_replaces_the_old_one() {
 #[test]
 fn a_list_that_cannot_be_used_changes_nothing() {
     let good = small_list(&[1; 3000]);
-    let old = vec!["qwen3-0.6b", "qwen3-1.7b", "qwen3-4b"];
+    let old = vec!["qwen3-0.6b", "qwen3-1.7b", "granite-4.1-3b", "qwen3-4b"];
     let ways: [fn(&mut World, &[u8]); 9] = [
         |world, _| world.failed(FetchProblem::Unreachable),
         |world, _| world.failed(FetchProblem::Refused(404)),
@@ -760,7 +760,13 @@ fn the_list_waits_while_a_model_loads() {
 fn a_model_that_left_the_list_can_still_be_removed() {
     let mut world = World::new();
     world.storage(ModelFilesEvent::Files(vec![file("old", 100)]));
-    let ids = vec!["old", "qwen3-0.6b", "qwen3-1.7b", "qwen3-4b"];
+    let ids = vec![
+        "old",
+        "qwen3-0.6b",
+        "qwen3-1.7b",
+        "granite-4.1-3b",
+        "qwen3-4b",
+    ];
     assert_eq!(world.list().unwrap().0, ids);
     assert_eq!(world.state("old"), Some(ModelState::OnStick));
     world.storage.clear();

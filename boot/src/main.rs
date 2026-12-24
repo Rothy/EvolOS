@@ -48,6 +48,8 @@ const HEAP_BYTES: usize = 64 << 20;
 const READ_BYTES: usize = 4 << 20;
 const FIRST_CELL_MEMORY: u64 = 64 << 20;
 const FIRST_CELL: &str = "MANAGER.ELF";
+/// The model that comes with EvolOS. Older sticks have the second one, or both.
+const MODELS: [&str; 2] = ["MODEL.GGU", "MODEL.NRM"];
 /// The kernel map uses one entry of the first level.
 const MAP_END: u64 = 1 << 39;
 /// Interrupt controllers and firmware memory lie between here and 4 GB.
@@ -234,32 +236,37 @@ fn load_modules() -> (Vec<Module>, Vec<String>, String) {
     }
     files.sort_by_key(|file| file.file_size());
     let name = |file: &FileInfo| format!("{}", file.file_name()).to_ascii_uppercase();
-    // A model can fill all of the memory, so the cells come first.
-    let (cells, models): (Vec<_>, Vec<_>) = files
-        .into_iter()
-        .partition(|file| name(file).ends_with(".ELF"));
     let mut modules = Vec::new();
     let mut missing = Vec::new();
-    let mut add = |modules: &mut Vec<Module>, files: Vec<Box<FileInfo>>| {
-        for info in files {
-            let name = name(&info);
-            let reason = match load_module(&mut folder, &info, &name) {
-                Ok(module) => {
-                    modules.push(module);
-                    continue;
-                }
-                Err(Failure::Memory) => "does not fit into the memory".into(),
-                Err(Failure::File(reason)) => reason,
-            };
-            println!("{name}: {reason}");
-            missing.push(format!("{name} {reason}"));
-        }
+    let mut add = |modules: &mut Vec<Module>, info: &FileInfo| {
+        let name = name(info);
+        let reason = match load_module(&mut folder, info, &name) {
+            Ok(module) => {
+                modules.push(module);
+                return true;
+            }
+            Err(Failure::Memory) => "does not fit into the memory".into(),
+            Err(Failure::File(reason)) => reason,
+        };
+        println!("{name}: {reason}");
+        missing.push(format!("{name} {reason}"));
+        false
     };
-    add(&mut modules, cells);
+    // A model can fill all of the memory, so the cells come first.
+    for cell in files.iter().filter(|file| name(file).ends_with(".ELF")) {
+        add(&mut modules, cell);
+    }
     let (chosen, choice) = load_chosen_model();
-    match chosen {
-        Some(model) => modules.push(model),
-        None => add(&mut modules, models),
+    if let Some(model) = chosen {
+        modules.push(model);
+    } else {
+        for model in MODELS {
+            if let Some(file) = files.iter().find(|file| name(file) == model)
+                && add(&mut modules, file)
+            {
+                break;
+            }
+        }
     }
     (modules, missing, choice)
 }

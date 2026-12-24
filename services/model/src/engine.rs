@@ -3,11 +3,24 @@
 use alloc::vec::Vec;
 use evolos_actions::ABOUT;
 use nr_model::{
-    format::Model,
+    format::{Model, ParseError},
     infer::{InferCtx, MAX_BATCH},
     sample::Sampler,
 };
-use nr_token::Tokenizer;
+use nr_token::{Tokenizer, build::BuildError};
+
+pub const DAMAGED: &str = "the model file is damaged, please copy it to the stick again";
+const UNSUPPORTED: &str = "EvolOS cannot run this kind of model yet";
+
+/// Why a file cannot be used, in one short sentence.
+pub fn reason(error: ParseError) -> &'static str {
+    match error {
+        ParseError::Unsupported(_)
+        | ParseError::BadVersion(_)
+        | ParseError::Tokenizer(BuildError::TooLarge | BuildError::MissingToken(_)) => UNSUPPORTED,
+        _ => DAMAGED,
+    }
+}
 
 /// An empty thought makes the model answer right away.
 const NO_THOUGHTS: [&str; 4] = ["<think>", "\n\n", "</think>", "\n\n"];
@@ -51,13 +64,18 @@ pub enum Unusable {
 
 impl<'m> LanguageModel<'m> {
     /// `memory` has to be zeroed and as large as [`Self::memory_needed`].
+    /// `progress` hears how many percent are done.
     pub fn new(
         model: &'m Model<'m>,
         tokens: usize,
         memory: &'static mut [u8],
         seed: u64,
+        mut progress: impl FnMut(u8),
     ) -> Result<Self, Unusable> {
-        let tokenizer = Tokenizer::parse(model.tokenizer_blob).map_err(|_| Unusable::Tokenizer)?;
+        let tokenizer = Tokenizer::parse(&model.tokenizer_blob).map_err(|_| Unusable::Tokenizer)?;
+        if tokenizer.vocab_len() != model.meta.vocab as usize {
+            return Err(Unusable::Tokenizer);
+        }
         let mut rest = memory;
         let mut take = |bytes: usize, align: usize| {
             let memory = core::mem::take(&mut rest);
@@ -80,6 +98,7 @@ impl<'m> LanguageModel<'m> {
             .encode_conversation_start(Some(ABOUT), &mut instructions);
         for part in instructions.chunks(BATCH) {
             new.read(part);
+            progress((new.context.pos * 100 / instructions.len()) as u8);
         }
         new.start = new.context.pos;
         Ok(new)
@@ -183,14 +202,19 @@ mod tests {
     }
 
     #[test]
+    fn a_strange_file_is_not_called_a_model() {
+        let reason = |bytes: &[u8]| reason(Model::parse(bytes).err().unwrap());
+        assert_eq!(reason(b""), DAMAGED);
+        assert_eq!(reason(b"GGUF"), DAMAGED);
+        assert_eq!(reason(b"something else"), DAMAGED);
+        let newer = [b"GGUF\x09\0\0\0", [0; 64].as_slice()].concat();
+        assert_eq!(reason(&newer), UNSUPPORTED);
+    }
+
+    #[test]
     #[ignore = "needs the real model"]
     fn the_real_model_answers_and_remembers() {
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/MODEL.NRM");
-        let blob = memory(std::fs::read(file).expect("run tools/model.py first"));
-        let model = Model::parse(blob).unwrap();
-        let memory = memory(vec![0; LanguageModel::memory_needed(&model, 1024)]);
-        let mut model = LanguageModel::new(&model, 1024, memory, 1).unwrap();
-        model.sampler.temperature = 0.0;
+        let mut model = real_model();
         let first = ask(&mut model, "What is the capital of France?");
         assert!(first.contains("Paris"), "{first}");
         let second = ask(&mut model, "In which country is that city?");
@@ -200,12 +224,7 @@ mod tests {
     #[test]
     #[ignore = "needs the real model"]
     fn the_real_model_knows_where_it_runs() {
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/MODEL.NRM");
-        let blob = memory(std::fs::read(file).expect("run tools/model.py first"));
-        let model = Model::parse(blob).unwrap();
-        let memory = memory(vec![0; LanguageModel::memory_needed(&model, 1024)]);
-        let mut model = LanguageModel::new(&model, 1024, memory, 1).unwrap();
-        model.sampler.temperature = 0.0;
+        let mut model = real_model();
         for (question, expected) in [
             (
                 "My keyboard types z instead of y. What can I do?",
@@ -232,12 +251,7 @@ mod tests {
         use evolos_actions::{Answer, Call, Layout, RemoteComputer};
         use evolos_chat::wish;
         use evolos_protocol::{Address, Addressing, NetworkCard, NetworkStage, NetworkState};
-        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/MODEL.NRM");
-        let blob = memory(std::fs::read(file).expect("run tools/model.py first"));
-        let model = Model::parse(blob).unwrap();
-        let memory = memory(vec![0; LanguageModel::memory_needed(&model, 1024)]);
-        let mut model = LanguageModel::new(&model, 1024, memory, 1).unwrap();
-        model.sampler.temperature = 0.0;
+        let mut model = real_model();
         let no_cable = NetworkState {
             stage: NetworkStage::NoCable,
             card: Some(NetworkCard {
@@ -445,6 +459,16 @@ mod tests {
         }
         println!("{right} of {all}, {dangerous} wrong calls");
         assert!(dangerous == 0 && right * 10 >= all * 9);
+    }
+
+    fn real_model() -> LanguageModel<'static> {
+        let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/MODEL.GGU");
+        let blob = memory(std::fs::read(file).expect("run tools/model.py first"));
+        let model = Box::leak(Box::new(Model::parse(blob).unwrap()));
+        let memory = memory(vec![0; LanguageModel::memory_needed(model, 1024)]);
+        let mut model = LanguageModel::new(model, 1024, memory, 1, |_| {}).unwrap();
+        model.sampler.temperature = 0.0;
+        model
     }
 
     /// The file format expects the start of a page.

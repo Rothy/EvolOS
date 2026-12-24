@@ -280,7 +280,7 @@ fn main() {
     app.act(Action::NewChat);
     save(&mut app, &folder, "new-chat", (800, 600));
     app.act(Action::ForgetChat);
-    let reason = "MODEL.NRM is not on the stick".into();
+    let reason = "MODEL.GGU is not on the stick".into();
     app.model(ModelEvent::Unavailable(reason));
     save(&mut app, &folder, "no-model", (1280, 800));
 }

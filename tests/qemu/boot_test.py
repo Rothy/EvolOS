@@ -21,7 +21,6 @@ from fake_models import ADDRESS as SERVER  # noqa: E402
 from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fat32 import write_image  # noqa: E402
-from model import convert  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
 
 BOOT_TIMEOUT = 300
@@ -199,7 +198,7 @@ class Person:
 
 
 def without_model(guest: Guest, person: Person) -> None:
-    guest.expect("MODEL.NRM is not on the stick", BOOT_TIMEOUT)
+    guest.expect("MODEL.GGU is not on the stick", BOOT_TIMEOUT)
     person.wait("a warning", Picture.has_warning)
     person.check_typing()
     person.switch_keyboard()
@@ -569,9 +568,8 @@ def run() -> None:
         for name, scene, chain, devices in SCENES:
             model = None
             if chain:
-                write_gguf(folder / "chain.gguf", **chain)
-                model = folder / "chain.nrm"
-                convert(folder / "chain.gguf", model)
+                model = folder / "chain.gguf"
+                write_gguf(model, **chain)
             build_system(folder / "stick", model)
             image = folder / "stick.img"
             write_image(folder / "stick", image)

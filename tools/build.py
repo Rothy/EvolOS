@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
-MODEL = ROOT / "models" / "MODEL.NRM"
+MODEL = ROOT / "models" / "MODEL.GGU"
 KERNEL_TARGET = "x86_64-unknown-uefi"
 CELL_TARGET = "x86_64-unknown-linux-musl"
 SERVICES = ("manager", "display", "chat", "model", "picker", "network", "fetcher", "storage", "clock")
@@ -52,6 +52,7 @@ def compile_package(package: str, target: str) -> Path:
 def build_system(folder: Path, model: Path | None = MODEL) -> None:
     """Fills a folder with everything a stick needs. It works without a model too."""
     build_folder(folder, {f"{cell.upper()}.ELF": cell for cell in CELLS})
+    (folder / "EVOLOS" / "MODEL.NRM").unlink(missing_ok=True)
     target = folder / "EVOLOS" / MODEL.name
     if model is None or not model.exists():
         target.unlink(missing_ok=True)

@@ -9,7 +9,9 @@
 //! `meta_crc` covers header (with the crc fields zeroed) + tokenizer blob +
 //! tensor table. `data_crc` covers the data section.
 
-use alloc::vec::Vec;
+use alloc::{borrow::Cow, vec::Vec};
+
+use nr_token::build::BuildError;
 
 pub const MAGIC: [u8; 4] = *b"NRUN";
 pub const VERSION: u32 = 3;
@@ -121,6 +123,11 @@ impl TensorDtype {
                 .and_then(|b| b.checked_mul(210)),
         }
     }
+
+    /// Bytes of a matrix whose rows consist of whole blocks.
+    pub fn matrix_size(self, rows: u32, cols: u32) -> Option<u64> {
+        self.byte_size(cols.into())?.checked_mul(rows.into())
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -156,6 +163,33 @@ pub struct Meta {
 }
 
 impl Meta {
+    /// Rejects values with which nothing can be calculated.
+    fn is_coherent(&self) -> bool {
+        let is_scale = |value: f32| value.is_finite() && value >= 0.0;
+        [
+            self.rope_theta,
+            self.norm_eps,
+            self.rope_factor,
+            self.attn_scale,
+        ]
+        .into_iter()
+        .all(is_scale)
+            && self.embed_scale.is_finite()
+            && [self.residual_scale, self.logit_scale]
+                .into_iter()
+                .all(|value| is_scale(value) && value != 0.0)
+            && self.dim > 0
+            && self.vocab > 0
+            && self.ffn_dim > 0
+            && self.head_dim > 0
+            && self.head_dim.is_multiple_of(2)
+            && self.n_kv_heads > 0
+            && self.n_heads.is_multiple_of(self.n_kv_heads)
+            && self.n_heads.checked_mul(self.head_dim).is_some()
+            && self.n_heads > 0
+            && u16::try_from(self.n_layers).is_ok()
+    }
+
     pub fn name_str(&self) -> &str {
         let end = self.name.iter().position(|&b| b == 0).unwrap_or(NAME_LEN);
         core::str::from_utf8(&self.name[..end]).unwrap_or("model")
@@ -172,6 +206,12 @@ pub struct TensorEntry {
     pub size: u64,
     pub rows: u32,
     pub cols: u32,
+}
+
+impl TensorEntry {
+    fn place(&self) -> (u16, u16) {
+        (self.kind, self.layer)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -214,22 +254,31 @@ impl<'a> TensorView<'a> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ParseError {
     TooShort,
     BadMagic,
     BadVersion(u32),
-    MetaCrc { expect: u32, got: u32 },
+    MetaCrc {
+        expect: u32,
+        got: u32,
+    },
     BadTable,
     MissingTensor(&'static str),
+    MissingKey(&'static str),
+    NotUtf8,
+    /// A correct file, but nothing here can run it.
+    Unsupported(&'static str),
+    Tokenizer(BuildError),
 }
 
 pub struct Model<'a> {
     pub meta: Meta,
     entries: Vec<TensorEntry>,
-    pub tokenizer_blob: &'a [u8],
+    pub tokenizer_blob: Cow<'a, [u8]>,
     data: &'a [u8],
-    pub data_crc: u32,
+    /// GGUF has none.
+    data_crc: Option<u32>,
     blob: &'a [u8],
 }
 
@@ -257,7 +306,37 @@ impl<'a> Cursor<'a> {
 }
 
 impl<'a> Model<'a> {
+    /// The entries must lie within the data.
+    pub(crate) fn new(
+        meta: Meta,
+        mut entries: Vec<TensorEntry>,
+        tokenizer_blob: Cow<'a, [u8]>,
+        data: &'a [u8],
+        data_crc: Option<u32>,
+        blob: &'a [u8],
+    ) -> Result<Model<'a>, ParseError> {
+        if !meta.is_coherent() {
+            return Err(ParseError::BadTable);
+        }
+        entries.sort_by_key(TensorEntry::place);
+        if entries.windows(2).any(|e| e[0].place() == e[1].place()) {
+            return Err(ParseError::BadTable);
+        }
+        Ok(Model {
+            meta,
+            entries,
+            tokenizer_blob,
+            data,
+            data_crc,
+            blob,
+        })
+    }
+
+    /// Reads .nrm and GGUF.
     pub fn parse(blob: &'a [u8]) -> Result<Model<'a>, ParseError> {
+        if blob.starts_with(&crate::gguf::MAGIC) {
+            return crate::gguf::parse(blob);
+        }
         if blob.len() < HEADER_SIZE {
             return Err(ParseError::TooShort);
         }
@@ -308,17 +387,6 @@ impl<'a> Model<'a> {
         let data_crc = c.u32();
         let meta_crc = c.u32();
         debug_assert_eq!(c.1, HEADER_SIZE);
-        // Scalar coherence: reject NaN/inf/nonsensical values outright.
-        if !meta.embed_scale.is_finite()
-            || !meta.attn_scale.is_finite()
-            || meta.attn_scale < 0.0
-            || !meta.residual_scale.is_finite()
-            || meta.residual_scale <= 0.0
-            || !meta.logit_scale.is_finite()
-            || meta.logit_scale <= 0.0
-        {
-            return Err(ParseError::BadTable);
-        }
 
         // All region bounds use checked arithmetic: a crafted header must
         // produce a clean ParseError, never a wrapped sum that panics (or
@@ -378,10 +446,7 @@ impl<'a> Model<'a> {
             }
             // Size must agree exactly with dtype block math (catches
             // malformed payloads and non-block-aligned dimensions).
-            let n = (rows as u64)
-                .checked_mul(cols as u64)
-                .ok_or(ParseError::BadTable)?;
-            if dtype.byte_size(n) != Some(size) {
+            if dtype.matrix_size(rows, cols) != Some(size) {
                 return Err(ParseError::BadTable);
             }
             entries.push(TensorEntry {
@@ -395,19 +460,22 @@ impl<'a> Model<'a> {
             });
         }
 
-        Ok(Model {
+        Model::new(
             meta,
             entries,
-            tokenizer_blob: &blob[tok_off..tok_end],
-            data: &blob[data_off..data_end],
-            data_crc,
+            Cow::Borrowed(&blob[tok_off..tok_end]),
+            &blob[data_off..data_end],
+            Some(data_crc),
             blob,
-        })
+        )
     }
 
     /// Verify the tensor-data checksum, reporting progress via callback
-    /// (bytes_done, bytes_total).
+    /// (bytes_done, bytes_total). True for files without one.
     pub fn verify_data(&self, mut progress: impl FnMut(usize, usize)) -> bool {
+        let Some(expect) = self.data_crc else {
+            return true;
+        };
         let mut crc = crate::crc32::Crc32::new();
         let chunk = 32 * 1024 * 1024;
         let total = self.data.len();
@@ -418,13 +486,16 @@ impl<'a> Model<'a> {
             done = end;
             progress(done, total);
         }
-        crc.finish() == self.data_crc
+        crc.finish() == expect
     }
 
     pub fn tensor(&self, kind: TensorKind, layer: usize) -> Result<TensorView<'a>, ParseError> {
+        let wanted = (kind as u16, layer);
+        let place = |e: &TensorEntry| (e.kind, e.layer as usize);
+        let first = self.entries.partition_point(|e| place(e) < wanted);
         self.entries
-            .iter()
-            .find(|e| e.kind == kind as u16 && e.layer as usize == layer)
+            .get(first)
+            .filter(|e| place(e) == wanted)
             .map(|e| TensorView {
                 dtype: e.dtype,
                 rows: e.rows as usize,

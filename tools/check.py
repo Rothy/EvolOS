@@ -6,11 +6,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from build import CELL_TARGET, CELLS, KERNEL_TARGET, ROOT, find_cargo, host_target  # noqa: E402
+from build import CELL_TARGET, CELLS, KERNEL_TARGET, MODEL, ROOT, find_cargo, host_target  # noqa: E402
 
 HOST = ("actions", "cell", "protocol", "saved", "zones", "kernel", "api", "elements", *CELLS)
-VENDORED = ("nr-tensor", "nr-token", "nr-model", "nrconvert")
-MODEL = ROOT / "models" / "MODEL.NRM"
+VENDORED = ("nr-tensor", "nr-token", "nr-model")
 QEMU_TESTS = ("probe_test.py", "boot_test.py")
 
 
@@ -39,7 +38,7 @@ def main() -> None:
     if MODEL.exists():
         cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored")
     else:
-        print("Without models/MODEL.NRM the real model is not tested.", flush=True)
+        print("Without models/MODEL.GGU the real model is not tested.", flush=True)
     for test in QEMU_TESTS:
         subprocess.run([sys.executable, str(ROOT / "tests" / "qemu" / test)], check=True)
 

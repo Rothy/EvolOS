@@ -13,12 +13,12 @@ The local model comes first. A language model only calculates: it needs memory a
 
 - **Model:** Qwen3-1.7B with 4 bit weights, Apache-2.0. It fits on PCs with 4 GB of memory. Qwen3-0.6B with 8 bit weights was tried first. It is half as large, but its answers were too weak. Qwen itself only offers 8 bit files of the larger model, so the file comes from Unsloth.
 - **Engine:** Parts of [NightRun](../../vendor/nightrun/README.md), which runs without an operating system. `llama.cpp` would need a C++ library and much of POSIX.
-- **File format:** The model is converted on the development PC, so the cell reads a simple file instead of parsing GGUF.
+- **File format:** At first, the model was converted on the development PC. Since [ADR 0021](0021-list-of-models.md), the cell reads GGUF directly.
 - The model file is not part of the repository. `tools/model.py` downloads it and checks its hash.
 
 ## Consequences
 
 - A chat works without a network.
 - Speed depends on the processor, because there is no graphics driver.
-- Larger models can be converted with the same tool. Which one becomes the default will be decided after measurements on real PCs.
+- Larger models work too. Which one becomes the default will be decided after measurements on real PCs.
 - Network and models in the home network follow next.

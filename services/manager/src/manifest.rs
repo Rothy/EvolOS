@@ -323,7 +323,8 @@ const BETWEEN_SERVICES: &[Connection] = &[
     },
 ];
 
-pub const MODEL_FILE: &str = "MODEL.NRM";
+/// The first one on the stick is used. Older sticks have the second one.
+pub const MODEL_FILES: [&str; 2] = ["MODEL.GGU", "MODEL.NRM"];
 
 /// Names of the cells a cell can talk to.
 pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {

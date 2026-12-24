@@ -27,10 +27,10 @@ The stick must then contain these paths, among others:
 ```text
 EFI\BOOT\BOOTX64.EFI
 EVOLOS\MANAGER.ELF
-EVOLOS\MODEL.NRM
+EVOLOS\MODEL.GGU
 ```
 
-You do not need a tool such as Rufus. At the first start, EvolOS adds the folder `EVOLOS\SAVED` for your settings. For a new version, copy both folders again and your settings stay.
+You do not need a tool such as Rufus. At the first start, EvolOS adds the folder `EVOLOS\SAVED` for your settings. For a new version, copy both folders again and your settings stay. If the stick still has the older `EVOLOS\MODEL.NRM`, delete it, because it only takes up memory.
 
 ## Start the PC from it
 

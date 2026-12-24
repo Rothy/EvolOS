@@ -12,7 +12,7 @@ fn check_model(file: &str) {
         return;
     };
     let model = nr_model::Model::parse(&blob).expect("parse model");
-    let tok = nr_token::Tokenizer::parse(model.tokenizer_blob).expect("tokenizer");
+    let tok = nr_token::Tokenizer::parse(&model.tokenizer_blob).expect("tokenizer");
 
     let mut alloc = |bytes: usize, align: usize| -> *mut u8 {
         let layout = std::alloc::Layout::from_size_align(bytes.max(1), align).unwrap();
@@ -97,7 +97,7 @@ fn prefill_odd_lengths_bit_identity() {
         return;
     };
     let model = nr_model::Model::parse(&blob).expect("parse model");
-    let tok = nr_token::Tokenizer::parse(model.tokenizer_blob).expect("tokenizer");
+    let tok = nr_token::Tokenizer::parse(&model.tokenizer_blob).expect("tokenizer");
 
     let mut alloc = |bytes: usize, align: usize| -> *mut u8 {
         let layout = std::alloc::Layout::from_size_align(bytes.max(1), align).unwrap();

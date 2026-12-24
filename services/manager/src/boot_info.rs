@@ -126,7 +126,7 @@ mod tests {
         let info = BootInfo::read(
             "version 0.2.0\ncpu Some CPU @ 3 GHz\nmodel Maker Book 5\ncores 4\nmemory 8589934592\n\
              screen 3221225472 1920 1080 2048 bgr\nmodule CHAT.ELF\nmodule MODEL.ELF\n\
-             missing MODEL.NRM does not fit\nfuture value\nodd",
+             missing MODEL.GGU does not fit\nfuture value\nodd",
         );
         assert_eq!(info.computer.processor, "Some CPU @ 3 GHz");
         assert_eq!((info.computer.cores, info.computer.memory_mib), (4, 8192));
@@ -139,7 +139,7 @@ mod tests {
         assert_eq!(info.modules, ["CHAT.ELF", "MODEL.ELF"]);
         assert_eq!(
             info.missing,
-            [("MODEL.NRM".to_string(), "does not fit".to_string())]
+            [("MODEL.GGU".to_string(), "does not fit".to_string())]
         );
     }
 

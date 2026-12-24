@@ -11,11 +11,15 @@ mod code;
 pub mod description;
 pub mod format;
 mod guide;
+mod instructions;
 mod json;
+mod schema;
 
 pub use check::{Refused, check};
 pub use description::Description;
 pub use guide::Guide;
+pub use instructions::{INSTRUCTIONS, about_open_view};
+pub use schema::schema;
 
 #[cfg(test)]
 mod tests;

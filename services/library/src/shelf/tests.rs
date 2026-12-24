@@ -405,7 +405,7 @@ fn what_has_begun_waits_for_the_network() {
         FetchProblem::Broken,
         FetchProblem::Unreachable,
         FetchProblem::Refused(503),
-        FetchProblem::Refused(404),
+        FetchProblem::Refused(403),
         FetchProblem::Identity,
         FetchProblem::Date,
         FetchProblem::Unreachable,
@@ -432,6 +432,22 @@ fn what_has_begun_waits_for_the_network() {
     world.chat(LibraryRequest::Stop);
     assert_eq!(world.storage.last(), Some(&ModelFilesRequest::Drop));
     assert_eq!(world.state(MODEL), Some(ModelState::Offered));
+}
+
+#[test]
+fn nobody_waits_for_a_file_that_is_gone() {
+    for has_begun in [false, true] {
+        let mut world = World::with(&[1; 3000]);
+        world.begin();
+        if has_begun {
+            world.found(3000);
+            world.data(&[1; 1]);
+        }
+        world.failed(FetchProblem::Refused(404));
+        assert_eq!(world.state(MODEL), FAILED(LibraryProblem::Gone));
+        assert_eq!(world.storage.last(), Some(&ModelFilesRequest::Drop));
+        assert_eq!(world.library.deadline(), None);
+    }
 }
 
 #[test]
@@ -473,7 +489,8 @@ fn some_problems_do_not_pass() {
         (FetchProblem::Random, LibraryProblem::Unreachable),
         (FetchProblem::Date, LibraryProblem::Clock),
         (FetchProblem::Identity, LibraryProblem::Unreachable),
-        (FetchProblem::Refused(404), LibraryProblem::Unreachable),
+        (FetchProblem::Refused(404), LibraryProblem::Gone),
+        (FetchProblem::Refused(403), LibraryProblem::Unreachable),
         (FetchProblem::Refused(0), LibraryProblem::Unreachable),
     ] {
         let mut world = World::with(&[1; 3000]);

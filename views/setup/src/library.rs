@@ -121,6 +121,10 @@ pub fn explain(problem: LibraryProblem, offer: &ModelOffer) -> (&'static str, St
                  PC, then try again."
             ),
         ),
+        LibraryProblem::Gone => (
+            "The file is gone",
+            format!("{source} no longer offers it. Choose another model."),
+        ),
         LibraryProblem::WrongFile => (
             "This is not the right file",
             format!("{source} sent something else than the list names. EvolOS did not keep it."),

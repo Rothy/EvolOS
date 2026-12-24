@@ -115,4 +115,6 @@ pub enum LibraryProblem {
     Damaged,
     /// By the clock of this PC, the server cannot prove who it is.
     Clock,
+    /// The server no longer has the file.
+    Gone,
 }

@@ -352,8 +352,10 @@ impl Library {
             pause = LONGEST_PAUSE.min(PAUSE * (1 << job.failures.min(4)));
             job.failures += 1;
         }
-        if job.done == 0 && (job.failures >= TRIES || !can_pass(problem)) {
+        let is_gone = matches!(problem, FetchProblem::Refused(404 | 410));
+        if is_gone || job.done == 0 && (job.failures >= TRIES || !can_pass(problem)) {
             return self.stop(Some(match problem {
+                _ if is_gone => LibraryProblem::Gone,
                 FetchProblem::Date => LibraryProblem::Clock,
                 _ => LibraryProblem::Unreachable,
             }));

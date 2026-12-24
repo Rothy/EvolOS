@@ -1,0 +1,242 @@
+use super::*;
+use crate::{check, tests::Random};
+
+const START: &str = r#"{"title":"T","values":{"a":1,"word":"x","on":false,"rows":[{"name":"","size":0,"done":false}],"others":[{"x":1},{"x":2}]},"computed":{"twice":"a * 2","all":"sum(rows, item.size)"},"content":["#;
+
+fn first_wrong(text: &str) -> Option<usize> {
+    let mut guide = Guide::new();
+    text.bytes().position(|byte| !guide.add(&[byte]))
+}
+
+fn accepted(text: &str) {
+    if let Some(at) = first_wrong(text) {
+        panic!("{}<<<{}", &text[..at], &text[at..]);
+    }
+    let mut guide = Guide::new();
+    assert!(guide.add(text.as_bytes()) && guide.is_complete());
+    if let Err(refused) = check(text) {
+        panic!("{text}\n{refused:?}");
+    }
+}
+
+fn view(content: &str) -> String {
+    format!("{START}{content}]}}")
+}
+
+#[test]
+fn every_element_can_be_written() {
+    for element in [
+        r#"{"heading":"H {a}"}"#,
+        r#"{"text": "{a} and {twice}", "if": "on"}, {"note":"ä→"}"#,
+        r#"{"alert":"x","look":"warning"}"#,
+        r#"{"facts":{"One":"{a}","Two":"\"{twice}\"\n"}}"#,
+        r#"{"progress":"a","max":10}"#,
+        r#"{"divider":true},{"big":"1"},{"badge":"{count(rows)}"}"#,
+        r#"{"input":"word","label":"W","lines":3}"#,
+        r#"{"number":"fresh","label":"A","min":-5,"max":9.5,"step":0.5},{"text":"{fresh}"}"#,
+        r#"{"slider":"a","label":"A","min":0,"max":9,"do":"word = a"}"#,
+        r#"{"checkbox":"on","label":"O"},{"switch":"on","label":"O"}"#,
+        r#"{"choice":"word","label":"C","options":["x", "y"],"look":"menu"}"#,
+        r#"{"button":"B","do":"a = 1","look":"danger","icon":"trash"}"#,
+        r#"{"list":"rows","if":"!item.done","content":[{"checkbox":"item.done","label":"{item.name}"},{"button":"x","do":"rows.remove(item)"}],"empty":"-","across":3}"#,
+        r#"{"table":"rows","columns":{"Name":"{item.name}"}}"#,
+        r#"{"chart":"rows","label":"{name}","amount":"size"}"#,
+        r#"{"row":[{"text":"x"},{"column":[{"text":"y"}]}]}"#,
+        r#"{"card":"C","content":[{"text":"x"}]},{"section":"S","content":[{"text":"x"}]}"#,
+        r#"{"tabs":[{"tab":"1","content":[{"text":"x"}]},{"tab":"2","content":[{"text":"x"}]}]}"#,
+    ] {
+        accepted(&view(element));
+    }
+}
+
+#[test]
+fn calculations_and_statements_can_be_written() {
+    for calculation in [
+        "a",
+        "a+a*2-(a/twice)%3",
+        "a > 1 && !on || word == 'x' ? 'yes' : 'no'",
+        "on ? a : on ? 1 : 2",
+        "count(rows)",
+        "count(rows, item.done)",
+        "sum(rows, item.size * a, item.done && size > 2)",
+        "min(rows, size) + min(a, 2, 3)",
+        "round(average(rows, size), 1) + '%'",
+        "rows.length + length(rows) + length(word)",
+        "rows[a - 1].name",
+        "minutes(now) + time(now)",
+        "-a + !on",
+        "'a' + 'b'",
+    ] {
+        accepted(&view(&format!(r#"{{"text":"{{{calculation}}}"}}"#)));
+    }
+    for statements in [
+        "a = 1; word = '';",
+        "a += 1; a++; a -= 2; a *= 2; on = !on",
+        "if (a > 1) { a = 0 } else if (on) { a = 2; } else { return } word = 'x'",
+        "if (!word) { return; } rows.push({name: word, size: a, done: false}); word = ''",
+        "rows.remove(item.done); rows.clear(); others = []",
+        "rows.setAll({done: true, size: item.size + 1})",
+        "a = random(1, 6) + random()",
+    ] {
+        accepted(&view(&format!(r#"{{"button":"B","do":"{statements}"}}"#)));
+    }
+}
+
+#[test]
+fn mistakes_cannot_be_written() {
+    for (content, wrong) in [
+        (r#"{"button":"","#, "\","),
+        (r#"{"button":"B"}"#, "}"),
+        (r#"{"shape":"B"}"#, "hape"),
+        (r#"{"text":"x","label""#, "label"),
+        (r#"{"note":"🙂"}"#, "🙂"),
+        (r#"{"text":"{unknown}"}"#, "nknown"),
+        (r#"{"text":"{rows}"}"#, "}\""),
+        (r#"{"text":"{item.name}"}"#, "item"),
+        (r#"{"text":"{random(1, 2)}"}"#, "andom"),
+        (r#"{"text":"{a - 'x'}"}"#, "'x"),
+        (r#"{"text":"{'x' * 2}"}"#, "* 2"),
+        (r#"{"button":"B","do":"twice = 1"}"#, "twice"),
+        (r#"{"button":"B","do":"return"}"#, "eturn"),
+        (r#"{"button":"B","do":"rows.push({name: word})"}"#, "})"),
+        (r#"{"button":"B","do":"rows.remove(item)"}"#, ")\""),
+        (r#"{"list":"a","#, "a\","),
+        (
+            r#"{"list":"rows","content":[{"list":"others""#,
+            "list\":\"others",
+        ),
+        (r#"{"choice":"on","label":"","options":[]"#, "]"),
+        (r#"{"text":"x"}}"#, "}"),
+    ] {
+        let text = format!("{START}{content}");
+        let at = START.len() + content.rfind(wrong).unwrap();
+        let found = first_wrong(&text).unwrap_or(text.len());
+        assert!((at..at + 2).contains(&found), "{}", &text[..found]);
+    }
+}
+
+/// Writes a random view, with pieces that are rare among random letters.
+fn write(random: &mut Random, longest: usize, mut look: impl FnMut(&Guide)) {
+    let pieces = [
+        "\":",
+        "\",\"",
+        "{\"",
+        "\"}",
+        "},{\"",
+        "[{\"",
+        "\":[{\"",
+        " ",
+        " + ",
+        " = ",
+        "(",
+        ")",
+        "'",
+        "{",
+        "}",
+        "a",
+        "rows",
+        "item.",
+        "count(",
+        "if (",
+        ") { ",
+        " } else ",
+        "; ",
+        ".push({",
+        "list",
+        "button",
+        "computed",
+        "row",
+        "tabs",
+        "do",
+        "if",
+        "ä",
+        "日",
+        "\u{3000}",
+        "🙂",
+        "\\\"",
+        " ? ",
+        " : ",
+        "e",
+        "input",
+        "number",
+        "every second",
+        "remove(",
+        "min(",
+        ", ",
+    ];
+    let mut guide = Guide::new();
+    while !guide.is_complete() && guide.text.len() < longest {
+        if random.below(3) > 0 {
+            guide.add(pieces[random.below(pieces.len())].as_bytes());
+        }
+        if guide.is_complete() {
+            break;
+        }
+        let start = random.below(256) as u8;
+        let mut next = (0..=255u8).map(|byte| byte.wrapping_add(start));
+        if !next.any(|byte| guide.add(&[byte])) {
+            panic!("nothing follows: {}", String::from_utf8_lossy(&guide.text));
+        }
+        look(&guide);
+    }
+}
+
+#[test]
+fn every_beginning_has_an_end_that_the_checker_accepts() {
+    let mut random = Random(11);
+    let mut most_goals = 0;
+    let mut longest = 0;
+    for round in 0..400 {
+        let size = if round % 10 == 0 { 8000 } else { 1200 };
+        let mut count = 0;
+        write(&mut random, size, |guide| {
+            most_goals = most_goals.max(guide.state.count);
+            count += 1;
+            if count % 23 != 0 && !guide.is_complete() {
+                return;
+            }
+            let end = guide.closing();
+            longest = longest.max(end.len());
+            let mut whole = guide.clone();
+            let is_whole = whole.add(&end) && whole.is_complete();
+            let text = String::from_utf8_lossy(&whole.text);
+            assert!(is_whole, "{text}<<<{}", String::from_utf8_lossy(&end));
+            if let Err(refused) = check(&text) {
+                panic!("{text}\n{refused:?}");
+            }
+        });
+    }
+    println!("{most_goals} goals, {longest} bytes to the end");
+    assert!(most_goals < most::GOALS - 8);
+    assert!(longest < 400);
+}
+
+#[test]
+fn a_question_changes_nothing() {
+    let mut random = Random(5);
+    write(&mut random, 1000, |guide| {
+        let mut asked = guide.clone();
+        for piece in ["\"", "}", "a", "{\"text\"", "x\":", "ä"] {
+            let is_allowed = asked.allows(piece.as_bytes());
+            assert_eq!(asked.text, guide.text);
+            assert_eq!(asked.closing(), guide.closing());
+            assert_eq!(guide.clone().add(piece.as_bytes()), is_allowed);
+        }
+    });
+}
+
+#[test]
+fn deep_views_fit() {
+    let group = r#"{"tabs":[{"tab":"x","content":["#;
+    let deep = "if (on) { ".repeat(4) + "return } else if (on) { a = " + &"on ? ".repeat(12);
+    let mut guide = Guide::new();
+    let text = format!(
+        "{START}{}{{\"button\":\"x\",\"do\":\"{deep}",
+        group.repeat(4)
+    );
+    assert!(guide.add(text.as_bytes()));
+    assert!(!guide.allows(b"on ? "));
+    assert!(guide.state.count < most::GOALS - 8);
+    let whole = text + str::from_utf8(&guide.closing()).unwrap();
+    accepted(&whole);
+}

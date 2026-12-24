@@ -243,9 +243,6 @@ pub fn statements(source: &str, names: &Names, place: Place) -> Result<Vec<State
     let mut reader = Reader::new(source, names, place)?;
     let statements = reader.statements()?;
     reader.end()?;
-    if statements.is_empty() {
-        return Err("there is no statement".into());
-    }
     Ok(statements)
 }
 

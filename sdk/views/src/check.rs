@@ -692,15 +692,15 @@ impl Checker {
                 field: self.entry(entries, place)?,
             },
             "slider" => {
-                let mut range = range(entries)?;
-                range.min = range.min.or(Some(0.0));
-                range.max = range.max.or(Some(100.0));
-                if range.min >= range.max {
-                    let problem = "it has to be larger than \"min\"".to_string();
-                    return Err(entries.problem("max", problem.into()));
-                }
+                let range = range(entries)?;
+                let min = range.min.unwrap_or(0.0);
+                let max = range.max.unwrap_or(100.0).max(min + 1.0);
                 What::Slider {
-                    range,
+                    range: Range {
+                        min: Some(min),
+                        max: Some(max),
+                        ..range
+                    },
                     field: self.entry(entries, place)?,
                 }
             }
@@ -947,21 +947,18 @@ impl Checker {
 }
 
 fn range(entries: &Entries) -> Checked<Range> {
-    let range = Range {
-        min: entries.number("min")?,
-        max: entries.number("max")?,
+    let (min, max) = match (entries.number("min")?, entries.number("max")?) {
+        (Some(min), Some(max)) if min > max => (Some(max), Some(min)),
+        both => both,
+    };
+    Ok(Range {
+        min,
+        max,
         step: entries
             .number("step")?
             .filter(|step| *step > 0.0)
             .unwrap_or(1.0),
-    };
-    if let (Some(min), Some(max)) = (range.min, range.max)
-        && min > max
-    {
-        let problem = "it has to be larger than \"min\"".to_string();
-        return Err(entries.problem("max", problem.into()));
-    }
-    Ok(range)
+    })
 }
 
 fn options(entries: &Entries) -> Checked<Vec<String>> {

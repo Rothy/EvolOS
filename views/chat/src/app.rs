@@ -430,7 +430,10 @@ impl App {
     pub fn settings(&mut self, event: SettingsEvent) {
         let (name, value) = match event {
             SettingsEvent::Value { name, value } => (name, value),
-            SettingsEvent::Saving(Saving::Done) => return,
+            SettingsEvent::Saving(Saving::Done)
+            | SettingsEvent::AllSent
+            | SettingsEvent::Disk(_)
+            | SettingsEvent::DiskGone { .. } => return,
             SettingsEvent::ReportSaved(is_saved) => {
                 self.is_hardware_saved = is_saved;
                 return;

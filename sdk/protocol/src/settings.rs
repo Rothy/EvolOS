@@ -1,5 +1,6 @@
 //! What a program wants to find again after the PC was off.
 
+use crate::DiskInfo;
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
@@ -19,12 +20,23 @@ pub enum SettingsRequest {
 pub enum SettingsEvent {
     /// Saved earlier. Comes once, after connecting or as soon as the stick is
     /// read.
-    Value { name: String, value: String },
+    Value {
+        name: String,
+        value: String,
+    },
     /// Comes after every change of it.
     Saving(Saving),
     /// Whether the stick has the newest report about the hardware. It has not
     /// until this says so.
     ReportSaved(bool),
+    /// Every saved setting was sent, or there is no place where any could be.
+    /// Comes once.
+    AllSent,
+    /// What is on a disk. Replaces what this said before.
+    Disk(DiskInfo),
+    DiskGone {
+        number: u32,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

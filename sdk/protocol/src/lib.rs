@@ -7,32 +7,41 @@
 extern crate alloc;
 
 mod blocks;
+mod disks;
 mod driver;
 mod frames;
 mod hardware;
 mod internet;
 pub mod keys;
+mod library;
 mod link;
 mod models;
 mod settings;
+mod time;
 
 use alloc::{string::String, vec::Vec};
 use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
 pub use blocks::{BLOCK, BlockEvent, BlockRequest};
+pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
 pub use frames::{FrameJoin, split_frame};
 pub use hardware::{
     MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, TextJoin, UsbDevice, maker,
 };
 pub use internet::{FetchEvent, FetchProblem, FetchRequest, InternetRequest};
+pub use library::{
+    LibraryEvent, LibraryProblem, LibraryRequest, MAX_OFFER_ABOUT, MAX_OFFER_ID, MAX_OFFER_TEXT,
+    MAX_OFFERS, ModelOffer, ModelState,
+};
 pub use link::{Link, ROUND};
 pub use models::{
     ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
     ModelsRequest, RemoteModel,
 };
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
+pub use time::{TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource};
 
 pub const VERSION: u32 = 2;
 
@@ -84,6 +93,17 @@ pub enum Service {
     /// The fetcher sends [`InternetRequest`], the network answers with
     /// [`ConnectionEvent`].
     Internet,
+    /// The program sends [`TimeRequest`], the clock answers with
+    /// [`TimeEvent`].
+    Time,
+    /// The clock sends [`TimeServerRequest`], the network answers with
+    /// [`TimeServerEvent`].
+    TimeServers,
+    /// The program sends [`LibraryRequest`], the library answers with
+    /// [`LibraryEvent`].
+    Library,
+    /// The library keeps files of models on the stick, through the storage.
+    ModelFiles,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -371,6 +391,11 @@ pub enum ModelRequest {
         chat: u32,
         text: String,
     },
+    /// Comes before the next question of the user. Its answer is the
+    /// description of a view and nothing else.
+    View {
+        chat: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -632,6 +657,17 @@ mod tests {
             value: "x".repeat(MAX_SETTING_VALUE),
         };
         assert!(link::encode(&set).len() <= MAX_MESSAGE);
+        let offer = LibraryEvent::Offer(ModelOffer {
+            id: "x".repeat(MAX_OFFER_ID),
+            name: "x".repeat(MAX_OFFER_TEXT),
+            about: "x".repeat(MAX_OFFER_ABOUT),
+            license: "x".repeat(MAX_OFFER_TEXT),
+            source: "x".repeat(MAX_OFFER_TEXT),
+            bytes: u64::MAX,
+            memory_mib: u32::MAX,
+            state: ModelState::Loading { done: u64::MAX },
+        });
+        assert!(link::encode(&offer).len() <= MAX_MESSAGE);
         let report = FromManager::Hardware {
             text: "x".repeat(MAX_TEXT),
             last: true,
@@ -651,6 +687,15 @@ mod tests {
             name: "€".repeat(MAX_DEVICE_NAME),
             about: "€".repeat(MAX_ABOUT),
         };
+        assert!(link::encode(&disk).len() <= MAX_MESSAGE);
+        let disk = SettingsEvent::Disk(DiskInfo {
+            number: u32::MAX,
+            name: "€".repeat(MAX_DEVICE_NAME),
+            bytes: u64::MAX,
+            content: DiskContent::Empty,
+            about: "€".repeat(MAX_ABOUT),
+            is_start: true,
+        });
         assert!(link::encode(&disk).len() <= MAX_MESSAGE);
     }
 

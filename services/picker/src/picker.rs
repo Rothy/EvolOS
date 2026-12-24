@@ -324,6 +324,7 @@ impl Picker {
                     self.ask();
                 }
             }
+            ModelRequest::View { .. } => {}
             ModelRequest::Facts { chat, text } => {
                 let fits = self.facts.len() + text.len() <= LONGEST_QUESTION;
                 if chat == self.chat && self.turn.is_none() && fits {

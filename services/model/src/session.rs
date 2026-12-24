@@ -128,6 +128,7 @@ impl<E: Engine> Session<E> {
                     self.ask(question);
                 }
             }
+            ModelRequest::View { .. } => {}
             ModelRequest::Facts { chat, text } => {
                 if chat == self.chat
                     && !self.is_busy()

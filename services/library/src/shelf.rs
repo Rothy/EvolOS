@@ -239,7 +239,6 @@ impl Library {
             return;
         }
         if is_busy || !self.has_fetcher {
-            self.is_new = false;
             self.tell_all();
             return;
         }

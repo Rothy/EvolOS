@@ -808,7 +808,7 @@ fn the_list_waits_while_a_model_loads() {
     world.forget();
     world.chat(LibraryRequest::Refresh);
     assert!(world.fetcher.is_empty());
-    assert!(!world.list().unwrap().1);
+    assert!(world.list().unwrap().1, "it came from the internet before");
     let mut world = World::new();
     world.input(Input::FetcherLost);
     world.forget();

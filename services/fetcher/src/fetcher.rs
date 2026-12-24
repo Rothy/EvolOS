@@ -41,8 +41,9 @@ pub struct Fetcher {
     has_random: bool,
     has_network: bool,
     date: Option<u64>,
-    /// Number of the last connection.
-    connection: u32,
+    series: u16,
+    /// Number of the last connection in the series.
+    connection: u16,
     transfer: Option<Transfer>,
     outputs: Vec<Output>,
 }
@@ -50,6 +51,8 @@ pub struct Fetcher {
 struct Transfer {
     id: u32,
     place: Place,
+    /// The program has the bytes before.
+    first: u64,
     moves: usize,
     connection: u32,
     /// Begins once the connection is open.
@@ -70,12 +73,16 @@ enum Stage {
 
 impl Fetcher {
     /// Servers have to prove their name to one of these roots.
-    pub fn new(roots: RootCertStore, has_random: bool) -> Fetcher {
+    ///
+    /// Several fetchers can share a network if each has its own `series`, from
+    /// which it takes the numbers of its connections.
+    pub fn new(roots: RootCertStore, has_random: bool, series: u16) -> Fetcher {
         Fetcher {
             roots,
             has_random,
             has_network: false,
             date: None,
+            series,
             connection: 0,
             transfer: None,
             outputs: Vec::new(),
@@ -85,12 +92,9 @@ impl Fetcher {
     pub fn handle(&mut self, input: Input, now: Duration) -> Vec<Output> {
         match input {
             Input::Date(date) => self.date = Some(date),
-            Input::Program(FetchRequest::Get { id, address }) => {
-                self.stop();
-                match self.check(&address) {
-                    Ok(place) => self.start(id, place, now + START_LIMIT),
-                    Err(problem) => self.tell(FetchEvent::Failed { id, problem }),
-                }
+            Input::Program(FetchRequest::Get { id, address }) => self.get(id, &address, 0, now),
+            Input::Program(FetchRequest::GetRest { id, address, start }) => {
+                self.get(id, &address, start, now);
             }
             Input::Program(FetchRequest::Stop) | Input::ProgramLost => self.stop(),
             Input::Network(event) => self.network(event, now),
@@ -121,6 +125,14 @@ impl Fetcher {
         self.transfer.as_ref().map(|transfer| transfer.deadline)
     }
 
+    fn get(&mut self, id: u32, address: &str, first: u64, now: Duration) {
+        self.stop();
+        match self.check(address) {
+            Ok(place) => self.start(id, place, first, now + START_LIMIT),
+            Err(problem) => self.tell(FetchEvent::Failed { id, problem }),
+        }
+    }
+
     fn check(&self, address: &str) -> Result<Place, FetchProblem> {
         let place = Place::parse(address).ok_or(FetchProblem::Address)?;
         if self.date.is_none() {
@@ -135,17 +147,19 @@ impl Fetcher {
         Ok(place)
     }
 
-    fn start(&mut self, id: u32, place: Place, deadline: Duration) {
+    fn start(&mut self, id: u32, place: Place, first: u64, deadline: Duration) {
         self.connection = self.connection.wrapping_add(1);
+        let connection = u32::from(self.series) << 16 | u32::from(self.connection);
         self.outputs.push(Output::Network(InternetRequest::Open {
-            id: self.connection,
+            id: connection,
             server: place.server.clone(),
         }));
         self.transfer = Some(Transfer {
             id,
             place,
+            first,
             moves: 0,
-            connection: self.connection,
+            connection,
             tls: None,
             stage: Stage::Head(Vec::new()),
             deadline,
@@ -200,7 +214,7 @@ impl Fetcher {
         let date = self.date.ok_or(FetchProblem::Date)?;
         let settings = tls::settings(self.roots.clone(), date.saturating_add(now.as_secs()));
         let mut tls = Tls::new(settings, &transfer.place.server)?;
-        tls.write(transfer.place.request().as_bytes())?;
+        tls.write(transfer.place.request(transfer.first).as_bytes())?;
         send(&mut tls, transfer.connection, &mut self.outputs);
         transfer.tls = Some(tls);
         Ok(())
@@ -233,12 +247,12 @@ impl Fetcher {
         if let Stage::Head(answer) = &mut transfer.stage {
             answer.append(&mut data);
             let found = http::head(answer).map_err(|_| FetchProblem::Broken)?;
-            let Some((head, start)) = found else {
+            let Some((head, end)) = found else {
                 return Ok(());
             };
             match head {
-                Head::File(size) => {
-                    data = answer.split_off(start);
+                Head::File { start, size } if start == transfer.first => {
+                    data = answer.split_off(end);
                     transfer.stage = Stage::File {
                         left: size,
                         arrived: 0,
@@ -253,14 +267,15 @@ impl Fetcher {
                     if moves > MOST_MOVES {
                         return Err(FetchProblem::Broken);
                     }
-                    let deadline = transfer.deadline;
+                    let (first, deadline) = (transfer.first, transfer.deadline);
                     self.stop();
-                    self.start(id, place, deadline);
+                    self.start(id, place, first, deadline);
                     if let Some(transfer) = &mut self.transfer {
                         transfer.moves = moves;
                     }
                     return Ok(());
                 }
+                Head::File { .. } => return Err(FetchProblem::Broken),
                 Head::Refused(status) => return Err(FetchProblem::Refused(status)),
             }
         }

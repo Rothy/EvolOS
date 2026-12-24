@@ -15,8 +15,15 @@ use smoltcp::{
     wire::{DnsQueryType, IpAddress},
 };
 
-/// Where the files of the project are. GitHub sends downloads on to the second.
-const SERVERS: &[&str] = &["github.com", "release-assets.githubusercontent.com"];
+/// Where the files of the project and the language models are. GitHub sends
+/// downloads on to the second, and Hugging Face to the last.
+const SERVERS: &[&str] = &[
+    "github.com",
+    "release-assets.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "huggingface.co",
+    "us.aws.cdn.hf.co",
+];
 /// Encrypted connections only.
 const PORT: u16 = 443;
 const RECEIVE: usize = 64 << 10;
@@ -174,8 +181,16 @@ mod tests {
 
     #[test]
     fn only_a_few_servers_are_known() {
-        assert!(is_known("github.com"));
-        for server in ["", "github.com.", "api.github.com", "example.com"] {
+        assert!(is_known("github.com") && is_known("huggingface.co"));
+        for server in [
+            "",
+            "github.com.",
+            "api.github.com",
+            "example.com",
+            "hf.co",
+            "eu.aws.cdn.hf.co",
+            "us.aws.cdn.hf.co.example.com",
+        ] {
             assert!(!is_known(server), "{server}");
         }
     }

@@ -13,6 +13,12 @@ pub enum FetchRequest {
         address: String,
     },
     Stop,
+    /// Like [`FetchRequest::Get`], but without the first bytes of the file.
+    GetRest {
+        id: u32,
+        address: String,
+        start: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

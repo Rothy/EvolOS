@@ -4,7 +4,6 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use core::ops::Range;
 use evolos_actions::{Answer, Call, Consent, Layout, may_be_call};
 use evolos_protocol::{
     Addressing, CellInfo, CellState, Computer, End, FetchEvent, FetchRequest, FromManager, Key,
@@ -13,14 +12,14 @@ use evolos_protocol::{
 };
 
 use evolos_elements::{
-    font::{Face, Fonts, wrap},
+    editor::{Edit, Editor},
+    flow::Scroll,
+    font::Fonts,
     layout::Page,
     paint::Rect,
-    style::BODY,
 };
 
 use crate::{
-    editor::{Editor, cursor_line},
     keyboard,
     models::{self, Models},
     network::{self, Probe, Wish},
@@ -33,6 +32,9 @@ pub const STARTERS: [&str; 3] = [
     "Give me three ideas for a rainy afternoon",
     "Write a short poem about the night sky",
 ];
+
+/// More would not fit into the memory of the model anyway.
+const MAX_LETTERS: usize = 6000;
 
 /// Below this share of free room, in percent, the user should know.
 const LITTLE_ROOM: u8 = 20;
@@ -195,45 +197,8 @@ pub struct App {
     pub(crate) scroll: Scroll,
     pub(crate) panel_scroll: Scroll,
     pub(crate) panel_area: Rect,
-    pub(crate) field: Field,
 
     effects: Vec<Effect>,
-}
-
-/// A part of the screen with more content than space.
-#[derive(Default)]
-pub struct Scroll {
-    pub top: i32,
-    /// Largest useful `top`.
-    pub limit: i32,
-    pub height: i32,
-    /// Follows new content at the end.
-    pub follows: bool,
-}
-
-impl Scroll {
-    fn by(&mut self, pixels: i32) {
-        self.top = (self.top + pixels).clamp(0, self.limit);
-        self.follows = self.top == self.limit;
-    }
-
-    pub fn fit(&mut self, content: i32, height: i32) {
-        self.height = height;
-        self.limit = (content - height).max(0);
-        self.top = if self.follows {
-            self.limit
-        } else {
-            self.top.min(self.limit)
-        };
-    }
-}
-
-/// Where the text field was drawn.
-#[derive(Default)]
-pub struct Field {
-    pub text: Rect,
-    /// Lines that are scrolled out at the top.
-    pub skipped: usize,
 }
 
 impl Default for App {
@@ -255,7 +220,7 @@ impl App {
             hardware_parts: TextJoin::default(),
             is_hardware_saved: false,
             messages: Vec::new(),
-            editor: Editor::default(),
+            editor: Editor::new(MAX_LETTERS),
             model: Model::Away,
             model_name: String::new(),
             models: Models::default(),
@@ -286,7 +251,6 @@ impl App {
             },
             panel_scroll: Scroll::default(),
             panel_area: Rect::default(),
-            field: Field::default(),
             effects: Vec::new(),
         }
     }
@@ -728,17 +692,13 @@ impl App {
             WindowEvent::Key(key) => self.key(key),
             WindowEvent::Pointer { x, y, pressed } => self.point((x as i32, y as i32), pressed),
             WindowEvent::Wheel(steps) => {
-                const STEP: i32 = 78;
                 let in_panel = self.panel.is_some() && self.panel_area.contains(self.pointer);
                 let scroll = if in_panel {
                     &mut self.panel_scroll
                 } else {
                     &mut self.scroll
                 };
-                scroll.by(steps
-                    .saturating_neg()
-                    .saturating_mul(STEP)
-                    .clamp(-5000, 5000));
+                scroll.wheel(steps);
             }
             WindowEvent::Shown => {}
         }
@@ -787,12 +747,7 @@ impl App {
                 } else {
                     &mut self.scroll
                 };
-                let page = (scroll.height - BODY.1 * 2).max(BODY.1);
-                scroll.by(if key.usage == keys::PAGE_UP {
-                    -page
-                } else {
-                    page
-                });
+                scroll.page(key.usage == keys::PAGE_DOWN);
             }
             keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE if self.focus.is_some() => {
                 let action = self.focus.unwrap_or(Action::Nothing);
@@ -847,90 +802,28 @@ impl App {
         const N: u8 = keys::A + 13;
         let word = key.control;
         let shortcut = key.control && !key.alt && !key.alt_graph;
-        match key.usage {
-            keys::ENTER | keys::KEYPAD_ENTER if !key.shift => self.act(Action::Send),
-            keys::ENTER | keys::KEYPAD_ENTER => self.editor.insert('\n'),
-            keys::BACKSPACE => self.editor.backspace(word),
-            keys::DELETE => self.editor.delete(word),
-            keys::LEFT => self.editor.left(word),
-            keys::RIGHT => self.editor.right(word),
-            keys::UP | keys::DOWN => self.move_line(key.usage == keys::DOWN),
-            keys::HOME | keys::END => {
-                let lines = self.field_lines().1;
-                let line = lines[cursor_line(&lines, self.editor.cursor())].clone();
-                self.editor.place(if key.usage == keys::HOME {
-                    line.start
-                } else {
-                    self.line_end(&line)
-                });
-            }
-            N if shortcut => self.act(Action::NewChat),
-            _ => {
-                if let Some(letter) = keyboard::letter(self.layout, key) {
-                    self.editor.insert(letter);
-                }
-            }
-        }
+        let edit = match key.usage {
+            keys::ENTER | keys::KEYPAD_ENTER if !key.shift => return self.act(Action::Send),
+            keys::ENTER | keys::KEYPAD_ENTER => Edit::Insert('\n'),
+            keys::BACKSPACE => Edit::Backspace { word },
+            keys::DELETE => Edit::Delete { word },
+            keys::LEFT => Edit::Left { word },
+            keys::RIGHT => Edit::Right { word },
+            keys::UP => Edit::Up,
+            keys::DOWN => Edit::Down,
+            keys::HOME => Edit::Home,
+            keys::END => Edit::End,
+            N if shortcut => return self.act(Action::NewChat),
+            _ => match keyboard::letter(self.layout, key) {
+                Some(letter) => Edit::Insert(letter),
+                None => return,
+            },
+        };
+        self.editor.edit(&mut self.fonts, edit);
     }
 
     pub fn write(&mut self, letter: char) {
         self.editor.insert(letter);
-    }
-
-    /// Letters of the text field with their widths, and its lines.
-    pub(crate) fn field_lines(&mut self) -> (Vec<(char, f32)>, Vec<Range<usize>>) {
-        let style = BODY.style(Face::Regular);
-        let letters: Vec<(char, f32)> = self
-            .editor
-            .letters()
-            .iter()
-            .map(|&letter| match letter {
-                '\n' => (letter, 0.0),
-                _ => (letter, self.fonts.glyph(style, letter).advance),
-            })
-            .collect();
-        let lines = wrap(&letters, self.field.text.width as f32);
-        (letters, lines)
-    }
-
-    /// The last place on a line. At a soft break, the place behind the last
-    /// letter already belongs to the next line.
-    fn line_end(&self, line: &Range<usize>) -> usize {
-        let letters = self.editor.letters();
-        let hard = line.end == letters.len() || letters[line.end] == '\n';
-        if hard || line.is_empty() {
-            line.end
-        } else {
-            line.end - 1
-        }
-    }
-
-    fn move_line(&mut self, down: bool) {
-        let (letters, lines) = self.field_lines();
-        let line = cursor_line(&lines, self.editor.cursor());
-        let x: f32 = letters[lines[line].start..self.editor.cursor()]
-            .iter()
-            .map(|(_, width)| width)
-            .sum();
-        let target = if down { line + 1 } else { line.wrapping_sub(1) };
-        match lines.get(target) {
-            Some(target) => self.place_cursor(&letters, target, x),
-            None if down => self.editor.place(letters.len()),
-            None => self.editor.place(0),
-        }
-    }
-
-    fn place_cursor(&mut self, letters: &[(char, f32)], line: &Range<usize>, x: f32) {
-        let mut left = 0.0;
-        let end = self.line_end(line);
-        let place = (line.start..end)
-            .find(|&index| {
-                let width = letters[index].1;
-                left += width;
-                left - width / 2.0 > x
-            })
-            .unwrap_or(end);
-        self.editor.place(place);
     }
 
     pub fn act(&mut self, action: Action) {
@@ -1028,12 +921,7 @@ impl App {
             }
             Action::Crash => self.effects.push(Effect::Crash),
             Action::Write => {
-                let (letters, lines) = self.field_lines();
-                let area = self.field.text;
-                let row = (self.pointer.1 - area.y).max(0) / BODY.1;
-                let line = (row as usize + self.field.skipped).min(lines.len() - 1);
-                let x = (self.pointer.0 - area.x) as f32;
-                self.place_cursor(&letters, &lines[line], x);
+                self.editor.point(&mut self.fonts, self.pointer);
             }
             Action::Nothing => {}
         }
@@ -2036,7 +1924,7 @@ mod tests {
         let words = "word ".repeat(60);
         words.chars().for_each(|letter| app.editor.insert(letter));
         app.view();
-        let lines = app.field_lines().1;
+        let lines = app.editor.lines(&mut app.fonts);
         assert!(lines.len() > 2);
         press(&mut app, keys::HOME);
         assert_eq!(app.editor.cursor(), lines.last().unwrap().start);

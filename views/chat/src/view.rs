@@ -13,7 +13,7 @@ use evolos_elements::{
     font::{Face, is_visible},
     layout::{plain, rich},
     paint::{Item, Rect},
-    scene::{Look, Scene as AnyScene},
+    scene::{Drawn, Look, Scene as AnyScene},
     style::{
         AMBER, BODY, BUTTON, EDGE, GROUND, HEADING, LINE, LIVING, MARGIN, MUTED, ON_PINK, PINK,
         RAISED, RAISED_MORE, SMALL, TEXT, TITLE, VEIL,
@@ -22,7 +22,6 @@ use evolos_elements::{
 
 use crate::{
     app::{Action, App, Author, Message, Model, Panel, Question, STARTERS},
-    editor::cursor_line,
     hardware::{self, THIS_PC},
     models::{self, Standing},
     network::{self, Mood},
@@ -47,15 +46,8 @@ impl App {
     pub fn view(&mut self) -> Vec<Item> {
         let whole = Rect::new(0, 0, self.size.0, self.size.1);
         let mut fonts = core::mem::take(&mut self.fonts);
-        let mut scene = Scene {
-            fonts: &mut fonts,
-            items: Vec::new(),
-            hits: Vec::new(),
-            clip: whole,
-            focus: self.focus,
-            hover: self.hover,
-            pressed: self.pressed,
-        };
+        let mut scene = Scene::new(&mut fonts, whole);
+        (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         scene.fill(whole, 0, GROUND);
 
         let panel = self.panel.map(|_| {
@@ -96,7 +88,7 @@ impl App {
             self.draw_question(&mut scene, whole, question);
         }
 
-        let Scene { items, hits, .. } = scene;
+        let Drawn { items, hits, .. } = scene.finish();
         self.fonts = fonts;
         self.hits = hits;
         if let Some(focus) = self.focus
@@ -294,7 +286,7 @@ impl App {
             .map(|height| height + MESSAGE_GAP)
             .sum::<i32>()
             + MESSAGE_GAP;
-        self.scroll.fit(content, area.height);
+        self.scroll.fit(content, area);
 
         let whole = scene.clip;
         scene.clip = Rect::new(0, area.y, whole.width, area.height);
@@ -348,27 +340,18 @@ impl App {
 
     fn composer_top(&mut self, scene: &mut Scene, whole: Rect, width: i32) -> i32 {
         let inner = (width - 2 * Self::FIELD_PADDING - BUTTON - 16).max(1);
-        self.field.text.width = inner;
-        core::mem::swap(&mut self.fonts, scene.fonts);
-        let lines = self.field_lines().1;
-        core::mem::swap(&mut self.fonts, scene.fonts);
         let room = ((whole.height - HEADER) / 3 / BODY.1).clamp(1, 8) as usize;
-        let shown = lines.len().min(room);
-        let line = cursor_line(&lines, self.editor.cursor());
-        let last_start = lines.len() - shown;
-        self.field.skipped = self
-            .field
-            .skipped
-            .clamp((line + 1).saturating_sub(shown), line)
-            .min(last_start);
+        let shown = self.editor.fit(scene.fonts, inner).min(room);
         let height = shown as i32 * BODY.1;
-        self.field.text.height = height;
         whole.height - Self::STATUS - height - 2 * Self::FIELD_PADDING
     }
 
     fn draw_composer(&mut self, scene: &mut Scene, area: Rect) {
-        let height = self.field.text.height;
-        let field = Rect::new(area.x, area.y, area.width, height + 2 * Self::FIELD_PADDING);
+        let field = Rect {
+            height: area.height - Self::STATUS,
+            ..area
+        };
+        let height = field.height - 2 * Self::FIELD_PADDING;
         scene.fill(field, 16, RAISED);
         let edge = if self.focus.is_none() { EDGE } else { LINE };
         scene.outline(field, 16, edge, 1);
@@ -377,41 +360,11 @@ impl App {
         let text = Rect {
             x: field.x + 18,
             y: field.y + Self::FIELD_PADDING,
-            width: self.field.text.width,
+            width: (area.width - 2 * Self::FIELD_PADDING - BUTTON - 16).max(1),
             height,
         };
-        self.field.text = text;
-        if self.editor.letters().is_empty() {
-            let place = (text.x + 6, text.y);
-            scene.text(place, BODY, Face::Regular, MUTED, "Write a message");
-        }
-        core::mem::swap(&mut self.fonts, scene.fonts);
-        let (letters, lines) = self.field_lines();
-        core::mem::swap(&mut self.fonts, scene.fonts);
-        let cursor = self.editor.cursor();
-        let cursor_line = cursor_line(&lines, cursor);
-        let whole = scene.clip;
-        scene.clip = text.grown(3).intersection(whole);
-        let shown = (height / BODY.1) as usize;
-        let visible = lines
-            .iter()
-            .enumerate()
-            .skip(self.field.skipped)
-            .take(shown);
-        for (row, (index, line)) in visible.enumerate() {
-            let y = text.y + row as i32 * BODY.1;
-            let part: String = letters[line.clone()]
-                .iter()
-                .map(|(letter, _)| letter)
-                .collect();
-            scene.text((text.x, y), BODY, Face::Regular, TEXT, &part);
-            if index == cursor_line && self.focus.is_none() {
-                let before = letters[line.start..cursor].iter().map(|(_, width)| width);
-                let x = text.x + libm::roundf(before.sum::<f32>()) as i32;
-                scene.fill(Rect::new(x.min(text.right()), y + 3, 2, 20), 0, LIVING);
-            }
-        }
-        scene.clip = whole;
+        let focused = self.focus.is_none();
+        scene.editor(text, &mut self.editor, "Write a message", focused);
 
         let button = Rect::new(
             field.right() - BUTTON - 7,
@@ -474,7 +427,8 @@ impl App {
             Some(Panel::Cells(selected)) => self.draw_cells(scene, (left, y), width, selected),
             None => y,
         };
-        self.panel_scroll.fit(y + 18 - start, area.height - 18);
+        let shown = Rect::new(area.x, area.y + 18, area.width, area.height - 18);
+        self.panel_scroll.fit(y + 18 - start, shown);
         scene.clip = whole;
     }
 

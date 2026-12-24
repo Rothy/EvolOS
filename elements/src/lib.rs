@@ -4,9 +4,20 @@
 
 extern crate alloc;
 
+mod choices;
+pub mod content;
+pub mod editor;
+pub mod field;
+pub mod flow;
 pub mod font;
+pub mod icon;
 pub mod layout;
+pub mod list;
 pub mod markdown;
+mod overlay;
 pub mod paint;
 pub mod scene;
+pub mod select;
 pub mod style;
+#[cfg(test)]
+mod tests;

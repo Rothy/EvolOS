@@ -3,7 +3,10 @@
 use alloc::{string::String, vec, vec::Vec};
 use libm::{ceilf, fabsf, floorf, hypotf, roundf};
 
-use crate::font::{Fonts, Style};
+use crate::{
+    font::{Fonts, Style},
+    icon::{GRID, Icon},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
@@ -100,6 +103,11 @@ pub enum Shape {
         color: u32,
         text: String,
     },
+    Icon {
+        icon: Icon,
+        rect: Rect,
+        color: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -172,6 +180,7 @@ impl Picture {
                     color,
                     text,
                 } => self.draw_text(clip, (*x, *baseline), *style, *color, text, fonts),
+                &Shape::Icon { icon, rect, color } => self.draw_icon(clip, rect, icon, color),
             }
         }
     }
@@ -262,6 +271,18 @@ impl Picture {
         }
     }
 
+    fn draw_icon(&mut self, clip: Rect, rect: Rect, icon: Icon, color: u32) {
+        let clip = clip.intersection(rect);
+        let scale = rect.width as f32 / GRID;
+        for y in clip.y..clip.bottom() {
+            for x in clip.x..clip.right() {
+                let here = ((x - rect.x) as f32 + 0.5, (y - rect.y) as f32 + 0.5);
+                let distance = icon.distance((here.0 / scale, here.1 / scale)) * scale;
+                self.blend(x, y, color, (0.5 - distance).clamp(0.0, 1.0));
+            }
+        }
+    }
+
     fn blend(&mut self, x: i32, y: i32, color: u32, coverage: f32) {
         let pixel = &mut self.pixels[(y * self.width + x) as usize];
         *pixel = mix(*pixel, color, (coverage * 255.0) as u32);
@@ -286,7 +307,7 @@ pub fn text_area(x: i32, baseline: i32, style: Style, width: f32) -> Rect {
     )
 }
 
-fn mix(below: u32, above: u32, coverage: u32) -> u32 {
+pub(crate) fn mix(below: u32, above: u32, coverage: u32) -> u32 {
     let coverage = coverage * (255 - (above >> 24)) / 255;
     let channel = |shift: u32| {
         let (below, above) = (below >> shift & 0xFF, above >> shift & 0xFF);
@@ -369,6 +390,15 @@ mod tests {
                     color: 0xFF_0000,
                 },
                 visible: line_area(from, to, 3),
+            });
+            let rect = Rect::new(170, 5 + x, 20, 20);
+            items.push(Item {
+                shape: Shape::Icon {
+                    icon: Icon::Gear,
+                    rect,
+                    color: 0x80_FFFF,
+                },
+                visible: rect,
             });
             items
         };

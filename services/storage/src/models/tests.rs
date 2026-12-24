@@ -670,8 +670,9 @@ fn the_choice_is_saved_and_no_program_can_set_it() {
     assert!(!events.iter().any(told), "{events:?}");
 
     pc.storage.running_model(RunningModel {
-        id: "a".into(),
+        id: Some("a".into()),
         problem: Some(("b".into(), StartProblem::Memory)),
+        has_included: true,
     });
     pc.remove("a");
     assert_eq!(pc.heard.last(), Some(&failed("a", false)), "it runs");

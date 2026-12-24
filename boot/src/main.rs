@@ -101,7 +101,7 @@ fn main() -> Status {
     apic::align_clock();
     apic::calibrate_clock(|| boot::stall(Duration::from_millis(10)));
 
-    let (modules, missing, choice) = load_modules();
+    let (modules, missing, about_model) = load_modules();
     let controllers = find_acpi().map_or_else(Default::default, |root| {
         // SAFETY: The address comes from the firmware.
         unsafe { acpi::controllers(root) }
@@ -117,7 +117,7 @@ fn main() -> Status {
 
     let names = names();
     let mut info = boot_info(screen, processors.len(), &names, &modules, &missing);
-    info += &choice;
+    info += &about_model;
     match saved::prepare(&about(&names)) {
         Ok(line) => info += &line,
         Err(reason) => println!("nothing can be saved: {reason}"),
@@ -225,7 +225,7 @@ fn module(name: &str, content: &[u8]) -> Module {
 }
 
 /// Returns what could be loaded, for the rest its name with the reason, and
-/// the line about the chosen model.
+/// the lines about the model.
 fn load_modules() -> (Vec<Module>, Vec<String>, String) {
     let mut folder = open_folder(FileMode::Read).expect("folder EVOLOS not found on the stick");
     let mut files: Vec<Box<FileInfo>> = Vec::new();
@@ -240,35 +240,42 @@ fn load_modules() -> (Vec<Module>, Vec<String>, String) {
     let mut missing = Vec::new();
     let mut add = |modules: &mut Vec<Module>, info: &FileInfo| {
         let name = name(info);
-        let reason = match load_module(&mut folder, info, &name) {
+        let (state, reason) = match load_module(&mut folder, info, &name) {
             Ok(module) => {
                 modules.push(module);
-                return true;
+                return "runs";
             }
-            Err(Failure::Memory) => "does not fit into the memory".into(),
-            Err(Failure::File(reason)) => reason,
+            Err(Failure::Memory) => ("memory", "does not fit into the memory".into()),
+            Err(Failure::File(reason)) => ("unreadable", reason),
         };
         println!("{name}: {reason}");
         missing.push(format!("{name} {reason}"));
-        false
+        state
     };
     // A model can fill all of the memory, so the cells come first.
     for cell in files.iter().filter(|file| name(file).ends_with(".ELF")) {
         add(&mut modules, cell);
     }
-    let (chosen, choice) = load_chosen_model();
-    if let Some(model) = chosen {
-        modules.push(model);
-    } else {
-        for model in MODELS {
-            if let Some(file) = files.iter().find(|file| name(file) == model)
-                && add(&mut modules, file)
-            {
+    let (chosen, mut lines) = load_chosen_model();
+    let is_chosen = chosen.is_some();
+    modules.extend(chosen);
+    let mut included = None;
+    for model in MODELS {
+        if let Some(file) = files.iter().find(|file| name(file) == model) {
+            let state = match is_chosen {
+                true => "waits",
+                false => add(&mut modules, file),
+            };
+            included = Some(state);
+            if state == "runs" {
                 break;
             }
         }
     }
-    (modules, missing, choice)
+    if let Some(state) = included {
+        lines += &format!("included {state}\n");
+    }
+    (modules, missing, lines)
 }
 
 /// Returns also the line about it for the boot information.

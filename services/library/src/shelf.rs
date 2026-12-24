@@ -84,7 +84,8 @@ struct Refresh {
 
 pub struct Library {
     models: Vec<Model>,
-    /// The model that came with EvolOS, whatever a newer list says.
+    /// The model that comes with EvolOS, whatever a newer list says. A small
+    /// stick can be without it.
     included: Model,
     is_new: bool,
     refresh: Option<Refresh>,
@@ -206,7 +207,7 @@ impl Library {
             LibraryRequest::Use { id } => {
                 self.answer(&id);
                 if self.is_there(&id) {
-                    let is_included = id == self.included.id;
+                    let is_included = self.is_included(&id);
                     let id = if is_included { String::new() } else { id };
                     self.store(ModelFilesRequest::Use { id });
                 }
@@ -436,7 +437,13 @@ impl Library {
                 }
             }
             ModelFilesEvent::Chosen(id) => self.choice = Some(id),
-            ModelFilesEvent::Running(model) => self.running = Some(model),
+            ModelFilesEvent::Running(model) => {
+                let had_included = self.has_included();
+                self.running = Some(model);
+                if self.has_included() != had_included {
+                    self.tell_all();
+                }
+            }
             ModelFilesEvent::Ready if stage == Some(Stage::Room) => self.fetch(now),
             ModelFilesEvent::Written(bytes) => {
                 if let Some(job) = &mut self.job {
@@ -499,13 +506,10 @@ impl Library {
             return;
         }
         // The model stays what it was, but the user should hear of it.
-        let id = if id.is_empty() {
-            self.included.id.clone()
-        } else {
-            id
-        };
-        let state = ModelState::Failed(problem);
-        self.tell(LibraryEvent::State { id, state });
+        if let Some(id) = self.whole(&id).map(String::from) {
+            let state = ModelState::Failed(problem);
+            self.tell(LibraryEvent::State { id, state });
+        }
     }
 
     fn lose_storage(&mut self) {
@@ -531,16 +535,27 @@ impl Library {
     }
 
     fn is_there(&self, id: &str) -> bool {
-        id == self.included.id || self.file(id).is_some()
+        self.is_included(id) || self.file(id).is_some()
+    }
+
+    fn is_included(&self, id: &str) -> bool {
+        id == self.included.id && self.has_included()
+    }
+
+    fn has_included(&self) -> bool {
+        self.running.as_ref().is_none_or(|it| it.has_included)
     }
 
     fn running_id(&self) -> Option<&str> {
-        Some(self.whole(&self.running.as_ref()?.id))
+        self.whole(self.running.as_ref()?.id.as_deref()?)
     }
 
     /// The storage does not know the name of the included model.
-    fn whole<'a>(&'a self, id: &'a str) -> &'a str {
-        if id.is_empty() { &self.included.id } else { id }
+    fn whole<'a>(&'a self, id: &'a str) -> Option<&'a str> {
+        match id {
+            "" => self.has_included().then_some(&*self.included.id),
+            id => Some(id),
+        }
     }
 
     fn state(&self, id: &str) -> ModelState {
@@ -562,11 +577,11 @@ impl Library {
         if self.running_id() == Some(id) {
             return ModelState::Running;
         }
-        if self.choice.as_ref().map(|choice| self.whole(choice)) != Some(id) {
+        if self.choice.as_ref().and_then(|choice| self.whole(choice)) != Some(id) {
             return ModelState::OnStick;
         }
         let problem = self.running.as_ref().and_then(|it| it.problem.as_ref());
-        match problem.filter(|(chosen, _)| chosen == id) {
+        match problem.filter(|(chosen, _)| self.whole(chosen) == Some(id)) {
             Some((_, StartProblem::Memory)) => ModelState::Failed(LibraryProblem::Memory),
             Some(_) => ModelState::Failed(LibraryProblem::Stick),
             None => ModelState::Next,
@@ -576,13 +591,14 @@ impl Library {
     /// The list, and what is on the stick without being in the list.
     fn offers(&self) -> Vec<ModelOffer> {
         let is_listed = |id: &str| self.models.iter().any(|model| model.id == id);
-        let included = Some(&self.included).filter(|model| !is_listed(&model.id));
+        let included = Some(&self.included)
+            .filter(|model| self.is_included(&model.id) && !is_listed(&model.id));
         let mut offers: Vec<_> = included
             .map(|model| self.offer(model))
             .into_iter()
             .collect();
         for file in self.files.iter().flatten() {
-            if !is_listed(&file.id) && file.id != self.included.id {
+            if !is_listed(&file.id) && !self.is_included(&file.id) {
                 offers.push(ModelOffer {
                     id: file.id.clone(),
                     name: file.id.clone(),
@@ -617,7 +633,7 @@ impl Library {
             bytes: model.bytes,
             memory_mib: model.memory_mib,
             state: self.state(&model.id),
-            is_included: model.id == self.included.id,
+            is_included: self.is_included(&model.id),
         }
     }
 

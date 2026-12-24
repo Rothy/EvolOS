@@ -66,10 +66,12 @@ pub struct StickModel {
 /// The model with which EvolOS started.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunningModel {
-    /// Empty for the one that came with EvolOS.
-    pub id: String,
-    /// The one the user chose, and why it does not run.
+    /// Empty for the one that came with EvolOS, nothing if no model runs.
+    pub id: Option<String>,
+    /// The one that should run, and why it does not.
     pub problem: Option<(String, StartProblem)>,
+    /// The stick has the one that came with EvolOS.
+    pub has_included: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

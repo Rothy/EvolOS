@@ -205,7 +205,11 @@ fn server() -> ServerConnection {
 impl Pc {
     fn start() -> Pc {
         let mut storage = Storage::default();
-        storage.running_model(RunningModel::default());
+        storage.running_model(RunningModel {
+            id: Some(String::new()),
+            problem: None,
+            has_included: true,
+        });
         storage.files(Some(SavedFiles {
             id: ID,
             start: START,

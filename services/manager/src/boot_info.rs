@@ -54,8 +54,9 @@ impl BootInfo {
                 }
                 "date" => info.date = seconds(value),
                 "saved" => info.saved_files = saved_files(value),
-                "running" if is_offer_id(value) => info.running_model.id = value.to_string(),
+                "running" if is_offer_id(value) => info.running_model.id = Some(value.to_string()),
                 "refused" => info.running_model.problem = start_problem(value),
+                "included" => included(value, &mut info.running_model),
                 _ => {}
             }
         }
@@ -91,13 +92,28 @@ fn saved_files(value: &str) -> Option<SavedFiles> {
 
 fn start_problem(value: &str) -> Option<(String, StartProblem)> {
     let (reason, id) = value.split_once(' ')?;
-    let problem = match reason {
-        "missing" => StartProblem::Missing,
-        "memory" => StartProblem::Memory,
-        "unreadable" => StartProblem::Unreadable,
-        _ => return None,
-    };
+    let problem = reason_of(reason)?;
     is_offer_id(id).then(|| (id.to_string(), problem))
+}
+
+fn reason_of(word: &str) -> Option<StartProblem> {
+    match word {
+        "missing" => Some(StartProblem::Missing),
+        "memory" => Some(StartProblem::Memory),
+        "unreadable" => Some(StartProblem::Unreadable),
+        _ => None,
+    }
+}
+
+/// The model that came with EvolOS has no id here.
+fn included(state: &str, model: &mut RunningModel) {
+    model.has_included = true;
+    if state == "runs" {
+        model.id = Some(String::new());
+    } else if let Some(problem) = reason_of(state) {
+        // What hinders the chosen one is more important.
+        model.problem.get_or_insert((String::new(), problem));
+    }
 }
 
 /// Seconds from the start of 1970 to a date and a time.
@@ -182,8 +198,9 @@ mod tests {
         assert_eq!(
             read("running a-1.5"),
             RunningModel {
-                id: "a-1.5".into(),
+                id: Some("a-1.5".into()),
                 problem: None,
+                has_included: false,
             }
         );
         for (reason, problem) in [
@@ -194,11 +211,22 @@ mod tests {
             assert_eq!(
                 read(&format!("refused {reason} a-1.5")),
                 RunningModel {
-                    id: String::new(),
+                    id: None,
                     problem: Some(("a-1.5".into(), problem)),
+                    has_included: false,
                 }
             );
         }
+        let both = read("refused memory a-1.5\nincluded runs");
+        assert_eq!((both.id.as_deref(), both.has_included), (Some(""), true));
+        assert_eq!(both.problem, Some(("a-1.5".into(), StartProblem::Memory)));
+        let waits = read("running a-1.5\nincluded waits");
+        assert_eq!((&*waits.id.unwrap(), waits.has_included), ("a-1.5", true));
+        let fails = read("included memory");
+        assert_eq!((fails.id, fails.has_included), (None, true));
+        assert_eq!(fails.problem, Some(("".into(), StartProblem::Memory)));
+        let both = read("refused missing a-1.5\nincluded unreadable");
+        assert_eq!(both.problem, Some(("a-1.5".into(), StartProblem::Missing)));
         for broken in [
             "",
             "running",

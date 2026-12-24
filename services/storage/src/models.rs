@@ -468,7 +468,8 @@ impl Models {
     }
 
     fn leave<D: Disk>(&mut self, home: &mut Home<'_, D>, id: &str) -> Option<()> {
-        let is_running = self.running.as_ref().is_some_and(|model| model.id == id);
+        let running = self.running.as_ref().and_then(|model| model.id.as_deref());
+        let is_running = running == Some(id);
         if is_running || !matches!(self.stage, Stage::Idle(_)) {
             return None;
         }

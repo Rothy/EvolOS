@@ -34,6 +34,15 @@ fn small_list(content: &[u8]) -> Vec<u8> {
     list(&[small, entry("other", 5000)])
 }
 
+/// The stick has the model that came with EvolOS.
+fn runs(id: &str, problem: Option<(&str, StartProblem)>) -> ModelFilesEvent {
+    ModelFilesEvent::Running(RunningModel {
+        id: Some(id.into()),
+        problem: problem.map(|(id, problem)| (id.into(), problem)),
+        has_included: true,
+    })
+}
+
 impl World {
     fn new() -> World {
         let mut world = World {
@@ -45,7 +54,7 @@ impl World {
         };
         world.input(Input::FetcherConnected);
         world.input(Input::StorageConnected);
-        world.storage(ModelFilesEvent::Running(RunningModel::default()));
+        world.storage(runs("", None));
         world.storage(ModelFilesEvent::Files(vec![]));
         world.storage(ModelFilesEvent::Chosen(String::new()));
         world.storage(ModelFilesEvent::Room(1 << 32));
@@ -580,10 +589,7 @@ fn the_user_hears_which_model_runs_and_why() {
     let mut world = World::with(&[1; 3000]);
     world.storage(ModelFilesEvent::Files(vec![file(MODEL, 3000)]));
     world.storage(ModelFilesEvent::Chosen(MODEL.into()));
-    world.storage(ModelFilesEvent::Running(RunningModel {
-        id: MODEL.into(),
-        problem: None,
-    }));
+    world.storage(runs(MODEL, None));
     assert_eq!(world.state(MODEL), Some(ModelState::Running));
     assert_eq!(world.state("qwen3-1.7b"), Some(ModelState::OnStick));
     world.storage(ModelFilesEvent::Chosen(String::new()));
@@ -595,13 +601,71 @@ fn the_user_hears_which_model_runs_and_why() {
         (StartProblem::Missing, LibraryProblem::Stick),
         (StartProblem::Unreadable, LibraryProblem::Stick),
     ] {
-        world.storage(ModelFilesEvent::Running(RunningModel {
-            id: String::new(),
-            problem: Some((MODEL.into(), problem)),
-        }));
+        world.storage(runs("", Some((MODEL, problem))));
         assert_eq!(world.state(MODEL), FAILED(state));
         assert_eq!(world.state("qwen3-1.7b"), Some(ModelState::Running));
     }
+
+    // The included one is too large as well.
+    world.storage(ModelFilesEvent::Chosen(String::new()));
+    world.storage(ModelFilesEvent::Running(RunningModel {
+        id: None,
+        problem: Some((String::new(), StartProblem::Memory)),
+        has_included: true,
+    }));
+    let state = world.state("qwen3-1.7b");
+    assert_eq!(state, FAILED(LibraryProblem::Memory));
+}
+
+#[test]
+fn a_stick_without_the_included_model_can_get_it() {
+    let id = "qwen3-1.7b";
+    let mut world = World::new();
+    world.storage(ModelFilesEvent::Running(RunningModel::default()));
+    assert_eq!(world.state(id), Some(ModelState::Offered));
+    let is_included =
+        |event: &LibraryEvent| matches!(event, LibraryEvent::Offer(offer) if offer.is_included);
+    let last = world
+        .chat
+        .iter()
+        .rposition(|event| matches!(event, LibraryEvent::List { .. }));
+    assert!(!world.chat[last.unwrap()..].iter().any(is_included));
+
+    let bytes = 1_107_409_472;
+    world.storage.clear();
+    world.get(id);
+    let [
+        ModelFilesRequest::Create {
+            id: created,
+            bytes: size,
+            ..
+        },
+    ] = &world.storage[..]
+    else {
+        panic!("{:?}", world.storage);
+    };
+    assert_eq!((&**created, *size), (id, bytes));
+    world.chat(LibraryRequest::Stop);
+    world.storage(ModelFilesEvent::Dropped);
+
+    world.storage(ModelFilesEvent::Files(vec![file(id, bytes)]));
+    assert_eq!(world.state(id), Some(ModelState::OnStick));
+    world.storage.clear();
+    world.chat(LibraryRequest::Use { id: id.into() });
+    assert_eq!(world.storage, [ModelFilesRequest::Use { id: id.into() }]);
+    world.storage(ModelFilesEvent::Chosen(id.into()));
+    assert_eq!(world.state(id), Some(ModelState::Next));
+    world.storage.clear();
+    world.chat(LibraryRequest::Remove { id: id.into() });
+    assert_eq!(world.storage, [ModelFilesRequest::Remove { id: id.into() }]);
+
+    // An id without a name belongs to nobody then.
+    world.chat.clear();
+    world.storage(ModelFilesEvent::Failed {
+        id: String::new(),
+        no_room: false,
+    });
+    assert!(world.chat.is_empty(), "{:?}", world.chat);
 }
 
 #[test]
@@ -610,10 +674,7 @@ fn a_model_can_be_removed() {
     let remove = |id: &str| LibraryRequest::Remove { id: id.into() };
     let files = vec![file(MODEL, 3000), file("other", 5000)];
     world.storage(ModelFilesEvent::Files(files));
-    world.storage(ModelFilesEvent::Running(RunningModel {
-        id: "other".into(),
-        problem: None,
-    }));
+    world.storage(runs("other", None));
     world.chat.clear();
     for id in ["other", "qwen3-1.7b", "nobody", ""] {
         world.chat(remove(id));
@@ -804,8 +865,9 @@ fn a_storage_gone_mad_does_no_harm() {
         ModelFilesEvent::Room(u64::MAX),
         ModelFilesEvent::Chosen(long.clone()),
         ModelFilesEvent::Running(RunningModel {
-            id: long.clone(),
+            id: Some(long.clone()),
             problem: Some((long, StartProblem::Missing)),
+            has_included: false,
         }),
         ModelFilesEvent::Ready,
         ModelFilesEvent::Written(u32::MAX),

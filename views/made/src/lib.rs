@@ -1,11 +1,13 @@
 //! Runs views that a model described. Holds their values, applies what the
-//! user does, and says what can be seen. Drawing happens elsewhere.
+//! user does, and draws them.
 
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 
 mod calculate;
+mod draw;
+mod screen;
 mod single;
 mod state;
 #[cfg(test)]
@@ -13,10 +15,11 @@ mod tests;
 mod tree;
 
 use alloc::{rc::Rc, string::String, vec::Vec};
-pub use evolos_views::description::{AlertLook, ButtonLook, ChoiceLook, Icon};
-use evolos_views::description::{Description, Element, Entry, Expression, Range, Single, What};
+pub use evolos_views::description::{AlertLook, ButtonLook, ChoiceLook, Icon, Range};
+use evolos_views::description::{Description, Element, Entry, Expression, Single, What};
 
 use calculate::{Evaluator, Steps, refresh};
+pub use screen::Screen;
 use state::{Place, State};
 pub use tree::{Bar, Node, Row, Shown};
 
@@ -29,7 +32,7 @@ const LONGEST_BREAK: f64 = 10.0;
 const MOST_CHOICES: usize = 200;
 
 /// Names an element as long as the view is open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id {
     pub element: u16,
     /// The key of the row in a list, 0 outside of lists.

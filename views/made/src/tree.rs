@@ -2,7 +2,7 @@
 
 use alloc::{string::String, vec::Vec};
 use evolos_views::description::{
-    AlertLook, ButtonLook, ChoiceLook, Element, Expression, Icon, Single, Text, What,
+    AlertLook, ButtonLook, ChoiceLook, Element, Expression, Icon, Range, Single, Text, What,
 };
 
 use crate::{
@@ -45,13 +45,14 @@ pub enum Shown {
     Number {
         label: String,
         text: String,
+        range: Range,
     },
     Slider {
         label: String,
         text: String,
         value: f64,
-        min: f64,
-        max: f64,
+        /// Always with both ends.
+        range: Range,
     },
     Checkbox {
         label: String,
@@ -118,9 +119,24 @@ pub struct Row {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bar {
     pub label: String,
-    /// Always finite, but can be below 0.
+    /// Rounded like in a text. Without a value, it is not a number.
     pub amount: f64,
-    pub text: String,
+}
+
+/// Goes through the elements from top to bottom, with those inside of others.
+pub fn walk<'a>(nodes: &'a [Node], look: &mut impl FnMut(&'a Node)) {
+    for node in nodes {
+        look(node);
+        match &node.what {
+            Shown::Row(content)
+            | Shown::Column(content)
+            | Shown::Card { content, .. }
+            | Shown::Section { content, .. }
+            | Shown::Tabs { content, .. } => walk(content, look),
+            Shown::List { rows, .. } => rows.iter().for_each(|row| walk(&row.content, look)),
+            _ => {}
+        }
+    }
 }
 
 /// Counts elements in the order of the description.
@@ -228,9 +244,10 @@ impl Writer<'_> {
                 text: self.made.typed(id, self.evaluator.target(field.target)),
                 lines: *lines,
             },
-            What::Number { field, .. } => Shown::Number {
+            What::Number { field, range } => Shown::Number {
                 label: self.text(&field.label),
                 text: self.made.typed(id, self.evaluator.target(field.target)),
+                range: *range,
             },
             What::Slider { field, range } => {
                 let value = number(&self.evaluator.target(field.target));
@@ -243,8 +260,11 @@ impl Writer<'_> {
                     } else {
                         value.max(min).min(max)
                     },
-                    min,
-                    max,
+                    range: Range {
+                        min: Some(min),
+                        max: Some(max),
+                        ..*range
+                    },
                 }
             }
             What::Checkbox(field) => Shown::Checkbox {
@@ -321,13 +341,11 @@ impl Writer<'_> {
             } => {
                 let bars: Vec<Bar> = self
                     .rows(*list, filter.as_ref())
-                    .map(|row| {
-                        let amount = row.evaluator.number(amount);
-                        Bar {
-                            label: row.text(label),
-                            amount: if amount.is_finite() { amount } else { 0.0 },
-                            text: shown(amount),
-                        }
+                    .map(|row| Bar {
+                        label: row.text(label),
+                        amount: shown(row.evaluator.number(amount))
+                            .parse()
+                            .unwrap_or(f64::NAN),
                     })
                     .collect();
                 Shown::Chart {

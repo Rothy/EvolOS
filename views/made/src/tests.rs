@@ -3,14 +3,14 @@ use evolos_views::{Guide, check};
 
 const VALUES: &str = r#""a":1,"b":2.5,"word":"x","on":false,"rows":[{"name":"one","size":1,"done":false},{"name":"two","size":2,"done":true},{"name":"three","size":3,"done":false}],"others":[{"x":0}]"#;
 
-fn made(content: &str) -> Made {
+pub fn made(content: &str) -> Made {
     let text = format!(
         r#"{{"title":"T","values":{{{VALUES}}},"computed":{{"half":"round(a / 2, 2)"}},"content":[{content}]}}"#
     );
     open(&text)
 }
 
-fn open(text: &str) -> Made {
+pub fn open(text: &str) -> Made {
     let view = check(text).unwrap_or_else(|refused| panic!("{text}\n{refused:?}"));
     Made::new(view, 1_000_000.0, 7)
 }

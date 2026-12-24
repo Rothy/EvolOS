@@ -588,6 +588,15 @@ def saved_record(counter: int, settings: str) -> bytes:
     return start + struct.pack("<I", zlib.crc32(start + content)) + content
 
 
+def read_settings(image: Path) -> str:
+    """What was saved last."""
+    data = image.read_bytes()
+    data = data[find_saved(data) :][:SAVED_BYTES]
+    newest = max(blocks(data, SAVED), key=lambda at: struct.unpack_from("<Q", data, at + 32))
+    size = struct.unpack_from("<I", data, newest + 40)[0]
+    return data[newest + 48 :][:size].decode()
+
+
 def choose_model(folder: Path, model: Path) -> None:
     folder.mkdir()
     shutil.copyfile(model, folder / "MODEL1.GGU")
@@ -624,6 +633,30 @@ def without_enough_memory(guest: Guest, person: Person, image: Path) -> None:
 def without_chosen_file(guest: Guest, person: Person, image: Path) -> None:
     log = guest.expect("chosen-1.5 cannot run: missing", BOOT_TIMEOUT)
     answer_as(guest, person, log, LIST)
+    chosen = image.with_name(CHOSEN).read_bytes()
+    change_choice(image, counter=1 << 24, size=len(chosen), memory=1)
+    at = image.read_bytes().index(chosen)
+    with image.open("r+b") as disk:
+        disk.seek(at)
+        disk.write(b"no model")
+
+
+def with_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
+    guest.expect("load chosen-1.5, ", BOOT_TIMEOUT)
+    person.wait("a warning", Picture.has_warning)
+    deadline = time.monotonic() + REPLY_TIMEOUT
+    while "model chosen-1.5\n" in (settings := read_settings(image)):
+        assert time.monotonic() < deadline, settings
+        time.sleep(0.5)
+    assert "storage.file.1 chosen-1.5 " in settings, "the file stays"
+    assert "model ready" not in guest.output
+    person.look()
+    guest.stop()
+
+
+def after_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
+    answer_as(guest, person, 0, LIST)
+    assert "chosen-1.5" not in guest.output
 
 
 # Several parts use the same stick one after another, and it keeps what they write.
@@ -667,7 +700,13 @@ SCENES = [
     ),
     (
         "starts with the model a person chose, or says why it cannot",
-        (start_chosen_model, without_enough_memory, without_chosen_file),
+        (
+            start_chosen_model,
+            without_enough_memory,
+            without_chosen_file,
+            with_a_damaged_file,
+            after_a_damaged_file,
+        ),
         {"answer": LIST},
         (),
     ),

@@ -395,6 +395,11 @@ fn chat(all: &mut Pictures) {
     let reason = "MODEL.GGU is not on the stick".into();
     all.app.model(ModelEvent::Unavailable(reason));
     all.save("no-model", USUAL);
+    for (id, state) in [("own", ModelState::Next), (LARGE, ModelState::Running)] {
+        let id = id.into();
+        all.app.library(LibraryEvent::State { id, state });
+    }
+    all.save("model-refused", USUAL);
 }
 
 fn main() {

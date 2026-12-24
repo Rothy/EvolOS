@@ -54,6 +54,8 @@ pub struct Setup {
     probes: u32,
     pub models: Models,
     pub(crate) library: Library,
+    /// Happens once, so that nobody is overruled who chooses again.
+    has_gone_back: bool,
     pub(crate) disks: Vec<DiskInfo>,
     pub clock: Clock,
     settings: Settings,
@@ -116,6 +118,7 @@ impl Default for Setup {
             probes: 0,
             models: Models::default(),
             library: Library::default(),
+            has_gone_back: false,
             disks: Vec::new(),
             clock: Clock::default(),
             settings: Settings::default(),
@@ -231,6 +234,27 @@ impl Setup {
         {
             self.question = None;
         }
+    }
+
+    /// The model of this PC was loaded but cannot run, and would not run after
+    /// the next start either. The one that came with EvolOS can.
+    pub fn own_model_refused(&mut self) {
+        let is_replaced = self.library.running().is_none() || self.library.next().is_some();
+        if self.has_gone_back || is_replaced {
+            return;
+        }
+        if let Some((_, included)) = self.library.included() {
+            let id = included.id.clone();
+            self.has_gone_back = true;
+            self.ask_library(LibraryRequest::Use { id });
+        }
+    }
+
+    /// Names of the model with which this PC started, and of the one that
+    /// takes over with the next start.
+    pub fn successor(&self) -> Option<(&str, &str)> {
+        let (running, next) = (self.library.running()?, self.library.next()?);
+        Some((&running.name, &next.name))
     }
 
     /// The program that keeps the models is gone, and with it the list.
@@ -1141,6 +1165,41 @@ mod tests {
         let id = "usual".into();
         let expected = Effect::Library(LibraryRequest::Use { id });
         assert_eq!(screen.caused(), [expected]);
+    }
+
+    #[test]
+    fn a_refused_model_gives_way_once() {
+        let state = |id: &str, state| LibraryEvent::State {
+            id: id.into(),
+            state,
+        };
+        let mut setup = Setup::default();
+        setup.own_model_refused();
+        for event in events(three()) {
+            setup.library(event);
+        }
+        setup.own_model_refused();
+        assert_eq!(setup.take_effects(), [], "the included one runs");
+
+        setup.library(state("usual", ModelState::OnStick));
+        setup.library(state("large", ModelState::Running));
+        setup.library(state("small", ModelState::Next));
+        setup.own_model_refused();
+        assert_eq!(setup.take_effects(), [], "somebody chose another one");
+        assert_eq!(setup.successor(), Some(("LARGE", "SMALL")));
+
+        setup.library(state("small", ModelState::OnStick));
+        assert_eq!(setup.successor(), None);
+        setup.own_model_refused();
+        let id = "usual".into();
+        let expected = Effect::Library(LibraryRequest::Use { id });
+        assert_eq!(setup.take_effects(), [expected]);
+        setup.own_model_refused();
+        setup.library(state("usual", ModelState::Next));
+        assert_eq!(setup.successor(), Some(("LARGE", "USUAL")));
+        setup.library(state("usual", ModelState::OnStick));
+        setup.own_model_refused();
+        assert_eq!(setup.take_effects(), [], "a person wants the large one");
     }
 
     #[test]

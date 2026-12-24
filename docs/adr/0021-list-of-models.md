@@ -17,7 +17,7 @@ The stick brings one small language model, so that EvolOS works without a networ
 - **EvolOS reads GGUF,** the format in which almost all of these models are published. So nobody has to convert a model and upload it again.
 - **A cell of its own, `library`, holds no rights.** It reads the list, compares checksums and hands the bytes to the storage, which only writes.
 - **EvolOS makes new files on the stick by itself,** unlike in [ADR 0015](0015-save-on-the-stick.md). The size of a model is not known when the firmware is still there. It does so only on the stick from which it started, and in an order that keeps all other files whole when the power fails.
-- **The model that came with the stick stays.** EvolOS uses it whenever the chosen one is missing or does not fit into memory.
+- **The model that came with the stick stays.** EvolOS uses it whenever the chosen one is missing or does not fit into memory. If the chosen one is loaded but the model cell refuses it, for example because its file is damaged, the included one is no longer in reach until the next start. EvolOS then chooses the included one again by itself, keeps the file of the other, and the chat offers a restart. It does this once, and not for a model that is still loading or crashed.
 
 ## Consequences
 

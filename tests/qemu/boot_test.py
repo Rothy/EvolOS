@@ -466,6 +466,16 @@ def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> Non
         guest.key("esc")
 
 
+def wrong_clock(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    guest.expect("[clock] time from the network", BOOT_TIMEOUT)
+    person.finish_setup()
+    person.type("check network\n")
+    # The certificate of this GitHub is valid now, but nobody trusts it.
+    guest.expect("[fetcher] Identity", REPLY_TIMEOUT)
+    assert "[fetcher] Date" not in guest.output
+    assert (network.github.names, network.github.requests) == (["github.com"], [])
+
+
 def check_time(log: str) -> None:
     line = r"started at (\d+) ms, (\d) servers agree, corrected by (-?\d+) ms\n"
     started, servers, correction = map(int, re.search(line, log).groups())
@@ -623,6 +633,15 @@ def saved_record(counter: int, settings: str) -> bytes:
     return start + struct.pack("<I", zlib.crc32(start + content)) + content
 
 
+def read_settings(image: Path) -> str:
+    """What was saved last."""
+    data = image.read_bytes()
+    data = data[find_saved(data) :][:SAVED_BYTES]
+    newest = max(blocks(data, SAVED), key=lambda at: struct.unpack_from("<Q", data, at + 32))
+    size = struct.unpack_from("<I", data, newest + 40)[0]
+    return data[newest + 48 :][:size].decode()
+
+
 def choose_model(folder: Path, model: Path) -> None:
     folder.mkdir()
     shutil.copyfile(model, folder / "MODEL1.GGU")
@@ -659,6 +678,30 @@ def without_enough_memory(guest: Guest, person: Person, image: Path) -> None:
 def without_chosen_file(guest: Guest, person: Person, image: Path) -> None:
     log = guest.expect("chosen-1.5 cannot run: missing", BOOT_TIMEOUT)
     answer_as(guest, person, log, LIST)
+    chosen = image.with_name(CHOSEN).read_bytes()
+    change_choice(image, counter=1 << 24, size=len(chosen), memory=1)
+    at = image.read_bytes().index(chosen)
+    with image.open("r+b") as disk:
+        disk.seek(at)
+        disk.write(b"no model")
+
+
+def with_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
+    guest.expect("load chosen-1.5, ", BOOT_TIMEOUT)
+    person.wait("a warning", Picture.has_warning)
+    deadline = time.monotonic() + REPLY_TIMEOUT
+    while "model chosen-1.5\n" in (settings := read_settings(image)):
+        assert time.monotonic() < deadline, settings
+        time.sleep(0.5)
+    assert "storage.file.1 chosen-1.5 " in settings, "the file stays"
+    assert "model ready" not in guest.output
+    person.look()
+    guest.stop()
+
+
+def after_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
+    answer_as(guest, person, 0, LIST)
+    assert "chosen-1.5" not in guest.output
 
 
 # Several parts use the same stick one after another, and it keeps what they write.
@@ -675,6 +718,12 @@ SCENES = [
         into_the_internet,
         None,
         lambda: FakeNetwork("e1000e"),
+    ),
+    (
+        "believes time servers if the clock of the PC cannot be right",
+        wrong_clock,
+        None,
+        lambda: FakeNetwork(clock="2020-01-01"),
     ),
     (
         "uses its own address only after a person agrees",
@@ -696,7 +745,13 @@ SCENES = [
     ),
     (
         "starts with the model a person chose, or says why it cannot",
-        (start_chosen_model, without_enough_memory, without_chosen_file),
+        (
+            start_chosen_model,
+            without_enough_memory,
+            without_chosen_file,
+            with_a_damaged_file,
+            after_a_damaged_file,
+        ),
         {"answer": LIST},
         (),
     ),

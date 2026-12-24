@@ -17,14 +17,16 @@ use smoltcp::{
 };
 
 /// Where the files of the project and the language models are. GitHub sends
-/// downloads on to the second, and Hugging Face to the last.
+/// downloads on to the second.
 const SERVERS: &[&str] = &[
     "github.com",
     "release-assets.githubusercontent.com",
     "raw.githubusercontent.com",
     "huggingface.co",
-    "us.aws.cdn.hf.co",
 ];
+/// Hugging Face sends downloads on to a server below this name, such as
+/// `us.aws.cdn.hf.co`. Which one depends on the place and can change.
+const DOWNLOADS: &str = ".cdn.hf.co";
 /// Encrypted connections only.
 const PORT: u16 = 443;
 const RECEIVE: usize = 64 << 10;
@@ -126,7 +128,12 @@ impl Internet {
 
 /// Whether EvolOS uses this server.
 pub fn is_known(server: &str) -> bool {
-    SERVERS.contains(&server)
+    let is_label = |label: &str| {
+        let is_fine = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-';
+        !label.is_empty() && label.bytes().all(is_fine)
+    };
+    let below = server.strip_suffix(DOWNLOADS);
+    SERVERS.contains(&server) || below.is_some_and(|below| below.split('.').all(is_label))
 }
 
 /// The answer to a question for a name, which ends without patience.
@@ -192,14 +199,30 @@ mod tests {
 
     #[test]
     fn only_a_few_servers_are_known() {
-        assert!(is_known("github.com") && is_known("huggingface.co"));
+        for server in [
+            "github.com",
+            "huggingface.co",
+            "us.aws.cdn.hf.co",
+            "eu.aws.cdn.hf.co",
+            "cas-bridge.cdn.hf.co",
+        ] {
+            assert!(is_known(server), "{server}");
+        }
         for server in [
             "",
             "github.com.",
             "api.github.com",
             "example.com",
             "hf.co",
-            "eu.aws.cdn.hf.co",
+            "cdn.hf.co",
+            ".cdn.hf.co",
+            "us..cdn.hf.co",
+            ".us.cdn.hf.co",
+            "us.aws.cdn.hf.co.",
+            "evilcdn.hf.co",
+            "us.evilcdn.hf.co",
+            "cdn-hf.co",
+            "example.com/.cdn.hf.co",
             "us.aws.cdn.hf.co.example.com",
         ] {
             assert!(!is_known(server), "{server}");

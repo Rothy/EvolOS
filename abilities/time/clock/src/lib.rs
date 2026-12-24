@@ -9,13 +9,11 @@ mod packet;
 use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_protocol::{
-    TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
+    MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
 };
 use packet::{Answer, Sample};
 
-/// 24 December 2026. This version did not exist before, so no earlier time is
-/// true.
-const BUILT: i64 = 1_798_070_400;
+const BUILT: i64 = MADE as i64;
 /// How far apart servers may be, and how wrong the shown time may get before
 /// it is corrected.
 const TOLERANCE: i64 = 500;

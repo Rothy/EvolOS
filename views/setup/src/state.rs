@@ -54,6 +54,8 @@ pub struct Setup {
     probes: u32,
     pub models: Models,
     pub(crate) library: Library,
+    /// Happens once, so that nobody is overruled who chooses again.
+    has_gone_back: bool,
     pub(crate) disks: Vec<DiskInfo>,
     pub clock: Clock,
     settings: Settings,
@@ -116,6 +118,7 @@ impl Default for Setup {
             probes: 0,
             models: Models::default(),
             library: Library::default(),
+            has_gone_back: false,
             disks: Vec::new(),
             clock: Clock::default(),
             settings: Settings::default(),
@@ -231,6 +234,27 @@ impl Setup {
         {
             self.question = None;
         }
+    }
+
+    /// The model of this PC was loaded but cannot run, and would not run after
+    /// the next start either. The one that came with EvolOS can.
+    pub fn own_model_refused(&mut self) {
+        let is_replaced = self.library.running().is_none() || self.library.next().is_some();
+        if self.has_gone_back || is_replaced {
+            return;
+        }
+        if let Some((_, included)) = self.library.included() {
+            let id = included.id.clone();
+            self.has_gone_back = true;
+            self.ask_library(LibraryRequest::Use { id });
+        }
+    }
+
+    /// Names of the model with which this PC started, and of the one that
+    /// takes over with the next start.
+    pub fn successor(&self) -> Option<(&str, &str)> {
+        let (running, next) = (self.library.running()?, self.library.next()?);
+        Some((&running.name, &next.name))
     }
 
     /// The program that keeps the models is gone, and with it the list.
@@ -406,7 +430,8 @@ impl Setup {
     }
 
     pub(crate) fn can_load(&self, offer: &ModelOffer) -> bool {
-        matches!(offer.state, ModelState::Offered | ModelState::Failed(_))
+        use ModelState::{Failed, Offered, Outdated};
+        matches!(offer.state, Offered | Failed(_) | Outdated { .. })
             && !is_unusable(offer.state)
             && self.has_memory(offer)
             && self.is_online()
@@ -1004,12 +1029,15 @@ mod tests {
 
         let state = |state| LibraryEvent::State { id: id(), state };
         let done = 2_000_000_000;
-        screen.setup.library(state(ModelState::Loading { done }));
-        assert!(!screen.is_shown(Action::Load(2)));
-        screen.click(Action::Show(0));
-        assert!(!screen.is_shown(Action::Load(0)), "one after the other");
-        screen.click(Action::StopLoading);
-        assert_eq!(screen.caused(), [Effect::Library(LibraryRequest::Stop)]);
+        for new in [ModelState::Loading { done }, ModelState::Waiting { done }] {
+            screen.setup.library(state(new));
+            screen.setup.shown = Some(id());
+            assert!(!screen.is_shown(Action::Load(2)));
+            screen.click(Action::Show(0));
+            assert!(!screen.is_shown(Action::Load(0)), "one after the other");
+            screen.click(Action::StopLoading);
+            assert_eq!(screen.caused(), [Effect::Library(LibraryRequest::Stop)]);
+        }
 
         screen.setup.library(state(ModelState::OnStick));
         screen.click(Action::Show(2));
@@ -1091,6 +1119,36 @@ mod tests {
     }
 
     #[test]
+    fn an_outdated_model_can_be_used_and_loaded_again() {
+        let mut screen = Screen::full();
+        screen.open(Section::Model);
+        let id = "large".to_string();
+        let bytes = 2_400_000_000;
+        let state = ModelState::Outdated { bytes };
+        screen.setup.library(LibraryEvent::State { id, state });
+        screen.setup.library(LibraryEvent::Room(100_000_000));
+        screen.click(Action::Show(2));
+        screen.click(Action::Next(2));
+        screen.click(Action::Remove(2));
+        screen.click(Action::Load(2));
+        screen.click(Action::Agree);
+        let id = || "large".into();
+        let expected = [
+            LibraryRequest::Use { id: id() },
+            LibraryRequest::Remove { id: id() },
+            LibraryRequest::Get { id: id() },
+        ];
+        assert_eq!(screen.caused(), expected.map(Effect::Library));
+        screen.setup.library(LibraryEvent::Room(99_999_999));
+        assert!(
+            !screen.is_shown(Action::Load(2)),
+            "the old one is too small"
+        );
+        screen.setup.network = None;
+        assert!(screen.is_shown(Action::Next(2)), "also without a network");
+    }
+
+    #[test]
     fn the_included_model_replaces_one_that_does_not_run() {
         let mut screen = Screen::full();
         screen.open(Section::Model);
@@ -1107,6 +1165,41 @@ mod tests {
         let id = "usual".into();
         let expected = Effect::Library(LibraryRequest::Use { id });
         assert_eq!(screen.caused(), [expected]);
+    }
+
+    #[test]
+    fn a_refused_model_gives_way_once() {
+        let state = |id: &str, state| LibraryEvent::State {
+            id: id.into(),
+            state,
+        };
+        let mut setup = Setup::default();
+        setup.own_model_refused();
+        for event in events(three()) {
+            setup.library(event);
+        }
+        setup.own_model_refused();
+        assert_eq!(setup.take_effects(), [], "the included one runs");
+
+        setup.library(state("usual", ModelState::OnStick));
+        setup.library(state("large", ModelState::Running));
+        setup.library(state("small", ModelState::Next));
+        setup.own_model_refused();
+        assert_eq!(setup.take_effects(), [], "somebody chose another one");
+        assert_eq!(setup.successor(), Some(("LARGE", "SMALL")));
+
+        setup.library(state("small", ModelState::OnStick));
+        assert_eq!(setup.successor(), None);
+        setup.own_model_refused();
+        let id = "usual".into();
+        let expected = Effect::Library(LibraryRequest::Use { id });
+        assert_eq!(setup.take_effects(), [expected]);
+        setup.own_model_refused();
+        setup.library(state("usual", ModelState::Next));
+        assert_eq!(setup.successor(), Some(("LARGE", "USUAL")));
+        setup.library(state("usual", ModelState::OnStick));
+        setup.own_model_refused();
+        assert_eq!(setup.take_effects(), [], "a person wants the large one");
     }
 
     #[test]
@@ -1394,12 +1487,14 @@ mod tests {
         let mut screen = Screen::full();
         for (number, text) in (0..5000).zip(strange().iter().cycle()) {
             let done = u64::MAX - number;
-            let state = match number % 6 {
+            let state = match number % 8 {
                 0 => ModelState::Loading { done },
                 1 => ModelState::Failed(LibraryProblem::NoRoom),
                 2 => ModelState::Next,
                 3 => ModelState::Running,
                 4 => ModelState::Offered,
+                5 => ModelState::Waiting { done },
+                6 => ModelState::Outdated { bytes: done },
                 _ => ModelState::Checking,
             };
             let mut offer = offer(&format!("{number}{text}"), number % 3, u32::MAX, state);

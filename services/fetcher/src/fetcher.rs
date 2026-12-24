@@ -5,7 +5,7 @@ use crate::{
 use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_protocol::{
-    ConnectionEvent, FetchEvent, FetchProblem, FetchRequest, InternetRequest, MAX_TEXT,
+    ConnectionEvent, FetchEvent, FetchProblem, FetchRequest, InternetRequest, MADE, MAX_TEXT,
 };
 use rustls::RootCertStore;
 
@@ -17,8 +17,10 @@ const STEP_LIMIT: Duration = Duration::from_secs(20);
 const STEP: usize = 64 << 10;
 
 pub enum Input {
-    /// When the PC started, in seconds since 1970.
+    /// When the PC started, in seconds since 1970, by its own clock.
     Date(u64),
+    /// The same, as several time servers agreed.
+    AgreedDate(u64),
     Program(FetchRequest),
     ProgramLost,
     Network(ConnectionEvent),
@@ -41,6 +43,7 @@ pub struct Fetcher {
     has_random: bool,
     has_network: bool,
     date: Option<u64>,
+    agreed_date: Option<u64>,
     series: u16,
     /// Number of the last connection in the series.
     connection: u16,
@@ -82,6 +85,7 @@ impl Fetcher {
             has_random,
             has_network: false,
             date: None,
+            agreed_date: None,
             series,
             connection: 0,
             transfer: None,
@@ -92,6 +96,7 @@ impl Fetcher {
     pub fn handle(&mut self, input: Input, now: Duration) -> Vec<Output> {
         match input {
             Input::Date(date) => self.date = Some(date),
+            Input::AgreedDate(date) => self.agreed_date = Some(date),
             Input::Program(FetchRequest::Get { id, address }) => self.get(id, &address, 0, now),
             Input::Program(FetchRequest::GetRest { id, address, start }) => {
                 self.get(id, &address, start, now);
@@ -127,15 +132,15 @@ impl Fetcher {
 
     fn get(&mut self, id: u32, address: &str, first: u64, now: Duration) {
         self.stop();
-        match self.check(address) {
+        match self.check(address, now) {
             Ok(place) => self.start(id, place, first, now + START_LIMIT),
             Err(problem) => self.tell(FetchEvent::Failed { id, problem }),
         }
     }
 
-    fn check(&self, address: &str) -> Result<Place, FetchProblem> {
+    fn check(&self, address: &str, now: Duration) -> Result<Place, FetchProblem> {
         let place = Place::parse(address).ok_or(FetchProblem::Address)?;
-        if self.date.is_none() {
+        if self.seconds(now).is_none() {
             return Err(FetchProblem::Date);
         }
         if !self.has_random {
@@ -145,6 +150,17 @@ impl Fetcher {
             return Err(FetchProblem::Unreachable);
         }
         Ok(place)
+    }
+
+    /// The time for certificates. Nothing proves what time servers say, so
+    /// they only count if the clock of this PC cannot be right.
+    fn seconds(&self, now: Duration) -> Option<u64> {
+        let at = |started: Option<u64>| Some(started?.saturating_add(now.as_secs()));
+        let is_possible = |seconds: &u64| *seconds >= MADE;
+        let own = at(self.date);
+        let possible = own.filter(is_possible);
+        let agreed = at(self.agreed_date).filter(is_possible);
+        possible.or(agreed).or(own)
     }
 
     fn start(&mut self, id: u32, place: Place, first: u64, deadline: Duration) {
@@ -200,6 +216,7 @@ impl Fetcher {
             ConnectionEvent::Opened { id } if Some(id) == connection => self.ask(now),
             ConnectionEvent::Data { id, data } if Some(id) == connection => self.read(&data, now),
             ConnectionEvent::Closed { id } if Some(id) == connection => return self.lose(),
+            ConnectionEvent::Offline { id } if Some(id) == connection => Err(FetchProblem::Offline),
             _ => return,
         };
         if let Err(problem) = result {
@@ -208,11 +225,11 @@ impl Fetcher {
     }
 
     fn ask(&mut self, now: Duration) -> Result<(), FetchProblem> {
+        let seconds = self.seconds(now).ok_or(FetchProblem::Date)?;
         let Some(transfer) = &mut self.transfer else {
             return Ok(());
         };
-        let date = self.date.ok_or(FetchProblem::Date)?;
-        let settings = tls::settings(self.roots.clone(), date.saturating_add(now.as_secs()));
+        let settings = tls::settings(self.roots.clone(), seconds);
         let mut tls = Tls::new(settings, &transfer.place.server)?;
         tls.write(transfer.place.request(transfer.first).as_bytes())?;
         send(&mut tls, transfer.connection, &mut self.outputs);

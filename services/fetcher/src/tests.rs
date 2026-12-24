@@ -2,7 +2,7 @@ use crate::{Fetcher, Input, Output};
 use alloc::{collections::VecDeque, sync::Arc};
 use core::time::Duration;
 use evolos_protocol::{
-    ConnectionEvent, FetchEvent, FetchProblem, FetchRequest, InternetRequest, MAX_TEXT,
+    ConnectionEvent, FetchEvent, FetchProblem, FetchRequest, InternetRequest, MADE, MAX_TEXT,
 };
 use rustls::{
     RootCertStore, ServerConfig, ServerConnection,
@@ -323,6 +323,35 @@ fn a_wrong_clock_is_named() {
 }
 
 #[test]
+fn time_servers_only_replace_an_impossible_clock() {
+    let too_early = MADE - START.as_secs() - 1;
+    let too_late = DATE + 100 * 366 * 86_400;
+    let first = MADE - START.as_secs();
+    for (own, agreed, is_fine) in [
+        (Some(0), Some(DATE), true),
+        (Some(too_early), Some(DATE), true),
+        (None, Some(DATE), true),
+        (Some(DATE), Some(0), true),
+        (Some(DATE), Some(too_late), true),
+        (Some(too_late), Some(DATE), false),
+        (Some(first), Some(DATE), false),
+        (Some(0), Some(too_early), false),
+        (Some(0), Some(u64::MAX), false),
+        (None, Some(too_early), false),
+    ] {
+        let mut world = World::with(Fetcher::new(roots(), true, 1), &[&found(b"x")]);
+        world.input(Input::NetworkConnected);
+        for input in [own.map(Input::Date), agreed.map(Input::AgreedDate)] {
+            input.into_iter().for_each(|input| world.input(input));
+        }
+        world.get(1, ADDRESS);
+        let expected = (!is_fine).then_some(FetchProblem::Date);
+        assert_eq!(world.failed(), expected, "{own:?} {agreed:?}");
+        assert_eq!(world.file(1).is_some(), is_fine);
+    }
+}
+
+#[test]
 fn nothing_is_sent_without_secure_random_numbers() {
     let mut world = World::with(Fetcher::new(roots(), false, 1), &[]);
     world.input(Input::Date(DATE));
@@ -339,19 +368,27 @@ fn without_a_network_nothing_is_reachable() {
     world.get(1, ADDRESS);
     assert_eq!(world.failed(), Some(FetchProblem::Unreachable));
 
-    let mut fetcher = World::new(&[]).fetcher;
-    let address = ADDRESS.into();
-    let get = FetchRequest::Get { id: 1, address };
-    let outputs = fetcher.handle(Input::Program(get), START);
-    let [Output::Network(InternetRequest::Open { id, .. })] = outputs[..] else {
-        panic!("{outputs:?}");
-    };
-    let closed = Input::Network(ConnectionEvent::Closed { id });
-    let problem = FetchProblem::Unreachable;
-    assert_eq!(
-        fetcher.handle(closed, START).last(),
-        Some(&Output::Program(FetchEvent::Failed { id: 1, problem }))
-    );
+    type Answer = fn(u32) -> ConnectionEvent;
+    let ways: [(Answer, FetchProblem); 2] = [
+        (
+            |id| ConnectionEvent::Closed { id },
+            FetchProblem::Unreachable,
+        ),
+        (|id| ConnectionEvent::Offline { id }, FetchProblem::Offline),
+    ];
+    for (answer, problem) in ways {
+        let mut fetcher = World::new(&[]).fetcher;
+        let address = ADDRESS.into();
+        let get = FetchRequest::Get { id: 1, address };
+        let outputs = fetcher.handle(Input::Program(get), START);
+        let [Output::Network(InternetRequest::Open { id, .. })] = outputs[..] else {
+            panic!("{outputs:?}");
+        };
+        assert_eq!(
+            fetcher.handle(Input::Network(answer(id)), START).last(),
+            Some(&Output::Program(FetchEvent::Failed { id: 1, problem }))
+        );
+    }
 }
 
 #[test]

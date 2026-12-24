@@ -729,14 +729,16 @@ impl Picker {
             ConnectionEvent::Data { id, data } => {
                 self.lookups.data(id, &data, &mut self.outputs);
             }
-            ConnectionEvent::Closed { id } if is_answer(id) => {
+            ConnectionEvent::Closed { id } | ConnectionEvent::Offline { id } if is_answer(id) => {
                 let end = self.remote().and_then(|remote| remote.stream.end());
                 match end {
                     Some(piece) => self.piece(piece),
                     None => self.fail(self.was_connected()),
                 }
             }
-            ConnectionEvent::Closed { id } => self.lookups.closed(id, &mut self.outputs),
+            ConnectionEvent::Closed { id } | ConnectionEvent::Offline { id } => {
+                self.lookups.closed(id, &mut self.outputs);
+            }
         }
     }
 

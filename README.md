@@ -59,6 +59,8 @@ This is how everything should work here: each task starts with no rights and get
 | Settings that stay on the stick, even after a power cut | Works on a real PC, power cuts tested in QEMU |
 | List of your hardware and its drivers, in the chat and as a file on the stick | Works on a real PC |
 | Stronger AI models in the home network, such as Ollama: found, approved by you, and the PC carries on without them | Found from a real PC, answers tested in QEMU, also with a real Ollama |
+| [EvolOS Setup](views/setup) at the first start and behind the gear: keyboard, time zone, AI model, network and hardware | Works in QEMU |
+| Clock that asks several time servers and believes none alone | Works in QEMU |
 | Ask the AI to change the keyboard layout or the address, restart or switch off | Works in QEMU |
 | A crashed cell starts again while the others go on | Works in QEMU |
 | Encrypted connection to GitHub, the first step to drivers from the internet | Works in QEMU with the real GitHub |

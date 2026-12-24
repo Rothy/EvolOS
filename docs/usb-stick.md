@@ -30,7 +30,7 @@ EVOLOS\MANAGER.ELF
 EVOLOS\MODEL.GGU
 ```
 
-You do not need a tool such as Rufus. At the first start, EvolOS adds the folder `EVOLOS\SAVED` for your settings and models. For a new version, copy both folders again and they stay. Always eject the stick in Windows, because EvolOS stores no models on a stick that was pulled out while in use. If the stick still has the older `EVOLOS\MODEL.NRM`, delete it, because it is no longer needed.
+You do not need a tool such as Rufus. At the first start, EvolOS adds the folder `EVOLOS\SAVED` for your settings and models. For a new version, copy both folders again and they stay. Always eject the stick in Windows, because EvolOS stores no models on a stick that was pulled out while in use. If the power fails while a model is loading, some room on the stick can stay lost, and a file system check in Windows or another system gives it back. If the stick still has the older `EVOLOS\MODEL.NRM`, delete it, because it is no longer needed.
 
 ## Start the PC from it
 

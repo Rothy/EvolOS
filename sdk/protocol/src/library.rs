@@ -87,6 +87,17 @@ pub enum ModelState {
     Next,
     Running,
     Failed(LibraryProblem),
+    /// Its file on the stick has another size than the one in the list. It
+    /// can be used, and loading it again replaces it.
+    Outdated {
+        /// Size of the old file.
+        bytes: u64,
+    },
+    /// The network or the server is away. So many bytes are on the stick, and
+    /// the loading goes on by itself.
+    Waiting {
+        done: u64,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,4 +113,8 @@ pub enum LibraryProblem {
     Memory,
     /// It was chosen, but its file is missing or cannot be read.
     Damaged,
+    /// By the clock of this PC, the server cannot prove who it is.
+    Clock,
+    /// The server no longer has the file.
+    Gone,
 }

@@ -76,4 +76,9 @@ pub enum ConnectionEvent {
     Closed {
         id: u32,
     },
+    /// Like [`ConnectionEvent::Closed`], because this PC has no address in a
+    /// network. Only for connections to the internet.
+    Offline {
+        id: u32,
+    },
 }

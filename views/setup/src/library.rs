@@ -69,12 +69,18 @@ impl Library {
 
     /// Only one model is loaded at a time.
     pub fn is_loading(&self) -> bool {
-        let is_loading = |state| matches!(state, ModelState::Loading { .. } | ModelState::Checking);
+        use ModelState::{Checking, Loading, Waiting};
+        let is_loading = |state| matches!(state, Loading { .. } | Waiting { .. } | Checking);
         self.offers.iter().any(|offer| is_loading(offer.state))
     }
 
     pub fn has_room(&self, offer: &ModelOffer) -> bool {
-        self.room.is_none_or(|room| room >= offer.bytes)
+        let old = match offer.state {
+            ModelState::Outdated { bytes } => bytes,
+            _ => 0,
+        };
+        self.room
+            .is_none_or(|room| room.saturating_add(old) >= offer.bytes)
     }
 
     pub fn room(&self) -> Option<u64> {
@@ -107,6 +113,17 @@ pub fn explain(problem: LibraryProblem, offer: &ModelOffer) -> (&'static str, St
         LibraryProblem::Unreachable => (
             "The connection broke",
             format!("{source} did not answer. Check the network, then try again."),
+        ),
+        LibraryProblem::Clock => (
+            "The clock of this PC is wrong",
+            format!(
+                "So {source} cannot prove who it is. Set date and time in the firmware of this \
+                 PC, then try again."
+            ),
+        ),
+        LibraryProblem::Gone => (
+            "The file is gone",
+            format!("{source} no longer offers it. Choose another model."),
         ),
         LibraryProblem::WrongFile => (
             "This is not the right file",
@@ -229,6 +246,14 @@ pub(crate) mod tests {
             state: ModelState::Running,
         });
         assert_eq!(name(&library, 16384), None);
+    }
+
+    #[test]
+    fn a_wrong_clock_is_not_blamed_on_the_network() {
+        let model = offer("large", 1, 1, ModelState::Offered);
+        let (title, text) = explain(LibraryProblem::Clock, &model);
+        assert!(title.contains("clock") && text.contains("Set date and time"));
+        assert!(!text.contains("network"));
     }
 
     #[test]

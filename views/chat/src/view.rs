@@ -289,6 +289,10 @@ impl App {
             format!("{}, a language model", self.model_name)
         };
         let mut title = "Nothing you write leaves this PC";
+        let replacement = self.replacement();
+        let restart = (Action::Run(Call::Restart), "Restart now");
+        let choose = (Action::Open(Section::Model), "Choose a model");
+        let first = replacement.as_ref().map_or(choose, |_| restart);
         let text = if let Some(RemoteModel { server, name }) = &self.setup.models.writer {
             title = "Nothing you write leaves your network";
             format!(
@@ -300,19 +304,20 @@ impl App {
                 "You are talking to {name}. It runs in a cell of its own and reaches neither \
                  the network nor your files nor the hardware."
             )
+        } else if let Some(text) = replacement {
+            text
         } else {
             "EvolOS also runs without a language model. Choose one in EvolOS Setup, for example \
              from another computer in your network."
                 .to_string()
         };
-        let choose = (Action::Open(Section::Model), "Choose a model");
         let starters: Vec<(Action, &str)> = if has_model {
             let starters = STARTERS.iter().enumerate();
             starters
                 .map(|(index, text)| (Action::Starter(index), *text))
                 .collect()
         } else {
-            vec![choose]
+            vec![first]
         };
         let title = plain(scene.fonts, title, TITLE, Face::Bold, area.width);
         let text = plain(scene.fonts, &text, BODY, Face::Regular, area.width.min(640));

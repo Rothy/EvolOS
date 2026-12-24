@@ -28,6 +28,10 @@ pub enum TimeSource {
     Network,
 }
 
+/// 24 December 2026, in seconds since 1970. This version of EvolOS did not
+/// exist before, so no earlier time is true.
+pub const MADE: u64 = 1_798_070_400;
+
 /// How many time servers the network knows. Their numbers begin at 0.
 pub const TIME_SERVERS: u8 = 4;
 

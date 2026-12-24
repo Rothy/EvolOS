@@ -294,7 +294,11 @@ impl Network {
     /// Opens an encrypted connection to a server in the internet, if EvolOS
     /// knows it.
     pub fn open_internet(&mut self, id: u32, server: &str, now: Duration) {
-        let Some(names) = self.lease.and_then(|lease| lease.names) else {
+        let Some(lease) = self.lease else {
+            let offline = ConnectionEvent::Offline { id };
+            return self.internet.connections.tell(offline);
+        };
+        let Some(names) = lease.names else {
             return self.internet.connections.refuse(id);
         };
         let Network {
@@ -911,8 +915,8 @@ mod tests {
         let closed = [ConnectionEvent::Closed { id: 1 }];
         assert_eq!(home.network.take_events(Side::Internet, 9), closed);
         home.network.open_internet(2, "github.com", home.now);
-        let closed = [ConnectionEvent::Closed { id: 2 }];
-        assert_eq!(home.network.take_events(Side::Internet, 9), closed);
+        let offline = [ConnectionEvent::Offline { id: 2 }];
+        assert_eq!(home.network.take_events(Side::Internet, 9), offline);
     }
 
     #[test]

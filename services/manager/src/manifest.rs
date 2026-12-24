@@ -326,6 +326,10 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Time,
     },
     Connection {
+        cells: ["fetcher", "clock"],
+        service: Service::Time,
+    },
+    Connection {
         cells: ["clock", "network"],
         service: Service::TimeServers,
     },
@@ -444,8 +448,8 @@ mod tests {
     fn the_fetcher_and_the_clock_only_know_the_date() {
         assert_eq!(holders(Grant::Date), ["fetcher", "clock"]);
         let around: [(&str, &[&str]); 2] = [
-            ("fetcher", &["chat", "network", "library"]),
-            ("clock", &["chat", "network"]),
+            ("fetcher", &["chat", "network", "clock", "library"]),
+            ("clock", &["chat", "fetcher", "network"]),
         ];
         for (name, all) in around {
             let cell = CELLS.iter().find(|cell| cell.name == name).unwrap();

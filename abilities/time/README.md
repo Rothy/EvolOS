@@ -9,7 +9,7 @@ Knows what time it is, everywhere in the world. [ADR 0018](../../docs/adr/0018-t
 
 ## Contract
 
-The messages are in [`time.rs`](../../sdk/protocol/src/time.rs). A program that is connected to `Service::Time` gets `TimeEvent::Time` at once, if the time is known, and again whenever the clock learns something better. It says when the steady clock of all cells began, so nobody has to ask again for every second. With `TimeRequest::Check`, a program asks for a new look at the network.
+The messages are in [`time.rs`](../../sdk/protocol/src/time.rs). A program that is connected to `Service::Time` gets `TimeEvent::Time` at once, if the time is known, and again whenever the clock learns something better. It says when the steady clock of all cells began, so nobody has to ask again for every second. With `TimeRequest::Check`, a program asks for a new look at the network. The chat and the fetcher are connected. The fetcher uses the time only if the clock of the PC cannot be right.
 
 A program that shows the time passes it to `Zone::local` of `evolos-zones`. The user chooses a zone with `search`, and its IANA name such as `Europe/Berlin` is what to save. `find` reads it again.
 

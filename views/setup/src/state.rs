@@ -20,7 +20,7 @@ use crate::{
     Action, Effect, Field, Section,
     clock::Clock,
     disks, keyboard,
-    library::Library,
+    library::{Library, is_unusable},
     models::Models,
     network::{self, Probe},
     settings::{Setting, Settings},
@@ -86,8 +86,13 @@ pub struct Setup {
     pub(crate) enters: bool,
     /// The open section moves to the top as soon as it is drawn.
     pub(crate) jumps: bool,
+    /// Somebody waits for the models in the network and has not touched
+    /// anything since.
+    pub(crate) awaits_models: bool,
     /// How far its beginning is from the top of what scrolls.
     pub(crate) open_at: i32,
+    /// Where the models on other computers begin on the screen.
+    pub(crate) others_at: i32,
     pub(crate) scroll: Scroll,
     /// Of the sections beside the open one.
     pub(crate) overview: Scroll,
@@ -134,7 +139,9 @@ impl Default for Setup {
             inside: 0..0,
             enters: false,
             jumps: false,
+            awaits_models: false,
             open_at: 0,
+            others_at: 0,
             scroll: Scroll::default(),
             overview: Scroll::default(),
             dialog: Scroll::default(),
@@ -278,6 +285,7 @@ impl Setup {
         self.shows_all_zones = false;
         self.scroll = Scroll::default();
         self.jumps = section != Section::Keyboard;
+        self.awaits_models = false;
         self.leave();
         self.button = false;
         self.focus = Some(if self.is_finished {
@@ -285,6 +293,12 @@ impl Setup {
         } else {
             Action::Finish
         });
+    }
+
+    /// Goes to the first model in the network as soon as one is found.
+    pub fn open_search(&mut self) {
+        self.open(Section::Model);
+        self.awaits_models = true;
     }
 
     pub fn section(&self) -> Section {
@@ -393,6 +407,7 @@ impl Setup {
 
     pub(crate) fn can_load(&self, offer: &ModelOffer) -> bool {
         matches!(offer.state, ModelState::Offered | ModelState::Failed(_))
+            && !is_unusable(offer.state)
             && self.has_memory(offer)
             && self.is_online()
             && self.library.has_room(offer)
@@ -548,6 +563,7 @@ impl Setup {
     }
 
     pub fn wheel(&mut self, steps: i32) {
+        self.awaits_models = false;
         let scroll = if self.question.is_some() {
             &mut self.dialog
         } else if self.overview.area.contains(self.pointer) {
@@ -566,6 +582,7 @@ impl Setup {
         self.hover = hit;
         let was_pressed = core::mem::replace(&mut self.button, button);
         if button && !was_pressed {
+            self.awaits_models = false;
             self.pressed = hit;
         }
         if button || !was_pressed {
@@ -585,6 +602,7 @@ impl Setup {
     }
 
     pub fn key(&mut self, fonts: &mut Fonts, key: Key) -> Option<Action> {
+        self.awaits_models = false;
         let field = match self.focus {
             Some(Action::Write(field)) => Some(field),
             _ => None,
@@ -718,6 +736,7 @@ mod tests {
         setup: Setup,
         fonts: Fonts,
         size: (i32, i32),
+        has_model: bool,
     }
 
     impl Screen {
@@ -728,6 +747,7 @@ mod tests {
                 setup,
                 fonts: Fonts::new(),
                 size: (1024, 768),
+                has_model: true,
             };
             screen.draw();
             screen
@@ -755,7 +775,10 @@ mod tests {
         fn draw(&mut self) {
             let known = Known {
                 cells: &[],
-                model: OwnModel::Runs("Usual"),
+                model: match self.has_model {
+                    true => OwnModel::Runs("Usual"),
+                    false => OwnModel::Missing,
+                },
                 has_keyboard: true,
             };
             self.setup.view(&mut self.fonts, self.size, &known);
@@ -1004,6 +1027,86 @@ mod tests {
             LibraryRequest::Remove { id: id() },
         ];
         assert_eq!(screen.caused(), expected.map(Effect::Library));
+    }
+
+    #[test]
+    fn a_search_leads_to_the_first_model_in_the_network() {
+        let found = |screen: &mut Screen| {
+            let model = model(SERVER, "gemma3:4b");
+            screen.setup.models(ModelsEvent::Found(model));
+            screen.draw();
+        };
+        let search = || {
+            let mut screen = Screen::full();
+            screen.size = (1024, 600);
+            screen.setup.is_finished = true;
+            screen.setup.run(Call::FindModels(None));
+            screen.setup.open_search();
+            screen.draw();
+            screen
+        };
+        let is_visible = |screen: &Screen, action| {
+            let area = screen.setup.scroll.area;
+            let hit = screen.setup.hits.iter().find(|hit| hit.1 == action);
+            hit.is_some_and(|(place, _)| area.contains((place.x + 1, place.bottom() - 1)))
+        };
+        let mut screen = search();
+        let area = screen.setup.scroll.area;
+        let heading = screen.setup.others_at - area.y;
+        assert!((0..area.height / 2).contains(&heading), "{heading}");
+        found(&mut screen);
+        assert_eq!(screen.setup.focus, Some(Action::UseModel(0)));
+        assert!(is_visible(&screen, Action::UseModel(0)));
+
+        let mut screen = search();
+        screen.press(keys::TAB);
+        let focus = screen.setup.focus;
+        found(&mut screen);
+        assert_eq!(screen.setup.focus, focus, "nothing takes it away");
+    }
+
+    #[test]
+    fn only_what_a_person_loaded_can_be_removed() {
+        let mut screen = Screen::full();
+        screen.open(Section::Model);
+        let change = |screen: &mut Screen, id: &str, state| {
+            let id = id.into();
+            screen.setup.library(LibraryEvent::State { id, state });
+        };
+        change(&mut screen, "usual", ModelState::OnStick);
+        screen.click(Action::Show(1));
+        assert!(screen.is_shown(Action::Next(1)));
+        assert!(!screen.is_shown(Action::Remove(1)), "it came with EvolOS");
+
+        screen.click(Action::Show(2));
+        for problem in [LibraryProblem::Memory, LibraryProblem::Damaged] {
+            change(&mut screen, "large", ModelState::Failed(problem));
+            assert!(!screen.is_shown(Action::Load(2)), "it is there already");
+            screen.setup.act(Action::Load(2));
+            assert_eq!(screen.setup.question, None);
+            screen.click(Action::Remove(2));
+        }
+        let remove = || Effect::Library(LibraryRequest::Remove { id: "large".into() });
+        assert_eq!(screen.caused(), [remove(), remove()]);
+    }
+
+    #[test]
+    fn the_included_model_replaces_one_that_does_not_run() {
+        let mut screen = Screen::full();
+        screen.open(Section::Model);
+        for (id, state) in [
+            ("usual", ModelState::OnStick),
+            ("large", ModelState::Running),
+        ] {
+            let id = id.into();
+            screen.setup.library(LibraryEvent::State { id, state });
+        }
+        assert!(!screen.is_shown(Action::Next(1)), "the large one answers");
+        screen.has_model = false;
+        screen.click(Action::Next(1));
+        let id = "usual".into();
+        let expected = Effect::Library(LibraryRequest::Use { id });
+        assert_eq!(screen.caused(), [expected]);
     }
 
     #[test]

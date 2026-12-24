@@ -37,6 +37,7 @@ fn outlined(action: Option<Action>, label: &str) -> Button<'_, Action> {
 }
 
 const NEXT: &str = "Use after the next start";
+const REMOVE: &str = "Remove from the stick";
 
 fn load(offer: &ModelOffer) -> String {
     format!("Load {}", size(offer.bytes))
@@ -210,6 +211,15 @@ impl Setup {
             flow.add(|at| scene.alert(at, Tone::Success, &title, text));
             let restart = outlined(Some(Action::Run(Call::Restart)), "Restart now");
             flow.near(|at| scene.buttons(at, &[restart]));
+        } else if known.model == OwnModel::Missing
+            && let Some(broken) = self.library.running()
+            && let Some((place, included)) = self.library.included()
+        {
+            let title = format!("{} does not run on this PC", broken.name);
+            let text = format!("{} came with EvolOS and can answer again.", included.name);
+            flow.add(|at| scene.alert(at, Tone::Danger, &title, &text));
+            let back = outlined(Some(Action::Next(place)), NEXT);
+            flow.near(|at| scene.buttons(at, &[back]));
         } else if let Some((offer, label)) = self.recommendation() {
             let title = format!("Recommended for this PC: {}", offer.name);
             let has = memory(self.computer.memory_mib);
@@ -259,7 +269,7 @@ impl Setup {
     }
 
     fn draw_offer(&self, scene: &mut Scene, at: At, place: usize, offer: &ModelOffer) -> i32 {
-        let fits = self.has_memory(offer);
+        let fits = self.has_memory(offer) || offer.state == ModelState::Running;
         let needs = memory(offer.memory_mib);
         let has = memory(self.computer.memory_mib);
         let too_large = format!("Needs {needs} of memory, this PC has {has}");
@@ -310,6 +320,9 @@ impl Setup {
         let mut buttons = Vec::new();
         let mut why_not = None;
         match offer.state {
+            state if library::is_unusable(state) => {
+                buttons.push(outlined(Some(Action::Remove(place)), REMOVE));
+            }
             ModelState::Offered | ModelState::Failed(_) => {
                 why_not = self.why_not(offer);
                 let action = self.can_load(offer).then_some(Action::Load(place));
@@ -321,10 +334,9 @@ impl Setup {
                 }
                 let next = fits.then_some(Action::Next(place));
                 buttons.push(outlined(next, NEXT));
-                buttons.push(outlined(
-                    Some(Action::Remove(place)),
-                    "Remove from the stick",
-                ));
+                if !offer.is_included {
+                    buttons.push(outlined(Some(Action::Remove(place)), REMOVE));
+                }
             }
             ModelState::Running if self.library.next().is_some() => {
                 buttons.push(outlined(Some(Action::Next(place)), "Keep using this one"));
@@ -360,7 +372,10 @@ impl Setup {
     }
 
     fn draw_other_models(&mut self, scene: &mut Scene, flow: &mut Flow) {
-        flow.apart(|at| scene.heading(at, 3, "On other computers in your network"));
+        flow.apart(|at| {
+            self.others_at = at.y;
+            scene.heading(at, 3, "On other computers in your network")
+        });
         let chosen = self.models.chosen();
         let text = if chosen.is_empty() {
             "A stronger model on another computer can answer. If it is out of reach, this PC \

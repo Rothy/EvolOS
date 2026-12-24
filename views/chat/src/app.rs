@@ -380,7 +380,13 @@ impl App {
         match call {
             Call::SetKeyboard(_) => {}
             Call::SetAddress(_) => self.open(Section::Network),
-            Call::FindModels(_) => self.open(Section::Model),
+            Call::FindModels(_) => {
+                let is_open = self.view == View::Setup && self.setup.section() == Section::Model;
+                self.show(View::Setup);
+                if !is_open {
+                    self.setup.open_search();
+                }
+            }
             Call::OpenSettings => self.open(Section::Keyboard),
             Call::ShowHardware => self.open(Section::Hardware),
             Call::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),

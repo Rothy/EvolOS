@@ -1,6 +1,6 @@
 # Start EvolOS from a USB stick
 
-Version 0.2 starts into a chat with a language model that runs on your PC. Nothing is written to the disks in your PC. EvolOS keeps your settings on the stick, and the conversation ends when you switch off.
+Version 0.2 starts into a chat with a language model that runs on your PC. Nothing is written to the disks in your PC. EvolOS keeps your settings and the models you load on the stick, and the conversation ends when you switch off.
 
 ## What you need
 
@@ -30,7 +30,7 @@ EVOLOS\MANAGER.ELF
 EVOLOS\MODEL.GGU
 ```
 
-You do not need a tool such as Rufus. At the first start, EvolOS adds the folder `EVOLOS\SAVED` for your settings. For a new version, copy both folders again and your settings stay. If the stick still has the older `EVOLOS\MODEL.NRM`, delete it, because it only takes up memory.
+You do not need a tool such as Rufus. At the first start, EvolOS adds the folder `EVOLOS\SAVED` for your settings and models. For a new version, copy both folders again and they stay. Always eject the stick in Windows, because EvolOS stores no models on a stick that was pulled out while in use. If the stick still has the older `EVOLOS\MODEL.NRM`, delete it, because it is no longer needed.
 
 ## Start the PC from it
 

@@ -5,10 +5,11 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use core::arch::x86_64::_rdtsc;
 use evolos_saved::{
-    HALF, Id, REPORT_BYTES, Record, SETTINGS_BYTES, fill_report, unfinished_report,
+    HALF, Id, ModelFile, REPORT_BYTES, Record, SETTINGS_BYTES, chosen, fill_report, model_name,
+    unfinished_report,
 };
 use uefi::{
-    CStr16,
+    CStr16, CString16,
     boot::{self, OpenProtocolAttributes, OpenProtocolParams},
     prelude::*,
     proto::{
@@ -37,13 +38,29 @@ pub fn prepare(about: &str) -> Result<String, &'static str> {
     if write_report(&mut folder, about).is_none() {
         println!("the hardware report cannot be saved");
     }
-    let id = match read_id(&mut folder) {
-        Some(id) => id,
+    let id = match newest(&mut folder) {
+        Some(record) => record.id,
         None => create(&mut folder).ok_or("the stick takes no new file")?,
     };
     let id = u128::from_be_bytes(id);
     let start = partition_start().unwrap_or(0);
     Ok(format!("saved {id:032x} {start}\n"))
+}
+
+/// The model the user chose, and its file if it is complete.
+pub fn chosen_model() -> Option<(String, Option<(ModelFile, RegularFile)>)> {
+    let mut folder = crate::open_folder(FileMode::Read)?
+        .open(cstr16!("SAVED"), FileMode::Read, FileAttribute::empty())
+        .ok()?
+        .into_directory()?;
+    let (id, model) = chosen(&newest(&mut folder)?.content)?;
+    let model = model.and_then(|model| {
+        let name = CString16::try_from(&*model_name(model.slot)).ok()?;
+        let mut file = open(&mut folder, &name, FileMode::Read)?;
+        let bytes = file.get_boxed_info::<FileInfo>().ok()?.file_size();
+        (bytes == u64::from(model.bytes)).then_some((model, file))
+    });
+    Some((id, model))
 }
 
 const SETTINGS: &CStr16 = cstr16!("SETTINGS.DAT");
@@ -92,11 +109,10 @@ fn write_report(folder: &mut Directory, about: &str) -> Option<()> {
 }
 
 /// `None` if there is no file that can be used.
-fn read_id(folder: &mut Directory) -> Option<Id> {
+fn newest(folder: &mut Directory) -> Option<Record> {
     let data = read(folder, SETTINGS, SETTINGS_BYTES)?;
     let records = data.chunks(HALF).filter_map(Record::read);
-    let newest = records.max_by_key(|record| record.counter)?;
-    Some(newest.id)
+    records.max_by_key(|record| record.counter)
 }
 
 fn create(folder: &mut Directory) -> Option<Id> {
@@ -108,7 +124,7 @@ fn create(folder: &mut Directory) -> Option<Id> {
     let mut data = record.write()?;
     data.resize(SETTINGS_BYTES, 0);
     write(folder, SETTINGS, &data)?;
-    read_id(folder)
+    Some(newest(folder)?.id)
 }
 
 /// The clock alone is enough to tell a few sticks apart.

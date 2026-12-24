@@ -4,7 +4,7 @@
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{DeviceMemory, Handle, Memory, Registers, Shared, log, now, sleep};
-use evolos_protocol::{BlockEvent, BlockRequest, UsbDevice};
+use evolos_protocol::{BlockEvent, BlockRequest, MANY_BLOCKS, UsbDevice};
 use evolos_usb::{
     descriptor::{self, Class, Configuration, Endpoint, Identity, Interface},
     hid,
@@ -36,6 +36,8 @@ const COMMAND_TIME: Duration = Duration::from_secs(5);
 const DISK_TIME: Duration = Duration::from_secs(5);
 /// A new disk that is silent must not hold up the keyboard for long.
 const NEW_DISK_TIME: Duration = Duration::from_secs(2);
+/// Most transfers end earlier than the next time a sleeping cell wakes up.
+const SHORT_WAIT: Duration = Duration::from_micros(500);
 
 // Pages of the shared memory
 const SLOT_TABLE: usize = 0;
@@ -59,9 +61,8 @@ const DISK_INPUT: usize = 0;
 const DISK_OUTPUT: usize = 512;
 const DISK_COMMAND: usize = 1024;
 const DISK_STATUS: usize = 1088;
-const DISK_DATA: usize = 2048;
 const _: () = assert!(DISK_OUTPUT >= Ring::BYTES && DISK_COMMAND >= DISK_OUTPUT + Ring::BYTES);
-const _: () = assert!(DISK_DATA + storage::BLOCK <= PAGE);
+const DISK_DATA: usize = MANY_BLOCKS * storage::BLOCK;
 
 mod capability {
     pub const PARAMETERS_1: usize = 0x04;
@@ -258,6 +259,8 @@ pub struct Controller {
     /// Those of them for USB 3.
     fast_ports: Vec<u8>,
     memory: Shared,
+    /// What a disk sends or gets. Only one of them works at a time.
+    disk_data: Shared,
     commands: Ring,
     events: Events,
     /// The command that was waited for, with its result and slot.
@@ -326,6 +329,10 @@ impl Controller {
         let list = SLOTS + slots as usize * SLOT_PAGES;
         let list_pages = (scratchpads * 8).div_ceil(PAGE);
         let memory = Shared::new(dma, list + list_pages + scratchpads).map_err(|_| "no memory")?;
+        let disk_data = Shared::new(dma, 2 * DISK_DATA / PAGE).map_err(|_| "no memory")?;
+        // 6.4.1: The data of one entry must not cross a border of 64 KB.
+        let border = disk_data.bus().next_multiple_of(DISK_DATA as u64);
+        let disk_data = disk_data.at((border - disk_data.bus()) as usize);
         let table = memory.page(SLOT_TABLE);
         if scratchpads > 0 {
             for number in 0..scratchpads {
@@ -353,6 +360,7 @@ impl Controller {
             ports,
             fast_ports,
             memory,
+            disk_data,
             commands,
             events,
             pending: None,
@@ -1301,27 +1309,26 @@ impl Controller {
         driver: &mut Links,
         slot: u8,
     ) -> Result<Result<(String, u64), &'static str>, Fault> {
-        let Ok(inquiry) = self.ask_disk(driver, slot, &Command::INQUIRY)? else {
+        let Ok(length) = self.ask_disk(driver, &mut [], slot, &Command::INQUIRY)? else {
             return Ok(Err("does not say what it is"));
         };
-        let Some(name) = storage::name(&inquiry) else {
+        let Some(name) = storage::name(&copy(&self.disk_data, length)) else {
             return Ok(Err("is of another kind"));
         };
         let end = now() + DISK_TIME;
-        while let Err(trouble) = self.ask_disk(driver, slot, &Command::TEST_READY)? {
+        while let Err(trouble) = self.ask_disk(driver, &mut [], slot, &Command::TEST_READY)? {
             match trouble {
                 Trouble::NoMedium => return Ok(Err("has no medium")),
                 _ if now() > end => return Ok(Err("does not get ready")),
                 _ => self.pause(driver, Duration::from_millis(100)),
             }
         }
-        let capacity = self.ask_disk(driver, slot, &Command::CAPACITY)?;
-        Ok(
-            match capacity.ok().and_then(|data| storage::blocks(&data)) {
-                Some(blocks) => Ok((name, blocks)),
-                None => Err("has a size this driver does not know"),
-            },
-        )
+        let length = self.ask_disk(driver, &mut [], slot, &Command::CAPACITY)?;
+        let capacity = copy(&self.disk_data, length.unwrap_or(0));
+        Ok(match storage::blocks(&capacity) {
+            Some(blocks) => Ok((name, blocks)),
+            None => Err("has a size this driver does not know"),
+        })
     }
 
     fn set_up_hub(&mut self, driver: &mut Links, slot: u8) -> Result<(), Fault> {
@@ -1515,45 +1522,85 @@ impl Controller {
         disk.ok_or(Fault::Nonsense)
     }
 
-    /// Answers a request for one of the disks here, or returns `None`.
-    pub fn lend(&mut self, driver: &mut Links, request: &BlockRequest) -> Option<BlockEvent> {
+    /// The slot of the disk that a request is for, if it is one of those here.
+    pub fn slot_for(&self, request: &BlockRequest) -> Option<u8> {
         let (BlockRequest::Read { disk: number, .. }
         | BlockRequest::Write { disk: number, .. }
-        | BlockRequest::Flush { disk: number }) = *request;
-        let slot = self.devices.iter().find_map(|(&slot, device)| {
+        | BlockRequest::Flush { disk: number }
+        | BlockRequest::ReadMany { disk: number, .. }
+        | BlockRequest::WriteMany { disk: number, .. }) = *request
+        else {
+            return None;
+        };
+        self.devices.iter().find_map(|(&slot, device)| {
             let disk = device.disk.as_ref()?;
             (disk.number == Some(number)).then_some(slot)
-        })?;
-        let answer = self.serve_disk(driver, slot, request);
+        })
+    }
+
+    /// The other controllers report what people type and move in the meantime.
+    pub fn lend(
+        &mut self,
+        driver: &mut Links,
+        others: &mut [Controller],
+        slot: u8,
+        request: &BlockRequest,
+    ) -> BlockEvent {
+        let answer = self.serve_disk(driver, others, slot, request);
         if answer.is_err() {
             self.start_over(driver, slot);
         }
-        Some(answer.unwrap_or(BlockEvent::Failed))
+        answer.unwrap_or(BlockEvent::Failed)
     }
 
     fn serve_disk(
         &mut self,
         driver: &mut Links,
+        others: &mut [Controller],
         slot: u8,
         request: &BlockRequest,
     ) -> Result<BlockEvent, Fault> {
-        let disk = self.disk(slot)?;
-        let place = |block: u64| u32::try_from(block).ok().filter(|_| block < disk.blocks);
-        let command = match request {
-            BlockRequest::Read { block, .. } => place(*block).map(Command::read),
-            BlockRequest::Write { block, data, .. } if data.len() == storage::BLOCK => {
-                store(&disk.page.at(DISK_DATA), data);
-                place(*block).map(Command::write)
+        let data = self.disk_data;
+        let shared = driver.shared();
+        let blocks = self.disk(slot)?.blocks;
+        let command = match *request {
+            BlockRequest::Read { block, .. } => {
+                storage::range(block, 1, blocks).map(|(block, count)| Command::read(block, count))
             }
-            BlockRequest::Write { .. } => None,
+            BlockRequest::Write {
+                block,
+                data: ref new,
+                ..
+            } if new.len() == storage::BLOCK => {
+                store(&data, new);
+                storage::range(block, 1, blocks).map(|(block, count)| Command::write(block, count))
+            }
+            BlockRequest::ReadMany { block, count, .. } if shared.is_some() => {
+                storage::range(block, count, blocks)
+                    .map(|(block, count)| Command::read(block, count))
+            }
+            BlockRequest::WriteMany { block, count, .. } => shared
+                .zip(storage::range(block, count, blocks))
+                .map(|(shared, (block, count))| {
+                    let command = Command::write(block, count);
+                    transfer(&shared, &data, command.length as usize);
+                    command
+                }),
             BlockRequest::Flush { .. } => Some(Command::FLUSH),
+            _ => None,
         };
         let Some(command) = command else {
             return Ok(BlockEvent::Failed);
         };
-        Ok(match self.ask_disk(driver, slot, &command)? {
-            Ok(data) if command.to_the_pc => BlockEvent::Data(data),
-            Ok(_) => BlockEvent::Done,
+        Ok(match self.ask_disk(driver, others, slot, &command)? {
+            Ok(length) => match (request, shared) {
+                (BlockRequest::Read { .. }, _) => BlockEvent::Data(copy(&data, length)),
+                (BlockRequest::ReadMany { .. }, Some(shared)) => {
+                    transfer(&data, &shared, length);
+                    BlockEvent::Done
+                }
+                _ => BlockEvent::Done,
+            },
             // A disk without a memory for later has written everything.
             Err(Trouble::UnknownCommand) if command == Command::FLUSH => BlockEvent::Done,
             Err(Trouble::UnknownCommand | Trouble::Other(_)) => BlockEvent::Failed,
@@ -1562,22 +1609,23 @@ impl Controller {
         })
     }
 
-    /// Returns what the disk sent, or what hinders it. After any other fault
-    /// it has to start over.
+    /// Returns how much was moved, or what hinders the disk. After any other
+    /// fault it has to start over.
     fn ask_disk(
         &mut self,
         driver: &mut Links,
+        others: &mut [Controller],
         slot: u8,
         command: &Command,
-    ) -> Result<Result<Vec<u8>, Trouble>, Fault> {
-        if let Some(data) = self.send_command(driver, slot, command)? {
-            return Ok(Ok(data));
+    ) -> Result<Result<usize, Trouble>, Fault> {
+        if let Some(length) = self.send_command(driver, others, slot, command)? {
+            return Ok(Ok(length));
         }
-        let sense = self.send_command(driver, slot, &Command::SENSE)?;
-        let trouble = storage::trouble(&sense.unwrap_or_default());
+        let length = self.send_command(driver, others, slot, &Command::SENSE)?;
+        let trouble = storage::trouble(&copy(&self.disk_data, length.unwrap_or(0)));
         // A new disk only says that it was switched on.
         if trouble == Trouble::Attention && self.disk(slot)?.number.is_none() {
-            let again = self.send_command(driver, slot, command)?;
+            let again = self.send_command(driver, others, slot, command)?;
             return Ok(again.ok_or(trouble));
         }
         Ok(Err(trouble))
@@ -1587,48 +1635,51 @@ impl Controller {
     fn send_command(
         &mut self,
         driver: &mut Links,
+        others: &mut [Controller],
         slot: u8,
         command: &Command,
-    ) -> Result<Option<Vec<u8>>, Fault> {
+    ) -> Result<Option<usize>, Fault> {
         const WRAPPER: u32 = storage::WRAPPER as u32;
         const STATUS: u32 = storage::STATUS as u32;
         let disk = self.disk(slot)?;
         disk.tag = disk.tag.wrapping_add(1);
-        let (tag, page) = (disk.tag, disk.page);
-        store(&page.at(DISK_COMMAND), &command.wrap(tag));
-        self.move_data(driver, slot, false, DISK_COMMAND, WRAPPER)?;
+        let tag = disk.tag;
+        let (wrapper, status) = (disk.page.at(DISK_COMMAND), disk.page.at(DISK_STATUS));
+        let data = self.disk_data;
+        store(&wrapper, &command.wrap(tag));
+        let mut move_data = |to_the_pc, place: Shared, length| {
+            self.move_data(driver, others, slot, to_the_pc, place.bus(), length)
+        };
+        move_data(false, wrapper, WRAPPER)?;
         let mut moved = 0;
         if command.length > 0 {
-            match self.move_data(driver, slot, command.to_the_pc, DISK_DATA, command.length) {
+            match move_data(command.to_the_pc, data, command.length) {
                 Ok(bytes) => moved = bytes,
                 // The status tells why.
                 Err(Fault::Refused) => {}
                 Err(fault) => return Err(fault),
             }
         }
-        let mut length = self.move_data(driver, slot, true, DISK_STATUS, STATUS);
+        let mut length = move_data(true, status, STATUS);
         if length == Err(Fault::Refused) {
-            length = self.move_data(driver, slot, true, DISK_STATUS, STATUS);
+            length = move_data(true, status, STATUS);
         }
-        let status = copy(&page.at(DISK_STATUS), length? as usize);
+        let status = copy(&status, length? as usize);
         match storage::outcome(&status, tag, command, moved) {
-            Outcome::Passed if command.to_the_pc => {
-                Ok(Some(copy(&page.at(DISK_DATA), moved as usize)))
-            }
-            Outcome::Passed => Ok(Some(Vec::new())),
+            Outcome::Passed => Ok(Some(moved as usize)),
             Outcome::Failed => Ok(None),
             Outcome::Broken => Err(Fault::Nonsense),
         }
     }
 
-    /// Moves bytes between the page of a disk and the device, and returns how
-    /// many.
+    /// Moves bytes between memory and a disk, and returns how many.
     fn move_data(
         &mut self,
         driver: &mut Links,
+        others: &mut [Controller],
         slot: u8,
         to_the_pc: bool,
-        place: usize,
+        place: u64,
         length: u32,
     ) -> Result<u32, Fault> {
         let disk = self.disk(slot)?;
@@ -1636,7 +1687,6 @@ impl Controller {
             Some(_) => DISK_TIME,
             None => NEW_DISK_TIME,
         };
-        let buffer = disk.page.at(place).bus();
         let pipe = if to_the_pc {
             &mut disk.input
         } else {
@@ -1645,19 +1695,27 @@ impl Controller {
         let flags = REPORT_WHEN_DONE | REPORT_WHEN_SHORT;
         let block = pipe
             .ring
-            .push(Block::new(kind::NORMAL, buffer, length, flags));
+            .push(Block::new(kind::NORMAL, place, length, flags));
         let (address, endpoint) = (pipe.address, pipe.index());
         self.transfer = Some(Transfer {
             blocks: [block; 3],
             result: None,
         });
         self.ring_doorbell(slot, endpoint);
-        let end = now() + limit;
+        let start = now();
         let result = loop {
             self.serve(driver);
             let result = self.transfer.as_ref().and_then(|it| it.result);
-            if result.is_some() || self.stopped || now() > end {
+            let waited = now() - start;
+            if result.is_some() || self.stopped || waited > limit {
                 break result;
+            }
+            if waited < SHORT_WAIT {
+                core::hint::spin_loop();
+                continue;
+            }
+            for other in &mut *others {
+                other.serve(driver);
             }
             while driver.next_grant().is_some() {}
             driver.flush();
@@ -1862,6 +1920,13 @@ fn queue(active: &mut Active) {
 
 fn copy(memory: &Shared, bytes: usize) -> Vec<u8> {
     (0..bytes).map(|offset| memory.read(offset)).collect()
+}
+
+/// Copies whole blocks.
+fn transfer(from: &impl Memory, to: &impl Memory, bytes: usize) {
+    for offset in (0..bytes).step_by(8) {
+        to.write::<u64>(offset, from.read(offset));
+    }
 }
 
 fn store(memory: &Shared, data: &[u8]) {

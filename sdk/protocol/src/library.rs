@@ -15,6 +15,11 @@ pub const MAX_OFFER_TEXT: usize = 80;
 /// Longest description of a model.
 pub const MAX_OFFER_ABOUT: usize = 200;
 
+pub fn is_offer_id(id: &str) -> bool {
+    let is_allowed = |byte: u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-');
+    (1..=MAX_OFFER_ID).contains(&id.len()) && id.bytes().all(is_allowed)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LibraryRequest {
     /// Asks the repository for a newer list.
@@ -63,6 +68,8 @@ pub struct ModelOffer {
     /// The PC needs that much memory altogether.
     pub memory_mib: u32,
     pub state: ModelState,
+    /// It came with EvolOS and stays.
+    pub is_included: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +96,10 @@ pub enum LibraryProblem {
     /// Not the file that the list names.
     WrongFile,
     NoRoom,
-    /// The stick cannot be written.
+    /// The stick cannot be read or written.
     Stick,
+    /// It was chosen, but this PC has too little memory for it.
+    Memory,
+    /// It was chosen, but its file is missing or cannot be read.
+    Damaged,
 }

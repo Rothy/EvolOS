@@ -128,11 +128,12 @@ fn offers() -> [ModelOffer; 4] {
         bytes,
         memory_mib,
         state,
+        is_included: id == "own",
     };
     use ModelState::{Offered, Running};
     let small = "The smallest and fastest one. Good for short questions, but it makes more \
                  mistakes.";
-    let own = "Comes with EvolOS. Understands everyday questions and answers quickly on most PCs.";
+    let own = "Comes with EvolOS. Answers everyday questions, quickly on most PCs.";
     let large = "Knows more and makes fewer mistakes, but takes about twice as long for each \
                  answer.";
     [

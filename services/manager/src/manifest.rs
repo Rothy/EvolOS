@@ -233,8 +233,16 @@ const SERVICES: &[Manifest] = &[
         name: "storage",
         file: "STORAGE.ELF",
         priority: Priority::Interactive,
-        memory_limit: 16 * MIB,
+        memory_limit: 32 * MIB,
         grants: &[Grant::SavedFiles, Grant::Hardware],
+        essential: false,
+    },
+    Manifest {
+        name: "library",
+        file: "LIBRARY.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[],
         essential: false,
     },
 ];
@@ -320,6 +328,18 @@ const BETWEEN_SERVICES: &[Connection] = &[
     Connection {
         cells: ["clock", "network"],
         service: Service::TimeServers,
+    },
+    Connection {
+        cells: ["chat", "library"],
+        service: Service::Library,
+    },
+    Connection {
+        cells: ["library", "fetcher"],
+        service: Service::Files,
+    },
+    Connection {
+        cells: ["library", "storage"],
+        service: Service::ModelFiles,
     },
 ];
 
@@ -415,7 +435,7 @@ mod tests {
         assert_eq!(
             chat,
             [
-                "display", "picker", "network", "fetcher", "storage", "clock"
+                "display", "picker", "network", "fetcher", "storage", "clock", "library"
             ]
         );
     }
@@ -423,12 +443,26 @@ mod tests {
     #[test]
     fn the_fetcher_and_the_clock_only_know_the_date() {
         assert_eq!(holders(Grant::Date), ["fetcher", "clock"]);
-        for name in ["fetcher", "clock"] {
+        let around: [(&str, &[&str]); 2] = [
+            ("fetcher", &["chat", "network", "library"]),
+            ("clock", &["chat", "network"]),
+        ];
+        for (name, all) in around {
             let cell = CELLS.iter().find(|cell| cell.name == name).unwrap();
             assert_eq!(cell.grants, [Grant::Date]);
             assert!(!cell.essential);
-            assert_eq!(neighbours(name).collect::<Vec<_>>(), ["chat", "network"]);
+            assert_eq!(neighbours(name).collect::<Vec<_>>(), all);
         }
+    }
+
+    #[test]
+    fn the_library_holds_no_rights_at_all() {
+        let library = CELLS.iter().find(|cell| cell.name == "library").unwrap();
+        assert!(library.grants.is_empty() && !library.essential);
+        assert_eq!(
+            neighbours("library").collect::<Vec<_>>(),
+            ["chat", "fetcher", "storage"]
+        );
     }
 
     #[test]
@@ -438,7 +472,7 @@ mod tests {
         assert_eq!(storage.grants, [Grant::SavedFiles, Grant::Hardware]);
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
-            ["chat", "nvme", "usb"]
+            ["chat", "library", "nvme", "usb"]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
         assert_eq!(

@@ -6,33 +6,56 @@ extern crate alloc;
 
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
-use evolos_cell::{Handle, api::Error, log, now, wait};
+use evolos_cell::{
+    Handle, Registers,
+    api::{Error, Rights},
+    log, now, wait,
+};
 use evolos_protocol::{
-    BlockEvent, BlockRequest, FromManager, Link, MANAGER, ROUND, Service, SettingsEvent,
-    SettingsRequest, TextJoin, ToManager, VERSION,
+    BLOCK, BlockEvent, BlockRequest, FromManager, Link, MANAGER, MANY_BLOCKS, ModelFilesEvent,
+    ModelFilesRequest, ROUND, Service, SettingsEvent, SettingsRequest, TextJoin, ToManager,
+    VERSION,
 };
 use evolos_storage::{Disks, Storage, fat::Disk, numbers::Numbers};
 
-evolos_cell::main!(main, heap: 4 << 20);
+evolos_cell::main!(main, heap: 16 << 20);
 
 /// The driver gives up earlier than this.
 const LONGEST: Duration = Duration::from_secs(60);
 /// More only comes from a driver that has gone mad.
 const MAX_NEWS: usize = 256;
-const RETRY: Duration = Duration::from_millis(10);
+const RETRY: Duration = Duration::from_millis(1);
+
+struct Driver {
+    id: usize,
+    link: Link<BlockRequest, BlockEvent>,
+    shared: Sharing,
+}
+
+/// The memory for requests with many blocks.
+#[derive(Clone, Copy)]
+enum Sharing {
+    Untried,
+    Refused,
+    Works(Registers<'static>),
+}
 
 #[derive(Default)]
 struct Blocks {
-    drivers: Vec<(usize, Link<BlockRequest, BlockEvent>)>,
+    drivers: Vec<Driver>,
     last_driver: usize,
     numbers: Numbers,
     /// Came while waiting for an answer.
     news: VecDeque<BlockEvent>,
 }
 
+type User = Option<Link<SettingsEvent, SettingsRequest>>;
+type Library = Option<Link<ModelFilesEvent, ModelFilesRequest>>;
+
 fn main() {
     let mut manager = Link::<ToManager, FromManager>::new(Handle::given(MANAGER));
-    let mut user: Option<Link<SettingsEvent, SettingsRequest>> = None;
+    let mut user: User = None;
+    let mut library: Library = None;
     let mut blocks = Blocks::default();
     let mut storage = Storage::default();
     let mut report = TextJoin::default();
@@ -43,6 +66,7 @@ fn main() {
             };
             match (message, handle) {
                 (FromManager::SavedFiles(files), _) => storage.files(files),
+                (FromManager::RunningModel(model), _) => storage.running_model(model),
                 (FromManager::Hardware { text, last }, _) => {
                     if let Some(text) = report.add(&text, last) {
                         storage.report(text);
@@ -58,6 +82,10 @@ fn main() {
                     Service::Settings => {
                         user = Some(Link::new(channel));
                         storage.user_connected();
+                    }
+                    Service::ModelFiles => {
+                        library = Some(Link::new(channel));
+                        storage.library_connected();
                     }
                     Service::Blocks => blocks.add(Link::new(channel)),
                     _ => {}
@@ -77,11 +105,10 @@ fn main() {
             storage.disk(event);
         }
         storage.work(&mut blocks, now());
-        for event in storage.take_events() {
-            user.take_if(|user| user.send(&event).is_err());
-        }
-        user.take_if(|user| user.flush().is_err());
+        tell(&mut user, &mut storage);
         storage.look_around(&mut blocks, now());
+        tell(&mut user, &mut storage);
+        serve(&mut library, &mut storage, &mut blocks);
         for found in storage.take_found() {
             let _ = manager.send(&found);
         }
@@ -89,23 +116,63 @@ fn main() {
         for note in storage.take_notes() {
             log!("{note}");
         }
-        sleep(&manager, &user, &blocks, storage.deadline());
+        sleep(&manager, &user, &library, &blocks, &storage);
     }
+}
+
+fn tell(user: &mut User, storage: &mut Storage) {
+    for event in storage.take_events() {
+        user.take_if(|user| user.send(&event).is_err());
+    }
+    user.take_if(|user| user.flush().is_err());
+}
+
+/// Works on the files with models. Settings come first, so it does little.
+fn serve(library: &mut Library, storage: &mut Storage, blocks: &mut Blocks) {
+    for _ in 0..ROUND {
+        if is_behind(library) || !storage.takes_model_requests() {
+            break;
+        }
+        match library.as_mut().map(Link::receive) {
+            Some(Ok(Some((request, _)))) => storage.model_request(request, blocks),
+            Some(Err(_)) => *library = None,
+            _ => break,
+        }
+    }
+    storage.work_on_models(blocks, now(), !is_behind(library));
+    for event in storage.take_model_events() {
+        library.take_if(|library| library.send(&event).is_err());
+    }
+    library.take_if(|library| library.flush().is_err());
+}
+
+fn is_behind(library: &Library) -> bool {
+    library.as_ref().is_some_and(Link::is_behind)
 }
 
 fn sleep(
     manager: &Link<ToManager, FromManager>,
-    user: &Option<Link<SettingsEvent, SettingsRequest>>,
+    user: &User,
+    library: &Library,
     blocks: &Blocks,
-    deadline: Option<Duration>,
+    storage: &Storage,
 ) {
     let mut handles = Vec::from([manager.handle()]);
     handles.extend(user.as_ref().map(Link::handle));
-    handles.extend(blocks.drivers.iter().map(|(_, driver)| driver.handle()));
+    // Its requests wait in the channel until there is time for them.
+    let listens = storage.takes_model_requests() && !is_behind(library);
+    let library_handle = library.as_ref().filter(|_| listens).map(Link::handle);
+    handles.extend(library_handle);
+    handles.extend(blocks.drivers.iter().map(|driver| driver.link.handle()));
+    let work = storage.model_deadline(!is_behind(library));
+    let deadline = storage.deadline().into_iter().chain(work).min();
     let mut limit = deadline.map(|deadline| deadline.saturating_sub(now()));
     if !blocks.news.is_empty() {
         limit = Some(Duration::ZERO);
-    } else if manager.is_behind() || user.as_ref().is_some_and(Link::is_behind) {
+    } else if manager.is_behind()
+        || user.as_ref().is_some_and(Link::is_behind)
+        || is_behind(library)
+    {
         limit = Some(limit.map_or(RETRY, |limit| limit.min(RETRY)));
     }
     match wait(&handles, limit) {
@@ -115,21 +182,25 @@ fn sleep(
 }
 
 impl Blocks {
-    fn add(&mut self, driver: Link<BlockRequest, BlockEvent>) {
+    fn add(&mut self, link: Link<BlockRequest, BlockEvent>) {
         self.last_driver += 1;
-        self.drivers.push((self.last_driver, driver));
+        self.drivers.push(Driver {
+            id: self.last_driver,
+            link,
+            shared: Sharing::Untried,
+        });
     }
 
-    fn lose(&mut self, driver: usize) {
-        self.drivers.retain(|(id, _)| *id != driver);
-        self.news.extend(self.numbers.lose(driver));
+    fn lose(&mut self, id: usize) {
+        self.drivers.retain(|driver| driver.id != id);
+        self.news.extend(self.numbers.lose(id));
     }
 
     fn receive(&mut self) {
-        let drivers: Vec<_> = self.drivers.iter().map(|(id, _)| *id).collect();
+        let drivers: Vec<_> = self.drivers.iter().map(|driver| driver.id).collect();
         for (index, id) in drivers.into_iter().enumerate().rev() {
             for _ in 0..ROUND {
-                match self.drivers[index].1.receive() {
+                match self.drivers[index].link.receive() {
                     Ok(Some((event, _))) => self.news.extend(self.numbers.translate(id, event)),
                     Ok(None) => break,
                     Err(_) => {
@@ -143,7 +214,16 @@ impl Blocks {
 
     fn ask(&mut self, disk: u32, request: impl Fn(u32) -> BlockRequest) -> Option<BlockEvent> {
         let (id, disk) = self.numbers.find(disk)?;
-        let answer = self.try_ask(id, &request(disk));
+        self.ask_driver(id, &request(disk), None)
+    }
+
+    fn ask_driver(
+        &mut self,
+        id: usize,
+        request: &BlockRequest,
+        handle: Option<Handle>,
+    ) -> Option<BlockEvent> {
+        let answer = self.try_ask(id, request, handle);
         if answer.is_none() {
             log!("a driver of disks does not answer");
             self.lose(id);
@@ -151,10 +231,18 @@ impl Blocks {
         answer.filter(|answer| *answer != BlockEvent::Failed)
     }
 
-    fn try_ask(&mut self, id: usize, request: &BlockRequest) -> Option<BlockEvent> {
-        let mut drivers = self.drivers.iter_mut();
-        let (_, driver) = drivers.find(|(driver, _)| *driver == id)?;
-        driver.send(request).ok()?;
+    fn try_ask(
+        &mut self,
+        id: usize,
+        request: &BlockRequest,
+        handle: Option<Handle>,
+    ) -> Option<BlockEvent> {
+        let driver = &mut self.drivers.iter_mut().find(|it| it.id == id)?.link;
+        match handle {
+            Some(handle) => driver.give(request, handle, Rights::READ.union(Rights::WRITE)),
+            None => driver.send(request),
+        }
+        .ok()?;
         let deadline = now() + LONGEST;
         loop {
             let left = deadline.checked_sub(now())?;
@@ -173,6 +261,29 @@ impl Blocks {
                 }
             }
         }
+    }
+
+    /// The memory shared with the driver of a disk, unless it wants none.
+    fn shared(&mut self, disk: u32) -> Option<Registers<'static>> {
+        let (id, _) = self.numbers.find(disk)?;
+        let sharing = self.drivers.iter().find(|it| it.id == id)?.shared;
+        match sharing {
+            Sharing::Works(shared) => Some(shared),
+            Sharing::Refused => None,
+            Sharing::Untried => {
+                let shared = self.share(id);
+                let driver = self.drivers.iter_mut().find(|it| it.id == id)?;
+                driver.shared = shared.map_or(Sharing::Refused, Sharing::Works);
+                shared
+            }
+        }
+    }
+
+    fn share(&mut self, id: usize) -> Option<Registers<'static>> {
+        let memory = Handle::memory((MANY_BLOCKS * BLOCK) as u64).ok()?;
+        let shared = Registers::map(&memory).ok()?;
+        let answer = self.ask_driver(id, &BlockRequest::Share, Some(memory));
+        (answer == Some(BlockEvent::Done)).then_some(shared)
     }
 }
 
@@ -194,6 +305,14 @@ impl Disks for Blocks {
     }
 }
 
+impl Lent<'_> {
+    /// Returns `None` if the blocks are not all on the disk.
+    fn count(&self, block: u64, count: usize) -> Option<u32> {
+        let end = block.checked_add(count as u64)?;
+        (count <= MANY_BLOCKS && end <= self.size).then_some(count as u32)
+    }
+}
+
 impl Disk for Lent<'_> {
     fn read(&mut self, block: u64) -> Option<Vec<u8>> {
         if block >= self.size {
@@ -201,7 +320,7 @@ impl Disk for Lent<'_> {
         }
         let request = |disk| BlockRequest::Read { disk, block };
         match self.blocks.ask(self.disk, request)? {
-            BlockEvent::Data(data) if data.len() == evolos_protocol::BLOCK => Some(data),
+            BlockEvent::Data(data) if data.len() == BLOCK => Some(data),
             _ => None,
         }
     }
@@ -220,6 +339,38 @@ impl Disk for Lent<'_> {
 
     fn flush(&mut self) -> Option<()> {
         let request = |disk| BlockRequest::Flush { disk };
+        (self.blocks.ask(self.disk, request)? == BlockEvent::Done).then_some(())
+    }
+
+    fn read_many(&mut self, block: u64, count: usize) -> Option<Vec<u8>> {
+        let Some(shared) = self.blocks.shared(self.disk) else {
+            return self.read_each(block, count);
+        };
+        let count = self.count(block, count)?;
+        let request = |disk| BlockRequest::ReadMany { disk, block, count };
+        if self.blocks.ask(self.disk, request)? != BlockEvent::Done {
+            return None;
+        }
+        let words = (0..count as usize * BLOCK).step_by(8);
+        Some(
+            words
+                .flat_map(|place| shared.read::<u64>(place).to_le_bytes())
+                .collect(),
+        )
+    }
+
+    fn write_many(&mut self, block: u64, data: &[u8]) -> Option<()> {
+        let Some(shared) = self.blocks.shared(self.disk) else {
+            return self.write_each(block, data);
+        };
+        let (blocks, []) = data.as_chunks::<BLOCK>() else {
+            return None;
+        };
+        let count = self.count(block, blocks.len())?;
+        for (index, word) in data.as_chunks().0.iter().enumerate() {
+            shared.write(index * 8, u64::from_le_bytes(*word));
+        }
+        let request = |disk| BlockRequest::WriteMany { disk, block, count };
         (self.blocks.ask(self.disk, request)? == BlockEvent::Done).then_some(())
     }
 }

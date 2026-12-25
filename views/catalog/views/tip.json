@@ -1,0 +1,21 @@
+{
+  "about": "Splits the bill of a restaurant and the tip among people",
+  "words": ["tip", "bill", "split", "restaurant", "share", "Trinkgeld", "Rechnung", "aufteilen"],
+  "fill in": {
+    "bill": "the bill without the tip",
+    "percent": "the tip in percent",
+    "people": "how many people share it"
+  },
+  "view": {
+    "title": "Split the bill",
+    "values": {"bill": 50, "percent": 10, "people": 2},
+    "computed": {"tip": "bill * percent / 100", "total": "bill + tip"},
+    "content": [
+      {"number": "bill", "label": "Bill", "min": 0},
+      {"slider": "percent", "label": "Tip in percent", "min": 0, "max": 30},
+      {"counter": "people", "label": "People", "min": 1, "max": 50},
+      {"big": "{fixed(total / people, 2)} each"},
+      {"facts": {"Tip": "{fixed(tip, 2)}", "Total": "{fixed(total, 2)}"}}
+    ]
+  }
+}

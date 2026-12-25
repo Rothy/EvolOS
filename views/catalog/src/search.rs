@@ -1,0 +1,110 @@
+//! Finds the few views that a wish could mean. The model chooses among them.
+
+use alloc::{string::String, vec, vec::Vec};
+use evolos_views::Ready;
+
+use crate::Catalog;
+
+/// A small model reads about as many without getting lost.
+const MOST: usize = 5;
+
+/// Views with a smaller part of the best score only have a word in common.
+const SHARE: f32 = 0.35;
+
+/// They say nothing about what somebody wants.
+const EMPTY_WORDS: &str = "a an and are as at be build by can create for from give have how i in is \
+    it make me my need of on one or please show so some something that the this to tool view want \
+    way what which who with would you app application program der die das dem den des ein eine \
+    einen einem einer ich du mir mich mein meine meinen und oder mit fur von zu zum zur im ist bau \
+    baue bauen mach mache erstelle brauche mochte will bitte auf aus wie was kann werkzeug ansicht";
+
+impl Catalog {
+    /// The best one comes first. Without a word in common there is none.
+    pub fn find(&self, wish: &str) -> Vec<&Ready> {
+        let keys: Vec<Keys> = self.all.iter().map(Keys::of).collect();
+        let mut scores = vec![0.0f32; keys.len()];
+        for word in words(wish) {
+            let likeness: Vec<f32> = keys.iter().map(|keys| keys.likeness(&word)).collect();
+            let count = likeness.iter().filter(|one| **one > 0.0).count();
+            let rarity = libm::log2f(1.0 + keys.len() as f32 / count.max(1) as f32);
+            for (score, one) in scores.iter_mut().zip(likeness) {
+                *score += one * rarity;
+            }
+        }
+        let best = scores.iter().copied().fold(0.0, f32::max);
+        let mut found: Vec<(f32, &Ready)> = scores
+            .into_iter()
+            .zip(&self.all)
+            .filter(|(score, _)| *score > 0.0 && *score >= best * SHARE)
+            .collect();
+        found.sort_by(|(one, _), (other, _)| other.total_cmp(one));
+        let found = found.into_iter().take(MOST);
+        found.map(|(_, ready)| ready).collect()
+    }
+}
+
+struct Keys {
+    /// What people call the view.
+    main: Vec<String>,
+    /// What the sentence about it says.
+    about: Vec<String>,
+}
+
+impl Keys {
+    fn of(ready: &Ready) -> Keys {
+        Keys {
+            main: ready.words.iter().flat_map(|one| words(one)).collect(),
+            about: words(&ready.about),
+        }
+    }
+
+    fn likeness(&self, word: &str) -> f32 {
+        let best = |all: &[String]| {
+            let all = all.iter().map(|one| likeness(one, word));
+            all.fold(0.0, f32::max)
+        };
+        best(&self.main).max(best(&self.about) * 0.5)
+    }
+}
+
+/// 1 for the same word, less if one begins or ends with the other, as in
+/// "split" and "splitting" or "Rechnung" and "Restaurantrechnung".
+fn likeness(one: &str, other: &str) -> f32 {
+    const SHORTEST: usize = 4;
+    if one == other {
+        return 1.0;
+    }
+    let (short, long) = if one.len() < other.len() {
+        (one, other)
+    } else {
+        (other, one)
+    };
+    let is_part = short.len() >= SHORTEST && (long.starts_with(short) || long.ends_with(short));
+    if is_part { 0.7 } else { 0.0 }
+}
+
+fn words(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    for word in text.split(|letter: char| !letter.is_alphanumeric()) {
+        let mut plain = String::new();
+        for letter in word.chars().flat_map(char::to_lowercase) {
+            match letter {
+                'ä' | 'à' | 'á' | 'â' => plain.push('a'),
+                'ö' | 'ó' | 'ô' => plain.push('o'),
+                'ü' | 'ú' | 'û' => plain.push('u'),
+                'é' | 'è' | 'ê' => plain.push('e'),
+                'ß' => plain.push_str("ss"),
+                other => plain.push(other),
+            }
+        }
+        // "bills" and "bill", "timers" and "timer".
+        if plain.len() > 4 && plain.ends_with('s') && !plain.ends_with("ss") {
+            plain.pop();
+        }
+        let says_nothing = EMPTY_WORDS.split_whitespace().any(|empty| empty == plain);
+        if !plain.is_empty() && !says_nothing && !words.contains(&plain) {
+            words.push(plain);
+        }
+    }
+    words
+}

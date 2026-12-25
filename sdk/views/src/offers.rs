@@ -1,0 +1,225 @@
+//! Ready-made views that a model may choose from, instead of building one.
+//!
+//! The question names a few of them and what can be filled in. The answer is
+//! short: `{"view":"tip","values":{"bill":80,"people":4}}`.
+
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::{json::Json, schema};
+
+/// What the model answers when nothing fits.
+pub const NONE: &str = "none";
+
+pub(crate) mod most {
+    /// Rows and letters that a model may fill in.
+    pub const ROWS: usize = 12;
+    pub const TEXT: usize = 60;
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Offers {
+    pub views: Vec<Offer>,
+    /// For wishes such as "until Christmas". Empty if nobody knows it.
+    #[serde(default)]
+    pub today: String,
+    /// The user looks at the only view here and wants to change it.
+    #[serde(default)]
+    pub is_open: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Offer {
+    pub id: String,
+    /// One sentence that says what the view does.
+    pub about: String,
+    pub fields: Vec<Field>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Field {
+    pub name: String,
+    pub about: String,
+    pub takes: Takes,
+}
+
+/// What a field can be filled with, and what it is as long as nobody does.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Takes {
+    Number {
+        now: f64,
+        min: Option<f64>,
+        max: Option<f64>,
+    },
+    Text {
+        now: String,
+    },
+    OneOf {
+        now: String,
+        all: Vec<String>,
+    },
+    Flag {
+        now: bool,
+    },
+    Rows {
+        columns: Vec<Column>,
+        now: Vec<Vec<Cell>>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Column {
+    pub name: String,
+    pub is_number: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Cell {
+    Number(f64),
+    Text(String),
+}
+
+impl Offers {
+    /// What a model has to know before it reads the wish.
+    pub fn question(&self) -> String {
+        let mut text = String::from(if self.is_open {
+            "The user has this tool open:\n"
+        } else {
+            "The user wishes for a tool. These tools are ready:\n"
+        });
+        for view in &self.views {
+            text += &format!("\n\"{}\": {}\n", view.id, view.about);
+            for field in &view.fields {
+                text += &format!("  {}: {}\n", field.name, field.takes.about(&field.about));
+            }
+        }
+        text += if self.is_open {
+            "\n\"none\": the wish needs more than other values\n\
+             \nFill in the values that the wish changes. All others stay as they are now."
+        } else {
+            "\n\"none\": no tool above does this\n\
+             \nChoose the tool that does what the user wants. A tool that is only similar is wrong, \
+             then the answer is \"none\". Then fill in its values. What the wish does not say stays \
+             as it is now. Write texts in the language of the wish."
+        };
+        text += "\nAnswer with {\"view\":NAME,\"values\":{...}} or {\"view\":\"none\"}.\n";
+        if !self.today.is_empty() {
+            text += &format!("Today is {}.\n", self.today);
+        }
+        text + "The wish: "
+    }
+
+    /// A JSON schema that every answer fits.
+    pub fn schema(&self) -> String {
+        let name = |id: &str| format!(r#"{{"enum":["{id}"]}}"#);
+        let views = self.views.iter().map(|view| {
+            let fields = view.fields.iter();
+            let values = fields.map(|field| (&*field.name, true, field.takes.schema()));
+            let parts = [
+                ("view", true, name(&view.id)),
+                ("values", true, schema::object(values)),
+            ];
+            schema::object(parts)
+        });
+        let none = schema::object([("view", true, name(NONE))]);
+        schema::one_of(&views.chain([none]).collect::<Vec<_>>())
+    }
+}
+
+impl Takes {
+    fn about(&self, what: &str) -> String {
+        match self {
+            Takes::Number { now, .. } => format!("{what}, a number, now {now}"),
+            Takes::Text { now } => format!("{what}, a text, now {}", quoted(now)),
+            Takes::OneOf { now, all } => {
+                let all: Vec<String> = all.iter().map(|one| quoted(one)).collect();
+                format!("{what}, one of {}, now {}", all.join(" "), quoted(now))
+            }
+            Takes::Flag { now } => format!("{what}, true or false, now {now}"),
+            Takes::Rows { columns, now } => {
+                let row = |cells: Vec<String>| {
+                    let pairs = columns.iter().zip(cells);
+                    let pairs = pairs.map(|(column, cell)| format!("\"{}\":{cell}", column.name));
+                    format!("{{{}}}", pairs.collect::<Vec<_>>().join(","))
+                };
+                let kind = |one: &Column| if one.is_number { "NUMBER" } else { "TEXT" }.to_string();
+                let kinds = row(columns.iter().map(kind).collect());
+                let now: Vec<String> = now
+                    .iter()
+                    .map(|cells| row(cells.iter().map(Cell::to_json).collect()))
+                    .collect();
+                format!("{what}, rows [{kinds}], now [{}]", now.join(","))
+            }
+        }
+    }
+
+    fn schema(&self) -> String {
+        match self {
+            Takes::Number { .. } => schema::plain("number"),
+            Takes::Text { .. } => schema::text(most::TEXT),
+            Takes::OneOf { all, .. } => {
+                let all: Vec<String> = all.iter().map(|one| quoted(one)).collect();
+                format!(r#"{{"enum":[{}]}}"#, all.join(","))
+            }
+            Takes::Flag { .. } => schema::plain("boolean"),
+            Takes::Rows { columns, .. } => {
+                let kind = |column: &Column| match column.is_number {
+                    true => schema::plain("number"),
+                    false => schema::text(most::TEXT),
+                };
+                let columns = columns.iter().map(|one| (&*one.name, true, kind(one)));
+                let row = schema::object(columns);
+                let most = most::ROWS;
+                format!(r#"{{"type":"array","items":{row},"maxItems":{most}}}"#)
+            }
+        }
+    }
+}
+
+impl Cell {
+    fn to_json(&self) -> String {
+        match self {
+            Cell::Number(number) => number.to_string(),
+            Cell::Text(text) => quoted(text),
+        }
+    }
+}
+
+pub(crate) fn quoted(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_default()
+}
+
+/// What a model chose.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    /// `None` if nothing fits.
+    pub view: Option<String>,
+    pub(crate) values: Vec<(String, Json)>,
+}
+
+impl Choice {
+    /// Reads the answer of a model. The description of a view is no choice.
+    pub fn read(text: &str) -> Option<Choice> {
+        let start = text.find('{')?;
+        let end = text.rfind('}')?;
+        let Ok(Json::Object(parts)) = serde_json::from_str(text.get(start..=end)?) else {
+            return None;
+        };
+        let mut view = None;
+        let mut values = Vec::new();
+        for (name, json) in parts {
+            match (&*name, json) {
+                ("view", Json::Text(id)) => view = Some(id),
+                ("values", Json::Object(all)) => values = all,
+                _ => {}
+            }
+        }
+        let view = Some(view?).filter(|id| id != NONE);
+        Some(Choice { view, values })
+    }
+}

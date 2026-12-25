@@ -17,6 +17,48 @@ pub enum Json {
     Object(Vec<(String, Json)>),
 }
 
+impl Json {
+    pub fn get(&self, name: &str) -> Option<&Json> {
+        match self {
+            Json::Object(all) => all.iter().find(|(key, _)| key == name).map(|(_, one)| one),
+            _ => None,
+        }
+    }
+
+    pub fn get_mut(&mut self, name: &str) -> Option<&mut Json> {
+        match self {
+            Json::Object(all) => {
+                let mut all = all.iter_mut();
+                all.find(|(key, _)| key == name).map(|(_, one)| one)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn is_text(&self, name: &str, text: &str) -> bool {
+        matches!(self.get(name), Some(Json::Text(one)) if one.trim() == text)
+    }
+
+    pub fn number(&self, name: &str) -> Option<f64> {
+        match self.get(name) {
+            Some(Json::Number(number)) => Some(*number),
+            _ => None,
+        }
+    }
+
+    /// Visits this object and all inside of it.
+    pub fn walk(&self, visit: &mut dyn FnMut(&Json)) {
+        match self {
+            Json::Object(all) => {
+                visit(self);
+                all.iter().for_each(|(_, one)| one.walk(visit));
+            }
+            Json::Array(all) => all.iter().for_each(|one| one.walk(visit)),
+            _ => {}
+        }
+    }
+}
+
 struct Reader;
 
 impl<'de> Visitor<'de> for Reader {

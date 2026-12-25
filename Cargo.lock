@@ -432,6 +432,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-catalog"
+version = "0.2.0"
+dependencies = [
+ "evolos-elements",
+ "evolos-made",
+ "evolos-views",
+ "libm",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "evolos-cell"
 version = "0.2.0"
 dependencies = [

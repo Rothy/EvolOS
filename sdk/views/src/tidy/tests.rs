@@ -64,6 +64,7 @@ fn a_field_with_a_use_stays() {
         // Something reads or changes them.
         &format!(r#"{{"choice":"x","label":"X","options":["1"]}},{{"note":"{{x}}"}},{shown}"#),
         &format!(r#"{{"input":"x","label":"X"}},{{"note":"n","if":"x"}},{shown}"#),
+        &format!(r#"{{"input":"x","label":"X"}},{{"note":"{{number('x') + 1}}"}},{shown}"#),
         &format!(r#"{{"counter":"x","label":"X","do":"a = 0"}},{shown}"#),
         &format!(r#"{{"counter":"x","label":"X"}},{{"button":"B","do":"x = 0"}},{shown}"#),
         &format!(r#"{{"counter":"x","label":"X"}},{{"button":"B","do":"a = a + x"}},{shown}"#),
@@ -188,6 +189,8 @@ fn a_condition_with_a_meaning_stays() {
         r#"{"input":"word","label":"W","if":"a == 1 && word != 'x'"}"#,
         r#"{"number":"a","label":"A","if":"a != b"}"#,
         r#"{"number":"a","label":"A","if":"a < now"}"#,
+        // Without the condition, nobody could enter anything.
+        r#"{"number":"a","label":"A","if":"a > 9","do":"a = 9"}"#,
         // Once is enough for these.
         r#"{"choice":"word","label":"W","options":["x","y"],"if":"word == ''"}"#,
         r#"{"checkbox":"on","label":"O","if":"!on"}"#,

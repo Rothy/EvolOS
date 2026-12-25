@@ -646,6 +646,16 @@ impl<'a> Reader<'a> {
         if calculation.function == Function::Random && !self.place.is_action {
             return Err("`random` only works in \"do\" and in \"every second\"".into());
         }
+        // `number('name')` is meant as the value with this name.
+        if calculation.function == Function::Number
+            && self.sees_after(1, ")")
+            && let Some(Token::Text(quoted)) = self.tokens.get(self.at)
+            && let Ok(Found::Value(at)) = self.names.find(quoted, None)
+        {
+            self.at += 2;
+            let value = Expression::Value(at);
+            return Ok(Expression::Call(Function::Number, vec![value]));
+        }
         let mut arguments = Vec::new();
         while !self.sees(")") && (arguments.is_empty() || self.takes(",")) {
             arguments.push(self.expression()?);

@@ -219,6 +219,13 @@ impl<'a> Reader<'a> {
         let (Some(condition), Some(own)) = (&element.condition, edited(&element.what)) else {
             return false;
         };
+        let mut corrects_itself = false;
+        each(statements(&element.what), &mut |one| {
+            corrects_itself |= matches!(one, Statement::Set(target, _) if name_of(*target) == own);
+        });
+        if corrects_itself {
+            return false;
+        }
         // Items inside of a sum are part of their list.
         let is_own_item = matches!(own, Name::Item(_));
         if is_about_item(condition) != is_own_item {
@@ -494,10 +501,14 @@ fn edited(what: &What) -> Option<Name> {
     if let What::Entries { list, .. } = what {
         return Some(Name::Value(*list));
     }
-    Some(match entry(what)?.target {
+    entry(what).map(|field| name_of(field.target))
+}
+
+fn name_of(target: Target) -> Name {
+    match target {
         Target::Value(at) => Name::Value(at),
         Target::Item(field) => Name::Item(field),
-    })
+    }
 }
 
 fn entry(what: &What) -> Option<&Entry> {

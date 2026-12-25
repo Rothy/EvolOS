@@ -366,6 +366,8 @@ impl Setup {
                 self.layout = layout;
                 self.effects.extend(self.settings.keyboard(layout));
             }
+            Call::SetTimeZone(Some(zone)) => self.set_zone(zone),
+            Call::CheckNetwork => self.check_network(),
             Call::SetAddress(addressing) => {
                 self.use_addressing(addressing);
                 self.effects.extend(self.settings.address(addressing));
@@ -373,9 +375,11 @@ impl Setup {
             Call::FindModels(computer) if self.models.is_connected => {
                 self.effects.extend(self.models.find(computer));
             }
-            Call::FindModels(_)
+            Call::SetTimeZone(None)
+            | Call::FindModels(_)
             | Call::OpenSettings
             | Call::ShowHardware
+            | Call::MakeTool
             | Call::Restart
             | Call::ShutDown => {}
         }

@@ -409,6 +409,11 @@ pub enum ModelRequest {
         chat: u32,
         text: String,
     },
+    /// Comes before the next question of the user, who wants an answer in words
+    /// and no action.
+    Words {
+        chat: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

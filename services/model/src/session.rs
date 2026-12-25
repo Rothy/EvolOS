@@ -28,6 +28,7 @@ enum Work {
     Reading {
         tokens: Vec<u32>,
         done: usize,
+        then: Then,
     },
     Writing {
         /// The start of a letter whose rest comes with the next token.
@@ -36,6 +37,13 @@ enum Work {
         limit: u32,
         began: Duration,
     },
+}
+
+/// What comes after reading.
+enum Then {
+    Write,
+    /// If it is no order, it reads this and answers in words.
+    ActOrRead(Vec<u32>),
 }
 
 /// The description of a view does not stay in the conversation. It would fill
@@ -76,6 +84,7 @@ pub struct Session<E> {
     /// The ready-made views to choose from, as text.
     form: String,
     wants_view: bool,
+    wants_words: bool,
     view: Option<View>,
     choosing: Option<Choosing>,
     work: Work,
@@ -93,6 +102,7 @@ impl<E: Engine> Session<E> {
             facts: String::new(),
             form: String::new(),
             wants_view: false,
+            wants_words: false,
             view: None,
             choosing: None,
             work: Work::Waiting,
@@ -132,6 +142,8 @@ impl<E: Engine> Session<E> {
         self.facts.clear();
         self.form.clear();
         self.wants_view = false;
+        self.wants_words = false;
+        self.engine.turn_to_conversation();
         self.leave_view();
         self.work = Work::Waiting;
         self.events.clear();
@@ -172,6 +184,11 @@ impl<E: Engine> Session<E> {
                     self.wants_view = true;
                 }
             }
+            ModelRequest::Words { chat } => {
+                if chat == self.chat && !self.is_busy() {
+                    self.wants_words = true;
+                }
+            }
             ModelRequest::Facts { chat, text } => {
                 if chat == self.chat
                     && !self.is_busy()
@@ -206,11 +223,12 @@ impl<E: Engine> Session<E> {
     fn ask(&mut self, question: String) {
         let facts = mem::take(&mut self.facts);
         let is_view = mem::take(&mut self.wants_view);
+        let in_words = mem::take(&mut self.wants_words);
         let offers = Offers::read(&mem::take(&mut self.form));
         let wish = [&*facts, &question].concat();
         self.messages.push(Message {
             user: true,
-            text: question,
+            text: question.clone(),
             end: End::Finished,
             is_view: false,
         });
@@ -225,7 +243,14 @@ impl<E: Engine> Session<E> {
                 let tokens = self.engine.question(&wish);
                 if self.has_room(&tokens, SHORTEST_ANSWER) {
                     self.view = None;
-                    self.read(tokens, 0);
+                    let order = match in_words {
+                        true => None,
+                        false => self.engine.turn_to_orders(&question),
+                    };
+                    match order {
+                        Some(order) => self.read(order, 0, Then::ActOrRead(tokens)),
+                        None => self.read(tokens, 0, Then::Write),
+                    }
                 }
             }
             None => self.write_view(INSTRUCTIONS, &wish, Box::new(Guide::new())),
@@ -255,7 +280,7 @@ impl<E: Engine> Session<E> {
         let tokens = self.engine.question(&[instructions, wish].concat());
         if self.has_room(&tokens, SHORTEST_VIEW) {
             let done = self.begin_view(&tokens, rules);
-            self.read(tokens, done);
+            self.read(tokens, done, Then::Write);
         }
     }
 
@@ -267,8 +292,8 @@ impl<E: Engine> Session<E> {
         has_room
     }
 
-    fn read(&mut self, tokens: Vec<u32>, done: usize) {
-        self.work = Work::Reading { tokens, done };
+    fn read(&mut self, tokens: Vec<u32>, done: usize, then: Then) {
+        self.work = Work::Reading { tokens, done, then };
         self.tell_reading();
     }
 
@@ -335,7 +360,7 @@ impl<E: Engine> Session<E> {
     }
 
     fn tell_reading(&mut self) {
-        if let Work::Reading { tokens, done } = &self.work {
+        if let Work::Reading { tokens, done, .. } = &self.work {
             self.events.push(ModelEvent::Reading {
                 chat: self.chat,
                 done: *done as u32,
@@ -344,11 +369,17 @@ impl<E: Engine> Session<E> {
         }
     }
 
+    /// Uses the time while nobody asks. Returns whether there was something to
+    /// do.
+    pub fn prepare(&mut self) -> bool {
+        !self.is_busy() && self.engine.prepare()
+    }
+
     /// Reads some tokens or writes one.
     pub fn step(&mut self) {
         match &mut self.work {
             Work::Waiting => {}
-            Work::Reading { tokens, done } => {
+            Work::Reading { tokens, done, then } => {
                 let end = tokens.len().min(*done + BATCH);
                 self.engine.read(&tokens[*done..end]);
                 if let Some(view) = &mut self.view {
@@ -358,9 +389,18 @@ impl<E: Engine> Session<E> {
                 if end < tokens.len() {
                     self.tell_reading();
                 } else {
+                    let mut acts = false;
+                    if let Then::ActOrRead(words) = mem::replace(then, Then::Write) {
+                        acts = self.engine.acts();
+                        if !acts {
+                            self.engine.turn_to_conversation();
+                            return self.read(words, 0, Then::Write);
+                        }
+                    }
                     let room = self.engine.room();
                     let limit = match &self.view {
                         Some(_) => room.min(LONGEST_VIEW),
+                        None if acts => room,
                         None => (room / 2).clamp(SHORTEST_ANSWER, LONGEST_ANSWER),
                     };
                     self.work = Work::Writing {
@@ -420,6 +460,7 @@ impl<E: Engine> Session<E> {
             },
             _ => Speed::default(),
         };
+        self.engine.turn_to_conversation();
         self.leave_view();
         if let Some(answer) = self.messages.last_mut() {
             answer.end = end;
@@ -446,6 +487,10 @@ mod tests {
         size: usize,
         used: usize,
         read: usize,
+        /// Whether everything or nothing is an order, if it knows any.
+        acts: Option<bool>,
+        /// How much of the conversation is used, while it is at the orders.
+        conversation: Option<usize>,
         answer: VecDeque<&'static [u8]>,
     }
 
@@ -466,6 +511,26 @@ mod tests {
             assert!((1..=BATCH).contains(&tokens.len()) && tokens.len() <= self.room());
             self.used += tokens.len();
             self.read += tokens.len();
+        }
+
+        fn turn_to_orders(&mut self, text: &str) -> Option<Vec<u32>> {
+            self.acts?;
+            assert_eq!(self.conversation.replace(self.used), None);
+            self.used = 0;
+            Some(self.question(text))
+        }
+
+        fn turn_to_conversation(&mut self) {
+            self.used = self.conversation.take().unwrap_or(self.used);
+        }
+
+        fn acts(&mut self) -> bool {
+            self.conversation.is_some() && self.acts == Some(true)
+        }
+
+        fn prepare(&mut self) -> bool {
+            assert_eq!(self.conversation, None);
+            false
         }
 
         fn write(&mut self) -> Option<&[u8]> {
@@ -505,6 +570,8 @@ mod tests {
             size: ROOM,
             used: 0,
             read: 0,
+            acts: None,
+            conversation: None,
             answer: answer.iter().copied().collect(),
         };
         let mut session = Session::new(engine, || Duration::ZERO);
@@ -584,6 +651,54 @@ mod tests {
         assert_eq!(session.engine.room(), ROOM - 1 - 8 - 1);
         let texts: Vec<&str> = session.messages.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, ["x", "", "x", "", "x", ""]);
+    }
+
+    #[test]
+    fn an_order_is_understood_without_the_conversation() {
+        for (question, acts, in_words, read, used) in [
+            ("do it", Some(true), false, 5, 0),
+            ("what?", Some(false), false, 5 + 12, 12 + 2),
+            ("do it", Some(true), true, 12, 12 + 2),
+            ("do it", None, false, 12, 12 + 2),
+        ] {
+            let mut session = session(&[b"one", b"two"]);
+            session.engine.acts = acts;
+            session.request(ModelRequest::Facts {
+                chat: 0,
+                text: "facts: ".into(),
+            });
+            if in_words {
+                session.request(ModelRequest::Words { chat: 0 });
+            }
+            say(&mut session, question);
+            let events = work(&mut session);
+            assert_eq!((&*text(&events), end(&events).0), ("onetwo", End::Finished));
+            let engine = &session.engine;
+            assert_eq!((engine.read, engine.used), (read, used), "{question}");
+            assert!(!session.wants_words);
+        }
+    }
+
+    #[test]
+    fn an_order_can_be_stopped_at_any_time() {
+        for (steps, acts) in [(0, true), (1, true), (2, true), (1, false), (2, false)] {
+            for is_lost in [false, true] {
+                let mut session = session(&[b"one", b"two", b"three"]);
+                session.engine.acts = Some(acts);
+                say(&mut session, "do it");
+                (0..steps).for_each(|_| session.step());
+                if is_lost {
+                    session.disconnected();
+                } else {
+                    session.request(ModelRequest::Stop);
+                }
+                assert_eq!(session.engine.conversation, None);
+                assert_eq!(session.engine.used, if acts || steps < 2 { 0 } else { 5 });
+                assert!(!session.prepare());
+                say(&mut session, "do it");
+                assert_eq!(end(&work(&mut session)).0, End::Finished);
+            }
+        }
     }
 
     #[test]

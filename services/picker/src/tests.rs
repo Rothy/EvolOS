@@ -258,6 +258,22 @@ fn next_by(events: &[ModelEvent]) -> Option<RemoteModel> {
 }
 
 #[test]
+fn a_question_for_words_is_only_one() {
+    let mut world = World::new();
+    let words = |chat| ModelRequest::Words { chat };
+    world.give(Input::Chat(words(1)));
+    world.say(0, "Hi");
+    assert_eq!(world.local(), [say(0, "Hi")], "another conversation");
+    world.give(Input::Local(done(0, End::Finished, 90)));
+    world.give(Input::Chat(words(0)));
+    world.say(0, "Hi");
+    assert_eq!(world.local(), [words(0), say(0, "Hi")]);
+    world.give(Input::Local(done(0, End::Finished, 90)));
+    world.say(0, "Hi");
+    assert_eq!(world.local(), [say(0, "Hi")]);
+}
+
+#[test]
 fn without_a_choice_everything_stays_on_this_pc() {
     let mut world = World::new();
     world.give(Input::Chat(facts(0, "It is noon. ")));
@@ -1283,7 +1299,7 @@ fn any_message_at_any_time_is_fine() {
         for _ in 0..200 {
             let chat = next(2);
             let id = next(12);
-            let input = match next(28) {
+            let input = match next(29) {
                 0 => Input::ChatConnected,
                 1 => Input::ChatLost,
                 2 | 3 => {
@@ -1318,6 +1334,7 @@ fn any_message_at_any_time_is_fine() {
                 24 => Input::Network(ConnectionEvent::Closed { id }),
                 25 => Input::Chat(ModelRequest::View { chat }),
                 26 => Input::Chat(form(chat, OFFERS)),
+                27 => Input::Chat(ModelRequest::Words { chat }),
                 _ => {
                     world.now += Duration::from_secs(next(100).into());
                     Input::Nothing

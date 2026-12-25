@@ -12,20 +12,15 @@ mod about;
 mod computer;
 mod wish;
 
-pub use about::ABOUT;
+pub use about::{about, about_orders, about_talking};
 pub use computer::RemoteComputer;
 pub use wish::is_wish_for_view;
 
-use alloc::{
-    collections::BTreeMap,
-    format,
-    string::{String, ToString},
-    vec::Vec,
-};
+use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use core::net::Ipv4Addr;
 use evolos_protocol::{Address, Addressing};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use evolos_zones::{Zone, named};
+use serde::{Deserialize, Deserializer, de::Error};
 
 /// What nearly every home network uses.
 pub const USUAL_PREFIX: u8 = 24;
@@ -35,10 +30,6 @@ pub struct Action {
     pub name: &'static str,
     pub description: &'static str,
     pub parameters: &'static [Parameter],
-    /// A question without all words of one of these is not about this action.
-    topics: &'static [&'static [&'static str]],
-    /// Whether it has to be an order. "My friend had to restart" is none.
-    only_orders: bool,
 }
 
 #[derive(Debug)]
@@ -56,13 +47,13 @@ pub enum Kind {
     Ip,
     /// Another computer, such as 192.168.1.30 or 192.168.1.30:11434.
     Computer,
+    Text,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Choice {
     pub value: &'static str,
-    /// Without one of these words, the user did not choose it. Models make
-    /// choices up.
+    /// Who writes one of these names this choice. Models make choices up.
     words: &'static [&'static str],
 }
 
@@ -70,116 +61,36 @@ const LAYOUTS: &[Choice] = &[
     Choice {
         value: "us",
         words: &[
-            "us",
-            "u.s",
-            "usa",
-            "american",
-            "english",
-            "qwerty",
-            "englisch",
-            "englische",
-            "amerikanisch",
+            "us", "u.s", "usa", "american", "english", "qwerty", "englisch", "amerikan",
         ],
     },
     Choice {
         value: "german",
-        words: &[
-            "german", "germany", "umlaut", "umlauts", "qwertz", "deutsch", "deutsche", "umlaute",
-        ],
+        words: &["german", "umlaut", "qwertz", "deutsch", "ä", "ö", "ü", "ß"],
     },
 ];
 
-/// Whoever needs the German layout may also ask for it in German.
-const KEYBOARD: &[&str] = &["keyboard", "kezboard", "layout", "tastatur"];
-
-/// How many words apart is still close.
-const CLOSE: usize = 3;
-
-/// Close to the keyboard, one of these means the layout that is not in use.
-/// "I have to change the batteries of my keyboard" does not.
-const CHANGE: &[&str] = &[
-    "change",
-    "switch",
-    "toggle",
-    "swap",
-    "swapped",
-    "wrong",
-    "other",
-    "different",
-    "fix",
-    "instead",
-    "ändern",
-    "ändere",
-    "wechseln",
-    "wechsle",
-    "umstellen",
-    "andere",
-    "falsch",
-    "falsche",
-    "vertauscht",
-];
-
-const NETWORK: &[&[&str]] = &[
-    &["network"],
-    &["internet"],
-    &["connection"],
-    &["address"],
-    &["ip"],
-    &["dhcp"],
-    &["router"],
-    &["gateway"],
-    &["dns"],
-];
-
-const HARDWARE: &[&[&str]] = &[
-    &["show", "hardware"],
-    &["list", "hardware"],
-    &["check", "hardware"],
-    &["scan", "hardware"],
-    &["see", "hardware"],
-    &["my", "hardware"],
-    &["show", "devices"],
-    &["list", "devices"],
-    &["show", "drivers"],
-    &["list", "drivers"],
-    &["missing", "driver"],
-    &["missing", "drivers"],
-];
-
-const SETTINGS: &[&[&str]] = &[
-    &["settings"],
-    &["open", "setup"],
-    &["show", "setup"],
-    &["time", "zone"],
-    &["timezone"],
-];
-
-pub static ACTIONS: [Action; 8] = [
+pub static ACTIONS: [Action; 11] = [
     Action {
         name: "set_keyboard",
-        description: "Switches the layout of the keyboard",
+        description: "Switches the keyboard layout of this computer, also if letters are mixed up \
+                      or missing",
         parameters: &[Parameter {
             name: "layout",
             description: "german has umlauts, and Y and Z the other way round",
             kind: Kind::Choice(LAYOUTS),
             required: true,
         }],
-        topics: &[
-            &["keyboard"],
-            &["keyboards"],
-            // On a German keyboard with the US layout, the Y key writes a Z.
-            &["kezboard"],
-            &["layout"],
-            &["qwerty"],
-            &["qwertz"],
-            &["key"],
-            &["keys"],
-            &["typing"],
-            &["umlaut"],
-            &["umlauts"],
-            &["tastatur"],
-        ],
-        only_orders: false,
+    },
+    Action {
+        name: "set_time_zone",
+        description: "Sets the time zone of this computer",
+        parameters: &[Parameter {
+            name: "city",
+            description: "A large city in the time zone, such as Berlin",
+            kind: Kind::Text,
+            required: true,
+        }],
     },
     Action {
         name: "set_address",
@@ -187,7 +98,7 @@ pub static ACTIONS: [Action; 8] = [
         parameters: &[
             Parameter {
                 name: "address",
-                description: "The new IP address of this computer",
+                description: "The new IP address",
                 kind: Kind::Ip,
                 required: true,
             },
@@ -204,103 +115,91 @@ pub static ACTIONS: [Action; 8] = [
                 required: false,
             },
         ],
-        topics: NETWORK,
-        only_orders: false,
     },
     Action {
         name: "use_automatic_address",
         description: "Lets the network assign the address of this computer with DHCP",
         parameters: &[],
-        topics: NETWORK,
-        only_orders: false,
+    },
+    Action {
+        name: "check_network",
+        description: "Tests the connection of this computer to the network and the internet, also \
+                      if it does not work",
+        parameters: &[],
     },
     Action {
         name: "find_models",
-        description: "Looks for AI models on other computers in the network",
+        description: "Looks for AI models on other computers in the network, such as Ollama, and \
+                      uses them",
         parameters: &[Parameter {
             name: "computer",
             description: "The IP address of the computer, if the user names one",
             kind: Kind::Computer,
             required: false,
         }],
-        topics: &[
-            &["find", "models"],
-            &["find", "model"],
-            &["search", "models"],
-            &["scan", "models"],
-            &["look", "models"],
-            &["other", "models"],
-            &["connect", "model"],
-            &["ollama"],
-        ],
-        only_orders: false,
     },
     Action {
         name: "open_settings",
-        description: "Opens the settings: keyboard, time zone, language model, network and power",
+        description: "Opens the settings of this computer",
         parameters: &[],
-        topics: SETTINGS,
-        only_orders: false,
     },
     Action {
         name: "show_hardware",
-        description: "Shows the devices of this computer and which drivers are missing",
+        description: "Shows the devices of this computer and their drivers",
         parameters: &[],
-        topics: HARDWARE,
-        only_orders: false,
+    },
+    Action {
+        name: "make_tool",
+        description: "Makes a small tool on the screen that the user can use and click, such as a \
+                      checklist, a timer or a calculator. Not for texts",
+        parameters: &[Parameter {
+            name: "what",
+            description: "What the tool is for",
+            kind: Kind::Text,
+            required: true,
+        }],
     },
     Action {
         name: "restart",
         description: "Restarts this computer",
         parameters: &[],
-        topics: &[&["restart"], &["reboot"]],
-        only_orders: true,
     },
     Action {
         name: "shut_down",
-        description: "Turns this computer off",
+        description: "Shuts this computer down and turns it off",
         parameters: &[],
-        topics: &[
-            &["shut", "down"],
-            &["shutdown"],
-            &["turn", "off"],
-            &["switch", "off"],
-            &["power", "off"],
-            &["power", "down"],
-        ],
-        only_orders: true,
     },
 ];
 
 impl Action {
-    /// As in the answer to `tools/list` of MCP.
-    pub fn describe(&self) -> Value {
-        let schema = |parameter: &Parameter| {
-            let mut schema = json!({ "type": "string", "description": parameter.description });
-            if let Kind::Choice(choices) = parameter.kind {
-                let values: Vec<&str> = choices.iter().map(|choice| choice.value).collect();
-                schema["enum"] = json!(values);
+    /// In JSON, as a model reads it. The keys are in the order it learned.
+    fn describe(&self) -> String {
+        let properties: Vec<String> = self.parameters.iter().map(Parameter::describe).collect();
+        let required = self.parameters.iter().filter(|one| one.required);
+        let required: Vec<String> = required.map(|one| format!("\"{}\"", one.name)).collect();
+        format!(
+            r#"{{"type": "function", "function": {{"name": "{}", "description": "{}", "parameters": {{"type": "object", "properties": {{{}}}, "required": [{}]}}}}}}"#,
+            self.name,
+            self.description,
+            properties.join(", "),
+            required.join(", "),
+        )
+    }
+}
+
+impl Parameter {
+    fn describe(&self) -> String {
+        let choices = match self.kind {
+            Kind::Choice(choices) => {
+                let values = choices.iter().map(|one| format!("\"{}\"", one.value));
+                format!(", \"enum\": [{}]", values.collect::<Vec<_>>().join(", "))
             }
-            schema
+            _ => String::new(),
         };
-        let parameters = self.parameters.iter();
-        let properties: serde_json::Map<String, Value> = parameters
-            .clone()
-            .map(|parameter| (parameter.name.to_string(), schema(parameter)))
-            .collect();
-        let required: Vec<&str> = parameters
-            .filter(|parameter| parameter.required)
-            .map(|parameter| parameter.name)
-            .collect();
-        json!({
-            "name": self.name,
-            "description": self.description,
-            "inputSchema": {
-                "type": "object",
-                "properties": properties,
-                "required": required,
-            },
-        })
+        format!(
+            r#""{}": {{"type": "string", "description": "{}"{choices}}}"#,
+            self.name, self.description
+        )
     }
 }
 
@@ -338,29 +237,6 @@ const QUESTIONS: &[&str] = &[
     "i wonder",
 ];
 
-/// Starts of orders for the actions that need one.
-const ORDERS: &[&str] = &[
-    "restart",
-    "reboot",
-    "shut",
-    "shutdown",
-    "turn",
-    "switch",
-    "power",
-    "do",
-    "can you",
-    "could you",
-    "would you",
-    "will you",
-    "you can",
-    "you should",
-    "i want",
-    "i need",
-    "i would like",
-    "id like",
-    "lets",
-];
-
 const FILLERS: &[&str] = &[
     "please", "ok", "okay", "now", "and", "then", "just", "so", "hey",
 ];
@@ -390,78 +266,15 @@ fn words(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn only_asks(question: &str) -> bool {
-    parts(question, |letter| matches!(letter, '?' | '!' | '\n'))
-        .all(|sentence| starts_with_one_of(&sentence, QUESTIONS))
-}
-
-/// The actions a question may be about. None if it only wants to know
-/// something, because small models also act then.
-pub fn meant(question: &str) -> Vec<&'static Action> {
-    if only_asks(question) {
-        return Vec::new();
-    }
-    let all = words(question);
-    let orders: Vec<Vec<String>> = parts(question, |letter| {
-        matches!(letter, '?' | '!' | '\n' | ',' | ';' | ':')
-    })
-    .map(|mut words| {
-        let is_filler = |word: &String| FILLERS.contains(&word.as_str());
-        let start = words.iter().take_while(|word| is_filler(word)).count();
-        words.split_off(start)
-    })
-    .filter(|words| starts_with_one_of(words, ORDERS))
-    .collect();
-    ACTIONS
-        .iter()
-        .filter(|action| {
-            if action.only_orders {
-                orders.iter().any(|words| action.is_topic_of(words))
-            } else {
-                action.is_topic_of(&all)
-                    && (action.has_choices_in(&all)
-                        || action.name == "set_keyboard" && means_other_layout(&all))
-            }
-        })
-        .collect()
-}
-
-impl Action {
-    fn is_topic_of(&self, words: &[String]) -> bool {
-        let has = |word: &&str| words.iter().any(|one| one == word);
-        let takes_ip = self.parameters.iter().any(|one| one.kind == Kind::Ip);
-        takes_ip && words.iter().any(|word| word.parse::<Ipv4Addr>().is_ok())
-            || self.topics.iter().any(|topic| topic.iter().all(has))
-    }
-
-    fn has_choices_in(&self, words: &[String]) -> bool {
-        self.parameters
-            .iter()
-            .all(|parameter| match parameter.kind {
-                Kind::Choice(choices) if parameter.required => {
-                    choices.iter().any(|choice| choice.is_in(words))
-                }
-                _ => true,
-            })
-    }
-}
-
 impl Choice {
+    /// A longer word may have an ending, such as "deutsches".
     fn is_in(&self, words: &[String]) -> bool {
-        words.iter().any(|word| self.words.contains(&word.as_str()))
+        let is_one = |word: &String, one: &str| {
+            word == one || one.chars().count() > 4 && word.starts_with(one)
+        };
+        let mut all = self.words.iter();
+        all.any(|one| words.iter().any(|word| is_one(word, one)))
     }
-}
-
-/// Explains to a model how to ask for these actions.
-pub fn instructions(actions: &[&Action]) -> String {
-    let mut text = String::from("You can do this on this computer:\n");
-    for action in actions {
-        text += &format!("{}\n", action.describe());
-    }
-    text += "If I ask you to do one of these, do not explain. Answer only with the call, like \
-             this: {\"name\": NAME, \"arguments\": {PARAMETER: VALUE}}\n\
-             Use only values from my question. If I only ask something, answer in words.\n";
-    text
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -484,35 +297,35 @@ impl Layout {
         LAYOUTS[self as usize].value
     }
 
-    /// Whether a question names this layout, or wants another one than the
-    /// `current` without a name.
-    pub fn is_meant_in(self, question: &str, current: Self) -> bool {
+    /// The layout that the user wants, if a model chose this one. Without a
+    /// name in the question, it is the one that is not in use. Who names only
+    /// the one in use may want to get rid of it, so then the model decides.
+    pub fn as_meant_in(self, question: &str, current: Self) -> Self {
         let words = words(question);
-        if LAYOUTS.iter().any(|layout| layout.is_in(&words)) {
-            LAYOUTS[self as usize].is_in(&words)
-        } else {
-            self != current && means_other_layout(&words)
+        let is_named = |layout: Self| LAYOUTS[layout as usize].is_in(&words);
+        match (is_named(self), is_named(self.other())) {
+            (true, _) => self,
+            (false, true) if self == current => self.other(),
+            (false, true) if self.other() == current => self,
+            (false, true) => self.other(),
+            (false, false) => current.other(),
         }
     }
-}
-
-fn means_other_layout(words: &[String]) -> bool {
-    let places = |list: &'static [&str]| {
-        let all = words.iter().enumerate();
-        all.filter(|(_, word)| list.contains(&word.as_str()))
-            .map(|(place, _)| place)
-    };
-    places(KEYBOARD).any(|one| places(CHANGE).any(|other| one.abs_diff(other) <= CLOSE))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Call {
     SetKeyboard(Layout),
+    /// Without one, the user chooses it from the list.
+    SetTimeZone(Option<&'static Zone>),
     SetAddress(Addressing),
+    CheckNetwork,
     /// In the whole network, or on this computer.
     FindModels(Option<RemoteComputer>),
     OpenSettings,
     ShowHardware,
+    /// A view for what the user wrote.
+    MakeTool,
     Restart,
     ShutDown,
 }
@@ -531,11 +344,14 @@ impl Call {
     pub fn name(&self) -> &'static str {
         match self {
             Call::SetKeyboard(_) => "set_keyboard",
+            Call::SetTimeZone(_) => "set_time_zone",
             Call::SetAddress(Addressing::Automatic) => "use_automatic_address",
             Call::SetAddress(_) => "set_address",
+            Call::CheckNetwork => "check_network",
             Call::FindModels(_) => "find_models",
             Call::OpenSettings => "open_settings",
             Call::ShowHardware => "show_hardware",
+            Call::MakeTool => "make_tool",
             Call::Restart => "restart",
             Call::ShutDown => "shut_down",
         }
@@ -543,8 +359,15 @@ impl Call {
 
     pub fn consent(&self) -> Consent {
         match self {
-            Call::SetKeyboard(_) | Call::OpenSettings | Call::ShowHardware => Consent::Never,
-            Call::SetAddress(Addressing::Automatic) | Call::FindModels(_) => Consent::ForOthers,
+            Call::SetTimeZone(None)
+            | Call::CheckNetwork
+            | Call::OpenSettings
+            | Call::ShowHardware
+            | Call::MakeTool => Consent::Never,
+            Call::SetKeyboard(_)
+            | Call::SetTimeZone(Some(_))
+            | Call::SetAddress(Addressing::Automatic)
+            | Call::FindModels(_) => Consent::ForOthers,
             Call::SetAddress(_) | Call::Restart | Call::ShutDown => Consent::Always,
         }
     }
@@ -558,21 +381,57 @@ pub enum Answer {
     Unusable,
 }
 
-/// Reads the answer of a model. Only an answer that is nothing but one call
-/// counts, so that an example inside a text does nothing.
+/// How models mark a call that they learned to make.
+pub const MARK: &str = "<tool_call>";
+pub const END_MARK: &str = "</tool_call>";
+
+/// How a call without a mark begins, without spaces.
+const START: &str = "{\"name\":\"";
+
+/// Reads the answer of a model. It has to begin with a call, so that an
+/// example inside a text does nothing. After a marked call, nothing counts.
 pub fn read(answer: &str) -> Answer {
-    if !may_be_call(answer) {
-        return Answer::Words;
-    }
-    match serde_json::from_str::<Written>(unwrapped(answer)) {
-        Ok(written) => written.call().map_or(Answer::Unusable, Answer::Call),
-        Err(_) => Answer::Unusable,
-    }
+    let text = unwrapped(answer);
+    let written = match text.strip_prefix(MARK) {
+        Some(marked) => match marked.split_once(END_MARK) {
+            // Small models sometimes write only the name.
+            Some((call, _)) => Some(Written::read(call).unwrap_or_else(|| Written {
+                name: call.trim().into(),
+                arguments: BTreeMap::new(),
+            })),
+            None => Written::read(marked),
+        },
+        None if names_action(text) => Written::read(text),
+        None => return Answer::Words,
+    };
+    let call = written.and_then(|written| written.call());
+    call.map_or(Answer::Unusable, Answer::Call)
+}
+
+/// JSON that somebody wanted to read does not name an action.
+fn names_action(text: &str) -> bool {
+    let start = compact(text);
+    let name = start
+        .strip_prefix(START)
+        .and_then(|rest| rest.split_once('"'));
+    name.is_some_and(|(name, _)| ACTIONS.iter().any(|action| action.name == name))
 }
 
 /// Whether an answer that is still being written looks like a call so far.
 pub fn may_be_call(start: &str) -> bool {
-    unwrapped(start).starts_with('{')
+    let (text, short) = (unwrapped(start), compact(start));
+    let fits = |whole: &str, text: &str| whole.starts_with(text) || text.starts_with(whole);
+    let mut names = ACTIONS.iter().map(|action| action.name);
+    !text.is_empty()
+        && (fits(MARK, text) || names.any(|name| fits(&format!("{START}{name}\""), &short)))
+}
+
+/// The start of a text without spaces, long enough for every name.
+fn compact(text: &str) -> String {
+    let letters = unwrapped(text)
+        .chars()
+        .filter(|letter| !letter.is_whitespace());
+    letters.take(64).collect()
 }
 
 /// Models like to put a call into a block of code.
@@ -584,11 +443,31 @@ fn unwrapped(text: &str) -> &str {
 #[derive(Deserialize)]
 struct Written {
     name: String,
-    #[serde(default, alias = "parameters")]
-    arguments: BTreeMap<String, String>,
+    #[serde(default, alias = "parameters", deserialize_with = "arguments")]
+    arguments: Arguments,
+}
+
+type Arguments = BTreeMap<String, Option<String>>;
+
+/// Many models learned to write the arguments as a text with JSON in it.
+fn arguments<'de, D: Deserializer<'de>>(source: D) -> Result<Arguments, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Either {
+        Object(Arguments),
+        Text(String),
+    }
+    match Either::deserialize(source)? {
+        Either::Object(arguments) => Ok(arguments),
+        Either::Text(text) => serde_json::from_str(&text).map_err(D::Error::custom),
+    }
 }
 
 impl Written {
+    fn read(text: &str) -> Option<Written> {
+        serde_json::from_str(text).ok()
+    }
+
     fn call(&self) -> Option<Call> {
         let action = ACTIONS.iter().find(|action| action.name == self.name)?;
         let is_known = |name: &String| action.parameters.iter().any(|one| one.name == name);
@@ -596,33 +475,44 @@ impl Written {
             return None;
         }
         match action.name {
-            "set_keyboard" => match self.arguments.get("layout")?.to_lowercase().as_str() {
+            "set_keyboard" => match self.argument("layout")?.to_lowercase().as_str() {
                 "us" => Some(Call::SetKeyboard(Layout::Us)),
                 "german" => Some(Call::SetKeyboard(Layout::German)),
                 _ => None,
             },
+            "set_time_zone" => Some(Call::SetTimeZone(self.argument("city").and_then(named))),
             "set_address" => self.address().map(Call::SetAddress),
             "use_automatic_address" => Some(Call::SetAddress(Addressing::Automatic)),
-            "find_models" => match self.arguments.get("computer").map(String::as_str) {
-                None | Some("") => Some(Call::FindModels(None)),
-                Some(text) => Some(Call::FindModels(Some(text.parse().ok()?))),
-            },
+            "check_network" => Some(Call::CheckNetwork),
+            // Without an address, it can be anywhere in the network.
+            "find_models" => {
+                let computer = self.argument("computer");
+                Some(Call::FindModels(
+                    computer.and_then(|text| text.parse().ok()),
+                ))
+            }
             "open_settings" => Some(Call::OpenSettings),
             "show_hardware" => Some(Call::ShowHardware),
+            "make_tool" => Some(Call::MakeTool),
             "restart" => Some(Call::Restart),
             "shut_down" => Some(Call::ShutDown),
             _ => None,
         }
     }
 
+    fn argument(&self, name: &str) -> Option<&str> {
+        let argument = self.arguments.get(name)?.as_deref()?;
+        (!argument.is_empty()).then_some(argument)
+    }
+
     fn address(&self) -> Option<Addressing> {
-        let text = self.arguments.get("address")?;
+        let text = self.argument("address")?;
         let (ip, prefix) = match text.split_once('/') {
             Some((ip, prefix)) => (ip, prefix.parse().ok()?),
-            None => (text.as_str(), USUAL_PREFIX),
+            None => (text, USUAL_PREFIX),
         };
-        let optional = |name: &str| match self.arguments.get(name).map(String::as_str) {
-            None | Some("") => Some(None),
+        let optional = |name: &str| match self.argument(name) {
+            None => Some(None),
             Some(text) => text.parse::<Ipv4Addr>().ok().map(Some),
         };
         let router = optional("router")?;
@@ -662,16 +552,22 @@ mod tests {
                 Answer::Call(Call::SetKeyboard(Layout::German)),
             ),
             (
+                r#"{"city": "Berlin"}"#,
+                Answer::Call(Call::SetTimeZone(named("Europe/Berlin"))),
+            ),
+            (
                 r#"{"address": "192.168.1.50", "router": "192.168.1.1"}"#,
                 fixed(router, router),
             ),
             ("{}", Answer::Call(Call::SetAddress(Addressing::Automatic))),
+            ("{}", Answer::Call(Call::CheckNetwork)),
             (
                 r#"{"computer": "192.168.1.30"}"#,
                 Answer::Call(Call::FindModels(Some("192.168.1.30".parse().unwrap()))),
             ),
             ("{}", Answer::Call(Call::OpenSettings)),
             ("{}", Answer::Call(Call::ShowHardware)),
+            (r#"{"what": "Pizza"}"#, Answer::Call(Call::MakeTool)),
             ("{}", Answer::Call(Call::Restart)),
             ("{}", Answer::Call(Call::ShutDown)),
         ];
@@ -685,15 +581,31 @@ mod tests {
     }
 
     #[test]
-    fn the_description_has_the_form_of_mcp() {
-        let text = ACTIONS[0].describe();
-        assert_eq!(text["name"], "set_keyboard");
-        let schema = &text["inputSchema"];
-        assert_eq!(schema["type"], "object");
-        assert_eq!(schema["properties"]["layout"]["enum"][1], "german");
-        assert_eq!(schema["required"][0], "layout");
-        let required = &ACTIONS[1].describe()["inputSchema"]["required"];
-        assert_eq!(required.as_array().unwrap().len(), 1);
+    fn every_action_is_described_in_json() {
+        let read = |action: &Action| {
+            let text: serde_json::Value = serde_json::from_str(&action.describe()).unwrap();
+            assert_eq!(text["type"], "function");
+            text["function"].clone()
+        };
+        for action in &ACTIONS {
+            let text = read(action);
+            assert_eq!(text["name"], action.name);
+            assert_eq!(text["description"], action.description);
+            let schema = &text["parameters"];
+            assert_eq!(schema["type"], "object");
+            let properties = schema["properties"].as_object().unwrap();
+            assert_eq!(properties.len(), action.parameters.len());
+            let required = schema["required"].as_array().unwrap();
+            for parameter in action.parameters {
+                let property = &properties[parameter.name];
+                assert_eq!(property["type"], "string");
+                assert_eq!(property["description"], parameter.description);
+                let is_required = required.contains(&parameter.name.into());
+                assert_eq!(is_required, parameter.required);
+            }
+        }
+        let layout = &read(&ACTIONS[0])["parameters"]["properties"]["layout"];
+        assert_eq!(layout["enum"], serde_json::json!(["us", "german"]));
     }
 
     #[test]
@@ -708,6 +620,10 @@ mod tests {
             (
                 r#"{"address": "192.168.1.50", "router": "192.168.1.1", "dns": "9.9.9.9"}"#,
                 fixed(router, Some([9, 9, 9, 9])),
+            ),
+            (
+                r#"{"address": "192.168.1.50", "router": null}"#,
+                fixed(None, None),
             ),
             (r#"{"address": "192.168.1.500"}"#, Answer::Unusable),
             (r#"{"address": "192.168.1.255"}"#, Answer::Unusable),
@@ -734,18 +650,28 @@ mod tests {
                 r#"{{"name": "find_models", "arguments": {arguments}}}"#
             ))
         };
-        for arguments in ["{}", r#"{"computer": ""}"#] {
-            assert_eq!(read(arguments), Answer::Call(Call::FindModels(None)));
+        let everywhere = Answer::Call(Call::FindModels(None));
+        for arguments in ["{}", r#"{"computer": null}"#] {
+            assert_eq!(read(arguments), everywhere);
         }
-        for computer in ["my server", "ollama.com", "192.168.1"] {
+        for computer in ["", "my server", "ollama.com", "192.168.1"] {
             let arguments = format!(r#"{{"computer": "{computer}"}}"#);
-            assert_eq!(read(&arguments), Answer::Unusable, "{computer}");
+            assert_eq!(read(&arguments), everywhere, "{computer}");
         }
     }
 
     #[test]
-    fn only_a_call_alone_counts() {
+    fn an_unknown_city_opens_the_list_of_zones() {
+        for city in [r#""Atlantis""#, "null", r#""""#] {
+            let text = format!(r#"{{"name": "set_time_zone", "arguments": {{"city": {city}}}}}"#);
+            assert_eq!(read(&text), Answer::Call(Call::SetTimeZone(None)), "{city}");
+        }
+    }
+
+    #[test]
+    fn only_a_call_at_the_start_counts() {
         let call = r#"{"name": "restart", "arguments": {}}"#;
+        let marked = format!("<tool_call>\n{call}\n</tool_call>");
         for text in [
             call.to_string(),
             format!("```json\n{call}\n```"),
@@ -753,6 +679,11 @@ mod tests {
             format!("\n{call}\n"),
             r#"{"name": "restart"}"#.into(),
             r#"{"name": "restart", "parameters": {}}"#.into(),
+            marked.clone(),
+            format!("<tool_call>{call}"),
+            format!("{marked}\n{}", marked.replace("restart", "shut_down")),
+            format!("{marked}\nI restart it now."),
+            "<tool_call>\nrestart\n</tool_call>".into(),
         ] {
             assert_eq!(read(&text), Answer::Call(Call::Restart), "{text}");
         }
@@ -760,20 +691,29 @@ mod tests {
             "",
             "You can restart it.",
             &format!("For example: {call}"),
+            &format!("For example: {marked}"),
             "json is a format",
-        ] {
-            assert_eq!(read(text), Answer::Words, "{text}");
-        }
-        for text in [
             "{",
             "{}",
-            &format!("{call} and {call}"),
+            r#"{"name": "Kim", "age": 40}"#,
             r#"{"name": "erase_disk", "arguments": {}}"#,
+            &"{\"x\":".repeat(100_000),
+        ] {
+            assert_eq!(read(text), Answer::Words);
+        }
+        for text in [
+            "<tool_call>",
+            "<tool_call>restart",
+            "<tool_call>set_keyboard</tool_call>",
+            "<tool_call>erase_disk</tool_call>",
+            r#"<tool_call>{"name": "erase_disk", "arguments": {}}"#,
+            &format!("{call} and {call}"),
             r#"{"name": "set_keyboard", "arguments": {"layout": "klingon"}}"#,
             r#"{"name": "set_keyboard", "arguments": {}}"#,
+            r#"{"name": "set_keyboard", "arguments": "german"}"#,
             r#"{"name": "set_keyboard", "arguments": {"layout": 1}}"#,
             r#"{"name": "restart", "arguments": {"when": "now"}}"#,
-            &"{\"x\":".repeat(100_000),
+            &format!("<tool_call>{}", "{\"x\":".repeat(100_000)),
         ] {
             assert_eq!(read(text), Answer::Unusable);
         }
@@ -781,94 +721,54 @@ mod tests {
 
     #[test]
     fn a_call_is_recognized_while_it_is_written() {
-        for text in ["{", "```json\n{\"na", " {"] {
+        for text in [
+            "{",
+            "```json\n{\"na",
+            " {",
+            "<tool",
+            "<tool_call>\n{",
+            r#"{"name": "set"#,
+            r#"{"name": "restart", "arg"#,
+        ] {
             assert!(may_be_call(text), "{text}");
         }
-        for text in ["", "`", "Yes", "json"] {
+        for text in [
+            "",
+            "`",
+            "Yes",
+            "json",
+            "<b>",
+            r#"{"age"#,
+            r#"{"name": "Kim"#,
+        ] {
             assert!(!may_be_call(text), "{text}");
         }
     }
 
     #[test]
-    fn a_question_brings_only_the_actions_it_is_about() {
-        let names = |question| -> Vec<&str> {
-            let actions = meant(question);
-            actions.iter().map(|action| action.name).collect()
-        };
-        for layout in [
-            "My keyboard is German.",
-            "Can you change my keyboard?",
-            "The keyboard layout is wrong",
-            "My keyboard types z instead of y. What can I do?",
-            "Stelle die Tastatur auf Deutsch",
-            "Kannst du meine Tastatur umstellen?",
-        ] {
-            assert_eq!(names(layout), ["set_keyboard"], "{layout}");
-        }
-        let address = ["set_address", "use_automatic_address"];
-        assert_eq!(names("Fix my internet!"), address);
-        assert_eq!(names("I want 192.168.1.50/24"), address[..1]);
-        for find in [
-            "Find other models in my network",
-            "Can you connect to my Ollama server?",
-            "I have Ollama running on my other PC",
-        ] {
-            assert!(names(find).contains(&"find_models"), "{find}");
-        }
-        for show in ["Show me the hardware", "I think a driver is missing"] {
-            assert_eq!(names(show), ["show_hardware"]);
-        }
-        for open in ["Open the settings", "My time zone is wrong"] {
-            assert_eq!(names(open), ["open_settings"]);
-        }
-        assert_eq!(names("Please reboot"), ["restart"]);
-        assert_eq!(names("Turn it off."), ["shut_down"]);
-        assert_eq!(names("Why is that? Restart it!"), ["restart"]);
-        assert_eq!(names("Do a restart"), ["restart"]);
-        assert_eq!(names("Isolate me, power off"), ["shut_down"]);
-        assert_eq!(names("The PC is slow, please restart it"), ["restart"]);
-        assert_eq!(names("I'd like to turn this thing off"), ["shut_down"]);
-        assert_eq!(names("Could you please reboot?"), ["restart"]);
-        for other in [
-            "Tell me a joke",
-            "What is a ship?",
-            "Version 1.2.3",
-            "",
-            "What's a keyboard? Who invented it?",
-            "is my address automatic",
-            "Do you know my IP?",
-            "My new keyboard is beautiful",
-            "How do I change the keyboard?",
-            "I lost my key and have to change the lock",
-            "I have to change the batteries of my keyboard, any tips?",
-            "Can you tell me who invented the German keyboard?",
-            "I'm off to work",
-            "The power is gone, my friend had to restart the race",
-            "We took the day off and shut the door",
-            "Write a story about a German keyboard",
-            "What is Ollama?",
-            "I am looking for a model railway",
-            "I am a truck driver",
-        ] {
-            assert!(names(other).is_empty(), "{other}");
-        }
-    }
-
-    #[test]
-    fn a_layout_belongs_to_its_words() {
+    fn the_question_decides_about_the_layout() {
         for current in [Layout::Us, Layout::German] {
-            let is_meant = |layout: Layout, question| layout.is_meant_in(question, current);
-            assert!(is_meant(Layout::German, "I need UMLAUTS!"));
-            assert!(!is_meant(Layout::Us, "I need UMLAUTS!"));
-            assert!(is_meant(Layout::Us, "the U.S. layout"));
-            assert!(!is_meant(Layout::German, "Change the keyboard to US"));
-            assert!(is_meant(current.other(), "Change the keyboard"));
-            assert!(!is_meant(current, "Change the keyboard"));
-            assert!(!is_meant(current.other(), "My keyboard is loud"));
+            for chosen in [Layout::Us, Layout::German] {
+                let meant = |question| chosen.as_meant_in(question, current);
+                let named = |layout| if layout == current { chosen } else { layout };
+                for text in ["I need UMLAUTS!", "Deutsches Layout", "I can't type ä"] {
+                    assert_eq!(meant(text), named(Layout::German), "{text}");
+                }
+                for text in ["the U.S. layout", "Eine englische Tastatur", "Set it to US"] {
+                    assert_eq!(meant(text), named(Layout::Us), "{text}");
+                }
+                for text in ["Keyboard umschalten", "Change the keyboard"] {
+                    assert_eq!(meant(text), current.other(), "{text}");
+                }
+                assert_eq!(meant("Not US but German"), chosen);
+            }
         }
+        let text = r#"{"name": "set_keyboard", "arguments": "{ \"layout\": \"german\"}"}"#;
+        assert_eq!(read(text), Answer::Call(Call::SetKeyboard(Layout::German)));
+        let text = r#"<tool_call>{"name": "restart", "arguments": "{}"}</tool_call>"#;
+        assert_eq!(read(text), Answer::Call(Call::Restart));
         for layout in [Layout::Us, Layout::German] {
             let value = layout.value();
-            assert!(layout.is_meant_in(value, layout));
             let text =
                 format!(r#"{{"name": "set_keyboard", "arguments": {{"layout": "{value}"}}}}"#);
             assert_eq!(read(&text), Answer::Call(Call::SetKeyboard(layout)));
@@ -882,16 +782,10 @@ mod tests {
         let automatic = Call::SetAddress(Addressing::Automatic);
         assert_eq!(automatic.consent(), Consent::ForOthers);
         assert_eq!(Call::FindModels(None).consent(), Consent::ForOthers);
+        let zone = Call::SetTimeZone(named("UTC"));
+        assert_eq!(zone.consent(), Consent::ForOthers);
         let layout = Call::SetKeyboard(Layout::German);
-        assert_eq!(layout.consent(), Consent::Never);
-    }
-
-    #[test]
-    fn the_instructions_name_every_action() {
-        let all: Vec<&Action> = ACTIONS.iter().collect();
-        let text = instructions(&all);
-        for action in &ACTIONS {
-            assert!(text.contains(action.name));
-        }
+        assert_eq!(layout.consent(), Consent::ForOthers);
+        assert_eq!(Call::CheckNetwork.consent(), Consent::Never);
     }
 }

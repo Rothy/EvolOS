@@ -2,33 +2,35 @@
 
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::{self as actions, Answer, Call, Layout};
+use evolos_handbook as handbook;
 use evolos_protocol::{Addressing, NetworkState};
 use evolos_setup::{Setup, layout_name, models, network};
 
 /// What the chat shows if the answer was a call that cannot be used.
 pub const UNUSABLE: &str = "That did not work. Please say it in other words.";
 
-/// Comes before a question that needs it: facts, and the actions it may mean.
-pub fn context(question: &str, setup: &Setup) -> Option<String> {
-    let mut text = String::new();
+/// What a model learns later, because it does not remember its calls.
+pub fn did(asked: &str, answer: &str) -> String {
+    format!("Just before, I wrote \"{asked}\" and you answered: {answer}\n")
+}
+
+/// Comes before a question that needs it. `did` is what just happened. With
+/// `in_words`, the user does not want a tool.
+pub fn context(question: &str, setup: &Setup, did: Option<&str>, in_words: bool) -> Option<String> {
+    let mut text = String::from(did.unwrap_or_default());
     if depends_on_time(question)
         && let Some(time) = setup.clock.sentence()
     {
         text += &format!("{time}\n");
     }
+    if let Some(facts) = handbook::facts(question) {
+        text += &facts;
+    }
     if network::is_meant(question) {
         text += &network::facts(setup.network.as_ref());
     }
-    let actions = actions::meant(question);
-    if !actions.is_empty() {
-        text += &actions::instructions(&actions);
-    }
-    if actions.iter().any(|action| action.name == "set_keyboard") {
-        let (now, other) = (setup.layout.value(), setup.layout.other().value());
-        text += &format!(
-            "The keyboard layout is {now} now. If I want to change it and name no layout, I mean \
-             {other}.\n"
-        );
+    if in_words {
+        text += "Answer in words. I do not want a tool.\n";
     }
     (!text.is_empty()).then(|| text + "My question: ")
 }
@@ -73,46 +75,64 @@ fn depends_on_time(question: &str) -> bool {
     words.iter().any(|word| DAYS.contains(&word.as_str())) || words.windows(2).any(asks)
 }
 
-/// Reads an answer to this question. The model may only use what it was told
-/// about, and no value it made up.
+/// Reads an answer to this question. No value that the model made up counts.
 pub fn read(answer: &str, question: &str, state: Option<&NetworkState>, current: Layout) -> Answer {
-    let offered = actions::meant(question);
-    match actions::read(answer) {
-        Answer::Call(call) => {
-            let known = match call {
-                Call::SetAddress(addressing) => {
-                    network::without_inventions(addressing, question, state).map(Call::SetAddress)
-                }
-                Call::FindModels(computer) => Some(Call::FindModels(models::without_inventions(
-                    computer, question,
-                ))),
-                Call::SetKeyboard(layout) => layout.is_meant_in(question, current).then_some(call),
-                _ => Some(call),
-            };
-            let was_offered = offered.iter().any(|action| action.name == call.name());
-            known
-                .filter(|_| was_offered)
-                .map_or(Answer::Unusable, Answer::Call)
+    let Answer::Call(call) = actions::read(answer) else {
+        return actions::read(answer);
+    };
+    let known = match call {
+        Call::SetAddress(addressing) => {
+            network::without_inventions(addressing, question, state).map(Call::SetAddress)
         }
-        Answer::Unusable if offered.is_empty() => Answer::Words,
-        other => other,
+        Call::FindModels(computer) => Some(Call::FindModels(models::without_inventions(
+            computer, question,
+        ))),
+        Call::SetKeyboard(layout) => Some(Call::SetKeyboard(layout.as_meant_in(question, current))),
+        _ => Some(call),
+    };
+    known.map_or(Answer::Unusable, Answer::Call)
+}
+
+/// Whether the user wrote about exactly this. Then a mistake of the model is
+/// unlikely, and it needs no card.
+pub fn is_named(call: Call, question: &str) -> bool {
+    // On a German keyboard with the US layout, the Y key writes a Z.
+    const KEYBOARD: [&str; 6] = [
+        "keyboard", "kezboard", "tastatur", "layout", "umlaut", "qwert",
+    ];
+    const CLOCK: [&str; 5] = ["zone", "clock", "uhr", "zeitzone", "timezone"];
+    let words = words(question);
+    let is_about = |names: &[&str]| {
+        let mut all = words.iter();
+        all.any(|word| names.iter().any(|name| word.starts_with(name)))
+    };
+    match call {
+        Call::SetKeyboard(_) => is_about(&KEYBOARD),
+        Call::SetTimeZone(Some(zone)) => is_about(&CLOCK) && zone.is_in(question),
+        _ => false,
     }
 }
 
-/// What the chat shows instead of a call.
-pub fn sentence(call: Call) -> String {
+/// What the chat shows instead of a call. A question if it still needs a yes.
+pub fn sentence(call: Call, is_named: bool) -> String {
     match call {
-        Call::SetKeyboard(layout) => {
+        Call::SetKeyboard(layout) if is_named => {
             format!("The keyboard layout is now {}.", layout_name(layout))
         }
+        Call::SetKeyboard(layout) => format!("Switch the keyboard to {}?", layout_name(layout)),
+        Call::SetTimeZone(None) => "Here are the time zones.".into(),
+        Call::SetTimeZone(Some(zone)) if is_named => format!("Time zone: {}.", zone.city()),
+        Call::SetTimeZone(Some(zone)) => format!("Set the time zone to {}?", zone.city()),
         Call::SetAddress(Addressing::Automatic) => "Use an automatic address?".into(),
         Call::SetAddress(Addressing::Fixed { address, .. }) => {
             format!("Use the address {}?", network::address(address))
         }
+        Call::CheckNetwork => "Here is your network.".into(),
         Call::FindModels(None) => "Look for models in your network?".into(),
         Call::FindModels(Some(computer)) => format!("Look for models on {computer}?"),
         Call::OpenSettings => "Here are the settings.".into(),
         Call::ShowHardware => "Here is the hardware of this PC.".into(),
+        Call::MakeTool => "A small tool for this.".into(),
         Call::Restart => "Restart this PC?".into(),
         Call::ShutDown => "Shut down this PC?".into(),
     }
@@ -121,7 +141,11 @@ pub fn sentence(call: Call) -> String {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::app::tests::{enter, started};
     use evolos_protocol::{Address, NetworkStage, TimeEvent, TimeSource};
+    use evolos_setup::Section;
+    use evolos_zones::named;
+    use std::{fs, path::Path};
 
     pub fn online() -> NetworkState {
         NetworkState {
@@ -155,23 +179,81 @@ pub(crate) mod tests {
         let mut setup = Setup::default();
         setup.network = Some(online());
         setup.layout = Layout::German;
-        assert_eq!(context("What can I do today?", &setup), None);
+        assert_eq!(context("What can I do today?", &setup, None, false), None);
         setup.clock.event(time());
-        let context = |question| context(question, &setup);
+        let in_words = context("Tell me a joke", &setup, None, true).unwrap();
+        assert!(in_words.contains("in words") && in_words.ends_with("My question: "));
+        let context = |question| context(question, &setup, None, false);
         assert_eq!(context("Tell me a joke"), None);
-        let keyboard = context("My keyboard is German").unwrap();
-        assert!(keyboard.contains("set_keyboard") && !keyboard.contains("Router"));
-        assert!(keyboard.contains("layout is german now") && keyboard.contains("I mean us"));
         let network = context("Am I online?").unwrap();
-        assert!(network.contains("Router: 192.168.1.1") && !network.contains("set_"));
-        let both = context("Change my IP").unwrap();
-        assert!(both.contains("Router: 192.168.1.1") && both.contains("set_address"));
+        assert!(network.contains("Router: 192.168.1.1"));
         for question in ["What can I do today?", "Which year is a leap year?"] {
             let time = context(question).unwrap();
             assert!(time.starts_with("It is 15:04 UTC on Thursday, 24 December 2026.\n"));
         }
         for question in ["What takes time?", "I had a bad day"] {
             assert_eq!(context(question), None);
+        }
+        let handbook = context("Can I install apps on this PC?").unwrap();
+        assert!(handbook.contains("no app store") && !handbook.contains("Router"));
+        let both = context("Is there wifi or another network?").unwrap();
+        assert!(both.contains("Wi-Fi does not work yet") && both.contains("Router"));
+    }
+
+    #[test]
+    fn the_handbook_explains_all_settings_and_actions() {
+        let sections = Section::ALL.map(|section| format!("{section:?}"));
+        let actions = actions::ACTIONS.iter().map(|action| action.name.into());
+        let there: Vec<String> = sections.into_iter().chain(actions).collect();
+        let covered: Vec<&str> = handbook::topics().flat_map(|one| one.covers()).collect();
+        for name in &there {
+            let is_covered = covered.contains(&name.as_str());
+            assert!(is_covered, "no topic in sdk/handbook/topics covers {name}");
+        }
+        for name in covered {
+            assert!(there.iter().any(|one| one == name), "{name} is gone");
+        }
+    }
+
+    #[test]
+    fn the_handbook_names_what_is_on_the_screen() {
+        let sources: String = ["src", "../setup/src"]
+            .into_iter()
+            .map(|folder| Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
+            .flat_map(|folder| fs::read_dir(folder).unwrap())
+            .map(|file| fs::read_to_string(file.unwrap().path()).unwrap())
+            .collect();
+        for topic in handbook::topics() {
+            for label in topic.text.split("**").skip(1).step_by(2) {
+                let is_there = sources.contains(&format!("\"{label}\""));
+                assert!(is_there, "{} names {label:?}", topic.name);
+            }
+        }
+    }
+
+    #[test]
+    fn what_the_handbook_says_to_write_works() {
+        for topic in handbook::topics() {
+            for text in topic.text.split('`').skip(1).step_by(2) {
+                let mut app = started();
+                app.setup.network = Some(online());
+                // So that every layout and zone is another one.
+                let other = if text.ends_with("US") {
+                    Layout::German
+                } else {
+                    Layout::Us
+                };
+                app.setup.layout = other;
+                let before = (app.view, app.setup.layout, app.setup.clock.zone.name);
+                enter(&mut app, text);
+                let is_understood = if actions::is_wish_for_view(text) {
+                    !app.shelf.catalog().find(text).is_empty()
+                } else {
+                    let after = (app.view, app.setup.layout, app.setup.clock.zone.name);
+                    app.question.is_some() || app.shown.is_some() || before != after
+                };
+                assert!(is_understood, "{} says {text:?}", topic.name);
+            }
         }
     }
 
@@ -200,7 +282,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn only_offered_actions_with_known_addresses_count() {
+    fn invented_values_do_not_count() {
         let read = |answer: &str, question: &str, state: Option<&NetworkState>| {
             read(answer, question, state, Layout::Us)
         };
@@ -213,23 +295,29 @@ pub(crate) mod tests {
         for question in ["Fix my network", "I want the IP 192.168.1.50"] {
             assert_eq!(read(ADDRESS, question, None), Answer::Unusable);
         }
-        let layout = r#"{"name": "set_keyboard", "arguments": {"layout": "us"}}"#;
-        let answer = read(layout, "I have a German keyboard", None);
-        assert_eq!(answer, Answer::Unusable);
-        let answer = read(layout, "Change the keyboard", None);
-        assert_eq!(answer, Answer::Unusable, "it is US already");
-        let layout = r#"{"name": "set_keyboard", "arguments": {"layout": "german"}}"#;
-        let answer = read(layout, "Change the keyboard", None);
-        assert_eq!(answer, Answer::Call(Call::SetKeyboard(Layout::German)));
-        assert_eq!(read(RESTART, "Fix my network", None), Answer::Unusable);
+        let us = r#"{"name": "set_keyboard", "arguments": {"layout": "us"}}"#;
+        let german = Answer::Call(Call::SetKeyboard(Layout::German));
+        for question in ["I have a German keyboard", "Keyboard umschalten"] {
+            assert_eq!(read(us, question, None), german, "{question}");
+        }
         let find = r#"{"name": "find_models", "arguments": {"computer": "192.168.1.1"}}"#;
         let everywhere = Answer::Call(Call::FindModels(None));
         assert_eq!(read(find, "Find models in my network", None), everywhere);
-        assert_eq!(read(RESTART, "Write some JSON", None), Answer::Unusable);
         assert_eq!(read("{}", "Write some JSON", None), Answer::Words);
         assert_eq!(
             read(RESTART, "Please restart", None),
             Answer::Call(Call::Restart)
         );
+        let berlin = Call::SetTimeZone(named("Berlin"));
+        assert!(is_named(berlin, "Stelle die Uhr auf Berlin"));
+        for question in ["Set the right time zone", "How late is it in Berlin?"] {
+            assert!(!is_named(berlin, question), "{question}");
+        }
+        let german = Call::SetKeyboard(Layout::German);
+        for question in ["I have a German kezboard", "Tastaturlayout wechseln"] {
+            assert!(is_named(german, question), "{question}");
+        }
+        assert!(!is_named(german, "Tell me a joke about Germans"));
+        assert!(!is_named(Call::Restart, "Restart"));
     }
 }

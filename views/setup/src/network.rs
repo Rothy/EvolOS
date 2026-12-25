@@ -208,7 +208,8 @@ pub fn facts(state: Option<&NetworkState>) -> String {
             }
         }
     }
-    facts += "Answer in one or two short sentences and only from these facts.\n";
+    facts += "Whatever I ask about the network of this PC, answer it in one or two short sentences \
+              and only from these facts.\n";
     facts
 }
 

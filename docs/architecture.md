@@ -52,7 +52,8 @@ A cell is a program with its own memory. It reaches everything else through **ha
 
 - The kernel calls are all in [`kernel-api`](../kernel-api/src/lib.rs). None of them knows files, keys or pictures.
 - Messages between cells are Rust enums in [`protocol`](../sdk/protocol/src/lib.rs). A cell must expect any message, also a wrong one.
-- What a user or a model can change is one list in [`actions`](../sdk/actions/src/lib.rs), and fixed rules check every wish: [ADR 0013](adr/0013-one-list-of-actions.md).
+- What a user or a model can change is one list in [`actions`](../sdk/actions/src/lib.rs), and fixed rules check every wish. The model looks for an order first and only then answers in words: [ADR 0013](adr/0013-one-list-of-actions.md).
+- What the AI knows about EvolOS is in the [handbook](../sdk/handbook/README.md). A question brings the topics that fit it: [ADR 0023](adr/0023-handbook-for-the-ai.md).
 - If a cell crashes, the manager starts it again and waits longer each time, up to five minutes. After six crashes in a row the overview shows it as failed. Without the display or the chat nobody can use the PC, so then EvolOS stops with a message.
 - The picker outlives a crash of the chat or the model, so the conversation comes back.
 - Models on other computers are found, approved and ordered by the user: [ADR 0014](adr/0014-stronger-models-in-the-home-network.md).

@@ -27,7 +27,7 @@ Every part has its own folder, so many people can work at the same time.
 ## Code
 
 1. For larger changes, open an issue first so that nobody builds the same thing twice.
-2. Keep changes small and add a test for new behavior.
+2. Keep changes small and add a test for new behavior. If people can do or see something new, add it to the [handbook](sdk/handbook/README.md), so the AI can explain it.
 3. Before submitting, run:
 
    ```text

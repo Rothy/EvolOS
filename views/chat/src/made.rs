@@ -150,6 +150,14 @@ impl App {
         }
     }
 
+    /// The last question was a wish for a tool, and the model understood that.
+    pub(crate) fn make_tool(&mut self) {
+        let wish = core::mem::take(&mut self.asked);
+        let question = self.messages.len().saturating_sub(2);
+        self.messages.truncate(question);
+        self.ask_view(wish, None, false);
+    }
+
     /// The next version of a ready-made view begins with what the user did.
     fn keep_values(&mut self, message: usize) {
         let open = self.open.iter().find(|open| open.message == message);
@@ -375,7 +383,7 @@ impl App {
         if state != State::Ready {
             self.messages.drain(index - 1..=index);
         }
-        self.ask(wish);
+        self.ask(wish, true);
     }
 
     pub(crate) fn send_change(&mut self) {
@@ -955,6 +963,15 @@ mod tests {
         assert!(app.is_full(), "this was a question");
     }
 
+    fn asked_in_words() -> [Effect; 3] {
+        let text = "Answer in words. I do not want a tool.
+My question: "
+            .into();
+        let facts = Effect::Model(ModelRequest::Facts { chat: 0, text });
+        let words = Effect::Model(ModelRequest::Words { chat: 0 });
+        [words, facts, say(0, WISH)]
+    }
+
     #[test]
     fn a_wish_can_become_a_question_while_the_view_is_built() {
         for (description, end, stays) in [
@@ -972,7 +989,7 @@ mod tests {
             assert!(!is_shown(&mut app, Action::AnswerInstead));
             assert!(shows(&mut app, "Stopping. The answer comes next."));
             answer(&mut app, description, end);
-            assert_eq!(app.take_effects(), [say(0, WISH)]);
+            assert_eq!(app.take_effects(), asked_in_words());
             assert_eq!(app.view, View::Chat);
             assert_eq!(app.messages.len(), if stays { 4 } else { 2 });
             assert!(app.is_answering() && app.messages.last().unwrap().view.is_none());
@@ -987,7 +1004,7 @@ mod tests {
         app.model(ready(0));
         app.take_effects();
         click(&mut app, Action::AnswerInstead);
-        assert_eq!(app.take_effects(), [say(0, WISH)]);
+        assert_eq!(app.take_effects(), asked_in_words());
     }
 
     #[test]
@@ -998,14 +1015,14 @@ mod tests {
             answer(&mut app, "", end);
             app.take_effects();
             click(&mut app, Action::AnswerInstead);
-            assert_eq!(app.take_effects(), [say(0, WISH)]);
+            assert_eq!(app.take_effects(), asked_in_words());
             assert_eq!(app.messages.len(), 2);
             assert!(app.messages[1].view.is_none());
         }
         let mut app = with_view(VIEW);
         press(&mut app, keys::ESCAPE);
         click(&mut app, Action::AnswerInstead);
-        assert_eq!(app.take_effects(), [say(0, WISH)]);
+        assert_eq!(app.take_effects(), asked_in_words());
         assert!(app.messages.len() == 4 && is_shown(&mut app, Action::OpenView(1)));
         assert!(!is_shown(&mut app, Action::AnswerInstead));
         app.act(Action::AnswerInstead);

@@ -1,6 +1,7 @@
 //! Finds the few views that a wish could mean. The model chooses among them.
 
 use alloc::{string::String, vec, vec::Vec};
+use evolos_search::likeness;
 use evolos_views::Ready;
 
 use crate::{Catalog, Entry};
@@ -20,6 +21,12 @@ const EMPTY_WORDS: &str = "a an and are as at be build by can create for from gi
     way what which who with would you app application program der die das dem den des ein eine \
     einen einem einer ich du mir mich mein meine meinen und oder mit fur von zu zum zur im ist bau \
     baue bauen mach mache erstelle brauche mochte will bitte auf aus wie was kann werkzeug ansicht";
+
+fn words(text: &str) -> Vec<String> {
+    let says_something = |word: &String| EMPTY_WORDS.split_whitespace().all(|empty| empty != word);
+    let words = evolos_search::words(text).into_iter();
+    words.filter(says_something).collect()
+}
 
 impl Catalog {
     /// The best one comes first. Without a word in common there is none.
@@ -68,48 +75,6 @@ impl Keys {
         };
         best(&self.main).max(best(&self.about) * 0.5)
     }
-}
-
-/// 1 for the same word, less if one begins or ends with the other, as in
-/// "split" and "splitting" or "Rechnung" and "Restaurantrechnung".
-fn likeness(one: &str, other: &str) -> f32 {
-    const SHORTEST: usize = 4;
-    if one == other {
-        return 1.0;
-    }
-    let (short, long) = if one.len() < other.len() {
-        (one, other)
-    } else {
-        (other, one)
-    };
-    let is_part = short.len() >= SHORTEST && (long.starts_with(short) || long.ends_with(short));
-    if is_part { 0.7 } else { 0.0 }
-}
-
-fn words(text: &str) -> Vec<String> {
-    let mut words: Vec<String> = Vec::new();
-    for word in text.split(|letter: char| !letter.is_alphanumeric()) {
-        let mut plain = String::new();
-        for letter in word.chars().flat_map(char::to_lowercase) {
-            match letter {
-                'ä' | 'à' | 'á' | 'â' => plain.push('a'),
-                'ö' | 'ó' | 'ô' => plain.push('o'),
-                'ü' | 'ú' | 'û' => plain.push('u'),
-                'é' | 'è' | 'ê' => plain.push('e'),
-                'ß' => plain.push_str("ss"),
-                other => plain.push(other),
-            }
-        }
-        // "bills" and "bill", "timers" and "timer".
-        if plain.len() > 4 && plain.ends_with('s') && !plain.ends_with("ss") {
-            plain.pop();
-        }
-        let says_nothing = EMPTY_WORDS.split_whitespace().any(|empty| empty == plain);
-        if !plain.is_empty() && !says_nothing && !words.contains(&plain) {
-            words.push(plain);
-        }
-    }
-    words
 }
 
 #[cfg(test)]

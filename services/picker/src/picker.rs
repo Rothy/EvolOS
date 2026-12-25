@@ -8,7 +8,7 @@ use alloc::{
     vec::Vec,
 };
 use core::{mem, net::SocketAddrV4, time::Duration};
-use evolos_actions::ABOUT;
+use evolos_actions::about;
 use evolos_protocol::{
     ConnectionEvent, ConnectionRequest, End, MAX_CHOSEN, MAX_TEXT, ModelEvent, ModelRequest,
     ModelsEvent, ModelsRequest, RemoteModel, Speed, parts,
@@ -115,6 +115,7 @@ struct Pause {
 struct Turn {
     facts: String,
     is_view: bool,
+    in_words: bool,
     /// The ready-made views for this wish.
     offers: Option<Offers>,
     /// Who else could answer, the best one first.
@@ -193,6 +194,7 @@ pub struct Picker {
     facts: String,
     form: String,
     wants_view: bool,
+    wants_words: bool,
     turn: Option<Turn>,
     lookups: Lookups,
     ids: u32,
@@ -222,6 +224,7 @@ impl Default for Picker {
             facts: String::new(),
             form: String::new(),
             wants_view: false,
+            wants_words: false,
             turn: None,
             lookups: Lookups::default(),
             ids: 0,
@@ -354,6 +357,7 @@ impl Picker {
         self.facts.clear();
         self.form.clear();
         self.wants_view = false;
+        self.wants_words = false;
         self.chosen.clear();
         self.has_chat = false;
         self.told_by = None;
@@ -399,6 +403,9 @@ impl Picker {
             ModelRequest::View { chat } => {
                 self.wants_view |= chat == self.chat && self.turn.is_none();
             }
+            ModelRequest::Words { chat } => {
+                self.wants_words |= chat == self.chat && self.turn.is_none();
+            }
             ModelRequest::Facts { chat, text } => {
                 let fits = self.facts.len() + text.len() <= LONGEST_QUESTION;
                 if chat == self.chat && self.turn.is_none() && fits {
@@ -423,6 +430,7 @@ impl Picker {
                 self.facts.clear();
                 self.form.clear();
                 self.wants_view = false;
+                self.wants_words = false;
                 self.messages.clear();
                 self.is_fresh = false;
                 self.chat = chat;
@@ -472,6 +480,7 @@ impl Picker {
         self.turn = Some(Turn {
             facts: mem::take(&mut self.facts),
             is_view,
+            in_words: mem::take(&mut self.wants_words),
             offers: Offers::read(&mem::take(&mut self.form)).filter(|_| is_view),
             others: self.chosen.iter().cloned().collect(),
             remote: None,
@@ -563,7 +572,7 @@ impl Picker {
         let Some(turn) = &mut self.turn else {
             return;
         };
-        let is_view = turn.is_view;
+        let (is_view, in_words) = (turn.is_view, turn.in_words);
         let form = turn.offers_for(&name, true).map(Offers::write);
         let facts = match form {
             Some(_) => String::new(),
@@ -579,6 +588,9 @@ impl Picker {
             }
         } else {
             self.known_here = self.messages.len();
+        }
+        if in_words {
+            self.tell_local(ModelRequest::Words { chat });
         }
         if !facts.is_empty() {
             for part in parts(&facts) {
@@ -1078,7 +1090,8 @@ fn question(
         }
     }
     let Some(view) = view else {
-        said.push(("system", ABOUT));
+        let about = about();
+        said.push(("system", &about));
         said.reverse();
         return openai::question(model, &said, None);
     };

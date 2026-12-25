@@ -15,6 +15,7 @@ evolos-actions = { path = "../../sdk/actions" }
 evolos-cell = { path = "../../sdk/cell" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-views = { path = "../../sdk/views" }
+libm = "0.2.16"
 nr-model = { path = "../../vendor/nightrun/nr-model", default-features = false }
 nr-tensor = { path = "../../vendor/nightrun/nr-tensor", default-features = false }
 nr-token = { path = "../../vendor/nightrun/nr-token", default-features = false }
@@ -23,4 +24,5 @@ nr-token = { path = "../../vendor/nightrun/nr-token", default-features = false }
 evolos-catalog = { path = "../../views/catalog" }
 evolos-chat = { path = "../../views/chat" }
 evolos-setup = { path = "../../views/setup" }
+evolos-zones = { path = "../../abilities/time/zones" }
 serde_json = "1.0"

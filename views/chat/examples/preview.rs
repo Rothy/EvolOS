@@ -150,7 +150,7 @@ fn offers() -> [ModelOffer; 4] {
                  answer.";
     [
         offer("small", "Qwen3 0.6B", small, 396_705_472, 1280, Offered),
-        offer("own", OWN, own, 1_107_409_472, 1920, Running),
+        offer("own", OWN, own, 1_107_409_472, 2112, Running),
         offer(LARGE, "Qwen3 4B", large, 2_497_281_312, 5632, Offered),
         offer("example", "Example", large, 4_100_000_000, 10_240, Offered),
     ]

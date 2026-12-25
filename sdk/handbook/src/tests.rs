@@ -59,6 +59,9 @@ fn questions_about_this_computer_find_their_topic() {
         ("Where are the settings on this PC?", "setup"),
         ("Can I save this chat?", "saving"),
         ("Who can see my data?", "privacy"),
+        ("Can I share the tool with others?", "sharing"),
+        ("Do I need a GitHub account?", "sharing"),
+        ("Wie kann ich das Tool teilen?", "sharing"),
         ("Can you delete my files?", "ai-rights"),
         ("Can I install apps?", "programs"),
         ("Is there a browser?", "programs"),
@@ -102,6 +105,8 @@ fn questions_about_the_world_find_nothing() {
         "Who reads Shakespeare today?",
         "How do I keep my windows clean?",
         "This PC is so loud",
+        "How do I share a pizza among five people?",
+        "Should I buy shares?",
     ] {
         let names = names(question);
         assert!(names.is_empty(), "{question} finds {names:?}");

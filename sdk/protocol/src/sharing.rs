@@ -5,13 +5,18 @@ use serde::{Deserialize, Serialize};
 
 use crate::FetchProblem;
 
+/// Views that may be on their way at the same time. Even the longest ones fit
+/// into the queue to the sharing cell.
+pub const MAX_SHARING: usize = 6;
+
 /// Asks the sharing cell. Only a person may cause this, never a model.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SharingRequest {
     /// The description of a view, in parts. If nobody is signed in, signing in
     /// comes first.
     View { id: u32, text: String, last: bool },
-    /// Forgets everything that has not been sent yet and stops signing in.
+    /// Forgets everything that has not been sent yet and stops signing in. What
+    /// GitHub gets at this moment still has an answer.
     Stop,
 }
 
@@ -59,6 +64,8 @@ pub enum SharingProblem {
     SignedOut,
     /// GitHub does not take it. Says why as in HTTP.
     Refused(u16),
+    /// It was sent, but nobody knows whether GitHub took it.
+    Unconfirmed,
 }
 
 /// Where something can be sent to. There is no way to name another place.

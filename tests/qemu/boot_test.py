@@ -42,6 +42,7 @@ BIG = 150
 CLOCK = 120
 QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
+SHARE_QUESTION = (440, 335)
 # Colors in elements/src/style.rs.
 TEXT = b"\xe9\xf1\xec"
 AMBER = b"\xf2\xc1\x4e"
@@ -361,14 +362,18 @@ def model_acts(guest: Guest, person: Person) -> None:
     guest.expect_power_off(REPLY_TIMEOUT)
 
 
-def make_view(guest: Guest, person: Person) -> None:
-    guest.expect("model ready", BOOT_TIMEOUT)
-    person.finish_setup()
+def build_view(person: Person) -> None:
     person.ask("I need a flibber")
     person.wait("that nothing is ready", lambda now: now.answer_lines() > 0)
     assert not person.look().shows_view()
     person.use_card(4)  # "Build it anyway"
     person.wait("the view", Picture.shows_view)
+
+
+def make_view(guest: Guest, person: Person) -> None:
+    guest.expect("model ready", BOOT_TIMEOUT)
+    person.finish_setup()
+    build_view(person)
     begin = person.look()
     # The focus is on its only button.
     person.press("ret")
@@ -380,6 +385,31 @@ def make_view(guest: Guest, person: Person) -> None:
     person.look()
     person.use_card(3)  # "Open"
     person.wait("the view as it was", lambda now: now.big_line() == changed.big_line())
+
+
+def share_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    guest.expect("model ready", BOOT_TIMEOUT)
+    guest.expect("[network] Online", BOOT_TIMEOUT)
+    person.finish_setup()
+    build_view(person)
+    network.github.names.clear()
+    guest.key("esc")
+    person.wait("the question", lambda now: now.shows_question(SHARE_QUESTION))
+    assert not network.github.names
+    log = len(guest.output)
+    person.press("shift-tab")  # Enter alone says no.
+    guest.key("ret")
+    # Signing in comes first, and this GitHub cannot prove who it is.
+    guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
+    person.wait("the chat", lambda now: not now.shows_question(SHARE_QUESTION))
+    assert (network.github.names, network.github.requests) == (["github.com"], [])
+
+    # EvolOS asks once for each view.
+    person.use_card(4)  # "Open"
+    person.wait("the view", Picture.shows_view)
+    guest.key("esc")
+    person.wait("the chat", lambda now: not now.shows_view())
+    assert not person.look().shows_question(SHARE_QUESTION)
 
 
 def open_ready_made(guest: Guest, person: Person) -> None:
@@ -800,6 +830,12 @@ SCENES = [
         make_view,
         {"answer": VIEW, "knows_pairs": True},
         (),
+    ),
+    (
+        "shares a view only after a person agrees, and only with the real GitHub",
+        share_view,
+        {"answer": VIEW, "knows_pairs": True},
+        FakeNetwork,
     ),
     (
         "opens a ready-made view that the model fills in",

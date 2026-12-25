@@ -60,7 +60,7 @@ This is how everything should work here: each task starts with no rights and get
 | List of your hardware and its drivers, in the chat and as a file on the stick | Works on a real PC |
 | Stronger AI models in the home network, such as Ollama: found, approved by you, and the PC carries on without them | Found from a real PC, answers tested in QEMU, also with a real Ollama |
 | [EvolOS Setup](views/setup) at the first start and behind the gear: keyboard, time zone, AI model, network and hardware | Works in QEMU |
-| A small tool for a wish, such as "I need a tool to split a bill of 86.40 among 4": the AI fills in a [ready-made one](views/catalog) or builds a new one | Built a new one on a real PC, ready-made ones tested in QEMU |
+| A small tool for a wish, such as "I need a tool to split a bill of 86.40 among 4": the AI fills in a [ready-made one](views/catalog) or builds a new one | Works in QEMU, and how good a new one gets depends on the AI model |
 | Clock that asks several time servers and believes none alone | Works in QEMU |
 | Ask the AI to change the keyboard layout or the address, restart or switch off | Switches off a real PC, the others tested in QEMU |
 | A crashed cell starts again while the others go on | Works in QEMU |

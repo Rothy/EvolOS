@@ -1,6 +1,6 @@
 //! The desktop. It has no access to hardware, only channels to the display,
 //! the picker of models, the network, the fetcher, the storage, the clock, the
-//! library of models and the manager.
+//! library of models, the sharing cell and the manager.
 #![no_std]
 #![no_main]
 
@@ -14,8 +14,8 @@ use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
     Area, FetchEvent, FetchRequest, FromManager, LibraryEvent, LibraryRequest, Link, MANAGER,
     ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND,
-    Service, SettingsEvent, SettingsRequest, TimeEvent, TimeRequest, ToManager, VERSION,
-    WindowEvent, WindowRequest,
+    Service, SettingsEvent, SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest,
+    ToManager, VERSION, WindowEvent, WindowRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -28,6 +28,7 @@ type Files = Link<FetchRequest, FetchEvent>;
 type Settings = Link<SettingsRequest, SettingsEvent>;
 type Clock = Link<TimeRequest, TimeEvent>;
 type Library = Link<LibraryRequest, LibraryEvent>;
+type Sharing = Link<SharingRequest, SharingEvent>;
 
 struct Window {
     link: Link<WindowRequest, WindowEvent>,
@@ -49,6 +50,7 @@ struct Chat {
     settings: Option<Settings>,
     clock: Option<Clock>,
     library: Option<Library>,
+    sharing: Option<Sharing>,
 }
 
 fn main() {
@@ -63,6 +65,7 @@ fn main() {
         settings: None,
         clock: None,
         library: None,
+        sharing: None,
     };
     chat.app.tick(now());
     loop {
@@ -75,6 +78,7 @@ fn main() {
         chat.serve_settings();
         chat.serve_clock();
         chat.serve_library();
+        chat.serve_sharing();
         chat.apply_effects();
         chat.app.tick(now());
         chat.draw();
@@ -93,6 +97,7 @@ impl Chat {
         handles.extend(self.settings.as_ref().map(Link::handle));
         handles.extend(self.clock.as_ref().map(Link::handle));
         handles.extend(self.library.as_ref().map(Link::handle));
+        handles.extend(self.sharing.as_ref().map(Link::handle));
         let behind = self.manager.is_behind()
             || self.model.as_ref().is_some_and(Link::is_behind)
             || self.models.as_ref().is_some_and(Link::is_behind)
@@ -100,7 +105,8 @@ impl Chat {
             || self.files.as_ref().is_some_and(Link::is_behind)
             || self.settings.as_ref().is_some_and(Link::is_behind)
             || self.clock.as_ref().is_some_and(Link::is_behind)
-            || self.library.as_ref().is_some_and(Link::is_behind);
+            || self.library.as_ref().is_some_and(Link::is_behind)
+            || self.sharing.as_ref().is_some_and(Link::is_behind);
         let limit = if behind {
             Some(Duration::from_millis(10))
         } else {
@@ -159,6 +165,10 @@ impl Chat {
                     Service::Library => {
                         self.library = Some(Link::new(channel));
                         self.app.setup.library_lost();
+                    }
+                    Service::Sharing => {
+                        self.sharing = Some(Link::new(channel));
+                        self.app.sharing_connected();
                     }
                     _ => {}
                 },
@@ -290,6 +300,22 @@ impl Chat {
         }
     }
 
+    fn serve_sharing(&mut self) {
+        for _ in 0..ROUND {
+            let Some(sharing) = &mut self.sharing else {
+                return;
+            };
+            match sharing.flush().and_then(|()| sharing.receive()) {
+                Ok(Some((event, _))) => self.app.sharing(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.sharing = None;
+                    self.app.sharing_lost();
+                }
+            }
+        }
+    }
+
     fn apply_effects(&mut self) {
         for effect in self.app.take_effects() {
             match effect {
@@ -336,6 +362,13 @@ impl Chat {
                     if !matches!(sent, Some(Ok(()))) {
                         self.library = None;
                         self.app.setup.library_lost();
+                    }
+                }
+                Effect::Sharing(request) => {
+                    let sent = self.sharing.as_mut().map(|sharing| sharing.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.sharing = None;
+                        self.app.sharing_lost();
                     }
                 }
                 Effect::Crash => panic!("the user asked for a crash"),

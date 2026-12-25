@@ -5,7 +5,7 @@ use evolos_actions::{Layout, RemoteComputer};
 use evolos_protocol::{Address, Addressing, MAX_CHOSEN, RemoteModel, SettingsRequest};
 use evolos_zones::{Zone, find};
 
-use crate::Effect;
+use crate::{Consent, Effect, Part};
 
 const KEYBOARD: &str = "keyboard";
 const ADDRESS: &str = "address";
@@ -23,6 +23,7 @@ pub enum Setting {
     Zone(&'static Zone),
     /// Setup was finished once.
     Finished,
+    Share(Part, Consent),
 }
 
 /// Remembers what was set since the start. That counts more than what was
@@ -61,6 +62,10 @@ impl Settings {
 
     pub fn finished(&mut self) -> Vec<Effect> {
         self.set(SETUP.into(), FINISHED.into())
+    }
+
+    pub fn share(&mut self, part: Part, consent: Consent) -> Vec<Effect> {
+        self.set(part.setting().into(), consent.value().into())
     }
 
     /// The best one first.
@@ -109,7 +114,13 @@ impl Settings {
             ZONE => find(value).map(Setting::Zone),
             SETUP => (value == FINISHED).then_some(Setting::Finished),
             _ if name.starts_with(MODEL) => model(value).map(Setting::Model),
-            _ => None,
+            _ => {
+                let mut parts = Part::ALL.into_iter();
+                let part = parts.find(|part| part.setting() == name)?;
+                let mut all = Consent::ALL.into_iter();
+                let consent = all.find(|consent| consent.value() == value)?;
+                Some(Setting::Share(part, consent))
+            }
         }
     }
 }
@@ -196,6 +207,12 @@ mod tests {
             saved.extend(lines(settings.zone(zone)));
             expected.push(Setting::Zone(zone));
         }
+        for part in Part::ALL {
+            for consent in Consent::ALL {
+                saved.extend(lines(settings.share(part, consent)));
+                expected.push(Setting::Share(part, consent));
+            }
+        }
         saved.extend(lines(settings.finished()));
         expected.push(Setting::Finished);
         assert_eq!(saved.len(), expected.len() + 3, "three places are empty");
@@ -236,6 +253,10 @@ mod tests {
             ("zone", "Berlin"),
             ("zone", ""),
             ("setup", "started"),
+            ("share.view", "sometimes"),
+            ("share.view", ""),
+            ("share.", "always"),
+            ("share.everything", "always"),
             ("color", "blue"),
         ] {
             assert_eq!(settings.read(name, value), None, "{name} {value}");

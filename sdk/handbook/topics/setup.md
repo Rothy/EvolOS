@@ -4,4 +4,4 @@
 >
 > Covers: open_settings
 
-The gear at the top right opens EvolOS Setup, and so does `open settings`. There you set the keyboard, the time zone, the AI model and the network, see the hardware and the disks, and shut down or restart. What you set is kept on the stick. The colors, the size of the text and the language of the screen, which is English, cannot be changed yet.
+The gear at the top right opens EvolOS Setup, and so does `open settings`. There you set the keyboard, the time zone, the AI model, the network and what you share, see the hardware and the disks, and shut down or restart. What you set is kept on the stick. The colors, the size of the text and the language of the screen, which is English, cannot be changed yet.

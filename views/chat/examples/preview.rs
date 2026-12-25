@@ -8,8 +8,8 @@ use evolos_elements::paint::Picture;
 use evolos_protocol::{
     Address, CellInfo, CellState, Computer, DiskContent, DiskInfo, End, FromManager, Key,
     LibraryEvent, LibraryProblem, ModelEvent, ModelOffer, ModelState, ModelsEvent, NetworkCard,
-    NetworkStage, NetworkState, RemoteModel, Saving, SettingsEvent, Speed, TimeEvent, TimeSource,
-    WindowEvent, keys,
+    NetworkStage, NetworkState, RemoteModel, Saving, SettingsEvent, SharingEvent, SharingProblem,
+    SignIn, Speed, TimeEvent, TimeSource, WindowEvent, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
@@ -57,6 +57,7 @@ const LARGE: &str = "qwen3-4b";
 struct Pictures {
     app: App,
     folder: PathBuf,
+    chat: u32,
 }
 
 impl Pictures {
@@ -101,7 +102,7 @@ impl Pictures {
     }
 
     fn write(&mut self, text: &str) {
-        let (chat, text) = (0, text.into());
+        let (chat, text) = (self.chat, text.into());
         self.app.model(ModelEvent::Text { chat, text });
     }
 
@@ -112,13 +113,23 @@ impl Pictures {
 
     fn end(&mut self, end: End) {
         self.app.model(ModelEvent::Done {
-            chat: 0,
+            chat: self.chat,
             end,
             left: 90,
             speed: Speed {
                 tokens: 130,
                 milliseconds: 12_400,
             },
+        });
+    }
+
+    fn forget(&mut self) {
+        self.app.act(Action::ForgetChat);
+        self.chat += 1;
+        self.app.model(ModelEvent::Ready {
+            name: OWN.into(),
+            chat: self.chat,
+            left: 100,
         });
     }
 
@@ -360,6 +371,8 @@ fn devices(all: &mut Pictures) {
     all.save("network-problem", SMALL);
     all.app.setup.network = Some(network());
 
+    all.section(Section::Sharing, "sharing", OLD);
+    all.save("sharing-small", SMALL);
     all.section(Section::Hardware, "hardware", WIDE);
     all.app.settings(SettingsEvent::ReportSaved(true));
     all.save("hardware-saved", OLD);
@@ -426,12 +439,48 @@ fn views(all: &mut Pictures) {
     all.save("view-ready-made", USUAL);
     all.app.act(Action::BackToChat);
     all.save("view-ready-made-card", USUAL);
-    all.app.act(Action::ForgetChat);
-    all.app.model(ModelEvent::Ready {
-        name: OWN.into(),
-        chat: 1,
-        left: 100,
-    });
+    all.forget();
+}
+
+fn sharing(all: &mut Pictures) {
+    all.app.sharing_connected();
+    all.app.setup.network = Some(network());
+    let build = |all: &mut Pictures| {
+        all.app.act(Action::Build);
+        all.enter("Everything on one page");
+        all.answer(VIEW);
+        all.app.act(Action::BackToChat);
+    };
+    build(all);
+    for size in SIZES.into_iter().chain([TINY]) {
+        all.save(&format!("share-{}", size.0), size);
+    }
+    all.app.act(Action::ShowSent);
+    all.save("share-text", USUAL);
+    all.save("share-text-tiny", TINY);
+    all.app.act(Action::Share);
+    all.save("share-asking", USUAL);
+    let code = SignIn::Code("WDJB-MJHT".into());
+    all.app.sharing(SharingEvent::State(code));
+    all.save("share-code", USUAL);
+    all.save("share-code-tiny", TINY);
+    let (id, number, by) = (1, 123, "ada".into());
+    all.app.sharing(SharingEvent::State(SignIn::In));
+    all.save("share-sending", USUAL);
+    all.app.sharing(SharingEvent::Shared { id, number, by });
+    all.save("share-done", USUAL);
+
+    all.app.sharing_lost();
+    build(all);
+    all.app.sharing_connected();
+    build(all);
+    all.app.act(Action::ChooseOffer(0));
+    all.save("share-several", USUAL);
+    all.app.act(Action::Share);
+    let problem = SharingProblem::TooLate;
+    all.app.sharing(SharingEvent::Failed { id: 2, problem });
+    all.save("share-failed", USUAL);
+    all.forget();
 }
 
 fn chat(all: &mut Pictures) {
@@ -467,6 +516,7 @@ fn chat(all: &mut Pictures) {
     all.save("new-chat", SMALL);
     all.app.act(Action::Cancel);
     views(all);
+    sharing(all);
     let reason = "MODEL.GGU is not on the stick".into();
     all.app.model(ModelEvent::Unavailable(reason));
     all.save("no-model", USUAL);
@@ -480,7 +530,11 @@ fn chat(all: &mut Pictures) {
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
     let app = App::new();
-    let mut all = Pictures { app, folder };
+    let mut all = Pictures {
+        app,
+        folder,
+        chat: 0,
+    };
     start(&mut all.app);
     first_start(&mut all);
     zones(&mut all);

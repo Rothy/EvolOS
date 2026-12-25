@@ -13,7 +13,7 @@ A contribution needs somebody who answers for it, a check, and a maintainer who 
 
 **Each kind of part has its own setting: always, ask or never.** The kinds are views, elements, processes and logic, abilities and drivers. All of them start with "ask". Today EvolOS only builds views. The others are there so that nobody is surprised by a new default later.
 
-**What the model built gets a flag, and EvolOS asks when the person leaves it.** Right after building, nobody knows yet whether it is any good. The question lists everything with a flag, and shows on request every letter that would be sent. "Not now" is final for the question, the button below the view stays. A ready-made view that the model only filled in has no flag, because everybody has it already.
+**What the model built gets a flag, and EvolOS asks when the person leaves it.** Right after building, nobody knows yet whether it is any good. The question lists everything with a flag, and shows on request the whole view. EvolOS takes out letters that nobody can see. "Not now" is final for the question, the button below the view stays. A ready-made view that the model only filled in has no flag, because everybody has it already.
 
 **"Always" still asks in two cases:** when nobody is signed in, and when a text looks like an e-mail address or a phone number.
 
@@ -23,17 +23,19 @@ A contribution needs somebody who answers for it, a check, and a maintainer who 
 
 **The key that GitHub returns stays in memory.** It is valid for eight hours at most, and gone when the PC is switched off. Whoever shares again after a start signs in again. EvolOS only contains the public number of the app, no secret.
 
-**A cell of its own holds the key.** `sharing` has no rights and talks to the chat and the fetcher. The chat never sees the key. The cell sends only what passes the check for views.
+**A cell of its own holds the key.** `sharing` has no rights and talks to the chat and the fetcher. The chat never sees the key. The cell sends only what passes the check for views, and nothing twice by itself. If the answer of GitHub is lost, EvolOS says that nobody knows, and the person looks there.
 
 **The fetcher sends to three fixed places and to no other.** Whoever asks names the place and not an address, and only `sharing` is connected to this service. The chat and the library still can only fetch.
 
-**A contribution arrives as an issue and becomes a pull request.** A workflow takes the view out of the issue, checks it with the same code as every entry of the catalog and opens a pull request with the person as the author. What the issue says is only data: no part of it reaches a command line, and the job that may write runs no code. A maintainer reads, corrects and merges it.
+**A contribution arrives as an issue and becomes a pull request.** A workflow takes the view out of the issue, checks it with the same code as every entry of the catalog and opens a pull request with the person as the author. What the issue says is only data: no part of it is run as a command, and the job that may write runs no code. A maintainer reads, corrects and merges it.
 
 ## Consequences
 
 - EvolOS can send something to the internet for the first time. The [handbook](../../sdk/handbook/topics/privacy.md) says what and when.
 - Whoever wants to share needs a GitHub account. Without one, everything else works as before.
 - `github.com` has to answer for signing in, and `api.github.com` for sharing. Both are fixed in the network cell.
+- The repository needs two things that only its owner can set up. One is the GitHub App: public, device flow on, expiring keys on, the permission to write issues and no other, installed in this repository. The other is the setting "Allow GitHub Actions to create and approve pull requests".
+- Everybody can write an issue that looks like one from EvolOS. It costs a short run and at worst a pull request that nobody merges. If somebody floods us, the interaction limits of GitHub help.
 - Whoever runs a fork of EvolOS needs an own GitHub App and changes its number and the repository.
 - A key in the memory of the PC could be read by a device without an IOMMU, like everything else there. The damage is limited to issues in one repository for some hours.
 - A considered alternative was a QR code that opens a prefilled form on the phone. It needs no key at all, but a large view does not fit into it, and "always" would be impossible.

@@ -56,6 +56,7 @@ impl Section {
             Section::Model => "Language model",
             Section::Network => "Network",
             Section::Hardware => "Hardware",
+            Section::Sharing => "Sharing",
             Section::Place => "Runs from",
             Section::Power => "Power",
         }
@@ -339,6 +340,7 @@ impl Setup {
                 Some(0) => "All of it works".into(),
                 Some(count) => format!("{count} without a driver"),
             },
+            Section::Sharing => self.consents.summary().into(),
             Section::Place => "The stick".into(),
             Section::Power => String::new(),
         }

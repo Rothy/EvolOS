@@ -45,8 +45,8 @@ pub use models::{
 };
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
-    MAX_POST, PostEvent, PostPlace, PostRequest, SIGN_IN_ADDRESS, SharingEvent, SharingProblem,
-    SharingRequest, SignIn,
+    MAX_POST, MAX_SHARING, PostEvent, PostPlace, PostRequest, SIGN_IN_ADDRESS, SharingEvent,
+    SharingProblem, SharingRequest, SignIn,
 };
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,

@@ -14,9 +14,11 @@ pub mod models;
 pub mod network;
 mod sections;
 mod settings;
+mod sharing;
 mod state;
 mod view;
 
+pub use sharing::{Consent, Consents, Part};
 pub use state::Setup;
 pub use view::{Known, OwnModel, layout_name};
 
@@ -33,18 +35,21 @@ pub enum Section {
     Model,
     Network,
     Hardware,
+    /// What may be given away of what EvolOS builds.
+    Sharing,
     /// Where EvolOS runs.
     Place,
     Power,
 }
 
 impl Section {
-    pub const ALL: [Section; 7] = [
+    pub const ALL: [Section; 8] = [
         Section::Keyboard,
         Section::Zone,
         Section::Model,
         Section::Network,
         Section::Hardware,
+        Section::Sharing,
         Section::Place,
         Section::Power,
     ];
@@ -91,6 +96,7 @@ pub enum Action {
     UseThisPc,
     FindOnComputer,
     CheckNetwork,
+    Share(Part, Consent),
     /// Does what the open question asks.
     Agree,
     Cancel,

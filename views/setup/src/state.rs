@@ -17,7 +17,7 @@ use evolos_protocol::{
 use evolos_zones::{ZONES, Zone, search};
 
 use crate::{
-    Action, Effect, Field, Section,
+    Action, Consents, Effect, Field, Section,
     clock::Clock,
     disks, keyboard,
     library::{Library, is_unusable},
@@ -59,6 +59,7 @@ pub struct Setup {
     pub(crate) disks: Vec<DiskInfo>,
     pub clock: Clock,
     settings: Settings,
+    pub consents: Consents,
     /// The user was done with Setup, now or before an earlier start.
     pub is_finished: bool,
     /// The stick does not take what was chosen.
@@ -122,6 +123,7 @@ impl Default for Setup {
             disks: Vec::new(),
             clock: Clock::default(),
             settings: Settings::default(),
+            consents: Consents::default(),
             is_finished: false,
             cannot_save: false,
             section: Section::Keyboard,
@@ -300,6 +302,7 @@ impl Setup {
             Some(Setting::Model(model)) => self.effects.extend(self.models.restore(model)),
             Some(Setting::Zone(zone)) => self.clock.zone = zone,
             Some(Setting::Finished) => self.is_finished = true,
+            Some(Setting::Share(part, consent)) => self.consents.set(part, consent),
             None => {}
         }
     }
@@ -518,6 +521,10 @@ impl Setup {
                 }
             }
             Action::StopLoading => self.ask_library(LibraryRequest::Stop),
+            Action::Share(part, consent) => {
+                self.consents.set(part, consent);
+                self.effects.extend(self.settings.share(part, consent));
+            }
             Action::Next(place) => {
                 if let Some(id) = id(place) {
                     self.ask_library(LibraryRequest::Use { id });
@@ -743,7 +750,7 @@ pub(crate) fn zone_action(zone: &Zone) -> Action {
 mod tests {
     use super::*;
     use crate::{
-        Known, OwnModel, Section,
+        Consent, Known, OwnModel, Part, Section,
         clock::tests::{CHRISTMAS_EVE, time},
         disks::tests::disk,
         hardware::tests::REPORT,
@@ -940,6 +947,33 @@ mod tests {
             screen.press(keys::UP);
             assert_eq!(screen.setup.section, Section::Place);
         }
+    }
+
+    #[test]
+    fn sharing_is_chosen_for_each_part_and_saved() {
+        let mut screen = Screen::full();
+        screen.open(Section::Sharing);
+        screen.setup.take_effects();
+        for part in Part::ALL {
+            for consent in Consent::ALL {
+                assert!(screen.is_shown(Action::Share(part, consent)));
+            }
+        }
+        screen.click(Action::Share(Part::View, Consent::Never));
+        assert_eq!(screen.setup.consents.of(Part::View), Consent::Never);
+        assert_eq!(screen.setup.consents.of(Part::Driver), Consent::Ask);
+        let saved = SettingsRequest::Set {
+            name: "share.view".into(),
+            value: "never".into(),
+        };
+        assert_eq!(screen.setup.take_effects(), [Effect::Settings(saved)]);
+
+        let mut after = Setup::default();
+        after.settings(SettingsEvent::Value {
+            name: "share.view".into(),
+            value: "never".into(),
+        });
+        assert_eq!(after.consents, screen.setup.consents);
     }
 
     #[test]

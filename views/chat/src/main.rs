@@ -149,7 +149,7 @@ impl Chat {
                     }
                     Service::Files => {
                         self.files = Some(Link::new(channel));
-                        self.app.setup.fetcher_connected();
+                        self.app.fetcher_connected();
                     }
                     Service::Settings => {
                         self.settings = Some(Link::new(channel));
@@ -238,11 +238,11 @@ impl Chat {
                 return;
             };
             match files.flush().and_then(|()| files.receive()) {
-                Ok(Some((event, _))) => self.app.setup.fetched(event),
+                Ok(Some((event, _))) => self.app.fetched(event),
                 Ok(None) => return,
                 Err(_) => {
                     self.files = None;
-                    self.app.setup.fetcher_lost();
+                    self.app.fetcher_lost();
                 }
             }
         }
@@ -321,7 +321,7 @@ impl Chat {
                     let sent = self.files.as_mut().map(|files| files.send(&request));
                     if !matches!(sent, Some(Ok(()))) {
                         self.files = None;
-                        self.app.setup.fetcher_lost();
+                        self.app.fetcher_lost();
                     }
                 }
                 Effect::Setup(Request::Settings(request)) => {

@@ -456,6 +456,7 @@ name = "evolos-chat"
 version = "0.2.0"
 dependencies = [
  "evolos-actions",
+ "evolos-catalog",
  "evolos-cell",
  "evolos-elements",
  "evolos-made",

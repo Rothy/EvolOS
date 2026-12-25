@@ -6,7 +6,10 @@ extern crate alloc;
 mod search;
 
 use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
-use evolos_views::{Ready, offers::NONE};
+use evolos_views::{
+    Ready,
+    offers::{NONE, OPEN},
+};
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
@@ -67,12 +70,87 @@ impl Catalog {
 
 fn is_id(id: &str) -> bool {
     let is_fine = |letter: char| letter.is_ascii_lowercase() || letter == '-';
-    id != NONE && (1..=32).contains(&id.len()) && id.chars().all(is_fine)
+    ![NONE, OPEN].contains(&id) && (1..=32).contains(&id.len()) && id.chars().all(is_fine)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn entry(about: &str, words: &str, count: &str) -> String {
+        format!(
+            r#"{{"about":"{about}","words":["{words}"],"fill in":{{"count":"how many"}},
+            "view":{{"title":"T","values":{{"count":{count}}},"content":[{{"counter":"count"}}]}}}}"#
+        )
+    }
+
+    fn file(version: u32, views: &[(&str, &str)]) -> String {
+        let views = views.iter().map(|(id, view)| format!(r#""{id}":{view}"#));
+        let views = views.collect::<Vec<_>>().join(",");
+        format!(r#"{{"version":{version},"views":{{{views}}}}}"#)
+    }
+
+    #[test]
+    fn newer_views_are_added_and_replace_older_ones() {
+        let mut catalog = Catalog::built_in();
+        let before = catalog.all.len();
+        let new = entry("Counts sheep", "sheep", "1");
+        let changed = entry("Counts people", "tip", "2");
+        let views = [
+            ("sheep", &*new),
+            ("tip", &*changed),
+            ("later", r#"{"about":"Needs more","sound":1}"#),
+            ("broken", "[1]"),
+            ("none", &*new),
+            ("open", &*new),
+            ("Not An Id", &*new),
+        ];
+        assert!(catalog.add(&file(VERSION, &views)));
+        assert_eq!(catalog.all.len(), before + 1);
+        assert_eq!(catalog.get("sheep").unwrap().about, "Counts sheep");
+        assert_eq!(catalog.get("tip").unwrap().about, "Counts people");
+        assert!(catalog.add(&file(VERSION, &[("tip", "7")])));
+        assert_eq!(catalog.get("tip").unwrap().about, "Counts people");
+    }
+
+    #[test]
+    fn what_is_no_catalog_changes_nothing() {
+        let mut catalog = Catalog::built_in();
+        let before = catalog.all.len();
+        let new = entry("Counts sheep", "sheep", "1");
+        let newer = file(VERSION + 1, &[("sheep", &new)]);
+        for text in [
+            "",
+            "404: Not Found",
+            "[]",
+            r#"{"version":1}"#,
+            &newer,
+            &newer[..60],
+        ] {
+            assert!(!catalog.add(text), "{text}");
+        }
+        assert_eq!(catalog.all.len(), before);
+    }
+
+    #[test]
+    fn names_are_short_and_plain() {
+        for id in ["a", "cups-to-grams", &"a".repeat(32)] {
+            assert!(is_id(id), "{id}");
+        }
+        for id in [
+            "",
+            "A",
+            "a b",
+            "ä",
+            "a/b",
+            "a\"",
+            "none",
+            "open",
+            &"a".repeat(33),
+        ] {
+            assert!(!is_id(id), "{id}");
+        }
+    }
 
     #[test]
     fn every_view_is_valid_and_can_be_found() {

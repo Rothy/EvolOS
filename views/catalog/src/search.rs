@@ -108,3 +108,65 @@ fn words(text: &str) -> Vec<String> {
     }
     words
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::VERSION;
+
+    fn catalog() -> Catalog {
+        let entry = |id: &str, about: &str, words: &str| {
+            format!(
+                r#""{id}":{{"about":"{about}","words":["{words}"],"fill in":{{}},
+                "view":{{"title":"T","values":{{}},"content":[{{"text":"x"}}]}}}}"#
+            )
+        };
+        let views = [
+            entry("tip", "Splits a bill among people", "Rechnung teilen"),
+            entry("rent", "Splits the rent among people", "Miete"),
+            entry("sheep", "Counts sheep", "Schäfchen"),
+            entry("cows", "Counts cows", "Kühe"),
+            entry("goats", "Counts goats", "Ziegen"),
+            entry("hens", "Counts hens", "Hühner"),
+            entry("ducks", "Counts ducks", "Enten"),
+        ];
+        let mut catalog = Catalog { all: Vec::new() };
+        let views = views.join(",");
+        assert!(catalog.add(&alloc::format!(
+            r#"{{"version":{VERSION},"views":{{{views}}}}}"#
+        )));
+        catalog
+    }
+
+    #[test]
+    fn a_wish_finds_what_it_names() {
+        let catalog = catalog();
+        for (wish, expected) in [
+            ("Please split the bill for me!", "tip"),
+            ("RESTAURANTRECHNUNG", "tip"),
+            ("wie teilen wir die miete?", "rent"),
+            ("schafchen", "sheep"),
+            ("one hen, two hens", "hens"),
+            ("Kühe", "cows"),
+        ] {
+            assert_eq!(catalog.find(wish)[0].id, expected, "{wish}");
+        }
+    }
+
+    #[test]
+    fn only_a_few_that_fit_are_found() {
+        let catalog = catalog();
+        for wish in [
+            "",
+            "?!",
+            "please build me a view",
+            "weather in Leeds",
+            "cat",
+        ] {
+            assert!(catalog.find(wish).is_empty(), "{wish}");
+        }
+        assert_eq!(catalog.find("counts").len(), MOST);
+        let found = catalog.find("Rechnung teilen, bill, among");
+        assert_eq!(found.len(), 1, "a single common word is not enough");
+    }
+}

@@ -8,8 +8,8 @@ use alloc::{
 use core::time::Duration;
 use evolos_actions::{Answer, Call, Consent, Layout, is_wish_for_view, may_be_call};
 use evolos_protocol::{
-    CellInfo, CellState, End, FromManager, Key, LibraryEvent, ModelEvent, ModelRequest,
-    SettingsEvent, Speed, ToManager, WindowEvent, keys, parts,
+    CellInfo, CellState, End, FetchEvent, FetchRequest, FromManager, Key, LibraryEvent, ModelEvent,
+    ModelRequest, SettingsEvent, Speed, ToManager, WindowEvent, keys, parts,
 };
 
 use evolos_elements::{
@@ -26,6 +26,7 @@ use evolos_setup::{
 
 use crate::{
     made::{Built, Open},
+    shelf::Shelf,
     wish::{self, sentence},
 };
 
@@ -77,6 +78,8 @@ pub enum Action {
     OpenView(usize),
     /// Asks again for the last view.
     TryAgain,
+    /// The model builds the last view by itself instead of choosing one.
+    BuildAnyway,
     BackToChat,
     /// Sends what should change in the open view.
     Change,
@@ -165,6 +168,7 @@ pub struct App {
     pub(crate) messages: Vec<Message>,
     /// The views that keep their values. What the user sees is at the end.
     pub(crate) open: Vec<Open>,
+    pub(crate) shelf: Shelf,
     pub(crate) editor: Editor,
     /// The next message is a wish for a view.
     pub(crate) builds: bool,
@@ -222,6 +226,7 @@ impl App {
             now: Duration::ZERO,
             messages: Vec::new(),
             open: Vec::new(),
+            shelf: Shelf::default(),
             editor: Editor::new(MAX_LETTERS),
             builds: false,
             model: Model::Away,
@@ -253,7 +258,11 @@ impl App {
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
         let mut effects = core::mem::take(&mut self.effects);
-        effects.extend(self.setup.take_effects().into_iter().map(Effect::Setup));
+        let of_setup = self.setup.take_effects();
+        if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {
+            self.shelf.displaced();
+        }
+        effects.extend(of_setup.into_iter().map(Effect::Setup));
         effects
     }
 
@@ -336,6 +345,30 @@ impl App {
         Some(format!(
             "{refused} does not run on this PC, so {next} answers after a restart."
         ))
+    }
+
+    pub fn fetcher_connected(&mut self) {
+        self.setup.fetcher_connected();
+        self.shelf.fetcher_connected();
+    }
+
+    pub fn fetcher_lost(&mut self) {
+        self.setup.fetcher_lost();
+        self.shelf.fetcher_lost();
+    }
+
+    pub fn fetched(&mut self, event: FetchEvent) {
+        let (is_newer, request) = self.shelf.fetched(&event);
+        self.fetch(request);
+        self.setup.fetched(event);
+        if is_newer {
+            self.choose_again();
+        }
+    }
+
+    pub(crate) fn fetch(&mut self, request: Option<FetchRequest>) {
+        let request = request.map(|request| Effect::Setup(Request::Fetch(request)));
+        self.effects.extend(request);
     }
 
     pub fn library(&mut self, event: LibraryEvent) {
@@ -904,7 +937,8 @@ impl App {
                 self.focus = None;
             }
             Action::OpenView(message) => self.open_view(message),
-            Action::TryAgain => self.try_again(),
+            Action::TryAgain => self.try_again(false),
+            Action::BuildAnyway => self.try_again(true),
             Action::BackToChat => self.show(View::Chat),
             Action::Change => self.send_change(),
             Action::WriteChange => self.write_change(),
@@ -920,7 +954,7 @@ impl App {
         if self.builds {
             if self.can_send() {
                 self.editor.clear();
-                self.ask_view(text.trim().to_string(), None);
+                self.ask_view(text.trim().to_string(), None, false);
             }
         } else if let Some(action) = command(&text) {
             self.editor.clear();
@@ -974,7 +1008,7 @@ impl App {
             self.editor.clear();
             let text = text.trim().to_string();
             if is_wish_for_view(&text) {
-                self.ask_view(text, None);
+                self.ask_view(text, None, false);
             } else {
                 self.ask(text);
             }

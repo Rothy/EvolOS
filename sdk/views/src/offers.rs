@@ -15,6 +15,9 @@ use crate::{Refused, json::Json, schema};
 /// What the model answers when nothing fits.
 pub const NONE: &str = "none";
 
+/// Names the view that the user has open.
+pub const OPEN: &str = "open";
+
 /// The same as a whole answer.
 pub const NOTHING: &str = r#"{"view":"none"}"#;
 

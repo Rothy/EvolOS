@@ -215,6 +215,11 @@ impl Setup {
         }
     }
 
+    /// Whether the fetcher works for Setup.
+    pub fn is_fetching(&self) -> bool {
+        self.probe == Some(Probe::Running)
+    }
+
     pub fn library(&mut self, event: LibraryEvent) {
         let is_same = |old: &[ModelOffer], new: &[ModelOffer]| {
             let (old, new) = (old.iter(), new.iter());
@@ -418,7 +423,7 @@ impl Setup {
         state.is_some_and(|state| state.address.is_some())
     }
 
-    pub(crate) fn is_online(&self) -> bool {
+    pub fn is_online(&self) -> bool {
         let state = self.network.as_ref();
         state.is_some_and(|state| state.stage == NetworkStage::Online)
     }

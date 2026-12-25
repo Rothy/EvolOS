@@ -1154,6 +1154,7 @@ const OFFERS: &str =
     r#"{"views":[{"id":"tip","about":"Splits a bill","fields":[]}],"today":"","is_open":false}"#;
 const NO_OFFERS: &str = r#"{"views":[],"today":"","is_open":false}"#;
 const CHOICE: &str = r#"{"view":"tip","values":{}}"#;
+const CHANGE: &str = r#"{"view":"open","values":{}}"#;
 
 fn form(chat: u32, text: &str) -> ModelRequest {
     let text = text.into();
@@ -1208,6 +1209,29 @@ fn a_choice_that_does_not_exist_is_corrected() {
 }
 
 #[test]
+fn a_choice_needs_no_facts_and_is_remembered_in_words() {
+    let mut world = World::with(&[model(HOME, "small:4b")]);
+    world.give(Input::Chat(facts(0, "The open view")));
+    wish_with(&mut world, OFFERS);
+    let question = world.answer(HOME, CHOICE);
+    assert!(!question.to_string().contains("The open view"));
+    wish_with(&mut world, &OFFERS.replace("tip", "open"));
+    world.answer(HOME, CHANGE);
+    wish_with(&mut world, OFFERS);
+    world.answer(HOME, evolos_views::NOTHING);
+    world.say(0, "Thanks");
+    let question = world.answer(HOME, "Sure");
+    let said = messages(&question);
+    for (at, summary) in [
+        (2, "I opened the ready-made view \"tip\"."),
+        (4, "I changed the open view."),
+        (6, "There is no ready-made view for this."),
+    ] {
+        assert_eq!(said[at], ("assistant", summary));
+    }
+}
+
+#[test]
 fn this_pc_chooses_a_view() {
     let mut world = World::new();
     wish_with(&mut world, OFFERS);
@@ -1215,6 +1239,11 @@ fn this_pc_chooses_a_view() {
     let expected = [view, form(0, OFFERS), say(0, "Split it")];
     assert_eq!(world.local(), expected);
     world.answer_here(0, CHOICE);
+    world.give(Input::Chat(facts(0, "The open view")));
+    wish_with(&mut world, OFFERS);
+    let is_fact = |one: &ModelRequest| matches!(one, ModelRequest::Facts { .. });
+    assert!(!world.local().iter().any(is_fact), "the offers say it");
+    world.answer_here(0, CHANGE);
     wish(&mut world, "Another one");
     let is_form = |one: &ModelRequest| matches!(one, ModelRequest::Form { .. });
     assert!(!world.local().iter().any(is_form));

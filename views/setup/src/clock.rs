@@ -82,6 +82,13 @@ impl Clock {
         Some(format!("It is {time} {place} on {date} {}.", local.year))
     }
 
+    /// Such as "Thursday, 24 December 2026, 16:04".
+    pub fn today(&self) -> Option<String> {
+        let local = self.local()?;
+        let (time, date) = (local.time(false), date(&local));
+        Some(format!("{date} {}, {time}", local.year))
+    }
+
     /// Until the next minute begins.
     pub fn rest(&self) -> Option<Duration> {
         let rest = MINUTE - self.unix()? % MINUTE;
@@ -176,6 +183,7 @@ pub(crate) mod tests {
         assert_eq!(date(&local), "Thursday, 24 December");
         let sentence = "It is 16:05 in Berlin on Thursday, 24 December 2026.";
         assert_eq!(clock.sentence().unwrap(), sentence);
+        assert_eq!(clock.today().unwrap(), "Thursday, 24 December 2026, 16:05");
         assert_eq!(clock.rest(), Some(Duration::from_secs(60)));
         clock.event(time(CHRISTMAS_EVE, TimeSource::Network));
         assert_eq!(clock.source(), Some(TimeSource::Network));

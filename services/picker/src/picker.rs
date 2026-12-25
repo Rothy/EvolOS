@@ -13,7 +13,7 @@ use evolos_protocol::{
     ConnectionEvent, ConnectionRequest, End, MAX_CHOSEN, MAX_TEXT, ModelEvent, ModelRequest,
     ModelsEvent, ModelsRequest, RemoteModel, Speed, parts,
 };
-use evolos_views::{Choice, INSTRUCTIONS, Offers};
+use evolos_views::{Choice, INSTRUCTIONS, Offers, offers::OPEN};
 
 const LONGEST_QUESTION: usize = 64 << 10;
 /// Models sometimes repeat themselves without end.
@@ -80,9 +80,13 @@ impl Message {
             return;
         };
         if let Some(Choice { view, .. }) = Choice::read(&self.text) {
-            *summary = view.map_or("There is no ready-made view for this.".into(), |id| {
-                format!("I opened the ready-made view \"{id}\".")
-            });
+            *summary = view.map_or(
+                "There is no ready-made view for this.".into(),
+                |id| match &*id {
+                    OPEN => "I changed the open view.".into(),
+                    _ => format!("I opened the ready-made view \"{id}\"."),
+                },
+            );
         } else if let Ok(view) = evolos_views::check(&self.text) {
             *summary = format!("I built the view \"{}\".", view.title);
         }
@@ -526,13 +530,10 @@ impl Picker {
         let Some(turn) = &mut self.turn else {
             return;
         };
-        let json = question(
-            &model.name,
-            &turn.facts,
-            &self.messages,
-            attempt.as_ref(),
-            turn.offers_for(&model.name, false),
-        );
+        let offers = turn.offers_for(&model.name, false);
+        // The offers say all that a choice needs.
+        let facts = offers.map_or(&*turn.facts, |_| "");
+        let json = question(&model.name, facts, &self.messages, attempt.as_ref(), offers);
         self.ids += 1;
         let id = self.ids;
         let to = model.server;
@@ -564,7 +565,10 @@ impl Picker {
         };
         let is_view = turn.is_view;
         let form = turn.offers_for(&name, true).map(Offers::write);
-        let facts = missed + &mem::take(&mut turn.facts);
+        let facts = match form {
+            Some(_) => String::new(),
+            None => missed + &mem::take(&mut turn.facts),
+        };
         let chat = self.chat;
         if is_view {
             // It forgets everything about it afterwards.

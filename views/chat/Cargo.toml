@@ -12,6 +12,7 @@ test = false
 
 [dependencies]
 evolos-actions = { path = "../../sdk/actions" }
+evolos-catalog = { path = "../catalog" }
 evolos-cell = { path = "../../sdk/cell" }
 evolos-elements = { path = "../../elements" }
 evolos-made = { path = "../made" }

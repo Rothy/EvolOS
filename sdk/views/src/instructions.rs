@@ -46,7 +46,7 @@ pub fn about_open_view(description: &str) -> String {
 mod tests {
     use super::*;
     use crate::{
-        Guide, check,
+        Guide, Rules, check,
         format::{
             ALERTS, BUTTONS, CALCULATIONS, CHOICES, ELEMENTS, ICONS, LIST_ACTIONS, PARTS, SUMMARIES,
         },

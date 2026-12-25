@@ -560,6 +560,7 @@ name = "evolos-model"
 version = "0.2.0"
 dependencies = [
  "evolos-actions",
+ "evolos-catalog",
  "evolos-cell",
  "evolos-chat",
  "evolos-protocol",
@@ -568,6 +569,7 @@ dependencies = [
  "nr-model",
  "nr-tensor",
  "nr-token",
+ "serde_json",
 ]
 
 [[package]]

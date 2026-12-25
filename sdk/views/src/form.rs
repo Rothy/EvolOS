@@ -3,7 +3,10 @@
 
 use alloc::{format, string::String, vec, vec::Vec};
 
-use crate::offers::{Column, NONE, Offers, Takes, most, quoted};
+use crate::{
+    Rules,
+    offers::{Column, NONE, Offers, Takes, most, quoted},
+};
 
 enum Step {
     Exactly(String),
@@ -66,59 +69,6 @@ impl Form {
             text: Vec::new(),
             state: State::default(),
         }
-    }
-
-    /// Whether a model may go on with these bytes.
-    pub fn allows(&mut self, bytes: &[u8]) -> bool {
-        let (state, length) = (self.state, self.text.len());
-        let is_allowed = bytes.iter().all(|byte| self.byte(*byte));
-        self.state = state;
-        self.text.truncate(length);
-        is_allowed
-    }
-
-    /// Goes on with these bytes. If they are not allowed, nothing changes.
-    pub fn add(&mut self, bytes: &[u8]) -> bool {
-        let (state, length) = (self.state, self.text.len());
-        let is_allowed = bytes.iter().all(|byte| self.byte(*byte));
-        if !is_allowed {
-            self.state = state;
-            self.text.truncate(length);
-        }
-        is_allowed
-    }
-
-    pub fn is_complete(&self) -> bool {
-        self.step().is_none()
-    }
-
-    /// Makes the choice complete and returns what was missing.
-    pub fn close(&mut self) -> Vec<u8> {
-        let length = self.text.len();
-        while let Some(step) = self.step() {
-            let typed = self.typed();
-            let byte = match step {
-                Exactly(text) => text.as_bytes()[typed.len()],
-                OneOf(all) => {
-                    let mut fitting = all.iter().filter(|one| one.as_bytes().starts_with(typed));
-                    let one = fitting.next_back().map_or("", |one| one);
-                    one.as_bytes().get(typed.len()).copied().unwrap_or(b'"')
-                }
-                Number if is_number(typed) => {
-                    self.go_to(self.state.step + 1);
-                    continue;
-                }
-                Number => b'0',
-                Letters if self.state.missing == 0 => b'"',
-                Letters if self.state.lead == 0xed => 0x80,
-                Letters => 0xa1,
-                FirstRow { .. } | NextRow { .. } => b']',
-            };
-            if !self.byte(byte) {
-                break;
-            }
-        }
-        self.text[length..].to_vec()
     }
 
     fn step(&self) -> Option<&Step> {
@@ -226,6 +176,58 @@ impl Form {
         };
         state.letters += 1;
         usize::from(state.letters) <= most::TEXT
+    }
+}
+
+impl Rules for Form {
+    fn allows(&mut self, bytes: &[u8]) -> bool {
+        let (state, length) = (self.state, self.text.len());
+        let is_allowed = bytes.iter().all(|byte| self.byte(*byte));
+        self.state = state;
+        self.text.truncate(length);
+        is_allowed
+    }
+
+    fn add(&mut self, bytes: &[u8]) -> bool {
+        let (state, length) = (self.state, self.text.len());
+        let is_allowed = bytes.iter().all(|byte| self.byte(*byte));
+        if !is_allowed {
+            self.state = state;
+            self.text.truncate(length);
+        }
+        is_allowed
+    }
+
+    fn is_complete(&self) -> bool {
+        self.step().is_none()
+    }
+
+    fn close(&mut self) -> Vec<u8> {
+        let length = self.text.len();
+        while let Some(step) = self.step() {
+            let typed = self.typed();
+            let byte = match step {
+                Exactly(text) => text.as_bytes()[typed.len()],
+                OneOf(all) => {
+                    let mut fitting = all.iter().filter(|one| one.as_bytes().starts_with(typed));
+                    let one = fitting.next_back().map_or("", |one| one);
+                    one.as_bytes().get(typed.len()).copied().unwrap_or(b'"')
+                }
+                Number if is_number(typed) => {
+                    self.go_to(self.state.step + 1);
+                    continue;
+                }
+                Number => b'0',
+                Letters if self.state.missing == 0 => b'"',
+                Letters if self.state.lead == 0xed => 0x80,
+                Letters => 0xa1,
+                FirstRow { .. } | NextRow { .. } => b']',
+            };
+            if !self.add(&[byte]) {
+                break;
+            }
+        }
+        self.text[length..].to_vec()
     }
 }
 

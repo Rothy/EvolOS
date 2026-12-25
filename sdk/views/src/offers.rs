@@ -85,6 +85,14 @@ pub enum Cell {
 }
 
 impl Offers {
+    pub fn read(text: &str) -> Option<Offers> {
+        serde_json::from_str(text).ok()
+    }
+
+    pub fn write(&self) -> String {
+        serde_json::to_string(self).unwrap_or_default()
+    }
+
     /// What a model has to know before it reads the wish.
     pub fn question(&self) -> String {
         let mut text = String::from(if self.is_open {
@@ -223,3 +231,6 @@ impl Choice {
         Some(Choice { view, values })
     }
 }
+
+#[cfg(test)]
+mod tests;

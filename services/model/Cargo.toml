@@ -20,5 +20,7 @@ nr-tensor = { path = "../../vendor/nightrun/nr-tensor", default-features = false
 nr-token = { path = "../../vendor/nightrun/nr-token", default-features = false }
 
 [dev-dependencies]
+evolos-catalog = { path = "../../views/catalog" }
 evolos-chat = { path = "../../views/chat" }
 evolos-setup = { path = "../../views/setup" }
+serde_json = "1.0"

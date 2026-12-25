@@ -266,8 +266,8 @@ class Person:
         self.guest.key("ret")
 
     def open_card(self) -> None:
-        """Only the button for a new view stands between it and the text field."""
-        for _ in range(2):
+        """Back from the text field: a new view, "Answer instead", "Open"."""
+        for _ in range(3):
             self.press("shift-tab")
         self.press("ret")
 

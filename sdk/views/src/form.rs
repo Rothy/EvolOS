@@ -12,6 +12,10 @@ enum Step {
     Exactly(String),
     /// None of them begins with another.
     OneOf(Vec<String>),
+    /// The value begins with the next step, unless it stays as it is.
+    ValueOrNull {
+        end: u16,
+    },
     Number,
     /// Up to the quote at its end.
     Letters,
@@ -25,6 +29,9 @@ enum Step {
 }
 
 use Step::*;
+
+/// Stands for a value that the wish says nothing about.
+const NULL: &[u8] = b"null";
 
 /// Follows the text of a model and only lets a valid [`Choice`](crate::Choice)
 /// pass.
@@ -58,7 +65,12 @@ impl Form {
             for (at, field) in view.fields.iter().enumerate() {
                 let start = if at == 0 { "" } else { "," };
                 steps.push(Exactly(format!("{start}\"{}\":", field.name)));
+                let start = steps.len();
+                steps.push(ValueOrNull { end: 0 });
                 field.takes.add_to(&mut steps);
+                steps[start] = ValueOrNull {
+                    end: steps.len() as u16,
+                };
             }
             steps.push(Exactly("}}".into()));
             parts.push(steps);
@@ -116,6 +128,20 @@ impl Form {
                 } else {
                     self.go_to(next);
                 }
+            }
+            ValueOrNull { end } => {
+                if NULL.starts_with(typed) {
+                    if NULL.len() == typed.len() {
+                        self.go_to(*end);
+                    }
+                    return true;
+                }
+                if typed.len() > 1 {
+                    return false;
+                }
+                self.text.pop();
+                self.go_to(next);
+                return self.byte(byte);
             }
             Number if may_become_number(typed) => {}
             Number => {
@@ -213,6 +239,7 @@ impl Rules for Form {
                     let one = fitting.next_back().map_or("", |one| one);
                     one.as_bytes().get(typed.len()).copied().unwrap_or(b'"')
                 }
+                ValueOrNull { .. } => NULL[typed.len()],
                 Number if is_number(typed) => {
                     self.go_to(self.state.step + 1);
                     continue;

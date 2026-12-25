@@ -106,17 +106,21 @@ impl Offers {
         for view in &self.views {
             text += &format!("\n\"{}\": {}\n", view.id, view.about);
             for field in &view.fields {
-                text += &format!("  {}: {}\n", field.name, field.takes.about(&field.about));
+                text += &format!("  {}: {}, {}", field.name, field.about, field.takes.kind());
+                if self.is_open {
+                    text += &format!(", now {}", field.takes.now());
+                }
+                text += "\n";
             }
         }
         text += if self.is_open {
             "\n\"none\": the wish needs more than other values\n\
-             \nFill in the values that the wish changes. All others stay as they are now."
+             \nFill in the values that the wish changes. All others are null and stay as they are."
         } else {
             "\n\"none\": no tool above does this\n\
              \nChoose the tool that does what the user wants. A tool that is only similar is wrong, \
-             then the answer is \"none\". Then fill in its values. What the wish does not say stays \
-             as it is now. Write texts in the language of the wish."
+             then the answer is \"none\". Then fill in what the wish says. What it does not say \
+             is null. Write texts in the language of the wish."
         };
         text += "\nAnswer with {\"view\":NAME,\"values\":{...}} or {\"view\":\"none\"}.\n";
         if !self.today.is_empty() {
@@ -142,7 +146,7 @@ impl Offers {
         let name = |id: &str| format!(r#"{{"enum":["{id}"]}}"#);
         let views = self.views.iter().map(|view| {
             let fields = view.fields.iter();
-            let values = fields.map(|field| (&*field.name, true, field.takes.schema()));
+            let values = fields.map(|field| (&*field.name, true, or_null(&field.takes)));
             let parts = [
                 ("view", true, name(&view.id)),
                 ("values", true, schema::object(values)),
@@ -154,29 +158,38 @@ impl Offers {
     }
 }
 
+fn or_null(takes: &Takes) -> String {
+    schema::one_of(&[takes.schema(), schema::plain("null")])
+}
+
 impl Takes {
-    fn about(&self, what: &str) -> String {
+    /// What can be filled in.
+    fn kind(&self) -> String {
         match self {
-            Takes::Number { now, .. } => format!("{what}, a number, now {now}"),
-            Takes::Text { now } => format!("{what}, a text, now {}", quoted(now)),
-            Takes::OneOf { now, all } => {
+            Takes::Number { .. } => "a number".into(),
+            Takes::Text { .. } => "a text".into(),
+            Takes::OneOf { all, .. } => {
                 let all: Vec<String> = all.iter().map(|one| quoted(one)).collect();
-                format!("{what}, one of {}, now {}", all.join(" "), quoted(now))
+                format!("one of {}", all.join(" "))
             }
-            Takes::Flag { now } => format!("{what}, true or false, now {now}"),
-            Takes::Rows { columns, now } => {
-                let row = |cells: Vec<String>| {
-                    let pairs = columns.iter().zip(cells);
-                    let pairs = pairs.map(|(column, cell)| format!("\"{}\":{cell}", column.name));
-                    format!("{{{}}}", pairs.collect::<Vec<_>>().join(","))
-                };
+            Takes::Flag { .. } => "true or false".into(),
+            Takes::Rows { columns, .. } => {
                 let kind = |one: &Column| if one.is_number { "NUMBER" } else { "TEXT" }.to_string();
-                let kinds = row(columns.iter().map(kind).collect());
-                let now: Vec<String> = now
+                format!("rows [{}]", row(columns, columns.iter().map(kind)))
+            }
+        }
+    }
+
+    fn now(&self) -> String {
+        match self {
+            Takes::Number { now, .. } => now.to_string(),
+            Takes::Text { now } | Takes::OneOf { now, .. } => quoted(now),
+            Takes::Flag { now } => now.to_string(),
+            Takes::Rows { columns, now } => {
+                let rows = now
                     .iter()
-                    .map(|cells| row(cells.iter().map(Cell::to_json).collect()))
-                    .collect();
-                format!("{what}, rows [{kinds}], now [{}]", now.join(","))
+                    .map(|one| row(columns, one.iter().map(Cell::to_json)));
+                format!("[{}]", rows.collect::<Vec<_>>().join(","))
             }
         }
     }
@@ -202,6 +215,12 @@ impl Takes {
             }
         }
     }
+}
+
+fn row(columns: &[Column], cells: impl Iterator<Item = String>) -> String {
+    let pairs = columns.iter().zip(cells);
+    let pairs = pairs.map(|(column, cell)| format!("\"{}\":{cell}", column.name));
+    format!("{{{}}}", pairs.collect::<Vec<_>>().join(","))
 }
 
 impl Cell {

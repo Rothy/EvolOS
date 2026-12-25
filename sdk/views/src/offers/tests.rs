@@ -52,10 +52,12 @@ fn offers() -> Offers {
 
 const FULL: &str = r#"{"view":"list","values":{"title":"Für Öl","goal":-2.5,"note":"","kind":"tools","rows":[{"name":"Milk","count":2},{"name":"€","count":0}]}}"#;
 const TIPPED: &str = r#"{"view":"tip","values":{"bill":80,"is_shared":true}}"#;
+const HALF: &str =
+    r#"{"view":"list","values":{"title":null,"goal":2,"note":null,"kind":null,"rows":null}}"#;
 
 #[test]
 fn a_form_lets_valid_choices_pass() {
-    for text in [FULL, TIPPED, NOTHING] {
+    for text in [FULL, HALF, TIPPED, NOTHING] {
         let mut form = Form::new(&offers());
         for (at, byte) in text.bytes().enumerate() {
             assert!(!form.is_complete());
@@ -75,6 +77,7 @@ fn a_form_refuses_everything_else() {
         (r#"{"view":"#, " "),
         (r#"{"view":""#, "other"),
         (r#"{"view":"tip","values":{"bill":"#, "\"80\""),
+        (r#"{"view":"tip","values":{"bill":"#, "nil"),
         (r#"{"view":"tip","values":{"bill":"#, "0123"),
         (r#"{"view":"tip","values":{"bill":"#, "1e9"),
         (r#"{"view":"tip","values":{"bill":"#, "-,"),
@@ -173,7 +176,7 @@ fn a_form_without_a_way_out_ends_too() {
     });
     let mut form = Form::new(&offers);
     assert!(form.add(br#"{"view":"x","values":{"x":"#));
-    assert!(form.close().is_empty());
+    assert_eq!(form.close(), b"null}}");
     assert_eq!(Form::new(&Offers::default()).close(), NOTHING.as_bytes());
 }
 
@@ -183,16 +186,28 @@ fn a_question_and_its_schema_name_everything() {
     let question = offers.question();
     for part in [
         "\"list\": Keeps a list",
-        "  title: the name of the list, a text, now \"List\"",
-        "  goal: how many, a number, now 5",
-        "  kind: which kind, one of \"food\" \"tools\", now \"food\"",
-        "  rows: what is on it, rows [{\"name\":TEXT,\"count\":NUMBER}], now []",
-        "  is_shared: whether they share it, true or false, now false",
+        "  title: the name of the list, a text\n",
+        "  goal: how many, a number\n",
+        "  kind: which kind, one of \"food\" \"tools\"\n",
+        "  rows: what is on it, rows [{\"name\":TEXT,\"count\":NUMBER}]\n",
+        "  is_shared: whether they share it, true or false\n",
         "Today is Friday, 25 December 2026.",
     ] {
         assert!(question.contains(part), "{part}\n{question}");
     }
     assert!(!question.contains("hidden") && question.ends_with("The wish: "));
+    let now = Offers {
+        is_open: true,
+        ..offers.clone()
+    };
+    for part in [
+        "a text, now \"List\"",
+        "a number, now 5",
+        "}], now []",
+        "now false",
+    ] {
+        assert!(now.question().contains(part), "{part}\n{}", now.question());
+    }
     let schema: Json = serde_json::from_str(&offers.schema()).unwrap();
     assert!(matches!(schema, Json::Object(_)));
     let sent = serde_json::to_string(&offers).unwrap();
@@ -224,6 +239,7 @@ fn value(values: &str, name: &str) -> String {
 fn only_what_fits_is_filled_in() {
     for (values, name, expected) in [
         (r#""goal":7"#, "goal", "7"),
+        (r#""goal":null"#, "goal", "5"),
         (r#""goal":100"#, "goal", "9"),
         (r#""goal":-3"#, "goal", "1"),
         (r#""goal":"7""#, "goal", "5"),

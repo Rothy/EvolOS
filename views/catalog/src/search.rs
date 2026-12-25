@@ -6,7 +6,7 @@ use evolos_views::Ready;
 use crate::Catalog;
 
 /// A small model reads about as many without getting lost.
-const MOST: usize = 5;
+const MOST: usize = 4;
 
 /// Views with a smaller part of the best score only have a word in common.
 const SHARE: f32 = 0.35;

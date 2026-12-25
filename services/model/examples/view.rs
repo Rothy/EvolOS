@@ -8,7 +8,7 @@ use std::{path::PathBuf, sync::OnceLock, thread, time::Instant};
 
 use evolos_model::{engine::LanguageModel, session::Session};
 use evolos_protocol::{ModelEvent, ModelRequest, parts};
-use evolos_views::{about_open_view, check};
+use evolos_views::{about_open_view, check, tidy};
 use nr_model::format::Model;
 use nr_tensor::parallel::POOL;
 
@@ -82,6 +82,14 @@ fn main() {
                     _ => {}
                 }
             }
+        }
+        if let Some(tidied) = tidy(&description) {
+            println!(
+                "{description}
+
+tidied"
+            );
+            description = tidied;
         }
         println!("{description}");
         match check(&description) {

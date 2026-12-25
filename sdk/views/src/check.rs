@@ -58,20 +58,27 @@ fn at_most(count: usize, most: usize, what: &str) -> Checked<()> {
 
 /// Reads a view. Text around the JSON is left out.
 pub fn check(text: &str) -> Checked<Description> {
+    view(&read(text)?)
+}
+
+pub(crate) fn read(text: &str) -> Checked<Json> {
     at_most(text.len(), most::DESCRIPTION, "letters")?;
     let start = text.find('{');
     let end = text.rfind('}');
     let (Some(start), Some(end)) = (start, end) else {
         return refused(INCOMPLETE, "the answer has to be one JSON object");
     };
-    let json: Json = match serde_json::from_str(text.get(start..=end).unwrap_or_default()) {
-        Ok(json) => json,
-        Err(error) => return refused(INCOMPLETE, format!("the JSON is wrong: {error}")),
-    };
-    let Json::Object(parts) = without_pictures(json) else {
-        return refused(INCOMPLETE, "the answer has to be one JSON object");
-    };
-    description(&parts)
+    match serde_json::from_str(text.get(start..=end).unwrap_or_default()) {
+        Ok(json) => Ok(without_pictures(json)),
+        Err(error) => refused(INCOMPLETE, format!("the JSON is wrong: {error}")),
+    }
+}
+
+pub(crate) fn view(json: &Json) -> Checked<Description> {
+    match json {
+        Json::Object(parts) => description(parts),
+        _ => refused(INCOMPLETE, "the answer has to be one JSON object"),
+    }
 }
 
 /// The font does not know them, so nobody would see them.

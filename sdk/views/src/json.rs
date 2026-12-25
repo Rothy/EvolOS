@@ -3,7 +3,7 @@
 use alloc::{borrow::ToOwned, string::String, vec::Vec};
 use core::fmt;
 use serde::{
-    Deserialize, Deserializer,
+    Deserialize, Deserializer, Serialize, Serializer,
     de::{MapAccess, SeqAccess, Visitor},
 };
 
@@ -64,6 +64,26 @@ impl<'de> Visitor<'de> for Reader {
             object.push(entry);
         }
         Ok(Json::Object(object))
+    }
+}
+
+impl Serialize for Json {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Json::Null => to.serialize_unit(),
+            Json::Flag(flag) => to.serialize_bool(*flag),
+            Json::Number(number) => {
+                let whole = *number as i64;
+                if whole as f64 == *number && whole.unsigned_abs() < 1 << 53 {
+                    to.serialize_i64(whole)
+                } else {
+                    to.serialize_f64(*number)
+                }
+            }
+            Json::Text(text) => to.serialize_str(text),
+            Json::Array(all) => to.collect_seq(all),
+            Json::Object(all) => to.collect_map(all.iter().map(|(key, value)| (key, value))),
+        }
     }
 }
 

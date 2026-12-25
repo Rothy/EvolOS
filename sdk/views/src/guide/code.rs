@@ -415,7 +415,8 @@ impl Guide {
         let has_room = self.state.operands < OPERANDS;
         let sign: &[Goal] = match byte {
             b'+' => &[],
-            b'-' | b'*' | b'/' | b'%' if !is_text => &[],
+            b'*' if !is_text => &[Maybe(b'*')],
+            b'-' | b'/' | b'%' | b'^' if !is_text => &[],
             b'=' | b'!' => &[Exactly("="), Maybe(b'=')],
             b'<' | b'>' => &[Maybe(b'=')],
             b'&' => &[Exactly("&")],
@@ -435,7 +436,7 @@ impl Guide {
         if !has_room {
             return Step::Refused;
         }
-        let needs_number = matches!(byte, b'-' | b'*' | b'/' | b'%');
+        let needs_number = matches!(byte, b'-' | b'*' | b'/' | b'%' | b'^');
         self.push(&[
             MaybeSpace,
             Operand {

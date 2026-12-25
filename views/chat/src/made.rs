@@ -20,7 +20,7 @@ use evolos_elements::{
 use evolos_made::{Made, Screen};
 use evolos_protocol::{End, Key, ModelRequest, keys};
 use evolos_setup::keyboard;
-use evolos_views::{Begun, about_open_view, begun, check, looks_like_view};
+use evolos_views::{Begun, about_open_view, begun, check, looks_like_view, tidy};
 
 use crate::{
     app::{Action, App, Author, Message, View},
@@ -117,6 +117,9 @@ impl App {
         let Some(view) = &mut answer.view else {
             return;
         };
+        if let Some(tidied) = tidy(&answer.text) {
+            answer.text = tidied;
+        }
         view.state = match (check(&answer.text), end) {
             (Ok(description), _) if !description.is_blank() => {
                 view.begun.title = description.title;
@@ -737,6 +740,31 @@ mod tests {
         assert_eq!(app.view, View::Made(1), "the user writes something");
         click(&mut app, Action::OpenView(5));
         assert_eq!(app.view, View::Made(5));
+    }
+
+    #[test]
+    fn a_change_starts_from_the_tidied_view() {
+        let useless = r#"{"button":"Useless","do":"b = 1"},{"text":"= {a}"}"#;
+        let untidy = VIEW.replace(r#"{"text":"= {a}"}"#, useless);
+        let untidy = untidy.replace(r#""a":1"#, r#""a":1,"b":0"#);
+        let mut app = with_view(&untidy);
+        assert!(shows(&mut app, "= 1") && !shows(&mut app, "Useless"));
+        assert_eq!(app.messages[1].text, tidy(&untidy).unwrap());
+        change(&mut app, "more");
+        let is_untidy = |effect: &Effect| format!("{effect:?}").contains("Useless");
+        assert!(!app.take_effects().iter().any(is_untidy));
+
+        let mut again = App::new();
+        again.model_connected();
+        for (user, text) in [(true, WISH), (false, &untidy)] {
+            again.model(ModelEvent::History {
+                user,
+                text: text.into(),
+                last: true,
+                end: End::Finished,
+            });
+        }
+        assert_eq!(again.messages[1].text, app.messages[1].text);
     }
 
     #[test]

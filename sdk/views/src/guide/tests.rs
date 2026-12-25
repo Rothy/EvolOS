@@ -73,6 +73,7 @@ fn calculations_and_statements_can_be_written() {
     for calculation in [
         "a",
         "a+a*2-(a/twice)%3",
+        "a ** 2 + 3^a - (a + 1)^ 2",
         "a > 1 && !on || word == 'x' ? 'yes' : 'no'",
         "on ? a : on ? 1 : 2",
         "count(rows)",
@@ -115,6 +116,9 @@ fn mistakes_cannot_be_written() {
         (r#"{"text":"{random(1, 2)}"}"#, "andom"),
         (r#"{"text":"{a - 'x'}"}"#, "'x"),
         (r#"{"text":"{'x' * 2}"}"#, "* 2"),
+        (r#"{"text":"{'x' ^ 2}"}"#, "^ 2"),
+        (r#"{"text":"{a ** 'x'}"}"#, "'x"),
+        (r#"{"text":"{a *** 2}"}"#, "* 2"),
         (r#"{"button":"B","do":"twice = 1"}"#, "twice"),
         (r#"{"button":"B","do":"return"}"#, "eturn"),
         (r#"{"button":"B","do":"rows.push({name: word})"}"#, "})"),
@@ -239,6 +243,14 @@ fn write(random: &mut Random, longest: usize, mut look: impl FnMut(&Guide)) {
         }
         look(&guide);
     }
+}
+
+/// A complete random view.
+pub(crate) fn written(random: &mut Random, longest: usize) -> String {
+    let mut last = Guide::new();
+    write(random, longest, |guide| last = guide.clone());
+    last.close();
+    String::from_utf8(last.text).unwrap()
 }
 
 #[test]

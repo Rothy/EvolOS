@@ -131,9 +131,9 @@ enum Token {
     Sign(&'static str),
 }
 
-const SIGNS: [&str; 29] = [
+const SIGNS: [&str; 30] = [
     "===", "!==", "**", "==", "!=", "<=", ">=", "&&", "||", "+", "-", "*", "/", "%", "=", "<", ">",
-    "!", "?", ":", ";", ",", ".", "(", ")", "{", "}", "[", "]",
+    "!", "?", ":", ";", ",", ".", "(", ")", "{", "}", "[", "]", "^",
 ];
 
 fn tokens(text: &str) -> Result<Vec<Token>, Problem> {
@@ -489,9 +489,9 @@ impl<'a> Reader<'a> {
             operand = Expression::Call(function, all);
         }
         let is_text = |at: usize| matches!(self.tokens.get(at), Some(Token::Text(_)));
-        if self.sees("**") {
+        if let Some(sign) = ["**", "^"].into_iter().find(|sign| self.sees(sign)) {
             if is_text(self.at - 1) || is_text(self.at + 1) {
-                return Err("`**` cannot calculate with a text".into());
+                return Err(format!("`{sign}` cannot calculate with a text"));
             }
             self.at += 1;
             let power = self.deeper(Self::operand)?;
@@ -897,38 +897,47 @@ pub fn is_about_item(expression: &Expression) -> bool {
     }
 }
 
-/// Computed values that this one needs.
-pub fn needs(expression: &Expression, found: &mut Vec<usize>) {
+/// Shows an expression and then everything inside of it.
+pub fn walk(expression: &Expression, see: &mut dyn FnMut(&Expression)) {
     use Expression::*;
+    see(expression);
     match expression {
-        Computed(at) => found.push(*at),
-        Single(_) | Now | Value(_) | Item(_) => {}
-        Cell { row: one, .. } | Not(one) | Negative(one) => needs(one, found),
+        Single(_) | Now | Value(_) | Computed(_) | Item(_) => {}
+        Cell { row: one, .. } | Not(one) | Negative(one) => walk(one, see),
         Two(_, left, right) => {
-            needs(left, found);
-            needs(right, found);
+            walk(left, see);
+            walk(right, see);
         }
         Choose(condition, then, otherwise) => {
-            needs(condition, found);
-            needs(then, found);
-            needs(otherwise, found);
+            walk(condition, see);
+            walk(then, see);
+            walk(otherwise, see);
         }
-        Call(_, arguments) => arguments.iter().for_each(|one| needs(one, found)),
+        Call(_, arguments) => arguments.iter().for_each(|one| walk(one, see)),
         Rows {
             value, condition, ..
         } => {
             for one in value.iter().chain(condition) {
-                needs(one, found);
+                walk(one, see);
             }
         }
         Text(text) => {
             for piece in &text.0 {
                 if let Piece::Calculated(expression) = piece {
-                    needs(expression, found);
+                    walk(expression, see);
                 }
             }
         }
     }
+}
+
+/// Computed values that this one needs.
+pub fn needs(expression: &Expression, found: &mut Vec<usize>) {
+    walk(expression, &mut |one| {
+        if let Expression::Computed(at) = one {
+            found.push(*at);
+        }
+    });
 }
 
 /// Why this cannot be the name of a value, or `None`.

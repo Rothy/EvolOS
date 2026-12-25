@@ -6,7 +6,7 @@
 mod code;
 mod parts;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use alloc::vec::Vec;
 use core::mem;

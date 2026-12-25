@@ -450,6 +450,134 @@ fn everything_has_a_limit() {
     )));
 }
 
+fn on_the_stack_of_a_cell(work: impl FnOnce() + Send + 'static) {
+    let thread = std::thread::Builder::new().stack_size(256 << 10);
+    thread.spawn(work).unwrap().join().unwrap();
+}
+
+#[test]
+fn the_longest_calculations_fit_on_the_stack_of_a_cell() {
+    on_the_stack_of_a_cell(|| {
+        let quotes = |count: usize| {
+            (0..count).fold("a".to_string(), |inside, _| {
+                let inside = inside.replace('\\', "\\\\").replace('\'', "\\'");
+                format!("'{{{inside}}}'")
+            })
+        };
+        let sum = |count: usize| "1+".repeat(count - 1) + "1";
+        accepted(&shows(&sum(most::STEPS_DEEP)));
+        for expression in [
+            sum(999),
+            "a.trim()".to_string() + &".trim()".repeat(280),
+            "a**".repeat(600) + "a",
+            "not ".repeat(480) + "a",
+            quotes(8),
+            format!("{}{}{}", "(".repeat(23), sum(900), ")".repeat(23)),
+            format!("{}a{}", "round(".repeat(23), "+1)".repeat(23)),
+        ] {
+            assert!(expression.len() < most::TEXT, "{}", expression.len());
+            let expression = expression.replace('\\', "\\\\");
+            let _ = check(&shows(&expression));
+            let _ = check(&button(&format!("a = {expression}")));
+        }
+        assert!(reason(&shows(&sum(most::STEPS_DEEP + 1))).contains("too long"));
+        assert!(reason(&shows(&sum(999))).contains("too long"));
+    });
+}
+
+/// The expression of a view that shows it.
+fn read(expression: &str) -> Expression {
+    let text = view(&format!(
+        r#"{{"list":"rows","content":[{{"text":"{{{expression}}}"}}]}}"#
+    ))
+    .replace(r#""a":1"#, r#""a":1,"size":5,"Name":"n""#);
+    let mut view = check(&text).unwrap_or_else(|refused| {
+        panic!(
+            "{expression}
+{refused:?}"
+        )
+    });
+    let What::List { content, .. } = &mut view.content[0].what else {
+        panic!()
+    };
+    let What::Text(text) = &mut content[0].what else {
+        panic!()
+    };
+    match text.0.remove(0) {
+        Piece::Calculated(expression) => expression,
+        Piece::Plain(text) => panic!("{text}"),
+    }
+}
+
+#[test]
+fn list_functions_mean_the_field_of_the_same_name() {
+    for (short, long) in [
+        ("sum(rows, size)", "sum(rows, item.size)"),
+        ("max(rows, size * 2)", "max(rows, item.size * 2)"),
+        (
+            "sum(rows, size, size > 3)",
+            "sum(rows, item.size, item.size > 3)",
+        ),
+        (
+            "count(rows, '{size}' == '1')",
+            "count(rows, '{item.size}' == '1')",
+        ),
+        (
+            "count(rows, name == word)",
+            "count(rows, item.name == word)",
+        ),
+        ("sum(others, x)", "sum(others, item.x)"),
+    ] {
+        assert_eq!(read(short), read(long), "{short}");
+    }
+    let value = format!("{:?}", read("size"));
+    for expression in [
+        "count(rows) + size",
+        "sum(others, size)",
+        "sum(rows, 1) + size",
+        // Whoever writes `item.` for the field means the value without it.
+        "count(rows, item.name == 'x' && size > 1)",
+        "count(rows, size > item.size)",
+    ] {
+        assert!(
+            format!("{:?}", read(expression)).contains(&value),
+            "{expression}"
+        );
+    }
+    assert_eq!(
+        check(&button("rows.remove(done)")),
+        check(&button("rows.remove(item.done)"))
+    );
+    let with_value =
+        |statement: &str| check(&button(statement).replace(r#""a":1"#, r#""a":1,"size":5"#));
+    assert_eq!(
+        with_value("rows.remove(size > 3)"),
+        with_value("rows.remove(item.size > 3)")
+    );
+    assert_ne!(
+        with_value("rows.push({size: size})"),
+        with_value("rows.push({size: 0})")
+    );
+}
+
+#[test]
+fn the_word_not_is_about_the_whole_comparison() {
+    for (words, signs) in [
+        ("not a == b", "!(a == b)"),
+        ("not a > b", "!(a > b)"),
+        ("not a + 1 == b and on", "!(a + 1 == b) && on"),
+        ("on or not a != b", "on || !(a != b)"),
+        ("not not a == b", "!!(a == b)"),
+        ("not on", "!on"),
+        ("not (a == b) or on", "!(a == b) || on"),
+        ("on == not on", "on == !on"),
+    ] {
+        assert_eq!(read(words), read(signs), "{words}");
+    }
+    assert_ne!(read("!a == b"), read("not a == b"));
+    assert_eq!(read("!a == b"), read("(!a) == b"));
+}
+
 #[test]
 fn a_view_without_anything_to_see_is_blank() {
     for (content, is_blank) in [

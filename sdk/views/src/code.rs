@@ -8,7 +8,7 @@ use alloc::{
     vec,
     vec::Vec,
 };
-use core::cell::Cell;
+use core::{cell::Cell, mem};
 
 use crate::{
     description::{Expression, Function, Operator, Piece, Single, Statement, Target, Text},
@@ -119,6 +119,10 @@ pub fn is_alike(one: &str, other: &str) -> bool {
 pub struct Place {
     /// The list whose row is `item`.
     pub row_of: Option<usize>,
+    /// Whether a name is a field of this row before it is a value.
+    pub fields_first: bool,
+    /// How deep it is in brackets, blocks and texts.
+    pub depth: usize,
     /// Whether it happens once and not every time the view is drawn.
     pub is_action: bool,
 }
@@ -168,7 +172,7 @@ fn tokens(text: &str) -> Result<Vec<Token>, Problem> {
             tokens.push(match name {
                 "and" => Token::Sign("&&"),
                 "or" => Token::Sign("||"),
-                "not" => Token::Sign("!"),
+                "not" => Token::Sign("not"),
                 _ => Token::Name(name.to_owned()),
             });
             end
@@ -315,8 +319,6 @@ struct Reader<'a> {
     at: usize,
     names: &'a Names,
     place: Place,
-    /// How deep the reader is in brackets and blocks.
-    depth: usize,
     statements: usize,
 }
 
@@ -332,7 +334,6 @@ impl<'a> Reader<'a> {
             at: 0,
             names,
             place,
-            depth: 0,
             statements: 0,
         })
     }
@@ -391,21 +392,17 @@ impl<'a> Reader<'a> {
 
     fn deeper<T>(&mut self, read: impl FnOnce(&mut Self) -> Step<T>) -> Step<T> {
         const DEEPEST: usize = 24;
-        self.depth += 1;
-        if self.depth > DEEPEST {
+        self.place.depth += 1;
+        if self.place.depth > DEEPEST {
             return Err("a calculation has too many brackets".into());
         }
         let result = read(self);
-        self.depth -= 1;
+        self.place.depth -= 1;
         result
     }
 
     fn expression(&mut self) -> Step<Expression> {
-        let expression = self.deeper(Self::choice)?;
-        if steps_deep(&expression) > most::STEPS_DEEP {
-            return Err("a calculation is too long".into());
-        }
-        Ok(expression)
+        self.deeper(Self::choice).and_then(limited)
     }
 
     fn choice(&mut self) -> Step<Expression> {
@@ -446,6 +443,12 @@ impl<'a> Reader<'a> {
         let Some(signs) = LEVELS.get(level) else {
             return self.operand();
         };
+        // `not a == b` means the whole comparison.
+        const COMPARISON: usize = 2;
+        if level == COMPARISON && self.takes("not") {
+            let comparison = self.deeper(|reader| reader.operators(COMPARISON))?;
+            return Ok(Expression::Not(Box::new(comparison)));
+        }
         let mut left = self.operators(level + 1)?;
         while let Some((sign, operator)) = signs.iter().find(|(sign, _)| self.sees(sign)) {
             let needs_numbers = matches!(operator, Minus | Times | Divide | Rest);
@@ -455,13 +458,13 @@ impl<'a> Reader<'a> {
             }
             self.at += 1;
             let right = self.operators(level + 1)?;
-            left = Expression::Two(*operator, Box::new(left), Box::new(right));
+            left = limited(Expression::Two(*operator, Box::new(left), Box::new(right)))?;
         }
         Ok(left)
     }
 
     fn operand(&mut self) -> Step<Expression> {
-        if self.takes("!") {
+        if self.takes("!") || self.takes("not") {
             return self.deeper(|reader| Ok(Expression::Not(Box::new(reader.operand()?))));
         }
         if self.takes("-") {
@@ -486,7 +489,7 @@ impl<'a> Reader<'a> {
                 }
                 self.expect(")")?;
             }
-            operand = Expression::Call(function, all);
+            operand = limited(Expression::Call(function, all))?;
         }
         let is_text = |at: usize| matches!(self.tokens.get(at), Some(Token::Text(_)));
         if let Some(sign) = ["**", "^"].into_iter().find(|sign| self.sees(sign)) {
@@ -545,7 +548,15 @@ impl<'a> Reader<'a> {
             "item" => return Ok(Expression::Item(self.field_of_item()?)),
             _ => {}
         }
-        match self.names.find(&name, self.place.row_of)? {
+        let found = self.names.find(&name, self.place.row_of)?;
+        if let Some(list) = self.place.row_of
+            && self.place.fields_first
+            && !matches!(found, Found::List(_))
+            && let Some(field) = self.names.fields(list).iter().position(|one| *one == name)
+        {
+            return Ok(Expression::Item(field));
+        }
+        match found {
             Found::Value(at) => Ok(Expression::Value(at)),
             Found::Computed(at) => Ok(Expression::Computed(at)),
             Found::Item(field) => Ok(Expression::Item(field)),
@@ -585,6 +596,26 @@ impl<'a> Reader<'a> {
         ))
     }
 
+    /// Goes into a function about the rows of a list and returns the place
+    /// outside. A name is a field first, unless `item.` marks the fields.
+    fn enter_rows(&mut self, list: usize) -> Place {
+        let mut depth = 1;
+        let mut inside = self.tokens[self.at..].iter().take_while(|token| {
+            match token {
+                Token::Sign("(") => depth += 1,
+                Token::Sign(")") => depth -= 1,
+                _ => {}
+            }
+            depth > 0
+        });
+        let place = Place {
+            row_of: Some(list),
+            fields_first: !inside.any(|token| *token == Token::Name("item".into())),
+            ..self.place
+        };
+        mem::replace(&mut self.place, place)
+    }
+
     fn function(&mut self, name: &str) -> Step<Expression> {
         let usual = OTHER_NAMES.into_iter().find(|(other, _)| *other == name);
         let name = usual.map_or(name, |(_, usual)| usual);
@@ -601,7 +632,7 @@ impl<'a> Reader<'a> {
         {
             let list = first_list.ok_or_else(|| format!("`{name}` needs a list first"))?;
             self.at += 1;
-            let outside = self.place.row_of.replace(list);
+            let outside = self.enter_rows(list);
             let value = if summary.takes_value {
                 self.expect(",")?;
                 Some(Box::new(self.expression()?))
@@ -613,7 +644,7 @@ impl<'a> Reader<'a> {
             } else {
                 None
             };
-            self.place.row_of = outside;
+            self.place = outside;
             self.expect(")")?;
             return Ok(Expression::Rows {
                 function: summary.function,
@@ -685,7 +716,7 @@ impl<'a> Reader<'a> {
     }
 
     fn block(&mut self) -> Step<Vec<Statement>> {
-        if self.depth > most::BLOCKS_DEEP {
+        if self.place.depth > most::BLOCKS_DEEP {
             return Err("there are too many blocks inside of each other".into());
         }
         if !self.takes("{") {
@@ -808,9 +839,9 @@ impl<'a> Reader<'a> {
                     self.at += 1;
                     Statement::RemoveItem { list }
                 } else {
-                    let outside = self.place.row_of.replace(list);
+                    let outside = self.enter_rows(list);
                     let condition = self.expression()?;
-                    self.place.row_of = outside;
+                    self.place = outside;
                     Statement::Remove { list, condition }
                 }
             }
@@ -859,6 +890,13 @@ fn count(list: usize) -> Expression {
         value: None,
         condition: None,
     }
+}
+
+fn limited(expression: Expression) -> Step<Expression> {
+    if steps_deep(&expression) > most::STEPS_DEEP {
+        return Err("a calculation is too long".into());
+    }
+    Ok(expression)
 }
 
 fn steps_deep(expression: &Expression) -> usize {

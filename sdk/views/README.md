@@ -60,7 +60,7 @@ Some elements bring their behavior along. They need no statements, so a small mo
 
 The `Guide` also refuses what can never do anything: a progress bar with a fixed number, an alert without a condition, and a statement like `x = x`.
 
-What only shows in the finished description, `tidy` corrects: it takes out fields whose value nothing uses next to fields that matter, buttons without an effect or that repeat a step of a calculation, and conditions with which a field would hide itself, and it gives every timer its own value. The program keeps the tidied description and changes start from it.
+What only shows in the finished description, `tidy` corrects: it takes out numbers and choices that nothing uses next to fields that matter, buttons without an effect, and conditions with which a field would hide itself, and it gives every timer its own value. The program keeps the tidied description and changes start from it.
 
 A schema cannot look into calculations and does not know names. That is why an answer from another computer always goes through `check`.
 

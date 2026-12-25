@@ -31,7 +31,7 @@ Functions: round(x, 2) fixed(x, 2) floor ceil abs sqrt pow(x, 2) min max number(
 
 {"title":"A","plan":"The user enters x and y and chooses a kind. z is x for the first kind, else x + y.","blocks":["number","choice"],"values":{"x":2,"y":5,"kind":"first"},"computed":{"z":"kind == 'first' ? x : x + y"},"content":[{"number":"x","label":"X"},{"number":"y","label":"Y"},{"choice":"kind","label":"Kind","options":["first","second"]},{"big":"{round(z, 2)}"}]}
 {"title":"B","plan":"The user adds rows with a name, a size and a checkbox. all is the sum of the sizes.","blocks":["entries"],"values":{"rows":[{"name":"","size":0,"on":false}]},"computed":{"all":"sum(rows, item.size)"},"content":[{"entries":"rows"},{"text":"{count(rows, item.on)} of {count(rows)}, {all}"}]}
-{"title":"C","plan":"The user goes through two rows, counts n and presses a button for a random x.","blocks":["slides","counter","button"],"values":{"rows":[{"a":"P","b":"Q"},{"a":"R","b":"S"}],"n":0,"x":1},"computed":{},"content":[{"slides":"rows","front":"{item.a}","back":"{item.b}"},{"counter":"n","label":"N"},{"big":"{x}"},{"button":"New","do":"x = random(1, 9)"}]}
+{"title":"C","plan":"The user switches w on or off. With w, a table shows b times x for both rows. A button adds a random number to x.","blocks":["switch","table","button"],"values":{"w":true,"x":1,"rows":[{"a":"P","b":2},{"a":"Q","b":3}]},"computed":{},"content":[{"switch":"w","label":"W"},{"table":"rows","columns":{"A":"{item.a}","B":"{item.b * x}"},"if":"w"},{"button":"More","do":"x = x + random(1, 9)"}]}
 
 A, B and C only show the form. Build what the user wants, with names, labels and calculations that fit, in the language of the user."#;
 

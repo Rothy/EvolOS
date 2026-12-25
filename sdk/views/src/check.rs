@@ -603,7 +603,7 @@ impl Checker {
         let entries = Entries::new(json)?;
         let place = Place {
             row_of,
-            is_action: false,
+            ..Place::default()
         };
         let list = match (entries.element.kind, entries.main) {
             (Kind::List, _) if row_of.is_some() => {
@@ -622,7 +622,7 @@ impl Checker {
         };
         let own_place = Place {
             row_of: list.or(row_of),
-            is_action: false,
+            ..Place::default()
         };
         let condition = match entries.get("if") {
             None | Some(Json::Null) => None,
@@ -652,7 +652,7 @@ impl Checker {
     ) -> Checked<What> {
         let rows = Place {
             row_of: list.or(place.row_of),
-            is_action: false,
+            ..Place::default()
         };
         let main_text = |checker: &Self| {
             checker

@@ -38,7 +38,6 @@ fn a_field_that_nothing_reads_goes() {
         r#"{"counter":"x","label":"X"},"#,
         r#"{"slider":"x","label":"X {x}","min":1,"max":5},"#,
         r#"{"choice":"x","label":"X","options":["1","2"]},"#,
-        r#"{"input":"x","label":"X"},"#,
         // Two fields for the same value do not read it for each other.
         r#"{"number":"x","label":"X"},{"slider":"x","label":"X","min":1,"max":5},"#,
         r#"{"row":[{"card":"C","content":[{"number":"x","label":"X"}]}]},"#,
@@ -58,6 +57,7 @@ fn a_field_with_a_use_stays() {
         // They only are what somebody writes down.
         r#"{"counter":"x","label":"X"},{"counter":"y","label":"Y"}"#,
         r#"{"input":"x","label":"X"}"#,
+        &format!(r#"{{"input":"x","label":"X"}},{shown}"#),
         r#"{"number":"x","label":"X"},{"timer":"t","mode":"up"}"#,
         &format!(r#"{{"input":"x","label":"X","lines":4}},{shown}"#),
         &format!(r#"{{"checkbox":"x","label":"X"}},{{"switch":"y","label":"Y"}},{shown}"#),
@@ -107,30 +107,13 @@ fn buttons_next_to_a_field_stay() {
 }
 
 #[test]
-fn a_button_does_not_repeat_a_step_of_the_calculation() {
-    let values = r#""a":170,"b":70"#;
-    let computed = r#""result":"b / (a / 100) / (a / 100)""#;
-    let fields = r#"{"number":"a","label":"A"},{"number":"b","label":"B"}"#;
-    let end = r#"{"text":"{result}"}"#;
-    let without = check(&view(values, computed, &format!("{fields},{end}"), "")).unwrap();
-    for statements in [
-        "a = a / 100",
-        "a /= 100;",
-        "if (a > 0 && b > 0) { a = a / 100; }",
-    ] {
-        let button = format!(r#"{{"button":"B","do":"{statements}"}}"#);
-        let text = view(values, computed, &format!("{fields},{button},{end}"), "");
-        let tidied = tidy(&text).unwrap();
-        assert_eq!(check(&tidied).unwrap(), without);
-        assert!(tidied.contains(r#""blocks":["number"]"#));
-        // Without a field, only the button can change the value.
-        let alone = r#"{"number":"b","label":"B"}"#;
-        stays(&view(
-            values,
-            computed,
-            &format!("{alone},{button},{end}"),
-            "",
-        ));
+fn a_button_that_repeats_a_step_of_a_calculation_stays() {
+    let computed = r#""result":"b / (a / 2) + a / 2""#;
+    for statements in ["a = a / 2", "if (a > 0) { a /= 2 }"] {
+        let content = format!(
+            r#"{{"number":"a","label":"A"}},{{"number":"b","label":"B"}},{{"button":"B","do":"{statements}"}},{{"text":"{{result}}"}}"#
+        );
+        stays(&view(r#""a":1,"b":2"#, computed, &content, ""));
     }
 }
 
@@ -180,6 +163,10 @@ fn nothing_hides_itself() {
     becomes(
         r#"{"number":"a","label":"A","if":"a > 9","do":"a = 9; b = 1"},"#,
         r#"{"number":"a","label":"A","do":"if (a > 9) { a = 9; b = 1 }"},"#,
+    );
+    becomes(
+        r#"{"number":"a","label":"A","if":"a > 9","do":["a = 9;","if (b) { b = 1 }","b = 2"]},"#,
+        r#"{"number":"a","label":"A","do":["if (a > 9) { a = 9; if (b) { b = 1 }; b = 2 }"]},"#,
     );
     let row = |end: &str| {
         format!(r#"{{"list":"rows","content":[{{"input":"item.name","label":"N"{end}}}]}},"#)

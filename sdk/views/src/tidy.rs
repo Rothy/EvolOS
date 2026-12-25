@@ -138,14 +138,14 @@ impl<'a> Reader<'a> {
         actions.any(|one| changed(one.statement) == Some(name))
     }
 
-    /// A field whose value nothing uses, next to others that are used.
-    /// Alone, it may be all that somebody wants to write down.
+    /// A number or a choice that nothing uses, next to fields that are used.
+    /// Alone, it may be all that somebody wants to keep, and a text can be a
+    /// note.
     fn useless_fields(&self) -> Vec<usize> {
         let edits = |at: usize| edited(&self.elements[at].what);
         let is_useless = |at: usize| {
             let field = match &self.elements[at].what {
-                What::Input { field, lines: 1 }
-                | What::Number { field, .. }
+                What::Number { field, .. }
                 | What::Slider { field, .. }
                 | What::Counter { field, .. }
                 | What::Choice { field, .. } => field,
@@ -171,31 +171,8 @@ impl<'a> Reader<'a> {
         let mut own = self.actions.iter().filter(|one| one.element == Some(at));
         own.all(|one| match changed(one.statement) {
             None => matches!(one.statement, Statement::If { .. } | Statement::Return),
-            Some(name) => {
-                !self.is_read(name, None) && !self.is_edited(name) || self.repeats(one.statement)
-            }
+            Some(name) => !self.is_read(name, None) && !self.is_edited(name),
         })
-    }
-
-    /// Whether a field is converted by hand although a calculation does the
-    /// same on its way: `x = x / 100` next to `y * (x / 100)`.
-    fn repeats(&self, statement: &Statement) -> bool {
-        let Statement::Set(Target::Value(at), step) = statement else {
-            return false;
-        };
-        let is_step = match step {
-            Expression::Two(Operator::Times | Operator::Divide, left, right) => {
-                **left == Expression::Value(*at) && matches!(**right, Expression::Single(_))
-            }
-            _ => false,
-        };
-        is_step
-            && self.is_edited(Name::Value(*at))
-            && self.shown.iter().any(|(_, whole)| {
-                let mut is_inside = false;
-                walk(whole, &mut |one| is_inside |= one == step);
-                is_inside && *whole != step
-            })
     }
 
     /// Whether somebody who uses the element could make it disappear.
@@ -215,7 +192,7 @@ impl<'a> Reader<'a> {
         if let What::Entries { list, filter, .. } = &element.what
             && let Some(filter) = filter
         {
-            return self.asks_for_name(filter, *list);
+            return self.asks_for_title(filter, *list);
         }
         let (Some(condition), Some(own)) = (&element.condition, edited(&element.what)) else {
             return false;
@@ -256,9 +233,9 @@ impl<'a> Reader<'a> {
         is_set
     }
 
-    /// Whether a condition only asks if a row has its first text, which every
-    /// new row still lacks.
-    fn asks_for_name(&self, condition: &Expression, list: usize) -> bool {
+    /// Whether a condition only asks if a row has a title. In entries, that is
+    /// the first text. It would hide rows as soon as the user adds them.
+    fn asks_for_title(&self, condition: &Expression, list: usize) -> bool {
         use Expression::*;
         let Start::List(rows) = &self.view.values[list].start else {
             return false;
@@ -267,12 +244,12 @@ impl<'a> Reader<'a> {
         let first = (0..rows.fields.len()).find(|field| is_text(*field));
         match condition {
             Item(field) => Some(*field) == first,
-            Not(one) => self.asks_for_name(one, list),
+            Not(one) => self.asks_for_title(one, list),
             Call(Function::Length | Function::Trim, all) => {
-                all.iter().all(|one| self.asks_for_name(one, list))
+                all.iter().all(|one| self.asks_for_title(one, list))
             }
             Two(Operator::And | Operator::Or, left, right) => {
-                self.asks_for_name(left, list) && self.asks_for_name(right, list)
+                self.asks_for_title(left, list) && self.asks_for_title(right, list)
             }
             Two(_, left, right) => {
                 let is_blank = match &**right {
@@ -280,7 +257,7 @@ impl<'a> Reader<'a> {
                     Single(self::Single::Number(number)) => *number == 0.0,
                     _ => false,
                 };
-                is_blank && self.asks_for_name(left, list)
+                is_blank && self.asks_for_title(left, list)
             }
             _ => false,
         }
@@ -415,14 +392,27 @@ impl Changes {
 
 /// From the element to its action.
 fn move_condition(entries: &mut Vec<(String, Json)>) {
-    let Some(at) = entries.iter().position(|(key, _)| key == "if") else {
+    let condition = entries.iter().position(|(key, _)| key == "if");
+    let action = entries.iter().position(|(key, _)| key == "do");
+    let (Some(condition), Some(action)) = (condition, action) else {
         return;
     };
-    let (_, condition) = entries.remove(at);
-    let action = entries.iter_mut().find(|(key, _)| key == "do");
-    if let (Json::Text(condition), Some((_, Json::Text(action)))) = (condition, action) {
-        *action = format!("if ({condition}) {{ {action} }}");
-    }
+    let Json::Text(asks) = &entries[condition].1 else {
+        return;
+    };
+    let does = match &entries[action].1 {
+        Json::Text(does) => does.clone(),
+        Json::Array(all) => {
+            let texts = all.iter().filter_map(|one| match one {
+                Json::Text(text) => Some(text.as_str()),
+                _ => None,
+            });
+            texts.collect::<Vec<_>>().join("; ")
+        }
+        _ => return,
+    };
+    entries[action].1 = Json::Text(format!("if ({asks}) {{ {does} }}"));
+    entries.remove(condition);
 }
 
 /// Chosen elements that are no longer there would come back with a change.

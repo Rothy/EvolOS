@@ -22,6 +22,6 @@
 
 ## Consequences
 
-- How good a view is depends on the model. We measure it with wishes that are kept apart from the instructions, and say which model manages what.
+- How good a view is depends on the model. We measure it with wishes that are kept apart from the instructions, and say which model manages what. For wishes that somebody had before, there are ready-made views, see [ADR 0022](0022-ready-made-views.md).
 - What the parts cannot express cannot be built. A missing part is a proposal for the community and not a reason for code in a view.
 - A view gets a cell of its own once the display knows more than one window.

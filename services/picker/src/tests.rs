@@ -1150,8 +1150,7 @@ fn a_picker_that_crashed_still_knows_which_answers_are_views() {
     assert_eq!(said[2], ("assistant", "I built the view \"T\"."));
 }
 
-const OFFERS: &str =
-    r#"{"views":[{"id":"tip","about":"Splits a bill","fields":[]}],"today":"","is_open":false}"#;
+const OFFERS: &str = r#"{"views":[{"id":"tip","about":"Splits a bill","words":"bill","fields":[]}],"today":"","is_open":false}"#;
 const NO_OFFERS: &str = r#"{"views":[],"today":"","is_open":false}"#;
 const CHOICE: &str = r#"{"view":"tip","values":{}}"#;
 const CHANGE: &str = r#"{"view":"open","values":{}}"#;

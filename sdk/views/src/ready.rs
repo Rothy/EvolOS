@@ -96,6 +96,7 @@ impl Ready {
         Offer {
             id: self.id.clone(),
             about: self.about.clone(),
+            words: self.words.join(", "),
             fields: fields.collect(),
         }
     }

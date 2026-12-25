@@ -417,6 +417,15 @@ fn views(all: &mut Pictures) {
     all.app.act(Action::BackToChat);
     all.save("view-cards", USUAL);
     all.save("view-cards-tiny", TINY);
+    all.enter("I need a planner for the watering of my garden");
+    all.answer(r#"{"view":"none"}"#);
+    all.save("view-missing", USUAL);
+    all.save("view-missing-tiny", TINY);
+    all.enter("I need a tool to split a bill of 86.40 among 4");
+    all.answer(r#"{"view":"tip","values":{"bill":86.4,"percent":null,"people":4}}"#);
+    all.save("view-ready-made", USUAL);
+    all.app.act(Action::BackToChat);
+    all.save("view-ready-made-card", USUAL);
     all.app.act(Action::ForgetChat);
     all.app.model(ModelEvent::Ready {
         name: OWN.into(),

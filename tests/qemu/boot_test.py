@@ -69,6 +69,8 @@ VIEW = [
     '{"button":"Next","look":"main",',
     '"do":"word = \'two\'"}]}',
 ]
+# The first question only takes the name, the second one the numbers too.
+READY_MADE = ['{"view":"tip","values":{', '"bill":90,"percent":0,', '"people":3', "}}"]
 ENDLESS = ["Again", " and again,", " and on,"]
 
 # In the order of the panel. The manager does not show itself.
@@ -354,6 +356,9 @@ def make_view(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     person.finish_setup()
     person.ask("I need a flibber")
+    person.wait("that nothing is ready", lambda now: now.answer_lines() > 0)
+    assert not person.look().shows_view()
+    person.open_card()  # "Build it anyway"
     person.wait("the view", Picture.shows_view)
     begin = person.look()
     # The focus is on its only button.
@@ -366,6 +371,14 @@ def make_view(guest: Guest, person: Person) -> None:
     person.look()
     person.open_card()
     person.wait("the view as it was", lambda now: now.big_line() == changed.big_line())
+
+
+def open_ready_made(guest: Guest, person: Person) -> None:
+    guest.expect("model ready", BOOT_TIMEOUT)
+    person.finish_setup()
+    person.ask("Split a bill")
+    person.wait("the view", Picture.shows_view)
+    person.look()
 
 
 def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -777,6 +790,12 @@ SCENES = [
         "opens a view that the model builds, and keeps what a person did in it",
         make_view,
         {"answer": VIEW, "knows_pairs": True},
+        (),
+    ),
+    (
+        "opens a ready-made view that the model fills in",
+        open_ready_made,
+        {"answer": READY_MADE, "knows_pairs": True},
         (),
     ),
     (

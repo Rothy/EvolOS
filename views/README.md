@@ -11,6 +11,7 @@ A view is what you see for a task. It arranges [elements](../elements/README.md)
 | What the chat shows and where | [`chat/src/view.rs`](chat/src/view.rs) |
 | What the chat does | [`chat/src/app.rs`](chat/src/app.rs) |
 | How the chat builds, opens and changes views | [`chat/src/made.rs`](chat/src/made.rs) |
+| Which ready-made views there are, or a new one | [`catalog`](catalog/README.md) |
 | What a section of Setup shows | [`setup/src/sections.rs`](setup/src/sections.rs) |
 | What Setup does | [`setup/src/state.rs`](setup/src/state.rs) |
 
@@ -22,4 +23,8 @@ You can look at the result [without starting EvolOS](../docs/testing.md#use-it-b
 - If another view could use a part too, make it an element.
 - A view never asks for rights and never imitates a message of the system.
 
-The views here are programs. A language model can also describe a view in data, which everybody can share safely. The format is in [`sdk/views`](../sdk/views), and [`made`](made) shows such a view and does what it says. The chat asks for it, opens it below the header of EvolOS and remembers what is in the last four. An older one starts from the beginning. Why: [ADR 0006](../docs/adr/0006-abilities-elements-views.md) and [ADR 0020](../docs/adr/0020-views-by-the-model.md).
+The views here are programs. A language model can also describe a view in data, which everybody can share safely. The format is in [`sdk/views`](../sdk/views), and [`made`](made) shows such a view and does what it says. The chat asks for it, opens it below the header of EvolOS and remembers what is in the last four. An older one starts from the beginning.
+
+You can share such a view with everybody by adding it to the [`catalog`](catalog/README.md). It needs no programming. A small model picks a view from there and fills in the details, instead of building one.
+
+Why: [ADR 0006](../docs/adr/0006-abilities-elements-views.md), [ADR 0020](../docs/adr/0020-views-by-the-model.md) and [ADR 0022](../docs/adr/0022-ready-made-views.md).

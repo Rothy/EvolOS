@@ -46,10 +46,8 @@ fn main() {
             let text = text.into();
             session.request(ModelRequest::Form { chat, text });
         }
-        for text in [wish] {
-            let (text, last) = (text.into(), true);
-            session.request(ModelRequest::Say { chat, text, last });
-        }
+        let (text, last) = (wish.into(), true);
+        session.request(ModelRequest::Say { chat, text, last });
         let mut answer = String::new();
         while session.is_busy() {
             session.step();

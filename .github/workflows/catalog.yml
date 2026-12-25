@@ -1,0 +1,59 @@
+name: Catalog
+
+# Offers the ready-made views of main to every EvolOS, as one file on the
+# branch "catalog".
+on:
+  push:
+    branches: [main]
+    paths:
+      - views/catalog/**
+      - sdk/views/**
+      - .github/workflows/catalog.yml
+
+permissions: {}
+
+concurrency: catalog
+
+jobs:
+  bundle:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - name: Check every view
+        run: cargo test --locked --lib --target x86_64-unknown-linux-gnu -p evolos-views -p evolos-catalog
+      - name: Find the file
+        run: find target -path '*evolos-catalog*' -name views.json -exec cp {} . ';'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: views
+          path: views.json
+          if-no-files-found: error
+
+  # Only this job may write, and it runs no code of the repository.
+  publish:
+    needs: bundle
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: views
+      - name: Replace the branch
+        env:
+          TOKEN: ${{ github.token }}
+          SOURCE: ${{ github.sha }}
+        run: |
+          git init --quiet --initial-branch=catalog
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add views.json
+          git commit --quiet -m "Ready-made views of $SOURCE"
+          git push --force "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" catalog

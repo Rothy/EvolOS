@@ -437,7 +437,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 2. Reports from real PCs for the driver of [Intel network cards](../drivers/net/e1000e/driver.toml), then drivers for more devices, chosen by the [lists of hardware](usb-stick.md#see-your-hardware) that people send.
 3. [Drivers from the internet](adr/0017-drivers-from-the-internet.md), so that a new one does not mean writing the stick again. Encrypted connections to GitHub work, the signed lists are next.
 4. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
-5. Views that the model builds: more wishes that come out right with the model on the stick, and views that use abilities.
+5. Views: more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, and views that use abilities.
 6. Hardware reports for version 0.2 from more PCs.
 
 ## 11. Repository structure

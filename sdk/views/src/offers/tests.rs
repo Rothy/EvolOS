@@ -172,6 +172,7 @@ fn a_form_without_a_way_out_ends_too() {
     offers.views.push(Offer {
         id: "x".into(),
         about: String::new(),
+        words: String::new(),
         fields: vec![field],
     });
     let mut form = Form::new(&offers);
@@ -326,4 +327,19 @@ fn an_entry_says_why_it_cannot_be_used() {
     without("{bill}", "{gone}");
     without("}", "");
     Ready::read("tip", "[]").unwrap_err();
+}
+
+#[test]
+fn a_question_can_be_asked_in_two_steps() {
+    let offers = offers();
+    let names = offers.to_choose();
+    for (view, name) in offers.views.iter().zip(names.views.iter().rev()) {
+        assert_eq!(view.id, name.id);
+        assert!(name.about.starts_with(&view.about) && name.about.contains(&view.words));
+        assert!(name.fields.is_empty());
+        let only = offers.only(&view.id).unwrap();
+        assert_eq!(only.views, [view.clone()]);
+        assert_eq!(only.today, offers.today);
+    }
+    assert_eq!(offers.only("gone"), None);
 }

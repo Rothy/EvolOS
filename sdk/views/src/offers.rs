@@ -29,6 +29,7 @@ pub(crate) mod most {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Offers {
+    /// The one that fits best comes first.
     pub views: Vec<Offer>,
     /// For wishes such as "until Christmas". Empty if nobody knows it.
     #[serde(default)]
@@ -43,6 +44,9 @@ pub struct Offer {
     pub id: String,
     /// One sentence that says what the view does.
     pub about: String,
+    /// What people call it, in several languages.
+    #[serde(default)]
+    pub words: String,
     pub fields: Vec<Field>,
 }
 
@@ -97,6 +101,30 @@ impl Offers {
 
     pub fn write(&self) -> String {
         serde_json::to_string(self).unwrap_or_default()
+    }
+
+    /// For a small model that only has to choose one. In our measurements it
+    /// chose better if it knew the words and if the best one came last.
+    pub fn to_choose(&self) -> Offers {
+        let mut offers = self.clone();
+        offers.views.reverse();
+        for view in &mut offers.views {
+            view.fields.clear();
+            if !view.words.is_empty() {
+                view.about += &format!(" ({})", view.words);
+            }
+        }
+        offers
+    }
+
+    /// For a model that only has to fill in this one.
+    pub fn only(&self, id: &str) -> Option<Offers> {
+        let view = self.views.iter().find(|view| view.id == id)?;
+        Some(Offers {
+            views: [view.clone()].into(),
+            today: self.today.clone(),
+            is_open: self.is_open,
+        })
     }
 
     /// What a model has to know before it reads the wish.

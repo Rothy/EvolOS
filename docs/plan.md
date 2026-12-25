@@ -425,6 +425,13 @@ EvolOS should one day run portable apps, 3D applications and existing software, 
 
 Each proposal has its own milestones, and each milestone needs its own approval. What today's work should keep in mind is in [ADR 0012](adr/0012-keep-the-way-open.md).
 
+**Idea, not a proposal yet: remote management.** When switched on, a PC streams its screen, and a person clicks and types in the stream, on another EvolOS or in a management system.
+
+- **Two ways, one protocol.** At home, the PC waits on a port for a paired device. In a company, it connects outward to a server of the company or of a provider, so no firewall has to be opened. That server lists the devices, their state and their hardware, and offers their streams.
+- **One cell of its own.** It gets the picture and hands over input, and it reaches neither files nor the model. Without the cell there is no way in.
+- **The person at the PC decides.** It is off by default, pairing shows a code on the screen, the connection is encrypted, and while somebody watches, the screen says so and offers to stop. PCs without a person need an owner who allowed it before.
+- **Before that:** stored keys, a network cell that accepts connections, and a way to send only what changed on the screen.
+
 **We deliberately make no promises about time.** Our own network, driver and inference ecosystem can take considerably longer than a simple kernel prototype.
 
 ## 10. Working instructions for agents

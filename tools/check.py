@@ -36,7 +36,8 @@ def main() -> None:
     vendored = [part for name in VENDORED for part in ("--package", name)]
     cargo("test", "--locked", "--target", host, *vendored)
     if MODEL.exists():
-        cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored")
+        # Each of these tests loads the whole model.
+        cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored", "--test-threads=1")
     else:
         print("Without models/MODEL.GGU the real model is not tested.", flush=True)
     for script in SCRIPTS:

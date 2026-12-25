@@ -52,7 +52,6 @@ fn offers() -> Offers {
 
 const FULL: &str = r#"{"view":"list","values":{"title":"Für Öl","goal":-2.5,"note":"","kind":"tools","rows":[{"name":"Milk","count":2},{"name":"€","count":0}]}}"#;
 const TIPPED: &str = r#"{"view":"tip","values":{"bill":80,"is_shared":true}}"#;
-const NOTHING: &str = r#"{"view":"none"}"#;
 
 #[test]
 fn a_form_lets_valid_choices_pass() {
@@ -285,6 +284,16 @@ fn a_choice_is_read_out_of_other_text() {
         r#"{"title":"T","content":[]}"#,
     ] {
         assert_eq!(choice(text), None, "{text}");
+    }
+}
+
+#[test]
+fn only_a_choice_among_the_offers_counts() {
+    for text in [FULL, TIPPED, NOTHING] {
+        offers().check(text).unwrap();
+    }
+    for text in ["No.", r#"{"view":"other"}"#, r#"{"title":"T"}"#] {
+        assert!(offers().check(text).unwrap_err().model.contains("none"));
     }
 }
 

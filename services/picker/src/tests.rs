@@ -1150,6 +1150,98 @@ fn a_picker_that_crashed_still_knows_which_answers_are_views() {
     assert_eq!(said[2], ("assistant", "I built the view \"T\"."));
 }
 
+const OFFERS: &str =
+    r#"{"views":[{"id":"tip","about":"Splits a bill","fields":[]}],"today":"","is_open":false}"#;
+const NO_OFFERS: &str = r#"{"views":[],"today":"","is_open":false}"#;
+const CHOICE: &str = r#"{"view":"tip","values":{}}"#;
+
+fn form(chat: u32, text: &str) -> ModelRequest {
+    let text = text.into();
+    ModelRequest::Form { chat, text }
+}
+
+fn wish_with(world: &mut World, offers: &str) {
+    let (first, second) = offers.split_at(10);
+    world.give(Input::Chat(form(0, first)));
+    world.give(Input::Chat(form(0, second)));
+    wish(world, "Split it");
+}
+
+#[test]
+fn small_models_choose_and_large_ones_build() {
+    for (name, chooses) in [
+        ("gemma3:4b", true),
+        ("Qwen3-1.7B-GGUF", true),
+        ("gemma-3n-E4B-it", true),
+        ("qwen3-coder:30b-a3b", false),
+        ("gpt-oss:120b", false),
+        ("web", false),
+        ("big", false),
+    ] {
+        let mut world = World::with(&[model(HOME, name)]);
+        wish_with(&mut world, OFFERS);
+        let answer = if chooses { CHOICE } else { VIEW };
+        let question = world.answer(HOME, answer);
+        let (_, system) = messages(&question)[0];
+        assert_eq!(system.contains("Splits a bill"), chooses, "{name}");
+        assert_eq!(system == evolos_views::INSTRUCTIONS, !chooses, "{name}");
+        let schema = question["response_format"].to_string();
+        assert_eq!(schema.contains("tip"), chooses, "{name}");
+        assert_eq!(text(&world.chat()), answer);
+    }
+}
+
+#[test]
+fn a_choice_that_does_not_exist_is_corrected() {
+    let mut world = World::with(&[model(HOME, "small:4b")]);
+    wish_with(&mut world, OFFERS);
+    world.answer(HOME, r#"{"view":"cake"}"#);
+    let question = world.answer(HOME, CHOICE);
+    let (_, correction) = messages(&question)[3];
+    assert!(correction.contains("name of a tool"));
+    assert_eq!(text(&world.chat()), CHOICE);
+    world.network.clear();
+    world.say(0, "Thanks");
+    let question = world.answer(HOME, "Sure");
+    let opened = "I opened the ready-made view \"tip\".";
+    assert_eq!(messages(&question)[2], ("assistant", opened));
+}
+
+#[test]
+fn this_pc_chooses_a_view() {
+    let mut world = World::new();
+    wish_with(&mut world, OFFERS);
+    let view = ModelRequest::View { chat: 0 };
+    let expected = [view, form(0, OFFERS), say(0, "Split it")];
+    assert_eq!(world.local(), expected);
+    world.answer_here(0, CHOICE);
+    wish(&mut world, "Another one");
+    let is_form = |one: &ModelRequest| matches!(one, ModelRequest::Form { .. });
+    assert!(!world.local().iter().any(is_form));
+    world.answer_here(0, VIEW);
+    world.give(Input::Chat(form(0, OFFERS)));
+    world.say(0, "A question");
+    assert!(!world.local().iter().any(is_form));
+}
+
+#[test]
+fn without_offers_nobody_has_to_choose() {
+    for models in [&[][..], &[model(HOME, "small:4b")]] {
+        let mut world = World::new();
+        world.choose(models);
+        world.chat();
+        wish_with(&mut world, NO_OFFERS);
+        assert!(world.local().is_empty() && world.network.is_empty());
+        let events = world.chat();
+        assert_eq!(text(&events), evolos_views::NOTHING);
+        assert_eq!(ends(&events), [End::Finished]);
+    }
+    let mut world = World::with(&[big()]);
+    wish_with(&mut world, NO_OFFERS);
+    world.answer(HOME, VIEW);
+    assert_eq!(text(&world.chat()), VIEW);
+}
+
 #[test]
 fn any_message_at_any_time_is_fine() {
     let mut random = 1u32;
@@ -1163,7 +1255,7 @@ fn any_message_at_any_time_is_fine() {
         for _ in 0..200 {
             let chat = next(2);
             let id = next(12);
-            let input = match next(27) {
+            let input = match next(28) {
                 0 => Input::ChatConnected,
                 1 => Input::ChatLost,
                 2 | 3 => {
@@ -1173,7 +1265,7 @@ fn any_message_at_any_time_is_fine() {
                 4 => Input::Chat(ModelRequest::Stop),
                 5 => Input::Chat(ModelRequest::NewChat { chat }),
                 6 => Input::Chat(facts(chat, "x")),
-                7 => Input::Models(ModelsRequest::Use(vec![big(), small()])),
+                7 => Input::Models(ModelsRequest::Use(vec![big(), model(OTHER, "small:1b")])),
                 8 => Input::Models(ModelsRequest::Use(vec![])),
                 9 => Input::Models(ModelsRequest::Ask(server(HOME))),
                 10 => Input::LocalConnected,
@@ -1197,6 +1289,7 @@ fn any_message_at_any_time_is_fine() {
                 }),
                 24 => Input::Network(ConnectionEvent::Closed { id }),
                 25 => Input::Chat(ModelRequest::View { chat }),
+                26 => Input::Chat(form(chat, OFFERS)),
                 _ => {
                     world.now += Duration::from_secs(next(100).into());
                     Input::Nothing

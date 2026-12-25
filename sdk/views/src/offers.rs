@@ -10,10 +10,13 @@ use alloc::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{json::Json, schema};
+use crate::{Refused, json::Json, schema};
 
 /// What the model answers when nothing fits.
 pub const NONE: &str = "none";
+
+/// The same as a whole answer.
+pub const NOTHING: &str = r#"{"view":"none"}"#;
 
 pub(crate) mod most {
     /// Rows and letters that a model may fill in.
@@ -120,6 +123,18 @@ impl Offers {
             text += &format!("Today is {}.\n", self.today);
         }
         text + "The wish: "
+    }
+
+    /// Whether a model that nothing held to the schema chose one of these.
+    pub fn check(&self, answer: &str) -> Result<(), Refused> {
+        let is_offered = |id: &String| self.views.iter().any(|offer| offer.id == *id);
+        match Choice::read(answer) {
+            Some(Choice { view, .. }) if view.as_ref().is_none_or(is_offered) => Ok(()),
+            _ => Err(Refused {
+                model: "\"view\" has to be the name of a tool above or \"none\".".into(),
+                user: "The model did not choose a view.",
+            }),
+        }
     }
 
     /// A JSON schema that every answer fits.

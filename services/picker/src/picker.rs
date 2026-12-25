@@ -13,13 +13,16 @@ use evolos_protocol::{
     ConnectionEvent, ConnectionRequest, End, MAX_CHOSEN, MAX_TEXT, ModelEvent, ModelRequest,
     ModelsEvent, ModelsRequest, RemoteModel, Speed, parts,
 };
-use evolos_views::INSTRUCTIONS;
+use evolos_views::{Choice, INSTRUCTIONS, Offers};
 
 const LONGEST_QUESTION: usize = 64 << 10;
 /// Models sometimes repeat themselves without end.
 pub const LONGEST_ANSWER: usize = 32 << 10;
 /// The same for the description of a view.
 pub const LONGEST_VIEW: usize = 16 << 10;
+/// Billions of parameters up to which a model chooses among ready-made views
+/// instead of building one.
+const SMALL: f32 = 14.0;
 /// Older messages are forgotten.
 const LONGEST_CONVERSATION: usize = 64 << 10;
 const MOST_MESSAGES: usize = 120;
@@ -73,9 +76,14 @@ struct Message {
 
 impl Message {
     fn summarize(&mut self) {
-        if let Some(summary) = &mut self.summary
-            && let Ok(view) = evolos_views::check(&self.text)
-        {
+        let Some(summary) = &mut self.summary else {
+            return;
+        };
+        if let Some(Choice { view, .. }) = Choice::read(&self.text) {
+            *summary = view.map_or("There is no ready-made view for this.".into(), |id| {
+                format!("I opened the ready-made view \"{id}\".")
+            });
+        } else if let Ok(view) = evolos_views::check(&self.text) {
             *summary = format!("I built the view \"{}\".", view.title);
         }
     }
@@ -103,10 +111,31 @@ struct Pause {
 struct Turn {
     facts: String,
     is_view: bool,
+    /// The ready-made views for this wish.
+    offers: Option<Offers>,
     /// Who else could answer, the best one first.
     others: VecDeque<RemoteModel>,
     /// The model on this PC answers if there is none.
     remote: Option<Remote>,
+}
+
+impl Turn {
+    /// What the model with this name chooses from, unless it builds the view.
+    fn offers_for(&self, name: &str, is_here: bool) -> Option<&Offers> {
+        let is_small = billions(name).map_or(is_here, |size| size <= SMALL);
+        self.offers.as_ref().filter(|_| is_small)
+    }
+}
+
+/// The size of a model, if its name says it, as in "gemma3:4b".
+fn billions(name: &str) -> Option<f32> {
+    let name = name.to_ascii_lowercase();
+    let parts = name.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '.');
+    let sizes = parts.filter_map(|part| {
+        let size = part.strip_suffix('b')?;
+        size.strip_prefix('e').unwrap_or(size).parse::<f32>().ok()
+    });
+    sizes.reduce(f32::max)
 }
 
 /// How a model on another computer is asked for a view.
@@ -158,6 +187,7 @@ pub struct Picker {
     pauses: Vec<Pause>,
     incoming: String,
     facts: String,
+    form: String,
     wants_view: bool,
     turn: Option<Turn>,
     lookups: Lookups,
@@ -186,6 +216,7 @@ impl Default for Picker {
             pauses: Vec::new(),
             incoming: String::new(),
             facts: String::new(),
+            form: String::new(),
             wants_view: false,
             turn: None,
             lookups: Lookups::default(),
@@ -317,6 +348,7 @@ impl Picker {
         self.lookups.stop(&mut self.outputs);
         self.incoming.clear();
         self.facts.clear();
+        self.form.clear();
         self.wants_view = false;
         self.chosen.clear();
         self.has_chat = false;
@@ -369,6 +401,12 @@ impl Picker {
                     self.facts.push_str(&text);
                 }
             }
+            ModelRequest::Form { chat, text } => {
+                let fits = self.form.len() + text.len() <= LONGEST_QUESTION;
+                if chat == self.chat && self.turn.is_none() && fits {
+                    self.form.push_str(&text);
+                }
+            }
             ModelRequest::Stop => match self.remote() {
                 Some(_) => self.finish_remote(End::Stopped),
                 // Its answer says when it is over.
@@ -379,6 +417,7 @@ impl Picker {
                 self.give_up();
                 self.incoming.clear();
                 self.facts.clear();
+                self.form.clear();
                 self.wants_view = false;
                 self.messages.clear();
                 self.is_fresh = false;
@@ -429,6 +468,7 @@ impl Picker {
         self.turn = Some(Turn {
             facts: mem::take(&mut self.facts),
             is_view,
+            offers: Offers::read(&mem::take(&mut self.form)).filter(|_| is_view),
             others: self.chosen.iter().cloned().collect(),
             remote: None,
         });
@@ -451,6 +491,10 @@ impl Picker {
             answer.by.clone_from(&next);
         }
         self.tell_by(next.clone());
+        if self.has_nothing_ready(next.as_ref()) {
+            self.write(evolos_views::NOTHING);
+            return self.finish(End::Finished, Speed::default());
+        }
         match next {
             Some(model) => {
                 let is_view = self.turn.as_ref().is_some_and(|turn| turn.is_view);
@@ -464,11 +508,31 @@ impl Picker {
         }
     }
 
+    /// Whether this model would have to choose, but there is nothing to choose
+    /// from.
+    fn has_nothing_ready(&self, model: Option<&RemoteModel>) -> bool {
+        let Some(turn) = &self.turn else {
+            return false;
+        };
+        let offers = match (model, &self.local) {
+            (Some(model), _) => turn.offers_for(&model.name, false),
+            (None, Local::Ready { name, .. }) => turn.offers_for(name, true),
+            _ => None,
+        };
+        offers.is_some_and(|offers| offers.views.is_empty())
+    }
+
     fn ask_remote(&mut self, model: RemoteModel, attempt: Option<Attempt>) {
         let Some(turn) = &mut self.turn else {
             return;
         };
-        let json = question(&model.name, &turn.facts, &self.messages, attempt.as_ref());
+        let json = question(
+            &model.name,
+            &turn.facts,
+            &self.messages,
+            attempt.as_ref(),
+            turn.offers_for(&model.name, false),
+        );
         self.ids += 1;
         let id = self.ids;
         let to = model.server;
@@ -490,20 +554,25 @@ impl Picker {
     }
 
     fn ask_local(&mut self) {
-        let is_ready = matches!(self.local, Local::Ready { chat, .. } if chat == self.chat);
-        if !is_ready {
-            return self.finish(End::Interrupted, Speed::default());
-        }
+        let name = match &self.local {
+            Local::Ready { name, chat, .. } if *chat == self.chat => name.clone(),
+            _ => return self.finish(End::Interrupted, Speed::default()),
+        };
         let missed = self.missed();
         let Some(turn) = &mut self.turn else {
             return;
         };
         let is_view = turn.is_view;
+        let form = turn.offers_for(&name, true).map(Offers::write);
         let facts = missed + &mem::take(&mut turn.facts);
         let chat = self.chat;
         if is_view {
             // It forgets everything about it afterwards.
             self.tell_local(ModelRequest::View { chat });
+            for part in form.iter().flat_map(|form| parts(form)) {
+                let text = part.into();
+                self.tell_local(ModelRequest::Form { chat, text });
+            }
         } else {
             self.known_here = self.messages.len();
         }
@@ -847,11 +916,18 @@ impl Picker {
 
     /// A model that made a mistake gets one chance to correct it.
     fn finish_view(&mut self, is_cut: bool) {
-        let Some(remote) = self.remote_mut() else {
+        let Some(turn) = &self.turn else {
             return;
         };
-        let view = mem::take(&mut remote.view);
-        let Err(refused) = evolos_views::check(&view) else {
+        let Some(remote) = &turn.remote else {
+            return;
+        };
+        let view = remote.view.clone();
+        let result = match turn.offers_for(&remote.model.name, false) {
+            Some(offers) => offers.check(&view),
+            None => evolos_views::check(&view).map(|_| ()),
+        };
+        let Err(refused) = result else {
             self.write(&view);
             return self.finish_remote(End::Finished);
         };
@@ -970,7 +1046,13 @@ fn shorten(messages: &mut Vec<Message>) -> usize {
 }
 
 /// The question with as much of the conversation as fits.
-fn question(model: &str, facts: &str, messages: &[Message], view: Option<&Attempt>) -> String {
+fn question(
+    model: &str,
+    facts: &str,
+    messages: &[Message],
+    view: Option<&Attempt>,
+    offers: Option<&Offers>,
+) -> String {
     let (before, now) = messages.split_at(messages.len() - 2);
     let question = format!("{facts}{}", now[0].text);
     let mut said = Vec::from([("user", question.as_str())]);
@@ -996,7 +1078,8 @@ fn question(model: &str, facts: &str, messages: &[Message], view: Option<&Attemp
         said.reverse();
         return openai::question(model, &said, None);
     };
-    said.push(("system", INSTRUCTIONS));
+    let choose = offers.map(Offers::question);
+    said.push(("system", choose.as_deref().unwrap_or(INSTRUCTIONS)));
     said.reverse();
     let correction;
     if let Some((answer, refused)) = &view.refused {
@@ -1005,6 +1088,7 @@ fn question(model: &str, facts: &str, messages: &[Message], view: Option<&Attemp
         said.push(("assistant", answer));
         said.push(("user", &correction));
     }
-    let schema = view.has_schema.then(evolos_views::schema);
+    let schema = || offers.map_or_else(evolos_views::schema, Offers::schema);
+    let schema = view.has_schema.then(schema);
     openai::question(model, &said, schema.as_deref())
 }

@@ -34,7 +34,7 @@ Classic systems usually run programs with the rights of the logged-in user. That
 
 1. **Own OS with a minimal, replaceable kernel:** Own kernel, own system services and own APIs; no renamed Linux or other existing operating system as the runtime base. The kernel only isolates and enforces rights. Everything else sits above it and uses it exclusively through a narrow, versioned interface. Development tools may run on Linux, macOS or Windows; the target system stays independent.
 2. **Free for end users, permanently:** No usage fee, no mandatory account, no artificially locked features. Local use should be possible without central services.
-3. **Open and federated:** A public default store is only an entry point. Any number of additional public, decentralized, private and local stores must be possible. No exclusive gatekeeper.
+3. **Open and federated:** A public default store is only an entry point. Any number of additional public, decentralized, private and local stores must be possible. No exclusive gatekeeper. The same holds for our websites and services: we run a main one, and anybody can run their own, also only inside their network.
 4. **Offline first:** Installed applications, drivers, MCPs and local models work without internet access, as long as the function itself needs no external resource. Primary storage in the user's own network (such as a NAS) is reachable without internet access. Without a connection to primary storage, cached data remains usable.
 5. **Replaceable AI:** No obligation to use a particular model, model provider or cloud service. Models on the device, in the home network and in the cloud are interchangeable backends. A switch to the cloud never happens without approval.
 6. **Least privilege:** All applications, MCPs and drivers receive explicitly limited capabilities. LLMs get no uncontrolled shell or hardware access.
@@ -60,7 +60,7 @@ Classic systems usually run programs with the rights of the logged-in user. That
 | RISC-V | Long-term architecture port | P3 |
 | Android smartphones | Research goal for selected unlockable devices | P3; bootloader, proprietary firmware, modem, camera, GPU, power management |
 | iPhone and Apple silicon Macs | Long-term research, no early commitment | Strong boot and hardware restrictions |
-| ESP32 and very small microcontrollers | Satellite (e.g. microphone, display, sensors) or MCP node instead of full EvolOS | Own small firmware that pairs with an EvolOS device; no local LLM and no equivalent cell isolation |
+| ESP32 and other microcontrollers | EvolOS Embedded instead of full EvolOS, e.g. for sensors, switches, a display or a microphone | [Own small firmware](adr/0024-evolos-embedded.md) that pairs with an EvolOS device; no local LLM and no equivalent cell isolation |
 | PowerPC Macs | Optional later port | Not an initial priority |
 
 **Important:** Rust supports many CPU targets, but a working kernel and drivers must be developed separately for each architecture and often for each board. We make no blanket compatibility claims.
@@ -446,6 +446,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 4. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
 5. Views: more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, and views that use abilities.
 6. Hardware reports for version 0.2 from more PCs.
+7. [EvolOS Embedded](adr/0024-evolos-embedded.md): a first firmware for one microcontroller, installed from a website, then pairing, managing and updating it from EvolOS.
 
 ## 11. Repository structure
 
@@ -456,6 +457,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 | `boot/`, split by processor | ARM64 and RISC-V |
 | `services/` for user data, store and MCP | One folder for each service |
 | `runtimes/wasm/` | WebAssembly for abilities and apps |
+| `embedded/` | [EvolOS Embedded](adr/0024-evolos-embedded.md) for microcontrollers |
 | `schemas/` | Manifests and the description of views |
 | `docs/threat-model/`, `docs/hardware/` | Security model and tested devices |
 

@@ -1,0 +1,2245 @@
+{"version":1,"views":{
+"age":{
+  "about": "Tells how old somebody is from the date of birth, and when the next birthday is",
+  "words": ["age", "how old", "born", "date of birth", "next birthday", "Alter", "wie alt", "geboren", "Geburtsdatum", "Lebenstage"],
+  "fill in": {
+    "birth": "the date of birth as 1990-12-31"
+  },
+  "view": {
+    "title": "Age",
+    "values": {
+      "birth": "1990-05-17",
+      "months": [{"n": 1}, {"n": 2}, {"n": 3}, {"n": 4}, {"n": 5}, {"n": 6}, {"n": 7}, {"n": 8}, {"n": 9}, {"n": 10}, {"n": 11}, {"n": 12}],
+      "week": [{"day": "Monday"}, {"day": "Tuesday"}, {"day": "Wednesday"}, {"day": "Thursday"}, {"day": "Friday"}, {"day": "Saturday"}, {"day": "Sunday"}]
+    },
+    "computed": {
+      "today": "days(now)",
+      "guess": "1970 + floor((today - 1) / 365.2425)",
+      "year": "days('{guess + 1}-01-01') <= today ? guess + 1 : guess",
+      "month": "count(months, days('{year}-{item.n}-01') <= today)",
+      "day": "today - days('{year}-{month}-01') + 1",
+      "born": "days(birth)",
+      "birth_guess": "1970 + floor((born - 1) / 365.2425)",
+      "birth_year": "days('{birth_guess + 1}-01-01') <= born ? birth_guess + 1 : birth_guess",
+      "birth_month": "count(months, days('{birth_year}-{item.n}-01') <= born)",
+      "birth_day": "born - days('{birth_year}-{birth_month}-01') + 1",
+      "all_months": "(year - birth_year) * 12 + month - birth_month - (day < birth_day ? 1 : 0)",
+      "years": "floor(all_months / 12)",
+      "this_year": "days('{year}-{birth_month}-01') + birth_day - 1",
+      "next_year": "this_year < today ? year + 1 : year",
+      "next": "days('{next_year}-{birth_month}-01') + birth_day - 1",
+      "is_fine": "born <= today"
+    },
+    "content": [
+      {"input": "birth", "label": "Date of birth"},
+      {"big": "{years} {years == 1 ? 'year' : 'years'} old", "if": "is_fine"},
+      {"alert": "Today is the birthday!", "look": "good", "if": "is_fine && next == today"},
+      {"facts": {
+        "Exactly": "{years} years and {all_months % 12} months",
+        "Days": "{today - born}",
+        "Day of birth": "{week[(born + 700003) % 7].day}",
+        "Next birthday": "{week[(next + 700003) % 7].day}, {date(next * 86400)}",
+        "Until then": "{next - today} days, then {next_year - birth_year} years old"
+      }, "if": "is_fine"},
+      {"alert": "Write a date in the past, like 1990-12-31.", "look": "warning", "if": "!is_fine"}
+    ]
+  }
+},
+"agenda":{
+  "about": "Leads through a meeting: one topic after the other, each with its own minutes",
+  "words": ["agenda", "meeting", "topic", "conference", "workshop", "presentation", "Tagesordnung", "Besprechung", "Sitzung", "Thema", "Redezeit", "Moderation"],
+  "fill in": {
+    "title": "the name of the meeting",
+    "topics": "the topics in their order, each with its length in minutes"
+  },
+  "view": {
+    "title": "Meeting",
+    "values": {
+      "at": -1,
+      "since": 0,
+      "used": 0,
+      "topics": [
+        {"topic": "Welcome and goal", "minutes": 5},
+        {"topic": "What happened since last time", "minutes": 10},
+        {"topic": "Main topic", "minutes": 25},
+        {"topic": "Decisions", "minutes": 10},
+        {"topic": "Who does what until when", "minutes": 10}
+      ]
+    },
+    "computed": {
+      "all": "count(topics)",
+      "total": "sum(topics, item.minutes)",
+      "runs": "at >= 0 && at < all",
+      "left": "runs ? topics[at].minutes * 60 - (now - since) : 0",
+      "end": "runs ? now + max(left, 0) + (total - used - topics[at].minutes) * 60 : now + total * 60"
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Meeting", "content": [
+          {"heading": "{runs ? topics[at].topic : at < 0 ? 'Ready to start' : 'The meeting is over'}"},
+          {"big": "{runs ? minutes(abs(left)) : total + ' min'}", "if": "at < all"},
+          {"alert": "This topic takes longer than planned.", "look": "warning", "if": "runs && left <= 0"},
+          {"row": [
+            {"button": "{at < 0 ? 'Start' : at + 1 < all ? 'Next topic' : 'Finish'}", "look": "main", "icon": "right", "if": "at < all && all > 0", "do": "used = used + (runs ? topics[at].minutes : 0); at = at + 1; since = now"},
+            {"button": "Back to the start", "if": "at >= 0", "do": "at = -1; used = 0"}
+          ]},
+          {"text": "Ends at {time(end)}", "if": "at < all"},
+          {"list": "topics", "content": [
+            {"row": [
+              {"text": "{item.topic}"},
+              {"badge": "{runs && item.topic == topics[at].topic ? 'now' : item.minutes + ' min'}"}
+            ]}
+          ]}
+        ]},
+        {"tab": "Change topics", "content": [{"entries": "topics"}]}
+      ]}
+    ]
+  }
+},
+"arrival":{
+  "about": "When a drive arrives if it starts now, and when to leave to be there in time, from distance and speed",
+  "words": ["arrive", "arrival", "travel time", "leave", "speed", "journey", "Ankunft", "Fahrzeit", "losfahren", "ankommen", "Geschwindigkeit", "Reisezeit", "Abfahrt"],
+  "fill in": {
+    "distance": "the distance in km",
+    "speed": "the average speed in km/h",
+    "pause": "breaks in minutes",
+    "hour": "the hour at which they want to be there, 0 to 23",
+    "minute": "the minute of that hour, 0 to 59"
+  },
+  "view": {
+    "title": "When do I arrive?",
+    "values": {"distance": 250, "speed": 100, "pause": 15, "hour": 18, "minute": 0},
+    "computed": {"way": "distance / speed * 3600 + pause * 60"},
+    "content": [
+      {"row": [
+        {"number": "distance", "label": "Distance in km", "min": 0, "step": 10},
+        {"number": "speed", "label": "Average speed in km/h", "min": 0, "step": 5},
+        {"number": "pause", "label": "Breaks in minutes", "min": 0, "step": 5}
+      ]},
+      {"text": "It takes {floor(way / 3600)} h {floor(way % 3600 / 60)} min. If you leave now, you arrive at"},
+      {"big": "{time(now + way)}"},
+      {"card": "Be there in time", "content": [
+        {"row": [
+          {"number": "hour", "label": "Hour", "min": 0, "max": 23},
+          {"number": "minute", "label": "Minute", "min": 0, "max": 59, "step": 5}
+        ]},
+        {"text": "To be there at {time(hour * 3600 + minute * 60)}, leave at {time(hour * 3600 + minute * 60 - way)}."}
+      ]}
+    ]
+  }
+},
+"birthdays":{
+  "about": "A calendar of birthdays, anniversaries and other yearly dates that says which one is next",
+  "words": ["birthday list", "birthday calendar", "anniversary", "remember", "family", "Geburtstag", "Geburtstagsliste", "Geburtstagskalender", "Jahrestag", "Hochzeitstag"],
+  "fill in": {
+    "title": "the name of the list",
+    "dates": "name, day and month as numbers, and the year it began, 0 if nobody knows"
+  },
+  "view": {
+    "title": "Birthdays",
+    "values": {
+      "dates": [
+        {"name": "Mum", "day": 14, "month": 3, "year": 1962},
+        {"name": "Dad", "day": 2, "month": 9, "year": 1959},
+        {"name": "Grandma", "day": 27, "month": 11, "year": 1936},
+        {"name": "Wedding day", "day": 6, "month": 6, "year": 2015}
+      ]
+    },
+    "computed": {
+      "today": "days(now)",
+      "guess": "1970 + floor((today - 1) / 365.2425)",
+      "year": "days('{guess + 1}-01-01') <= today ? guess + 1 : guess",
+      "nearest": "min(dates, (days('{year}-{item.month}-01') + item.day > today ? days('{year}-{item.month}-01') : days('{year + 1}-{item.month}-01')) + item.day - 1 - today, item.month >= 1 && item.month <= 12)"
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Calendar", "content": [
+          {"list": "dates", "if": "(days('{year}-{item.month}-01') + item.day > today ? days('{year}-{item.month}-01') : days('{year + 1}-{item.month}-01')) + item.day - 1 - today == nearest", "content": [
+            {"big": "{item.name}"},
+            {"text": "{nearest == 0 ? 'Today!' : nearest == 1 ? 'Tomorrow' : 'In ' + nearest + ' days'}"}
+          ]},
+          {"table": "dates", "empty": "Add the first date below.", "columns": {
+            "Name": "{item.name}",
+            "Next": "{date(((days('{year}-{item.month}-01') + item.day > today ? days('{year}-{item.month}-01') : days('{year + 1}-{item.month}-01')) + item.day - 1) * 86400)}",
+            "Days left": "{(days('{year}-{item.month}-01') + item.day > today ? days('{year}-{item.month}-01') : days('{year + 1}-{item.month}-01')) + item.day - 1 - today}",
+            "Years then": "{item.year > 0 ? year + (days('{year}-{item.month}-01') + item.day > today ? 0 : 1) - item.year : ''}"
+          }}
+        ]},
+        {"tab": "Change dates", "content": [{"entries": "dates"}]}
+      ]}
+    ]
+  }
+},
+"bmi":{
+  "about": "Body mass index of an adult from height and weight, with the healthy range",
+  "words": ["bmi", "body mass index", "overweight", "weight", "height", "healthy", "Körpergewicht", "Übergewicht", "Idealgewicht", "Normalgewicht", "Körpergröße"],
+  "fill in": {
+    "height": "the height in cm",
+    "weight": "the weight in kg"
+  },
+  "view": {
+    "title": "BMI",
+    "values": {"height": 175, "weight": 70},
+    "computed": {"square": "height * height / 10000", "bmi": "round(weight / square, 1)"},
+    "content": [
+      {"row": [
+        {"number": "height", "label": "Height in cm", "min": 0},
+        {"number": "weight", "label": "Weight in kg", "min": 0}
+      ]},
+      {"big": "{bmi}"},
+      {"facts": {
+        "Range": "{bmi < 18.5 ? 'Underweight, below 18.5' : bmi < 25 ? 'Normal weight, 18.5 to 24.9' : bmi < 30 ? 'Overweight, 25 to 29.9' : 'Obesity, 30 and more'}",
+        "Normal for this height": "{fixed(18.5 * square, 1)} to {fixed(24.9 * square, 1)} kg"
+      }, "if": "height > 0 && weight > 0"},
+      {"note": "Ranges of the World Health Organization for adults. The BMI does not know muscles, age or pregnancy."}
+    ]
+  }
+},
+"budget":{
+  "about": "Monthly budget of a household: income, a list of expenses, and what is left",
+  "words": ["budget", "income", "expense", "spending", "household", "finance", "Haushaltsbuch", "Einkommen", "Ausgabe", "Fixkosten", "Finanzen", "Haushaltsplan"],
+  "fill in": {
+    "income": "the income per month",
+    "expenses": "the expenses per month, each with a name and an amount"
+  },
+  "view": {
+    "title": "Monthly budget",
+    "values": {
+      "income": 2500,
+      "expenses": [
+        {"name": "Rent", "amount": 900}, {"name": "Food", "amount": 400}, {"name": "Energy", "amount": 150},
+        {"name": "Transport", "amount": 120}, {"name": "Insurance", "amount": 100}, {"name": "Leisure", "amount": 200}
+      ]
+    },
+    "computed": {"spent": "sum(expenses, item.amount)", "left": "income - spent"},
+    "content": [
+      {"number": "income", "label": "Income each month", "min": 0, "step": 50},
+      {"big": "{fixed(left, 2)}"},
+      {"note": "{left < 0 ? 'more spent than there is' : 'left each month'}"},
+      {"progress": "spent", "max": "income"},
+      {"facts": {"Expenses": "{fixed(spent, 2)}"}},
+      {"tabs": [
+        {"tab": "Expenses", "content": [{"entries": "expenses", "empty": "No expenses yet."}]},
+        {"tab": "Chart", "content": [{"chart": "expenses", "label": "{item.name}", "amount": "item.amount", "empty": "No expenses yet."}]}
+      ]}
+    ]
+  }
+},
+"calculator":{
+  "about": "Pocket calculator with keys for plus, minus, times, divided by, percent and square root",
+  "words": ["calculator", "plus", "minus", "multiply", "divide", "sum", "Taschenrechner", "rechnen", "addieren", "dividieren", "multiplizieren", "Rechner"],
+  "view": {
+    "title": "Calculator",
+    "values": {
+      "shown": "0", "before": 0, "sign": "", "fresh": true, "done": false,
+      "keys": [
+        {"key": "C"}, {"key": "±"}, {"key": "%"}, {"key": "÷"},
+        {"key": "7"}, {"key": "8"}, {"key": "9"}, {"key": "×"},
+        {"key": "4"}, {"key": "5"}, {"key": "6"}, {"key": "-"},
+        {"key": "1"}, {"key": "2"}, {"key": "3"}, {"key": "+"},
+        {"key": "0"}, {"key": "."}, {"key": "√"}, {"key": "="}
+      ]
+    },
+    "content": [
+      {"note": "{sign == '' ? 'Result' : before + ' ' + sign}"},
+      {"big": "{shown}"},
+      {"list": "keys", "across": 4, "content": [
+        {"button": "{item.key}", "do": "if (contains('0123456789', item.key)) { shown = fresh || done || shown == '0' ? item.key : shown + item.key; fresh = false; done = false } else if (item.key == '.') { if (fresh || done) { shown = '0.' } else if (!contains(shown, '.')) { shown = shown + '.' } fresh = false; done = false } else if (item.key == 'C') { shown = '0'; before = 0; sign = ''; fresh = true; done = false } else if (item.key == '±') { shown = string(0 - number(shown)); fresh = false } else if (item.key == '√') { shown = string(round(sqrt(number(shown)), 6) + 0); fresh = false; done = true } else if (item.key == '%') { shown = string(round((sign == '+' || sign == '-' ? before : 1) * number(shown) / 100, 6) + 0); fresh = false; done = true } else { if (!fresh) { before = sign == '+' ? before + number(shown) : sign == '-' ? before - number(shown) : sign == '×' ? before * number(shown) : sign == '÷' ? before / number(shown) : number(shown) } shown = string(abs(before) >= 0.001 && abs(before) < 1000000 ? round(before, 6) : before); sign = item.key == '=' ? '' : item.key; fresh = true; done = false }"}
+      ]}
+    ]
+  }
+},
+"calorie-diary":{
+  "about": "Food diary: adds up the calories of the meals of today and shows what is left",
+  "words": ["food diary", "eat", "meal", "calorie", "count", "diet", "Ernährungstagebuch", "Kalorien", "zählen", "Essen", "Mahlzeit", "Diät"],
+  "fill in": {
+    "goal": "the calories for one day in kcal",
+    "meals": "what was eaten today, each with a name and its kcal"
+  },
+  "view": {
+    "title": "Food diary",
+    "values": {"goal": 2000, "meals": [{"name": "Breakfast", "kcal": 450}, {"name": "Lunch", "kcal": 700}]},
+    "computed": {"eaten": "sum(meals, item.kcal)", "left": "goal - eaten"},
+    "content": [
+      {"number": "goal", "label": "Goal for the day in kcal", "min": 0, "step": 50},
+      {"big": "{abs(left)} kcal"},
+      {"note": "{left < 0 ? 'more than the goal' : 'left for today'}"},
+      {"progress": "eaten", "max": "goal"},
+      {"text": "{eaten} of {goal} kcal"},
+      {"entries": "meals", "empty": "Nothing eaten yet."}
+    ]
+  }
+},
+"calorie-need":{
+  "about": "How many calories a body needs per day, from age, height, weight and activity",
+  "words": ["calorie need", "metabolism", "kcal", "calorie", "energy", "lose weight", "Kalorienbedarf", "Grundumsatz", "Kalorien", "abnehmen", "Stoffwechsel"],
+  "fill in": {
+    "sex": "the formula for a woman or a man",
+    "age": "the age in years",
+    "height": "the height in cm",
+    "weight": "the weight in kg",
+    "activity": "how much the person moves"
+  },
+  "view": {
+    "title": "Calories a day",
+    "values": {"sex": "Woman", "age": 35, "height": 170, "weight": 70, "activity": "Light"},
+    "computed": {
+      "rest": "10 * weight + 6.25 * height - 5 * age + (sex == 'Man' ? 5 : -161)",
+      "need": "rest * (activity == 'Little' ? 1.2 : activity == 'Light' ? 1.375 : activity == 'Medium' ? 1.55 : 1.725)"
+    },
+    "content": [
+      {"choice": "sex", "label": "Formula for a", "options": ["Woman", "Man"]},
+      {"row": [
+        {"number": "age", "label": "Age", "min": 18, "max": 120},
+        {"number": "height", "label": "Height in cm", "min": 0},
+        {"number": "weight", "label": "Weight in kg", "min": 0}
+      ]},
+      {"choice": "activity", "label": "Activity", "options": ["Little", "Light", "Medium", "High"]},
+      {"note": "{activity == 'Little' ? 'Mostly sitting, hardly any sport' : activity == 'Light' ? 'Sport on 1 to 3 days a week' : activity == 'Medium' ? 'Sport on 3 to 5 days a week' : 'Sport on 6 to 7 days a week'}"},
+      {"big": "{round(need)} kcal"},
+      {"facts": {"At rest": "{round(rest)} kcal", "To lose weight slowly": "{round(need * 0.85)} kcal, 15 % less"}},
+      {"note": "An estimate for healthy adults with the formula of Mifflin and St Jeor."}
+    ]
+  }
+},
+"checklist":{
+  "about": "A list of tasks or things to tick off",
+  "words": ["to-do", "todo list", "task", "checklist", "tick off", "Aufgabe", "Aufgabenliste", "Checkliste", "abhaken", "erledigen", "Liste"],
+  "fill in": {
+    "title": "the name of the list",
+    "tasks": "what is on the list"
+  },
+  "view": {
+    "title": "To-do list",
+    "values": {"tasks": [{"task": "", "done": false}]},
+    "computed": {"done": "count(tasks, item.done)", "all": "count(tasks)"},
+    "content": [
+      {"progress": "done", "max": "all", "if": "all > 0"},
+      {"text": "{all > 0 && done == all ? 'Everything is done.' : done + ' of ' + all + ' done'}", "if": "all > 0"},
+      {"entries": "tasks", "empty": "Write down the first task."},
+      {"row": [
+        {"button": "Untick all", "do": "tasks.setAll({done: false})"},
+        {"button": "Remove what is done", "icon": "trash", "do": "tasks.remove(item.done)"}
+      ], "if": "done > 0"}
+    ]
+  }
+},
+"collection":{
+  "about": "A collection of books, films, series, games or records with notes, and what is still open",
+  "words": ["book list", "reading list", "watchlist", "movie", "collection", "series", "Bücherliste", "Leseliste", "Filmliste", "Sammlung", "Merkliste", "Serie"],
+  "fill in": {
+    "title": "what is collected",
+    "things": "the title, and a short note such as the author or the genre"
+  },
+  "view": {
+    "title": "To read and watch",
+    "values": {
+      "show": "All",
+      "things": [{"title": "", "note": "", "done": false}]
+    },
+    "computed": {"done": "count(things, item.done)", "all": "count(things)"},
+    "content": [
+      {"choice": "show", "label": "Show", "options": ["All", "Open", "Done"], "if": "all > 0"},
+      {"entries": "things", "if": "show == 'All' || item.done == (show == 'Done')", "empty": "{all == 0 ? 'Add the first title.' : 'Nothing here.'}"},
+      {"note": "{all} in total, {done} done", "if": "all > 0"}
+    ]
+  }
+},
+"countdown":{
+  "about": "Shows how many days are left until one event, or how many have passed since it",
+  "words": ["countdown", "days until", "days left", "since", "event", "Christmas", "holiday", "Tage bis", "Tage seit", "Weihnachten", "Urlaub", "Hochzeit", "rauchfrei"],
+  "fill in": {
+    "event": "the name of the event",
+    "date": "the day of the event as 2026-12-31"
+  },
+  "view": {
+    "title": "Countdown",
+    "values": {
+      "event": "New Year",
+      "date": "",
+      "week": [{"day": "Monday"}, {"day": "Tuesday"}, {"day": "Wednesday"}, {"day": "Thursday"}, {"day": "Friday"}, {"day": "Saturday"}, {"day": "Sunday"}]
+    },
+    "computed": {
+      "today": "days(now)",
+      "guess": "1970 + floor((today - 1) / 365.2425)",
+      "next_year": "days('{guess + 1}-01-01') > today ? guess + 1 : guess + 2",
+      "day": "trim(date) == '' ? days('{next_year}-01-01') : days(date)",
+      "is_day": "day > -700000",
+      "left": "day - today",
+      "size": "abs(left)"
+    },
+    "content": [
+      {"heading": "{event}"},
+      {"big": "{left == 0 ? 'Today' : size == 1 ? '1 day' : size + ' days'}", "if": "is_day"},
+      {"text": "{left < 0 ? 'since' : left == 0 ? 'It is' : 'until'} {week[(day + 700003) % 7].day}, {date(day * 86400)}", "if": "is_day"},
+      {"note": "{floor(size / 7)} {size < 14 ? 'week' : 'weeks'} and {size % 7} {size % 7 == 1 ? 'day' : 'days'}", "if": "is_day && size > 6"},
+      {"alert": "Write the date like 2026-12-31.", "look": "warning", "if": "!is_day"},
+      {"row": [
+        {"input": "event", "label": "Event"},
+        {"input": "date", "label": "Date (empty is New Year)"}
+      ]}
+    ]
+  }
+},
+"cups-to-grams":{
+  "about": "Converts cups and spoons of flour, sugar, butter and other baking ingredients to grams, and back",
+  "words": ["cup", "tablespoon", "teaspoon", "baking", "flour", "sugar", "butter", "Tasse", "Esslöffel", "Teelöffel", "Mehl", "Zucker", "backen"],
+  "fill in": {
+    "amount": "how many cups, spoons or grams",
+    "measure": "what the amount is in",
+    "food": "the ingredient"
+  },
+  "view": {
+    "title": "Cups to grams",
+    "values": {
+      "amount": 1, "measure": "cups", "food": "Flour",
+      "foods": [
+        {"name": "Flour", "cup": 120}, {"name": "Whole wheat flour", "cup": 113}, {"name": "Sugar", "cup": 198},
+        {"name": "Brown sugar", "cup": 213}, {"name": "Powdered sugar", "cup": 113}, {"name": "Butter", "cup": 226},
+        {"name": "Milk", "cup": 244}, {"name": "Water", "cup": 237}, {"name": "Oil", "cup": 218}, {"name": "Honey", "cup": 336},
+        {"name": "Oats", "cup": 89}, {"name": "Cocoa", "cup": 84}, {"name": "Rice", "cup": 198}, {"name": "Starch", "cup": 112}
+      ]
+    },
+    "computed": {
+      "cup": "sum(foods, item.cup, item.name == food)",
+      "cups": "measure == 'cups' ? amount : measure == 'tablespoons' ? amount / 16 : measure == 'teaspoons' ? amount / 48 : amount / cup",
+      "grams": "cups * cup"
+    },
+    "content": [
+      {"row": [
+        {"number": "amount", "label": "Amount", "min": 0},
+        {"choice": "measure", "label": "Measure", "look": "menu", "options": ["cups", "tablespoons", "teaspoons", "grams"]},
+        {"choice": "food", "label": "Ingredient", "look": "menu", "options": ["Flour", "Whole wheat flour", "Sugar", "Brown sugar", "Powdered sugar", "Butter", "Milk", "Water", "Oil", "Honey", "Oats", "Cocoa", "Rice", "Starch"]}
+      ]},
+      {"big": "{measure == 'grams' ? round(cups, 2) + 0 : round(grams, grams < 10 ? 1 : 0) + 0} {measure == 'grams' ? 'cups' : 'g'}"},
+      {"facts": {
+        "Grams": "{round(grams, 1) + 0}", "Cups": "{round(cups, 2) + 0}",
+        "Tablespoons": "{round(cups * 16, 1) + 0}", "Teaspoons": "{round(cups * 48, 1) + 0}"
+      }},
+      {"note": "US cups, filled loosely and leveled. Brown sugar is packed. A scale is more exact."}
+    ]
+  }
+},
+"currency":{
+  "about": "Changes money from one currency into another with an exchange rate that the user enters",
+  "words": ["currency", "exchange", "rate", "euro", "dollar", "convert", "Währung", "Wechselkurs", "umrechnen", "Franken", "Pfund", "Kurs"],
+  "fill in": {
+    "amount": "the money to change",
+    "from": "the currency of this money, such as EUR",
+    "to": "the other currency, such as USD",
+    "rate": "the exchange rate, only if the wish says it, else 0"
+  },
+  "view": {
+    "title": "Currency",
+    "values": {
+      "amount": 100, "from": "EUR", "to": "USD", "rate": 0,
+      "sums": [{"x": 1}, {"x": 5}, {"x": 10}, {"x": 20}, {"x": 50}, {"x": 100}]
+    },
+    "content": [
+      {"row": [
+        {"number": "amount", "label": "Amount", "min": 0},
+        {"input": "from", "label": "From"},
+        {"input": "to", "label": "To"}
+      ]},
+      {"number": "rate", "label": "1 {from} in {to}", "min": 0, "step": 0.01},
+      {"alert": "Enter today's rate: how many {to} you get for 1 {from}. Your bank or the news know it.", "look": "info", "if": "rate == 0"},
+      {"big": "{fixed(amount * rate, 2)} {to}", "if": "rate > 0"},
+      {"text": "The other way, {amount} {to} are {fixed(amount / rate, 2)} {from}.", "if": "rate > 0"},
+      {"table": "sums", "columns": {
+        "There": "{item.x} {from} = {fixed(item.x * rate, 2)} {to}",
+        "And back": "{item.x} {to} = {fixed(item.x / rate, 2)} {from}"
+      }, "if": "rate > 0"}
+    ]
+  }
+},
+"daily-amount":{
+  "about": "How much to read, learn or do per day to finish until a date, such as pages of a book",
+  "words": ["reading plan", "study plan", "page", "per day", "deadline", "book", "Lernplan", "Lesepensum", "Seite", "pro Tag", "Pensum", "Abgabetermin"],
+  "fill in": {
+    "title": "what has to be finished",
+    "unit": "what is counted, in the plural, such as pages, chapters or exercises",
+    "total": "how many there are in total",
+    "done": "how many are already done",
+    "until": "the last day as 2026-12-31, or empty for 30 days from now"
+  },
+  "view": {
+    "title": "Finish in time",
+    "values": {"unit": "pages", "total": 320, "done": 0, "until": ""},
+    "computed": {
+      "last": "trim(until) == '' ? days(now) + 29 : days(until)",
+      "is_fine": "last > -700000",
+      "left": "max(0, total - done)",
+      "days_left": "last - days(now) + 1"
+    },
+    "content": [
+      {"big": "{ceil(left / days_left)}", "if": "is_fine && left > 0 && days_left > 0"},
+      {"text": "{unit} per day until {date(last * 86400)}. That is {days_left == 1 ? 'today' : days_left + ' days, with today'}.", "if": "is_fine && left > 0 && days_left > 0"},
+      {"alert": "Everything is done.", "look": "good", "if": "left == 0"},
+      {"alert": "The date is over, and {left} {unit} are left.", "look": "warning", "if": "is_fine && left > 0 && days_left < 1"},
+      {"alert": "Write the date like 2026-12-31.", "look": "warning", "if": "!is_fine && left > 0"},
+      {"progress": "done", "max": "total", "if": "total > 0"},
+      {"row": [
+        {"number": "done", "label": "Already done", "min": 0},
+        {"number": "total", "label": "In total", "min": 1}
+      ]},
+      {"row": [
+        {"input": "unit", "label": "What is counted"},
+        {"input": "until", "label": "Last day (empty is in 30 days)"}
+      ]}
+    ]
+  }
+},
+"date-plus":{
+  "about": "Adds days, weeks, months or years to a date and tells the weekday and calendar week of the result",
+  "words": ["add days", "weekday", "calendar week", "deadline", "notice period", "Wochentag", "Kalenderwoche", "KW", "Frist", "Datum berechnen", "Tage addieren"],
+  "fill in": {
+    "from": "the date to start with as 2026-12-31, empty for today",
+    "amount": "how many to add, 0 to look at the date itself, less than 0 to go back",
+    "unit": "what is added"
+  },
+  "view": {
+    "title": "Date calculator",
+    "values": {
+      "from": "",
+      "amount": 0,
+      "unit": "Days",
+      "months": [{"n": 1}, {"n": 2}, {"n": 3}, {"n": 4}, {"n": 5}, {"n": 6}, {"n": 7}, {"n": 8}, {"n": 9}, {"n": 10}, {"n": 11}, {"n": 12}],
+      "week": [{"day": "Monday"}, {"day": "Tuesday"}, {"day": "Wednesday"}, {"day": "Thursday"}, {"day": "Friday"}, {"day": "Saturday"}, {"day": "Sunday"}]
+    },
+    "computed": {
+      "start": "trim(from) == '' ? days(now) : days(from)",
+      "guess": "1970 + floor((start - 1) / 365.2425)",
+      "year": "days('{guess + 1}-01-01') <= start ? guess + 1 : guess",
+      "month": "count(months, days('{year}-{item.n}-01') <= start)",
+      "day": "start - days('{year}-{month}-01') + 1",
+      "all_months": "year * 12 + month - 1 + round(amount * (unit == 'Years' ? 12 : 1))",
+      "first": "days('{floor(all_months / 12)}-{all_months % 12 + 1}-01')",
+      "after": "days('{floor((all_months + 1) / 12)}-{(all_months + 1) % 12 + 1}-01')",
+      "result": "unit == 'Days' ? start + amount : unit == 'Weeks' ? start + amount * 7 : min(first + day, after) - 1",
+      "is_fine": "result > -700000",
+      "monday": "result - (result + 700003) % 7",
+      "week_guess": "1970 + floor((monday + 2) / 365.2425)",
+      "week_year": "days('{week_guess + 1}-01-01') <= monday + 3 ? week_guess + 1 : week_guess",
+      "number_of_week": "floor((monday + 3 - days('{week_year}-01-01')) / 7) + 1",
+      "away": "result - days(now)"
+    },
+    "content": [
+      {"input": "from", "label": "Date (empty is today)"},
+      {"row": [
+        {"number": "amount", "label": "Plus"},
+        {"choice": "unit", "label": "Unit", "options": ["Days", "Weeks", "Months", "Years"]}
+      ]},
+      {"big": "{week[(result + 700003) % 7].day}, {date(result * 86400)}", "if": "is_fine"},
+      {"facts": {
+        "Calendar week": "{number_of_week}",
+        "From today": "{away == 0 ? 'today' : away > 0 ? 'in {away} days' : '{0 - away} days ago'}"
+      }, "if": "is_fine"},
+      {"alert": "Write the date like 2026-12-31.", "look": "warning", "if": "!is_fine"}
+    ]
+  }
+},
+"days-between":{
+  "about": "Counts the days, weeks and working days between two dates",
+  "words": ["days between", "two dates", "difference", "period", "working days", "workdays", "Zeitraum", "Tage zwischen", "Arbeitstage", "Werktage", "Differenz", "Datum"],
+  "fill in": {
+    "from": "the first day as 2026-12-31, empty for today",
+    "to": "the last day as 2026-12-31, empty for today",
+    "both": "whether the last day counts too"
+  },
+  "view": {
+    "title": "Days between two dates",
+    "values": {"from": "", "to": "2030-01-01", "both": false},
+    "computed": {
+      "one": "trim(from) == '' ? days(now) : days(from)",
+      "other": "trim(to) == '' ? days(now) : days(to)",
+      "is_fine": "one > -700000 && other > -700000",
+      "start": "min(one, other) + 700003",
+      "end": "max(one, other) + 700003 + (both ? 1 : 0)",
+      "count": "end - start",
+      "work": "floor(end / 7) * 5 + min(end % 7, 5) - floor(start / 7) * 5 - min(start % 7, 5)"
+    },
+    "content": [
+      {"row": [
+        {"input": "from", "label": "From (empty is today)"},
+        {"input": "to", "label": "To (empty is today)"}
+      ]},
+      {"switch": "both", "label": "Count the last day too"},
+      {"big": "{count} {count == 1 ? 'day' : 'days'}", "if": "is_fine"},
+      {"facts": {
+        "Weeks": "{floor(count / 7)} {floor(count / 7) == 1 ? 'week' : 'weeks'} and {count % 7} {count % 7 == 1 ? 'day' : 'days'}",
+        "Monday to Friday": "{work} days, public holidays included",
+        "Weekend": "{count - work} days"
+      }, "if": "is_fine"},
+      {"alert": "Write the dates like 2026-12-31.", "look": "warning", "if": "!is_fine"}
+    ]
+  }
+},
+"dice":{
+  "about": "Rolls one or more dice with any number of sides and adds them up",
+  "words": ["dice", "roll", "random number", "chance", "board game", "Würfel", "würfeln", "Zufallszahl", "Zufall", "Brettspiel", "Augenzahl"],
+  "fill in": {
+    "number_of_dice": "how many dice, 1 to 10",
+    "sides": "how many sides a die has, usually 6, or the largest random number"
+  },
+  "view": {
+    "title": "Dice",
+    "values": {
+      "number_of_dice": 2,
+      "sides": 6,
+      "rolls": 0,
+      "dice": [
+        {"n": 1, "shows": 0}, {"n": 2, "shows": 0}, {"n": 3, "shows": 0}, {"n": 4, "shows": 0}, {"n": 5, "shows": 0},
+        {"n": 6, "shows": 0}, {"n": 7, "shows": 0}, {"n": 8, "shows": 0}, {"n": 9, "shows": 0}, {"n": 10, "shows": 0}
+      ]
+    },
+    "computed": {"total": "sum(dice, item.shows, item.n <= number_of_dice)"},
+    "content": [
+      {"big": "{rolls == 0 ? '?' : total}"},
+      {"button": "Roll", "look": "main", "do": "dice.setAll({shows: random(1, sides)}); rolls = rolls + 1"},
+      {"list": "dice", "across": 5, "if": "item.n <= number_of_dice && number_of_dice > 1 && rolls > 0", "content": [
+        {"card": "{item.shows}", "content": []}
+      ]},
+      {"divider": true},
+      {"row": [
+        {"number": "number_of_dice", "label": "Dice", "min": 1, "max": 10, "do": "rolls = 0"},
+        {"number": "sides", "label": "Sides", "min": 2, "max": 1000000, "do": "rolls = 0"}
+      ]}
+    ]
+  }
+},
+"discount":{
+  "about": "Price after a discount or sale in percent, and how much is saved",
+  "words": ["discount", "sale", "reduced", "price", "off", "save", "Rabatt", "Preis", "Schlussverkauf", "reduziert", "Nachlass"],
+  "fill in": {
+    "price": "the price before the discount",
+    "percent": "the discount in percent",
+    "extra": "a second discount in percent on the lowered price, 0 for none"
+  },
+  "view": {
+    "title": "Discount",
+    "values": {"price": 80, "percent": 20, "extra": 0},
+    "computed": {"pay": "price * (1 - percent / 100) * (1 - extra / 100)", "saved": "price - pay"},
+    "content": [
+      {"number": "price", "label": "Price", "min": 0},
+      {"row": [
+        {"number": "percent", "label": "Discount in percent", "min": 0, "max": 100},
+        {"number": "extra", "label": "Extra discount in percent", "min": 0, "max": 100}
+      ]},
+      {"big": "{fixed(pay, 2)}"},
+      {"note": "to pay"},
+      {"facts": {"You save": "{fixed(saved, 2)}", "In percent": "{saved / price * 100} %"}}
+    ]
+  }
+},
+"drink-water":{
+  "about": "Counts the glasses of water of today until the goal for drinking is reached",
+  "words": ["drink", "water", "glass", "hydration", "thirst", "trinken", "Wasser", "Glas", "Trinkmenge", "Trinktagebuch", "Durst"],
+  "fill in": {
+    "goal": "how much to drink in one day, in ml",
+    "glass": "how much is in one glass, in ml",
+    "glasses": "how many glasses were drunk already"
+  },
+  "view": {
+    "title": "Drink water",
+    "values": {"goal": 2000, "glass": 250, "glasses": 0},
+    "computed": {"drunk": "glass * glasses", "left": "max(0, goal - drunk)"},
+    "content": [
+      {"big": "{drunk} ml"},
+      {"progress": "drunk", "max": "goal"},
+      {"counter": "glasses", "label": "Glasses today", "min": 0},
+      {"text": "{left} ml to go, that is {ceil(left / glass)} {ceil(left / glass) == 1 ? 'glass' : 'glasses'}.", "if": "left > 0"},
+      {"alert": "You reached your goal for today.", "look": "good", "if": "left == 0"},
+      {"row": [
+        {"number": "goal", "label": "Goal in ml", "min": 0, "step": 100},
+        {"number": "glass", "label": "One glass in ml", "min": 0, "step": 50}
+      ]}
+    ]
+  }
+},
+"egg-timer":{
+  "about": "Egg timer: counts down until eggs are boiled soft, medium or hard, for their size",
+  "words": ["egg", "boil", "soft", "hard", "breakfast", "Ei", "Eieruhr", "Eier", "weich", "hart", "Frühstücksei", "wachsweich"],
+  "fill in": {
+    "wish": "how the egg shall be",
+    "size": "the size of the egg",
+    "cold": "whether the egg comes out of the fridge"
+  },
+  "view": {
+    "title": "Egg timer",
+    "values": {"wish": "Soft", "size": "M", "cold": true, "left": 0},
+    "computed": {
+      "wanted": "(wish == 'Soft' ? 330 : wish == 'Medium' ? 450 : 600) + (size == 'S' ? -30 : size == 'L' ? 30 : 0) - (cold ? 0 : 60)"
+    },
+    "content": [
+      {"row": [
+        {"choice": "wish", "label": "Yolk", "options": ["Soft", "Medium", "Hard"]},
+        {"choice": "size", "label": "Size", "options": ["S", "M", "L"]}
+      ]},
+      {"switch": "cold", "label": "Out of the fridge"},
+      {"timer": "left", "mode": "down", "label": "Put the eggs into boiling water, then start", "seconds": "wanted"},
+      {"alert": "The eggs are ready. Cool them with cold water.", "look": "good", "if": "left == 0"},
+      {"note": "High in the mountains, eggs take longer."}
+    ]
+  }
+},
+"flashcards":{
+  "about": "Flashcards to learn vocabulary or facts, with a front and a hidden back to turn over",
+  "words": ["flashcard", "vocabulary", "language", "learn", "memorize", "Karteikarte", "Lernkarte", "Vokabel", "Sprache", "lernen", "auswendig"],
+  "fill in": {
+    "title": "what is learned",
+    "cards": "front is the word or question, back is the translation or answer"
+  },
+  "view": {
+    "title": "Spanish flashcards",
+    "values": {
+      "cards": [
+        {"front": "hola", "back": "hello"},
+        {"front": "gracias", "back": "thank you"},
+        {"front": "por favor", "back": "please"},
+        {"front": "la casa", "back": "the house"},
+        {"front": "el agua", "back": "the water"},
+        {"front": "comer", "back": "to eat"},
+        {"front": "mañana", "back": "tomorrow"},
+        {"front": "¿cuánto cuesta?", "back": "how much is it?"}
+      ]
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Learn", "content": [
+          {"slides": "cards", "front": "{item.front}", "back": "{item.back}", "empty": "Add the first card."}
+        ]},
+        {"tab": "Change cards", "content": [{"entries": "cards"}]}
+      ]}
+    ]
+  }
+},
+"garden-soil":{
+  "about": "How many liters and bags of soil, mulch or gravel fill a garden bed or a planter",
+  "words": ["soil", "garden", "bed", "mulch", "planter", "gravel", "bag", "Erde", "Hochbeet", "Garten", "Blumenerde", "Beet", "Kies", "Blumenkasten"],
+  "fill in": {
+    "length": "the length of the bed in cm",
+    "width": "the width of the bed in cm",
+    "depth": "how deep it is filled, in cm",
+    "beds": "how many such beds",
+    "bag": "the liters in one bag"
+  },
+  "view": {
+    "title": "Soil for the garden",
+    "values": {"length": 200, "width": 100, "depth": 30, "beds": 1, "bag": 40},
+    "computed": {"liters": "length * width * depth / 1000 * beds"},
+    "content": [
+      {"row": [
+        {"number": "length", "label": "Length in cm", "min": 0, "step": 5},
+        {"number": "width", "label": "Width in cm", "min": 0, "step": 5},
+        {"number": "depth", "label": "Depth in cm", "min": 0}
+      ]},
+      {"row": [
+        {"number": "beds", "label": "Beds of this size", "min": 1},
+        {"number": "bag", "label": "Liters in a bag", "min": 0, "step": 5}
+      ]},
+      {"big": "{ceil(liters / bag)} {ceil(liters / bag) == 1 ? 'bag' : 'bags'}"},
+      {"facts": {"Liters": "{round(liters, 1) + 0}", "Cubic meters": "{liters / 1000}"}},
+      {"note": "Fresh soil settles, so a little more is good."}
+    ]
+  }
+},
+"grades":{
+  "about": "The average of school grades with weights, and the grade needed next for a target",
+  "words": ["grade", "average", "school", "mark", "report card", "Note", "Notendurchschnitt", "Durchschnitt", "Zeugnis", "Schulnote", "Klassenarbeit"],
+  "fill in": {
+    "title": "the subject or the school year",
+    "grades": "each test or subject with its grade as a number, and how much it counts, usually 1",
+    "target": "the average to reach, 0 for none"
+  },
+  "view": {
+    "title": "Grades",
+    "values": {
+      "target": 2.2,
+      "grades": [
+        {"name": "First test", "grade": 2, "counts": 2},
+        {"name": "Second test", "grade": 3, "counts": 2},
+        {"name": "Oral", "grade": 1.5, "counts": 1}
+      ]
+    },
+    "computed": {
+      "weight": "sum(grades, item.counts > 0 ? item.counts : 1)",
+      "points": "sum(grades, item.grade * (item.counts > 0 ? item.counts : 1))",
+      "needed": "target * (weight + 1) - points"
+    },
+    "content": [
+      {"big": "{weight > 0 ? fixed(points / weight, 2) : '-'}"},
+      {"text": "Average. For {target}, the next grade that counts once has to be {round(needed, 2)}.", "if": "weight > 0 && target > 0"},
+      {"entries": "grades", "empty": "Add the first grade."},
+      {"number": "target", "label": "Target (0 is none)", "min": 0, "step": 0.1}
+    ]
+  }
+},
+"guest-list":{
+  "about": "A guest list for a party or wedding: who comes, with how many people, and what they bring",
+  "words": ["guest list", "guest", "invitation", "party", "wedding", "potluck", "Gästeliste", "Gast", "Einladung", "Feier", "Hochzeit", "mitbringen"],
+  "fill in": {
+    "title": "the name of the party",
+    "guests": "who is invited, how many people that are, and what they bring"
+  },
+  "view": {
+    "title": "Guest list",
+    "values": {
+      "guests": [
+        {"name": "Neighbours", "people": 2, "brings": "Salad", "coming": false},
+        {"name": "Grandparents", "people": 2, "brings": "Cake", "coming": false},
+        {"name": "Friends from work", "people": 3, "brings": "", "coming": false}
+      ]
+    },
+    "computed": {
+      "invited": "sum(guests, max(item.people, 1))",
+      "coming": "sum(guests, max(item.people, 1), item.coming)"
+    },
+    "content": [
+      {"big": "{coming}"},
+      {"text": "{coming == 1 ? 'person comes' : 'people come'}, {invited} are invited. Tick who has said yes."},
+      {"entries": "guests", "empty": "Who is invited?"}
+    ]
+  }
+},
+"habits":{
+  "about": "Ticks off habits for each day of the week and counts how often it worked",
+  "words": ["habit", "habit tracker", "daily", "discipline", "good resolution", "Gewohnheit", "täglich", "Vorsatz", "Routine", "durchhalten", "Wochenziel"],
+  "fill in": {
+    "title": "whose habits, or what they are for",
+    "habits": "what to do every day, in a few words"
+  },
+  "view": {
+    "title": "Habits of the week",
+    "values": {
+      "habit": "",
+      "habits": [
+        {"habit": "Drink enough water", "mo": false, "tu": false, "we": false, "th": false, "fr": false, "sa": false, "su": false},
+        {"habit": "Move for 30 minutes", "mo": false, "tu": false, "we": false, "th": false, "fr": false, "sa": false, "su": false},
+        {"habit": "Read 10 pages", "mo": false, "tu": false, "we": false, "th": false, "fr": false, "sa": false, "su": false},
+        {"habit": "Bed before 23:00", "mo": false, "tu": false, "we": false, "th": false, "fr": false, "sa": false, "su": false}
+      ]
+    },
+    "computed": {
+      "done": "count(habits, item.mo) + count(habits, item.tu) + count(habits, item.we) + count(habits, item.th) + count(habits, item.fr) + count(habits, item.sa) + count(habits, item.su)"
+    },
+    "content": [
+      {"progress": "done", "max": "count(habits) * 7", "if": "count(habits) > 0"},
+      {"list": "habits", "empty": "Add the first habit.", "content": [
+        {"row": [
+          {"text": "{item.habit}"},
+          {"note": "{(item.mo ? 1 : 0) + (item.tu ? 1 : 0) + (item.we ? 1 : 0) + (item.th ? 1 : 0) + (item.fr ? 1 : 0) + (item.sa ? 1 : 0) + (item.su ? 1 : 0)} of 7"},
+          {"button": "", "icon": "trash", "do": "habits.remove(item)"}
+        ]},
+        {"row": [
+          {"button": "Mo", "if": "!item.mo", "do": "item.mo = true"},
+          {"button": "Mo", "look": "main", "icon": "check", "if": "item.mo", "do": "item.mo = false"},
+          {"button": "Tu", "if": "!item.tu", "do": "item.tu = true"},
+          {"button": "Tu", "look": "main", "icon": "check", "if": "item.tu", "do": "item.tu = false"},
+          {"button": "We", "if": "!item.we", "do": "item.we = true"},
+          {"button": "We", "look": "main", "icon": "check", "if": "item.we", "do": "item.we = false"},
+          {"button": "Th", "if": "!item.th", "do": "item.th = true"},
+          {"button": "Th", "look": "main", "icon": "check", "if": "item.th", "do": "item.th = false"},
+          {"button": "Fr", "if": "!item.fr", "do": "item.fr = true"},
+          {"button": "Fr", "look": "main", "icon": "check", "if": "item.fr", "do": "item.fr = false"},
+          {"button": "Sa", "if": "!item.sa", "do": "item.sa = true"},
+          {"button": "Sa", "look": "main", "icon": "check", "if": "item.sa", "do": "item.sa = false"},
+          {"button": "Su", "if": "!item.su", "do": "item.su = true"},
+          {"button": "Su", "look": "main", "icon": "check", "if": "item.su", "do": "item.su = false"}
+        ]}
+      ]},
+      {"row": [
+        {"input": "habit", "label": "New habit"},
+        {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(habit) != '') { habits.push({habit: habit}); habit = '' }"},
+        {"button": "New week", "if": "done > 0", "do": "habits.setAll({mo: false, tu: false, we: false, th: false, fr: false, sa: false, su: false})"}
+      ]}
+    ]
+  }
+},
+"interval-training":{
+  "about": "Interval timer for a workout: exercise and rest in turns, for a number of rounds",
+  "words": ["interval", "workout", "hiit", "tabata", "exercise", "rest", "round", "Training", "Intervall", "Zirkeltraining", "Übung", "Intervalltraining"],
+  "fill in": {
+    "work": "the length of one exercise in seconds",
+    "rest": "the length of one rest in seconds",
+    "rounds": "how many rounds"
+  },
+  "view": {
+    "title": "Interval training",
+    "values": {"work": 40, "rest": 20, "rounds": 8, "left": 0, "round": 1, "resting": false},
+    "content": [
+      {"timer": "left", "mode": "phases", "label": "Round {round} of {rounds}", "phases": {"Exercise": "round >= rounds && left == 1 ? 0 : work", "Rest": "round >= rounds ? 0 : rest"}, "do": "if (left == 0) { round = 1; resting = false } else if (work == rest ? resting : left == work) { round = round + 1; resting = false } else { resting = true }"},
+      {"alert": "All rounds are done.", "look": "good", "if": "left == 0"},
+      {"button": "Back to round 1", "do": "round = 1", "if": "round > 1"},
+      {"divider": true},
+      {"row": [
+        {"number": "work", "label": "Exercise in seconds", "min": 5, "step": 5},
+        {"number": "rest", "label": "Rest in seconds", "min": 5, "step": 5},
+        {"number": "rounds", "label": "Rounds", "min": 1, "max": 99}
+      ]},
+      {"text": "Takes {minutes((work + rest) * rounds - rest)} in total."}
+    ]
+  }
+},
+"length":{
+  "about": "Converts lengths, heights and distances between cm, m, km, inches, feet, yards and miles",
+  "words": ["length", "inch", "feet", "mile", "cm", "km", "meter", "distance", "Länge", "Zoll", "Meile", "Fuß", "Zentimeter", "Kilometer"],
+  "fill in": {
+    "amount": "the number to convert",
+    "inches": "only with feet: the inches after them, 11 in 5 feet 11, else 0",
+    "from": "its unit",
+    "to": "the wanted unit"
+  },
+  "view": {
+    "title": "Length",
+    "values": {
+      "amount": 10, "inches": 0, "from": "inches", "to": "cm",
+      "units": [
+        {"name": "mm", "size": 0.001}, {"name": "cm", "size": 0.01}, {"name": "m", "size": 1}, {"name": "km", "size": 1000},
+        {"name": "inches", "size": 0.0254}, {"name": "feet", "size": 0.3048}, {"name": "yards", "size": 0.9144}, {"name": "miles", "size": 1609.344}
+      ]
+    },
+    "computed": {
+      "base": "amount * sum(units, item.size, item.name == from) + (from == 'feet' ? inches * 0.0254 : 0)",
+      "result": "base / sum(units, item.size, item.name == to)",
+      "whole": "round(base / 0.0254)"
+    },
+    "content": [
+      {"row": [
+        {"number": "amount", "label": "Length", "min": 0},
+        {"number": "inches", "label": "and inches", "min": 0, "if": "from == 'feet'"},
+        {"choice": "from", "label": "From", "look": "menu", "options": ["mm", "cm", "m", "km", "inches", "feet", "yards", "miles"]},
+        {"choice": "to", "label": "To", "look": "menu", "options": ["mm", "cm", "m", "km", "inches", "feet", "yards", "miles"]}
+      ]},
+      {"big": "{result >= 1 ? round(result, 3) : result} {to}"},
+      {"text": "This is {floor(whole / 12)} feet and {whole % 12} inches.", "if": "base >= 0.5 && base <= 10"},
+      {"table": "units", "columns": {"Unit": "{item.name}", "Length": "{base / item.size >= 1 ? round(base / item.size, 3) : base / item.size}"}}
+    ]
+  }
+},
+"loan":{
+  "about": "Monthly payment and total interest of a loan, credit or mortgage",
+  "words": ["loan", "credit", "mortgage", "installment", "interest", "repay", "Kredit", "Darlehen", "Rate", "Finanzierung", "Zinsen", "Hypothek"],
+  "fill in": {
+    "amount": "the money that is borrowed",
+    "rate": "the interest in percent per year",
+    "years": "how many years it is paid back"
+  },
+  "view": {
+    "title": "Loan",
+    "values": {"amount": 10000, "rate": 5, "years": 5},
+    "computed": {
+      "months": "years * 12",
+      "part": "rate / 1200",
+      "payment": "part == 0 ? amount / months : amount * part / (1 - pow(1 + part, 0 - months))",
+      "all": "payment * months"
+    },
+    "content": [
+      {"number": "amount", "label": "Loan", "min": 0, "step": 500},
+      {"row": [
+        {"number": "rate", "label": "Interest in percent a year", "min": 0, "step": 0.1},
+        {"number": "years", "label": "Years", "min": 0}
+      ]},
+      {"big": "{fixed(payment, 2)}"},
+      {"note": "to pay each month, always the same amount"},
+      {"facts": {"Payments": "{months}", "Paid back in total": "{fixed(all, 2)}", "Interest in total": "{fixed(all - amount, 2)}"}}
+    ]
+  }
+},
+"mental-math":{
+  "about": "Practice mental arithmetic and times tables with one random task after the other",
+  "words": ["mental math", "arithmetic", "times table", "multiplication", "practice", "Kopfrechnen", "Einmaleins", "Rechnen üben", "Malnehmen", "Mathe", "Grundschule"],
+  "fill in": {
+    "kind": "Plus, Minus, Times, Divide or Mixed",
+    "top": "the largest number in the tasks, such as 10 or 100",
+    "only": "the one number to practice, such as 7 for the times table of 7, or 0 for all"
+  },
+  "view": {
+    "title": "Mental arithmetic",
+    "values": {"kind": "Times", "top": 10, "only": 0, "typed": "", "right": 0, "helped": 0, "shown": false, "one": 0.65, "two": 0.75, "mix": 0},
+    "computed": {
+      "sign": "kind == 'Plus' || kind == 'Mixed' && mix == 0 ? '+' : kind == 'Minus' || kind == 'Mixed' && mix == 1 ? '-' : kind == 'Times' || kind == 'Mixed' && mix == 2 ? '×' : '÷'",
+      "x": "floor(one * top) + 1",
+      "y": "only > 0 ? only : floor(two * top) + 1",
+      "first": "sign == '÷' ? x * y : sign != '-' ? x : only > 0 ? x + y : max(x, y)",
+      "second": "sign == '-' && only == 0 ? min(x, y) : y",
+      "result": "sign == '+' ? first + second : sign == '-' ? first - second : sign == '×' ? first * second : first / second"
+    },
+    "content": [
+      {"big": "{first} {sign} {second}{shown ? ' = ' + result : ''}"},
+      {"input": "typed", "label": "Result", "if": "!shown", "do": "if (trim(typed) != '' && number(typed) == result) { right = right + 1; typed = ''; one = random(); two = random(); mix = random(0, 3) }"},
+      {"note": "The next task comes as soon as the result is right.", "if": "!shown"},
+      {"row": [
+        {"button": "Show the result", "if": "!shown", "do": "shown = true; helped = helped + 1"},
+        {"button": "Next", "look": "main", "icon": "right", "if": "shown", "do": "shown = false; typed = ''; one = random(); two = random(); mix = random(0, 3)"}
+      ]},
+      {"text": "{right} right, {helped} shown"},
+      {"divider": true},
+      {"row": [
+        {"choice": "kind", "label": "Kind", "look": "menu", "options": ["Plus", "Minus", "Times", "Divide", "Mixed"], "do": "typed = ''; shown = false"},
+        {"number": "top", "label": "Numbers up to", "min": 1, "max": 10000},
+        {"number": "only", "label": "Only with (0 is any)", "min": 0, "max": 10000}
+      ]}
+    ]
+  }
+},
+"notes":{
+  "about": "Writes down notes, ideas or a diary, each with its date, and finds them again",
+  "words": ["note", "diary", "journal", "idea", "write down", "memo", "Notiz", "Tagebuch", "aufschreiben", "Idee", "Notizbuch", "Gedanke"],
+  "fill in": {
+    "title": "what the notes are about"
+  },
+  "view": {
+    "title": "Notes",
+    "values": {"draft": "", "search": "", "notes": [{"text": "", "when": ""}]},
+    "computed": {"found": "count(notes, contains(lower(item.text + ' ' + item.when), lower(trim(search))))"},
+    "content": [
+      {"input": "draft", "label": "New note", "lines": 4},
+      {"button": "Keep", "look": "main", "icon": "check", "do": "if (trim(draft) != '') { notes.push({text: trim(draft), when: '{date(now)}, {time(now)}'}); draft = ''; search = '' }"},
+      {"input": "search", "label": "Search", "if": "count(notes) > 2 || search != ''"},
+      {"list": "notes", "if": "contains(lower(item.text + ' ' + item.when), lower(trim(search)))", "empty": "{count(notes) == 0 ? 'What you keep appears here.' : 'Nothing found.'}", "content": [
+        {"row": [
+          {"column": [{"note": "{item.when}"}, {"text": "{item.text}"}]},
+          {"button": "", "icon": "trash", "do": "notes.remove(item)"}
+        ]}
+      ]}
+    ]
+  }
+},
+"percent":{
+  "about": "Percentages: X percent of a number, what percent one number is of another, or the change in percent",
+  "words": ["percent", "percentage", "increase", "decrease", "change", "growth", "Prozent", "Prozentrechnung", "Anteil", "Prozentsatz", "Steigerung"],
+  "fill in": {
+    "kind": "Percent of: 15 % of 80. What percent: 12 of 80. Change: from 80 to 92",
+    "first": "the first number: the percent, the part, or the old number",
+    "second": "the second number: the whole, or the new number"
+  },
+  "view": {
+    "title": "Percent",
+    "values": {"kind": "Percent of", "first": 15, "second": 80},
+    "computed": {
+      "result": "kind == 'Percent of' ? second * first / 100 : kind == 'What percent' ? first / second * 100 : (second - first) / abs(first) * 100"
+    },
+    "content": [
+      {"choice": "kind", "label": "Calculate", "options": ["Percent of", "What percent", "Change"]},
+      {"row": [
+        {"number": "first", "label": "{kind == 'Percent of' ? 'Percent' : kind == 'What percent' ? 'Part' : 'Old number'}"},
+        {"number": "second", "label": "{kind == 'Percent of' ? 'Of the number' : kind == 'What percent' ? 'Of the whole' : 'New number'}"}
+      ]},
+      {"big": "{result}{kind == 'Percent of' ? '' : ' %'}"},
+      {"text": "{first} % of {second} is {result}. With it added {second + result}, without it {second - result}.", "if": "kind == 'Percent of'"},
+      {"text": "{first} is {result} % of {second}.", "if": "kind == 'What percent'"},
+      {"text": "From {first} to {second} it is {abs(result)} % {result < 0 ? 'less' : 'more'}.", "if": "kind == 'Change'"}
+    ]
+  }
+},
+"pomodoro":{
+  "about": "Pomodoro timer for work or study: focus and break in turns, with a long break at the end",
+  "words": ["pomodoro", "focus", "concentrate", "study timer", "break", "productivity", "Konzentration", "Fokus", "Lernzeit", "Pause", "konzentriert arbeiten"],
+  "fill in": {
+    "work": "the length of one focus time in minutes, usually 25",
+    "pause": "the length of a short break in minutes, usually 5",
+    "long_pause": "the length of the long break in minutes, usually 15 to 30"
+  },
+  "view": {
+    "title": "Focus timer",
+    "values": {"work": 25, "pause": 5, "long_pause": 20, "left": 0, "ended": 0},
+    "computed": {"finished": "ceil(ended / 2)"},
+    "content": [
+      {"timer": "left", "mode": "phases", "phases": {
+        "Focus 1": "work * 60", "Break 1": "pause * 60",
+        "Focus 2": "work * 60", "Break 2": "pause * 60",
+        "Focus 3": "work * 60", "Break 3": "pause * 60",
+        "Focus 4": "work * 60", "Long break": "long_pause * 60"
+      }, "do": "ended = ended + 1"},
+      {"text": "{finished == 0 ? 'Choose one task and start.' : finished + (finished == 1 ? ' focus time' : ' focus times') + ' done, ' + finished * work + ' min'}"},
+      {"divider": true},
+      {"row": [
+        {"number": "work", "label": "Focus in minutes", "min": 1, "max": 240},
+        {"number": "pause", "label": "Break in minutes", "min": 1, "max": 120},
+        {"number": "long_pause", "label": "Long break in minutes", "min": 1, "max": 240}
+      ]}
+    ]
+  }
+},
+"power-cost":{
+  "about": "What the electricity for a device costs per day, month and year, from its watts",
+  "words": ["electricity", "power", "watt", "kwh", "energy", "device", "consumption", "Strom", "Stromkosten", "Stromverbrauch", "Energie", "Gerät"],
+  "fill in": {
+    "watts": "the power of the device in watts",
+    "hours": "how many hours a day it runs",
+    "days": "on how many days a year it runs",
+    "price": "the price of one kWh, such as 0.35"
+  },
+  "view": {
+    "title": "Electricity cost",
+    "values": {"watts": 100, "hours": 4, "days": 365, "price": 0.35},
+    "computed": {"daily": "watts * hours / 1000", "yearly": "daily * days"},
+    "content": [
+      {"row": [
+        {"number": "watts", "label": "Power in watts", "min": 0, "step": 10},
+        {"number": "price", "label": "Price of 1 kWh", "min": 0, "step": 0.01}
+      ]},
+      {"row": [
+        {"number": "hours", "label": "Hours a day", "min": 0, "max": 24, "step": 0.5},
+        {"number": "days", "label": "Days a year", "min": 0, "max": 366}
+      ]},
+      {"big": "{fixed(yearly * price, 2)}"},
+      {"note": "a year"},
+      {"facts": {
+        "A month": "{fixed(yearly * price / 12, 2)}", "A day of use": "{fixed(daily * price, 2)}",
+        "Energy": "{round(yearly, 1) + 0} kWh a year"
+      }}
+    ]
+  }
+},
+"pros-cons":{
+  "about": "Weighs the pros against the cons of a decision",
+  "words": ["pros and cons", "decision", "decide", "advantage", "disadvantage", "Pro und Contra", "Entscheidung", "entscheiden", "Vorteil", "Nachteil", "abwägen"],
+  "fill in": {
+    "question": "what has to be decided, as a question",
+    "pros": "reasons for it, with a weight from 1 to 5",
+    "cons": "reasons against it, with a weight from 1 to 5"
+  },
+  "view": {
+    "title": "Pros and cons",
+    "values": {
+      "question": "Should I do it?",
+      "reason": "",
+      "weight": 1,
+      "pros": [{"reason": "", "weight": 0}],
+      "cons": [{"reason": "", "weight": 0}]
+    },
+    "computed": {
+      "for": "sum(pros, max(item.weight, 1))",
+      "against": "sum(cons, max(item.weight, 1))"
+    },
+    "content": [
+      {"input": "question", "label": "Question"},
+      {"big": "{for} : {against}"},
+      {"text": "{for + against == 0 ? 'Collect reasons, and give important ones more weight.' : for > against ? 'The pros weigh more.' : for < against ? 'The cons weigh more.' : 'Both sides weigh the same.'}"},
+      {"row": [
+        {"input": "reason", "label": "Reason"},
+        {"number": "weight", "label": "Weight", "min": 1, "max": 5},
+        {"button": "Pro", "look": "main", "icon": "plus", "do": "if (trim(reason) != '') { pros.push({reason: reason, weight: weight}); reason = ''; weight = 1 }"},
+        {"button": "Con", "icon": "minus", "do": "if (trim(reason) != '') { cons.push({reason: reason, weight: weight}); reason = ''; weight = 1 }"}
+      ]},
+      {"row": [
+        {"card": "Pros", "content": [
+          {"list": "pros", "empty": "What speaks for it?", "content": [
+            {"row": [{"text": "{item.reason}"}, {"badge": "{max(item.weight, 1)}"}, {"button": "", "icon": "trash", "do": "pros.remove(item)"}]}
+          ]}
+        ]},
+        {"card": "Cons", "content": [
+          {"list": "cons", "empty": "What speaks against it?", "content": [
+            {"row": [{"text": "{item.reason}"}, {"badge": "{max(item.weight, 1)}"}, {"button": "", "icon": "trash", "do": "cons.remove(item)"}]}
+          ]}
+        ]}
+      ]}
+    ]
+  }
+},
+"question-cards":{
+  "about": "Draws random questions or tasks for a party, to get to know each other or to start a conversation",
+  "words": ["icebreaker", "party game", "conversation", "get to know", "truth or dare", "Partyspiel", "Kennenlernen", "Gesprächsthema", "Wahrheit oder Pflicht", "Party", "Scharade"],
+  "fill in": {
+    "title": "the name of the game",
+    "questions": "the questions, tasks or terms on the cards"
+  },
+  "view": {
+    "title": "Questions for a good evening",
+    "values": {
+      "low": -1,
+      "question": "",
+      "questions": [
+        {"question": "What made you laugh the last time?", "key": false, "drawn": false},
+        {"question": "Which place would you like to see again?", "key": false, "drawn": false},
+        {"question": "What could you talk about for an hour?", "key": false, "drawn": false},
+        {"question": "Which meal reminds you of your childhood?", "key": false, "drawn": false},
+        {"question": "What did you learn far too late?", "key": false, "drawn": false},
+        {"question": "Which small thing makes your day better?", "key": false, "drawn": false},
+        {"question": "What would you do with one more free day a week?", "key": false, "drawn": false},
+        {"question": "Which job would you like to try for a week?", "key": false, "drawn": false},
+        {"question": "What was the best advice you ever got?", "key": false, "drawn": false},
+        {"question": "Which song do you know by heart?", "key": false, "drawn": false}
+      ]
+    },
+    "computed": {"left": "count(questions, !item.drawn)"},
+    "content": [
+      {"tabs": [
+        {"tab": "Draw", "content": [
+          {"card": "", "content": [
+            {"heading": "Everybody sits down, and one draws the first card.", "if": "low < 0"},
+            {"list": "questions", "if": "item.drawn && item.key == low", "content": [{"heading": "{item.question}"}]}
+          ]},
+          {"button": "{left == 0 ? 'Mix all cards again' : 'Draw a card'}", "look": "main", "if": "count(questions) > 0", "do": "if (left == 0) { questions.setAll({drawn: false}); low = -1 } else { questions.setAll({key: item.drawn ? 2 : random()}); low = min(questions, item.key); questions.setAll({drawn: item.drawn || item.key == low}) }"},
+          {"note": "{left} of {count(questions)} cards left"}
+        ]},
+        {"tab": "Change cards", "content": [
+          {"row": [
+            {"input": "question", "label": "New card"},
+            {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(question) != '') { questions.push({question: question}); question = '' }"}
+          ]},
+          {"list": "questions", "empty": "Add the first card.", "content": [
+            {"row": [{"text": "{item.question}"}, {"button": "", "icon": "trash", "do": "questions.remove(item)"}]}
+          ]}
+        ]}
+      ]}
+    ]
+  }
+},
+"quiz":{
+  "about": "A quiz where one types the answers, and wrong ones come again until they are right",
+  "words": ["quiz", "test", "question", "exam", "knowledge", "practice", "Frage", "Antwort", "Prüfung", "abfragen", "Wissen", "Rätsel"],
+  "fill in": {
+    "title": "what the quiz is about",
+    "cards": "short questions, each with an answer of one or two words or a number"
+  },
+  "view": {
+    "title": "Quiz",
+    "values": {
+      "at": 0,
+      "typed": "",
+      "result": "",
+      "right": 0,
+      "new_question": "",
+      "new_answer": "",
+      "cards": [
+        {"question": "What is the capital of Australia?", "answer": "Canberra", "again": false},
+        {"question": "How many legs does a spider have?", "answer": "8", "again": false},
+        {"question": "Which planet is the largest?", "answer": "Jupiter", "again": false},
+        {"question": "In which year did people first land on the Moon?", "answer": "1969", "again": false},
+        {"question": "What is the chemical symbol for gold?", "answer": "Au", "again": false},
+        {"question": "How many strings does a violin have?", "answer": "4", "again": false}
+      ]
+    },
+    "computed": {
+      "all": "count(cards)",
+      "first": "count(cards, !item.again)",
+      "over": "at >= all",
+      "is_right": "lower(trim(typed)) == lower(trim(cards[at].answer))"
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Quiz", "content": [
+          {"progress": "at", "max": "all", "if": "!over"},
+          {"note": "Question {at + 1} of {all}{cards[at].again ? ', once more' : ''}", "if": "!over"},
+          {"heading": "{cards[at].question}", "if": "!over"},
+          {"input": "typed", "label": "Your answer", "if": "!over && result == ''"},
+          {"button": "Check", "look": "main", "icon": "check", "if": "!over && result == ''", "do": "if (trim(typed) != '') { if (is_right) { result = 'right'; right = right + (cards[at].again ? 0 : 1) } else { result = 'wrong'; cards.push({question: cards[at].question, answer: cards[at].answer, again: true}) } }"},
+          {"alert": "Right: {cards[at].answer}", "look": "good", "if": "result == 'right'"},
+          {"alert": "Not {typed}. It is: {cards[at].answer}", "look": "error", "if": "result == 'wrong'"},
+          {"button": "Next", "look": "main", "icon": "right", "if": "result != ''", "do": "at = at + 1; typed = ''; result = ''"},
+          {"big": "{right} of {first}", "if": "over && all > 0"},
+          {"text": "right at the first try", "if": "over && all > 0"},
+          {"text": "Add the first question.", "if": "all == 0"},
+          {"button": "Start again", "look": "main", "if": "over && all > 0", "do": "cards.remove(item.again); at = 0; right = 0"}
+        ]},
+        {"tab": "Change questions", "content": [
+          {"row": [
+            {"input": "new_question", "label": "Question"},
+            {"input": "new_answer", "label": "Answer"},
+            {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(new_question) != '' && trim(new_answer) != '') { cards.remove(item.again); cards.push({question: new_question, answer: new_answer}); at = 0; right = 0; result = ''; typed = ''; new_question = ''; new_answer = '' }"}
+          ]},
+          {"table": "cards", "if": "!item.again", "columns": {"Question": "{item.question}", "Answer": "{item.answer}"}},
+          {"button": "Remove all questions", "look": "danger", "icon": "trash", "if": "all > 0", "do": "cards.clear(); at = 0; right = 0; result = ''; typed = ''"}
+        ]}
+      ]}
+    ]
+  }
+},
+"random-pick":{
+  "about": "Picks one name or option from a list by chance, like drawing lots or flipping a coin",
+  "words": ["random", "pick", "draw", "decide for me", "wheel", "coin", "Zufall", "auslosen", "Los", "Glücksrad", "Münze", "auswählen"],
+  "fill in": {
+    "title": "what is decided",
+    "options": "the names or options to pick from, such as Heads and Tails for a coin"
+  },
+  "view": {
+    "title": "Pick one",
+    "values": {
+      "picked": "",
+      "times": 0,
+      "take_out": false,
+      "options": [{"option": "Pizza"}, {"option": "Pasta"}, {"option": "Curry"}, {"option": "Salad"}]
+    },
+    "content": [
+      {"big": "{times == 0 ? '?' : picked}"},
+      {"row": [
+        {"button": "{times == 0 ? 'Pick one' : 'Pick again'}", "look": "main", "if": "count(options) > 0", "do": "picked = options[random(0, count(options) - 1)].option; times = times + 1; if (take_out) { options.remove(item.option == picked) }"},
+        {"note": "Picked {times} {times == 1 ? 'time' : 'times'}", "if": "times > 0"}
+      ]},
+      {"switch": "take_out", "label": "Take what was picked off the list"},
+      {"divider": true},
+      {"entries": "options", "empty": "Nothing is left to pick from."}
+    ]
+  }
+},
+"recipe":{
+  "about": "Converts the ingredients of a recipe to another number of servings",
+  "words": ["recipe", "serving", "ingredient", "scale", "portion", "cook", "Rezept", "Zutat", "Portion", "kochen", "umrechnen", "Personen"],
+  "fill in": {
+    "title": "the name of the dish",
+    "before": "for how many people the recipe is written",
+    "after": "for how many people it is wanted",
+    "ingredients": "the ingredients as in the recipe, each with a name, an amount and a unit such as g, ml or pieces"
+  },
+  "view": {
+    "title": "Pancakes",
+    "values": {
+      "before": 4, "after": 6,
+      "ingredients": [
+        {"name": "Flour", "amount": 250, "unit": "g"}, {"name": "Milk", "amount": 500, "unit": "ml"},
+        {"name": "Eggs", "amount": 3, "unit": "pieces"}, {"name": "Butter", "amount": 40, "unit": "g"}
+      ]
+    },
+    "content": [
+      {"counter": "before", "label": "The recipe is for", "min": 1},
+      {"counter": "after", "label": "I cook for", "min": 1},
+      {"heading": "For {after} {after == 1 ? 'person' : 'people'}"},
+      {"table": "ingredients", "columns": {"Ingredient": "{item.name}", "Amount": "{item.amount == 0 ? '' : item.amount * after / before} {item.unit}"}, "empty": "Add the ingredients below."},
+      {"section": "Ingredients as in the recipe", "content": [{"entries": "ingredients"}]}
+    ]
+  }
+},
+"rule-of-three":{
+  "about": "Rule of three: if 3 cost 4.50, what do 5 cost, also when more of one means less of the other",
+  "words": ["rule of three", "proportion", "ratio", "cross multiplication", "Dreisatz", "Verhältnis", "proportional", "antiproportional", "hochrechnen"],
+  "fill in": {
+    "first": "the known amount, 3 in the example",
+    "result": "what belongs to it, 4.50 in the example",
+    "wanted": "the other amount, 5 in the example",
+    "thing": "what the amounts are, such as apples",
+    "unit": "what the results are, such as euros",
+    "kind": "More gives more, as with prices. More gives less, as with workers and hours"
+  },
+  "view": {
+    "title": "Rule of three",
+    "values": {"first": 3, "result": 4.5, "wanted": 5, "thing": "apples", "unit": "euros", "kind": "More gives more"},
+    "computed": {"answer": "kind == 'More gives more' ? result / first * wanted : first * result / wanted"},
+    "content": [
+      {"row": [{"input": "thing", "label": "Amounts of"}, {"input": "unit", "label": "Results in"}]},
+      {"row": [
+        {"number": "first", "label": "If this many {thing}", "min": 0},
+        {"number": "result", "label": "are this many {unit}", "min": 0},
+        {"number": "wanted", "label": "then this many {thing}", "min": 0}
+      ]},
+      {"choice": "kind", "label": "Rule", "options": ["More gives more", "More gives less"]},
+      {"big": "{answer} {unit}"},
+      {"text": "{first} {thing} are {result} {unit}, so {wanted} {thing} are {answer} {unit}."}
+    ]
+  }
+},
+"running-pace":{
+  "about": "Pace per km and speed of a run from distance and time, and how long other distances take",
+  "words": ["run", "pace", "running", "marathon", "jogging", "speed", "race", "laufen", "Lauf", "Lauftempo", "Halbmarathon", "joggen"],
+  "fill in": {
+    "distance": "the distance in km",
+    "mins": "the time in minutes, 90 for one and a half hours",
+    "secs": "more seconds of the time"
+  },
+  "view": {
+    "title": "Running pace",
+    "values": {
+      "distance": 10, "mins": 55, "secs": 0,
+      "races": [{"name": "1 km", "km": 1}, {"name": "5 km", "km": 5}, {"name": "10 km", "km": 10}, {"name": "Half marathon", "km": 21.0975}, {"name": "Marathon", "km": 42.195}]
+    },
+    "computed": {"total": "mins * 60 + secs", "pace": "total / distance"},
+    "content": [
+      {"row": [
+        {"number": "distance", "label": "Distance in km", "min": 0},
+        {"number": "mins", "label": "Minutes", "min": 0},
+        {"number": "secs", "label": "Seconds", "min": 0, "max": 59}
+      ]},
+      {"big": "{minutes(pace)} /km"},
+      {"facts": {"Speed": "{fixed(3600 / pace, 1)} km/h", "Pace per mile": "{minutes(pace * 1.609344)}"}},
+      {"table": "races", "columns": {"With this pace": "{item.name}", "Time": "{minutes(pace * item.km)}"}}
+    ]
+  }
+},
+"savings-goal":{
+  "about": "How many months of saving it takes until a goal is reached, such as a holiday or a car",
+  "words": ["goal", "save up", "afford", "how long", "target", "holiday", "Sparziel", "sparen", "Ziel", "leisten", "Monat"],
+  "fill in": {
+    "title": "what the money is for",
+    "goal": "the money that is needed",
+    "have": "the money that is there already",
+    "monthly": "what is saved each month"
+  },
+  "view": {
+    "title": "Savings goal",
+    "values": {"goal": 1500, "have": 300, "monthly": 100},
+    "computed": {"left": "max(0, goal - have)", "months": "ceil(left / monthly)"},
+    "content": [
+      {"number": "goal", "label": "Goal", "min": 0, "step": 50},
+      {"row": [
+        {"number": "have", "label": "Saved already", "min": 0, "step": 10},
+        {"number": "monthly", "label": "Each month", "min": 0, "step": 10}
+      ]},
+      {"big": "{months} {months == 1 ? 'month' : 'months'}", "if": "left > 0 && monthly > 0"},
+      {"progress": "have", "max": "goal"},
+      {"facts": {"Still missing": "{fixed(left, 2)}", "Reached around": "{date(now + months * 2629800)}", "To reach it in a year": "{fixed(left / 12, 2)} each month"}, "if": "left > 0"},
+      {"alert": "The goal is reached.", "look": "good", "if": "left == 0"}
+    ]
+  }
+},
+"savings":{
+  "about": "How money grows over the years with interest and monthly deposits",
+  "words": ["savings", "compound interest", "invest", "grow", "interest", "Zinsen", "Zinseszins", "Sparplan", "anlegen", "Rendite", "Geldanlage", "Vermögen"],
+  "fill in": {
+    "start": "the money at the beginning",
+    "monthly": "what is added each month",
+    "rate": "the interest in percent per year",
+    "years": "how many years"
+  },
+  "view": {
+    "title": "Savings",
+    "values": {
+      "start": 1000, "monthly": 100, "rate": 3, "years": 10,
+      "steps": [{"year": 1}, {"year": 2}, {"year": 5}, {"year": 10}, {"year": 15}, {"year": 20}, {"year": 30}, {"year": 40}]
+    },
+    "computed": {
+      "part": "pow(1 + rate / 100, 1 / 12) - 1",
+      "total": "start * pow(1 + part, 12 * years) + (rate == 0 ? monthly * 12 * years : monthly * (pow(1 + part, 12 * years) - 1) / part)",
+      "paid": "start + monthly * 12 * years"
+    },
+    "content": [
+      {"row": [
+        {"number": "start", "label": "Money at the start", "min": 0, "step": 100},
+        {"number": "monthly", "label": "Added each month", "min": 0, "step": 10}
+      ]},
+      {"row": [
+        {"number": "rate", "label": "Interest in percent a year", "min": 0, "max": 100, "step": 0.1},
+        {"number": "years", "label": "Years", "min": 0, "max": 100}
+      ]},
+      {"big": "{fixed(total, 2)}"},
+      {"facts": {"Paid in": "{fixed(paid, 2)}", "Interest": "{fixed(total - paid, 2)}"}},
+      {"chart": "steps", "label": "Year {item.year}", "amount": "round(start * pow(1 + part, 12 * item.year) + (rate == 0 ? monthly * 12 * item.year : monthly * (pow(1 + part, 12 * item.year) - 1) / part))", "if": "item.year <= years"}
+    ]
+  }
+},
+"schedule":{
+  "about": "A plan for a day, a week or an event that says when and what, one line after the other",
+  "words": ["schedule", "daily plan", "weekly plan", "routine", "program", "Tagesplan", "Wochenplan", "Ablauf", "Ablaufplan", "Programm", "Planung"],
+  "fill in": {
+    "title": "the name of the plan",
+    "steps": "when as a time or a weekday, and what happens then, in the right order"
+  },
+  "view": {
+    "title": "Plan for the day",
+    "values": {
+      "when": "",
+      "what": "",
+      "steps": [
+        {"when": "07:00", "what": "Get up and have breakfast", "done": false},
+        {"when": "08:30", "what": "The most important task of the day", "done": false},
+        {"when": "12:30", "what": "Lunch and a short walk", "done": false},
+        {"when": "13:30", "what": "Mails and small things", "done": false},
+        {"when": "18:00", "what": "Time for family and friends", "done": false},
+        {"when": "22:30", "what": "Sleep", "done": false}
+      ]
+    },
+    "content": [
+      {"list": "steps", "empty": "Nothing is planned yet.", "content": [
+        {"row": [
+          {"badge": "{item.when}"},
+          {"checkbox": "item.done", "label": "{item.what}"},
+          {"button": "", "icon": "trash", "do": "steps.remove(item)"}
+        ]}
+      ]},
+      {"row": [
+        {"input": "when", "label": "When"},
+        {"input": "what", "label": "What"},
+        {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(what) != '') { steps.push({when: when, what: what, done: false}); when = ''; what = '' }"}
+      ]}
+    ]
+  }
+},
+"scoreboard":{
+  "about": "Keeps the score of a game for players or teams, with an optional goal",
+  "words": ["score", "scoreboard", "point", "game night", "player", "Punkte", "Punktestand", "Spielstand", "Punktezähler", "Spieleabend", "Spieler"],
+  "fill in": {
+    "title": "the name of the game",
+    "players": "the names of the players or teams, with 0 points",
+    "step": "how many points one press gives",
+    "goal": "the points that win the game, 0 for none"
+  },
+  "view": {
+    "title": "Scoreboard",
+    "values": {
+      "step": 1,
+      "goal": 0,
+      "players": [{"name": "Player 1", "points": 0}, {"name": "Player 2", "points": 0}]
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Score", "content": [
+          {"list": "players", "if": "goal > 0 && item.points >= goal", "content": [
+            {"alert": "{item.name} has reached {goal} points.", "look": "good"}
+          ]},
+          {"list": "players", "across": 2, "empty": "Add the players first.", "content": [
+            {"card": "{item.name}", "content": [
+              {"big": "{item.points}"},
+              {"row": [
+                {"button": "{step}", "icon": "minus", "do": "item.points = item.points - step"},
+                {"button": "{step}", "look": "main", "icon": "plus", "do": "item.points = item.points + step"}
+              ]}
+            ]}
+          ]}
+        ]},
+        {"tab": "Players and rules", "content": [
+          {"row": [
+            {"number": "step", "label": "Points per press", "min": 1},
+            {"number": "goal", "label": "Points to win (0 is none)", "min": 0}
+          ]},
+          {"entries": "players"},
+          {"button": "New game", "look": "danger", "do": "players.setAll({points: 0})"}
+        ]}
+      ]}
+    ]
+  }
+},
+"shapes":{
+  "about": "Area, perimeter, volume and surface of a rectangle, triangle, circle, box, cylinder, ball or cone",
+  "words": ["area", "volume", "circle", "rectangle", "geometry", "square meter", "Fläche", "Kreis", "Umfang", "Quadratmeter", "Zylinder", "Dreieck", "Geometrie", "Rauminhalt"],
+  "fill in": {
+    "shape": "the shape",
+    "a": "the length, the base of a triangle, or the radius of what is round",
+    "b": "the width of a rectangle or box, or the height of a triangle, cylinder or cone",
+    "c": "the height of a box",
+    "unit": "the unit of the lengths, such as m or cm"
+  },
+  "view": {
+    "title": "Area and volume",
+    "values": {"shape": "Rectangle", "a": 4, "b": 3, "c": 2, "unit": "m"},
+    "computed": {
+      "pi": "3.141592653589793",
+      "round_one": "shape == 'Circle' || shape == 'Cylinder' || shape == 'Ball' || shape == 'Cone'",
+      "flat": "shape == 'Rectangle' || shape == 'Triangle' || shape == 'Circle'",
+      "area": "shape == 'Rectangle' ? a * b : shape == 'Triangle' ? a * b / 2 : pi * a * a",
+      "volume": "shape == 'Box' ? a * b * c : shape == 'Cylinder' ? pi * a * a * b : shape == 'Cone' ? pi * a * a * b / 3 : pi * a * a * a * 4 / 3",
+      "shown": "flat ? area : volume",
+      "surface": "shape == 'Box' ? 2 * (a * b + a * c + b * c) : shape == 'Cylinder' ? 2 * pi * a * (a + b) : shape == 'Cone' ? pi * a * (a + sqrt(a * a + b * b)) : 4 * pi * a * a"
+    },
+    "content": [
+      {"row": [
+        {"choice": "shape", "label": "Shape", "look": "menu", "options": ["Rectangle", "Triangle", "Circle", "Box", "Cylinder", "Ball", "Cone"]},
+        {"input": "unit", "label": "Unit"}
+      ]},
+      {"row": [
+        {"number": "a", "label": "{round_one ? 'Radius' : shape == 'Triangle' ? 'Base' : 'Length'}", "min": 0},
+        {"number": "b", "label": "{shape == 'Rectangle' || shape == 'Box' ? 'Width' : 'Height'}", "min": 0, "if": "shape != 'Circle' && shape != 'Ball'"},
+        {"number": "c", "label": "Height", "min": 0, "if": "shape == 'Box'"}
+      ]},
+      {"big": "{shown >= 1 ? round(shown, 3) : shown} {unit}{flat ? '²' : '³'}"},
+      {"note": "{flat ? 'Area' : 'Volume'}"},
+      {"facts": {"Surface": "{surface >= 1 ? round(surface, 3) : surface} {unit}²"}, "if": "!flat"},
+      {"facts": {"Perimeter": "{shape == 'Circle' ? round(2 * pi * a, 3) + 0 : 2 * (a + b)} {unit}"}, "if": "shape == 'Rectangle' || shape == 'Circle'"},
+      {"text": "The radius is half of the diameter.", "if": "round_one"}
+    ]
+  }
+},
+"shared-costs":{
+  "about": "Who owes whom: splits what several people paid on a trip or in a shared flat evenly",
+  "words": ["owe", "shared", "expense", "group", "trip", "flatmate", "WG", "Ausgabe", "schuldet", "Gruppenkasse", "Urlaubskasse", "abrechnen"],
+  "fill in": {
+    "people": "each person once, with everything that this person paid, 0 for nothing"
+  },
+  "view": {
+    "title": "Shared costs",
+    "values": {"people": [{"name": "Person 1", "paid": 90}, {"name": "Person 2", "paid": 30}, {"name": "Person 3", "paid": 0}]},
+    "computed": {"total": "sum(people, item.paid)", "share": "total / count(people)"},
+    "content": [
+      {"big": "{fixed(share, 2)} each"},
+      {"table": "people", "columns": {
+        "Name": "{item.name}",
+        "Now": "{abs(item.paid - share) < 0.005 ? 'is even' : item.paid > share ? 'gets ' + fixed(item.paid - share, 2) : 'pays ' + fixed(share - item.paid, 2)}",
+        "Paid so far": "{fixed(item.paid, 2)}"
+      }},
+      {"text": "Total: {fixed(total, 2)}"},
+      {"heading": "Who paid how much"},
+      {"entries": "people", "empty": "Add everybody, also who paid nothing."}
+    ]
+  }
+},
+"shopping-sum":{
+  "about": "Adds up prices while shopping and says how much of the money is left",
+  "words": ["add up", "price", "shopping", "cart", "basket", "receipt", "Einkaufswagen", "zusammenrechnen", "Kassenbon", "Einkaufssumme", "Warenkorb"],
+  "fill in": {
+    "budget": "the money for this shopping",
+    "items": "what is bought, each with a name, the price of one, and how many"
+  },
+  "view": {
+    "title": "Shopping total",
+    "values": {
+      "budget": 50,
+      "items": [{"name": "Bread", "price": 3.2, "pieces": 1}, {"name": "Milk", "price": 1.19, "pieces": 2}, {"name": "Cheese", "price": 4.5, "pieces": 1}]
+    },
+    "computed": {"total": "sum(items, item.price * (item.pieces == 0 ? 1 : item.pieces))", "left": "budget - total"},
+    "content": [
+      {"number": "budget", "label": "Money to spend", "min": 0, "step": 5},
+      {"big": "{fixed(total, 2)}"},
+      {"progress": "total", "max": "budget"},
+      {"text": "{fixed(left, 2)} left", "if": "left >= 0"},
+      {"alert": "This is {fixed(0 - left, 2)} too much.", "look": "warning", "if": "left < 0"},
+      {"entries": "items", "empty": "Add the first price."}
+    ]
+  }
+},
+"stopwatch":{
+  "about": "Stops how long something takes and keeps laps",
+  "words": ["stopwatch", "stop time", "lap", "measure", "duration", "Stoppuhr", "stoppen", "Runde", "Zeit messen", "Dauer"],
+  "fill in": {
+    "title": "what is measured"
+  },
+  "view": {
+    "title": "Stopwatch",
+    "values": {"passed": 0},
+    "content": [
+      {"timer": "passed", "mode": "up", "label": "Time passed", "laps": true}
+    ]
+  }
+},
+"tally":{
+  "about": "Counts anything with one press, up or down, with an optional goal",
+  "words": ["counter", "count", "tally", "click counter", "people counter", "Zähler", "zählen", "Strichliste", "Klickzähler", "mitzählen", "Anzahl"],
+  "fill in": {
+    "title": "what is counted",
+    "total": "the number to start with, usually 0",
+    "step": "how much one press adds, usually 1",
+    "goal": "the number to reach, 0 for none"
+  },
+  "view": {
+    "title": "Counter",
+    "values": {"total": 0, "step": 1, "goal": 0},
+    "content": [
+      {"big": "{total}"},
+      {"row": [
+        {"button": "{step}", "icon": "minus", "do": "total = total - step"},
+        {"button": "{step}", "look": "main", "icon": "plus", "do": "total = total + step"}
+      ]},
+      {"progress": "total", "max": "goal", "if": "goal > 0"},
+      {"text": "{total >= goal ? 'The goal of ' + goal + ' is reached.' : goal - total + ' to go'}", "if": "goal > 0"},
+      {"divider": true},
+      {"row": [
+        {"number": "step", "label": "One press counts", "min": 1},
+        {"number": "goal", "label": "Goal (0 is none)", "min": 0},
+        {"button": "Back to 0", "do": "total = 0", "if": "total != 0"}
+      ]}
+    ]
+  }
+},
+"task-board":{
+  "about": "A board for a project with cards that move from to do over doing to done",
+  "words": ["kanban", "board", "project", "team", "progress", "workflow", "Projekt", "Projektplan", "Tafel", "Fortschritt", "in Arbeit"],
+  "fill in": {
+    "title": "the name of the project",
+    "tasks": "the tasks, each with its state, which is To do, Doing or Done"
+  },
+  "view": {
+    "title": "Project board",
+    "values": {
+      "new_task": "",
+      "tasks": [
+        {"task": "Collect ideas", "state": "Done"},
+        {"task": "Write the plan", "state": "Doing"},
+        {"task": "Ask for feedback", "state": "To do"},
+        {"task": "Finish the first version", "state": "To do"}
+      ]
+    },
+    "content": [
+      {"row": [
+        {"card": "To do", "content": [
+          {"list": "tasks", "if": "item.state != 'Doing' && item.state != 'Done'", "empty": "Nothing left.", "content": [
+            {"text": "{item.task}"},
+            {"row": [
+              {"button": "", "icon": "trash", "do": "tasks.remove(item)"},
+              {"button": "", "icon": "right", "do": "item.state = 'Doing'"}
+            ]}
+          ]}
+        ]},
+        {"card": "Doing", "content": [
+          {"list": "tasks", "if": "item.state == 'Doing'", "empty": "Nothing yet.", "content": [
+            {"text": "{item.task}"},
+            {"row": [
+              {"button": "", "icon": "left", "do": "item.state = 'To do'"},
+              {"button": "", "icon": "right", "do": "item.state = 'Done'"}
+            ]}
+          ]}
+        ]},
+        {"card": "Done", "content": [
+          {"list": "tasks", "if": "item.state == 'Done'", "empty": "Nothing yet.", "content": [
+            {"text": "{item.task}"},
+            {"row": [
+              {"button": "", "icon": "left", "do": "item.state = 'Doing'"},
+              {"button": "", "icon": "trash", "do": "tasks.remove(item)"}
+            ]}
+          ]}
+        ]}
+      ]},
+      {"row": [
+        {"input": "new_task", "label": "New task"},
+        {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(new_task) != '') { tasks.push({task: new_task, state: 'To do'}); new_task = '' }"}
+      ]}
+    ]
+  }
+},
+"teams":{
+  "about": "Divides people into fair random teams or groups of the same size",
+  "words": ["team", "group", "divide", "random team", "players", "Gruppe", "Mannschaft", "einteilen", "Gruppeneinteilung", "Teams auslosen", "aufteilen"],
+  "fill in": {
+    "title": "what the teams are for",
+    "teams": "how many teams, 2 to 6",
+    "people": "the names of the people"
+  },
+  "view": {
+    "title": "Random teams",
+    "values": {
+      "teams": 2,
+      "next": 0,
+      "low": 0,
+      "name": "",
+      "people": [
+        {"name": "Player 1", "team": false, "key": false},
+        {"name": "Player 2", "team": false, "key": false},
+        {"name": "Player 3", "team": false, "key": false},
+        {"name": "Player 4", "team": false, "key": false},
+        {"name": "Player 5", "team": false, "key": false},
+        {"name": "Player 6", "team": false, "key": false}
+      ]
+    },
+    "computed": {
+      "waiting": "count(people, item.team == 0)"
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Teams", "content": [
+          {"row": [
+            {"number": "teams", "label": "Teams", "min": 2, "max": 6, "do": "people.setAll({team: false}); next = 0"},
+            {"button": "Draw the teams", "look": "main", "do": "people.setAll({team: false, key: random()}); next = 1"}
+          ]},
+          {"text": "{count(people)} people, {floor(count(people) / teams)}{count(people) % teams > 0 ? ' or ' + ceil(count(people) / teams) : ''} in each team", "if": "next == 0"},
+          {"text": "{waiting > 0 ? 'Drawing, ' + waiting + ' to go' : 'Everybody has a team.'}", "if": "next > 0"},
+          {"row": [
+            {"card": "Team 1", "content": [{"list": "people", "if": "item.team == 1", "empty": "-", "content": [{"text": "{item.name}"}]}]},
+            {"card": "Team 2", "content": [{"list": "people", "if": "item.team == 2", "empty": "-", "content": [{"text": "{item.name}"}]}]}
+          ]},
+          {"row": [
+            {"card": "Team 3", "if": "teams > 2", "content": [{"list": "people", "if": "item.team == 3", "empty": "-", "content": [{"text": "{item.name}"}]}]},
+            {"card": "Team 4", "if": "teams > 3", "content": [{"list": "people", "if": "item.team == 4", "empty": "-", "content": [{"text": "{item.name}"}]}]}
+          ]},
+          {"row": [
+            {"card": "Team 5", "if": "teams > 4", "content": [{"list": "people", "if": "item.team == 5", "empty": "-", "content": [{"text": "{item.name}"}]}]},
+            {"card": "Team 6", "if": "teams > 5", "content": [{"list": "people", "if": "item.team == 6", "empty": "-", "content": [{"text": "{item.name}"}]}]}
+          ]}
+        ]},
+        {"tab": "People", "content": [
+          {"row": [
+            {"input": "name", "label": "Name"},
+            {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(name) != '') { people.push({name: name}); name = '' }"}
+          ]},
+          {"list": "people", "empty": "Add the first name.", "content": [
+            {"row": [{"text": "{item.name}"}, {"button": "", "icon": "trash", "do": "people.remove(item)"}]}
+          ]}
+        ]}
+      ]}
+    ],
+    "every second": "if (next > 0 && waiting > 0) { low = min(people, item.key, item.team == 0); people.setAll({team: item.key == low ? next : item.team}); next = next % teams + 1 }; if (next > 0 && waiting > 0) { low = min(people, item.key, item.team == 0); people.setAll({team: item.key == low ? next : item.team}); next = next % teams + 1 }; if (next > 0 && waiting > 0) { low = min(people, item.key, item.team == 0); people.setAll({team: item.key == low ? next : item.team}); next = next % teams + 1 }"
+  }
+},
+"temperature":{
+  "about": "Converts a temperature between Celsius, Fahrenheit and Kelvin, with the gas mark of an oven",
+  "words": ["temperature", "celsius", "fahrenheit", "kelvin", "degree", "oven", "gas mark", "Temperatur", "Grad", "Backofen", "Ofentemperatur"],
+  "fill in": {
+    "degrees": "the temperature",
+    "unit": "the unit of this temperature"
+  },
+  "view": {
+    "title": "Temperature",
+    "values": {"degrees": 180, "unit": "Celsius"},
+    "computed": {
+      "celsius": "unit == 'Celsius' ? degrees : unit == 'Kelvin' ? degrees - 273.15 : (degrees - 32) / 1.8",
+      "fahrenheit": "celsius * 1.8 + 32"
+    },
+    "content": [
+      {"number": "degrees", "label": "Temperature"},
+      {"choice": "unit", "label": "Unit", "options": ["Celsius", "Fahrenheit", "Kelvin"]},
+      {"big": "{round(unit == 'Celsius' ? fahrenheit : celsius, 1) + 0} °{unit == 'Celsius' ? 'F' : 'C'}"},
+      {"facts": {"Celsius": "{round(celsius, 1) + 0} °C", "Fahrenheit": "{round(fahrenheit, 1) + 0} °F", "Kelvin": "{round(celsius + 273.15, 2) + 0} K"}},
+      {"text": "In a gas oven, this is about mark {round((fahrenheit - 250) / 25)}.", "if": "fahrenheit >= 270 && fahrenheit <= 480"},
+      {"alert": "Nothing can be colder than -273.15 °C.", "look": "warning", "if": "celsius < -273.151"}
+    ]
+  }
+},
+"tic-tac-toe":{
+  "about": "The game tic-tac-toe, three in a row, against the computer or for two players",
+  "words": ["tic tac toe", "noughts and crosses", "three in a row", "game", "play", "Drei gewinnt", "Spiel", "spielen", "Kreuz", "Kreis"],
+  "fill in": {
+    "computer": "true to play against the computer, false for two players"
+  },
+  "view": {
+    "title": "Tic-tac-toe",
+    "values": {
+      "computer": true,
+      "low": 0,
+      "cells": [
+        {"n": 0, "mark": "", "key": 0}, {"n": 1, "mark": "", "key": 0}, {"n": 2, "mark": "", "key": 0},
+        {"n": 3, "mark": "", "key": 0}, {"n": 4, "mark": "", "key": 0}, {"n": 5, "mark": "", "key": 0},
+        {"n": 6, "mark": "", "key": 0}, {"n": 7, "mark": "", "key": 0}, {"n": 8, "mark": "", "key": 0}
+      ],
+      "lines": [
+        {"a": 0, "b": 1, "c": 2}, {"a": 3, "b": 4, "c": 5}, {"a": 6, "b": 7, "c": 8}, {"a": 0, "b": 3, "c": 6},
+        {"a": 1, "b": 4, "c": 7}, {"a": 2, "b": 5, "c": 8}, {"a": 0, "b": 4, "c": 8}, {"a": 2, "b": 4, "c": 6}
+      ]
+    },
+    "computed": {
+      "used": "count(cells, item.mark != '')",
+      "turn": "used % 2 == 0 ? 'X' : 'O'",
+      "winner": "count(lines, cells[item.a].mark + cells[item.b].mark + cells[item.c].mark == 'XXX') > 0 ? 'X' : count(lines, cells[item.a].mark + cells[item.b].mark + cells[item.c].mark == 'OOO') > 0 ? 'O' : ''",
+      "best": "count(lines, cells[item.a].mark + cells[item.b].mark + cells[item.c].mark == 'OO') > 0 ? 'OO' : 'XX'",
+      "spot": "min(lines, cells[item.a].mark == '' ? item.a : cells[item.b].mark == '' ? item.b : item.c, cells[item.a].mark + cells[item.b].mark + cells[item.c].mark == best)"
+    },
+    "content": [
+      {"heading": "{winner != '' ? winner + ' wins!' : used == 9 ? 'Nobody wins.' : computer ? 'You are X. Your turn.' : turn + ' is next.'}"},
+      {"list": "cells", "across": 3, "content": [
+        {"card": "", "content": [
+          {"heading": "{item.mark == '' ? '-' : item.mark}", "if": "item.mark != '' || winner != ''"},
+          {"button": "", "icon": "plus", "if": "item.mark == '' && winner == ''", "do": "item.mark = turn; if (computer && turn == 'O' && winner == '' && used < 9) { cells.setAll({key: item.n == spot ? -1 : item.n == 4 ? 0 : random() + item.n % 2}); low = min(cells, item.key, item.mark == ''); cells.setAll({mark: item.mark == '' && item.key == low ? 'O' : item.mark}) }"}
+        ]}
+      ]},
+      {"row": [
+        {"button": "New game", "look": "main", "do": "cells.setAll({mark: ''})"},
+        {"switch": "computer", "label": "Against the computer", "do": "cells.setAll({mark: ''})"}
+      ]}
+    ]
+  }
+},
+"timer":{
+  "about": "Counts down some minutes and seconds and says when the time is up",
+  "words": ["timer", "alarm", "minute", "second", "countdown timer", "Wecker", "Kurzzeitwecker", "Eieruhr", "Countdown", "Sekunde", "ablaufen"],
+  "fill in": {
+    "title": "what the time is for",
+    "minutes": "whole minutes",
+    "seconds": "seconds on top of the minutes"
+  },
+  "view": {
+    "title": "Timer",
+    "values": {"minutes": 10, "seconds": 0, "left": 0},
+    "computed": {"length": "minutes * 60 + seconds"},
+    "content": [
+      {"timer": "left", "mode": "down", "label": "Time left", "seconds": "length"},
+      {"alert": "The time is up.", "look": "good", "if": "left == 0 && length > 0"},
+      {"row": [
+        {"number": "minutes", "label": "Minutes", "min": 0},
+        {"number": "seconds", "label": "Seconds", "min": 0, "step": 5}
+      ]}
+    ]
+  }
+},
+"timesheet":{
+  "about": "Adds up the working hours of a week from start, end and break of each day",
+  "words": ["timesheet", "working hours", "hours worked", "flextime", "week", "Stundenzettel", "Arbeitsstunden", "Zeiterfassung", "Gleitzeit", "Überstunden", "Wochenstunden"],
+  "fill in": {
+    "title": "the week or the job",
+    "shifts": "each day with start and end as hour.minute, such as 8.30 for half past eight, and the break in minutes",
+    "target": "the hours to work in the week, 0 for none"
+  },
+  "view": {
+    "title": "Hours of the week",
+    "values": {
+      "target": 40,
+      "shifts": [
+        {"day": "Monday", "start": 8, "end": 16.3, "pause": 30},
+        {"day": "Tuesday", "start": 8, "end": 17, "pause": 45},
+        {"day": "Wednesday", "start": 9.15, "end": 17.3, "pause": 30}
+      ]
+    },
+    "computed": {
+      "total": "sum(shifts, max(0, (floor(item.end) * 60 + round(item.end % 1 * 100) - floor(item.start) * 60 - round(item.start % 1 * 100) + 1440) % 1440 - item.pause))",
+      "rest": "abs(target * 60 - total)"
+    },
+    "content": [
+      {"big": "{floor(total / 60)}:{total % 60 < 10 ? '0' : ''}{total % 60}"},
+      {"text": "{floor(rest / 60)} h {round(rest % 60)} min {total < target * 60 ? 'left of' : 'more than'} {target} hours", "if": "target > 0"},
+      {"tabs": [
+        {"tab": "Overview", "content": [
+          {"table": "shifts", "empty": "Add the first day.", "columns": {
+            "Day": "{item.day}",
+            "From": "{time(floor(item.start) * 3600 + round(item.start % 1 * 100) * 60)}",
+            "To": "{time(floor(item.end) * 3600 + round(item.end % 1 * 100) * 60)}",
+            "Break": "{item.pause} min",
+            "Hours": "{fixed(max(0, (floor(item.end) * 60 + round(item.end % 1 * 100) - floor(item.start) * 60 - round(item.start % 1 * 100) + 1440) % 1440 - item.pause) / 60, 2)}"
+          }}
+        ]},
+        {"tab": "Change days", "content": [
+          {"note": "Write the time with a point: 8.30 is half past eight. The break is in minutes."},
+          {"entries": "shifts"},
+          {"number": "target", "label": "Hours to work in the week (0 is none)", "min": 0, "max": 168, "step": 0.5}
+        ]}
+      ]}
+    ]
+  }
+},
+"timetable":{
+  "about": "A timetable for school with the lessons of Monday to Friday",
+  "words": ["timetable", "school", "lesson", "class schedule", "subject", "Stundenplan", "Schule", "Schulstunde", "Unterricht", "Fach"],
+  "fill in": {
+    "title": "whose timetable it is",
+    "lessons": "one row for each lesson with its number or time and the subject on each day, empty if there is none"
+  },
+  "view": {
+    "title": "Timetable",
+    "values": {
+      "lessons": [
+        {"lesson": "1", "monday": "Maths", "tuesday": "English", "wednesday": "Music", "thursday": "Maths", "friday": "Sport"},
+        {"lesson": "2", "monday": "Maths", "tuesday": "History", "wednesday": "English", "thursday": "Science", "friday": "Sport"},
+        {"lesson": "3", "monday": "English", "tuesday": "Science", "wednesday": "Maths", "thursday": "Art", "friday": "Maths"},
+        {"lesson": "4", "monday": "Geography", "tuesday": "Maths", "wednesday": "History", "thursday": "Art", "friday": "English"},
+        {"lesson": "5", "monday": "Science", "tuesday": "Sport", "wednesday": "Geography", "thursday": "English", "friday": ""}
+      ]
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Week", "content": [
+          {"table": "lessons", "empty": "Add the first lesson below.", "columns": {
+            "": "{item.lesson}",
+            "Monday": "{item.monday}",
+            "Tuesday": "{item.tuesday}",
+            "Wednesday": "{item.wednesday}",
+            "Thursday": "{item.thursday}",
+            "Friday": "{item.friday}"
+          }}
+        ]},
+        {"tab": "Change lessons", "content": [{"entries": "lessons"}]}
+      ]}
+    ]
+  }
+},
+"tip":{
+  "about": "Splits the bill of a restaurant and the tip among people",
+  "words": ["tip", "bill", "split", "restaurant", "share", "Trinkgeld", "Rechnung", "aufteilen"],
+  "fill in": {
+    "bill": "the bill without the tip",
+    "percent": "the tip in percent",
+    "people": "how many people share it"
+  },
+  "view": {
+    "title": "Split the bill",
+    "values": {"bill": 50, "percent": 10, "people": 2},
+    "computed": {"tip": "bill * percent / 100", "total": "bill + tip"},
+    "content": [
+      {"number": "bill", "label": "Bill", "min": 0},
+      {"slider": "percent", "label": "Tip in percent", "min": 0, "max": 100},
+      {"counter": "people", "label": "People", "min": 1, "max": 1000},
+      {"big": "{fixed(total / people, 2)} each"},
+      {"facts": {"Tip": "{fixed(tip, 2)}", "Total": "{fixed(total, 2)}"}}
+    ]
+  }
+},
+"transpose":{
+  "about": "Moves the chords of a song to another key and says where to put the capo",
+  "words": ["transpose", "chord", "key", "capo", "guitar", "song", "transponieren", "Akkord", "Tonart", "Kapodaster", "Gitarre", "Lied"],
+  "fill in": {
+    "from": "the major key of the song: C, Db, D, Eb, E, F, F#, G, Ab, A, Bb or B",
+    "to": "the major key to play in, written the same way"
+  },
+  "view": {
+    "title": "Transpose chords",
+    "values": {
+      "from": "Eb",
+      "to": "D",
+      "notes": [
+        {"sharp": "C", "flat": "C", "n": 0}, {"sharp": "C#", "flat": "Db", "n": 1}, {"sharp": "D", "flat": "D", "n": 2},
+        {"sharp": "D#", "flat": "Eb", "n": 3}, {"sharp": "E", "flat": "E", "n": 4}, {"sharp": "F", "flat": "F", "n": 5},
+        {"sharp": "F#", "flat": "Gb", "n": 6}, {"sharp": "G", "flat": "G", "n": 7}, {"sharp": "G#", "flat": "Ab", "n": 8},
+        {"sharp": "A", "flat": "A", "n": 9}, {"sharp": "A#", "flat": "Bb", "n": 10}, {"sharp": "B", "flat": "B", "n": 11}
+      ],
+      "chords": [
+        {"step": 0, "kind": ""}, {"step": 2, "kind": "m"}, {"step": 4, "kind": "m"}, {"step": 5, "kind": ""},
+        {"step": 7, "kind": ""}, {"step": 9, "kind": "m"}, {"step": 11, "kind": "dim"}
+      ]
+    },
+    "computed": {
+      "old": "min(notes, item.n, item.sharp == from || item.flat == from)",
+      "new": "min(notes, item.n, item.sharp == to || item.flat == to)",
+      "up": "(new - old + 12) % 12",
+      "old_is_flat": "from == 'F' || (length(from) == 2 && from != 'F#')",
+      "new_is_flat": "to == 'F' || (length(to) == 2 && to != 'F#')"
+    },
+    "content": [
+      {"row": [
+        {"choice": "from", "label": "The song is in", "look": "menu", "options": ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]},
+        {"choice": "to", "label": "I want to play in", "look": "menu", "options": ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]}
+      ]},
+      {"heading": "{up == 0 ? 'Nothing changes' : up < 7 ? up + (up == 1 ? ' semitone up' : ' semitones up') : 12 - up + (up == 11 ? ' semitone down' : ' semitones down')}"},
+      {"text": "With a capo on fret {12 - up}, the new chords sound like the old ones.", "if": "up > 0"},
+      {"table": "chords", "columns": {
+        "Old chord": "{from == 'F#' && item.step == 11 ? 'E#' : old_is_flat ? notes[(old + item.step) % 12].flat : notes[(old + item.step) % 12].sharp}{item.kind}",
+        "New chord": "{to == 'F#' && item.step == 11 ? 'E#' : new_is_flat ? notes[(new + item.step) % 12].flat : notes[(new + item.step) % 12].sharp}{item.kind}"
+      }},
+      {"note": "In German, B is called H, and Bb is called B. For a minor key, take its major key with the same chords, such as C for Am."}
+    ]
+  }
+},
+"trip-fuel":{
+  "about": "What the fuel or the electricity for a drive by car costs, also for each person",
+  "words": ["fuel", "gas", "petrol", "diesel", "car", "drive", "Benzin", "Sprit", "Auto", "Spritkosten", "Fahrtkosten", "tanken", "Mitfahrer"],
+  "fill in": {
+    "distance": "the distance in km, one way",
+    "back": "whether they drive back too",
+    "use": "liters, or kWh of an electric car, for 100 km",
+    "price": "the price of one liter or one kWh",
+    "people": "how many people share the cost"
+  },
+  "view": {
+    "title": "Cost of a drive",
+    "values": {"distance": 300, "back": false, "use": 7, "price": 1.75, "people": 1},
+    "computed": {
+      "km": "back ? distance * 2 : distance",
+      "liters": "km * use / 100",
+      "cost": "liters * price"
+    },
+    "content": [
+      {"row": [
+        {"number": "distance", "label": "Distance in km", "min": 0, "step": 10},
+        {"number": "use", "label": "Liters for 100 km", "min": 0, "step": 0.1},
+        {"number": "price", "label": "Price of 1 liter", "min": 0, "step": 0.01}
+      ]},
+      {"switch": "back", "label": "And back again"},
+      {"counter": "people", "label": "People who share it", "min": 1, "max": 60},
+      {"big": "{fixed(cost / people, 2)}{people > 1 ? ' each' : ''}"},
+      {"facts": {"All together": "{fixed(cost, 2)}", "Fuel": "{round(liters, 1) + 0} liters for {km} km", "100 km cost": "{fixed(use * price, 2)}"}},
+      {"note": "For an electric car, enter kWh instead of liters."}
+    ]
+  }
+},
+"unit-price":{
+  "about": "Compares packs of different size by their price per kilogram, liter or piece and finds the cheapest",
+  "words": ["compare", "cheaper", "cheapest", "pack", "unit price", "supermarket", "Preisvergleich", "günstiger", "Grundpreis", "Packung", "Kilopreis", "vergleichen"],
+  "fill in": {
+    "unit": "what the amounts are in",
+    "packs": "the packs, each with a name, its price, and its amount in g, ml or pieces"
+  },
+  "view": {
+    "title": "Which pack is cheaper?",
+    "values": {
+      "unit": "g",
+      "packs": [{"name": "Small pack", "price": 2.49, "amount": 250}, {"name": "Large pack", "price": 6.99, "amount": 1000}]
+    },
+    "computed": {
+      "times": "unit == 'pieces' ? 1 : 1000",
+      "per": "unit == 'g' ? 'kg' : unit == 'ml' ? 'liter' : 'piece'",
+      "best": "min(packs, item.price / item.amount, item.amount > 0)"
+    },
+    "content": [
+      {"choice": "unit", "label": "Amounts in", "options": ["g", "ml", "pieces"]},
+      {"list": "packs", "if": "item.amount > 0 && item.price / item.amount == best", "content": [{"big": "{item.name}"}]},
+      {"note": "is the best price, {fixed(best * times, 2)} per {per}", "if": "count(packs, item.amount > 0) > 0"},
+      {"table": "packs", "columns": {
+        "Name": "{item.name}",
+        "Price": "{fixed(item.price / item.amount * times, 2)} per {per}",
+        "Compared": "{item.price / item.amount == best ? 'best price' : round((item.price / item.amount / best - 1) * 100) + ' % more'}"
+      }},
+      {"heading": "Packs"},
+      {"entries": "packs", "empty": "Add at least two packs."}
+    ]
+  }
+},
+"vat":{
+  "about": "Adds VAT or sales tax to a net price, or takes it out of a gross price",
+  "words": ["vat", "sales tax", "net", "gross", "tax", "Mehrwertsteuer", "MwSt", "Umsatzsteuer", "netto", "brutto", "Steuer"],
+  "fill in": {
+    "amount": "the price",
+    "rate": "the tax rate in percent",
+    "kind": "whether the price is without or with the tax"
+  },
+  "view": {
+    "title": "VAT",
+    "values": {"amount": 100, "rate": 19, "kind": "Without tax"},
+    "computed": {
+      "net": "kind == 'Without tax' ? amount : amount / (1 + rate / 100)",
+      "gross": "net * (1 + rate / 100)"
+    },
+    "content": [
+      {"row": [
+        {"number": "amount", "label": "Price", "min": 0},
+        {"number": "rate", "label": "Tax in percent", "min": 0}
+      ]},
+      {"choice": "kind", "label": "This price is", "options": ["Without tax", "With tax"]},
+      {"big": "{fixed(kind == 'Without tax' ? gross : net, 2)}"},
+      {"note": "{kind == 'Without tax' ? 'with' : 'without'} tax"},
+      {"facts": {"Without tax": "{fixed(net, 2)}", "Tax": "{fixed(gross - net, 2)}", "With tax": "{fixed(gross, 2)}"}}
+    ]
+  }
+},
+"volume":{
+  "about": "Converts volumes of liquids between ml, liters, cubic meters, cups, spoons, fluid ounces, pints and gallons",
+  "words": ["volume", "liter", "ml", "gallon", "pint", "fluid ounce", "milliliter", "cubic meter", "Volumen", "Gallone", "Kubikmeter", "Flüssigkeit"],
+  "fill in": {
+    "amount": "the number to convert",
+    "from": "its unit",
+    "to": "the wanted unit"
+  },
+  "view": {
+    "title": "Volume",
+    "values": {
+      "amount": 1, "from": "US gallons", "to": "liters",
+      "units": [
+        {"name": "ml", "size": 1}, {"name": "liters", "size": 1000}, {"name": "cubic meters", "size": 1000000},
+        {"name": "teaspoons", "size": 4.92892159375}, {"name": "tablespoons", "size": 14.78676478125}, {"name": "US cups", "size": 236.5882365},
+        {"name": "US fluid ounces", "size": 29.5735295625}, {"name": "US pints", "size": 473.176473}, {"name": "US gallons", "size": 3785.411784},
+        {"name": "UK pints", "size": 568.26125}, {"name": "UK gallons", "size": 4546.09}
+      ]
+    },
+    "computed": {
+      "base": "amount * sum(units, item.size, item.name == from)",
+      "result": "base / sum(units, item.size, item.name == to)"
+    },
+    "content": [
+      {"row": [
+        {"number": "amount", "label": "Volume", "min": 0},
+        {"choice": "from", "label": "From", "look": "menu", "options": ["ml", "liters", "cubic meters", "teaspoons", "tablespoons", "US cups", "US fluid ounces", "US pints", "US gallons", "UK pints", "UK gallons"]},
+        {"choice": "to", "label": "To", "look": "menu", "options": ["ml", "liters", "cubic meters", "teaspoons", "tablespoons", "US cups", "US fluid ounces", "US pints", "US gallons", "UK pints", "UK gallons"]}
+      ]},
+      {"big": "{result >= 1 ? round(result, 3) : result} {to}"},
+      {"table": "units", "columns": {"Unit": "{item.name}", "Volume": "{base / item.size >= 1 ? round(base / item.size, 3) : base / item.size}"}}
+    ]
+  }
+},
+"wage":{
+  "about": "Converts pay between hour, day, week, month and year, before taxes",
+  "words": ["wage", "salary", "hourly", "pay", "earn", "income", "Stundenlohn", "Gehalt", "Lohn", "Monatsgehalt", "Jahresgehalt", "verdienen"],
+  "fill in": {
+    "pay": "the money",
+    "per": "for which time this money is paid",
+    "hours": "working hours per week",
+    "days": "working days per week"
+  },
+  "view": {
+    "title": "Wage",
+    "values": {"pay": 18, "per": "Hour", "hours": 40, "days": 5},
+    "computed": {
+      "week": "per == 'Hour' ? pay * hours : per == 'Day' ? pay * days : per == 'Week' ? pay : per == 'Month' ? pay * 12 / 52 : pay / 52",
+      "hour": "week / hours"
+    },
+    "content": [
+      {"choice": "per", "label": "The pay is for one", "options": ["Hour", "Day", "Week", "Month", "Year"]},
+      {"row": [
+        {"number": "pay", "label": "Pay", "min": 0},
+        {"number": "hours", "label": "Hours a week", "min": 0, "max": 168},
+        {"number": "days", "label": "Days a week", "min": 0, "max": 7}
+      ]},
+      {"big": "{fixed(per == 'Hour' ? week * 52 / 12 : hour, 2)}"},
+      {"note": "{per == 'Hour' ? 'a month' : 'an hour'}, before taxes"},
+      {"facts": {
+        "Hour": "{fixed(hour, 2)}", "Day": "{fixed(week / days, 2)}", "Week": "{fixed(week, 2)}",
+        "Month": "{fixed(week * 52 / 12, 2)}", "Year": "{fixed(week * 52, 2)}"
+      }}
+    ]
+  }
+},
+"wall-paint":{
+  "about": "How much paint a room needs for its walls and ceiling",
+  "words": ["paint", "wall", "room", "ceiling", "renovate", "Farbe", "streichen", "Wand", "Zimmer", "Wandfarbe", "Decke", "renovieren"],
+  "fill in": {
+    "length": "the length of the room in meters",
+    "width": "the width of the room in meters",
+    "height": "the height of the room in meters",
+    "openings": "the area of windows and doors in square meters",
+    "coats": "how often it is painted",
+    "cover": "how many square meters one liter of paint covers",
+    "ceiling": "whether the ceiling is painted too"
+  },
+  "view": {
+    "title": "Paint for a room",
+    "values": {"length": 4, "width": 3, "height": 2.5, "openings": 3, "coats": 2, "cover": 7, "ceiling": false},
+    "computed": {
+      "walls": "max(0, 2 * (length + width) * height - openings)",
+      "area": "walls + (ceiling ? length * width : 0)",
+      "liters": "area * coats / cover"
+    },
+    "content": [
+      {"row": [
+        {"number": "length", "label": "Length in m", "min": 0, "step": 0.1},
+        {"number": "width", "label": "Width in m", "min": 0, "step": 0.1},
+        {"number": "height", "label": "Height in m", "min": 0, "step": 0.1}
+      ]},
+      {"row": [
+        {"number": "openings", "label": "Windows, doors in m²", "min": 0, "step": 0.5},
+        {"number": "coats", "label": "Coats", "min": 1, "max": 9},
+        {"number": "cover", "label": "1 liter covers m²", "min": 0, "step": 0.5}
+      ]},
+      {"switch": "ceiling", "label": "Paint the ceiling too"},
+      {"big": "{ceil(liters * 10) / 10} liters"},
+      {"text": "{round(area, 1) + 0} m², painted {coats == 1 ? 'once' : coats + ' times'}. The can says how much one liter covers."}
+    ]
+  }
+},
+"weight":{
+  "about": "Converts weights between grams, kilograms, tons, ounces, pounds and stone",
+  "words": ["weight", "pound", "lb", "ounce", "kg", "kilogram", "gram", "stone", "Gewicht", "Pfund", "Unze", "Gramm", "Tonne", "Kilo"],
+  "fill in": {
+    "amount": "the number to convert",
+    "from": "its unit",
+    "to": "the wanted unit"
+  },
+  "view": {
+    "title": "Weight",
+    "values": {
+      "amount": 10, "from": "pounds", "to": "kg",
+      "units": [
+        {"name": "mg", "size": 0.001}, {"name": "g", "size": 1}, {"name": "kg", "size": 1000}, {"name": "metric tons", "size": 1000000},
+        {"name": "ounces", "size": 28.349523125}, {"name": "pounds", "size": 453.59237}, {"name": "stone", "size": 6350.29318}
+      ]
+    },
+    "computed": {
+      "base": "amount * sum(units, item.size, item.name == from)",
+      "result": "base / sum(units, item.size, item.name == to)"
+    },
+    "content": [
+      {"row": [
+        {"number": "amount", "label": "Weight", "min": 0},
+        {"choice": "from", "label": "From", "look": "menu", "options": ["mg", "g", "kg", "metric tons", "ounces", "pounds", "stone"]},
+        {"choice": "to", "label": "To", "look": "menu", "options": ["mg", "g", "kg", "metric tons", "ounces", "pounds", "stone"]}
+      ]},
+      {"big": "{result >= 1 ? round(result, 3) : result} {to}"},
+      {"table": "units", "columns": {"Unit": "{item.name}", "Weight": "{base / item.size >= 1 ? round(base / item.size, 3) : base / item.size}"}}
+    ]
+  }
+},
+"work-day":{
+  "about": "Says when the working day is over, from the start, the hours to work and the break",
+  "words": ["work day", "end of work", "go home", "working hours", "overtime", "Feierabend", "Arbeitszeit", "Arbeitstag", "Arbeitsbeginn", "Überstunde", "Büro"],
+  "fill in": {
+    "hour": "the hour when work began, 0 to 23",
+    "minute": "the minute when work began, 0 to 59",
+    "hours": "the hours to work without the break, such as 8 or 7.5",
+    "pause": "the break in minutes"
+  },
+  "view": {
+    "title": "When can I go home?",
+    "values": {"hour": 8, "minute": 0, "hours": 8, "pause": 30},
+    "computed": {
+      "start": "hour * 3600 + minute * 60",
+      "end": "start + hours * 3600 + pause * 60",
+      "clock": "now % 86400",
+      "passed": "clock >= start ? clock - start : clock + 86400 < end + 14400 ? clock + 86400 - start : -1",
+      "left": "ceil((end - start - passed) / 60)"
+    },
+    "content": [
+      {"big": "{time(end)}"},
+      {"text": "{passed < 0 ? 'Work has not begun yet.' : left > 0 ? floor(left / 60) + ' h ' + left % 60 + ' min to go' : left == 0 ? 'Time to go home!' : floor(-left / 60) + ' h ' + -left % 60 + ' min longer than planned'}"},
+      {"progress": "passed", "max": "end - start", "if": "end > start && passed >= 0"},
+      {"divider": true},
+      {"row": [
+        {"number": "hour", "label": "Start, hour", "min": 0, "max": 23},
+        {"number": "minute", "label": "Start, minute", "min": 0, "max": 59, "step": 5},
+        {"button": "Start now", "icon": "clock", "do": "hour = floor(clock / 3600); minute = floor(clock % 3600 / 60)"}
+      ]},
+      {"row": [
+        {"number": "hours", "label": "Hours to work", "min": 0, "max": 24, "step": 0.25},
+        {"number": "pause", "label": "Break in minutes", "min": 0, "max": 600, "step": 5}
+      ]}
+    ]
+  }
+}
+}}

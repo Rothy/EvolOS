@@ -18,6 +18,7 @@ mod link;
 mod model_files;
 mod models;
 mod settings;
+mod sharing;
 mod time;
 
 use alloc::{string::String, vec::Vec};
@@ -43,6 +44,10 @@ pub use models::{
     ModelsRequest, RemoteModel,
 };
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
+pub use sharing::{
+    MAX_POST, PostEvent, PostPlace, PostRequest, SIGN_IN_ADDRESS, SharingEvent, SharingProblem,
+    SharingRequest, SignIn,
+};
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
 };
@@ -109,6 +114,12 @@ pub enum Service {
     /// The library sends [`ModelFilesRequest`], the storage answers with
     /// [`ModelFilesEvent`].
     ModelFiles,
+    /// The program sends [`SharingRequest`], the sharing cell answers with
+    /// [`SharingEvent`].
+    Sharing,
+    /// The sharing cell sends [`PostRequest`], the fetcher answers with
+    /// [`PostEvent`].
+    Posts,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -689,6 +700,11 @@ mod tests {
             is_included: true,
         });
         assert!(link::encode(&offer).len() <= MAX_MESSAGE);
+        let post = PostRequest::Data {
+            id: u32::MAX,
+            data: vec![u8::MAX; MAX_TEXT],
+        };
+        assert!(link::encode(&post).len() <= MAX_MESSAGE);
         let files = ModelFilesEvent::Files(vec![
             StickModel {
                 id: "x".repeat(MAX_OFFER_ID),

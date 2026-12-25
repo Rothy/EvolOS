@@ -245,6 +245,14 @@ const SERVICES: &[Manifest] = &[
         grants: &[],
         essential: false,
     },
+    Manifest {
+        name: "sharing",
+        file: "SHARING.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[],
+        essential: false,
+    },
 ];
 
 #[derive(Clone, Copy)]
@@ -345,6 +353,14 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["library", "storage"],
         service: Service::ModelFiles,
     },
+    Connection {
+        cells: ["chat", "sharing"],
+        service: Service::Sharing,
+    },
+    Connection {
+        cells: ["sharing", "fetcher"],
+        service: Service::Posts,
+    },
 ];
 
 /// The first one on the stick is used. Older sticks have the second one.
@@ -439,7 +455,7 @@ mod tests {
         assert_eq!(
             chat,
             [
-                "display", "picker", "network", "fetcher", "storage", "clock", "library"
+                "display", "picker", "network", "fetcher", "storage", "clock", "library", "sharing"
             ]
         );
     }
@@ -448,7 +464,10 @@ mod tests {
     fn the_fetcher_and_the_clock_only_know_the_date() {
         assert_eq!(holders(Grant::Date), ["fetcher", "clock"]);
         let around: [(&str, &[&str]); 2] = [
-            ("fetcher", &["chat", "network", "clock", "library"]),
+            (
+                "fetcher",
+                &["chat", "network", "clock", "library", "sharing"],
+            ),
             ("clock", &["chat", "fetcher", "network"]),
         ];
         for (name, all) in around {
@@ -467,6 +486,17 @@ mod tests {
             neighbours("library").collect::<Vec<_>>(),
             ["chat", "fetcher", "storage"]
         );
+    }
+
+    #[test]
+    fn only_the_sharing_cell_can_send_something_away() {
+        let sharing = CELLS.iter().find(|cell| cell.name == "sharing").unwrap();
+        assert!(sharing.grants.is_empty() && !sharing.essential);
+        let around: Vec<_> = neighbours("sharing").collect();
+        assert_eq!(around, ["chat", "fetcher"]);
+        let mut posts = CONNECTIONS.iter().filter(|it| it.service == Service::Posts);
+        assert_eq!(posts.next().unwrap().cells, ["sharing", "fetcher"]);
+        assert!(posts.next().is_none());
     }
 
     #[test]

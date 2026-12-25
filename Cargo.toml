@@ -5,6 +5,7 @@ members = [
     "boot",
     "drivers/*/*",
     "elements",
+    "embedded/*",
     "kernel",
     "kernel-api",
     "sdk/*",

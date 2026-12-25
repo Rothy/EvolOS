@@ -21,8 +21,8 @@ The tools find QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other l
 
 `tools/check.py` runs these steps and stops at the first error. GitHub runs the same script for every push and pull request.
 
-1. **Format and lints** for the kernel and the cells.
-2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, NVMe commands, partitions, the network, the time, saving, keyboard layouts, text layout, the conversation and more. With `models/MODEL.GGU` in place, the real model has to answer too.
+1. **Format and lints** for the kernel, the cells and the firmware for microcontrollers.
+2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, NVMe commands, partitions, the network, the time, saving, keyboard layouts, text layout, the conversation, what a [microcontroller](../embedded/README.md) does and more. With `models/MODEL.GGU` in place, the real model has to answer too.
 3. **Sharing test:** `shared_test.py` gives [`shared.py`](../tools/shared.py) views as EvolOS shares them, and as strangers might write them. Only what has the right form may become an entry of the catalog, and EvolOS has to draw it.
 4. **Stick test:** `files_test.py` lets `storage` write models into a picture of a stick, cuts the power 40 times and checks with a reader of its own that no other file changed and no room is lost.
 5. **Isolation test** in QEMU: `probe_test.py` starts a cell that tries to break out in many ways, with one and with four cores. Only this cell may be harmed.
@@ -46,5 +46,7 @@ To see the window without starting EvolOS, for example while working on its look
 - The real speed of the model
 - Real network cards and disks. `show hardware` lists yours
 - The real speed of a stick
+
+A microcontroller has to be [tried on a real board](../embedded/README.md#try-it) as well.
 
 Green checks therefore do not prove that EvolOS runs on a particular PC. [Hardware reports](../CONTRIBUTING.md#ideas-and-questions) are welcome. Photos from a phone can contain your location, so remove it before you publish them.

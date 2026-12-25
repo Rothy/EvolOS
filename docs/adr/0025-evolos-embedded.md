@@ -9,7 +9,7 @@ EvolOS should reach as much hardware as possible. A microcontroller such as the 
 
 [ESPHome](https://esphome.io/) is widely used for this. It turns a description into a firmware for exactly one device. What is connected and what the device does are fixed in that firmware, so a new rule means building and installing it again.
 
-Nothing of this decision exists yet.
+What exists of this decision is in [`embedded/`](../../embedded/README.md).
 
 ## Decision
 
@@ -48,9 +48,9 @@ Nothing of this decision exists yet.
 ## Consequences
 
 - We start with few sensors. Existing drivers in Rust help.
-- The first chip is the ESP32-C6 for now, because the normal Rust compiler builds for it.
+- The first chip is the ESP32-C3, because the normal Rust compiler builds for it and boards are cheap and at hand. The ESP32-C6 fits for the same reason and can follow.
 - Wi-Fi needs closed parts of the manufacturer. Before we pass them on, their license has to be checked.
-- Returning to the old version depends on the bootloader, so it has to be right from the first installation.
+- Returning to the old version depends on the bootloader, so it has to be right from the first installation. The one that `espflash` installs cannot do it. Boards installed before ours is ready need the cable once more. The memory already has two places for the firmware.
 - A copy of the website can offer our signed firmware or its own. Updates for its own need its own key, and a person has to trust that key first.
 - Browsers allow access to USB devices only on pages with HTTPS or on the same PC. A website inside a network therefore needs a certificate.
 - Pairing is also needed for sharing keys, for a strong computer that serves the home and for remote management. It is built once.

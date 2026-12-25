@@ -1,0 +1,13 @@
+[package]
+name = "evolos-device"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Messages between EvolOS and a microcontroller"
+
+[dependencies]
+cobs = { version = "0.3.0", default-features = false }
+heapless = { version = "0.9.4", features = ["serde"] }
+postcard = { version = "1.1", default-features = false }
+serde = { version = "1.0", default-features = false, features = ["derive"] }

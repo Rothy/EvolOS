@@ -4,7 +4,7 @@
 
 | Part | License |
 |---|---|
-| Operating system: boot code, kernel, services, drivers, elements, views, build tools and tests | [GPL-3.0-or-later](LICENSE) |
+| Operating system: boot code, kernel, services, drivers, elements, views, EvolOS Embedded, build tools and tests | [GPL-3.0-or-later](LICENSE) |
 | Interfaces for others: [`kernel-api/`](kernel-api) and [`sdk/`](sdk), later also `schemas/` and ability contracts | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | Documentation and images | [CC-BY-4.0](LICENSES/CC-BY-4.0.txt) |
 

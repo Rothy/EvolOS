@@ -7,8 +7,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from build import CELL_TARGET, CELLS, KERNEL_TARGET, MODEL, ROOT, find_cargo, host_target  # noqa: E402
+from embedded import CHIPS  # noqa: E402
 
-HOST = ("actions", "cell", "handbook", "protocol", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "made", "catalog", *CELLS)
+HOST = ("actions", "cell", "handbook", "protocol", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "made", "catalog", "device", "embedded", "cable", *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
 SCRIPTS = ("shared_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py")
 
@@ -31,6 +32,9 @@ def main() -> None:
     cargo("fmt", "--all", "--check")
     clippy(KERNEL_TARGET, "--release", *packages(("boot",)))
     clippy(CELL_TARGET, "--release", *packages((*CELLS, "probe")))
+    for chip, target in CHIPS.items():
+        clippy(target, "--release", *packages((chip,)))
+    clippy(host, "--bins", *packages(("cable",)))
     clippy(host, "--lib", "--tests", "--examples", *packages(HOST))
     cargo("test", "--locked", "--target", host, "--lib", "--test", "*", *packages(HOST))
     vendored = [part for name in VENDORED for part in ("--package", name)]

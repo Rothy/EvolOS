@@ -1,0 +1,353 @@
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+
+use evolos_device::VERSION;
+
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pin {
+    Output(bool),
+    Input(Pull),
+}
+
+/// What stays when the power is gone, and what a test looks at from outside.
+struct World {
+    slots: [Vec<u8>; SLOTS],
+    pins: BTreeMap<u8, Pin>,
+    /// A cable that holds a pin at a level, whatever the chip does.
+    forced: BTreeMap<u8, bool>,
+    /// Bytes until the power is cut while saving.
+    power: Option<usize>,
+}
+
+#[derive(Clone)]
+struct Fake(Rc<RefCell<World>>);
+
+impl Fake {
+    fn new() -> Self {
+        Self(Rc::new(RefCell::new(World {
+            slots: [(); SLOTS].map(|()| vec![0xFF; MAX_KEPT]),
+            pins: BTreeMap::new(),
+            forced: BTreeMap::new(),
+            power: None,
+        })))
+    }
+
+    fn pin(&self, pin: u8) -> Option<Pin> {
+        self.0.borrow().pins.get(&pin).copied()
+    }
+
+    /// Starts as if the power had been gone.
+    fn restart(&self) -> Node<Fake> {
+        self.0.borrow_mut().pins.clear();
+        self.0.borrow_mut().power = None;
+        Node::start(self.clone())
+    }
+}
+
+impl Board for Fake {
+    fn rule(&self, pin: u8) -> Rule {
+        match pin {
+            9 => Rule::Caution(Task::Start),
+            12 => Rule::Needed(Task::Flash),
+            0..=21 => Rule::Free,
+            _ => Rule::Missing,
+        }
+    }
+
+    fn output(&mut self, pin: u8, high: bool) {
+        self.0.borrow_mut().pins.insert(pin, Pin::Output(high));
+    }
+
+    fn input(&mut self, pin: u8, pull: Pull) {
+        self.0.borrow_mut().pins.insert(pin, Pin::Input(pull));
+    }
+
+    fn release(&mut self, pin: u8) {
+        self.0.borrow_mut().pins.remove(&pin);
+    }
+
+    fn is_high(&self, pin: u8) -> bool {
+        let world = self.0.borrow();
+        world
+            .forced
+            .get(&pin)
+            .copied()
+            .unwrap_or(match world.pins.get(&pin) {
+                Some(Pin::Output(high)) => *high,
+                Some(Pin::Input(pull)) => *pull == Pull::Up,
+                None => false,
+            })
+    }
+
+    fn facts(&self) -> Facts {
+        Facts {
+            chip: "fake",
+            firmware: "0",
+            id: [1; 6],
+            uptime_seconds: 3,
+            free_memory: 4,
+            start: Start::Power,
+        }
+    }
+
+    fn load(&mut self, slot: usize, data: &mut [u8; MAX_KEPT]) -> bool {
+        data.copy_from_slice(&self.0.borrow().slots[slot]);
+        true
+    }
+
+    fn save(&mut self, slot: usize, data: &[u8; MAX_KEPT]) -> bool {
+        let mut world = self.0.borrow_mut();
+        let written = world.power.unwrap_or(MAX_KEPT);
+        world.slots[slot].fill(0xFF);
+        world.slots[slot][..written].copy_from_slice(&data[..written]);
+        written == MAX_KEPT
+    }
+}
+
+fn name(text: &str) -> Name {
+    text.try_into().unwrap()
+}
+
+fn output(text: &str, pin: u8, active_low: bool, safe: bool) -> Function {
+    Function {
+        name: name(text),
+        pin,
+        kind: Kind::Output { active_low, safe },
+    }
+}
+
+fn button(text: &str, pin: u8) -> Function {
+    let kind = Kind::Input {
+        active_low: true,
+        pull: Pull::Up,
+    };
+    Function {
+        name: name(text),
+        pin,
+        kind,
+    }
+}
+
+fn ask(node: &mut Node<Fake>, request: Request) -> Reply {
+    node.answer(&Frame {
+        version: VERSION,
+        number: 0,
+        content: Some(request),
+    })
+}
+
+fn describe(node: &mut Node<Fake>, functions: &[Function]) -> Reply {
+    ask(node, Request::Describe(functions.iter().cloned().collect()))
+}
+
+fn switch(node: &mut Node<Fake>, text: &str, on: bool) -> Reply {
+    ask(
+        node,
+        Request::Switch {
+            name: name(text),
+            on,
+        },
+    )
+}
+
+fn kept(node: &mut Node<Fake>) -> Kept {
+    match ask(node, Request::About) {
+        Reply::About(about) => about.description,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn functions(node: &mut Node<Fake>) -> Vec<Function> {
+    match ask(node, Request::Functions) {
+        Reply::Functions(functions) => functions.iter().cloned().collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn two_boards_differ_only_by_their_description() {
+    let (first, second) = (Fake::new(), Fake::new());
+    let (mut one, mut two) = (first.restart(), second.restart());
+    describe(&mut one, &[output("light", 3, false, false)]);
+    describe(&mut two, &[output("light", 4, true, false)]);
+    for node in [&mut one, &mut two] {
+        assert_eq!(switch(node, "light", true), Reply::State { on: true });
+    }
+    assert_eq!(
+        (first.pin(3), first.pin(4)),
+        (Some(Pin::Output(true)), None)
+    );
+    assert_eq!(
+        (second.pin(3), second.pin(4)),
+        (None, Some(Pin::Output(false)))
+    );
+}
+
+#[test]
+fn outputs_are_safe_after_a_restart() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    let wanted = [
+        output("pump", 3, false, false),
+        output("fan", 4, true, true),
+    ];
+    describe(&mut node, &wanted);
+    switch(&mut node, "pump", true);
+    switch(&mut node, "fan", false);
+    let mut node = board.restart();
+    assert_eq!(board.pin(3), Some(Pin::Output(false)));
+    assert_eq!(board.pin(4), Some(Pin::Output(false)));
+    assert_eq!(
+        ask(&mut node, Request::Read { name: name("fan") }),
+        Reply::State { on: true }
+    );
+    assert_eq!(functions(&mut node), wanted);
+}
+
+#[test]
+fn a_new_device_touches_no_pin() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    assert_eq!(kept(&mut node), Kept::Nothing);
+    assert!(board.0.borrow().pins.is_empty());
+}
+
+#[test]
+fn a_bad_description_changes_nothing() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    let good = [output("light", 3, false, false)];
+    describe(&mut node, &good);
+    switch(&mut node, "light", true);
+    let cases = [
+        (
+            output("light", 12, false, false),
+            Problem::PinNeeded(Task::Flash),
+        ),
+        (output("light", 22, false, false), Problem::NoSuchPin),
+        (output("Lamp", 5, false, false), Problem::NameTwice),
+        (output("other", 2, false, false), Problem::PinTwice),
+        (output("", 5, false, false), Problem::Name),
+        (output(" light", 5, false, false), Problem::Name),
+        (output("a\nb", 5, false, false), Problem::Name),
+    ];
+    for (function, problem) in cases {
+        let reply = describe(&mut node, &[output("lamp", 2, false, false), function]);
+        assert_eq!(
+            reply,
+            Reply::Refused(Refusal::Description { index: 1, problem })
+        );
+        assert_eq!(functions(&mut node), good);
+        assert_eq!(board.pin(3), Some(Pin::Output(true)));
+        assert_eq!(board.pin(2), None);
+    }
+}
+
+#[test]
+fn a_new_description_releases_old_pins_and_names_cautions() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    describe(&mut node, &[output("light", 3, false, true)]);
+    let reply = describe(&mut node, &[button("button", 9)]);
+    let caution = Caution {
+        name: name("button"),
+        task: Task::Start,
+    };
+    assert_eq!(reply, Reply::Described([caution].into_iter().collect()));
+    assert_eq!(
+        (board.pin(3), board.pin(9)),
+        (None, Some(Pin::Input(Pull::Up)))
+    );
+    assert_eq!(
+        switch(&mut node, "light", true),
+        Reply::Refused(Refusal::UnknownName)
+    );
+}
+
+#[test]
+fn inputs_are_read_and_never_switched() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    describe(&mut node, &[button("button", 9)]);
+    let read = Request::Read {
+        name: name("BUTTON"),
+    };
+    assert_eq!(ask(&mut node, read.clone()), Reply::State { on: false });
+    board.0.borrow_mut().forced.insert(9, false);
+    assert_eq!(ask(&mut node, read), Reply::State { on: true });
+    assert_eq!(
+        switch(&mut node, "button", true),
+        Reply::Refused(Refusal::NotAnOutput)
+    );
+    assert_eq!(board.pin(9), Some(Pin::Input(Pull::Up)));
+}
+
+#[test]
+fn the_measured_state_counts() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    describe(&mut node, &[output("light", 3, false, false)]);
+    board.0.borrow_mut().forced.insert(3, false);
+    assert_eq!(switch(&mut node, "light", true), Reply::State { on: false });
+}
+
+#[test]
+fn a_power_cut_while_saving_leaves_the_old_description() {
+    let old = [output("light", 3, false, false)];
+    for written in 0..MAX_KEPT {
+        let board = Fake::new();
+        let mut node = board.restart();
+        // Both slots are in use before the cut.
+        describe(&mut node, &[button("button", 9)]);
+        describe(&mut node, &old);
+        board.0.borrow_mut().power = Some(written);
+        let reply = describe(&mut node, &[output("light", 4, false, true)]);
+        assert_eq!(reply, Reply::Refused(Refusal::NotSaved));
+        assert_eq!(board.pin(4), None);
+        assert_eq!(functions(&mut board.restart()), old, "{written}");
+    }
+}
+
+#[test]
+fn the_newest_description_wins_every_time() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    for pin in 0..8 {
+        let wanted = [output("light", pin, false, false)];
+        describe(&mut node, &wanted);
+        node = board.restart();
+        assert_eq!(functions(&mut node), wanted);
+    }
+}
+
+#[test]
+fn damaged_memory_is_reported_and_can_be_replaced() {
+    let board = Fake::new();
+    describe(&mut board.restart(), &[output("light", 3, false, true)]);
+    board.0.borrow_mut().slots[0][20] ^= 1;
+    let mut node = board.restart();
+    assert_eq!(kept(&mut node), Kept::Damaged);
+    assert!(board.0.borrow().pins.is_empty());
+    describe(&mut node, &[output("light", 4, false, true)]);
+    assert_eq!(kept(&mut board.restart()), Kept::Description);
+}
+
+#[test]
+fn a_full_description_fits() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    let pins = (0..=21)
+        .filter(|&pin| pin != 12)
+        .take(evolos_device::MAX_FUNCTIONS);
+    let wanted: Vec<_> = pins
+        .map(|pin| {
+            button(
+                &format!("{pin:0>width$}", width = evolos_device::MAX_NAME),
+                pin,
+            )
+        })
+        .collect();
+    assert!(matches!(describe(&mut node, &wanted), Reply::Described(_)));
+    assert_eq!(functions(&mut board.restart()), wanted);
+}

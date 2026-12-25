@@ -18,6 +18,7 @@ Every part has its own folder, so many people can work at the same time.
 | [`views/`](views) | What you see for a task. The chat is the first. A [ready-made view](views/catalog/README.md) needs no programming |
 | [`services/`](services) | What always runs: manager, display, network, storage, model and the choice of the model |
 | [`sdk/`](sdk) | What a cell needs to talk to the kernel and to other cells |
+| [`embedded/`](embedded) | EvolOS Embedded, the firmware for microcontrollers |
 | [`boot/`](boot), [`kernel/`](kernel), [`kernel-api/`](kernel-api) | The core. Please open an issue before you change it |
 | [`tests/`](tests), [`tools/`](tools), [`docs/`](docs) | Tests in QEMU, build and checks, documentation |
 | [`vendor/`](vendor) | Work of others |

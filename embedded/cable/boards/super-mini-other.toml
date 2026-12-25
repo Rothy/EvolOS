@@ -1,0 +1,14 @@
+# The same board and the same firmware, but it does something else: the LED is
+# a sign that the device runs, and the button has another name.
+
+[[output]]
+name = "running"
+pin = 8
+active_low = true
+safe = "on"
+
+[[input]]
+name = "door"
+pin = 9
+active_low = true
+pull = "up"

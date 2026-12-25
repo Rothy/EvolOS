@@ -476,6 +476,16 @@ def wrong_clock(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert (network.github.names, network.github.requests) == (["github.com"], [])
 
 
+def without_random(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """An encrypted connection needs numbers that nobody can guess."""
+    guest.expect("[fetcher] this processor offers no secure random numbers", BOOT_TIMEOUT)
+    log = guest.expect("[network] Online", BOOT_TIMEOUT)
+    person.finish_setup()
+    person.type("check network\n")
+    guest.expect("[fetcher] Random", REPLY_TIMEOUT, log)
+    assert (network.github.names, network.github.requests) == ([], [])
+
+
 def check_time(log: str) -> None:
     line = r"started at (\d+) ms, (\d) servers agree, corrected by (-?\d+) ms\n"
     started, servers, correction = map(int, re.search(line, log).groups())
@@ -724,6 +734,12 @@ SCENES = [
         wrong_clock,
         None,
         lambda: FakeNetwork(clock="2020-01-01"),
+    ),
+    (
+        "does not connect to the internet without secure random numbers",
+        without_random,
+        None,
+        lambda: FakeNetwork(has_random=False),
     ),
     (
         "uses its own address only after a person agrees",

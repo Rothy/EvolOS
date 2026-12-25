@@ -80,7 +80,7 @@ EvolOS is a prototype. Please do not protect real data with it.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.
 - **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt.
 - **The list of the hardware** knows devices on PCI and USB. Others, such as many touchpads, are missing.
-- **Processors:** x86-64 with a constant clock. Not with 57 bit addresses.
+- **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). There, it loads no models from the internet. The chat with the included model works without them.
 - **Models on the stick:** At most eight. The stick has to be FAT32 and must not have been pulled out while something was written. A loading that is interrupted starts from the beginning after a restart. The start compares only the size of a model, not its content.
 - **Memory for the model:** The firmware has to give it in one piece, so a large model needs much more memory than its size.
 - **Only settings, models and the list of the hardware are saved,** readable for everybody who has the stick. The conversation is gone after switching off.

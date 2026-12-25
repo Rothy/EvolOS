@@ -31,12 +31,15 @@ class FakeNetwork:
         assigns: bool = True,
         server: ModelServer | None = None,
         clock: str | None = None,
+        has_random: bool = True,
     ):
         self.card = card
         self.assigns = assigns
         self.server = server
         # The date at which the clock of the PC starts.
         self.clock = clock
+        # Whether the processor of the PC offers random numbers.
+        self.has_random = has_random
         self.github = FakeGitHub(ANSWER)
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
@@ -59,6 +62,7 @@ class FakeNetwork:
             "-netdev", f"dgram,id=net,{local},{remote}",
             "-device", f"{self.card},netdev=net",
             *(("-rtc", f"base={self.clock}") if self.clock else ()),
+            *(() if self.has_random else ("-cpu", "max,rdrand=off")),
         )
 
     def stop(self) -> None:

@@ -1,0 +1,43 @@
+{
+  "about": "The game tic-tac-toe, three in a row, against the computer or for two players",
+  "words": ["tic tac toe", "noughts and crosses", "three in a row", "game", "play", "Drei gewinnt", "Spiel", "spielen", "Kreuz", "Kreis"],
+  "fill in": {
+    "computer": "true to play against the computer, false for two players"
+  },
+  "view": {
+    "title": "Tic-tac-toe",
+    "values": {
+      "computer": true,
+      "low": 0,
+      "cells": [
+        {"n": 0, "mark": "", "key": 0}, {"n": 1, "mark": "", "key": 0}, {"n": 2, "mark": "", "key": 0},
+        {"n": 3, "mark": "", "key": 0}, {"n": 4, "mark": "", "key": 0}, {"n": 5, "mark": "", "key": 0},
+        {"n": 6, "mark": "", "key": 0}, {"n": 7, "mark": "", "key": 0}, {"n": 8, "mark": "", "key": 0}
+      ],
+      "lines": [
+        {"a": 0, "b": 1, "c": 2}, {"a": 3, "b": 4, "c": 5}, {"a": 6, "b": 7, "c": 8}, {"a": 0, "b": 3, "c": 6},
+        {"a": 1, "b": 4, "c": 7}, {"a": 2, "b": 5, "c": 8}, {"a": 0, "b": 4, "c": 8}, {"a": 2, "b": 4, "c": 6}
+      ]
+    },
+    "computed": {
+      "used": "count(cells, item.mark != '')",
+      "turn": "used % 2 == 0 ? 'X' : 'O'",
+      "winner": "count(lines, cells[item.a].mark + cells[item.b].mark + cells[item.c].mark == 'XXX') > 0 ? 'X' : count(lines, cells[item.a].mark + cells[item.b].mark + cells[item.c].mark == 'OOO') > 0 ? 'O' : ''",
+      "best": "count(lines, cells[item.a].mark + cells[item.b].mark + cells[item.c].mark == 'OO') > 0 ? 'OO' : 'XX'",
+      "spot": "min(lines, cells[item.a].mark == '' ? item.a : cells[item.b].mark == '' ? item.b : item.c, cells[item.a].mark + cells[item.b].mark + cells[item.c].mark == best)"
+    },
+    "content": [
+      {"heading": "{winner != '' ? winner + ' wins!' : used == 9 ? 'Nobody wins.' : computer ? 'You are X. Your turn.' : turn + ' is next.'}"},
+      {"list": "cells", "across": 3, "content": [
+        {"card": "", "content": [
+          {"heading": "{item.mark == '' ? '-' : item.mark}", "if": "item.mark != '' || winner != ''"},
+          {"button": "", "icon": "plus", "if": "item.mark == '' && winner == ''", "do": "item.mark = turn; if (computer && turn == 'O' && winner == '' && used < 9) { cells.setAll({key: item.n == spot ? -1 : item.n == 4 ? 0 : random() + item.n % 2}); low = min(cells, item.key, item.mark == ''); cells.setAll({mark: item.mark == '' && item.key == low ? 'O' : item.mark}) }"}
+        ]}
+      ]},
+      {"row": [
+        {"button": "New game", "look": "main", "do": "cells.setAll({mark: ''})"},
+        {"switch": "computer", "label": "Against the computer", "do": "cells.setAll({mark: ''})"}
+      ]}
+    ]
+  }
+}

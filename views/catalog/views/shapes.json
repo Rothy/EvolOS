@@ -1,0 +1,40 @@
+{
+  "about": "Area, perimeter, volume and surface of a rectangle, triangle, circle, box, cylinder, ball or cone",
+  "words": ["area", "volume", "circle", "rectangle", "geometry", "square meter", "Fläche", "Kreis", "Umfang", "Quadratmeter", "Zylinder", "Dreieck", "Geometrie", "Rauminhalt"],
+  "fill in": {
+    "shape": "the shape",
+    "a": "the length, the base of a triangle, or the radius of what is round",
+    "b": "the width of a rectangle or box, or the height of a triangle, cylinder or cone",
+    "c": "the height of a box",
+    "unit": "the unit of the lengths, such as m or cm"
+  },
+  "view": {
+    "title": "Area and volume",
+    "values": {"shape": "Rectangle", "a": 4, "b": 3, "c": 2, "unit": "m"},
+    "computed": {
+      "pi": "3.141592653589793",
+      "round_one": "shape == 'Circle' || shape == 'Cylinder' || shape == 'Ball' || shape == 'Cone'",
+      "flat": "shape == 'Rectangle' || shape == 'Triangle' || shape == 'Circle'",
+      "area": "shape == 'Rectangle' ? a * b : shape == 'Triangle' ? a * b / 2 : pi * a * a",
+      "volume": "shape == 'Box' ? a * b * c : shape == 'Cylinder' ? pi * a * a * b : shape == 'Cone' ? pi * a * a * b / 3 : pi * a * a * a * 4 / 3",
+      "shown": "flat ? area : volume",
+      "surface": "shape == 'Box' ? 2 * (a * b + a * c + b * c) : shape == 'Cylinder' ? 2 * pi * a * (a + b) : shape == 'Cone' ? pi * a * (a + sqrt(a * a + b * b)) : 4 * pi * a * a"
+    },
+    "content": [
+      {"row": [
+        {"choice": "shape", "label": "Shape", "look": "menu", "options": ["Rectangle", "Triangle", "Circle", "Box", "Cylinder", "Ball", "Cone"]},
+        {"input": "unit", "label": "Unit"}
+      ]},
+      {"row": [
+        {"number": "a", "label": "{round_one ? 'Radius' : shape == 'Triangle' ? 'Base' : 'Length'}", "min": 0},
+        {"number": "b", "label": "{shape == 'Rectangle' || shape == 'Box' ? 'Width' : 'Height'}", "min": 0, "if": "shape != 'Circle' && shape != 'Ball'"},
+        {"number": "c", "label": "Height", "min": 0, "if": "shape == 'Box'"}
+      ]},
+      {"big": "{shown >= 1 ? round(shown, 3) : shown} {unit}{flat ? '²' : '³'}"},
+      {"note": "{flat ? 'Area' : 'Volume'}"},
+      {"facts": {"Surface": "{surface >= 1 ? round(surface, 3) : surface} {unit}²"}, "if": "!flat"},
+      {"facts": {"Perimeter": "{shape == 'Circle' ? round(2 * pi * a, 3) + 0 : 2 * (a + b)} {unit}"}, "if": "shape == 'Rectangle' || shape == 'Circle'"},
+      {"text": "The radius is half of the diameter.", "if": "round_one"}
+    ]
+  }
+}

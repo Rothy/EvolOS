@@ -1,0 +1,32 @@
+{
+  "about": "How many calories a body needs per day, from age, height, weight and activity",
+  "words": ["calorie need", "metabolism", "kcal", "calorie", "energy", "lose weight", "Kalorienbedarf", "Grundumsatz", "Kalorien", "abnehmen", "Stoffwechsel"],
+  "fill in": {
+    "sex": "the formula for a woman or a man",
+    "age": "the age in years",
+    "height": "the height in cm",
+    "weight": "the weight in kg",
+    "activity": "how much the person moves"
+  },
+  "view": {
+    "title": "Calories a day",
+    "values": {"sex": "Woman", "age": 35, "height": 170, "weight": 70, "activity": "Light"},
+    "computed": {
+      "rest": "10 * weight + 6.25 * height - 5 * age + (sex == 'Man' ? 5 : -161)",
+      "need": "rest * (activity == 'Little' ? 1.2 : activity == 'Light' ? 1.375 : activity == 'Medium' ? 1.55 : 1.725)"
+    },
+    "content": [
+      {"choice": "sex", "label": "Formula for a", "options": ["Woman", "Man"]},
+      {"row": [
+        {"number": "age", "label": "Age", "min": 18, "max": 120},
+        {"number": "height", "label": "Height in cm", "min": 0},
+        {"number": "weight", "label": "Weight in kg", "min": 0}
+      ]},
+      {"choice": "activity", "label": "Activity", "options": ["Little", "Light", "Medium", "High"]},
+      {"note": "{activity == 'Little' ? 'Mostly sitting, hardly any sport' : activity == 'Light' ? 'Sport on 1 to 3 days a week' : activity == 'Medium' ? 'Sport on 3 to 5 days a week' : 'Sport on 6 to 7 days a week'}"},
+      {"big": "{round(need)} kcal"},
+      {"facts": {"At rest": "{round(rest)} kcal", "To lose weight slowly": "{round(need * 0.85)} kcal, 15 % less"}},
+      {"note": "An estimate for healthy adults with the formula of Mifflin and St Jeor."}
+    ]
+  }
+}

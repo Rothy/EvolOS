@@ -1,0 +1,55 @@
+{
+  "about": "A board for a project with cards that move from to do over doing to done",
+  "words": ["kanban", "board", "project", "team", "progress", "workflow", "Projekt", "Projektplan", "Tafel", "Fortschritt", "in Arbeit"],
+  "fill in": {
+    "title": "the name of the project",
+    "tasks": "the tasks, each with its state, which is To do, Doing or Done"
+  },
+  "view": {
+    "title": "Project board",
+    "values": {
+      "new_task": "",
+      "tasks": [
+        {"task": "Collect ideas", "state": "Done"},
+        {"task": "Write the plan", "state": "Doing"},
+        {"task": "Ask for feedback", "state": "To do"},
+        {"task": "Finish the first version", "state": "To do"}
+      ]
+    },
+    "content": [
+      {"row": [
+        {"card": "To do", "content": [
+          {"list": "tasks", "if": "item.state != 'Doing' && item.state != 'Done'", "empty": "Nothing left.", "content": [
+            {"text": "{item.task}"},
+            {"row": [
+              {"button": "", "icon": "trash", "do": "tasks.remove(item)"},
+              {"button": "", "icon": "right", "do": "item.state = 'Doing'"}
+            ]}
+          ]}
+        ]},
+        {"card": "Doing", "content": [
+          {"list": "tasks", "if": "item.state == 'Doing'", "empty": "Nothing yet.", "content": [
+            {"text": "{item.task}"},
+            {"row": [
+              {"button": "", "icon": "left", "do": "item.state = 'To do'"},
+              {"button": "", "icon": "right", "do": "item.state = 'Done'"}
+            ]}
+          ]}
+        ]},
+        {"card": "Done", "content": [
+          {"list": "tasks", "if": "item.state == 'Done'", "empty": "Nothing yet.", "content": [
+            {"text": "{item.task}"},
+            {"row": [
+              {"button": "", "icon": "left", "do": "item.state = 'Doing'"},
+              {"button": "", "icon": "trash", "do": "tasks.remove(item)"}
+            ]}
+          ]}
+        ]}
+      ]},
+      {"row": [
+        {"input": "new_task", "label": "New task"},
+        {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(new_task) != '') { tasks.push({task: new_task, state: 'To do'}); new_task = '' }"}
+      ]}
+    ]
+  }
+}

@@ -1,0 +1,42 @@
+{
+  "about": "A calendar of birthdays, anniversaries and other yearly dates that says which one is next",
+  "words": ["birthday list", "birthday calendar", "anniversary", "remember", "family", "Geburtstag", "Geburtstagsliste", "Geburtstagskalender", "Jahrestag", "Hochzeitstag"],
+  "fill in": {
+    "title": "the name of the list",
+    "dates": "name, day and month as numbers, and the year it began, 0 if nobody knows"
+  },
+  "view": {
+    "title": "Birthdays",
+    "values": {
+      "dates": [
+        {"name": "Mum", "day": 14, "month": 3, "year": 1962},
+        {"name": "Dad", "day": 2, "month": 9, "year": 1959},
+        {"name": "Grandma", "day": 27, "month": 11, "year": 1936},
+        {"name": "Wedding day", "day": 6, "month": 6, "year": 2015}
+      ]
+    },
+    "computed": {
+      "today": "days(now)",
+      "guess": "1970 + floor((today - 1) / 365.2425)",
+      "year": "days('{guess + 1}-01-01') <= today ? guess + 1 : guess",
+      "nearest": "min(dates, (days('{year}-{item.month}-01') + item.day > today ? days('{year}-{item.month}-01') : days('{year + 1}-{item.month}-01')) + item.day - 1 - today, item.month >= 1 && item.month <= 12)"
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Calendar", "content": [
+          {"list": "dates", "if": "(days('{year}-{item.month}-01') + item.day > today ? days('{year}-{item.month}-01') : days('{year + 1}-{item.month}-01')) + item.day - 1 - today == nearest", "content": [
+            {"big": "{item.name}"},
+            {"text": "{nearest == 0 ? 'Today!' : nearest == 1 ? 'Tomorrow' : 'In ' + nearest + ' days'}"}
+          ]},
+          {"table": "dates", "empty": "Add the first date below.", "columns": {
+            "Name": "{item.name}",
+            "Next": "{date(((days('{year}-{item.month}-01') + item.day > today ? days('{year}-{item.month}-01') : days('{year + 1}-{item.month}-01')) + item.day - 1) * 86400)}",
+            "Days left": "{(days('{year}-{item.month}-01') + item.day > today ? days('{year}-{item.month}-01') : days('{year + 1}-{item.month}-01')) + item.day - 1 - today}",
+            "Years then": "{item.year > 0 ? year + (days('{year}-{item.month}-01') + item.day > today ? 0 : 1) - item.year : ''}"
+          }}
+        ]},
+        {"tab": "Change dates", "content": [{"entries": "dates"}]}
+      ]}
+    ]
+  }
+}

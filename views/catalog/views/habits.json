@@ -1,0 +1,54 @@
+{
+  "about": "Ticks off habits for each day of the week and counts how often it worked",
+  "words": ["habit", "habit tracker", "daily", "discipline", "good resolution", "Gewohnheit", "täglich", "Vorsatz", "Routine", "durchhalten", "Wochenziel"],
+  "fill in": {
+    "title": "whose habits, or what they are for",
+    "habits": "what to do every day, in a few words"
+  },
+  "view": {
+    "title": "Habits of the week",
+    "values": {
+      "habit": "",
+      "habits": [
+        {"habit": "Drink enough water", "mo": false, "tu": false, "we": false, "th": false, "fr": false, "sa": false, "su": false},
+        {"habit": "Move for 30 minutes", "mo": false, "tu": false, "we": false, "th": false, "fr": false, "sa": false, "su": false},
+        {"habit": "Read 10 pages", "mo": false, "tu": false, "we": false, "th": false, "fr": false, "sa": false, "su": false},
+        {"habit": "Bed before 23:00", "mo": false, "tu": false, "we": false, "th": false, "fr": false, "sa": false, "su": false}
+      ]
+    },
+    "computed": {
+      "done": "count(habits, item.mo) + count(habits, item.tu) + count(habits, item.we) + count(habits, item.th) + count(habits, item.fr) + count(habits, item.sa) + count(habits, item.su)"
+    },
+    "content": [
+      {"progress": "done", "max": "count(habits) * 7", "if": "count(habits) > 0"},
+      {"list": "habits", "empty": "Add the first habit.", "content": [
+        {"row": [
+          {"text": "{item.habit}"},
+          {"note": "{(item.mo ? 1 : 0) + (item.tu ? 1 : 0) + (item.we ? 1 : 0) + (item.th ? 1 : 0) + (item.fr ? 1 : 0) + (item.sa ? 1 : 0) + (item.su ? 1 : 0)} of 7"},
+          {"button": "", "icon": "trash", "do": "habits.remove(item)"}
+        ]},
+        {"row": [
+          {"button": "Mo", "if": "!item.mo", "do": "item.mo = true"},
+          {"button": "Mo", "look": "main", "icon": "check", "if": "item.mo", "do": "item.mo = false"},
+          {"button": "Tu", "if": "!item.tu", "do": "item.tu = true"},
+          {"button": "Tu", "look": "main", "icon": "check", "if": "item.tu", "do": "item.tu = false"},
+          {"button": "We", "if": "!item.we", "do": "item.we = true"},
+          {"button": "We", "look": "main", "icon": "check", "if": "item.we", "do": "item.we = false"},
+          {"button": "Th", "if": "!item.th", "do": "item.th = true"},
+          {"button": "Th", "look": "main", "icon": "check", "if": "item.th", "do": "item.th = false"},
+          {"button": "Fr", "if": "!item.fr", "do": "item.fr = true"},
+          {"button": "Fr", "look": "main", "icon": "check", "if": "item.fr", "do": "item.fr = false"},
+          {"button": "Sa", "if": "!item.sa", "do": "item.sa = true"},
+          {"button": "Sa", "look": "main", "icon": "check", "if": "item.sa", "do": "item.sa = false"},
+          {"button": "Su", "if": "!item.su", "do": "item.su = true"},
+          {"button": "Su", "look": "main", "icon": "check", "if": "item.su", "do": "item.su = false"}
+        ]}
+      ]},
+      {"row": [
+        {"input": "habit", "label": "New habit"},
+        {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(habit) != '') { habits.push({habit: habit}); habit = '' }"},
+        {"button": "New week", "if": "done > 0", "do": "habits.setAll({mo: false, tu: false, we: false, th: false, fr: false, sa: false, su: false})"}
+      ]}
+    ]
+  }
+}

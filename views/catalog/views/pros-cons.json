@@ -1,0 +1,46 @@
+{
+  "about": "Weighs the pros against the cons of a decision",
+  "words": ["pros and cons", "decision", "decide", "advantage", "disadvantage", "Pro und Contra", "Entscheidung", "entscheiden", "Vorteil", "Nachteil", "abwägen"],
+  "fill in": {
+    "question": "what has to be decided, as a question",
+    "pros": "reasons for it, with a weight from 1 to 5",
+    "cons": "reasons against it, with a weight from 1 to 5"
+  },
+  "view": {
+    "title": "Pros and cons",
+    "values": {
+      "question": "Should I do it?",
+      "reason": "",
+      "weight": 1,
+      "pros": [{"reason": "", "weight": 0}],
+      "cons": [{"reason": "", "weight": 0}]
+    },
+    "computed": {
+      "for": "sum(pros, max(item.weight, 1))",
+      "against": "sum(cons, max(item.weight, 1))"
+    },
+    "content": [
+      {"input": "question", "label": "Question"},
+      {"big": "{for} : {against}"},
+      {"text": "{for + against == 0 ? 'Collect reasons, and give important ones more weight.' : for > against ? 'The pros weigh more.' : for < against ? 'The cons weigh more.' : 'Both sides weigh the same.'}"},
+      {"row": [
+        {"input": "reason", "label": "Reason"},
+        {"number": "weight", "label": "Weight", "min": 1, "max": 5},
+        {"button": "Pro", "look": "main", "icon": "plus", "do": "if (trim(reason) != '') { pros.push({reason: reason, weight: weight}); reason = ''; weight = 1 }"},
+        {"button": "Con", "icon": "minus", "do": "if (trim(reason) != '') { cons.push({reason: reason, weight: weight}); reason = ''; weight = 1 }"}
+      ]},
+      {"row": [
+        {"card": "Pros", "content": [
+          {"list": "pros", "empty": "What speaks for it?", "content": [
+            {"row": [{"text": "{item.reason}"}, {"badge": "{max(item.weight, 1)}"}, {"button": "", "icon": "trash", "do": "pros.remove(item)"}]}
+          ]}
+        ]},
+        {"card": "Cons", "content": [
+          {"list": "cons", "empty": "What speaks against it?", "content": [
+            {"row": [{"text": "{item.reason}"}, {"badge": "{max(item.weight, 1)}"}, {"button": "", "icon": "trash", "do": "cons.remove(item)"}]}
+          ]}
+        ]}
+      ]}
+    ]
+  }
+}

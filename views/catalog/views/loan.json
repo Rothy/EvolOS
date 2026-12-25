@@ -1,0 +1,29 @@
+{
+  "about": "Monthly payment and total interest of a loan, credit or mortgage",
+  "words": ["loan", "credit", "mortgage", "installment", "interest", "repay", "Kredit", "Darlehen", "Rate", "Finanzierung", "Zinsen", "Hypothek"],
+  "fill in": {
+    "amount": "the money that is borrowed",
+    "rate": "the interest in percent per year",
+    "years": "how many years it is paid back"
+  },
+  "view": {
+    "title": "Loan",
+    "values": {"amount": 10000, "rate": 5, "years": 5},
+    "computed": {
+      "months": "years * 12",
+      "part": "rate / 1200",
+      "payment": "part == 0 ? amount / months : amount * part / (1 - pow(1 + part, 0 - months))",
+      "all": "payment * months"
+    },
+    "content": [
+      {"number": "amount", "label": "Loan", "min": 0, "step": 500},
+      {"row": [
+        {"number": "rate", "label": "Interest in percent a year", "min": 0, "step": 0.1},
+        {"number": "years", "label": "Years", "min": 0}
+      ]},
+      {"big": "{fixed(payment, 2)}"},
+      {"note": "to pay each month, always the same amount"},
+      {"facts": {"Payments": "{months}", "Paid back in total": "{fixed(all, 2)}", "Interest in total": "{fixed(all - amount, 2)}"}}
+    ]
+  }
+}

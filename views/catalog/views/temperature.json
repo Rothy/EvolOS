@@ -1,0 +1,24 @@
+{
+  "about": "Converts a temperature between Celsius, Fahrenheit and Kelvin, with the gas mark of an oven",
+  "words": ["temperature", "celsius", "fahrenheit", "kelvin", "degree", "oven", "gas mark", "Temperatur", "Grad", "Backofen", "Ofentemperatur"],
+  "fill in": {
+    "degrees": "the temperature",
+    "unit": "the unit of this temperature"
+  },
+  "view": {
+    "title": "Temperature",
+    "values": {"degrees": 180, "unit": "Celsius"},
+    "computed": {
+      "celsius": "unit == 'Celsius' ? degrees : unit == 'Kelvin' ? degrees - 273.15 : (degrees - 32) / 1.8",
+      "fahrenheit": "celsius * 1.8 + 32"
+    },
+    "content": [
+      {"number": "degrees", "label": "Temperature"},
+      {"choice": "unit", "label": "Unit", "options": ["Celsius", "Fahrenheit", "Kelvin"]},
+      {"big": "{round(unit == 'Celsius' ? fahrenheit : celsius, 1) + 0} °{unit == 'Celsius' ? 'F' : 'C'}"},
+      {"facts": {"Celsius": "{round(celsius, 1) + 0} °C", "Fahrenheit": "{round(fahrenheit, 1) + 0} °F", "Kelvin": "{round(celsius + 273.15, 2) + 0} K"}},
+      {"text": "In a gas oven, this is about mark {round((fahrenheit - 250) / 25)}.", "if": "fahrenheit >= 270 && fahrenheit <= 480"},
+      {"alert": "Nothing can be colder than -273.15 °C.", "look": "warning", "if": "celsius < -273.151"}
+    ]
+  }
+}

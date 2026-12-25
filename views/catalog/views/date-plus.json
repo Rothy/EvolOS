@@ -1,0 +1,49 @@
+{
+  "about": "Adds days, weeks, months or years to a date and tells the weekday and calendar week of the result",
+  "words": ["add days", "weekday", "calendar week", "deadline", "notice period", "Wochentag", "Kalenderwoche", "KW", "Frist", "Datum berechnen", "Tage addieren"],
+  "fill in": {
+    "from": "the date to start with as 2026-12-31, empty for today",
+    "amount": "how many to add, 0 to look at the date itself, less than 0 to go back",
+    "unit": "what is added"
+  },
+  "view": {
+    "title": "Date calculator",
+    "values": {
+      "from": "",
+      "amount": 0,
+      "unit": "Days",
+      "months": [{"n": 1}, {"n": 2}, {"n": 3}, {"n": 4}, {"n": 5}, {"n": 6}, {"n": 7}, {"n": 8}, {"n": 9}, {"n": 10}, {"n": 11}, {"n": 12}],
+      "week": [{"day": "Monday"}, {"day": "Tuesday"}, {"day": "Wednesday"}, {"day": "Thursday"}, {"day": "Friday"}, {"day": "Saturday"}, {"day": "Sunday"}]
+    },
+    "computed": {
+      "start": "trim(from) == '' ? days(now) : days(from)",
+      "guess": "1970 + floor((start - 1) / 365.2425)",
+      "year": "days('{guess + 1}-01-01') <= start ? guess + 1 : guess",
+      "month": "count(months, days('{year}-{item.n}-01') <= start)",
+      "day": "start - days('{year}-{month}-01') + 1",
+      "all_months": "year * 12 + month - 1 + round(amount) * (unit == 'Years' ? 12 : 1)",
+      "first": "days('{floor(all_months / 12)}-{all_months % 12 + 1}-01')",
+      "after": "days('{floor((all_months + 1) / 12)}-{(all_months + 1) % 12 + 1}-01')",
+      "result": "unit == 'Days' ? start + amount : unit == 'Weeks' ? start + amount * 7 : min(first + day, after) - 1",
+      "is_fine": "result > -700000",
+      "monday": "result - (result + 700003) % 7",
+      "week_guess": "1970 + floor((monday + 2) / 365.2425)",
+      "week_year": "days('{week_guess + 1}-01-01') <= monday + 3 ? week_guess + 1 : week_guess",
+      "number_of_week": "floor((monday + 3 - days('{week_year}-01-01')) / 7) + 1",
+      "away": "result - days(now)"
+    },
+    "content": [
+      {"input": "from", "label": "Date (empty is today)"},
+      {"row": [
+        {"number": "amount", "label": "Plus"},
+        {"choice": "unit", "label": "Unit", "options": ["Days", "Weeks", "Months", "Years"]}
+      ]},
+      {"big": "{week[(result + 700003) % 7].day}, {date(result * 86400)}", "if": "is_fine"},
+      {"facts": {
+        "Calendar week": "{number_of_week}",
+        "From today": "{away == 0 ? 'today' : away > 0 ? 'in {away} days' : '{0 - away} days ago'}"
+      }, "if": "is_fine"},
+      {"alert": "Write the date like 2026-12-31.", "look": "warning", "if": "!is_fine"}
+    ]
+  }
+}

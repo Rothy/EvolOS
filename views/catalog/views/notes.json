@@ -1,0 +1,23 @@
+{
+  "about": "Writes down notes, ideas or a diary, each with its date, and finds them again",
+  "words": ["note", "diary", "journal", "idea", "write down", "memo", "Notiz", "Tagebuch", "aufschreiben", "Idee", "Notizbuch", "Gedanke"],
+  "fill in": {
+    "title": "what the notes are about"
+  },
+  "view": {
+    "title": "Notes",
+    "values": {"draft": "", "search": "", "notes": [{"text": "", "when": ""}]},
+    "computed": {"found": "count(notes, contains(lower(item.text + ' ' + item.when), lower(trim(search))))"},
+    "content": [
+      {"input": "draft", "label": "New note", "lines": 4},
+      {"button": "Keep", "look": "main", "icon": "check", "do": "if (trim(draft) != '') { notes.push({text: trim(draft), when: '{date(now)}, {time(now)}'}); draft = ''; search = '' }"},
+      {"input": "search", "label": "Search", "if": "count(notes) > 2 || search != ''"},
+      {"list": "notes", "if": "contains(lower(item.text + ' ' + item.when), lower(trim(search)))", "empty": "{count(notes) == 0 ? 'What you keep appears here.' : 'Nothing found.'}", "content": [
+        {"row": [
+          {"column": [{"note": "{item.when}"}, {"text": "{item.text}"}]},
+          {"button": "", "icon": "trash", "do": "notes.remove(item)"}
+        ]}
+      ]}
+    ]
+  }
+}

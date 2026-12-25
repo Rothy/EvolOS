@@ -1,0 +1,25 @@
+{
+  "about": "Counts the glasses of water of today until the goal for drinking is reached",
+  "words": ["drink", "water", "glass", "hydration", "thirst", "trinken", "Wasser", "Glas", "Trinkmenge", "Trinktagebuch", "Durst"],
+  "fill in": {
+    "goal": "how much to drink in one day, in ml",
+    "glass": "how much is in one glass, in ml",
+    "glasses": "how many glasses were drunk already"
+  },
+  "view": {
+    "title": "Drink water",
+    "values": {"goal": 2000, "glass": 250, "glasses": 0},
+    "computed": {"drunk": "glass * glasses", "left": "max(0, goal - drunk)"},
+    "content": [
+      {"big": "{drunk} ml"},
+      {"progress": "drunk", "max": "goal"},
+      {"counter": "glasses", "label": "Glasses today", "min": 0},
+      {"text": "{left} ml to go, that is {ceil(left / glass)} {ceil(left / glass) == 1 ? 'glass' : 'glasses'}.", "if": "left > 0"},
+      {"alert": "You reached your goal for today.", "look": "good", "if": "left == 0"},
+      {"row": [
+        {"number": "goal", "label": "Goal in ml", "min": 0, "step": 100},
+        {"number": "glass", "label": "One glass in ml", "min": 0, "step": 50}
+      ]}
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "about": "How much paint a room needs for its walls and ceiling",
+  "words": ["paint", "wall", "room", "ceiling", "renovate", "Farbe", "streichen", "Wand", "Zimmer", "Wandfarbe", "Decke", "renovieren"],
+  "fill in": {
+    "length": "the length of the room in meters",
+    "width": "the width of the room in meters",
+    "height": "the height of the room in meters",
+    "openings": "the area of windows and doors in square meters",
+    "coats": "how often it is painted",
+    "cover": "how many square meters one liter of paint covers",
+    "ceiling": "whether the ceiling is painted too"
+  },
+  "view": {
+    "title": "Paint for a room",
+    "values": {"length": 4, "width": 3, "height": 2.5, "openings": 3, "coats": 2, "cover": 7, "ceiling": false},
+    "computed": {
+      "walls": "max(0, 2 * (length + width) * height - openings)",
+      "area": "walls + (ceiling ? length * width : 0)",
+      "liters": "area * coats / cover"
+    },
+    "content": [
+      {"row": [
+        {"number": "length", "label": "Length in m", "min": 0, "step": 0.1},
+        {"number": "width", "label": "Width in m", "min": 0, "step": 0.1},
+        {"number": "height", "label": "Height in m", "min": 0, "step": 0.1}
+      ]},
+      {"row": [
+        {"number": "openings", "label": "Windows, doors in m²", "min": 0, "step": 0.5},
+        {"number": "coats", "label": "Coats", "min": 1, "max": 9},
+        {"number": "cover", "label": "1 liter covers m²", "min": 0, "step": 0.5}
+      ]},
+      {"switch": "ceiling", "label": "Paint the ceiling too"},
+      {"big": "{ceil(liters * 10) / 10} liters"},
+      {"text": "{round(area, 1) + 0} m², painted {coats == 1 ? 'once' : coats + ' times'}. The can says how much one liter covers."}
+    ]
+  }
+}

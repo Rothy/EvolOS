@@ -1,0 +1,26 @@
+{
+  "about": "Egg timer: counts down until eggs are boiled soft, medium or hard, for their size",
+  "words": ["egg", "boil", "soft", "hard", "breakfast", "Ei", "Eieruhr", "Eier", "weich", "hart", "Frühstücksei", "wachsweich"],
+  "fill in": {
+    "wish": "how the egg shall be",
+    "size": "the size of the egg",
+    "cold": "whether the egg comes out of the fridge"
+  },
+  "view": {
+    "title": "Egg timer",
+    "values": {"wish": "Soft", "size": "M", "cold": true, "left": 0},
+    "computed": {
+      "wanted": "(wish == 'Soft' ? 330 : wish == 'Medium' ? 450 : 600) + (size == 'S' ? -30 : size == 'L' ? 30 : 0) - (cold ? 0 : 60)"
+    },
+    "content": [
+      {"row": [
+        {"choice": "wish", "label": "Yolk", "options": ["Soft", "Medium", "Hard"]},
+        {"choice": "size", "label": "Size", "options": ["S", "M", "L"]}
+      ]},
+      {"switch": "cold", "label": "Out of the fridge"},
+      {"timer": "left", "mode": "down", "label": "Put the eggs into boiling water, then start", "seconds": "wanted"},
+      {"alert": "The eggs are ready. Cool them with cold water.", "look": "good", "if": "left == 0"},
+      {"note": "High in the mountains, eggs take longer."}
+    ]
+  }
+}

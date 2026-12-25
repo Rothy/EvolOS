@@ -1,0 +1,46 @@
+{
+  "about": "Tells how old somebody is from the date of birth, and when the next birthday is",
+  "words": ["age", "how old", "born", "date of birth", "next birthday", "Alter", "wie alt", "geboren", "Geburtsdatum", "Lebenstage"],
+  "fill in": {
+    "birth": "the date of birth as 1990-12-31"
+  },
+  "view": {
+    "title": "Age",
+    "values": {
+      "birth": "1990-05-17",
+      "months": [{"n": 1}, {"n": 2}, {"n": 3}, {"n": 4}, {"n": 5}, {"n": 6}, {"n": 7}, {"n": 8}, {"n": 9}, {"n": 10}, {"n": 11}, {"n": 12}],
+      "week": [{"day": "Monday"}, {"day": "Tuesday"}, {"day": "Wednesday"}, {"day": "Thursday"}, {"day": "Friday"}, {"day": "Saturday"}, {"day": "Sunday"}]
+    },
+    "computed": {
+      "today": "days(now)",
+      "guess": "1970 + floor((today - 1) / 365.2425)",
+      "year": "days('{guess + 1}-01-01') <= today ? guess + 1 : guess",
+      "month": "count(months, days('{year}-{item.n}-01') <= today)",
+      "day": "today - days('{year}-{month}-01') + 1",
+      "born": "days(birth)",
+      "birth_guess": "1970 + floor((born - 1) / 365.2425)",
+      "birth_year": "days('{birth_guess + 1}-01-01') <= born ? birth_guess + 1 : birth_guess",
+      "birth_month": "count(months, days('{birth_year}-{item.n}-01') <= born)",
+      "birth_day": "born - days('{birth_year}-{birth_month}-01') + 1",
+      "all_months": "(year - birth_year) * 12 + month - birth_month - (day < birth_day ? 1 : 0)",
+      "years": "floor(all_months / 12)",
+      "this_year": "days('{year}-{birth_month}-01') + birth_day - 1",
+      "next_year": "this_year < today ? year + 1 : year",
+      "next": "days('{next_year}-{birth_month}-01') + birth_day - 1",
+      "is_fine": "born <= today"
+    },
+    "content": [
+      {"input": "birth", "label": "Date of birth"},
+      {"big": "{years} {years == 1 ? 'year' : 'years'} old", "if": "is_fine"},
+      {"alert": "Today is the birthday!", "look": "good", "if": "is_fine && next == today"},
+      {"facts": {
+        "Exactly": "{years} years and {all_months % 12} months",
+        "Days": "{today - born}",
+        "Day of birth": "{week[(born + 700003) % 7].day}",
+        "Next birthday": "{week[(next + 700003) % 7].day}, {date(next * 86400)}",
+        "Until then": "{next - today} days, then {next_year - birth_year} years old"
+      }, "if": "is_fine"},
+      {"alert": "Write a date in the past, like 1990-12-31.", "look": "warning", "if": "!is_fine"}
+    ]
+  }
+}

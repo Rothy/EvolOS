@@ -1,0 +1,27 @@
+{
+  "about": "Adds VAT or sales tax to a net price, or takes it out of a gross price",
+  "words": ["vat", "sales tax", "net", "gross", "tax", "Mehrwertsteuer", "MwSt", "Umsatzsteuer", "netto", "brutto", "Steuer"],
+  "fill in": {
+    "amount": "the price",
+    "rate": "the tax rate in percent",
+    "kind": "whether the price is without or with the tax"
+  },
+  "view": {
+    "title": "VAT",
+    "values": {"amount": 100, "rate": 19, "kind": "Without tax"},
+    "computed": {
+      "net": "kind == 'Without tax' ? amount : amount / (1 + rate / 100)",
+      "gross": "net * (1 + rate / 100)"
+    },
+    "content": [
+      {"row": [
+        {"number": "amount", "label": "Price", "min": 0},
+        {"number": "rate", "label": "Tax in percent", "min": 0}
+      ]},
+      {"choice": "kind", "label": "This price is", "options": ["Without tax", "With tax"]},
+      {"big": "{fixed(kind == 'Without tax' ? gross : net, 2)}"},
+      {"note": "{kind == 'Without tax' ? 'with' : 'without'} tax"},
+      {"facts": {"Without tax": "{fixed(net, 2)}", "Tax": "{fixed(gross - net, 2)}", "With tax": "{fixed(gross, 2)}"}}
+    ]
+  }
+}

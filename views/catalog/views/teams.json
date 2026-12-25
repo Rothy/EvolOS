@@ -1,0 +1,63 @@
+{
+  "about": "Divides people into fair random teams or groups of the same size",
+  "words": ["team", "group", "divide", "random team", "players", "Gruppe", "Mannschaft", "einteilen", "Gruppeneinteilung", "Teams auslosen", "aufteilen"],
+  "fill in": {
+    "title": "what the teams are for",
+    "teams": "how many teams, 2 to 6",
+    "people": "the names of the people"
+  },
+  "view": {
+    "title": "Random teams",
+    "values": {
+      "teams": 2,
+      "next": 0,
+      "low": 0,
+      "name": "",
+      "people": [
+        {"name": "Player 1", "team": false, "key": false},
+        {"name": "Player 2", "team": false, "key": false},
+        {"name": "Player 3", "team": false, "key": false},
+        {"name": "Player 4", "team": false, "key": false},
+        {"name": "Player 5", "team": false, "key": false},
+        {"name": "Player 6", "team": false, "key": false}
+      ]
+    },
+    "computed": {
+      "waiting": "count(people, item.team == 0)"
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Teams", "content": [
+          {"row": [
+            {"number": "teams", "label": "Teams", "min": 2, "max": 6, "do": "people.setAll({team: false}); next = 0"},
+            {"button": "Draw the teams", "look": "main", "do": "people.setAll({team: false, key: random()}); next = 1"}
+          ]},
+          {"text": "{count(people)} people, {floor(count(people) / teams)}{count(people) % teams > 0 ? ' or ' + ceil(count(people) / teams) : ''} in each team", "if": "next == 0"},
+          {"text": "{waiting > 0 ? 'Drawing, ' + waiting + ' to go' : 'Everybody has a team.'}", "if": "next > 0"},
+          {"row": [
+            {"card": "Team 1", "content": [{"list": "people", "if": "item.team == 1", "empty": "-", "content": [{"text": "{item.name}"}]}]},
+            {"card": "Team 2", "content": [{"list": "people", "if": "item.team == 2", "empty": "-", "content": [{"text": "{item.name}"}]}]}
+          ]},
+          {"row": [
+            {"card": "Team 3", "if": "teams > 2", "content": [{"list": "people", "if": "item.team == 3", "empty": "-", "content": [{"text": "{item.name}"}]}]},
+            {"card": "Team 4", "if": "teams > 3", "content": [{"list": "people", "if": "item.team == 4", "empty": "-", "content": [{"text": "{item.name}"}]}]}
+          ]},
+          {"row": [
+            {"card": "Team 5", "if": "teams > 4", "content": [{"list": "people", "if": "item.team == 5", "empty": "-", "content": [{"text": "{item.name}"}]}]},
+            {"card": "Team 6", "if": "teams > 5", "content": [{"list": "people", "if": "item.team == 6", "empty": "-", "content": [{"text": "{item.name}"}]}]}
+          ]}
+        ]},
+        {"tab": "People", "content": [
+          {"row": [
+            {"input": "name", "label": "Name"},
+            {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(name) != '') { people.push({name: name}); name = '' }"}
+          ]},
+          {"list": "people", "empty": "Add the first name.", "content": [
+            {"row": [{"text": "{item.name}"}, {"button": "", "icon": "trash", "do": "people.remove(item)"}]}
+          ]}
+        ]}
+      ]}
+    ],
+    "every second": "if (next > 0 && waiting > 0) { low = min(people, item.key, item.team == 0); people.setAll({team: item.key == low ? next : item.team}); next = next % teams + 1 }; if (next > 0 && waiting > 0) { low = min(people, item.key, item.team == 0); people.setAll({team: item.key == low ? next : item.team}); next = next % teams + 1 }; if (next > 0 && waiting > 0) { low = min(people, item.key, item.team == 0); people.setAll({team: item.key == low ? next : item.team}); next = next % teams + 1 }"
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "about": "Shows how many days are left until one event, or how many have passed since it",
+  "words": ["countdown", "days until", "days left", "since", "event", "Christmas", "holiday", "Tage bis", "Tage seit", "Weihnachten", "Urlaub", "Hochzeit", "rauchfrei"],
+  "fill in": {
+    "event": "the name of the event",
+    "date": "the day of the event as 2026-12-31"
+  },
+  "view": {
+    "title": "Countdown",
+    "values": {
+      "event": "New Year",
+      "date": "",
+      "week": [{"day": "Monday"}, {"day": "Tuesday"}, {"day": "Wednesday"}, {"day": "Thursday"}, {"day": "Friday"}, {"day": "Saturday"}, {"day": "Sunday"}]
+    },
+    "computed": {
+      "today": "days(now)",
+      "guess": "1970 + floor((today - 1) / 365.2425)",
+      "next_year": "days('{guess + 1}-01-01') > today ? guess + 1 : guess + 2",
+      "day": "trim(date) == '' ? days('{next_year}-01-01') : days(date)",
+      "is_day": "day > -700000",
+      "left": "day - today",
+      "size": "abs(left)"
+    },
+    "content": [
+      {"heading": "{event}"},
+      {"big": "{left == 0 ? 'Today' : size == 1 ? '1 day' : size + ' days'}", "if": "is_day"},
+      {"text": "{left < 0 ? 'since' : left == 0 ? 'It is' : 'until'} {week[(day + 700003) % 7].day}, {date(day * 86400)}", "if": "is_day"},
+      {"note": "{floor(size / 7)} {size < 14 ? 'week' : 'weeks'} and {size % 7} {size % 7 == 1 ? 'day' : 'days'}", "if": "is_day && size > 6"},
+      {"alert": "Write the date like 2026-12-31.", "look": "warning", "if": "!is_day"},
+      {"row": [
+        {"input": "event", "label": "Event"},
+        {"input": "date", "label": "Date (empty is New Year)"}
+      ]}
+    ]
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "about": "Practice mental arithmetic and times tables with one random task after the other",
+  "words": ["mental math", "arithmetic", "times table", "multiplication", "practice", "Kopfrechnen", "Einmaleins", "Rechnen üben", "Malnehmen", "Mathe", "Grundschule"],
+  "fill in": {
+    "kind": "Plus, Minus, Times, Divide or Mixed",
+    "top": "the largest number in the tasks, such as 10 or 100",
+    "only": "the one number to practice, such as 7 for the times table of 7, or 0 for all"
+  },
+  "view": {
+    "title": "Mental arithmetic",
+    "values": {"kind": "Times", "top": 10, "only": 0, "typed": "", "right": 0, "helped": 0, "shown": false, "one": 0.65, "two": 0.75, "mix": 0},
+    "computed": {
+      "sign": "kind == 'Plus' || kind == 'Mixed' && mix == 0 ? '+' : kind == 'Minus' || kind == 'Mixed' && mix == 1 ? '-' : kind == 'Times' || kind == 'Mixed' && mix == 2 ? '×' : '÷'",
+      "x": "floor(one * top) + 1",
+      "y": "only > 0 ? only : floor(two * top) + 1",
+      "first": "sign == '÷' ? x * y : sign != '-' ? x : only > 0 ? x + y : max(x, y)",
+      "second": "sign == '-' && only == 0 ? min(x, y) : y",
+      "result": "sign == '+' ? first + second : sign == '-' ? first - second : sign == '×' ? first * second : first / second"
+    },
+    "content": [
+      {"big": "{first} {sign} {second}{shown ? ' = ' + result : ''}"},
+      {"input": "typed", "label": "Result", "if": "!shown", "do": "if (trim(typed) != '' && number(typed) == result) { right = right + 1; typed = ''; one = random(); two = random(); mix = random(0, 3) }"},
+      {"note": "The next task comes as soon as the result is right.", "if": "!shown"},
+      {"row": [
+        {"button": "Show the result", "if": "!shown", "do": "shown = true; helped = helped + 1"},
+        {"button": "Next", "look": "main", "icon": "right", "if": "shown", "do": "shown = false; typed = ''; one = random(); two = random(); mix = random(0, 3)"}
+      ]},
+      {"text": "{right} right, {helped} shown"},
+      {"divider": true},
+      {"row": [
+        {"choice": "kind", "label": "Kind", "look": "menu", "options": ["Plus", "Minus", "Times", "Divide", "Mixed"], "do": "typed = ''; shown = false"},
+        {"number": "top", "label": "Numbers up to", "min": 1, "max": 10000},
+        {"number": "only", "label": "Only with (0 is any)", "min": 0, "max": 10000}
+      ]}
+    ]
+  }
+}

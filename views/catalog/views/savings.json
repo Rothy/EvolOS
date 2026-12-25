@@ -1,0 +1,35 @@
+{
+  "about": "How money grows over the years with interest and monthly deposits",
+  "words": ["savings", "compound interest", "invest", "grow", "interest", "Zinsen", "Zinseszins", "Sparplan", "anlegen", "Rendite", "Geldanlage", "Vermögen"],
+  "fill in": {
+    "start": "the money at the beginning",
+    "monthly": "what is added each month",
+    "rate": "the interest in percent per year",
+    "years": "how many years"
+  },
+  "view": {
+    "title": "Savings",
+    "values": {
+      "start": 1000, "monthly": 100, "rate": 3, "years": 10,
+      "steps": [{"year": 1}, {"year": 2}, {"year": 5}, {"year": 10}, {"year": 15}, {"year": 20}, {"year": 30}, {"year": 40}]
+    },
+    "computed": {
+      "part": "pow(1 + rate / 100, 1 / 12) - 1",
+      "total": "start * pow(1 + part, 12 * years) + (rate == 0 ? monthly * 12 * years : monthly * (pow(1 + part, 12 * years) - 1) / part)",
+      "paid": "start + monthly * 12 * years"
+    },
+    "content": [
+      {"row": [
+        {"number": "start", "label": "Money at the start", "min": 0, "step": 100},
+        {"number": "monthly", "label": "Added each month", "min": 0, "step": 10}
+      ]},
+      {"row": [
+        {"number": "rate", "label": "Interest in percent a year", "min": 0, "max": 100, "step": 0.1},
+        {"number": "years", "label": "Years", "min": 0, "max": 100}
+      ]},
+      {"big": "{fixed(total, 2)}"},
+      {"facts": {"Paid in": "{fixed(paid, 2)}", "Interest": "{fixed(total - paid, 2)}"}},
+      {"chart": "steps", "label": "Year {item.year}", "amount": "round(start * pow(1 + part, 12 * item.year) + (rate == 0 ? monthly * 12 * item.year : monthly * (pow(1 + part, 12 * item.year) - 1) / part))", "if": "item.year <= years"}
+    ]
+  }
+}

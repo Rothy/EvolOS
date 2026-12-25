@@ -1,0 +1,39 @@
+{
+  "about": "Converts cups and spoons of flour, sugar, butter and other baking ingredients to grams, and back",
+  "words": ["cup", "tablespoon", "teaspoon", "baking", "flour", "sugar", "butter", "Tasse", "Esslöffel", "Teelöffel", "Mehl", "Zucker", "backen"],
+  "fill in": {
+    "amount": "how many cups, spoons or grams",
+    "measure": "what the amount is in",
+    "food": "the ingredient"
+  },
+  "view": {
+    "title": "Cups to grams",
+    "values": {
+      "amount": 1, "measure": "cups", "food": "Flour",
+      "foods": [
+        {"name": "Flour", "cup": 120}, {"name": "Whole wheat flour", "cup": 113}, {"name": "Sugar", "cup": 198},
+        {"name": "Brown sugar", "cup": 213}, {"name": "Powdered sugar", "cup": 113}, {"name": "Butter", "cup": 226},
+        {"name": "Milk", "cup": 227}, {"name": "Water", "cup": 227}, {"name": "Oil", "cup": 198}, {"name": "Honey", "cup": 336},
+        {"name": "Oats", "cup": 89}, {"name": "Cocoa", "cup": 84}, {"name": "Rice", "cup": 198}, {"name": "Starch", "cup": 112}
+      ]
+    },
+    "computed": {
+      "cup": "sum(foods, item.cup, item.name == food)",
+      "cups": "measure == 'cups' ? amount : measure == 'tablespoons' ? amount / 16 : measure == 'teaspoons' ? amount / 48 : amount / cup",
+      "grams": "cups * cup"
+    },
+    "content": [
+      {"row": [
+        {"number": "amount", "label": "Amount", "min": 0},
+        {"choice": "measure", "label": "Measure", "look": "menu", "options": ["cups", "tablespoons", "teaspoons", "grams"]},
+        {"choice": "food", "label": "Ingredient", "look": "menu", "options": ["Flour", "Whole wheat flour", "Sugar", "Brown sugar", "Powdered sugar", "Butter", "Milk", "Water", "Oil", "Honey", "Oats", "Cocoa", "Rice", "Starch"]}
+      ]},
+      {"big": "{measure == 'grams' ? round(cups, 2) + 0 : round(grams, grams < 10 ? 1 : 0) + 0} {measure == 'grams' ? 'cups' : 'g'}"},
+      {"facts": {
+        "Grams": "{round(grams, 1) + 0}", "Cups": "{round(cups, 2) + 0}",
+        "Tablespoons": "{round(cups * 16, 1) + 0}", "Teaspoons": "{round(cups * 48, 1) + 0}"
+      }},
+      {"note": "US cups, filled loosely and leveled. Brown sugar is packed. A scale is more exact."}
+    ]
+  }
+}

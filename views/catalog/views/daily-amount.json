@@ -1,0 +1,37 @@
+{
+  "about": "How much to read, learn or do per day to finish until a date, such as pages of a book",
+  "words": ["reading plan", "study plan", "page", "per day", "deadline", "book", "Lernplan", "Lesepensum", "Seite", "pro Tag", "Pensum", "Abgabetermin"],
+  "fill in": {
+    "title": "what has to be finished",
+    "unit": "what is counted, in the plural, such as pages, chapters or exercises",
+    "total": "how many there are in total",
+    "done": "how many are already done",
+    "until": "the last day as 2026-12-31, or empty for 30 days from now"
+  },
+  "view": {
+    "title": "Finish in time",
+    "values": {"unit": "pages", "total": 320, "done": 0, "until": ""},
+    "computed": {
+      "last": "trim(until) == '' ? days(now) + 29 : days(until)",
+      "is_fine": "last > -700000",
+      "left": "max(0, total - done)",
+      "days_left": "last - days(now) + 1"
+    },
+    "content": [
+      {"big": "{ceil(left / days_left)}", "if": "is_fine && left > 0 && days_left > 0"},
+      {"text": "{unit} per day until {date(last * 86400)}. That is {days_left == 1 ? 'today' : days_left + ' days, with today'}.", "if": "is_fine && left > 0 && days_left > 0"},
+      {"alert": "Everything is done.", "look": "good", "if": "left == 0"},
+      {"alert": "The date is over, and {left} {unit} are left.", "look": "warning", "if": "is_fine && left > 0 && days_left < 1"},
+      {"alert": "Write the date like 2026-12-31.", "look": "warning", "if": "!is_fine && left > 0"},
+      {"progress": "done", "max": "total", "if": "total > 0"},
+      {"row": [
+        {"number": "done", "label": "Already done", "min": 0},
+        {"number": "total", "label": "In total", "min": 1}
+      ]},
+      {"row": [
+        {"input": "unit", "label": "What is counted"},
+        {"input": "until", "label": "Last day (empty is in 30 days)"}
+      ]}
+    ]
+  }
+}

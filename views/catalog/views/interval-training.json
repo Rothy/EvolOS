@@ -1,0 +1,25 @@
+{
+  "about": "Interval timer for a workout: exercise and rest in turns, for a number of rounds",
+  "words": ["interval", "workout", "hiit", "tabata", "exercise", "rest", "round", "Training", "Intervall", "Zirkeltraining", "Übung", "Intervalltraining"],
+  "fill in": {
+    "work": "the length of one exercise in seconds",
+    "rest": "the length of one rest in seconds",
+    "rounds": "how many rounds"
+  },
+  "view": {
+    "title": "Interval training",
+    "values": {"work": 40, "rest": 20, "rounds": 8, "left": 0, "round": 1, "resting": false},
+    "content": [
+      {"timer": "left", "mode": "phases", "label": "Round {round} of {rounds}", "phases": {"Exercise": "round >= rounds && left == 1 ? 0 : work", "Rest": "round >= rounds ? 0 : rest"}, "do": "if (left == 0) { round = 1; resting = false } else if (work == rest ? resting : left == work) { round = round + 1; resting = false } else { resting = true }"},
+      {"alert": "All rounds are done.", "look": "good", "if": "left == 0"},
+      {"button": "Back to round 1", "do": "round = 1", "if": "round > 1"},
+      {"divider": true},
+      {"row": [
+        {"number": "work", "label": "Exercise in seconds", "min": 5, "step": 5},
+        {"number": "rest", "label": "Rest in seconds", "min": 5, "step": 5},
+        {"number": "rounds", "label": "Rounds", "min": 1, "max": 99}
+      ]},
+      {"text": "Takes {minutes((work + rest) * rounds - rest)} in total."}
+    ]
+  }
+}

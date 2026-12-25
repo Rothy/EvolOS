@@ -1,0 +1,45 @@
+{
+  "about": "Moves the chords of a song to another key and says where to put the capo",
+  "words": ["transpose", "chord", "key", "capo", "guitar", "song", "transponieren", "Akkord", "Tonart", "Kapodaster", "Gitarre", "Lied"],
+  "fill in": {
+    "from": "the major key of the song: C, Db, D, Eb, E, F, F#, G, Ab, A, Bb or B",
+    "to": "the major key to play in, written the same way"
+  },
+  "view": {
+    "title": "Transpose chords",
+    "values": {
+      "from": "Eb",
+      "to": "D",
+      "notes": [
+        {"sharp": "C", "flat": "C", "n": 0}, {"sharp": "C#", "flat": "Db", "n": 1}, {"sharp": "D", "flat": "D", "n": 2},
+        {"sharp": "D#", "flat": "Eb", "n": 3}, {"sharp": "E", "flat": "E", "n": 4}, {"sharp": "F", "flat": "F", "n": 5},
+        {"sharp": "F#", "flat": "Gb", "n": 6}, {"sharp": "G", "flat": "G", "n": 7}, {"sharp": "G#", "flat": "Ab", "n": 8},
+        {"sharp": "A", "flat": "A", "n": 9}, {"sharp": "A#", "flat": "Bb", "n": 10}, {"sharp": "B", "flat": "B", "n": 11}
+      ],
+      "chords": [
+        {"step": 0, "kind": ""}, {"step": 2, "kind": "m"}, {"step": 4, "kind": "m"}, {"step": 5, "kind": ""},
+        {"step": 7, "kind": ""}, {"step": 9, "kind": "m"}, {"step": 11, "kind": "dim"}
+      ]
+    },
+    "computed": {
+      "old": "min(notes, item.n, item.sharp == from || item.flat == from)",
+      "new": "min(notes, item.n, item.sharp == to || item.flat == to)",
+      "up": "(new - old + 12) % 12",
+      "old_is_flat": "from == 'F' || contains(from, 'b')",
+      "new_is_flat": "to == 'F' || contains(to, 'b')"
+    },
+    "content": [
+      {"row": [
+        {"choice": "from", "label": "The song is in", "look": "menu", "options": ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]},
+        {"choice": "to", "label": "I want to play in", "look": "menu", "options": ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"]}
+      ]},
+      {"heading": "{up == 0 ? 'Nothing changes' : up < 7 ? up + (up == 1 ? ' semitone up' : ' semitones up') : 12 - up + (up == 11 ? ' semitone down' : ' semitones down')}"},
+      {"text": "With a capo on fret {12 - up}, the new chords sound like the old ones.", "if": "up > 0"},
+      {"table": "chords", "columns": {
+        "Old chord": "{from == 'F#' && item.step == 11 ? 'E#' : old_is_flat ? notes[(old + item.step) % 12].flat : notes[(old + item.step) % 12].sharp}{item.kind}",
+        "New chord": "{to == 'F#' && item.step == 11 ? 'E#' : new_is_flat ? notes[(new + item.step) % 12].flat : notes[(new + item.step) % 12].sharp}{item.kind}"
+      }},
+      {"note": "In German, B is called H, and Bb is called B. For a minor key, take its major key with the same chords, such as C for Am."}
+    ]
+  }
+}

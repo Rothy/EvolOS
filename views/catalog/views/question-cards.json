@@ -1,0 +1,49 @@
+{
+  "about": "Draws random questions or tasks for a party, to get to know each other or to start a conversation",
+  "words": ["icebreaker", "party game", "conversation", "get to know", "truth or dare", "Partyspiel", "Kennenlernen", "Gesprächsthema", "Wahrheit oder Pflicht", "Party", "Scharade"],
+  "fill in": {
+    "title": "the name of the game",
+    "questions": "the questions, tasks or terms on the cards"
+  },
+  "view": {
+    "title": "Questions for a good evening",
+    "values": {
+      "low": -1,
+      "question": "",
+      "questions": [
+        {"question": "What made you laugh the last time?", "key": false, "drawn": false},
+        {"question": "Which place would you like to see again?", "key": false, "drawn": false},
+        {"question": "What could you talk about for an hour?", "key": false, "drawn": false},
+        {"question": "Which meal reminds you of your childhood?", "key": false, "drawn": false},
+        {"question": "What did you learn far too late?", "key": false, "drawn": false},
+        {"question": "Which small thing makes your day better?", "key": false, "drawn": false},
+        {"question": "What would you do with one more free day a week?", "key": false, "drawn": false},
+        {"question": "Which job would you like to try for a week?", "key": false, "drawn": false},
+        {"question": "What was the best advice you ever got?", "key": false, "drawn": false},
+        {"question": "Which song do you know by heart?", "key": false, "drawn": false}
+      ]
+    },
+    "computed": {"left": "count(questions, !item.drawn)"},
+    "content": [
+      {"tabs": [
+        {"tab": "Draw", "content": [
+          {"card": "", "content": [
+            {"heading": "Everybody sits down, and one draws the first card.", "if": "low < 0"},
+            {"list": "questions", "if": "item.drawn && item.key == low", "content": [{"heading": "{item.question}"}]}
+          ]},
+          {"button": "{left == 0 ? 'Mix all cards again' : 'Draw a card'}", "look": "main", "if": "count(questions) > 0", "do": "if (left == 0) { questions.setAll({drawn: false}); low = -1 } else { questions.setAll({key: item.drawn ? 2 : random()}); low = min(questions, item.key); questions.setAll({drawn: item.drawn || item.key == low}) }"},
+          {"note": "{left} of {count(questions)} cards left"}
+        ]},
+        {"tab": "Change cards", "content": [
+          {"row": [
+            {"input": "question", "label": "New card"},
+            {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(question) != '') { questions.push({question: question}); question = '' }"}
+          ]},
+          {"list": "questions", "empty": "Add the first card.", "content": [
+            {"row": [{"text": "{item.question}"}, {"button": "", "icon": "trash", "do": "questions.remove(item)"}]}
+          ]}
+        ]}
+      ]}
+    ]
+  }
+}

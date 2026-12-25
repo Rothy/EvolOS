@@ -1,0 +1,21 @@
+{
+  "about": "A collection of books, films, series, games or records with notes, and what is still open",
+  "words": ["book list", "reading list", "watchlist", "movie", "collection", "series", "Bücherliste", "Leseliste", "Filmliste", "Sammlung", "Merkliste", "Serie"],
+  "fill in": {
+    "title": "what is collected",
+    "things": "the title, and a short note such as the author or the genre"
+  },
+  "view": {
+    "title": "To read and watch",
+    "values": {
+      "show": "All",
+      "things": [{"title": "", "note": "", "done": false}]
+    },
+    "computed": {"done": "count(things, item.done)", "all": "count(things)"},
+    "content": [
+      {"choice": "show", "label": "Show", "options": ["All", "Open", "Done"], "if": "all > 0"},
+      {"entries": "things", "if": "show == 'All' || item.done == (show == 'Done')", "empty": "{all == 0 ? 'Add the first title.' : 'Nothing here.'}"},
+      {"note": "{all} in total, {done} done", "if": "all > 0"}
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "about": "Counts the days, weeks and working days between two dates",
+  "words": ["days between", "two dates", "difference", "period", "working days", "workdays", "Zeitraum", "Tage zwischen", "Arbeitstage", "Werktage", "Differenz", "Datum"],
+  "fill in": {
+    "from": "the first day as 2026-12-31, empty for today",
+    "to": "the last day as 2026-12-31, empty for today",
+    "both": "whether the last day counts too"
+  },
+  "view": {
+    "title": "Days between two dates",
+    "values": {"from": "", "to": "2030-01-01", "both": false},
+    "computed": {
+      "one": "trim(from) == '' ? days(now) : days(from)",
+      "other": "trim(to) == '' ? days(now) : days(to)",
+      "is_fine": "one > -700000 && other > -700000",
+      "start": "min(one, other) + 700003",
+      "end": "max(one, other) + 700003 + (both ? 1 : 0)",
+      "count": "end - start",
+      "work": "floor(end / 7) * 5 + min(end % 7, 5) - floor(start / 7) * 5 - min(start % 7, 5)"
+    },
+    "content": [
+      {"row": [
+        {"input": "from", "label": "From (empty is today)"},
+        {"input": "to", "label": "To (empty is today)"}
+      ]},
+      {"switch": "both", "label": "Count the last day too"},
+      {"big": "{count} {count == 1 ? 'day' : 'days'}", "if": "is_fine"},
+      {"facts": {
+        "Weeks": "{floor(count / 7)} {floor(count / 7) == 1 ? 'week' : 'weeks'} and {count % 7} {count % 7 == 1 ? 'day' : 'days'}",
+        "Monday to Friday": "{work} days, public holidays included",
+        "Weekend": "{count - work} days"
+      }, "if": "is_fine"},
+      {"alert": "Write the dates like 2026-12-31.", "look": "warning", "if": "!is_fine"}
+    ]
+  }
+}

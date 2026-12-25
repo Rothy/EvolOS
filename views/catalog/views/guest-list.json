@@ -1,0 +1,27 @@
+{
+  "about": "A guest list for a party or wedding: who comes, with how many people, and what they bring",
+  "words": ["guest list", "guest", "invitation", "party", "wedding", "potluck", "Gästeliste", "Gast", "Einladung", "Feier", "Hochzeit", "mitbringen"],
+  "fill in": {
+    "title": "the name of the party",
+    "guests": "who is invited, how many people that are, and what they bring"
+  },
+  "view": {
+    "title": "Guest list",
+    "values": {
+      "guests": [
+        {"name": "Neighbours", "people": 2, "brings": "Salad", "coming": false},
+        {"name": "Grandparents", "people": 2, "brings": "Cake", "coming": false},
+        {"name": "Friends from work", "people": 3, "brings": "", "coming": false}
+      ]
+    },
+    "computed": {
+      "invited": "sum(guests, max(item.people, 1))",
+      "coming": "sum(guests, max(item.people, 1), item.coming)"
+    },
+    "content": [
+      {"big": "{coming}"},
+      {"text": "{coming == 1 ? 'person comes' : 'people come'}, {invited} are invited. Tick who has said yes."},
+      {"entries": "guests", "empty": "Who is invited?"}
+    ]
+  }
+}

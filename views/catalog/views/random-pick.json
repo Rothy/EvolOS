@@ -1,0 +1,27 @@
+{
+  "about": "Picks one name or option from a list by chance, like drawing lots or flipping a coin",
+  "words": ["random", "pick", "draw", "decide for me", "wheel", "coin", "Zufall", "auslosen", "Los", "Glücksrad", "Münze", "auswählen"],
+  "fill in": {
+    "title": "what is decided",
+    "options": "the names or options to pick from, such as Heads and Tails for a coin"
+  },
+  "view": {
+    "title": "Pick one",
+    "values": {
+      "picked": "",
+      "times": 0,
+      "take_out": false,
+      "options": [{"option": "Pizza"}, {"option": "Pasta"}, {"option": "Curry"}, {"option": "Salad"}]
+    },
+    "content": [
+      {"big": "{times == 0 ? '?' : picked}"},
+      {"row": [
+        {"button": "{times == 0 ? 'Pick one' : 'Pick again'}", "look": "main", "if": "count(options) > 0", "do": "picked = options[random(0, count(options) - 1)].option; times = times + 1; if (take_out) { options.remove(item.option == picked) }"},
+        {"note": "Picked {times} {times == 1 ? 'time' : 'times'}", "if": "times > 0"}
+      ]},
+      {"switch": "take_out", "label": "Take what was picked off the list"},
+      {"divider": true},
+      {"entries": "options", "empty": "Nothing is left to pick from."}
+    ]
+  }
+}

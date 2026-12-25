@@ -1,0 +1,33 @@
+{
+  "about": "Rolls one or more dice with any number of sides and adds them up",
+  "words": ["dice", "roll", "random number", "chance", "board game", "Würfel", "würfeln", "Zufallszahl", "Zufall", "Brettspiel", "Augenzahl"],
+  "fill in": {
+    "number_of_dice": "how many dice, 1 to 10",
+    "sides": "how many sides a die has, usually 6, or the largest random number"
+  },
+  "view": {
+    "title": "Dice",
+    "values": {
+      "number_of_dice": 2,
+      "sides": 6,
+      "rolls": 0,
+      "dice": [
+        {"n": 1, "shows": 0}, {"n": 2, "shows": 0}, {"n": 3, "shows": 0}, {"n": 4, "shows": 0}, {"n": 5, "shows": 0},
+        {"n": 6, "shows": 0}, {"n": 7, "shows": 0}, {"n": 8, "shows": 0}, {"n": 9, "shows": 0}, {"n": 10, "shows": 0}
+      ]
+    },
+    "computed": {"total": "sum(dice, item.shows, item.n <= number_of_dice)"},
+    "content": [
+      {"big": "{rolls == 0 ? '?' : total}"},
+      {"button": "Roll", "look": "main", "do": "dice.setAll({shows: random(1, sides)}); rolls = rolls + 1"},
+      {"list": "dice", "across": 5, "if": "item.n <= number_of_dice && number_of_dice > 1 && rolls > 0", "content": [
+        {"card": "{item.shows}", "content": []}
+      ]},
+      {"divider": true},
+      {"row": [
+        {"number": "number_of_dice", "label": "Dice", "min": 1, "max": 10, "do": "rolls = 0"},
+        {"number": "sides", "label": "Sides", "min": 2, "max": 1000000, "do": "rolls = 0"}
+      ]}
+    ]
+  }
+}

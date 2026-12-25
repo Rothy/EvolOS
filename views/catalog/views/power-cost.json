@@ -1,0 +1,31 @@
+{
+  "about": "What the electricity for a device costs per day, month and year, from its watts",
+  "words": ["electricity", "power", "watt", "kwh", "energy", "device", "consumption", "Strom", "Stromkosten", "Stromverbrauch", "Energie", "Gerät"],
+  "fill in": {
+    "watts": "the power of the device in watts",
+    "hours": "how many hours a day it runs",
+    "days": "on how many days a year it runs",
+    "price": "the price of one kWh, such as 0.35"
+  },
+  "view": {
+    "title": "Electricity cost",
+    "values": {"watts": 100, "hours": 4, "days": 365, "price": 0.35},
+    "computed": {"daily": "watts * hours / 1000", "yearly": "daily * days"},
+    "content": [
+      {"row": [
+        {"number": "watts", "label": "Power in watts", "min": 0, "step": 10},
+        {"number": "price", "label": "Price of 1 kWh", "min": 0, "step": 0.01}
+      ]},
+      {"row": [
+        {"number": "hours", "label": "Hours a day", "min": 0, "max": 24, "step": 0.5},
+        {"number": "days", "label": "Days a year", "min": 0, "max": 366}
+      ]},
+      {"big": "{fixed(yearly * price, 2)}"},
+      {"note": "a year"},
+      {"facts": {
+        "A month": "{fixed(yearly * price / 12, 2)}", "A day of use": "{fixed(daily * price, 2)}",
+        "Energy": "{round(yearly, 1) + 0} kWh a year"
+      }}
+    ]
+  }
+}

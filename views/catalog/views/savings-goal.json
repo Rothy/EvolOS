@@ -1,0 +1,26 @@
+{
+  "about": "How many months of saving it takes until a goal is reached, such as a holiday or a car",
+  "words": ["goal", "save up", "afford", "how long", "target", "holiday", "Sparziel", "sparen", "Ziel", "leisten", "Monat"],
+  "fill in": {
+    "title": "what the money is for",
+    "goal": "the money that is needed",
+    "have": "the money that is there already",
+    "monthly": "what is saved each month"
+  },
+  "view": {
+    "title": "Savings goal",
+    "values": {"goal": 1500, "have": 300, "monthly": 100},
+    "computed": {"left": "max(0, goal - have)", "months": "ceil(left / monthly)"},
+    "content": [
+      {"number": "goal", "label": "Goal", "min": 0, "step": 50},
+      {"row": [
+        {"number": "have", "label": "Saved already", "min": 0, "step": 10},
+        {"number": "monthly", "label": "Each month", "min": 0, "step": 10}
+      ]},
+      {"big": "{months} {months == 1 ? 'month' : 'months'}", "if": "left > 0 && monthly > 0"},
+      {"progress": "have", "max": "goal"},
+      {"facts": {"Still missing": "{fixed(left, 2)}", "Reached around": "{date(now + months * 2629800)}", "To reach it in a year": "{fixed(left / 12, 2)} each month"}, "if": "left > 0"},
+      {"alert": "The goal is reached.", "look": "good", "if": "left == 0"}
+    ]
+  }
+}

@@ -1,0 +1,60 @@
+{
+  "about": "A quiz where one types the answers, and wrong ones come again until they are right",
+  "words": ["quiz", "test", "question", "exam", "knowledge", "practice", "Frage", "Antwort", "Prüfung", "abfragen", "Wissen", "Rätsel"],
+  "fill in": {
+    "title": "what the quiz is about",
+    "cards": "short questions, each with an answer of one or two words or a number"
+  },
+  "view": {
+    "title": "Quiz",
+    "values": {
+      "at": 0,
+      "typed": "",
+      "result": "",
+      "right": 0,
+      "new_question": "",
+      "new_answer": "",
+      "cards": [
+        {"question": "What is the capital of Australia?", "answer": "Canberra", "again": false},
+        {"question": "How many legs does a spider have?", "answer": "8", "again": false},
+        {"question": "Which planet is the largest?", "answer": "Jupiter", "again": false},
+        {"question": "In which year did people first land on the Moon?", "answer": "1969", "again": false},
+        {"question": "What is the chemical symbol for gold?", "answer": "Au", "again": false},
+        {"question": "How many strings does a violin have?", "answer": "4", "again": false}
+      ]
+    },
+    "computed": {
+      "all": "count(cards)",
+      "first": "count(cards, !item.again)",
+      "over": "at >= all",
+      "is_right": "lower(trim(typed)) == lower(trim(cards[at].answer))"
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Quiz", "content": [
+          {"progress": "at", "max": "all", "if": "!over"},
+          {"note": "Question {at + 1} of {all}{cards[at].again ? ', once more' : ''}", "if": "!over"},
+          {"heading": "{cards[at].question}", "if": "!over"},
+          {"input": "typed", "label": "Your answer", "if": "!over && result == ''"},
+          {"button": "Check", "look": "main", "icon": "check", "if": "!over && result == ''", "do": "if (trim(typed) != '') { if (is_right) { result = 'right'; right = right + (cards[at].again ? 0 : 1) } else { result = 'wrong'; cards.push({question: cards[at].question, answer: cards[at].answer, again: true}) } }"},
+          {"alert": "Right: {cards[at].answer}", "look": "good", "if": "result == 'right'"},
+          {"alert": "Not {typed}. It is: {cards[at].answer}", "look": "error", "if": "result == 'wrong'"},
+          {"button": "Next", "look": "main", "icon": "right", "if": "result != ''", "do": "at = at + 1; typed = ''; result = ''"},
+          {"big": "{right} of {first}", "if": "over && all > 0"},
+          {"text": "right at the first try", "if": "over && all > 0"},
+          {"text": "Add the first question.", "if": "all == 0"},
+          {"button": "Start again", "look": "main", "if": "over && all > 0", "do": "cards.remove(item.again); at = 0; right = 0"}
+        ]},
+        {"tab": "Change questions", "content": [
+          {"row": [
+            {"input": "new_question", "label": "Question"},
+            {"input": "new_answer", "label": "Answer"},
+            {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(new_question) != '' && trim(new_answer) != '') { cards.remove(item.again); cards.push({question: new_question, answer: new_answer}); at = 0; right = 0; result = ''; typed = ''; new_question = ''; new_answer = '' }"}
+          ]},
+          {"table": "cards", "if": "!item.again", "columns": {"Question": "{item.question}", "Answer": "{item.answer}"}},
+          {"button": "Remove all questions", "look": "danger", "icon": "trash", "if": "all > 0", "do": "cards.clear(); at = 0; right = 0; result = ''; typed = ''"}
+        ]}
+      ]}
+    ]
+  }
+}

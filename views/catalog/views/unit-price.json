@@ -1,0 +1,32 @@
+{
+  "about": "Compares packs of different size by their price per kilogram, liter or piece and finds the cheapest",
+  "words": ["compare", "cheaper", "cheapest", "pack", "unit price", "supermarket", "Preisvergleich", "günstiger", "Grundpreis", "Packung", "Kilopreis", "vergleichen"],
+  "fill in": {
+    "unit": "what the amounts are in",
+    "packs": "the packs, each with a name, its price, and its amount in g, ml or pieces"
+  },
+  "view": {
+    "title": "Which pack is cheaper?",
+    "values": {
+      "unit": "g",
+      "packs": [{"name": "Small pack", "price": 2.49, "amount": 250}, {"name": "Large pack", "price": 6.99, "amount": 1000}]
+    },
+    "computed": {
+      "times": "unit == 'pieces' ? 1 : 1000",
+      "per": "unit == 'g' ? 'kg' : unit == 'ml' ? 'liter' : 'piece'",
+      "best": "min(packs, item.price / item.amount, item.amount > 0)"
+    },
+    "content": [
+      {"choice": "unit", "label": "Amounts in", "options": ["g", "ml", "pieces"]},
+      {"list": "packs", "if": "item.amount > 0 && item.price / item.amount == best", "content": [{"big": "{item.name}"}]},
+      {"note": "is the best price, {fixed(best * times, 2)} per {per}", "if": "count(packs, item.amount > 0) > 0"},
+      {"table": "packs", "columns": {
+        "Name": "{item.name}",
+        "Price": "{fixed(item.price / item.amount * times, 2)} per {per}",
+        "Compared": "{item.price / item.amount == best ? 'best price' : round((item.price / item.amount / best - 1) * 100) + ' % more'}"
+      }},
+      {"heading": "Packs"},
+      {"entries": "packs", "empty": "Add at least two packs."}
+    ]
+  }
+}

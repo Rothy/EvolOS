@@ -1,0 +1,44 @@
+{
+  "about": "Keeps the score of a game for players or teams, with an optional goal",
+  "words": ["score", "scoreboard", "point", "game night", "player", "Punkte", "Punktestand", "Spielstand", "Punktezähler", "Spieleabend", "Spieler"],
+  "fill in": {
+    "title": "the name of the game",
+    "players": "the names of the players or teams, with 0 points",
+    "step": "how many points one press gives",
+    "goal": "the points that win the game, 0 for none"
+  },
+  "view": {
+    "title": "Scoreboard",
+    "values": {
+      "step": 1,
+      "goal": 0,
+      "players": [{"name": "Player 1", "points": 0}, {"name": "Player 2", "points": 0}]
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Score", "content": [
+          {"list": "players", "if": "goal > 0 && item.points >= goal", "content": [
+            {"alert": "{item.name} has reached {goal} points.", "look": "good"}
+          ]},
+          {"list": "players", "across": 2, "empty": "Add the players first.", "content": [
+            {"card": "{item.name}", "content": [
+              {"big": "{item.points}"},
+              {"row": [
+                {"button": "{step}", "icon": "minus", "do": "item.points = item.points - step"},
+                {"button": "{step}", "look": "main", "icon": "plus", "do": "item.points = item.points + step"}
+              ]}
+            ]}
+          ]}
+        ]},
+        {"tab": "Players and rules", "content": [
+          {"row": [
+            {"number": "step", "label": "Points per press", "min": 1},
+            {"number": "goal", "label": "Points to win (0 is none)", "min": 0}
+          ]},
+          {"entries": "players"},
+          {"button": "New game", "look": "danger", "do": "players.setAll({points: 0})"}
+        ]}
+      ]}
+    ]
+  }
+}

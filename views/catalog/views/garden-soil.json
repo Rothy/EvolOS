@@ -1,0 +1,30 @@
+{
+  "about": "How many liters and bags of soil, mulch or gravel fill a garden bed or a planter",
+  "words": ["soil", "garden", "bed", "mulch", "planter", "gravel", "bag", "Erde", "Hochbeet", "Garten", "Blumenerde", "Beet", "Kies", "Blumenkasten"],
+  "fill in": {
+    "length": "the length of the bed in cm",
+    "width": "the width of the bed in cm",
+    "depth": "how deep it is filled, in cm",
+    "beds": "how many such beds",
+    "bag": "the liters in one bag"
+  },
+  "view": {
+    "title": "Soil for the garden",
+    "values": {"length": 200, "width": 100, "depth": 30, "beds": 1, "bag": 40},
+    "computed": {"liters": "length * width * depth / 1000 * beds"},
+    "content": [
+      {"row": [
+        {"number": "length", "label": "Length in cm", "min": 0, "step": 5},
+        {"number": "width", "label": "Width in cm", "min": 0, "step": 5},
+        {"number": "depth", "label": "Depth in cm", "min": 0}
+      ]},
+      {"row": [
+        {"number": "beds", "label": "Beds of this size", "min": 1},
+        {"number": "bag", "label": "Liters in a bag", "min": 0, "step": 5}
+      ]},
+      {"big": "{ceil(liters / bag)} {ceil(liters / bag) == 1 ? 'bag' : 'bags'}"},
+      {"facts": {"Liters": "{round(liters, 1) + 0}", "Cubic meters": "{liters / 1000}"}},
+      {"note": "Fresh soil settles, so a little more is good."}
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "about": "Price after a discount or sale in percent, and how much is saved",
+  "words": ["discount", "sale", "reduced", "price", "off", "save", "Rabatt", "Preis", "Schlussverkauf", "reduziert", "Nachlass"],
+  "fill in": {
+    "price": "the price before the discount",
+    "percent": "the discount in percent",
+    "extra": "a second discount in percent on the lowered price, 0 for none"
+  },
+  "view": {
+    "title": "Discount",
+    "values": {"price": 80, "percent": 20, "extra": 0},
+    "computed": {"pay": "price * (1 - percent / 100) * (1 - extra / 100)", "saved": "price - pay"},
+    "content": [
+      {"number": "price", "label": "Price", "min": 0},
+      {"row": [
+        {"number": "percent", "label": "Discount in percent", "min": 0, "max": 100},
+        {"number": "extra", "label": "Extra discount in percent", "min": 0, "max": 100}
+      ]},
+      {"big": "{fixed(pay, 2)}"},
+      {"note": "to pay"},
+      {"facts": {"You save": "{fixed(saved, 2)}", "In percent": "{saved / price * 100} %"}}
+    ]
+  }
+}

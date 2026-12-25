@@ -1,0 +1,35 @@
+{
+  "about": "A timetable for school with the lessons of Monday to Friday",
+  "words": ["timetable", "school", "lesson", "class schedule", "subject", "Stundenplan", "Schule", "Schulstunde", "Unterricht", "Fach"],
+  "fill in": {
+    "title": "whose timetable it is",
+    "lessons": "one row for each lesson with its number or time and the subject on each day, empty if there is none"
+  },
+  "view": {
+    "title": "Timetable",
+    "values": {
+      "lessons": [
+        {"lesson": "1", "monday": "Maths", "tuesday": "English", "wednesday": "Music", "thursday": "Maths", "friday": "Sport"},
+        {"lesson": "2", "monday": "Maths", "tuesday": "History", "wednesday": "English", "thursday": "Science", "friday": "Sport"},
+        {"lesson": "3", "monday": "English", "tuesday": "Science", "wednesday": "Maths", "thursday": "Art", "friday": "Maths"},
+        {"lesson": "4", "monday": "Geography", "tuesday": "Maths", "wednesday": "History", "thursday": "Art", "friday": "English"},
+        {"lesson": "5", "monday": "Science", "tuesday": "Sport", "wednesday": "Geography", "thursday": "English", "friday": ""}
+      ]
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Week", "content": [
+          {"table": "lessons", "empty": "Add the first lesson below.", "columns": {
+            "": "{item.lesson}",
+            "Monday": "{item.monday}",
+            "Tuesday": "{item.tuesday}",
+            "Wednesday": "{item.wednesday}",
+            "Thursday": "{item.thursday}",
+            "Friday": "{item.friday}"
+          }}
+        ]},
+        {"tab": "Change lessons", "content": [{"entries": "lessons"}]}
+      ]}
+    ]
+  }
+}

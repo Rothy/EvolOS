@@ -32,7 +32,7 @@ def main() -> None:
     clippy(KERNEL_TARGET, "--release", *packages(("boot",)))
     clippy(CELL_TARGET, "--release", *packages((*CELLS, "probe")))
     clippy(host, "--lib", "--tests", "--examples", *packages(HOST))
-    cargo("test", "--locked", "--target", host, "--lib", *packages(HOST))
+    cargo("test", "--locked", "--target", host, "--lib", "--test", "*", *packages(HOST))
     vendored = [part for name in VENDORED for part in ("--package", name)]
     cargo("test", "--locked", "--target", host, *vendored)
     if MODEL.exists():

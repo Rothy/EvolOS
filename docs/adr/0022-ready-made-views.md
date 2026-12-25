@@ -15,7 +15,10 @@ A strong model builds almost every view that somebody wishes for ([ADR 0020](002
 - **"None" is a good answer.** Then the chat says that nothing is ready for this wish, and the user decides: build it anyway, use a stronger model, or get an ordinary answer. A tool that is only similar would be worse.
 - **Strong models build freely.** They do not see the catalog. Fixed rules decide by the size of the model who chooses and who builds, and "Build it anyway" always works.
 - **The user sees what they got.** A view from the catalog says that it is ready-made.
-- **EvolOS brings a copy and fetches the newer one from GitHub,** at most once after each start and only for a wish. It fetches the whole catalog, so nobody learns what the wish was. Without a network the copy is enough.
+- **EvolOS brings a copy and fetches the newer one from GitHub,** only for a wish and once after each start. If that fails, the next wish tries again. It fetches the whole catalog, so nobody learns what the wish was. Without a network the copy is enough.
+- **An entry that turned out to be wrong can be withdrawn,** also from the copies on the sticks.
+- **The file on GitHub never changes its format.** A new format gets a new file next to it, so older versions of EvolOS keep theirs.
+- **What the user typed survives a change.** If a value does not fit into the limits of the view, EvolOS takes the nearest one that does and says so.
 - **Entries that this version cannot show are left out.** Everything from the internet goes through the same checks as a view that a model wrote.
 
 ## Relation to "no finished tools in disguise"

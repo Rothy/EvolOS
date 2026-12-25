@@ -59,9 +59,9 @@ fn main() {
         }
         println!("  {answer}  ({:.1} s)\n", began.elapsed().as_secs_f64());
         let choice = Choice::read(&answer).expect("a choice");
-        let chosen: Option<&Ready> = choice.view.as_deref().and_then(|id| catalog.get(id));
+        let chosen: Option<Ready> = choice.view.as_deref().and_then(|id| catalog.get(id));
         if let Some(ready) = chosen {
-            evolos_views::check(&ready.filled(&choice)).expect("a valid view");
+            evolos_views::check(&ready.filled(&choice).description).expect("a valid view");
         }
     }
 }

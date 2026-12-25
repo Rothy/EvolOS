@@ -15,15 +15,22 @@ permissions: {}
 concurrency: catalog
 
 jobs:
+  # Running it again publishes main as it is by then, never an older one.
   bundle:
+    if: github.repository == 'Rothy/EvolOS'
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: main
           persist-credentials: false
+      - id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - run: rustup toolchain install
       - name: Check every view
         run: cargo test --locked --lib --target x86_64-unknown-linux-gnu -p evolos-views -p evolos-catalog
@@ -49,7 +56,7 @@ jobs:
       - name: Replace the branch
         env:
           TOKEN: ${{ github.token }}
-          SOURCE: ${{ github.sha }}
+          SOURCE: ${{ needs.bundle.outputs.commit }}
         run: |
           git init --quiet --initial-branch=catalog
           git config user.name "github-actions[bot]"

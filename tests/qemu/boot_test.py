@@ -69,8 +69,15 @@ VIEW = [
     '{"button":"Next","look":"main",',
     '"do":"word = \'two\'"}]}',
 ]
-# The first question only takes the name, the second one the numbers too.
-READY_MADE = ['{"view":"tip","values":{', '"bill":90,"percent":0,', '"people":3', "}}"]
+# The first question only takes the name, the second one the values too.
+TASKS = ["Tent", "Boots", "Lamp", "Rope", "Maps", "Soap"]
+READY_MADE = [
+    '{"view":"checklist","values":{',
+    '"title":"Camping","tasks":[',
+    *(f'{{"task":"{task}"}},' for task in TASKS[:-1]),
+    f'{{"task":"{TASKS[-1]}"}}]',
+    "}}",
+]
 ENDLESS = ["Again", " and again,", " and on,"]
 
 # In the order of the panel. The manager does not show itself.
@@ -267,9 +274,9 @@ class Person:
             self.press("tab")
         self.guest.key("ret")
 
-    def open_card(self) -> None:
-        """Back from the text field: a new view, "Answer instead", "Open"."""
-        for _ in range(3):
+    def use_card(self, steps: int) -> None:
+        """Presses a button of the last card, counted back from the text field."""
+        for _ in range(steps):
             self.press("shift-tab")
         self.press("ret")
 
@@ -358,7 +365,7 @@ def make_view(guest: Guest, person: Person) -> None:
     person.ask("I need a flibber")
     person.wait("that nothing is ready", lambda now: now.answer_lines() > 0)
     assert not person.look().shows_view()
-    person.open_card()  # "Build it anyway"
+    person.use_card(4)  # "Build it anyway"
     person.wait("the view", Picture.shows_view)
     begin = person.look()
     # The focus is on its only button.
@@ -369,16 +376,16 @@ def make_view(guest: Guest, person: Person) -> None:
     guest.key("esc")
     person.wait("the chat", lambda now: not now.shows_view())
     person.look()
-    person.open_card()
+    person.use_card(3)  # "Open"
     person.wait("the view as it was", lambda now: now.big_line() == changed.big_line())
 
 
 def open_ready_made(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     person.finish_setup()
-    person.ask("Split a bill")
+    person.ask("I need a checklist")
     person.wait("the view", Picture.shows_view)
-    person.look()
+    assert person.look().answer_lines() >= len(TASKS)
 
 
 def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:

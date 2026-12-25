@@ -3,13 +3,16 @@
 use alloc::{string::String, vec, vec::Vec};
 use evolos_views::Ready;
 
-use crate::Catalog;
+use crate::{Catalog, Entry};
 
 /// A small model reads about as many without getting lost.
 const MOST: usize = 4;
 
 /// Views with a smaller part of the best score only have a word in common.
 const SHARE: f32 = 0.35;
+
+/// Different words of a wish that count.
+const MOST_WORDS: usize = 60;
 
 /// They say nothing about what somebody wants.
 const EMPTY_WORDS: &str = "a an and are as at be build by can create for from give have how i in is \
@@ -20,30 +23,30 @@ const EMPTY_WORDS: &str = "a an and are as at be build by can create for from gi
 
 impl Catalog {
     /// The best one comes first. Without a word in common there is none.
-    pub fn find(&self, wish: &str) -> Vec<&Ready> {
-        let keys: Vec<Keys> = self.all.iter().map(Keys::of).collect();
-        let mut scores = vec![0.0f32; keys.len()];
-        for word in words(wish) {
-            let likeness: Vec<f32> = keys.iter().map(|keys| keys.likeness(&word)).collect();
+    pub fn find(&self, wish: &str) -> Vec<Ready> {
+        let mut scores = vec![0.0f32; self.all.len()];
+        for word in words(wish).into_iter().take(MOST_WORDS) {
+            let likeness = self.all.iter().map(|one| one.keys.likeness(&word));
+            let likeness: Vec<f32> = likeness.collect();
             let count = likeness.iter().filter(|one| **one > 0.0).count();
-            let rarity = libm::log2f(1.0 + keys.len() as f32 / count.max(1) as f32);
+            let rarity = libm::log2f(1.0 + scores.len() as f32 / count.max(1) as f32);
             for (score, one) in scores.iter_mut().zip(likeness) {
                 *score += one * rarity;
             }
         }
         let best = scores.iter().copied().fold(0.0, f32::max);
-        let mut found: Vec<(f32, &Ready)> = scores
+        let mut found: Vec<(f32, &Entry)> = scores
             .into_iter()
             .zip(&self.all)
             .filter(|(score, _)| *score > 0.0 && *score >= best * SHARE)
             .collect();
         found.sort_by(|(one, _), (other, _)| other.total_cmp(one));
         let found = found.into_iter().take(MOST);
-        found.map(|(_, ready)| ready).collect()
+        found.filter_map(|(_, entry)| entry.ready()).collect()
     }
 }
 
-struct Keys {
+pub(crate) struct Keys {
     /// What people call the view.
     main: Vec<String>,
     /// What the sentence about it says.
@@ -51,7 +54,7 @@ struct Keys {
 }
 
 impl Keys {
-    fn of(ready: &Ready) -> Keys {
+    pub fn of(ready: &Ready) -> Keys {
         Keys {
             main: ready.words.iter().flat_map(|one| words(one)).collect(),
             about: words(&ready.about),
@@ -112,7 +115,7 @@ fn words(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::VERSION;
+    use crate::{Added, VERSION};
 
     fn catalog() -> Catalog {
         let entry = |id: &str, about: &str, words: &str| {
@@ -132,9 +135,8 @@ mod tests {
         ];
         let mut catalog = Catalog { all: Vec::new() };
         let views = views.join(",");
-        assert!(catalog.add(&alloc::format!(
-            r#"{{"version":{VERSION},"views":{{{views}}}}}"#
-        )));
+        let file = format!(r#"{{"version":{VERSION},"views":{{{views}}}}}"#);
+        assert_eq!(catalog.add(&file), Added::Yes);
         catalog
     }
 

@@ -11,11 +11,11 @@
     "title": "Wage",
     "values": {"pay": 18, "per": "Hour", "hours": 40, "days": 5},
     "computed": {
-      "week": "per == 'Hour' ? pay * hours : per == 'Month' ? pay * 12 / 52 : pay / 52",
+      "week": "per == 'Hour' ? pay * hours : per == 'Day' ? pay * days : per == 'Week' ? pay : per == 'Month' ? pay * 12 / 52 : pay / 52",
       "hour": "week / hours"
     },
     "content": [
-      {"choice": "per", "label": "The pay is for one", "options": ["Hour", "Month", "Year"]},
+      {"choice": "per", "label": "The pay is for one", "options": ["Hour", "Day", "Week", "Month", "Year"]},
       {"row": [
         {"number": "pay", "label": "Pay", "min": 0},
         {"number": "hours", "label": "Hours a week", "min": 0, "max": 168},

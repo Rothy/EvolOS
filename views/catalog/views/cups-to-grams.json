@@ -13,7 +13,7 @@
       "foods": [
         {"name": "Flour", "cup": 120}, {"name": "Whole wheat flour", "cup": 113}, {"name": "Sugar", "cup": 198},
         {"name": "Brown sugar", "cup": 213}, {"name": "Powdered sugar", "cup": 113}, {"name": "Butter", "cup": 226},
-        {"name": "Milk", "cup": 227}, {"name": "Water", "cup": 227}, {"name": "Oil", "cup": 198}, {"name": "Honey", "cup": 336},
+        {"name": "Milk", "cup": 244}, {"name": "Water", "cup": 237}, {"name": "Oil", "cup": 218}, {"name": "Honey", "cup": 336},
         {"name": "Oats", "cup": 89}, {"name": "Cocoa", "cup": 84}, {"name": "Rice", "cup": 198}, {"name": "Starch", "cup": 112}
       ]
     },

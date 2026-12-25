@@ -20,8 +20,10 @@ use evolos_elements::{
 };
 use evolos_made::{Made, Screen};
 use evolos_protocol::{End, Key, ModelRequest, keys, parts};
-use evolos_setup::{Section, keyboard};
-use evolos_views::{Begun, Choice, Offers, about_open_view, begun, check, offers::OPEN, tidy};
+use evolos_setup::keyboard;
+use evolos_views::{
+    Begun, Choice, Filled, Offers, about_open_view, begin_with, begun, check, offers::OPEN, tidy,
+};
 
 use crate::{
     app::{Action, App, Author, Message, View},
@@ -58,6 +60,8 @@ pub(crate) struct Built {
     entry: Option<String>,
     /// The entries that the model could choose from.
     offered: Vec<String>,
+    /// What the model wished for and the entry does not allow.
+    adjusted: Vec<String>,
     /// The model must not choose.
     is_free: bool,
     /// The user wants an answer as soon as the model stopped.
@@ -91,6 +95,7 @@ impl Built {
             was_open: false,
             entry: None,
             offered: Vec::new(),
+            adjusted: Vec::new(),
             is_free: false,
             answers_instead: false,
         }
@@ -115,6 +120,9 @@ impl App {
     pub(crate) fn ask_view(&mut self, wish: String, of: Option<usize>, is_free: bool) {
         let chat = self.chat;
         self.ask_model(ModelRequest::View { chat });
+        if let Some(of) = of {
+            self.keep_values(of);
+        }
         let offers = if is_free {
             None
         } else {
@@ -142,13 +150,28 @@ impl App {
         }
     }
 
+    /// The next version of a ready-made view begins with what the user did.
+    fn keep_values(&mut self, message: usize) {
+        let open = self.open.iter().find(|open| open.message == message);
+        let (Some(open), Some(answer)) = (open, self.messages.get_mut(message)) else {
+            return;
+        };
+        if answer
+            .view
+            .as_ref()
+            .is_some_and(|view| view.entry.is_some())
+        {
+            answer.text = begin_with(&answer.text, &open.screen.values());
+        }
+    }
+
     /// What a small model may choose from, unless the wish is for a view that
     /// was built.
     fn offers(&mut self, wish: &str, of: Option<usize>) -> Option<Offers> {
         let views = if let Some(of) = of {
             let open = self.messages.get(of)?;
             let entry = open.view.as_ref()?.entry.as_deref()?;
-            let ready = self.shelf.catalog().get(entry)?.clone();
+            let ready = self.shelf.catalog().get(entry)?;
             let mut offer = ready.with(&open.text).offer();
             offer.id = OPEN.into();
             vec![offer]
@@ -173,7 +196,8 @@ impl App {
         let Some((index, _, view)) = self.last_view() else {
             return;
         };
-        if index == 0 || view.state != State::Missing || view.of.is_some() {
+        let is_waiting = view.state == State::Missing && view.of.is_none() && !view.is_free;
+        if index == 0 || !is_waiting {
             return;
         }
         let offered = view.offered.clone();
@@ -184,9 +208,9 @@ impl App {
         }
     }
 
-    /// The description of the ready-made view that the model chose for the
-    /// last message, and its entry.
-    fn chosen(&mut self, choice: &Choice) -> Option<(String, String)> {
+    /// The ready-made view that the model chose for the last message, and its
+    /// entry.
+    fn chosen(&mut self, choice: &Choice) -> Option<(Filled, String)> {
         let id = choice.view.as_deref()?;
         if id != OPEN {
             let ready = self.shelf.catalog().get(id)?;
@@ -202,7 +226,7 @@ impl App {
             })?,
         };
         let entry = open.view.as_ref()?.entry.clone()?;
-        let ready = self.shelf.catalog().get(&entry)?.clone();
+        let ready = self.shelf.catalog().get(&entry)?;
         Some((ready.with(&open.text).filled(choice), entry))
     }
 
@@ -217,8 +241,9 @@ impl App {
         let Some(view) = &mut answer.view else {
             return;
         };
-        if let Some((description, entry)) = chosen {
-            answer.text = description;
+        if let Some((filled, entry)) = chosen {
+            answer.text = filled.description;
+            view.adjusted = filled.adjusted;
             view.entry = Some(entry);
         } else if let Some(Choice { view: id, .. }) = choice {
             view.state = match id {
@@ -527,7 +552,7 @@ impl App {
             State::Missing => {
                 let can_build = self.can_build_anyway(index);
                 let build = can_build.then_some((Action::BuildAnyway, "Build it anyway"));
-                let models = (Action::Open(Section::Model), "Models");
+                let models = (Action::OpenModels, "Models");
                 let models = can_build.then_some(models);
                 Card {
                     title: "No ready-made view".into(),
@@ -697,7 +722,12 @@ impl App {
                 let button = Some((Action::OpenView(index), "Open"));
                 Some(("The new view is ready.".into(), MUTED, button))
             }
-            None => None,
+            None => {
+                let view = self.messages.get(message)?.view.as_ref()?;
+                let adjusted = view.adjusted.join(", ");
+                let text = format!("Adjusted to what this view allows: {adjusted}.");
+                (!adjusted.is_empty()).then_some((text, MUTED, None))
+            }
         }
     }
 }

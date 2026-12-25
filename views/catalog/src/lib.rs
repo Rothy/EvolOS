@@ -3,6 +3,8 @@
 
 extern crate alloc;
 
+#[cfg(test)]
+mod results;
 mod search;
 
 use alloc::{boxed::Box, collections::BTreeMap, string::String, vec::Vec};
@@ -13,11 +15,19 @@ use evolos_views::{
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
+use search::Keys;
+
 /// Raise it when older versions of EvolOS could not read the file any more.
 pub const VERSION: u32 = 1;
 
 /// Bytes of a newer catalog from the internet.
-pub const LONGEST: usize = 2 << 20;
+pub const LONGEST: usize = 1 << 20;
+
+/// More would make the search slow.
+const MOST: usize = 2000;
+
+/// An entry with this instead of a view was withdrawn.
+const WITHDRAWN: &str = "null";
 
 const BUILT_IN: &str = include_str!(concat!(env!("OUT_DIR"), "/views.json"));
 
@@ -27,8 +37,30 @@ struct File {
     views: BTreeMap<String, Box<RawValue>>,
 }
 
+struct Entry {
+    id: String,
+    /// It is a fraction of the size of what is read out of it.
+    text: Box<str>,
+    keys: Keys,
+}
+
+impl Entry {
+    fn ready(&self) -> Option<Ready> {
+        Ready::read(&self.id, &self.text).ok()
+    }
+}
+
 pub struct Catalog {
-    all: Vec<Ready>,
+    all: Vec<Entry>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Added {
+    Yes,
+    /// It is a catalog for other versions of EvolOS.
+    OtherVersion,
+    /// It is no catalog.
+    No,
 }
 
 impl Catalog {
@@ -39,32 +71,40 @@ impl Catalog {
         catalog
     }
 
-    /// Adds newer and changed views. Leaves out those that this version of
-    /// EvolOS cannot show. Returns false if this is no catalog.
-    pub fn add(&mut self, text: &str) -> bool {
+    /// Adds newer and changed views and removes withdrawn ones. Leaves out
+    /// those that this version of EvolOS cannot show.
+    pub fn add(&mut self, text: &str) -> Added {
         let Ok(file) = serde_json::from_str::<File>(text) else {
-            return false;
+            return Added::No;
         };
         if file.version != VERSION {
-            return false;
+            return Added::OtherVersion;
         }
         for (id, text) in file.views {
-            if !is_id(&id) {
+            let text = text.get();
+            let old = self.all.iter().position(|old| old.id == id);
+            if text == WITHDRAWN {
+                old.map(|old| self.all.remove(old));
                 continue;
             }
-            let Ok(new) = Ready::read(&id, text.get()) else {
+            if !is_id(&id) || (old.is_none() && self.all.len() == MOST) {
+                continue;
+            }
+            let Ok(ready) = Ready::read(&id, text) else {
                 continue;
             };
-            match self.all.iter_mut().find(|old| old.id == id) {
-                Some(old) => *old = new,
+            let (text, keys) = (text.into(), Keys::of(&ready));
+            let new = Entry { id, text, keys };
+            match old {
+                Some(old) => self.all[old] = new,
                 None => self.all.push(new),
             }
         }
-        true
+        Added::Yes
     }
 
-    pub fn get(&self, id: &str) -> Option<&Ready> {
-        self.all.iter().find(|one| one.id == id)
+    pub fn get(&self, id: &str) -> Option<Ready> {
+        self.all.iter().find(|one| one.id == id)?.ready()
     }
 }
 
@@ -104,12 +144,16 @@ mod tests {
             ("none", &*new),
             ("open", &*new),
             ("Not An Id", &*new),
+            ("vat", WITHDRAWN),
+            ("never-there", WITHDRAWN),
         ];
-        assert!(catalog.add(&file(VERSION, &views)));
-        assert_eq!(catalog.all.len(), before + 1);
+        assert_eq!(catalog.add(&file(VERSION, &views)), Added::Yes);
+        assert_eq!(catalog.all.len(), before);
+        assert!(catalog.get("vat").is_none());
         assert_eq!(catalog.get("sheep").unwrap().about, "Counts sheep");
         assert_eq!(catalog.get("tip").unwrap().about, "Counts people");
-        assert!(catalog.add(&file(VERSION, &[("tip", "7")])));
+        let broken = file(VERSION, &[("tip", "7")]);
+        assert_eq!(catalog.add(&broken), Added::Yes);
         assert_eq!(catalog.get("tip").unwrap().about, "Counts people");
     }
 
@@ -119,17 +163,32 @@ mod tests {
         let before = catalog.all.len();
         let new = entry("Counts sheep", "sheep", "1");
         let newer = file(VERSION + 1, &[("sheep", &new)]);
-        for text in [
-            "",
-            "404: Not Found",
-            "[]",
-            r#"{"version":1}"#,
-            &newer,
-            &newer[..60],
-        ] {
-            assert!(!catalog.add(text), "{text}");
+        for text in ["", "404: Not Found", "[]", r#"{"version":1}"#, &newer[..60]] {
+            assert_eq!(catalog.add(text), Added::No, "{text}");
         }
+        assert_eq!(catalog.add(&newer), Added::OtherVersion);
         assert_eq!(catalog.all.len(), before);
+    }
+
+    #[test]
+    fn a_huge_catalog_is_cut_and_stays_fast() {
+        let new = entry("Counts sheep", "sheep", "1");
+        let ids: Vec<String> = (0..MOST as u32 + 500)
+            .map(|number| {
+                let digits = format!("{number:04}");
+                let letters = digits.bytes().map(|digit| char::from(digit - b'0' + b'a'));
+                letters.collect()
+            })
+            .collect();
+        let views: Vec<(&str, &str)> = ids.iter().map(|id| (&**id, &*new)).collect();
+        let mut catalog = Catalog::built_in();
+        assert_eq!(catalog.add(&file(VERSION, &views)), Added::Yes);
+        assert_eq!(catalog.all.len(), MOST);
+        let long = "sheep and much more of it ".repeat(80);
+        assert!(catalog.find(&long).len() < 10);
+        let changed = entry("Counts people", "tip", "2");
+        catalog.add(&file(VERSION, &[("tip", &changed)]));
+        assert_eq!(catalog.get("tip").unwrap().about, "Counts people");
     }
 
     #[test]
@@ -158,6 +217,9 @@ mod tests {
         let file: File = serde_json::from_str(BUILT_IN).unwrap();
         for (id, text) in file.views {
             assert!(is_id(&id), "{id}");
+            if text.get() == WITHDRAWN {
+                continue;
+            }
             let ready = Ready::read(&id, text.get())
                 .unwrap_or_else(|problem| panic!("views/catalog/views/{id}.json: {problem}"));
             for wish in [ready.words.join(" "), ready.about] {

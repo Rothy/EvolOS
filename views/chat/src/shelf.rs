@@ -2,10 +2,11 @@
 //! ones from the internet.
 
 use alloc::{string::String, vec::Vec};
-use evolos_catalog::{Catalog, LONGEST};
+use evolos_catalog::{Added, Catalog, LONGEST};
 use evolos_protocol::{FetchEvent, FetchRequest};
 
-/// Built out of `views/catalog/views` after every change there.
+/// Built out of `views/catalog/views` after every change there. A catalog with
+/// another `VERSION` gets another name, so older versions of EvolOS keep this.
 const NEWEST: &str = "https://raw.githubusercontent.com/Rothy/EvolOS/catalog/views.json";
 /// Setup fetches over the same connection and counts from one.
 const IDS: u32 = 1 << 31;
@@ -87,11 +88,12 @@ impl Shelf {
                     .take()
                     .and_then(|it| String::from_utf8(it).ok());
                 self.catalog();
-                self.is_newest = match (&mut self.catalog, text) {
+                let added = match (&mut self.catalog, text) {
                     (Some(catalog), Some(text)) => catalog.add(&text),
-                    _ => false,
+                    _ => Added::No,
                 };
-                return (self.is_newest, None);
+                self.is_newest = added != Added::No;
+                return (added == Added::Yes, None);
             }
         }
         (false, None)
@@ -108,7 +110,7 @@ mod tests {
     use crate::wish::tests::{online, time};
     use evolos_elements::paint::Shape;
     use evolos_protocol::{End, FetchProblem, ModelEvent, ModelRequest, keys};
-    use evolos_setup::{Effect as Request, Section};
+    use evolos_setup::Effect as Request;
     use evolos_views::Offers;
     use std::{vec, vec::Vec};
 
@@ -232,7 +234,8 @@ mod tests {
         let mut app = started();
         send(&mut app, "i need a flibber");
         answer(&mut app, NONE);
-        assert!(is_shown(&mut app, Action::Open(Section::Model)));
+        assert!(is_shown(&mut app, Action::OpenModels));
+        press(&mut app, keys::TAB);
         asked(&mut app);
         click(&mut app, Action::BuildAnyway);
         let (offers, others) = asked(&mut app);
@@ -298,6 +301,74 @@ mod tests {
         app.fetched(FetchEvent::Done { id });
         assert!(asked(&mut app).1.is_empty());
         assert!(shows(&mut app, "There is no ready-made view for this yet."));
+    }
+
+    #[test]
+    fn a_newer_view_waits_until_the_model_chose() {
+        let mut app = started();
+        app.setup.network = Some(online());
+        app.fetcher_connected();
+        send(&mut app, "i need a flibber");
+        asked(&mut app);
+        let id = app.shelf.id();
+        let data = NEWER.into();
+        app.fetched(FetchEvent::Data { id, data });
+        app.fetched(FetchEvent::Done { id });
+        assert!(asked(&mut app).0.is_none(), "the model still chooses");
+        answer(&mut app, NONE);
+        let (offers, _) = asked(&mut app);
+        assert_eq!(ids(offers), ["flibber"]);
+        answer(&mut app, NONE);
+        assert!(asked(&mut app).0.is_none(), "nothing else is new");
+        assert_eq!(app.messages.len(), 2);
+    }
+
+    #[test]
+    fn a_catalog_for_other_versions_is_fetched_once() {
+        let mut app = started();
+        app.setup.network = Some(online());
+        app.fetcher_connected();
+        send(&mut app, "i need a flibber");
+        fetches(&mut app);
+        let id = app.shelf.id();
+        let data = NEWER.replace("\"version\":1", "\"version\":2").into();
+        app.fetched(FetchEvent::Data { id, data });
+        app.fetched(FetchEvent::Done { id });
+        answer(&mut app, NONE);
+        send(&mut app, "i need a flibber");
+        assert_eq!(fetches(&mut app), []);
+    }
+
+    #[test]
+    fn a_change_keeps_what_the_user_did() {
+        let mut app = started();
+        send(&mut app, "i need a tip splitter");
+        answer(&mut app, TIP);
+        assert!(shows(&mut app, "33.00 each"));
+        // The view opens with the focus on its first field, the bill.
+        press(&mut app, keys::BACKSPACE);
+        press(&mut app, keys::BACKSPACE);
+        write(&mut app, "60");
+        assert!(shows(&mut app, "22.00 each"));
+        asked(&mut app);
+        click(&mut app, Action::WriteChange);
+        send(&mut app, "one person less");
+        let (offers, _) = asked(&mut app);
+        assert!(offers.unwrap().question().contains("now 60"));
+        answer(&mut app, r#"{"view":"open","values":{"people":2}}"#);
+        assert!(app.view == View::Made(3) && shows(&mut app, "33.00 each"));
+        assert!(!shows(&mut app, "Adjusted"));
+    }
+
+    #[test]
+    fn the_user_hears_of_values_that_do_not_fit() {
+        let mut app = started();
+        send(&mut app, "i need a tip splitter");
+        answer(
+            &mut app,
+            r#"{"view":"tip","values":{"bill":90,"percent":400}}"#,
+        );
+        assert!(shows(&mut app, "Adjusted to what this view allows: "));
     }
 
     #[test]

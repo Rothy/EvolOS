@@ -17,6 +17,8 @@ use alloc::{
 
 use crate::{
     check::{check, read},
+    description::{Single, Start, Value},
+    format,
     json::Json,
     offers::{Cell, Choice, Column, Field, Offer, Takes, most},
 };
@@ -33,9 +35,29 @@ pub struct Ready {
 
 const TITLE: &str = "title";
 
+/// Bytes and counts in one entry.
+mod longest {
+    pub const ENTRY: usize = 32 << 10;
+    pub const ABOUT: usize = 200;
+    pub const WORDS: usize = 40;
+    pub const WORD: usize = 40;
+    pub const FIELDS: usize = 12;
+}
+
+/// A description with what a model filled in.
+#[derive(Clone, Debug)]
+pub struct Filled {
+    pub description: String,
+    /// What was outside of the limits of the view and is at their end now.
+    pub adjusted: Vec<String>,
+}
+
 impl Ready {
     /// Reads an entry of the catalog. Says why it cannot be used.
     pub fn read(id: &str, text: &str) -> Result<Ready, String> {
+        if text.len() > longest::ENTRY {
+            return Err("the entry is too long".into());
+        }
         let json: Json = serde_json::from_str(text).map_err(|error| error.to_string())?;
         let Json::Object(parts) = json else {
             return Err("an entry has to be one JSON object".into());
@@ -65,6 +87,17 @@ impl Ready {
         check(&ready.description()).map_err(|refused| refused.model)?;
         if ready.about.is_empty() || ready.words.is_empty() {
             return Err("it needs \"about\" and \"words\"".into());
+        }
+        let is_long = |text: &String| text.len() > longest::WORD;
+        if ready.about.len() > longest::ABOUT
+            || ready.words.len() > longest::WORDS
+            || ready.words.iter().any(is_long)
+        {
+            return Err("\"about\" or \"words\" are too long".into());
+        }
+        let is_long = |(_, about): &(String, String)| about.len() > longest::ABOUT;
+        if ready.fields.len() > longest::FIELDS || ready.fields.iter().any(is_long) {
+            return Err("\"fill in\" is too long".into());
         }
         if ready.offer().fields.len() < ready.fields.len() {
             return Err("\"fill in\" names something that is not in \"values\"".into());
@@ -101,14 +134,19 @@ impl Ready {
         }
     }
 
-    /// The description with what the model filled in. What does not fit stays
-    /// as it is.
-    pub fn filled(&self, choice: &Choice) -> String {
+    /// What does not fit stays as it is.
+    pub fn filled(&self, choice: &Choice) -> Filled {
         let mut view = self.view.clone();
+        let mut adjusted = Vec::new();
         for (name, new) in &choice.values {
-            let Some(takes) = self.takes(name).filter(|_| self.may_fill(name)) else {
+            let field = self.fields.iter().find(|(field, _)| field == name);
+            let (Some((_, about)), Some(takes)) = (field, self.takes(name)) else {
                 continue;
             };
+            // Small models like to repeat the question as the answer.
+            if matches!(new, Json::Text(text) if text.trim().eq_ignore_ascii_case(about)) {
+                continue;
+            }
             let place = match name.as_str() {
                 TITLE => view.get_mut(TITLE),
                 _ => view
@@ -116,21 +154,26 @@ impl Ready {
                     .and_then(|values| values.get_mut(name)),
             };
             if let Some(place) = place
-                && let Some(new) = takes.accept(new, place)
+                && let Some(accepted) = takes.accept(new, place)
             {
-                *place = new;
+                if matches!(new, Json::Number(_)) && accepted != *new {
+                    adjusted.push(about.clone());
+                }
+                *place = accepted;
             }
         }
-        let text = serde_json::to_string(&view).unwrap_or_default();
-        if check(&text).is_ok() {
-            text
+        let description = serde_json::to_string(&view).unwrap_or_default();
+        if check(&description).is_ok() {
+            Filled {
+                description,
+                adjusted,
+            }
         } else {
-            self.description()
+            Filled {
+                description: self.description(),
+                adjusted: Vec::new(),
+            }
         }
-    }
-
-    fn may_fill(&self, name: &str) -> bool {
-        self.fields.iter().any(|(field, _)| field == name)
     }
 
     fn takes(&self, name: &str) -> Option<Takes> {
@@ -176,6 +219,58 @@ impl Ready {
             Json::Array(rows) => rows_of(rows)?,
             _ => return None,
         })
+    }
+}
+
+/// The description of a view that begins with these values.
+pub fn begin_with(description: &str, values: &[Value]) -> String {
+    let Ok(mut view) = read(description) else {
+        return description.to_owned();
+    };
+    for value in values {
+        let place = view
+            .get_mut("values")
+            .and_then(|it| it.get_mut(&value.name));
+        if let Some(place) = place {
+            *place = start(&value.start);
+        }
+    }
+    let text = serde_json::to_string(&view).unwrap_or_default();
+    if check(&text).is_ok() {
+        text
+    } else {
+        description.to_owned()
+    }
+}
+
+fn start(start: &Start) -> Json {
+    let list = match start {
+        Start::Single(single) => return json_of(single),
+        Start::List(list) => list,
+    };
+    let row = |cells: &mut dyn Iterator<Item = Json>| {
+        let names = list.fields.iter().map(|field| field.name.clone());
+        Json::Object(names.zip(cells).collect())
+    };
+    let rows = list.rows.iter().take(format::most::START_ROWS);
+    let mut rows: Vec<Json> = rows.map(|one| row(&mut one.iter().map(json_of))).collect();
+    if rows.is_empty() {
+        let blank = list.fields.iter().map(|field| match field.blank {
+            Single::Number(_) => Json::Number(0.0),
+            Single::Text(_) => Json::Text(String::new()),
+            Single::Flag(_) => Json::Flag(false),
+        });
+        rows.push(row(&mut blank.into_iter()));
+    }
+    Json::Array(rows)
+}
+
+fn json_of(single: &Single) -> Json {
+    match single {
+        Single::Number(number) if number.is_finite() => Json::Number(*number),
+        Single::Number(_) => Json::Number(0.0),
+        Single::Text(text) => Json::Text(text.clone()),
+        Single::Flag(flag) => Json::Flag(*flag),
     }
 }
 

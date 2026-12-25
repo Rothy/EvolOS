@@ -65,6 +65,9 @@ pub enum Action {
     EndCell(usize),
     /// Opens Setup.
     Open(Section),
+    /// The same from a card. The focus knows a button by its action, and the
+    /// header has one for the models already.
+    OpenModels,
     CheckNetwork,
     /// Shows what happens when this program crashes.
     Crash,
@@ -597,6 +600,7 @@ impl App {
                         self.answer_instead();
                     } else {
                         self.open_new_view();
+                        self.choose_again();
                     }
                 }
             }
@@ -919,6 +923,7 @@ impl App {
             }
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
+            Action::OpenModels => self.open(Section::Model),
             Action::CheckNetwork => {
                 self.setup.check_network();
                 self.open(Section::Network);
@@ -1134,6 +1139,10 @@ pub(crate) mod tests {
             ..Key::default()
         }));
         app.view();
+        for (at, stop) in app.stops.iter().enumerate() {
+            let is_twice = app.stops[..at].iter().any(|one| one.action == stop.action);
+            assert!(!is_twice, "the focus gets lost at {:?}", stop.action);
+        }
     }
 
     pub fn write(app: &mut App, text: &str) {
@@ -1143,6 +1152,8 @@ pub(crate) mod tests {
                 match letter {
                     ' ' => keys::SPACE,
                     '\n' => keys::ENTER,
+                    '0' => keys::A + 35,
+                    '1'..='9' => keys::A + 26 + (letter as u8 - b'1'),
                     letter => keys::A + (letter as u8 - b'a'),
                 },
             );

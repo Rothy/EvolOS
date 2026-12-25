@@ -291,7 +291,7 @@ impl App {
         let mut title = "Nothing you write leaves this PC";
         let replacement = self.replacement();
         let restart = (Action::Run(Call::Restart), "Restart now");
-        let choose = (Action::Open(Section::Model), "Choose a model");
+        let choose = (Action::OpenModels, "Choose a model");
         let first = replacement.as_ref().map_or(choose, |_| restart);
         let text = if let Some(RemoteModel { server, name }) = &self.setup.models.writer {
             title = "Nothing you write leaves your network";

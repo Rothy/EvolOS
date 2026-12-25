@@ -1,5 +1,9 @@
 use super::*;
-use crate::{Form, Ready, Rules, check, tests::Random};
+use crate::{
+    Form, Ready, Rules, begin_with, check,
+    description::{Single, Start, Value},
+    tests::Random,
+};
 
 const LIST: &str = r#"{
     "about": "Keeps a list",
@@ -153,7 +157,7 @@ fn every_way_through_a_form_ends_in_a_valid_view() {
             } else {
                 ready("tip", TIP)
             };
-            check(&ready.filled(&choice)).unwrap();
+            check(&ready.filled(&choice).description).unwrap();
         }
     }
 }
@@ -218,6 +222,7 @@ fn a_question_and_its_schema_name_everything() {
 fn filled(values: &str) -> Vec<(String, Json)> {
     let text = format!(r#"{{"view":"list","values":{{{values}}}}}"#);
     let view = ready("list", LIST).filled(&Choice::read(&text).unwrap());
+    let view = view.description;
     let Ok(Json::Object(parts)) = serde_json::from_str(&view) else {
         panic!("{view}");
     };
@@ -267,10 +272,73 @@ fn only_what_fits_is_filled_in() {
 }
 
 #[test]
+fn what_had_to_be_adjusted_is_told() {
+    let list = ready("list", LIST);
+    for (values, expected) in [
+        (r#""goal":7"#, vec![]),
+        (r#""goal":null"#, vec![]),
+        (r#""goal":100"#, vec!["how many".to_string()]),
+    ] {
+        let text = format!(r#"{{"view":"list","values":{{{values}}}}}"#);
+        let filled = list.filled(&Choice::read(&text).unwrap());
+        assert_eq!(filled.adjusted, expected, "{values}");
+    }
+}
+
+#[test]
+fn a_repeated_question_is_no_answer() {
+    let values = r#""title":" The name of the list ""#;
+    assert_eq!(value(values, "title"), "\"List\"");
+}
+
+#[test]
+fn a_view_begins_with_other_values() {
+    let list = ready("list", LIST).description();
+    let set = |values: &mut Vec<Value>, name: &str, start: Start| {
+        values
+            .iter_mut()
+            .find(|one| one.name == name)
+            .unwrap()
+            .start = start;
+    };
+    let mut values = check(&list).unwrap().values;
+    set(&mut values, "goal", Start::Single(Single::Number(8.0)));
+    set(
+        &mut values,
+        "note",
+        Start::Single(Single::Text("\"{x}\"".into())),
+    );
+    let Start::List(mut rows) = values.last().unwrap().start.clone() else {
+        panic!("{values:?}");
+    };
+    rows.rows = vec![vec![
+        Single::Text("Milk".into()),
+        Single::Number(2.0),
+        Single::Flag(true),
+    ]];
+    set(&mut values, "rows", Start::List(rows.clone()));
+    let begun = |values: &[Value]| check(&begin_with(&list, values)).unwrap().values;
+    assert_eq!(begun(&values), values);
+
+    let gone = Value {
+        name: "gone".into(),
+        start: Start::Single(Single::Number(1.0)),
+    };
+    assert_eq!(begun(&[gone]), begun(&[]));
+    rows.rows = Vec::new();
+    set(&mut values, "rows", Start::List(rows));
+    set(&mut values, "goal", Start::Single(Single::Number(f64::NAN)));
+    let mut expected = values.clone();
+    set(&mut expected, "goal", Start::Single(Single::Number(0.0)));
+    assert_eq!(begun(&values), expected);
+    assert_eq!(begin_with("no view", &values), "no view");
+}
+
+#[test]
 fn an_open_view_offers_its_present_values() {
     let list = ready("list", LIST);
     let choice = Choice::read(FULL).unwrap();
-    let open = list.clone().with(&list.filled(&choice));
+    let open = list.clone().with(&list.filled(&choice).description);
     let offer = open.offer();
     let Takes::Text { now } = &offer.fields[0].takes else {
         panic!("{offer:?}");
@@ -281,7 +349,7 @@ fn an_open_view_offers_its_present_values() {
     };
     assert_eq!(now.len(), 2);
     let same = Choice::read(r#"{"view":"list","values":{}}"#).unwrap();
-    assert_eq!(open.filled(&same), open.description());
+    assert_eq!(open.filled(&same).description, open.description());
 }
 
 #[test]
@@ -326,6 +394,10 @@ fn an_entry_says_why_it_cannot_be_used() {
     assert!(without(r#""about""#, r#""more""#).contains("the parts are"));
     without("{bill}", "{gone}");
     without("}", "");
+    assert!(without("Splits a bill", &"a".repeat(300)).contains("too long"));
+    assert!(without(r#""tip""#, &format!(r#""{}""#, "a".repeat(50))).contains("too long"));
+    assert!(without(r#""tip""#, &vec![r#""tip""#; 50].join(",")).contains("too long"));
+    assert!(without("Splits a bill", &"a".repeat(40 << 10)).contains("too long"));
     Ready::read("tip", "[]").unwrap_err();
 }
 
@@ -338,7 +410,7 @@ fn a_question_can_be_asked_in_two_steps() {
         assert!(name.about.starts_with(&view.about) && name.about.contains(&view.words));
         assert!(name.fields.is_empty());
         let only = offers.only(&view.id).unwrap();
-        assert_eq!(only.views, [view.clone()]);
+        assert_eq!(only.views, std::slice::from_ref(view));
         assert_eq!(only.today, offers.today);
     }
     assert_eq!(offers.only("gone"), None);

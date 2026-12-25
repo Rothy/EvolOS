@@ -12,8 +12,8 @@
     "computed": {"tip": "bill * percent / 100", "total": "bill + tip"},
     "content": [
       {"number": "bill", "label": "Bill", "min": 0},
-      {"slider": "percent", "label": "Tip in percent", "min": 0, "max": 30},
-      {"counter": "people", "label": "People", "min": 1, "max": 50},
+      {"slider": "percent", "label": "Tip in percent", "min": 0, "max": 100},
+      {"counter": "people", "label": "People", "min": 1, "max": 1000},
       {"big": "{fixed(total / people, 2)} each"},
       {"facts": {"Tip": "{fixed(tip, 2)}", "Total": "{fixed(total, 2)}"}}
     ]

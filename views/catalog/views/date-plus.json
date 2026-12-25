@@ -21,7 +21,7 @@
       "year": "days('{guess + 1}-01-01') <= start ? guess + 1 : guess",
       "month": "count(months, days('{year}-{item.n}-01') <= start)",
       "day": "start - days('{year}-{month}-01') + 1",
-      "all_months": "year * 12 + month - 1 + round(amount) * (unit == 'Years' ? 12 : 1)",
+      "all_months": "year * 12 + month - 1 + round(amount * (unit == 'Years' ? 12 : 1))",
       "first": "days('{floor(all_months / 12)}-{all_months % 12 + 1}-01')",
       "after": "days('{floor((all_months + 1) / 12)}-{(all_months + 1) % 12 + 1}-01')",
       "result": "unit == 'Days' ? start + amount : unit == 'Weeks' ? start + amount * 7 : min(first + day, after) - 1",

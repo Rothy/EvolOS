@@ -2,7 +2,9 @@
 
 use alloc::{vec, vec::Vec};
 use core::cell::Cell;
-use evolos_views::description::{Description, Expression, Single, Start, Statement, Target};
+use evolos_views::description::{
+    Description, Expression, List, Single, Start, Statement, Target, Value,
+};
 
 use crate::{
     calculate::{Evaluator, Steps, fields_of, refresh},
@@ -67,6 +69,23 @@ impl State {
             state.values.push(held);
         }
         state
+    }
+
+    /// The values as they are now.
+    pub fn present(&self, view: &Description) -> Vec<Value> {
+        let all = view.values.iter().zip(&self.values);
+        let all = all.map(|(value, held)| Value {
+            name: value.name.clone(),
+            start: match (held, &value.start) {
+                (Held::Single(single), _) => Start::Single(single.clone()),
+                (Held::List(rows), Start::List(list)) => Start::List(List {
+                    fields: list.fields.clone(),
+                    rows: rows.iter().map(|row| row.fields.clone()).collect(),
+                }),
+                (Held::List(_), start) => start.clone(),
+            },
+        });
+        all.collect()
     }
 
     fn row(&mut self, fields: Vec<Single>) -> Row {

@@ -25,8 +25,8 @@
       "old": "min(notes, item.n, item.sharp == from || item.flat == from)",
       "new": "min(notes, item.n, item.sharp == to || item.flat == to)",
       "up": "(new - old + 12) % 12",
-      "old_is_flat": "from == 'F' || contains(from, 'b')",
-      "new_is_flat": "to == 'F' || contains(to, 'b')"
+      "old_is_flat": "from == 'F' || (length(from) == 2 && from != 'F#')",
+      "new_is_flat": "to == 'F' || (length(to) == 2 && to != 'F#')"
     },
     "content": [
       {"row": [

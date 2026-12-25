@@ -29,7 +29,7 @@ One view is one file in [`views`](views). You do not have to program, a view is 
 | `fill in` | The values that the model may set, and what they are. `"title"` lets it change the title too |
 | `view` | The view in [the format for views](../../sdk/views/README.md) |
 
-The view brings good values to start with, so it also works when nobody fills in anything. The limits of a number come from its element: an entry with `"min": 0` never gets a negative number. A list can be filled with up to 12 rows, and its first row names the fields.
+An entry has at most 32 KB, a sentence of 200 bytes, 40 search words and 12 fields. The view brings good values to start with, so it also works when nobody fills in anything. The limits of a number come from its element: an entry with `"min": 0` never gets a negative number. A list can be filled with up to 12 rows, and its first row names the fields.
 
 Look at your view and check it:
 
@@ -39,6 +39,12 @@ cargo test -p evolos-catalog --lib --target <your PC>
 ```
 
 [Test EvolOS locally](../../docs/testing.md) says what to write for `<your PC>`.
+
+If the view calculates something, add an example with the right result to [`results.rs`](src/results.rs). Work the result out in another way, not with the view.
+
+## Withdraw a view
+
+A deleted file stays on every PC whose EvolOS brought it along. To take a view away everywhere, replace what is in the file with `null`.
 
 ## What makes a good entry
 

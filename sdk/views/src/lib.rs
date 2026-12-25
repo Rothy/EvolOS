@@ -28,7 +28,7 @@ pub use form::Form;
 pub use guide::Guide;
 pub use instructions::{INSTRUCTIONS, about_open_view};
 pub use offers::{Choice, NOTHING, Offers};
-pub use ready::Ready;
+pub use ready::{Filled, Ready, begin_with};
 pub use schema::schema;
 pub use tidy::tidy;
 

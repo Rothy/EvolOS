@@ -51,11 +51,12 @@ enum Name {
 struct Changes {
     drop: Vec<usize>,
     always_show: Vec<usize>,
+    /// Their condition says when their action is needed.
+    act_only_if: Vec<usize>,
     /// The new names of the values of timers.
     rename: Vec<(usize, String)>,
     /// Names of values and results.
     forget: Vec<String>,
-    stop_counting: bool,
 }
 
 /// What can happen where, of one element or of every second.
@@ -219,13 +220,6 @@ impl<'a> Reader<'a> {
         let (Some(condition), Some(own)) = (&element.condition, edited(&element.what)) else {
             return false;
         };
-        let mut corrects_itself = false;
-        each(statements(&element.what), &mut |one| {
-            corrects_itself |= matches!(one, Statement::Set(target, _) if name_of(*target) == own);
-        });
-        if corrects_itself {
-            return false;
-        }
         // Items inside of a sum are part of their list.
         let is_own_item = matches!(own, Name::Item(_));
         if is_about_item(condition) != is_own_item {
@@ -249,6 +243,17 @@ impl<'a> Reader<'a> {
                 Name::Item(_) if !is_own_item => true,
                 name => *name == own,
             })
+    }
+
+    /// Whether the user could enter nothing without its condition, as in
+    /// `"if": "x > 9", "do": "x = 9"`.
+    fn corrects_itself(&self, element: &Element) -> bool {
+        let own = edited(&element.what);
+        let mut is_set = false;
+        each(statements(&element.what), &mut |one| {
+            is_set |= matches!(one, Statement::Set(target, _) if Some(name_of(*target)) == own);
+        });
+        is_set
     }
 
     /// Whether a condition only asks if a row has its first text, which every
@@ -310,33 +315,6 @@ impl<'a> Reader<'a> {
         }
         renamed
     }
-
-    /// Whether all that happens every second is what a timer already does.
-    fn counts_twice(&self) -> bool {
-        let is_timed = |value: usize| {
-            self.elements.iter().any(|element| {
-                matches!(&element.what, What::Timer { field, .. } if field.target == Target::Value(value))
-            })
-        };
-        let mut counts = false;
-        let every_second = self.actions.iter().filter(|one| one.element.is_none());
-        for Action { statement, .. } in every_second {
-            match statement {
-                Statement::If { .. } | Statement::Return => {}
-                Statement::Set(
-                    Target::Value(at),
-                    Expression::Two(Operator::Plus | Operator::Minus, left, right),
-                ) if is_timed(*at)
-                    && **left == Expression::Value(*at)
-                    && matches!(**right, Expression::Single(_)) =>
-                {
-                    counts = true;
-                }
-                _ => return false,
-            }
-        }
-        counts
-    }
 }
 
 impl Changes {
@@ -347,9 +325,9 @@ impl Changes {
         let mut drop = reader.useless_fields();
         drop.extend(all.clone().filter(|at| reader.is_useless_button(*at)));
         let is_renamed = |at: usize| rename.iter().any(|(other, _)| *other == at);
-        let always_show = all
+        let (act_only_if, always_show) = all
             .filter(|at| !is_renamed(*at) && reader.hides_itself(reader.elements[*at]))
-            .collect();
+            .partition(|at| reader.corrects_itself(reader.elements[*at]));
         let is_known =
             |name| reader.is_read(name, None) || reader.is_edited(name) || reader.is_set(name);
         let values = view.values.iter().enumerate();
@@ -359,10 +337,10 @@ impl Changes {
         Changes {
             drop,
             always_show,
+            act_only_if,
             forget: (values.map(|(_, one)| one.name.clone()))
                 .chain(computed.map(|(_, one)| one.name.clone()))
                 .collect(),
-            stop_counting: reader.counts_twice(),
             rename,
         }
     }
@@ -379,9 +357,6 @@ impl Changes {
                 }
                 _ => {}
             }
-        }
-        if self.stop_counting {
-            parts.retain(|(name, _)| name != "every second");
         }
     }
 
@@ -414,6 +389,9 @@ impl Changes {
                     _ => {}
                 }
             }
+            if self.act_only_if.contains(&own) {
+                move_condition(entries);
+            }
             if self.always_show.contains(&own) {
                 entries.retain(|(key, _)| key != "if");
             }
@@ -432,6 +410,18 @@ impl Changes {
         let was_empty = content.is_empty();
         self.make_in(content, at);
         was_empty || !content.is_empty()
+    }
+}
+
+/// From the element to its action.
+fn move_condition(entries: &mut Vec<(String, Json)>) {
+    let Some(at) = entries.iter().position(|(key, _)| key == "if") else {
+        return;
+    };
+    let (_, condition) = entries.remove(at);
+    let action = entries.iter_mut().find(|(key, _)| key == "do");
+    if let (Json::Text(condition), Some((_, Json::Text(action)))) = (condition, action) {
+        *action = format!("if ({condition}) {{ {action} }}");
     }
 }
 

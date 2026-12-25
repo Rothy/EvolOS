@@ -176,6 +176,11 @@ fn nothing_hides_itself() {
             &format!("{element}}},"),
         );
     }
+    // Without the condition, nobody could enter anything.
+    becomes(
+        r#"{"number":"a","label":"A","if":"a > 9","do":"a = 9; b = 1"},"#,
+        r#"{"number":"a","label":"A","do":"if (a > 9) { a = 9; b = 1 }"},"#,
+    );
     let row = |end: &str| {
         format!(r#"{{"list":"rows","content":[{{"input":"item.name","label":"N"{end}}}]}},"#)
     };
@@ -189,8 +194,6 @@ fn a_condition_with_a_meaning_stays() {
         r#"{"input":"word","label":"W","if":"a == 1 && word != 'x'"}"#,
         r#"{"number":"a","label":"A","if":"a != b"}"#,
         r#"{"number":"a","label":"A","if":"a < now"}"#,
-        // Without the condition, nobody could enter anything.
-        r#"{"number":"a","label":"A","if":"a > 9","do":"a = 9"}"#,
         // Once is enough for these.
         r#"{"choice":"word","label":"W","options":["x","y"],"if":"word == ''"}"#,
         r#"{"checkbox":"on","label":"O","if":"!on"}"#,
@@ -224,17 +227,11 @@ fn every_timer_has_its_own_value() {
 }
 
 #[test]
-fn only_the_timer_counts_its_seconds() {
-    let with = |every: &str| {
-        let content = r#"{"timer":"t","mode":"up"},{"text":"{t} {n}"}"#;
+fn a_timer_can_be_changed_by_hand() {
+    let content = r#"{"timer":"t","mode":"up"},{"button":"B","do":"t = t + 60"},{"text":"{t}"}"#;
+    for every in ["t = t + 1", "if (t > 60) { t = 0 }", ""] {
         let every = format!(r#","every second":"{every}""#);
-        view(r#""t":0,"n":0"#, "", content, &every)
-    };
-    for every in ["t = t + 1", "if (n == 0) { t += 1 }", "t--"] {
-        assert_eq!(check(&tidy(&with(every)).unwrap()), check(&with("")));
-    }
-    for every in ["n = n + 1", "t = t + 1; n = 2", "if (t > 60) { t = 0 }", ""] {
-        stays(&with(every));
+        stays(&view(r#""t":0"#, "", content, &every));
     }
 }
 

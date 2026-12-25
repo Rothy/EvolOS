@@ -31,7 +31,7 @@ A language model builds a view by describing it in JSON. This crate knows the fo
 [`src/format.rs`](src/format.rs) lists every element, property, function and limit. The checkers, the schema and the tests of the instructions all read these tables, so a new element starts there.
 
 - **Texts** can hold calculations in braces.
-- **Calculations** know `+ - * / %`, comparisons, `&& || !`, `a ? b : c`, functions and the fields of lists. In a list, `item` is the row.
+- **Calculations** know `+ - * / %`, `^` for powers, comparisons, `&& || !`, `a ? b : c`, functions and the fields of lists. In a list, `item` is the row.
 - **Statements** change a value, change a list, or do so under a condition. There are no loops, so every step ends.
 - **`if`** shows an element only under a condition. For a list, a table and a chart, it chooses the rows.
 
@@ -51,6 +51,7 @@ Some elements bring their behavior along. They need no statements, so a small mo
 | Name | What it does |
 |---|---|
 | `check` | Reads a complete description. Says in one sentence for the user and one for the model what is wrong |
+| `tidy` | Corrects a complete description before it opens |
 | `Guide` | Looks at each piece of text while a model writes, and only lets through what can become a valid description. `close` completes it when the room gets short |
 | `begun` | Reads the title and counts the elements of a description that a model still writes |
 | `INSTRUCTIONS` | Explains the format to a model |
@@ -58,6 +59,8 @@ Some elements bring their behavior along. They need no statements, so a small mo
 | `schema` | The format as JSON schema, for models on other computers |
 
 The `Guide` also refuses what can never do anything: a progress bar with a fixed number, an alert without a condition, and a statement like `x = x`.
+
+What only shows in the finished description, `tidy` corrects: it takes out fields whose value nothing uses next to fields that matter, buttons without an effect or that repeat a step of a calculation, and conditions with which a field would hide itself, and it gives every timer its own value. The program keeps the tidied description and changes start from it.
 
 A schema cannot look into calculations and does not know names. That is why an answer from another computer always goes through `check`.
 

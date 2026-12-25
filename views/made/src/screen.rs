@@ -512,6 +512,42 @@ mod tests {
     }
 
     #[test]
+    fn the_longest_calculations_fit_on_the_stack_of_a_cell() {
+        let work = || {
+            let more = "+1".repeat(99);
+            let computed: Vec<_> = (0..60)
+                .map(|at| match at {
+                    0 => format!(r#""c0":"1{more}""#),
+                    _ => format!(r#""c{at}":"c{}{more}""#, at - 1),
+                })
+                .collect();
+            let sum = format!("sum(rows, item.a{})", "+1".repeat(97));
+            let shown = format!(r#"{{"text":"{{c59}} {{{sum}}}"}}"#);
+            let button = format!(
+                r#"{{"button":"B","do":"{}a = {sum}"}}"#,
+                "if (a) { ".repeat(7)
+            )
+            .replace(&sum, &(sum.clone() + &" }".repeat(7)));
+            let content = (0..7).fold(format!("{shown},{button}"), |inside, _| {
+                format!(r#"{{"card":"C","content":[{inside}]}}"#)
+            });
+            let text = format!(
+                r#"{{"title":"T","values":{{"a":1,"rows":[{{"a":3}}]}},"computed":{{{}}},"content":[{content}]}}"#,
+                computed.join(",")
+            );
+            let mut desk = Desk::new(open(&text));
+            for _ in 0..3 {
+                let shown = format!("{:?}", desk.items);
+                assert!(shown.contains("5941") && shown.contains("100"), "{shown}");
+                desk.screen.step(true);
+                desk.press(keys::ENTER);
+            }
+        };
+        let stack = std::thread::Builder::new().stack_size(256 << 10);
+        stack.spawn(work).unwrap().join().unwrap();
+    }
+
+    #[test]
     fn nothing_leaves_the_area_in_any_size() {
         let areas = [
             Rect::new(0, 56, 1920, 900),

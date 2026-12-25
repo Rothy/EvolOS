@@ -20,7 +20,7 @@ use evolos_elements::{
 use evolos_made::{Made, Screen};
 use evolos_protocol::{End, Key, ModelRequest, keys};
 use evolos_setup::keyboard;
-use evolos_views::{Begun, about_open_view, begun, check, looks_like_view, tidy};
+use evolos_views::{Begun, about_open_view, begun, check, tidy};
 
 use crate::{
     app::{Action, App, Author, Message, View},
@@ -51,6 +51,8 @@ pub(crate) struct Built {
     of: Option<usize>,
     /// The user had it open, and it may have had other values.
     was_open: bool,
+    /// The user wants an answer as soon as the model stopped.
+    answers_instead: bool,
 }
 
 /// A view with its values.
@@ -68,7 +70,7 @@ type Offer = (Action, &'static str);
 pub(crate) struct Card {
     title: String,
     note: String,
-    button: Option<Offer>,
+    buttons: Vec<Offer>,
 }
 
 impl Built {
@@ -78,16 +80,16 @@ impl Built {
             begun: Begun::default(),
             of,
             was_open: false,
+            answers_instead: false,
         }
     }
 
     /// The view in an answer from before this program was started again.
-    pub fn again(text: &str, end: Option<End>) -> Option<Self> {
-        let is_view = looks_like_view(text) || end.is_some() && check(text).is_ok();
-        is_view.then(|| Built {
+    pub fn again() -> Self {
+        Built {
             was_open: true,
             ..Built::new(None)
-        })
+        }
     }
 
     pub fn read(&mut self, text: &str) {
@@ -199,6 +201,48 @@ impl App {
         self.messages.remove(index);
         let wish = self.messages.remove(index - 1).text;
         self.ask_view(wish, of);
+    }
+
+    /// Without room, it would only fail again.
+    fn can_try_again(&self, answer: &Message) -> bool {
+        let was_full = matches!(answer.result, Some((End::Full, _)));
+        self.can_ask() && !was_full
+    }
+
+    /// Whether the last view is a wish that can become a question.
+    fn can_answer_instead(&self, index: usize) -> bool {
+        self.last_view().is_some_and(|(last, _, view)| {
+            let is_possible = match view.state {
+                State::Building => !view.answers_instead,
+                State::Ready | State::Failed(_) => self.can_ask(),
+            };
+            last == index && index > 0 && view.of.is_none() && is_possible
+        })
+    }
+
+    /// Whether the user chose this while the model still wrote the last view.
+    pub(crate) fn waits_for_answer(&self) -> bool {
+        self.last_view()
+            .is_some_and(|(.., view)| view.answers_instead)
+    }
+
+    /// A finished view stays, everything else makes room for the answer.
+    pub(crate) fn answer_instead(&mut self) {
+        let last = self.last_view().map(|(index, _, view)| (index, view.state));
+        let Some((index, state)) = last.filter(|&(index, _)| self.can_answer_instead(index)) else {
+            return;
+        };
+        if state == State::Building {
+            if let Some(view) = &mut self.messages[index].view {
+                view.answers_instead = true;
+            }
+            return self.ask_model(ModelRequest::Stop);
+        }
+        let wish = self.messages[index - 1].text.clone();
+        if state != State::Ready {
+            self.messages.drain(index - 1..=index);
+        }
+        self.ask(wish);
     }
 
     pub(crate) fn send_change(&mut self) {
@@ -326,11 +370,17 @@ impl App {
             "" => instead.into(),
             title => title.into(),
         };
+        let instead = (Action::AnswerInstead, "Answer instead");
+        let instead = self.can_answer_instead(index).then_some(instead);
         Some(match view.state {
             State::Building => Card {
                 title: title("A new view"),
-                note: format!("Building. {}.", self.progress(message, view)),
-                button: None,
+                note: if view.answers_instead {
+                    "Stopping. The answer comes next.".into()
+                } else {
+                    format!("Building. {}.", self.progress(message, view))
+                },
+                buttons: instead.into_iter().collect(),
             },
             State::Ready => {
                 let is_open = self.open.iter().any(|open| open.message == index);
@@ -345,16 +395,20 @@ impl App {
                 Card {
                     title: title("View"),
                     note: notes.join(". "),
-                    button: Some((Action::OpenView(index), "Open")),
+                    buttons: [Some((Action::OpenView(index), "Open")), instead]
+                        .into_iter()
+                        .flatten()
+                        .collect(),
                 }
             }
             State::Failed(reason) => {
                 let is_last = self.last_view().is_some_and(|(last, ..)| last == index);
-                let button = (is_last && self.can_ask()).then_some((Action::TryAgain, "Try again"));
+                let can_try = is_last && self.can_try_again(message);
+                let again = can_try.then_some((Action::TryAgain, "Try again"));
                 Card {
                     title: title("No view yet"),
                     note: reason.into(),
-                    button,
+                    buttons: again.into_iter().chain(instead).collect(),
                 }
             }
         })
@@ -490,8 +544,9 @@ impl App {
                 let progress = self.progress(answer, view);
                 Some((format!("Building the new view. {progress}."), MUTED, None))
             }
-            Some((.., State::Failed(reason))) => {
-                let button = self.can_ask().then_some((Action::TryAgain, "Try again"));
+            Some((_, answer, _, State::Failed(reason))) => {
+                let can_try = self.can_try_again(answer);
+                let button = can_try.then_some((Action::TryAgain, "Try again"));
                 Some((reason.into(), AMBER, button))
             }
             _ if is_warning => Some((status, AMBER, None)),
@@ -510,9 +565,10 @@ pub(crate) fn draw_card(scene: &mut Scene, at: At, card: &Card) -> i32 {
     scene.card(At { width, ..at }, &card.title, |scene, at| {
         let mut flow = Flow::new(at);
         flow.add(|at| scene.note(at, &card.note));
-        if let Some((action, label)) = card.button {
-            let button = Button::new(Some(action), label, Look::Outlined);
-            flow.add(|at| scene.buttons(at, &[button]));
+        let button = |&(action, label)| Button::new(Some(action), label, Look::Outlined);
+        let buttons: Vec<_> = card.buttons.iter().map(button).collect();
+        if !buttons.is_empty() {
+            flow.add(|at| scene.buttons(at, &buttons));
         }
         flow.height()
     })
@@ -700,6 +756,84 @@ mod tests {
     }
 
     #[test]
+    fn a_view_without_room_leaves_room_for_questions() {
+        let mut app = started();
+        app.ask_view(WISH.into(), None);
+        answer(&mut app, "", End::Full);
+        assert!(!app.status().1 && !app.is_full());
+        app.take_effects();
+        write(&mut app, "hello");
+        press(&mut app, keys::ENTER);
+        assert_eq!(app.take_effects(), [say(0, "hello")]);
+        answer(&mut app, "", End::Full);
+        assert!(app.is_full(), "this was a question");
+    }
+
+    #[test]
+    fn a_wish_can_become_a_question_while_the_view_is_built() {
+        for (description, end, stays) in [
+            ("", End::Stopped, false),
+            (&VIEW[..40], End::Stopped, false),
+            // The model was faster than the button.
+            (VIEW, End::Finished, true),
+        ] {
+            let mut app = started();
+            app.ask_view(WISH.into(), None);
+            app.take_effects();
+            click(&mut app, Action::AnswerInstead);
+            let stop = Effect::Model(ModelRequest::Stop);
+            assert_eq!(app.take_effects(), [stop]);
+            assert!(!is_shown(&mut app, Action::AnswerInstead));
+            assert!(shows(&mut app, "Stopping. The answer comes next."));
+            answer(&mut app, description, end);
+            assert_eq!(app.take_effects(), [say(0, WISH)]);
+            assert_eq!(app.view, View::Chat);
+            assert_eq!(app.messages.len(), if stays { 4 } else { 2 });
+            assert!(app.is_answering() && app.messages.last().unwrap().view.is_none());
+            answer(&mut app, "Hi", End::Finished);
+            assert!(shows(&mut app, "Hi") && app.take_effects().is_empty());
+        }
+        let mut app = started();
+        app.ask_view(WISH.into(), None);
+        click(&mut app, Action::AnswerInstead);
+        app.model(ModelEvent::Loading(3));
+        assert!(!is_shown(&mut app, Action::AnswerInstead));
+        app.model(ready(0));
+        app.take_effects();
+        click(&mut app, Action::AnswerInstead);
+        assert_eq!(app.take_effects(), [say(0, WISH)]);
+    }
+
+    #[test]
+    fn a_wish_can_become_a_question_afterwards() {
+        for end in [End::Stopped, End::Finished, End::Full, End::TooLong] {
+            let mut app = started();
+            app.ask_view(WISH.into(), None);
+            answer(&mut app, "", end);
+            app.take_effects();
+            click(&mut app, Action::AnswerInstead);
+            assert_eq!(app.take_effects(), [say(0, WISH)]);
+            assert_eq!(app.messages.len(), 2);
+            assert!(app.messages[1].view.is_none());
+        }
+        let mut app = with_view(VIEW);
+        press(&mut app, keys::ESCAPE);
+        click(&mut app, Action::AnswerInstead);
+        assert_eq!(app.take_effects(), [say(0, WISH)]);
+        assert!(app.messages.len() == 4 && is_shown(&mut app, Action::OpenView(1)));
+        assert!(!is_shown(&mut app, Action::AnswerInstead));
+        app.act(Action::AnswerInstead);
+        assert_eq!(app.take_effects(), []);
+
+        let mut app = with_view(VIEW);
+        change(&mut app, "more");
+        app.act(Action::BackToChat);
+        assert!(!is_shown(&mut app, Action::AnswerInstead), "it is a change");
+        app.model(done(0, End::Stopped, 90));
+        assert!(!is_shown(&mut app, Action::AnswerInstead));
+    }
+
+    #[test]
     fn a_change_leaves_the_old_view_until_the_new_one_is_ready() {
         let mut app = with_view(VIEW);
         press(&mut app, keys::ENTER);
@@ -762,6 +896,7 @@ mod tests {
                 text: text.into(),
                 last: true,
                 end: End::Finished,
+                view: !user,
             });
         }
         assert_eq!(again.messages[1].text, app.messages[1].text);
@@ -797,29 +932,53 @@ mod tests {
         app.window(WindowEvent::Surface { width, height });
         app.model_connected();
         let fenced = format!("```json\n{VIEW}\n```");
-        for (user, text, last, end) in [
-            (true, WISH, true, End::Finished),
-            (false, &VIEW[..40], false, End::Finished),
-            (false, &VIEW[40..], true, End::Finished),
-            (false, &VIEW[..70], true, End::Interrupted),
-            (false, &fenced, true, End::Finished),
-            (false, "Text", true, End::Finished),
+        for (text, last, end, view) in [
+            (WISH, true, End::Finished, false),
+            (&VIEW[..1], false, End::Finished, true),
+            (&VIEW[1..], true, End::Finished, true),
+            (&VIEW[..70], true, End::Interrupted, true),
+            (&fenced, true, End::Finished, true),
+            ("Text", true, End::Finished, false),
+            ("", true, End::Stopped, true),
         ] {
-            let text = text.into();
             app.model(ModelEvent::History {
-                user,
-                text,
+                user: text == WISH,
+                text: text.into(),
                 last,
                 end,
+                view,
             });
         }
         app.model(ready(0));
         assert!(!shows(&mut app, "{") && shows(&mut app, "Interrupted before"));
+        assert!(shows(&mut app, "Stopped before") && shows(&mut app, "Text"));
         assert_eq!(app.view, View::Chat, "nothing opens by itself");
         app.act(Action::OpenView(1));
         assert!(shows(&mut app, "= 1"));
         app.act(Action::OpenView(3));
         assert!(shows(&mut app, "= 1") && shows(&mut app, "Thing"));
+    }
+
+    #[test]
+    fn an_answer_that_only_looks_like_a_view_stays_text() {
+        for answer in [r#"{"title": "A", "year": 1999}"#, r#"{"title": "#, VIEW] {
+            let mut app = App::new();
+            let (width, height) = (800, 600);
+            app.window(WindowEvent::Surface { width, height });
+            app.model_connected();
+            for (user, text) in [(true, "write some json"), (false, answer)] {
+                app.model(ModelEvent::History {
+                    user,
+                    text: text.into(),
+                    last: true,
+                    end: End::Finished,
+                    view: false,
+                });
+            }
+            app.model(ready(0));
+            assert_eq!(app.messages[1].text, answer);
+            assert!(app.messages[1].view.is_none() && shows(&mut app, "{"));
+        }
     }
 
     #[test]
@@ -891,7 +1050,7 @@ mod tests {
         for round in 0..4000u32 {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let [a, b, c, d] = seed.to_be_bytes().map(u32::from);
-            match a % 8 {
+            match a % 9 {
                 0..=2 => app.window(WindowEvent::Pointer {
                     x: b * 5,
                     y: c * 3,
@@ -911,6 +1070,7 @@ mod tests {
                 }
                 6 if app.model == Model::Clearing => app.model(ready(app.chat)),
                 6 => app.act(Action::OpenView(b as usize % 8)),
+                7 => app.act(Action::AnswerInstead),
                 _ => press(&mut app, (d % 0x54) as u8),
             }
             app.view();

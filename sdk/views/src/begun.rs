@@ -47,12 +47,6 @@ pub fn begun(text: &str) -> Begun {
     begun
 }
 
-/// Whether a text is meant to be a view, even if it is not complete.
-pub fn looks_like_view(text: &str) -> bool {
-    let start = text.trim_start().strip_prefix('{').map(str::trim_start);
-    start.is_some_and(|start| start.starts_with("\"title\""))
-}
-
 fn end_of_text(letters: &mut core::str::CharIndices) -> Option<usize> {
     while let Some((place, letter)) = letters.next() {
         match letter {
@@ -101,14 +95,6 @@ mod tests {
             "{\"title\":\"\\u12\"",
         ] {
             assert_eq!(begun(text), Begun::default(), "{text}");
-        }
-    }
-
-    #[test]
-    fn a_view_is_known_by_its_beginning() {
-        assert!(looks_like_view(" {\n \"title\": \"A"));
-        for text in ["", "{", "{\"name\": \"title\"}", "Say {\"title\": 1}"] {
-            assert!(!looks_like_view(text), "{text}");
         }
     }
 }

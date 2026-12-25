@@ -64,7 +64,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - Disks inside the PC are only read. The driver has no command to write: [ADR 0016](adr/0016-read-disks-before-writing.md).
 - The manager lists all devices on the PCI bus with the cell that drives them, the USB driver adds what is plugged in, and `storage` adds the disks with their partitions. Setup shows this list, and the stick has it as a file.
 - If the user wants to have something to use, the model describes a view in data. On this PC, only what can become a valid description leaves the model. The chat checks every description as a whole, calculates and draws it itself, so a view has no rights and no program of its own: [ADR 0020](adr/0020-views-by-the-model.md).
-- The model on this PC ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions.
+- The model on this PC ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions. The description of a view may take 1500, because it does not stay in the conversation.
 - The USB driver starts a device, a hub or a whole controller again when it makes trouble. After six times in a row it ignores the device until you plug it in again.
 
 [`probe`](../tests/probe) is a cell that tries to break out. The [tests](testing.md) run it on every change.

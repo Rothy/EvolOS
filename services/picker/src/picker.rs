@@ -66,12 +66,20 @@ struct Message {
     text: String,
     end: End,
     by: Option<RemoteModel>,
-    /// What models hear instead of the text, which is the description of a
+    /// What models hear instead of the text, if that is the description of a
     /// view.
     summary: Option<String>,
 }
 
 impl Message {
+    fn summarize(&mut self) {
+        if let Some(summary) = &mut self.summary
+            && let Ok(view) = evolos_views::check(&self.text)
+        {
+            *summary = format!("I built the view \"{}\".", view.title);
+        }
+    }
+
     fn for_models(&self) -> &str {
         self.summary.as_deref().unwrap_or(&self.text)
     }
@@ -331,6 +339,7 @@ impl Picker {
                     text: part.into(),
                     last: rest.peek().is_none(),
                     end: message.end,
+                    view: message.summary.is_some(),
                 });
             }
         }
@@ -399,21 +408,27 @@ impl Picker {
     fn ask(&mut self) {
         self.is_fresh = false;
         let question = mem::take(&mut self.incoming);
-        for (user, text, end) in [
-            (true, question, End::Finished),
-            (false, String::new(), End::Stopped),
+        let is_view = mem::take(&mut self.wants_view);
+        for (user, text, end, summary) in [
+            (true, question, End::Finished, None),
+            (
+                false,
+                String::new(),
+                End::Stopped,
+                is_view.then(String::new),
+            ),
         ] {
             self.messages.push(Message {
                 user,
                 text,
                 end,
                 by: None,
-                summary: None,
+                summary,
             });
         }
         self.turn = Some(Turn {
             facts: mem::take(&mut self.facts),
-            is_view: mem::take(&mut self.wants_view),
+            is_view,
             others: self.chosen.iter().cloned().collect(),
             remote: None,
         });
@@ -549,14 +564,10 @@ impl Picker {
     }
 
     fn finish(&mut self, end: End, speed: Speed) {
-        let turn = self.turn.take();
+        self.turn = None;
         if let Some(answer) = self.messages.last_mut() {
             answer.end = end;
-            if turn.is_some_and(|turn| turn.is_view) {
-                let view = evolos_views::check(&answer.text);
-                let summary = view.map(|view| format!("I built the view \"{}\".", view.title));
-                answer.summary = Some(summary.unwrap_or_default());
-            }
+            answer.summarize();
         }
         let forgotten = shorten(&mut self.messages);
         self.known_here = self.known_here.saturating_sub(forgotten);
@@ -619,7 +630,8 @@ impl Picker {
                 text,
                 last,
                 end,
-            } => self.local_history(user, &text, last, end),
+                view,
+            } => self.local_history(user, &text, last.then_some(end), view),
             ModelEvent::Ready { name, chat, left } => {
                 self.local = Local::Ready { name, chat, left };
                 if mem::take(&mut self.is_local_new) {
@@ -657,7 +669,7 @@ impl Picker {
         }
     }
 
-    fn local_history(&mut self, user: bool, text: &str, last: bool, end: End) {
+    fn local_history(&mut self, user: bool, text: &str, end: Option<End>, is_view: bool) {
         if !self.is_local_new || !self.is_fresh {
             return;
         }
@@ -668,16 +680,19 @@ impl Picker {
                 text: String::new(),
                 end: End::Finished,
                 by: None,
-                summary: None,
+                summary: is_view.then(String::new),
             });
         }
         if let Some(message) = self.history.last_mut() {
             let room = LONGEST_QUESTION.saturating_sub(message.text.len());
             let fitting = &text[..text.floor_char_boundary(room)];
             message.text.push_str(fitting);
-            message.end = end;
+            if let Some(end) = end {
+                message.end = end;
+                message.summarize();
+            }
         }
-        self.is_history_open = !last;
+        self.is_history_open = end.is_none();
     }
 
     /// The first conversation is that of the model on this PC, every other one

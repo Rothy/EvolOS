@@ -427,6 +427,8 @@ pub enum ModelEvent {
         last: bool,
         /// How the answer ended. Means nothing for a question.
         end: End,
+        /// The answer is the description of a view.
+        view: bool,
     },
     /// Reading the message before the answer, in tokens.
     Reading {

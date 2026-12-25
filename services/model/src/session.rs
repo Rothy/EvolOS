@@ -53,6 +53,7 @@ struct Message {
     user: bool,
     text: String,
     end: End,
+    is_view: bool,
 }
 
 pub struct Session<E> {
@@ -104,6 +105,7 @@ impl<E: Engine> Session<E> {
                     text: part.into(),
                     last: rest.peek().is_none(),
                     end: message.end,
+                    view: message.is_view,
                 });
             }
         }
@@ -188,11 +190,13 @@ impl<E: Engine> Session<E> {
             user: true,
             text: question,
             end: End::Finished,
+            is_view: false,
         });
         self.messages.push(Message {
             user: false,
             text: String::new(),
             end: End::Stopped,
+            is_view,
         });
         let shortest = if is_view {
             SHORTEST_VIEW
@@ -568,6 +572,15 @@ mod tests {
         session.engine.size = INSTRUCTIONS.len() + SHORTEST_VIEW;
         assert_eq!(end(&wish(&mut session, "x")), (End::Full, 100, 0));
         assert_eq!(session.engine.read, 0);
+        say(&mut session, "x");
+        assert_eq!(end(&work(&mut session)).0, End::Finished, "this fits");
+        session.connected();
+        let is_view = |event: &ModelEvent| match event {
+            ModelEvent::History { view, .. } => Some(*view),
+            _ => None,
+        };
+        let views: Vec<bool> = session.take_events().iter().filter_map(is_view).collect();
+        assert_eq!(views, [false, true, false, false]);
     }
 
     #[test]
@@ -650,6 +663,7 @@ mod tests {
             text: text.into(),
             last: true,
             end,
+            view: false,
         };
         let events = session.take_events();
         let expected = [

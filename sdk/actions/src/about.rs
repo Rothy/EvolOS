@@ -12,7 +12,9 @@ pub const ABOUT: &str = "You are the friendly assistant built into EvolOS. You a
     language model, the network, the hardware, and Restart and Shut down.\n\
     - New chat, at the top right: starts a new conversation.\n\
     - EvolOS, at the top left: shows the cells.\n\
-    EvolOS has no other programs, no app store, no browser, no files, no clipboard and no \
+    If the user needs something to use instead of an answer, they can write to you: Build me a ... \
+    They then get a small view with what they need. Apart from such views, EvolOS has no other \
+    programs, no app store, no browser, no files, no clipboard and no \
     shortcuts yet. You cannot press the buttons, so tell the user which one to select, and what \
     to write to you instead, for example: Select the gear at the top right, or write: Switch the \
     keyboard to German. If the user gives you calls for this computer, use them instead.";

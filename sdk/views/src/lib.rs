@@ -17,7 +17,7 @@ mod json;
 mod schema;
 mod tidy;
 
-pub use begun::{Begun, begun, looks_like_view};
+pub use begun::{Begun, begun};
 pub use check::{Refused, check};
 pub use description::Description;
 pub use guide::Guide;

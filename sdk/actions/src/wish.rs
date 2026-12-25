@@ -107,9 +107,11 @@ const NO_VIEWS: &[&str] = &[
      recommendation report rezept satz sentence slogan solution song speech spruch story \
      suggestion summary synonym text tip tipp title titel translation tweet übersetzung überblick \
      vorschlag way weg witz word wort zitat zusammenfassung",
+    "number reim rhyme riddle rätsel zahl zufallszahl",
     "class code dockerfile formel formula function funktion html logo image bild photo picture \
      password passwort query regex script skript video website webseite",
     "computer connection driver keyboard layout model modell neustart restart treiber verbindung",
+    "electrician elektriker klempner plumber",
     "apartment appointment arzt auto beer bier break cake car change chance coffee decision \
      dentist difference divorce doctor dog drink eis fire flight flug freund freundin friend gift \
      geschenk haus hand haircut hilfe holiday hotel house hug hund job kaffee kind kuchen lawyer \
@@ -121,14 +123,19 @@ const NO_VIEWS: &[&str] = &[
 const ELSEWHERE: &str = "bash css drink eat essen excel html java javascript latex powershell \
     python read rust sql trinken typescript watch wear";
 
+/// In letters. Whoever writes or pastes more tells something.
+const LONGEST_WISH: usize = 200;
+
 /// Whether the user clearly wants to have something to use, in English or
 /// German. In doubt it says no, because the user can also ask with a button.
 pub fn is_wish_for_view(question: &str) -> bool {
-    if !meant(question).is_empty() {
+    let question = question.trim();
+    let is_short = question.chars().count() <= LONGEST_WISH && !question.contains(['\n', '\r']);
+    if !is_short || !meant(question).is_empty() {
         return false;
     }
     let mut is_wish = false;
-    for sentence in parts(question, |letter| matches!(letter, '?' | '!' | '\n')) {
+    for sentence in parts(question, |letter| matches!(letter, '?' | '!')) {
         let sentence = without(&sentence, |word| {
             FILLERS.contains(&word) || has(GREETINGS, word)
         });
@@ -351,9 +358,23 @@ mod tests {
             "Kannst du mir ein Beispiel machen?",
             "Übersetze: Ich brauche einen Flibber",
             "Stell die Tastatur auf Deutsch",
+            "Create a riddle about the sea",
+            "I need a rhyme for orange",
+            "Generate a random number",
+            "I need a plumber",
+            "Erstelle ein Rätsel",
+            "Ich brauche einen Reim auf Haus",
+            "Generiere eine Zufallszahl",
+            "Ich brauche einen Elektriker",
+            // Somebody pasted these.
+            "I need a flibber\nIt is green",
+            "Hello Kim,\n\nI need a flibber.\n\nBye",
         ] {
             assert!(!is_wish_for_view(question), "{question}");
         }
+        assert!(is_wish_for_view("I need a flibber\n"));
+        let long = "I need a flibber. It is green. ".repeat(10);
+        assert!(!is_wish_for_view(&long));
     }
 
     #[test]

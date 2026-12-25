@@ -228,6 +228,7 @@ fn history(user: bool, text: &str, end: End) -> ModelEvent {
         text: text.into(),
         last: true,
         end,
+        view: false,
     }
 }
 
@@ -493,6 +494,7 @@ fn an_endless_history_does_not_fill_the_memory() {
             text: text.clone(),
             last: false,
             end: End::Finished,
+            view: false,
         }));
     }
     world.chat();
@@ -792,6 +794,7 @@ fn a_picker_that_crashed_learns_from_the_local_model() {
             text: text.into(),
             last,
             end: End::Finished,
+            view: false,
         }));
     }
     world.give(Input::Local(history(false, "Hi", End::Stopped)));
@@ -1104,6 +1107,49 @@ fn this_pc_makes_a_view() {
 }
 
 /// Nobody can crash the picker or make it answer without a question.
+#[test]
+fn a_chat_that_comes_back_knows_which_answers_are_views() {
+    let mut world = World::new();
+    wish(&mut world, "One");
+    world.answer_here(0, VIEW);
+    world.say(0, "Write JSON");
+    world.answer_here(0, VIEW);
+    wish(&mut world, "Two");
+    world.give(Input::Local(said(0, &VIEW[..20])));
+    world.give(Input::ChatLost);
+    world.chat();
+    world.give(Input::ChatConnected);
+    let is_view = |event: &ModelEvent| match event {
+        ModelEvent::History { view, .. } => Some(*view),
+        _ => None,
+    };
+    let views: Vec<bool> = world.chat().iter().filter_map(is_view).collect();
+    assert_eq!(views, [false, true, false, false, false, true]);
+}
+
+#[test]
+fn a_picker_that_crashed_still_knows_which_answers_are_views() {
+    let mut world = World::empty();
+    world.give(Input::LocalConnected);
+    world.give(Input::NetworkConnected);
+    world.give(Input::ChatConnected);
+    for (user, text) in [(true, "One, please"), (false, VIEW)] {
+        world.give(Input::Local(ModelEvent::History {
+            user,
+            text: text.into(),
+            last: true,
+            end: End::Finished,
+            view: !user,
+        }));
+    }
+    world.give(Input::Local(ready(0, 50)));
+    world.choose(&[big()]);
+    world.say(0, "Thanks");
+    let question = world.answer(HOME, "Sure");
+    let said = messages(&question);
+    assert_eq!(said[2], ("assistant", "I built the view \"T\"."));
+}
+
 #[test]
 fn any_message_at_any_time_is_fine() {
     let mut random = 1u32;

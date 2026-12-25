@@ -81,6 +81,8 @@ pub enum Action {
     /// Sends what should change in the open view.
     Change,
     WriteChange,
+    /// Sends the last wish for a view as an ordinary question.
+    AnswerInstead,
 }
 
 /// What fills the screen.
@@ -518,7 +520,8 @@ impl App {
                 text,
                 last,
                 end,
-            } => self.history(user, &text, last.then_some(end)),
+                view,
+            } => self.history(user, &text, last.then_some(end), view),
             ModelEvent::Ready { name, chat, left } => {
                 self.model_name = name;
                 self.ready(chat, left);
@@ -547,11 +550,21 @@ impl App {
                 speed,
             } => {
                 if chat == self.chat && self.is_answering() {
-                    self.left = if end == End::Full { 0 } else { left };
+                    // A question may still fit where a view does not.
+                    let is_view = self.messages.last().is_some_and(|last| last.view.is_some());
+                    self.left = if end == End::Full && !is_view {
+                        0
+                    } else {
+                        left
+                    };
                     self.end_answer(end, speed);
                     self.model = Model::Ready;
                     self.read_answer(end);
-                    self.open_new_view();
+                    if self.waits_for_answer() {
+                        self.answer_instead();
+                    } else {
+                        self.open_new_view();
+                    }
                 }
             }
         }
@@ -587,7 +600,7 @@ impl App {
         }
     }
 
-    fn history(&mut self, user: bool, text: &str, end: Option<End>) {
+    fn history(&mut self, user: bool, text: &str, end: Option<End>, is_view: bool) {
         if !self.first_ready || self.knows_messages() && !self.restored {
             return;
         }
@@ -600,8 +613,8 @@ impl App {
             message.text.push_str(text);
             message.page = None;
             message.result = end.map(|end| (end, Speed::default()));
-            if !user {
-                message.view = message.view.take().or(Built::again(&message.text, end));
+            if is_view && !user && message.view.is_none() {
+                message.view = Some(Built::again());
             }
             if let Some(view) = &mut message.view {
                 view.read(&message.text);
@@ -895,6 +908,10 @@ impl App {
             Action::BackToChat => self.show(View::Chat),
             Action::Change => self.send_change(),
             Action::WriteChange => self.write_change(),
+            Action::AnswerInstead => {
+                self.focus = None;
+                self.answer_instead();
+            }
         }
     }
 
@@ -964,7 +981,7 @@ impl App {
         }
     }
 
-    fn ask(&mut self, text: String) {
+    pub(crate) fn ask(&mut self, text: String) {
         if let Some(context) = wish::context(&text, &self.setup) {
             self.tell_facts(&context);
         }
@@ -1271,6 +1288,7 @@ pub(crate) mod tests {
                 text: text.into(),
                 last,
                 end,
+                view: false,
             });
         }
         app.model(ModelEvent::Ready {
@@ -1762,6 +1780,7 @@ pub(crate) mod tests {
                 text: text.into(),
                 last: true,
                 end: End::Finished,
+                view: false,
             });
         }
         app.model(ready(0));

@@ -16,10 +16,11 @@ use smoltcp::{
     wire::{DnsQueryType, IpAddress},
 };
 
-/// Where the files of the project and the language models are. GitHub sends
-/// downloads on to the second.
+/// Where the files of the project and the language models are, and at the second
+/// what people share. GitHub sends downloads on to the third.
 const SERVERS: &[&str] = &[
     "github.com",
+    "api.github.com",
     "release-assets.githubusercontent.com",
     "raw.githubusercontent.com",
     "huggingface.co",
@@ -201,6 +202,7 @@ mod tests {
     fn only_a_few_servers_are_known() {
         for server in [
             "github.com",
+            "api.github.com",
             "huggingface.co",
             "us.aws.cdn.hf.co",
             "eu.aws.cdn.hf.co",
@@ -211,7 +213,8 @@ mod tests {
         for server in [
             "",
             "github.com.",
-            "api.github.com",
+            "gist.github.com",
+            "uploads.github.com",
             "example.com",
             "hf.co",
             "cdn.hf.co",

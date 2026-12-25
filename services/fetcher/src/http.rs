@@ -1,4 +1,4 @@
-//! Just enough of HTTP/1.1 (RFC 9112) to fetch a file.
+//! Just enough of HTTP/1.1 (RFC 9112) to fetch a file and to read an answer.
 
 use alloc::{
     format,
@@ -7,6 +7,10 @@ use alloc::{
 };
 
 const MOST_HEAD: usize = 16 << 10;
+/// Bytes in the line before a chunk, with everything that nobody needs.
+const MOST_CHUNK_LINE: usize = 256;
+/// Bytes in the fields after the last chunk.
+const MOST_TRAILER: usize = 4 << 10;
 
 /// An address such as `https://github.com/Rothy/EvolOS`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,25 +68,41 @@ pub enum Head {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Malformed;
 
-/// Reads the start of an answer. Says also where the file begins. `None` if
-/// more has to come first.
-pub fn head(answer: &[u8]) -> Result<Option<(Head, usize)>, Malformed> {
-    const END: &[u8] = b"\r\n\r\n";
-    let Some(end) = answer.windows(END.len()).position(|part| part == END) else {
-        return if answer.len() > MOST_HEAD {
-            Err(Malformed)
-        } else {
-            Ok(None)
+/// Status, fields and where the body begins.
+struct Start<'a> {
+    status: u16,
+    fields: Vec<(&'a str, &'a str)>,
+    end: usize,
+}
+
+impl<'a> Start<'a> {
+    /// `None` if more has to come first.
+    fn read(answer: &'a [u8]) -> Result<Option<Self>, Malformed> {
+        const END: &[u8] = b"\r\n\r\n";
+        let Some(end) = answer.windows(END.len()).position(|part| part == END) else {
+            return if answer.len() > MOST_HEAD {
+                Err(Malformed)
+            } else {
+                Ok(None)
+            };
         };
-    };
-    let text = core::str::from_utf8(&answer[..end]).map_err(|_| Malformed)?;
-    let mut lines = text.split("\r\n");
-    let status = lines.next().and_then(status).ok_or(Malformed)?;
-    let fields: Vec<(&str, &str)> = lines
-        .map(|line| line.split_once(':').ok_or(Malformed))
-        .collect::<Result<_, _>>()?;
-    let field = |name: &str| {
-        let mut all = fields
+        let text = core::str::from_utf8(&answer[..end]).map_err(|_| Malformed)?;
+        let mut lines = text.split("\r\n");
+        let status = lines.next().and_then(status).ok_or(Malformed)?;
+        let fields = lines
+            .map(|line| line.split_once(':').ok_or(Malformed))
+            .collect::<Result<_, _>>()?;
+        let end = end + END.len();
+        Ok(Some(Start {
+            status,
+            fields,
+            end,
+        }))
+    }
+
+    fn field(&self, name: &str) -> Result<Option<&'a str>, Malformed> {
+        let mut all = self
+            .fields
             .iter()
             .filter(|(one, _)| one.eq_ignore_ascii_case(name));
         match (all.next(), all.next()) {
@@ -90,33 +110,203 @@ pub fn head(answer: &[u8]) -> Result<Option<(Head, usize)>, Malformed> {
             (None, _) => Ok(None),
             _ => Err(Malformed),
         }
+    }
+
+    /// Nobody asked for a packed answer.
+    fn is_packed(&self) -> Result<bool, Malformed> {
+        let encoding = self.field("content-encoding")?;
+        Ok(encoding.is_some_and(|encoding| !encoding.eq_ignore_ascii_case("identity")))
+    }
+
+    fn size(&self) -> Result<Option<usize>, Malformed> {
+        let Some(size) = self.field("content-length")? else {
+            return Ok(None);
+        };
+        if !size.bytes().all(|digit| digit.is_ascii_digit()) {
+            return Err(Malformed);
+        }
+        size.parse().map(Some).map_err(|_| Malformed)
+    }
+}
+
+/// Reads the start of an answer. Says also where the file begins. `None` if
+/// more has to come first.
+pub fn head(answer: &[u8]) -> Result<Option<(Head, usize)>, Malformed> {
+    let Some(start) = Start::read(answer)? else {
+        return Ok(None);
     };
-    let head = match status {
+    let head = match start.status {
         200 | 206 => {
-            let is_packed = field("content-encoding")?
-                .is_some_and(|encoding| !encoding.eq_ignore_ascii_case("identity"));
-            if is_packed || field("transfer-encoding")?.is_some() {
+            if start.is_packed()? || start.field("transfer-encoding")?.is_some() {
                 return Err(Malformed);
             }
-            let size = field("content-length")?.ok_or(Malformed)?;
-            if !size.bytes().all(|digit| digit.is_ascii_digit()) {
-                return Err(Malformed);
-            }
-            let size = size.parse().map_err(|_| Malformed)?;
-            let start = match field("content-range")? {
-                None if status == 200 => 0,
-                Some(range) if status == 206 => rest(range, size).ok_or(Malformed)?,
+            let size = start.size()?.ok_or(Malformed)?;
+            let first = match start.field("content-range")? {
+                None if start.status == 200 => 0,
+                Some(range) if start.status == 206 => rest(range, size).ok_or(Malformed)?,
                 _ => return Err(Malformed),
             };
-            Head::File { start, size }
+            Head::File { start: first, size }
         }
         301 | 302 | 303 | 307 | 308 => {
-            let place = field("location")?.and_then(Place::parse);
+            let place = start.field("location")?.and_then(Place::parse);
             Head::Moved(place.ok_or(Malformed)?)
         }
         other => Head::Refused(other),
     };
-    Ok(Some((head, end + END.len())))
+    Ok(Some((head, start.end)))
+}
+
+/// Reads the start of an answer that matters whatever its status is. Says also
+/// how the body comes and where it begins. `None` if more has to come first.
+///
+/// The server has to say how much follows. An answer that just ends would look
+/// the same as one that was cut.
+pub fn answer(answer: &[u8], most: usize) -> Result<Option<(u16, Body, usize)>, Malformed> {
+    let Some(start) = Start::read(answer)? else {
+        return Ok(None);
+    };
+    if start.is_packed()? {
+        return Err(Malformed);
+    }
+    let body = match (start.size()?, start.field("transfer-encoding")?) {
+        (Some(size), None) if size <= most => Body::Sized { left: size },
+        (None, Some(coding)) if coding.eq_ignore_ascii_case("chunked") => {
+            Body::Chunked(Chunks::new(most))
+        }
+        (None, None) if start.status == 204 => Body::Sized { left: 0 },
+        _ => return Err(Malformed),
+    };
+    Ok(Some((start.status, body, start.end)))
+}
+
+/// What follows the start of an answer.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Body {
+    Sized { left: usize },
+    Chunked(Chunks),
+}
+
+impl Body {
+    /// Takes the next bytes and returns what they contain.
+    pub fn read(&mut self, data: &[u8]) -> Result<Vec<u8>, Malformed> {
+        match self {
+            Body::Sized { left } => {
+                *left = left.checked_sub(data.len()).ok_or(Malformed)?;
+                Ok(data.to_vec())
+            }
+            Body::Chunked(chunks) => chunks.read(data),
+        }
+    }
+
+    pub fn is_complete(&self) -> bool {
+        match self {
+            Body::Sized { left } => *left == 0,
+            Body::Chunked(chunks) => chunks.next == Next::End,
+        }
+    }
+}
+
+/// An answer in pieces, for a server that did not know its size before.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Chunks {
+    /// Bytes that may still come.
+    room: usize,
+    line: Vec<u8>,
+    next: Next,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Next {
+    /// The line with the size of the next chunk.
+    Size,
+    Data(usize),
+    /// The empty rest of the line after a chunk.
+    Break,
+    /// Fields after the last chunk, with so many bytes until now.
+    Trailer(usize),
+    End,
+}
+
+impl Chunks {
+    fn new(room: usize) -> Chunks {
+        Chunks {
+            room,
+            line: Vec::new(),
+            next: Next::Size,
+        }
+    }
+
+    fn read(&mut self, mut data: &[u8]) -> Result<Vec<u8>, Malformed> {
+        let mut content = Vec::new();
+        while let Some((&letter, rest)) = data.split_first() {
+            if let Next::Data(left) = self.next {
+                let (part, rest) = data.split_at(left.min(data.len()));
+                content.extend_from_slice(part);
+                data = rest;
+                self.next = match left - part.len() {
+                    0 => Next::Break,
+                    left => Next::Data(left),
+                };
+                continue;
+            }
+            if self.next == Next::End {
+                return Err(Malformed);
+            }
+            data = rest;
+            self.line.push(letter);
+            if self.line.ends_with(b"\r\n") {
+                let line = core::mem::take(&mut self.line);
+                self.next = self.after(&line[..line.len() - 2])?;
+            } else if self.line.len() > self.longest_line() {
+                return Err(Malformed);
+            }
+        }
+        Ok(content)
+    }
+
+    fn longest_line(&self) -> usize {
+        match self.next {
+            Next::Size => MOST_CHUNK_LINE,
+            Next::Trailer(before) => MOST_TRAILER - before,
+            _ => 1,
+        }
+    }
+
+    fn after(&mut self, line: &[u8]) -> Result<Next, Malformed> {
+        // A lone end of line is a way to hide something from somebody.
+        if line.iter().any(|letter| b"\r\n".contains(letter)) {
+            return Err(Malformed);
+        }
+        match self.next {
+            Next::Size => {
+                let digits = line.split(|&letter| letter == b';').next();
+                let size = digits.and_then(hexadecimal).ok_or(Malformed)?;
+                self.room = self.room.checked_sub(size).ok_or(Malformed)?;
+                Ok(match size {
+                    0 => Next::Trailer(0),
+                    size => Next::Data(size),
+                })
+            }
+            Next::Break if line.is_empty() => Ok(Next::Size),
+            Next::Trailer(_) if line.is_empty() => Ok(Next::End),
+            Next::Trailer(before) => {
+                let bytes = before + line.len();
+                if bytes > MOST_TRAILER {
+                    return Err(Malformed);
+                }
+                Ok(Next::Trailer(bytes))
+            }
+            _ => Err(Malformed),
+        }
+    }
+}
+
+fn hexadecimal(digits: &[u8]) -> Option<usize> {
+    let digits = digits.trim_ascii_end();
+    let is_number = (1..=8).contains(&digits.len()) && digits.iter().all(u8::is_ascii_hexdigit);
+    let digits = core::str::from_utf8(digits).ok().filter(|_| is_number)?;
+    usize::from_str_radix(digits, 16).ok()
 }
 
 /// Where the last `size` bytes of a file begin, from "bytes 5-9/10".
@@ -225,6 +415,96 @@ mod tests {
             assert_eq!(head(bad.as_bytes()), Err(Malformed), "{bad}");
         }
         assert_eq!(head(&[b'a'; MOST_HEAD + 1]), Err(Malformed));
+        assert_eq!(answer(&[b'a'; MOST_HEAD + 1], 9), Err(Malformed));
         assert_eq!(head(b"HTTP/1.1 200 \xFF\r\n\r\n"), Err(Malformed));
+    }
+
+    /// Reads pieces of one size.
+    fn read(whole: &[u8], step: usize) -> Result<(u16, Vec<u8>, bool), Malformed> {
+        let (status, mut body, start) = answer(whole, 100)?.ok_or(Malformed)?;
+        let mut content = Vec::new();
+        for part in whole[start..].chunks(step) {
+            content.extend(body.read(part)?);
+        }
+        Ok((status, content, body.is_complete()))
+    }
+
+    #[test]
+    fn an_answer_says_how_its_body_comes() {
+        for (whole, expected) in [
+            ("404 No\r\nContent-Length: 2\r\n\r\nhi", (404, "hi", true)),
+            ("200 OK\r\nContent-Length: 3\r\n\r\nhi", (200, "hi", false)),
+            ("204 OK\r\n\r\n", (204, "", true)),
+            (
+                "302 Found\r\nLocation: https://a.b/\r\nContent-Length: 0\r\n\r\n",
+                (302, "", true),
+            ),
+            (
+                "200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n\
+                 5\r\nhello\r\n00B ;a=\"b\"\r\n big\r\nworld\r\n0\r\n\r\n",
+                (200, "hello big\r\nworld", true),
+            ),
+            (
+                "422 No\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0;y\r\nA: b\r\nC: d\r\n\r\n",
+                (422, "x", true),
+            ),
+            (
+                "200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\n",
+                (200, "x", false),
+            ),
+        ] {
+            let whole = format!("HTTP/1.1 {whole}");
+            for step in 1..whole.len() {
+                let (status, content, is_complete) = read(whole.as_bytes(), step).unwrap();
+                let content = String::from_utf8(content).unwrap();
+                assert_eq!((status, &*content, is_complete), expected, "{whole}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_strange_body_is_refused() {
+        let zeros = "0".repeat(9);
+        let long = "x".repeat(MOST_CHUNK_LINE);
+        let trailer = format!("A: {long}\r\n").repeat(MOST_TRAILER / MOST_CHUNK_LINE);
+        for body in [
+            "",
+            "Content-Length: 101\r\n\r\n",
+            "Content-Length: -1\r\n\r\n",
+            "Content-Length: 1\r\n\r\nxy",
+            "Content-Length: 5\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+            "Content-Length: 5\r\nContent-Encoding: gzip\r\n\r\nhello",
+            "Transfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n",
+            "Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+            "chunked\r\n",
+            "chunked;a=b\r\n",
+            "chunked-1\r\nx",
+            "chunked+1\r\nx",
+            "chunked0x1\r\nx",
+            "chunked1\nx\r\n",
+            "chunked1\r\nxy\r\n",
+            "chunked1\r\nx\n0\r\n\r\n",
+            "chunked1;a\rb\r\nx",
+            "chunked1;a\nb\r\nx",
+            "chunked65\r\n",
+            "chunkedffffffff\r\n",
+            "chunked0\r\n\r\nx",
+            &format!("chunked63\r\n{}\r\n2\r\n", "x".repeat(99)),
+            &format!("chunked{zeros}\r\n"),
+            &format!("chunked1;{long}\r\nx"),
+            &format!("chunked0\r\n{trailer}"),
+        ] {
+            let whole = match body.strip_prefix("chunked") {
+                Some(chunks) => format!("Transfer-Encoding: chunked\r\n\r\n{chunks}"),
+                None => body.into(),
+            };
+            let whole = match whole.is_empty() {
+                true => "HTTP/1.1 200 OK\r\n\r\n".into(),
+                false => format!("HTTP/1.1 200 OK\r\n{whole}"),
+            };
+            for step in [1, 7, whole.len()] {
+                assert_eq!(read(whole.as_bytes(), step), Err(Malformed), "{whole}");
+            }
+        }
     }
 }

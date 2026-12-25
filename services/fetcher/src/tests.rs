@@ -18,11 +18,11 @@ const ROOT: &[u8] = include_bytes!("../../../tests/certificates/root.pem");
 const CERTIFICATE: &[u8] = include_bytes!("../../../tests/certificates/server.pem");
 const KEY: &[u8] = include_bytes!("../../../tests/certificates/server.key");
 /// In January 2027, when the certificates are valid.
-const DATE: u64 = 1_800_000_000;
+pub(crate) const DATE: u64 = 1_800_000_000;
 const ADDRESS: &str = "https://github.com/file";
-const START: Duration = Duration::from_secs(5);
+pub(crate) const START: Duration = Duration::from_secs(5);
 
-fn roots() -> RootCertStore {
+pub(crate) fn roots() -> RootCertStore {
     let mut roots = RootCertStore::empty();
     roots
         .add(CertificateDer::from_pem_slice(ROOT).unwrap())
@@ -30,7 +30,7 @@ fn roots() -> RootCertStore {
     roots
 }
 
-fn server() -> ServerConnection {
+pub(crate) fn server() -> ServerConnection {
     let provider = Arc::new(rustls_rustcrypto::provider());
     let settings = ServerConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()

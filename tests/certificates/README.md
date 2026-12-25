@@ -1,6 +1,6 @@
 # Certificates for tests
 
-These files are worthless on purpose. EvolOS does not trust them. The tests use them to play a [false GitHub](../qemu/fake_github.py), and only the tests of the [`fetcher`](../../services/fetcher) and the [`library`](../../services/library) trust `root.pem`, to try a connection from start to end. The private key `server.key` is therefore no secret, and the key of `root.pem` no longer exists.
+These files are worthless on purpose. EvolOS does not trust them. The tests use them to play a [false GitHub](../qemu/fake_github.py), and only the tests of the [`fetcher`](../../services/fetcher), the [`library`](../../services/library) and [`sharing`](../../services/sharing) trust `root.pem`, to try a connection from start to end. The private key `server.key` is therefore no secret, and the key of `root.pem` no longer exists.
 
 To make new ones, run this in Git Bash. On Linux, write `/CN` instead of `//CN`:
 
@@ -14,6 +14,6 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 36500
   -addext "basicConstraints=critical,CA:FALSE" \
   -addext "keyUsage=critical,digitalSignature" \
   -addext "extendedKeyUsage=serverAuth" \
-  -addext "subjectAltName=DNS:github.com,DNS:release-assets.githubusercontent.com"
+  -addext "subjectAltName=DNS:github.com,DNS:api.github.com,DNS:release-assets.githubusercontent.com"
 rm root.key
 ```

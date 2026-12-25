@@ -25,6 +25,6 @@ You can look at the result [without starting EvolOS](../docs/testing.md#use-it-b
 
 The views here are programs. A language model can also describe a view in data, which everybody can share safely. The format is in [`sdk/views`](../sdk/views), and [`made`](made) shows such a view and does what it says. The chat asks for it, opens it below the header of EvolOS and remembers what is in the last four. An older one starts from the beginning.
 
-You can share such a view with everybody by adding it to the [`catalog`](catalog/README.md). It needs no programming. A small model picks a view from there and fills in the details, instead of building one.
+You can share such a view with everybody, from EvolOS or by adding it to the [`catalog`](catalog/README.md). It needs no programming. A small model picks a view from there and fills in the details, instead of building one.
 
 Why: [ADR 0006](../docs/adr/0006-abilities-elements-views.md), [ADR 0020](../docs/adr/0020-views-by-the-model.md) and [ADR 0022](../docs/adr/0022-ready-made-views.md).

@@ -6,9 +6,10 @@ use evolos_actions::{Call, Layout};
 use evolos_chat::app::{Action, App};
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
-    Address, CellInfo, CellState, Computer, DiskContent, DiskInfo, End, FromManager, LibraryEvent,
-    LibraryProblem, ModelEvent, ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage,
-    NetworkState, RemoteModel, Saving, SettingsEvent, Speed, TimeEvent, TimeSource, WindowEvent,
+    Address, CellInfo, CellState, Computer, DiskContent, DiskInfo, End, FromManager, Key,
+    LibraryEvent, LibraryProblem, ModelEvent, ModelOffer, ModelState, ModelsEvent, NetworkCard,
+    NetworkStage, NetworkState, RemoteModel, Saving, SettingsEvent, Speed, TimeEvent, TimeSource,
+    WindowEvent, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
@@ -40,11 +41,14 @@ decides who may use the processor.\n3. It talks to the devices, for example with
 ```\nlet cell = spawner.spawn(\"chat\");\ncell.kill();\n```\n\nWithout it, every program would \
 have to do all of this alone.";
 
+const VIEW: &str = include_str!("../../made/examples/every-element.json");
+
 type Size = (u32, u32);
 const WIDE: Size = (1920, 1080);
 const USUAL: Size = (1366, 768);
 const OLD: Size = (1024, 768);
 const SMALL: Size = (800, 600);
+const TINY: Size = (320, 200);
 const SIZES: [Size; 5] = [WIDE, USUAL, (1280, 800), OLD, SMALL];
 
 const OWN: &str = "Qwen3 1.7B";
@@ -76,7 +80,7 @@ impl Pictures {
     }
 
     /// The lower end of the open section.
-    fn end(&mut self, name: &str, size: Size) {
+    fn lower_end(&mut self, name: &str, size: Size) {
         let (width, height) = size;
         self.app.window(WindowEvent::Surface { width, height });
         self.app.view();
@@ -96,12 +100,20 @@ impl Pictures {
         clock.event(TimeEvent::Time { started, source });
     }
 
-    fn answer(&mut self, text: &str) {
+    fn write(&mut self, text: &str) {
         let (chat, text) = (0, text.into());
         self.app.model(ModelEvent::Text { chat, text });
+    }
+
+    fn answer(&mut self, text: &str) {
+        self.write(text);
+        self.end(End::Finished);
+    }
+
+    fn end(&mut self, end: End) {
         self.app.model(ModelEvent::Done {
-            chat,
-            end: End::Finished,
+            chat: 0,
+            end,
             left: 90,
             speed: Speed {
                 tokens: 130,
@@ -314,7 +326,7 @@ fn own_models(all: &mut Pictures) {
 fn other_models(all: &mut Pictures) {
     all.app.setup.run(Call::FindModels(None));
     all.app.setup.models(ModelsEvent::Searched);
-    all.end("others-nothing", OLD);
+    all.lower_end("others-nothing", OLD);
     let long = "mistral-small-3.2-24b-instruct-2506-with-a-long-name";
     for (server, name) in [
         ("192.168.1.30:11434", "gemma3:27b"),
@@ -331,7 +343,7 @@ fn other_models(all: &mut Pictures) {
     all.app.setup.act(Change::Agree);
     let writer = Some(remote("192.168.1.30:11434", "gemma3:27b"));
     all.app.model(ModelEvent::By(writer));
-    all.end("others", OLD);
+    all.lower_end("others", OLD);
 }
 
 fn devices(all: &mut Pictures) {
@@ -358,6 +370,59 @@ fn devices(all: &mut Pictures) {
     all.save("place", WIDE);
     all.save("place-old", OLD);
     all.save("place-small", SMALL);
+}
+
+fn views(all: &mut Pictures) {
+    all.app.act(Action::Build);
+    all.save("view-wish", USUAL);
+    all.save("view-wish-tiny", TINY);
+    all.enter("Everything on one page");
+    all.save("view-reading", USUAL);
+    let (begin, rest) = VIEW.split_at(VIEW.len() / 2);
+    all.write(begin);
+    all.save("view-building", USUAL);
+    all.answer(rest);
+    for size in SIZES.into_iter().chain([TINY]) {
+        all.save(&format!("view-{}", size.0), size);
+    }
+    for page in 1..=4 {
+        all.app.window(WindowEvent::Wheel(-7));
+        all.save(&format!("view-page-{page}"), USUAL);
+    }
+    all.save("view-page-small", SMALL);
+    all.app.act(Action::ToggleCells);
+    all.save("view-cells", USUAL);
+    all.app.act(Action::ToggleCells);
+    all.app.act(Action::WriteChange);
+    for letter in "More room at the top".chars() {
+        let usage = match letter.to_ascii_lowercase() {
+            ' ' => keys::SPACE,
+            letter => keys::A + (letter as u8 - b'a'),
+        };
+        let shift = letter.is_uppercase();
+        let key = Key {
+            usage,
+            shift,
+            ..Key::default()
+        };
+        all.app.window(WindowEvent::Key(key));
+    }
+    all.save("view-change", USUAL);
+    all.app.act(Action::Change);
+    all.write(begin);
+    all.save("view-changing", USUAL);
+    all.end(End::Stopped);
+    all.save("view-failed", USUAL);
+    all.save("view-failed-small", SMALL);
+    all.app.act(Action::BackToChat);
+    all.save("view-cards", USUAL);
+    all.save("view-cards-tiny", TINY);
+    all.app.act(Action::ForgetChat);
+    all.app.model(ModelEvent::Ready {
+        name: OWN.into(),
+        chat: 1,
+        left: 100,
+    });
 }
 
 fn chat(all: &mut Pictures) {
@@ -391,7 +456,8 @@ fn chat(all: &mut Pictures) {
     all.app.act(Action::Cancel);
     all.app.act(Action::NewChat);
     all.save("new-chat", SMALL);
-    all.app.act(Action::ForgetChat);
+    all.app.act(Action::Cancel);
+    views(all);
     let reason = "MODEL.GGU is not on the stick".into();
     all.app.model(ModelEvent::Unavailable(reason));
     all.save("no-model", USUAL);

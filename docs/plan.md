@@ -213,7 +213,7 @@ Why the blocks are cut this way, and which of them get a cell, is in [ADR 0006](
 |---|---|---|
 | Kernel, drivers and system services | Rust; assembly only where the hardware requires it | Exists |
 | Abilities, servers and apps | Free choice, as long as the language compiles to WebAssembly and fulfills the contract, e.g. Rust, C/C++, Go, C# or AssemblyScript | Planned |
-| Views | No code, only a description | Planned. The chat is still a program |
+| Views | No code, only a description | Exists for views that [a model builds](adr/0020-views-by-the-model.md). The chat and Setup are still programs |
 | Build and test scripts on the development machine | Python | Exists |
 
 - **Rust is the default for the AI builder:** The compiler finds many errors early. This replaces neither tests nor review and approval.
@@ -437,7 +437,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 2. Reports from real PCs for the driver of [Intel network cards](../drivers/net/e1000e/driver.toml), then drivers for more devices, chosen by the [lists of hardware](usb-stick.md#see-your-hardware) that people send.
 3. [Drivers from the internet](adr/0017-drivers-from-the-internet.md), so that a new one does not mean writing the stick again. Encrypted connections to GitHub work, the signed lists are next.
 4. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
-5. A second view next to the chat, as a description without code.
+5. Views that the model builds: more wishes that come out right with the model on the stick, and views that use abilities.
 6. Hardware reports for version 0.2 from more PCs.
 
 ## 11. Repository structure
@@ -466,7 +466,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 - MCP specification version and host security profile.
 - Package format, signature/trust root system, store federation protocol and decentralized discovery.
 - WASM runtime, host API, 3D graphics and existing software, see the [proposals](#later-proposals-not-approved), and the languages that get an SDK first.
-- Abilities and views: size of individual abilities, open document formats, language for contracts, description language for views, and how several abilities work together in the same document.
+- Abilities and views: size of individual abilities, open document formats, language for contracts, how [views of the model](adr/0020-views-by-the-model.md) use abilities, and how several abilities work together in the same document.
 - Service catalog: management of contracts, criteria for the default selection, detection of duplicates and handover of orphaned abilities.
 - Servers: opening ports, reachability from the internet and operation on devices that do not run permanently.
 - Governance and community fund structure; revenue shares only for agreed services.

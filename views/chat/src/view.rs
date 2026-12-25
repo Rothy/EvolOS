@@ -28,18 +28,24 @@ use evolos_setup::{
     network::{self, Mood},
 };
 
-use crate::app::{Action, App, Author, Message, Model, Question, STARTERS, View};
+use crate::{
+    app::{Action, App, Author, Message, Model, Question, STARTERS, View},
+    made::draw_card,
+};
 
-type Scene<'a> = AnyScene<'a, Action>;
+pub(crate) type Scene<'a> = AnyScene<'a, Action>;
 
-const HEADER: i32 = 56;
-const COLUMN: i32 = 760;
+pub(crate) const HEADER: i32 = 56;
+pub(crate) const COLUMN: i32 = 760;
 const PANEL: i32 = 420;
 const MESSAGE_GAP: i32 = 24;
 /// How wide the time is beside the chat.
 const CLOCK: i32 = 240;
 /// Without this much space, it is shown small below the text field.
 const LEAST_CLOCK: i32 = 88;
+/// Without this much space, there is only the sign of EvolOS, and the button for
+/// views is only an icon.
+const LEAST_WORDS: i32 = 480;
 
 impl App {
     /// On a narrow screen, the panel hides the chat.
@@ -68,6 +74,7 @@ impl App {
                     stops: Vec::new(),
                 }
             }
+            View::Made(message) => self.draw_made(&mut fonts, whole, message),
         };
         if let Some(question) = self.question {
             let mut scene = self.scene(&mut fonts, whole);
@@ -83,22 +90,25 @@ impl App {
         drawn.items
     }
 
-    fn scene<'a>(&self, fonts: &'a mut Fonts, whole: Rect) -> Scene<'a> {
+    pub(crate) fn scene<'a>(&self, fonts: &'a mut Fonts, whole: Rect) -> Scene<'a> {
         let mut scene = Scene::new(fonts, whole);
         (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         scene
     }
 
+    pub(crate) fn panel_area(&self, whole: Rect) -> Option<Rect> {
+        let wide = if self.is_covered() {
+            whole.width
+        } else {
+            PANEL
+        };
+        let area = Rect::new(whole.width - wide, HEADER, wide, whole.height - HEADER);
+        self.shown.map(|_| area)
+    }
+
     fn draw_chat(&mut self, scene: &mut Scene, whole: Rect) {
         scene.fill(whole, 0, GROUND);
-        let panel = self.shown.map(|_| {
-            let wide = if self.is_covered() {
-                whole.width
-            } else {
-                PANEL
-            };
-            Rect::new(whole.width - wide, HEADER, wide, whole.height - HEADER)
-        });
+        let panel = self.panel_area(whole);
         let free = panel.map_or(whole.width, |panel| {
             if panel.x == 0 { whole.width } else { panel.x }
         });
@@ -190,16 +200,42 @@ impl App {
     }
 
     fn draw_header(&mut self, scene: &mut Scene, whole: Rect) {
+        let left = self.draw_home(scene, whole.width >= LEAST_WORDS);
+        let right = self.draw_state(scene, whole, true);
+        let x = right - scene.button_width("New chat");
+        let place = (x, (HEADER - BUTTON) / 2);
+        scene.button(place, Action::NewChat, "New chat", Look::Quiet);
+        self.draw_writer(scene, left + 6, x - 12);
+        scene.fill(Rect::new(0, HEADER - 1, whole.width, 1), 0, LINE);
+    }
+
+    /// The button that shows the cells. Returns where it ends.
+    pub(crate) fn draw_home(&self, scene: &mut Scene, has_name: bool) -> i32 {
         let y = (HEADER - BUTTON) / 2;
         let map = Rect::new(MARGIN, y + 5, 44, 26);
-        let area = Rect::new(MARGIN - 10, y, 137, BUTTON);
+        let width = if has_name { 137 } else { 64 };
+        let area = Rect::new(MARGIN - 10, y, width, BUTTON);
         let hover = scene.active(area, 10, Action::ToggleCells);
         if hover || self.shown.is_some() {
             scene.fill(area, 10, RAISED_MORE);
         }
         draw_map(scene, &self.cells, map, 3, None);
-        let place = (map.right() + 12, y + 5);
-        scene.text(place, BODY, Face::Bold, TEXT, "EvolOS");
+        if has_name {
+            let place = (map.right() + 12, y + 5);
+            scene.text(place, BODY, Face::Bold, TEXT, "EvolOS");
+        }
+        area.right()
+    }
+
+    /// The gear and the state of the network. Returns where they begin.
+    pub(crate) fn draw_state(&self, scene: &mut Scene, whole: Rect, has_network: bool) -> i32 {
+        let y = (HEADER - BUTTON) / 2;
+        let gear = Rect::new(whole.width - MARGIN - BUTTON + 8, y, BUTTON, BUTTON);
+        let button = Button::new(Some(Action::Open(Section::Keyboard)), "", Look::Quiet);
+        scene.buttons(At::new(gear.x, y, BUTTON), &[button.icon(Icon::Gear)]);
+        if !has_network {
+            return gear.x;
+        }
 
         let (network, color) = match &self.setup.network {
             None => ("Network", MUTED),
@@ -212,9 +248,6 @@ impl App {
                 (network::label(state.stage), color)
             }
         };
-        let gear = Rect::new(whole.width - MARGIN - BUTTON + 8, y, BUTTON, BUTTON);
-        let button = Button::new(Some(Action::Open(Section::Keyboard)), "", Look::Quiet);
-        scene.buttons(At::new(gear.x, y, BUTTON), &[button.icon(Icon::Gear)]);
 
         const DOT: i32 = 8;
         let width = scene.button_width(network) + DOT + 8;
@@ -226,11 +259,7 @@ impl App {
         scene.fill(dot, DOT / 2, color);
         let place = (dot.right() + 8, y + (BUTTON - BODY.1) / 2);
         scene.text(place, BODY, Face::Regular, TEXT, network);
-
-        let x = row.x - scene.button_width("New chat");
-        scene.button((x, y), Action::NewChat, "New chat", Look::Quiet);
-        self.draw_writer(scene, area.right() + 6, x - 12);
-        scene.fill(Rect::new(0, HEADER - 1, whole.width, 1), 0, LINE);
+        row.x
     }
 
     /// The button that names who answers.
@@ -317,8 +346,15 @@ impl App {
         let last = self.messages.len() - 1;
         let answering = self.is_answering();
         let calling = answering && self.is_calling();
+        let cards: Vec<_> = (0..=last).map(|index| self.card(index)).collect();
         let mut heights = Vec::with_capacity(self.messages.len());
         for (index, message) in self.messages.iter_mut().enumerate() {
+            if let Some(card) = &cards[index] {
+                // Drawn on nothing, it only tells its height.
+                let mut nothing = Scene::new(scene.fonts, Rect::default());
+                heights.push(draw_card(&mut nothing, At::new(0, 0, area.width), card));
+                continue;
+            }
             let limit = match message.author {
                 Author::User => bubble_limit,
                 _ => area.width,
@@ -356,13 +392,18 @@ impl App {
             .map(|height| height + MESSAGE_GAP)
             .sum::<i32>()
             + MESSAGE_GAP;
-        self.scroll.fit(content, area);
-
         let whole = scene.clip;
         scene.clip = Rect::new(0, area.y, whole.width, area.height);
+        self.scroll.fit(content, scene.clip);
         let mut y = area.y + MESSAGE_GAP - self.scroll.top;
         for (index, (message, height)) in self.messages.iter().zip(heights).enumerate() {
             let next = y + height + MESSAGE_GAP;
+            if let Some(card) = &cards[index] {
+                // Also outside of the screen, so that the Tab key finds it.
+                draw_card(scene, At::new(area.x, y, area.width), card);
+                y = next;
+                continue;
+            }
             if next < area.y || y > area.bottom() {
                 y = next;
                 continue;
@@ -409,11 +450,33 @@ impl App {
     const STATUS: i32 = 34;
 
     fn composer_top(&mut self, scene: &mut Scene, whole: Rect, width: i32) -> i32 {
-        let inner = (width - 2 * Self::FIELD_PADDING - BUTTON - 16).max(1);
+        let inner = self.room_for_text(scene, width);
         let room = ((whole.height - HEADER) / 3 / BODY.1).clamp(1, 8) as usize;
         let shown = self.editor.fit(scene.fonts, inner).min(room);
         let height = shown as i32 * BODY.1;
         whole.height - Self::STATUS - height - 2 * Self::FIELD_PADDING
+    }
+
+    /// Opens and closes the mode for views. Without a model, there is none.
+    fn build_button(&self, width: i32) -> Option<Button<'static, Action>> {
+        let label = if width < LEAST_WORDS {
+            ""
+        } else {
+            "Build a view"
+        };
+        let (look, icon) = if self.builds {
+            (Look::Filled, Icon::Close)
+        } else {
+            (Look::Quiet, Icon::Plus)
+        };
+        let has_model = !matches!(self.model, Model::Unavailable(_));
+        has_model.then(|| Button::new(Some(Action::Build), label, look).icon(icon))
+    }
+
+    fn room_for_text(&self, scene: &mut Scene, width: i32) -> i32 {
+        let button = self.build_button(width);
+        let buttons = BUTTON + button.map_or(0, |button| scene.width_of(&button) + NEAR);
+        (width - 2 * Self::FIELD_PADDING - buttons - 16).max(1)
     }
 
     fn draw_composer(&mut self, scene: &mut Scene, area: Rect, has_clock: bool) {
@@ -430,11 +493,16 @@ impl App {
         let text = Rect {
             x: field.x + 18,
             y: field.y + Self::FIELD_PADDING,
-            width: (area.width - 2 * Self::FIELD_PADDING - BUTTON - 16).max(1),
+            width: self.room_for_text(scene, area.width),
             height,
         };
         let focused = self.focus.is_none();
-        scene.editor(text, &mut self.editor, "Write a message", focused);
+        let placeholder = if self.builds {
+            "What do you need?"
+        } else {
+            "Write a message"
+        };
+        scene.editor(text, &mut self.editor, placeholder, focused);
 
         let button = Rect::new(
             field.right() - BUTTON - 7,
@@ -442,6 +510,11 @@ impl App {
             BUTTON,
             BUTTON,
         );
+        if let Some(build) = self.build_button(area.width) {
+            let width = scene.width_of(&build);
+            let place = At::new(button.x - NEAR - width, button.y, width);
+            scene.buttons(place, &[build]);
+        }
         let (x, y) = (button.x + BUTTON / 2, button.y + BUTTON / 2);
         if self.is_answering() {
             let hover = scene.active(button, 10, Action::Stop);
@@ -472,7 +545,7 @@ impl App {
         scene.text(place, SMALL, Face::Regular, color, &status);
     }
 
-    fn draw_panel(&mut self, scene: &mut Scene, area: Rect) {
+    pub(crate) fn draw_panel(&mut self, scene: &mut Scene, area: Rect) {
         scene.fill(area, 0, RAISED);
         scene.fill(Rect::new(area.x, area.y, 1, area.height), 0, LINE);
         scene.hit(area, Action::Nothing);
@@ -652,6 +725,21 @@ fn draw_fact(scene: &mut Scene, (x, y): (i32, i32), width: i32, label: &str, val
     scene.paragraph((x + LABEL, y), SMALL, Face::Regular, TEXT, value, width) + 3
 }
 
+/// Why there is no word of the answer yet.
+pub(crate) fn waiting(model: &Model, elsewhere: Option<&RemoteModel>) -> String {
+    match (elsewhere, model) {
+        (Some(RemoteModel { server, name }), _) => format!(
+            "Waiting for {name} on {}. Loading it can take a few minutes",
+            server.ip()
+        ),
+        (None, Model::Reading { done, total }) if *total > 0 => {
+            let percent = u64::from(*done) * 100 / u64::from(*total);
+            format!("Reading your message, {} percent", percent.min(100))
+        }
+        _ => "Reading your message".into(),
+    }
+}
+
 /// The small line below an answer.
 fn footnote(
     message: &Message,
@@ -667,17 +755,7 @@ fn footnote(
             return Some("Working on it".into());
         }
         if message.text.is_empty() {
-            return Some(match (elsewhere, model) {
-                (Some(RemoteModel { server, name }), _) => format!(
-                    "Waiting for {name} on {}. Loading it can take a few minutes",
-                    server.ip()
-                ),
-                (None, Model::Reading { done, total }) if *total > 0 => {
-                    let percent = u64::from(*done) * 100 / u64::from(*total);
-                    format!("Reading your message, {} percent", percent.min(100))
-                }
-                _ => "Reading your message".into(),
-            });
+            return Some(waiting(model, elsewhere));
         }
     }
     let (end, speed) = message.result?;
@@ -749,6 +827,7 @@ mod tests {
             writer: None,
             result: None,
             page: None,
+            view: None,
         };
         let reading = Model::Reading { done: 1, total: 4 };
         let note = |elsewhere| footnote(&message, Some(&reading), elsewhere, false).unwrap();

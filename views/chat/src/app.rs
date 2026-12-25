@@ -6,7 +6,7 @@ use alloc::{
     vec::Vec,
 };
 use core::time::Duration;
-use evolos_actions::{Answer, Call, Consent, Layout, may_be_call};
+use evolos_actions::{Answer, Call, Consent, Layout, is_wish_for_view, may_be_call};
 use evolos_protocol::{
     CellInfo, CellState, End, FromManager, Key, LibraryEvent, ModelEvent, ModelRequest,
     SettingsEvent, Speed, ToManager, WindowEvent, keys, parts,
@@ -19,11 +19,15 @@ use evolos_elements::{
     layout::Page,
     paint::Rect,
 };
+use evolos_made::Screen;
 use evolos_setup::{
     Action as Change, Effect as Request, Section, Setup, clock, keyboard, models, network,
 };
 
-use crate::wish::{self, sentence};
+use crate::{
+    made::{Built, Open},
+    wish::{self, sentence},
+};
 
 pub const STARTERS: [&str; 3] = [
     "Explain what an operating system does",
@@ -67,6 +71,18 @@ pub enum Action {
     Write,
     /// Covers what lies below.
     Nothing,
+    /// The next message is a wish for a view, or no longer.
+    Build,
+    /// Opens the view of this message.
+    OpenView(usize),
+    /// Asks again for the last view.
+    TryAgain,
+    BackToChat,
+    /// Sends what should change in the open view.
+    Change,
+    WriteChange,
+    /// Sends the last wish for a view as an ordinary question.
+    AnswerInstead,
 }
 
 /// What fills the screen.
@@ -75,6 +91,8 @@ pub enum View {
     #[default]
     Chat,
     Setup,
+    /// The view of this message.
+    Made(usize),
 }
 
 /// Asked on a card above everything else.
@@ -111,6 +129,8 @@ pub struct Message {
     pub result: Option<(End, Speed)>,
     /// The text on lines, for a certain width.
     pub(crate) page: Option<(i32, Page)>,
+    /// The text describes a view and is not for reading.
+    pub(crate) view: Option<Built>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -135,37 +155,43 @@ pub struct App {
     pub(crate) keyboard: Option<bool>,
     pub(crate) cells: Vec<CellInfo>,
     pub(crate) view: View,
+    /// Where Setup leads back to.
+    before_setup: View,
     pub setup: Setup,
     /// Setup had its chance to open by itself.
     was_welcomed: bool,
-    now: Duration,
+    pub(crate) now: Duration,
 
     pub(crate) messages: Vec<Message>,
+    /// The views that keep their values. What the user sees is at the end.
+    pub(crate) open: Vec<Open>,
     pub(crate) editor: Editor,
+    /// The next message is a wish for a view.
+    pub(crate) builds: bool,
     pub(crate) model: Model,
     /// Of the one on this PC.
     pub(crate) model_name: String,
     /// Free room in this conversation, in percent.
     pub(crate) left: u8,
-    chat: u32,
+    pub(crate) chat: u32,
     /// The model was connected and has not said yet what it knows.
     first_ready: bool,
     restored: bool,
     /// The next part of history continues the last message.
     history_open: bool,
     /// What the user asked last. Decides what the answer may cause.
-    asked: String,
+    pub(crate) asked: String,
 
     /// The cell with its details, while the cells are shown beside the chat.
     pub(crate) shown: Option<usize>,
     pub(crate) question: Option<Question>,
     /// What the last command did, and whether it is a warning.
-    hint: Option<(String, bool)>,
+    pub(crate) hint: Option<(String, bool)>,
     /// `None` is the text field.
     pub(crate) focus: Option<Action>,
     pub(crate) hover: Option<Action>,
     pub(crate) pressed: Option<Action>,
-    pointer: (i32, i32),
+    pub(crate) pointer: (i32, i32),
     button: bool,
     pub(crate) hits: Vec<(Rect, Action)>,
     pub(crate) stops: Vec<Stop<Action>>,
@@ -190,11 +216,14 @@ impl App {
             keyboard: None,
             cells: Vec::new(),
             view: View::default(),
+            before_setup: View::default(),
             setup: Setup::default(),
             was_welcomed: false,
             now: Duration::ZERO,
             messages: Vec::new(),
+            open: Vec::new(),
             editor: Editor::new(MAX_LETTERS),
+            builds: false,
             model: Model::Away,
             model_name: String::new(),
             left: 100,
@@ -232,11 +261,13 @@ impl App {
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
         self.setup.clock.tick(now);
+        self.tick_views();
     }
 
     /// Until something changes by itself.
     pub fn rest(&self) -> Option<Duration> {
-        self.setup.clock.rest()
+        let rests = [self.setup.clock.rest(), self.rest_of_views()];
+        rests.into_iter().flatten().min()
     }
 
     pub fn is_answering(&self) -> bool {
@@ -247,8 +278,12 @@ impl App {
         self.left == 0
     }
 
+    pub(crate) fn can_ask(&self) -> bool {
+        self.model == Model::Ready && !self.is_full()
+    }
+
     pub fn can_send(&self) -> bool {
-        self.model == Model::Ready && !self.is_full() && !self.editor.is_blank()
+        self.can_ask() && !self.editor.is_blank()
     }
 
     /// The line below the text field, and whether it is a warning.
@@ -338,7 +373,7 @@ impl App {
             self.welcome();
         }
         // Setup says it by itself.
-        if could_save && self.setup.cannot_save && self.view == View::Chat {
+        if could_save && self.setup.cannot_save && self.view != View::Setup {
             self.hint = Some((CANNOT_SAVE.into(), true));
         }
     }
@@ -356,6 +391,7 @@ impl App {
             || !self.messages.is_empty()
             || self.question.is_some()
             || self.shown.is_some()
+            || self.builds
             || self.view != View::Chat;
         if !self.setup.is_finished && !was_restarted && !is_used {
             self.open(Section::Keyboard);
@@ -370,8 +406,17 @@ impl App {
         self.show(View::Setup);
     }
 
-    fn show(&mut self, view: View) {
+    pub(crate) fn show(&mut self, view: View) {
+        if view == View::Setup && self.view != View::Setup {
+            self.before_setup = self.view;
+        }
         self.view = view;
+        if let Some(open) = self.open.last_mut() {
+            match view {
+                View::Made(_) => open.screen.open(),
+                _ => open.screen.leave(),
+            }
+        }
         self.shown = None;
         self.focus = None;
         self.hover = None;
@@ -422,7 +467,7 @@ impl App {
             Change::Run(call) => self.request(call, true),
             Change::Finish | Change::Close => {
                 self.setup.act(change);
-                self.show(View::Chat);
+                self.show(self.before_setup);
             }
             _ => self.setup.act(change),
         }
@@ -475,7 +520,8 @@ impl App {
                 text,
                 last,
                 end,
-            } => self.history(user, &text, last.then_some(end)),
+                view,
+            } => self.history(user, &text, last.then_some(end), view),
             ModelEvent::Ready { name, chat, left } => {
                 self.model_name = name;
                 self.ready(chat, left);
@@ -491,6 +537,9 @@ impl App {
                     if let Some(message) = self.messages.last_mut() {
                         message.text.push_str(&text);
                         message.page = None;
+                        if let Some(view) = &mut message.view {
+                            view.read(&message.text);
+                        }
                     }
                 }
             }
@@ -501,10 +550,21 @@ impl App {
                 speed,
             } => {
                 if chat == self.chat && self.is_answering() {
-                    self.left = if end == End::Full { 0 } else { left };
+                    // A question may still fit where a view does not.
+                    let is_view = self.messages.last().is_some_and(|last| last.view.is_some());
+                    self.left = if end == End::Full && !is_view {
+                        0
+                    } else {
+                        left
+                    };
                     self.end_answer(end, speed);
                     self.model = Model::Ready;
                     self.read_answer(end);
+                    if self.waits_for_answer() {
+                        self.answer_instead();
+                    } else {
+                        self.open_new_view();
+                    }
                 }
             }
         }
@@ -540,7 +600,7 @@ impl App {
         }
     }
 
-    fn history(&mut self, user: bool, text: &str, end: Option<End>) {
+    fn history(&mut self, user: bool, text: &str, end: Option<End>, is_view: bool) {
         if !self.first_ready || self.knows_messages() && !self.restored {
             return;
         }
@@ -553,12 +613,20 @@ impl App {
             message.text.push_str(text);
             message.page = None;
             message.result = end.map(|end| (end, Speed::default()));
-            if !user
+            if is_view && !user && message.view.is_none() {
+                message.view = Some(Built::again());
+            }
+            if let Some(view) = &mut message.view {
+                view.read(&message.text);
+            } else if !user
                 && end.is_some()
                 && let Answer::Call(call) = evolos_actions::read(&message.text)
             {
                 message.text = sentence(call);
             }
+        }
+        if let Some(end) = end {
+            self.end_view(end);
         }
         self.history_open = end.is_none();
     }
@@ -584,7 +652,7 @@ impl App {
         }
     }
 
-    fn knows_messages(&self) -> bool {
+    pub(crate) fn knows_messages(&self) -> bool {
         self.messages
             .iter()
             .any(|message| message.author != Author::Notice)
@@ -598,7 +666,7 @@ impl App {
         self.ask_model(ModelRequest::NewChat { chat });
     }
 
-    fn ask_model(&mut self, request: ModelRequest) {
+    pub(crate) fn ask_model(&mut self, request: ModelRequest) {
         self.effects.push(Effect::Model(request));
     }
 
@@ -606,6 +674,7 @@ impl App {
         if let Some(message) = self.messages.last_mut() {
             message.result = Some((end, speed));
         }
+        self.end_view(end);
     }
 
     fn say(&mut self, author: Author, text: String) {
@@ -616,6 +685,7 @@ impl App {
             writer: writer.flatten(),
             result: None,
             page: None,
+            view: None,
         });
     }
 
@@ -629,12 +699,11 @@ impl App {
             WindowEvent::Wheel(steps) => {
                 let in_panel =
                     self.shown.is_some() && self.panel_scroll.area.contains(self.pointer);
-                let scroll = if in_panel {
-                    &mut self.panel_scroll
-                } else {
-                    &mut self.scroll
-                };
-                scroll.wheel(steps);
+                match self.view {
+                    _ if in_panel => self.panel_scroll.wheel(steps),
+                    View::Made(_) => _ = self.on_screen(|screen, _| screen.wheel(steps)),
+                    _ => self.scroll.wheel(steps),
+                }
             }
             WindowEvent::Shown => {}
         }
@@ -649,6 +718,11 @@ impl App {
             }
             return;
         }
+        let is_on_screen =
+            |screen: &mut Screen, fonts: &mut Fonts| screen.point(fonts, place, button);
+        if self.on_screen(is_on_screen) == Some(true) {
+            self.focus = None;
+        }
         let hit = self
             .hits
             .iter()
@@ -659,6 +733,9 @@ impl App {
         self.hover = hit;
         if button && !self.button {
             self.pressed = hit;
+            if hit.is_some() {
+                self.on_screen(|screen, _| screen.leave());
+            }
         }
         if !button
             && self.button
@@ -679,6 +756,10 @@ impl App {
             if let Some(change) = self.setup.key(&mut self.fonts, key) {
                 self.change(change);
             }
+            return;
+        }
+        if self.is_on_screen() {
+            self.key_on_screen(key);
             return;
         }
         match key.usage {
@@ -707,13 +788,17 @@ impl App {
         }
     }
 
-    fn escape(&mut self) {
+    pub(crate) fn escape(&mut self) {
         if self.question.is_some() {
             self.act(Action::Cancel);
         } else if self.shown.is_some() {
             self.act(Action::ClosePanel);
         } else if self.focus.is_some() {
             self.focus = None;
+        } else if matches!(self.view, View::Made(_)) {
+            self.act(Action::BackToChat);
+        } else if self.builds {
+            self.builds = false;
         } else if self.is_answering() {
             self.act(Action::Stop);
         }
@@ -732,6 +817,7 @@ impl App {
         } else if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
             self.focus = Some(stop.action);
             self.panel_scroll.show(&stop);
+            self.scroll.show(&stop);
         }
     }
 
@@ -813,12 +899,30 @@ impl App {
                 self.editor.point(&mut self.fonts, self.pointer);
             }
             Action::Nothing => {}
+            Action::Build => {
+                self.builds = !self.builds;
+                self.focus = None;
+            }
+            Action::OpenView(message) => self.open_view(message),
+            Action::TryAgain => self.try_again(),
+            Action::BackToChat => self.show(View::Chat),
+            Action::Change => self.send_change(),
+            Action::WriteChange => self.write_change(),
+            Action::AnswerInstead => {
+                self.focus = None;
+                self.answer_instead();
+            }
         }
     }
 
     fn send(&mut self) {
         let text = self.editor.text();
-        if let Some(action) = command(&text) {
+        if self.builds {
+            if self.can_send() {
+                self.editor.clear();
+                self.ask_view(text.trim().to_string(), None);
+            }
+        } else if let Some(action) = command(&text) {
             self.editor.clear();
             self.act(action);
             if let Action::Run(call @ Call::SetKeyboard(_)) = action {
@@ -868,18 +972,35 @@ impl App {
             }
         } else if self.can_send() {
             self.editor.clear();
-            self.ask(text.trim().to_string());
+            let text = text.trim().to_string();
+            if is_wish_for_view(&text) {
+                self.ask_view(text, None);
+            } else {
+                self.ask(text);
+            }
         }
     }
 
-    fn ask(&mut self, text: String) {
-        let context = wish::context(&text, &self.setup);
-        for part in context.iter().flat_map(|context| parts(context)) {
-            self.effects.push(Effect::Model(ModelRequest::Facts {
+    pub(crate) fn ask(&mut self, text: String) {
+        if let Some(context) = wish::context(&text, &self.setup) {
+            self.tell_facts(&context);
+        }
+        self.asked.clone_from(&text);
+        self.tell(text);
+    }
+
+    /// What the model should know about the next message.
+    pub(crate) fn tell_facts(&mut self, context: &str) {
+        for part in parts(context) {
+            self.ask_model(ModelRequest::Facts {
                 chat: self.chat,
                 text: part.to_string(),
-            }));
+            });
         }
+    }
+
+    /// Sends a message and makes room for the answer.
+    pub(crate) fn tell(&mut self, text: String) {
         let mut rest = parts(&text).peekable();
         while let Some(part) = rest.next() {
             let request = ModelRequest::Say {
@@ -890,15 +1011,21 @@ impl App {
             self.effects.push(Effect::Model(request));
         }
         drop(rest);
-        self.asked.clone_from(&text);
         self.say(Author::User, text);
         self.say(Author::Model, String::new());
         self.model = Model::Reading { done: 0, total: 0 };
+        self.builds = false;
         self.scroll.follows = true;
     }
 
     fn new_chat(&mut self) {
         self.messages.clear();
+        self.open.clear();
+        self.builds = false;
+        self.before_setup = View::Chat;
+        if let View::Made(_) = self.view {
+            self.show(View::Chat);
+        }
         self.question = None;
         self.focus = None;
         self.scroll.follows = true;
@@ -956,7 +1083,7 @@ fn wanted_layout(text: &str) -> Option<Layout> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::wish::tests::{online, time};
     use evolos_actions::RemoteComputer;
@@ -967,7 +1094,7 @@ mod tests {
     };
     use std::vec;
 
-    fn press(app: &mut App, usage: u8) {
+    pub fn press(app: &mut App, usage: u8) {
         app.window(WindowEvent::Key(Key {
             usage,
             ..Key::default()
@@ -975,7 +1102,7 @@ mod tests {
         app.view();
     }
 
-    fn write(app: &mut App, text: &str) {
+    pub fn write(app: &mut App, text: &str) {
         for letter in text.chars() {
             press(
                 app,
@@ -988,7 +1115,7 @@ mod tests {
         }
     }
 
-    fn click(app: &mut App, action: Action) {
+    pub fn click(app: &mut App, action: Action) {
         app.view();
         let area = app
             .hits
@@ -1008,13 +1135,13 @@ mod tests {
     }
 
     /// Everything but the requests to save, which have their own test.
-    fn caused(app: &mut App) -> Vec<Effect> {
+    pub fn caused(app: &mut App) -> Vec<Effect> {
         let mut effects = app.take_effects();
         effects.retain(|effect| !matches!(effect, Effect::Setup(Request::Settings(_))));
         effects
     }
 
-    fn is_shown(app: &mut App, action: Action) -> bool {
+    pub fn is_shown(app: &mut App, action: Action) -> bool {
         app.view();
         app.hits.iter().any(|hit| hit.1 == action)
     }
@@ -1029,7 +1156,7 @@ mod tests {
         }
     }
 
-    fn ready(chat: u32) -> ModelEvent {
+    pub fn ready(chat: u32) -> ModelEvent {
         ModelEvent::Ready {
             name: "Test".into(),
             chat,
@@ -1037,14 +1164,14 @@ mod tests {
         }
     }
 
-    fn text(chat: u32, text: &str) -> ModelEvent {
+    pub fn text(chat: u32, text: &str) -> ModelEvent {
         ModelEvent::Text {
             chat,
             text: text.into(),
         }
     }
 
-    fn done(chat: u32, end: End, left: u8) -> ModelEvent {
+    pub fn done(chat: u32, end: End, left: u8) -> ModelEvent {
         ModelEvent::Done {
             chat,
             end,
@@ -1053,7 +1180,7 @@ mod tests {
         }
     }
 
-    fn started() -> App {
+    pub fn started() -> App {
         let mut app = App::new();
         app.window(WindowEvent::Surface {
             width: 1280,
@@ -1074,7 +1201,7 @@ mod tests {
         app
     }
 
-    fn say(chat: u32, text: &str) -> Effect {
+    pub fn say(chat: u32, text: &str) -> Effect {
         Effect::Model(ModelRequest::Say {
             chat,
             text: text.into(),
@@ -1161,6 +1288,7 @@ mod tests {
                 text: text.into(),
                 last,
                 end,
+                view: false,
             });
         }
         app.model(ModelEvent::Ready {
@@ -1652,6 +1780,7 @@ mod tests {
                 text: text.into(),
                 last: true,
                 end: End::Finished,
+                view: false,
             });
         }
         app.model(ready(0));

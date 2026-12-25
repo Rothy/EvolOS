@@ -14,8 +14,8 @@ use crate::{
     paint::Rect,
     scene::{Button, Look, Scene},
     style::{
-        BESIDE, BODY, BUTTON, EDGE, GROUND, INSET, KNOB, LINE, MUTED, NEAR, NUMBER, PINK, RADIUS,
-        RED, SMALL, TEXT, TRACK,
+        BESIDE, BODY, BUTTON, EDGE, GAP, GROUND, HEADING, INSET, KNOB, LEAST_COLUMN, LINE, MUTED,
+        NEAR, NUMBER, PINK, RADIUS, RED, SMALL, TEXT, TRACK,
     },
 };
 
@@ -207,6 +207,45 @@ impl<A: Copy + PartialEq> Scene<'_, A> {
             self.fill(Rect::new(x, frame.y + 1, 1, BUTTON - 2), 0, LINE);
         }
         label + BUTTON + self.error(at.down(label + BUTTON), field.error)
+    }
+
+    /// A number that is only changed in steps.
+    pub fn counter(
+        &mut self,
+        at: At,
+        label: &str,
+        text: &str,
+        less: Option<A>,
+        more: Option<A>,
+    ) -> i32 {
+        const LEAST: i32 = 56;
+        let button = BUTTON.min(at.width / 3);
+        let most = (at.width - 2 * button).max(0);
+        let text = self.shortened(HEADING, Face::Bold, text, most);
+        let width = self.fonts.width(HEADING.style(Face::Bold), &text) as i32;
+        let middle = (width + 2 * NEAR).max(LEAST).min(most);
+        let left = at.width - 2 * button - middle - GAP;
+        let own = self.fonts.width(BODY.style(Face::Regular), label) as i32 + 1;
+        let is_beside = is_visible(label) && left >= own.min(LEAST_COLUMN);
+        let (x, y) = if is_beside {
+            let down = (BUTTON - BODY.1) / 2;
+            let label = self.shortened(BODY, Face::Regular, label, left);
+            self.text((at.x, at.y + down), BODY, Face::Regular, TEXT, &label);
+            (at.x + left + GAP, at.y)
+        } else {
+            (at.x, at.y + self.label(at, label))
+        };
+        let place = x + button + (middle - width).max(0) / 2;
+        let down = (BUTTON - HEADING.1) / 2;
+        self.text((place, y + down), HEADING, Face::Bold, TEXT, &text);
+        for (x, action, icon) in [
+            (x, less, Icon::Minus),
+            (x + button + middle, more, Icon::Plus),
+        ] {
+            let rect = Rect::new(x, y, button, BUTTON);
+            self.shortened_button(rect, &Button::new(action, "", Look::Outlined).icon(icon));
+        }
+        y - at.y + BUTTON
     }
 
     /// Chooses a number by feel. `shown` is the number with its unit.

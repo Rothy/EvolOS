@@ -1,0 +1,78 @@
+{
+  "title": "Every element",
+  "values": {
+    "a": 3,
+    "b": 40,
+    "word": "one",
+    "long": "First line\nSecond line",
+    "on": true,
+    "way": "Left",
+    "place": "North",
+    "size": "Small",
+    "rows": [
+      {"name": "First", "amount": 12, "done": true},
+      {"name": "Second", "amount": 7.5, "done": false},
+      {"name": "Third", "amount": -4, "done": false}
+    ],
+    "entries": [
+      {"name": "Fourth", "kind": "A", "amount": 2.5, "done": false},
+      {"name": "Fifth", "kind": "B", "amount": 8, "done": true}
+    ],
+    "slides": [{"front": "Front one", "back": "Back one"}, {"front": "Front two", "back": "Back two"}],
+    "count": 5,
+    "left": 0,
+    "passed": 0,
+    "fields": [{"mark": "A"}, {"mark": "B"}, {"mark": "C"}, {"mark": "D"}, {"mark": "E"}, {"mark": "F"}]
+  },
+  "computed": {"total": "sum(rows, item.amount)"},
+  "content": [
+    {"big": "{fixed(total * a, 2)}"},
+    {"text": "A text with a result: {total} in {rows.length} rows."},
+    {"note": "A note is smaller and says something less important."},
+    {"row": [
+      {"input": "word", "label": "Word"},
+      {"number": "a", "label": "Factor", "min": 0, "max": 9},
+      {"button": "Add", "look": "main", "icon": "plus", "do": "rows.push({name: word, amount: a, done: false}); word = ''"}
+    ]},
+    {"list": "rows", "empty": "Nothing here yet.", "content": [
+      {"row": [
+        {"checkbox": "item.done", "label": "{item.name}"},
+        {"text": "{item.amount}"},
+        {"badge": "new", "if": "!item.done"},
+        {"button": "", "icon": "trash", "do": "rows.remove(item)"}
+      ]}
+    ]},
+    {"button": "Again", "do": "a = 1"},
+    {"button": "Clear", "look": "danger", "do": "rows.clear()"},
+    {"heading": "Choices"},
+    {"choice": "way", "label": "Way", "options": ["Left", "Middle", "Right"]},
+    {"choice": "place", "label": "Place", "look": "menu", "options": ["North", "East", "South", "West"]},
+    {"choice": "size", "label": "Size", "look": "radio", "options": ["Small", "Large"]},
+    {"slider": "b", "label": "Part", "min": 0, "max": 100},
+    {"progress": "b", "max": 100},
+    {"switch": "on", "label": "Show more"},
+    {"alert": "Something went well.", "look": "good", "if": "on"},
+    {"alert": "Something needs a look.", "look": "warning"},
+    {"heading": "Results"},
+    {"card": "Card", "content": [
+      {"facts": {"Rows": "{rows.length}", "Total": "{total}"}},
+      {"divider": true},
+      {"input": "long", "label": "Text", "lines": 3}
+    ]},
+    {"tabs": [
+      {"tab": "Table", "content": [{"table": "rows", "columns": {"Name": "{item.name}", "Amount": "{item.amount}"}}]},
+      {"tab": "Chart", "content": [{"chart": "rows", "label": "{item.name}", "amount": "item.amount"}]}
+    ]},
+    {"section": "Fields", "content": [
+      {"list": "fields", "across": 3, "content": [{"button": "{item.mark}", "do": "word = item.mark"}]}
+    ]},
+    {"heading": "Blocks"},
+    {"entries": "entries", "empty": "No entries yet."},
+    {"counter": "count", "label": "Count", "min": 0},
+    {"row": [
+      {"timer": "left", "mode": "phases", "label": "Down", "phases": {"First": 90, "Second": "count * 60"}},
+      {"timer": "passed", "mode": "up", "label": "Up", "laps": true}
+    ]},
+    {"slides": "slides", "front": "{item.front}", "back": "{item.back}"}
+  ]
+}

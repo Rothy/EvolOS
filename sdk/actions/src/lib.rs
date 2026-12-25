@@ -10,9 +10,11 @@ extern crate alloc;
 
 mod about;
 mod computer;
+mod wish;
 
 pub use about::ABOUT;
 pub use computer::RemoteComputer;
+pub use wish::is_wish_for_view;
 
 use alloc::{
     collections::BTreeMap,

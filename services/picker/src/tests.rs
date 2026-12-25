@@ -1,6 +1,6 @@
 use crate::{
     Input, Output, Picker,
-    picker::{FIRST_WORD_LIMIT, LONGEST_ANSWER, PAUSE},
+    picker::{FIRST_WORD_LIMIT, LONGEST_ANSWER, LONGEST_VIEW, PAUSE},
 };
 use core::{net::SocketAddrV4, time::Duration};
 use evolos_protocol::{
@@ -228,6 +228,7 @@ fn history(user: bool, text: &str, end: End) -> ModelEvent {
         text: text.into(),
         last: true,
         end,
+        view: false,
     }
 }
 
@@ -493,6 +494,7 @@ fn an_endless_history_does_not_fill_the_memory() {
             text: text.clone(),
             last: false,
             end: End::Finished,
+            view: false,
         }));
     }
     world.chat();
@@ -792,6 +794,7 @@ fn a_picker_that_crashed_learns_from_the_local_model() {
             text: text.into(),
             last,
             end: End::Finished,
+            view: false,
         }));
     }
     world.give(Input::Local(history(false, "Hi", End::Stopped)));
@@ -933,7 +936,220 @@ fn asking_a_server_without_a_network_fails_at_once() {
     assert!(world.network.is_empty());
 }
 
+const VIEW: &str = r#"{"title":"T","values":{"a":1},"content":[{"text":"{a}"}]}"#;
+
+fn wish(world: &mut World, text: &str) {
+    world.give(Input::Chat(ModelRequest::View { chat: 0 }));
+    world.say(0, text);
+}
+
+fn messages(question: &Value) -> Vec<(&str, &str)> {
+    let all = question["messages"].as_array().unwrap().iter();
+    all.map(|one| {
+        (
+            one["role"].as_str().unwrap(),
+            one["content"].as_str().unwrap(),
+        )
+    })
+    .collect()
+}
+
+#[test]
+fn another_computer_makes_a_view() {
+    let mut world = World::with(&[big()]);
+    world.say(0, "Hi");
+    world.answer(HOME, "Hello");
+    world.chat();
+    world.network.clear();
+    world.give(Input::Chat(facts(0, "It is noon. ")));
+    wish(&mut world, "One, please");
+    let (id, _) = world.opened();
+    let question = world.accept(id);
+    let question = body(&question);
+    let format = &question["response_format"]["json_schema"];
+    assert_eq!(format["schema"]["type"], "object");
+    let said = messages(&question);
+    assert_eq!(said[0], ("system", evolos_views::INSTRUCTIONS));
+    assert_eq!(
+        said[2..],
+        [("assistant", "Hello"), ("user", "It is noon. One, please")]
+    );
+    world.data(id, HEAD);
+    world.data(id, &word(&VIEW[..20]));
+    assert!(world.chat().is_empty(), "nobody knows yet if it is valid");
+    world.data(id, &(word(&VIEW[20..]) + "data: [DONE]\n\n"));
+    let events = world.chat();
+    assert_eq!(text(&events), VIEW);
+    assert_eq!(ends(&events), [End::Finished]);
+
+    world.network.clear();
+    world.say(0, "Thanks");
+    let question = world.answer(HOME, "Sure");
+    assert!(question.get("response_format").is_none(), "only one view");
+    let said = messages(&question);
+    assert_eq!(said[4], ("assistant", "I built the view \"T\"."));
+}
+
+#[test]
+fn a_server_that_knows_no_schemas_is_asked_without() {
+    let refusals: [&[&str]; 3] = [
+        &["HTTP/1.1 400 Bad Request\r\n\r\n"],
+        &["HTTP/1.1 500 Internal Server Error\r\n\r\n"],
+        &[HEAD, "data: {\"error\":\"no grammar\"}\n\n"],
+    ];
+    for refusal in refusals {
+        let mut world = World::with(&[big(), small()]);
+        wish(&mut world, "Hi");
+        let (id, _) = world.opened();
+        world.accept(id);
+        for part in refusal {
+            world.data(id, part);
+        }
+        let (id, to) = world.opened();
+        assert_eq!(to, server(HOME));
+        let question = world.accept(id);
+        assert!(body(&question).get("response_format").is_none());
+        world.data(id, refusal[0]);
+        for part in &refusal[1..] {
+            world.data(id, part);
+        }
+        assert_eq!(world.chat(), [ModelEvent::By(Some(small()))]);
+        world.answer(OTHER, &format!("```json\n{VIEW}\n```"));
+        assert_eq!(ends(&world.chat()), [End::Finished]);
+    }
+}
+
+#[test]
+fn a_mistake_can_be_corrected_once() {
+    let wrong = VIEW.replace("{a}", "{b}");
+    let mut world = World::with(&[big(), small()]);
+    wish(&mut world, "Hi");
+    world.answer(HOME, &wrong);
+    let (id, _) = world.opened();
+    let question = body(&world.accept(id));
+    let said = messages(&question);
+    assert_eq!(said[1..3], [("user", "Hi"), ("assistant", wrong.as_str())]);
+    let reason = evolos_views::check(&wrong).unwrap_err().model;
+    assert!(said[3].0 == "user" && said[3].1.contains(&reason));
+    assert!(question.get("response_format").is_some());
+    world.data(id, &(HEAD.to_owned() + &word(VIEW) + "data: [DONE]\n\n"));
+    assert_eq!(text(&world.chat()), VIEW);
+
+    let mut world = World::with(&[big(), small()]);
+    wish(&mut world, "Hi");
+    world.answer(HOME, &wrong);
+    world.answer(HOME, &wrong);
+    assert_eq!(world.chat(), [ModelEvent::By(Some(small()))]);
+    world.answer(OTHER, &wrong);
+    world.answer(OTHER, "I cannot do that.");
+    assert_eq!(world.chat(), [ModelEvent::By(None)]);
+    assert_eq!(
+        world.local(),
+        [ModelRequest::View { chat: 0 }, say(0, "Hi")]
+    );
+    world.answer_here(0, VIEW);
+    let events = world.chat();
+    assert_eq!(text(&events), VIEW);
+    assert_eq!(next_by(&events), Some(big()), "it still can chat");
+}
+
+#[test]
+fn half_a_view_is_never_shown() {
+    let failures: [fn(&mut World, u32); 4] = [
+        |world, id| world.network(ConnectionEvent::Closed { id }),
+        |world, _| world.wait(FIRST_WORD_LIMIT),
+        |world, id| world.data(id, &word(&"x".repeat(LONGEST_VIEW))),
+        |world, id| {
+            let end = json!({ "choices": [{ "delta": {}, "finish_reason": "length" }] });
+            world.data(id, &format!("data: {end}\n\ndata: [DONE]\n\n"));
+        },
+    ];
+    for (number, fail) in failures.into_iter().enumerate() {
+        let mut world = World::with(&[big(), small()]);
+        wish(&mut world, "Hi");
+        let (id, _) = world.opened();
+        world.accept(id);
+        world.data(id, HEAD);
+        world.data(id, &word(&VIEW[..30]));
+        fail(&mut world, id);
+        assert_eq!(world.chat(), [ModelEvent::By(Some(small()))], "{number}");
+        let (id, to) = world.opened();
+        assert_eq!(to, server(OTHER));
+        world.give(Input::Chat(ModelRequest::Stop));
+        world.network(ConnectionEvent::Closed { id });
+        let events = world.chat();
+        assert_eq!(ends(&events), [End::Stopped]);
+        assert_eq!(text(&events), "");
+    }
+}
+
+#[test]
+fn this_pc_makes_a_view() {
+    let mut world = World::new();
+    world.give(Input::Chat(ModelRequest::View { chat: 5 }));
+    world.say(0, "Hi");
+    assert_eq!(world.local(), [say(0, "Hi")]);
+    world.answer_here(0, "Hello");
+    world.give(Input::Chat(facts(0, "It is noon. ")));
+    wish(&mut world, "One, please");
+    let view = ModelRequest::View { chat: 0 };
+    let expected = [view, facts(0, "It is noon. "), say(0, "One, please")];
+    assert_eq!(world.local(), expected);
+    world.answer_here(0, VIEW);
+    assert_eq!(text(&world.chat()), "Hello".to_owned() + VIEW);
+
+    world.say(0, "Thanks");
+    let recap = "This was said before:\nUser: One, please\nYou: I built the view \"T\".\n\n";
+    assert_eq!(world.local(), [facts(0, recap), say(0, "Thanks")]);
+    world.answer_here(0, "Sure");
+    world.say(0, "Bye");
+    assert_eq!(world.local(), [say(0, "Bye")]);
+}
+
 /// Nobody can crash the picker or make it answer without a question.
+#[test]
+fn a_chat_that_comes_back_knows_which_answers_are_views() {
+    let mut world = World::new();
+    wish(&mut world, "One");
+    world.answer_here(0, VIEW);
+    world.say(0, "Write JSON");
+    world.answer_here(0, VIEW);
+    wish(&mut world, "Two");
+    world.give(Input::Local(said(0, &VIEW[..20])));
+    world.give(Input::ChatLost);
+    world.chat();
+    world.give(Input::ChatConnected);
+    let is_view = |event: &ModelEvent| match event {
+        ModelEvent::History { view, .. } => Some(*view),
+        _ => None,
+    };
+    let views: Vec<bool> = world.chat().iter().filter_map(is_view).collect();
+    assert_eq!(views, [false, true, false, false, false, true]);
+}
+
+#[test]
+fn a_picker_that_crashed_still_knows_which_answers_are_views() {
+    let mut world = World::empty();
+    world.give(Input::LocalConnected);
+    world.give(Input::NetworkConnected);
+    world.give(Input::ChatConnected);
+    for (user, text) in [(true, "One, please"), (false, VIEW)] {
+        world.give(Input::Local(ModelEvent::History {
+            user,
+            text: text.into(),
+            last: true,
+            end: End::Finished,
+            view: !user,
+        }));
+    }
+    world.give(Input::Local(ready(0, 50)));
+    world.choose(&[big()]);
+    world.say(0, "Thanks");
+    let question = world.answer(HOME, "Sure");
+    let said = messages(&question);
+    assert_eq!(said[2], ("assistant", "I built the view \"T\"."));
+}
+
 #[test]
 fn any_message_at_any_time_is_fine() {
     let mut random = 1u32;
@@ -947,7 +1163,7 @@ fn any_message_at_any_time_is_fine() {
         for _ in 0..200 {
             let chat = next(2);
             let id = next(12);
-            let input = match next(26) {
+            let input = match next(27) {
                 0 => Input::ChatConnected,
                 1 => Input::ChatLost,
                 2 | 3 => {
@@ -980,6 +1196,7 @@ fn any_message_at_any_time_is_fine() {
                     data: b"data: [DONE]\n".into(),
                 }),
                 24 => Input::Network(ConnectionEvent::Closed { id }),
+                25 => Input::Chat(ModelRequest::View { chat }),
                 _ => {
                     world.now += Duration::from_secs(next(100).into());
                     Input::Nothing

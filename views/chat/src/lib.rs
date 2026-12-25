@@ -5,5 +5,6 @@
 extern crate alloc;
 
 pub mod app;
+mod made;
 mod view;
 pub mod wish;

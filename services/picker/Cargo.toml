@@ -14,5 +14,6 @@ test = false
 evolos-actions = { path = "../../sdk/actions" }
 evolos-cell = { path = "../../sdk/cell" }
 evolos-protocol = { path = "../../sdk/protocol" }
+evolos-views = { path = "../../sdk/views" }
 serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
 serde_json = { version = "1.0", default-features = false, features = ["alloc"] }

@@ -446,8 +446,10 @@ dependencies = [
  "evolos-actions",
  "evolos-cell",
  "evolos-elements",
+ "evolos-made",
  "evolos-protocol",
  "evolos-setup",
+ "evolos-views",
  "libm",
 ]
 
@@ -521,6 +523,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-made"
+version = "0.2.0"
+dependencies = [
+ "evolos-elements",
+ "evolos-protocol",
+ "evolos-views",
+ "libm",
+]
+
+[[package]]
 name = "evolos-manager"
 version = "0.2.0"
 dependencies = [
@@ -540,6 +552,7 @@ dependencies = [
  "evolos-chat",
  "evolos-protocol",
  "evolos-setup",
+ "evolos-views",
  "nr-model",
  "nr-tensor",
  "nr-token",
@@ -570,6 +583,7 @@ dependencies = [
  "evolos-actions",
  "evolos-cell",
  "evolos-protocol",
+ "evolos-views",
  "serde",
  "serde_json",
 ]
@@ -627,6 +641,14 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
+]
+
+[[package]]
+name = "evolos-views"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

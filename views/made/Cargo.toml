@@ -1,0 +1,13 @@
+[package]
+name = "evolos-made"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Runs and draws a view that a language model described"
+
+[dependencies]
+evolos-elements = { path = "../../elements" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-views = { path = "../../sdk/views" }
+libm = "0.2.16"

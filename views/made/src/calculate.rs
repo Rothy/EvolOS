@@ -39,7 +39,8 @@ pub struct Evaluator<'a> {
     pub view: &'a Description,
     pub state: &'a State,
     pub steps: &'a Steps,
-    pub row: Option<&'a [Single]>,
+    /// The row it belongs to, with its list.
+    pub row: Option<(usize, &'a [Single])>,
 }
 
 /// The fields of a list, or none for a single value.
@@ -51,9 +52,9 @@ pub fn fields_of(view: &Description, list: usize) -> &[Field] {
 }
 
 impl<'a> Evaluator<'a> {
-    pub fn in_row(self, row: &'a [Single]) -> Self {
+    pub fn in_row(self, list: usize, row: &'a [Single]) -> Self {
         Evaluator {
-            row: Some(row),
+            row: Some((list, row)),
             ..self
         }
     }
@@ -85,6 +86,9 @@ impl<'a> Evaluator<'a> {
                 Piece::Calculated(expression) => {
                     all.push_str(&self.shown(expression, self.single(expression)));
                 }
+            }
+            if all.len() > single::LONGEST {
+                break;
             }
         }
         cut(all)
@@ -126,9 +130,9 @@ impl<'a> Evaluator<'a> {
                 _ => blank(),
             },
             Computed(at) => self.copy(self.state.computed.get(*at)),
-            Item(field) => self.copy(self.row.and_then(|row| row.get(*field))),
+            Item(field) => self.copy(self.row.and_then(|(_, row)| row.get(*field))),
             Cell { list, row, field } => {
-                let row = self.number(row);
+                let row = single::floor(self.number(row));
                 let rows = self.state.rows(*list);
                 let is_there = row >= 0.0 && row < rows.len() as f64;
                 let row = is_there.then(|| &rows[row as usize]);
@@ -191,7 +195,7 @@ impl<'a> Evaluator<'a> {
             Single::Flag(order(&left, &right).is_some_and(is_wanted))
         };
         let calculate = |calculate: fn(f64, f64) -> f64| {
-            Single::Number(single::clean(calculate(number(&left), number(&right))))
+            Single::Number(calculate(number(&left), number(&right)))
         };
         match operator {
             Equal => Single::Flag(is_equal(&left, &right)),
@@ -200,10 +204,10 @@ impl<'a> Evaluator<'a> {
             LessOrEqual => compare(|order| order.is_le()),
             More => compare(|order| order.is_gt()),
             MoreOrEqual => compare(|order| order.is_ge()),
-            Minus => calculate(|one, other| one - other),
+            Minus => calculate(|one, other| single::add(one, -other)),
             Times => calculate(|one, other| one * other),
             Divide => calculate(|one, other| one / other),
-            Rest => calculate(libm::fmod),
+            Rest => calculate(single::rest),
             Plus | And | Or => {
                 if self.is_words(one, &left) || self.is_words(other, &right) {
                     let mut text = self.shown(one, left);
@@ -211,7 +215,7 @@ impl<'a> Evaluator<'a> {
                     self.steps.take(text.len());
                     Single::Text(cut(text))
                 } else {
-                    calculate(|one, other| one + other)
+                    calculate(single::add)
                 }
             }
         }
@@ -219,17 +223,36 @@ impl<'a> Evaluator<'a> {
 
     /// An empty number field contains a text too, but counts as 0.
     fn is_words(&self, expression: &Expression, single: &Single) -> bool {
-        let Single::Text(text) = single else {
-            return false;
-        };
+        matches!(single, Single::Text(text) if !text.is_empty() || !self.is_number(expression))
+    }
+
+    /// Whether it is a value or a field that began as a number.
+    fn is_number(&self, expression: &Expression) -> bool {
+        let field = |list, field: usize| fields_of(self.view, list).get(field);
         let began = match expression {
             Expression::Value(at) => match self.view.values.get(*at).map(|value| &value.start) {
                 Some(Start::Single(began)) => Some(began),
                 _ => None,
             },
+            Expression::Item(at) => self
+                .row
+                .and_then(|(list, _)| field(list, *at))
+                .map(|field| &field.blank),
+            Expression::Cell {
+                list, field: at, ..
+            } => field(*list, *at).map(|field| &field.blank),
+            Expression::Computed(at) => {
+                let computed = self.view.computed.get(*at);
+                return self.steps.take(0)
+                    && computed.is_some_and(|computed| self.is_number(&computed.expression));
+            }
+            Expression::Choose(_, one, other)
+            | Expression::Two(Operator::And | Operator::Or, one, other) => {
+                return self.steps.take(0) && (self.is_number(one) || self.is_number(other));
+            }
             _ => None,
         };
-        !(text.is_empty() && matches!(began, Some(Single::Number(_))))
+        matches!(began, Some(Single::Number(_)))
     }
 
     fn call(&self, function: Function, arguments: &[Expression]) -> Single {
@@ -243,11 +266,11 @@ impl<'a> Evaluator<'a> {
         };
         let result = match function {
             Round => single::round(number(0), if arguments.len() > 1 { number(1) } else { 0.0 }),
-            Floor => libm::floor(single::clean(number(0))),
-            Ceil => libm::ceil(single::clean(number(0))),
+            Floor => single::floor(number(0)),
+            Ceil => -single::floor(-number(0)),
             Abs => number(0).abs(),
             Sqrt => libm::sqrt(number(0)),
-            Pow => single::clean(libm::pow(number(0), number(1))),
+            Pow => libm::pow(number(0), number(1)),
             Min | Max => {
                 let numbers = (0..arguments.len()).map(number);
                 best(function == Min, numbers)
@@ -257,7 +280,8 @@ impl<'a> Evaluator<'a> {
                 1 => libm::floor(self.state.random() * number(0)),
                 _ => {
                     let (one, other) = (number(0), number(1));
-                    let (least, most) = (libm::ceil(one.min(other)), libm::floor(one.max(other)));
+                    let least = -single::floor(-one.min(other));
+                    let most = single::floor(one.max(other));
                     let count = (most - least + 1.0).max(1.0);
                     least + libm::floor(self.state.random() * count)
                 }
@@ -294,16 +318,16 @@ impl<'a> Evaluator<'a> {
         let rows = self.state.rows(list).iter();
         let chosen = rows
             .take_while(|_| self.steps.take(0))
-            .map(|row| self.in_row(&row.fields))
+            .map(|row| self.in_row(list, &row.fields))
             .filter(|row| condition.is_none_or(|condition| row.is_true(condition)));
         let numbers = chosen.map(|row| value.map_or(1.0, |value| row.number(value)));
         match function {
             Rows::Count => numbers.count() as f64,
-            Rows::Sum => single::clean(numbers.sum::<f64>() + 0.0),
+            Rows::Sum => numbers.fold(0.0, single::add),
             Rows::Average => {
-                let (count, sum) =
-                    numbers.fold((0.0, 0.0), |(count, sum), one| (count + 1.0, sum + one));
-                single::clean(sum / count)
+                let add = |(count, sum), one| (count + 1.0, single::add(sum, one));
+                let (count, sum) = numbers.fold((0.0, 0.0), add);
+                sum / count
             }
             Rows::Min => best(true, numbers),
             Rows::Max => best(false, numbers),

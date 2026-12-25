@@ -32,6 +32,8 @@ pub use tree::{Bar, Node, Row, Shown};
 /// How much one event may cost, and one look at the view.
 const EVENT_STEPS: u32 = 1_000_000;
 const LOOK_STEPS: u32 = 200_000;
+/// How much can be seen at once: several thousand elements, or 1 MiB of text.
+const LOOK_ROOM: u32 = 65_536;
 /// After a longer break, the view was closed. Its seconds stood still.
 const LONGEST_BREAK: f64 = 10.0;
 /// Elements that remember what the user chose.
@@ -131,10 +133,11 @@ impl Made {
 
     /// Everything that can be seen, from top to bottom.
     pub fn tree(&self) -> Vec<Node> {
-        let steps = Steps::new(LOOK_STEPS);
+        let (steps, room) = (Steps::new(LOOK_STEPS), Steps::new(LOOK_ROOM));
         let writer = tree::Writer {
             made: self,
             evaluator: self.evaluator(None, &steps),
+            room: &room,
             key: 0,
         };
         writer.nodes(&self.view.content, 0)
@@ -199,7 +202,7 @@ impl Made {
         }
         let place = found.list.map(|list| Place { list, key: id.row });
         let is_there = match place {
-            Some(_) => self.state.fields(place).is_some(),
+            Some(_) => self.state.row_at(place).is_some(),
             None => id.row == 0,
         };
         let evaluator = self.evaluator(place, steps);
@@ -328,7 +331,7 @@ impl Made {
             view: &self.view,
             state: &self.state,
             steps,
-            row: self.state.fields(place),
+            row: self.state.row_at(place),
         }
     }
 

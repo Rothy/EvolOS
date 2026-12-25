@@ -120,7 +120,43 @@ pub fn round(number: f64, places: f64) -> f64 {
     }
 }
 
-/// Without the last digits, which are only noise after some additions.
+/// The noise in the last digits of a number of this size.
+fn noise(size: f64) -> f64 {
+    size.abs() * 1e-12
+}
+
+/// Without noise that is left where numbers cancel each other out.
+pub fn add(one: f64, other: f64) -> f64 {
+    let sum = one + other;
+    if sum.abs() < one.abs() * 1e-14 {
+        0.0
+    } else {
+        sum
+    }
+}
+
+/// What a division leaves, from noise as well.
+pub fn rest(one: f64, other: f64) -> f64 {
+    let rest = libm::fmod(one, other);
+    let noise = noise(one).min(other.abs() * 1e-6).min(1e-6);
+    if rest.abs() <= noise || other.abs() - rest.abs() <= noise {
+        0.0
+    } else {
+        rest
+    }
+}
+
+/// The next whole number below, or the one that is only missed by noise.
+pub fn floor(number: f64) -> f64 {
+    let near = libm::round(number);
+    if (near - number).abs() <= noise(number).min(1e-6) {
+        near
+    } else {
+        libm::floor(number)
+    }
+}
+
+/// For numbers that move in steps, so that no noise adds up.
 pub fn clean(number: f64) -> f64 {
     if number.abs() < 1e5 && number.abs() > 1e-3 {
         round(number, 10.0)
@@ -131,16 +167,13 @@ pub fn clean(number: f64) -> f64 {
 
 pub fn is_equal(one: &Single, other: &Single) -> bool {
     use Single::*;
-    let close = |one: f64, other: f64| {
-        one == other || (one - other).abs() <= one.abs().max(other.abs()) * 1e-12
-    };
     match (one, other) {
         (Text(one), Text(other)) => {
             let (one, other) = (one.trim(), other.trim());
             one == other || one.to_lowercase() == other.to_lowercase()
         }
         (Text(text), Number(number)) | (Number(number), Text(text)) => {
-            read_number(text).is_some_and(|read| close(read, *number))
+            read_number(text).is_some_and(|read| is_close(read, *number))
         }
         (Text(text), Flag(flag)) | (Flag(flag), Text(text)) => {
             let meanings = if *flag {
@@ -150,8 +183,12 @@ pub fn is_equal(one: &Single, other: &Single) -> bool {
             };
             meanings.contains(&text.trim())
         }
-        _ => close(number(one), number(other)),
+        _ => is_close(number(one), number(other)),
     }
+}
+
+fn is_close(one: f64, other: f64) -> bool {
+    one == other || (one - other).abs() < noise(one.abs().max(other.abs()))
 }
 
 /// Numbers by size, words by the alphabet.
@@ -161,7 +198,11 @@ pub fn order(one: &Single, other: &Single) -> Option<Ordering> {
     {
         return Some(one.to_lowercase().cmp(&other.to_lowercase()));
     }
-    number(one).partial_cmp(&number(other))
+    let (one, other) = (number(one), number(other));
+    if is_close(one, other) {
+        return Some(Ordering::Equal);
+    }
+    one.partial_cmp(&other)
 }
 
 /// A span of time such as 1:05 or 1:02:03.
@@ -170,7 +211,7 @@ pub fn minutes(seconds: f64) -> String {
         return "-".into();
     }
     let sign = if seconds <= -1.0 { "-" } else { "" };
-    let all = seconds.abs() as u64;
+    let all = floor(seconds.abs()) as u64;
     let (hours, minutes, seconds) = (all / 3600, all / 60 % 60, all % 60);
     if hours > 0 {
         format!("{sign}{hours}:{minutes:02}:{seconds:02}")
@@ -184,7 +225,7 @@ pub fn time(seconds: f64) -> String {
     if !seconds.is_finite() || seconds.abs() >= 1e12 {
         return "-".into();
     }
-    let minutes = (libm::floor(seconds / 60.0) as i64).rem_euclid(24 * 60);
+    let minutes = (floor(seconds / 60.0) as i64).rem_euclid(24 * 60);
     format!("{:02}:{:02}", minutes / 60, minutes % 60)
 }
 
@@ -211,11 +252,11 @@ pub fn date(single: &Single) -> String {
 pub fn days(single: &Single) -> f64 {
     match single {
         Single::Text(text) => read_date(text).unwrap_or(f64::NAN),
-        other => libm::floor(number(other) / DAY),
+        other => floor(number(other) / DAY),
     }
 }
 
-/// Reads 2026-03-01 or 1.3.2026.
+/// Reads 2026-03-01 or 1.3.2026. A short year is one of this century.
 fn read_date(text: &str) -> Option<f64> {
     let text = text.trim();
     let sign = if text.contains('-') { '-' } else { '.' };
@@ -226,6 +267,7 @@ fn read_date(text: &str) -> Option<f64> {
     } else {
         (last, first)
     };
+    let year = if year < 100 { year + 2000 } else { year };
     let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
     let longest = match month {
         2 => 28 + u16::from(is_leap),
@@ -233,7 +275,7 @@ fn read_date(text: &str) -> Option<f64> {
         1..=12 => 31,
         _ => return None,
     };
-    if parts.next().is_some() || !(1..=longest).contains(&day) || !(1..=9999).contains(&year) {
+    if parts.next().is_some() || !(1..=longest).contains(&day) || year > 9999 {
         return None;
     }
     let (year, month, day) = (i64::from(year), i64::from(month), i64::from(day));

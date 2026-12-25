@@ -24,16 +24,16 @@ impl Writer<'_> {
         let rows: Vec<Self> = self.rows(list, filter).collect();
         let at = self.made.chosen(id).min(rows.len().saturating_sub(1));
         let Some(row) = rows.get(at) else {
-            return Shown::Note(self.evaluator.text(empty));
+            return Shown::Note(self.text(empty));
         };
         let node = |what| Node { id, what };
         let mut nodes = vec![
             node(Shown::Note(format!("{} of {}", at + 1, rows.len()))),
-            node(Shown::Heading(row.evaluator.text(front))),
+            node(Shown::Heading(row.text(front))),
         ];
         let is_revealed = self.made.chosen(id.part(REVEAL)) == 1;
         if is_revealed && let Some(back) = back {
-            nodes.push(node(Shown::Text(row.evaluator.text(back))));
+            nodes.push(node(Shown::Text(row.text(back))));
         }
         let mut add =
             |part, label, look, icon| nodes.push(button(id.part(part), label, look, icon));
@@ -63,6 +63,7 @@ impl Made {
         let writer = Writer {
             made: self,
             evaluator: self.evaluator(None, steps),
+            room: steps,
             key: 0,
         };
         let count = writer.rows(list, filter).count();

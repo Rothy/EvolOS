@@ -2,12 +2,12 @@
 
 use alloc::{string::String, vec::Vec};
 use evolos_views::description::{
-    AlertLook, ButtonLook, ChoiceLook, Element, Expression, Icon, Range, Single, Text, What,
+    AlertLook, ButtonLook, ChoiceLook, Element, Expression, Icon, Range, Single, Target, Text, What,
 };
 
 use crate::{
     Id, Made,
-    calculate::Evaluator,
+    calculate::{Evaluator, Steps},
     single::{is_equal, is_true, number, shown},
     state,
 };
@@ -174,6 +174,8 @@ pub fn count(content: &[Element]) -> u16 {
 pub struct Writer<'a> {
     pub made: &'a Made,
     pub evaluator: Evaluator<'a>,
+    /// What is seen may only need so much memory, together with all pictures.
+    pub room: &'a Steps,
     /// The key of the row, 0 outside of lists.
     pub key: u32,
 }
@@ -190,12 +192,14 @@ impl Writer<'_> {
                 part: 0,
             };
             element += count(core::slice::from_ref(one));
-            // A node takes much more room than one step of a calculation.
-            if !self.evaluator.steps.take(128) {
+            if !self.evaluator.steps.take(0) {
                 break;
             }
             let condition = one.condition.as_ref();
             if condition.is_none_or(|condition| self.evaluator.is_true(condition)) {
+                if !self.take_room(128) {
+                    break;
+                }
                 let what = self.shown(&one.what, id);
                 nodes.push(Node { id, what });
             }
@@ -203,13 +207,33 @@ impl Writer<'_> {
         nodes
     }
 
-    fn text(&self, text: &Text) -> String {
-        self.evaluator.text(text)
+    /// Returns whether enough is left.
+    pub fn take_room(&self, bytes: usize) -> bool {
+        self.room.take(bytes)
+    }
+
+    pub fn text(&self, text: &Text) -> String {
+        let text = self.evaluator.text(text);
+        self.take_room(text.len());
+        text
+    }
+
+    fn typed(&self, id: Id, target: Target) -> String {
+        let text = self.made.typed(id, self.evaluator.target(target));
+        self.take_room(text.len());
+        text
+    }
+
+    /// Names from the description, as many as there is room for.
+    fn names<'b>(&self, names: impl Iterator<Item = &'b String>) -> Vec<String> {
+        let names = names.take_while(|name| self.take_room(128 + name.len()));
+        names.cloned().collect()
     }
 
     fn pairs(&self, pairs: &[(String, Text)]) -> Vec<(String, String)> {
         let pairs = pairs.iter();
         pairs
+            .take_while(|(title, _)| self.take_room(128 + title.len()))
             .map(|(title, text)| (title.clone(), self.text(text)))
             .collect()
     }
@@ -217,13 +241,14 @@ impl Writer<'_> {
     /// The rows of a list that are to be seen.
     pub fn rows(&self, list: usize, filter: Option<&Expression>) -> impl Iterator<Item = Self> {
         let rows = self.evaluator.state.rows(list).iter();
-        rows.take_while(|_| self.evaluator.steps.take(128))
-            .map(|row: &state::Row| Writer {
-                evaluator: self.evaluator.in_row(&row.fields),
+        rows.take_while(|_| self.evaluator.steps.take(0))
+            .map(move |row: &state::Row| Writer {
+                evaluator: self.evaluator.in_row(list, &row.fields),
                 key: row.key,
                 ..*self
             })
             .filter(move |row| filter.is_none_or(|filter| row.evaluator.is_true(filter)))
+            .take_while(|_| self.take_room(128))
     }
 
     pub fn empty(&self, is_empty: bool, text: &Text) -> String {
@@ -258,12 +283,12 @@ impl Writer<'_> {
             What::Divider => Shown::Divider,
             What::Input { field, lines } => Shown::Input {
                 label: self.text(&field.label),
-                text: self.made.typed(id, self.evaluator.target(field.target)),
+                text: self.typed(id, field.target),
                 lines: *lines,
             },
             What::Number { field, range } => Shown::Number {
                 label: self.text(&field.label),
-                text: self.made.typed(id, self.evaluator.target(field.target)),
+                text: self.typed(id, field.target),
                 range: *range,
             },
             What::Counter { field, range } => {
@@ -330,7 +355,7 @@ impl Writer<'_> {
                 let is_chosen = |option: &String| is_equal(&Single::Text(option.clone()), &value);
                 Shown::Choice {
                     label: self.text(&field.label),
-                    options: options.clone(),
+                    options: self.names(options.iter()),
                     chosen: options.iter().position(is_chosen),
                     look: *look,
                 }
@@ -370,10 +395,13 @@ impl Writer<'_> {
             } => {
                 let rows: Vec<Vec<String>> = self
                     .rows(*list, filter.as_ref())
-                    .map(|row| columns.iter().map(|(_, text)| row.text(text)).collect())
+                    .map(|row| {
+                        let columns = columns.iter().take_while(|_| self.take_room(32));
+                        columns.map(|(_, text)| row.text(text)).collect()
+                    })
                     .collect();
                 Shown::Table {
-                    titles: columns.iter().map(|(title, _)| title.clone()).collect(),
+                    titles: self.names(columns.iter().map(|(title, _)| title)),
                     empty: self.empty(rows.is_empty(), empty),
                     rows,
                 }

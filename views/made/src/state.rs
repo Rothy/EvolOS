@@ -92,11 +92,10 @@ impl State {
         }
     }
 
-    pub fn fields(&self, place: Option<Place>) -> Option<&[Single]> {
-        let place = place?;
-        let mut rows = self.rows(place.list).iter();
-        let row = rows.find(|row| row.key == place.key)?;
-        Some(&row.fields)
+    pub fn row_at(&self, place: Option<Place>) -> Option<(usize, &[Single])> {
+        let Place { list, key } = place?;
+        let row = self.rows(list).iter().find(|row| row.key == key)?;
+        Some((list, &row.fields))
     }
 
     /// From 0 to below 1.
@@ -232,7 +231,7 @@ impl State {
                     let evaluator = self.evaluator(view, place, steps);
                     let rows = self.rows(*list).iter();
                     let removed: Vec<u32> = rows
-                        .filter(|row| evaluator.in_row(&row.fields).is_true(condition))
+                        .filter(|row| evaluator.in_row(*list, &row.fields).is_true(condition))
                         .map(|row| row.key)
                         .collect();
                     // Half of an answer must not decide what is lost.
@@ -245,7 +244,8 @@ impl State {
                     let mut new: Vec<Vec<Single>> = Vec::new();
                     for row in self.rows(*list) {
                         let mut changed = row.fields.clone();
-                        fill(&evaluator.in_row(&row.fields), *list, fields, &mut changed);
+                        let evaluator = evaluator.in_row(*list, &row.fields);
+                        fill(&evaluator, *list, fields, &mut changed);
                         new.push(changed);
                     }
                     if !steps.are_left() || !self.has_room(&new.concat()) {
@@ -271,7 +271,7 @@ impl State {
             view,
             state: self,
             steps,
-            row: self.fields(place),
+            row: self.row_at(place),
         }
     }
 }

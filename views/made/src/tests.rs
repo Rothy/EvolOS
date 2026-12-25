@@ -5,7 +5,7 @@ const VALUES: &str = r#""a":1,"b":2.5,"word":"x","on":false,"rows":[{"name":"one
 
 pub fn made(content: &str) -> Made {
     let text = format!(
-        r#"{{"title":"T","values":{{{VALUES}}},"computed":{{"half":"round(a / 2, 2)"}},"content":[{content}]}}"#
+        r#"{{"title":"T","values":{{{VALUES}}},"computed":{{"half":"round(a / 2, 2)","same":"a"}},"content":[{content}]}}"#
     );
     open(&text)
 }
@@ -66,6 +66,21 @@ fn calculations_give_what_people_expect() {
         ("half", "0.50"),
         ("half + 'x'", "0.50x"),
         ("half * 4", "2"),
+        ("floor(10 / 3 * 3)", "10"),
+        ("floor(1 / 3 * 3)", "1"),
+        ("10 / 3 * 3 == 10", "yes"),
+        ("floor(1000 / 7 * 7)", "1000"),
+        ("floor(2.999999)", "2"),
+        ("floor(1000000000000.5)", "1000000000000"),
+        ("ceil(0.1 * 3 * 10)", "3"),
+        ("0.1 + 0.2 - 0.3 == 0", "yes"),
+        ("0.1 + 0.2 > 0.3", "no"),
+        ("0.1 + 0.2 <= 0.3", "yes"),
+        ("0.1 + 0.2 - 0.3 ? 'left' : 'nothing'", "nothing"),
+        ("0.3 % 0.1", "0"),
+        ("(10 / 3) % (1 / 3)", "0"),
+        ("100000000000001 % 7", "3"),
+        ("rows[0.7 * 10 - 5].name", "three"),
         ("fixed(2, 1)", "2.0"),
         ("fixed(0 - 0.001, 1)", "0.0"),
         ("floor(0.7 * 10)", "7"),
@@ -116,6 +131,11 @@ fn calculations_give_what_people_expect() {
         ("date(days('2024-02-29') * 86400)", "2024-02-29"),
         ("days('2023-02-29')", "-"),
         ("days('0-0-0')", "-"),
+        ("date('1.3.24')", "2024-03-01"),
+        ("date('24-03-01')", "2024-03-01"),
+        ("date('29.2.00')", "2000-02-29"),
+        ("date('1.3.99')", "2099-03-01"),
+        ("date('1.3.100')", "0100-03-01"),
         ("date('x')", "-"),
     ] {
         assert_eq!(calculated(calculation), expected, "{calculation}");
@@ -138,6 +158,27 @@ fn statements_change_values() {
         ("a = '3'; a = a + 1", "a", "4"),
         ("a = ''; a = a + 1", "a", "1"),
         ("word = ''; word = word + 7; word = word + 8", "word", "78"),
+        ("a = ''", "(on ? b : a) + 5 + 3", "8"),
+        ("a = ''", "(a || a) + 5 + 3", "8"),
+        ("a = ''", "same + 5 + 3", "8"),
+        ("a = ''", "a + 'x'", "x"),
+        ("rows.setAll({size: ''})", "rows[0].size + 5 + 3", "8"),
+        (
+            "rows.setAll({size: ''})",
+            "sum(rows, item.size + 5 + 3)",
+            "24",
+        ),
+        (
+            "rows.setAll({size: ''})",
+            "average(rows, item.size + 5 + 3)",
+            "8",
+        ),
+        ("rows.setAll({name: ''})", "rows[0].name + 5 + 3", "53"),
+        (
+            "rows.setAll({size: 0.1}); rows.push({size: 0 - 0.3})",
+            "sum(rows, size) == 0",
+            "yes",
+        ),
         (
             "rows.push({name: word, size: '4', done: on})",
             "sum(rows, size)",
@@ -160,6 +201,26 @@ fn statements_change_values() {
     ] {
         assert_eq!(after(statements, calculation), expected, "{statements}");
     }
+}
+
+#[test]
+fn an_empty_number_of_a_row_counts_as_nothing() {
+    let mut made = made(
+        r#"{"list":"rows","content":[{"number":"item.size"},{"text":"{item.size + 5 + 3}"},{"button":"B","do":"a = item.size + 5 + 3"}]},{"text":"{a}"}"#,
+    );
+    let in_row = |element| Id {
+        element,
+        row: 1,
+        part: 0,
+    };
+    made.handle(Event::Edit(in_row(1), String::new()));
+    made.handle(Event::Press(in_row(3)));
+    let tree = made.tree();
+    let Shown::List { rows, .. } = &tree[0].what else {
+        panic!()
+    };
+    assert_eq!(rows[0].content[1].what, Shown::Text("8".into()));
+    assert_eq!(tree[1].what, Shown::Text("8".into()));
 }
 
 #[test]
@@ -421,6 +482,22 @@ fn seconds_pass_while_the_view_is_open() {
     assert_eq!(made.tree()[2].what, Shown::Text("3".into()));
     assert!(!open(r#"{"title":"T","content":[{"text":"x"}]}"#).needs_time());
     assert!(open(r#"{"title":"T","content":[{"text":"{time(now)}"}]}"#).needs_time());
+}
+
+#[test]
+fn a_full_list_is_shown_completely() {
+    let mut made = made(
+        r#"{"button":"B","do":"others.push({x: count(others)}); others.push({x: 1})"},{"list":"others","content":[{"row":[{"checkbox":"on","label":"{item.x}"},{"counter":"item.x"},{"button":"C","do":"others.remove(item)"}]}]},{"text":"end"}"#,
+    );
+    for _ in 0..300 {
+        made.handle(Event::Press(id(0)));
+    }
+    let tree = made.tree();
+    let Shown::List { rows, .. } = &tree[1].what else {
+        panic!()
+    };
+    assert_eq!(rows.len() + 3, state::MOST_ROWS);
+    assert_eq!(tree[2].what, Shown::Text("end".into()));
 }
 
 #[test]

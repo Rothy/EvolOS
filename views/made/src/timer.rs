@@ -83,7 +83,7 @@ impl Writer<'_> {
             .clocks
             .iter()
             .find(|one| one.element == id.element);
-        let mut all = vec![Shown::Note(self.evaluator.text(&field.label))];
+        let mut all = vec![Shown::Note(self.text(&field.label))];
         if phases.len() > 1
             && let Some((name, _)) = phases.get(clock.map_or(0, |clock| clock.phase))
         {
@@ -103,6 +103,7 @@ impl Writer<'_> {
             nodes.push(button(id.part(LAP), "Lap", ButtonLook::Normal, None));
         }
         let laps = clock.map_or(&[][..], |clock| &clock.laps);
+        self.take_room(128 * (nodes.len() + laps.len()));
         if !laps.is_empty() {
             let what = Shown::Facts(written(laps));
             nodes.push(Node { id, what });

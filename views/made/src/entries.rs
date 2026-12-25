@@ -31,7 +31,11 @@ const ANY_NUMBER: Range = Range {
 impl Writer<'_> {
     pub fn entries(&self, list: usize, empty: &Text, filter: Option<&Expression>, id: Id) -> Shown {
         let fields = fields_of(self.evaluator.view, list);
-        let mut form = self.fields(fields, id, |id| self.made.new_text(id).into());
+        let mut form = self.fields(fields, id, |id| {
+            let text = self.made.new_text(id);
+            self.take_room(128 + text.len());
+            text.into()
+        });
         let (look, icon) = (ButtonLook::Main, Some(Icon::Plus));
         form.push(button(id.part(ADD), "Add", look, icon));
         let mut nodes = lines(id, form);
@@ -76,9 +80,14 @@ impl Writer<'_> {
     }
 
     fn entry(&self, fields: &[Field], id: Id) -> Vec<Node> {
-        let values = self.evaluator.row.unwrap_or_default();
+        let (_, values) = self.evaluator.row.unwrap_or_default();
         // A row takes as much room as its elements.
-        self.evaluator.steps.take(128 * (fields.len() + 2));
+        self.take_room(128 * (fields.len() + 2));
+        for value in values {
+            if let Single::Text(text) = value {
+                self.take_room(text.len());
+            }
+        }
         if self.made.chosen(id.part(CORRECT)) == 1 {
             let mut form = self.fields(fields, id, |id| {
                 let value = values.get(usize::from(id.part) - 1).cloned();

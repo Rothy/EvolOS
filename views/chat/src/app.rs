@@ -8,8 +8,8 @@ use alloc::{
 use core::time::Duration;
 use evolos_actions::{Answer, Call, Consent, Layout, is_wish_for_view, may_be_call};
 use evolos_protocol::{
-    CellInfo, CellState, End, FromManager, Key, LibraryEvent, ModelEvent, ModelRequest,
-    SettingsEvent, Speed, ToManager, WindowEvent, keys, parts,
+    CellInfo, CellState, End, FetchEvent, FetchRequest, FromManager, Key, LibraryEvent, ModelEvent,
+    ModelRequest, SettingsEvent, Speed, ToManager, WindowEvent, keys, parts,
 };
 
 use evolos_elements::{
@@ -26,6 +26,7 @@ use evolos_setup::{
 
 use crate::{
     made::{Built, Open},
+    shelf::Shelf,
     wish::{self, sentence},
 };
 
@@ -64,6 +65,9 @@ pub enum Action {
     EndCell(usize),
     /// Opens Setup.
     Open(Section),
+    /// The same from a card. The focus knows a button by its action, and the
+    /// header has one for the models already.
+    OpenModels,
     CheckNetwork,
     /// Shows what happens when this program crashes.
     Crash,
@@ -77,6 +81,8 @@ pub enum Action {
     OpenView(usize),
     /// Asks again for the last view.
     TryAgain,
+    /// The model builds the last view by itself instead of choosing one.
+    BuildAnyway,
     BackToChat,
     /// Sends what should change in the open view.
     Change,
@@ -165,6 +171,7 @@ pub struct App {
     pub(crate) messages: Vec<Message>,
     /// The views that keep their values. What the user sees is at the end.
     pub(crate) open: Vec<Open>,
+    pub(crate) shelf: Shelf,
     pub(crate) editor: Editor,
     /// The next message is a wish for a view.
     pub(crate) builds: bool,
@@ -181,6 +188,10 @@ pub struct App {
     history_open: bool,
     /// What the user asked last. Decides what the answer may cause.
     pub(crate) asked: String,
+    /// What the model does not know yet: the last order and what came of it.
+    did: Option<String>,
+    /// The user wants an answer to it and no tool.
+    in_words: bool,
 
     /// The cell with its details, while the cells are shown beside the chat.
     pub(crate) shown: Option<usize>,
@@ -222,6 +233,7 @@ impl App {
             now: Duration::ZERO,
             messages: Vec::new(),
             open: Vec::new(),
+            shelf: Shelf::default(),
             editor: Editor::new(MAX_LETTERS),
             builds: false,
             model: Model::Away,
@@ -232,6 +244,8 @@ impl App {
             restored: false,
             history_open: false,
             asked: String::new(),
+            did: None,
+            in_words: false,
             shown: None,
             question: None,
             hint: None,
@@ -253,7 +267,11 @@ impl App {
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
         let mut effects = core::mem::take(&mut self.effects);
-        effects.extend(self.setup.take_effects().into_iter().map(Effect::Setup));
+        let of_setup = self.setup.take_effects();
+        if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {
+            self.shelf.displaced();
+        }
+        effects.extend(of_setup.into_iter().map(Effect::Setup));
         effects
     }
 
@@ -336,6 +354,30 @@ impl App {
         Some(format!(
             "{refused} does not run on this PC, so {next} answers after a restart."
         ))
+    }
+
+    pub fn fetcher_connected(&mut self) {
+        self.setup.fetcher_connected();
+        self.shelf.fetcher_connected();
+    }
+
+    pub fn fetcher_lost(&mut self) {
+        self.setup.fetcher_lost();
+        self.shelf.fetcher_lost();
+    }
+
+    pub fn fetched(&mut self, event: FetchEvent) {
+        let (is_newer, request) = self.shelf.fetched(&event);
+        self.fetch(request);
+        self.setup.fetched(event);
+        if is_newer {
+            self.choose_again();
+        }
+    }
+
+    pub(crate) fn fetch(&mut self, request: Option<FetchRequest>) {
+        let request = request.map(|request| Effect::Setup(Request::Fetch(request)));
+        self.effects.extend(request);
     }
 
     pub fn library(&mut self, event: LibraryEvent) {
@@ -445,8 +487,9 @@ impl App {
         }
         self.setup.run(call);
         match call {
-            Call::SetKeyboard(_) => {}
-            Call::SetAddress(_) => self.open(Section::Network),
+            Call::SetKeyboard(_) | Call::SetTimeZone(Some(_)) => {}
+            Call::SetTimeZone(None) => self.open_zones(""),
+            Call::SetAddress(_) | Call::CheckNetwork => self.open(Section::Network),
             Call::FindModels(_) => {
                 let is_open = self.view == View::Setup && self.setup.section() == Section::Model;
                 self.show(View::Setup);
@@ -456,9 +499,15 @@ impl App {
             }
             Call::OpenSettings => self.open(Section::Keyboard),
             Call::ShowHardware => self.open(Section::Hardware),
+            Call::MakeTool => self.make_tool(),
             Call::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),
             Call::ShutDown => self.effects.push(Effect::Manager(ToManager::ShutDown)),
         }
+    }
+
+    fn open_zones(&mut self, typed: &str) {
+        self.show(View::Setup);
+        self.setup.open_zones(typed);
     }
 
     /// Does what the user chose in Setup.
@@ -564,6 +613,7 @@ impl App {
                         self.answer_instead();
                     } else {
                         self.open_new_view();
+                        self.choose_again();
                     }
                 }
             }
@@ -573,30 +623,44 @@ impl App {
     /// Whether the answer that is being written is a call and not for reading.
     pub(crate) fn is_calling(&self) -> bool {
         let answer = self.messages.last();
-        answer.is_some_and(|answer| may_be_call(&answer.text))
-            && !evolos_actions::meant(&self.asked).is_empty()
+        answer.is_some_and(|answer| answer.view.is_none() && may_be_call(&answer.text))
     }
 
     fn read_answer(&mut self, end: End) {
         if !self.is_calling() {
+            if self.messages.last().is_some_and(|last| last.view.is_none()) {
+                self.did = None;
+            }
             return;
         }
         let Some(message) = self.messages.last_mut() else {
             return;
         };
         message.page = None;
-        let answer = core::mem::take(&mut message.text);
         if end != End::Finished {
+            message.text.clear();
             return;
         }
         let (network, layout) = (self.setup.network.as_ref(), self.setup.layout);
-        match wish::read(&answer, &self.asked, network, layout) {
+        let call = match wish::read(&message.text, &self.asked, network, layout) {
+            Answer::Words => return,
             // The card that is open was there first.
-            Answer::Call(call) if self.question.is_none() => {
-                message.text = sentence(call);
-                self.request(call, false);
+            Answer::Call(call) if self.question.is_none() => Some(call),
+            _ => None,
+        };
+        let has_room = self.left > 0;
+        let call = call.filter(|call| !self.in_words && (*call != Call::MakeTool || has_room));
+        match call {
+            Some(call) => {
+                let is_named = wish::is_named(call, &self.asked);
+                message.text = sentence(call, is_named);
+                self.did = Some(wish::did(&self.asked, &message.text));
+                self.request(call, is_named);
             }
-            _ => message.text = wish::UNUSABLE.into(),
+            None => {
+                self.did = None;
+                message.text = wish::UNUSABLE.into();
+            }
         }
     }
 
@@ -622,7 +686,11 @@ impl App {
                 && end.is_some()
                 && let Answer::Call(call) = evolos_actions::read(&message.text)
             {
-                message.text = sentence(call);
+                // Nobody knows any more which layout was in use.
+                message.text = match call {
+                    Call::SetKeyboard(_) => "Switch the keyboard layout?".into(),
+                    _ => sentence(call, false),
+                };
             }
         }
         if let Some(end) = end {
@@ -861,7 +929,7 @@ impl App {
             Action::Starter(index) => {
                 self.focus = None;
                 if self.model == Model::Ready {
-                    self.ask(STARTERS[index].to_string());
+                    self.ask(STARTERS[index].to_string(), false);
                 } else {
                     self.editor.clear();
                     STARTERS[index]
@@ -886,10 +954,8 @@ impl App {
             }
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
-            Action::CheckNetwork => {
-                self.setup.check_network();
-                self.open(Section::Network);
-            }
+            Action::OpenModels => self.open(Section::Model),
+            Action::CheckNetwork => self.run(Call::CheckNetwork),
             Action::EndCell(index) => {
                 let request = ToManager::EndCell(index as u8);
                 self.effects.push(Effect::Manager(request));
@@ -904,7 +970,8 @@ impl App {
                 self.focus = None;
             }
             Action::OpenView(message) => self.open_view(message),
-            Action::TryAgain => self.try_again(),
+            Action::TryAgain => self.try_again(false),
+            Action::BuildAnyway => self.try_again(true),
             Action::BackToChat => self.show(View::Chat),
             Action::Change => self.send_change(),
             Action::WriteChange => self.write_change(),
@@ -920,13 +987,13 @@ impl App {
         if self.builds {
             if self.can_send() {
                 self.editor.clear();
-                self.ask_view(text.trim().to_string(), None);
+                self.ask_view(text.trim().to_string(), None, false);
             }
         } else if let Some(action) = command(&text) {
             self.editor.clear();
             self.act(action);
             if let Action::Run(call @ Call::SetKeyboard(_)) = action {
-                self.hint = Some((sentence(call), false));
+                self.hint = Some((sentence(call, true), false));
             }
         } else if wish::asks_for_time(&text) {
             self.editor.clear();
@@ -944,8 +1011,7 @@ impl App {
                     self.hint = Some((text, false));
                 }
                 clock::Wish::Search(typed) => {
-                    self.show(View::Setup);
-                    self.setup.open_zones(&typed);
+                    self.open_zones(&typed);
                 }
             }
         } else if let Some(wish) = network::wish(&text) {
@@ -974,15 +1040,20 @@ impl App {
             self.editor.clear();
             let text = text.trim().to_string();
             if is_wish_for_view(&text) {
-                self.ask_view(text, None);
+                self.ask_view(text, None, false);
             } else {
-                self.ask(text);
+                self.ask(text, false);
             }
         }
     }
 
-    pub(crate) fn ask(&mut self, text: String) {
-        if let Some(context) = wish::context(&text, &self.setup) {
+    /// With `in_words`, the answer must not be a tool.
+    pub(crate) fn ask(&mut self, text: String, in_words: bool) {
+        self.in_words = in_words;
+        if in_words {
+            self.ask_model(ModelRequest::Words { chat: self.chat });
+        }
+        if let Some(context) = wish::context(&text, &self.setup, self.did.as_deref(), in_words) {
             self.tell_facts(&context);
         }
         self.asked.clone_from(&text);
@@ -1027,6 +1098,7 @@ impl App {
             self.show(View::Chat);
         }
         self.question = None;
+        self.did = None;
         self.focus = None;
         self.scroll.follows = true;
         self.left = 100;
@@ -1092,6 +1164,7 @@ pub(crate) mod tests {
         Addressing, LibraryRequest, ModelOffer, ModelState, ModelsEvent, ModelsRequest,
         NetworkRequest, RemoteModel, Saving, SettingsRequest,
     };
+    use evolos_zones::named;
     use std::vec;
 
     pub fn press(app: &mut App, usage: u8) {
@@ -1100,6 +1173,10 @@ pub(crate) mod tests {
             ..Key::default()
         }));
         app.view();
+        for (at, stop) in app.stops.iter().enumerate() {
+            let is_twice = app.stops[..at].iter().any(|one| one.action == stop.action);
+            assert!(!is_twice, "the focus gets lost at {:?}", stop.action);
+        }
     }
 
     pub fn write(app: &mut App, text: &str) {
@@ -1109,6 +1186,8 @@ pub(crate) mod tests {
                 match letter {
                     ' ' => keys::SPACE,
                     '\n' => keys::ENTER,
+                    '0' => keys::A + 35,
+                    '1'..='9' => keys::A + 26 + (letter as u8 - b'1'),
                     letter => keys::A + (letter as u8 - b'a'),
                 },
             );
@@ -1524,7 +1603,7 @@ pub(crate) mod tests {
     }
 
     fn facts(chat: u32, app: &App, question: &str) -> Vec<Effect> {
-        let context = wish::context(question, &app.setup).unwrap();
+        let context = wish::context(question, &app.setup, None, false).unwrap();
         let facts = |text: &str| {
             Effect::Model(ModelRequest::Facts {
                 chat,
@@ -1534,7 +1613,7 @@ pub(crate) mod tests {
         parts(&context).map(facts).collect()
     }
 
-    fn enter(app: &mut App, text: &str) {
+    pub fn enter(app: &mut App, text: &str) {
         text.chars().for_each(|letter| app.editor.insert(letter));
         press(app, keys::ENTER);
     }
@@ -1709,13 +1788,6 @@ pub(crate) mod tests {
     #[test]
     fn the_model_uses_actions() {
         let mut app = started();
-        exchange(
-            &mut app,
-            "My keyboard mixes up some letters",
-            GERMAN,
-            End::Finished,
-        );
-        assert_eq!(app.setup.layout, Layout::Us, "nobody named a layout");
         enter(&mut app, "My German keyboard mixes up some letters");
         app.model(text(0, &GERMAN[..20]));
         app.view();
@@ -1725,11 +1797,24 @@ pub(crate) mod tests {
         assert_eq!(app.setup.layout, Layout::German);
         let answer = &app.messages.last().unwrap().text;
         assert_eq!(answer, "The keyboard layout is now German.");
-        let us = GERMAN.replace("german", "us");
-        exchange(&mut app, "Change my keyboard", &us, End::Finished);
-        assert_eq!(app.setup.layout, Layout::Us);
+        for layout in [Layout::Us, Layout::German] {
+            exchange(&mut app, "Keyboard umschalten", GERMAN, End::Finished);
+            assert_eq!(app.setup.layout, layout, "nobody named one");
+        }
 
         app.take_effects();
+        for knows in [true, false] {
+            enter(&mut app, "What did you do?");
+            let knew = app.take_effects().iter().any(|effect| match effect {
+                Effect::Model(ModelRequest::Facts { text, .. }) => text.contains(
+                    "I wrote \"Keyboard umschalten\" and you answered: The keyboard layout is now German.",
+                ),
+                _ => false,
+            });
+            assert_eq!(knew, knows, "it hears this until it answered");
+            app.model(text(0, "I changed the keyboard."));
+            app.model(done(0, End::Finished, 90));
+        }
         exchange(&mut app, "Can you reboot?", RESTART, End::Finished);
         assert_eq!(app.question, Some(Question::Call(Call::Restart)));
         press(&mut app, keys::ENTER);
@@ -1740,23 +1825,102 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn the_model_sets_the_time_zone() {
+        let berlin = r#"{"name": "set_time_zone", "arguments": {"city": "Berlin"}}"#;
+        let zone = Call::SetTimeZone(named("Berlin"));
+        let mut app = started();
+        exchange(&mut app, "Fix the clock", berlin, End::Finished);
+        assert_eq!(app.question, Some(Question::Call(zone)), "nobody named it");
+        assert_eq!(app.setup.clock.zone.name, "UTC");
+        click(&mut app, Action::Run(zone));
+        assert_eq!(app.setup.clock.zone.name, "Europe/Berlin");
+        let mut app = started();
+        exchange(&mut app, "Stell die Uhr auf Berlin", berlin, End::Finished);
+        assert_eq!(app.setup.clock.zone.name, "Europe/Berlin");
+        assert_eq!((app.view, app.question), (View::Chat, None));
+        let unknown = berlin.replace("Berlin", "Atlantis");
+        exchange(&mut app, "Fix the clock", &unknown, End::Finished);
+        assert!(is_open(&app, Section::Zone));
+    }
+
+    #[test]
+    fn the_model_checks_the_network() {
+        let mut app = started();
+        app.setup.network = Some(online());
+        let check = r#"{"name": "check_network", "arguments": {}}"#;
+        exchange(&mut app, "No page loads", check, End::Finished);
+        let expected = Effect::Setup(Request::Network(NetworkRequest::Check));
+        assert_eq!(app.take_effects(), [expected]);
+        assert!(is_open(&app, Section::Network));
+    }
+
+    #[test]
+    fn the_model_starts_a_tool() {
+        let mut app = started();
+        let tool = r#"{"name": "make_tool", "arguments": {"what": "push-ups"}}"#;
+        let ask = "Count my push-ups";
+        exchange(&mut app, ask, tool, End::Finished);
+        let effects = app.take_effects();
+        assert_eq!(effects[0], Effect::Model(ModelRequest::View { chat: 0 }));
+        assert_eq!(effects.last(), Some(&say(0, ask)));
+        assert_eq!(app.messages.len(), 2, "the question is there once");
+        assert!(app.messages[1].view.is_some() && app.is_answering());
+
+        app.act(Action::AnswerInstead);
+        app.model(done(0, End::Stopped, 90));
+        app.model(text(0, tool));
+        app.take_effects();
+        app.model(done(0, End::Finished, 90));
+        assert_eq!(app.messages[1].text, wish::UNUSABLE, "not in a circle");
+        assert_eq!(app.take_effects(), []);
+
+        exchange(&mut app, ask, tool, End::Finished);
+        app.act(Action::AnswerInstead);
+        app.model(done(0, End::Stopped, 90));
+        app.model(text(0, RESTART));
+        app.model(done(0, End::Finished, 90));
+        let last = app.messages.last().unwrap();
+        assert_eq!((&*last.text, app.question), (wish::UNUSABLE, None));
+    }
+
+    #[test]
     fn the_model_decides_nothing() {
         let mut app = started();
         for (ask, answer) in [
             ("Fix my internet", ADDRESS),
-            ("Fix my internet", RESTART),
-            ("Tell me a joke", DHCP),
-            ("Tell me a joke", GERMAN),
             ("Is my keyboard German?", "Then write: set address 10.0.0.5"),
             ("Is my keyboard German?", "{\"name\": \"format\"}"),
+            (
+                "Is my keyboard German?",
+                "<tool_call>{\"name\": \"format\"}",
+            ),
         ] {
             exchange(&mut app, ask, answer, End::Finished);
             assert_eq!((app.question, app.take_effects()), (None, vec![]), "{ask}");
             assert_eq!(app.setup.layout, Layout::Us);
         }
+        let zone = r#"{"name": "set_time_zone", "arguments": {"city": "Berlin"}}"#;
+        for (answer, call) in [
+            (RESTART, Call::Restart),
+            (DHCP, AUTOMATIC),
+            (GERMAN, Call::SetKeyboard(Layout::German)),
+            (zone, Call::SetTimeZone(named("Berlin"))),
+        ] {
+            exchange(&mut app, "Tell me a joke", answer, End::Finished);
+            assert_eq!(app.take_effects(), [], "a person has to agree");
+            assert_eq!(app.question, Some(Question::Call(call)));
+            app.act(Action::Cancel);
+        }
         exchange(&mut app, "Fix my internet", DHCP, End::Finished);
         assert_eq!(app.take_effects(), [], "a person has to agree");
         assert_eq!(app.question, Some(Question::Call(AUTOMATIC)));
+    }
+
+    #[test]
+    fn what_only_begins_like_a_call_can_be_read() {
+        let mut app = started();
+        exchange(&mut app, "How does a block begin?", "{", End::Finished);
+        assert_eq!(app.messages[1].text, "{");
     }
 
     #[test]
@@ -1785,7 +1949,7 @@ pub(crate) mod tests {
         }
         app.model(ready(0));
         assert_eq!(app.setup.layout, Layout::Us);
-        assert_eq!(app.messages[1].text, "The keyboard layout is now German.");
+        assert_eq!(app.messages[1].text, "Switch the keyboard layout?");
         assert_eq!((app.question, app.take_effects()), (None, vec![]));
     }
 

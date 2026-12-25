@@ -1,0 +1,22 @@
+{
+  "about": "Counts down some minutes and seconds and says when the time is up",
+  "words": ["timer", "alarm", "minute", "second", "countdown timer", "Wecker", "Kurzzeitwecker", "Eieruhr", "Countdown", "Sekunde", "ablaufen"],
+  "fill in": {
+    "title": "what the time is for",
+    "minutes": "whole minutes",
+    "seconds": "seconds on top of the minutes"
+  },
+  "view": {
+    "title": "Timer",
+    "values": {"minutes": 10, "seconds": 0, "left": 0},
+    "computed": {"length": "minutes * 60 + seconds"},
+    "content": [
+      {"timer": "left", "mode": "down", "label": "Time left", "seconds": "length"},
+      {"alert": "The time is up.", "look": "good", "if": "left == 0 && length > 0"},
+      {"row": [
+        {"number": "minutes", "label": "Minutes", "min": 0},
+        {"number": "seconds", "label": "Seconds", "min": 0, "step": 5}
+      ]}
+    ]
+  }
+}

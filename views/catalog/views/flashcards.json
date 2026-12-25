@@ -1,0 +1,31 @@
+{
+  "about": "Flashcards to learn vocabulary or facts, with a front and a hidden back to turn over",
+  "words": ["flashcard", "vocabulary", "language", "learn", "memorize", "Karteikarte", "Lernkarte", "Vokabel", "Sprache", "lernen", "auswendig"],
+  "fill in": {
+    "title": "what is learned",
+    "cards": "front is the word or question, back is the translation or answer"
+  },
+  "view": {
+    "title": "Spanish flashcards",
+    "values": {
+      "cards": [
+        {"front": "hola", "back": "hello"},
+        {"front": "gracias", "back": "thank you"},
+        {"front": "por favor", "back": "please"},
+        {"front": "la casa", "back": "the house"},
+        {"front": "el agua", "back": "the water"},
+        {"front": "comer", "back": "to eat"},
+        {"front": "mañana", "back": "tomorrow"},
+        {"front": "¿cuánto cuesta?", "back": "how much is it?"}
+      ]
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Learn", "content": [
+          {"slides": "cards", "front": "{item.front}", "back": "{item.back}", "empty": "Add the first card."}
+        ]},
+        {"tab": "Change cards", "content": [{"entries": "cards"}]}
+      ]}
+    ]
+  }
+}

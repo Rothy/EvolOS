@@ -291,7 +291,7 @@ impl App {
         let mut title = "Nothing you write leaves this PC";
         let replacement = self.replacement();
         let restart = (Action::Run(Call::Restart), "Restart now");
-        let choose = (Action::Open(Section::Model), "Choose a model");
+        let choose = (Action::OpenModels, "Choose a model");
         let first = replacement.as_ref().map_or(choose, |_| restart);
         let text = if let Some(RemoteModel { server, name }) = &self.setup.models.writer {
             title = "Nothing you write leaves your network";
@@ -670,6 +670,11 @@ impl App {
                         (restart.0, restart.1, Look::Strong),
                     ),
                     Call::ShutDown => ("Shut down this PC?", forgets, shut_down),
+                    Call::SetTimeZone(zone) => (
+                        "Use this time zone?",
+                        zone.map_or("", |zone| zone.name),
+                        use_it,
+                    ),
                     Call::SetAddress(Addressing::Automatic) => (
                         "Use an automatic address?",
                         "Your network then assigns it.",
@@ -681,6 +686,8 @@ impl App {
                         "This PC then asks the computers in your network which models they have.",
                         (Action::Run(call), "Look", Look::Strong),
                     ),
+                    Call::CheckNetwork => ("Check the network?", "", use_it),
+                    Call::MakeTool => ("Make a tool?", "", use_it),
                     Call::OpenSettings => ("Open the settings?", "", use_it),
                     Call::ShowHardware => ("Show the hardware?", "", use_it),
                     Call::SetKeyboard(layout) => (

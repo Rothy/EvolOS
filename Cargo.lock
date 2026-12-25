@@ -412,6 +412,7 @@ name = "evolos-actions"
 version = "0.2.0"
 dependencies = [
  "evolos-protocol",
+ "evolos-zones",
  "serde",
  "serde_json",
 ]
@@ -432,6 +433,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-catalog"
+version = "0.2.0"
+dependencies = [
+ "evolos-elements",
+ "evolos-made",
+ "evolos-search",
+ "evolos-views",
+ "libm",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "evolos-cell"
 version = "0.2.0"
 dependencies = [
@@ -444,12 +458,15 @@ name = "evolos-chat"
 version = "0.2.0"
 dependencies = [
  "evolos-actions",
+ "evolos-catalog",
  "evolos-cell",
  "evolos-elements",
+ "evolos-handbook",
  "evolos-made",
  "evolos-protocol",
  "evolos-setup",
  "evolos-views",
+ "evolos-zones",
  "libm",
 ]
 
@@ -496,6 +513,13 @@ dependencies = [
  "rustls",
  "rustls-rustcrypto",
  "webpki-roots",
+]
+
+[[package]]
+name = "evolos-handbook"
+version = "0.2.0"
+dependencies = [
+ "evolos-search",
 ]
 
 [[package]]
@@ -548,14 +572,18 @@ name = "evolos-model"
 version = "0.2.0"
 dependencies = [
  "evolos-actions",
+ "evolos-catalog",
  "evolos-cell",
  "evolos-chat",
  "evolos-protocol",
  "evolos-setup",
  "evolos-views",
+ "evolos-zones",
+ "libm",
  "nr-model",
  "nr-tensor",
  "nr-token",
+ "serde_json",
 ]
 
 [[package]]
@@ -614,6 +642,10 @@ dependencies = [
 
 [[package]]
 name = "evolos-saved"
+version = "0.2.0"
+
+[[package]]
+name = "evolos-search"
 version = "0.2.0"
 
 [[package]]

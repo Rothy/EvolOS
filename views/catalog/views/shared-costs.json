@@ -1,0 +1,23 @@
+{
+  "about": "Who owes whom: splits what several people paid on a trip or in a shared flat evenly",
+  "words": ["owe", "shared", "expense", "group", "trip", "flatmate", "WG", "Ausgabe", "schuldet", "Gruppenkasse", "Urlaubskasse", "abrechnen"],
+  "fill in": {
+    "people": "each person once, with everything that this person paid, 0 for nothing"
+  },
+  "view": {
+    "title": "Shared costs",
+    "values": {"people": [{"name": "Person 1", "paid": 90}, {"name": "Person 2", "paid": 30}, {"name": "Person 3", "paid": 0}]},
+    "computed": {"total": "sum(people, item.paid)", "share": "total / count(people)"},
+    "content": [
+      {"big": "{fixed(share, 2)} each"},
+      {"table": "people", "columns": {
+        "Name": "{item.name}",
+        "Now": "{abs(item.paid - share) < 0.005 ? 'is even' : item.paid > share ? 'gets ' + fixed(item.paid - share, 2) : 'pays ' + fixed(share - item.paid, 2)}",
+        "Paid so far": "{fixed(item.paid, 2)}"
+      }},
+      {"text": "Total: {fixed(total, 2)}"},
+      {"heading": "Who paid how much"},
+      {"entries": "people", "empty": "Add everybody, also who paid nothing."}
+    ]
+  }
+}

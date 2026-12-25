@@ -11,6 +11,7 @@ pub(crate) mod tests;
 use alloc::vec::Vec;
 use core::mem;
 
+use crate::Rules;
 use code::{First, Role};
 use parts::{Entry, Pairs, Set};
 
@@ -345,51 +346,6 @@ impl Default for Guide {
 impl Guide {
     pub fn new() -> Self {
         Self::default()
-    }
-
-    /// Whether a model may go on with these bytes. Small models would call a
-    /// view "D" after the examples A, B and C.
-    pub fn allows(&mut self, bytes: &[u8]) -> bool {
-        if bytes == b"D" && self.text.ends_with(br#""title":""#) {
-            return false;
-        }
-        let state = self.state;
-        let length = self.text.len();
-        let is_allowed = bytes.iter().all(|byte| self.byte(*byte));
-        self.state = state;
-        self.text.truncate(length);
-        is_allowed
-    }
-
-    /// Goes on with these bytes. If they are not allowed, nothing changes.
-    pub fn add(&mut self, bytes: &[u8]) -> bool {
-        let state = self.state;
-        let length = self.text.len();
-        let is_allowed = bytes.iter().all(|byte| self.byte(*byte));
-        if !is_allowed {
-            self.state = state;
-            self.text.truncate(length);
-        } else if mem::take(&mut self.was_refused) {
-            self.state.patience = self.state.patience.saturating_sub(1);
-            self.state.is_held = true;
-        }
-        is_allowed
-    }
-
-    pub fn is_complete(&self) -> bool {
-        self.state.count == 0
-    }
-
-    /// Makes the view complete and returns what was missing.
-    pub fn close(&mut self) -> Vec<u8> {
-        let length = self.text.len();
-        self.state.patience = 0;
-        while let Some(byte) = self.hint() {
-            if !self.byte(byte) {
-                break;
-            }
-        }
-        self.text[length..].to_vec()
     }
 
     fn byte(&mut self, byte: u8) -> bool {
@@ -761,6 +717,50 @@ impl Guide {
             MaybeSpace | Maybe(_) | Number(_) | Rows(_) => None,
             _ => (self.hint_of_parts(goal)).or_else(|| self.hint_of_code(goal)),
         }
+    }
+}
+
+impl Rules for Guide {
+    /// Small models would call a view "D" after the examples A, B and C.
+    fn allows(&mut self, bytes: &[u8]) -> bool {
+        if bytes == b"D" && self.text.ends_with(br#""title":""#) {
+            return false;
+        }
+        let state = self.state;
+        let length = self.text.len();
+        let is_allowed = bytes.iter().all(|byte| self.byte(*byte));
+        self.state = state;
+        self.text.truncate(length);
+        is_allowed
+    }
+
+    fn add(&mut self, bytes: &[u8]) -> bool {
+        let state = self.state;
+        let length = self.text.len();
+        let is_allowed = bytes.iter().all(|byte| self.byte(*byte));
+        if !is_allowed {
+            self.state = state;
+            self.text.truncate(length);
+        } else if mem::take(&mut self.was_refused) {
+            self.state.patience = self.state.patience.saturating_sub(1);
+            self.state.is_held = true;
+        }
+        is_allowed
+    }
+
+    fn is_complete(&self) -> bool {
+        self.state.count == 0
+    }
+
+    fn close(&mut self) -> Vec<u8> {
+        let length = self.text.len();
+        self.state.patience = 0;
+        while let Some(byte) = self.hint() {
+            if !self.byte(byte) {
+                break;
+            }
+        }
+        self.text[length..].to_vec()
     }
 }
 

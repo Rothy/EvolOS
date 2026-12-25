@@ -1,0 +1,31 @@
+{
+  "about": "The average of school grades with weights, and the grade needed next for a target",
+  "words": ["grade", "average", "school", "mark", "report card", "Note", "Notendurchschnitt", "Durchschnitt", "Zeugnis", "Schulnote", "Klassenarbeit"],
+  "fill in": {
+    "title": "the subject or the school year",
+    "grades": "each test or subject with its grade as a number, and how much it counts, usually 1",
+    "target": "the average to reach, 0 for none"
+  },
+  "view": {
+    "title": "Grades",
+    "values": {
+      "target": 2.2,
+      "grades": [
+        {"name": "First test", "grade": 2, "counts": 2},
+        {"name": "Second test", "grade": 3, "counts": 2},
+        {"name": "Oral", "grade": 1.5, "counts": 1}
+      ]
+    },
+    "computed": {
+      "weight": "sum(grades, item.counts > 0 ? item.counts : 1)",
+      "points": "sum(grades, item.grade * (item.counts > 0 ? item.counts : 1))",
+      "needed": "target * (weight + 1) - points"
+    },
+    "content": [
+      {"big": "{weight > 0 ? fixed(points / weight, 2) : '-'}"},
+      {"text": "Average. For {target}, the next grade that counts once has to be {round(needed, 2)}.", "if": "weight > 0 && target > 0"},
+      {"entries": "grades", "empty": "Add the first grade."},
+      {"number": "target", "label": "Target (0 is none)", "min": 0, "step": 0.1}
+    ]
+  }
+}

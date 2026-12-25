@@ -1,0 +1,27 @@
+{
+  "about": "Converts the ingredients of a recipe to another number of servings",
+  "words": ["recipe", "serving", "ingredient", "scale", "portion", "cook", "Rezept", "Zutat", "Portion", "kochen", "umrechnen", "Personen"],
+  "fill in": {
+    "title": "the name of the dish",
+    "before": "for how many people the recipe is written",
+    "after": "for how many people it is wanted",
+    "ingredients": "the ingredients as in the recipe, each with a name, an amount and a unit such as g, ml or pieces"
+  },
+  "view": {
+    "title": "Pancakes",
+    "values": {
+      "before": 4, "after": 6,
+      "ingredients": [
+        {"name": "Flour", "amount": 250, "unit": "g"}, {"name": "Milk", "amount": 500, "unit": "ml"},
+        {"name": "Eggs", "amount": 3, "unit": "pieces"}, {"name": "Butter", "amount": 40, "unit": "g"}
+      ]
+    },
+    "content": [
+      {"counter": "before", "label": "The recipe is for", "min": 1},
+      {"counter": "after", "label": "I cook for", "min": 1},
+      {"heading": "For {after} {after == 1 ? 'person' : 'people'}"},
+      {"table": "ingredients", "columns": {"Ingredient": "{item.name}", "Amount": "{item.amount == 0 ? '' : item.amount * after / before} {item.unit}"}, "empty": "Add the ingredients below."},
+      {"section": "Ingredients as in the recipe", "content": [{"entries": "ingredients"}]}
+    ]
+  }
+}

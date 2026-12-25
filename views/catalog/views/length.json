@@ -1,0 +1,36 @@
+{
+  "about": "Converts lengths, heights and distances between cm, m, km, inches, feet, yards and miles",
+  "words": ["length", "inch", "feet", "mile", "cm", "km", "meter", "distance", "Länge", "Zoll", "Meile", "Fuß", "Zentimeter", "Kilometer"],
+  "fill in": {
+    "amount": "the number to convert",
+    "inches": "only with feet: the inches after them, 11 in 5 feet 11, else 0",
+    "from": "its unit",
+    "to": "the wanted unit"
+  },
+  "view": {
+    "title": "Length",
+    "values": {
+      "amount": 10, "inches": 0, "from": "inches", "to": "cm",
+      "units": [
+        {"name": "mm", "size": 0.001}, {"name": "cm", "size": 0.01}, {"name": "m", "size": 1}, {"name": "km", "size": 1000},
+        {"name": "inches", "size": 0.0254}, {"name": "feet", "size": 0.3048}, {"name": "yards", "size": 0.9144}, {"name": "miles", "size": 1609.344}
+      ]
+    },
+    "computed": {
+      "base": "amount * sum(units, item.size, item.name == from) + (from == 'feet' ? inches * 0.0254 : 0)",
+      "result": "base / sum(units, item.size, item.name == to)",
+      "whole": "round(base / 0.0254)"
+    },
+    "content": [
+      {"row": [
+        {"number": "amount", "label": "Length", "min": 0},
+        {"number": "inches", "label": "and inches", "min": 0, "if": "from == 'feet'"},
+        {"choice": "from", "label": "From", "look": "menu", "options": ["mm", "cm", "m", "km", "inches", "feet", "yards", "miles"]},
+        {"choice": "to", "label": "To", "look": "menu", "options": ["mm", "cm", "m", "km", "inches", "feet", "yards", "miles"]}
+      ]},
+      {"big": "{result >= 1 ? round(result, 3) : result} {to}"},
+      {"text": "This is {floor(whole / 12)} feet and {whole % 12} inches.", "if": "base >= 0.5 && base <= 10"},
+      {"table": "units", "columns": {"Unit": "{item.name}", "Length": "{base / item.size >= 1 ? round(base / item.size, 3) : base / item.size}"}}
+    ]
+  }
+}

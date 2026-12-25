@@ -2,7 +2,7 @@
 
 use alloc::string::String;
 
-use crate::{FILLERS, QUESTIONS, meant, parts, starts_with_one_of};
+use crate::{FILLERS, QUESTIONS, parts, starts_with_one_of};
 
 const GERMAN_QUESTIONS: &str = "was wer wie wo wann warum wieso weshalb welche welcher welches \
     ist sind gibt hast kennst erkläre erklär schreib schreibe übersetze beschreibe erzähl erzähle \
@@ -131,7 +131,7 @@ const LONGEST_WISH: usize = 200;
 pub fn is_wish_for_view(question: &str) -> bool {
     let question = question.trim();
     let is_short = question.chars().count() <= LONGEST_WISH && !question.contains(['\n', '\r']);
-    if !is_short || !meant(question).is_empty() {
+    if !is_short {
         return false;
     }
     let mut is_wish = false;

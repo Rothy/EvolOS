@@ -1,0 +1,14 @@
+{
+  "about": "Stops how long something takes and keeps laps",
+  "words": ["stopwatch", "stop time", "lap", "measure", "duration", "Stoppuhr", "stoppen", "Runde", "Zeit messen", "Dauer"],
+  "fill in": {
+    "title": "what is measured"
+  },
+  "view": {
+    "title": "Stopwatch",
+    "values": {"passed": 0},
+    "content": [
+      {"timer": "passed", "mode": "up", "label": "Time passed", "laps": true}
+    ]
+  }
+}

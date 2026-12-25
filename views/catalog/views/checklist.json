@@ -1,0 +1,22 @@
+{
+  "about": "A list of tasks or things to tick off",
+  "words": ["to-do", "todo list", "task", "checklist", "tick off", "Aufgabe", "Aufgabenliste", "Checkliste", "abhaken", "erledigen", "Liste"],
+  "fill in": {
+    "title": "the name of the list",
+    "tasks": "what is on the list"
+  },
+  "view": {
+    "title": "To-do list",
+    "values": {"tasks": [{"task": "", "done": false}]},
+    "computed": {"done": "count(tasks, item.done)", "all": "count(tasks)"},
+    "content": [
+      {"progress": "done", "max": "all", "if": "all > 0"},
+      {"text": "{all > 0 && done == all ? 'Everything is done.' : done + ' of ' + all + ' done'}", "if": "all > 0"},
+      {"entries": "tasks", "empty": "Write down the first task."},
+      {"row": [
+        {"button": "Untick all", "do": "tasks.setAll({done: false})"},
+        {"button": "Remove what is done", "icon": "trash", "do": "tasks.remove(item.done)"}
+      ], "if": "done > 0"}
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "about": "Body mass index of an adult from height and weight, with the healthy range",
+  "words": ["bmi", "body mass index", "overweight", "weight", "height", "healthy", "Körpergewicht", "Übergewicht", "Idealgewicht", "Normalgewicht", "Körpergröße"],
+  "fill in": {
+    "height": "the height in cm",
+    "weight": "the weight in kg"
+  },
+  "view": {
+    "title": "BMI",
+    "values": {"height": 175, "weight": 70},
+    "computed": {"square": "height * height / 10000", "bmi": "round(weight / square, 1)"},
+    "content": [
+      {"row": [
+        {"number": "height", "label": "Height in cm", "min": 0},
+        {"number": "weight", "label": "Weight in kg", "min": 0}
+      ]},
+      {"big": "{bmi}"},
+      {"facts": {
+        "Range": "{bmi < 18.5 ? 'Underweight, below 18.5' : bmi < 25 ? 'Normal weight, 18.5 to 24.9' : bmi < 30 ? 'Overweight, 25 to 29.9' : 'Obesity, 30 and more'}",
+        "Normal for this height": "{fixed(18.5 * square, 1)} to {fixed(24.9 * square, 1)} kg"
+      }, "if": "height > 0 && weight > 0"},
+      {"note": "Ranges of the World Health Organization for adults. The BMI does not know muscles, age or pregnancy."}
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "about": "Food diary: adds up the calories of the meals of today and shows what is left",
+  "words": ["food diary", "eat", "meal", "calorie", "count", "diet", "Ernährungstagebuch", "Kalorien", "zählen", "Essen", "Mahlzeit", "Diät"],
+  "fill in": {
+    "goal": "the calories for one day in kcal",
+    "meals": "what was eaten today, each with a name and its kcal"
+  },
+  "view": {
+    "title": "Food diary",
+    "values": {"goal": 2000, "meals": [{"name": "Breakfast", "kcal": 450}, {"name": "Lunch", "kcal": 700}]},
+    "computed": {"eaten": "sum(meals, item.kcal)", "left": "goal - eaten"},
+    "content": [
+      {"number": "goal", "label": "Goal for the day in kcal", "min": 0, "step": 50},
+      {"big": "{abs(left)} kcal"},
+      {"note": "{left < 0 ? 'more than the goal' : 'left for today'}"},
+      {"progress": "eaten", "max": "goal"},
+      {"text": "{eaten} of {goal} kcal"},
+      {"entries": "meals", "empty": "Nothing eaten yet."}
+    ]
+  }
+}

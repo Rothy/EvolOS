@@ -1,0 +1,10 @@
+[package]
+name = "evolos-handbook"
+version = "0.2.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "What the AI knows about EvolOS"
+
+[dependencies]
+evolos-search = { path = "../search" }

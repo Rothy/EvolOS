@@ -1,0 +1,117 @@
+use super::*;
+
+/// What the slow model of a PC reads in a few seconds.
+const LONGEST: usize = 500;
+
+fn names(question: &str) -> Vec<&'static str> {
+    find(question).iter().map(|topic| topic.name).collect()
+}
+
+#[test]
+fn every_file_is_a_short_topic() {
+    assert!(FILES.len() > 20);
+    for (name, file) in FILES {
+        let topic = Topic::read(name, file)
+            .unwrap_or_else(|| panic!("topics/{name}.md does not look like the others"));
+        let length = plain(topic.text).len();
+        assert!(length <= LONGEST, "topics/{name}.md has {length} bytes");
+        assert_eq!(topic.text.matches("**").count() % 2, 0, "{name}");
+        assert_eq!(topic.text.matches('`').count() % 2, 0, "{name}");
+    }
+}
+
+#[test]
+fn every_search_term_finds_its_topic() {
+    for topic in topics() {
+        for term in list(topic.search) {
+            let is_exact = term.starts_with('"');
+            assert_eq!(is_exact, term.len() > 1 && term.ends_with('"'), "{term}");
+            assert!(is_exact || !words(term).is_empty(), "{term}");
+            let names = names(term);
+            assert!(names.contains(&topic.name), "{term} finds {names:?}");
+        }
+    }
+}
+
+#[test]
+fn questions_about_this_computer_find_their_topic() {
+    for (question, expected) in [
+        ("What can you do?", "what-it-can-do"),
+        ("Was kannst du?", "what-it-can-do"),
+        ("What is EvolOS?", "evolos"),
+        ("Who are you?", "evolos"),
+        ("Can you build an app for me?", "tools"),
+        ("How do I change the layout of my keyboard?", "keyboard"),
+        (
+            "My keyboard types z instead of y. What can I do?",
+            "keyboard",
+        ),
+        ("Wie ändere ich die Zeitzone?", "time"),
+        ("Which model are you?", "model"),
+        ("How do I get a better model?", "model"),
+        ("Can I use Ollama?", "other-models"),
+        ("Does it have wifi?", "network"),
+        ("How do I set a static IP?", "network"),
+        ("Is my graphics card supported?", "hardware"),
+        ("How do I install EvolOS on my hard disk?", "stick"),
+        ("Can I remove the USB stick now?", "stick"),
+        ("How do I turn off this computer?", "power"),
+        ("Where are the settings on this PC?", "setup"),
+        ("Can I save this chat?", "saving"),
+        ("Who can see my data?", "privacy"),
+        ("Can you delete my files?", "ai-rights"),
+        ("Can I install apps?", "programs"),
+        ("Is there a browser?", "programs"),
+        ("What happens if a cell crashes?", "cells"),
+        ("How do I start a new chat?", "chat"),
+        ("How do I update EvolOS?", "update"),
+        ("How can I contribute to EvolOS?", "help"),
+        ("Does EvolOS run on my old laptop?", "requirements"),
+    ] {
+        let names = names(question);
+        assert!(names.contains(&expected), "{question} finds {names:?}");
+    }
+}
+
+#[test]
+fn questions_about_the_world_find_nothing() {
+    for question in [
+        "",
+        "?!",
+        "Hello",
+        "What is the capital of France?",
+        "How do I boil an egg?",
+        "Who invented the keyboard?",
+        "What is a mechanical keyboard?",
+        "My keyboard is dirty, any tips?",
+        "Tell me a joke about computers",
+        "Can you explain photosynthesis?",
+        "What does a router do?",
+        "Write a short poem about the night sky",
+        "Give me three ideas for a rainy afternoon",
+        "How do I change a tire?",
+        "What should I cook today?",
+        "Is time travel possible?",
+        "Was ist die Hauptstadt von Italien?",
+        "How many cells does a human have?",
+        "Who holds the power in a democracy?",
+        "What does a fashion model earn?",
+        "What time does the sun set?",
+        "What is a neural network model?",
+        "Write an excellent birthday speech",
+        "Who reads Shakespeare today?",
+        "How do I keep my windows clean?",
+        "This PC is so loud",
+    ] {
+        let names = names(question);
+        assert!(names.is_empty(), "{question} finds {names:?}");
+        assert!(facts(question).is_none());
+    }
+}
+
+#[test]
+fn models_get_no_markdown() {
+    let facts = facts("How do I change the keyboard layout?").unwrap();
+    assert!(facts.contains("select Keyboard.") && facts.contains("\"Switch the keyboard to US\""));
+    assert!(!facts.contains("**") && !facts.contains('`') && !facts.contains("Search"));
+}

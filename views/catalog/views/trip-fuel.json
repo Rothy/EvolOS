@@ -1,0 +1,32 @@
+{
+  "about": "What the fuel or the electricity for a drive by car costs, also for each person",
+  "words": ["fuel", "gas", "petrol", "diesel", "car", "drive", "Benzin", "Sprit", "Auto", "Spritkosten", "Fahrtkosten", "tanken", "Mitfahrer"],
+  "fill in": {
+    "distance": "the distance in km, one way",
+    "back": "whether they drive back too",
+    "use": "liters, or kWh of an electric car, for 100 km",
+    "price": "the price of one liter or one kWh",
+    "people": "how many people share the cost"
+  },
+  "view": {
+    "title": "Cost of a drive",
+    "values": {"distance": 300, "back": false, "use": 7, "price": 1.75, "people": 1},
+    "computed": {
+      "km": "back ? distance * 2 : distance",
+      "liters": "km * use / 100",
+      "cost": "liters * price"
+    },
+    "content": [
+      {"row": [
+        {"number": "distance", "label": "Distance in km", "min": 0, "step": 10},
+        {"number": "use", "label": "Liters for 100 km", "min": 0, "step": 0.1},
+        {"number": "price", "label": "Price of 1 liter", "min": 0, "step": 0.01}
+      ]},
+      {"switch": "back", "label": "And back again"},
+      {"counter": "people", "label": "People who share it", "min": 1, "max": 60},
+      {"big": "{fixed(cost / people, 2)}{people > 1 ? ' each' : ''}"},
+      {"facts": {"All together": "{fixed(cost, 2)}", "Fuel": "{round(liters, 1) + 0} liters for {km} km", "100 km cost": "{fixed(use * price, 2)}"}},
+      {"note": "For an electric car, enter kWh instead of liters."}
+    ]
+  }
+}

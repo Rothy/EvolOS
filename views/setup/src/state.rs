@@ -215,6 +215,11 @@ impl Setup {
         }
     }
 
+    /// Whether the fetcher works for Setup.
+    pub fn is_fetching(&self) -> bool {
+        self.probe == Some(Probe::Running)
+    }
+
     pub fn library(&mut self, event: LibraryEvent) {
         let is_same = |old: &[ModelOffer], new: &[ModelOffer]| {
             let (old, new) = (old.iter(), new.iter());
@@ -361,6 +366,8 @@ impl Setup {
                 self.layout = layout;
                 self.effects.extend(self.settings.keyboard(layout));
             }
+            Call::SetTimeZone(Some(zone)) => self.set_zone(zone),
+            Call::CheckNetwork => self.check_network(),
             Call::SetAddress(addressing) => {
                 self.use_addressing(addressing);
                 self.effects.extend(self.settings.address(addressing));
@@ -368,9 +375,11 @@ impl Setup {
             Call::FindModels(computer) if self.models.is_connected => {
                 self.effects.extend(self.models.find(computer));
             }
-            Call::FindModels(_)
+            Call::SetTimeZone(None)
+            | Call::FindModels(_)
             | Call::OpenSettings
             | Call::ShowHardware
+            | Call::MakeTool
             | Call::Restart
             | Call::ShutDown => {}
         }
@@ -418,7 +427,7 @@ impl Setup {
         state.is_some_and(|state| state.address.is_some())
     }
 
-    pub(crate) fn is_online(&self) -> bool {
+    pub fn is_online(&self) -> bool {
         let state = self.network.as_ref();
         state.is_some_and(|state| state.stage == NetworkStage::Online)
     }

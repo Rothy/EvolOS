@@ -156,7 +156,7 @@ fn talk(server: &mut Server, mut session: Session<LanguageModel<'static>>) {
         for event in session.take_events() {
             server.tell(&event);
         }
-        if behind || !session.is_busy() {
+        if behind || !session.is_busy() && !session.prepare() {
             server.sleep();
         }
     }

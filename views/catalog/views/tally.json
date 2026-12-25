@@ -1,0 +1,29 @@
+{
+  "about": "Counts anything with one press, up or down, with an optional goal",
+  "words": ["counter", "count", "tally", "click counter", "people counter", "Zähler", "zählen", "Strichliste", "Klickzähler", "mitzählen", "Anzahl"],
+  "fill in": {
+    "title": "what is counted",
+    "total": "the number to start with, usually 0",
+    "step": "how much one press adds, usually 1",
+    "goal": "the number to reach, 0 for none"
+  },
+  "view": {
+    "title": "Counter",
+    "values": {"total": 0, "step": 1, "goal": 0},
+    "content": [
+      {"big": "{total}"},
+      {"row": [
+        {"button": "{step}", "icon": "minus", "do": "total = total - step"},
+        {"button": "{step}", "look": "main", "icon": "plus", "do": "total = total + step"}
+      ]},
+      {"progress": "total", "max": "goal", "if": "goal > 0"},
+      {"text": "{total >= goal ? 'The goal of ' + goal + ' is reached.' : goal - total + ' to go'}", "if": "goal > 0"},
+      {"divider": true},
+      {"row": [
+        {"number": "step", "label": "One press counts", "min": 1},
+        {"number": "goal", "label": "Goal (0 is none)", "min": 0},
+        {"button": "Back to 0", "do": "total = 0", "if": "total != 0"}
+      ]}
+    ]
+  }
+}

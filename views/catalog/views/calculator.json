@@ -1,0 +1,24 @@
+{
+  "about": "Pocket calculator with keys for plus, minus, times, divided by, percent and square root",
+  "words": ["calculator", "plus", "minus", "multiply", "divide", "sum", "Taschenrechner", "rechnen", "addieren", "dividieren", "multiplizieren", "Rechner"],
+  "view": {
+    "title": "Calculator",
+    "values": {
+      "shown": "0", "before": 0, "sign": "", "fresh": true, "done": false,
+      "keys": [
+        {"key": "C"}, {"key": "±"}, {"key": "%"}, {"key": "÷"},
+        {"key": "7"}, {"key": "8"}, {"key": "9"}, {"key": "×"},
+        {"key": "4"}, {"key": "5"}, {"key": "6"}, {"key": "-"},
+        {"key": "1"}, {"key": "2"}, {"key": "3"}, {"key": "+"},
+        {"key": "0"}, {"key": "."}, {"key": "√"}, {"key": "="}
+      ]
+    },
+    "content": [
+      {"note": "{sign == '' ? 'Result' : before + ' ' + sign}"},
+      {"big": "{shown}"},
+      {"list": "keys", "across": 4, "content": [
+        {"button": "{item.key}", "do": "if (contains('0123456789', item.key)) { shown = fresh || done || shown == '0' ? item.key : shown + item.key; fresh = false; done = false } else if (item.key == '.') { if (fresh || done) { shown = '0.' } else if (!contains(shown, '.')) { shown = shown + '.' } fresh = false; done = false } else if (item.key == 'C') { shown = '0'; before = 0; sign = ''; fresh = true; done = false } else if (item.key == '±') { shown = string(0 - number(shown)); fresh = false } else if (item.key == '√') { shown = string(round(sqrt(number(shown)), 6) + 0); fresh = false; done = true } else if (item.key == '%') { shown = string(round((sign == '+' || sign == '-' ? before : 1) * number(shown) / 100, 6) + 0); fresh = false; done = true } else { if (!fresh) { before = sign == '+' ? before + number(shown) : sign == '-' ? before - number(shown) : sign == '×' ? before * number(shown) : sign == '÷' ? before / number(shown) : number(shown) } shown = string(abs(before) >= 0.001 && abs(before) < 1000000 ? round(before, 6) : before); sign = item.key == '=' ? '' : item.key; fresh = true; done = false }"}
+      ]}
+    ]
+  }
+}

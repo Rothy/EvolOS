@@ -1,0 +1,27 @@
+{
+  "about": "Pace per km and speed of a run from distance and time, and how long other distances take",
+  "words": ["run", "pace", "running", "marathon", "jogging", "speed", "race", "laufen", "Lauf", "Lauftempo", "Halbmarathon", "joggen"],
+  "fill in": {
+    "distance": "the distance in km",
+    "mins": "the time in minutes, 90 for one and a half hours",
+    "secs": "more seconds of the time"
+  },
+  "view": {
+    "title": "Running pace",
+    "values": {
+      "distance": 10, "mins": 55, "secs": 0,
+      "races": [{"name": "1 km", "km": 1}, {"name": "5 km", "km": 5}, {"name": "10 km", "km": 10}, {"name": "Half marathon", "km": 21.0975}, {"name": "Marathon", "km": 42.195}]
+    },
+    "computed": {"total": "mins * 60 + secs", "pace": "total / distance"},
+    "content": [
+      {"row": [
+        {"number": "distance", "label": "Distance in km", "min": 0},
+        {"number": "mins", "label": "Minutes", "min": 0},
+        {"number": "secs", "label": "Seconds", "min": 0, "max": 59}
+      ]},
+      {"big": "{minutes(pace)} /km"},
+      {"facts": {"Speed": "{fixed(3600 / pace, 1)} km/h", "Pace per mile": "{minutes(pace * 1.609344)}"}},
+      {"table": "races", "columns": {"With this pace": "{item.name}", "Time": "{minutes(pace * item.km)}"}}
+    ]
+  }
+}

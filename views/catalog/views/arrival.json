@@ -1,0 +1,32 @@
+{
+  "about": "When a drive arrives if it starts now, and when to leave to be there in time, from distance and speed",
+  "words": ["arrive", "arrival", "travel time", "leave", "speed", "journey", "Ankunft", "Fahrzeit", "losfahren", "ankommen", "Geschwindigkeit", "Reisezeit", "Abfahrt"],
+  "fill in": {
+    "distance": "the distance in km",
+    "speed": "the average speed in km/h",
+    "pause": "breaks in minutes",
+    "hour": "the hour at which they want to be there, 0 to 23",
+    "minute": "the minute of that hour, 0 to 59"
+  },
+  "view": {
+    "title": "When do I arrive?",
+    "values": {"distance": 250, "speed": 100, "pause": 15, "hour": 18, "minute": 0},
+    "computed": {"way": "distance / speed * 3600 + pause * 60"},
+    "content": [
+      {"row": [
+        {"number": "distance", "label": "Distance in km", "min": 0, "step": 10},
+        {"number": "speed", "label": "Average speed in km/h", "min": 0, "step": 5},
+        {"number": "pause", "label": "Breaks in minutes", "min": 0, "step": 5}
+      ]},
+      {"text": "It takes {floor(way / 3600)} h {floor(way % 3600 / 60)} min. If you leave now, you arrive at"},
+      {"big": "{time(now + way)}"},
+      {"card": "Be there in time", "content": [
+        {"row": [
+          {"number": "hour", "label": "Hour", "min": 0, "max": 23},
+          {"number": "minute", "label": "Minute", "min": 0, "max": 59, "step": 5}
+        ]},
+        {"text": "To be there at {time(hour * 3600 + minute * 60)}, leave at {time(hour * 3600 + minute * 60 - way)}."}
+      ]}
+    ]
+  }
+}

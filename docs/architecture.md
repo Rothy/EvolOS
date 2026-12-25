@@ -52,7 +52,8 @@ A cell is a program with its own memory. It reaches everything else through **ha
 
 - The kernel calls are all in [`kernel-api`](../kernel-api/src/lib.rs). None of them knows files, keys or pictures.
 - Messages between cells are Rust enums in [`protocol`](../sdk/protocol/src/lib.rs). A cell must expect any message, also a wrong one.
-- What a user or a model can change is one list in [`actions`](../sdk/actions/src/lib.rs), and fixed rules check every wish: [ADR 0013](adr/0013-one-list-of-actions.md).
+- What a user or a model can change is one list in [`actions`](../sdk/actions/src/lib.rs), and fixed rules check every wish. The model looks for an order first and only then answers in words: [ADR 0013](adr/0013-one-list-of-actions.md).
+- What the AI knows about EvolOS is in the [handbook](../sdk/handbook/README.md). A question brings the topics that fit it: [ADR 0023](adr/0023-handbook-for-the-ai.md).
 - If a cell crashes, the manager starts it again and waits longer each time, up to five minutes. After six crashes in a row the overview shows it as failed. Without the display or the chat nobody can use the PC, so then EvolOS stops with a message.
 - The picker outlives a crash of the chat or the model, so the conversation comes back.
 - Models on other computers are found, approved and ordered by the user: [ADR 0014](adr/0014-stronger-models-in-the-home-network.md).
@@ -74,13 +75,13 @@ A cell is a program with its own memory. It reaches everything else through **ha
 EvolOS is a prototype. Please do not protect real data with it.
 
 - **Drivers for USB, disks and network:** Devices write into memory on their own. EvolOS does not use the IOMMU yet, so such a driver could reach all memory if it was taken over.
-- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models go only to private addresses and are not encrypted. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, asks [four time servers](../abilities/time/README.md#time-servers) for the time, and reaches GitHub so far only when the user checks the network. The library asks GitHub for a newer list and Hugging Face for a model only on request. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
+- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models go only to private addresses and are not encrypted. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, asks [four time servers](../abilities/time/README.md#time-servers) for the time, and reaches GitHub when the user checks the network. For the first wish for a view, it also fetches the newest [catalog](../views/catalog/README.md) from there, without telling the wish. The library asks GitHub for a newer list and Hugging Face for a model only on request. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.
 - **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt.
 - **The list of the hardware** knows devices on PCI and USB. Others, such as many touchpads, are missing.
-- **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). There, it loads no models from the internet. The chat with the included model works without them.
+- **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). There, it loads no models and no newer catalog from the internet. The chat with the included model works without them.
 - **Models on the stick:** At most eight. The stick has to be FAT32 and must not have been pulled out while something was written. A loading that is interrupted starts from the beginning after a restart. The start compares only the size of a model, not its content.
 - **Memory for the model:** The firmware has to give it in one piece, so a large model needs much more memory than its size.
 - **Only settings, models and the list of the hardware are saved,** readable for everybody who has the stick. The conversation is gone after switching off.

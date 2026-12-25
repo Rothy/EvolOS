@@ -117,6 +117,17 @@ pub fn search(typed: &str) -> Vec<&'static Zone> {
     found.into_iter().map(|(_, zone)| zone).collect()
 }
 
+/// The one zone that a complete name stands for: `Europe/Berlin`, "Berlin" or
+/// "Berlin, Germany".
+pub fn named(typed: &str) -> Option<&'static Zone> {
+    find(typed.trim()).or_else(|| {
+        let zone = *search(typed).first()?;
+        let known = [words(&zone.city()), words(zone.places)].concat();
+        let typed = words(typed);
+        (!typed.is_empty() && typed.iter().all(|word| known.contains(word))).then_some(zone)
+    })
+}
+
 /// Words in small letters without accents.
 fn words(text: &str) -> Vec<String> {
     text.split(|letter: char| !letter.is_alphanumeric())
@@ -156,6 +167,14 @@ impl Zone {
     pub fn city(&self) -> String {
         let (_, city) = self.name.rsplit_once('/').unwrap_or(("", self.name));
         city.replace('_', " ")
+    }
+
+    /// Whether a text contains the city or one of the places.
+    pub fn is_in(&self, text: &str) -> bool {
+        let text = words(text);
+        let city = self.city();
+        let mut names = self.places.split(',').chain([city.as_str()]).map(words);
+        names.any(|name| !name.is_empty() && text.windows(name.len()).any(|part| part == name))
     }
 
     /// Such as `Berlin (UTC+1)`, always with standard time.
@@ -410,6 +429,35 @@ mod tests {
                 assert_eq!(next, (last.0, last.1, last.2 + 1));
             }
             last = next;
+        }
+    }
+
+    #[test]
+    fn a_complete_name_stands_for_one_zone() {
+        for (typed, name) in [
+            ("Europe/Berlin", "Europe/Berlin"),
+            ("berlin", "Europe/Berlin"),
+            ("Berlin, Germany", "Europe/Berlin"),
+            ("New York", "America/New_York"),
+            ("Tokyo", "Asia/Tokyo"),
+            ("UTC", "UTC"),
+        ] {
+            assert_eq!(named(typed).map(|zone| zone.name), Some(name), "{typed}");
+        }
+        for typed in ["", " ", "?", "Berl", "Atlantis", "New York and Berlin"] {
+            assert_eq!(named(typed), None, "{typed}");
+        }
+    }
+
+    #[test]
+    fn a_text_can_contain_the_name_of_a_zone() {
+        let (berlin, york) = (zone("Europe/Berlin"), zone("America/New_York"));
+        for text in ["Set it to BERLIN!", "I am in Germany now"] {
+            assert!(berlin.is_in(text) && !york.is_in(text), "{text}");
+        }
+        assert!(york.is_in("the time in New York"));
+        for text in ["", "a new keyboard", "Berliner", "my clock is wrong"] {
+            assert!(!berlin.is_in(text) && !york.is_in(text), "{text}");
         }
     }
 

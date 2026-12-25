@@ -1,0 +1,18 @@
+[package]
+name = "evolos-catalog"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Ready-made views, and the search for one that fits a wish"
+
+[dependencies]
+evolos-search = { path = "../../sdk/search" }
+evolos-views = { path = "../../sdk/views" }
+libm = "0.2.16"
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1.0", default-features = false, features = ["alloc", "raw_value"] }
+
+[dev-dependencies]
+evolos-elements = { path = "../../elements" }
+evolos-made = { path = "../made" }

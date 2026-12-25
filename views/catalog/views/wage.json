@@ -1,0 +1,32 @@
+{
+  "about": "Converts pay between hour, day, week, month and year, before taxes",
+  "words": ["wage", "salary", "hourly", "pay", "earn", "income", "Stundenlohn", "Gehalt", "Lohn", "Monatsgehalt", "Jahresgehalt", "verdienen"],
+  "fill in": {
+    "pay": "the money",
+    "per": "for which time this money is paid",
+    "hours": "working hours per week",
+    "days": "working days per week"
+  },
+  "view": {
+    "title": "Wage",
+    "values": {"pay": 18, "per": "Hour", "hours": 40, "days": 5},
+    "computed": {
+      "week": "per == 'Hour' ? pay * hours : per == 'Day' ? pay * days : per == 'Week' ? pay : per == 'Month' ? pay * 12 / 52 : pay / 52",
+      "hour": "week / hours"
+    },
+    "content": [
+      {"choice": "per", "label": "The pay is for one", "options": ["Hour", "Day", "Week", "Month", "Year"]},
+      {"row": [
+        {"number": "pay", "label": "Pay", "min": 0},
+        {"number": "hours", "label": "Hours a week", "min": 0, "max": 168},
+        {"number": "days", "label": "Days a week", "min": 0, "max": 7}
+      ]},
+      {"big": "{fixed(per == 'Hour' ? week * 52 / 12 : hour, 2)}"},
+      {"note": "{per == 'Hour' ? 'a month' : 'an hour'}, before taxes"},
+      {"facts": {
+        "Hour": "{fixed(hour, 2)}", "Day": "{fixed(week / days, 2)}", "Week": "{fixed(week, 2)}",
+        "Month": "{fixed(week * 52 / 12, 2)}", "Year": "{fixed(week * 52, 2)}"
+      }}
+    ]
+  }
+}

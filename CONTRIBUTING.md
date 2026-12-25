@@ -15,7 +15,7 @@ Every part has its own folder, so many people can work at the same time.
 | [`drivers/`](drivers) | One folder per driver, sorted by function |
 | [`abilities/`](abilities) | What EvolOS can do, sorted by subject |
 | [`elements/`](elements) | How things are shown, and the style of the computer |
-| [`views/`](views) | What you see for a task. The chat is the first |
+| [`views/`](views) | What you see for a task. The chat is the first. A [ready-made view](views/catalog/README.md) needs no programming |
 | [`services/`](services) | What always runs: manager, display, network, storage, model and the choice of the model |
 | [`sdk/`](sdk) | What a cell needs to talk to the kernel and to other cells |
 | [`boot/`](boot), [`kernel/`](kernel), [`kernel-api/`](kernel-api) | The core. Please open an issue before you change it |
@@ -27,7 +27,7 @@ Every part has its own folder, so many people can work at the same time.
 ## Code
 
 1. For larger changes, open an issue first so that nobody builds the same thing twice.
-2. Keep changes small and add a test for new behavior.
+2. Keep changes small and add a test for new behavior. If people can do or see something new, add it to the [handbook](sdk/handbook/README.md), so the AI can explain it.
 3. Before submitting, run:
 
    ```text

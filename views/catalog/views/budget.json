@@ -1,0 +1,30 @@
+{
+  "about": "Monthly budget of a household: income, a list of expenses, and what is left",
+  "words": ["budget", "income", "expense", "spending", "household", "finance", "Haushaltsbuch", "Einkommen", "Ausgabe", "Fixkosten", "Finanzen", "Haushaltsplan"],
+  "fill in": {
+    "income": "the income per month",
+    "expenses": "the expenses per month, each with a name and an amount"
+  },
+  "view": {
+    "title": "Monthly budget",
+    "values": {
+      "income": 2500,
+      "expenses": [
+        {"name": "Rent", "amount": 900}, {"name": "Food", "amount": 400}, {"name": "Energy", "amount": 150},
+        {"name": "Transport", "amount": 120}, {"name": "Insurance", "amount": 100}, {"name": "Leisure", "amount": 200}
+      ]
+    },
+    "computed": {"spent": "sum(expenses, item.amount)", "left": "income - spent"},
+    "content": [
+      {"number": "income", "label": "Income each month", "min": 0, "step": 50},
+      {"big": "{fixed(left, 2)}"},
+      {"note": "{left < 0 ? 'more spent than there is' : 'left each month'}"},
+      {"progress": "spent", "max": "income"},
+      {"facts": {"Expenses": "{fixed(spent, 2)}"}},
+      {"tabs": [
+        {"tab": "Expenses", "content": [{"entries": "expenses", "empty": "No expenses yet."}]},
+        {"tab": "Chart", "content": [{"chart": "expenses", "label": "{item.name}", "amount": "item.amount", "empty": "No expenses yet."}]}
+      ]}
+    ]
+  }
+}

@@ -1,0 +1,51 @@
+{
+  "about": "Leads through a meeting: one topic after the other, each with its own minutes",
+  "words": ["agenda", "meeting", "topic", "conference", "workshop", "presentation", "Tagesordnung", "Besprechung", "Sitzung", "Thema", "Redezeit", "Moderation"],
+  "fill in": {
+    "title": "the name of the meeting",
+    "topics": "the topics in their order, each with its length in minutes"
+  },
+  "view": {
+    "title": "Meeting",
+    "values": {
+      "at": -1,
+      "since": 0,
+      "used": 0,
+      "topics": [
+        {"topic": "Welcome and goal", "minutes": 5},
+        {"topic": "What happened since last time", "minutes": 10},
+        {"topic": "Main topic", "minutes": 25},
+        {"topic": "Decisions", "minutes": 10},
+        {"topic": "Who does what until when", "minutes": 10}
+      ]
+    },
+    "computed": {
+      "all": "count(topics)",
+      "total": "sum(topics, item.minutes)",
+      "runs": "at >= 0 && at < all",
+      "left": "runs ? topics[at].minutes * 60 - (now - since) : 0",
+      "end": "runs ? now + max(left, 0) + (total - used - topics[at].minutes) * 60 : now + total * 60"
+    },
+    "content": [
+      {"tabs": [
+        {"tab": "Meeting", "content": [
+          {"heading": "{runs ? topics[at].topic : at < 0 ? 'Ready to start' : 'The meeting is over'}"},
+          {"big": "{runs ? minutes(abs(left)) : total + ' min'}", "if": "at < all"},
+          {"alert": "This topic takes longer than planned.", "look": "warning", "if": "runs && left <= 0"},
+          {"row": [
+            {"button": "{at < 0 ? 'Start' : at + 1 < all ? 'Next topic' : 'Finish'}", "look": "main", "icon": "right", "if": "at < all && all > 0", "do": "used = used + (runs ? topics[at].minutes : 0); at = at + 1; since = now"},
+            {"button": "Back to the start", "if": "at >= 0", "do": "at = -1; used = 0"}
+          ]},
+          {"text": "Ends at {time(end)}", "if": "at < all"},
+          {"list": "topics", "content": [
+            {"row": [
+              {"text": "{item.topic}"},
+              {"badge": "{runs && item.topic == topics[at].topic ? 'now' : item.minutes + ' min'}"}
+            ]}
+          ]}
+        ]},
+        {"tab": "Change topics", "content": [{"entries": "topics"}]}
+      ]}
+    ]
+  }
+}

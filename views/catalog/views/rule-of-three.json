@@ -1,0 +1,28 @@
+{
+  "about": "Rule of three: if 3 cost 4.50, what do 5 cost, also when more of one means less of the other",
+  "words": ["rule of three", "proportion", "ratio", "cross multiplication", "Dreisatz", "Verhältnis", "proportional", "antiproportional", "hochrechnen"],
+  "fill in": {
+    "first": "the known amount, 3 in the example",
+    "result": "what belongs to it, 4.50 in the example",
+    "wanted": "the other amount, 5 in the example",
+    "thing": "what the amounts are, such as apples",
+    "unit": "what the results are, such as euros",
+    "kind": "More gives more, as with prices. More gives less, as with workers and hours"
+  },
+  "view": {
+    "title": "Rule of three",
+    "values": {"first": 3, "result": 4.5, "wanted": 5, "thing": "apples", "unit": "euros", "kind": "More gives more"},
+    "computed": {"answer": "kind == 'More gives more' ? result / first * wanted : first * result / wanted"},
+    "content": [
+      {"row": [{"input": "thing", "label": "Amounts of"}, {"input": "unit", "label": "Results in"}]},
+      {"row": [
+        {"number": "first", "label": "If this many {thing}", "min": 0},
+        {"number": "result", "label": "are this many {unit}", "min": 0},
+        {"number": "wanted", "label": "then this many {thing}", "min": 0}
+      ]},
+      {"choice": "kind", "label": "Rule", "options": ["More gives more", "More gives less"]},
+      {"big": "{answer} {unit}"},
+      {"text": "{first} {thing} are {result} {unit}, so {wanted} {thing} are {answer} {unit}."}
+    ]
+  }
+}

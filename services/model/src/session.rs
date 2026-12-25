@@ -4,7 +4,7 @@
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{mem, time::Duration};
 use evolos_protocol::{End, ModelEvent, ModelRequest, Speed, parts};
-use evolos_views::{Guide, INSTRUCTIONS};
+use evolos_views::{Choice, Form, Guide, INSTRUCTIONS, NOTHING, Offers, Rules};
 use nr_token::flush_utf8;
 
 use crate::engine::{BATCH, Engine};
@@ -28,6 +28,7 @@ enum Work {
     Reading {
         tokens: Vec<u32>,
         done: usize,
+        then: Then,
     },
     Writing {
         /// The start of a letter whose rest comes with the next token.
@@ -38,6 +39,13 @@ enum Work {
     },
 }
 
+/// What comes after reading.
+enum Then {
+    Write,
+    /// If it is no order, it reads this and answers in words.
+    ActOrRead(Vec<u32>),
+}
+
 /// The description of a view does not stay in the conversation. It would fill
 /// it, and whoever changes a view sends its description again.
 struct View {
@@ -46,7 +54,16 @@ struct View {
     /// What was read for it. The next view begins with the same.
     read: Vec<u32>,
     /// Only while it is written.
-    guide: Option<Box<Guide>>,
+    rules: Option<Box<dyn Rules>>,
+}
+
+/// A small model chooses better if it sees no fields yet, and then fills in
+/// better if it sees only the ones it needs.
+struct Choosing {
+    offers: Offers,
+    wish: String,
+    /// Nobody sees it, unless it is the last word.
+    answer: String,
 }
 
 struct Message {
@@ -64,8 +81,12 @@ pub struct Session<E> {
     /// The parts of a question so far.
     incoming: String,
     facts: String,
+    /// The ready-made views to choose from, as text.
+    form: String,
     wants_view: bool,
+    wants_words: bool,
     view: Option<View>,
+    choosing: Option<Choosing>,
     work: Work,
     events: Vec<ModelEvent>,
 }
@@ -79,8 +100,11 @@ impl<E: Engine> Session<E> {
             messages: Vec::new(),
             incoming: String::new(),
             facts: String::new(),
+            form: String::new(),
             wants_view: false,
+            wants_words: false,
             view: None,
+            choosing: None,
             work: Work::Waiting,
             events: Vec::new(),
         }
@@ -116,7 +140,10 @@ impl<E: Engine> Session<E> {
     pub fn disconnected(&mut self) {
         self.incoming.clear();
         self.facts.clear();
+        self.form.clear();
         self.wants_view = false;
+        self.wants_words = false;
+        self.engine.turn_to_conversation();
         self.leave_view();
         self.work = Work::Waiting;
         self.events.clear();
@@ -157,12 +184,25 @@ impl<E: Engine> Session<E> {
                     self.wants_view = true;
                 }
             }
+            ModelRequest::Words { chat } => {
+                if chat == self.chat && !self.is_busy() {
+                    self.wants_words = true;
+                }
+            }
             ModelRequest::Facts { chat, text } => {
                 if chat == self.chat
                     && !self.is_busy()
                     && self.facts.len() + text.len() <= LONGEST_QUESTION
                 {
                     self.facts.push_str(&text);
+                }
+            }
+            ModelRequest::Form { chat, text } => {
+                if chat == self.chat
+                    && !self.is_busy()
+                    && self.form.len() + text.len() <= LONGEST_QUESTION
+                {
+                    self.form.push_str(&text);
                 }
             }
             ModelRequest::Stop => {
@@ -183,12 +223,12 @@ impl<E: Engine> Session<E> {
     fn ask(&mut self, question: String) {
         let facts = mem::take(&mut self.facts);
         let is_view = mem::take(&mut self.wants_view);
-        let instructions = if is_view { INSTRUCTIONS } else { "" };
-        let tokens = [instructions, &facts, &question].concat();
-        let tokens = self.engine.question(&tokens);
+        let in_words = mem::take(&mut self.wants_words);
+        let offers = Offers::read(&mem::take(&mut self.form));
+        let wish = [&*facts, &question].concat();
         self.messages.push(Message {
             user: true,
-            text: question,
+            text: question.clone(),
             end: End::Finished,
             is_view: false,
         });
@@ -198,27 +238,103 @@ impl<E: Engine> Session<E> {
             end: End::Stopped,
             is_view,
         });
-        let shortest = if is_view {
-            SHORTEST_VIEW
-        } else {
-            SHORTEST_ANSWER
-        };
-        if tokens.len() + shortest > self.engine.room() {
-            self.finish(End::Full);
-            return;
+        match offers {
+            _ if !is_view => {
+                let tokens = self.engine.question(&wish);
+                if self.has_room(&tokens, SHORTEST_ANSWER) {
+                    self.view = None;
+                    let order = match in_words {
+                        true => None,
+                        false => self.engine.turn_to_orders(&question),
+                    };
+                    match order {
+                        Some(order) => self.read(order, 0, Then::ActOrRead(tokens)),
+                        None => self.read(tokens, 0, Then::Write),
+                    }
+                }
+            }
+            None => self.write_view(INSTRUCTIONS, &wish, Box::new(Guide::new())),
+            Some(offers) if offers.is_open => self.choose(&offers, &wish),
+            Some(offers) if offers.views.is_empty() => {
+                self.add(NOTHING.into());
+                self.finish(End::Finished);
+            }
+            Some(offers) => {
+                self.choose(&offers.to_choose(), &wish);
+                if self.is_busy() {
+                    self.choosing = Some(Choosing {
+                        offers,
+                        wish,
+                        answer: String::new(),
+                    });
+                }
+            }
         }
-        let done = if is_view {
-            self.begin_view(&tokens)
-        } else {
-            self.view = None;
-            0
-        };
-        self.work = Work::Reading { tokens, done };
+    }
+
+    fn choose(&mut self, offers: &Offers, wish: &str) {
+        self.write_view(&offers.question(), wish, Box::new(Form::new(offers)));
+    }
+
+    fn write_view(&mut self, instructions: &str, wish: &str, rules: Box<dyn Rules>) {
+        let tokens = self.engine.question(&[instructions, wish].concat());
+        if self.has_room(&tokens, SHORTEST_VIEW) {
+            let done = self.begin_view(&tokens, rules);
+            self.read(tokens, done, Then::Write);
+        }
+    }
+
+    fn has_room(&mut self, tokens: &[u32], shortest_answer: usize) -> bool {
+        let has_room = tokens.len() + shortest_answer <= self.engine.room();
+        if !has_room {
+            self.finish(End::Full);
+        }
+        has_room
+    }
+
+    fn read(&mut self, tokens: Vec<u32>, done: usize, then: Then) {
+        self.work = Work::Reading { tokens, done, then };
         self.tell_reading();
     }
 
+    fn view_is_written(&mut self) {
+        let Some(choosing) = self.choosing.take() else {
+            return self.finish(End::Finished);
+        };
+        let Choosing {
+            offers,
+            wish,
+            answer,
+        } = choosing;
+        let chosen = Choice::read(&answer).and_then(|choice| choice.view);
+        match chosen.and_then(|id| offers.only(&id)) {
+            Some(offers) if !offers.views[0].fields.is_empty() => {
+                self.leave_view();
+                self.choose(&offers, &wish);
+            }
+            _ => {
+                self.add(answer);
+                self.finish(End::Finished);
+            }
+        }
+    }
+
+    /// Tells the next part of the answer.
+    fn add(&mut self, text: String) {
+        if let Some(choosing) = &mut self.choosing {
+            return choosing.answer.push_str(&text);
+        }
+        if let Some(answer) = self.messages.last_mut() {
+            answer.text.push_str(&text);
+        }
+        self.events.push(ModelEvent::Text {
+            chat: self.chat,
+            text,
+        });
+    }
+
     /// Returns how many of the tokens the engine still knows.
-    fn begin_view(&mut self, tokens: &[u32]) -> usize {
+    fn begin_view(&mut self, tokens: &[u32], rules: Box<dyn Rules>) -> usize {
         let room = self.engine.room();
         let last = self.view.take().filter(|last| last.room == room);
         let same = last.map_or(0, |last| {
@@ -229,21 +345,22 @@ impl<E: Engine> Session<E> {
         self.view = Some(View {
             room,
             read: tokens[..same].to_vec(),
-            guide: Some(Box::new(Guide::new())),
+            rules: Some(rules),
         });
         same
     }
 
     fn leave_view(&mut self) {
+        self.choosing = None;
         if let Some(view) = &mut self.view
-            && view.guide.take().is_some()
+            && view.rules.take().is_some()
         {
             self.engine.go_to(view.room);
         }
     }
 
     fn tell_reading(&mut self) {
-        if let Work::Reading { tokens, done } = &self.work {
+        if let Work::Reading { tokens, done, .. } = &self.work {
             self.events.push(ModelEvent::Reading {
                 chat: self.chat,
                 done: *done as u32,
@@ -252,11 +369,17 @@ impl<E: Engine> Session<E> {
         }
     }
 
+    /// Uses the time while nobody asks. Returns whether there was something to
+    /// do.
+    pub fn prepare(&mut self) -> bool {
+        !self.is_busy() && self.engine.prepare()
+    }
+
     /// Reads some tokens or writes one.
     pub fn step(&mut self) {
         match &mut self.work {
             Work::Waiting => {}
-            Work::Reading { tokens, done } => {
+            Work::Reading { tokens, done, then } => {
                 let end = tokens.len().min(*done + BATCH);
                 self.engine.read(&tokens[*done..end]);
                 if let Some(view) = &mut self.view {
@@ -266,9 +389,18 @@ impl<E: Engine> Session<E> {
                 if end < tokens.len() {
                     self.tell_reading();
                 } else {
+                    let mut acts = false;
+                    if let Then::ActOrRead(words) = mem::replace(then, Then::Write) {
+                        acts = self.engine.acts();
+                        if !acts {
+                            self.engine.turn_to_conversation();
+                            return self.read(words, 0, Then::Write);
+                        }
+                    }
                     let room = self.engine.room();
                     let limit = match &self.view {
                         Some(_) => room.min(LONGEST_VIEW),
+                        None if acts => room,
                         None => (room / 2).clamp(SHORTEST_ANSWER, LONGEST_ANSWER),
                     };
                     self.work = Work::Writing {
@@ -285,23 +417,23 @@ impl<E: Engine> Session<E> {
                 limit,
                 ..
             } => {
-                let guide = self.view.as_mut().and_then(|view| view.guide.as_mut());
+                let rules = self.view.as_mut().and_then(|view| view.rules.as_mut());
                 let is_over = tokens == limit;
-                if let Some(guide) = guide {
-                    if guide.is_complete() {
-                        return self.finish(End::Finished);
+                if let Some(rules) = rules {
+                    if rules.is_complete() || *tokens > *limit {
+                        return self.view_is_written();
                     }
-                    let mut allows = |bytes: &[u8]| guide.allows(bytes);
+                    let mut allows = |bytes: &[u8]| rules.allows(bytes);
                     let bytes = if is_over {
                         None
                     } else {
                         self.engine.write_allowed(&mut allows)
                     };
                     if let Some(bytes) = bytes {
-                        guide.add(bytes);
+                        rules.add(bytes);
                         pending.extend_from_slice(bytes);
                     } else {
-                        pending.extend(guide.close());
+                        pending.extend(rules.close());
                     }
                 } else if is_over {
                     return self.finish(End::TooLong);
@@ -313,16 +445,9 @@ impl<E: Engine> Session<E> {
                 *tokens += 1;
                 let mut text = String::new();
                 flush_utf8(pending, &mut text);
-                if text.is_empty() {
-                    return;
+                if !text.is_empty() {
+                    self.add(text);
                 }
-                if let Some(answer) = self.messages.last_mut() {
-                    answer.text.push_str(&text);
-                }
-                self.events.push(ModelEvent::Text {
-                    chat: self.chat,
-                    text,
-                });
             }
         }
     }
@@ -335,6 +460,7 @@ impl<E: Engine> Session<E> {
             },
             _ => Speed::default(),
         };
+        self.engine.turn_to_conversation();
         self.leave_view();
         if let Some(answer) = self.messages.last_mut() {
             answer.end = end;
@@ -361,6 +487,10 @@ mod tests {
         size: usize,
         used: usize,
         read: usize,
+        /// Whether everything or nothing is an order, if it knows any.
+        acts: Option<bool>,
+        /// How much of the conversation is used, while it is at the orders.
+        conversation: Option<usize>,
         answer: VecDeque<&'static [u8]>,
     }
 
@@ -381,6 +511,26 @@ mod tests {
             assert!((1..=BATCH).contains(&tokens.len()) && tokens.len() <= self.room());
             self.used += tokens.len();
             self.read += tokens.len();
+        }
+
+        fn turn_to_orders(&mut self, text: &str) -> Option<Vec<u32>> {
+            self.acts?;
+            assert_eq!(self.conversation.replace(self.used), None);
+            self.used = 0;
+            Some(self.question(text))
+        }
+
+        fn turn_to_conversation(&mut self) {
+            self.used = self.conversation.take().unwrap_or(self.used);
+        }
+
+        fn acts(&mut self) -> bool {
+            self.conversation.is_some() && self.acts == Some(true)
+        }
+
+        fn prepare(&mut self) -> bool {
+            assert_eq!(self.conversation, None);
+            false
         }
 
         fn write(&mut self) -> Option<&[u8]> {
@@ -420,6 +570,8 @@ mod tests {
             size: ROOM,
             used: 0,
             read: 0,
+            acts: None,
+            conversation: None,
             answer: answer.iter().copied().collect(),
         };
         let mut session = Session::new(engine, || Duration::ZERO);
@@ -499,6 +651,54 @@ mod tests {
         assert_eq!(session.engine.room(), ROOM - 1 - 8 - 1);
         let texts: Vec<&str> = session.messages.iter().map(|m| m.text.as_str()).collect();
         assert_eq!(texts, ["x", "", "x", "", "x", ""]);
+    }
+
+    #[test]
+    fn an_order_is_understood_without_the_conversation() {
+        for (question, acts, in_words, read, used) in [
+            ("do it", Some(true), false, 5, 0),
+            ("what?", Some(false), false, 5 + 12, 12 + 2),
+            ("do it", Some(true), true, 12, 12 + 2),
+            ("do it", None, false, 12, 12 + 2),
+        ] {
+            let mut session = session(&[b"one", b"two"]);
+            session.engine.acts = acts;
+            session.request(ModelRequest::Facts {
+                chat: 0,
+                text: "facts: ".into(),
+            });
+            if in_words {
+                session.request(ModelRequest::Words { chat: 0 });
+            }
+            say(&mut session, question);
+            let events = work(&mut session);
+            assert_eq!((&*text(&events), end(&events).0), ("onetwo", End::Finished));
+            let engine = &session.engine;
+            assert_eq!((engine.read, engine.used), (read, used), "{question}");
+            assert!(!session.wants_words);
+        }
+    }
+
+    #[test]
+    fn an_order_can_be_stopped_at_any_time() {
+        for (steps, acts) in [(0, true), (1, true), (2, true), (1, false), (2, false)] {
+            for is_lost in [false, true] {
+                let mut session = session(&[b"one", b"two", b"three"]);
+                session.engine.acts = Some(acts);
+                say(&mut session, "do it");
+                (0..steps).for_each(|_| session.step());
+                if is_lost {
+                    session.disconnected();
+                } else {
+                    session.request(ModelRequest::Stop);
+                }
+                assert_eq!(session.engine.conversation, None);
+                assert_eq!(session.engine.used, if acts || steps < 2 { 0 } else { 5 });
+                assert!(!session.prepare());
+                say(&mut session, "do it");
+                assert_eq!(end(&work(&mut session)).0, End::Finished);
+            }
+        }
     }
 
     #[test]
@@ -602,6 +802,132 @@ mod tests {
         assert_eq!(read(&mut session, "first"), all + 5);
         session.request(ModelRequest::NewChat { chat: 2 });
         assert_eq!(read(&mut session, "fast"), 3);
+    }
+
+    fn offer(session: &mut Session<Script>) {
+        let text = r#"{"views":[{"id":"tip","about":"Splits","fields":[{"name":"bill","about":"the bill","takes":{"Number":{"now":50,"min":0,"max":null}}}]},{"id":"dice","about":"Rolls","fields":[]}]}"#;
+        for text in [&text[..40], &text[40..]] {
+            let (chat, text) = (session.chat, text.into());
+            session.request(ModelRequest::Form { chat, text });
+        }
+    }
+
+    const CHOICE: [&[u8]; 4] = [b"{\"title\"", b"{\"view\":\"", b"tip", b"\",\"values\":{}}"];
+    const FILLED: [&[u8]; 4] = [b"{\"view\":\"", b"tip", b"\",\"values\":{\"bill\":", b"80"];
+
+    #[test]
+    fn a_wish_with_offers_gets_a_choice() {
+        let mut session = large_session(&[&CHOICE[..], &FILLED].concat());
+        offer(&mut session);
+        let events = wish(&mut session, "x");
+        assert_eq!(text(&events), r#"{"view":"tip","values":{"bill":80}}"#);
+        assert_eq!(session.messages[1].text, text(&events));
+        let ends = |event: &&ModelEvent| matches!(event, ModelEvent::Done { .. });
+        assert_eq!(events.iter().filter(ends).count(), 1);
+        assert_eq!(end(&events).0, End::Finished);
+        assert_eq!(session.engine.used, 0);
+        assert!(session.engine.read < INSTRUCTIONS.len());
+        session.engine.answer = PIECES.into();
+        let view = text(&wish(&mut session, "x"));
+        evolos_views::check(&view).expect("offers belong to one wish");
+    }
+
+    #[test]
+    fn nothing_is_filled_in_without_need() {
+        for (piece, expected) in [
+            ("none", NOTHING),
+            ("dice", r#"{"view":"dice","values":{}}"#),
+        ] {
+            let mut session = large_session(&[CHOICE[1], piece.as_bytes()]);
+            offer(&mut session);
+            let offers = Offers::read(&session.form).unwrap();
+            assert_eq!(text(&wish(&mut session, "x")), expected);
+            let one_question = offers.to_choose().question().len() + 1;
+            assert_eq!(session.engine.read, one_question);
+        }
+        let mut session = large_session(&PIECES);
+        let (chat, form) = (0, r#"{"views":[]}"#.into());
+        session.request(ModelRequest::Form { chat, text: form });
+        let events = wish(&mut session, "x");
+        assert_eq!((&*text(&events), end(&events).0), (NOTHING, End::Finished));
+        assert_eq!(session.engine.read, 0, "there is nothing to choose from");
+    }
+
+    #[test]
+    fn an_open_view_is_changed_at_once() {
+        let mut session = large_session(&[b"{\"view\":\"open\",\"values\":{\"a\":", b"7"]);
+        let form = r#"{"is_open":true,"views":[{"id":"open","about":"","fields":[{"name":"a","about":"","takes":{"Number":{"now":1,"min":null,"max":null}}}]}]}"#;
+        let (chat, form) = (0, form.into());
+        session.request(ModelRequest::Form { chat, text: form });
+        let changed = text(&wish(&mut session, "x"));
+        assert_eq!(changed, r#"{"view":"open","values":{"a":7}}"#);
+    }
+
+    #[test]
+    fn a_choice_can_be_stopped_at_any_time() {
+        let whole = {
+            let mut session = large_session(&[&CHOICE[..], &FILLED].concat());
+            offer(&mut session);
+            session.request(ModelRequest::View { chat: 0 });
+            say(&mut session, "x");
+            let steps = std::iter::from_fn(|| session.is_busy().then(|| session.step()));
+            steps.count()
+        };
+        for steps in 0..whole {
+            let mut session = large_session(&[&CHOICE[..], &FILLED].concat());
+            offer(&mut session);
+            session.request(ModelRequest::View { chat: 0 });
+            say(&mut session, "x");
+            (0..steps).for_each(|_| session.step());
+            session.request(ModelRequest::Stop);
+            assert_eq!(end(&session.take_events()).0, End::Stopped);
+            assert_eq!(session.engine.used, 0);
+            session.engine.answer = PIECES.into();
+            let view = text(&wish(&mut session, "x"));
+            evolos_views::check(&view).expect("the choice is forgotten");
+        }
+    }
+
+    #[test]
+    fn a_choice_needs_room_for_both_questions() {
+        let mut session = large_session(&[&CHOICE[..], &FILLED].concat());
+        offer(&mut session);
+        let offers = Offers::read(&session.form).unwrap();
+        let first = offers.to_choose().question().len();
+        let second = offers.only("tip").unwrap().question().len();
+        assert!(second > first);
+        session.engine.size = first + 1 + SHORTEST_VIEW;
+        let events = wish(&mut session, "x");
+        assert_eq!((&*text(&events), end(&events).0), ("", End::Full));
+        assert_eq!(session.engine.used, 0);
+    }
+
+    #[test]
+    fn offers_that_make_no_sense_are_survived() {
+        for form in ["what?", r#"{"views":7}"#] {
+            let mut session = large_session(&PIECES);
+            let form = form.into();
+            session.request(ModelRequest::Form {
+                chat: 0,
+                text: form,
+            });
+            let view = text(&wish(&mut session, "x"));
+            evolos_views::check(&view).unwrap();
+        }
+        let no_way_out = r#"{"views":[{"id":"x","about":"","fields":[{"name":"x","about":"","takes":{"OneOf":{"now":"","all":[]}}}]}]}"#;
+        let mut session = large_session(&[b"{\"view\":\"x\""]);
+        session.request(ModelRequest::Form {
+            chat: 0,
+            text: no_way_out.into(),
+        });
+        assert_eq!(end(&wish(&mut session, "x")).0, End::Finished);
+        offer(&mut session);
+        say(&mut session, "x");
+        work(&mut session);
+        assert_eq!(session.engine.used, 1, "a question has no offers");
+        offer(&mut session);
+        session.disconnected();
+        assert!(session.form.is_empty());
     }
 
     #[test]

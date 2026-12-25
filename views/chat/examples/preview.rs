@@ -150,7 +150,7 @@ fn offers() -> [ModelOffer; 4] {
                  answer.";
     [
         offer("small", "Qwen3 0.6B", small, 396_705_472, 1280, Offered),
-        offer("own", OWN, own, 1_107_409_472, 1920, Running),
+        offer("own", OWN, own, 1_107_409_472, 2112, Running),
         offer(LARGE, "Qwen3 4B", large, 2_497_281_312, 5632, Offered),
         offer("example", "Example", large, 4_100_000_000, 10_240, Offered),
     ]
@@ -417,6 +417,15 @@ fn views(all: &mut Pictures) {
     all.app.act(Action::BackToChat);
     all.save("view-cards", USUAL);
     all.save("view-cards-tiny", TINY);
+    all.enter("I need a planner for the watering of my garden");
+    all.answer(r#"{"view":"none"}"#);
+    all.save("view-missing", USUAL);
+    all.save("view-missing-tiny", TINY);
+    all.enter("I need a tool to split a bill of 86.40 among 4");
+    all.answer(r#"{"view":"tip","values":{"bill":86.4,"percent":null,"people":4}}"#);
+    all.save("view-ready-made", USUAL);
+    all.app.act(Action::BackToChat);
+    all.save("view-ready-made-card", USUAL);
     all.app.act(Action::ForgetChat);
     all.app.model(ModelEvent::Ready {
         name: OWN.into(),

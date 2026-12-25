@@ -1,0 +1,27 @@
+{
+  "about": "Percentages: X percent of a number, what percent one number is of another, or the change in percent",
+  "words": ["percent", "percentage", "increase", "decrease", "change", "growth", "Prozent", "Prozentrechnung", "Anteil", "Prozentsatz", "Steigerung"],
+  "fill in": {
+    "kind": "Percent of: 15 % of 80. What percent: 12 of 80. Change: from 80 to 92",
+    "first": "the first number: the percent, the part, or the old number",
+    "second": "the second number: the whole, or the new number"
+  },
+  "view": {
+    "title": "Percent",
+    "values": {"kind": "Percent of", "first": 15, "second": 80},
+    "computed": {
+      "result": "kind == 'Percent of' ? second * first / 100 : kind == 'What percent' ? first / second * 100 : (second - first) / abs(first) * 100"
+    },
+    "content": [
+      {"choice": "kind", "label": "Calculate", "options": ["Percent of", "What percent", "Change"]},
+      {"row": [
+        {"number": "first", "label": "{kind == 'Percent of' ? 'Percent' : kind == 'What percent' ? 'Part' : 'Old number'}"},
+        {"number": "second", "label": "{kind == 'Percent of' ? 'Of the number' : kind == 'What percent' ? 'Of the whole' : 'New number'}"}
+      ]},
+      {"big": "{result}{kind == 'Percent of' ? '' : ' %'}"},
+      {"text": "{first} % of {second} is {result}. With it added {second + result}, without it {second - result}.", "if": "kind == 'Percent of'"},
+      {"text": "{first} is {result} % of {second}.", "if": "kind == 'What percent'"},
+      {"text": "From {first} to {second} it is {abs(result)} % {result < 0 ? 'less' : 'more'}.", "if": "kind == 'Change'"}
+    ]
+  }
+}

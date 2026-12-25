@@ -1,0 +1,24 @@
+{
+  "about": "Adds up prices while shopping and says how much of the money is left",
+  "words": ["add up", "price", "shopping", "cart", "basket", "receipt", "Einkaufswagen", "zusammenrechnen", "Kassenbon", "Einkaufssumme", "Warenkorb"],
+  "fill in": {
+    "budget": "the money for this shopping",
+    "items": "what is bought, each with a name, the price of one, and how many"
+  },
+  "view": {
+    "title": "Shopping total",
+    "values": {
+      "budget": 50,
+      "items": [{"name": "Bread", "price": 3.2, "pieces": 1}, {"name": "Milk", "price": 1.19, "pieces": 2}, {"name": "Cheese", "price": 4.5, "pieces": 1}]
+    },
+    "computed": {"total": "sum(items, item.price * (item.pieces == 0 ? 1 : item.pieces))", "left": "budget - total"},
+    "content": [
+      {"number": "budget", "label": "Money to spend", "min": 0, "step": 5},
+      {"big": "{fixed(total, 2)}"},
+      {"progress": "total", "max": "budget"},
+      {"text": "{fixed(left, 2)} left", "if": "left >= 0"},
+      {"alert": "This is {fixed(0 - left, 2)} too much.", "look": "warning", "if": "left < 0"},
+      {"entries": "items", "empty": "Add the first price."}
+    ]
+  }
+}

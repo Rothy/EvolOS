@@ -1,0 +1,37 @@
+{
+  "about": "A plan for a day, a week or an event that says when and what, one line after the other",
+  "words": ["schedule", "daily plan", "weekly plan", "routine", "program", "Tagesplan", "Wochenplan", "Ablauf", "Ablaufplan", "Programm", "Planung"],
+  "fill in": {
+    "title": "the name of the plan",
+    "steps": "when as a time or a weekday, and what happens then, in the right order"
+  },
+  "view": {
+    "title": "Plan for the day",
+    "values": {
+      "when": "",
+      "what": "",
+      "steps": [
+        {"when": "07:00", "what": "Get up and have breakfast", "done": false},
+        {"when": "08:30", "what": "The most important task of the day", "done": false},
+        {"when": "12:30", "what": "Lunch and a short walk", "done": false},
+        {"when": "13:30", "what": "Mails and small things", "done": false},
+        {"when": "18:00", "what": "Time for family and friends", "done": false},
+        {"when": "22:30", "what": "Sleep", "done": false}
+      ]
+    },
+    "content": [
+      {"list": "steps", "empty": "Nothing is planned yet.", "content": [
+        {"row": [
+          {"badge": "{item.when}"},
+          {"checkbox": "item.done", "label": "{item.what}"},
+          {"button": "", "icon": "trash", "do": "steps.remove(item)"}
+        ]}
+      ]},
+      {"row": [
+        {"input": "when", "label": "When"},
+        {"input": "what", "label": "What"},
+        {"button": "Add", "look": "main", "icon": "plus", "do": "if (trim(what) != '') { steps.push({when: when, what: what, done: false}); when = ''; what = '' }"}
+      ]}
+    ]
+  }
+}

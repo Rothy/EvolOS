@@ -15,7 +15,8 @@ Build and test commands, sign-off and pull request rules are in [CONTRIBUTING.md
 7. Document architecture decisions in `docs/adr/`. Mark open questions as issues or ADRs instead of silently treating them as decided.
 8. Put new parts where [CONTRIBUTING.md](CONTRIBUTING.md#where-things-go) says, and read the guide in that folder first. Search for an existing driver, ability, element or view, then combine or improve it. Build new only if nothing fits.
 9. Write code, comments, documentation and interface text in English. Keep each fact in one place and link to it.
-10. Texts for users are short, confident and true. Say what EvolOS can do, and build the interface so that it explains itself.
+10. Keep the [handbook](sdk/handbook/README.md) current: the AI in EvolOS answers from it. A commit that changes what a person can do, see or write also changes its topic, or adds one. Before you commit, search the topics for what you changed.
+11. Texts for users are short, confident and true. Say what EvolOS can do, and build the interface so that it explains itself.
 
 ## Limits
 

@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from build import CELL_TARGET, CELLS, KERNEL_TARGET, MODEL, ROOT, find_cargo, host_target  # noqa: E402
 
-HOST = ("actions", "cell", "protocol", "saved", "zones", "setup", "kernel", "api", "elements", "views", "made", *CELLS)
+HOST = ("actions", "cell", "handbook", "protocol", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "made", "catalog", *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
 SCRIPTS = ("fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py")
 
@@ -36,7 +36,8 @@ def main() -> None:
     vendored = [part for name in VENDORED for part in ("--package", name)]
     cargo("test", "--locked", "--target", host, *vendored)
     if MODEL.exists():
-        cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored")
+        # Each of these tests loads the whole model.
+        cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored", "--test-threads=1")
     else:
         print("Without models/MODEL.GGU the real model is not tested.", flush=True)
     for script in SCRIPTS:

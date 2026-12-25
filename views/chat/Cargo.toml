@@ -12,10 +12,15 @@ test = false
 
 [dependencies]
 evolos-actions = { path = "../../sdk/actions" }
+evolos-catalog = { path = "../catalog" }
 evolos-cell = { path = "../../sdk/cell" }
 evolos-elements = { path = "../../elements" }
+evolos-handbook = { path = "../../sdk/handbook" }
 evolos-made = { path = "../made" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-setup = { path = "../setup" }
 evolos-views = { path = "../../sdk/views" }
 libm = "0.2.16"
+
+[dev-dependencies]
+evolos-zones = { path = "../../abilities/time/zones" }

@@ -20,14 +20,14 @@ mod tree;
 use alloc::{rc::Rc, string::String, vec::Vec};
 pub use evolos_views::description::{AlertLook, ButtonLook, ChoiceLook, Icon, Range};
 use evolos_views::description::{
-    Description, Element, Entry, Expression, Single, Statement, Target, What,
+    Description, Element, Entry, Expression, Single, Statement, Target, Value, What,
 };
 
 use calculate::{Evaluator, Steps};
 pub use screen::Screen;
 use state::{Place, State};
 use timer::Clock;
-pub use tree::{Bar, Node, Row, Shown};
+pub use tree::{Bar, Node, Row, Shown, walk};
 
 /// How much one event may cost, and one look at the view.
 const EVENT_STEPS: u32 = 1_000_000;
@@ -124,6 +124,11 @@ impl Made {
 
     pub fn title(&self) -> &str {
         &self.view.title
+    }
+
+    /// What the user made out of the values of the description.
+    pub fn values(&self) -> Vec<Value> {
+        self.state.present(&self.view)
     }
 
     /// Whether the view wants to hear of every second.

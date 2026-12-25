@@ -69,6 +69,15 @@ VIEW = [
     '{"button":"Next","look":"main",',
     '"do":"word = \'two\'"}]}',
 ]
+# The first question only takes the name, the second one the values too.
+TASKS = ["Tent", "Boots", "Lamp", "Rope", "Maps", "Soap"]
+READY_MADE = [
+    '{"view":"checklist","values":{',
+    '"title":"Camping","tasks":[',
+    *(f'{{"task":"{task}"}},' for task in TASKS[:-1]),
+    f'{{"task":"{TASKS[-1]}"}}]',
+    "}}",
+]
 ENDLESS = ["Again", " and again,", " and on,"]
 
 # In the order of the panel. The manager does not show itself.
@@ -265,9 +274,9 @@ class Person:
             self.press("tab")
         self.guest.key("ret")
 
-    def open_card(self) -> None:
-        """Back from the text field: a new view, "Answer instead", "Open"."""
-        for _ in range(3):
+    def use_card(self, steps: int) -> None:
+        """Presses a button of the last card, counted back from the text field."""
+        for _ in range(steps):
             self.press("shift-tab")
         self.press("ret")
 
@@ -340,11 +349,13 @@ def crash_while_answering(guest: Guest, person: Person) -> None:
 def model_acts(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     person.finish_setup()
+    # This model wants to switch off whatever it hears. Enter alone says no.
     person.ask("Who are you?")
-    person.wait("an answer", lambda now: now.answer_lines() == 1)
-    assert not person.look().shows_question()
-    person.ask("Turn it off now")
     person.wait("the question", Picture.shows_question)
+    person.press("ret")
+    person.wait("the chat", lambda now: not now.shows_question())
+    person.ask("Turn it off now")
+    person.wait("the question again", Picture.shows_question)
     person.press("right")
     guest.key("ret")
     guest.expect_power_off(REPLY_TIMEOUT)
@@ -354,6 +365,9 @@ def make_view(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     person.finish_setup()
     person.ask("I need a flibber")
+    person.wait("that nothing is ready", lambda now: now.answer_lines() > 0)
+    assert not person.look().shows_view()
+    person.use_card(4)  # "Build it anyway"
     person.wait("the view", Picture.shows_view)
     begin = person.look()
     # The focus is on its only button.
@@ -364,8 +378,16 @@ def make_view(guest: Guest, person: Person) -> None:
     guest.key("esc")
     person.wait("the chat", lambda now: not now.shows_view())
     person.look()
-    person.open_card()
+    person.use_card(3)  # "Open"
     person.wait("the view as it was", lambda now: now.big_line() == changed.big_line())
+
+
+def open_ready_made(guest: Guest, person: Person) -> None:
+    guest.expect("model ready", BOOT_TIMEOUT)
+    person.finish_setup()
+    person.ask("I need a checklist")
+    person.wait("the view", Picture.shows_view)
+    assert person.look().answer_lines() >= len(TASKS)
 
 
 def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -784,7 +806,7 @@ SCENES = [
         ("-device", "usb-kbd", "-device", "usb-mouse"),
     ),
     (
-        "lets the model switch off only if a person asks and agrees",
+        "lets the model switch off only if a person agrees",
         model_acts,
         {"answer": SHUT_DOWN},
         (),
@@ -793,6 +815,12 @@ SCENES = [
         "opens a view that the model builds, and keeps what a person did in it",
         make_view,
         {"answer": VIEW, "knows_pairs": True},
+        (),
+    ),
+    (
+        "opens a ready-made view that the model fills in",
+        open_ready_made,
+        {"answer": READY_MADE, "knows_pairs": True},
         (),
     ),
     (

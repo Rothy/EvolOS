@@ -57,6 +57,8 @@ Some elements bring their behavior along. They need no statements, so a small mo
 | `INSTRUCTIONS` | Explains the format to a model |
 | `about_open_view` | Comes before a wish that changes an open view |
 | `schema` | The format as JSON schema, for models on other computers |
+| `Ready` | A ready-made view of the [catalog](../../views/catalog/README.md), and what can be filled in |
+| `Offers`, `Form`, `Choice` | A few ready-made views to choose from: the question for the model, the guide for its answer, and the answer itself |
 
 The `Guide` also refuses what can never do anything: a progress bar with a fixed number, an alert without a condition, and a statement like `x = x`.
 
@@ -75,3 +77,9 @@ cargo run --release --example view -p evolos-model --target x86_64-pc-windows-gn
 ```
 
 It prints the description, whether it is valid, the tokens and the time. A second text that begins with `+` changes the view before it. The environment variable `MODEL` names another model file.
+
+To see which ready-made views the model chooses, write some wishes into a file, such as `[{"wish": "split a bill"}]`:
+
+```
+cargo run --release --example choose -p evolos-model --target x86_64-pc-windows-gnu -- WISHES.json
+```

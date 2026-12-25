@@ -1,0 +1,44 @@
+{
+  "about": "Adds up the working hours of a week from start, end and break of each day",
+  "words": ["timesheet", "working hours", "hours worked", "flextime", "week", "Stundenzettel", "Arbeitsstunden", "Zeiterfassung", "Gleitzeit", "Überstunden", "Wochenstunden"],
+  "fill in": {
+    "title": "the week or the job",
+    "shifts": "each day with start and end as hour.minute, such as 8.30 for half past eight, and the break in minutes",
+    "target": "the hours to work in the week, 0 for none"
+  },
+  "view": {
+    "title": "Hours of the week",
+    "values": {
+      "target": 40,
+      "shifts": [
+        {"day": "Monday", "start": 8, "end": 16.3, "pause": 30},
+        {"day": "Tuesday", "start": 8, "end": 17, "pause": 45},
+        {"day": "Wednesday", "start": 9.15, "end": 17.3, "pause": 30}
+      ]
+    },
+    "computed": {
+      "total": "sum(shifts, max(0, (floor(item.end) * 60 + round(item.end % 1 * 100) - floor(item.start) * 60 - round(item.start % 1 * 100) + 1440) % 1440 - item.pause))",
+      "rest": "abs(target * 60 - total)"
+    },
+    "content": [
+      {"big": "{floor(total / 60)}:{total % 60 < 10 ? '0' : ''}{total % 60}"},
+      {"text": "{floor(rest / 60)} h {round(rest % 60)} min {total < target * 60 ? 'left of' : 'more than'} {target} hours", "if": "target > 0"},
+      {"tabs": [
+        {"tab": "Overview", "content": [
+          {"table": "shifts", "empty": "Add the first day.", "columns": {
+            "Day": "{item.day}",
+            "From": "{time(floor(item.start) * 3600 + round(item.start % 1 * 100) * 60)}",
+            "To": "{time(floor(item.end) * 3600 + round(item.end % 1 * 100) * 60)}",
+            "Break": "{item.pause} min",
+            "Hours": "{fixed(max(0, (floor(item.end) * 60 + round(item.end % 1 * 100) - floor(item.start) * 60 - round(item.start % 1 * 100) + 1440) % 1440 - item.pause) / 60, 2)}"
+          }}
+        ]},
+        {"tab": "Change days", "content": [
+          {"note": "Write the time with a point: 8.30 is half past eight. The break is in minutes."},
+          {"entries": "shifts"},
+          {"number": "target", "label": "Hours to work in the week (0 is none)", "min": 0, "max": 168, "step": 0.5}
+        ]}
+      ]}
+    ]
+  }
+}

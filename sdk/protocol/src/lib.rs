@@ -403,6 +403,17 @@ pub enum ModelRequest {
     View {
         chat: u32,
     },
+    /// Comes after `View`. A small model chooses among the ready-made views in
+    /// here, a large one may still build its own. Several belong together.
+    Form {
+        chat: u32,
+        text: String,
+    },
+    /// Comes before the next question of the user, who wants an answer in words
+    /// and no action.
+    Words {
+        chat: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

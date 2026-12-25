@@ -425,6 +425,13 @@ EvolOS should one day run portable apps, 3D applications and existing software, 
 
 Each proposal has its own milestones, and each milestone needs its own approval. What today's work should keep in mind is in [ADR 0012](adr/0012-keep-the-way-open.md).
 
+**Idea, not a proposal yet: remote management.** When switched on, a PC streams its screen, and a person clicks and types in the stream, on another EvolOS or in a management system.
+
+- **Two ways, one protocol.** At home, the PC waits on a port for a paired device. In a company, it connects outward to a server of the company or of a provider, so no firewall has to be opened. That server lists the devices, their state and their hardware, and offers their streams.
+- **One cell of its own.** It gets the picture and hands over input, and it reaches neither files nor the model. Without the cell there is no way in.
+- **The person at the PC decides.** It is off by default, pairing shows a code on the screen, the connection is encrypted, and while somebody watches, the screen says so and offers to stop. PCs without a person need an owner who allowed it before.
+- **Before that:** stored keys, a network cell that accepts connections, and a way to send only what changed on the screen.
+
 **We deliberately make no promises about time.** Our own network, driver and inference ecosystem can take considerably longer than a simple kernel prototype.
 
 ## 10. Working instructions for agents
@@ -437,7 +444,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 2. Reports from real PCs for the driver of [Intel network cards](../drivers/net/e1000e/driver.toml), then drivers for more devices, chosen by the [lists of hardware](usb-stick.md#see-your-hardware) that people send.
 3. [Drivers from the internet](adr/0017-drivers-from-the-internet.md), so that a new one does not mean writing the stick again. Encrypted connections to GitHub work, the signed lists are next.
 4. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
-5. Views that the model builds: more wishes that come out right with the model on the stick, and views that use abilities.
+5. Views: more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, and views that use abilities.
 6. Hardware reports for version 0.2 from more PCs.
 
 ## 11. Repository structure

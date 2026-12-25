@@ -7,5 +7,5 @@ publish = false
 description = "The format of a view that a language model writes, and its checkers"
 
 [dependencies]
-serde = { version = "1.0", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
 serde_json = { version = "1.0", default-features = false, features = ["alloc"] }

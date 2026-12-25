@@ -78,11 +78,11 @@ fn blocks() -> String {
     format!(r#"{{"type":"array","items":{block}}}"#)
 }
 
-fn plain(name: &str) -> String {
+pub(crate) fn plain(name: &str) -> String {
     format!(r#"{{"type":"{name}"}}"#)
 }
 
-fn text(longest: usize) -> String {
+pub(crate) fn text(longest: usize) -> String {
     format!(r#"{{"type":"string","maxLength":{longest}}}"#)
 }
 
@@ -94,11 +94,11 @@ fn map(value: &str) -> String {
     format!(r#"{{"type":"object","additionalProperties":{value}}}"#)
 }
 
-fn one_of(all: &[String]) -> String {
+pub(crate) fn one_of(all: &[String]) -> String {
     format!(r#"{{"anyOf":[{}]}}"#, all.join(","))
 }
 
-fn object<'a>(properties: impl IntoIterator<Item = (&'a str, bool, String)>) -> String {
+pub(crate) fn object<'a>(properties: impl IntoIterator<Item = (&'a str, bool, String)>) -> String {
     let mut all = Vec::new();
     let mut required = Vec::new();
     for (name, is_required, schema) in properties {

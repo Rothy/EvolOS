@@ -1,0 +1,32 @@
+{
+  "about": "Converts weights between grams, kilograms, tons, ounces, pounds and stone",
+  "words": ["weight", "pound", "lb", "ounce", "kg", "kilogram", "gram", "stone", "Gewicht", "Pfund", "Unze", "Gramm", "Tonne", "Kilo"],
+  "fill in": {
+    "amount": "the number to convert",
+    "from": "its unit",
+    "to": "the wanted unit"
+  },
+  "view": {
+    "title": "Weight",
+    "values": {
+      "amount": 10, "from": "pounds", "to": "kg",
+      "units": [
+        {"name": "mg", "size": 0.001}, {"name": "g", "size": 1}, {"name": "kg", "size": 1000}, {"name": "metric tons", "size": 1000000},
+        {"name": "ounces", "size": 28.349523125}, {"name": "pounds", "size": 453.59237}, {"name": "stone", "size": 6350.29318}
+      ]
+    },
+    "computed": {
+      "base": "amount * sum(units, item.size, item.name == from)",
+      "result": "base / sum(units, item.size, item.name == to)"
+    },
+    "content": [
+      {"row": [
+        {"number": "amount", "label": "Weight", "min": 0},
+        {"choice": "from", "label": "From", "look": "menu", "options": ["mg", "g", "kg", "metric tons", "ounces", "pounds", "stone"]},
+        {"choice": "to", "label": "To", "look": "menu", "options": ["mg", "g", "kg", "metric tons", "ounces", "pounds", "stone"]}
+      ]},
+      {"big": "{result >= 1 ? round(result, 3) : result} {to}"},
+      {"table": "units", "columns": {"Unit": "{item.name}", "Weight": "{base / item.size >= 1 ? round(base / item.size, 3) : base / item.size}"}}
+    ]
+  }
+}

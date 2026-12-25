@@ -10,6 +10,7 @@ use evolos_elements::{
     select::Menu,
 };
 use evolos_protocol::{Key, keys};
+use evolos_views::description::Value;
 
 use crate::{
     ButtonLook, Event, Id, Made, Node, Shown,
@@ -60,6 +61,10 @@ impl Screen {
 
     pub fn title(&self) -> &str {
         self.made.title()
+    }
+
+    pub fn values(&self) -> Vec<Value> {
+        self.made.values()
     }
 
     pub fn needs_time(&self) -> bool {

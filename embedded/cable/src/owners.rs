@@ -1,6 +1,6 @@
 //! Keys and rights as a person writes them.
 
-use evolos_device::{Owner, PublicKey, Rights};
+use evolos_device::{Owner, PublicKey, Publisher, Rights};
 
 pub fn key(text: &str) -> Result<PublicKey, String> {
     let digits = text.as_bytes();
@@ -61,6 +61,17 @@ pub fn owners(key: Option<&PublicKey>, owners: &[Owner]) -> String {
         text += &format!("\nOwner \"{}\": {words}\n  {}", owner.name, owner.key);
     }
     text
+}
+
+pub fn publishers(publishers: &[Publisher]) -> String {
+    if publishers.is_empty() {
+        return "The device trusts nobody, so it takes no firmware over the network.".into();
+    }
+    let lines: Vec<_> = publishers
+        .iter()
+        .map(|publisher| format!("Publisher \"{}\"\n  {}", publisher.name, publisher.key))
+        .collect();
+    lines.join("\n")
 }
 
 #[cfg(test)]

@@ -6,7 +6,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::Board;
 
-pub const SLOTS: usize = 10;
+pub const SLOTS: usize = 12;
 /// A multiple of four, as flash memory needs it.
 pub const MAX_KEPT: usize = 608;
 
@@ -22,6 +22,7 @@ pub enum Place {
     /// The private key of the device.
     Key = 6,
     Owners = 8,
+    Publishers = 10,
 }
 
 struct Slot<T> {

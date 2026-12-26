@@ -34,6 +34,8 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// After this time without a sign of life, the chip starts again.
 const HANG: esp_hal::time::Duration = esp_hal::time::Duration::from_secs(5);
 const SIGN_OF_LIFE: Duration = Duration::from_secs(1);
+/// For the answer to whoever installs a firmware.
+const LAST_ANSWER: Duration = Duration::from_millis(500);
 /// A PC that does not listen must not stop the device.
 const SEND: Duration = Duration::from_millis(200);
 /// For the radio, besides the memory that starting the chip has left over.
@@ -118,6 +120,11 @@ async fn live(mut watchdog: Wdt<TIMG0<'static>>, node: &RefCell<Node<Chip>>) -> 
         watchdog.feed();
         // A new device has no key, and neither has one that forgot everything.
         node.borrow_mut().make_identity(connection::random);
+        let restarts = node.borrow_mut().wants_restart();
+        if restarts {
+            Timer::after(LAST_ANSWER).await;
+            esp_hal::system::software_reset();
+        }
         Timer::after(SIGN_OF_LIFE).await;
     }
 }

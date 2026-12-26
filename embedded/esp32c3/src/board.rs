@@ -12,8 +12,8 @@ use esp_hal::{
     system::Cpu,
     time::Instant,
 };
-use evolos_device::{Pull, Start, Task};
-use evolos_embedded::{Board, Facts, MAX_KEPT, Rule};
+use evolos_device::{PART, Pull, Start, Task};
+use evolos_embedded::{Board, Entry, Facts, MAX_KEPT, Rule};
 
 const PINS: usize = 22;
 const SECTOR: u32 = Flash::<Blocking>::SECTOR_SIZE;
@@ -42,18 +42,35 @@ impl Chip {
         Some(self.pins.get_mut(usize::from(pin))?.get_or_insert_with(new))
     }
 
-    /// The part of the memory that `partitions.csv` calls settings.
-    fn settings<T>(
+    /// A part of the memory, by its name in `partitions.csv`.
+    fn partition<T>(
         &mut self,
+        name: &str,
         run: impl FnOnce(FlashRegion<'_, 'static>) -> Option<T>,
     ) -> Option<T> {
         let flash = self.flash.as_mut()?;
         let mut table = [0; PARTITION_TABLE_MAX_LEN];
         let table = read_partition_table(flash, &mut table).ok()?;
-        let entry = table
-            .iter()
-            .find(|entry| entry.label_as_str() == "settings")?;
+        let entry = table.iter().find(|entry| entry.label_as_str() == name)?;
         run(entry.as_flash_region(flash).ok()?)
+    }
+}
+
+/// The names of the two places for a firmware.
+const PLACES: [&str; 2] = ["ota_0", "ota_1"];
+const CHOICE: &str = "otadata";
+
+/// The number that `bootloader/sdkconfig.defaults` gives to the bootloader that
+/// can go back to the old firmware. It follows the headers of the image and
+/// four other bytes, see `esp_bootloader_desc_t` in ESP-IDF.
+const BOOTLOADER: u32 = 1_165_361_153;
+const BOOTLOADER_NUMBER: u32 = 0x24;
+
+impl Chip {
+    /// Runs something with the place that does not run.
+    fn other<T>(&mut self, run: impl FnOnce(FlashRegion<'_, 'static>) -> Option<T>) -> Option<T> {
+        let running = self.running()?;
+        self.partition(PLACES[1 - running], run)
     }
 }
 
@@ -124,17 +141,79 @@ impl Board for Chip {
     }
 
     fn load(&mut self, slot: usize, data: &mut [u8; MAX_KEPT]) -> bool {
-        self.settings(|mut region| region.read(slot_start(slot), data).ok())
-            .is_some()
+        self.partition("settings", |mut region| {
+            region.read(slot_start(slot), data).ok()
+        })
+        .is_some()
     }
 
     fn save(&mut self, slot: usize, data: &[u8; MAX_KEPT]) -> bool {
         let start = slot_start(slot);
-        self.settings(|mut region| {
+        self.partition("settings", |mut region| {
             region.erase(start, start + SECTOR).ok()?;
             region.write(start, data).ok()
         })
         .is_some()
+    }
+
+    fn running(&mut self) -> Option<usize> {
+        let flash = self.flash.as_mut()?;
+        let mut number = [0; 1];
+        flash.read(BOOTLOADER_NUMBER, &mut number).ok()?;
+        if number != [BOOTLOADER] {
+            return None;
+        }
+        let mut table = [0; PARTITION_TABLE_MAX_LEN];
+        let table = read_partition_table(flash, &mut table).ok()?;
+        let running = table.booted_partition().ok()??;
+        PLACES
+            .iter()
+            .position(|name| running.label_as_str() == *name)
+    }
+
+    fn load_choice(&mut self, index: usize) -> Option<Entry> {
+        let mut entry = [0; size_of::<Entry>()];
+        self.partition(CHOICE, |mut region| {
+            region.read(slot_start(index), &mut entry).ok()
+        })?;
+        Some(entry)
+    }
+
+    fn save_choice(&mut self, index: usize, entry: &Entry) -> bool {
+        let start = slot_start(index);
+        self.partition(CHOICE, |mut region| {
+            region.erase(start, start + SECTOR).ok()?;
+            region.write(start, entry).ok()
+        })
+        .is_some()
+    }
+
+    fn room(&mut self) -> u32 {
+        self.other(|region| u32::try_from(region.capacity()).ok())
+            .unwrap_or(0)
+    }
+
+    fn write_firmware(&mut self, start: u32, data: &[u8]) -> bool {
+        // The memory takes only whole words. What is behind the end is not part
+        // of the firmware.
+        let mut words = [0xFF; PART];
+        let Some(used) = words.get_mut(..data.len()) else {
+            return false;
+        };
+        used.copy_from_slice(data);
+        let words = &words[..data.len().next_multiple_of(4)];
+        self.other(|mut region| {
+            if start.is_multiple_of(SECTOR) {
+                region.erase(start, start + SECTOR).ok()?;
+            }
+            region.write(start, words).ok()
+        })
+        .is_some()
+    }
+
+    fn read_firmware(&mut self, start: u32, data: &mut [u8; PART]) -> bool {
+        self.other(|mut region| region.read(start, data).ok())
+            .is_some()
     }
 }
 

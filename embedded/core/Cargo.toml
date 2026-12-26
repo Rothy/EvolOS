@@ -12,3 +12,4 @@ evolos-secure = { path = "../../sdk/secure" }
 heapless = "0.9.4"
 postcard = { version = "1.1", default-features = false }
 serde = { version = "1.0", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }

@@ -69,6 +69,6 @@ pub enum Right {
     Observe,
     /// Switch outputs.
     Control,
-    /// Change what the device is: its description, name and network.
+    /// Change what the device is: its description, name, network and firmware.
     Develop,
 }

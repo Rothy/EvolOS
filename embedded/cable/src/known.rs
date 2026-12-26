@@ -10,7 +10,7 @@ use std::{
 
 use evolos_cable::key;
 use evolos_device::PublicKey;
-use evolos_secure::Identity;
+use evolos_secure::{Identity, Key, Publisher};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
@@ -29,14 +29,27 @@ pub struct Device {
 
 /// Makes the key of this PC if there is none.
 pub fn identity() -> Result<Identity, String> {
-    let path = folder()?.join("private-key");
+    kept_key("private-key").map(Identity::from_private)
+}
+
+/// Signs the firmware that this PC sends. The key is another one, because it
+/// has another task.
+pub fn publisher() -> Result<Publisher, String> {
+    kept_key("publisher-key").map(Publisher::from_private)
+}
+
+fn kept_key(name: &str) -> Result<Key, String> {
+    let path = folder()?.join(name);
     if let Some(text) = read(&path)? {
         let private = key(text.trim()).map_err(|_| format!("{}: damaged", path.display()))?;
-        return Ok(Identity::from_private(private.0));
+        return Ok(private.0);
     }
-    let identity = Identity::new(random).map_err(|_| "This PC has no secure random numbers.")?;
-    write(&path, &PublicKey(*identity.private()).to_string())?;
-    Ok(identity)
+    let mut private = [0; 32];
+    if !random(&mut private) {
+        return Err("This PC has no secure random numbers.".into());
+    }
+    write(&path, &PublicKey(private).to_string())?;
+    Ok(private)
 }
 
 pub fn device(name: &str) -> Result<Device, String> {

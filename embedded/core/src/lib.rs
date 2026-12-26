@@ -2,22 +2,27 @@
 //! behind [`Board`], so all of this can be tested on a PC.
 #![cfg_attr(not(test), no_std)]
 
+mod choice;
 mod kept;
 mod network;
 #[cfg(test)]
 mod tests;
+mod update;
 
+pub use choice::Entry;
 pub use kept::{MAX_KEPT, SLOTS};
 
 use evolos_device::{
-    About, Access, Addresses, Caution, Function, Functions, Kept, Kind, Name, NetworkProblem,
-    Owner, Owners, Problem, PublicKey, Pull, Refusal, Reply, Request, Right, Rights, Start, Task,
+    About, Access, Addresses, Caution, Function, Functions, Kept, Kind, LastUpdate, Name,
+    NetworkProblem, Owner, Owners, PART, Problem, PublicKey, Publisher, Publishers, Pull, Refusal,
+    Reply, Request, Right, Rights, Start, Task,
     frame::{Frame, refusal},
 };
 use evolos_secure::{Identity, Key, Random};
 use kept::Place;
 use network::Network;
 use serde::{Serialize, de::DeserializeOwned};
+use update::Update;
 
 /// Whether a function may use a pin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +58,17 @@ pub trait Board {
     fn load(&mut self, slot: usize, data: &mut [u8; MAX_KEPT]) -> bool;
     /// Replaces a slot. Returns whether it worked.
     fn save(&mut self, slot: usize, data: &[u8; MAX_KEPT]) -> bool;
+    /// In which of the two places for a firmware this one is, 0 or 1. `None` if
+    /// the bootloader could not go back to it after an update.
+    fn running(&mut self) -> Option<usize>;
+    /// Reads one of the two entries that tell the bootloader what to start.
+    fn load_choice(&mut self, index: usize) -> Option<Entry>;
+    fn save_choice(&mut self, index: usize, entry: &Entry) -> bool;
+    /// How many bytes fit into the place that does not run.
+    fn room(&mut self) -> u32;
+    /// Writes there. The parts come in order, without gaps.
+    fn write_firmware(&mut self, start: u32, data: &[u8]) -> bool;
+    fn read_firmware(&mut self, start: u32, data: &mut [u8; PART]) -> bool;
 }
 
 /// Who sent a request.
@@ -72,6 +88,8 @@ pub struct Node<B> {
     name: Name,
     identity: Option<Identity>,
     owners: Owners,
+    publishers: Publishers,
+    update: Update,
 }
 
 impl<B: Board> Node<B> {
@@ -93,6 +111,8 @@ impl<B: Board> Node<B> {
         let key = kept::load::<Option<Key>>(&mut board, Place::Key);
         // If the list is damaged, nobody is an owner.
         let owners = kept::load(&mut board, Place::Owners).ok().flatten();
+        let publishers = kept::load(&mut board, Place::Publishers).ok().flatten();
+        let update = Update::start(&mut board);
         let mut node = Self {
             board,
             functions,
@@ -101,6 +121,8 @@ impl<B: Board> Node<B> {
             name: name.unwrap_or_default(),
             identity: key.ok().flatten().flatten().map(Identity::from_private),
             owners: owners.unwrap_or_default(),
+            publishers: publishers.unwrap_or_default(),
+            update,
         };
         node.apply();
         node
@@ -113,6 +135,7 @@ impl<B: Board> Node<B> {
         if let Err(refusal) = self.allowed(asker, content) {
             return Reply::Refused(refusal);
         }
+        self.update.reached(&mut self.board);
         let result = match content {
             Request::About => Ok(Reply::About(self.about())),
             Request::Functions => Ok(Reply::Functions(self.functions.clone())),
@@ -130,6 +153,21 @@ impl<B: Board> Node<B> {
             Request::AddOwner(owner) => self.add_owner(owner),
             Request::RemoveOwner(key) => self.remove_owner(key),
             Request::Forget => self.forget(),
+            Request::Publishers => Ok(Reply::Publishers(self.publishers.clone())),
+            Request::Trust(publisher) => self.trust(publisher),
+            Request::Distrust(key) => self.distrust(key),
+            Request::Update(offer) => {
+                let next = self.update.offer(&mut self.board, &self.publishers, offer);
+                next.map(Reply::Next)
+            }
+            Request::Part { start, data } => {
+                let next = self.update.part(&mut self.board, *start, data);
+                next.map(Reply::Next)
+            }
+            Request::Install => {
+                let installed = self.update.install(&mut self.board);
+                installed.map(|()| Reply::Installing)
+            }
         };
         result.unwrap_or_else(Reply::Refused)
     }
@@ -146,8 +184,16 @@ impl<B: Board> Node<B> {
             | Request::Join(_)
             | Request::Leave
             | Request::Rename(_)
-            | Request::Owners => Some(Right::Develop),
-            Request::AddOwner(_) | Request::RemoveOwner(_) | Request::Forget => {
+            | Request::Owners
+            | Request::Publishers
+            | Request::Update(_)
+            | Request::Part { .. }
+            | Request::Install => Some(Right::Develop),
+            Request::AddOwner(_)
+            | Request::RemoveOwner(_)
+            | Request::Trust(_)
+            | Request::Distrust(_)
+            | Request::Forget => {
                 return Err(Refusal::OnlyCable);
             }
         };
@@ -159,6 +205,12 @@ impl<B: Board> Node<B> {
             Some(right) if !rights.has(right) => Err(Refusal::NotAllowed(right)),
             _ => Ok(()),
         }
+    }
+
+    /// Whether the device has to start again now, for a new firmware or for the
+    /// old one. Ask regularly.
+    pub fn wants_restart(&mut self) -> bool {
+        self.update.wants_restart(&mut self.board)
     }
 
     /// `None` for everybody who is no owner.
@@ -252,10 +304,40 @@ impl<B: Board> Node<B> {
         Ok(self.listed())
     }
 
+    fn trust(&mut self, new: &Publisher) -> Result<Reply, Refusal> {
+        if !is_name(&new.name) {
+            return Err(Refusal::Name);
+        }
+        if !evolos_secure::is_publisher(&new.key.0) {
+            return Err(Refusal::Key);
+        }
+        let mut publishers = self.publishers.clone();
+        publishers.retain(|publisher| publisher.key != new.key);
+        publishers
+            .push(new.clone())
+            .map_err(|_| Refusal::TooManyPublishers)?;
+        self.keep_publishers(publishers)
+    }
+
+    fn distrust(&mut self, key: &PublicKey) -> Result<Reply, Refusal> {
+        let mut publishers = self.publishers.clone();
+        publishers.retain(|publisher| publisher.key != *key);
+        self.update.forget();
+        self.keep_publishers(publishers)
+    }
+
+    fn keep_publishers(&mut self, publishers: Publishers) -> Result<Reply, Refusal> {
+        self.keep_only(Place::Publishers, &publishers)?;
+        self.publishers = publishers.clone();
+        Ok(Reply::Publishers(publishers))
+    }
+
     /// The owners go first: if the power is cut in between, nobody has access to
     /// what is left.
     fn forget(&mut self) -> Result<Reply, Refusal> {
         self.keep_owners(Owners::new())?;
+        self.update.forget();
+        self.keep_publishers(Publishers::new())?;
         // Whoever had the device before could have read its key.
         self.keep_only(Place::Key, &None::<Key>)?;
         self.identity = None;
@@ -282,6 +364,12 @@ impl<B: Board> Node<B> {
 
     fn about(&self) -> About {
         let facts = self.board.facts();
+        let update = self.update.last();
+        let start = match facts.start {
+            // The firmware before this one started the chip again.
+            Start::Crash if update == LastUpdate::Trial => Start::Update,
+            start => start,
+        };
         About {
             name: self.name.clone(),
             chip: facts.chip.try_into().unwrap_or_default(),
@@ -289,8 +377,9 @@ impl<B: Board> Node<B> {
             id: facts.id,
             uptime_seconds: facts.uptime_seconds,
             free_memory: facts.free_memory,
-            start: facts.start,
+            start,
             description: self.kept,
+            update,
         }
     }
 

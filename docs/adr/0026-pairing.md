@@ -28,7 +28,7 @@ The device and the [tool for the cable](../../embedded/cable) can do this. EvolO
 | None needed | Ask what the device is and what is connected |
 | Observe | Read inputs, outputs and the network |
 | Control | Switch outputs |
-| Develop | Change the description, the name and the network, list the owners |
+| Develop | Change the description, the name, the network and the [firmware](0028-updates-for-devices.md), list the owners |
 
 **Removing works from both sides.** EvolOS forgets the key of a lost device, and then refuses it. Over the cable, a device forgets all owners, its description, its name, its Wi-Fi and its own key, for example before it is sold. It needs a new key because whoever had it before could have read the old one.
 

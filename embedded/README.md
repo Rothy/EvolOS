@@ -2,7 +2,7 @@
 
 A small firmware of our own for microcontrollers. What is connected to a device is data, so the same firmware switches a lamp here and reads a door there. Why it is built this way: [ADR 0025](../docs/adr/0025-evolos-embedded.md).
 
-**Today:** It runs on the ESP32-C3. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. There is no update over the network and no connection to EvolOS yet.
+**Today:** It runs on the ESP32-C3. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. Updates over the network are [prepared](#updates), but no device takes one yet. There is no connection to EvolOS yet.
 
 | Folder | Content |
 |---|---|
@@ -66,6 +66,10 @@ pair Kitchen
 - **Whoever holds the device and a cable can take it over** and read what it has stored.
 
 How it works and what its limits are: [ADR 0026](../docs/adr/0026-pairing.md).
+
+## Updates
+
+The firmware can receive a signed update over the network, try it, and go back to the old one if nobody reaches it. For this it needs [another bootloader](esp32c3/bootloader), which is not ready. Until then, a device refuses updates, and `tools/embedded.py` installs over the cable. How it will work: [ADR 0028](../docs/adr/0028-updates-for-devices.md).
 
 ## What you can rely on
 

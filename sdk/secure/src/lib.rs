@@ -1,4 +1,4 @@
-//! An encrypted connection between EvolOS and a device, see
+//! Signatures, and an encrypted connection between EvolOS and a device, see
 //! `docs/adr/0026-pairing.md`. Both sides know each other by a key.
 //!
 //! This knows neither a network nor hardware: it turns bytes into other bytes.
@@ -10,6 +10,10 @@
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
+
+mod signed;
+
+pub use signed::{Mark, Publisher, is_publisher, is_signed};
 
 use alloc::boxed::Box;
 

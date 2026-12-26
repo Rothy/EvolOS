@@ -29,10 +29,14 @@ def main() -> None:
     parser.add_argument("chip", choices=CHIPS)
     parser.add_argument("--port", help="such as COM5, needed if several devices are connected")
     parser.add_argument("--forget", action="store_true", help="the device also forgets everything it was told, and its key")
+    parser.add_argument("--save", metavar="FILE", help="only write the firmware to a file, for an update over the network")
     options = parser.parse_args()
 
     espflash = find_espflash()
     folder = compile_package(f"evolos-{options.chip}", CHIPS[options.chip])
+    if options.save:
+        save = [espflash, "save-image", "--skip-update-check", "--chip", options.chip, str(folder / options.chip), options.save]
+        sys.exit(subprocess.run(save).returncode)
     command = [
         espflash, "flash", "--skip-update-check", "--non-interactive", "--chip", options.chip,
         "--partition-table", str(ROOT / "embedded" / options.chip / "partitions.csv"),

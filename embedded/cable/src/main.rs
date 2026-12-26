@@ -12,10 +12,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use evolos_cable::{about, description, key, listed, network, owners, refusal, rights, task};
+use evolos_cable::{
+    about, description, firmware, key, listed, network, owners, publishers, refusal, rights, task,
+};
 use evolos_device::{
-    Access, Change, Functions, Link, Name, NetworkStatus, Owner, Password, PublicKey, Reply,
-    Request, Rights, VERSION,
+    Access, Change, Functions, LastUpdate, Link, Name, NetworkStatus, Offer, Owner, PART, Password,
+    PublicKey, Publisher, Reply, Request, Rights, VERSION,
     frame::{self, Frame, MAX_FRAME, Receiver},
 };
 use remote::Remote;
@@ -36,14 +38,21 @@ cable [--port PORT | --device NAME] COMMAND
   wifi leave          forget the network and its password
   name NAME           give the device a name
   owners              the key of the device, and who may use it
+  update FILE         sign a firmware, send it and see whether it works
+  publishers          whose firmware the device takes
 
 Only over the cable:
 
-  pair NAME           name the device and make this PC an owner, so that
-                      --device NAME reaches it over the network
+  pair NAME           name the device and make this PC an owner and a
+                      publisher, so that --device NAME reaches it over the
+                      network
   owners add NAME KEY RIGHTS
                       add an owner, for example with observe,control
   owners remove KEY   remove an owner
+  publishers add NAME KEY
+                      take firmware that somebody else signs
+  publishers remove KEY
+                      take it no longer
   forget              forget everything, for example before selling it";
 
 /// The USB interface that is part of the chips of Espressif.
@@ -51,6 +60,8 @@ const ESPRESSIF: (u16, u16) = (0x303A, 0x1001);
 const ANSWER: Duration = Duration::from_secs(2);
 /// A new device makes its key in the first moments.
 const KEY: Duration = Duration::from_secs(5);
+/// Longer than a device waits before it goes back, and starts twice.
+const TRIAL: Duration = Duration::from_secs(6 * 60);
 /// Longer than a device tries another network.
 const JOIN: Duration = Duration::from_secs(120);
 
@@ -80,7 +91,7 @@ fn option(arguments: &mut Vec<String>, name: &str) -> Option<String> {
 fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Result<String, String> {
     let open = || match &device {
         Some(name) => Remote::open(name).map(|remote| Device::new(Way::Network(remote))),
-        None => Cable::open(port).map(|cable| Device::new(Way::Cable(cable.into()))),
+        None => Cable::open(port.clone()).map(|cable| Device::new(Way::Cable(cable.into()))),
     };
     let request = match arguments {
         ["ports"] => return Ok(ports()?.join("\n")),
@@ -99,6 +110,13 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
         ["wifi", "join", name] => Request::Join(access(name)?),
         ["name", name] => Request::Rename(named(name)?),
         ["pair", name] => return open()?.pair(&named(name)?),
+        ["update", file] => return update(&open, file),
+        ["publishers"] => Request::Publishers,
+        ["publishers", "add", name, text] => Request::Trust(Publisher {
+            key: key(text)?,
+            name: named(name)?,
+        }),
+        ["publishers", "remove", text] => Request::Distrust(key(text)?),
         ["owners"] => Request::Owners,
         ["owners", "add", name, text, words] => Request::AddOwner(Owner {
             key: key(text)?,
@@ -129,6 +147,69 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
         return Err(network(status));
     }
     answer(&request, &reply)
+}
+
+/// Sends a firmware, and waits until the device runs it or went back.
+fn update(open: &dyn Fn() -> Result<Device, String>, file: &str) -> Result<String, String> {
+    let content = std::fs::read(file).map_err(|error| format!("{file}: {error}"))?;
+    let firmware = firmware(&content)?;
+    let publisher = known::publisher()?;
+    let mark = publisher.sign(&firmware.signed_bytes());
+    let mut signature = [[0; 32]; 2];
+    signature[0].copy_from_slice(&mark[..32]);
+    signature[1].copy_from_slice(&mark[32..]);
+    let mut device = open()?;
+    let start = Instant::now();
+    let mut request = Request::Update(Offer {
+        firmware: firmware.clone(),
+        publisher: PublicKey(publisher.public()),
+        signature,
+    });
+    let mut shown = None;
+    loop {
+        match device.ask(&request)? {
+            Reply::Next(next) if next < firmware.length => {
+                let percent = u64::from(next) * 100 / u64::from(firmware.length);
+                if shown != Some(percent / 10) {
+                    println!("{percent} %");
+                    shown = Some(percent / 10);
+                }
+                let rest = &content[next as usize..];
+                request = Request::Part {
+                    start: next,
+                    data: rest.iter().copied().take(PART).collect(),
+                };
+            }
+            Reply::Next(_) => request = Request::Install,
+            Reply::Installing => break,
+            other => return answer(&request, &other),
+        }
+    }
+    drop(device);
+    println!(
+        "Sent in {} s. The device starts again.",
+        start.elapsed().as_secs()
+    );
+    let end = Instant::now() + TRIAL;
+    loop {
+        sleep(Duration::from_secs(3));
+        let reply = open().and_then(|mut device| device.ask(&Request::About));
+        match reply {
+            Ok(Reply::About(about)) if about.update == LastUpdate::WentBack => {
+                return Err(format!(
+                    "The new firmware did not work. The device went back to {}.",
+                    about.firmware
+                ));
+            }
+            Ok(Reply::About(about)) => {
+                return Ok(format!("The device runs firmware {} now.", about.firmware));
+            }
+            _ if Instant::now() > end => {
+                return Err("The device did not come back.".into());
+            }
+            _ => {}
+        }
+    }
 }
 
 fn named(name: &str) -> Result<Name, String> {
@@ -180,8 +261,10 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
         Reply::Network(status) => network(status),
         Reply::Renamed => "Saved.".into(),
         Reply::Owners { key, owners: list } => owners(key.as_ref(), list),
+        Reply::Publishers(list) => publishers(list),
+        Reply::Next(_) | Reply::Installing => "Started.".into(),
         Reply::Forgotten => {
-            "The device forgot its owners, network, name, description and key.".into()
+            "The device forgot its owners, publishers, network, name, description and key.".into()
         }
         Reply::Refused(why) => return Err(refusal(why, sent)),
     })
@@ -307,7 +390,15 @@ impl Device {
             name: named("Development PC")?,
             rights: Rights::ALL,
         };
-        for request in [Request::Rename(name.clone()), Request::AddOwner(me)] {
+        let publisher = Publisher {
+            key: PublicKey(known::publisher()?.public()),
+            name: me.name.clone(),
+        };
+        for request in [
+            Request::Rename(name.clone()),
+            Request::AddOwner(me),
+            Request::Trust(publisher),
+        ] {
             answer(&request, &self.ask(&request)?)?;
         }
         let end = Instant::now() + KEY;

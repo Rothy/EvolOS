@@ -7,17 +7,19 @@
 pub mod frame;
 mod network;
 mod owner;
+mod update;
 
 pub use network::{
     Access, Addresses, Change, Link, NetworkName, NetworkProblem, NetworkStatus, Password,
 };
 pub use owner::{MAX_OWNERS, Owner, Owners, PublicKey, Right, Rights};
+pub use update::{Firmware, LastUpdate, MAX_PUBLISHERS, Offer, PART, Publisher, Publishers};
 
 use heapless::{String, Vec};
 use serde::{Deserialize, Serialize};
 
 /// Changes when an old device or an old EvolOS would misunderstand a message.
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 
 pub const MAX_NAME: usize = 24;
 pub const MAX_FUNCTIONS: usize = 16;
@@ -60,7 +62,6 @@ pub enum Pull {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[expect(clippy::large_enum_variant, reason = "there is no heap")]
 pub enum Request {
     About,
     Functions,
@@ -89,6 +90,21 @@ pub enum Request {
     RemoveOwner(PublicKey),
     /// Forgets everything, also its own key. Only over the cable.
     Forget,
+    /// Whose firmware the device takes.
+    Publishers,
+    /// Only over the cable.
+    Trust(Publisher),
+    /// Only over the cable.
+    Distrust(PublicKey),
+    /// Starts to send a firmware, or goes on with the same one.
+    Update(Offer),
+    /// The next bytes of it.
+    Part {
+        start: u32,
+        data: Vec<u8, PART>,
+    },
+    /// Starts the firmware on trial once all of it is there.
+    Install,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +126,11 @@ pub enum Reply {
         owners: Owners,
     },
     Forgotten,
+    Publishers(Publishers),
+    /// The device waits for the part that starts here.
+    Next(u32),
+    /// The device starts again at once, with the new firmware.
+    Installing,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +145,7 @@ pub struct About {
     pub free_memory: u32,
     pub start: Start,
     pub description: Kept,
+    pub update: LastUpdate,
 }
 
 /// Why the device started the last time.
@@ -132,6 +154,8 @@ pub enum Start {
     Power,
     /// Asked for over the cable, for example after installing.
     Cable,
+    /// For a new firmware.
+    Update,
     /// The firmware found an error and started again.
     Crash,
     /// The firmware no longer reacted.
@@ -194,6 +218,20 @@ pub enum Refusal {
     /// This key cannot belong to anybody.
     Key,
     TooManyOwners,
+    TooManyPublishers,
+    /// The device trusts no publisher with this key, or the signature is wrong.
+    Signature,
+    /// The firmware is for another chip.
+    OtherChip,
+    /// There is no room for a firmware of this length.
+    Length,
+    /// There is no update to which this belongs. Start it again.
+    NoUpdate,
+    /// What arrived is not what was signed. Start again.
+    Damaged,
+    /// The bootloader could not go back to the old firmware. The device needs
+    /// the cable once.
+    Bootloader,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

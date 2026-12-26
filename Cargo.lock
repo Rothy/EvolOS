@@ -1384,6 +1384,7 @@ dependencies = [
  "evolos-secure",
  "serde",
  "serialport",
+ "sha2",
  "toml",
 ]
 
@@ -1477,11 +1478,12 @@ dependencies = [
  "heapless",
  "postcard",
  "serde",
+ "sha2",
 ]
 
 [[package]]
 name = "evolos-esp32c3"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "embassy-executor",
  "embassy-futures",
@@ -1647,6 +1649,7 @@ version = "0.2.0"
 name = "evolos-secure"
 version = "0.1.0"
 dependencies = [
+ "ed25519-dalek",
  "snow",
 ]
 

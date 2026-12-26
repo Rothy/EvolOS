@@ -1,8 +1,8 @@
 //! What a device says, in words for people.
 
 use evolos_device::{
-    About, Change, Functions, Kept, Link, NetworkProblem, NetworkStatus, Problem, Refusal, Right,
-    Start, Task,
+    About, Change, Functions, Kept, LastUpdate, Link, NetworkProblem, NetworkStatus, Problem,
+    Refusal, Right, Start, Task,
 };
 
 pub fn about(about: &About) -> String {
@@ -10,6 +10,7 @@ pub fn about(about: &About) -> String {
     let start = match about.start {
         Start::Power => "power on",
         Start::Cable => "over the cable",
+        Start::Update => "a new firmware",
         Start::Crash => "an error in the firmware",
         Start::Hang => "the firmware did not react",
         Start::LowVoltage => "too little voltage",
@@ -20,6 +21,11 @@ pub fn about(about: &About) -> String {
         Kept::Description => "saved",
         Kept::Damaged => "damaged or not possible with this firmware, no pin is used",
     };
+    let update = match about.update {
+        LastUpdate::Fine => "",
+        LastUpdate::Trial => "\nThis firmware is new and on trial",
+        LastUpdate::WentBack => "\nThe last update did not work, so this is the old firmware again",
+    };
     let name = if about.name.is_empty() {
         "none yet"
     } else {
@@ -27,7 +33,7 @@ pub fn about(about: &About) -> String {
     };
     format!(
         "Name: {name}\nChip: {}\nFirmware: {}\nId: {}\nRunning for: {} s\nFree memory: {} KB\n\
-         Last start: {start}\nDescription: {description}",
+         Last start: {start}\nDescription: {description}{update}",
         about.chip,
         about.firmware,
         id.join(":"),
@@ -111,6 +117,20 @@ pub fn refusal(refusal: &Refusal, sent: Option<&Functions>) -> String {
         Refusal::OnlyCable => "This is only possible over the cable.".into(),
         Refusal::Key => "This key cannot belong to anybody.".into(),
         Refusal::TooManyOwners => "The device has four owners already.".into(),
+        Refusal::TooManyPublishers => "The device trusts four publishers already.".into(),
+        Refusal::Signature => {
+            "The device does not trust whoever signed this firmware. Trust is given over the cable."
+                .into()
+        }
+        Refusal::OtherChip => "This firmware is for another chip.".into(),
+        Refusal::Length => "This firmware does not fit.".into(),
+        Refusal::NoUpdate => "The device knows nothing of this update. Start it again.".into(),
+        Refusal::Damaged => "The firmware arrived damaged and was not used. Try it again.".into(),
+        Refusal::Bootloader => {
+            "This device could not go back to its old firmware if the new one failed. Install \
+             once over the cable, see embedded/README.md."
+                .into()
+        }
         Refusal::NotSaved => "The device could not save this. Nothing was changed.".into(),
         Refusal::Description { index, problem } => {
             let function = sent.and_then(|sent| sent.get(usize::from(*index)));

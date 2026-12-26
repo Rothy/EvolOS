@@ -1,8 +1,16 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use evolos_device::{Change, Link, MAX_OWNERS, NetworkStatus, Password, VERSION};
+use evolos_device::{
+    Change, Firmware, Link, MAX_OWNERS, MAX_PUBLISHERS, NetworkStatus, Offer, Password, VERSION,
+};
 
-use super::*;
+use super::{
+    choice::tests::{BLANK, boot},
+    update::TRIAL_SECONDS,
+    *,
+};
+
+const ROOM: usize = 8 * PART;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Pin {
@@ -18,6 +26,12 @@ struct World {
     forced: BTreeMap<u8, bool>,
     /// Bytes until the power is cut while saving.
     power: Option<usize>,
+    choices: [Entry; 2],
+    firmwares: [Vec<u8>; 2],
+    running: usize,
+    can_go_back: bool,
+    uptime: u32,
+    start: Start,
 }
 
 #[derive(Clone)]
@@ -30,6 +44,12 @@ impl Fake {
             pins: BTreeMap::new(),
             forced: BTreeMap::new(),
             power: None,
+            choices: [BLANK; 2],
+            firmwares: [vec![1; ROOM], vec![0xFF; ROOM]],
+            running: 0,
+            can_go_back: true,
+            uptime: 3,
+            start: Start::Power,
         })))
     }
 
@@ -39,8 +59,12 @@ impl Fake {
 
     /// Starts as if the power had been gone.
     fn restart(&self) -> Node<Fake> {
-        self.0.borrow_mut().pins.clear();
-        self.0.borrow_mut().power = None;
+        let mut world = self.0.borrow_mut();
+        world.pins.clear();
+        world.power = None;
+        world.uptime = 3;
+        world.running = boot(&mut world.choices);
+        drop(world);
         Node::start(self.clone())
     }
 }
@@ -85,9 +109,9 @@ impl Board for Fake {
             chip: "fake",
             firmware: "0",
             id: [1; 6],
-            uptime_seconds: 3,
+            uptime_seconds: self.0.borrow().uptime,
             free_memory: 4,
-            start: Start::Power,
+            start: self.0.borrow().start,
         }
     }
 
@@ -102,6 +126,37 @@ impl Board for Fake {
         world.slots[slot].fill(0xFF);
         world.slots[slot][..written].copy_from_slice(&data[..written]);
         written == MAX_KEPT
+    }
+
+    fn running(&mut self) -> Option<usize> {
+        let world = self.0.borrow();
+        world.can_go_back.then_some(world.running)
+    }
+
+    fn load_choice(&mut self, index: usize) -> Option<Entry> {
+        Some(self.0.borrow().choices[index])
+    }
+
+    fn save_choice(&mut self, index: usize, entry: &Entry) -> bool {
+        self.0.borrow_mut().choices[index] = *entry;
+        true
+    }
+
+    fn room(&mut self) -> u32 {
+        self.running().map_or(0, |_| ROOM as u32)
+    }
+
+    fn write_firmware(&mut self, start: u32, data: &[u8]) -> bool {
+        let mut world = self.0.borrow_mut();
+        let other = 1 - world.running;
+        world.firmwares[other][start as usize..][..data.len()].copy_from_slice(data);
+        true
+    }
+
+    fn read_firmware(&mut self, start: u32, data: &mut [u8; PART]) -> bool {
+        let world = self.0.borrow();
+        data.copy_from_slice(&world.firmwares[1 - world.running][start as usize..][..PART]);
+        true
     }
 }
 
@@ -564,6 +619,21 @@ fn requests() -> Vec<(Request, Result<Option<Right>, ()>)> {
         (Request::AddOwner(owner("new", Rights::ALL)), Err(())),
         (Request::RemoveOwner(PublicKey([0; 32])), Err(())),
         (Request::Forget, Err(())),
+        (Request::Publishers, Ok(Some(Right::Develop))),
+        (Request::Trust(publisher(1).1), Err(())),
+        (Request::Distrust(PublicKey([0; 32])), Err(())),
+    ]
+}
+
+/// The ones that belong to an update need more than a right.
+fn update_requests() -> Vec<Request> {
+    vec![
+        Request::Update(offer(1, &[1; 700])),
+        Request::Part {
+            start: 0,
+            data: Default::default(),
+        },
+        Request::Install,
     ]
 }
 
@@ -611,6 +681,15 @@ fn an_owner_may_do_only_what_the_rights_say() {
                 None => assert!(!matches!(reply, Reply::Refused(_)), "{request:?} {reply:?}"),
             }
         }
+        for request in update_requests() {
+            let reply = ask_as(&mut node, Asker::Owner(owner.key), request.clone());
+            let refused = reply == Reply::Refused(Refusal::NotAllowed(Right::Develop));
+            assert_eq!(
+                refused,
+                has != Some(Right::Develop),
+                "{request:?} {reply:?}"
+            );
+        }
     }
 }
 
@@ -629,7 +708,8 @@ fn somebody_unknown_or_removed_may_do_nothing() {
             node = board.restart();
         }
         assert_eq!(node.rights(&removed.key), None);
-        for (request, _) in requests() {
+        let all = requests().into_iter().map(|(request, _)| request);
+        for request in all.chain(update_requests()) {
             let reply = ask_as(&mut node, Asker::Owner(removed.key), request.clone());
             assert!(matches!(reply, Reply::Refused(_)), "{request:?}");
         }
@@ -720,7 +800,12 @@ fn forgetting_leaves_nothing() {
     ask(&mut node, Request::Rename(name("Kitchen")));
     let owner = owner("Study", Rights::ALL);
     add(&mut node, &owner);
+    trust(&mut node, 1);
     assert_eq!(ask(&mut node, Request::Forget), Reply::Forgotten);
+    assert_eq!(
+        ask(&mut node, Request::Update(offer(1, &[1; 700]))),
+        Reply::Refused(Refusal::Signature)
+    );
     let secrets = [
         &private[..],
         &owner.key.0,
@@ -743,4 +828,225 @@ fn forgetting_leaves_nothing() {
     let mut node = board.restart();
     node.make_identity(random);
     assert_ne!(owners(&mut node).0, before);
+}
+
+fn publisher(number: u8) -> (evolos_secure::Publisher, Publisher) {
+    let signs = evolos_secure::Publisher::from_private([number; 32]);
+    let shown = Publisher {
+        key: PublicKey(signs.public()),
+        name: name("somebody"),
+    };
+    (signs, shown)
+}
+
+fn trust(node: &mut Node<Fake>, number: u8) -> Reply {
+    ask(node, Request::Trust(publisher(number).1))
+}
+
+fn sign(number: u8, firmware: Firmware) -> Offer {
+    let (signs, shown) = publisher(number);
+    let mark = signs.sign(&firmware.signed_bytes());
+    let half = |at: usize| mark[at..at + 32].try_into().unwrap();
+    Offer {
+        firmware,
+        publisher: shown.key,
+        signature: [half(0), half(32)],
+    }
+}
+
+fn firmware(content: &[u8]) -> Firmware {
+    use sha2::{Digest, Sha256};
+    Firmware {
+        chip: "fake".try_into().unwrap(),
+        version: "2".try_into().unwrap(),
+        length: content.len() as u32,
+        hash: Sha256::digest(content).into(),
+    }
+}
+
+fn offer(number: u8, content: &[u8]) -> Offer {
+    sign(number, firmware(content))
+}
+
+fn part(content: &[u8], start: usize) -> Request {
+    let end = content.len().min(start + PART);
+    Request::Part {
+        start: start as u32,
+        data: content[start..end].iter().copied().collect(),
+    }
+}
+
+/// Sends the whole firmware and installs it.
+fn update(node: &mut Node<Fake>, content: &[u8]) -> Reply {
+    trust(node, 1);
+    let mut reply = ask(node, Request::Update(offer(1, content)));
+    while let Reply::Next(next) = reply {
+        reply = if next as usize == content.len() {
+            ask(node, Request::Install)
+        } else {
+            ask(node, part(content, next as usize))
+        };
+    }
+    reply
+}
+
+fn last_update(node: &mut Node<Fake>) -> (LastUpdate, Start) {
+    // Asking would end the trial.
+    let about = node.about();
+    (about.update, about.start)
+}
+
+#[test]
+fn a_new_firmware_stays_when_somebody_reaches_it() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    for (round, length) in [700, PART, ROOM, 4].into_iter().enumerate() {
+        let content = vec![round as u8 + 7; length];
+        assert!(!node.wants_restart());
+        assert_eq!(update(&mut node, &content), Reply::Installing);
+        assert!(node.wants_restart());
+        board.0.borrow_mut().start = Start::Crash;
+        node = board.restart();
+        let running = board.0.borrow().running;
+        assert!(board.0.borrow().firmwares[running].starts_with(&content));
+        assert_eq!(last_update(&mut node), (LastUpdate::Trial, Start::Update));
+        ask(&mut node, Request::Functions);
+        assert_eq!(last_update(&mut node).0, LastUpdate::Fine);
+        board.0.borrow_mut().uptime = TRIAL_SECONDS;
+        assert!(!node.wants_restart());
+        node = board.restart();
+        assert_eq!(board.0.borrow().running, running);
+        assert_eq!(last_update(&mut node).0, LastUpdate::Fine);
+    }
+}
+
+#[test]
+fn a_firmware_that_crashes_or_reaches_nobody_goes_back() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    for waits in [false, true, false] {
+        update(&mut node, &[9; 700]);
+        node = board.restart();
+        assert_eq!(board.0.borrow().running, 1);
+        // Neither a stranger nor a message that is no request counts.
+        ask_as(&mut node, Asker::Owner(PublicKey([5; 32])), Request::About);
+        let empty = Frame {
+            version: VERSION,
+            number: 0,
+            content: None,
+        };
+        node.answer(Asker::Cable, &empty);
+        assert_eq!(last_update(&mut node).0, LastUpdate::Trial);
+        if waits {
+            board.0.borrow_mut().uptime = TRIAL_SECONDS - 1;
+            assert!(!node.wants_restart());
+            board.0.borrow_mut().uptime = TRIAL_SECONDS;
+            assert!(node.wants_restart());
+        }
+        node = board.restart();
+        assert_eq!(board.0.borrow().running, 0);
+        assert_eq!(last_update(&mut node).0, LastUpdate::WentBack);
+        assert!(!node.wants_restart());
+    }
+    update(&mut node, &[9; 700]);
+    node = board.restart();
+    ask(&mut node, Request::About);
+    assert_eq!(last_update(&mut board.restart()).0, LastUpdate::Fine);
+}
+
+#[test]
+fn only_signed_firmware_that_fits_is_taken() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    let good = offer(1, &[1; 700]);
+    let refused = |node: &mut Node<Fake>, offer: &Offer| {
+        let Reply::Refused(refusal) = ask(node, Request::Update(offer.clone())) else {
+            panic!("{offer:?}");
+        };
+        assert_eq!(
+            ask(node, Request::Install),
+            Reply::Refused(Refusal::NoUpdate)
+        );
+        refusal
+    };
+    assert_eq!(refused(&mut node, &good), Refusal::Signature);
+    trust(&mut node, 1);
+    assert_eq!(refused(&mut node, &offer(2, &[1; 700])), Refusal::Signature);
+    let mut changed = good.clone();
+    changed.firmware.hash[0] ^= 1;
+    assert_eq!(refused(&mut node, &changed), Refusal::Signature);
+    let mut pretended = offer(2, &[1; 700]);
+    pretended.publisher = good.publisher;
+    assert_eq!(refused(&mut node, &pretended), Refusal::Signature);
+    let mut other = firmware(&[1; 700]);
+    other.chip = "other".try_into().unwrap();
+    assert_eq!(refused(&mut node, &sign(1, other)), Refusal::OtherChip);
+    for length in [0, ROOM as u32 + 1, u32::MAX] {
+        let wrong = Firmware {
+            length,
+            ..firmware(&[1; 700])
+        };
+        assert_eq!(refused(&mut node, &sign(1, wrong)), Refusal::Length);
+    }
+    board.0.borrow_mut().can_go_back = false;
+    assert_eq!(refused(&mut node, &good), Refusal::Bootloader);
+    board.0.borrow_mut().can_go_back = true;
+    ask(&mut node, Request::Distrust(good.publisher));
+    assert_eq!(refused(&mut node, &good), Refusal::Signature);
+    assert_eq!(board.0.borrow().firmwares[1], [0xFF; ROOM]);
+}
+
+#[test]
+fn a_firmware_that_arrives_wrong_is_not_started() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    trust(&mut node, 1);
+    let content = [7; 700];
+    ask(&mut node, Request::Update(offer(1, &content)));
+    let choices = board.0.borrow().choices;
+    // Too early, a gap, a wrong length, and the same part twice.
+    let no_update = Reply::Refused(Refusal::NoUpdate);
+    assert_eq!(ask(&mut node, Request::Install), no_update);
+    assert_eq!(ask(&mut node, part(&content, PART)), Reply::Next(0));
+    assert_eq!(
+        ask(&mut node, part(&content[..100], 0)),
+        Reply::Refused(Refusal::Length)
+    );
+    let next = Reply::Next(PART as u32);
+    assert_eq!(ask(&mut node, part(&content, 0)), next);
+    assert_eq!(ask(&mut node, part(&content, 0)), next);
+    // The connection was lost, and the update goes on.
+    assert_eq!(ask(&mut node, Request::Update(offer(1, &content))), next);
+    assert_eq!(ask(&mut node, part(&content, PART)), Reply::Next(700));
+    board.0.borrow_mut().firmwares[1][699] ^= 1;
+    assert_eq!(
+        ask(&mut node, Request::Install),
+        Reply::Refused(Refusal::Damaged)
+    );
+    assert!(!node.wants_restart());
+    assert_eq!(board.0.borrow().choices, choices);
+    assert_eq!(update(&mut node, &content), Reply::Installing);
+}
+
+#[test]
+fn publishers_stay_and_need_a_real_key() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    for number in 1..=MAX_PUBLISHERS as u8 {
+        trust(&mut node, number);
+    }
+    let before = trust(&mut node, 1);
+    assert_eq!(
+        trust(&mut node, 99),
+        Reply::Refused(Refusal::TooManyPublishers)
+    );
+    let everybody = Publisher {
+        key: PublicKey([0; 32]),
+        name: name("everybody"),
+    };
+    assert_eq!(
+        ask(&mut node, Request::Trust(everybody)),
+        Reply::Refused(Refusal::Key)
+    );
+    assert_eq!(ask(&mut board.restart(), Request::Publishers), before);
 }

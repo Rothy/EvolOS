@@ -94,7 +94,7 @@ fn the_keyboard_reaches_the_menu() {
     let mut app = started();
     build(&mut app, "Amazon");
     press(&mut app, keys::ESCAPE);
-    for text in ["show views", "Which views do I have?"] {
+    for text in ["show views", "which views do i have"] {
         press(&mut app, keys::ESCAPE);
         write(&mut app, text);
         press(&mut app, keys::ENTER);

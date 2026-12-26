@@ -3,6 +3,7 @@
 use alloc::{rc::Rc, vec, vec::Vec};
 use core::ops::Range;
 use evolos_elements::{
+    flow::At,
     font::{Face, Style},
     outline::Outline,
     paint::{Rect, Shape, faded},
@@ -11,7 +12,7 @@ use evolos_elements::{
 };
 use libm::{ceilf, floorf, roundf};
 
-use super::{Board, Form, Piece, Point, Spot, together};
+use super::{Board, Form, Piece, Point, Spot, Use, together};
 
 /// The ground below something that throws a shadow.
 const SHADOW: u32 = 0x9C_00_0000;
@@ -76,6 +77,41 @@ pub fn draw<A: Copy + PartialEq>(scene: &mut Scene<A>, board: &Board, spot: Spot
         }
     }
     scene.clip = around;
+}
+
+/// Draws a single own element of a board, at most as large as it is. Returns
+/// its height.
+pub fn draw_use<A: Copy + PartialEq>(
+    scene: &mut Scene<A>,
+    board: &Board,
+    one: &Use,
+    at: At,
+    most_height: i32,
+) -> i32 {
+    let area = one.area;
+    let (width, height) = (area.right - area.left, area.bottom - area.top);
+    let fits = (at.width.max(1) as f32 / width).min(most_height.max(1) as f32 / height);
+    let scale = fits.min(1.0);
+    let spot = Spot {
+        rect: Rect::new(
+            at.x - roundf(area.left * scale) as i32,
+            at.y - roundf(area.top * scale) as i32,
+            1,
+            1,
+        ),
+        scale,
+    };
+    let around = scene.clip;
+    let ground = spot.area(area, (0.0, 0.0));
+    scene.clip = around.intersection(ground.grown(AROUND));
+    if !scene.clip.is_empty() {
+        let mut pen = Pen { scene, spot };
+        for piece in &board.pieces[one.pieces.clone()] {
+            pen.piece(piece, (0.0, 0.0));
+        }
+    }
+    scene.clip = around;
+    ground.height
 }
 
 struct Pen<'a, 'b, A> {

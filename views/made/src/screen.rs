@@ -7,6 +7,7 @@ mod source;
 use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use evolos_elements::{
     editor::{Edit, Editor},
+    flow::At,
     flow::{Scroll, Stop},
     font::Fonts,
     paint::{Item, Rect},
@@ -19,6 +20,7 @@ use evolos_views::description::Value;
 
 use crate::{
     ButtonLook, Event, Id, Live, Made, Node, Shown,
+    board::{Board, draw_use},
     draw::{Action, choices, limits},
     entries,
     hand::Hand,
@@ -146,6 +148,35 @@ impl Screen {
         }
     }
 
+    /// Draws an own element alone, as it stands in the view right now, and at
+    /// most as large. If it is there more than once, the one with the most to
+    /// see. Returns its height, or nothing if it is not on the screen.
+    pub fn draw_element<A: Copy + PartialEq>(
+        &mut self,
+        name: &str,
+        scene: &mut Scene<A>,
+        at: At,
+        most_height: i32,
+    ) -> Option<i32> {
+        let element = self.source.live()?.element(name)?;
+        let nodes = self.source.tree();
+        let mut best: Option<(usize, Rc<Board>, usize)> = None;
+        walk(&nodes, &mut |node| {
+            let Shown::Board(board) = &node.what else {
+                return;
+            };
+            for (place, one) in board.uses.iter().enumerate() {
+                let visible = board.visible(one);
+                if one.element == element && best.as_ref().is_none_or(|best| visible > best.0) {
+                    best = Some((visible, Rc::clone(board), place));
+                }
+            }
+        });
+        let (_, board, place) = best?;
+        let height = draw_use(scene, &board, &board.uses[place], at, most_height);
+        Some(height)
+    }
+
     /// The values of a view that is no view in parts.
     pub fn values(&self) -> Vec<Value> {
         match &self.source {
@@ -243,7 +274,7 @@ impl Screen {
         let mut boards = Vec::new();
         let mut drawing = drawing!(self, layout, boards);
         scene.scroll(area, layout.column, &mut self.scroll, |scene, at| {
-            drawing.flow(scene, at, nodes)
+            drawing.all(scene, at, nodes, layout)
         });
         let drawn = scene.finish();
         (self.hits, self.stops, self.boards) = (drawn.hits, drawn.stops, boards);

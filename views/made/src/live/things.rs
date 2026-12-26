@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     Id,
-    board::{self, Board, Form, Piece, Point, Writing, moved, together},
+    board::{self, Board, Form, Piece, Point, Use, Writing, moved, together},
 };
 
 const FARTHEST: f64 = 1e6;
@@ -55,6 +55,7 @@ impl Paths {
 struct Canvas {
     pieces: Vec<Piece>,
     things: Vec<board::Thing>,
+    uses: Vec<Use>,
     parent: Option<usize>,
     by: Point,
     opacity: f32,
@@ -79,6 +80,7 @@ impl Look<'_> {
         let mut canvas = Canvas {
             pieces: Vec::new(),
             things: Vec::new(),
+            uses: Vec::new(),
             parent: None,
             by: (0.0, 0.0),
             opacity: 1.0,
@@ -91,6 +93,7 @@ impl Look<'_> {
             is_element: board.is_element,
             pieces: canvas.pieces,
             things: canvas.things,
+            uses: canvas.uses,
             hears_pointer: listeners.into_iter().any(Option::is_some),
         }
     }
@@ -279,15 +282,16 @@ impl Look<'_> {
                 let with = with.iter().map(|calc| self.calc(calc)).collect();
                 let view = self.view;
                 let own = &view.elements()[*element];
+                let first = to.pieces.len();
                 let shadow = self.shadow(to, thing);
+                let [width, height] = own.size.map(|side| side as f32);
+                let area = Bounds {
+                    left: at.0,
+                    top: at.1,
+                    right: at.0 + width,
+                    bottom: at.1 + height,
+                };
                 if can_be_touched {
-                    let [width, height] = own.size.map(|side| side as f32);
-                    let area = Bounds {
-                        left: at.0,
-                        top: at.1,
-                        right: at.0 + width,
-                        bottom: at.1 + height,
-                    };
                     to.piece(Form::Rect { radius: 0.0 }, area, None, None);
                 }
                 let part = format!("element {}", own.name);
@@ -295,6 +299,11 @@ impl Look<'_> {
                     look.nested(to, &own.content, at, opacity);
                 });
                 to.cast(shadow);
+                to.uses.push(Use {
+                    element: *element,
+                    pieces: first..to.pieces.len(),
+                    area: moved(area, to.by),
+                });
                 Some(to.placed(at))
             }
             Shape::Group { content, at } => {

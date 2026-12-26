@@ -132,6 +132,12 @@ impl Live {
         self.view.view().is_wide
     }
 
+    /// The place of an own element in the list of all.
+    pub fn element(&self, name: &str) -> Option<usize> {
+        let mut elements = self.view.elements().iter();
+        elements.position(|element| element.name == name)
+    }
+
     /// The values as they are now, as JSON.
     pub fn values(&self) -> String {
         let values = self.machine.as_ref().map(Machine::values);

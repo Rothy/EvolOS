@@ -6,7 +6,7 @@ use serde::{Serialize, de::DeserializeOwned};
 
 use crate::Board;
 
-pub const SLOTS: usize = 4;
+pub const SLOTS: usize = 10;
 /// A multiple of four, as flash memory needs it.
 pub const MAX_KEPT: usize = 608;
 
@@ -18,6 +18,10 @@ const HEAD: usize = 12;
 pub enum Place {
     Description = 0,
     Network = 2,
+    Name = 4,
+    /// The private key of the device.
+    Key = 6,
+    Owners = 8,
 }
 
 struct Slot<T> {
@@ -78,6 +82,16 @@ pub fn save<T: Serialize + DeserializeOwned>(
     }
     let mut back = [0; MAX_KEPT];
     board.load(slot, &mut back) && back == data
+}
+
+/// Also replaces the older version, so that nothing of it is left. Needed for
+/// secrets, and for what must not come back when the newer one gets damaged.
+pub fn save_only<T: Serialize + DeserializeOwned>(
+    board: &mut impl Board,
+    place: Place,
+    content: &T,
+) -> bool {
+    (0..2).all(|_| save(board, place, content))
 }
 
 fn is_newer(counter: u32, than: u32) -> bool {

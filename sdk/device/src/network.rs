@@ -1,12 +1,14 @@
 //! The Wi-Fi of a device. Whoever may change it uses the same messages, over a
 //! cable, over the network or on a screen of the device.
 
-use core::fmt;
+use core::{fmt, net::IpAddr};
 
-use heapless::String;
+use heapless::{String, Vec};
 use serde::{Deserialize, Serialize};
 
 pub type NetworkName = String<32>;
+/// A device can have several at the same time.
+pub type Addresses = Vec<IpAddr, 4>;
 
 /// No message from the device ever contains it, and it cannot be printed by
 /// mistake.
@@ -42,7 +44,7 @@ pub enum Link {
     Connecting(Option<NetworkProblem>),
     Connected {
         name: NetworkName,
-        address: [u8; 4],
+        addresses: Addresses,
         /// In dBm. -50 is strong, -80 is weak.
         signal: i8,
     },

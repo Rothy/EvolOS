@@ -1,15 +1,16 @@
 //! EvolOS Embedded for the ESP32-C3. It answers requests that come over USB
-//! and joins a Wi-Fi network. Over the network, it only answers a ping.
+//! and joins a Wi-Fi network. There, it answers only its owners.
 #![no_std]
 #![no_main]
 
 mod board;
+mod connection;
 mod radio;
 
 use core::cell::RefCell;
 
 use embassy_executor::Spawner;
-use embassy_futures::join::join4;
+use embassy_futures::join::{join, join5};
 use embassy_net::{DhcpConfig, StackResources};
 use embassy_time::{Duration, Timer, with_timeout};
 use esp_hal::{
@@ -24,7 +25,7 @@ use evolos_device::{
     Request,
     frame::{self, MAX_FRAME, Receiver},
 };
-use evolos_embedded::Node;
+use evolos_embedded::{Asker, Node};
 
 use board::Chip;
 
@@ -46,15 +47,17 @@ async fn main(_spawner: Spawner) -> ! {
     watchdog.set_timeout(MwdtStage::Stage0, HANG);
     watchdog.enable();
 
-    // SAFETY: Nothing else in this program creates a driver for a pin that
-    // the rules of the board allow.
-    let node = RefCell::new(Node::start(unsafe { Chip::new(chip.FLASH) }));
-
+    // First of all, because a paired device needs it to load its key.
     esp_alloc::heap_allocator!(
         #[esp_hal::ram(reclaimed)]
         size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE
     );
     esp_alloc::heap_allocator!(size: RADIO_MEMORY);
+
+    // SAFETY: Nothing else in this program creates a driver for a pin that
+    // the rules of the board allow.
+    let node = RefCell::new(Node::start(unsafe { Chip::new(chip.FLASH) }));
+
     esp_rtos::start(timers.timer0);
 
     let usb = UsbSerialJtag::new(chip.USB_DEVICE, chip.GPIO19, chip.GPIO18, Config::default())
@@ -65,15 +68,19 @@ async fn main(_spawner: Spawner) -> ! {
         .expect("nothing else uses the radio");
     let random = Rng::new();
     let seed = u64::from(random.random()) << 32 | u64::from(random.random());
-    let mut resources = StackResources::<3>::new();
+    let mut resources = StackResources::<4>::new();
     let config = embassy_net::Config::dhcpv4(DhcpConfig::default());
     let (stack, mut runner) = embassy_net::new(Interface::station(), config, &mut resources, seed);
 
-    join4(
+    join5(
         answer(usb, &node),
         radio::run(radio, stack, &node),
         runner.run(),
-        live(watchdog),
+        join(
+            connection::serve(stack, &node),
+            connection::serve(stack, &node),
+        ),
+        live(watchdog, &node),
     )
     .await
     .0
@@ -89,7 +96,7 @@ async fn answer(mut usb: UsbSerialJtag<'_, Async>, node: &RefCell<Node<Chip>>) -
             let Some(request) = receiver.push::<Request>(byte) else {
                 continue;
             };
-            let reply = node.borrow_mut().answer(&request);
+            let reply = node.borrow_mut().answer(Asker::Cable, &request);
             if let Some(answer) = frame::write(request.number, &reply, &mut buffer) {
                 let _ = with_timeout(SEND, send(&mut usb, answer)).await;
             }
@@ -105,9 +112,11 @@ async fn send(usb: &mut UsbSerialJtag<'_, Async>, mut data: &[u8]) {
 }
 
 /// Stops as soon as one of the other parts no longer lets anybody else work.
-async fn live(mut watchdog: Wdt<TIMG0<'static>>) -> ! {
+async fn live(mut watchdog: Wdt<TIMG0<'static>>, node: &RefCell<Node<Chip>>) -> ! {
     loop {
         watchdog.feed();
+        // A new device has no key, and neither has one that forgot everything.
+        node.borrow_mut().make_identity(connection::random);
         Timer::after(SIGN_OF_LIFE).await;
     }
 }

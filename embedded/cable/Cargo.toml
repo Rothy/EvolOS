@@ -13,6 +13,7 @@ test = false
 
 [dependencies]
 evolos-device = { path = "../../sdk/device" }
+evolos-secure = { path = "../../sdk/secure" }
 serde = { version = "1.0", features = ["derive"] }
 serialport = { version = "4.10.1", default-features = false }
 toml = "1.2.3"

@@ -1,6 +1,6 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use evolos_device::{Change, Link, NetworkStatus, Password, VERSION};
+use evolos_device::{Change, Link, MAX_OWNERS, NetworkStatus, Password, VERSION};
 
 use super::*;
 
@@ -130,11 +130,16 @@ fn button(text: &str, pin: u8) -> Function {
 }
 
 fn ask(node: &mut Node<Fake>, request: Request) -> Reply {
-    node.answer(&Frame {
+    ask_as(node, Asker::Cable, request)
+}
+
+fn ask_as(node: &mut Node<Fake>, asker: Asker, request: Request) -> Reply {
+    let request = Frame {
         version: VERSION,
         number: 0,
         content: Some(request),
-    })
+    };
+    node.answer(asker, &request)
 }
 
 fn describe(node: &mut Node<Fake>, functions: &[Function]) -> Reply {
@@ -352,7 +357,9 @@ fn a_full_description_fits() {
     assert_eq!(functions(&mut board.restart()), wanted);
 }
 
-const HOME: [u8; 4] = [192, 168, 1, 20];
+fn home() -> Addresses {
+    [[192, 168, 1, 20].into()].into_iter().collect()
+}
 
 fn access(text: &str) -> Access {
     let password = format!("secret of {text}");
@@ -377,7 +384,7 @@ fn target(node: &Node<Fake>) -> Option<String> {
 fn at_home(board: &Fake) -> Node<Fake> {
     let mut node = board.restart();
     ask(&mut node, Request::Join(access("old")));
-    node.network_connected(HOME, -50);
+    node.network_connected(&home(), -50);
     node
 }
 
@@ -392,17 +399,15 @@ fn a_network_is_kept_only_after_it_worked() {
         Change::Trying("old".try_into().unwrap())
     );
     assert_eq!(target(&board.restart()), None);
-    node.network_connected(HOME, -50);
+    node.network_connected(&home(), -50);
     let status = status(&mut node);
     assert_eq!(status.change, Change::Accepted("old".try_into().unwrap()));
-    assert!(matches!(
-        status.link,
-        Link::Connected {
-            address: HOME,
-            signal: -50,
-            ..
-        }
-    ));
+    let connected = Link::Connected {
+        name: "old".try_into().unwrap(),
+        addresses: home(),
+        signal: -50,
+    };
+    assert_eq!(status.link, connected);
     assert_eq!(board.restart().network().1, Some(access("old")));
 }
 
@@ -424,7 +429,7 @@ fn a_network_that_fails_leads_back_to_the_old_one() {
     assert_eq!(target(&node).as_deref(), Some("old"));
     let failed = Change::Failed("new".try_into().unwrap(), NetworkProblem::Password);
     assert_eq!(status(&mut node).change, failed);
-    node.network_connected(HOME, -50);
+    node.network_connected(&home(), -50);
     assert_eq!(status(&mut node).change, failed);
     assert_eq!(target(&board.restart()).as_deref(), Some("old"));
 }
@@ -435,7 +440,7 @@ fn a_new_network_that_cannot_be_saved_is_not_used() {
     let mut node = at_home(&board);
     ask(&mut node, Request::Join(access("new")));
     board.0.borrow_mut().power = Some(100);
-    node.network_connected(HOME, -50);
+    node.network_connected(&home(), -50);
     assert_eq!(target(&node).as_deref(), Some("old"));
     assert_eq!(target(&board.restart()).as_deref(), Some("old"));
 }
@@ -478,7 +483,7 @@ fn leaving_removes_the_password() {
     let board = Fake::new();
     let mut node = at_home(&board);
     ask(&mut node, Request::Join(access("new")));
-    node.network_connected(HOME, -50);
+    node.network_connected(&home(), -50);
     describe(&mut node, &[output("light", 3, false, false)]);
     ask(&mut node, Request::Leave);
     assert_eq!((target(&node), status(&mut node).link), (None, Link::Off));
@@ -504,4 +509,238 @@ fn no_answer_shows_the_password() {
         texts.iter().all(|text| !text.contains("secret")),
         "{texts:?}"
     );
+}
+
+fn random(bytes: &mut [u8]) -> bool {
+    use std::hash::{BuildHasher, RandomState};
+    for byte in bytes {
+        *byte = RandomState::new().hash_one(0) as u8;
+    }
+    true
+}
+
+fn owner(text: &str, rights: Rights) -> Owner {
+    Owner {
+        key: PublicKey(*Identity::new(random).unwrap().public()),
+        name: name(text),
+        rights,
+    }
+}
+
+fn add(node: &mut Node<Fake>, owner: &Owner) -> Reply {
+    ask(node, Request::AddOwner(owner.clone()))
+}
+
+fn owners(node: &mut Node<Fake>) -> (Option<PublicKey>, Vec<Owner>) {
+    match ask(node, Request::Owners) {
+        Reply::Owners { key, owners } => (key, owners.iter().cloned().collect()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Every request, with the right it needs. `Err` means only over the cable.
+fn requests() -> Vec<(Request, Result<Option<Right>, ()>)> {
+    let light = || name("light");
+    vec![
+        (Request::About, Ok(None)),
+        (Request::Functions, Ok(None)),
+        (Request::Read { name: light() }, Ok(Some(Right::Observe))),
+        (Request::Network, Ok(Some(Right::Observe))),
+        (
+            Request::Switch {
+                name: light(),
+                on: true,
+            },
+            Ok(Some(Right::Control)),
+        ),
+        (
+            Request::Describe([output("light", 3, false, false)].into_iter().collect()),
+            Ok(Some(Right::Develop)),
+        ),
+        (Request::Join(access("new")), Ok(Some(Right::Develop))),
+        (Request::Leave, Ok(Some(Right::Develop))),
+        (Request::Rename(name("lamp")), Ok(Some(Right::Develop))),
+        (Request::Owners, Ok(Some(Right::Develop))),
+        (Request::AddOwner(owner("new", Rights::ALL)), Err(())),
+        (Request::RemoveOwner(PublicKey([0; 32])), Err(())),
+        (Request::Forget, Err(())),
+    ]
+}
+
+#[test]
+fn an_owner_may_do_only_what_the_rights_say() {
+    let none = Rights::default();
+    let cases = [
+        (none, None),
+        (
+            Rights {
+                observe: true,
+                ..none
+            },
+            Some(Right::Observe),
+        ),
+        (
+            Rights {
+                control: true,
+                ..none
+            },
+            Some(Right::Control),
+        ),
+        (
+            Rights {
+                develop: true,
+                ..none
+            },
+            Some(Right::Develop),
+        ),
+    ];
+    for (rights, has) in cases {
+        let mut node = Fake::new().restart();
+        describe(&mut node, &[output("light", 3, false, false)]);
+        let owner = owner("PC", rights);
+        add(&mut node, &owner);
+        for (request, needed) in requests() {
+            let reply = ask_as(&mut node, Asker::Owner(owner.key), request.clone());
+            let refused = match needed {
+                Err(()) => Some(Refusal::OnlyCable),
+                Ok(Some(right)) if has != Some(right) => Some(Refusal::NotAllowed(right)),
+                Ok(_) => None,
+            };
+            match refused {
+                Some(refusal) => assert_eq!(reply, Reply::Refused(refusal), "{request:?}"),
+                None => assert!(!matches!(reply, Reply::Refused(_)), "{request:?} {reply:?}"),
+            }
+        }
+    }
+}
+
+#[test]
+fn somebody_unknown_or_removed_may_do_nothing() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    let removed = owner("PC", Rights::ALL);
+    add(&mut node, &removed);
+    assert_eq!(node.rights(&removed.key), Some(Rights::ALL));
+    ask(&mut node, Request::RemoveOwner(removed.key));
+    // Also not after a restart in which the newest list is damaged.
+    for damaged in [None, Some(8), Some(9)] {
+        if let Some(slot) = damaged {
+            board.0.borrow_mut().slots[slot][20] ^= 1;
+            node = board.restart();
+        }
+        assert_eq!(node.rights(&removed.key), None);
+        for (request, _) in requests() {
+            let reply = ask_as(&mut node, Asker::Owner(removed.key), request.clone());
+            assert!(matches!(reply, Reply::Refused(_)), "{request:?}");
+        }
+    }
+}
+
+#[test]
+fn owners_stay_and_can_be_changed() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    let mut expected: Vec<_> = (0..MAX_OWNERS)
+        .map(|number| owner(&format!("PC {number}"), Rights::ALL))
+        .collect();
+    for owner in &expected {
+        add(&mut node, owner);
+    }
+    assert_eq!(
+        add(&mut node, &owner("one more", Rights::ALL)),
+        Reply::Refused(Refusal::TooManyOwners)
+    );
+    expected[1].rights = Rights::default();
+    add(&mut node, &expected[1]);
+    assert_eq!(owners(&mut board.restart()).1, expected);
+}
+
+#[test]
+fn an_owner_needs_a_real_key_and_a_name() {
+    let mut node = Fake::new().restart();
+    let good = owner("PC", Rights::ALL);
+    let everybody = Owner {
+        key: PublicKey([0; 32]),
+        ..good.clone()
+    };
+    let nameless = Owner {
+        name: name("a\nb"),
+        ..good
+    };
+    assert_eq!(add(&mut node, &everybody), Reply::Refused(Refusal::Key));
+    assert_eq!(add(&mut node, &nameless), Reply::Refused(Refusal::Name));
+    assert_eq!(owners(&mut node).1, []);
+}
+
+#[test]
+fn a_device_makes_its_key_once_and_only_with_random_numbers() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    node.make_identity(|_| false);
+    assert_eq!(owners(&mut node).0, None);
+    board.0.borrow_mut().power = Some(100);
+    node.make_identity(random);
+    assert_eq!(owners(&mut node).0, None);
+    let mut node = board.restart();
+    node.make_identity(random);
+    let key = owners(&mut node).0;
+    assert!(key.is_some());
+    node.make_identity(random);
+    let mut node = board.restart();
+    node.make_identity(random);
+    assert_eq!(owners(&mut node).0, key);
+}
+
+#[test]
+fn a_name_stays() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    assert_eq!(
+        ask(&mut node, Request::Rename(name("Kitchen"))),
+        Reply::Renamed
+    );
+    assert_eq!(
+        ask(&mut node, Request::Rename(name(" "))),
+        Reply::Refused(Refusal::Name)
+    );
+    let Reply::About(about) = ask(&mut board.restart(), Request::About) else {
+        panic!();
+    };
+    assert_eq!(about.name, "Kitchen");
+}
+
+#[test]
+fn forgetting_leaves_nothing() {
+    let board = Fake::new();
+    let mut node = at_home(&board);
+    node.make_identity(random);
+    let private = *node.identity().unwrap().private();
+    let before = owners(&mut node).0;
+    describe(&mut node, &[output("light", 3, false, true)]);
+    ask(&mut node, Request::Rename(name("Kitchen")));
+    let owner = owner("Study", Rights::ALL);
+    add(&mut node, &owner);
+    assert_eq!(ask(&mut node, Request::Forget), Reply::Forgotten);
+    let secrets = [
+        &private[..],
+        &owner.key.0,
+        b"secret",
+        b"Kitchen",
+        b"Study",
+        b"light",
+    ];
+    for slot in &board.0.borrow().slots {
+        for secret in secrets {
+            assert!(!slot.windows(secret.len()).any(|part| part == secret));
+        }
+    }
+    assert_eq!(board.pin(3), None);
+    for mut node in [node, board.restart()] {
+        assert_eq!(kept(&mut node), Kept::Nothing);
+        assert_eq!(owners(&mut node), (None, vec![]));
+        assert_eq!((target(&node), functions(&mut node).len()), (None, 0));
+    }
+    let mut node = board.restart();
+    node.make_identity(random);
+    assert_ne!(owners(&mut node).0, before);
 }

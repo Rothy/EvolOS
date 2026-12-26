@@ -67,9 +67,10 @@ async fn stay(
     while radio.is_connected() {
         if let Some(config) = stack.config_v4() {
             last_address = Instant::now();
+            let address = config.address.address().into();
+            let addresses = [address].into_iter().collect();
             let signal = radio.rssi().unwrap_or(0).clamp(-128, 0) as i8;
-            node.borrow_mut()
-                .network_connected(config.address.address().octets(), signal);
+            node.borrow_mut().network_connected(&addresses, signal);
             select(Timer::after(MEASURE), radio.wait_for_disconnect_async()).await;
         } else if last_address.elapsed() > ADDRESS {
             return NetworkProblem::NoAddress;

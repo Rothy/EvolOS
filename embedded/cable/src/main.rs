@@ -1,6 +1,9 @@
-//! Talks to a device with EvolOS Embedded over USB.
+//! Talks to a device with EvolOS Embedded over USB, and over the network
+//! once it is paired.
 
 mod hidden;
+mod known;
+mod remote;
 
 use std::{
     io::{ErrorKind, Read, Write},
@@ -9,15 +12,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-use evolos_cable::{about, description, listed, network, refusal, task};
+use evolos_cable::{about, description, key, listed, network, owners, refusal, rights, task};
 use evolos_device::{
-    Access, Change, Functions, Name, Password, Reply, Request, VERSION,
-    frame::{self, MAX_FRAME, Receiver},
+    Access, Change, Functions, Link, Name, NetworkStatus, Owner, Password, PublicKey, Reply,
+    Request, Rights, VERSION,
+    frame::{self, Frame, MAX_FRAME, Receiver},
 };
+use remote::Remote;
 use serialport::{SerialPort, SerialPortType};
 
 const HELP: &str = "\
-cable [--port PORT] COMMAND
+cable [--port PORT | --device NAME] COMMAND
 
   ports               list the connected chips
   about               chip, version, free memory and the last start
@@ -28,25 +33,33 @@ cable [--port PORT] COMMAND
   watch NAME          show every change until you press Ctrl+C
   wifi                how the device is connected
   wifi join NETWORK   try another network, and keep it if it works
-  wifi leave          forget the network and its password";
+  wifi leave          forget the network and its password
+  name NAME           give the device a name
+  owners              the key of the device, and who may use it
+
+Only over the cable:
+
+  pair NAME           name the device and make this PC an owner, so that
+                      --device NAME reaches it over the network
+  owners add NAME KEY RIGHTS
+                      add an owner, for example with observe,control
+  owners remove KEY   remove an owner
+  forget              forget everything, for example before selling it";
 
 /// The USB interface that is part of the chips of Espressif.
 const ESPRESSIF: (u16, u16) = (0x303A, 0x1001);
 const ANSWER: Duration = Duration::from_secs(2);
+/// A new device makes its key in the first moments.
+const KEY: Duration = Duration::from_secs(5);
 /// Longer than a device tries another network.
 const JOIN: Duration = Duration::from_secs(120);
 
 fn main() -> ExitCode {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
-    let port = arguments
-        .iter()
-        .position(|argument| argument == "--port")
-        .and_then(|index| {
-            arguments.remove(index);
-            (index < arguments.len()).then(|| arguments.remove(index))
-        });
+    let port = option(&mut arguments, "--port");
+    let device = option(&mut arguments, "--device");
     let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
-    match run(port, &arguments) {
+    match run(port, device, &arguments) {
         Ok(text) => {
             println!("{text}");
             ExitCode::SUCCESS
@@ -58,7 +71,17 @@ fn main() -> ExitCode {
     }
 }
 
-fn run(port: Option<String>, arguments: &[&str]) -> Result<String, String> {
+fn option(arguments: &mut Vec<String>, name: &str) -> Option<String> {
+    let index = arguments.iter().position(|argument| argument == name)?;
+    arguments.remove(index);
+    (index < arguments.len()).then(|| arguments.remove(index))
+}
+
+fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Result<String, String> {
+    let open = || match &device {
+        Some(name) => Remote::open(name).map(|remote| Device::new(Way::Network(remote))),
+        None => Cable::open(port).map(|cable| Device::new(Way::Cable(cable.into()))),
+    };
     let request = match arguments {
         ["ports"] => return Ok(ports()?.join("\n")),
         ["about"] => Request::About,
@@ -74,21 +97,31 @@ fn run(port: Option<String>, arguments: &[&str]) -> Result<String, String> {
         ["wifi"] => Request::Network,
         ["wifi", "leave"] => Request::Leave,
         ["wifi", "join", name] => Request::Join(access(name)?),
+        ["name", name] => Request::Rename(named(name)?),
+        ["pair", name] => return open()?.pair(&named(name)?),
+        ["owners"] => Request::Owners,
+        ["owners", "add", name, text, words] => Request::AddOwner(Owner {
+            key: key(text)?,
+            name: named(name)?,
+            rights: rights(words)?,
+        }),
+        ["owners", "remove", text] => Request::RemoveOwner(key(text)?),
+        ["forget"] => Request::Forget,
         ["read" | "watch", name] => Request::Read { name: named(name)? },
         _ => return Err(HELP.into()),
     };
-    let mut cable = Cable::open(port)?;
+    let mut device = open()?;
     if arguments[0] == "watch" {
-        return cable.watch(&request);
+        return device.watch(&request);
     }
-    let mut reply = cable.ask(&request)?;
+    let mut reply = device.ask(&request)?;
     let end = Instant::now() + JOIN;
     while let Reply::Network(status) = &reply
         && matches!(status.change, Change::Trying(_))
         && Instant::now() < end
     {
         sleep(Duration::from_millis(500));
-        reply = cable.ask(&Request::Network)?;
+        reply = device.ask(&Request::Network)?;
     }
     if let (Request::Join(_), Reply::Network(status)) = (&request, &reply)
         && matches!(status.change, Change::Failed(..))
@@ -100,7 +133,7 @@ fn run(port: Option<String>, arguments: &[&str]) -> Result<String, String> {
 
 fn named(name: &str) -> Result<Name, String> {
     name.try_into()
-        .map_err(|_| format!("No function has a name as long as \"{name}\"."))
+        .map_err(|_| format!("A name has at most 24 bytes, so \"{name}\" is too long."))
 }
 
 /// Asks for the password, so that it is neither on the screen nor in the
@@ -145,6 +178,11 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
             _ => state(*on).into(),
         },
         Reply::Network(status) => network(status),
+        Reply::Renamed => "Saved.".into(),
+        Reply::Owners { key, owners: list } => owners(key.as_ref(), list),
+        Reply::Forgotten => {
+            "The device forgot its owners, network, name, description and key.".into()
+        }
         Reply::Refused(why) => return Err(refusal(why, sent)),
     })
 }
@@ -169,10 +207,19 @@ fn ports() -> Result<Vec<String>, String> {
     }
 }
 
+enum Way {
+    Cable(Box<Cable>),
+    Network(Remote),
+}
+
+struct Device {
+    way: Way,
+    number: u16,
+}
+
 struct Cable {
     port: Box<dyn SerialPort>,
     receiver: Receiver,
-    number: u16,
 }
 
 impl Cable {
@@ -193,14 +240,12 @@ impl Cable {
         Ok(Self {
             port,
             receiver: Receiver::new(),
-            number: 0,
         })
     }
 
-    fn ask(&mut self, request: &Request) -> Result<Reply, String> {
-        self.number = self.number.wrapping_add(1);
+    fn ask(&mut self, number: u16, request: &Request) -> Result<Option<Frame<Reply>>, String> {
         let mut buffer = [0; MAX_FRAME];
-        let data = frame::write(self.number, request, &mut buffer).ok_or("This is too long.")?;
+        let data = frame::write(number, request, &mut buffer).ok_or("This is too long.")?;
         self.port
             .write_all(data)
             .map_err(|error| error.to_string())?;
@@ -214,19 +259,31 @@ impl Cable {
             };
             for &byte in &data[..count] {
                 match self.receiver.push::<Reply>(byte) {
-                    Some(frame) if frame.number == self.number => {
-                        return frame.content.ok_or_else(|| {
-                            format!(
-                                "The device speaks version {}, not {VERSION}.",
-                                frame.version
-                            )
-                        });
-                    }
+                    Some(frame) if frame.number == number => return Ok(Some(frame)),
                     _ => {}
                 }
             }
         }
-        Err("The device does not answer. Is EvolOS Embedded installed on it?".into())
+        Ok(None)
+    }
+}
+
+impl Device {
+    fn new(way: Way) -> Self {
+        Self { way, number: 0 }
+    }
+
+    fn ask(&mut self, request: &Request) -> Result<Reply, String> {
+        self.number = self.number.wrapping_add(1);
+        let frame = match &mut self.way {
+            Way::Cable(cable) => cable.ask(self.number, request),
+            Way::Network(remote) => remote.ask(self.number, request),
+        }?
+        .ok_or("The device does not answer. Is EvolOS Embedded installed on it?")?;
+        let version = frame.version;
+        frame
+            .content
+            .ok_or_else(|| format!("The device speaks version {version}, not {VERSION}."))
     }
 
     fn watch(&mut self, request: &Request) -> Result<String, String> {
@@ -239,5 +296,41 @@ impl Cable {
             }
             sleep(Duration::from_millis(20));
         }
+    }
+
+    fn pair(&mut self, name: &Name) -> Result<String, String> {
+        if let Way::Network(_) = self.way {
+            return Err("Pairing needs the cable.".into());
+        }
+        let me = Owner {
+            key: PublicKey(*known::identity()?.public()),
+            name: named("Development PC")?,
+            rights: Rights::ALL,
+        };
+        for request in [Request::Rename(name.clone()), Request::AddOwner(me)] {
+            answer(&request, &self.ask(&request)?)?;
+        }
+        let end = Instant::now() + KEY;
+        let key = loop {
+            match self.ask(&Request::Owners)? {
+                Reply::Owners { key: Some(key), .. } => break key,
+                _ if Instant::now() > end => return Err("The device has no key yet.".into()),
+                _ => sleep(Duration::from_millis(200)),
+            }
+        };
+        let addresses = match self.ask(&Request::Network)? {
+            Reply::Network(NetworkStatus {
+                link: Link::Connected { addresses, .. },
+                ..
+            }) => addresses.to_vec(),
+            _ => Vec::new(),
+        };
+        let note = if addresses.is_empty() {
+            "\nIt has no Wi-Fi yet. Join one and pair again, so that this PC knows its address."
+        } else {
+            ""
+        };
+        known::keep(name, &known::Device { key, addresses })?;
+        Ok(format!("Paired with \"{name}\".{note}"))
     }
 }

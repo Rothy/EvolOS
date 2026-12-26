@@ -1,6 +1,9 @@
-//! One message on its way: version, number, content and checksum, encoded with
-//! COBS so that a zero byte appears only at the borders. Whatever else is on
-//! the same cable, such as the messages of a starting chip, is dropped.
+//! One message on its way: version, number and content.
+//!
+//! Over a cable, a checksum follows, and COBS encodes all of it so that a zero
+//! byte appears only at the borders. Whatever else is on the same cable, such
+//! as the messages of a starting chip, is dropped. An encrypted connection
+//! does this itself, so there [`pack`] and [`unpack`] are enough.
 
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -11,6 +14,8 @@ const SUM: usize = 4;
 
 /// The longest message before encoding. A full description needs less.
 const MAX_PLAIN: usize = 600;
+/// The longest message without the parts for the cable.
+pub const MAX_PACKED: usize = MAX_PLAIN - SUM;
 /// The longest frame, with a zero byte at both ends.
 pub const MAX_FRAME: usize = cobs::max_encoding_length(MAX_PLAIN) + 2;
 
@@ -23,19 +28,44 @@ pub struct Frame<T> {
     pub content: Option<T>,
 }
 
-/// Returns the bytes to send. `None` means that the message is too long.
-pub fn write<'a, T: Serialize>(
+/// Returns the bytes for an encrypted connection. `None` means that the message
+/// is too long.
+pub fn pack<'a>(
     number: u16,
-    content: &T,
+    content: &impl Serialize,
+    buffer: &'a mut [u8; MAX_PACKED],
+) -> Option<&'a [u8]> {
+    buffer[0] = VERSION;
+    buffer[1..HEAD].copy_from_slice(&number.to_le_bytes());
+    let used = postcard::to_slice(content, &mut buffer[HEAD..]).ok()?.len();
+    Some(&buffer[..HEAD + used])
+}
+
+pub fn unpack<T: DeserializeOwned>(packed: &[u8]) -> Option<Frame<T>> {
+    let (&[version, low, high], content) = packed.split_first_chunk::<HEAD>()?;
+    let content = match postcard::take_from_bytes(content) {
+        Ok((content, [])) if version == VERSION => Some(content),
+        _ => None,
+    };
+    Some(Frame {
+        version,
+        number: u16::from_le_bytes([low, high]),
+        content,
+    })
+}
+
+/// Returns the bytes for a cable. `None` means that the message is too long.
+pub fn write<'a>(
+    number: u16,
+    content: &impl Serialize,
     buffer: &'a mut [u8; MAX_FRAME],
 ) -> Option<&'a [u8]> {
+    let mut packed = [0; MAX_PACKED];
+    let packed = pack(number, content, &mut packed)?;
     let mut plain = [0; MAX_PLAIN];
-    plain[0] = VERSION;
-    plain[1..HEAD].copy_from_slice(&number.to_le_bytes());
-    let used = postcard::to_slice(content, &mut plain[HEAD..MAX_PLAIN - SUM]).ok()?;
-    let end = HEAD + used.len();
-    let sum = checksum(&plain[..end]);
-    plain[end..end + SUM].copy_from_slice(&sum.to_le_bytes());
+    let end = packed.len();
+    plain[..end].copy_from_slice(packed);
+    plain[end..end + SUM].copy_from_slice(&checksum(packed).to_le_bytes());
     let encoded = cobs::encode(&plain[..end + SUM], &mut buffer[1..]);
     buffer[0] = 0;
     buffer[encoded + 1] = 0;
@@ -90,16 +120,7 @@ fn read<T: DeserializeOwned>(encoded: &mut [u8]) -> Option<Frame<T>> {
     if checksum(checked).to_le_bytes() != *sum {
         return None;
     }
-    let (&[version, low, high], content) = checked.split_first_chunk::<HEAD>()?;
-    let content = match postcard::take_from_bytes(content) {
-        Ok((content, [])) if version == VERSION => Some(content),
-        _ => None,
-    };
-    Some(Frame {
-        version,
-        number: u16::from_le_bytes([low, high]),
-        content,
-    })
+    unpack(checked)
 }
 
 /// What a device says to a request that it cannot read.
@@ -206,6 +227,20 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_packed_message_is_read_only_as_a_whole() {
+        let mut buffer = [0; MAX_PACKED];
+        let packed = pack(7, &largest(), &mut buffer).unwrap();
+        let frame = unpack::<Request>(packed).unwrap();
+        assert_eq!((frame.number, frame.content), (7, Some(largest())));
+        for length in 0..packed.len() {
+            let frame = unpack::<Request>(&packed[..length]);
+            assert!(frame.is_none_or(|frame| frame.content.is_none()));
+        }
+        let longer = [packed, &[0]].concat();
+        assert_eq!(unpack::<Request>(&longer).unwrap().content, None);
     }
 
     #[test]

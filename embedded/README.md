@@ -2,7 +2,7 @@
 
 A small firmware of our own for microcontrollers. What is connected to a device is data, so the same firmware switches a lamp here and reads a door there. Why it is built this way: [ADR 0025](../docs/adr/0025-evolos-embedded.md).
 
-**Today:** It runs on the ESP32-C3. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network, but over the network it only answers a ping. There is no update over the network and no connection to EvolOS yet.
+**Today:** It runs on the ESP32-C3. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. There is no update over the network and no connection to EvolOS yet.
 
 | Folder | Content |
 |---|---|
@@ -10,6 +10,7 @@ A small firmware of our own for microcontrollers. What is connected to a device 
 | [`esp32c3/`](esp32c3) | Pins, memory and start of this chip. Another chip gets a folder next to it |
 | [`cable/`](cable) | The tool for the development PC |
 | [`../sdk/device/`](../sdk/device) | The messages between both |
+| [`../sdk/secure/`](../sdk/secure) | The encrypted connection, for both sides |
 
 ## Try it
 
@@ -49,6 +50,22 @@ The network belongs to the device and never to the firmware, so it can be change
 
 Still open: an address in the new network does not mean that EvolOS reaches the device there. Before the network can be changed from far away, the device has to go back unless EvolOS confirms it.
 
+## Pairing
+
+A device answers over the network only to its owners. The cable makes you one:
+
+```text
+pair Kitchen
+--device Kitchen switch light on
+```
+
+- `pair` names the device and exchanges the public keys. The PC keeps its private key and the address of the device in the folder `evolos-cable` of your user settings. If the address changes, pair again.
+- `owners` shows the key of the device and who may use it. `owners add` gives somebody else access, with only the rights you choose: `observe`, `control` or `develop`.
+- `forget` makes the device forget everything, also its own key. Do this before you give it away.
+- **Whoever holds the device and a cable can take it over** and read what it has stored.
+
+How it works and what its limits are: [ADR 0026](../docs/adr/0026-pairing.md).
+
 ## What you can rely on
 
 - After every start, also after a crash, each output goes to the state its description calls `safe`. Between the reset and that moment, a pin is open. If this matters, for example for a motor, add a resistor that holds it.
@@ -57,12 +74,10 @@ Still open: an address in the new network does not mean that EvolOS reaches the 
 - A description is used only as a whole. If one part is wrong or saving fails, nothing changes. A power cut while saving leaves the old one.
 - The state in an answer is measured at the pin.
 
-Whoever holds the cable may do everything. Rights come with [pairing](../docs/adr/0026-pairing.md), which is decided but not built yet, before a device can be reached over a network.
-
 ## Tested boards
 
 | Board | Chip | Tested | Result |
 |---|---|---|---|
-| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. Not tried: a network without a password, and days of running with Wi-Fi |
+| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. On one of them, pairing, switching over the network, refusing what an owner may not do, and restarting while paired. Recorded and changed messages had no effect, and many wrong connections at once did not stop it, but [kept its owner out](../docs/adr/0026-pairing.md#consequences) meanwhile. Not tried: a network without a password, and days of running with Wi-Fi |
 
 The checks need no board. They cannot show whether a real one works, so please report yours.

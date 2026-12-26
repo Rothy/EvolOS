@@ -9,21 +9,30 @@ A device with [EvolOS Embedded](0025-evolos-embedded.md) can join a Wi-Fi networ
 
 Most devices have no screen and no keyboard. All of them have USB, and the first installation uses it anyway.
 
-Nothing of this decision exists yet.
+The device and the [tool for the cable](../../embedded/cable) can do this. EvolOS itself cannot yet.
 
 ## Decision
 
 **The cable pairs.** The device is connected to the PC with EvolOS, and EvolOS asks whether it should belong to it. If the person agrees, both exchange their public keys over the cable, and EvolOS gives the device a name and its Wi-Fi. After that the cable is no longer needed. Whoever holds the cable owns the device, as with most routers. The same network never gives access.
 
-**A key is the identity.** EvolOS and each device make their own key pair once. The private key never leaves the place where it was made. A new address, network or name changes nothing.
+**A key is the identity.** EvolOS and each device make their own key pair once, and a device makes a new one after it forgot everything. The private key never leaves the place where it was made. A new address, network or name changes nothing.
 
 **Noise protects the connection.** The pattern is `Noise_IK_25519_ChaChaPoly_BLAKE2s`: EvolOS knows the key of the device beforehand, and the device learns from the first message who asks and compares it with its list. We use the library [`snow`](https://github.com/mcginty/snow) and invent no cryptography. Inside are the [messages](../../sdk/device/src/lib.rs) that already travel over the cable.
 
 **Replaying a recorded first message must have no effect.** With this pattern it can be repeated by a stranger, so it never contains a request. Requests come only after the answer of the device.
 
-**A device can have several owners,** at most four, each with its own rights: observe, control and develop. Only the cable or an owner with the right to do so adds one.
+**A device can have several owners,** at most four, each with its own rights: observe, control and develop. Only the cable adds or removes one. A device checks the rights itself, for every request:
 
-**Removing works from both sides.** EvolOS forgets the key of a lost device, and then refuses it. Over the cable, a device forgets all owners, its description and its Wi-Fi, for example before it is sold.
+| Right | What it allows |
+|---|---|
+| None needed | Ask what the device is and what is connected |
+| Observe | Read inputs, outputs and the network |
+| Control | Switch outputs |
+| Develop | Change the description, the name and the network, list the owners |
+
+**Removing works from both sides.** EvolOS forgets the key of a lost device, and then refuses it. Over the cable, a device forgets all owners, its description, its name, its Wi-Fi and its own key, for example before it is sold. It needs a new key because whoever had it before could have read the old one.
+
+**The connection uses TCP** on port 48630, which [nobody has registered](https://www.iana.org/assignments/service-names-port-numbers/). Each message follows its length in two bytes. The code for both sides is one library, [`sdk/secure`](../../sdk/secure), so EvolOS and a device cannot differ. A device has room for two connections at a time. It ends one without a request after 5 seconds, and later after 30 seconds of silence.
 
 ## Until EvolOS can do it itself
 
@@ -38,7 +47,8 @@ On an ESP32-C3 with the settings of our firmware, on 2026-12-26:
 | Connecting, the part of the device | 0.31 s |
 | Encrypting or decrypting a short message | 0.1 ms |
 | Memory for one connection | about 0.5 KB, besides buffers |
-| Firmware | 74 KB larger, 510 of 1984 KB |
+| Firmware | 525 of 2032 KB, all of pairing included |
+| From the PC over Wi-Fi: connect, ask and get the answer | 0.4 s |
 
 ## Alternatives
 
@@ -55,6 +65,8 @@ On an ESP32-C3 with the settings of our firmware, on 2026-12-26:
 - EvolOS needs secure random numbers for its key and for each connection. Some old PCs offer none, see [issue 1](https://github.com/Rothy/EvolOS/issues/1). They cannot pair until this is solved.
 - Random numbers on the device can only be trusted while its radio is on, says the [manufacturer's library](https://docs.espressif.com/projects/rust/esp-hal/latest/). So it makes its key only then.
 - `snow` was [audited once](https://github.com/trailofbits/publications/blob/bf5f47b1b4a53560e36b81655142329751230883/reviews/2024-03-agilebits-snow-securityreview.pdf), in 2024. An independent look at our use of it is still needed.
+
+- **Somebody in the same network can keep the owners out for as long as they try,** by taking both places again and again. They cannot switch or read anything, and the cable and the device itself go on working.
 
 ## Open
 

@@ -1,8 +1,8 @@
 //! What a device says, in words for people.
 
 use evolos_device::{
-    About, Change, Functions, Kept, Link, NetworkProblem, NetworkStatus, Problem, Refusal, Start,
-    Task,
+    About, Change, Functions, Kept, Link, NetworkProblem, NetworkStatus, Problem, Refusal, Right,
+    Start, Task,
 };
 
 pub fn about(about: &About) -> String {
@@ -20,8 +20,13 @@ pub fn about(about: &About) -> String {
         Kept::Description => "saved",
         Kept::Damaged => "damaged or not possible with this firmware, no pin is used",
     };
+    let name = if about.name.is_empty() {
+        "none yet"
+    } else {
+        &about.name
+    };
     format!(
-        "Chip: {}\nFirmware: {}\nId: {}\nRunning for: {} s\nFree memory: {} KB\n\
+        "Name: {name}\nChip: {}\nFirmware: {}\nId: {}\nRunning for: {} s\nFree memory: {} KB\n\
          Last start: {start}\nDescription: {description}",
         about.chip,
         about.firmware,
@@ -38,10 +43,12 @@ pub fn network(status: &NetworkStatus) -> String {
         Link::Connecting(Some(problem)) => format!("trying again, {}", why(*problem)),
         Link::Connected {
             name,
-            address: [a, b, c, d],
+            addresses,
             signal,
         } => {
-            format!("connected to \"{name}\" as {a}.{b}.{c}.{d}, signal {signal} dBm")
+            let addresses: Vec<_> = addresses.iter().map(ToString::to_string).collect();
+            let addresses = addresses.join(" and ");
+            format!("connected to \"{name}\" as {addresses}, signal {signal} dBm")
         }
     };
     let change = match &status.change {
@@ -90,6 +97,20 @@ pub fn refusal(refusal: &Refusal, sent: Option<&Functions>) -> String {
         Refusal::Access => {
             "A network needs a name, and a password of 8 to 63 characters or none.".into()
         }
+        Refusal::Name => {
+            "A name needs letters or digits, with spaces, - and _ between them.".into()
+        }
+        Refusal::NotAllowed(right) => format!(
+            "This PC may not do this. It needs the right to {}.",
+            match right {
+                Right::Observe => "observe",
+                Right::Control => "control",
+                Right::Develop => "develop",
+            }
+        ),
+        Refusal::OnlyCable => "This is only possible over the cable.".into(),
+        Refusal::Key => "This key cannot belong to anybody.".into(),
+        Refusal::TooManyOwners => "The device has four owners already.".into(),
         Refusal::NotSaved => "The device could not save this. Nothing was changed.".into(),
         Refusal::Description { index, problem } => {
             let function = sent.and_then(|sent| sent.get(usize::from(*index)));

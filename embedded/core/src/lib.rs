@@ -10,12 +10,14 @@ mod tests;
 pub use kept::{MAX_KEPT, SLOTS};
 
 use evolos_device::{
-    About, Access, Caution, Function, Functions, Kept, Kind, Name, NetworkProblem, Problem, Pull,
-    Refusal, Reply, Request, Start, Task,
+    About, Access, Addresses, Caution, Function, Functions, Kept, Kind, Name, NetworkProblem,
+    Owner, Owners, Problem, PublicKey, Pull, Refusal, Reply, Request, Right, Rights, Start, Task,
     frame::{Frame, refusal},
 };
+use evolos_secure::{Identity, Key, Random};
 use kept::Place;
 use network::Network;
+use serde::{Serialize, de::DeserializeOwned};
 
 /// Whether a function may use a pin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,17 +55,30 @@ pub trait Board {
     fn save(&mut self, slot: usize, data: &[u8; MAX_KEPT]) -> bool;
 }
 
+/// Who sent a request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asker {
+    /// Whoever holds the cable may do everything.
+    Cable,
+    /// Over a connection that proved this key.
+    Owner(PublicKey),
+}
+
 pub struct Node<B> {
     board: B,
     functions: Functions,
     kept: Kept,
     network: Network,
+    name: Name,
+    identity: Option<Identity>,
+    owners: Owners,
 }
 
 impl<B: Board> Node<B> {
     /// Brings all outputs to their safe state first.
     pub fn start(mut board: B) -> Self {
-        let (functions, kept) = match kept::load(&mut board, Place::Description) {
+        let (functions, kept) = match kept::load::<Functions>(&mut board, Place::Description) {
+            Ok(Some(functions)) if functions.is_empty() => (functions, Kept::Nothing),
             // Another firmware can have other rules for the same pins.
             Ok(Some(functions)) if check(&board, &functions).is_ok() => {
                 (functions, Kept::Description)
@@ -74,20 +89,30 @@ impl<B: Board> Node<B> {
         // Without a readable one, the device waits for a cable.
         let network = kept::load::<Option<Access>>(&mut board, Place::Network);
         let network = Network::new(network.ok().flatten().flatten());
+        let name = kept::load(&mut board, Place::Name).ok().flatten();
+        let key = kept::load::<Option<Key>>(&mut board, Place::Key);
+        // If the list is damaged, nobody is an owner.
+        let owners = kept::load(&mut board, Place::Owners).ok().flatten();
         let mut node = Self {
             board,
             functions,
             kept,
             network,
+            name: name.unwrap_or_default(),
+            identity: key.ok().flatten().flatten().map(Identity::from_private),
+            owners: owners.unwrap_or_default(),
         };
         node.apply();
         node
     }
 
-    pub fn answer(&mut self, request: &Frame<Request>) -> Reply {
+    pub fn answer(&mut self, asker: Asker, request: &Frame<Request>) -> Reply {
         let Some(content) = &request.content else {
             return refusal(request);
         };
+        if let Err(refusal) = self.allowed(asker, content) {
+            return Reply::Refused(refusal);
+        }
         let result = match content {
             Request::About => Ok(Reply::About(self.about())),
             Request::Functions => Ok(Reply::Functions(self.functions.clone())),
@@ -100,8 +125,62 @@ impl<B: Board> Node<B> {
             }
             Request::Join(_) => Err(Refusal::Access),
             Request::Leave => self.leave(),
+            Request::Rename(name) => self.rename(name),
+            Request::Owners => Ok(self.listed()),
+            Request::AddOwner(owner) => self.add_owner(owner),
+            Request::RemoveOwner(key) => self.remove_owner(key),
+            Request::Forget => self.forget(),
         };
         result.unwrap_or_else(Reply::Refused)
+    }
+
+    fn allowed(&self, asker: Asker, request: &Request) -> Result<(), Refusal> {
+        let Asker::Owner(key) = asker else {
+            return Ok(());
+        };
+        let needed = match request {
+            Request::About | Request::Functions => None,
+            Request::Read { .. } | Request::Network => Some(Right::Observe),
+            Request::Switch { .. } => Some(Right::Control),
+            Request::Describe(_)
+            | Request::Join(_)
+            | Request::Leave
+            | Request::Rename(_)
+            | Request::Owners => Some(Right::Develop),
+            Request::AddOwner(_) | Request::RemoveOwner(_) | Request::Forget => {
+                return Err(Refusal::OnlyCable);
+            }
+        };
+        // Somebody can be removed while still connected.
+        let Some(rights) = self.rights(&key) else {
+            return Err(Refusal::NotAllowed(needed.unwrap_or(Right::Observe)));
+        };
+        match needed {
+            Some(right) if !rights.has(right) => Err(Refusal::NotAllowed(right)),
+            _ => Ok(()),
+        }
+    }
+
+    /// `None` for everybody who is no owner.
+    pub fn rights(&self, key: &PublicKey) -> Option<Rights> {
+        let owner = self.owners.iter().find(|owner| owner.key == *key)?;
+        Some(owner.rights)
+    }
+
+    /// `None` until [`Node::make_identity`] worked.
+    pub fn identity(&self) -> Option<&Identity> {
+        self.identity.as_ref()
+    }
+
+    /// Makes the key of the device if it has none. Without secure random numbers
+    /// nothing happens, so ask again later.
+    pub fn make_identity(&mut self, random: Random) {
+        if self.identity.is_none()
+            && let Ok(identity) = Identity::new(random)
+            && kept::save_only(&mut self.board, Place::Key, &Some(*identity.private()))
+        {
+            self.identity = Some(identity);
+        }
     }
 
     /// The network to connect to, and a number that changes with it.
@@ -109,9 +188,9 @@ impl<B: Board> Node<B> {
         (self.network.turn(), self.network.target().cloned())
     }
 
-    pub fn network_connected(&mut self, address: [u8; 4], signal: i8) {
+    pub fn network_connected(&mut self, addresses: &Addresses, signal: i8) {
         let board = &mut self.board;
-        self.network.connected(address, signal, |access| {
+        self.network.connected(addresses, signal, |access| {
             kept::save(board, Place::Network, &Some(access.clone()))
         });
     }
@@ -121,20 +200,90 @@ impl<B: Board> Node<B> {
     }
 
     fn leave(&mut self) -> Result<Reply, Refusal> {
-        // Twice, so that the password is in neither of the two slots any more.
-        let nothing: Option<Access> = None;
-        for _ in 0..2 {
-            if !kept::save(&mut self.board, Place::Network, &nothing) {
-                return Err(Refusal::NotSaved);
-            }
-        }
+        self.keep_only(Place::Network, &None::<Access>)?;
         self.network.leave();
         Ok(Reply::Network(self.network.status()))
+    }
+
+    fn rename(&mut self, name: &Name) -> Result<Reply, Refusal> {
+        if !is_name(name) {
+            return Err(Refusal::Name);
+        }
+        self.keep_only(Place::Name, name)?;
+        self.name = name.clone();
+        Ok(Reply::Renamed)
+    }
+
+    fn listed(&self) -> Reply {
+        Reply::Owners {
+            key: self
+                .identity()
+                .map(|identity| PublicKey(*identity.public())),
+            owners: self.owners.clone(),
+        }
+    }
+
+    fn add_owner(&mut self, new: &Owner) -> Result<Reply, Refusal> {
+        if !is_name(&new.name) {
+            return Err(Refusal::Name);
+        }
+        if !evolos_secure::is_usable(&new.key.0) {
+            return Err(Refusal::Key);
+        }
+        let mut owners = self.owners.clone();
+        match owners.iter_mut().find(|owner| owner.key == new.key) {
+            Some(owner) => *owner = new.clone(),
+            None => owners
+                .push(new.clone())
+                .map_err(|_| Refusal::TooManyOwners)?,
+        }
+        self.keep_owners(owners)
+    }
+
+    fn remove_owner(&mut self, key: &PublicKey) -> Result<Reply, Refusal> {
+        let mut owners = self.owners.clone();
+        owners.retain(|owner| owner.key != *key);
+        self.keep_owners(owners)
+    }
+
+    fn keep_owners(&mut self, owners: Owners) -> Result<Reply, Refusal> {
+        self.keep_only(Place::Owners, &owners)?;
+        self.owners = owners;
+        Ok(self.listed())
+    }
+
+    /// The owners go first: if the power is cut in between, nobody has access to
+    /// what is left.
+    fn forget(&mut self) -> Result<Reply, Refusal> {
+        self.keep_owners(Owners::new())?;
+        // Whoever had the device before could have read its key.
+        self.keep_only(Place::Key, &None::<Key>)?;
+        self.identity = None;
+        self.leave()?;
+        self.keep_only(Place::Name, &Name::new())?;
+        self.name = Name::new();
+        self.keep_only(Place::Description, &Functions::new())?;
+        self.describe(&Functions::new())?;
+        self.kept = Kept::Nothing;
+        Ok(Reply::Forgotten)
+    }
+
+    fn keep_only<T: Serialize + DeserializeOwned>(
+        &mut self,
+        place: Place,
+        content: &T,
+    ) -> Result<(), Refusal> {
+        if kept::save_only(&mut self.board, place, content) {
+            Ok(())
+        } else {
+            Err(Refusal::NotSaved)
+        }
     }
 
     fn about(&self) -> About {
         let facts = self.board.facts();
         About {
+            name: self.name.clone(),
             chip: facts.chip.try_into().unwrap_or_default(),
             firmware: facts.firmware.try_into().unwrap_or_default(),
             id: facts.id,

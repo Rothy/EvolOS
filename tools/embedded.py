@@ -28,7 +28,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("chip", choices=CHIPS)
     parser.add_argument("--port", help="such as COM5, needed if several devices are connected")
-    parser.add_argument("--forget", action="store_true", help="also delete the description on the device")
+    parser.add_argument("--forget", action="store_true", help="the device also forgets everything it was told, and its key")
     options = parser.parse_args()
 
     espflash = find_espflash()

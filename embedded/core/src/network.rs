@@ -2,7 +2,7 @@
 //! kept when the device got an address there, and otherwise the old one stays.
 //! So a wrong password sent from far away locks nobody out.
 
-use evolos_device::{Access, Change, Link, NetworkProblem, NetworkStatus};
+use evolos_device::{Access, Addresses, Change, Link, NetworkProblem, NetworkStatus};
 
 /// A single failure can be bad luck.
 const ATTEMPTS: u8 = 3;
@@ -67,7 +67,12 @@ impl Network {
     }
 
     /// `save` keeps the network for the next start and returns whether it could.
-    pub fn connected(&mut self, address: [u8; 4], signal: i8, save: impl FnOnce(&Access) -> bool) {
+    pub fn connected(
+        &mut self,
+        addresses: &Addresses,
+        signal: i8,
+        save: impl FnOnce(&Access) -> bool,
+    ) {
         if let Some(trial) = self.trial.take() {
             if !save(&trial) {
                 self.give_up(&trial, NetworkProblem::NotSaved);
@@ -79,7 +84,7 @@ impl Network {
         if let Some(kept) = &self.kept {
             self.link = Link::Connected {
                 name: kept.name.clone(),
-                address,
+                addresses: addresses.clone(),
                 signal,
             };
         }

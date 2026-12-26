@@ -1,22 +1,30 @@
 //! What EvolOS and a microcontroller with EvolOS Embedded say to each other.
 //!
 //! The device only answers, it never starts to talk. [`frame`] describes how a
-//! message travels. Nothing here needs a heap, so it fits on small chips.
+//! message travels over a cable or an encrypted connection. Nothing here needs a heap, so it fits on small chips.
 #![cfg_attr(not(test), no_std)]
 
 pub mod frame;
 mod network;
+mod owner;
 
-pub use network::{Access, Change, Link, NetworkName, NetworkProblem, NetworkStatus, Password};
+pub use network::{
+    Access, Addresses, Change, Link, NetworkName, NetworkProblem, NetworkStatus, Password,
+};
+pub use owner::{MAX_OWNERS, Owner, Owners, PublicKey, Right, Rights};
 
 use heapless::{String, Vec};
 use serde::{Deserialize, Serialize};
 
 /// Changes when an old device or an old EvolOS would misunderstand a message.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 
 pub const MAX_NAME: usize = 24;
 pub const MAX_FUNCTIONS: usize = 16;
+
+/// Where a device waits for the connections of its owners, over TCP. Before
+/// each message, its length comes in two bytes, the higher one first.
+pub const PORT: u16 = 48630;
 
 pub type Name = String<MAX_NAME>;
 pub type Functions = Vec<Function, MAX_FUNCTIONS>;
@@ -71,6 +79,16 @@ pub enum Request {
     Join(Access),
     /// Forgets the network.
     Leave,
+    /// Gives the device a name.
+    Rename(Name),
+    /// The key of the device and its owners.
+    Owners,
+    /// Also changes the owner with this key. Only over the cable.
+    AddOwner(Owner),
+    /// Only over the cable.
+    RemoveOwner(PublicKey),
+    /// Forgets everything, also its own key. Only over the cable.
+    Forget,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,10 +103,19 @@ pub enum Reply {
     },
     Refused(Refusal),
     Network(NetworkStatus),
+    Renamed,
+    Owners {
+        /// `None` until the device had secure random numbers to make one.
+        key: Option<PublicKey>,
+        owners: Owners,
+    },
+    Forgotten,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct About {
+    /// Empty until somebody gives it one.
+    pub name: Name,
     pub chip: String<16>,
     pub firmware: String<16>,
     /// From the factory. It tells devices apart, but proves nothing.
@@ -152,10 +179,21 @@ pub enum Refusal {
         index: u8,
         problem: Problem,
     },
-    /// The memory of the device did not take it, and nothing was changed.
+    /// The memory of the device did not take it, and nothing was changed. After
+    /// [`Request::Forget`], a part can be forgotten already.
     NotSaved,
     /// No network has such a name or password.
     Access,
+    /// A name is empty, or has characters that are not allowed, see
+    /// [`Problem::Name`].
+    Name,
+    /// The owner does not have this right.
+    NotAllowed(Right),
+    /// Only whoever holds the cable may do this.
+    OnlyCable,
+    /// This key cannot belong to anybody.
+    Key,
+    TooManyOwners,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

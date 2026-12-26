@@ -868,7 +868,7 @@ def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
     person.wait("the chat", lambda now: not now.shows_setup())
     person.look()
     assert device.visits == 0
-    device.own(own, "observe,control")
+    device.own(own, "observe,control,develop")
     person.wait("a visit", lambda _: device.visits > 0)
 
     # Until a person has seen the functions and gives the right, nothing happens.
@@ -882,10 +882,11 @@ def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
         person.press("tab")
     person.press("ret")
     person.look()
-    for _ in ["All devices", "Tags", "Observe", "Control"]:
+    for _ in ["All devices", "Tags", "parts", LIGHT, "Observe", "Control"]:
         person.press("tab")
     person.press("ret")
     person.look()
+    connect_fan(person, device)
     person.guest.key("esc")
     person.wait("the list", lambda _: True)
     person.look()
@@ -900,6 +901,25 @@ def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
     guest.expect("[devices] measured on", REPLY_TIMEOUT, log)
     assert device.light_is_on()
     person.shut_down()
+
+
+def connect_fan(person: Person, device: FakeDevice) -> None:
+    """Changes the setup of the device on its page."""
+    person.press("tab")
+    person.press("ret")  # Change the setup
+    person.look()
+    for _ in ["Control", "Observe", "Add a connection"]:
+        person.press("shift-tab")
+    person.press("ret")
+    person.look()
+    person.type("fan")
+    for _ in ["Switch", "Contact", "I2C bus", "Pin"]:
+        person.press("tab")
+    person.type("5")
+    assert not device.is_used(5)
+    person.press("ret")
+    person.wait("the fan at its pin", lambda _: device.is_used(5))
+    person.look()
 
 
 # Several parts use the same stick one after another, and it keeps what they write.

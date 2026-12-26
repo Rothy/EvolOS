@@ -5,9 +5,11 @@
 //! a way to a device around the rights. The key of a device tells which one it
 //! is, because names and addresses can change.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
-use evolos_device::{Caution, Function, PublicKey, Refusal, Right, Rights};
+use evolos_device::{
+    Access, Caution, Function, NetworkStatus, Part, PublicKey, Refusal, Right, Rights, Start, Value,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{Saving, Tag};
@@ -137,6 +139,24 @@ pub enum DevicesRequest {
     Look {
         port: u32,
     },
+    /// The page of this device is open, so its details follow and stay fresh.
+    /// `None` when it closes. A new service has to be told again.
+    Watch(Option<PublicKey>),
+    /// Changes something on the device itself.
+    Setup {
+        id: u32,
+        device: PublicKey,
+        setup: DeviceSetup,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceSetup {
+    /// What the device calls itself, for example on its screen.
+    Rename(String),
+    /// Another Wi-Fi. The device goes back if it does not work. The password
+    /// goes only to the device and is not kept.
+    Join(Access),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +196,54 @@ pub enum DevicesEvent {
         id: u32,
         problem: DeviceProblem,
     },
+    /// Only while the page of the device is open. As many
+    /// [`DevicesEvent::Part`] as it says follow.
+    Details {
+        device: PublicKey,
+        details: Box<DeviceDetails>,
+    },
+    Part {
+        device: PublicKey,
+        index: u8,
+        part: PartInfo,
+    },
+    /// What the screen of the device shows, while its page is open. One bit for
+    /// each dot, row by row, the highest bit on the left. It comes in pieces,
+    /// and `start` is the first byte of this one. A width of 0 means that there
+    /// is no picture any more.
+    Picture {
+        device: PublicKey,
+        width: u16,
+        height: u16,
+        start: u16,
+        dots: Vec<u8>,
+    },
+    /// The device has taken the setup.
+    Done {
+        id: u32,
+    },
+}
+
+/// What a device says about itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceDetails {
+    /// Empty if nobody gave it one.
+    pub own_name: String,
+    /// From the factory. It proves nothing.
+    pub id: [u8; 6],
+    pub uptime_seconds: u32,
+    pub free_memory: u32,
+    pub start: Start,
+    /// `None` without the right to observe.
+    pub network: Option<NetworkStatus>,
+    pub parts: u8,
+}
+
+/// Something on the bus of a device, with what it measured last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartInfo {
+    pub part: Part,
+    pub values: Vec<Value>,
 }
 
 /// A serial port over USB. All names come from what is plugged in and prove

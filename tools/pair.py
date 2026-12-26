@@ -47,7 +47,7 @@ def main() -> None:
     parser.add_argument("--port", required=True, help="where the device is connected, such as COM6")
     parser.add_argument("--stick", type=Path, help="the stick of EvolOS, such as F:\\. Without it, the one of run.py --keep")
     parser.add_argument("--owner", default="EvolOS", help="what the device calls this EvolOS")
-    parser.add_argument("--rights", default="observe,control", help="what the device lets this EvolOS do")
+    parser.add_argument("--rights", default="observe,control,develop", help="what the device lets this EvolOS do")
     options = parser.parse_args()
 
     saved = options.stick / "EVOLOS" / "SAVED" if options.stick else KEPT

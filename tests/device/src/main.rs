@@ -15,7 +15,7 @@ use std::{
 
 use evolos_cable::{key, rights};
 use evolos_device::{Function, Kind, Owner, Request};
-use evolos_fake_device::{FakeDevice, Place};
+use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, Place, SCREEN};
 
 const LIGHT: u8 = 8;
 
@@ -28,9 +28,17 @@ fn main() {
             safe: false,
         },
     };
-    let mut device = FakeDevice::new(&[light]);
+    let bus = Function {
+        name: "parts".try_into().expect("a short name"),
+        pin: 6,
+        kind: Kind::Bus { clock: 7 },
+    };
+    let mut device = FakeDevice::new(&[light, bus]);
+    device.board.plug(LIGHT_SENSOR);
+    device.board.plug(SCREEN);
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
     for line in stdin().lock().lines().map_while(Result::ok) {
+        device.node.work();
         let words: Vec<&str> = line.split(' ').collect();
         let answer = match words[..] {
             ["key"] => device.key().to_string(),

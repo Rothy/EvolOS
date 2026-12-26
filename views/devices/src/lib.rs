@@ -8,12 +8,15 @@
 
 extern crate alloc;
 
+mod board;
 mod folders;
+mod setup;
 mod state;
 #[cfg(test)]
 mod tests;
 mod view;
 mod words;
 
+pub use setup::{Choose, Sort};
 pub use state::{Action, Devices, Field, Known, Show};
 pub use words::explain;

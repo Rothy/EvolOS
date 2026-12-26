@@ -57,6 +57,8 @@ fn questions_about_this_computer_find_their_topic() {
         ("How do I set a static IP?", "network"),
         ("How do I pair a device?", "devices"),
         ("Wie kann ich ein Gerät koppeln?", "devices"),
+        ("How do I change a pin of my device?", "device-page"),
+        ("Wie kann ich mein Gerät umbenennen?", "device-page"),
         ("Is my graphics card supported?", "hardware"),
         ("How do I install EvolOS on my hard disk?", "stick"),
         ("Can I remove the USB stick now?", "stick"),

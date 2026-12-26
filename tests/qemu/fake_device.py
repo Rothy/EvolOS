@@ -53,6 +53,9 @@ class FakeDevice(FakeServer):
     def light_is_on(self) -> bool:
         return self._do(f"pin {LIGHT_PIN}") == "high"
 
+    def is_used(self, pin: int) -> bool:
+        return self._do(f"pin {pin}") != "free"
+
     def receive(self, packet: bytes) -> list[bytes]:
         return super().receive(packet) if self.is_on else []
 

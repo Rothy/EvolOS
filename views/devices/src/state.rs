@@ -1,6 +1,6 @@
 //! What the view knows and what a person does in it, without drawing it.
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_actions::{Layout, is_written_in};
 use evolos_device::{Function, Kind, PublicKey, Right};
@@ -11,15 +11,17 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{
-    DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Key, MAX_SAID,
-    MAX_TAG, MAX_TAGS, Said, Tag, add_tag, keys, read_tags, tags_text,
+    DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Key,
+    MAX_TAG, MAX_TAGS, PartInfo, Said, Tag, add_tag, keys, read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
 use crate::{
+    board::{Shown, part_names},
     explain,
     folders::{Label, Word, Words},
-    words::{in_order, kind_name},
+    setup::{Choose, Draft},
+    words::{cautions, in_order, kind_name},
 };
 
 /// Letters in the search.
@@ -35,6 +37,12 @@ pub enum Field {
     About,
     /// Of the open device, or for all in the list.
     Tags,
+    /// Of the open device, or of its open function.
+    Name,
+    Network,
+    Password,
+    Pin,
+    Clock,
 }
 
 /// Which devices the list shows.
@@ -77,12 +85,18 @@ pub enum Action {
     EditTags,
     SaveTags,
     Switch(usize, bool),
-    /// Opens what a person can say about a function, or closes it.
+    /// Opens what is known about a function, and how it is connected.
     Details(usize),
+    /// Opens the dialog for one more function.
+    AddFunction,
+    AskName,
+    AskNetwork,
     Write(Field),
-    Harm(Harm),
-    /// Keeps what is written about the open function.
+    Choose(Choose),
+    /// Keeps what the open dialog says.
     Save,
+    /// Takes the open function away from the device.
+    RemoveFunction,
     Allow(Right, bool),
     /// Takes the functions that the device has now.
     Accept,
@@ -90,6 +104,19 @@ pub enum Action {
     Remove,
     Agree,
     Cancel,
+}
+
+impl Action {
+    /// What the same switch does once it is in its other position.
+    pub(crate) fn turned(self) -> Option<Action> {
+        Some(match self {
+            Action::Switch(place, on) => Action::Switch(place, !on),
+            Action::Allow(right, on) => Action::Allow(right, !on),
+            Action::Choose(Choose::ActiveLow(on)) => Action::Choose(Choose::ActiveLow(!on)),
+            Action::Choose(Choose::Safe(on)) => Action::Choose(Choose::Safe(!on)),
+            _ => return None,
+        })
+    }
 }
 
 /// Asked on a card above everything else.
@@ -101,6 +128,10 @@ pub(crate) enum Question {
     MoreTags,
     Switch(usize, bool),
     Remove,
+    Name,
+    Network,
+    /// One of the device, or a new one.
+    Function(Option<usize>),
 }
 
 pub(crate) struct Device {
@@ -110,6 +141,13 @@ pub(crate) struct Device {
     pub changed: Option<Vec<Function>>,
     /// Why the last wish did not work.
     pub problem: Option<String>,
+    /// Only while its page is open.
+    pub details: Option<Box<DeviceDetails>>,
+    pub parts: Vec<PartInfo>,
+    /// The parts that arrived since the last details, until all are there.
+    coming: Vec<PartInfo>,
+    pub picture: Option<Shown>,
+    coming_picture: Option<Shown>,
     pub labels: Vec<Label>,
 }
 
@@ -140,9 +178,12 @@ pub struct Devices {
     pub(crate) edits_tags: bool,
     /// What is wrong with the written tags.
     pub(crate) tags_problem: String,
-    /// The function with its details.
-    pub(crate) details: Option<usize>,
-    pub(crate) about: Editor,
+    pub(crate) draft: Draft,
+    /// What a person said about a function that the device does not have yet.
+    pub(crate) say_after: Option<(u32, DevicesRequest)>,
+    is_shown: bool,
+    /// The device that the service was told to watch.
+    watched: Option<PublicKey>,
     pub(crate) question: Option<Question>,
     pub(crate) now: Duration,
     /// Wishes of this view that have no answer yet.
@@ -177,8 +218,10 @@ impl Default for Devices {
             tags: Editor::new(MAX_TAGS_TEXT),
             edits_tags: false,
             tags_problem: String::new(),
-            details: None,
-            about: Editor::new(MAX_SAID),
+            draft: Draft::default(),
+            say_after: None,
+            is_shown: false,
+            watched: None,
             question: None,
             now: Duration::ZERO,
             waiting: Vec::new(),
@@ -210,9 +253,9 @@ impl Devices {
     pub fn lost(&mut self) {
         self.all.clear();
         self.waiting.clear();
+        self.say_after = None;
         self.edits_tags = false;
-        self.question = None;
-        self.details = None;
+        self.close_dialog();
     }
 
     pub fn is_empty(&self) -> bool {
@@ -243,7 +286,11 @@ impl Devices {
     /// Returns whether the event answers a wish of this view.
     pub fn event(&mut self, event: DevicesEvent) -> bool {
         match event {
-            DevicesEvent::Folders(groups) => self.show_folders(&groups),
+            DevicesEvent::Folders(groups) => {
+                // A new service begins with this, and watches nothing yet.
+                self.watched = None;
+                self.show_folders(&groups);
+            }
             DevicesEvent::Device(info) => self.show(info),
             DevicesEvent::Function {
                 device,
@@ -269,10 +316,60 @@ impl Devices {
             }
             // The view does not show it yet.
             DevicesEvent::Plugged(_) | DevicesEvent::Unplugged(_) => {}
-            DevicesEvent::State { id, .. } | DevicesEvent::Described { id, .. } => {
+            DevicesEvent::Details { device, details } => {
+                if let Some(device) = self.find(device) {
+                    device.coming.clear();
+                    if details.parts == 0 {
+                        device.parts.clear();
+                    }
+                    device.details = Some(details);
+                }
+            }
+            DevicesEvent::Part {
+                device,
+                index,
+                part,
+            } => {
+                if let Some(device) = self.find(device)
+                    && device.coming.len() == usize::from(index)
+                {
+                    device.coming.push(part);
+                    let all = device.details.as_ref().map(|details| details.parts);
+                    if all.map(usize::from) == Some(device.coming.len()) {
+                        device.parts = core::mem::take(&mut device.coming);
+                    }
+                }
+            }
+            DevicesEvent::Picture {
+                device,
+                width,
+                height,
+                start,
+                dots,
+            } => {
+                if let Some(device) = self.find(device) {
+                    device.draw(width, height, start.into(), &dots);
+                }
+            }
+            DevicesEvent::State { id, .. } | DevicesEvent::Done { id } => {
                 return self.answered(id, None);
             }
+            DevicesEvent::Described {
+                id,
+                cautions: known,
+            } => {
+                let say = self.say_after.take_if(|(one, _)| *one == id);
+                self.effects.extend(say.map(|(_, say)| say));
+                let device = self.waiting.iter().find(|(one, _)| *one == id);
+                let device = device.map(|&(_, key)| key);
+                let is_own = self.answered(id, None);
+                if let Some(device) = device.and_then(|key| self.find(key)) {
+                    device.problem = cautions(&known);
+                }
+                return is_own;
+            }
             DevicesEvent::Failed { id, problem } => {
+                self.say_after.take_if(|(one, _)| *one == id);
                 return self.answered(id, Some(explain(&problem)));
             }
         }
@@ -287,11 +384,24 @@ impl Devices {
             functions: Vec::new(),
             changed: None,
             problem: None,
+            details: None,
+            parts: Vec::new(),
+            coming: Vec::new(),
+            picture: None,
+            coming_picture: None,
         };
         match self.find(key) {
             Some(old) => {
-                let problem = old.problem.take();
-                *old = Device { problem, ..device };
+                let old = core::mem::replace(old, device);
+                if let Some(device) = self.find(key) {
+                    device.problem = old.problem;
+                    device.parts = old.parts;
+                    device.coming = old.coming;
+                    // What it said about itself is old once it is away.
+                    if device.info.is_connected {
+                        (device.details, device.picture) = (old.details, old.picture);
+                    }
+                }
             }
             None => self.all.push(device),
         }
@@ -302,6 +412,14 @@ impl Devices {
             return false;
         };
         let (_, key) = self.waiting.remove(place);
+        if self.draft.saving.take_if(|one| *one == id).is_some() {
+            match problem {
+                // What was written stays, to correct it.
+                Some(problem) => self.draft.problem = problem,
+                None => self.close_dialog(),
+            }
+            return true;
+        }
         if let Some(device) = self.find(key) {
             device.problem = problem;
         }
@@ -319,8 +437,7 @@ impl Devices {
 
     fn select(&mut self, key: Option<PublicKey>) {
         self.selected = key;
-        self.details = None;
-        self.question = None;
+        self.close_dialog();
         self.edits_tags = false;
         self.scroll = Scroll::default();
     }
@@ -364,6 +481,27 @@ impl Device {
         }
     }
 
+    /// The picture changes only when all of it is there.
+    fn draw(&mut self, width: u16, height: u16, start: usize, dots: &[u8]) {
+        if start == 0 {
+            self.coming_picture = Some(Shown {
+                width,
+                height,
+                dots: Vec::new(),
+            });
+        }
+        let Some(coming) = &mut self.coming_picture else {
+            return;
+        };
+        if coming.dots.len() == start {
+            coming.dots.extend(dots);
+        }
+        if coming.dots.len() >= coming.size() {
+            let is_there = coming.size() > 0;
+            self.picture = self.coming_picture.take().filter(|_| is_there);
+        }
+    }
+
     /// Whether the word is in anything that a person knows about it.
     fn has(&self, word: &str) -> bool {
         let info = &self.info;
@@ -380,6 +518,7 @@ impl Device {
             .into_iter()
             .chain([kind_name(info.kind)])
             .chain(functions)
+            .chain(part_names(self))
             .chain(tags.flatten());
         all.any(|text| text.to_lowercase().contains(word))
     }
@@ -387,7 +526,16 @@ impl Device {
 
 /// What a person does. The program around it carries out what these return.
 impl Devices {
+    /// Whether a person sees this view now.
+    pub fn set_shown(&mut self, is_shown: bool) {
+        self.is_shown = is_shown;
+    }
+
     pub fn take_effects(&mut self) -> Vec<DevicesRequest> {
+        let watched = self.selected.filter(|_| self.is_shown);
+        if core::mem::replace(&mut self.watched, watched) != watched {
+            self.effects.push(DevicesRequest::Watch(watched));
+        }
         core::mem::take(&mut self.effects)
     }
 
@@ -450,11 +598,17 @@ impl Devices {
             }
             Action::Agree if self.question == Some(Question::MoreTags) => return self.add_tags(),
             Action::Cancel => {
-                self.question = None;
+                self.close_dialog();
                 self.edits_tags = false;
-                self.focus = None;
                 return;
             }
+            Action::AskName => return self.ask_name(),
+            Action::AskNetwork => return self.ask_network(),
+            Action::Details(place) => return self.ask_function(Some(place)),
+            Action::AddFunction => return self.ask_function(None),
+            Action::Choose(choice) => return self.draft.choose(choice),
+            Action::Save => return self.save(),
+            Action::RemoveFunction => return self.remove_function(),
             _ => {}
         }
         let Some(device) = self.current() else {
@@ -475,6 +629,13 @@ impl Devices {
             | Action::AskTags
             | Action::Tag(_)
             | Action::AskMore
+            | Action::AskName
+            | Action::AskNetwork
+            | Action::Details(_)
+            | Action::AddFunction
+            | Action::Choose(_)
+            | Action::Save
+            | Action::RemoveFunction
             | Action::Cancel => {}
             Action::EditTags => {
                 let text = tags_text(&device.info.tags);
@@ -498,19 +659,6 @@ impl Devices {
                     None => {}
                 }
             }
-            Action::Details(place) => {
-                let about = device
-                    .functions
-                    .get(place)
-                    .map(|one| one.said.about.clone());
-                self.details = about.is_some().then_some(place);
-                self.about.set(&about.unwrap_or_default());
-            }
-            Action::Harm(harm) => self.say(Some(harm)),
-            Action::Save => {
-                self.say(None);
-                self.details = None;
-            }
             Action::Allow(right, on) => {
                 let mut rights = device.info.rights;
                 match right {
@@ -523,7 +671,6 @@ impl Devices {
             }
             Action::Accept => {
                 if let Some(functions) = device.changed.clone() {
-                    self.details = None;
                     self.effects.push(DevicesRequest::Accept {
                         device: key,
                         functions,
@@ -583,7 +730,7 @@ impl Devices {
         self.focus = None;
     }
 
-    fn ask(&mut self, question: Question) {
+    pub(crate) fn ask(&mut self, question: Question) {
         self.question = Some(question);
         self.dialog = Scroll::default();
         self.focus = Some(Action::Cancel);
@@ -599,10 +746,9 @@ impl Devices {
             return;
         };
         let function = function.function.name.as_str().into();
-        self.next = self.next.wrapping_add(1).max(Self::FIRST);
-        self.waiting.push((self.next, key));
+        let id = self.wait_for(key);
         self.effects.push(DevicesRequest::Switch {
-            id: self.next,
+            id,
             device: key,
             function,
             on,
@@ -610,22 +756,11 @@ impl Devices {
         });
     }
 
-    fn say(&mut self, harm: Option<Harm>) {
-        let about = self.about.text().trim().into();
-        let function = self.details.zip(self.current());
-        let function = function.and_then(|(place, device)| {
-            let function = device.functions.get(place)?;
-            Some((device.info.key, function))
-        });
-        if let Some((device, info)) = function {
-            let harm = harm.unwrap_or(info.said.harm);
-            let function = info.function.name.as_str().into();
-            self.effects.push(DevicesRequest::Say {
-                device,
-                function,
-                said: Said { about, harm },
-            });
-        }
+    /// The number for a wish to this device.
+    pub(crate) fn wait_for(&mut self, device: PublicKey) -> u32 {
+        self.next = self.next.wrapping_add(1).max(Self::FIRST);
+        self.waiting.push((self.next, device));
+        self.next
     }
 
     pub fn wheel(&mut self, steps: i32) {
@@ -691,7 +826,7 @@ impl Devices {
                     }
                     Field::Tags if self.question.is_some() => Some(Action::Agree),
                     Field::Tags => Some(Action::SaveTags),
-                    Field::About => Some(Action::Save),
+                    _ => Some(Action::Save),
                 };
             }
             keys::LEFT | keys::RIGHT if !writes => self.move_focus(key.usage == keys::RIGHT),
@@ -709,7 +844,12 @@ impl Devices {
     fn editor(&mut self, field: Field) -> &mut Editor {
         match field {
             Field::Search => &mut self.search,
-            Field::About => &mut self.about,
+            Field::About => &mut self.draft.about,
+            Field::Name => &mut self.draft.name,
+            Field::Network => &mut self.draft.network,
+            Field::Password => &mut self.draft.password,
+            Field::Pin => &mut self.draft.pin,
+            Field::Clock => &mut self.draft.clock,
             Field::Tags => &mut self.tags,
         }
     }

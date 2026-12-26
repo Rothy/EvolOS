@@ -7,15 +7,19 @@ use std::{
     time::{Duration, Instant},
 };
 
-use evolos_device::{Function, Kind, PublicKey, Pull, Rights};
+use evolos_device::{
+    Addresses, Change, Function, Kind, Link, NetworkStatus, Part, PublicKey, Pull, Reply, Request,
+    Rights, Start, Value,
+};
 use evolos_devices_view::{Action, Devices, Show};
 use evolos_elements::{
     font::Fonts,
     paint::{Picture, Rect},
 };
+use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, SCREEN};
 use evolos_protocol::{
-    DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest, FunctionInfo, Harm,
-    Offers, Said, read_tags,
+    DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest,
+    FunctionInfo, Harm, Offers, PartInfo, Said, read_tags,
 };
 
 const NOW: Duration = Duration::from_secs(4000);
@@ -115,10 +119,18 @@ fn home() -> Devices {
             "under the bench",
             Harm::Possible,
         ),
+        function(
+            "climate",
+            6,
+            Kind::Bus { clock: 7 },
+            None,
+            "",
+            Harm::Unknown,
+        ),
     ];
     device(
         &mut view,
-        info(1, "Workshop", Some(4), true, control),
+        info(1, "Workshop", Some(4), true, Rights::ALL),
         workshop,
     );
     let observe = Rights {
@@ -209,6 +221,82 @@ fn fill(view: &mut Devices, count: u16) {
     }
 }
 
+/// What a device says about itself while its page is open.
+fn equip(view: &mut Devices) {
+    let device = PublicKey([1; 32]);
+    let part = |name: &str, address, certain, works, values: &[(&str, &str, i32)]| PartInfo {
+        part: Part {
+            address,
+            name: name.try_into().expect("a name"),
+            certain,
+            works,
+        },
+        values: values
+            .iter()
+            .map(|&(what, unit, thousandths)| Value {
+                what: what.try_into().expect("a name"),
+                unit: unit.try_into().expect("a unit"),
+                thousandths,
+            })
+            .collect(),
+    };
+    let climate = [("temperature", "°C", 21_430), ("humidity", "%", 48_200)];
+    let parts = [
+        part("HTS221", 0x5F, true, true, &climate),
+        part("BH1750", 0x23, false, true, &[("light", "lx", 312_000)]),
+        part("MAG3110", 0x0E, true, false, &[]),
+        part("SSD1306", 0x3C, false, true, &[]),
+    ];
+    view.event(DevicesEvent::Details {
+        device,
+        details: Box::new(DeviceDetails {
+            own_name: "Tester".into(),
+            id: [0x02, 0, 0, 0, 0, 1],
+            uptime_seconds: 3 * 86_400,
+            free_memory: 143_000,
+            start: Start::Power,
+            network: Some(NetworkStatus {
+                kept: None,
+                link: Link::Connected {
+                    name: "Workshop".try_into().expect("a name"),
+                    addresses: Addresses::new(),
+                    signal: -58,
+                },
+                change: Change::None,
+            }),
+            parts: parts.len() as u8,
+        }),
+    });
+    // The code of the device draws what its screen shows.
+    let mut screen = FakeDevice::new(&[Function {
+        name: "climate".try_into().expect("a name"),
+        pin: 6,
+        kind: Kind::Bus { clock: 7 },
+    }]);
+    screen.board.plug(LIGHT_SENSOR);
+    screen.board.plug(SCREEN);
+    (0..3).for_each(|_| screen.node.work());
+    for start in [0, 512] {
+        let Reply::Picture(part) = screen.over_cable(Request::Picture { start }) else {
+            panic!("no picture");
+        };
+        view.event(DevicesEvent::Picture {
+            device,
+            width: part.width,
+            height: part.height,
+            start,
+            dots: part.dots.to_vec(),
+        });
+    }
+    for (index, part) in parts.into_iter().enumerate() {
+        view.event(DevicesEvent::Part {
+            device,
+            index: index as u8,
+            part,
+        });
+    }
+}
+
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
     std::fs::create_dir_all(&folder).expect("the folder");
@@ -242,8 +330,16 @@ fn main() {
     sorted.act(Action::AskMore);
     save(&mut sorted, &folder, "15-tag-many", usual);
     view.act(Action::Open(PublicKey([1; 32])));
-    save(&mut view, &folder, "5-embedded", (1366, 1100));
+    equip(&mut view);
+    save(&mut view, &folder, "5-embedded", (1366, 1200));
+    save(&mut view, &folder, "5-embedded-small", (640, 1900));
     view.act(Action::Details(0));
+    save(&mut view, &folder, "16-connection", usual);
+    view.act(Action::AskNetwork);
+    save(&mut view, &folder, "17-network", usual);
+    view.act(Action::AskName);
+    save(&mut view, &folder, "18-name", usual);
+    view.act(Action::Cancel);
     view.act(Action::Switch(2, true));
     save(&mut view, &folder, "6-question", usual);
     view.act(Action::Agree);

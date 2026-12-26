@@ -305,6 +305,7 @@ impl App {
             self.shelf.displaced();
         }
         effects.extend(of_setup.into_iter().map(Effect::Setup));
+        self.devices.set_shown(self.view == View::Devices);
         let of_devices = self.devices.take_effects();
         effects.extend(of_devices.into_iter().map(Effect::Devices));
         effects

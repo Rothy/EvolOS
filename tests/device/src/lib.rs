@@ -20,19 +20,33 @@ struct World {
 }
 
 #[derive(Clone)]
-pub struct FakeBoard(Rc<RefCell<World>>, EmptyBus);
+pub struct FakeBoard(Rc<RefCell<World>>, FakeBus);
 
-/// Two wires with nothing at their end.
-#[derive(Clone)]
-pub struct EmptyBus;
+/// Two wires with the parts that a test plugs in: [`LIGHT_SENSOR`], [`SCREEN`]
+/// or something that answers without a driver.
+#[derive(Clone, Default)]
+pub struct FakeBus(Rc<RefCell<Vec<u8>>>);
 
-impl ErrorType for EmptyBus {
+pub const LIGHT_SENSOR: u8 = 0x23;
+pub const SCREEN: u8 = 0x3C;
+
+impl ErrorType for FakeBus {
     type Error = ErrorKind;
 }
 
-impl I2c for EmptyBus {
-    fn transaction(&mut self, _: u8, _: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
-        Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address))
+impl I2c for FakeBus {
+    fn transaction(&mut self, address: u8, steps: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
+        if !self.0.borrow().contains(&address) {
+            return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address));
+        }
+        for step in steps {
+            if let Operation::Read(data) = step {
+                // 120 counts of light.
+                data.fill(0);
+                data.last_mut().into_iter().for_each(|last| *last = 120);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -45,7 +59,7 @@ impl Default for FakeBoard {
                 forced: BTreeMap::new(),
                 has_bus: false,
             })),
-            EmptyBus,
+            FakeBus::default(),
         )
     }
 }
@@ -56,19 +70,24 @@ impl FakeBoard {
         self.0.borrow_mut().forced.insert(pin, high);
     }
 
+    /// Puts a part on the bus. The device notices it with [`Node::work`].
+    pub fn plug(&self, address: u8) {
+        self.1.0.borrow_mut().push(address);
+    }
+
     pub fn pin(&self, pin: u8) -> Option<bool> {
         self.0.borrow().pins.get(&pin).copied()
     }
 }
 
 impl Board for FakeBoard {
-    type Bus = EmptyBus;
+    type Bus = FakeBus;
 
     fn connect(&mut self, wires: Option<Wires>) {
         self.0.borrow_mut().has_bus = wires.is_some();
     }
 
-    fn bus(&mut self) -> Option<&mut EmptyBus> {
+    fn bus(&mut self) -> Option<&mut FakeBus> {
         self.0.borrow().has_bus.then_some(&mut self.1)
     }
 

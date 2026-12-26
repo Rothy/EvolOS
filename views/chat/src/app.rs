@@ -98,8 +98,13 @@ pub enum Action {
     ShareView(usize),
     /// Takes one of several views into the question, or out of it.
     ChooseOffer(usize),
-    /// Shows every letter that is sent, or hides it.
-    ShowSent,
+    /// Shows what one of several views consists of.
+    ShowOffer(usize),
+    /// Takes a part of a view, or leaves it out.
+    ChoosePart(usize, usize),
+    /// Shows every letter of a part.
+    ShowPart(usize, usize),
+    BackToOffers,
     Share,
 }
 

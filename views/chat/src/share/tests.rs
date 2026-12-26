@@ -96,14 +96,15 @@ fn what_is_shown_is_what_is_sent() {
     build(&mut app, VIEW);
     leave(&mut app);
     assert!(!shows(&mut app, "\"content\""));
-    click(&mut app, Action::ShowSent);
+    click(&mut app, Action::ShowPart(0, 0));
     let expected = shareable(VIEW).unwrap().text;
     for line in expected.lines() {
         assert!(shows(&mut app, line.trim()), "{line}");
     }
     assert!(!shows(&mut app, "\"plan\""));
-    click(&mut app, Action::ShowSent);
+    press(&mut app, keys::ESCAPE);
     assert!(!shows(&mut app, "\"content\""));
+    assert_eq!(app.focus, Some(Action::ShowPart(0, 0)));
     click(&mut app, Action::Share);
     assert_eq!(sent(&mut app), [(1, expected)]);
 }
@@ -115,7 +116,7 @@ fn a_long_view_can_be_read_to_its_end() {
     let long = format!(r#"{{"title":"T","content":[{many}{{"text":"end"}}]}}"#);
     build(&mut app, &long);
     leave(&mut app);
-    click(&mut app, Action::ShowSent);
+    click(&mut app, Action::ShowPart(0, 0));
     assert!(app.sharing.scroll.limit > 0);
     let (chat, top) = (app.scroll.top, app.sharing.scroll.top);
     app.window(WindowEvent::Wheel(-3));
@@ -128,6 +129,8 @@ fn a_long_view_can_be_read_to_its_end() {
         press(&mut app, keys::PAGE_DOWN);
     }
     assert_eq!(app.sharing.scroll.top, app.sharing.scroll.limit);
+    click(&mut app, Action::BackToOffers);
+    assert_eq!(app.sharing.scroll.top, 0);
     assert!(is_shown(&mut app, Action::Share));
 }
 
@@ -462,4 +465,171 @@ fn the_choice_in_the_settings_counts_at_once() {
     app.change(Change::Close);
     app.act(Action::BackToChat);
     assert_eq!(app.question, None);
+}
+
+const PARTS: &str = r##"=== view
+{"title":"Counter","values":{"count":5},"content":[{"button":"More","do":"more()"},{"board":[200,100],"content":[{"element":"dot","with":{"size":"count"},"at":[10,10]}]}]}
+=== element dot
+{"takes":["size"],"size":[20,20],"content":[{"circle":[10,10,"grown(size)"],"fill":"#ff0000"}]}
+=== element lonely
+{"takes":[],"size":[20,20],"content":[{"text":"ada@example.org","at":[0,0]}]}
+=== processes
+// Counts one more.
+function more() { count = count + 1; }
+// Never above ten.
+function grown(size) { return Math.min(size, 10); }
+"##;
+
+/// The places of the parts of `PARTS`.
+fn place(app: &App, name: &str) -> usize {
+    let parts = &app.sharing.offers[0].parts;
+    parts.iter().position(|part| part.name == name).unwrap()
+}
+
+fn chosen(app: &App) -> Vec<&str> {
+    let offer = &app.sharing.offers[0];
+    let sent = offer.sent().into_iter();
+    sent.map(|part| offer.parts[part].name.as_str()).collect()
+}
+
+/// The question about a view in parts.
+fn asked(app: &mut App) {
+    app.setup.consents.set(Part::Ability, Consent::Ask);
+    build(app, PARTS);
+    leave(app);
+    assert_eq!(app.question, Some(Question::Share));
+}
+
+#[test]
+fn a_view_in_parts_takes_along_what_it_needs() {
+    let mut app = connected();
+    asked(&mut app);
+    for text in ["View", "Elements", "Processes", "Counts one more."] {
+        assert!(shows(&mut app, text), "{text}");
+    }
+    assert_eq!(chosen(&app), ["Counter", "dot", "more", "grown"]);
+    let is_dot = |shape: &Shape| {
+        matches!(shape, Shape::Box { color, .. } if color & 0xff_ffff == 0xff_0000)
+            || matches!(shape, Shape::Path { fill: Some(color), .. } if color & 0xff_ffff == 0xff_0000)
+    };
+    let mut shown = app.view().into_iter();
+    assert!(
+        shown.any(|item| is_dot(&item.shape)),
+        "the element has a picture"
+    );
+    let needed = Action::ChoosePart(0, place(&app, "dot"));
+    assert!(!is_shown(&mut app, needed), "the view needs it");
+    let lonely = place(&app, "lonely");
+    click(&mut app, Action::ShowPart(0, lonely));
+    assert!(shows(&mut app, "\"takes\"") && !shows(&mut app, "function"));
+    click(&mut app, Action::BackToOffers);
+
+    click(&mut app, Action::Share);
+    let (_, text) = sent(&mut app).remove(0);
+    let parts = Parts::read(&text).unwrap();
+    assert!(parts.view.contains("Counter") && parts.processes.contains("// Never above ten."));
+    let elements = parts.elements.iter().map(|(name, _)| name.as_str());
+    assert_eq!(elements.collect::<Vec<_>>(), ["dot"]);
+}
+
+#[test]
+fn an_element_goes_alone_with_its_processes() {
+    let mut app = connected();
+    asked(&mut app);
+    let dot = place(&app, "dot");
+    click(&mut app, Action::ChoosePart(0, 0));
+    assert!(!is_shown(&mut app, Action::Share), "nothing is chosen");
+    app.act(Action::Share);
+    assert_eq!(caused(&mut app), []);
+    click(&mut app, Action::ChoosePart(0, dot));
+    assert_eq!(chosen(&app), ["dot", "grown"]);
+    click(&mut app, Action::Share);
+    let (_, text) = sent(&mut app).remove(0);
+    assert!(text.starts_with("=== element dot\n"), "{text}");
+    assert!(text.contains("function grown") && !text.contains("Counter"));
+}
+
+#[test]
+fn never_counts_for_whatever_needs_it() {
+    let mut app = connected();
+    app.setup.consents.set(Part::Logic, Consent::Never);
+    build(&mut app, PARTS);
+    leave(&mut app);
+    assert_eq!(app.question, None, "the view needs processes");
+    click(&mut app, Action::ShareView(1));
+    assert!(shows(
+        &mut app,
+        "It needs processes, and you never share these."
+    ));
+    assert!(shows(&mut app, "You never share processes."));
+    assert_eq!(chosen(&app), [""; 0]);
+    for name in ["Counter", "dot", "more"] {
+        let choose = Action::ChoosePart(0, place(&app, name));
+        assert!(!is_shown(&mut app, choose), "{name}");
+        app.act(choose);
+    }
+    let lonely = place(&app, "lonely");
+    click(&mut app, Action::ChoosePart(0, lonely));
+    assert_eq!(chosen(&app), ["lonely"]);
+
+    for part in [Part::View, Part::Element] {
+        app.setup.consents.set(part, Consent::Never);
+    }
+    app.act(Action::Cancel);
+    app.view();
+    assert_eq!(app.share_button(1), None);
+}
+
+#[test]
+fn a_personal_part_is_marked_and_never_goes_by_itself() {
+    let mut app = connected();
+    for part in [Part::View, Part::Element, Part::Logic, Part::Ability] {
+        app.setup.consents.set(part, Consent::Always);
+    }
+    app.sharing(SharingEvent::State(SignIn::In));
+    build(&mut app, PARTS);
+    leave(&mut app);
+    assert_eq!(app.question, None);
+    let (_, text) = sent(&mut app).remove(0);
+    assert!(!text.contains("ada@example.org"));
+
+    let personal = PARTS.replace("\"More\"", "\"ada@example.org\"");
+    build(&mut app, &personal);
+    leave(&mut app);
+    assert_eq!(app.question, Some(Question::Share));
+    assert!(shows(&mut app, "There may be an address or a phone number"));
+    assert_eq!(sent(&mut app), []);
+}
+
+#[test]
+fn what_is_too_long_together_cannot_be_sent() {
+    let mut app = connected();
+    asked(&mut app);
+    let offer = &mut app.sharing.offers[0];
+    offer.lengthen("dot", MAX_ISSUE);
+    assert!(shows(&mut app, "longer than GitHub takes"));
+    assert!(!is_shown(&mut app, Action::Share));
+    app.act(Action::Share);
+    assert_eq!(caused(&mut app), []);
+}
+
+#[test]
+fn escape_leads_back_step_by_step() {
+    let mut app = connected();
+    app.setup.network = None;
+    for view in [VIEW, PARTS] {
+        build(&mut app, view);
+        leave(&mut app);
+    }
+    app.setup.network = Some(online());
+    app.leave_view();
+    assert!(shows(&mut app, "1 view, 1 element, 2 processes"));
+    click(&mut app, Action::ShowOffer(1));
+    click(&mut app, Action::ShowPart(1, 1));
+    press(&mut app, keys::ESCAPE);
+    assert_eq!(app.focus, Some(Action::ShowPart(1, 1)));
+    press(&mut app, keys::ESCAPE);
+    assert_eq!(app.focus, Some(Action::ShowOffer(1)));
+    press(&mut app, keys::ESCAPE);
+    assert_eq!((app.question, caused(&mut app)), (None, vec![]));
 }

@@ -154,6 +154,9 @@ impl App {
     }
 
     pub(crate) fn escape(&mut self) {
+        if self.question == Some(super::Question::Share) && self.leave_page() {
+            return;
+        }
         if self.question.is_some() {
             self.act(Action::Cancel);
         } else if self.shown.is_some() {

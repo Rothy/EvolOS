@@ -1,86 +1,152 @@
 //! What the questions about sharing look like.
 
-use alloc::{format, string::ToString};
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 use evolos_elements::{
-    flow::{Flow, Scroll},
+    flow::{At, Flow, Scroll},
     font::Face,
     layout::plain,
     paint::Rect,
     scene::{Button, Look},
-    style::{GROUND, HEADING, INSET, MUTED, RADIUS, SMALL, TEXT, TITLE},
+    style::{BUTTON, GROUND, HEADING, INSET, MUTED, RADIUS, SMALL, TEXT, TITLE},
 };
+use evolos_parts::Kind;
 use evolos_protocol::{SIGN_IN_ADDRESS, SignIn};
+use evolos_setup::Consents;
 
+use super::offer::{Offer, Part};
 use crate::{
     app::{Action, App, Question},
+    made::Open,
     view::Scene,
 };
+
+const LIST: i32 = 560;
+const CODE: i32 = 860;
+/// Where the text next to a checkbox begins.
+const BESIDE_MARK: i32 = 32;
+/// A checkbox has room above and below its line of text.
+const CLOSER: i32 = 8;
+const MOST_PICTURE: i32 = 140;
+const LICENSE: &str = "By sharing, you say: I may pass this on and share it under the GPL 3 or \
+                       later, as the Developer Certificate of Origin says \
+                       (developercertificate.org).";
+
+/// What the question about sharing shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Page {
+    /// All views, or the parts if there is only one.
+    #[default]
+    Offers,
+    /// The parts of one of several views.
+    Offer(usize),
+    /// The text of a part.
+    Part(usize, usize),
+}
 
 impl App {
     pub(crate) fn draw_sharing(&mut self, scene: &mut Scene, question: Question) {
         let mut scroll = core::mem::take(&mut self.sharing.scroll);
-        if question == Question::SignIn {
-            self.draw_sign_in(scene, &mut scroll);
-        } else {
-            self.draw_offers(scene, &mut scroll);
+        // The open views draw their elements.
+        let mut open = core::mem::take(&mut self.open);
+        match (question, self.sharing.page) {
+            (Question::SignIn, _) => self.draw_sign_in(scene, &mut scroll),
+            (_, Page::Part(offer, part)) => self.draw_part(scene, &mut scroll, offer, part),
+            (_, page) => self.draw_offers(scene, &mut scroll, page, &mut open),
         }
+        self.open = open;
         self.sharing.scroll = scroll;
     }
 
-    fn draw_offers(&self, scene: &mut Scene, scroll: &mut Scroll) {
+    fn draw_offers(&self, scene: &mut Scene, scroll: &mut Scroll, page: Page, open: &mut [Open]) {
         let offers = &self.sharing.offers;
-        let title = match &offers[..] {
-            [offer] => format!("Share \u{201c}{}\u{201d} with everybody?", offer.title),
-            _ => "Share these views with everybody?".into(),
+        let consents = &self.setup.consents;
+        let one = match (page, &offers[..]) {
+            (Page::Offer(index), _) => offers.get(index).map(|offer| (index, offer)),
+            (_, [offer]) => Some((0, offer)),
+            _ => None,
         };
+        let title = match one {
+            Some((_, offer)) if page == Page::Offers => {
+                format!("Share \u{201c}{}\u{201d} with everybody?", offer.title)
+            }
+            Some((_, offer)) => offer.title.clone(),
+            None => "Share these views with everybody?".into(),
+        };
+        let body = |scene: &mut Scene, at: At| {
+            let mut flow = Flow::new(at);
+            if page == Page::Offers {
+                let text = "We check it, and then every EvolOS can use it.";
+                flow.add(|at| scene.body(at, text));
+            }
+            match one {
+                Some((index, offer)) => {
+                    let open = open.iter_mut().find(|open| open.message == offer.message);
+                    flow.add(|at| draw_parts(scene, at, (index, offer), consents, open));
+                }
+                None => {
+                    for (index, offer) in offers.iter().enumerate() {
+                        flow.add(|at| draw_offer(scene, at, index, offer, consents));
+                    }
+                }
+            }
+            flow.height()
+        };
+        scene.dialog_with_foot(LIST, &title, scroll, body, |scene, at| {
+            if page == Page::Offers {
+                self.draw_answers(scene, at)
+            } else {
+                scene.buttons(at, &[back()])
+            }
+        });
+    }
+
+    fn draw_answers(&self, scene: &mut Scene, at: At) -> i32 {
         let mut sent =
-            "Only the view and your name at GitHub are sent, never your chat.".to_string();
+            "Only what is chosen and your name at GitHub are sent, never your chat.".to_string();
         if self.sharing.sign_in != SignIn::In {
             sent.push_str(" You sign in there with a free account, on your phone.");
         }
-        let license = "By sharing, you say: I may pass this on and share it under the GPL 3 or \
-                       later, as the Developer Certificate of Origin says \
-                       (developercertificate.org).";
-        scene.dialog(&title, scroll, |scene, at| {
-            let mut flow = Flow::new(at);
-            let text = "We check it, and then every EvolOS can use it.";
+        let mut flow = Flow::new(at);
+        flow.add(|at| scene.note(at, &sent));
+        flow.near(|at| scene.note(at, LICENSE));
+        if self.is_too_long() {
+            let text = "That is longer than GitHub takes. Leave something out.";
             flow.add(|at| scene.body(at, text));
-            if offers.len() > 1 {
-                for (index, offer) in offers.iter().enumerate() {
-                    let action = Some(Action::ChooseOffer(index));
-                    flow.add(|at| scene.checkbox(at, &offer.title, offer.is_chosen, action));
-                }
-            }
-            flow.add(|at| scene.note(at, &sent));
-            flow.near(|at| scene.note(at, license));
-            let label = if self.sharing.shows_text {
-                "Hide what is sent"
-            } else {
-                "Show what is sent"
-            };
-            let show = Button::new(Some(Action::ShowSent), label, Look::Quiet);
-            flow.near(|at| scene.buttons(at, &[show]));
-            let chosen = || offers.iter().filter(|offer| offer.is_chosen);
-            if self.sharing.shows_text {
-                for offer in chosen() {
-                    flow.near(|at| {
-                        let width = (at.width - 2 * INSET).max(1);
-                        let page = plain(scene.fonts, &offer.text, SMALL, Face::Mono, width);
-                        let height = page.height + 2 * INSET;
-                        let rect = Rect::new(at.x, at.y, at.width, height);
-                        scene.fill(rect, RADIUS, GROUND);
-                        scene.page(&page, (at.x + INSET, at.y + INSET), MUTED);
-                        height
-                    });
-                }
-            }
-            let share = chosen().next().map(|_| Action::Share);
-            let buttons = [
-                Button::new(share, "Share", Look::Strong),
-                Button::new(Some(Action::Cancel), "Not now", Look::Outlined),
-            ];
-            flow.add(|at| scene.buttons(at, &buttons));
-            flow.height()
+        }
+        let share = self.can_give_away().then_some(Action::Share);
+        let buttons = [
+            Button::new(share, "Share", Look::Strong),
+            Button::new(Some(Action::Cancel), "Not now", Look::Outlined),
+        ];
+        flow.add(|at| scene.buttons(at, &buttons));
+        flow.height()
+    }
+
+    fn draw_part(&self, scene: &mut Scene, scroll: &mut Scroll, offer: usize, part: usize) {
+        let offer = self.sharing.offers.get(offer);
+        let Some(part) = offer.and_then(|offer| offer.parts.get(part)) else {
+            return;
+        };
+        let title = match part.kind {
+            Kind::View => part.name.clone(),
+            Kind::Element => format!("Element {}", part.name),
+            Kind::Process => format!("Process {}", part.name),
+            Kind::Ability => format!("Ability {}", part.name),
+        };
+        let body = |scene: &mut Scene, at: At| {
+            let width = (at.width - 2 * INSET).max(1);
+            let page = plain(scene.fonts, &part.text, SMALL, Face::Mono, width);
+            let height = page.height + 2 * INSET;
+            scene.fill(Rect::new(at.x, at.y, at.width, height), RADIUS, GROUND);
+            scene.page(&page, (at.x + INSET, at.y + INSET), MUTED);
+            height
+        };
+        scene.dialog_with_foot(CODE, &title, scroll, body, |scene, at| {
+            scene.buttons(at, &[back()])
         });
     }
 
@@ -109,5 +175,139 @@ impl App {
             flow.add(|at| scene.buttons(at, &[cancel]));
             flow.height()
         });
+    }
+}
+
+fn back() -> Button<'static, Action> {
+    Button::new(Some(Action::BackToOffers), "Back", Look::Outlined)
+}
+
+/// A checkbox with a button at the right that shows more.
+fn row(
+    scene: &mut Scene,
+    at: At,
+    (label, is_on, choose): (&str, bool, Option<Action>),
+    show: Option<Action>,
+) -> i32 {
+    let show = show.map(|show| Button::new(Some(show), "Show", Look::Quiet));
+    let width = show.as_ref().map_or(0, |show| scene.width_of(show));
+    let left = At::new(at.x, at.y, at.width - width);
+    let height = scene.checkbox(left, label, is_on, choose);
+    if let Some(show) = show {
+        let place = Rect::new(at.x + at.width - width, at.y, width, BUTTON);
+        scene.shortened_button(place, &show);
+    }
+    height
+}
+
+/// One of several views.
+fn draw_offer(scene: &mut Scene, at: At, index: usize, offer: &Offer, consents: &Consents) -> i32 {
+    let sent = offer.sent();
+    let mut flow = Flow::new(at);
+    let can_choose = !sent.is_empty() || offer.blocked(0, consents).is_none();
+    let choose = can_choose.then_some(Action::ChooseOffer(index));
+    let show = Some(Action::ShowOffer(index));
+    flow.add(|at| row(scene, at, (&offer.title, !sent.is_empty(), choose), show));
+    let kinds = [
+        (Kind::View, "view", "views"),
+        (Kind::Element, "element", "elements"),
+        (Kind::Process, "process", "processes"),
+        (Kind::Ability, "ability", "abilities"),
+    ];
+    let counts = kinds.iter().filter_map(|&(kind, one, many)| {
+        let count = sent.iter().filter(|&&part| offer.parts[part].kind == kind);
+        match count.count() {
+            0 => None,
+            1 => Some(format!("1 {one}")),
+            count => Some(format!("{count} {many}")),
+        }
+    });
+    let counts = counts.collect::<Vec<_>>().join(", ");
+    flow.near(|at| draw_about(scene, at, &counts));
+    flow.height()
+}
+
+fn beside(at: At) -> At {
+    At::new(at.x + BESIDE_MARK, at.y, at.width - BESIDE_MARK)
+}
+
+/// Below a checkbox.
+fn draw_about(scene: &mut Scene, at: At, text: &str) -> i32 {
+    let at = At::new(at.x, at.y - CLOSER, at.width);
+    match scene.note(beside(at), text) {
+        0 => 0,
+        height => height - CLOSER,
+    }
+}
+
+fn draw_parts(
+    scene: &mut Scene,
+    at: At,
+    (index, offer): (usize, &Offer),
+    consents: &Consents,
+    mut open: Option<&mut Open>,
+) -> i32 {
+    let sent = offer.sent();
+    let mut flow = Flow::new(at);
+    let is_along = |part: &usize| !offer.is_chosen(*part);
+    if sent.iter().any(is_along) {
+        let text = "Whatever a chosen part needs goes along. It is grey.";
+        flow.add(|at| scene.note(at, text));
+    }
+    let mut last = None;
+    for (place, part) in offer.parts.iter().enumerate() {
+        if last.replace(part.kind) != Some(part.kind) {
+            let heading = match part.kind {
+                Kind::View => "View",
+                Kind::Element => "Elements",
+                Kind::Process => "Processes",
+                Kind::Ability => "Abilities",
+            };
+            flow.add(|at| scene.heading(at, 3, heading));
+        }
+        let is_sent = sent.contains(&place);
+        let blocked = offer.blocked(place, consents);
+        let can_choose = blocked.is_none() && (!is_sent || offer.is_chosen(place));
+        let choose = can_choose.then_some(Action::ChoosePart(index, place));
+        let show = (!part.text.is_empty()).then_some(Action::ShowPart(index, place));
+        flow.near(|at| row(scene, at, (&part.name, is_sent, choose), show));
+        if let Some(kind) = blocked {
+            let text = never(part, kind);
+            flow.near(|at| draw_about(scene, at, &text));
+        }
+        let about = match part.kind {
+            Kind::Ability => "Only its name is sent.",
+            _ => part.about.as_str(),
+        };
+        flow.near(|at| draw_about(scene, at, about));
+        if part.looks_personal {
+            let text = "There may be an address or a phone number in it.";
+            flow.near(|at| draw_about(scene, at, text));
+        }
+        if let (Kind::Element, Some(open)) = (part.kind, &mut open) {
+            flow.near(|at| {
+                let screen = &mut open.screen;
+                let height = screen.draw_element(&part.name, scene, beside(at), MOST_PICTURE);
+                height.unwrap_or(0)
+            });
+        }
+    }
+    flow.height()
+}
+
+/// Why a part cannot be chosen.
+fn never(part: &Part, kind: Kind) -> String {
+    let kinds = match kind {
+        Kind::View => "views",
+        Kind::Element => "elements",
+        Kind::Process => "processes",
+        Kind::Ability => "abilities",
+    };
+    if part.kind == kind {
+        format!("You never share {kinds}. Setup can change that, under Sharing.")
+    } else {
+        format!(
+            "It needs {kinds}, and you never share these. Setup can change that, under Sharing."
+        )
     }
 }

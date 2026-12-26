@@ -46,7 +46,7 @@ impl Ready {
 
 /// A view with its values.
 pub(crate) struct Open {
-    pub(super) message: usize,
+    pub(crate) message: usize,
     is_in_parts: bool,
     pub screen: Screen,
     /// What should change in it.

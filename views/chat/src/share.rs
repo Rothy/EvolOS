@@ -1,5 +1,6 @@
 //! Giving away the views that the model built, if the user wants that.
 
+mod offer;
 mod page;
 #[cfg(test)]
 mod tests;
@@ -10,13 +11,19 @@ use alloc::{
     vec::Vec,
 };
 use evolos_elements::flow::Scroll;
+use evolos_parts::Parts;
 use evolos_protocol::{
     FetchProblem, MAX_SHARING, SharingEvent, SharingProblem, SharingRequest, SignIn, parts,
 };
 use evolos_setup::{Consent, Part};
 use evolos_views::shareable;
+use offer::Offer;
+pub(crate) use page::Page;
 
-use crate::app::{Action, App, Effect, Question, View};
+use crate::{
+    app::{Action, App, Effect, Question, View},
+    made::is_in_parts,
+};
 
 /// How far a view is on its way to everybody.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,22 +42,15 @@ pub(crate) enum Share {
     Failed(SharingProblem),
 }
 
-/// A view in the question.
-struct Offer {
-    message: usize,
-    title: String,
-    /// Exactly what is sent.
-    text: String,
-    is_chosen: bool,
-}
-
 #[derive(Default)]
 pub(crate) struct Sharing {
     /// Its cell runs.
     is_there: bool,
     sign_in: SignIn,
     offers: Vec<Offer>,
-    shows_text: bool,
+    page: Page,
+    /// Where the user was before this page.
+    before: Vec<(Page, Scroll)>,
     pub scroll: Scroll,
     /// Sent so far.
     count: u32,
@@ -139,9 +139,21 @@ impl App {
     }
 
     fn can_share(&self) -> bool {
-        self.sharing.is_there
-            && self.setup.is_online()
-            && self.setup.consents.of(Part::View) != Consent::Never
+        self.sharing.is_there && self.setup.is_online()
+    }
+
+    /// Whether the settings allow any part of this view.
+    fn is_shareable(&self, view: &str) -> bool {
+        let kinds = [Part::View, Part::Element, Part::Logic];
+        let kinds = if is_in_parts(view) {
+            &kinds[..]
+        } else {
+            &kinds[..1]
+        };
+        let consents = &self.setup.consents;
+        kinds
+            .iter()
+            .any(|&kind| consents.of(kind) != Consent::Never)
     }
 
     /// The user goes from a view to the chat, and knows now what it is worth.
@@ -151,7 +163,7 @@ impl App {
             return;
         }
         let is_signed_in = self.sharing.sign_in == SignIn::In;
-        let is_always = self.setup.consents.of(Part::View) == Consent::Always;
+        let consents = self.setup.consents;
         let mut offers = Vec::new();
         for message in 0..self.messages.len() {
             // The rest keeps its flag for the next time.
@@ -161,10 +173,15 @@ impl App {
             if !self.is_new_and_known(message) {
                 continue;
             }
-            match self.offer(message) {
-                Some((offer, false)) if is_always && is_signed_in => self.give_away(offer),
-                Some((offer, _)) => offers.push(offer),
-                None => {}
+            let Some(offer) = self.offer(message) else {
+                continue;
+            };
+            if offer.blocked(0, &consents).is_some() {
+                self.set_share(message, Share::New);
+            } else if is_signed_in && offer.is_always_shared(&consents) && !offer.is_too_long() {
+                self.give_away(&offer);
+            } else {
+                offers.push(offer);
             }
         }
         self.ask_to_share(offers);
@@ -172,29 +189,34 @@ impl App {
 
     pub(crate) fn share_view(&mut self, message: usize) {
         if self.share_button(message).is_some() {
-            let offer = self.offer(message).map(|(offer, _)| offer);
+            let offer = self.offer(message);
             self.ask_to_share(offer.into_iter().collect());
         }
     }
 
-    /// Also tells whether it looks personal. Marks the view, so that nobody
-    /// asks a second time.
-    fn offer(&mut self, message: usize) -> Option<(Offer, bool)> {
+    fn set_share(&mut self, message: usize, share: Share) {
+        let answer = self.messages.get_mut(message);
+        if let Some(view) = answer.and_then(|answer| answer.view.as_mut()) {
+            view.share = Some(share);
+        }
+    }
+
+    /// Marks the view, so that nobody asks a second time.
+    fn offer(&mut self, message: usize) -> Option<Offer> {
         let answer = self.messages.get_mut(message)?;
         let view = answer.view.as_mut()?;
         view.share.as_ref()?;
-        let Some(ready) = shareable(&answer.text) else {
-            view.share = None;
-            return None;
+        let title = view.title("View");
+        let offer = if is_in_parts(&answer.text) {
+            let parts = Parts::read(&answer.text).ok();
+            parts.map(|parts| Offer::in_parts(message, title, &parts))
+        } else {
+            shareable(&answer.text).map(|ready| Offer::whole(message, title, ready))
         };
-        view.share = Some(Share::Asked);
-        let offer = Offer {
-            message,
-            title: view.title("View"),
-            text: ready.text,
-            is_chosen: true,
-        };
-        Some((offer, ready.looks_personal))
+        view.share = offer.as_ref().map(|_| Share::Asked);
+        let mut offer = offer?;
+        offer.allow(&self.setup.consents);
+        Some(offer)
     }
 
     fn ask_to_share(&mut self, offers: Vec<Offer>) {
@@ -202,16 +224,29 @@ impl App {
             return;
         }
         self.sharing.offers = offers;
-        self.sharing.shows_text = false;
+        self.sharing.page = Page::default();
+        self.sharing.before.clear();
         self.sharing.scroll = Scroll::default();
         self.question = Some(Question::Share);
         self.focus = Some(Action::Cancel);
     }
 
+    fn is_too_long(&self) -> bool {
+        self.sharing.offers.iter().any(Offer::is_too_long)
+    }
+
+    fn can_give_away(&self) -> bool {
+        let mut offers = self.sharing.offers.iter();
+        offers.any(|offer| !offer.sent().is_empty()) && !self.is_too_long()
+    }
+
     /// The user agreed to what the question shows.
     pub(crate) fn share(&mut self) {
+        if !self.can_give_away() {
+            return;
+        }
         let offers = core::mem::take(&mut self.sharing.offers);
-        for offer in offers.into_iter().filter(|offer| offer.is_chosen) {
+        for offer in offers.iter().filter(|offer| !offer.sent().is_empty()) {
             self.give_away(offer);
         }
         self.sharing.scroll = Scroll::default();
@@ -220,10 +255,11 @@ impl App {
         self.close_sign_in();
     }
 
-    fn give_away(&mut self, offer: Offer) {
+    fn give_away(&mut self, offer: &Offer) {
         self.sharing.count = self.sharing.count.wrapping_add(1);
         let id = self.sharing.count;
-        let mut rest = parts(&offer.text).peekable();
+        let text = offer.text();
+        let mut rest = parts(&text).peekable();
         while let Some(part) = rest.next() {
             self.effects.push(Effect::Sharing(SharingRequest::View {
                 id,
@@ -231,30 +267,55 @@ impl App {
                 last: rest.peek().is_none(),
             }));
         }
-        if let Some(view) = &mut self.messages[offer.message].view {
-            view.share = Some(Share::Sent(id));
-        }
+        self.set_share(offer.message, Share::Sent(id));
     }
 
     pub(crate) fn choose_offer(&mut self, index: usize) {
         if let Some(offer) = self.sharing.offers.get_mut(index) {
-            offer.is_chosen = !offer.is_chosen;
+            offer.choose_all(&self.setup.consents);
         }
     }
 
-    pub(crate) fn show_sent(&mut self) {
-        self.sharing.shows_text = !self.sharing.shows_text;
+    pub(crate) fn choose_part(&mut self, offer: usize, part: usize) {
+        if let Some(offer) = self.sharing.offers.get_mut(offer) {
+            offer.choose(part, &self.setup.consents);
+        }
+    }
+
+    pub(crate) fn show_page(&mut self, page: Page) {
+        let sharing = &mut self.sharing;
+        let before = core::mem::replace(&mut sharing.page, page);
+        let scroll = core::mem::take(&mut sharing.scroll);
+        sharing.before.push((before, scroll));
+        self.focus = Some(Action::BackToOffers);
+    }
+
+    /// Returns whether there was a page before this one.
+    pub(crate) fn leave_page(&mut self) -> bool {
+        let Some((before, scroll)) = self.sharing.before.pop() else {
+            return false;
+        };
+        let left = core::mem::replace(&mut self.sharing.page, before);
+        self.sharing.scroll = scroll;
+        self.focus = Some(match left {
+            Page::Offers => Action::Cancel,
+            Page::Offer(offer) => Action::ShowOffer(offer),
+            Page::Part(offer, part) => Action::ShowPart(offer, part),
+        });
+        true
     }
 
     /// What the card of a view offers, if it can be shared.
     pub(crate) fn share_button(&self, message: usize) -> Option<(Action, &'static str)> {
-        let view = self.messages.get(message)?.view.as_ref()?;
+        let answer = self.messages.get(message)?;
+        let view = answer.view.as_ref()?;
         let label = match view.share.as_ref()? {
             Share::New | Share::Asked | Share::Stopped(_) => "Share",
             Share::Failed(_) => "Share again",
             Share::Sent(_) | Share::Shared { .. } => return None,
         };
-        let is_possible = self.can_share() && self.sending() < MAX_SHARING;
+        let is_possible =
+            self.can_share() && self.is_shareable(&answer.text) && self.sending() < MAX_SHARING;
         is_possible.then_some((Action::ShareView(message), label))
     }
 }

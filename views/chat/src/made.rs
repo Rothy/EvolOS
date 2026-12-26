@@ -18,6 +18,7 @@ use crate::{
 };
 
 pub(crate) use card::draw_card;
+pub(crate) use draft::is_in_parts;
 pub(crate) use open::Open;
 
 use draft::Draft;

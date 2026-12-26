@@ -27,12 +27,12 @@ fn open(entry: &Path, name: &str) -> Result<Option<Screen>, String> {
         let view = check(&ready.description()).map_err(|refused| refused.model)?;
         return Ok(Some(Screen::new(Made::new(view, NOW, 1))));
     }
-    let said = |problems: Vec<evolos_parts::Problem>| {
+    let said = |problems: Vec<evolos_view_parts::Problem>| {
         let problems = problems.iter().map(ToString::to_string);
         problems.collect::<Vec<_>>().join("; ")
     };
     let (parts, has_view) = files::parts_in(entry)?;
-    let checked = evolos_parts::check(&parts).map_err(said)?;
+    let checked = evolos_view_parts::check(&parts).map_err(said)?;
     if !has_view {
         return Ok(None);
     }

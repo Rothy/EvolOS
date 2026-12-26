@@ -14,8 +14,8 @@ use evolos_elements::{
     paint::faded,
     style::{RAISED_MORE, TEXT},
 };
-use evolos_parts::description::{self, Numbers, Paint, Shape, Thing};
 use evolos_script::Value;
+use evolos_view_parts::description::{self, Numbers, Paint, Shape, Thing};
 
 use super::{
     act::Deed,
@@ -458,7 +458,7 @@ impl Look<'_> {
                 let value = self.calc(calc);
                 match value.as_text().map(str::trim) {
                     Some("") => return None,
-                    Some(name) => match evolos_parts::color(name) {
+                    Some(name) => match evolos_view_parts::color(name) {
                         Some(color) => color,
                         None => {
                             let text = format!("`{name}` is no color. It is {}.", source(calc));

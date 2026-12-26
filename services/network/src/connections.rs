@@ -2,7 +2,11 @@
 
 use crate::sockets::Sockets;
 use alloc::{collections::VecDeque, vec, vec::Vec};
-use core::{net::SocketAddrV4, time::Duration};
+use core::{
+    net::{SocketAddr, SocketAddrV4},
+    time::Duration,
+};
+use evolos_device::PORT as DEVICE_PORT;
 use evolos_protocol::{ConnectionEvent, MAX_TEXT};
 use smoltcp::{iface::Interface, iface::SocketHandle, socket::tcp};
 
@@ -33,6 +37,15 @@ impl Allowed {
 
     pub fn contains(&self, server: SocketAddrV4) -> bool {
         self.0.contains(&server)
+    }
+}
+
+/// Whether a device with EvolOS can be there. An address of IPv6 cannot be
+/// reached yet.
+pub fn place_of_device(to: SocketAddr) -> Option<SocketAddrV4> {
+    match to {
+        SocketAddr::V4(to) if to.ip().is_private() && to.port() == DEVICE_PORT => Some(to),
+        _ => None,
     }
 }
 
@@ -203,6 +216,22 @@ impl Connections {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn devices_are_only_at_home_and_at_their_port() {
+        for (place, is_fine) in [
+            ("192.168.1.40:48630", true),
+            ("10.0.0.7:48630", true),
+            ("192.168.1.40:443", false),
+            ("203.0.113.7:48630", false),
+            ("127.0.0.1:48630", false),
+            ("[fe80::1]:48630", false),
+            ("[::ffff:192.168.1.40]:48630", false),
+        ] {
+            let place = place_of_device(place.parse().unwrap());
+            assert_eq!(place.is_some(), is_fine, "{place:?}");
+        }
+    }
 
     #[test]
     fn only_servers_at_home_can_be_allowed() {

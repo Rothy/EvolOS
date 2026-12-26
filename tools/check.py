@@ -7,8 +7,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from build import CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MODEL, ROOT, find_cargo, host_target  # noqa: E402
+from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
-HOST = ("actions", "cell", "handbook", "protocol", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "parts", "made", "catalog", INTERPRETER, *CELLS)
+HOST = ("actions", "cell", "handbook", "protocol", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "made", "catalog", "device", "devices-view", "secure", "embedded", "parts", "recognize", "cable", "fake-device", INTERPRETER, *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
 SCRIPTS = ("shared_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py")
 
@@ -31,6 +32,12 @@ def main() -> None:
     cargo("fmt", "--all", "--check")
     clippy(KERNEL_TARGET, "--release", *packages(("boot",)))
     clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, "probe")))
+    for chip in CHIPS:
+        if has_compiler(chip):
+            firmware(chip, "clippy", "--no-deps", "--", "-D", "warnings")
+        else:
+            print(f"Without the Rust compiler of the manufacturer, the firmware for the {chip} is not checked.", flush=True)
+    clippy(host, "--bins", *packages(("cable", "fake-device")))
     clippy(host, "--lib", "--tests", "--examples", *packages(HOST))
     cargo("test", "--locked", "--target", host, "--lib", "--test", "*", *packages(HOST))
     vendored = [part for name in VENDORED for part in ("--package", name)]

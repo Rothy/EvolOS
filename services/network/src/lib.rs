@@ -20,9 +20,9 @@ pub use internet::is_known;
 
 use alloc::{string::String, vec, vec::Vec};
 use check::Check;
-use connections::Connections;
+use connections::{Connections, place_of_device};
 use core::{
-    net::{Ipv4Addr, SocketAddrV4},
+    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     time::Duration,
 };
 use evolos_protocol::{
@@ -57,7 +57,13 @@ const CONNECT_LIMIT: Duration = Duration::from_secs(3);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Home,
+    /// Devices with EvolOS, also at home.
+    Devices,
     Internet,
+}
+
+impl Side {
+    pub const ALL: [Side; 3] = [Side::Home, Side::Devices, Side::Internet];
 }
 
 pub struct Network {
@@ -67,6 +73,7 @@ pub struct Network {
     dhcp: SocketHandle,
     check: Check,
     home: Connections,
+    devices: Connections,
     internet: Internet,
     times: Times,
     search: Option<Search>,
@@ -181,6 +188,7 @@ impl Network {
             dhcp,
             check,
             home: Connections::new(RECEIVE, CONNECT_LIMIT),
+            devices: Connections::new(RECEIVE, CONNECT_LIMIT),
             internet: Internet::new(names),
             times: Times::new(names),
             search: None,
@@ -237,8 +245,9 @@ impl Network {
     }
 
     fn apply(&mut self, lease: Option<Lease>, now: Duration) {
-        self.disconnect(Side::Home);
-        self.disconnect(Side::Internet);
+        for side in Side::ALL {
+            self.disconnect(side);
+        }
         self.forget_time();
         self.lease = lease;
         self.interface.update_ip_addrs(|addresses| {
@@ -291,6 +300,18 @@ impl Network {
             .open(id, to, &mut self.interface, &mut self.sockets, now);
     }
 
+    /// Opens a connection to a device with EvolOS.
+    pub fn open_device(&mut self, id: u32, to: SocketAddr, now: Duration) {
+        if self.lease.is_none() {
+            return self.devices.tell(ConnectionEvent::Offline { id });
+        }
+        let Some(to) = place_of_device(to) else {
+            return self.devices.refuse(id);
+        };
+        self.devices
+            .open(id, to, &mut self.interface, &mut self.sockets, now);
+    }
+
     /// Opens an encrypted connection to a server in the internet, if EvolOS
     /// knows it.
     pub fn open_internet(&mut self, id: u32, server: &str, now: Duration) {
@@ -313,6 +334,7 @@ impl Network {
     pub fn send(&mut self, side: Side, id: u32, data: Vec<u8>) {
         let connections = match side {
             Side::Home => &mut self.home,
+            Side::Devices => &mut self.devices,
             Side::Internet => &mut self.internet.connections,
         };
         connections.send(id, data, &mut self.sockets);
@@ -321,6 +343,7 @@ impl Network {
     pub fn close(&mut self, side: Side, id: u32) {
         match side {
             Side::Home => self.home.close(id, &mut self.sockets),
+            Side::Devices => self.devices.close(id, &mut self.sockets),
             Side::Internet => self.internet.close(id, &mut self.sockets),
         }
     }
@@ -332,6 +355,7 @@ impl Network {
                 self.stop_search();
                 self.home.close_all(&mut self.sockets);
             }
+            Side::Devices => self.devices.close_all(&mut self.sockets),
             Side::Internet => self.internet.close_all(&mut self.sockets),
         }
     }
@@ -340,6 +364,7 @@ impl Network {
     pub fn take_events(&mut self, side: Side, most: usize) -> Vec<ConnectionEvent> {
         let connections = match side {
             Side::Home => &mut self.home,
+            Side::Devices => &mut self.devices,
             Side::Internet => &mut self.internet.connections,
         };
         connections.take_events(&mut self.sockets, most)
@@ -429,6 +454,7 @@ impl Network {
             }
         }
         self.home.poll(&mut self.sockets, now);
+        self.devices.poll(&mut self.sockets, now);
         self.internet
             .poll(&mut self.interface, &mut self.sockets, now);
         self.times.poll(&mut self.sockets, now);
@@ -471,6 +497,7 @@ impl Network {
         let is_busy = self.check.is_running()
             || self.search.is_some()
             || self.home.is_connecting()
+            || self.devices.is_connecting()
             || self.internet.is_connecting();
         let limit = if is_busy { BUSY } else { IDLE };
         self.interface
@@ -858,6 +885,33 @@ mod tests {
         }
         let closed = ConnectionEvent::Closed { id: 1 };
         assert!(home.network.take_events(Side::Home, 1000).contains(&closed));
+    }
+
+    #[test]
+    fn devices_have_connections_of_their_own() {
+        let (mut home, _) = connected();
+        let before = home.router.connections;
+        for (id, place) in [(1, "192.168.1.30:11434"), (2, "[fe80::1]:48630")] {
+            let place = place.parse().unwrap();
+            home.network.open_device(id, place, home.now);
+        }
+        // The router is no device and refuses.
+        home.network
+            .open_device(3, "192.168.1.1:48630".parse().unwrap(), home.now);
+        home.seconds(1);
+        let closed = [1, 2, 3].map(|id| ConnectionEvent::Closed { id });
+        assert_eq!(home.network.take_events(Side::Devices, 9), closed);
+        assert_eq!(home.router.connections, before + 1, "only the last one");
+        assert_eq!(home.network.take_events(Side::Home, 9), []);
+
+        home.network.set_cable(false, home.now);
+        home.network.take_events(Side::Devices, 9);
+        let place = "192.168.1.30:48630".parse().unwrap();
+        home.network.open_device(4, place, home.now);
+        assert_eq!(
+            home.network.take_events(Side::Devices, 9),
+            [ConnectionEvent::Offline { id: 4 }]
+        );
     }
 
     #[test]

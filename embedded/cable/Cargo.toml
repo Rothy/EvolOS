@@ -1,0 +1,21 @@
+[package]
+name = "evolos-cable"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Talks to a device with EvolOS Embedded from a development PC"
+
+[[bin]]
+name = "cable"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-recognize = { path = "../recognize" }
+evolos-device = { path = "../../sdk/device" }
+evolos-secure = { path = "../../sdk/secure" }
+serde = { version = "1.0", features = ["derive"] }
+sha2 = { version = "0.11.3", default-features = false }
+serialport = { version = "4.10.1", default-features = false }
+toml = "1.2.3"

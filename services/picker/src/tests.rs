@@ -1404,7 +1404,7 @@ fn other_computers_build_views_in_parts() {
         let question = body(&world.accept(id));
         assert!(question.get("response_format").is_none(), "{name}");
         let expected = [
-            ("system", evolos_parts::INSTRUCTIONS),
+            ("system", evolos_view_parts::INSTRUCTIONS),
             ("user", "It is noon. Split it"),
         ];
         assert_eq!(messages(&question), expected);

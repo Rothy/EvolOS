@@ -1,0 +1,28 @@
+[package]
+name = "evolos-devices"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Knows the paired devices and checks what may be done with them"
+
+[[bin]]
+name = "devices"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-device = { path = "../../sdk/device" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-recognize = { path = "../../embedded/recognize" }
+evolos-saved = { path = "../../sdk/saved" }
+evolos-secure = { path = "../../sdk/secure" }
+getrandom = "0.4.4"
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
+
+[dev-dependencies]
+evolos-cable = { path = "../../embedded/cable" }
+evolos-fake-device = { path = "../../tests/device" }
+evolos-embedded = { path = "../../embedded/core" }

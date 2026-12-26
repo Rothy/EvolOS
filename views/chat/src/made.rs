@@ -286,7 +286,7 @@ impl App {
         if view.draft.problems.is_empty() || view.answers_instead {
             return false;
         }
-        let problems = evolos_parts::repair(&view.draft.problems);
+        let problems = evolos_view_parts::repair(&view.draft.problems);
         view.draft.begin(Format::Repair, None);
         answer.text.clear();
         self.model = Model::Reading { done: 0, total: 0 };
@@ -390,7 +390,7 @@ impl App {
         };
         let waits = match self.view {
             View::Chat => true,
-            View::Setup => false,
+            View::Setup | View::Devices => false,
             View::Made(origin) => {
                 let current = self.open.last();
                 view.of == Some(origin)

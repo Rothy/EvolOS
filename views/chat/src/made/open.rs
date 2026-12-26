@@ -11,9 +11,9 @@ use evolos_elements::{
     font::Fonts,
 };
 use evolos_made::{Live, Made, Screen};
-use evolos_parts::{Checked, Parts};
 use evolos_protocol::{Key, keys};
 use evolos_setup::keyboard;
+use evolos_view_parts::{Checked, Parts};
 use evolos_views::check;
 
 use super::{draft::is_in_parts, origin::Origin};
@@ -36,7 +36,7 @@ enum Ready {
 impl Ready {
     fn read(text: &str) -> Option<Ready> {
         if is_in_parts(text) {
-            let view = evolos_parts::check(&Parts::read(text).ok()?).ok()?;
+            let view = evolos_view_parts::check(&Parts::read(text).ok()?).ok()?;
             Some(Ready::Parts(view))
         } else {
             check(text).ok().map(Ready::Json)

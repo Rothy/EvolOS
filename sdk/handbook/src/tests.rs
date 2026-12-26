@@ -55,6 +55,8 @@ fn questions_about_this_computer_find_their_topic() {
         ("Wohin kommt mein API Schlüssel?", "cloud"),
         ("Does it have wifi?", "network"),
         ("How do I set a static IP?", "network"),
+        ("How do I pair a device?", "devices"),
+        ("Wie kann ich ein Gerät koppeln?", "devices"),
         ("Is my graphics card supported?", "hardware"),
         ("How do I install EvolOS on my hard disk?", "stick"),
         ("Can I remove the USB stick now?", "stick"),

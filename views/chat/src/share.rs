@@ -11,11 +11,11 @@ use alloc::{
     vec::Vec,
 };
 use evolos_elements::flow::Scroll;
-use evolos_parts::Parts;
 use evolos_protocol::{
     FetchProblem, MAX_SHARING, SharingEvent, SharingProblem, SharingRequest, SignIn, parts,
 };
 use evolos_setup::{Consent, Part};
+use evolos_view_parts::Parts;
 use evolos_views::shareable;
 use offer::Offer;
 pub(crate) use page::Page;

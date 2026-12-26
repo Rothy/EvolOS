@@ -5,8 +5,8 @@ use super::{LONGEST_PARTS, LONGEST_VIEW, Picker, Remote};
 use crate::{message::is_in_parts, question::Attempt};
 use alloc::string::String;
 use core::mem;
-use evolos_parts::Parts;
 use evolos_protocol::{End, Format, ModelEvent, RemoteModel, Server, Speed};
+use evolos_view_parts::Parts;
 
 /// How often a model corrects a view in parts.
 const MOST_REPAIRS: u32 = 2;

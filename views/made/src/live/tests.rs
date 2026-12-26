@@ -1,5 +1,5 @@
 use alloc::{format, string::String};
-use evolos_parts::{Parts, check};
+use evolos_view_parts::{Parts, check};
 
 use super::*;
 

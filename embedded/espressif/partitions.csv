@@ -1,0 +1,6 @@
+# Name,   Type, SubType,   Offset,   Size
+# Two places for the firmware, so that an update can go back to the old one.
+otadata,  data, ota,       0xd000,   0x2000
+ota_0,    app,  ota_0,     0x10000,  0x1f0000
+ota_1,    app,  ota_1,     0x200000, 0x1f0000
+settings, data, undefined, 0x3f0000, 0x10000

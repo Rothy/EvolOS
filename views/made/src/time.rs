@@ -19,7 +19,7 @@ pub struct Clock {
 
 impl Clock {
     pub fn host(&self, abilities: &[String], seed: u64) -> Box<dyn Host> {
-        let abilities = evolos_parts::ABILITIES
+        let abilities = evolos_view_parts::ABILITIES
             .iter()
             .copied()
             .filter(|ability| abilities.iter().any(|name| name == ability));

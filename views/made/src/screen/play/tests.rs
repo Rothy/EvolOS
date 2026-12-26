@@ -8,8 +8,8 @@ use evolos_elements::{
     paint::{Rect, Shape},
     scene::Scene,
 };
-use evolos_parts::{Parts, check};
 use evolos_script::{Value, json};
+use evolos_view_parts::{Parts, check};
 
 use super::*;
 use crate::Live;

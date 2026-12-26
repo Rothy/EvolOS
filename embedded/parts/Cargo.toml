@@ -1,0 +1,13 @@
+[package]
+name = "evolos-parts"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Drivers for parts that are connected to a microcontroller"
+
+[dependencies]
+embedded-graphics = "0.8.2"
+embedded-hal = "1.0.0"
+heapless = "0.9.4"
+ssd1306 = "0.10.0"

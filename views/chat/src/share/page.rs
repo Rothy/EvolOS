@@ -13,9 +13,9 @@ use evolos_elements::{
     scene::{Button, Look},
     style::{BUTTON, GROUND, HEADING, INSET, MUTED, RADIUS, SMALL, TEXT, TITLE},
 };
-use evolos_parts::Kind;
 use evolos_protocol::{SIGN_IN_ADDRESS, SignIn};
 use evolos_setup::Consents;
+use evolos_view_parts::Kind;
 
 use super::offer::{Offer, Part};
 use crate::{

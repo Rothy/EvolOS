@@ -1,0 +1,13 @@
+# An ESP32-C3 Super Mini as it comes, with nothing connected.
+
+[[output]]
+name = "light"          # the blue LED on the board
+pin = 8
+active_low = true       # it lights up when the pin is low
+safe = "off"            # after every start, also after a crash
+
+[[input]]
+name = "button"         # the button BOOT on the board
+pin = 9
+active_low = true
+pull = "up"

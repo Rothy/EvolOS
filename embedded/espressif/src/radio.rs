@@ -1,0 +1,136 @@
+//! Keeps the device connected to the network that the [`Node`] wants.
+
+use core::{cell::RefCell, net::Ipv6Addr};
+
+use embassy_futures::select::{Either, select};
+use embassy_net::{Ipv6Cidr, Stack, StaticConfigV6};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
+use esp_hal::efuse;
+use esp_radio::wifi::{
+    AuthenticationMethodConfig, Config, ConnectionError, DisconnectReason, WifiController,
+    WifiError, sta::StationConfig,
+};
+use evolos_device::{Access, NetworkProblem};
+use evolos_embedded::Node;
+
+use crate::board::Chip;
+
+const CONNECT: Duration = Duration::from_secs(15);
+const ADDRESS: Duration = Duration::from_secs(15);
+const DISCONNECT: Duration = Duration::from_secs(3);
+/// Between two attempts.
+const PAUSE: Duration = Duration::from_secs(3);
+const LOOK: Duration = Duration::from_millis(200);
+const MEASURE: Duration = Duration::from_secs(2);
+
+pub async fn run(mut radio: WifiController<'_>, stack: Stack<'_>, node: &RefCell<Node<Chip>>) -> ! {
+    loop {
+        let (turn, access) = node.borrow().network();
+        if let Some(access) = access {
+            let stay = stay(&mut radio, stack, node, &access);
+            // Another wish ends whatever is going on.
+            if let Either::First(problem) = select(stay, changed(node, turn)).await {
+                node.borrow_mut().network_failed(problem);
+            }
+        }
+        let _ = with_timeout(DISCONNECT, radio.disconnect_async()).await;
+        // The address of one network must not count for the next.
+        let gone = async {
+            while stack.config_v4().is_some() {
+                Timer::after(LOOK).await;
+            }
+        };
+        let _ = with_timeout(DISCONNECT, gone).await;
+        select(Timer::after(PAUSE), changed(node, turn)).await;
+    }
+}
+
+/// The IPv6 address that is valid only inside the own network. It is made from
+/// the number of the chip, as RFC 4291 describes, so it never changes.
+pub fn own_address() -> StaticConfigV6 {
+    let id = efuse::base_mac_address();
+    let &[a, b, c, d, e, f] = id.as_bytes() else {
+        unreachable!("it has six bytes");
+    };
+    let pair = |high, low| u16::from_be_bytes([high, low]);
+    let host = [pair(a ^ 2, b), pair(c, 0xFF), pair(0xFE, d), pair(e, f)];
+    let address = Ipv6Addr::new(0xFE80, 0, 0, 0, host[0], host[1], host[2], host[3]);
+    StaticConfigV6 {
+        address: Ipv6Cidr::new(address, 64),
+        gateway: None,
+        dns_servers: Default::default(),
+    }
+}
+
+async fn changed(node: &RefCell<Node<Chip>>, turn: u32) {
+    while node.borrow().network().0 == turn {
+        Timer::after(LOOK).await;
+    }
+}
+
+/// Connects and returns when the connection fails or is lost.
+async fn stay(
+    radio: &mut WifiController<'_>,
+    stack: Stack<'_>,
+    node: &RefCell<Node<Chip>>,
+    access: &Access,
+) -> NetworkProblem {
+    let Ok(config) = config(access) else {
+        return NetworkProblem::Other;
+    };
+    if radio.set_config(&config).is_err() {
+        return NetworkProblem::Other;
+    }
+    match with_timeout(CONNECT, radio.connect_async()).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(error)) => return problem(&error),
+        Err(_) => return NetworkProblem::Other,
+    }
+    let mut last_address = Instant::now();
+    while radio.is_connected() {
+        if let Some(config) = stack.config_v4() {
+            last_address = Instant::now();
+            let address = config.address.address().into();
+            let own = own_address().address.address().into();
+            let addresses = [address, own].into_iter().collect();
+            let signal = radio.rssi().unwrap_or(0).clamp(-128, 0) as i8;
+            node.borrow_mut().network_connected(&addresses, signal);
+            select(Timer::after(MEASURE), radio.wait_for_disconnect_async()).await;
+        } else if last_address.elapsed() > ADDRESS {
+            return NetworkProblem::NoAddress;
+        } else {
+            Timer::after(LOOK).await;
+        }
+    }
+    NetworkProblem::Other
+}
+
+fn config(access: &Access) -> Result<Config, WifiError> {
+    let password = access.password.0.as_str();
+    let authentication = if password.is_empty() {
+        AuthenticationMethodConfig::Open
+    } else {
+        AuthenticationMethodConfig::Wpa2Personal(password.try_into()?)
+    };
+    let station = StationConfig::default()
+        .with_ssid(access.name.as_str().try_into()?)
+        .with_authentication(authentication);
+    Ok(Config::Station(station))
+}
+
+fn problem(error: &ConnectionError) -> NetworkProblem {
+    use DisconnectReason::*;
+    let ConnectionError::Failed(info) = error else {
+        return NetworkProblem::Other;
+    };
+    match info.reason {
+        NoAccessPointFound
+        | NoAccessPointFoundWithCompatibleSecurity
+        | NoAccessPointFoundInAuthmodeThreshold
+        | NoAccessPointFoundInRssiThreshold => NetworkProblem::NotFound,
+        FourWayHandshakeTimeout | HandshakeTimeout | AuthenticationFailed | MicFailure => {
+            NetworkProblem::Password
+        }
+        _ => NetworkProblem::Other,
+    }
+}

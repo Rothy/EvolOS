@@ -23,6 +23,13 @@ pub enum Class {
     Storage {
         output: Endpoint,
     },
+    /// Bytes in both directions.
+    Serial {
+        output: Endpoint,
+        /// The interface that takes the requests, if the device follows the
+        /// standard for serial ports.
+        control: Option<u8>,
+    },
 }
 
 /// An interface this driver may know.
@@ -100,6 +107,10 @@ impl Draft {
             Class::Storage { .. } => Class::Storage {
                 output: self.output?,
             },
+            Class::Serial { control, .. } => Class::Serial {
+                output: self.output?,
+                control,
+            },
             class => class,
         };
         Some(Interface {
@@ -112,8 +123,8 @@ impl Draft {
     fn add(&mut self, is_input: bool, kind: u8, endpoint: Endpoint) {
         const BULK: u8 = 2;
         const INTERRUPT: u8 = 3;
-        let is_storage = matches!(self.class, Class::Storage { .. });
-        let place = match (is_input, is_storage, kind) {
+        let is_bulk = matches!(self.class, Class::Storage { .. } | Class::Serial { .. });
+        let place = match (is_input, is_bulk, kind) {
             (true, false, INTERRUPT) | (true, true, BULK) => &mut self.input,
             (false, true, BULK) => &mut self.output,
             _ => {
@@ -142,6 +153,9 @@ impl Configuration {
         const CONFIGURATION: u8 = 2;
         const INTERFACE: u8 = 4;
         const ENDPOINT: u8 = 5;
+        // Class and subclass of an interface
+        const COMMUNICATION: u8 = 2;
+        const SERIAL: u8 = 2;
         const HID: u8 = 0x21;
         /// Follows each endpoint of a USB 3 device.
         const COMPANION: u8 = 0x30;
@@ -150,6 +164,8 @@ impl Configuration {
         let mut classes = Vec::new();
         let mut interfaces: Vec<Interface> = Vec::new();
         let mut current: Option<Draft> = None;
+        // The interface before the one with the data.
+        let mut control = None;
         while let [length, kind, ..] = *data {
             let Some((descriptor, rest)) = data
                 .split_at_checked(length.into())
@@ -169,7 +185,10 @@ impl Configuration {
                 (CONFIGURATION, [_, _, _, _, _, number, ..]) => value = Some(*number),
                 (INTERFACE, [_, _, number, 0, _, class @ .., _]) => {
                     interfaces.extend(current.take().and_then(Draft::finish));
-                    current = known_class(class).map(|class| Draft {
+                    if let [COMMUNICATION, SERIAL, _] = class {
+                        control = Some(*number);
+                    }
+                    current = known_class(class, control).map(|class| Draft {
                         number: *number,
                         class,
                         input: None,
@@ -219,17 +238,28 @@ impl Configuration {
 }
 
 /// Reads the class, the subclass and the protocol of an interface.
-fn known_class(class: &[u8]) -> Option<Class> {
+fn known_class(class: &[u8], control: Option<u8>) -> Option<Class> {
     const HID: u8 = 3;
     const HUB: u8 = 9;
     const STORAGE: u8 = 8;
     const SCSI: u8 = 6;
     const BULK_ONLY: u8 = 0x50;
+    const DATA: u8 = 0x0A;
+    const OWN: u8 = 0xFF;
     match *class {
         [HID, ..] => Some(Class::Hid { description: 0 }),
         [HUB, ..] => Some(Class::Hub),
         [STORAGE, SCSI, BULK_ONLY, ..] => Some(Class::Storage {
             output: Endpoint::default(),
+        }),
+        [DATA, ..] if control.is_some() => Some(Class::Serial {
+            output: Endpoint::default(),
+            control,
+        }),
+        // Whether it is a serial port, only the numbers of the device say.
+        [OWN, ..] => Some(Class::Serial {
+            output: Endpoint::default(),
+            control: None,
         }),
         _ => None,
     }
@@ -332,6 +362,60 @@ mod tests {
         );
     }
 
+    /// The USB connection inside an ESP32-C3.
+    const INSIDE: &[u8] = &[
+        9, 2, 98, 0, 3, 1, 0, 0xC0, 50, //
+        8, 11, 0, 2, 2, 2, 0, 0, // two interfaces belong together
+        9, 4, 0, 0, 1, 2, 2, 0, 0, //
+        5, 0x24, 0, 0x10, 1, //
+        4, 0x24, 2, 2, //
+        5, 0x24, 6, 0, 1, //
+        5, 0x24, 1, 0, 1, //
+        7, 5, 0x82, 3, 64, 0, 1, //
+        9, 4, 1, 0, 2, 10, 2, 0, 0, //
+        7, 5, 0x01, 2, 64, 0, 1, //
+        7, 5, 0x81, 2, 64, 0, 1, //
+        9, 4, 2, 0, 2, 0xFF, 0xFF, 1, 0, //
+        7, 5, 0x02, 2, 64, 0, 1, //
+        7, 5, 0x83, 2, 64, 0, 1,
+    ];
+
+    #[test]
+    fn serial_ports_are_found() {
+        let endpoint = |number, interval| Endpoint {
+            number,
+            max_packet: 64,
+            burst: 0,
+            interval,
+        };
+        let serial = |number, control, input, output| Interface {
+            number,
+            class: Class::Serial {
+                output: endpoint(output, 1),
+                control,
+            },
+            input: endpoint(input, 1),
+        };
+        assert_eq!(
+            Configuration::read(INSIDE).unwrap().interfaces,
+            [serial(1, Some(0), 1, 1), serial(2, None, 3, 2)]
+        );
+        // Without the interface for the requests, nobody can use the data.
+        let mut half = INSIDE.to_vec();
+        half[17 + 5] = 3;
+        let interfaces = Configuration::read(&half).unwrap().interfaces;
+        let is_standard = |class| {
+            matches!(
+                class,
+                Class::Serial {
+                    control: Some(_),
+                    ..
+                }
+            )
+        };
+        assert!(!interfaces.iter().any(|it| is_standard(it.class)));
+    }
+
     #[test]
     fn half_a_stick_is_none() {
         let without_output = &STICK[..31];
@@ -370,7 +454,7 @@ mod tests {
     fn broken_descriptors_never_panic() {
         assert!(Configuration::read(&[]).is_none());
         assert!(Configuration::read(&[0; 64]).is_none());
-        for whole in [RECEIVER, STICK] {
+        for whole in [RECEIVER, STICK, INSIDE] {
             for length in 0..whole.len() {
                 Configuration::read(&whole[..length]);
             }

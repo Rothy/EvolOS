@@ -156,6 +156,7 @@ impl Driver {
         let user = match service {
             Service::Frames => "network",
             Service::Blocks => "storage",
+            Service::Serial => "devices",
             _ => "display",
         };
         Connection {
@@ -248,7 +249,7 @@ const SERVICES: &[Manifest] = &[
         name: "storage",
         file: "STORAGE.ELF",
         priority: Priority::Interactive,
-        memory_limit: 32 * MIB,
+        memory_limit: 48 * MIB,
         grants: &[Grant::SavedFiles, Grant::Hardware],
         essential: false,
     },
@@ -276,6 +277,14 @@ const SERVICES: &[Manifest] = &[
         // A passphrase usually costs 64 MiB and at most 256, so that guessing
         // is expensive. The cell keeps both.
         memory_limit: 352 * MIB,
+        grants: &[],
+        essential: false,
+    },
+    Manifest {
+        name: "devices",
+        file: "DEVICES.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 32 * MIB,
         grants: &[],
         essential: false,
     },
@@ -411,6 +420,18 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["chat", "storage"],
         service: Service::Views,
     },
+    Connection {
+        cells: ["chat", "devices"],
+        service: Service::Devices,
+    },
+    Connection {
+        cells: ["devices", "network"],
+        service: Service::DeviceConnections,
+    },
+    Connection {
+        cells: ["devices", "storage"],
+        service: Service::DeviceList,
+    },
 ];
 
 /// Names of the cells a cell can talk to.
@@ -510,7 +531,7 @@ mod tests {
             chat,
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
-                "sharing", "keys"
+                "sharing", "keys", "devices"
             ]
         );
     }
@@ -571,19 +592,33 @@ mod tests {
     }
 
     #[test]
+    fn the_devices_only_reach_the_home_network_and_what_is_plugged_in() {
+        let devices = CELLS.iter().find(|cell| cell.name == "devices").unwrap();
+        assert!(devices.grants.is_empty() && !devices.essential);
+        let around: Vec<_> = neighbours("devices").collect();
+        assert_eq!(around, ["chat", "network", "storage", "usb"]);
+        let mut ports = CONNECTIONS
+            .iter()
+            .filter(|it| it.service == Service::Serial);
+        assert!(ports.all(|it| it.cells == ["usb", "devices"]));
+    }
+
+    #[test]
     fn only_the_storage_writes_to_disks() {
         assert_eq!(holders(Grant::SavedFiles), ["storage"]);
         let storage = CELLS.iter().find(|cell| cell.name == "storage").unwrap();
         assert_eq!(storage.grants, [Grant::SavedFiles, Grant::Hardware]);
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
-            ["chat", "library", "keys", "model", "nvme", "usb"]
+            ["chat", "library", "keys", "model", "devices", "nvme", "usb"]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
         assert_eq!(
             neighbours("usb").collect::<Vec<_>>(),
-            ["display", "storage"]
+            ["display", "storage", "devices"]
         );
+        let mut disks = CONNECTIONS.iter();
+        assert!(disks.all(|it| it.service != Service::Blocks || it.cells[1] == "storage"));
     }
 
     #[test]
@@ -592,7 +627,9 @@ mod tests {
         assert_eq!(network.grants, [Grant::NetworkCards]);
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
-            ["chat", "picker", "fetcher", "clock", "e1000e", "virtnet"]
+            [
+                "chat", "picker", "fetcher", "clock", "devices", "e1000e", "virtnet"
+            ]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
     }

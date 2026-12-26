@@ -8,8 +8,8 @@ use alloc::{
     vec::Vec,
 };
 use evolos_elements::font;
-use evolos_parts::{Checked, Problem};
 use evolos_script::{EVENT_STEPS, Snapshot};
+use evolos_view_parts::{Checked, Problem};
 
 use super::{Live, Pointer, look::note};
 use crate::{Event, Id, Node, Shown, board::Board, walk};

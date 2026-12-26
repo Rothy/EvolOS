@@ -30,7 +30,7 @@ Functions are `disk`, `input`, `net` and `usb` today. Others such as `graphics` 
 
 ## A driver as a program
 
-A driver can also be a program in the [language of processes](../sdk/script/README.md), which EvolOS runs without compiling it ([ADR 0027](../docs/adr/0027-drivers-built-on-evolos.md)). Each one gets a [cell of its own](../services/driver). The example is [`program.js`](input/ps2/program.js) for PS/2. It does the same as the driver in Rust and runs only if `PS2.ELF` is not on the stick.
+A driver can also be a program in the [language of processes](../sdk/script/README.md), which EvolOS runs without compiling it ([ADR 0033](../docs/adr/0033-drivers-built-on-evolos.md)). Each one gets a [cell of its own](../services/driver). The example is [`program.js`](input/ps2/program.js) for PS/2. It does the same as the driver in Rust and runs only if `PS2.ELF` is not on the stick.
 
 A program has two functions:
 
@@ -60,7 +60,7 @@ It can use only what its `driver.toml` names. The rest is missing in its cell, a
 name = "usb"                            # of the cell and of the program
 memory_mib = 16                         # the most it can use
 rights = ["device", "device-memory"]    # device-memory for devices that read and write memory
-provides = ["input", "blocks"]          # input, frames or blocks
+provides = ["input", "blocks"]          # input, frames, blocks or serial
 
 [[match]]
 bus = "pci"

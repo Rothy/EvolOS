@@ -2,7 +2,7 @@
 
 use std::{fs, path::Path};
 
-use evolos_parts::Parts;
+use evolos_view_parts::Parts;
 
 const VIEW: &str = "view.json";
 /// Parts without a view are checked as if they belonged to this one.

@@ -1,6 +1,6 @@
 //! The network: talks to the driver of the card, tells the chat how far the way
-//! into the internet works, connects the picker with models the user chose and
-//! the fetcher and the clock with a few servers in the internet.
+//! into the internet works, connects the picker with models the user chose,
+//! the devices cell with devices at home, and the fetcher and the clock with a few servers in the internet.
 #![no_std]
 #![no_main]
 
@@ -11,9 +11,10 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, random, wait};
 use evolos_network::{Allowed, Network, Side, card_in_use, is_known, without_driver};
 use evolos_protocol::{
-    Addressing, ConnectionEvent, ConnectionRequest, FrameEvent, FrameJoin, FrameRequest,
-    FromManager, InternetRequest, Link, MANAGER, NetworkCard, NetworkRequest, NetworkState, ROUND,
-    Service, TimeServerEvent, TimeServerRequest, ToManager, VERSION, split_frame,
+    Addressing, ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, FrameEvent, FrameJoin,
+    FrameRequest, FromManager, InternetRequest, Link, MANAGER, NetworkCard, NetworkRequest,
+    NetworkState, ROUND, Service, TimeServerEvent, TimeServerRequest, ToManager, VERSION,
+    split_frame,
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -41,6 +42,7 @@ struct Cell {
     driver: Option<Driver>,
     view: Option<View>,
     picker: Option<Link<ConnectionEvent, ConnectionRequest>>,
+    devices: Option<Link<ConnectionEvent, DeviceConnectionRequest>>,
     fetcher: Option<Link<ConnectionEvent, InternetRequest>>,
     clock: Option<Link<TimeServerEvent, TimeServerRequest>>,
     /// What the clock knows already.
@@ -60,6 +62,7 @@ fn main() {
         driver: None,
         view: None,
         picker: None,
+        devices: None,
         fetcher: None,
         clock: None,
         told_online: false,
@@ -86,6 +89,10 @@ fn main() {
         {
             cell.picker = None;
             cell.forget(Side::Home);
+        }
+        if cell.serve_devices().is_err() {
+            cell.devices = None;
+            cell.forget(Side::Devices);
         }
         if cell.serve_fetcher().is_err() {
             cell.fetcher = None;
@@ -130,6 +137,10 @@ impl Cell {
                         Service::Connections => {
                             self.forget(Side::Home);
                             self.picker = Some(Link::new(channel));
+                        }
+                        Service::DeviceConnections => {
+                            self.forget(Side::Devices);
+                            self.devices = Some(Link::new(channel));
                         }
                         Service::Internet => {
                             self.forget(Side::Internet);
@@ -225,12 +236,16 @@ impl Cell {
         let Some(mut network) = self.network.take() else {
             return;
         };
-        for side in [Side::Home, Side::Internet] {
+        for side in Side::ALL {
             network.disconnect(side);
         }
         tell(
             &mut self.picker,
             network.take_events(Side::Home, usize::MAX),
+        );
+        tell(
+            &mut self.devices,
+            network.take_events(Side::Devices, usize::MAX),
         );
         tell(
             &mut self.fetcher,
@@ -272,6 +287,41 @@ impl Cell {
                     ConnectionEvent::Searched => log!("searched the network"),
                     _ => {}
                 }
+                link.send(&event)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn serve_devices(&mut self) -> Result<(), Error> {
+        let requests = read(&mut self.devices)?;
+        let Some(link) = &mut self.devices else {
+            return Ok(());
+        };
+        let Some(network) = &mut self.network else {
+            for request in requests {
+                if let DeviceConnectionRequest::Open { id, .. } = request {
+                    link.send(&ConnectionEvent::Offline { id })?;
+                }
+            }
+            return Ok(());
+        };
+        for request in requests {
+            match request {
+                DeviceConnectionRequest::Open { id, to } => network.open_device(id, to, now()),
+                DeviceConnectionRequest::Send { id, data } => {
+                    network.send(Side::Devices, id, data);
+                }
+                DeviceConnectionRequest::Close { id } => network.close(Side::Devices, id),
+            }
+        }
+        network.poll(now());
+        while !link.is_behind() {
+            let events = network.take_events(Side::Devices, ROUND);
+            if events.is_empty() {
+                break;
+            }
+            for event in events {
                 link.send(&event)?;
             }
         }
@@ -426,6 +476,12 @@ impl Cell {
         if let Some(picker) = &self.picker {
             handles.push(picker.handle());
             if picker.is_behind() {
+                limit = limit.min(RETRY);
+            }
+        }
+        if let Some(devices) = &self.devices {
+            handles.push(devices.handle());
+            if devices.is_behind() {
                 limit = limit.min(RETRY);
             }
         }

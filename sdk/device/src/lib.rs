@@ -1,0 +1,273 @@
+//! What EvolOS and a microcontroller with EvolOS Embedded say to each other.
+//!
+//! The device only answers, it never starts to talk. [`frame`] describes how a
+//! message travels over a cable or an encrypted connection. Nothing here needs a heap, so it fits on small chips.
+#![cfg_attr(not(test), no_std)]
+
+pub mod frame;
+mod network;
+mod owner;
+mod part;
+mod update;
+
+pub use network::{
+    Access, Addresses, Change, Link, NetworkName, NetworkProblem, NetworkStatus, Password,
+};
+pub use owner::{MAX_OWNERS, Owner, Owners, PublicKey, Right, Rights};
+pub use part::{Found, MAX_PARTS, MAX_VALUES, PICTURE_PART, Part, Picture, Value, Values};
+pub use update::{Firmware, LastUpdate, MAX_PUBLISHERS, Offer, PART, Publisher, Publishers};
+
+use heapless::{String, Vec};
+use serde::{Deserialize, Serialize};
+
+/// Changes when an old device or an old EvolOS would misunderstand a message.
+pub const VERSION: u8 = 3;
+
+pub const MAX_NAME: usize = 24;
+pub const MAX_FUNCTIONS: usize = 16;
+
+/// Where a device waits for the connections of its owners, over TCP. Before
+/// each message, its length comes in two bytes, the higher one first.
+pub const PORT: u16 = 48630;
+
+pub type Name = String<MAX_NAME>;
+pub type Functions = Vec<Function, MAX_FUNCTIONS>;
+
+/// Something that is connected to a pin, under the name a person gave it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Function {
+    pub name: Name,
+    pub pin: u8,
+    pub kind: Kind,
+}
+
+/// `active_low` means that the function is on while the pin is low.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kind {
+    Output {
+        active_low: bool,
+        /// Its state after every start, also after a crash.
+        safe: bool,
+    },
+    Input {
+        active_low: bool,
+        pull: Pull,
+    },
+    /// Two wires (I2C) for many parts. The pin of the function carries the
+    /// data. A device has at most one.
+    Bus {
+        clock: u8,
+    },
+}
+
+/// The resistor inside the chip that holds an open input at a level.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Pull {
+    None,
+    Up,
+    Down,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Request {
+    About,
+    Functions,
+    /// Replaces the whole description and keeps it. All outputs go to their
+    /// safe state.
+    Describe(Functions),
+    Switch {
+        name: Name,
+        on: bool,
+    },
+    Read {
+        name: Name,
+    },
+    Network,
+    /// Tries another network and keeps it only if that works.
+    Join(Access),
+    /// Forgets the network.
+    Leave,
+    /// Gives the device a name.
+    Rename(Name),
+    /// The key of the device and its owners.
+    Owners,
+    /// Also changes the owner with this key. Only over the cable.
+    AddOwner(Owner),
+    /// Only over the cable.
+    RemoveOwner(PublicKey),
+    /// Forgets everything, also its own key. Only over the cable.
+    Forget,
+    /// Whose firmware the device takes.
+    Publishers,
+    /// Only over the cable.
+    Trust(Publisher),
+    /// Only over the cable.
+    Distrust(PublicKey),
+    /// Starts to send a firmware, or goes on with the same one.
+    Update(Offer),
+    /// The next bytes of it.
+    Part {
+        start: u32,
+        data: Vec<u8, PART>,
+    },
+    /// Starts the firmware on trial once all of it is there.
+    Install,
+    /// Which known parts are on the bus now.
+    Search,
+    /// What the part at this address measured last.
+    Measure(u8),
+    /// What the screen shows, from this byte.
+    Picture {
+        start: u16,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Reply {
+    About(About),
+    Functions(Functions),
+    /// Saved and in use. The pins with these names have a second task.
+    Described(Vec<Caution, MAX_FUNCTIONS>),
+    /// Measured at the pin, so it can differ from what was asked for.
+    State {
+        on: bool,
+    },
+    Refused(Refusal),
+    Network(NetworkStatus),
+    Renamed,
+    Owners {
+        /// `None` until the device had secure random numbers to make one.
+        key: Option<PublicKey>,
+        owners: Owners,
+    },
+    Forgotten,
+    Publishers(Publishers),
+    /// The device waits for the part that starts here.
+    Next(u32),
+    /// The device starts again at once, with the new firmware.
+    Installing,
+    Found(Found),
+    /// Empty if the part has not measured anything yet, or never does.
+    Measured(Values),
+    Picture(Picture),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct About {
+    /// Empty until somebody gives it one.
+    pub name: Name,
+    pub chip: String<16>,
+    pub firmware: String<16>,
+    /// From the factory. It tells devices apart, but proves nothing.
+    pub id: [u8; 6],
+    pub uptime_seconds: u32,
+    pub free_memory: u32,
+    pub start: Start,
+    pub description: Kept,
+    pub update: LastUpdate,
+}
+
+/// Why the device started the last time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Start {
+    Power,
+    /// Asked for over the cable, for example after installing.
+    Cable,
+    /// For a new firmware.
+    Update,
+    /// The firmware found an error and started again.
+    Crash,
+    /// The firmware no longer reacted.
+    Hang,
+    LowVoltage,
+    Other,
+}
+
+/// What the device found in its memory when it started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kept {
+    Nothing,
+    Description,
+    /// It cannot be used, so no pin was touched.
+    Damaged,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Caution {
+    pub name: Name,
+    pub task: Task,
+}
+
+/// What a chip uses a pin for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Task {
+    /// Its level at the start decides how the chip starts.
+    Start,
+    /// The chip writes messages there while it starts.
+    StartMessages,
+    Flash,
+    Usb,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Refusal {
+    /// The frame was complete, but its content is no request.
+    NotUnderstood,
+    /// The device speaks another [`VERSION`], which is in its frame.
+    OtherVersion,
+    UnknownName,
+    NotAnOutput,
+    /// The function with this number, and nothing was changed.
+    Description {
+        index: u8,
+        problem: Problem,
+    },
+    /// The memory of the device did not take it, and nothing was changed. After
+    /// [`Request::Forget`], a part can be forgotten already.
+    NotSaved,
+    /// No network has such a name or password.
+    Access,
+    /// A name is empty, or has characters that are not allowed, see
+    /// [`Problem::Name`].
+    Name,
+    /// The owner does not have this right.
+    NotAllowed(Right),
+    /// Only whoever holds the cable may do this.
+    OnlyCable,
+    /// This key cannot belong to anybody.
+    Key,
+    TooManyOwners,
+    TooManyPublishers,
+    /// The device trusts no publisher with this key, or the signature is wrong.
+    Signature,
+    /// The firmware is for another chip.
+    OtherChip,
+    /// There is no room for a firmware of this length.
+    Length,
+    /// There is no update to which this belongs. Start it again.
+    NoUpdate,
+    /// What arrived is not what was signed. Start again.
+    Damaged,
+    /// The bootloader could not go back to the old firmware. The device needs
+    /// the cable once.
+    Bootloader,
+    /// This function is a bus, which can neither be switched nor read.
+    Bus,
+    NoBus,
+    /// No part that works is at this address.
+    NoSuchPart,
+    /// There is no screen, or it shows nothing yet.
+    NoScreen,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Problem {
+    /// Empty, or with characters other than letters, digits, spaces, `-` and `_`.
+    Name,
+    NameTwice,
+    NoSuchPin,
+    PinTwice,
+    /// The chip cannot work without this pin.
+    PinNeeded(Task),
+    SecondBus,
+}

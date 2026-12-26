@@ -5,8 +5,8 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use core::arch::x86_64::_rdtsc;
 use evolos_saved::{
-    HALF, Id, MAX_CONTENT, ModelFile, REPORT_BYTES, Record, SETTINGS_BYTES, VIEWS_BYTES, chosen,
-    fill_report, model_name, unfinished_report,
+    BLOCK, DEVICES, Id, Layout, ModelFile, REPORT_BYTES, Record, SETTINGS, VIEWS_BYTES, belongs_to,
+    chosen, fill_report, model_name, unfinished_report,
 };
 use uefi::{
     CStr16, CString16,
@@ -38,15 +38,20 @@ pub fn prepare(about: &str) -> Result<String, &'static str> {
     if write_report(&mut folder, about).is_none() {
         println!("the hardware report cannot be saved");
     }
-    let id = match newest(&mut folder) {
+    let id = match newest(&mut folder, SETTINGS) {
         Some(record) => record.id,
-        None => create(&mut folder).ok_or("the stick takes no new file")?,
+        None => create(&mut folder, SETTINGS, random()).ok_or("the stick takes no new file")?,
     };
     // It stays as it is, because it can hold views of the user.
     if size(&mut folder, VIEWS) != Some(VIEWS_BYTES as u64)
         && write(&mut folder, VIEWS, &vec![0; VIEWS_BYTES]).is_none()
     {
         println!("the views cannot be saved");
+    }
+    // Without this file, EvolOS works but forgets the paired devices.
+    let is_there = is_complete(&mut folder, DEVICES, &id);
+    if !is_there && create(&mut folder, DEVICES, id).is_none() {
+        println!("paired devices cannot be saved");
     }
     let id = u128::from_be_bytes(id);
     let start = partition_start().unwrap_or(0);
@@ -59,7 +64,7 @@ pub fn chosen_model() -> Option<(String, Option<(ModelFile, RegularFile)>)> {
         .open(cstr16!("SAVED"), FileMode::Read, FileAttribute::empty())
         .ok()?
         .into_directory()?;
-    let (id, model) = chosen(&newest(&mut folder)?.content)?;
+    let (id, model) = chosen(&newest(&mut folder, SETTINGS)?.content)?;
     let model = model.and_then(|model| {
         let name = CString16::try_from(&*model_name(model.slot)).ok()?;
         let mut file = open(&mut folder, &name, FileMode::Read)?;
@@ -69,7 +74,6 @@ pub fn chosen_model() -> Option<(String, Option<(ModelFile, RegularFile)>)> {
     Some((id, model))
 }
 
-const SETTINGS: &CStr16 = cstr16!("SETTINGS.DAT");
 const REPORT: &CStr16 = cstr16!("HARDWARE.TXT");
 const VIEWS: &CStr16 = cstr16!("VIEWS.DAT");
 
@@ -121,22 +125,47 @@ fn write_report(folder: &mut Directory, about: &str) -> Option<()> {
 }
 
 /// `None` if there is no file that can be used.
-fn newest(folder: &mut Directory) -> Option<Record> {
-    let data = read(folder, SETTINGS, SETTINGS_BYTES)?;
-    let records = data.chunks(HALF).filter_map(Record::read);
+fn newest(folder: &mut Directory, layout: Layout) -> Option<Record> {
+    let name = CString16::try_from(layout.name).ok()?;
+    let data = read(folder, &name, layout.bytes())?;
+    let halves = data.chunks(layout.half);
+    let records = halves.filter_map(|half| Record::read(half, layout.most));
     records.max_by_key(|record| record.counter)
 }
 
-fn create(folder: &mut Directory) -> Option<Id> {
+/// Whether the file belongs to this stick. Looks only at its size and the start
+/// of both halves, because reading everything would slow down each start.
+fn is_complete(folder: &mut Directory, layout: Layout, id: &Id) -> bool {
+    let Ok(name) = CString16::try_from(layout.name) else {
+        return false;
+    };
+    let Some(mut file) = open(folder, &name, FileMode::Read) else {
+        return false;
+    };
+    let size = file.get_boxed_info::<FileInfo>();
+    if !size.is_ok_and(|info| info.file_size() == layout.bytes() as u64) {
+        return false;
+    }
+    let mut half_is_ours = |half: usize| {
+        let mut start = vec![0; BLOCK];
+        file.set_position((half * layout.half) as u64).is_ok()
+            && file.read(&mut start).is_ok_and(|bytes| bytes == BLOCK)
+            && belongs_to(&start, id)
+    };
+    half_is_ours(0) || half_is_ours(1)
+}
+
+fn create(folder: &mut Directory, layout: Layout, id: Id) -> Option<Id> {
     let record = Record {
-        id: random(),
+        id,
         counter: 1,
         content: Vec::new(),
     };
-    let mut data = record.write(MAX_CONTENT)?;
-    data.resize(SETTINGS_BYTES, 0);
-    write(folder, SETTINGS, &data)?;
-    Some(newest(folder)?.id)
+    let mut data = record.write(layout.most)?;
+    data.resize(layout.bytes(), 0);
+    let name = CString16::try_from(layout.name).ok()?;
+    write(folder, &name, &data)?;
+    Some(newest(folder, layout)?.id)
 }
 
 /// The clock alone is enough to tell a few sticks apart.

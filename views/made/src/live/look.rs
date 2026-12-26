@@ -8,13 +8,13 @@ use alloc::{
     string::String,
     vec::Vec,
 };
-use evolos_parts::{
+use evolos_script::{Budget, Expression, LOOK_STEPS, Machine, Value};
+use evolos_view_parts::{
     Checked, Problem,
     description::{
         Calc, Code, Column, Each, Element, Field, Options, Piece, Range as Between, Text, What,
     },
 };
-use evolos_script::{Budget, Expression, LOOK_STEPS, Machine, Value};
 
 use super::{
     act::{Act, Deed, Kind},

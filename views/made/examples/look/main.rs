@@ -27,8 +27,8 @@ use evolos_elements::{
     paint::{Picture, damage},
 };
 use evolos_made::{Live, Screen};
-use evolos_parts::{Parts, check};
 use evolos_protocol::{Key, keys};
+use evolos_view_parts::{Parts, check};
 
 /// 24 December 2026, 15:04.
 const NOW: f64 = 1_798_124_640.0;

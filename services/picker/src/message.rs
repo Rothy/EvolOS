@@ -24,7 +24,9 @@ impl Message {
             return;
         };
         if is_in_parts(&self.text) {
-            let title = evolos_parts::begun(&self.text).title.unwrap_or_default();
+            let title = evolos_view_parts::begun(&self.text)
+                .title
+                .unwrap_or_default();
             *summary = format!("I built the view \"{title}\".");
         } else if let Some(Choice { view, .. }) = Choice::read(&self.text) {
             *summary = view.map_or(

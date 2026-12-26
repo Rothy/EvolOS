@@ -5,8 +5,8 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use evolos_parts::Parts;
 use evolos_protocol::{MAX_ISSUE, SharingProblem};
+use evolos_view_parts::Parts;
 use serde_json::{Value, json};
 
 /// GitHub allows more, but nobody reads more.
@@ -74,7 +74,7 @@ fn in_parts(text: &str) -> Option<Contribution> {
     }
     let parts = Parts::default().changed_by(text).ok()?;
     let title = if !parts.view.is_empty() {
-        let checked = evolos_parts::check(&parts).ok()?;
+        let checked = evolos_view_parts::check(&parts).ok()?;
         titled("View", &[checked.title()])
     } else if !parts.elements.is_empty() {
         let names = parts.elements.iter().map(|(name, _)| &**name);
@@ -169,7 +169,7 @@ mod tests {
     fn every_part_has_its_own_section() {
         let parts = Parts::read(SOLITAIRE).unwrap();
         // The chat sends the parts one by one.
-        let sent = evolos_parts::together(&evolos_parts::list(&parts));
+        let sent = evolos_view_parts::together(&evolos_view_parts::list(&parts));
         let made = Contribution::new(&sent.write()).ok().unwrap();
         assert!(made.title.starts_with("View: "), "{}", made.title);
         let sections = made.body.lines().filter(|line| line.starts_with("## "));

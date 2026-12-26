@@ -21,7 +21,7 @@ use crate::{
     Attempt,
     clusters::{self, Change, Clusters, Cursor, Doubt, Scan, Table},
     fat::{Disk, Entry, MANY, Shape},
-    file::SettingsFile,
+    file::SavedFile,
     partitions, write,
 };
 
@@ -46,7 +46,7 @@ pub struct Home<'a, D> {
     pub blocks: u64,
     /// First block of the volume.
     pub start: u64,
-    pub file: &'a mut SettingsFile,
+    pub file: &'a mut SavedFile,
     pub settings: &'a Settings,
     pub own: &'a mut Settings,
 }

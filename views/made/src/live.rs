@@ -10,8 +10,8 @@ mod trial;
 
 use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use core::fmt;
-use evolos_parts::{Checked, Problem};
 use evolos_script::{Budget, EVENT_STEPS, Machine, Value, json::Json};
+use evolos_view_parts::{Checked, Problem};
 
 use crate::{
     Event, Id, Node, Shown,

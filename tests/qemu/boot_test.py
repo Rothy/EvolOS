@@ -4,6 +4,7 @@ with a keyboard, a mouse and a look at the screen."""
 import re
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -16,13 +17,16 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import fake_time  # noqa: E402
 from build import CELLS as ALL_CELLS  # noqa: E402
-from build import build_system  # noqa: E402
+from build import build_system, find_cargo, host_target  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
 from fake_disks import SECRET, FakeDisks  # noqa: E402
 from fake_models import ADDRESS as SERVER  # noqa: E402
+from fake_device import ADDRESS as DEVICE  # noqa: E402
+from fake_device import LIGHT, FakeDevice  # noqa: E402
+from fake_device import PORT as DEVICE_PORT  # noqa: E402
 from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
-from fat32 import write_image  # noqa: E402
+from fat32 import read_saved, write_image  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
 
 BOOT_TIMEOUT = 300
@@ -376,6 +380,8 @@ def driver_as_program(guest: Guest, person: Person) -> None:
 def talking(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect(": keyboard", BOOT_TIMEOUT)
+    # Nobody knows what is behind it, so nothing may open it without a person.
+    guest.expect("port 1: waits for a person", BOOT_TIMEOUT)
     person.finish_setup()
     person.check_typing()
     person.ask("Hello, who are you?")
@@ -387,6 +393,7 @@ def talking(guest: Guest, person: Person) -> None:
     person.restart_cell("usb")
     guest.expect("start usb", REPLY_TIMEOUT, log)
     guest.expect(": keyboard", REPLY_TIMEOUT, log)
+    guest.expect("port 1: waits for a person", REPLY_TIMEOUT, log)
     guest.key("esc")
     person.wait("the chat after a restart of the keyboard driver", lambda now: now == before)
 
@@ -655,7 +662,9 @@ def model_in_the_cloud(guest: Guest, person: Person, network: FakeNetwork) -> No
 def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> None:
     log = guest.expect("[network] Online", BOOT_TIMEOUT)
     person.finish_setup()
-    guest.expect("[clock] time from the network", REPLY_TIMEOUT)
+    line = guest.expect("[clock] time from the network", REPLY_TIMEOUT)
+    # The rest of the line can come a moment later.
+    guest.expect("\n", REPLY_TIMEOUT, line)
     check_time(guest.output)
     assert network.targets == {
         ("255.255.255.255", 67),
@@ -801,6 +810,7 @@ def other_files(data: bytes) -> bytes:
 # Each of them ends with a power cut.
 def set_settings(guest: Guest, person: Person, image: Path) -> None:
     guest.expect("[storage] found 0 settings", BOOT_TIMEOUT)
+    guest.expect("[devices] found 0 devices", REPLY_TIMEOUT)
     person.finish_setup()
     guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT)
     person.wait("a warning", Picture.has_warning)
@@ -952,6 +962,79 @@ def with_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
     guest.stop()
 
 
+def use_device(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """Pairs like tools/pair.py: with the files of a stick that was used once."""
+    guest.expect("[devices] found 0 devices", BOOT_TIMEOUT)
+    person.finish_setup()
+    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT)
+    person.shut_down()
+    guest.stop()
+
+    folder = person.shot.parent
+    image, saved, device = folder / "stick.img", folder / "kept" / "SAVED", network.device
+    assert read_saved(image, saved)
+    own = pair(saved)
+    assert "Added" in pair(saved, "Balcony", device.key, f"{DEVICE}:{DEVICE_PORT}")
+    write_image(folder / "stick", image, saved)
+    guest = Guest(image, folder, devices=network.devices(), keeps=True)
+    try:
+        switch_light(guest, Person(guest, folder), device, own)
+    except Exception:
+        print(guest.output[-6000:])
+        if guest.is_running():
+            guest.screenshot(FAILED)
+        raise
+    finally:
+        guest.stop()
+
+
+def pair(saved: Path, *arguments: str) -> str:
+    cargo = [find_cargo(), "run", "--quiet", "--locked", "--target", host_target()]
+    command = [*cargo, "--package", "evolos-devices", "--example", "pair", "--"]
+    file = str(saved / "DEVICES.DAT")
+    return subprocess.run([*command, file, *arguments], cwd=ROOT, check=True, capture_output=True, encoding="utf-8").stdout.strip()
+
+
+def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
+    guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
+    # The device does not know this EvolOS yet, so it tells nothing.
+    person.wait("the chat", lambda now: not now.shows_setup())
+    person.look()
+    assert device.visits == 0
+    device.own(own, "observe,control")
+    person.wait("a visit", lambda _: device.visits > 0)
+
+    # Until a person has seen the functions and gives the right, nothing happens.
+    before = person.look()
+    person.ask("show devices")
+    person.wait("the devices", lambda now: now != before)
+    person.look()
+    person.ask("balc")  # Finds it and opens it.
+    person.look()
+    for _ in ["All devices", "Use these functions"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    for _ in ["All devices", "Tags", "Observe", "Control"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    person.guest.key("esc")
+    person.wait("the list", lambda _: True)
+    person.look()
+    person.guest.key("esc")
+    person.look()
+
+    log = len(guest.output)
+    person.ask(f"turn on the {LIGHT}")
+    person.look()
+    assert not device.light_is_on(), "nobody agreed yet"
+    person.use_card(1)
+    guest.expect("[devices] measured on", REPLY_TIMEOUT, log)
+    assert device.light_is_on()
+    person.shut_down()
+
+
 # Several parts use the same stick one after another, and it keeps what they write.
 SCENES = [
     ("starts, types and shuts down without a model", without_model, None, ()),
@@ -1011,6 +1094,12 @@ SCENES = [
         (),
     ),
     (
+        "finds a paired device again, and switches it only after a person agrees",
+        use_device,
+        None,
+        lambda: FakeNetwork(device=FakeDevice()),
+    ),
+    (
         "changes the model while the chat goes on, or says why it cannot",
         (
             start_chosen_model,
@@ -1031,7 +1120,12 @@ SCENES = [
         "answers, and goes on after crashes of the USB driver and the chat",
         talking,
         {"answer": LIST},
-        ("-device", "usb-kbd", "-device", "usb-mouse"),
+        (
+            "-device", "usb-kbd",
+            "-device", "usb-mouse",
+            "-chardev", "null,id=machine",
+            "-device", "usb-serial,chardev=machine,always-plugged=on",
+        ),
     ),
     (
         "lets the model switch off only if a person agrees",

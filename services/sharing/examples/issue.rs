@@ -6,9 +6,9 @@ fn main() {
     let file = std::env::args().nth(1).expect("a file with a view");
     let text = std::fs::read_to_string(file).expect("the file");
     // Like the chat, which sends the parts one by one.
-    let text = match evolos_parts::Parts::read(&text) {
+    let text = match evolos_view_parts::Parts::read(&text) {
         Ok(parts) if !text.starts_with('{') => {
-            evolos_parts::together(&evolos_parts::list(&parts)).write()
+            evolos_view_parts::together(&evolos_view_parts::list(&parts)).write()
         }
         _ => text,
     };

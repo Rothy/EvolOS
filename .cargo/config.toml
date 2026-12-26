@@ -17,3 +17,6 @@ rustflags = [
 # Random numbers come from the processor. Cells have no system to ask.
 [target.'cfg(target_arch = "x86_64")']
 rustflags = ['--cfg=getrandom_backend="rdrand"']
+
+[target.xtensa-esp32-none-elf]
+rustflags = ["-Clink-arg=-nostartfiles"]

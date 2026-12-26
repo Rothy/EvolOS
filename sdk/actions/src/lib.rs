@@ -10,10 +10,14 @@ extern crate alloc;
 
 mod about;
 mod computer;
+mod devices;
 mod wish;
 
 pub use about::{about, about_orders, about_talking};
 pub use computer::RemoteComputer;
+pub use devices::{
+    DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
+};
 pub use wish::is_wish_for_view;
 
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
@@ -326,6 +330,9 @@ pub enum Call {
     ShowHardware,
     /// A view for what the user wrote.
     MakeTool,
+    ShowDevices,
+    ReadDevice(DeviceFunction),
+    SwitchDevice(DeviceFunction, bool),
     Restart,
     ShutDown,
 }
@@ -352,6 +359,9 @@ impl Call {
             Call::OpenSettings => "open_settings",
             Call::ShowHardware => "show_hardware",
             Call::MakeTool => "make_tool",
+            Call::ShowDevices => "show_devices",
+            Call::ReadDevice(_) => "read_device",
+            Call::SwitchDevice(..) => "switch_device",
             Call::Restart => "restart",
             Call::ShutDown => "shut_down",
         }
@@ -363,11 +373,14 @@ impl Call {
             | Call::CheckNetwork
             | Call::OpenSettings
             | Call::ShowHardware
-            | Call::MakeTool => Consent::Never,
+            | Call::MakeTool
+            | Call::ShowDevices
+            | Call::ReadDevice(_) => Consent::Never,
             Call::SetKeyboard(_)
             | Call::SetTimeZone(Some(_))
             | Call::SetAddress(Addressing::Automatic)
-            | Call::FindModels(_) => Consent::ForOthers,
+            | Call::FindModels(_)
+            | Call::SwitchDevice(..) => Consent::ForOthers,
             Call::SetAddress(_) | Call::Restart | Call::ShutDown => Consent::Always,
         }
     }
@@ -408,20 +421,25 @@ pub fn read(answer: &str) -> Answer {
     call.map_or(Answer::Unusable, Answer::Call)
 }
 
+/// Also the ones that a model learns only with a device.
+fn all() -> impl Iterator<Item = &'static Action> {
+    ACTIONS.iter().chain(&DEVICE_ACTIONS)
+}
+
 /// JSON that somebody wanted to read does not name an action.
 fn names_action(text: &str) -> bool {
     let start = compact(text);
     let name = start
         .strip_prefix(START)
         .and_then(|rest| rest.split_once('"'));
-    name.is_some_and(|(name, _)| ACTIONS.iter().any(|action| action.name == name))
+    name.is_some_and(|(name, _)| all().any(|action| action.name == name))
 }
 
 /// Whether an answer that is still being written looks like a call so far.
 pub fn may_be_call(start: &str) -> bool {
     let (text, short) = (unwrapped(start), compact(start));
     let fits = |whole: &str, text: &str| whole.starts_with(text) || text.starts_with(whole);
-    let mut names = ACTIONS.iter().map(|action| action.name);
+    let mut names = all().map(|action| action.name);
     !text.is_empty()
         && (fits(MARK, text) || names.any(|name| fits(&format!("{START}{name}\""), &short)))
 }
@@ -469,7 +487,7 @@ impl Written {
     }
 
     fn call(&self) -> Option<Call> {
-        let action = ACTIONS.iter().find(|action| action.name == self.name)?;
+        let action = all().find(|action| action.name == self.name)?;
         let is_known = |name: &String| action.parameters.iter().any(|one| one.name == name);
         if !self.arguments.keys().all(is_known) {
             return None;
@@ -494,6 +512,13 @@ impl Written {
             "open_settings" => Some(Call::OpenSettings),
             "show_hardware" => Some(Call::ShowHardware),
             "make_tool" => Some(Call::MakeTool),
+            "show_devices" => Some(Call::ShowDevices),
+            "read_device" => self.function().map(Call::ReadDevice),
+            "switch_device" => match self.argument("state")?.to_lowercase().as_str() {
+                "on" => Some(Call::SwitchDevice(self.function()?, true)),
+                "off" => Some(Call::SwitchDevice(self.function()?, false)),
+                _ => None,
+            },
             "restart" => Some(Call::Restart),
             "shut_down" => Some(Call::ShutDown),
             _ => None,
@@ -503,6 +528,11 @@ impl Written {
     fn argument(&self, name: &str) -> Option<&str> {
         let argument = self.arguments.get(name)?.as_deref()?;
         (!argument.is_empty()).then_some(argument)
+    }
+
+    fn function(&self) -> Option<DeviceFunction> {
+        let name = FunctionName::new(self.argument("function")?)?;
+        Some(DeviceFunction { device: None, name })
     }
 
     fn address(&self) -> Option<Addressing> {

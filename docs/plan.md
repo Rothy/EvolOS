@@ -20,7 +20,7 @@
 
 ## 1. Mission
 
-EvolOS is an **independent, AI-native, bootable operating system** that is not built on a Linux, BSD, Windows or macOS kernel. It should work on as much hardware as possible, from microcontrollers, phones and PCs that no longer get a current Windows or macOS to powerful workstations, provide basic AI functions locally and offline, and integrate local or remote LLMs, MCP tools and software components when needed.
+EvolOS is an **independent, AI-centric, bootable operating system** that is not built on a Linux, BSD, Windows or macOS kernel. It should work on as much hardware as possible, from microcontrollers, phones and PCs that no longer get a current Windows or macOS to powerful workstations, provide basic AI functions locally and offline, and integrate local or remote LLMs, MCP tools and software components when needed.
 
 **The intention is to question computers as we have used them so far, and to find better solutions where they exist.** Generic operating systems start generic apps, and both carry decades of legacy. With AI, a computer can instead do exactly what its user needs. E-mail is an example: a mail is usually either an asynchronous chat or a task, so EvolOS should show it as a chat or a task instead of in a mail program. Every familiar concept has to pass this test before EvolOS adopts it.
 
@@ -34,7 +34,7 @@ Classic systems usually run programs with the rights of the logged-in user. That
 
 1. **Own OS with a minimal, replaceable kernel:** Own kernel, own system services and own APIs; no renamed Linux or other existing operating system as the runtime base. The kernel only isolates and enforces rights. Everything else sits above it and uses it exclusively through a narrow, versioned interface. Development tools may run on Linux, macOS or Windows; the target system stays independent.
 2. **Free for end users, permanently:** No usage fee, no mandatory account, no artificially locked features. Local use should be possible without central services.
-3. **Open and federated:** A public default store is only an entry point. Any number of additional public, decentralized, private and local stores must be possible. No exclusive gatekeeper.
+3. **Open and federated:** A public default store is only an entry point. Any number of additional public, decentralized, private and local stores must be possible. No exclusive gatekeeper. The same holds for our websites and services: we run a main one, and anybody can run their own, also only inside their network.
 4. **Offline first:** Installed applications, drivers, MCPs and local models work without internet access, as long as the function itself needs no external resource. Primary storage in the user's own network (such as a NAS) is reachable without internet access. Without a connection to primary storage, cached data remains usable.
 5. **Replaceable AI:** No obligation to use a particular model, model provider or cloud service. Models on the device, in the home network and in the cloud are interchangeable backends. A switch to the cloud never happens without approval.
 6. **Least privilege:** All applications, MCPs and drivers receive explicitly limited capabilities. LLMs get no uncontrolled shell or hardware access.
@@ -60,7 +60,7 @@ Classic systems usually run programs with the rights of the logged-in user. That
 | RISC-V | Long-term architecture port | P3 |
 | Android smartphones | Research goal for selected unlockable devices | P3; bootloader, proprietary firmware, modem, camera, GPU, power management |
 | iPhone and Apple silicon Macs | Long-term research, no early commitment | Strong boot and hardware restrictions |
-| ESP32 and very small microcontrollers | Satellite (e.g. microphone, display, sensors) or MCP node instead of full EvolOS | Own small firmware that pairs with an EvolOS device; no local LLM and no equivalent cell isolation |
+| ESP32 and other microcontrollers | EvolOS Embedded instead of full EvolOS, e.g. for sensors, switches, a display or a microphone | [Own small firmware](adr/0029-evolos-embedded.md) that pairs with an EvolOS device; no local LLM and no equivalent cell isolation |
 | PowerPC Macs | Optional later port | Not an initial priority |
 
 **Important:** Rust supports many CPU targets, but a working kernel and drivers must be developed separately for each architecture and often for each board. We make no blanket compatibility claims.
@@ -442,11 +442,12 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 
 1. A first ability with a contract and its own cell, to try out the central idea. It describes itself like the [actions](adr/0013-one-list-of-actions.md) that the model can already ask for.
 2. Reports from real PCs for the driver of [Intel network cards](../drivers/net/e1000e/driver.toml), then drivers for more devices, chosen by the [lists of hardware](usb-stick.md#see-your-hardware) that people send.
-3. [Drivers that EvolOS builds itself](adr/0027-drivers-built-on-evolos.md). A [driver can be a program](../drivers/README.md#a-driver-as-a-program), and the one for PS/2 works in QEMU. The workshop is next, where a model writes such a program and a person tries it.
+3. [Drivers that EvolOS builds itself](adr/0033-drivers-built-on-evolos.md). A [driver can be a program](../drivers/README.md#a-driver-as-a-program), and the one for PS/2 works in QEMU. The workshop is next, where a model writes such a program and a person tries it.
 4. [Drivers from the internet](adr/0017-drivers-from-the-internet.md), so that a new one does not mean writing the stick again. Encrypted connections to GitHub work, the signed lists are next.
 5. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
 6. Views: more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, a cell for each view [in parts](adr/0026-views-in-parts.md), and more abilities for them than the time.
 7. Hardware reports for version 0.2 from more PCs.
+8. [EvolOS Embedded](adr/0029-evolos-embedded.md): the [first firmware](../embedded/README.md) works over a cable, joins a Wi-Fi network and answers its owners there. It takes [signed updates](adr/0028-updates-for-devices.md) and goes back if one fails. It [finds sensors and a screen](adr/0031-parts-on-a-bus.md) on its bus. EvolOS [recognizes](adr/0032-devices-over-usb.md) a chip over USB, but does not show it yet. Next are installing from a website, then managing and updating it from EvolOS.
 
 ## 11. Repository structure
 

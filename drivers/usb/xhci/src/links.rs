@@ -1,5 +1,5 @@
-//! What this driver is connected to: the manager, the display and the storage
-//! service.
+//! What this driver is connected to: the manager, the display, the storage and
+//! the cell for devices.
 
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::{
@@ -8,11 +8,12 @@ use core::{
 };
 use evolos_cell::{Handle, Registers, wait};
 use evolos_protocol::{
-    BLOCK, BlockEvent, BlockRequest, FromManager, InputDriver, Link, MANY_BLOCKS, Service,
-    ToManager, UsbDevice, VERSION,
+    BLOCK, BlockEvent, BlockRequest, FromManager, InputDriver, Link, MANY_BLOCKS, SerialEvent,
+    SerialRequest, Service, ToManager, UsbDevice, VERSION,
 };
 
 type Storage = Link<BlockEvent, BlockRequest>;
+type Ports = Link<SerialEvent, SerialRequest>;
 
 #[derive(Default)]
 pub struct Links {
@@ -24,6 +25,12 @@ pub struct Links {
     shared: Option<Registers<'static>>,
     disks: BTreeMap<u32, (u64, String)>,
     last_disk: u32,
+    ports: Option<Ports>,
+    /// Like `connection`, for the serial ports.
+    ports_connection: u32,
+    /// Vendor, product and name of each serial port.
+    found: BTreeMap<u32, (u16, u16, String)>,
+    last_port: u32,
     /// What the manager knows, by place.
     attached: BTreeMap<Vec<u8>, UsbDevice>,
 }
@@ -66,6 +73,24 @@ impl Links {
                         });
                     }
                 }
+                (
+                    FromManager::Connect {
+                        service: Service::Serial,
+                        version: VERSION,
+                    },
+                    Some(channel),
+                ) => {
+                    self.ports = Some(Link::new(channel));
+                    self.ports_connection += 1;
+                    for (port, (vendor, product, name)) in self.found.clone() {
+                        self.tell_everybody(&SerialEvent::Found {
+                            port,
+                            vendor,
+                            product,
+                            name,
+                        });
+                    }
+                }
                 other => return Some(other),
             }
         }
@@ -76,13 +101,16 @@ impl Links {
         if self.storage.as_mut().is_some_and(|it| it.flush().is_err()) {
             self.storage = None;
         }
+        if self.ports.as_mut().is_some_and(|it| it.flush().is_err()) {
+            self.ports = None;
+        }
     }
 
     pub fn wait(&self, limit: Duration) {
-        let _ = match &self.storage {
-            Some(storage) => wait(&[self.input.handle(), storage.handle()], Some(limit)),
-            None => wait(&[self.input.handle()], Some(limit)),
-        };
+        let mut handles = Vec::from([self.input.handle()]);
+        handles.extend(self.storage.as_ref().map(Link::handle));
+        handles.extend(self.ports.as_ref().map(Link::handle));
+        let _ = wait(&handles, Some(limit));
     }
 
     fn tell(&mut self, event: &BlockEvent) {
@@ -111,6 +139,62 @@ impl Links {
     pub fn remove_disk(&mut self, disk: u32) {
         self.disks.remove(&disk);
         self.tell(&BlockEvent::Gone { disk });
+    }
+
+    pub fn add_port(&mut self, device: &UsbDevice) -> u32 {
+        self.last_port += 1;
+        let port = self.last_port;
+        let (vendor, product) = (device.vendor, device.product);
+        let name = device.name.clone();
+        self.found.insert(port, (vendor, product, name.clone()));
+        self.tell_everybody(&SerialEvent::Found {
+            port,
+            vendor,
+            product,
+            name,
+        });
+        port
+    }
+
+    pub fn remove_port(&mut self, port: u32) {
+        self.found.remove(&port);
+        self.tell_everybody(&SerialEvent::Gone { port });
+    }
+
+    fn tell_everybody(&mut self, event: &SerialEvent) {
+        self.tell_ports(self.ports_connection, event);
+    }
+
+    /// Only if it is still this connection.
+    pub fn tell_ports(&mut self, connection: u32, event: &SerialEvent) {
+        if connection == self.ports_connection
+            && self
+                .ports
+                .as_mut()
+                .is_some_and(|it| it.send(event).is_err())
+        {
+            self.ports = None;
+        }
+    }
+
+    pub fn owns_ports(&self, connection: u32) -> bool {
+        self.ports.is_some() && connection == self.ports_connection
+    }
+
+    /// Then nothing more is received, so that nothing gets lost.
+    pub fn is_behind_with_ports(&self) -> bool {
+        self.ports.as_ref().is_some_and(Link::is_behind)
+    }
+
+    /// The next request for a serial port, with the connection it came from.
+    pub fn next_for_port(&mut self) -> Option<(u32, SerialRequest)> {
+        match self.ports.as_mut()?.receive() {
+            Ok(message) => message.map(|(request, _)| (self.ports_connection, request)),
+            Err(_) => {
+                self.ports = None;
+                None
+            }
+        }
     }
 
     pub fn attach(&mut self, device: UsbDevice) {

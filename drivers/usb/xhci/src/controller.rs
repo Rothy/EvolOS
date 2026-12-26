@@ -1,14 +1,23 @@
 //! Driver for one xHCI controller. Numbers in comments are chapters of the
 //! xHCI specification 1.2.
 
-use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, VecDeque},
+    format,
+    string::String,
+    vec::Vec,
+};
 use core::time::Duration;
 use evolos_cell::{DeviceMemory, Handle, Memory, Registers, Shared, log, now, sleep};
-use evolos_protocol::{BlockEvent, BlockRequest, MANY_BLOCKS, UsbDevice};
+use evolos_protocol::{
+    BlockEvent, BlockRequest, MANY_BLOCKS, MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest,
+    UsbDevice,
+};
 use evolos_usb::{
     descriptor::{self, Class, Configuration, Endpoint, Identity, Interface},
     hid,
     recovery::{Troubles, translator_buffers},
+    serial::{self, Order},
     storage::{self, Command, Outcome, Trouble},
 };
 
@@ -62,6 +71,13 @@ const DISK_OUTPUT: usize = 512;
 const DISK_COMMAND: usize = 1024;
 const DISK_STATUS: usize = 1088;
 const _: () = assert!(DISK_OUTPUT >= Ring::BYTES && DISK_COMMAND >= DISK_OUTPUT + Ring::BYTES);
+// Places in the page of a serial port. The rings are where a disk has them.
+const SERIAL_WRITTEN: usize = 1024;
+const SERIAL_BUFFERS: usize = 2048;
+const SERIAL_QUEUED: usize = 4;
+const _: () = assert!(SERIAL_WRITTEN + MAX_SERIAL <= SERIAL_BUFFERS);
+const _: () = assert!(SERIAL_BUFFERS + SERIAL_QUEUED * MAX_SERIAL <= PAGE);
+const _: () = assert!(Ring::BLOCKS.is_multiple_of(SERIAL_QUEUED));
 const DISK_DATA: usize = MANY_BLOCKS * storage::BLOCK;
 
 mod capability {
@@ -110,6 +126,8 @@ const DONE: u8 = 1;
 const STALLED: u8 = 6;
 const SHORT: u8 = 13;
 const COMMANDS_STOPPED: u8 = 24;
+/// 4.6.9: what was at work when an endpoint had to stop.
+const ENDPOINT_STOPPED: core::ops::RangeInclusive<u8> = 26..=28;
 const COMMAND_ABORTED: u8 = 25;
 const REPORT_WHEN_DONE: u32 = 1 << 5;
 const REPORT_WHEN_SHORT: u32 = 1 << 2;
@@ -167,6 +185,7 @@ struct Device {
     control: Ring,
     interfaces: Vec<Active>,
     disk: Option<Disk>,
+    ports: Vec<Serial>,
     hub_ports: u8,
     /// Failures in a row while asking a hub.
     hub_failures: u32,
@@ -196,6 +215,27 @@ struct Disk {
     tag: u32,
 }
 
+/// An interface that is a serial port.
+struct Serial {
+    /// `None` until the device is ready.
+    number: Option<u32>,
+    kind: serial::Kind,
+    /// The interface that takes the requests.
+    interface: u8,
+    /// Its page in the memory of the slot.
+    page: Shared,
+    input: Pipe,
+    output: Pipe,
+    /// Longest packet that arrives.
+    packet: u16,
+    /// The connection that opened it.
+    owner: Option<u32>,
+    /// Buffers that the controller does not have now.
+    free: usize,
+    waiting: VecDeque<Vec<u8>>,
+    is_writing: bool,
+}
+
 struct Pipe {
     /// Address of the endpoint, as in requests.
     address: u8,
@@ -203,6 +243,12 @@ struct Pipe {
 }
 
 impl Pipe {
+    /// Its ring is at this place of the page.
+    fn new(page: &Shared, address: u8, place: usize) -> Pipe {
+        let ring = Ring::new(page.at(place));
+        Pipe { address, ring }
+    }
+
     fn index(&self) -> u32 {
         endpoint_index(self.address)
     }
@@ -272,6 +318,8 @@ pub struct Controller {
     /// Ports with something the driver does not serve.
     ignored: Vec<Port>,
     broken: Vec<(u8, usize)>,
+    /// Devices with a serial port that failed.
+    failed: Vec<u8>,
     /// Ports to look at, one bit each, for the hub in each slot.
     changed_hubs: BTreeMap<u8, u32>,
     next_check: Duration,
@@ -369,6 +417,7 @@ impl Controller {
             about: UsbDevice::default(),
             ignored: Vec::new(),
             broken: Vec::new(),
+            failed: Vec::new(),
             changed_hubs: BTreeMap::new(),
             next_check: Duration::ZERO,
             port_due: BTreeMap::new(),
@@ -488,6 +537,19 @@ impl Controller {
         let Some(device) = self.devices.get_mut(&slot) else {
             return;
         };
+        if let Some(port) = device.ports.iter_mut().find(|port| port.has(endpoint)) {
+            let is_input = port.input.index() == endpoint;
+            let is_fine = if is_input {
+                port.receive(driver, code, event)
+            } else {
+                port.sent(driver, code)
+            };
+            if !is_fine {
+                self.failed.push(slot);
+            }
+            self.go_on(driver, slot);
+            return;
+        }
         let Some((number, active)) = device
             .interfaces
             .iter_mut()
@@ -592,10 +654,28 @@ impl Controller {
 
     /// Sends a request to a device. Received data is in the buffer of the slot.
     fn control(&mut self, driver: &mut Links, slot: u8, request: Request) -> Result<(), Fault> {
-        const TO_THE_PC: u32 = 1 << 16;
+        self.control_with(driver, slot, request, &[])
+    }
+
+    fn order(&mut self, driver: &mut Links, slot: u8, order: &Order) -> Result<(), Fault> {
+        let length = order.data.len() as u16;
+        let request = request(order.kind, order.request, order.value, order.index, length);
+        self.control_with(driver, slot, request, &order.data)
+    }
+
+    /// The data is for requests to the device and as long as they say.
+    fn control_with(
+        &mut self,
+        driver: &mut Links,
+        slot: u8,
+        request: Request,
+        data: &[u8],
+    ) -> Result<(), Fault> {
+        const INWARD: u32 = 1 << 16;
         const DATA_INSIDE: u32 = 1 << 6;
         let buffer = self.slot_page(slot, BUFFER);
         buffer.clear(PAGE);
+        store(&buffer, data);
         let device = self.devices.get_mut(&slot).ok_or(Fault::Nonsense)?;
         let ring = &mut device.control;
         let setup = u64::from(request.kind)
@@ -604,14 +684,20 @@ impl Controller {
             | u64::from(request.index) << 32
             | u64::from(request.length) << 48;
         let has_data = request.length > 0;
-        let direction = if has_data { 3 << 16 } else { 0 };
+        let is_answer = request.kind & TO_THE_PC != 0;
+        let direction = match (has_data, is_answer) {
+            (false, _) => 0,
+            (true, false) => 2 << 16,
+            (true, true) => 3 << 16,
+        };
         let first = ring.push(Block::new(kind::SETUP, setup, 8, DATA_INSIDE | direction));
         let mut blocks = [first; 3];
         if has_data {
             let length = request.length.into();
-            blocks[1] = ring.push(Block::new(kind::DATA, buffer.bus(), length, TO_THE_PC));
+            let direction = if is_answer { INWARD } else { 0 };
+            blocks[1] = ring.push(Block::new(kind::DATA, buffer.bus(), length, direction));
         }
-        let direction = if has_data { 0 } else { TO_THE_PC };
+        let direction = if has_data && is_answer { 0 } else { INWARD };
         blocks[2] = ring.push(Block::new(kind::STATUS, 0, 0, direction | REPORT_WHEN_DONE));
         self.transfer = Some(Transfer {
             blocks,
@@ -888,6 +974,11 @@ impl Controller {
         for (slot, number) in core::mem::take(&mut self.broken) {
             self.repair(driver, slot, number);
         }
+        for slot in core::mem::take(&mut self.failed) {
+            if self.devices.contains_key(&slot) {
+                self.start_over(driver, slot);
+            }
+        }
         self.next_check = now() + PORT_CHECK;
     }
 
@@ -1084,6 +1175,7 @@ impl Controller {
                 control: Ring::new(self.slot_page(slot, CONTROL)),
                 interfaces: Vec::new(),
                 disk: None,
+                ports: Vec::new(),
                 hub_ports: 0,
                 hub_failures: 0,
             },
@@ -1097,8 +1189,17 @@ impl Controller {
         };
         let mut about = core::mem::take(&mut self.about);
         about.name = self.read_name(driver, slot, name).unwrap_or_default();
-        match self.devices.get(&slot).filter(|device| device.is_useful()) {
-            Some(device) => about.used_as = device.description().into(),
+        match self
+            .devices
+            .get_mut(&slot)
+            .filter(|device| device.is_useful())
+        {
+            Some(device) => {
+                about.used_as = device.description().into();
+                for port in &mut device.ports {
+                    port.number = Some(driver.add_port(&about));
+                }
+            }
             None => {
                 self.remove(driver, slot);
                 self.ignored.push(port);
@@ -1175,6 +1276,14 @@ impl Controller {
         // Hubs for USB 3 work in another way. Their part for USB 2 is a device
         // of its own.
         interfaces.retain(|info| info.class != Class::Hub || speed < SUPER_SPEED);
+        let known = serial::Kind::known(identity.vendor, identity.product);
+        interfaces.retain(|info| match info.class {
+            Class::Serial { control, .. } => {
+                let is_fast = usize::from(info.input.max_packet) > MAX_SERIAL;
+                !is_fast && known.is_some() == control.is_none()
+            }
+            _ => true,
+        });
         interfaces.truncate(MAX_INTERFACES);
         if interfaces.is_empty() {
             return Ok(identity.name);
@@ -1200,6 +1309,24 @@ impl Controller {
                         }
                         failure = Some(fault);
                     }
+                    continue;
+                }
+                Class::Serial { output, control } => {
+                    let page = self.slot_page(slot, REPORTS + number);
+                    let device = self.devices.get_mut(&slot).ok_or(Fault::Nonsense)?;
+                    device.ports.push(Serial {
+                        number: None,
+                        kind: known.unwrap_or(serial::Kind::Standard),
+                        interface: control.unwrap_or(info.number),
+                        page,
+                        input: Pipe::new(&page, info.input.number | TO_THE_PC, DISK_INPUT),
+                        output: Pipe::new(&page, output.number, DISK_OUTPUT),
+                        packet: info.input.max_packet,
+                        owner: None,
+                        free: SERIAL_QUEUED,
+                        waiting: VecDeque::new(),
+                        is_writing: false,
+                    });
                     continue;
                 }
                 Class::Hid { description } => {
@@ -1276,14 +1403,8 @@ impl Controller {
             number: None,
             blocks: 0,
             page,
-            input: Pipe {
-                address: input.number | TO_THE_PC,
-                ring: Ring::new(page.at(DISK_INPUT)),
-            },
-            output: Pipe {
-                address: output.number,
-                ring: Ring::new(page.at(DISK_OUTPUT)),
-            },
+            input: Pipe::new(&page, input.number | TO_THE_PC, DISK_INPUT),
+            output: Pipe::new(&page, output.number, DISK_OUTPUT),
             tag: 0,
         });
         match self.contact_disk(driver, slot)? {
@@ -1459,7 +1580,7 @@ impl Controller {
             let page = self.slot_page(slot, REPORTS + number);
             let from = interface.input;
             let address = from.number | TO_THE_PC;
-            if let Class::Storage { output } = interface.class {
+            if let Class::Storage { output } | Class::Serial { output, .. } = interface.class {
                 open(address, BULK_IN, from, page.at(DISK_INPUT));
                 open(output.number, BULK_OUT, output, page.at(DISK_OUTPUT));
             } else {
@@ -1733,6 +1854,180 @@ impl Controller {
         }
     }
 
+    // Serial ports
+
+    /// The slot of a serial port, and its place there.
+    pub fn place_of(&self, port: u32) -> Option<(u8, usize)> {
+        self.devices.iter().find_map(|(&slot, device)| {
+            let mut ports = device.ports.iter();
+            let index = ports.position(|it| it.number == Some(port))?;
+            Some((slot, index))
+        })
+    }
+
+    fn port(&mut self, (slot, index): (u8, usize)) -> Result<&mut Serial, Fault> {
+        let device = self.devices.get_mut(&slot);
+        let port = device.and_then(|device| device.ports.get_mut(index));
+        port.ok_or(Fault::Nonsense)
+    }
+
+    /// Fulfils a request from this connection for a port that is here.
+    pub fn serve_port(
+        &mut self,
+        driver: &mut Links,
+        connection: u32,
+        place: (u8, usize),
+        request: SerialRequest,
+    ) {
+        let (SerialRequest::Open { port, .. }
+        | SerialRequest::Write { port, .. }
+        | SerialRequest::SetLines { port, .. }
+        | SerialRequest::Close { port }) = request;
+        match self.try_port(driver, connection, place, request) {
+            Ok(true) => {}
+            Ok(false) => {
+                if self.close(driver, place).is_err() {
+                    self.failed.push(place.0);
+                }
+                driver.tell_ports(connection, &SerialEvent::Refused { port });
+            }
+            Err(fault) => {
+                log!("a serial port failed: {fault:?}");
+                self.failed.push(place.0);
+                driver.tell_ports(connection, &SerialEvent::Refused { port });
+            }
+        }
+    }
+
+    /// Returns `false` if the request makes no sense for the port.
+    fn try_port(
+        &mut self,
+        driver: &mut Links,
+        connection: u32,
+        place: (u8, usize),
+        request: SerialRequest,
+    ) -> Result<bool, Fault> {
+        let slot = place.0;
+        let serial = self.port(place)?;
+        let (kind, interface) = (serial.kind, serial.interface);
+        let is_open = serial.owner == Some(connection);
+        match request {
+            SerialRequest::Open { port, speed } => {
+                let orders = if is_open {
+                    kind.speed(interface, speed)
+                } else {
+                    kind.open(interface, speed)
+                };
+                let Some(orders) = orders else {
+                    return Ok(false);
+                };
+                for order in &orders {
+                    // Ports inside a chip often have no speed.
+                    if kind == serial::Kind::Standard {
+                        self.suggest_order(driver, slot, order)?;
+                    } else {
+                        self.order(driver, slot, order)?;
+                    }
+                }
+                self.port(place)?.owner = Some(connection);
+                driver.tell_ports(connection, &SerialEvent::Opened { port });
+                self.go_on(driver, slot);
+            }
+            SerialRequest::Write { bytes, .. } => {
+                let has_room = serial.waiting.len() < MAX_WRITES;
+                if !is_open || !has_room || bytes.is_empty() || bytes.len() > MAX_SERIAL {
+                    return Ok(false);
+                }
+                serial.waiting.push_back(bytes);
+                self.go_on(driver, slot);
+            }
+            SerialRequest::SetLines { dtr, rts, .. } => {
+                if !is_open {
+                    return Ok(false);
+                }
+                self.order(driver, slot, &kind.lines(interface, dtr, rts))?;
+            }
+            SerialRequest::Close { .. } => self.close(driver, place)?,
+        }
+        Ok(true)
+    }
+
+    fn suggest_order(&mut self, driver: &mut Links, slot: u8, order: &Order) -> Result<(), Fault> {
+        match self.order(driver, slot, order) {
+            Err(Fault::Refused) => Ok(()),
+            result => result,
+        }
+    }
+
+    /// Takes the buffers back from the controller.
+    fn close(&mut self, driver: &mut Links, place: (u8, usize)) -> Result<(), Fault> {
+        let serial = self.port(place)?;
+        if serial.owner.take().is_none() {
+            return Ok(());
+        }
+        serial.waiting.clear();
+        let mut busy = Vec::new();
+        if serial.free < SERIAL_QUEUED {
+            busy.push(serial.input.index());
+        }
+        if serial.is_writing {
+            busy.push(serial.output.index());
+        }
+        for endpoint in busy {
+            self.command(driver, kind::STOP_ENDPOINT, place.0, 0, endpoint << 16)?;
+            self.continue_endpoint(driver, place.0, endpoint)?;
+        }
+        let serial = self.port(place)?;
+        serial.free = SERIAL_QUEUED;
+        serial.is_writing = false;
+        Ok(())
+    }
+
+    /// Gives buffers back that waited for a slow reader, and closes what
+    /// belongs to a connection that is gone.
+    pub fn check_serial(&mut self, driver: &mut Links) {
+        let slots: Vec<(u8, usize)> = self
+            .devices
+            .iter()
+            .filter(|(_, device)| !device.ports.is_empty())
+            .map(|(&slot, device)| (slot, device.ports.len()))
+            .collect();
+        for (slot, count) in slots {
+            for index in 0..count {
+                let place = (slot, index);
+                let is_lost = self
+                    .port(place)
+                    .is_ok_and(|it| it.owner.is_some_and(|owner| !driver.owns_ports(owner)));
+                if is_lost && self.close(driver, place).is_err() {
+                    self.failed.push(slot);
+                }
+            }
+            self.go_on(driver, slot);
+        }
+    }
+
+    /// Lets the open ports of a device receive and write.
+    fn go_on(&mut self, driver: &Links, slot: u8) {
+        let Some(device) = self.devices.get_mut(&slot) else {
+            return;
+        };
+        let mut ready = Vec::new();
+        for port in device.ports.iter_mut().filter(|port| port.owner.is_some()) {
+            if port.free > 0 && !driver.is_behind_with_ports() {
+                while port.free > 0 {
+                    port.queue();
+                }
+                ready.push(port.input.index());
+            }
+            if port.write_next() {
+                ready.push(port.output.index());
+            }
+        }
+        for endpoint in ready {
+            self.ring_doorbell(slot, endpoint);
+        }
+    }
+
     /// Forgets a device and everything behind it.
     fn remove(&mut self, driver: &mut Links, slot: u8) {
         let behind = |port: &Port| matches!(port, Port::Hub { slot: hub, .. } if *hub == slot);
@@ -1749,6 +2044,7 @@ impl Controller {
         self.port_due.retain(|port, _| !behind(port));
         self.troubles.forget(behind);
         self.broken.retain(|&(other, _)| other != slot);
+        self.failed.retain(|&other| other != slot);
         self.changed_hubs.remove(&slot);
         if let Some(mut device) = self.devices.remove(&slot) {
             driver.detach(&self.path(device.place.port));
@@ -1765,6 +2061,9 @@ impl Controller {
             let disk = device.disk.as_ref().and_then(|disk| disk.number);
             if let Some(number) = disk {
                 driver.remove_disk(number);
+            }
+            for port in device.ports.iter().filter_map(|port| port.number) {
+                driver.remove_port(port);
             }
             if device.is_useful() {
                 log!("{:?}: gone", device.place.port);
@@ -1789,6 +2088,88 @@ impl Active {
     }
 }
 
+impl Serial {
+    fn has(&self, endpoint: u32) -> bool {
+        [self.input.index(), self.output.index()].contains(&endpoint)
+    }
+
+    fn buffer(&self, index: usize) -> Shared {
+        self.page
+            .at(SERIAL_BUFFERS + index % SERIAL_QUEUED * MAX_SERIAL)
+    }
+
+    /// Whole packets, because a longer one would be an error.
+    fn length(&self) -> usize {
+        let packet = usize::from(self.packet).max(1);
+        MAX_SERIAL / packet * packet
+    }
+
+    /// Lets the controller receive once more.
+    fn queue(&mut self) {
+        let buffer = self.buffer(self.input.ring.next_index());
+        let flags = REPORT_WHEN_DONE | REPORT_WHEN_SHORT;
+        let block = Block::new(kind::NORMAL, buffer.bus(), self.length() as u32, flags);
+        self.input.ring.push(block);
+        self.free -= 1;
+    }
+
+    /// Returns whether the port still works.
+    fn receive(&mut self, driver: &mut Links, code: u8, event: Block) -> bool {
+        let (Some(owner), Some(port)) = (self.owner, self.number) else {
+            return true;
+        };
+        if ENDPOINT_STOPPED.contains(&code) {
+            return true;
+        }
+        let Some(index) = self.input.ring.index(event.parameter) else {
+            return code == DONE || code == SHORT;
+        };
+        if code != DONE && code != SHORT {
+            return false;
+        }
+        let left = (event.status & 0xFF_FFFF) as usize;
+        let data = copy(&self.buffer(index), self.length().saturating_sub(left));
+        self.free = (self.free + 1).min(SERIAL_QUEUED);
+        let bytes = self.kind.received(self.packet, data);
+        if !bytes.is_empty() {
+            driver.tell_ports(owner, &SerialEvent::Data { port, bytes });
+        }
+        true
+    }
+
+    /// Like [`Serial::receive`], for what was written.
+    fn sent(&mut self, driver: &mut Links, code: u8) -> bool {
+        let (Some(owner), Some(port)) = (self.owner, self.number) else {
+            return true;
+        };
+        if ENDPOINT_STOPPED.contains(&code) {
+            return true;
+        }
+        self.is_writing = false;
+        if code == DONE {
+            driver.tell_ports(owner, &SerialEvent::Written { port });
+        }
+        code == DONE
+    }
+
+    /// Returns whether there is something to write now.
+    fn write_next(&mut self) -> bool {
+        if self.is_writing {
+            return false;
+        }
+        let Some(bytes) = self.waiting.pop_front() else {
+            return false;
+        };
+        let buffer = self.page.at(SERIAL_WRITTEN);
+        store(&buffer, &bytes);
+        let length = bytes.len() as u32;
+        let block = Block::new(kind::NORMAL, buffer.bus(), length, REPORT_WHEN_DONE);
+        self.output.ring.push(block);
+        self.is_writing = true;
+        true
+    }
+}
+
 impl Device {
     fn ring(&self, endpoint: u32) -> Option<&Ring> {
         if endpoint == 1 {
@@ -1798,6 +2179,8 @@ impl Device {
             .disk
             .iter()
             .flat_map(|disk| [&disk.input, &disk.output]);
+        let ports = self.ports.iter();
+        let pipes = pipes.chain(ports.flat_map(|port| [&port.input, &port.output]));
         let interfaces = self.interfaces.iter();
         pipes
             .map(|pipe| (pipe.index(), &pipe.ring))
@@ -1806,7 +2189,7 @@ impl Device {
     }
 
     fn is_useful(&self) -> bool {
-        self.disk.is_some() || !self.interfaces.is_empty()
+        self.disk.is_some() || !self.ports.is_empty() || !self.interfaces.is_empty()
     }
 
     fn description(&self) -> &'static str {
@@ -1823,6 +2206,7 @@ impl Device {
             (true, false) => "keyboard",
             (false, true) => "mouse",
             (false, false) if self.disk.is_some() => "disk",
+            (false, false) if !self.ports.is_empty() => "serial port",
             (false, false) => "hub",
         }
     }

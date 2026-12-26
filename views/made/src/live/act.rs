@@ -1,8 +1,8 @@
 //! What happens when the user does something with a part of the view.
 
 use alloc::{rc::Rc, string::String, vec::Vec};
-use evolos_parts::description::Code;
 use evolos_script::{Budget, Expression, Fault, Machine, Statements, Value};
+use evolos_view_parts::description::Code;
 
 use crate::{Event, Range, single, typed_number, typed_text, within};
 

@@ -78,6 +78,11 @@ impl App {
                     stops: Vec::new(),
                 }
             }
+            View::Devices => Drawn {
+                items: self.devices.view(&mut fonts, self.size),
+                hits: Vec::new(),
+                stops: Vec::new(),
+            },
             View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
         };
         if let Some(question) = self.question {

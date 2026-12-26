@@ -1,4 +1,4 @@
-# ADR 0027: Every EvolOS can build a driver and contribute it
+# ADR 0033: Every EvolOS can build a driver and contribute it
 
 - **Status:** Accepted
 - **Date:** 2026-12-26

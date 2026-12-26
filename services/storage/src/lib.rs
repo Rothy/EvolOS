@@ -6,6 +6,7 @@ extern crate alloc;
 
 mod clusters;
 mod content;
+mod device_list;
 pub mod fat;
 mod file;
 mod keys;
@@ -24,15 +25,16 @@ use alloc::{
 };
 use core::time::Duration;
 use evolos_protocol::{
-    BLOCK, BlockEvent, DiskContent, DiskInfo, KeyFileEvent, MAX_DEVICE_NAME, MAX_SETTING_NAME,
-    MAX_SETTING_VALUE, ModelFileRequest, ModelFilesEvent, ModelFilesRequest, RunningModel,
-    SavedFiles, Saving, SettingsEvent, SettingsRequest, ToManager, ViewsEvent, ViewsRequest,
-    is_offer_id,
+    BLOCK, BlockEvent, DeviceListEvent, DeviceListRequest, DiskContent, DiskInfo, KeyFileEvent,
+    MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE, ModelFileRequest, ModelFilesEvent,
+    ModelFilesRequest, RunningModel, SavedFiles, Saving, SettingsEvent, SettingsRequest, ToManager,
+    ViewsEvent, ViewsRequest, is_offer_id,
 };
-use evolos_saved::{CHOICE, ModelFile};
+use evolos_saved::{CHOICE, ModelFile, SETTINGS};
 
+use device_list::DeviceList;
 use fat::Disk;
-use file::SettingsFile;
+use file::SavedFile;
 use keys::KeyFile;
 pub use model_reader::Answer;
 use model_reader::ModelReader;
@@ -89,7 +91,7 @@ struct Waiting {
 struct OpenFile {
     disk: u32,
     blocks: u64,
-    file: SettingsFile,
+    file: SavedFile,
     attempt: Attempt,
 }
 
@@ -136,6 +138,7 @@ pub struct Storage {
     model_reader: ModelReader,
     key_file: KeyFile,
     views: Views,
+    device_list: DeviceList,
     /// Set before the stick was read, so they count more.
     early: BTreeSet<String>,
     was_read: bool,
@@ -215,7 +218,9 @@ impl Storage {
             BlockEvent::Gone { disk } => {
                 self.disks.retain(|waiting| waiting.disk != disk);
                 self.unknown.retain(|(_, waiting)| waiting.disk != disk);
-                self.open.take_if(|open| open.disk == disk);
+                if self.open.take_if(|open| open.disk == disk).is_some() {
+                    self.device_list.stick_gone();
+                }
                 self.start.take_if(|start| *start == disk);
                 if self.known.remove(&disk).is_some() {
                     self.events.push(SettingsEvent::DiskGone { number: disk });
@@ -281,12 +286,16 @@ impl Storage {
                 let disk = disks.disk(open.disk, open.blocks);
                 let line = self.views.work(disk, files, now);
                 self.notes.extend(line);
+                let disk = disks.disk(open.disk, open.blocks);
+                let line = self.device_list.work(disk, files.start, &files.id, now);
+                self.notes.extend(line.map(String::from));
             }
         }
         let no_more = self.was_read || self.files == Some(None) || now >= limit;
         if no_more && self.open.is_none() {
             self.key_file.no_stick();
             self.views.no_stick();
+            self.device_list.no_stick();
         }
         if no_more && !self.is_all_sent {
             self.is_all_sent = true;
@@ -371,6 +380,19 @@ impl Storage {
     /// No more follow while the user of this service cannot take them.
     pub fn take_views_events(&mut self, can_send: bool) -> Vec<ViewsEvent> {
         self.views.take_events(can_send)
+    }
+
+    pub fn devices_connected(&mut self) {
+        self.device_list.user_connected();
+    }
+
+    pub fn device_list_request(&mut self, request: DeviceListRequest) {
+        self.device_list.request(request);
+    }
+
+    /// For the cell `devices`, one after the other.
+    pub fn next_device_list_event(&mut self) -> Option<DeviceListEvent> {
+        self.device_list.next_event()
     }
 
     pub fn library_connected(&mut self) {
@@ -473,6 +495,7 @@ impl Storage {
         let files = [
             self.key_file.due(),
             self.views.due(),
+            self.device_list.due(),
             self.model_reader.due(),
         ];
         let files = files.into_iter().flatten().filter(|_| self.open.is_some());
@@ -490,7 +513,7 @@ impl Storage {
             disk: disks.disk(disk, blocks),
             has_failed: false,
         };
-        let file = SettingsFile::open(&mut watched, files.start, &files.id);
+        let file = SavedFile::open(&mut watched, files.start, &files.id, SETTINGS);
         // Without one half, the other could be the older one.
         if watched.has_failed
             && let Some(attempt) = attempt.next(now)
@@ -535,6 +558,7 @@ impl Storage {
         });
         self.key_file.read_again();
         self.views.stick_is_new();
+        self.device_list.stick_opened();
         self.report_is_new();
     }
 
@@ -659,7 +683,9 @@ mod tests {
     };
     use alloc::vec;
     use evolos_protocol::{MAX_KEY_FILE, MAX_TEXT};
-    use evolos_saved::{MAX_CONTENT, REPORT_HEADER, fill_report};
+    use evolos_saved::{REPORT_HEADER, fill_report};
+
+    const MAX_CONTENT: usize = SETTINGS.most;
 
     #[derive(Default)]
     struct Shelf(BTreeMap<u32, Stick>);
@@ -669,18 +695,6 @@ mod tests {
 
         fn disk(&mut self, number: u32, _: u64) -> &mut Stick {
             self.0.get_mut(&number).unwrap()
-        }
-    }
-
-    impl Disk for &mut Stick {
-        fn read(&mut self, block: u64) -> Option<Vec<u8>> {
-            (**self).read(block)
-        }
-        fn write(&mut self, block: u64, data: &[u8]) -> Option<()> {
-            (**self).write(block, data)
-        }
-        fn flush(&mut self) -> Option<()> {
-            (**self).flush()
         }
     }
 
@@ -1054,7 +1068,7 @@ mod tests {
             storage.request(set("a", content), Duration::ZERO);
             storage.work(&mut shelf, time);
         }
-        let (mut reads, mut of_keys) = (0, 0);
+        let (mut reads, mut of_keys, mut of_devices) = (0, 0, 0);
         loop {
             shelf.0.get_mut(&1).unwrap().fails_after = Some(reads);
             let mut storage = opened(&mut shelf, 1);
@@ -1063,20 +1077,31 @@ mod tests {
             }
             let all = [value("a", "new"), ALL_SENT];
             let known = events(&mut storage);
-            if known == all {
-                // Only the file with the keys has to wait.
-                assert!(storage.take_key_events().is_empty(), "read {reads}");
+            // The file with the keys comes after the settings, and then the
+            // list of devices. Only what could not be read has to wait.
+            let keys = storage.take_key_events();
+            let no_devices = Some(DeviceListEvent::Saving(Saving::Fails));
+            let devices = storage.next_device_list_event();
+            if known != all {
+                assert_eq!((known, of_keys), (vec![], 0), "read {reads}");
+            } else if keys.is_empty() {
+                // One file does not wait for the other.
+                assert_eq!((&devices, of_devices), (&no_devices, 0), "read {reads}");
                 of_keys += 1;
             } else {
-                assert_eq!((known, of_keys), (vec![], 0), "read {reads}");
+                assert!(keys == [KeyFileEvent::Missing] && devices.is_none());
+                of_devices += 1;
             }
             assert_eq!(work_on(&mut storage, &mut shelf), PAUSE);
-            let expected = if of_keys == 0 { &all[..] } else { &[] };
+            let is_first = of_keys + of_devices == 0;
+            let expected = if is_first { &all[..] } else { &[] };
             assert_eq!(events(&mut storage), expected);
-            assert!(storage.take_key_events() == [KeyFileEvent::Missing]);
+            let keys = storage.take_key_events();
+            assert_eq!(keys.is_empty(), of_devices > 0);
+            assert_eq!(devices.or(storage.next_device_list_event()), no_devices);
             reads += 1;
         }
-        assert!(reads - of_keys > 5 && of_keys > 1);
+        assert!(reads - of_keys - of_devices > 5 && of_keys > 1 && of_devices > 1);
 
         events(&mut storage);
         storage.request(set("a", "newer"), 3 * LATER);

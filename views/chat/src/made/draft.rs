@@ -2,8 +2,8 @@
 
 use alloc::{format, string::String, vec::Vec};
 use evolos_made::Live;
-use evolos_parts::{Parts, Problem};
 use evolos_protocol::Format;
+use evolos_view_parts::{Parts, Problem};
 
 pub(super) struct Draft {
     pub format: Format,
@@ -62,7 +62,7 @@ impl Draft {
             self.format = Format::Parts;
         }
         let title = if self.is_in_parts() {
-            let begun = evolos_parts::begun(text);
+            let begun = evolos_view_parts::begun(text);
             self.count = Count::Parts {
                 elements: begun.elements,
                 processes: begun.processes,
@@ -111,7 +111,7 @@ impl Draft {
     }
 
     fn test(&mut self, with_trial: bool) -> Result<(), Vec<Problem>> {
-        let view = evolos_parts::check(&self.before)?;
+        let view = evolos_view_parts::check(&self.before)?;
         self.title = view.title().into();
         if with_trial {
             Live::trial(&view)

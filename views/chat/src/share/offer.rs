@@ -5,9 +5,9 @@ use alloc::{
     vec,
     vec::Vec,
 };
-use evolos_parts::{Kind, Parts, list, shareable, together, with_needs};
 use evolos_protocol::MAX_ISSUE;
 use evolos_setup::{Consent, Consents, Part as Setting};
+use evolos_view_parts::{Kind, Parts, list, shareable, together, with_needs};
 
 /// Letters of the issue that are always there, and for each part.
 const HEAD: usize = 600;
@@ -31,7 +31,7 @@ pub(super) struct Offer {
     pub parts: Vec<Part>,
     /// Nobody can take a view apart that is one JSON object.
     is_whole: bool,
-    list: Vec<evolos_parts::Part>,
+    list: Vec<evolos_view_parts::Part>,
     /// What the user chose, without what that needs.
     chosen: Vec<bool>,
 }
@@ -47,7 +47,7 @@ pub(super) fn setting(kind: Kind) -> Setting {
 
 impl Offer {
     pub fn whole(message: usize, title: String, view: evolos_views::Shareable) -> Offer {
-        let part = evolos_parts::Part {
+        let part = evolos_view_parts::Part {
             kind: Kind::View,
             name: title.clone(),
             about: String::new(),
@@ -69,7 +69,7 @@ impl Offer {
         Offer::new(message, title, list)
     }
 
-    fn new(message: usize, title: String, list: Vec<evolos_parts::Part>) -> Offer {
+    fn new(message: usize, title: String, list: Vec<evolos_view_parts::Part>) -> Offer {
         let parts = list.iter().map(|part| {
             let text = match part.kind {
                 Kind::Process => together([part]).processes,

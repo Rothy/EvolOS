@@ -6,7 +6,7 @@ use crate::{
 };
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::about;
-use evolos_parts::Parts;
+use evolos_view_parts::Parts;
 use evolos_views::{INSTRUCTIONS, Offers, about_open_view};
 
 /// How much of the conversation goes to another computer with a question.
@@ -71,7 +71,7 @@ impl Question<'_> {
         let about = about();
         let system = match self.attempt {
             None => &about,
-            Some(Attempt::Parts { .. }) => evolos_parts::INSTRUCTIONS,
+            Some(Attempt::Parts { .. }) => evolos_view_parts::INSTRUCTIONS,
             Some(Attempt::Json { .. }) => choose.as_deref().unwrap_or(INSTRUCTIONS),
         };
         said.push(("system", system));
@@ -123,7 +123,7 @@ fn about_open(open: &str) -> String {
     if is_in_parts(open)
         && let Ok(parts) = Parts::read(open)
     {
-        return evolos_parts::about_open(&parts);
+        return evolos_view_parts::about_open(&parts);
     }
     format!(
         "This tool is open. It is written in an older format:\n{open}\n\

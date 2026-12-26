@@ -8,6 +8,7 @@ extern crate alloc;
 
 mod blocks;
 mod cloud;
+mod devices;
 mod disks;
 mod driver;
 mod frames;
@@ -18,8 +19,10 @@ mod library;
 mod link;
 mod model_files;
 mod models;
+mod serial;
 mod settings;
 mod sharing;
+mod tags;
 mod time;
 mod views;
 
@@ -32,6 +35,11 @@ pub use cloud::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeyFileEvent, KeyFileFault, KeysEvent,
     KeysRequest, KeysState, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE, MISTRAL_SERVER,
     is_cloud,
+};
+pub use devices::{
+    Board, DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest, DeviceProblem, DevicesEvent,
+    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, MAX_DEVICES, MAX_FOLDERS, MAX_SAID, Offers,
+    Plugged, PluggedState, Said,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
@@ -50,14 +58,16 @@ pub use model_files::{
     StartProblem, StickModel,
 };
 pub use models::{
-    ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
-    ModelsRequest, RemoteModel, Server,
+    ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME,
+    MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, Server,
 };
+pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
     MAX_ISSUE, MAX_POST, MAX_SHARING, PostEvent, PostPlace, PostRequest, SIGN_IN_ADDRESS,
     SharingEvent, SharingProblem, SharingRequest, SignIn,
 };
+pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
 };
@@ -148,6 +158,18 @@ pub enum Service {
     /// The program sends [`ViewsRequest`], the storage answers with
     /// [`ViewsEvent`].
     Views,
+    /// The program sends [`DevicesRequest`], the cell `devices` answers with
+    /// [`DevicesEvent`].
+    Devices,
+    /// The cell `devices` sends [`DeviceConnectionRequest`], the network answers
+    /// with [`ConnectionEvent`].
+    DeviceConnections,
+    /// The cell `devices` sends [`DeviceListRequest`], the storage answers with
+    /// [`DeviceListEvent`].
+    DeviceList,
+    /// The driver of serial ports sends [`SerialEvent`], the cell `devices`
+    /// answers with [`SerialRequest`].
+    Serial,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -828,6 +850,50 @@ mod tests {
             classes: vec![u32::MAX; MAX_CLASSES],
             name: "😀".repeat(MAX_DEVICE_NAME),
             used_as: "😀".repeat(MAX_DEVICE_NAME),
+        });
+        assert!(link::encode(&device).len() <= MAX_MESSAGE);
+        let function = evolos_device::Function {
+            name: "x"
+                .repeat(evolos_device::MAX_NAME)
+                .as_str()
+                .try_into()
+                .unwrap(),
+            pin: u8::MAX,
+            kind: evolos_device::Kind::Output {
+                active_low: true,
+                safe: true,
+            },
+        };
+        let functions = vec![function; evolos_device::MAX_FUNCTIONS];
+        let describe = DevicesRequest::Describe {
+            id: u32::MAX,
+            device: evolos_device::PublicKey([u8::MAX; 32]),
+            functions: functions.clone(),
+        };
+        assert!(link::encode(&describe).len() <= MAX_MESSAGE);
+        let changed = DevicesEvent::Changed {
+            device: evolos_device::PublicKey([u8::MAX; 32]),
+            functions,
+        };
+        assert!(link::encode(&changed).len() <= MAX_MESSAGE);
+        let tag = Tag {
+            group: Some("x".repeat(MAX_TAG)),
+            value: "x".repeat(MAX_TAG),
+        };
+        let device = DevicesEvent::Device(DeviceInfo {
+            key: evolos_device::PublicKey([u8::MAX; 32]),
+            kind: DeviceKind::Computer,
+            offers: Offers { functions: true },
+            name: "x".repeat(evolos_device::MAX_NAME),
+            tags: vec![tag; MAX_TAGS],
+            rights: evolos_device::Rights::ALL,
+            is_connected: true,
+            is_refused: false,
+            address: Some("[ff::ff]:65535".parse().unwrap()),
+            last_contact: Some(core::time::Duration::MAX),
+            chip: "x".repeat(evolos_device::MAX_NAME),
+            firmware: "x".repeat(evolos_device::MAX_NAME),
+            functions: u8::MAX,
         });
         assert!(link::encode(&device).len() <= MAX_MESSAGE);
         let disk = ToManager::Disk {

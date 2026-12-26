@@ -16,7 +16,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use evolos_parts::Parts;
+use evolos_view_parts::Parts;
 use evolos_views::{Choice, Filled, Ready, check_about, offers::Offer};
 use serde::Deserialize;
 
@@ -49,7 +49,7 @@ impl InParts {
         let files = entry.files.iter();
         let files = files.map(|(path, text)| (path.as_str(), text.as_str()));
         let parts = Parts::from_files(files).map_err(|problem| problem.to_string())?;
-        match evolos_parts::check(&parts) {
+        match evolos_view_parts::check(&parts) {
             Ok(checked) => Ok(InParts {
                 id: id.to_owned(),
                 about: entry.about,

@@ -1,4 +1,4 @@
-//! Driver for keyboards, mice and disks at xHCI controllers.
+//! Driver for keyboards, mice, disks and serial ports at xHCI controllers.
 #![no_std]
 #![no_main]
 
@@ -12,7 +12,7 @@ use alloc::vec::Vec;
 use controller::Controller;
 use core::time::Duration;
 use evolos_cell::{log, wait};
-use evolos_protocol::{BlockEvent, FromManager};
+use evolos_protocol::{BlockEvent, FromManager, ROUND, SerialRequest};
 use evolos_usb::hid;
 use links::Links;
 
@@ -66,6 +66,25 @@ fn main() {
                 Some(owner.lend(&mut driver, others, slot, &request))
             });
             driver.answer(connection, &answer.unwrap_or(BlockEvent::Failed));
+        }
+        for _ in 0..ROUND {
+            let Some((connection, request)) = driver.next_for_port() else {
+                break;
+            };
+            let (SerialRequest::Open { port, .. }
+            | SerialRequest::Write { port, .. }
+            | SerialRequest::SetLines { port, .. }
+            | SerialRequest::Close { port }) = request;
+            let mut places = controllers.iter_mut();
+            // Its owner knows from `Gone` if there is none any more.
+            if let Some((controller, place)) =
+                places.find_map(|it| it.place_of(port).map(|place| (it, place)))
+            {
+                controller.serve_port(&mut driver, connection, place, request);
+            }
+        }
+        for controller in &mut controllers {
+            controller.check_serial(&mut driver);
         }
         let has = |kind: fn(&hid::Device) -> bool| {
             controllers.iter().flat_map(Controller::inputs).any(kind)

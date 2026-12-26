@@ -2,7 +2,7 @@ use std::{fs, path::Path};
 
 use evolos_elements::font::{is_visible, missing};
 use evolos_made::Live;
-use evolos_parts::Parts;
+use evolos_view_parts::Parts;
 use evolos_views::Choice;
 use serde_json::{Value, json};
 
@@ -177,7 +177,7 @@ fn parts_without_a_view_are_valid() {
             let folder = folder.unwrap().path();
             let (parts, has_view) = parts_in(&folder).unwrap();
             assert!(!has_view, "{} belongs into views", folder.display());
-            evolos_parts::check(&parts)
+            evolos_view_parts::check(&parts)
                 .unwrap_or_else(|problems| panic!("{}: {problems:?}", folder.display()));
         }
     }
@@ -224,7 +224,7 @@ fn every_view_is_valid_and_can_be_found() {
         let entry = Found::read(id, text.get(), is_in_parts)
             .unwrap_or_else(|problem| panic!("views/catalog/views/{id}: {problem}"));
         if let Found::InParts(view) = &entry {
-            let checked = evolos_parts::check(view.parts()).unwrap();
+            let checked = evolos_view_parts::check(view.parts()).unwrap();
             Live::trial(&checked).unwrap_or_else(|problems| panic!("{id}: {problems:?}"));
         }
         let icon = icon(text.get());

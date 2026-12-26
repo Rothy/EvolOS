@@ -35,6 +35,15 @@ impl App {
                     ("Names", text(names)),
                 ]
             }
+            Question::Call(Call::SwitchDevice(function, _)) => {
+                let mut facts = vec![("Name", function.name.as_str().to_string())];
+                if let Some(known) = self.known(&function) {
+                    facts.push(("Device", known.device_name.into()));
+                    let about = known.said.about.as_str();
+                    facts.extend((!about.is_empty()).then(|| ("Connected", about.into())));
+                }
+                facts
+            }
             _ => vec![],
         };
         let height = if facts.is_empty() { 190 } else { 216 };
@@ -91,6 +100,18 @@ impl App {
                     Call::MakeTool => ("Make a tool?", "", use_it),
                     Call::OpenSettings => ("Open the settings?", "", use_it),
                     Call::ShowHardware => ("Show the hardware?", "", use_it),
+                    Call::ShowDevices => ("Show your devices?", "", use_it),
+                    Call::ReadDevice(_) => ("Measure this?", "", use_it),
+                    Call::SwitchDevice(_, true) => (
+                        "Switch this on?",
+                        "",
+                        (Action::Run(call), "Switch on", Look::Strong),
+                    ),
+                    Call::SwitchDevice(_, false) => (
+                        "Switch this off?",
+                        "",
+                        (Action::Run(call), "Switch off", Look::Strong),
+                    ),
                     Call::SetKeyboard(layout) => (
                         "Switch the keyboard?",
                         match layout {

@@ -1,8 +1,8 @@
 //! Why a program of a view stopped, for the model that wrote it.
 
 use alloc::{format, string::String};
-use evolos_parts::Problem;
 use evolos_script::Fault;
+use evolos_view_parts::Problem;
 
 const LONGEST: usize = 160;
 

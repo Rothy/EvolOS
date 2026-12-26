@@ -6,7 +6,7 @@ There are two formats. The small model on this PC describes a view in the data o
 
 ```rust
 let mut screen = Screen::new(Made::new(evolos_views::check(&text)?, now, seed));
-let mut screen = Screen::parts(Live::new(evolos_parts::check(&parts)?, now, seed));
+let mut screen = Screen::parts(Live::new(evolos_view_parts::check(&parts)?, now, seed));
 let items = screen.view(&mut fonts, area);
 ```
 

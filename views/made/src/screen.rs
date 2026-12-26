@@ -14,8 +14,8 @@ use evolos_elements::{
     scene::Scene,
     select::Menu,
 };
-use evolos_parts::{Checked, Problem};
 use evolos_protocol::{Key, keys};
+use evolos_view_parts::{Checked, Problem};
 use evolos_views::description::Value;
 
 use crate::{

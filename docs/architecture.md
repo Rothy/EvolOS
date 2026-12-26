@@ -24,6 +24,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
      or e1000e
 
     chat, picker, storage, fetcher ---- keys
+    chat, storage, network, usb ------- devices
   ------------------------------------------------
                      kernel         separates the cells, passes messages
 ```
@@ -36,18 +37,19 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`display`](../services/display) | Draws the window and the mouse pointer, turns input into keys and clicks | Screen |
 | [`ps2`](../drivers/input/ps2) | Driver for old keyboards and most built-in ones | Keyboard ports |
 | [`driver`](../services/driver) | Runs a [driver that is a program](../drivers/README.md#a-driver-as-a-program), one cell for each. Today that is only `ps2`, and only if its own file is missing on the stick | Those of the driver |
-| [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks and disks | USB controllers, device memory |
+| [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks, disks and serial ports | USB controllers, device memory |
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It only reads | NVMe controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
-| [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections: for the picker to servers the user named or searched for, for the fetcher to GitHub, Hugging Face, Mistral and Microsoft Foundry. It also carries packets between the clock and time servers | See the list of network cards |
+| [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections: for the picker to servers the user named or searched for, for `devices` to devices at home on one fixed port, for the fetcher to GitHub, Hugging Face, Mistral and Microsoft Foundry. It also carries packets between the clock and time servers | See the list of network cards |
 | [`fetcher`](../services/fetcher) | Gets files from GitHub and Hugging Face, encrypted with TLS 1.3, and passes them on piece by piece. It also sends to fixed places: for `sharing` to three at GitHub, for `keys` to the two providers of models, and for nobody else. The `clock` tells it the time in case that of the PC cannot be right | Know the date |
 | [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC. The fetcher checks certificates with it if the clock of the PC cannot be right | Know the date |
 | [`library`](../services/library) | Knows the [list of language models](../services/library/models.json), loads a model onto the stick and compares every byte with the list | None |
 | [`sharing`](../services/sharing) | Signs the user in at GitHub with a code and sends the views the user wants to share. It keeps the key in memory until the PC is switched off | None |
 | [`keys`](../services/keys) | Opens the user's file of keys with the passphrase and sends questions together with the right key to a model in the cloud. Tells nobody a key | None |
-| [`storage`](../services/storage) | Keeps the settings, loaded models and the list of the hardware on the stick from which EvolOS started, gives `keys` the locked file of keys, and finds the partitions of all disks | All disks, but NVMe only for reading |
-| [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [EvolOS Setup](../views/setup) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
+| [`devices`](../services/devices) | Keeps the list of paired devices and checks what may be done with them. It keeps the key of this EvolOS and talks to the devices, encrypted, through `network`. EvolOS cannot pair by itself yet: [ADR 0027](adr/0027-device-management.md). It also finds out [what is plugged in over USB](adr/0032-devices-over-usb.md) | None |
+| [`storage`](../services/storage) | Keeps the settings, the list of paired devices, loaded models and the list of the hardware on the stick from which EvolOS started, gives `keys` the locked file of keys, and finds the partitions of all disks | All disks, but NVMe only for reading |
+| [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [EvolOS Setup](../views/setup), the [list of devices](../views/devices) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
 | [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC, in the home network or in the cloud | None |
 | [`model`](../services/model) | Runs the language model on the processor | Read the model file |
 
@@ -89,9 +91,9 @@ EvolOS is a prototype. Please do not protect real data with it.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.
-- **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt.
+- **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt. Serial ports work with the USB standard for them and with the chips CP210x, FTDI and CH340. So far, the driver was tried only with an FTDI chip that QEMU emulates.
 - **The list of the hardware** knows devices on PCI and USB. Others, such as many touchpads, are missing.
 - **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). There, it loads no models and no newer catalog from the internet, uses none in the cloud, and shares nothing. The chat with the included model works without them.
 - **Models on the stick:** At most eight. The stick has to be FAT32 and must not have been pulled out while something was written. A loading that is interrupted starts from the beginning after a restart. The start compares only the size of a model, not its content.
 - **Memory for the model:** At the start, the firmware has to give it in one piece, so a large model then needs much more memory than its size.
-- **Only settings, models and the list of the hardware are saved,** readable for everybody who has the stick. The conversation is gone after switching off. The file of keys is as safe as its passphrase.
+- **Only settings, views, paired devices, models and the list of the hardware are saved,** readable for everybody who has the stick. The conversation is gone after switching off. The file of keys is as safe as its passphrase.

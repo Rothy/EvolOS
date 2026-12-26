@@ -2,11 +2,9 @@
 //! leaves one complete copy.
 
 use alloc::vec::Vec;
-use evolos_saved::{
-    BLOCK, FOLDER, HALF, Id, MAX_CONTENT, Record, SETTINGS, SETTINGS_BYTES, blocks,
-};
+use evolos_saved::{BLOCK, FOLDER, Id, Layout, Record, blocks};
 
-use crate::fat::{self, Disk, Place};
+use crate::fat::{self, Disk, MANY, Place};
 
 /// Where two copies of the same are in a file.
 #[derive(Clone, Copy)]
@@ -15,6 +13,15 @@ pub struct Copies {
     pub first: [usize; 2],
     /// Most bytes that one can hold.
     pub most: usize,
+}
+
+impl From<Layout> for Copies {
+    fn from(layout: Layout) -> Self {
+        Copies {
+            first: [0, layout.half / BLOCK],
+            most: layout.most,
+        }
+    }
 }
 
 impl Copies {
@@ -35,10 +42,12 @@ impl Copies {
     fn read(self, disk: &mut impl Disk, place: &Place, half: usize) -> Option<Record> {
         let first = self.first[half];
         let mut data = disk.read(place.block(first)?)?;
-        for index in 1..blocks(&data, self.most)? {
-            data.extend(disk.read(place.block(first + index)?)?);
+        let count = blocks(&data, self.most)?;
+        data.reserve_exact((count - 1) * BLOCK);
+        for (index, count) in pieces(place, first + 1, count - 1) {
+            data.extend(disk.read_many(place.block(first + 1 + index)?, count)?);
         }
-        Record::read(&data)
+        Record::read(&data, self.most)
     }
 
     /// Checks the result.
@@ -49,35 +58,50 @@ impl Copies {
         half: usize,
         record: &Record,
     ) -> Option<()> {
-        for (index, data) in record.write(self.most)?.chunks(BLOCK).enumerate() {
-            disk.write(place.block(self.first[half] + index)?, data)?;
+        let (data, first) = (record.write(self.most)?, self.first[half]);
+        for (index, count) in pieces(place, first, data.len() / BLOCK) {
+            let part = &data[index * BLOCK..(index + count) * BLOCK];
+            disk.write_many(place.block(first + index)?, part)?;
         }
         disk.flush()?;
         (self.read(disk, place, half)? == *record).then_some(())
     }
 }
 
-const COPIES: Copies = Copies {
-    first: [0, HALF / BLOCK],
-    most: MAX_CONTENT,
-};
+/// Splits blocks of a file into pieces that lie in a row on the disk. Each is
+/// a place behind `first` and a count.
+fn pieces(place: &Place, first: usize, count: usize) -> Vec<(usize, usize)> {
+    let mut pieces: Vec<(usize, usize)> = Vec::new();
+    for index in 0..count {
+        let block = |index: usize| place.block(first + index);
+        let follows = index > 0 && block(index) == block(index - 1).map(|before| before + 1);
+        match pieces.last_mut() {
+            Some((_, count)) if follows && *count < MANY => *count += 1,
+            _ => pieces.push((index, 1)),
+        }
+    }
+    pieces
+}
 
-pub struct SettingsFile {
+pub struct SavedFile {
+    copies: Copies,
     place: Place,
     /// Which half holds the newest copy.
     half: usize,
     newest: Record,
 }
 
-impl SettingsFile {
+impl SavedFile {
     /// `None` if this is not the stick with this number.
-    pub fn open(disk: &mut impl Disk, start: u64, id: &Id) -> Option<Self> {
-        let place = fat::find(disk, start, &["EVOLOS", FOLDER], SETTINGS)?;
-        if place.bytes as usize != SETTINGS_BYTES {
+    pub fn open(disk: &mut impl Disk, start: u64, id: &Id, layout: Layout) -> Option<Self> {
+        let place = fat::find(disk, start, &["EVOLOS", FOLDER], layout.name)?;
+        if place.bytes as usize != layout.bytes() {
             return None;
         }
-        let (half, newest) = COPIES.newest(disk, &place, |copy| copy.id == *id)?;
-        Some(SettingsFile {
+        let copies = Copies::from(layout);
+        let (half, newest) = copies.newest(disk, &place, |copy| copy.id == *id)?;
+        Some(SavedFile {
+            copies,
             place,
             half,
             newest,
@@ -96,7 +120,7 @@ impl SettingsFile {
             counter: self.newest.counter.checked_add(1)?,
             content,
         };
-        COPIES.write(disk, &self.place, half, &record)?;
+        self.copies.write(disk, &self.place, half, &record)?;
         self.half = half;
         self.newest = record;
         Some(())
@@ -108,12 +132,13 @@ pub(crate) mod tests {
     use super::*;
     use crate::fat::tests::{START, Stick, find_settings, stick};
     use alloc::vec;
+    use evolos_saved::SETTINGS;
 
     pub const ID: Id = *b"0123456789abcdef";
 
     /// As the boot part leaves it.
     pub fn new_stick() -> Stick {
-        let mut stick = stick(SETTINGS_BYTES as u32);
+        let mut stick = stick(SETTINGS.bytes() as u32);
         let record = Record {
             id: ID,
             counter: 1,
@@ -121,14 +146,14 @@ pub(crate) mod tests {
         };
         let block = find_settings(&mut stick).unwrap().block(0).unwrap();
         stick
-            .write(block, &record.write(MAX_CONTENT).unwrap())
+            .write(block, &record.write(SETTINGS.most).unwrap())
             .unwrap();
         stick.writes = 0;
         stick
     }
 
-    fn open(stick: &mut Stick) -> Option<SettingsFile> {
-        SettingsFile::open(stick, START, &ID)
+    fn open(stick: &mut Stick) -> Option<SavedFile> {
+        SavedFile::open(stick, START, &ID, SETTINGS)
     }
 
     #[test]
@@ -185,8 +210,8 @@ pub(crate) mod tests {
     #[test]
     fn another_stick_is_never_written() {
         let mut stick = new_stick();
-        assert!(SettingsFile::open(&mut stick, START, b"another stick...").is_none());
-        assert!(open(&mut crate::fat::tests::stick(SETTINGS_BYTES as u32)).is_none());
+        assert!(SavedFile::open(&mut stick, START, b"another stick...", SETTINGS).is_none());
+        assert!(open(&mut crate::fat::tests::stick(SETTINGS.bytes() as u32)).is_none());
         assert!(open(&mut crate::fat::tests::stick(3000)).is_none());
         assert_eq!(stick.writes, 0);
     }
@@ -206,7 +231,7 @@ pub(crate) mod tests {
             }
         }
         let mut liar = Liar(new_stick());
-        let mut file = SettingsFile::open(&mut liar, START, &ID).unwrap();
+        let mut file = SavedFile::open(&mut liar, START, &ID, SETTINGS).unwrap();
         assert!(file.save(&mut liar, vec![1]).is_none());
         assert_eq!(file.content(), []);
     }

@@ -52,6 +52,18 @@ pub struct Filled {
     pub adjusted: Vec<String>,
 }
 
+/// What the catalog says of a view, for the search and for the models.
+pub fn check_about(about: &str, words: &[String]) -> Result<(), String> {
+    if about.is_empty() || words.is_empty() {
+        return Err("it needs \"about\" and \"words\"".into());
+    }
+    let is_long = |text: &String| text.len() > longest::WORD;
+    if about.len() > longest::ABOUT || words.len() > longest::WORDS || words.iter().any(is_long) {
+        return Err("\"about\" or \"words\" are too long".into());
+    }
+    Ok(())
+}
+
 impl Ready {
     /// Reads an entry of the catalog. Says why it cannot be used.
     pub fn read(id: &str, text: &str) -> Result<Ready, String> {
@@ -85,16 +97,7 @@ impl Ready {
             }
         }
         check(&ready.description()).map_err(|refused| refused.model)?;
-        if ready.about.is_empty() || ready.words.is_empty() {
-            return Err("it needs \"about\" and \"words\"".into());
-        }
-        let is_long = |text: &String| text.len() > longest::WORD;
-        if ready.about.len() > longest::ABOUT
-            || ready.words.len() > longest::WORDS
-            || ready.words.iter().any(is_long)
-        {
-            return Err("\"about\" or \"words\" are too long".into());
-        }
+        check_about(&ready.about, &ready.words)?;
         let is_long = |(_, about): &(String, String)| about.len() > longest::ABOUT;
         if ready.fields.len() > longest::FIELDS || ready.fields.iter().any(is_long) {
             return Err("\"fill in\" is too long".into());

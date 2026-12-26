@@ -1,0 +1,2 @@
+# These are read into programs as they are.
+sdk/parts/**/*.txt text eol=lf

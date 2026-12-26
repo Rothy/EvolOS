@@ -13,7 +13,9 @@ mod models;
 
 use alloc::{format, string::String, vec::Vec};
 
-pub use models::{CHOICE, CHOSEN_MODULE, MAX_MODELS, ModelFile, chosen, model_name};
+pub use models::{
+    CHOICE, CHOSEN_MODULE, INCLUDED_MODELS, MAX_MODELS, ModelFile, chosen, model_name,
+};
 
 /// In the folder EVOLOS of the stick.
 pub const FOLDER: &str = "SAVED";

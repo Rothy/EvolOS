@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{App, Author, Effect, Message, Model, View};
+use super::{Action, App, Author, Effect, Message, Model, View};
 use crate::{
     made::Built,
     wish::{self, sentence},
@@ -27,6 +27,13 @@ impl App {
 
     pub fn can_send(&self) -> bool {
         self.can_ask() && !self.editor.is_blank()
+    }
+
+    pub(super) fn is_model_coming(&self) -> bool {
+        matches!(
+            self.model,
+            Model::Away | Model::Loading(_) | Model::Clearing
+        )
     }
 
     pub fn model_connected(&mut self) {
@@ -57,7 +64,9 @@ impl App {
             ModelEvent::Unavailable(reason) => {
                 self.interrupt();
                 self.model = Model::Unavailable(reason);
-                self.replace_refused();
+                if core::mem::take(&mut self.sends_when_ready) {
+                    self.hint = None;
+                }
             }
             ModelEvent::By(writer) => {
                 self.setup.models.writer = writer;
@@ -95,6 +104,16 @@ impl App {
                     }
                 }
             }
+            ModelEvent::Begins { chat, format } => {
+                if chat == self.chat && self.is_answering() {
+                    self.begin_view(format);
+                }
+            }
+            ModelEvent::Thinking { chat } => {
+                if chat == self.chat && self.is_answering() {
+                    self.thinks_about_view();
+                }
+            }
             ModelEvent::Done {
                 chat,
                 end,
@@ -109,6 +128,9 @@ impl App {
                     } else {
                         left
                     };
+                    if end == End::Finished && self.corrects_view() {
+                        return;
+                    }
                     self.end_answer(end, speed);
                     self.model = Model::Ready;
                     self.read_answer(end);
@@ -185,6 +207,9 @@ impl App {
             }
             if let Some(view) = &mut message.view {
                 view.read(&message.text);
+                if end.is_some() {
+                    view.recall(&message.text);
+                }
             } else if !user
                 && end.is_some()
                 && let Answer::Call(call) = evolos_actions::read(&message.text)
@@ -219,6 +244,10 @@ impl App {
             self.left = left;
             if !self.is_answering() {
                 self.model = Model::Ready;
+                if core::mem::take(&mut self.sends_when_ready) {
+                    self.hint = None;
+                    self.act(Action::Send);
+                }
             }
         }
     }
@@ -303,6 +332,7 @@ impl App {
     }
 
     pub(super) fn new_chat(&mut self) {
+        self.sends_when_ready = false;
         self.messages.clear();
         self.open.clear();
         self.builds = false;

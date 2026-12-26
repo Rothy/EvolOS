@@ -9,4 +9,5 @@ mod contribution;
 mod sharing;
 
 pub use client::CLIENT;
+pub use contribution::Contribution;
 pub use sharing::{Input, Output, Sharing};

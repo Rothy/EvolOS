@@ -1,5 +1,5 @@
-//! Which language models are on the stick, and which one runs from the next
-//! start on. Each has a line in the settings, next to those of the programs.
+//! Which language models are on the stick, and which one runs. Each has a line
+//! in the settings, next to those of the programs.
 
 use alloc::{
     format,
@@ -9,6 +9,8 @@ use alloc::{
 /// The id of the model the user chose. Without it, the one that came with
 /// EvolOS runs.
 pub const CHOICE: &str = "model";
+/// The model that comes with EvolOS. Older sticks have the second one, or both.
+pub const INCLUDED_MODELS: [&str; 2] = ["MODEL.GGU", "MODEL.NRM"];
 /// Most files of models on the stick.
 pub const MAX_MODELS: u8 = 8;
 const FILE: &str = "storage.file.";

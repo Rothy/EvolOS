@@ -3,9 +3,8 @@ use crate::wish::tests::{online, time};
 use evolos_actions::RemoteComputer;
 use evolos_elements::paint::{Item, damage};
 use evolos_protocol::{
-    Addressing, Cloud, Key, KeysEvent, KeysRequest, KeysState, LibraryRequest, ModelEvent,
-    ModelOffer, ModelState, ModelsEvent, ModelsRequest, NetworkRequest, RemoteModel, Saving,
-    SettingsRequest, WindowEvent, keys,
+    Addressing, Cloud, Key, KeysEvent, KeysRequest, KeysState, ModelEvent, ModelsEvent,
+    ModelsRequest, NetworkRequest, RemoteModel, Saving, SettingsRequest, WindowEvent, keys,
 };
 use evolos_setup::{clock, network};
 use std::vec;
@@ -174,64 +173,6 @@ pub(super) const AUTOMATIC: Call = Call::SetAddress(Addressing::Automatic);
 
 pub(super) fn set(addressing: Addressing) -> Effect {
     Effect::Setup(Request::Network(NetworkRequest::Set(addressing)))
-}
-
-/// EvolOS started with a chosen model, and brought another one.
-fn with_chosen_model(app: &mut App) {
-    let offer = |id: &str, state| ModelOffer {
-        id: id.into(),
-        name: id.into(),
-        about: String::new(),
-        license: String::new(),
-        source: String::new(),
-        bytes: 1,
-        memory_mib: 1,
-        state,
-        is_included: id == "usual",
-    };
-    let (count, is_new) = (2, true);
-    app.library(LibraryEvent::List { count, is_new });
-    app.library(LibraryEvent::Offer(offer("usual", ModelState::OnStick)));
-    app.library(LibraryEvent::Offer(offer("large", ModelState::Running)));
-}
-
-#[test]
-fn a_refused_model_gives_way_to_the_included_one() {
-    let refused = || ModelEvent::Unavailable("its file is damaged".into());
-    let restart = Action::Run(Call::Restart);
-    for is_list_first in [true, false] {
-        let mut app = started();
-        app.model(ModelEvent::Loading(40));
-        if is_list_first {
-            with_chosen_model(&mut app);
-            app.model_lost();
-            assert_eq!(app.take_effects(), [], "it can still start");
-            app.model(refused());
-        } else {
-            app.model(refused());
-            with_chosen_model(&mut app);
-        }
-        let id = "usual".to_string();
-        let back = Effect::Setup(Request::Library(LibraryRequest::Use { id }));
-        assert_eq!(app.take_effects(), [back]);
-        assert!(!is_shown(&mut app, restart), "nothing is saved yet");
-
-        let (id, state) = ("usual".into(), ModelState::Next);
-        app.library(LibraryEvent::State { id, state });
-        app.model(refused());
-        let text = "large does not run on this PC, so usual answers after a restart.";
-        assert_eq!(app.replacement().as_deref(), Some(text));
-        assert_eq!(app.take_effects(), []);
-        click(&mut app, restart);
-        assert_eq!(app.take_effects(), [Effect::Manager(ToManager::Restart)]);
-    }
-}
-
-#[test]
-fn a_chosen_model_that_runs_stays() {
-    let mut app = started();
-    with_chosen_model(&mut app);
-    assert_eq!((app.take_effects(), app.replacement()), (vec![], None));
 }
 
 /// The user asks and the model answers.

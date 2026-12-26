@@ -5,9 +5,9 @@
 
 use std::time::Instant;
 
-use evolos_catalog::Catalog;
+use evolos_catalog::{Catalog, Found};
 use evolos_protocol::{ModelEvent, ModelRequest, parts};
-use evolos_views::{Choice, Offers, Ready};
+use evolos_views::{Choice, Offers};
 use serde_json::Value;
 
 #[path = "shared/start.rs"]
@@ -22,7 +22,7 @@ fn main() {
     for (chat, one) in wishes.iter().enumerate() {
         let wish = one["wish"].as_str().expect("a wish");
         let found = catalog.find(wish);
-        let ids: Vec<&str> = found.iter().map(|one| &*one.id).collect();
+        let ids: Vec<&str> = found.iter().map(|one| one.id()).collect();
         println!(
             "# {} [{}] {wish}",
             chat + 1,
@@ -59,8 +59,8 @@ fn main() {
         }
         println!("  {answer}  ({:.1} s)\n", began.elapsed().as_secs_f64());
         let choice = Choice::read(&answer).expect("a choice");
-        let chosen: Option<Ready> = choice.view.as_deref().and_then(|id| catalog.get(id));
-        if let Some(ready) = chosen {
+        let chosen = choice.view.as_deref().and_then(|id| catalog.get(id));
+        if let Some(Found::InOne(ready)) = chosen {
             evolos_views::check(&ready.filled(&choice).description).expect("a valid view");
         }
     }

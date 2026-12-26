@@ -5,13 +5,18 @@ import struct
 from frames import ACK, FIN, RST, SYN, TCP, ipv4, packed, tcp
 
 SEGMENT = 500
+# On its way at the same time. What gets lost does not come again.
+WINDOW = 8000
 
 
 class Connection:
     def __init__(self, sequence: int):
         self.expected = sequence + 1
         self.sent = 1000
+        self.confirmed = 1000
         self.is_closed = False
+        # What waits for room on the way.
+        self.waiting = b""
 
 
 class FakeServer:
@@ -50,16 +55,29 @@ class FakeServer:
             self.connections[port] = connection
             return [segment(connection, SYN | ACK)]
         connection = self.connections.get(port)
-        if connection is None or not (data or flags & FIN):
+        if connection is None:
             return []
+        if flags & ACK:
+            connection.confirmed = int.from_bytes(content[8:12])
+
+        def more() -> list[bytes]:
+            answers = []
+            while connection.waiting and connection.sent - connection.confirmed < WINDOW:
+                part, connection.waiting = connection.waiting[:SEGMENT], connection.waiting[SEGMENT:]
+                answers.append(segment(connection, ACK, part))
+                if connection.is_closed and not connection.waiting:
+                    answers.append(segment(connection, FIN | ACK))
+            return answers
+
+        if not (data or flags & FIN):
+            return more()
         if sequence != connection.expected:
             return [segment(connection, ACK)]
         connection.expected += len(data) + bool(flags & FIN)
         answers = [segment(connection, ACK)]
         if data and not connection.is_closed:
-            answer, connection.is_closed = self.talk(connection, data)
-            parts = [answer[at : at + SEGMENT] for at in range(0, len(answer), SEGMENT)]
-            answers += [segment(connection, ACK, part) for part in parts]
-            if connection.is_closed:
+            connection.waiting, connection.is_closed = self.talk(connection, data)
+            if connection.is_closed and not connection.waiting:
                 answers.append(segment(connection, FIN | ACK))
+            answers += more()
         return answers

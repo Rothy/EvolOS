@@ -44,15 +44,18 @@ pub use library::{
     MAX_OFFERS, ModelOffer, ModelState, is_offer_id,
 };
 pub use link::{Link, ROUND};
-pub use model_files::{ModelFilesEvent, ModelFilesRequest, RunningModel, StartProblem, StickModel};
+pub use model_files::{
+    ModelFileEvent, ModelFileRequest, ModelFilesEvent, ModelFilesRequest, RunningModel,
+    StartProblem, StickModel,
+};
 pub use models::{
     ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
     ModelsRequest, RemoteModel, Server,
 };
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
-    MAX_POST, MAX_SHARING, PostEvent, PostPlace, PostRequest, SIGN_IN_ADDRESS, SharingEvent,
-    SharingProblem, SharingRequest, SignIn,
+    MAX_ISSUE, MAX_POST, MAX_SHARING, PostEvent, PostPlace, PostRequest, SIGN_IN_ADDRESS,
+    SharingEvent, SharingProblem, SharingRequest, SignIn,
 };
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
@@ -137,6 +140,9 @@ pub enum Service {
     /// The cell `keys` sends [`PostRequest`] for a [`CloudPlace`], the fetcher
     /// answers with [`PostEvent`].
     CloudPosts,
+    /// The model cell sends [`ModelFileRequest`], the storage answers with
+    /// [`ModelFileEvent`].
+    ModelFile,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,8 +200,12 @@ pub enum FromManager {
     Date {
         seconds: u64,
     },
-    /// Comes with the place of the saved files.
+    /// Comes with the place of the saved files, and whenever another one runs.
     RunningModel(RunningModel),
+    /// Instead of [`FromManager::ModelFile`]: the storage has the file.
+    ModelOnStick {
+        cores: u32,
+    },
 }
 
 /// How to find the files that EvolOS may write.
@@ -251,6 +261,13 @@ pub enum ToManager {
     DiskGone {
         number: u32,
     },
+    /// The storage has the file of this model, and it should run now. Empty for
+    /// the one that came with EvolOS.
+    RunModel {
+        id: String,
+    },
+    /// The file that the model cell got does not run.
+    ModelFailed(StartProblem),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -442,6 +459,30 @@ pub enum ModelRequest {
     Words {
         chat: u32,
     },
+    /// Comes after `View`: the description of the view that is open, which the
+    /// wish changes. Several belong together.
+    Open {
+        chat: u32,
+        text: String,
+    },
+    /// What is wrong with the view in parts that was answered last. The last
+    /// part asks for a correction.
+    Repair {
+        chat: u32,
+        text: String,
+        last: bool,
+    },
+}
+
+/// How the description of a view is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Format {
+    /// One JSON object, for models that need to be guided.
+    Json,
+    /// Parts of the open view that change, or all parts of a new one.
+    Parts,
+    /// Parts that take the place of those in the answer so far.
+    Repair,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -490,6 +531,16 @@ pub enum ModelEvent {
     /// Who writes the answers from here on, `None` is the model on this PC.
     /// Until the first of these, it is that one.
     By(Option<RemoteModel>),
+    /// The answer to `View` begins, or begins again because of a mistake or
+    /// with another model. What came before no longer counts.
+    Begins {
+        chat: u32,
+        format: Format,
+    },
+    /// The model thinks before it writes.
+    Thinking {
+        chat: u32,
+    },
 }
 
 /// Why an answer is over.
@@ -503,6 +554,8 @@ pub enum End {
     Full,
     /// The model is gone.
     Interrupted,
+    /// No model that is there can write this view.
+    Unable,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

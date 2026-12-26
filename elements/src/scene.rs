@@ -72,6 +72,12 @@ pub struct Scene<'a, A> {
     above: (Vec<Item>, Vec<(Rect, A)>),
 }
 
+/// What the pointer finds at a place: whatever was added last.
+pub fn hit_at<A: Copy>(hits: &[(Rect, A)], place: (i32, i32)) -> Option<A> {
+    let mut found = hits.iter().rev().filter(|(area, _)| area.contains(place));
+    found.next().map(|(_, action)| *action)
+}
+
 /// What a view has drawn.
 pub struct Drawn<A> {
     pub items: Vec<Item>,
@@ -174,7 +180,7 @@ impl<A: Copy + PartialEq> Scene<'_, A> {
     }
 
     /// The height of something, without drawing it.
-    pub(crate) fn measure(&mut self, draw: impl FnOnce(&mut Self) -> i32) -> i32 {
+    pub fn measure(&mut self, draw: impl FnOnce(&mut Self) -> i32) -> i32 {
         let around = (take(&mut self.clip), take(&mut self.bounds));
         let mark = self.mark();
         let height = draw(self);
@@ -186,6 +192,12 @@ impl<A: Copy + PartialEq> Scene<'_, A> {
     /// Whether something between two heights is visible.
     pub(crate) fn shows(&self, y: i32, height: i32) -> bool {
         !self.clip.is_empty() && y < self.clip.bottom() && y + height > self.clip.y
+    }
+
+    /// Draws any shape above what is there.
+    pub fn draw(&mut self, shape: Shape) {
+        let area = shape.area(self.fonts);
+        self.add(shape, area);
     }
 
     pub(crate) fn add(&mut self, shape: Shape, area: Rect) {

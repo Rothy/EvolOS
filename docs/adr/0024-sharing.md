@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-25
+- **Changed by:** [ADR 0026](0026-views-in-parts.md)
 
 ## Context
 

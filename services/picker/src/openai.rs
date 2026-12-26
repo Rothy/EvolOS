@@ -62,6 +62,8 @@ pub fn question(model: &str, conversation: &[Said], schema: Option<&str>) -> Str
 #[derive(Debug, PartialEq, Eq)]
 pub enum Piece {
     Text(String),
+    /// The model thinks. Nobody sees what.
+    Thinking,
     /// The answer is over. `true` if it became too long for the server.
     End(bool),
     Failed,
@@ -84,6 +86,8 @@ struct Choice {
 #[derive(Default, Deserialize)]
 struct Delta {
     content: Option<Content>,
+    reasoning: Option<IgnoredAny>,
+    reasoning_content: Option<IgnoredAny>,
 }
 
 /// Models of Mistral that think send lists instead of text.
@@ -102,6 +106,10 @@ struct Part {
 }
 
 impl Content {
+    fn has_thoughts(&self) -> bool {
+        matches!(self, Content::Parts(parts) if parts.iter().any(|part| part.kind == "thinking"))
+    }
+
     fn text(self) -> String {
         let parts = match self {
             Content::Text(text) => return text,
@@ -163,8 +171,21 @@ impl Stream {
         let choice = event.choices.into_iter().next()?;
         self.has_ended |= choice.finish_reason.is_some();
         self.is_cut |= choice.finish_reason.as_deref() == Some("length");
-        let text = self.thoughts.leave_out(&choice.delta.content?.text());
-        (!text.is_empty()).then_some(Piece::Text(text))
+        let Delta {
+            content,
+            reasoning,
+            reasoning_content,
+        } = choice.delta;
+        let thinks = reasoning.is_some()
+            || reasoning_content.is_some()
+            || content.as_ref().is_some_and(Content::has_thoughts);
+        let content = content.map(Content::text).unwrap_or_default();
+        let text = self.thoughts.leave_out(&content);
+        if !text.is_empty() {
+            return Some(Piece::Text(text));
+        }
+        let thinks = thinks || matches!(self.thoughts, Thoughts::Thinking(_));
+        thinks.then_some(Piece::Thinking)
     }
 }
 
@@ -244,6 +265,7 @@ mod tests {
             for piece in stream.add(part) {
                 match piece {
                     Piece::Text(more) => text += &more,
+                    Piece::Thinking => {}
                     other => rest.push(other),
                 }
             }
@@ -324,6 +346,33 @@ data: [DONE]
         let quiet =
             "data: {\"choices\":[]}\ndata: {\"choices\":[{\"delta\":{\"reasoning\":\"x\"}}]}\n";
         assert_eq!(read(quiet, 7), (String::new(), vec![]));
+    }
+
+    #[test]
+    fn a_model_that_thinks_shows_it() {
+        let delta = |delta: serde_json::Value| {
+            let event = json!({ "choices": [{ "delta": delta }] });
+            format!(
+                "data: {event}
+"
+            )
+        };
+        for thought in [
+            json!({ "reasoning": "Hm" }),
+            json!({ "content": "", "reasoning_content": "Hm" }),
+            json!({ "content": [{ "type": "thinking", "thinking": [] }] }),
+            json!({ "content": "<think>Hm" }),
+        ] {
+            let pieces = Stream::default().add(delta(thought.clone()).as_bytes());
+            assert_eq!(pieces, [Piece::Thinking], "{thought}");
+        }
+        for other in [
+            json!({ "content": "", "reasoning": null }),
+            json!({ "role": "assistant" }),
+        ] {
+            let pieces = Stream::default().add(delta(other.clone()).as_bytes());
+            assert_eq!(pieces, [], "{other}");
+        }
     }
 
     #[test]

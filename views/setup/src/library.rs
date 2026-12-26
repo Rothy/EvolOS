@@ -55,13 +55,7 @@ impl Library {
         offers.find(|offer| offer.state == ModelState::Running)
     }
 
-    /// The one that came with EvolOS, if it can take over.
-    pub fn included(&self) -> Option<(usize, &ModelOffer)> {
-        let mut offers = self.offers.iter().enumerate();
-        offers.find(|(_, offer)| offer.is_included && offer.state == ModelState::OnStick)
-    }
-
-    /// The one that takes over with the next start.
+    /// The one that was chosen and takes over in a moment.
     pub fn next(&self) -> Option<&ModelOffer> {
         let mut offers = self.offers.iter();
         offers.find(|offer| offer.state == ModelState::Next)

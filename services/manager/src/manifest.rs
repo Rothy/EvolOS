@@ -193,7 +193,8 @@ const SERVICES: &[Manifest] = &[
         name: "model",
         file: "MODEL.ELF",
         priority: Priority::Batch,
-        memory_limit: 1024 * MIB,
+        // The largest file on the stick, and the conversation.
+        memory_limit: 5 * 1024 * MIB,
         grants: &[Grant::ModelFile],
         essential: false,
     },
@@ -388,10 +389,11 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["keys", "fetcher"],
         service: Service::CloudPosts,
     },
+    Connection {
+        cells: ["model", "storage"],
+        service: Service::ModelFile,
+    },
 ];
-
-/// The first one on the stick is used. Older sticks have the second one.
-pub const MODEL_FILES: [&str; 2] = ["MODEL.GGU", "MODEL.NRM"];
 
 /// Names of the cells a cell can talk to.
 pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
@@ -463,11 +465,18 @@ mod tests {
     }
 
     #[test]
-    fn the_model_only_reads_its_file_and_talks_to_the_picker() {
+    fn the_model_only_reads_its_file_and_answers_the_picker() {
         assert_eq!(holders(Grant::ModelFile), ["model"]);
         let model = CELLS.iter().find(|cell| cell.name == "model").unwrap();
         assert_eq!(model.grants, [Grant::ModelFile]);
-        assert_eq!(neighbours("model").collect::<Vec<_>>(), ["picker"]);
+        assert_eq!(
+            neighbours("model").collect::<Vec<_>>(),
+            ["picker", "storage"]
+        );
+        let between = |it: &&Connection| it.cells == ["model", "storage"];
+        let mut all = CONNECTIONS.iter().filter(between);
+        assert_eq!(all.next().unwrap().service, Service::ModelFile);
+        assert!(all.next().is_none());
     }
 
     #[test]
@@ -550,7 +559,7 @@ mod tests {
         assert_eq!(storage.grants, [Grant::SavedFiles, Grant::Hardware]);
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
-            ["chat", "library", "keys", "nvme", "usb"]
+            ["chat", "library", "keys", "model", "nvme", "usb"]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
         assert_eq!(

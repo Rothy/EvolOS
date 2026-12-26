@@ -193,18 +193,18 @@ mod tests {
         assert_eq!(app.view, View::Made(1));
         assert!(shows(&mut app, "A ready-made view") && shows(&mut app, "33.00 each"));
 
-        click(&mut app, Action::WriteChange);
+        click(&mut app, Action::OpenChange);
         send(&mut app, "two more people");
         let (offers, others) = asked(&mut app);
         let offers = offers.unwrap();
         assert!(offers.is_open && offers.question().contains("now 90"));
-        assert!(matches!(others[1], ModelRequest::Facts { .. }));
+        assert!(matches!(others[1], ModelRequest::Open { .. }));
         let more = r#"{"view":"open","values":{"bill":null,"percent":null,"people":5}}"#;
         answer(&mut app, more);
         assert_eq!(app.view, View::Made(3));
         assert!(shows(&mut app, "19.80 each"));
 
-        click(&mut app, Action::WriteChange);
+        click(&mut app, Action::OpenChange);
         send(&mut app, "make it a game");
         asked(&mut app);
         answer(&mut app, NONE);
@@ -351,7 +351,7 @@ mod tests {
         write(&mut app, "60");
         assert!(shows(&mut app, "22.00 each"));
         asked(&mut app);
-        click(&mut app, Action::WriteChange);
+        click(&mut app, Action::OpenChange);
         send(&mut app, "one person less");
         let (offers, _) = asked(&mut app);
         assert!(offers.unwrap().question().contains("now 60"));

@@ -22,6 +22,8 @@ class ModelServer(FakeServer):
     def __init__(self, answer: list[str]):
         super().__init__(ADDRESS, PORT)
         self.answer = answer
+        # These come first, one after another.
+        self.first: list[list[str]] = []
         self.is_on = True
         # Ends the connection in the middle of an answer.
         self.breaks_off = False
@@ -51,7 +53,8 @@ class ModelServer(FakeServer):
         question = json.loads(body)
         self.conversations.append([(said["role"], said["content"]) for said in question["messages"]])
 
-        events = [{"delta": {"content": part}, "finish_reason": None} for part in self.answer]
+        answer = self.first.pop(0) if self.first else self.answer
+        events = [{"delta": {"content": part}, "finish_reason": None} for part in answer]
         if self.breaks_off:
             events = events[:1]
         else:

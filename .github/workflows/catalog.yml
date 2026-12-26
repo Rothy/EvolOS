@@ -7,8 +7,11 @@ on:
     branches: [main]
     paths:
       - views/catalog/**
+      - sdk/parts/**
+      - sdk/script/**
       - sdk/search/**
       - sdk/views/**
+      - views/made/**
       - .github/workflows/catalog.yml
 
 permissions: {}
@@ -34,7 +37,7 @@ jobs:
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - run: rustup toolchain install
       - name: Check every view
-        run: cargo test --locked --lib --target x86_64-unknown-linux-gnu -p evolos-views -p evolos-catalog
+        run: cargo test --locked --lib --target x86_64-unknown-linux-gnu -p evolos-views -p evolos-parts -p evolos-catalog
       - name: Find the file
         run: find target -path '*evolos-catalog*' -name views.json -exec cp {} . ';'
       - uses: actions/upload-artifact@v7

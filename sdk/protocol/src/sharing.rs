@@ -8,13 +8,13 @@ use crate::FetchProblem;
 
 /// Views that may be on their way at the same time. Even the longest ones fit
 /// into the queue to the sharing cell.
-pub const MAX_SHARING: usize = 6;
+pub const MAX_SHARING: usize = 3;
 
 /// Asks the sharing cell. Only a person may cause this, never a model.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SharingRequest {
-    /// The description of a view, in parts. If nobody is signed in, signing in
-    /// comes first.
+    /// A view, or parts of one, over several messages. If nobody is signed in,
+    /// signing in comes first.
     View { id: u32, text: String, last: bool },
     /// Forgets everything that has not been sent yet and stops signing in. What
     /// GitHub gets at this moment still has an answer.
@@ -67,7 +67,12 @@ pub enum SharingProblem {
     Refused(u16),
     /// It was sent, but nobody knows whether GitHub took it.
     Unconfirmed,
+    /// It has more than [`MAX_ISSUE`] letters.
+    TooLong,
 }
+
+/// GitHub takes no longer text in an issue, in letters.
+pub const MAX_ISSUE: usize = 65_536;
 
 /// Where the sharing cell can send something to. There is no way to name
 /// another place.

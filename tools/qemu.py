@@ -164,7 +164,7 @@ class Guest:
                 time.sleep(0.1)
         raise AssertionError("QEMU does not answer")
 
-    def _execute(self, command: str, **arguments: str) -> None:
+    def _execute(self, command: str, **arguments: object) -> None:
         request = {"execute": command, "arguments": arguments}
         self.control.write(json.dumps(request).encode() + b"\n")
         self.control.flush()
@@ -248,6 +248,21 @@ class Guest:
     def key(self, name: str) -> None:
         self.do(f"sendkey {name} 30")
         time.sleep(0.06)
+
+    def point(self, x: float, y: float) -> None:
+        """Moves a `usb-tablet` to a part of the width and of the height."""
+        places = {"x": x, "y": y}
+        self._execute("input-send-event", events=[
+            {"type": "abs", "data": {"axis": axis, "value": round(place * 0x7FFF)}}
+            for axis, place in places.items()
+        ])
+        time.sleep(0.03)
+
+    def hold(self, is_down: bool) -> None:
+        """The left button of the mouse."""
+        button = {"type": "btn", "data": {"button": "left", "down": is_down}}
+        self._execute("input-send-event", events=[button])
+        time.sleep(0.03)
 
     def type(self, text: str) -> None:
         for letter in text:

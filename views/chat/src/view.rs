@@ -291,10 +291,6 @@ impl App {
         };
         let cloud_title;
         let mut title = "Your chat stays on this PC";
-        let replacement = self.replacement();
-        let restart = (Action::Run(Call::Restart), "Restart now");
-        let choose = (Action::OpenModels, "Choose a model");
-        let first = replacement.as_ref().map_or(choose, |_| restart);
         let locked = self.setup.locked_model().map(described);
         let text = if let Some(writer) = &self.setup.models.writer {
             title = match self.setup.models.clouds() {
@@ -321,8 +317,6 @@ impl App {
                 "You are talking to {name}. It runs in a cell of its own and reaches neither \
                  the network nor your files nor the hardware."
             )
-        } else if let Some(text) = replacement {
-            text
         } else {
             "EvolOS also runs without a language model. Choose one in EvolOS Setup, for example \
              from another computer in your network."
@@ -334,7 +328,7 @@ impl App {
                 .map(|(index, text)| (Action::Starter(index), *text))
                 .collect()
         } else {
-            vec![first]
+            vec![(Action::OpenModels, "Choose a model")]
         };
         if locked.is_some() {
             starters.insert(0, (Action::OpenKeys, "Open your keys"));
@@ -801,6 +795,7 @@ fn footnote(
         End::Stopped => parts.push("Stopped".to_string()),
         End::Interrupted => parts.push("Interrupted. Ask again to continue".to_string()),
         End::Full => parts.push("Ended here, because the chat is full".to_string()),
+        End::Unable => parts.push("No model could answer this".to_string()),
     }
     parts.extend(words_per_second(speed));
     (!parts.is_empty()).then(|| parts.join(". "))

@@ -1595,12 +1595,16 @@ dependencies = [
 name = "evolos-devices"
 version = "0.1.0"
 dependencies = [
+ "evolos-cable",
  "evolos-cell",
  "evolos-device",
  "evolos-embedded",
+ "evolos-fake-device",
  "evolos-protocol",
  "evolos-recognize",
  "evolos-saved",
+ "evolos-secure",
+ "getrandom 0.4.4",
  "postcard",
  "serde",
 ]
@@ -1670,6 +1674,18 @@ dependencies = [
  "evolos-device",
  "evolos-embedded",
  "evolos-secure",
+]
+
+[[package]]
+name = "evolos-fake-device"
+version = "0.1.0"
+dependencies = [
+ "embedded-hal 1.0.0",
+ "evolos-cable",
+ "evolos-device",
+ "evolos-embedded",
+ "evolos-secure",
+ "getrandom 0.4.4",
 ]
 
 [[package]]
@@ -1780,6 +1796,7 @@ name = "evolos-network"
 version = "0.2.0"
 dependencies = [
  "evolos-cell",
+ "evolos-device",
  "evolos-protocol",
  "serde",
  "smoltcp 0.14.0",

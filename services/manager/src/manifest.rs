@@ -402,6 +402,10 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Devices,
     },
     Connection {
+        cells: ["devices", "network"],
+        service: Service::DeviceConnections,
+    },
+    Connection {
         cells: ["devices", "storage"],
         service: Service::DeviceList,
     },
@@ -561,16 +565,15 @@ mod tests {
     }
 
     #[test]
-    fn the_devices_reach_only_what_is_plugged_in() {
+    fn the_devices_only_reach_the_home_network_and_what_is_plugged_in() {
         let devices = CELLS.iter().find(|cell| cell.name == "devices").unwrap();
         assert!(devices.grants.is_empty() && !devices.essential);
         let around: Vec<_> = neighbours("devices").collect();
-        assert_eq!(around, ["chat", "storage", "usb"]);
-        let between = |service| {
-            let mut all = CONNECTIONS.iter().filter(move |it| it.service == service);
-            all.all(|it| it.cells == ["usb", "devices"])
-        };
-        assert!(between(Service::Serial));
+        assert_eq!(around, ["chat", "network", "storage", "usb"]);
+        let mut ports = CONNECTIONS
+            .iter()
+            .filter(|it| it.service == Service::Serial);
+        assert!(ports.all(|it| it.cells == ["usb", "devices"]));
     }
 
     #[test]
@@ -597,7 +600,9 @@ mod tests {
         assert_eq!(network.grants, [Grant::NetworkCards]);
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
-            ["chat", "picker", "fetcher", "clock", "e1000e", "virtnet"]
+            [
+                "chat", "picker", "fetcher", "clock", "devices", "e1000e", "virtnet"
+            ]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
     }

@@ -18,6 +18,8 @@ const MOST_ADDRESSES: usize = 4;
 const MOST_JOBS: usize = 32;
 /// A person waits for the answer. A later one no longer counts.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// If somebody has to connect to the device first.
+const LONGER: Duration = Duration::from_secs(8);
 
 /// What somebody wants from a device.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,7 +68,11 @@ pub struct Device {
     changed: Option<Functions>,
     chip: String,
     firmware: String,
+    /// The last visit worked.
     is_connected: bool,
+    is_refused: bool,
+    /// Requests can be sent now.
+    has_line: bool,
     last_contact: Option<Duration>,
     jobs: VecDeque<Job>,
     sent: Option<Sent>,
@@ -102,6 +108,8 @@ impl Device {
             chip: String::new(),
             firmware: String::new(),
             is_connected: false,
+            is_refused: false,
+            has_line: false,
             last_contact: None,
             jobs: VecDeque::new(),
             sent: None,
@@ -189,6 +197,7 @@ impl Device {
             tags: self.tags.clone(),
             rights: self.rights,
             is_connected: self.is_connected,
+            is_refused: self.is_refused,
             address: self.addresses.first().copied(),
             last_contact: self.last_contact,
             chip: self.chip.clone(),
@@ -221,8 +230,14 @@ impl Device {
     }
 
     pub fn connected(&mut self, address: SocketAddr, now: Duration) -> Outcome {
-        let mut outcome = self.lost(now);
-        self.is_connected = true;
+        // What waits for this moment stays.
+        let mut outcome = if self.has_line {
+            self.lost(now)
+        } else {
+            Outcome::default()
+        };
+        (self.is_connected, self.has_line) = (true, true);
+        self.is_refused = false;
         self.reached_at(address);
         self.last_contact = Some(now);
         outcome.is_changed = true;
@@ -238,12 +253,52 @@ impl Device {
             is_changed: self.is_connected,
             ..Outcome::default()
         };
-        self.is_connected = false;
-        // Nobody sees any more what happens to the pins.
-        self.known.iter_mut().for_each(|known| known.on = None);
+        (self.is_connected, self.has_line) = (false, false);
+        self.forget_states();
         self.end_jobs(&mut outcome);
         self.go_on(&mut outcome, now);
         outcome
+    }
+
+    /// The visit is over, because another device needs the line.
+    pub fn left(&mut self) -> Outcome {
+        self.has_line = false;
+        self.sent = None;
+        self.forget_states();
+        Outcome {
+            is_changed: true,
+            ..Outcome::default()
+        }
+    }
+
+    /// Nobody was there, or somebody who did not prove to be this device. What
+    /// waits for it goes on waiting, because one try can get lost.
+    pub fn missed(&mut self, is_refused: bool) -> Outcome {
+        let is_changed = self.is_connected || self.is_refused != is_refused;
+        (self.is_connected, self.is_refused) = (false, is_refused);
+        Outcome {
+            is_changed,
+            ..Outcome::default()
+        }
+    }
+
+    /// Asks for the news, unless it has something to do anyway.
+    pub fn look(&mut self, now: Duration) -> Outcome {
+        let mut outcome = Outcome::default();
+        if self.has_line && self.jobs.is_empty() {
+            self.add(None, Wish::Look, now);
+            self.go_on(&mut outcome, now);
+        }
+        outcome
+    }
+
+    pub fn is_busy(&self) -> bool {
+        !self.jobs.is_empty()
+    }
+
+    /// Nobody sees any more what happens to the pins.
+    fn forget_states(&mut self) {
+        self.known.iter_mut().for_each(|known| known.on = None);
     }
 
     fn end_jobs(&mut self, outcome: &mut Outcome) {
@@ -260,8 +315,6 @@ impl Device {
         let mut outcome = Outcome::default();
         if let Err(problem) = self.check(&wish) {
             outcome.fail(Some(id), problem);
-        } else if !self.is_connected {
-            outcome.fail(Some(id), DeviceProblem::Unreachable);
         } else if self.jobs.len() >= MOST_JOBS {
             outcome.fail(Some(id), DeviceProblem::Busy);
         } else {
@@ -281,7 +334,7 @@ impl Device {
         if !rights.observe {
             self.known.iter_mut().for_each(|known| known.on = None);
         }
-        if is_new && self.is_connected {
+        if is_new && self.has_line {
             self.add(None, Wish::Look, now);
             self.go_on(&mut outcome, now);
         }
@@ -289,10 +342,11 @@ impl Device {
     }
 
     fn add(&mut self, id: Option<u32>, wish: Wish, now: Duration) {
+        let patience = if self.has_line { PATIENCE } else { LONGER };
         self.jobs.push_back(Job {
             id,
             wish,
-            deadline: now + PATIENCE,
+            deadline: now + patience,
         });
     }
 
@@ -354,6 +408,9 @@ impl Device {
                 outcome.fail(job.id, given_up(&job.wish, false));
                 self.jobs.pop_front();
                 continue;
+            }
+            if !self.has_line {
+                return;
             }
             let is_look = job.wish != Wish::About;
             let request = if is_look {
@@ -434,7 +491,10 @@ impl Device {
         if !self.rights.observe || self.changed.is_some() {
             return;
         }
-        let names = self.known.iter().map(|known| known.function.name.as_str());
+        // A bus is neither on nor off.
+        let is_bus = |known: &&Known| matches!(known.function.kind, Kind::Bus { .. });
+        let known = self.known.iter().filter(|known| !is_bus(known));
+        let names = known.map(|known| known.function.name.as_str());
         for name in names.map(String::from).collect::<Vec<_>>() {
             if self.jobs.len() < MOST_JOBS {
                 self.add(None, Wish::Read(name), now);
@@ -527,7 +587,7 @@ impl Device {
         {
             self.accept(&functions);
             outcome.is_changed = true;
-            if self.is_connected {
+            if self.has_line {
                 self.add(None, Wish::Look, now);
                 self.go_on(&mut outcome, now);
             }

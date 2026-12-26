@@ -1,7 +1,7 @@
 //! Models that do not run on this PC, and the connections to other computers.
 
 use alloc::{string::String, vec::Vec};
-use core::net::SocketAddrV4;
+use core::net::{SocketAddr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
 use crate::Cloud;
@@ -69,6 +69,25 @@ pub enum ConnectionRequest {
     },
 }
 
+/// Opens connections to devices with EvolOS. The bytes are encrypted already.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceConnectionRequest {
+    /// Works only for the port of EvolOS Embedded and never leaves the home
+    /// network.
+    Open {
+        id: u32,
+        to: SocketAddr,
+    },
+    /// At most [`crate::MAX_TEXT`] bytes.
+    Send {
+        id: u32,
+        data: Vec<u8>,
+    },
+    Close {
+        id: u32,
+    },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConnectionEvent {
     /// The search found an open port that is usual for models.
@@ -86,7 +105,7 @@ pub enum ConnectionEvent {
         id: u32,
     },
     /// Like [`ConnectionEvent::Closed`], because this PC has no address in a
-    /// network. Only for connections to the internet.
+    /// network. Not for the picker.
     Offline {
         id: u32,
     },

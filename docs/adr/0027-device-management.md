@@ -12,7 +12,7 @@ Two things shape it:
 - **There can be hundreds of devices.** Finding one is the main task, not controlling a home. Rules, rooms and scenes are not part of it.
 - **Every EvolOS can be managed, small or large.** A microcontroller and a computer are in the same list, with the same page, rights and rules. The type is only something to filter by.
 
-The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs), the view in [`views/devices`](../../views/devices/src/lib.rs). Both are tested on a PC. Nothing starts them yet, so EvolOS reaches no device. A device with EvolOS Embedded already answers its owners over the network. A computer with EvolOS cannot be paired yet and accepts no connections.
+The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs), the view in [`views/devices`](../../views/devices/src/lib.rs). EvolOS reaches a device with EvolOS Embedded over the network, and the boot test does so with a fake one. EvolOS itself cannot pair yet: [`tools/pair.py`](../testing.md#manage-a-device) on a PC does it. A computer with EvolOS cannot be paired yet and accepts no connections.
 
 ## Decision
 
@@ -79,13 +79,13 @@ The network connects this cell only to the home network and only to the port of 
 
 The device listens with TCP on port 48630 and holds two connections. Connecting and the first request together may take five seconds, so the service asks at once. The device ends a connection after 30 seconds without a message, so the service asks for the state before that. The first packets after a device joined its Wi-Fi can get lost, so one failed try means nothing.
 
-The network service holds eight connections for everything, so EvolOS cannot stay connected to hundreds of devices. The service visits them in turn with a few connections, asks for the state and ends the connection. A device that a person or the chat uses goes first, and the one with the open page stays connected. "Connected" in the list therefore means that the last visit worked.
+The network service holds eight connections for everything, so EvolOS cannot stay connected to hundreds of devices. The service visits them in turn with a few connections, asks for the state and ends the connection. At most six are connected at a time. A device that a person or the chat uses goes first. An order waits up to eight seconds for its connection, because one try can get lost. "Connected" in the list therefore means that the last visit worked.
 
 ### The key is the identity, an address is only a hint
 
 - A device is found in the list by its public key. Name, network, address and the number from the factory can all change or be copied.
 - An address is an `IpAddr` with a port, never four bytes. The list keeps the last few that worked, of both kinds, and tries them in turn.
-- Whoever answers there without the right key is a stranger. EvolOS sends no request and shows "Another device answers at this address". The entry stays.
+- Whoever answers there without the right key is a stranger. EvolOS sends no request and shows "Does not accept this EvolOS". A device that has removed this EvolOS looks the same from outside, so the text does not claim to know which of both it is. The entry stays.
 - A new address needs no consent, because it gives nobody access.
 
 The network service speaks only IPv4 today. Until it learns IPv6, it refuses such an address with a reason of its own, and the view says so. The messages between the cells do not change then. For IPv6, "at home" cannot be read from the address alone, so the network decides it by its own prefixes. An address that is valid only on one link also needs its network card, which the network adds.
@@ -100,7 +100,7 @@ Both are kept and shown apart:
 
 "Last contact" is counted since the start of EvolOS. After a restart, it says "Not since EvolOS started" until the device answers.
 
-The service asks for the functions after each connection and again right before each reading, switching and describing. If they differ from what a person last confirmed, for example because somebody used the cable, the view shows the difference, and nothing more is done on this device until a person confirms it. Otherwise "garden light" could suddenly be the heater.
+The service asks for the functions after each connection and again right before each reading, switching and describing. A new device has functions that nobody has seen, so a person confirms them once. If they differ from what a person last confirmed, for example because somebody used the cable, the view shows the difference, and nothing more is done on this device until a person confirms it. Otherwise "garden light" could suddenly be the heater.
 
 What a device sends is data. Texts have a fixed length and only the characters that names may have. The model gets the names of functions and measured states, no other text of the device.
 
@@ -199,7 +199,7 @@ A channel holds only a few messages at once. The service therefore sends a long 
 
 ## Test with a fake device
 
-The fake device is a small program in Rust, `tests/device`. It runs the same `Node` as the real firmware, on a board that exists only in memory, and speaks Noise with the same code. Nothing of the device is written a second time in Python, so the test cannot agree with a wrong copy. `fake_network.py` gives it an address and passes the bytes on.
+The fake device is a small program in Rust, `tests/device`. It runs the same `Node` as the real firmware, on a board that exists only in memory, and speaks Noise with the same code. Nothing of the device is written a second time in Python, so the test cannot agree with a wrong copy. `fake_network.py` gives it an address and passes the bytes on. The boot test does the first row. The others run against the same code on the PC, without QEMU.
 
 | Test | Expected |
 |---|---|
@@ -232,7 +232,9 @@ Each is a pull request of its own.
 
 Steps 4 to 7 each need a decision of their own for the details.
 
-Until EvolOS can speak USB serial, the keys travel by hand, as [ADR 0030](0030-pairing.md) describes.
+Steps 1 to 3 are built. A person has not tried them with a real device yet.
+
+Until EvolOS can speak USB serial, `tools/pair.py` on a PC carries the keys, as [ADR 0030](0030-pairing.md) describes. It writes the device into the list on the stick, and EvolOS into the owners of the device.
 
 ## Alternatives
 

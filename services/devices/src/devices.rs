@@ -29,6 +29,15 @@ pub enum Input {
         reply: Box<Reply>,
     },
     Lost(PublicKey),
+    /// The connection ended, because another device needs its place.
+    Left(PublicKey),
+    /// No connection came about. With `is_refused`, somebody was there.
+    Missed {
+        device: PublicKey,
+        is_refused: bool,
+    },
+    /// It is time to ask a connected device for its state.
+    Look(PublicKey),
     /// Time has passed.
     Nothing,
 }
@@ -60,6 +69,8 @@ pub struct Devices {
     all: Vec<Device>,
     /// The groups of tags that make folders, from the outside to the inside.
     folders: Vec<String>,
+    /// With it, this EvolOS proves to devices who it is. Nobody else may see it.
+    private_key: Option<[u8; 32]>,
 }
 
 impl Devices {
@@ -68,7 +79,10 @@ impl Devices {
     /// nothing may be saved over it.
     pub fn load(&mut self, data: &[u8]) -> Result<(), Unreadable> {
         let saved = SavedList::read(data)?;
-        let mut new = Devices::default();
+        let mut new = Devices {
+            private_key: saved.private_key,
+            ..Devices::default()
+        };
         for device in saved.devices {
             let is_new = new.all.iter().all(|other| other.key != device.key);
             if is_new && new.all.len() < MAX_DEVICES && new.is_free(&device.name, device.key) {
@@ -80,6 +94,30 @@ impl Devices {
         Ok(())
     }
 
+    pub fn private_key(&self) -> Option<[u8; 32]> {
+        self.private_key
+    }
+
+    pub fn set_private_key(&mut self, key: [u8; 32]) {
+        self.private_key = Some(key);
+    }
+
+    pub fn keys(&self) -> impl Iterator<Item = PublicKey> {
+        self.all.iter().map(|device| device.key)
+    }
+
+    pub fn names(&self) -> Vec<(PublicKey, String)> {
+        let all = self.all.iter();
+        all.map(|device| (device.key, device.name.clone()))
+            .collect()
+    }
+
+    /// Whether somebody waits for something from this device.
+    pub fn is_busy(&self, key: PublicKey) -> bool {
+        let mut all = self.all.iter();
+        all.any(|device| device.key == key && device.is_busy())
+    }
+
     pub fn count(&self) -> usize {
         self.all.len()
     }
@@ -87,6 +125,7 @@ impl Devices {
     /// Everything that has to survive a restart.
     pub fn save(&self) -> Vec<u8> {
         let list = SavedList {
+            private_key: self.private_key,
             folders: self.folders.clone(),
             devices: self.all.iter().map(Device::to_saved).collect(),
         };
@@ -175,6 +214,11 @@ impl Devices {
                 reply,
             } => self.with(device, |device| device.reply(number, *reply, now)),
             Input::Lost(device) => self.with(device, |device| device.lost(now)),
+            Input::Left(device) => self.with(device, Device::left),
+            Input::Missed { device, is_refused } => {
+                self.with(device, |device| device.missed(is_refused))
+            }
+            Input::Look(device) => self.with(device, |device| device.look(now)),
             Input::Nothing => {
                 let keys: Vec<PublicKey> = self.all.iter().map(|device| device.key).collect();
                 let step = |key| self.with(key, |device| device.check_time(now));

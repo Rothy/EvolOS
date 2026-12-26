@@ -5,6 +5,7 @@ That is too small for a language model.
 """
 
 import os
+import shutil
 import struct
 import sys
 from pathlib import Path
@@ -16,6 +17,8 @@ RESERVED = 32
 PARTITION_START = 2048
 MIN_CLUSTERS = 66000
 END_OF_CHAIN = 0x0FFFFFFF
+# Where EvolOS keeps what it saves.
+SYSTEM, SAVED = "EVOLOS", "SAVED"
 
 
 def names(name: str) -> tuple[bytes, bytes]:
@@ -52,7 +55,8 @@ def entry(name: bytes, attributes: int, cluster: int, size: int) -> bytes:
 
 
 class Image:
-    def __init__(self) -> None:
+    def __init__(self, saved: Path | None = None) -> None:
+        self.saved = saved
         self.fat = [0x0FFFFFF8, END_OF_CHAIN]
         self.content: list[tuple[int, Path | bytes]] = []
 
@@ -65,6 +69,8 @@ class Image:
 
     def add_folder(self, folder: Path, parent: int, own: int | None = None) -> int:
         children = sorted(child for child in folder.iterdir() if not child.name.startswith("."))
+        if self.saved and folder.name == SYSTEM:
+            children = [child for child in children if child.name != SAVED] + [self.saved]
         own = own or self.allocate((2 * len(children) + 2) * 32)
         listing = b""
         if parent >= 0:
@@ -87,8 +93,11 @@ class Image:
         return own
 
 
-def write_image(folder: Path, target: Path) -> None:
-    image = Image()
+def write_image(folder: Path, target: Path, saved: Path | None = None) -> None:
+    """With `saved`, a folder with this name takes its place in the system."""
+    if saved and saved.name != SAVED:
+        raise ValueError(f"{saved} has another name than {SAVED}")
+    image = Image(saved)
     root = image.allocate((2 * len(list(folder.iterdir())) + 2) * 32)
     image.add_folder(folder, -1, root)
 
@@ -138,6 +147,59 @@ def write_image(folder: Path, target: Path) -> None:
         # A PC that starts while this is still being written can wait too long for it.
         out.flush()
         os.fsync(out.fileno())
+
+
+def read_saved(image: Path, target: Path) -> bool:
+    """Copies the files in EVOLOS/SAVED out of an image of `write_image`. The
+    folder `target` is replaced, unless the image has none."""
+    with image.open("rb") as file:
+        base = PARTITION_START * SECTOR
+        file.seek(base)
+        boot = file.read(SECTOR)
+        fat_sectors, root = struct.unpack_from("<I", boot, 36)[0], struct.unpack_from("<I", boot, 44)[0]
+        file.seek(base + RESERVED * SECTOR)
+        fat = file.read(fat_sectors * SECTOR)
+        data_start = base + (RESERVED + 2 * fat_sectors) * SECTOR
+
+        def clusters(cluster: int):
+            for _ in range(len(fat) // 4):
+                if not 2 <= cluster < 0x0FFFFFF8:
+                    return
+                file.seek(data_start + (cluster - 2) * CLUSTER)
+                yield file.read(CLUSTER)
+                cluster = struct.unpack_from("<I", fat, cluster * 4)[0] & 0x0FFFFFFF
+
+        def entries(cluster: int):
+            listing = b"".join(clusters(cluster))
+            for place in range(0, len(listing), 32):
+                name, attributes = listing[place : place + 11], listing[place + 11]
+                if name[:1] == b"\0":
+                    return
+                # Deleted, a part of a long name, or the folder itself.
+                if name[:1] in b"\xe5." or attributes & 0x08:
+                    continue
+                high, low, size = struct.unpack_from("<H4xHI", listing, place + 20)
+                yield name, attributes, high << 16 | low, size
+
+        folder = root
+        for wanted in (SYSTEM, SAVED):
+            found = [cluster for name, _, cluster, _ in entries(folder) if name == short_name(wanted)]
+            if not found:
+                return False
+            folder = found[0]
+        files = [entry for entry in entries(folder) if not entry[1] & 0x10]
+        new = target.with_name(target.name + ".new")
+        shutil.rmtree(new, ignore_errors=True)
+        new.mkdir(parents=True)
+        for name, _, cluster, size in files:
+            stem, extension = name[:8].decode("ascii").strip(), name[8:].decode("ascii").strip()
+            with (new / f"{stem}.{extension}".rstrip(".")).open("wb") as out:
+                for part in clusters(cluster):
+                    out.write(part)
+                out.truncate(size)
+    shutil.rmtree(target, ignore_errors=True)
+    new.rename(target)
+    return True
 
 
 if __name__ == "__main__":

@@ -36,7 +36,7 @@ The device and the [tool for the cable](../../embedded/cable) can do this. EvolO
 
 ## Until EvolOS can do it itself
 
-EvolOS has no driver for USB serial connections yet. Until then, the [tool for the cable](../../embedded/cable) on a development PC brings the public key of EvolOS to the device and the one of the device back. A public key is no secret, so it can be copied by hand. The driver is part of [issue 11](https://github.com/Rothy/EvolOS/issues/11).
+EvolOS has no driver for USB serial connections yet. Until then, the [tool for the cable](../../embedded/cable) on a development PC brings the public key of EvolOS to the device and the one of the device back. [`tools/pair.py`](../testing.md#manage-a-device) does both in one step. The driver is part of [issue 11](https://github.com/Rothy/EvolOS/issues/11).
 
 ## Measured
 

@@ -642,6 +642,7 @@ fn own_devices(all: &mut Pictures) {
         tags: Vec::new(),
         rights: Rights::ALL,
         is_connected: true,
+        is_refused: false,
         address: None,
         last_contact: Some(Duration::ZERO),
         chip: "ESP32-C3".into(),

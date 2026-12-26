@@ -2,7 +2,7 @@
 
 A small firmware of our own for microcontrollers. What is connected to a device is data, so the same firmware switches a lamp here and reads a door there. Why it is built this way: [ADR 0029](../docs/adr/0029-evolos-embedded.md).
 
-**Today:** It finds [sensors and screens](#parts-on-a-bus) by itself. It runs on the ESP32-C3 and the ESP32. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. It takes [signed updates](#updates) and goes back to the old firmware if a new one fails. There is no connection to EvolOS yet.
+**Today:** It finds [sensors and screens](#parts-on-a-bus) by itself. It runs on the ESP32-C3 and the ESP32. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. It takes [signed updates](#updates) and goes back to the old firmware if a new one fails. EvolOS [reaches a paired device](../docs/testing.md#manage-a-device), but cannot pair by itself yet.
 
 | Folder | Content |
 |---|---|

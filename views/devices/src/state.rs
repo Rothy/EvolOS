@@ -750,3 +750,7 @@ impl Devices {
 pub(crate) fn is_output(function: &Function) -> bool {
     matches!(function.kind, Kind::Output { .. })
 }
+
+pub(crate) fn is_bus(function: &Function) -> bool {
+    matches!(function.kind, Kind::Bus { .. })
+}

@@ -24,7 +24,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
      or e1000e
 
     chat, picker, storage, fetcher ---- keys
-    chat, storage, usb ---------------- devices
+    chat, storage, network, usb ------- devices
   ------------------------------------------------
                      kernel         separates the cells, passes messages
 ```
@@ -40,13 +40,13 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It only reads | NVMe controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
-| [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections: for the picker to servers the user named or searched for, for the fetcher to GitHub, Hugging Face, Mistral and Microsoft Foundry. It also carries packets between the clock and time servers | See the list of network cards |
+| [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections: for the picker to servers the user named or searched for, for `devices` to devices at home on one fixed port, for the fetcher to GitHub, Hugging Face, Mistral and Microsoft Foundry. It also carries packets between the clock and time servers | See the list of network cards |
 | [`fetcher`](../services/fetcher) | Gets files from GitHub and Hugging Face, encrypted with TLS 1.3, and passes them on piece by piece. It also sends to fixed places: for `sharing` to three at GitHub, for `keys` to the two providers of models, and for nobody else. The `clock` tells it the time in case that of the PC cannot be right | Know the date |
 | [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC. The fetcher checks certificates with it if the clock of the PC cannot be right | Know the date |
 | [`library`](../services/library) | Knows the [list of language models](../services/library/models.json), loads a model onto the stick and compares every byte with the list | None |
 | [`sharing`](../services/sharing) | Signs the user in at GitHub with a code and sends the views the user wants to share. It keeps the key in memory until the PC is switched off | None |
 | [`keys`](../services/keys) | Opens the user's file of keys with the passphrase and sends questions together with the right key to a model in the cloud. Tells nobody a key | None |
-| [`devices`](../services/devices) | Keeps the list of paired devices and checks what may be done with them. It has no connection yet, so no device can be paired or reached: [ADR 0027](adr/0027-device-management.md). It also finds out [what is plugged in over USB](adr/0032-devices-over-usb.md) | None |
+| [`devices`](../services/devices) | Keeps the list of paired devices and checks what may be done with them. It keeps the key of this EvolOS and talks to the devices, encrypted, through `network`. EvolOS cannot pair by itself yet: [ADR 0027](adr/0027-device-management.md). It also finds out [what is plugged in over USB](adr/0032-devices-over-usb.md) | None |
 | [`storage`](../services/storage) | Keeps the settings, the list of paired devices, loaded models and the list of the hardware on the stick from which EvolOS started, gives `keys` the locked file of keys, and finds the partitions of all disks | All disks, but NVMe only for reading |
 | [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [EvolOS Setup](../views/setup), the [list of devices](../views/devices) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
 | [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC, in the home network or in the cloud | None |

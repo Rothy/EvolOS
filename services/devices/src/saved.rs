@@ -22,6 +22,9 @@ pub struct SavedDevice {
 
 #[derive(Serialize, Deserialize)]
 pub struct SavedList {
+    /// Of this EvolOS. It lies here without encryption, see the open questions
+    /// in docs/adr/0027-device-management.md
+    pub private_key: Option<[u8; 32]>,
     pub folders: Vec<String>,
     pub devices: Vec<SavedDevice>,
 }
@@ -43,6 +46,7 @@ impl SavedList {
     pub fn read(data: &[u8]) -> Result<SavedList, Unreadable> {
         match data.split_first() {
             None => Ok(SavedList {
+                private_key: None,
                 folders: Vec::new(),
                 devices: Vec::new(),
             }),

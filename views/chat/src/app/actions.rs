@@ -1,7 +1,10 @@
 //! What the user or the model wants to happen.
 
 use super::{Action, App, Effect, Model, Question, STARTERS, View};
-use crate::wish::{self, sentence};
+use crate::{
+    share::Page,
+    wish::{self, sentence},
+};
 use alloc::{
     format,
     string::{String, ToString},
@@ -83,6 +86,8 @@ impl App {
             Action::TryAgain => self.try_again(false),
             Action::BuildAnyway => self.try_again(true),
             Action::BackToChat => self.leave_view(),
+            Action::OpenChange => self.toggle_change(),
+            Action::RepairView => self.repair_view(),
             Action::Change => self.send_change(),
             Action::WriteChange => self.write_change(),
             Action::AnswerInstead => {
@@ -91,7 +96,10 @@ impl App {
             }
             Action::ShareView(message) => self.share_view(message),
             Action::ChooseOffer(index) => self.choose_offer(index),
-            Action::ShowSent => self.show_sent(),
+            Action::ShowOffer(index) => self.show_page(Page::Offer(index)),
+            Action::ChoosePart(offer, part) => self.choose_part(offer, part),
+            Action::ShowPart(offer, part) => self.show_page(Page::Part(offer, part)),
+            Action::BackToOffers => _ = self.leave_page(),
             Action::Share => self.share(),
         }
     }

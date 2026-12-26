@@ -6,8 +6,10 @@ extern crate alloc;
 
 mod http;
 mod lookup;
+mod message;
 mod openai;
 mod picker;
+mod question;
 #[cfg(test)]
 mod tests;
 

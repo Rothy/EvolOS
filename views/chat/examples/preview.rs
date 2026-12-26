@@ -43,6 +43,7 @@ decides who may use the processor.\n3. It talks to the devices, for example with
 have to do all of this alone.";
 
 const VIEW: &str = include_str!("../../made/examples/every-element.json");
+const SOLITAIRE: &str = include_str!("../../../sdk/parts/examples/solitaire.txt");
 
 type Size = (u32, u32);
 const WIDE: Size = (1920, 1080);
@@ -493,7 +494,7 @@ fn views(all: &mut Pictures) {
     all.app.act(Action::ToggleCells);
     all.save("view-cells", USUAL);
     all.app.act(Action::ToggleCells);
-    all.app.act(Action::WriteChange);
+    all.app.act(Action::OpenChange);
     all.type_text("More room at the top");
     all.save("view-change", USUAL);
     all.app.act(Action::Change);
@@ -530,9 +531,10 @@ fn sharing(all: &mut Pictures) {
     for size in SIZES.into_iter().chain([TINY]) {
         all.save(&format!("share-{}", size.0), size);
     }
-    all.app.act(Action::ShowSent);
+    all.app.act(Action::ShowPart(0, 0));
     all.save("share-text", USUAL);
     all.save("share-text-tiny", TINY);
+    all.app.act(Action::BackToOffers);
     all.app.act(Action::Share);
     all.save("share-asking", USUAL);
     let code = SignIn::Code("WDJB-MJHT".into());
@@ -555,6 +557,29 @@ fn sharing(all: &mut Pictures) {
     let problem = SharingProblem::TooLate;
     all.app.sharing(SharingEvent::Failed { id: 2, problem });
     all.save("share-failed", USUAL);
+    all.forget();
+}
+
+fn parts(all: &mut Pictures) {
+    all.app.sharing_connected();
+    all.app.setup.network = Some(network());
+    all.app.act(Action::Build);
+    all.enter("Build me a Klondike Solitaire");
+    all.answer(SOLITAIRE);
+    all.save("parts-open", USUAL);
+    all.save("parts-open-wide", (1920, 1080));
+    all.save("parts-open-tiny", TINY);
+    all.app.act(Action::BackToChat);
+    for size in SIZES.into_iter().chain([TINY]) {
+        all.save(&format!("parts-share-{}", size.0), size);
+    }
+    all.app.window(WindowEvent::Wheel(-9));
+    all.save("parts-share-below", USUAL);
+    all.app.act(Action::ShowPart(0, 1));
+    all.save("parts-share-element", USUAL);
+    all.app.act(Action::BackToOffers);
+    all.app.act(Action::ShowPart(0, 2));
+    all.save("parts-share-process", USUAL);
     all.forget();
 }
 
@@ -592,6 +617,7 @@ fn chat(all: &mut Pictures) {
     all.app.act(Action::Cancel);
     views(all);
     sharing(all);
+    parts(all);
     let reason = "MODEL.GGU is not on the stick".into();
     all.app.model(ModelEvent::Unavailable(reason));
     all.save("no-model", USUAL);

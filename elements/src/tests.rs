@@ -396,6 +396,33 @@ fn a_dialog_fits_and_covers_the_rest() {
 }
 
 #[test]
+fn the_foot_of_a_dialog_stays_in_its_place() {
+    let mut fonts = Fonts::new();
+    for (height, is_fixed) in [(768, true), (120, false)] {
+        let mut scene = Scene::new(&mut fonts, Rect::new(0, 0, 1024, height));
+        let mut scroll = Scroll::default();
+        let body = |scene: &mut Scene<i32>, at: At| {
+            let mut flow = Flow::new(at);
+            for number in 0..40 {
+                let button = Button::new(Some(number), "Show", Look::Quiet);
+                flow.add(|at| scene.buttons(at, &[button]));
+            }
+            flow.height()
+        };
+        scene.dialog_with_foot(600, "Title", &mut scroll, body, |scene, at| {
+            scene.buttons(at, &[Button::new(Some(99), "Back", Look::Outlined)])
+        });
+        let drawn = scene.finish();
+        assert!(scroll.limit > 0 && scroll.area.width == 600);
+        assert_eq!(drawn.stops.len(), 41);
+        assert_eq!(drawn.hits.iter().any(|(_, action)| *action == 99), is_fixed);
+        if is_fixed {
+            assert!(drawn.stops[40].area.y >= scroll.area.bottom());
+        }
+    }
+}
+
+#[test]
 fn a_toast_stays_at_the_lower_edge() {
     let mut fonts = Fonts::new();
     for (width, height) in [(1024, 768), (200, 300), (30, 30), (0, 0)] {

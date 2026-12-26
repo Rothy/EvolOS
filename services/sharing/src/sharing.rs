@@ -13,8 +13,8 @@ use crate::{
     contribution::Contribution,
 };
 
-/// Longer is no view, see the format for views.
-const LONGEST_VIEW: usize = 32 << 10;
+/// In bytes. GitHub takes less, but it counts letters.
+const LONGEST: usize = 128 << 10;
 
 pub enum Input {
     ChatConnected,
@@ -141,7 +141,7 @@ impl Sharing {
             text: String::new(),
             is_too_long: false,
         });
-        view.is_too_long |= view.text.len() + text.len() > LONGEST_VIEW;
+        view.is_too_long |= view.text.len() + text.len() > LONGEST;
         if view.is_too_long {
             view.text = String::new();
         } else {
@@ -151,10 +151,12 @@ impl Sharing {
             self.arriving = Some(view);
             return;
         }
-        let has_room = self.waiting.len() < MAX_SHARING;
-        match Contribution::new(view.text).filter(|_| has_room) {
-            Some(contribution) => self.waiting.push_back((id, contribution)),
-            None => self.fail(id, SharingProblem::View),
+        if self.waiting.len() == MAX_SHARING {
+            return self.fail(id, SharingProblem::View);
+        }
+        match Contribution::new(&view.text) {
+            Ok(contribution) => self.waiting.push_back((id, contribution)),
+            Err(problem) => self.fail(id, problem),
         }
     }
 

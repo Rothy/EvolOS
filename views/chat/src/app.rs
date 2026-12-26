@@ -2,7 +2,7 @@
 
 mod actions;
 mod conversation;
-mod input;
+pub mod input;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -85,6 +85,10 @@ pub enum Action {
     /// The model builds the last view by itself instead of choosing one.
     BuildAnyway,
     BackToChat,
+    /// Opens the field for what should change, or closes it.
+    OpenChange,
+    /// The model corrects what went wrong in the open view.
+    RepairView,
     /// Sends what should change in the open view.
     Change,
     WriteChange,
@@ -94,8 +98,13 @@ pub enum Action {
     ShareView(usize),
     /// Takes one of several views into the question, or out of it.
     ChooseOffer(usize),
-    /// Shows every letter that is sent, or hides it.
-    ShowSent,
+    /// Shows what one of several views consists of.
+    ShowOffer(usize),
+    /// Takes a part of a view, or leaves it out.
+    ChoosePart(usize, usize),
+    /// Shows every letter of a part.
+    ShowPart(usize, usize),
+    BackToOffers,
     Share,
 }
 
@@ -220,6 +229,9 @@ pub struct App {
     pub(crate) pressed: Option<Action>,
     pub(crate) pointer: (i32, i32),
     button: bool,
+    /// The button went down in the open view, which hears of the pointer until it
+    /// is up again.
+    is_in_view: bool,
     pub(crate) hits: Vec<(Rect, Action)>,
     pub(crate) stops: Vec<Stop<Action>>,
 
@@ -272,6 +284,7 @@ impl App {
             pressed: None,
             pointer: (-1, -1),
             button: false,
+            is_in_view: false,
             hits: Vec::new(),
             stops: Vec::new(),
             scroll: Scroll {
@@ -302,7 +315,11 @@ impl App {
 
     /// Until something changes by itself.
     pub fn rest(&self) -> Option<Duration> {
-        let rests = [self.setup.clock.rest(), self.rest_of_views()];
+        let rests = [
+            self.setup.clock.rest(),
+            self.rest_of_views(),
+            self.rest_of_building(),
+        ];
         rests.into_iter().flatten().min()
     }
 

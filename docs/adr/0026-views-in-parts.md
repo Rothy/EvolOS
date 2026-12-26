@@ -2,13 +2,13 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-26
-- **Changes:** [ADR 0006](0006-parts-from-the-community.md), [ADR 0020](0020-views-by-the-model.md), [ADR 0024](0024-sharing.md)
+- **Changes:** [ADR 0006](0006-abilities-elements-views.md), [ADR 0020](0020-views-by-the-model.md), [ADR 0024](0024-sharing.md)
 
 ## Context
 
 [ADR 0020](0020-views-by-the-model.md) lets a model describe a view as one JSON object made of fixed elements. That format was made for the small model on this PC, and it keeps such a model from mistakes. A strong model got the same format, and with it the same limits. A user asked Mistral for Solitaire and got a list of texts: the format knows no cards, no piles, no free placement, no dragging and no functions.
 
-The parts from [ADR 0006](0006-parts-from-the-community.md) were also missing. A view was one object. Its look, its logic and what it uses from outside could not be told apart, and sharing showed one long JSON.
+The parts from [ADR 0006](0006-abilities-elements-views.md) were also missing. A view was one object. Its look, its logic and what it uses from outside could not be told apart, and sharing showed one long JSON.
 
 We asked Mistral Flash for the same wishes in a format of separate parts. It built a board for tasks and a complete Solitaire with piles, dragging, undo and hints, each in the first answer.
 
@@ -29,7 +29,9 @@ We asked Mistral Flash for the same wishes in a format of separate parts. It bui
 
 **EvolOS tries a new view before it opens it.** It reads all parts, opens the view, draws it and presses everything once. If something fails, the model gets the message and can correct its answer, at most twice.
 
-**The small model keeps the format of ADR 0020,** and so does the catalog that is made for it. It cannot write programs of this length, and the guide that checks each of its tokens has no meaning for free text. Both formats use the same elements, the same drawing and the same screen.
+**The result decides which format a model gets.** Every model on another computer is asked for parts first. If a model at home answers without parts, or its view still fails after two corrections, it is asked again in the format of ADR 0020 with a schema. Nobody keeps a list of models that are good enough.
+
+**The model on this PC keeps the format of ADR 0020,** and so does the catalog that is made for it. It cannot write programs of this length, and the guide that checks each of its tokens has no meaning for free text. Both formats use the same elements, the same drawing and the same screen.
 
 **Sharing goes by parts.** The user sees every part with its kind and chooses which ones to send. Choosing the view also chooses what it needs. An element or a process can also be sent alone. In the catalog each view is a folder with one file for each part.
 
@@ -49,4 +51,5 @@ There is no element, instruction or template for a certain game or tool. What a 
 - We maintain an interpreter. It is tested against the results of a real JavaScript engine.
 - The programs run in the cell of the chat. A mistake in our interpreter would reach what this cell can: the screen of the chat and the words in it. A cell for each view is the next step for safety.
 - Whoever opens a shared view runs a program of somebody else. It can calculate wrongly or look ugly, and the user can close it at any time.
+- A view in parts can only be changed by a model that writes parts. If none is there, EvolOS says so.
 - An answer is about ten times as long as before, so building takes one to three minutes.

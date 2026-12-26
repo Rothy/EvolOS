@@ -486,6 +486,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-elements",
  "evolos-made",
+ "evolos-parts",
  "evolos-search",
  "evolos-views",
  "libm",
@@ -511,6 +512,7 @@ dependencies = [
  "evolos-elements",
  "evolos-handbook",
  "evolos-made",
+ "evolos-parts",
  "evolos-protocol",
  "evolos-setup",
  "evolos-views",
@@ -688,6 +690,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-actions",
  "evolos-cell",
+ "evolos-parts",
  "evolos-protocol",
  "evolos-views",
  "serde",
@@ -749,6 +752,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-fetcher",
+ "evolos-parts",
  "evolos-protocol",
  "evolos-views",
  "rustls",

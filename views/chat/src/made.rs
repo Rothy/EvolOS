@@ -214,7 +214,10 @@ impl App {
         let offered = view.offered.clone();
         let wish = self.messages[index - 1].text.clone();
         let found = self.shelf.catalog().find(&wish);
-        if found.iter().any(|ready| !offered.contains(&ready.id)) {
+        if found
+            .iter()
+            .any(|ready| !offered.iter().any(|id| id == ready.id()))
+        {
             self.try_again(false);
         }
     }
@@ -304,6 +307,7 @@ impl App {
         };
         if let Some((filled, entry)) = chosen {
             answer.text = filled.description;
+            view.draft.choose(&answer.text);
             view.adjusted = filled.adjusted;
             view.entry = Some(entry);
             view.share = None;

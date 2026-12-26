@@ -194,7 +194,8 @@ def check_drawing() -> None:
     # GitHub Actions obeys lines that begin like this.
     order = {**view(), "content": [{"x\n::error::y\r::error::y": 1}]}
     file = first_file(body(json.dumps(order)))
-    answer = subprocess.run([*look, str(file)], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
+    answer = subprocess.run([*look, str(file)], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    assert answer.returncode == 2, "the workflow refuses it because of this"
     assert len(answer.stdout.splitlines()) == 1 and "error" in answer.stdout, answer.stdout
     for shared in (view(), json.loads(largest.read_text(encoding="utf-8"))["view"]):
         file = first_file(body(json.dumps(shared, indent=2)))

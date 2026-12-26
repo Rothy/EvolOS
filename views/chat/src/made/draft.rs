@@ -102,6 +102,14 @@ impl Draft {
         };
     }
 
+    /// The model chose a ready-made view instead of writing one.
+    pub fn choose(&mut self, text: &str) {
+        if is_in_parts(text) {
+            self.begin(Format::Parts, None);
+            self.recall(text);
+        }
+    }
+
     fn test(&mut self, with_trial: bool) -> Result<(), Vec<Problem>> {
         let view = evolos_parts::check(&self.before)?;
         self.title = view.title().into();

@@ -486,6 +486,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-elements",
  "evolos-made",
+ "evolos-parts",
  "evolos-search",
  "evolos-views",
  "libm",

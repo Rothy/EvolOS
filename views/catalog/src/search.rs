@@ -2,9 +2,8 @@
 
 use alloc::{string::String, vec, vec::Vec};
 use evolos_search::likeness;
-use evolos_views::Ready;
 
-use crate::{Catalog, Entry};
+use crate::{Catalog, Entry, Found};
 
 /// A small model reads about as many without getting lost.
 const MOST: usize = 4;
@@ -30,7 +29,7 @@ fn words(text: &str) -> Vec<String> {
 
 impl Catalog {
     /// The best one comes first. Without a word in common there is none.
-    pub fn find(&self, wish: &str) -> Vec<Ready> {
+    pub fn find(&self, wish: &str) -> Vec<Found> {
         let mut scores = vec![0.0f32; self.all.len()];
         for word in words(wish).into_iter().take(MOST_WORDS) {
             let likeness = self.all.iter().map(|one| one.keys.likeness(&word));
@@ -61,10 +60,10 @@ pub(crate) struct Keys {
 }
 
 impl Keys {
-    pub fn of(ready: &Ready) -> Keys {
+    pub fn of(found: &Found) -> Keys {
         Keys {
-            main: ready.words.iter().flat_map(|one| words(one)).collect(),
-            about: words(&ready.about),
+            main: found.words().iter().flat_map(|one| words(one)).collect(),
+            about: words(found.about()),
         }
     }
 
@@ -116,7 +115,7 @@ mod tests {
             ("one hen, two hens", "hens"),
             ("Kühe", "cows"),
         ] {
-            assert_eq!(catalog.find(wish)[0].id, expected, "{wish}");
+            assert_eq!(catalog.find(wish)[0].id(), expected, "{wish}");
         }
     }
 

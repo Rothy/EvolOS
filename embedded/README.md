@@ -2,11 +2,12 @@
 
 A small firmware of our own for microcontrollers. What is connected to a device is data, so the same firmware switches a lamp here and reads a door there. Why it is built this way: [ADR 0029](../docs/adr/0029-evolos-embedded.md).
 
-**Today:** It runs on the ESP32-C3 and the ESP32. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. It takes [signed updates](#updates) and goes back to the old firmware if a new one fails. There is no connection to EvolOS yet.
+**Today:** It finds [sensors and screens](#parts-on-a-bus) by itself. It runs on the ESP32-C3 and the ESP32. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. It takes [signed updates](#updates) and goes back to the old firmware if a new one fails. EvolOS [reaches a paired device](../docs/testing.md#manage-a-device), but cannot pair by itself yet.
 
 | Folder | Content |
 |---|---|
 | [`core/`](core) | What a device does on every chip, without any hardware. Tested on your PC |
+| [`parts/`](parts) | Drivers for sensors and screens, for every chip and board |
 | [`espressif/`](espressif) | The firmware for chips of this manufacturer. What differs between them is one file per chip in [`src/chip/`](espressif/src/chip) |
 | [`cable/`](cable) | The tool for the development PC |
 | [`../sdk/device/`](../sdk/device) | The messages between both |
@@ -39,6 +40,33 @@ wifi leave
 **The ESP32 needs the Rust compiler of its manufacturer.** [`espup`](https://github.com/esp-rs/espup) installs it: `espup install --targets esp32`. On Windows, it also needs the linker of Microsoft. Without that, build on Linux and give the result to `tools/embedded.py esp32 --built FILE`. Name the port, because the USB chip on these boards is also in many other devices.
 
 If the build on Windows asks for `dlltool.exe`, `Cargo.lock` lost a choice: the package `winapi-util` has to use `windows-sys` 0.52.0. Newer ones need a program that the GNU toolchain of Rust does not bring completely.
+
+## Parts on a bus
+
+Many sensors and small screens share two wires, called I2C. The description names only these two pins:
+
+```toml
+[[bus]]
+name = "parts"
+data = 25
+clock = 26
+```
+
+The device finds the parts itself, also one that you connect later. `parts` shows them:
+
+```text
+HTS221 (address 0x5F): temperature 26.6 °C, humidity 48.6 %
+BH1750 (address 0x23, probably): light 85.0 lx
+FBM320 (address 0x6D): pressure 957.8 hPa, temperature 26.2 °C
+SSD1306 (address 0x3C, probably): works
+```
+
+- **A screen shows the name of the device and the first two values** as soon as it is connected.
+- "probably" means that the part has no number of its own, so only its address fits.
+- [`parts/`](parts) lists all drivers and says how to add one.
+- If the device does not find a part, check its power and whether the two wires are the right way round.
+
+Why it works this way: [ADR 0031](../docs/adr/0031-parts-on-a-bus.md).
 
 ## Wi-Fi
 
@@ -97,6 +125,6 @@ How it works: [ADR 0028](../docs/adr/0028-updates-for-devices.md).
 | Board | Chip | Tested | Result |
 |---|---|---|---|
 | ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. On one of them, pairing, switching over the network, also with only the IPv6 address, refusing what an owner may not do, and restarting while paired. Recorded and changed messages had no effect, and many wrong connections at once did not stop it, but [kept its owner out](../docs/adr/0030-pairing.md#consequences) meanwhile. [Good and broken updates](../docs/adr/0028-updates-for-devices.md#measured), over the cable and over Wi-Fi. Not tried: a network without a password, and days of running with Wi-Fi |
-| ESP32-Azure IoT Kit | ESP32, revision 1.0, 4 MB | 2026-12-26, over USB | Installing, describing, switching both lights and reading back, pairing, a good update and one that crashes. Not tried yet: Wi-Fi, and a person pressing the button |
+| ESP32-Azure IoT Kit | ESP32, revision 1.0, 4 MB | 2026-12-26, over USB | Installing, describing, switching both lights and reading back, pairing, a good update and one that crashes. Finding and using all six parts on its bus, coming back after a restart, and wrong or held wires, which do not stop it. At rest, the acceleration was 1.0 g. Two sensors agreed on the temperature within half a degree. They sit next to the chip, so they can say more than the temperature of the room. Light, pressure, rotation and magnetism were not compared with another device. A person saw the values on the screen. Joining a home network, pairing, and reading and switching over the network. Not tried yet: updates over Wi-Fi, a person pressing the button, and connecting a part while it runs |
 
 The checks need no board. They cannot show whether a real one works, so please report yours.

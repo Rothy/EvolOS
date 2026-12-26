@@ -25,7 +25,7 @@ use evolos_protocol::{DeviceKind, FunctionInfo, Harm, MAX_FOLDERS, tags_text};
 use crate::{
     Action, Devices, Field, Show,
     folders::Folder,
-    state::{Device, Question, is_output},
+    state::{Device, Question, is_bus, is_output},
     words::{kind_name, right_name, right_text, since, version, wiring},
 };
 
@@ -421,6 +421,7 @@ impl Devices {
             let (color, is_on) = match function.on {
                 Some(true) => (LIVING, true),
                 Some(false) => (EDGE, false),
+                None if is_bus(&function.function) => (EDGE, false),
                 None => (AMBER, false),
             };
             scene.line((wire, middle), (wire + BRANCH, middle), STROKE, color);
@@ -461,6 +462,8 @@ impl Devices {
         let state = match info.on {
             Some(true) => "On",
             Some(false) => "Off",
+            // Many parts are there, and each has values of its own.
+            None if is_bus(&info.function) => "",
             None => "Not known",
         };
         let y = at.y + (BUTTON - BODY.1) / 2;

@@ -37,6 +37,9 @@ pub fn explain(problem: &DeviceProblem) -> String {
         DeviceProblem::Refused(Refusal::OtherVersion) => {
             "The firmware of the device does not fit this version of EvolOS.".into()
         }
+        DeviceProblem::Refused(Refusal::Bus) => {
+            "Sensors and screens are connected here. EvolOS cannot show their values yet.".into()
+        }
         DeviceProblem::Refused(_) => "The device refused this. Nothing was changed.".into(),
         DeviceProblem::Nonsense => {
             "The device answered something that makes no sense, so its state is not known.".into()
@@ -75,6 +78,7 @@ pub(crate) fn wiring(function: &Function) -> String {
             };
             format!("Input at pin {pin}{resistor}")
         }
+        Kind::Bus { clock } => format!("Sensors and screens at pins {pin} and {clock}"),
     }
 }
 

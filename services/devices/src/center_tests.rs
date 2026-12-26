@@ -3,7 +3,7 @@
 
 use std::{collections::BTreeMap, net::SocketAddr, time::Duration};
 
-use evolos_device::{Owner, PublicKey, Request, Rights};
+use evolos_device::{Function, Functions, Kind, Owner, PublicKey, Request, Rights};
 use evolos_fake_device::{FakeDevice, Place, random};
 use evolos_protocol::{
     ConnectionEvent, DeviceConnectionRequest, DeviceInfo, DeviceProblem, DevicesEvent,
@@ -463,4 +463,30 @@ fn a_removed_device_loses_its_line() {
     assert!(home.sockets.is_empty());
     home.seconds(60);
     assert!(home.sockets.is_empty());
+}
+
+#[test]
+fn a_bus_is_not_asked_whether_it_is_on() {
+    let mut home = Home::new(1);
+    let sensors = Function {
+        name: "sensors".try_into().unwrap(),
+        pin: 4,
+        kind: Kind::Bus { clock: 5 },
+    };
+    let functions = vec![output("light", PIN), sensors];
+    let described = Functions::from_slice(&functions).unwrap();
+    home.things[0]
+        .device
+        .over_cable(Request::Describe(described));
+    // Whoever asks for its state gets no answer here.
+    home.things[0].device.is_silent =
+        |request| matches!(request, Request::Read { name } if name == "sensors");
+    home.seconds(1);
+    let device = home.things[0].device.key();
+    home.chat(DevicesRequest::Accept { device, functions });
+    home.events.clear();
+    home.seconds(60);
+    let mut events = home.events.iter();
+    assert!(!events.any(|event| matches!(event, DevicesEvent::Device(info) if !info.is_connected)));
+    assert!(home.infos()[0].is_connected);
 }

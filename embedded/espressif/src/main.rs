@@ -56,8 +56,8 @@ async fn main(_spawner: Spawner) -> ! {
     );
     esp_alloc::heap_allocator!(size: RADIO_MEMORY);
 
-    // SAFETY: Nothing else in this program creates a driver for a pin that
-    // the rules of the board allow.
+    // SAFETY: Nothing else in this program creates a driver for the first I2C
+    // bus, or for a pin that the rules of the board allow.
     let node = RefCell::new(Node::start(unsafe { Chip::new(chip.FLASH) }));
 
     esp_rtos::start(timers.timer0);
@@ -116,6 +116,7 @@ async fn send(usb: &mut Cable, mut data: &[u8]) {
 async fn live(mut watchdog: Wdt<TIMG0<'static>>, node: &RefCell<Node<Chip>>) -> ! {
     loop {
         watchdog.feed();
+        node.borrow_mut().work();
         // A new device has no key, and neither has one that forgot everything.
         node.borrow_mut().make_identity(connection::random);
         let restarts = node.borrow_mut().wants_restart();

@@ -3,11 +3,12 @@
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
+use embedded_hal::i2c::{ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation};
 use evolos_device::{
     Function, Functions, PART, PublicKey, Pull, Reply, Request, Start, VERSION,
     frame::{self, Frame, MAX_PACKED},
 };
-use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, Rule, SLOTS};
+use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, Rule, SLOTS, Wires};
 use evolos_secure::{Connection, EXTRA, FIRST, accept};
 
 struct World {
@@ -15,18 +16,37 @@ struct World {
     pins: BTreeMap<u8, bool>,
     /// A cable that holds a pin at a level, whatever the chip does.
     forced: BTreeMap<u8, bool>,
+    has_bus: bool,
 }
 
 #[derive(Clone)]
-pub struct FakeBoard(Rc<RefCell<World>>);
+pub struct FakeBoard(Rc<RefCell<World>>, EmptyBus);
+
+/// Two wires with nothing at their end.
+#[derive(Clone)]
+pub struct EmptyBus;
+
+impl ErrorType for EmptyBus {
+    type Error = ErrorKind;
+}
+
+impl I2c for EmptyBus {
+    fn transaction(&mut self, _: u8, _: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
+        Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address))
+    }
+}
 
 impl Default for FakeBoard {
     fn default() -> FakeBoard {
-        FakeBoard(Rc::new(RefCell::new(World {
-            slots: [(); SLOTS].map(|()| vec![0xFF; MAX_KEPT]),
-            pins: BTreeMap::new(),
-            forced: BTreeMap::new(),
-        })))
+        FakeBoard(
+            Rc::new(RefCell::new(World {
+                slots: [(); SLOTS].map(|()| vec![0xFF; MAX_KEPT]),
+                pins: BTreeMap::new(),
+                forced: BTreeMap::new(),
+                has_bus: false,
+            })),
+            EmptyBus,
+        )
     }
 }
 
@@ -42,6 +62,16 @@ impl FakeBoard {
 }
 
 impl Board for FakeBoard {
+    type Bus = EmptyBus;
+
+    fn connect(&mut self, wires: Option<Wires>) {
+        self.0.borrow_mut().has_bus = wires.is_some();
+    }
+
+    fn bus(&mut self) -> Option<&mut EmptyBus> {
+        self.0.borrow().has_bus.then_some(&mut self.1)
+    }
+
     fn rule(&self, _: u8) -> Rule {
         Rule::Free
     }

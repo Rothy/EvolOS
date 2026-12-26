@@ -1,5 +1,6 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
+use embedded_hal::i2c::{ErrorKind, ErrorType, NoAcknowledgeSource, Operation};
 use evolos_device::{
     Change, Firmware, LastUpdate, Link, MAX_OWNERS, MAX_PUBLISHERS, NetworkStatus, Offer, Password,
     VERSION,
@@ -33,14 +34,51 @@ struct World {
     can_go_back: bool,
     uptime: u32,
     start: Start,
+    wires: Option<Wires>,
 }
 
-#[derive(Clone)]
-struct Fake(Rc<RefCell<World>>);
+/// A bus with an HTS221 and a BH1750.
+struct FakeBus;
+
+impl ErrorType for FakeBus {
+    type Error = ErrorKind;
+}
+
+impl I2c for FakeBus {
+    fn transaction(&mut self, address: u8, steps: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
+        if !matches!(address, 0x23 | 0x5F) {
+            return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address));
+        }
+        let mut register = 0;
+        for step in steps {
+            match step {
+                Operation::Write(data) => register = data[0] & 0x7F,
+                Operation::Read(data) => {
+                    for (at, byte) in (register..).zip(data.iter_mut()) {
+                        *byte = match at {
+                            0x0F => 0xBC,
+                            0x27 => 3,
+                            // The second points: 100 percent and 20 degrees at 1.
+                            0x31 => 200,
+                            0x33 => 160,
+                            0x3A | 0x3E => 1,
+                            // Measured: 1 for the temperature.
+                            0x2A => 1,
+                            _ => 0,
+                        };
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+struct Fake(Rc<RefCell<World>>, FakeBus);
 
 impl Fake {
     fn new() -> Self {
-        Self(Rc::new(RefCell::new(World {
+        let world = Rc::new(RefCell::new(World {
             slots: [(); SLOTS].map(|()| vec![0xFF; MAX_KEPT]),
             pins: BTreeMap::new(),
             forced: BTreeMap::new(),
@@ -51,7 +89,9 @@ impl Fake {
             can_go_back: true,
             uptime: 3,
             start: Start::Power,
-        })))
+            wires: None,
+        }));
+        Self(world, FakeBus)
     }
 
     fn pin(&self, pin: u8) -> Option<Pin> {
@@ -62,6 +102,7 @@ impl Fake {
     fn restart(&self) -> Node<Fake> {
         let mut world = self.0.borrow_mut();
         world.pins.clear();
+        world.wires = None;
         world.power = None;
         world.uptime = 3;
         world.running = boot(&mut world.choices);
@@ -70,7 +111,23 @@ impl Fake {
     }
 }
 
+impl Clone for Fake {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), FakeBus)
+    }
+}
+
 impl Board for Fake {
+    type Bus = FakeBus;
+
+    fn connect(&mut self, wires: Option<Wires>) {
+        self.0.borrow_mut().wires = wires;
+    }
+
+    fn bus(&mut self) -> Option<&mut FakeBus> {
+        self.0.borrow().wires.map(|_| &mut self.1)
+    }
+
     fn rule(&self, pin: u8) -> Rule {
         match pin {
             9 => Rule::Caution(Task::Start),
@@ -602,6 +659,8 @@ fn requests() -> Vec<(Request, Result<Option<Right>, ()>)> {
         (Request::Functions, Ok(None)),
         (Request::Read { name: light() }, Ok(Some(Right::Observe))),
         (Request::Network, Ok(Some(Right::Observe))),
+        (Request::Search, Ok(Some(Right::Observe))),
+        (Request::Measure(0x5F), Ok(Some(Right::Observe))),
         (
             Request::Switch {
                 name: light(),
@@ -667,7 +726,12 @@ fn an_owner_may_do_only_what_the_rights_say() {
     ];
     for (rights, has) in cases {
         let mut node = Fake::new().restart();
-        describe(&mut node, &[output("light", 3, false, false)]);
+        describe(
+            &mut node,
+            &[output("light", 3, false, false), bus("parts", 5, 6)],
+        );
+        node.work();
+        node.work();
         let owner = owner("PC", rights);
         add(&mut node, &owner);
         for (request, needed) in requests() {
@@ -1076,4 +1140,103 @@ fn publishers_stay_and_need_a_real_key() {
         Reply::Refused(Refusal::Key)
     );
     assert_eq!(ask(&mut board.restart(), Request::Publishers), before);
+}
+
+fn bus(text: &str, data: u8, clock: u8) -> Function {
+    Function {
+        name: name(text),
+        pin: data,
+        kind: Kind::Bus { clock },
+    }
+}
+
+#[test]
+fn a_bus_is_kept_and_its_pins_are_free_again_after_it() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    assert_eq!(
+        ask(&mut node, Request::Search),
+        Reply::Refused(Refusal::NoBus)
+    );
+    assert!(matches!(
+        describe(&mut node, &[bus("parts", 5, 6)]),
+        Reply::Described(_)
+    ));
+    let wires = Some(Wires { data: 5, clock: 6 });
+    assert_eq!(board.0.borrow().wires, wires);
+    let mut node = board.restart();
+    assert_eq!(board.0.borrow().wires, wires);
+
+    let light = output("light", 6, false, false);
+    assert!(matches!(describe(&mut node, &[light]), Reply::Described(_)));
+    assert_eq!(board.0.borrow().wires, None);
+    assert_eq!(board.pin(6), Some(Pin::Output(false)));
+    assert_eq!(
+        ask(&mut node, Request::Search),
+        Reply::Refused(Refusal::NoBus)
+    );
+}
+
+#[test]
+fn a_bus_needs_two_free_pins_for_itself() {
+    let light = output("light", 3, false, false);
+    for (functions, problem) in [
+        (vec![light.clone(), bus("parts", 5, 3)], Problem::PinTwice),
+        (vec![light.clone(), bus("parts", 3, 5)], Problem::PinTwice),
+        (vec![bus("parts", 5, 5)], Problem::PinTwice),
+        (vec![bus("parts", 5, 12)], Problem::PinNeeded(Task::Flash)),
+        (vec![bus("parts", 5, 40)], Problem::NoSuchPin),
+        (
+            vec![bus("parts", 5, 6), bus("more", 7, 8)],
+            Problem::SecondBus,
+        ),
+        (
+            vec![bus("parts", 5, 6), output("light", 6, false, false)],
+            Problem::PinTwice,
+        ),
+    ] {
+        let board = Fake::new();
+        let refusal = Refusal::Description {
+            index: functions.len() as u8 - 1,
+            problem,
+        };
+        let reply = describe(&mut board.restart(), &functions);
+        assert_eq!(reply, Reply::Refused(refusal));
+        assert_eq!(board.0.borrow().wires, None);
+    }
+}
+
+#[test]
+fn a_bus_shows_its_parts_but_cannot_be_switched() {
+    let mut node = Fake::new().restart();
+    describe(&mut node, &[bus("parts", 5, 9)]);
+    node.work();
+    node.work();
+    let Reply::Found(found) = ask(&mut node, Request::Search) else {
+        panic!("the bus was not searched");
+    };
+    let found: Vec<_> = found
+        .iter()
+        .map(|part| (part.name.as_str(), part.certain, part.works))
+        .collect();
+    assert_eq!(found, [("HTS221", true, true), ("BH1750", false, true)]);
+    let Reply::Measured(values) = ask(&mut node, Request::Measure(0x5F)) else {
+        panic!("nothing was measured");
+    };
+    let values: Vec<_> = values
+        .iter()
+        .map(|value| (value.what.as_str(), value.unit.as_str(), value.thousandths))
+        .collect();
+    assert_eq!(
+        values,
+        [("temperature", "°C", 20_000), ("humidity", "%", 0)]
+    );
+    let missing = Reply::Refused(Refusal::NoSuchPart);
+    assert_eq!(ask(&mut node, Request::Measure(0x44)), missing);
+    let refused = Reply::Refused(Refusal::Bus);
+    assert_eq!(switch(&mut node, "parts", true), refused);
+    let read = Request::Read {
+        name: name("parts"),
+    };
+    assert_eq!(ask(&mut node, read), refused);
 }

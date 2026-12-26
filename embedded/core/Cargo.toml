@@ -7,7 +7,9 @@ publish = false
 description = "What EvolOS Embedded does on every chip"
 
 [dependencies]
+embedded-hal = "1.0.0"
 evolos-device = { path = "../../sdk/device" }
+evolos-parts = { path = "../parts" }
 evolos-secure = { path = "../../sdk/secure" }
 heapless = "0.9.4"
 postcard = { version = "1.1", default-features = false }

@@ -491,7 +491,10 @@ impl Device {
         if !self.rights.observe || self.changed.is_some() {
             return;
         }
-        let names = self.known.iter().map(|known| known.function.name.as_str());
+        // A bus is neither on nor off.
+        let is_bus = |known: &&Known| matches!(known.function.kind, Kind::Bus { .. });
+        let known = self.known.iter().filter(|known| !is_bus(known));
+        let names = known.map(|known| known.function.name.as_str());
         for name in names.map(String::from).collect::<Vec<_>>() {
             if self.jobs.len() < MOST_JOBS {
                 self.add(None, Wish::Read(name), now);

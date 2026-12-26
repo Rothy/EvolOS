@@ -4,6 +4,7 @@ use alloc::{rc::Rc, string::String, vec, vec::Vec};
 use libm::{ceilf, fabsf, floorf, hypotf, roundf, sqrtf};
 
 use crate::{
+    emoji,
     font::{Fonts, Style},
     icon::{GRID, Icon},
     outline::Outline,
@@ -352,7 +353,10 @@ impl Picture {
         fonts: &mut Fonts,
     ) {
         let mut position = x as f32;
-        for letter in text.chars() {
+        let mut letters = text.chars().peekable();
+        while let Some(letter) = letters.next() {
+            let own = emoji::color(letter, letters.peek().copied());
+            let color = own.map_or(color, |own| own | color & 0xFF00_0000);
             let glyph = fonts.glyph(style, letter);
             let place = Rect::new(
                 roundf(position) as i32 + glyph.left,

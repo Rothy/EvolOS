@@ -92,6 +92,6 @@ A board, a card or a chart of your own needs no element. `scene.draw` takes a `S
 
 ## Letters and symbols
 
-Text can contain about a thousand symbols and emojis in one color: cards, chess, dice, arrows, stars, lines for boxes and more. [`symbols.py`](assets/symbols.py) lists them, says where they come from and builds `Symbols.ttf`. It is read when the first symbol is drawn. Emojis that are not in it take no place, and skin tones are ignored.
+Text can contain about 1,500 symbols and emojis: cards, chess, dice, arrows, stars, math, lines for boxes and more. They have one color. Where the color says what is meant, as with 🔴 and 💚, [`emoji.rs`](src/emoji.rs) knows it. All others take the color of the text. [`symbols.py`](assets/symbols.py) lists them, says where they come from and builds `Symbols.ttf`. Only the letters that are needed are read from it. Emojis that are not in it take no place, `font::missing` names them, and skin tones are ignored.
 
-There are no Greek, Cyrillic or Vietnamese letters yet. They appear as boxes.
+Greek letters exist without accents, for formulas. There are no Cyrillic or Vietnamese letters yet. They appear as boxes.

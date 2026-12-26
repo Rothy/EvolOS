@@ -7,6 +7,7 @@ extern crate alloc;
 mod choices;
 pub mod content;
 pub mod editor;
+mod emoji;
 pub mod field;
 mod fill;
 pub mod flow;

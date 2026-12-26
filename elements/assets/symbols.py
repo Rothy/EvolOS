@@ -45,6 +45,15 @@ EMOJIS = (
     "🧀🧁🧠🧡🧩🧪🧭🧮🧱🧲🧹🧺🧼🪁🪐🪑🪙🪜🪟🪣🪦🪨"
     "⌚⌛⌨⏏⏩⏪⏫⏬⏭⏮⏯⏰⏱⏲⏳⏸⏹⏺"
     "☁☂☃☄☎☔☕☘☝☠☢☣☮☯☹☺♨♿⚒⚓⚔⚖⚗⚛⚠⚡⚪⚫⚽⚾⛄⛅⛈⛏⛑⛓⛔⛪⛰⛱⛲⛳⛴⛵⛷⛸⛹⛺⛽"
+    "🌄🌅🌆🌇🌉🌋🌌🌑🌒🌓🌔🌖🌗🌘🌛🌜🌝🌠🌤🌥🌦🌫🌬🌭🌮🌯🌰🌶🍙🍛🍝🍡🍣🍤🍧🍨🍱🍲🍶🍹🍼🍾🎅🎒🎠🎣🎦🎪"
+    "🏂🏇🏌🏘🏙🏛🏜🏟🏧🏬🏮🏺🐆🐏🐗🐫🐿👂👃👄👅👔👖👙👜👠👢👦👧👮👰👱👴👵👹👺👼👿💃💄💇💋💌💏💐💑💖💗💘💝💞"
+    "💩💫💱💶💷🔅🔆🔘🔝🔟🔣🔤🔲🔳🕊🕰🕳🕺🖖🖤🗞🗯🗿😓😖😗😙😚😝😦😧😸😹😺😻😼😽😾😿🙀🙅🙆🙇🚅🚉🚋🚎🚏🚐🚖"
+    "🚠🚣🚥🚭🚮🚰🚷🚹🚺🛂🛋🛌🛍🛎🛏🛗🛝🛞🛶🛷🛹🛻🛼🤐🤑🤒🤓🤕🤘🤙🤚🤛🤜🤟🤠🤡🤢🤤🤥🤦🤧🤨🤪🤫🤬🤭🤮🤯🤴"
+    "🤵🤸🤹🤺🤿🥀🥂🥃🥅🥌🥎🥏🥐🥓🥔🥖🥗🥘🥙🥜🥞🥟🥣🥧🥨🥩🥪🥬🥭🥮🥯🥰🥱🥲🥴🥵🥶🥺🦀🦂🦃🦍🦎🦏🦐🦑🦒🦓🦔🦕"
+    "🦗🦚🦛🦝🦞🦟🦠🦢🦥🦦🦨🦩🦫🦴🦵🦶🦷🦸🦹🦾🧂🧃🧄🧅🧇🧊🧋🧍🧐🧑🧒🧓🧔🧗🧘🧙🧚🧛🧜🧝🧞🧟🧢🧣🧤🧥🧦🧨🧫🧬"
+    "🧯🧰🧳🧴🧵🧶🧸🧻🧽🧾🩰🩳🩵🩶🩷🩸🩹🩺🪀🪂🪃🪄🪅🪓🪕🪖🪘🪚🪛🪞🪡🪤🪥🪧🪩🪫🪰🪱🪲🪳🪴🪵🪶🪷🪻🪽🪿"
+    "🫀🫁🫂🫐🫑🫒🫖🫠🫡🫣🫧🫶"
+    "‼⁉ℹ❔❕➰⤴⤵🃏🀄🆕🆗🆘🆚🅿"
     "✂✅✈✉✊✋✌✍✏✒✨❄❌❎❓❗❣❤➕➖➗⬛⬜⭐⭕"
 )
 
@@ -53,18 +62,43 @@ def span(first, last):
     return "".join(map(chr, range(first, last + 1)))
 
 
+# Noto Emoji shows the color of these with lines. They become solid, because
+# `emoji.rs` knows their colors.
+SOLID = "🔴🟠🟡🟢🔵🟣🟤⚫⚪🟥🟧🟨🟩🟦🟪🟫⬛⬜🩷🧡💛💚🩵💙💜🖤🩶🤍🤎🔶🔷🔸🔹🔺🔻⭐"
+
 # The first source that has a letter gives it. The number is its weight.
 PARTS = [
     ("notosansmono/NotoSansMono%5Bwdth%2Cwght%5D.ttf", 400, MONO_SCALE,
      span(0x2500, 0x259F)),
     ("notosansmath/NotoSansMath-Regular.ttf", None, 1.0,
-     span(0x2190, 0x2199) + "↔↕↖↗↘↙↦↩↪↶↷↺↻⇄⇅⇆⇐⇑⇒⇓⇔⇦⇧⇨⇩⟵⟶⟷⏎"),
-    ("notosanssymbols/NotoSansSymbols%5Bwght%5D.ttf", 500, 1.0, "⚐⚑⚙♲♻⚲☽☾♩♪♫♬♭♯⌂" + span(0x2460, 0x2473)),
+     span(0x2190, 0x2199) + "↔↕↖↗↘↙↦↩↪↶↷↺↻⇄⇅⇆⇐⇑⇒⇓⇔⇦⇧⇨⇩⟵⟶⟷⏎"
+     "↰↱↲↳↴↵⇪ΑΒΓ∆ΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩαβγδεζηθικλμνξοπρςστυφχψω≤≥≠≈≪≫∞√∑∏∫∂∇∈∉∩∪⊂⊃∧∨∀∃∅∠⊥∥∝⊕⊗′″"
+     "⌀⌈⌉⌊⌋♀♂◧◨▤▥▦▧▨▩◯◻◼◽◾⬟⬠⬡⬢⬤〰"),
+    ("notosanssymbols/NotoSansSymbols%5Bwght%5D.ttf", 500, 1.0, "⚐⚑⚙♲♻⚲☽☾♩♪♫♬♭♯⌂" + span(0x2460, 0x2473)
+     + span(0x2648, 0x2653) + span(0x2776, 0x277F) + "☪☸✝✡⚕⚜⚧"),
     ("notosanssymbols2/NotoSansSymbols2-Regular.ttf", None, 1.0,
      span(0x2654, 0x2667) + span(0x2680, 0x2685) + "★☆✓✔✕✖✗✘●○◉◎◌◍◐◑◒◓■□▢▣▪▫▬▭▮▯▲△▴▵▶▷▸▹►▼▽▾▿◀◁◂◃◄◆◇◈◊◢◣◤◥◦"
-     "☀☰☱☲☳☴☵☶☷⚿☐☑☒❖✎✚✛✜✦✧✱✶✷✹❀❁❂❍❏❑❒❚❤❯❮➔➜➤⌘⌥⌫⏻⏼"),
+     "✄✐✴✳✿❅❆❇⏴⏵⏶⏷☛☞⛀⛁⛂⛃☀☰☱☲☳☴☵☶☷⚿☐☑☒❖✎✚✛✜✦✧✱✶✷✹❀❁❂❍❏❑❒❚❤❯❮➔➜➤⌘⌥⌫⏻⏼"),
     ("notoemoji/NotoEmoji%5Bwght%5D.ttf", 400, 1.0, EMOJIS),
 ]
+
+
+def largest(value):
+    """The outer shape of a letter."""
+    shapes = []
+    for step in value:
+        if step[0] == "moveTo":
+            shapes.append([])
+        shapes[-1].append(step)
+
+    def size(shape):
+        pen = BoundsPen(None)
+        for name, points in shape:
+            getattr(pen, name)(*points)
+        left, bottom, right, top = pen.bounds
+        return (right - left) * (top - bottom)
+
+    return max(shapes, key=size)
 
 
 def main():
@@ -87,6 +121,8 @@ def main():
                 continue
             drawing = DecomposingRecordingPen(source)
             source[names[letter]].draw(drawing)
+            if chr(letter) in SOLID:
+                drawing.value = largest(drawing.value)
             pen = TTGlyphPen(None)
             drawing.replay(TransformPen(pen, (scale, 0, 0, height, 0, up)))
             name = f"u{letter:04X}"

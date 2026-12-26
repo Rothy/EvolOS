@@ -395,6 +395,7 @@ fn sentence(problem: SharingProblem) -> String {
         SharingProblem::SignedOut => "please sign in again",
         SharingProblem::Refused(status) => return format!("GitHub refused it with {status}"),
         SharingProblem::Unconfirmed => "GitHub did not confirm it",
+        SharingProblem::TooLong => "it is longer than GitHub takes",
     }
     .into()
 }
@@ -410,7 +411,7 @@ mod tests {
         wish::tests::online,
     };
     use evolos_elements::paint::Shape;
-    use evolos_protocol::{End, ModelEvent, WindowEvent, keys};
+    use evolos_protocol::{End, MAX_ISSUE, ModelEvent, WindowEvent, keys};
     use evolos_setup::Action as Change;
     use std::{vec, vec::Vec};
 
@@ -653,7 +654,7 @@ mod tests {
 
     #[test]
     fn the_longest_views_fit_into_the_queue() {
-        let longest = "x".repeat(30 << 10);
+        let longest = "x".repeat(MAX_ISSUE);
         // As many as wait in a link, see `Link`.
         assert!(MAX_SHARING * parts(&longest).count() < 256);
     }
@@ -683,6 +684,7 @@ mod tests {
             (SharingProblem::SignedOut, "sign in again"),
             (SharingProblem::Refused(410), "410"),
             (SharingProblem::Unconfirmed, "did not confirm"),
+            (SharingProblem::TooLong, "longer than GitHub takes"),
         ] {
             let mut app = connected();
             build(&mut app, VIEW);

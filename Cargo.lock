@@ -747,6 +747,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-fetcher",
+ "evolos-parts",
  "evolos-protocol",
  "evolos-views",
  "rustls",

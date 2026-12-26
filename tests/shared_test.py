@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from build import find_cargo, host_target  # noqa: E402
-from shared import CATALOG, CONSENT, LONGEST_ENTRY, MARKER, name_for  # noqa: E402
+from shared import CATALOG, CONSENT, HEAD, IN_PARTS, LONGEST_ENTRY, LONGEST_PARTS, ONE_JSON, name_for  # noqa: E402
 
 WORK = ROOT / "target" / "shared-test"
 NAME = re.compile("[a-z-]{1,32}")
@@ -23,21 +23,35 @@ def view(title: object = "Counts sheep", text: str = "x") -> dict:
     return {"title": title, "values": {"count": 1}, "content": [{"counter": "count"}, {"text": text}]}
 
 
+def block(language: str, content: str, fence: str = "```") -> str:
+    return f"{fence}{language}\n{content}\n{fence}\n\n"
+
+
 def body(content: str) -> str:
-    start = f"{MARKER}\n\nBuilt with EvolOS and shared by the person who signed in.\n\n"
-    return f"{start}```json\n{content}\n```\n\n{CONSENT}\n"
+    return f"{ONE_JSON}{HEAD}{block('json', content)}{CONSENT}\n"
+
+
+VIEW = "## View\n\n" + block("json", json.dumps({"title": "Fair Teams", "content": [{"element": "chip"}]}))
+CHIP = "## Element `chip`\n\n" + block("json", '{"size": [9, 9], "content": []}')
+CODE = "// Mixes them.\nfunction newRound(all) {\n  return `${all}`;\n}"
+PROCESSES = "## Processes\n\n" + block("js", CODE)
+ABILITIES = "## Abilities\n\n- `time`\n- `random`\n\n"
+
+
+def in_parts(*sections: str) -> str:
+    return f"{IN_PARTS}{HEAD}{''.join(sections)}{CONSENT}"
 
 
 def check_same_text() -> None:
     """EvolOS writes the text around a view in Rust, and `shared.py` reads it."""
     source = ROOT / "services" / "sharing" / "src" / "contribution.rs"
     written = re.sub(r"\\\n\s*", "", source.read_text(encoding="utf-8"))
-    begin, end = body("|").split("|")
-    assert f'"{begin}"' in written and f'"{end.rstrip()}"' in written
+    for text in (ONE_JSON, IN_PARTS, HEAD, CONSENT):
+        assert f'"{text}"' in written, text
 
 
-def run(text: str | None, number: int = 107) -> Path | None:
-    """The file that an issue becomes."""
+def run(text: str | None, number: int = 107) -> dict[str, bytes]:
+    """The files that an issue becomes, under their paths in the catalog."""
     folder = WORK / "shared"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
@@ -45,15 +59,15 @@ def run(text: str | None, number: int = 107) -> Path | None:
     event.write_text(json.dumps({"issue": {"number": number, "body": text}}), encoding="utf-8")
     script = [sys.executable, str(ROOT / "tools" / "shared.py"), str(folder)]
     subprocess.run(script, env={**os.environ, "GITHUB_EVENT_PATH": str(event)}, stdout=subprocess.DEVNULL, check=True)
-    files = list(folder.iterdir())
-    assert len(files) <= 1
-    return files[0] if files else None
+    assert len(list(folder.glob("*/*"))) <= 1
+    files = [file for file in folder.rglob("*") if file.is_file()]
+    return {file.relative_to(folder).as_posix(): file.read_bytes() for file in files}
 
 
 def entry(shared: dict, name: str) -> dict:
-    file = run(body(json.dumps(shared)))
-    assert file and file.stem == name and NAME.fullmatch(name), file
-    data = file.read_bytes()
+    files = run(body(json.dumps(shared)))
+    assert list(files) == [f"views/{name}.json"] and NAME.fullmatch(name), files
+    [data] = files.values()
     assert len(data) <= LONGEST_ENTRY
     made = json.loads(data)
     assert list(made) == ["about", "words", "fill in", "view"] and made["view"] == shared
@@ -68,6 +82,7 @@ def check_names() -> None:
     assert entry(view("Größe der Kühe"), "grosse-der-kuhe")["words"] == ["größe", "der", "kühe"]
     entry(view("Tip"), "tip-bah")
     entry(view("None"), "none-bah")
+    entry(view("Aux"), "aux-bah")
     entry(view("羊 1 2 3"), "view-bah")
     entry(view("🐑"), "view-bah")
     entry(view("sheep " * 100), "sheep-sheep-sheep-sheep-sheep-sh")
@@ -86,12 +101,14 @@ def check_names() -> None:
 def check_refusals() -> None:
     good = json.dumps(view())
     assert run(body(good).replace("\n", "\r\n"))
+    assert run(body(json.dumps(view(text="```"))))
     for text in (
         None,
         "",
         "Something else",
         body(good).replace(CONSENT, ""),
-        body(good).replace(MARKER, "<!-- evolos:view:2 -->"),
+        body(good).replace(ONE_JSON, IN_PARTS),
+        body(good).replace(ONE_JSON, "<!-- evolos:view:3 -->"),
         " " + body(good),
         body(good) + "And more",
         body(good).replace("```json", "```"),
@@ -105,21 +122,82 @@ def check_refusals() -> None:
         body(json.dumps(view(text="\ud800"))),
         body(json.dumps(view(text="x" * LONGEST_ENTRY))),
     ):
-        assert run(text) is None, text and text[:200]
+        assert run(text) == {}, text and text[:200]
+
+
+def check_parts() -> None:
+    files = run(in_parts(VIEW, CHIP, PROCESSES, ABILITIES).replace("\n", "\r\n"))
+    folder = "views/fair-teams"
+    names = ["abilities.json", "about.json", "elements/chip.json", "processes.js", "view.json"]
+    assert sorted(files) == [f"{folder}/{name}" for name in names], list(files)
+    about = json.loads(files[f"{folder}/about.json"])
+    assert about == {"about": "Fair Teams", "words": ["fair", "teams"]}
+    assert files[f"{folder}/processes.js"].decode() == f"{CODE}\n"
+    assert json.loads(files[f"{folder}/abilities.json"]) == ["time", "random"]
+
+    alone = run(in_parts(CHIP, ABILITIES))
+    assert sorted(alone) == ["elements/chip/abilities.json", "elements/chip/elements/chip.json"]
+    assert list(run(in_parts(PROCESSES))) == ["processes/new-round/processes.js"]
+    longer = "## Processes\n\n" + block("js", "f(`\n```\n`)", "````")
+    assert run(in_parts(longer)) == {"processes/view-bah/processes.js": b"f(`\n```\n`)\n"}
+
+
+def check_refused_parts() -> None:
+    long = "x" * LONGEST_PARTS
+    for sections in (
+        [],
+        [ABILITIES],
+        ["Hello\n\n", PROCESSES],
+        [PROCESSES, "Hello\n\n"],
+        [PROCESSES, PROCESSES],
+        [CHIP, CHIP.replace("`chip`", "`Chip`")],
+        [CHIP.replace("`chip`", "`../chip`")],
+        [CHIP.replace("`chip`", "`a/b`")],
+        [CHIP.replace("`chip`", "`Con`")],
+        [CHIP.replace("`chip`", "``")],
+        [CHIP.replace("[9, 9]", "9,")],
+        ["## Element `chip`\n\n" + block("json", "[1]")],
+        ["## View\n\n" + block("json", '{"content": []}')],
+        ["## Processes\n\n" + block("json", CODE)],
+        ["## Processes\n\n" + block("js", "a\n```\n\n## Secrets\n\n```js\nb")],
+        ["## Processes\n\n" + block("js", f"// {long}")],
+        ["## Processes\n\n" + block("js", "// a\u202eb")],
+        ["## View\n\n" + block("json", '{"title": "a", "do": "x\\u200b"}')],
+        [PROCESSES, "## Abilities\n\n\n"],
+        [PROCESSES, "## Abilities\n\n- `../x`\n\n"],
+        [PROCESSES, "## Workflow\n\n" + block("js", "x")],
+    ):
+        files = run(in_parts(*sections))
+        assert files == {}, (sections, files)
+
+
+def check_from_evolos() -> None:
+    """What the sharing cell writes for a whole view can be read."""
+    script = [find_cargo(), "run", "--quiet", "--locked", "--package", "evolos-sharing", "--example", "issue"]
+    script += ["--target", host_target()]
+    example = ROOT / "sdk" / "parts" / "examples" / "solitaire.txt"
+    issue = json.loads(subprocess.run([*script, str(example)], cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout)
+    files = run(issue["body"])
+    assert len(files) >= 4 and all(path.startswith("views/solitaire/") for path in files), list(files)
+
+
+def first_file(text: str) -> Path:
+    [path] = run(text)
+    return WORK / "shared" / path
 
 
 def check_drawing() -> None:
     """EvolOS takes what comes out, also from the largest entry there is."""
     look = [find_cargo(), "run", "--quiet", "--locked", "--package", "evolos-catalog", "--example", "look"]
     look += ["--target", host_target(), "--", str(WORK)]
-    largest = max(CATALOG.glob("*.json"), key=lambda file: file.stat().st_size)
+    largest = max((CATALOG / "views").glob("*.json"), key=lambda file: file.stat().st_size)
     # GitHub Actions obeys lines that begin like this.
     order = {**view(), "content": [{"x\n::error::y\r::error::y": 1}]}
-    file = run(body(json.dumps(order)))
+    file = first_file(body(json.dumps(order)))
     answer = subprocess.run([*look, str(file)], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
     assert len(answer.stdout.splitlines()) == 1 and "error" in answer.stdout, answer.stdout
     for shared in (view(), json.loads(largest.read_text(encoding="utf-8"))["view"]):
-        file = run(body(json.dumps(shared, indent=2)))
+        file = first_file(body(json.dumps(shared, indent=2)))
         answer = subprocess.run([*look, str(file)], cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
         assert answer.stdout.strip() == f"{file.stem}: fine", answer.stdout
 
@@ -128,9 +206,12 @@ def main() -> None:
     check_same_text()
     check_names()
     check_refusals()
+    check_parts()
+    check_refused_parts()
+    check_from_evolos()
     check_drawing()
     shutil.rmtree(WORK)
-    print("OK: only what looks like a view from EvolOS becomes an entry of the catalog.")
+    print("OK: only what looks like a view from EvolOS goes into the catalog.")
 
 
 if __name__ == "__main__":

@@ -19,7 +19,7 @@ use evolos_elements::{
 use evolos_protocol::{Addressing, ModelOffer, ModelState, TimeSource};
 
 use crate::{
-    Action, Field, Known, OwnModel, Section, Setup,
+    Action, Consent, Field, Known, OwnModel, Part, Section, Setup,
     disks::{self, Verdict},
     hardware::{self, MISSING, THIS_PC},
     library, memory,
@@ -56,6 +56,7 @@ impl Setup {
             }
             Section::Network => self.draw_network(scene, &mut flow),
             Section::Hardware => self.draw_hardware(scene, &mut flow),
+            Section::Sharing => self.draw_sharing(scene, &mut flow),
             Section::Place => self.draw_place(scene, &mut flow),
             Section::Power => draw_power(scene, &mut flow),
         }
@@ -164,6 +165,27 @@ impl Setup {
         flow.apart(|at| scene.note(at, text));
         let check = self.clock.can_check().then_some(Action::CheckTime);
         flow.add(|at| scene.buttons(at, &[outlined(check, "Check the time")]));
+    }
+
+    fn draw_sharing(&self, scene: &mut Scene, flow: &mut Flow) {
+        let text = "When EvolOS builds something new for you, you can give it to everybody. We \
+                    check it, and then every EvolOS can use it.";
+        flow.add(|at| scene.body(at, text));
+        let text = "Only the part itself and your name at GitHub are sent, never your chat. You \
+                    share it under the license of EvolOS, GPL 3 or later.";
+        flow.near(|at| scene.note(at, text));
+        for part in Part::ALL {
+            let choices = Consent::ALL
+                .map(|consent| Choice::new(consent.name(), Some(Action::Share(part, consent))));
+            let chosen = self.consents.of(part);
+            let selected = Consent::ALL.iter().position(|&consent| consent == chosen);
+            flow.add(|at| scene.segments(at, part.name(), &choices, selected));
+            if part == Part::View {
+                let text = "EvolOS builds views today. What you choose below counts as soon as \
+                            it builds more.";
+                flow.near(|at| scene.note(at, text));
+            }
+        }
     }
 
     fn draw_own_models(&mut self, scene: &mut Scene, flow: &mut Flow, known: &Known) {

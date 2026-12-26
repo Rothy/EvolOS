@@ -1,19 +1,21 @@
-//! Fetches files from the internet for other cells. It reads what strangers
-//! send, so it holds no rights except to know the date.
+//! Fetches files from the internet for other cells, and sends something to
+//! GitHub for one of them. It reads what strangers send, so it holds no rights
+//! except to know the date.
 #![no_std]
 #![no_main]
 
 extern crate alloc;
 
-use alloc::vec::Vec;
-use core::time::Duration;
+use alloc::{boxed::Box, vec::Vec};
+use core::{convert::Infallible, time::Duration};
 use evolos_cell::{Handle, api::Error, log, now, wait};
-use evolos_fetcher::{Fetcher, Input, Output};
+use evolos_fetcher::{File, Input, Job, Output, Post, Worker};
 use evolos_protocol::{
-    ConnectionEvent, FetchEvent, FetchRequest, FromManager, InternetRequest, Link, MANAGER, ROUND,
-    Service, TimeEvent, TimeRequest, TimeSource, ToManager, VERSION,
+    ConnectionEvent, FromManager, InternetRequest, Link, MANAGER, ROUND, Service, TimeEvent,
+    TimeRequest, TimeSource, ToManager, VERSION,
 };
 use rustls::RootCertStore;
+use serde::{Serialize, de::DeserializeOwned};
 
 evolos_cell::main!(main, heap: 8 << 20);
 
@@ -21,17 +23,99 @@ const RETRY: Duration = Duration::from_millis(1);
 /// More only come if the manager has gone mad.
 const MOST_PROGRAMS: usize = 4;
 
-/// Each program has a fetcher of its own, so nobody waits for the files of
+/// What means the same for every program.
+type News = Input<Infallible>;
+
+/// Each program has a worker of its own, so nobody waits for the files of
 /// somebody else.
-struct Program {
-    fetcher: Fetcher,
-    link: Link<FetchEvent, FetchRequest>,
+struct Program<J: Job> {
+    worker: Worker<J>,
+    link: Link<J::Event, J::Request>,
     is_lost: bool,
+}
+
+/// A program, whatever its worker does. Returns what the network has to do.
+trait Client {
+    fn hear(&mut self, news: News) -> Vec<InternetRequest>;
+    /// Does the next request. `None` if there is none.
+    fn serve(&mut self) -> Option<Vec<InternetRequest>>;
+    fn flush(&mut self);
+    fn lose(&mut self);
+    fn is_lost(&self) -> bool;
+    fn is_behind(&self) -> bool;
+    fn deadline(&self) -> Option<Duration>;
+    fn channel(&self) -> &Handle;
+}
+
+impl<J: Job> Program<J>
+where
+    J::Event: Serialize,
+    J::Request: DeserializeOwned,
+{
+    fn handle(&mut self, input: Input<J::Request>) -> Vec<InternetRequest> {
+        let mut requests = Vec::new();
+        for output in self.worker.handle(input, now()) {
+            match output {
+                Output::Program(event) => {
+                    if let Some(problem) = J::problem(&event) {
+                        log!("{problem:?}");
+                    }
+                    self.is_lost |= self.link.send(&event).is_err();
+                }
+                Output::Network(request) => requests.push(request),
+            }
+        }
+        requests
+    }
+}
+
+impl<J: Job> Client for Program<J>
+where
+    J::Event: Serialize,
+    J::Request: DeserializeOwned,
+{
+    fn hear(&mut self, news: News) -> Vec<InternetRequest> {
+        self.handle(news.for_any())
+    }
+
+    fn serve(&mut self) -> Option<Vec<InternetRequest>> {
+        match self.link.receive() {
+            Ok(request) => request.map(|(request, _)| self.handle(Input::Program(request))),
+            Err(_) => {
+                self.lose();
+                None
+            }
+        }
+    }
+
+    fn flush(&mut self) {
+        self.is_lost |= self.link.flush().is_err();
+    }
+
+    fn lose(&mut self) {
+        self.is_lost = true;
+    }
+
+    fn is_lost(&self) -> bool {
+        self.is_lost
+    }
+
+    fn is_behind(&self) -> bool {
+        self.link.is_behind()
+    }
+
+    fn deadline(&self) -> Option<Duration> {
+        self.worker.deadline()
+    }
+
+    fn channel(&self) -> &Handle {
+        self.link.handle()
+    }
 }
 
 struct Cell {
     manager: Link<ToManager, FromManager>,
-    programs: Vec<Program>,
+    programs: Vec<Box<dyn Client>>,
     network: Option<Link<InternetRequest, ConnectionEvent>>,
     is_network_lost: bool,
     clock: Option<Link<TimeRequest, TimeEvent>>,
@@ -63,7 +147,7 @@ fn main() {
         cell.serve_clock();
         cell.serve_programs();
         cell.serve_network();
-        cell.handle_all(|| Input::Nothing);
+        cell.tell_all(&Input::Nothing);
         cell.forget_lost();
         cell.sleep();
     }
@@ -79,17 +163,18 @@ impl Cell {
             match (message, handle) {
                 (FromManager::Date { seconds }, _) => {
                     self.date = Some(seconds);
-                    self.handle_all(|| Input::Date(seconds));
+                    self.tell_all(&Input::Date(seconds));
                 }
                 (FromManager::Connect { service, version }, Some(channel))
                     if version == VERSION =>
                 {
                     match service {
-                        Service::Files => self.add(Link::new(channel)),
+                        Service::Files => self.add::<File>(channel),
+                        Service::Posts => self.add::<Post>(channel),
                         Service::Internet => {
                             self.network = Some(Link::new(channel));
                             self.is_network_lost = false;
-                            self.handle_all(|| Input::NetworkConnected);
+                            self.tell_all(&Input::NetworkConnected);
                         }
                         Service::Time => self.clock = Some(Link::new(channel)),
                         _ => {}
@@ -100,29 +185,33 @@ impl Cell {
         }
     }
 
-    fn add(&mut self, link: Link<FetchEvent, FetchRequest>) {
+    fn add<J: Job + 'static>(&mut self, channel: Handle)
+    where
+        J::Event: Serialize,
+        J::Request: DeserializeOwned,
+    {
         if self.programs.len() == MOST_PROGRAMS {
-            self.programs[0].is_lost = true;
+            self.programs[0].lose();
             self.forget_lost();
         }
         self.series = self.series.wrapping_add(1);
         let roots = RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
-        self.programs.push(Program {
-            fetcher: Fetcher::new(roots, self.has_random, self.series),
-            link,
+        self.programs.push(Box::new(Program::<J> {
+            worker: Worker::new(roots, self.has_random, self.series),
+            link: Link::new(channel),
             is_lost: false,
-        });
+        }));
         let index = self.programs.len() - 1;
         if let Some(date) = self.date {
-            self.handle(index, Input::Date(date));
+            self.tell(index, Input::Date(date));
         }
         if let Some(date) = self.agreed_date {
-            self.handle(index, Input::AgreedDate(date));
+            self.tell(index, Input::AgreedDate(date));
         }
         if self.network.is_some() {
-            self.handle(index, Input::NetworkConnected);
+            self.tell(index, Input::NetworkConnected);
         }
     }
 
@@ -133,7 +222,7 @@ impl Cell {
                     if source == TimeSource::Network {
                         let date = started / 1000;
                         self.agreed_date = Some(date);
-                        self.handle_all(|| Input::AgreedDate(date));
+                        self.tell_all(&Input::AgreedDate(date));
                     }
                 }
                 Some(Err(_)) => self.clock = None,
@@ -143,30 +232,24 @@ impl Cell {
     }
 
     fn forget_lost(&mut self) {
-        while let Some(index) = self.programs.iter().position(|program| program.is_lost) {
-            self.handle(index, Input::ProgramLost);
+        while let Some(index) = self.programs.iter().position(|program| program.is_lost()) {
+            self.tell(index, Input::ProgramLost);
             self.programs.remove(index);
         }
     }
 
     fn serve_programs(&mut self) {
         for index in 0..self.programs.len() {
-            if self.programs[index].link.flush().is_err() {
-                self.programs[index].is_lost = true;
-            }
+            self.programs[index].flush();
             for _ in 0..ROUND {
                 // Each request can cause messages to the network.
                 if self.is_network_behind() {
                     break;
                 }
-                match self.programs[index].link.receive() {
-                    Ok(Some((request, _))) => self.handle(index, Input::Program(request)),
-                    Ok(None) => break,
-                    Err(_) => {
-                        self.programs[index].is_lost = true;
-                        break;
-                    }
-                }
+                let Some(requests) = self.programs[index].serve() else {
+                    break;
+                };
+                self.ask_network(requests);
             }
         }
     }
@@ -181,12 +264,12 @@ impl Cell {
         for _ in 0..ROUND {
             // The rest of the files waits at the servers.
             if self.is_program_behind() {
-                self.handle_all(|| Input::Busy);
+                self.tell_all(&Input::Busy);
                 break;
             }
             match self.network.as_mut().map(Link::receive) {
                 Some(Ok(Some((event, _)))) => {
-                    self.handle_all(|| Input::Network(event.clone()));
+                    self.tell_all(&Input::Network(event));
                 }
                 Some(Err(_)) => self.lose_network(),
                 _ => break,
@@ -197,37 +280,31 @@ impl Cell {
     fn lose_network(&mut self) {
         self.network = None;
         self.is_network_lost = false;
-        self.handle_all(|| Input::NetworkLost);
+        self.tell_all(&Input::NetworkLost);
     }
 
-    fn handle_all(&mut self, input: impl Fn() -> Input) {
+    fn tell_all(&mut self, news: &News) {
         for index in 0..self.programs.len() {
-            self.handle(index, input());
+            self.tell(index, news.clone());
         }
     }
 
-    fn handle(&mut self, index: usize, input: Input) {
-        let program = &mut self.programs[index];
-        for output in program.fetcher.handle(input, now()) {
-            match output {
-                Output::Program(event) => {
-                    if let FetchEvent::Failed { problem, .. } = &event {
-                        log!("{problem:?}");
-                    }
-                    program.is_lost |= program.link.send(&event).is_err();
-                }
-                Output::Network(request) => {
-                    if let Some(network) = &mut self.network {
-                        self.is_network_lost |= network.send(&request).is_err();
-                    }
-                }
+    fn tell(&mut self, index: usize, news: News) {
+        let requests = self.programs[index].hear(news);
+        self.ask_network(requests);
+    }
+
+    fn ask_network(&mut self, requests: Vec<InternetRequest>) {
+        if let Some(network) = &mut self.network {
+            for request in requests {
+                self.is_network_lost |= network.send(&request).is_err();
             }
         }
     }
 
     fn is_program_behind(&self) -> bool {
         let mut programs = self.programs.iter();
-        programs.any(|program| !program.is_lost && program.link.is_behind())
+        programs.any(|program| !program.is_lost() && program.is_behind())
     }
 
     fn is_network_behind(&self) -> bool {
@@ -238,15 +315,13 @@ impl Cell {
         let mut handles = alloc::vec![self.manager.handle()];
         handles.extend(self.clock.as_ref().map(Link::handle));
         if !self.is_network_behind() {
-            handles.extend(self.programs.iter().map(|program| program.link.handle()));
+            handles.extend(self.programs.iter().map(|program| program.channel()));
         }
         if !self.is_program_behind() {
             handles.extend(self.network.as_ref().map(Link::handle));
         }
         let deadlines = self.programs.iter();
-        let deadline = deadlines
-            .filter_map(|program| program.fetcher.deadline())
-            .min();
+        let deadline = deadlines.filter_map(|program| program.deadline()).min();
         let mut limit = deadline.map(|deadline| deadline.saturating_sub(now()));
         if self.is_program_behind() || self.is_network_behind() {
             limit = Some(limit.map_or(RETRY, |limit| limit.min(RETRY)));

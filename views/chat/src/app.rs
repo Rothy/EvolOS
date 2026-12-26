@@ -9,7 +9,7 @@ use core::time::Duration;
 use evolos_actions::{Answer, Call, Consent, Layout, is_wish_for_view, may_be_call};
 use evolos_protocol::{
     CellInfo, CellState, End, FetchEvent, FetchRequest, FromManager, Key, LibraryEvent, ModelEvent,
-    ModelRequest, SettingsEvent, Speed, ToManager, WindowEvent, keys, parts,
+    ModelRequest, SettingsEvent, SharingRequest, Speed, ToManager, WindowEvent, keys, parts,
 };
 
 use evolos_elements::{
@@ -26,6 +26,7 @@ use evolos_setup::{
 
 use crate::{
     made::{Built, Open},
+    share::Sharing,
     shelf::Shelf,
     wish::{self, sentence},
 };
@@ -89,6 +90,13 @@ pub enum Action {
     WriteChange,
     /// Sends the last wish for a view as an ordinary question.
     AnswerInstead,
+    /// Opens the question whether to share the view of this message.
+    ShareView(usize),
+    /// Takes one of several views into the question, or out of it.
+    ChooseOffer(usize),
+    /// Shows every letter that is sent, or hides it.
+    ShowSent,
+    Share,
 }
 
 /// What fills the screen.
@@ -108,6 +116,10 @@ pub enum Question {
     NewChat,
     /// Whether to do this.
     Call(Call),
+    /// Whether to share what the model built.
+    Share,
+    /// Shows the code for GitHub.
+    SignIn,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +127,7 @@ pub enum Effect {
     Model(ModelRequest),
     Setup(Request),
     Manager(ToManager),
+    Sharing(SharingRequest),
     Crash,
 }
 
@@ -172,6 +185,7 @@ pub struct App {
     /// The views that keep their values. What the user sees is at the end.
     pub(crate) open: Vec<Open>,
     pub(crate) shelf: Shelf,
+    pub(crate) sharing: Sharing,
     pub(crate) editor: Editor,
     /// The next message is a wish for a view.
     pub(crate) builds: bool,
@@ -210,7 +224,7 @@ pub struct App {
     pub(crate) scroll: Scroll,
     pub(crate) panel_scroll: Scroll,
 
-    effects: Vec<Effect>,
+    pub(crate) effects: Vec<Effect>,
 }
 
 impl Default for App {
@@ -234,6 +248,7 @@ impl App {
             messages: Vec::new(),
             open: Vec::new(),
             shelf: Shelf::default(),
+            sharing: Sharing::default(),
             editor: Editor::new(MAX_LETTERS),
             builds: false,
             model: Model::Away,
@@ -764,6 +779,9 @@ impl App {
             WindowEvent::Key(key) => self.key(key),
             WindowEvent::Pointer { x, y, pressed } => self.point((x as i32, y as i32), pressed),
             WindowEvent::Wheel(steps) if self.is_in_setup() => self.setup.wheel(steps),
+            WindowEvent::Wheel(steps) if self.question.is_some() => {
+                self.sharing.scroll.wheel(steps);
+            }
             WindowEvent::Wheel(steps) => {
                 let in_panel =
                     self.shown.is_some() && self.panel_scroll.area.contains(self.pointer);
@@ -775,6 +793,7 @@ impl App {
             }
             WindowEvent::Shown => {}
         }
+        self.open_sign_in();
     }
 
     fn point(&mut self, place: (i32, i32), button: bool) {
@@ -837,7 +856,9 @@ impl App {
                 self.move_focus(key.usage == keys::RIGHT);
             }
             keys::PAGE_UP | keys::PAGE_DOWN => {
-                let scroll = if self.shown.is_some() && self.panel_scroll.limit > 0 {
+                let scroll = if self.question.is_some() {
+                    &mut self.sharing.scroll
+                } else if self.shown.is_some() && self.panel_scroll.limit > 0 {
                     &mut self.panel_scroll
                 } else {
                     &mut self.scroll
@@ -884,8 +905,12 @@ impl App {
             self.focus = None;
         } else if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
             self.focus = Some(stop.action);
-            self.panel_scroll.show(&stop);
-            self.scroll.show(&stop);
+            if self.question.is_some() {
+                self.sharing.scroll.show(&stop);
+            } else {
+                self.panel_scroll.show(&stop);
+                self.scroll.show(&stop);
+            }
         }
     }
 
@@ -923,7 +948,9 @@ impl App {
                 self.focus = Some(Action::Cancel);
             }
             Action::Cancel => {
-                self.question = None;
+                if self.question.take() == Some(Question::SignIn) {
+                    self.stop_sharing();
+                }
                 self.focus = None;
             }
             Action::Starter(index) => {
@@ -972,13 +999,17 @@ impl App {
             Action::OpenView(message) => self.open_view(message),
             Action::TryAgain => self.try_again(false),
             Action::BuildAnyway => self.try_again(true),
-            Action::BackToChat => self.show(View::Chat),
+            Action::BackToChat => self.leave_view(),
             Action::Change => self.send_change(),
             Action::WriteChange => self.write_change(),
             Action::AnswerInstead => {
                 self.focus = None;
                 self.answer_instead();
             }
+            Action::ShareView(message) => self.share_view(message),
+            Action::ChooseOffer(index) => self.choose_offer(index),
+            Action::ShowSent => self.show_sent(),
+            Action::Share => self.share(),
         }
     }
 
@@ -1127,6 +1158,7 @@ fn command(text: &str) -> Option<Action> {
         }
         "network" | "show network" => Some(Action::Open(Section::Network)),
         "models" | "show models" => Some(Action::Open(Section::Model)),
+        "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
         "check network" | "check internet" => Some(Action::CheckNetwork),
         other => wanted_layout(other).map(|layout| Action::Run(Call::SetKeyboard(layout))),
     }
@@ -2146,6 +2178,7 @@ pub(crate) mod tests {
             ("Open settings", Section::Keyboard),
             ("Hardware", Section::Hardware),
             ("Show models", Section::Model),
+            ("Sharing", Section::Sharing),
             ("Set the time zone to USA", Section::Zone),
         ] {
             let mut app = started();

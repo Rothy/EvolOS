@@ -42,6 +42,10 @@ cargo test -p evolos-catalog --lib --target <your PC>
 
 If the view calculates something, add an example with the right result to [`results.rs`](src/results.rs). Work the result out in another way, not with the view.
 
+## Views shared from EvolOS
+
+Whoever lets EvolOS build a view can share it right there. It arrives as an issue, and a [workflow](../../.github/workflows/shared.yml) turns it into a pull request with that person as the author of the commit. Its `about` and `words` only repeat the title, and `fill in` is empty, so a maintainer completes them. The checks fail as long as the search does not find the view first by its words.
+
 ## Withdraw a view
 
 A deleted file stays on every PC whose EvolOS brought it along. To take a view away everywhere, replace what is in the file with `null`.

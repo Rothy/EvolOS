@@ -512,6 +512,7 @@ dependencies = [
  "getrandom 0.4.4",
  "rustls",
  "rustls-rustcrypto",
+ "serde",
  "webpki-roots",
 ]
 
@@ -656,6 +657,20 @@ dependencies = [
  "evolos-elements",
  "evolos-protocol",
  "evolos-zones",
+]
+
+[[package]]
+name = "evolos-sharing"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-fetcher",
+ "evolos-protocol",
+ "evolos-views",
+ "rustls",
+ "rustls-rustcrypto",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

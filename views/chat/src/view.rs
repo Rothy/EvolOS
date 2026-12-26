@@ -288,13 +288,13 @@ impl App {
         } else {
             format!("{}, a language model", self.model_name)
         };
-        let mut title = "Nothing you write leaves this PC";
+        let mut title = "Your chat stays on this PC";
         let replacement = self.replacement();
         let restart = (Action::Run(Call::Restart), "Restart now");
         let choose = (Action::OpenModels, "Choose a model");
         let first = replacement.as_ref().map_or(choose, |_| restart);
         let text = if let Some(RemoteModel { server, name }) = &self.setup.models.writer {
-            title = "Nothing you write leaves your network";
+            title = "Your chat stays in your network";
             format!(
                 "You are talking to {name} on {}. If it is out of reach, another model takes over.",
                 server.ip()
@@ -617,7 +617,10 @@ impl App {
         flow.height()
     }
 
-    fn draw_question(&self, scene: &mut Scene, whole: Rect, question: Question) {
+    fn draw_question(&mut self, scene: &mut Scene, whole: Rect, question: Question) {
+        if matches!(question, Question::Share | Question::SignIn) {
+            return self.draw_sharing(scene, question);
+        }
         scene.fill(whole, 0, VEIL);
         let width = 440.min(whole.width - 2 * MARGIN).max(1);
         let facts = match question {
@@ -701,6 +704,7 @@ impl App {
                 };
                 (title, text, vec![button, cancel])
             }
+            Question::Share | Question::SignIn => return,
         };
         let place = (left, card.y + 20);
         scene.text(place, HEADING, Face::Bold, TEXT, title);

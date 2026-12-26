@@ -12,7 +12,7 @@ DIST = ROOT / "dist"
 MODEL = ROOT / "models" / "MODEL.GGU"
 KERNEL_TARGET = "x86_64-unknown-uefi"
 CELL_TARGET = "x86_64-unknown-linux-musl"
-SERVICES = ("manager", "display", "chat", "model", "picker", "network", "fetcher", "storage", "clock", "library")
+SERVICES = ("manager", "display", "chat", "model", "picker", "network", "fetcher", "storage", "clock", "library", "sharing")
 DRIVERS = tuple(
     tomllib.loads(file.read_text(encoding="utf-8"))["name"]
     for file in sorted((ROOT / "drivers").glob("*/*/driver.toml"))

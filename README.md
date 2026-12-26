@@ -60,16 +60,20 @@ This is how everything should work here: each task starts with no rights and get
 | List of your hardware and its drivers, in the chat and as a file on the stick | Works on a real PC |
 | Stronger AI models in the home network, such as Ollama: found, approved by you, and the PC carries on without them | Found from a real PC, answers tested in QEMU, also with a real Ollama |
 | [EvolOS Setup](views/setup) at the first start and behind the gear: keyboard, time zone, AI model, network and hardware | Works in QEMU |
-| A small tool for a wish, such as "I need a tool to split a bill of 86.40 among 4": the AI fills in a [ready-made one](views/catalog) or builds a new one | Works in QEMU |
+| A small tool for a wish, such as "I need a tool to split a bill of 86.40 among 4": the AI fills in a [ready-made one](views/catalog) or builds a new one | Works in QEMU, and how good a new one gets depends on the AI model |
 | Clock that asks several time servers and believes none alone | Works in QEMU |
-| Ask the AI to change the keyboard layout or the address, restart or switch off | Works in QEMU |
+| Ask the AI to change the keyboard layout or the address, restart or switch off | Switches off a real PC, the others tested in QEMU |
 | A crashed cell starts again while the others go on | Works in QEMU |
 | Encrypted connection to GitHub, the first step to drivers from the internet | Works in QEMU with the real GitHub |
 | Driver for PS/2 keyboards | Works in QEMU |
 
 The real PCs are an HP and a Lenovo ThinkCentre M710q, both with an Intel Core i5-7400T and 8 GB of memory. They start from a USB stick, with Secure Boot off. [Tell us about yours](CONTRIBUTING.md#ideas-and-questions).
 
-**Built to be doubted.** On every push, a hostile cell tries to break out, 450,000 random steps try to confuse the kernel, and a test uses EvolOS like a person while it crashes cells and cuts the power. The drivers for USB, disk and network are written from specifications, and every register constant [has a source](drivers/README.md). [How we test](docs/testing.md)
+**Built to be doubted.** On every push, a hostile cell tries to break out, 450,000 random steps try to confuse the kernel, and a test uses EvolOS like a person while it crashes cells and cuts the power. Every register constant in the drivers for USB, disk and network [has a source](drivers/README.md): specifications and, for the start of Intel network cards, [Intel's driver in FreeBSD](drivers/net/e1000e/SOURCES.md). [How we test](docs/testing.md)
+
+**Built with AI, and open about it.** AI coding agents write most of the code. A person directs them, decides and answers for the result. The language model runs on an engine that started as [NightRun](vendor/nightrun/README.md).
+
+**Not proven yet.** Nobody has audited the kernel independently, and a driver that was taken over could still [reach all memory](docs/architecture.md#known-limits). Please do not protect real data with EvolOS. If you know kernels, [your review](https://github.com/Rothy/EvolOS/issues/3) helps most.
 
 ## Try it
 

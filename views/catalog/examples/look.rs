@@ -20,6 +20,8 @@ fn main() {
         let ready = match Ready::read(&name, &text) {
             Ok(ready) => ready,
             Err(problem) => {
+                // GitHub would obey a line that begins with the right letters.
+                let problem = problem.to_string().replace(['\r', '\n'], " ");
                 println!("{name}: {problem}");
                 continue;
             }

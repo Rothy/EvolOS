@@ -27,6 +27,7 @@ use evolos_views::{
 
 use crate::{
     app::{Action, App, Author, Message, View},
+    share::Share,
     view::{COLUMN, HEADER, Scene, waiting},
 };
 
@@ -66,6 +67,8 @@ pub(crate) struct Built {
     is_free: bool,
     /// The user wants an answer as soon as the model stopped.
     answers_instead: bool,
+    /// `None` if others have it already, or if nobody knows who made it.
+    pub(crate) share: Option<Share>,
 }
 
 /// A view with its values.
@@ -98,6 +101,7 @@ impl Built {
             adjusted: Vec::new(),
             is_free: false,
             answers_instead: false,
+            share: Some(Share::New),
         }
     }
 
@@ -105,7 +109,15 @@ impl Built {
     pub fn again() -> Self {
         Built {
             was_open: true,
+            share: None,
             ..Built::new(None)
+        }
+    }
+
+    pub fn title(&self, instead: &str) -> String {
+        match self.begun.title.trim() {
+            "" => instead.into(),
+            title => title.into(),
         }
     }
 
@@ -253,6 +265,7 @@ impl App {
             answer.text = filled.description;
             view.adjusted = filled.adjusted;
             view.entry = Some(entry);
+            view.share = None;
         } else if let Some(Choice { view: id, .. }) = choice {
             view.state = match id {
                 None => State::Missing,
@@ -274,6 +287,22 @@ impl App {
             (_, End::TooLong) => State::Failed("The view became too long."),
             (_, End::Full) => State::Failed("This chat has no room for the view. Start a new one."),
         };
+        // The next version takes its place.
+        let old = view.of.filter(|_| view.state == State::Ready);
+        let old = old.and_then(|of| self.messages.get_mut(of)?.view.as_mut());
+        if let Some(old) = old.filter(|old| old.share == Some(Share::New)) {
+            old.share = Some(Share::Asked);
+        }
+    }
+
+    /// Whether the model built this view, and the user saw it and was not asked
+    /// yet whether to share it.
+    pub(crate) fn is_new_and_known(&self, message: usize) -> bool {
+        let view = self.messages.get(message).and_then(|it| it.view.as_ref());
+        view.is_some_and(|view| {
+            let is_new = view.state == State::Ready && view.share == Some(Share::New);
+            is_new && view.was_open && !self.is_changing(message)
+        })
     }
 
     /// The new view opens by itself, unless the user does something else.
@@ -525,10 +554,7 @@ impl App {
     pub(crate) fn card(&self, index: usize) -> Option<Card> {
         let message = self.messages.get(index)?;
         let view = message.view.as_ref()?;
-        let title = |instead: &str| match view.begun.title.trim() {
-            "" => instead.into(),
-            title => title.into(),
-        };
+        let title = |instead| view.title(instead);
         let instead = (Action::AnswerInstead, "Answer instead");
         let instead = self.can_answer_instead(index).then_some(instead);
         Some(match view.state {
@@ -546,15 +572,20 @@ impl App {
                 let is_new = view.was_open && !is_open;
                 let begins = is_new.then_some("It starts from the beginning");
                 let ready = view.entry.is_some().then_some("Ready-made");
-                let notes = [ready, message.writer.as_deref(), begins];
+                let shared = view.share.as_ref().and_then(Share::note);
+                let notes = [ready, message.writer.as_deref(), begins, shared.as_deref()];
                 let notes: Vec<&str> = notes.into_iter().flatten().collect();
                 Card {
                     title: title("View"),
                     note: notes.join(". "),
-                    buttons: [Some((Action::OpenView(index), "Open")), instead]
-                        .into_iter()
-                        .flatten()
-                        .collect(),
+                    buttons: [
+                        Some((Action::OpenView(index), "Open")),
+                        self.share_button(index),
+                        instead,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .collect(),
                 }
             }
             State::Missing => {

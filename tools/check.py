@@ -10,7 +10,7 @@ from build import CELL_TARGET, CELLS, KERNEL_TARGET, MODEL, ROOT, find_cargo, ho
 
 HOST = ("actions", "cell", "handbook", "protocol", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "made", "catalog", *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
-SCRIPTS = ("fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py")
+SCRIPTS = ("shared_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py")
 
 
 def packages(names: tuple[str, ...]) -> list[str]:

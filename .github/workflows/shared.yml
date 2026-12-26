@@ -1,0 +1,122 @@
+name: Shared
+
+# Turns an issue that somebody shared from EvolOS into a pull request. What the
+# issue says is only data and never a part of a command.
+on:
+  issues:
+    types: [opened]
+
+permissions: {}
+
+concurrency: shared-${{ github.event.issue.number }}
+
+jobs:
+  check:
+    if: github.repository == 'Rothy/EvolOS' && startsWith(github.event.issue.body, '<!-- evolos:view:1 -->')
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+      result: ${{ steps.view.outputs.result }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - run: rustup toolchain install
+      - name: Take the view out and draw it
+        id: view
+        run: |
+          mkdir shared pictures
+          python3 tools/shared.py shared
+          shopt -s nullglob
+          cargo run --locked --package evolos-catalog --example look --target x86_64-unknown-linux-gnu -- pictures shared/*.json
+          drawn=(pictures/*)
+          if [ ${#drawn[@]} -gt 0 ]; then result=fine; else result=refused; fi
+          echo "result=$result" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        if: steps.view.outputs.result == 'fine'
+        with:
+          name: view
+          path: shared/*.json
+          if-no-files-found: error
+
+  # Only this job may write, and it runs no code of the repository. Running it
+  # again goes on where it stopped and never replaces what somebody corrected.
+  propose:
+    needs: check
+    if: needs.check.outputs.result == 'fine'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NUMBER: ${{ github.event.issue.number }}
+      LOGIN: ${{ github.event.issue.user.login }}
+      EMAIL: ${{ github.event.issue.user.id }}+${{ github.event.issue.user.login }}@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.check.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: view
+          path: shared
+      - name: Commit it in the name of the person
+        run: |
+          remote="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          if git ls-remote --exit-code "$remote" "refs/heads/shared/$NUMBER" > /dev/null; then
+            echo "The branch is there already."
+            exit 0
+          fi
+          file=$(basename shared/*.json)
+          cp "shared/$file" views/catalog/views/
+          git add "views/catalog/views/$file"
+          printf '%s\n' "Add the view ${file%.json}" "" "Shared from EvolOS in issue $NUMBER." "" "Signed-off-by: $LOGIN <$EMAIL>" |
+            git commit --quiet --author="$LOGIN <$EMAIL>" --file=-
+          git push --quiet "$remote" "HEAD:refs/heads/shared/$NUMBER"
+      - name: Open the pull request
+        run: |
+          there=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:shared/$NUMBER" --jq length)
+          if [ "$there" != 0 ]; then exit 0; fi
+          cat > body.md << END
+          @$LOGIN built this with EvolOS and shared it. Closes #$NUMBER.
+
+          EvolOS can show the view. Before it goes to everybody, a maintainer checks:
+
+          - [ ] It does one thing, and what it does is right.
+          - [ ] It looks good, in a small window too.
+          - [ ] It is useful to many people, and the catalog does not have it yet.
+          - [ ] It contains no names, brands or data of real people.
+          - [ ] \`about\` says what it does, \`words\` has what people call it, and \`fill in\` names what the model may set.
+          - [ ] The checks have passed. They start with **Approve workflows to run**.
+
+          [What makes a good entry](https://github.com/$GITHUB_REPOSITORY/blob/main/views/catalog/README.md) says more. Merge it without squashing, so @$LOGIN stays the author.
+          END
+          gh api "repos/$GITHUB_REPOSITORY/pulls" --silent \
+            -f title="Shared view: $(basename shared/*.json .json)" \
+            -f head="shared/$NUMBER" -f base=main -F body=@body.md
+
+  refuse:
+    needs: check
+    if: needs.check.outputs.result == 'refused'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh issue close "$NUMBER" --repo "$GITHUB_REPOSITORY" --reason "not planned" \
+            --comment "Thank you for sharing. This version of EvolOS cannot show the view, so it does not go into the catalog. If you think that is a mistake, just answer here."

@@ -24,6 +24,9 @@ UNREAD = "BdsDxe: failed to load Boot"
 STARTS = 3
 # A stick answers at once, even if the disk of this PC is busy.
 DRIVE = "if=none,format=raw,cache=unsafe"
+# Without hardware acceleration, QEMU plays an AMD processor from before Zen.
+# EvolOS does not trust the random numbers of those, so this makes it a Zen.
+EMULATED = "max,family=23"
 KEYS = {
     " ": "spc",
     "\n": "ret",
@@ -87,7 +90,7 @@ def command(
         find_qemu(),
         "-machine", "q35",
         *(part for name in accelerators for part in ("-accel", name)),
-        "-cpu", "max",
+        "-cpu", EMULATED if accelerators == ("tcg",) else "max",
         "-smp", str(cores),
         "-m", str(memory_mib),
         *flash,

@@ -1,0 +1,23 @@
+[package]
+name = "evolos-sharing"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "sharing"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-views = { path = "../../sdk/views" }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+evolos-fetcher = { path = "../fetcher" }
+rustls = { version = "0.23.49", default-features = false, features = ["std"] }
+rustls-rustcrypto = { version = "0.1.0-pre.0", default-features = false, features = ["alloc"] }

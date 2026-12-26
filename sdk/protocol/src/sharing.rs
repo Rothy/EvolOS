@@ -1,0 +1,125 @@
+//! Giving away what was built, and the few places in the internet that take it.
+
+use alloc::{string::String, vec::Vec};
+use serde::{Deserialize, Serialize};
+
+use crate::FetchProblem;
+
+/// Views that may be on their way at the same time. Even the longest ones fit
+/// into the queue to the sharing cell.
+pub const MAX_SHARING: usize = 6;
+
+/// Asks the sharing cell. Only a person may cause this, never a model.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SharingRequest {
+    /// The description of a view, in parts. If nobody is signed in, signing in
+    /// comes first.
+    View { id: u32, text: String, last: bool },
+    /// Forgets everything that has not been sent yet and stops signing in. What
+    /// GitHub gets at this moment still has an answer.
+    Stop,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SharingEvent {
+    /// Sent first and after every change.
+    State(SignIn),
+    /// Everybody can see it now, under this number and in this name.
+    Shared {
+        id: u32,
+        number: u32,
+        by: String,
+    },
+    Failed {
+        id: u32,
+        problem: SharingProblem,
+    },
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SignIn {
+    #[default]
+    Out,
+    /// Waits for a code from GitHub.
+    Asking,
+    /// The person enters this at [`SIGN_IN_ADDRESS`].
+    Code(String),
+    In,
+}
+
+/// Where a person enters the code, on any device.
+pub const SIGN_IN_ADDRESS: &str = "github.com/login/device";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SharingProblem {
+    /// It is no view that EvolOS can show, or too much waits already.
+    View,
+    /// GitHub could not be reached or did not answer.
+    Connection(FetchProblem),
+    /// Nobody entered the code in time.
+    TooLate,
+    /// The person said no at GitHub.
+    Denied,
+    /// The person has to sign in again.
+    SignedOut,
+    /// GitHub does not take it. Says why as in HTTP.
+    Refused(u16),
+    /// It was sent, but nobody knows whether GitHub took it.
+    Unconfirmed,
+}
+
+/// Where something can be sent to. There is no way to name another place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PostPlace {
+    /// Where GitHub gives a code for signing in. Takes a form.
+    SignInCode,
+    /// Where GitHub gives the key once the code was entered. Takes a form.
+    SignInKey,
+    /// The list of issues of EvolOS. Takes JSON.
+    Issues,
+}
+
+/// Asks the fetcher to send something to the internet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PostRequest {
+    /// Ends the one before, because there is one at a time. `size` bytes follow
+    /// as [`PostRequest::Data`], at most [`MAX_POST`].
+    Post {
+        id: u32,
+        place: PostPlace,
+        /// Proves who sends it. Empty for the places that need no proof.
+        key: String,
+        size: u32,
+    },
+    /// At most [`crate::MAX_TEXT`] bytes.
+    Data {
+        id: u32,
+        data: Vec<u8>,
+    },
+    Stop,
+}
+
+/// Bytes in what is sent, and in the answer.
+pub const MAX_POST: usize = 128 << 10;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PostEvent {
+    /// The server proved who it is and answers with this status of HTTP,
+    /// whatever it means.
+    Answer {
+        id: u32,
+        status: u16,
+    },
+    Data {
+        id: u32,
+        data: Vec<u8>,
+    },
+    /// The answer is complete.
+    Done {
+        id: u32,
+    },
+    Failed {
+        id: u32,
+        problem: FetchProblem,
+    },
+}

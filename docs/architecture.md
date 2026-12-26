@@ -9,7 +9,9 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
                        |
     ps2 ----+          |
             +---- display ---- chat -------------- picker ---- model
-    usb ----+                  | | | |               |
+    usb ----+                  | | | | |             |
+       |                       | | | | +- sharing    |
+       |                       | | | |      |        |
        |                       | | | +---- fetcher   |
        |                       | | |        |  |     |
        |                       | | +-- library |     |
@@ -36,9 +38,10 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
 | [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections: for the picker to servers the user named or searched for, for the fetcher to GitHub and Hugging Face. It also carries packets between the clock and time servers | See the list of network cards |
-| [`fetcher`](../services/fetcher) | Gets files from GitHub and Hugging Face, encrypted with TLS 1.3, and passes them on piece by piece. The `clock` tells it the time in case that of the PC cannot be right | Know the date |
+| [`fetcher`](../services/fetcher) | Gets files from GitHub and Hugging Face, encrypted with TLS 1.3, and passes them on piece by piece. For `sharing`, and for nobody else, it also sends to three fixed places at GitHub. The `clock` tells it the time in case that of the PC cannot be right | Know the date |
 | [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC. The fetcher checks certificates with it if the clock of the PC cannot be right | Know the date |
 | [`library`](../services/library) | Knows the [list of language models](../services/library/models.json), loads a model onto the stick and compares every byte with the list | None |
+| [`sharing`](../services/sharing) | Signs the user in at GitHub with a code and sends the views the user wants to share. It keeps the key in memory until the PC is switched off | None |
 | [`storage`](../services/storage) | Keeps the settings, loaded models and the list of the hardware on the stick from which EvolOS started, and finds the partitions of all disks | All disks, but NVMe only for reading |
 | [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [EvolOS Setup](../views/setup) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
 | [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC or in the home network | None |
@@ -65,6 +68,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - Disks inside the PC are only read. The driver has no command to write: [ADR 0016](adr/0016-read-disks-before-writing.md).
 - The manager lists all devices on the PCI bus with the cell that drives them, the USB driver adds what is plugged in, and `storage` adds the disks with their partitions. Setup shows this list, and the stick has it as a file.
 - If the user wants to have something to use, the model describes a view in data. On this PC, only what can become a valid description leaves the model. The chat checks every description as a whole, calculates and draws it itself, so a view has no rights and no program of its own: [ADR 0020](adr/0020-views-by-the-model.md).
+- A view that the model built can be shared with everybody. EvolOS asks when the user leaves it, `sharing` sends it as an issue in the name of the user, and a [workflow](../.github/workflows/shared.yml) checks it and makes a pull request of it: [ADR 0024](adr/0024-sharing.md).
 - The model on this PC ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions. The description of a view may take 1500, because it does not stay in the conversation.
 - The USB driver starts a device, a hub or a whole controller again when it makes trouble. After six times in a row it ignores the device until you plug it in again.
 
@@ -75,13 +79,13 @@ A cell is a program with its own memory. It reaches everything else through **ha
 EvolOS is a prototype. Please do not protect real data with it.
 
 - **Drivers for USB, disks and network:** Devices write into memory on their own. EvolOS does not use the IOMMU yet, so such a driver could reach all memory if it was taken over.
-- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models go only to private addresses and are not encrypted. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, asks [four time servers](../abilities/time/README.md#time-servers) for the time, and reaches GitHub when the user checks the network. For the first wish for a view, it also fetches the newest [catalog](../views/catalog/README.md) from there, without telling the wish. The library asks GitHub for a newer list and Hugging Face for a model only on request. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
+- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models go only to private addresses and are not encrypted. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, asks [four time servers](../abilities/time/README.md#time-servers) for the time, and reaches GitHub when the user checks the network. For the first wish for a view, it also fetches the newest [catalog](../views/catalog/README.md) from there, without telling the wish. The library asks GitHub for a newer list and Hugging Face for a model only on request. If the user shares a view, EvolOS signs in at `github.com` and sends the view to `api.github.com`. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.
 - **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt.
 - **The list of the hardware** knows devices on PCI and USB. Others, such as many touchpads, are missing.
-- **Processors:** x86-64 with a constant clock. Not with 57 bit addresses.
+- **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). There, it loads no models and no newer catalog from the internet, and shares nothing. The chat with the included model works without them.
 - **Models on the stick:** At most eight. The stick has to be FAT32 and must not have been pulled out while something was written. A loading that is interrupted starts from the beginning after a restart. The start compares only the size of a model, not its content.
 - **Memory for the model:** The firmware has to give it in one piece, so a large model needs much more memory than its size.
 - **Only settings, models and the list of the hardware are saved,** readable for everybody who has the stick. The conversation is gone after switching off.

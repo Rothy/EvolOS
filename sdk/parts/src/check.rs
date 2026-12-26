@@ -173,6 +173,7 @@ pub fn read(parts: &Parts, problems: &mut Vec<Problem>) -> Read {
             processes: processes.map(|part| part.name.clone()).collect(),
             abilities: parts.abilities.clone(),
             elements: signatures,
+            is_whole: program.is_some(),
         },
         view,
         elements,

@@ -93,6 +93,17 @@ fn unknown_names_are_found_with_their_line() {
 }
 
 #[test]
+fn unreadable_processes_are_the_only_problem() {
+    let answer = "=== view
+{\"title\": \"A\", \"content\": [{\"text\": \"{total()}\"}]}
+                  === processes
+function total() { return 1 +; }";
+    let problems = problems(answer);
+    assert_eq!(problems.len(), 1, "{problems:#?}");
+    assert!(problems[0].contains("processes, line 1"), "{problems:#?}");
+}
+
+#[test]
 fn unknown_elements_parameters_and_things_are_found() {
     says(r#"{"element": "tyle"}"#, &["element tyle`", "tile"]);
     says(r#"{"element": "tile", "with": {"nam": 1}}"#, &["`nam`"]);

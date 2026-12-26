@@ -32,6 +32,8 @@ pub struct Names {
     /// Those that the view names.
     pub abilities: Vec<String>,
     pub elements: Vec<Signature>,
+    /// Whether the processes could be read, so that a missing name is missing.
+    pub is_whole: bool,
 }
 
 pub struct Reader<'a> {
@@ -218,8 +220,10 @@ impl<'a> Reader<'a> {
                     "An element knows only its parameters. Add `{name}` to \"takes\", and give \
                      it with \"with\"."
                 )
-            } else {
+            } else if self.names.is_whole {
                 format!("Nothing has the name `{name}` in `{}`.", cut(source))
+            } else {
+                continue;
             };
             self.wrong(line, text);
         }

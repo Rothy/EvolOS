@@ -1,7 +1,5 @@
 //! The pins and the memory of the ESP32-C3.
 
-use core::ptr::addr_of;
-
 use esp_bootloader_esp_idf::partitions::{
     FlashRegion, PARTITION_TABLE_MAX_LEN, read_partition_table,
 };
@@ -120,7 +118,7 @@ impl Board for Chip {
             firmware: env!("CARGO_PKG_VERSION"),
             id,
             uptime_seconds: Instant::now().duration_since_epoch().as_secs() as u32,
-            free_memory: free_memory(),
+            free_memory: esp_alloc::HEAP.free() as u32,
             start: start(),
         }
     }
@@ -138,16 +136,6 @@ impl Board for Chip {
         })
         .is_some()
     }
-}
-
-/// There is no heap, so everything that no variable needs belongs to the
-/// stack. This is what the stack has left right now.
-fn free_memory() -> u32 {
-    unsafe extern "C" {
-        static _stack_end: u8;
-    }
-    let here = 0u8;
-    (addr_of!(here) as u32).saturating_sub(addr_of!(_stack_end) as u32)
 }
 
 fn start() -> Start {

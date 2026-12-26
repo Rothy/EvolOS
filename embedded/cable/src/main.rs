@@ -1,5 +1,7 @@
 //! Talks to a device with EvolOS Embedded over USB.
 
+mod hidden;
+
 use std::{
     io::{ErrorKind, Read, Write},
     process::ExitCode,
@@ -7,9 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use evolos_cable::{about, description, listed, refusal, task};
+use evolos_cable::{about, description, listed, network, refusal, task};
 use evolos_device::{
-    Functions, Name, Reply, Request, VERSION,
+    Access, Change, Functions, Name, Password, Reply, Request, VERSION,
     frame::{self, MAX_FRAME, Receiver},
 };
 use serialport::{SerialPort, SerialPortType};
@@ -23,11 +25,16 @@ cable [--port PORT] COMMAND
   describe FILE       replace the description, see embedded/cable/boards
   switch NAME on|off  switch an output
   read NAME           read an input or an output
-  watch NAME          show every change until you press Ctrl+C";
+  watch NAME          show every change until you press Ctrl+C
+  wifi                how the device is connected
+  wifi join NETWORK   try another network, and keep it if it works
+  wifi leave          forget the network and its password";
 
 /// The USB interface that is part of the chips of Espressif.
 const ESPRESSIF: (u16, u16) = (0x303A, 0x1001);
 const ANSWER: Duration = Duration::from_secs(2);
+/// Longer than a device tries another network.
+const JOIN: Duration = Duration::from_secs(120);
 
 fn main() -> ExitCode {
     let mut arguments: Vec<String> = std::env::args().skip(1).collect();
@@ -64,6 +71,9 @@ fn run(port: Option<String>, arguments: &[&str]) -> Result<String, String> {
             name: named(name)?,
             on: *state == "on",
         },
+        ["wifi"] => Request::Network,
+        ["wifi", "leave"] => Request::Leave,
+        ["wifi", "join", name] => Request::Join(access(name)?),
         ["read" | "watch", name] => Request::Read { name: named(name)? },
         _ => return Err(HELP.into()),
     };
@@ -71,13 +81,43 @@ fn run(port: Option<String>, arguments: &[&str]) -> Result<String, String> {
     if arguments[0] == "watch" {
         return cable.watch(&request);
     }
-    let reply = cable.ask(&request)?;
+    let mut reply = cable.ask(&request)?;
+    let end = Instant::now() + JOIN;
+    while let Reply::Network(status) = &reply
+        && matches!(status.change, Change::Trying(_))
+        && Instant::now() < end
+    {
+        sleep(Duration::from_millis(500));
+        reply = cable.ask(&Request::Network)?;
+    }
+    if let (Request::Join(_), Reply::Network(status)) = (&request, &reply)
+        && matches!(status.change, Change::Failed(..))
+    {
+        return Err(network(status));
+    }
     answer(&request, &reply)
 }
 
 fn named(name: &str) -> Result<Name, String> {
     name.try_into()
         .map_err(|_| format!("No function has a name as long as \"{name}\"."))
+}
+
+/// Asks for the password, so that it is neither on the screen nor in the
+/// history of the terminal.
+fn access(name: &str) -> Result<Access, String> {
+    let short = name
+        .try_into()
+        .map_err(|_| "The name of a network has at most 32 bytes.")?;
+    let password = hidden::ask(&format!("Password of \"{name}\" (hidden): "))?;
+    let password = password
+        .as_str()
+        .try_into()
+        .map_err(|_| "This password is too long.")?;
+    Ok(Access {
+        name: short,
+        password: Password(password),
+    })
 }
 
 fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
@@ -104,6 +144,7 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
             }
             _ => state(*on).into(),
         },
+        Reply::Network(status) => network(status),
         Reply::Refused(why) => return Err(refusal(why, sent)),
     })
 }

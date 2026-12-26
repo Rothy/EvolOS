@@ -5,6 +5,9 @@
 #![cfg_attr(not(test), no_std)]
 
 pub mod frame;
+mod network;
+
+pub use network::{Access, Change, Link, NetworkName, NetworkProblem, NetworkStatus, Password};
 
 use heapless::{String, Vec};
 use serde::{Deserialize, Serialize};
@@ -63,6 +66,11 @@ pub enum Request {
     Read {
         name: Name,
     },
+    Network,
+    /// Tries another network and keeps it only if that works.
+    Join(Access),
+    /// Forgets the network.
+    Leave,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,6 +84,7 @@ pub enum Reply {
         on: bool,
     },
     Refused(Refusal),
+    Network(NetworkStatus),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +154,8 @@ pub enum Refusal {
     },
     /// The memory of the device did not take it, and nothing was changed.
     NotSaved,
+    /// No network has such a name or password.
+    Access,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

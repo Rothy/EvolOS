@@ -446,7 +446,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 4. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
 5. Views: more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, and views that use abilities.
 6. Hardware reports for version 0.2 from more PCs.
-7. [EvolOS Embedded](adr/0025-evolos-embedded.md): the [first firmware](../embedded/README.md) works over a cable. Next are Wi-Fi and installing from a website, then pairing, managing and updating it from EvolOS.
+7. [EvolOS Embedded](adr/0025-evolos-embedded.md): the [first firmware](../embedded/README.md) works over a cable and joins a Wi-Fi network. Next are installing from a website, then pairing, managing and updating it from EvolOS.
 
 ## 11. Repository structure
 

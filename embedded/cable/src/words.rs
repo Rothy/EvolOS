@@ -1,6 +1,9 @@
 //! What a device says, in words for people.
 
-use evolos_device::{About, Functions, Kept, Problem, Refusal, Start, Task};
+use evolos_device::{
+    About, Change, Functions, Kept, Link, NetworkProblem, NetworkStatus, Problem, Refusal, Start,
+    Task,
+};
 
 pub fn about(about: &About) -> String {
     let id: Vec<_> = about.id.iter().map(|byte| format!("{byte:02x}")).collect();
@@ -28,6 +31,44 @@ pub fn about(about: &About) -> String {
     )
 }
 
+pub fn network(status: &NetworkStatus) -> String {
+    let link = match &status.link {
+        Link::Off => "no network".into(),
+        Link::Connecting(None) => "connecting".into(),
+        Link::Connecting(Some(problem)) => format!("trying again, {}", why(*problem)),
+        Link::Connected {
+            name,
+            address: [a, b, c, d],
+            signal,
+        } => {
+            format!("connected to \"{name}\" as {a}.{b}.{c}.{d}, signal {signal} dBm")
+        }
+    };
+    let change = match &status.change {
+        Change::None => String::new(),
+        Change::Trying(name) => format!("\nTrying: \"{name}\""),
+        Change::Accepted(name) => format!("\nLast change: \"{name}\" works and is saved"),
+        Change::Failed(name, problem) => {
+            format!("\nLast change: \"{name}\" was not used, {}", why(*problem))
+        }
+    };
+    let kept = status
+        .kept
+        .as_deref()
+        .map_or("none".into(), |name| format!("\"{name}\""));
+    format!("Wi-Fi: {link}\nSaved network: {kept}{change}")
+}
+
+fn why(problem: NetworkProblem) -> &'static str {
+    match problem {
+        NetworkProblem::NotFound => "the network was not found (only 2.4 GHz is possible)",
+        NetworkProblem::Password => "the password is probably wrong",
+        NetworkProblem::NoAddress => "the network assigned no address",
+        NetworkProblem::NotSaved => "the device could not save it",
+        NetworkProblem::Other => "the connection failed",
+    }
+}
+
 pub fn task(task: Task) -> &'static str {
     match task {
         Task::Start => {
@@ -46,6 +87,9 @@ pub fn refusal(refusal: &Refusal, sent: Option<&Functions>) -> String {
         Refusal::OtherVersion => "The device and this tool have different versions.".into(),
         Refusal::UnknownName => "The device has no function with this name.".into(),
         Refusal::NotAnOutput => "This is an input. It can only be read.".into(),
+        Refusal::Access => {
+            "A network needs a name, and a password of 8 to 63 characters or none.".into()
+        }
         Refusal::NotSaved => "The device could not save this. Nothing was changed.".into(),
         Refusal::Description { index, problem } => {
             let function = sent.and_then(|sent| sent.get(usize::from(*index)));

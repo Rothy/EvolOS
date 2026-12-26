@@ -4,4 +4,4 @@ mod description;
 mod words;
 
 pub use description::{description, listed};
-pub use words::{about, refusal, task};
+pub use words::{about, network, refusal, task};

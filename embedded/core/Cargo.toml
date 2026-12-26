@@ -10,3 +10,4 @@ description = "What EvolOS Embedded does on every chip"
 evolos-device = { path = "../../sdk/device" }
 heapless = "0.9.4"
 postcard = { version = "1.1", default-features = false }
+serde = { version = "1.0", default-features = false }

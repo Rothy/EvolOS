@@ -3,16 +3,19 @@
 #![cfg_attr(not(test), no_std)]
 
 mod kept;
+mod network;
 #[cfg(test)]
 mod tests;
 
 pub use kept::{MAX_KEPT, SLOTS};
 
 use evolos_device::{
-    About, Caution, Function, Functions, Kept, Kind, Name, Problem, Pull, Refusal, Reply, Request,
-    Start, Task,
+    About, Access, Caution, Function, Functions, Kept, Kind, Name, NetworkProblem, Problem, Pull,
+    Refusal, Reply, Request, Start, Task,
     frame::{Frame, refusal},
 };
+use kept::Place;
+use network::Network;
 
 /// Whether a function may use a pin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,12 +57,13 @@ pub struct Node<B> {
     board: B,
     functions: Functions,
     kept: Kept,
+    network: Network,
 }
 
 impl<B: Board> Node<B> {
     /// Brings all outputs to their safe state first.
     pub fn start(mut board: B) -> Self {
-        let (functions, kept) = match kept::load(&mut board) {
+        let (functions, kept) = match kept::load(&mut board, Place::Description) {
             // Another firmware can have other rules for the same pins.
             Ok(Some(functions)) if check(&board, &functions).is_ok() => {
                 (functions, Kept::Description)
@@ -67,10 +71,14 @@ impl<B: Board> Node<B> {
             Ok(None) => (Functions::new(), Kept::Nothing),
             _ => (Functions::new(), Kept::Damaged),
         };
+        // Without a readable one, the device waits for a cable.
+        let network = kept::load::<Option<Access>>(&mut board, Place::Network);
+        let network = Network::new(network.ok().flatten().flatten());
         let mut node = Self {
             board,
             functions,
             kept,
+            network,
         };
         node.apply();
         node
@@ -86,8 +94,42 @@ impl<B: Board> Node<B> {
             Request::Describe(functions) => self.describe(functions),
             Request::Switch { name, on } => self.switch(name, *on),
             Request::Read { name } => self.find(name).map(|function| self.state(function)),
+            Request::Network => Ok(Reply::Network(self.network.status())),
+            Request::Join(access) if self.network.join(access) => {
+                Ok(Reply::Network(self.network.status()))
+            }
+            Request::Join(_) => Err(Refusal::Access),
+            Request::Leave => self.leave(),
         };
         result.unwrap_or_else(Reply::Refused)
+    }
+
+    /// The network to connect to, and a number that changes with it.
+    pub fn network(&self) -> (u32, Option<Access>) {
+        (self.network.turn(), self.network.target().cloned())
+    }
+
+    pub fn network_connected(&mut self, address: [u8; 4], signal: i8) {
+        let board = &mut self.board;
+        self.network.connected(address, signal, |access| {
+            kept::save(board, Place::Network, &Some(access.clone()))
+        });
+    }
+
+    pub fn network_failed(&mut self, problem: NetworkProblem) {
+        self.network.failed(problem);
+    }
+
+    fn leave(&mut self) -> Result<Reply, Refusal> {
+        // Twice, so that the password is in neither of the two slots any more.
+        let nothing: Option<Access> = None;
+        for _ in 0..2 {
+            if !kept::save(&mut self.board, Place::Network, &nothing) {
+                return Err(Refusal::NotSaved);
+            }
+        }
+        self.network.leave();
+        Ok(Reply::Network(self.network.status()))
     }
 
     fn about(&self) -> About {
@@ -105,7 +147,7 @@ impl<B: Board> Node<B> {
 
     fn describe(&mut self, functions: &Functions) -> Result<Reply, Refusal> {
         let cautions = check(&self.board, functions)?;
-        if !kept::save(&mut self.board, functions) {
+        if !kept::save(&mut self.board, Place::Description, functions) {
             return Err(Refusal::NotSaved);
         }
         for function in &self.functions {

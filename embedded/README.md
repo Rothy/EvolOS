@@ -2,7 +2,7 @@
 
 A small firmware of our own for microcontrollers. What is connected to a device is data, so the same firmware switches a lamp here and reads a door there. Why it is built this way: [ADR 0025](../docs/adr/0025-evolos-embedded.md).
 
-**Today:** It runs on the ESP32-C3. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. There is no Wi-Fi, no update over the network and no connection to EvolOS yet.
+**Today:** It runs on the ESP32-C3. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network, but over the network it only answers a ping. There is no update over the network and no connection to EvolOS yet.
 
 | Folder | Content |
 |---|---|
@@ -28,9 +28,24 @@ functions
 switch light on
 read button
 watch button
+wifi join "name of the network"
+wifi
+wifi leave
 ```
 
 [`boards/`](cable/boards) has two descriptions for the ESP32-C3 Super Mini that need nothing connected.
+
+## Wi-Fi
+
+The network belongs to the device and never to the firmware, so it can be changed at any time without installing anything. The [messages](../sdk/device/src/network.rs) are the same for everybody who may change it: the cable today, later EvolOS from far away or a screen on the device.
+
+- **A new network is only tried at first.** The device keeps it when it got an address there. After three failures, it goes back to the one it knew and says why. A wrong password therefore locks nobody out.
+- The tool asks for the password. It is not shown, and no answer of the device contains it.
+- **On the device, the password is not encrypted.** Whoever holds the board can read it. For trying things out, a guest network is a good choice. `wifi leave` overwrites it.
+- Only 2.4 GHz, and networks with WPA2 or without a password. No networks that allow only WPA3.
+- Never write the name or password of a real network into a file of this repository.
+
+Still open: an address in the new network does not mean that EvolOS reaches the device there. Before the network can be changed from far away, the device has to go back unless EvolOS confirms it.
 
 ## What you can rely on
 
@@ -46,6 +61,6 @@ Whoever holds the cable may do everything. Rights come with [pairing](https://gi
 
 | Board | Chip | Tested | Result |
 |---|---|---|---|
-| ESP32-C3 Super Mini | ESP32-C3, revision 0.4, 4 MB | 2026-12-25, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Not looked at by a person yet: LED and button |
+| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED. Looking for a network that does not exist. Not tried yet: the button, and joining a real network |
 
 The checks need no board. They cannot show whether a real one works, so please report yours.

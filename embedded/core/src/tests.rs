@@ -1,6 +1,6 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
-use evolos_device::VERSION;
+use evolos_device::{Change, Link, NetworkStatus, Password, VERSION};
 
 use super::*;
 
@@ -350,4 +350,158 @@ fn a_full_description_fits() {
         .collect();
     assert!(matches!(describe(&mut node, &wanted), Reply::Described(_)));
     assert_eq!(functions(&mut board.restart()), wanted);
+}
+
+const HOME: [u8; 4] = [192, 168, 1, 20];
+
+fn access(text: &str) -> Access {
+    let password = format!("secret of {text}");
+    Access {
+        name: text.try_into().unwrap(),
+        password: Password(password.as_str().try_into().unwrap()),
+    }
+}
+
+fn status(node: &mut Node<Fake>) -> NetworkStatus {
+    match ask(node, Request::Network) {
+        Reply::Network(status) => status,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn target(node: &Node<Fake>) -> Option<String> {
+    node.network().1.map(|access| access.name.as_str().into())
+}
+
+/// A device that belongs to the network "old".
+fn at_home(board: &Fake) -> Node<Fake> {
+    let mut node = board.restart();
+    ask(&mut node, Request::Join(access("old")));
+    node.network_connected(HOME, -50);
+    node
+}
+
+#[test]
+fn a_network_is_kept_only_after_it_worked() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    assert_eq!((target(&node), status(&mut node).link), (None, Link::Off));
+    ask(&mut node, Request::Join(access("old")));
+    assert_eq!(
+        status(&mut node).change,
+        Change::Trying("old".try_into().unwrap())
+    );
+    assert_eq!(target(&board.restart()), None);
+    node.network_connected(HOME, -50);
+    let status = status(&mut node);
+    assert_eq!(status.change, Change::Accepted("old".try_into().unwrap()));
+    assert!(matches!(
+        status.link,
+        Link::Connected {
+            address: HOME,
+            signal: -50,
+            ..
+        }
+    ));
+    assert_eq!(board.restart().network().1, Some(access("old")));
+}
+
+#[test]
+fn a_network_that_fails_leads_back_to_the_old_one() {
+    let board = Fake::new();
+    let mut node = at_home(&board);
+    ask(&mut node, Request::Join(access("new")));
+    let (turn, _) = node.network();
+    for _ in 0..2 {
+        node.network_failed(NetworkProblem::Password);
+        assert_eq!(
+            (node.network().0, target(&node).as_deref()),
+            (turn, Some("new"))
+        );
+    }
+    node.network_failed(NetworkProblem::Password);
+    assert_ne!(node.network().0, turn);
+    assert_eq!(target(&node).as_deref(), Some("old"));
+    let failed = Change::Failed("new".try_into().unwrap(), NetworkProblem::Password);
+    assert_eq!(status(&mut node).change, failed);
+    node.network_connected(HOME, -50);
+    assert_eq!(status(&mut node).change, failed);
+    assert_eq!(target(&board.restart()).as_deref(), Some("old"));
+}
+
+#[test]
+fn a_new_network_that_cannot_be_saved_is_not_used() {
+    let board = Fake::new();
+    let mut node = at_home(&board);
+    ask(&mut node, Request::Join(access("new")));
+    board.0.borrow_mut().power = Some(100);
+    node.network_connected(HOME, -50);
+    assert_eq!(target(&node).as_deref(), Some("old"));
+    assert_eq!(target(&board.restart()).as_deref(), Some("old"));
+}
+
+#[test]
+fn a_known_network_is_never_given_up() {
+    let mut node = at_home(&Fake::new());
+    for _ in 0..1000 {
+        node.network_failed(NetworkProblem::NotFound);
+    }
+    assert_eq!(target(&node).as_deref(), Some("old"));
+    assert_eq!(
+        status(&mut node).link,
+        Link::Connecting(Some(NetworkProblem::NotFound))
+    );
+}
+
+#[test]
+fn an_impossible_network_changes_nothing() {
+    let mut node = at_home(&Fake::new());
+    let before = (node.network(), status(&mut node));
+    let short = Password("1234567".try_into().unwrap());
+    for wrong in [
+        access(""),
+        Access {
+            password: short,
+            ..access("new")
+        },
+    ] {
+        assert_eq!(
+            ask(&mut node, Request::Join(wrong)),
+            Reply::Refused(Refusal::Access)
+        );
+    }
+    assert_eq!((node.network(), status(&mut node)), before);
+}
+
+#[test]
+fn leaving_removes_the_password() {
+    let board = Fake::new();
+    let mut node = at_home(&board);
+    ask(&mut node, Request::Join(access("new")));
+    node.network_connected(HOME, -50);
+    describe(&mut node, &[output("light", 3, false, false)]);
+    ask(&mut node, Request::Leave);
+    assert_eq!((target(&node), status(&mut node).link), (None, Link::Off));
+    for slot in &board.0.borrow().slots {
+        assert!(!slot.windows(6).any(|part| part == b"secret"));
+    }
+    let mut node = board.restart();
+    assert_eq!((target(&node), functions(&mut node).len()), (None, 1));
+}
+
+#[test]
+fn no_answer_shows_the_password() {
+    let mut node = at_home(&Fake::new());
+    let mut texts = vec![format!("{:?}", node.network())];
+    for request in [
+        Request::Join(access("new")),
+        Request::Network,
+        Request::About,
+    ] {
+        texts.push(format!("{request:?} {:?}", ask(&mut node, request.clone())));
+    }
+    assert!(
+        texts.iter().all(|text| !text.contains("secret")),
+        "{texts:?}"
+    );
 }

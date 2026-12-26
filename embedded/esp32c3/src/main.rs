@@ -1,61 +1,114 @@
-//! EvolOS Embedded for the ESP32-C3. It answers requests that come over USB.
+//! EvolOS Embedded for the ESP32-C3. It answers requests that come over USB
+//! and joins a Wi-Fi network. Over the network, it only answers a ping.
 #![no_std]
 #![no_main]
 
 mod board;
+mod radio;
 
+use core::cell::RefCell;
+
+use embassy_executor::Spawner;
+use embassy_futures::join::join4;
+use embassy_net::{DhcpConfig, StackResources};
+use embassy_time::{Duration, Timer, with_timeout};
 use esp_hal::{
-    main,
+    Async,
     peripherals::TIMG0,
-    time::Duration,
-    timer::timg::{MwdtStage, Wdt},
-    usb::usb_serial_jtag::{Config, TxConfig, UsbSerialJtag},
+    rng::Rng,
+    timer::timg::{MwdtStage, TimerGroup, Wdt},
+    usb::usb_serial_jtag::{Config, UsbSerialJtag},
 };
+use esp_radio::wifi::{ControllerConfig, Interface, WifiController};
 use evolos_device::{
     Request,
     frame::{self, MAX_FRAME, Receiver},
 };
 use evolos_embedded::Node;
 
+use board::Chip;
+
 esp_bootloader_esp_idf::esp_app_desc!();
 
 /// After this time without a sign of life, the chip starts again.
-const HANG: Duration = Duration::from_secs(5);
+const HANG: esp_hal::time::Duration = esp_hal::time::Duration::from_secs(5);
+const SIGN_OF_LIFE: Duration = Duration::from_secs(1);
 /// A PC that does not listen must not stop the device.
-const SEND: Duration = Duration::from_millis(100);
+const SEND: Duration = Duration::from_millis(200);
+/// For the radio, besides the memory that starting the chip has left over.
+const RADIO_MEMORY: usize = 64 << 10;
 
-#[main]
-fn main() -> ! {
+#[esp_hal::main]
+async fn main(_spawner: Spawner) -> ! {
     let chip = esp_hal::init(esp_hal::Config::default());
-    let mut watchdog = Wdt::<TIMG0>::new();
+    let timers = TimerGroup::new(chip.TIMG0);
+    let mut watchdog = timers.wdt;
     watchdog.set_timeout(MwdtStage::Stage0, HANG);
     watchdog.enable();
 
     // SAFETY: Nothing else in this program creates a driver for a pin that
     // the rules of the board allow.
-    let mut node = Node::start(unsafe { board::Chip::new(chip.FLASH) });
+    let node = RefCell::new(Node::start(unsafe { Chip::new(chip.FLASH) }));
 
-    let config = Config::default().with_tx(TxConfig::default().with_timeout(SEND));
-    let mut usb = UsbSerialJtag::new(chip.USB_DEVICE, chip.GPIO19, chip.GPIO18, config)
-        .expect("these are the USB pins of this chip");
+    esp_alloc::heap_allocator!(
+        #[esp_hal::ram(reclaimed)]
+        size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE
+    );
+    esp_alloc::heap_allocator!(size: RADIO_MEMORY);
+    esp_rtos::start(timers.timer0);
+
+    let usb = UsbSerialJtag::new(chip.USB_DEVICE, chip.GPIO19, chip.GPIO18, Config::default())
+        .expect("these are the USB pins of this chip")
+        .into_async();
+
+    let radio = WifiController::new(chip.WIFI, ControllerConfig::default())
+        .expect("nothing else uses the radio");
+    let random = Rng::new();
+    let seed = u64::from(random.random()) << 32 | u64::from(random.random());
+    let mut resources = StackResources::<3>::new();
+    let config = embassy_net::Config::dhcpv4(DhcpConfig::default());
+    let (stack, mut runner) = embassy_net::new(Interface::station(), config, &mut resources, seed);
+
+    join4(
+        answer(usb, &node),
+        radio::run(radio, stack, &node),
+        runner.run(),
+        live(watchdog),
+    )
+    .await
+    .0
+}
+
+async fn answer(mut usb: UsbSerialJtag<'_, Async>, node: &RefCell<Node<Chip>>) -> ! {
     let mut receiver = Receiver::new();
     let mut data = [0; 64];
-    let mut answer = [0; MAX_FRAME];
+    let mut buffer = [0; MAX_FRAME];
     loop {
-        watchdog.feed();
-        let count = usb.read_buffered(&mut data).unwrap_or(0);
+        let count = usb.read_async(&mut data).await.unwrap_or(0);
         for &byte in &data[..count] {
             let Some(request) = receiver.push::<Request>(byte) else {
                 continue;
             };
-            let reply = node.answer(&request);
-            if let Some(mut rest) = frame::write(request.number, &reply, &mut answer) {
-                while let Ok(sent @ 1..) = usb.write(rest) {
-                    rest = &rest[sent..];
-                }
-                let _ = usb.flush();
+            let reply = node.borrow_mut().answer(&request);
+            if let Some(answer) = frame::write(request.number, &reply, &mut buffer) {
+                let _ = with_timeout(SEND, send(&mut usb, answer)).await;
             }
         }
+    }
+}
+
+async fn send(usb: &mut UsbSerialJtag<'_, Async>, mut data: &[u8]) {
+    while let Ok(sent @ 1..) = usb.write_async(data).await {
+        data = &data[sent..];
+    }
+    let _ = usb.flush_async().await;
+}
+
+/// Stops as soon as one of the other parts no longer lets anybody else work.
+async fn live(mut watchdog: Wdt<TIMG0<'static>>) -> ! {
+    loop {
+        watchdog.feed();
+        Timer::after(SIGN_OF_LIFE).await;
     }
 }
 

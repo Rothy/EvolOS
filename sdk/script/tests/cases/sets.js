@@ -1,0 +1,47 @@
+const set = new Set([1, 2, 2, 3]);
+show(set.size, set.has(2), set.has(5), set.add(4) === set, set.delete(1), set.delete(1), set);
+set.forEach(item => show(item));
+for (const item of set) { if (item === 2) set.delete(3); show(item); }
+show([...set].map(x => x * 2), Array.from(set).length, [...set.values()], [...set.keys()], new Set("hello").size, new Set().size);
+set.clear();
+show(set.size, new Set([NaN, NaN, 0, -0]).size, new Set([[1], [1]]).size, new Set(["1", 1]).size);
+const map = new Map([["a", 1], ["b", 2]]);
+show(map.get("a"), map.get("z"), map.has("b"), map.set("c", 3) === map, map.size, map.delete("a"), map);
+map.set("b", 20);
+for (const [key, value] of map) show(key, value);
+map.forEach((value, key) => show(key, value));
+show([...map.keys()], [...map.values()], [...map.entries()], [...map], new Map(Object.entries({ x: 1 })));
+const byObject = new Map();
+const one = {}, two = {};
+byObject.set(one, "one").set(two, "two").set(1, "number").set("1", "text").set(null, 0).set(undefined, 5).set(true, 6);
+show(byObject.get(one), byObject.get(two), byObject.get({}), byObject.get(1), byObject.get("1"), byObject.get(null), byObject.get(undefined), byObject.get(true));
+const large = new Map();
+for (let i = 0; i < 500; i++) large.set(i, i * i);
+for (let i = 0; i < 500; i += 3) large.delete(i);
+let sum = 0;
+for (const [key, value] of large) sum += key + value;
+show(large.size, sum, large.get(100), large.get(99));
+large.clear();
+show(large.size, large.get(100));
+const copy = new Map(map);
+copy.set("q", 1);
+show(map.size, copy.size, new Set(new Set([1, 2])));
+const groups = Map.groupBy([1, 2, 3], x => x % 2);
+show(groups);
+show(typeof set, set instanceof Set, set instanceof Map, map instanceof Map, String(set), String(map), JSON.stringify(new Set([1])), JSON.stringify({ map }));
+const [first] = new Set([7, 8]);
+show(first, Math.max(...new Set([1, 9, 3])));
+const visited = new Set();
+const waiting = [[0, 0]];
+while (waiting.length) {
+  const [x, y] = waiting.shift();
+  const key = `${x},${y}`;
+  if (x < 0 || y < 0 || x > 4 || y > 4 || visited.has(key)) continue;
+  visited.add(key);
+  waiting.push([x + 1, y], [x, y + 1], [x - 1, y], [x, y - 1]);
+}
+show(visited.size, [...visited].slice(0, 5));
+const growing = new Set([1]);
+for (const item of growing) if (item < 20) growing.add(item * 2);
+show(growing);
+show(structuredClone(new Map([["a", new Set([1])]])));

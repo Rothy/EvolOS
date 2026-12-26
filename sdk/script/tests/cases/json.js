@@ -1,0 +1,19 @@
+show(JSON.stringify({ a: 1, b: "x", c: [1, null, undefined, true], d: undefined, e: () => 1, f: { g: null } }));
+show(JSON.stringify([]), JSON.stringify({}), JSON.stringify(null), JSON.stringify(undefined), JSON.stringify("a\"b\\c\n\t\u0001"), JSON.stringify(NaN), JSON.stringify(-0), JSON.stringify(1e21));
+show(JSON.stringify({ a: [1, { b: 2 }], c: {}, d: [] }, null, 2));
+show(JSON.stringify([1, [2]], null, "--"), JSON.stringify({ a: 1, b: { a: 2, c: 3 } }, ["a", "b"]), JSON.stringify({ 2: "b", 1: "a", z: 0 }));
+show(JSON.parse('{"a": [1, 2.5e1, -3], "b": {"c": null}, "d": "\\u00e4\\n\\"", "e": true}'));
+show(JSON.parse("5"), JSON.parse('"text"'), JSON.parse(" [ ] "), JSON.parse("null"), JSON.parse('{"a":1,"a":2}'));
+fails(() => JSON.parse("{a: 1}"));
+fails(() => JSON.parse(""));
+fails(() => JSON.parse("[1,]"));
+fails(() => JSON.parse("[1] 2"));
+fails(() => JSON.parse("01"));
+fails(() => JSON.parse('{"a" 1}'));
+fails(() => JSON.parse("'a'"));
+fails(() => JSON.parse("undefined"));
+fails(() => { const loop = {}; loop.self = loop; JSON.stringify(loop); });
+const twin = { x: 1 };
+show(JSON.stringify([twin, twin]), JSON.parse(JSON.stringify({ deep: [twin] })).deep[0].x);
+show(JSON.stringify("♠ ä"), JSON.stringify({ "with space": 1, "": 2 }), JSON.stringify(" "), JSON.stringify("</script>"));
+show(JSON.parse("1e400"), JSON.parse("-0"), JSON.parse("[[[[1]]]]"), JSON.stringify(JSON.parse('{"b":1,"a":2}')));

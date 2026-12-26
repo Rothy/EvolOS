@@ -4,7 +4,7 @@ Thank you for helping. EvolOS is at a very early stage, so ideas and criticism a
 
 ## Ideas and questions
 
-Open an issue. Describe the problem first, then your suggestion. For hardware reports, attach the [list of your hardware](docs/usb-stick.md#see-your-hardware) and tell us what you saw on the screen and, if possible, a photo without serial numbers.
+Ask questions and share ideas in the [discussions](https://github.com/Rothy/EvolOS/discussions). For a fault or a clear suggestion, open an issue. Describe the problem first, then your suggestion. We treat each other as our [code of conduct](CODE_OF_CONDUCT.md) says. For hardware reports, attach the [list of your hardware](docs/usb-stick.md#see-your-hardware) and tell us what you saw on the screen and, if possible, a photo without serial numbers.
 
 ## Where things go
 
@@ -59,4 +59,4 @@ Sign off each commit with `git commit -s`. This confirms the [Developer Certific
 
 ## Security
 
-Please do not publish exploitable vulnerabilities in an issue. Use **Report a vulnerability** in the repository's Security tab. EvolOS is a prototype and must not be used to protect real data.
+Please report vulnerabilities privately. [SECURITY.md](SECURITY.md) says how.

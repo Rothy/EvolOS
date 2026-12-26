@@ -1,0 +1,24 @@
+name: Something does not work
+description: Report a fault in EvolOS. For a first test on your PC, use the other form.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: English or German. A photo or screenshot helps, without serial numbers.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+    validations:
+      required: true
+  - type: input
+    id: where
+    attributes:
+      label: Where?
+      description: QEMU or which PC, and which version or commit.
+    validations:
+      required: true

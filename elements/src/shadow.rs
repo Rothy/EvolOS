@@ -1,6 +1,6 @@
 //! Soft shadows, calculated from the distance to a box.
 
-use libm::{ceilf, fabsf, floorf, hypotf, roundf};
+use libm::{ceilf, fabsf, floorf, sqrtf};
 
 use crate::paint::{Picture, Rect};
 
@@ -22,9 +22,11 @@ impl Picture {
         for y in clip.y..clip.bottom() {
             let down = fabsf(y as f32 + 0.5 - center.1) - half.1 + radius;
             let strength = |across: f32| {
-                let outside = hypotf(across.max(0.0), down.max(0.0)) + across.max(down).min(0.0);
+                let beyond = (across.max(0.0), down.max(0.0));
+                let outside =
+                    sqrtf(beyond.0 * beyond.0 + beyond.1 * beyond.1) + across.max(down).min(0.0);
                 let part = ((blur - outside + radius) / (2.0 * blur)).clamp(0.0, 1.0);
-                roundf(part * part * (3.0 - 2.0 * part) * 255.0) as u32
+                (part * part * (3.0 - 2.0 * part) * 255.0 + 0.5) as u32
             };
             // In the middle, only the height matters.
             let same = down.max(radius - blur).min(0.0);

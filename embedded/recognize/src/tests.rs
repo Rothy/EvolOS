@@ -5,38 +5,50 @@ use evolos_device::{
     frame::{self, MAX_FRAME, Receiver},
 };
 
+use md5::{Digest, Md5};
+
 use crate::{firmware::choice_sum, *};
 
 /// A board that behaves like a real one, as far as a look can see.
-struct Board {
-    runs: Runs,
+pub struct Board {
+    pub runs: Runs,
     /// Whether it waits for commands of the bootloader.
-    waits: bool,
-    boot: bool,
-    reset: bool,
-    has_buttons_only: bool,
+    pub waits: bool,
+    pub boot: bool,
+    pub reset: bool,
+    pub has_buttons_only: bool,
     /// The USB connection is inside the chip.
-    inside: bool,
-    chip: Option<u32>,
-    flags: u32,
-    encryption: u8,
-    registers: BTreeMap<u32, u32>,
-    memory: Vec<u8>,
-    cannot_read: bool,
-    packet: Vec<u8>,
-    receiver: Receiver,
-    starts: usize,
-    wrote: Vec<u32>,
+    pub inside: bool,
+    pub chip: Option<u32>,
+    pub flags: u32,
+    pub encryption: u8,
+    pub registers: BTreeMap<u32, u32>,
+    pub memory: Vec<u8>,
+    pub cannot_read: bool,
+    pub packet: Vec<u8>,
+    pub receiver: Receiver,
+    pub starts: usize,
+    pub wrote: Vec<u32>,
+    /// Without it, every command that changes something is a mistake.
+    pub may_write: bool,
+    /// The speeds of the chip and of the port.
+    pub speeds: (u32, u32),
+    /// Where the piece begins that is written now.
+    writes_at: usize,
+    /// How many more blocks arrive damaged, in both directions.
+    pub damaged: usize,
+    /// How many more answers get lost.
+    pub lost: usize,
 }
 
-enum Runs {
+pub enum Runs {
     Evolos(About),
     /// Sends without end.
     Noise,
 }
 
 impl Board {
-    fn new(chip: Option<u32>) -> Self {
+    pub fn new(chip: Option<u32>) -> Self {
         Self {
             runs: Runs::Noise,
             waits: false,
@@ -54,6 +66,11 @@ impl Board {
             receiver: Receiver::new(),
             starts: 0,
             wrote: Vec::new(),
+            may_write: false,
+            speeds: (SPEED, SPEED),
+            writes_at: 0,
+            damaged: 0,
+            lost: 0,
         }
     }
 
@@ -61,8 +78,12 @@ impl Board {
         self.memory[at..at + data.len()].copy_from_slice(data);
     }
 
-    fn do_it(&mut self, todo: Todo) -> Vec<u8> {
+    pub fn do_it(&mut self, todo: Todo) -> Vec<u8> {
         match todo {
+            Todo::Speed(speed) => {
+                self.speeds.1 = speed;
+                Vec::new()
+            }
             // It keeps the wish for the bootloader until the reset.
             Todo::Lines { dtr, rts } if self.inside => {
                 match (dtr, rts) {
@@ -70,6 +91,7 @@ impl Board {
                     (true, false) => self.boot = true,
                     (false, true) => {
                         self.starts += 1;
+                        self.speeds.0 = SPEED;
                         self.waits = self.boot;
                     }
                     (true, true) => {}
@@ -81,11 +103,15 @@ impl Board {
                 let (reset, boot) = (rts && !dtr, dtr && !rts);
                 if self.reset && !reset {
                     self.starts += 1;
+                    self.speeds.0 = SPEED;
                     self.waits = (boot || self.boot) && !self.has_buttons_only;
                 }
                 self.reset = reset;
                 self.boot = boot;
                 Vec::new()
+            }
+            Todo::Send(data) if self.waits && self.speeds.0 != self.speeds.1 => {
+                vec![0xC0; data.len() / 8]
             }
             Todo::Send(data) if self.waits => {
                 data.iter().flat_map(|&byte| self.command(byte)).collect()
@@ -137,6 +163,10 @@ impl Board {
         let good = [0; 4];
         let bad = [1, 5, 0, 0];
         let locked = self.flags & 4 != 0;
+        if plain[1] != 0x08 && self.lost > 0 {
+            self.lost -= 1;
+            return Vec::new();
+        }
         let (value, answer) = match plain[1] {
             0x08 => (0x1234, good.to_vec()),
             0x14 => match self.chip {
@@ -162,8 +192,54 @@ impl Board {
             0x0E => {
                 let start = word(0) as usize;
                 let mut answer = self.memory[start..start + 64].to_vec();
+                if self.damaged > 0 {
+                    self.damaged -= 1;
+                    answer[7] ^= 1;
+                }
                 answer.extend(good);
                 (0, answer)
+            }
+            _ if !self.may_write => panic!("this could change something: {plain:x?}"),
+            0x0B => {
+                assert_eq!(word(4) as usize, self.memory.len());
+                (0, good.to_vec())
+            }
+            0x0F => {
+                // It counts with a clock that it measured wrong by a tenth.
+                self.speeds.0 = (u64::from(word(0)) * 10 / 11) as u32;
+                self.speeds.0 = self.speeds.0.next_multiple_of(100);
+                (0, good.to_vec())
+            }
+            0x13 => {
+                let (start, length) = (word(0) as usize, word(4) as usize);
+                let sum = Md5::digest(&self.memory[start..start + length]);
+                let text: String = sum.iter().map(|byte| format!("{byte:02x}")).collect();
+                (0, [text.as_bytes(), &good].concat())
+            }
+            0x02 => {
+                // The first ESP32 does not know the word about encryption.
+                let words = if self.chip.is_none() { 4 } else { 5 };
+                assert_eq!(data.len(), 4 * words);
+                self.writes_at = word(12) as usize;
+                self.memory[self.writes_at..][..word(0) as usize].fill(0xFF);
+                (0, good.to_vec())
+            }
+            0x03 => {
+                let block = &data[16..];
+                assert_eq!(word(0) as usize, block.len());
+                let sum = block.iter().fold(0xEF, |sum, byte| sum ^ byte);
+                assert_eq!(plain[4], sum);
+                let start = self.writes_at + word(4) as usize * 0x400;
+                // An erased memory can only lose bits.
+                for (old, new) in self.memory[start..].iter_mut().zip(block) {
+                    *old &= new;
+                }
+                if self.damaged > 0 {
+                    self.damaged -= 1;
+                    self.memory[start] ^= 1;
+                }
+                self.wrote.push(start as u32);
+                (0, good.to_vec())
             }
             other => panic!("this command could change something: {other:#x}"),
         };
@@ -213,7 +289,7 @@ fn look_at(board: &mut Board, adapter: Adapter) -> (Answer, Duration) {
     panic!("no answer after a minute");
 }
 
-const BRIDGE: Adapter = Adapter::Bridge("CP210x");
+pub const BRIDGE: Adapter = Adapter::Bridge("CP210x");
 
 fn details(board: &mut Board, adapter: Adapter) -> Details {
     match look_at(board, adapter).0 {

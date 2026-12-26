@@ -177,6 +177,7 @@ impl Port {
                     let parts = parts.map(|bytes| SerialRequest::Write { port, bytes });
                     told.driver.extend(parts);
                 }
+                Todo::Speed(speed) => told.driver.push(SerialRequest::Open { port, speed }),
                 Todo::Lines { dtr, rts } => {
                     told.driver.push(SerialRequest::SetLines { port, dtr, rts });
                 }

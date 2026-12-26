@@ -44,6 +44,14 @@ pub struct Details {
     pub firmware: Firmware,
 }
 
+impl Details {
+    /// Whether the firmware can be saved and replaced.
+    pub fn is_open(&self) -> bool {
+        let is_supported = self.chip.is_some_and(|chip| chip.is_supported);
+        is_supported && self.memory.is_some() && !self.is_locked && !self.is_encrypted
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Progress {
     /// Do this now, in this order.
@@ -107,16 +115,12 @@ async fn look(line: Rc<Line>, inside: bool, asks_first: bool) -> Answer {
         }
     }
     let rom = Rom { line: &line };
-    for _ in 0..3 {
-        rom.enter(inside).await;
-        if rom.sync().await {
-            let details = details(&rom).await;
-            rom.leave().await;
-            return Answer::Chip(details);
-        }
-    }
+    let answer = match rom.arrive(inside).await {
+        true => Answer::Chip(details(&rom).await),
+        false => Answer::Silent,
+    };
     rom.leave().await;
-    Answer::Silent
+    answer
 }
 
 /// Asks in the language of EvolOS Embedded. Other firmware ignores it.
@@ -140,7 +144,7 @@ async fn evolos(line: &Line) -> Option<Option<About>> {
     }
 }
 
-async fn details(rom: &Rom<'_>) -> Details {
+pub(crate) async fn details(rom: &Rom<'_>) -> Details {
     let security = rom.security().await;
     let number = security.as_ref().and_then(|it| it.chip);
     let refuses = security

@@ -1,0 +1,62 @@
+# ADR 0026: Devices are paired over the cable and know each other by a key
+
+- **Status:** Accepted
+- **Date:** 2026-12-26
+
+## Context
+
+A device with [EvolOS Embedded](0025-evolos-embedded.md) can join a Wi-Fi network, but answers nothing there except a ping. Before it may switch something over the network, it has to know who asks, and EvolOS has to know which device answers. An address proves neither: another computer can get it, see [ADR 0014](0014-stronger-models-in-the-home-network.md).
+
+Most devices have no screen and no keyboard. All of them have USB, and the first installation uses it anyway.
+
+Nothing of this decision exists yet.
+
+## Decision
+
+**The cable pairs.** The device is connected to the PC with EvolOS, and EvolOS asks whether it should belong to it. If the person agrees, both exchange their public keys over the cable, and EvolOS gives the device a name and its Wi-Fi. After that the cable is no longer needed. Whoever holds the cable owns the device, as with most routers. The same network never gives access.
+
+**A key is the identity.** EvolOS and each device make their own key pair once. The private key never leaves the place where it was made. A new address, network or name changes nothing.
+
+**Noise protects the connection.** The pattern is `Noise_IK_25519_ChaChaPoly_BLAKE2s`: EvolOS knows the key of the device beforehand, and the device learns from the first message who asks and compares it with its list. We use the library [`snow`](https://github.com/mcginty/snow) and invent no cryptography. Inside are the [messages](../../sdk/device/src/lib.rs) that already travel over the cable.
+
+**Replaying a recorded first message must have no effect.** With this pattern it can be repeated by a stranger, so it never contains a request. Requests come only after the answer of the device.
+
+**A device can have several owners,** at most four, each with its own rights: observe, control and develop. Only the cable or an owner with the right to do so adds one.
+
+**Removing works from both sides.** EvolOS forgets the key of a lost device, and then refuses it. Over the cable, a device forgets all owners, its description and its Wi-Fi, for example before it is sold.
+
+## Until EvolOS can do it itself
+
+EvolOS has no driver for USB serial connections yet. Until then, the [tool for the cable](../../embedded/cable) on a development PC brings the public key of EvolOS to the device and the one of the device back. A public key is no secret, so it can be copied by hand. The driver is part of [issue 11](https://github.com/Rothy/EvolOS/issues/11).
+
+## Measured
+
+On an ESP32-C3 with the settings of our firmware, on 2026-12-26:
+
+| | |
+|---|---|
+| Connecting, the part of the device | 0.31 s |
+| Encrypting or decrypting a short message | 0.1 ms |
+| Memory for one connection | about 0.5 KB, besides buffers |
+| Firmware | 74 KB larger, 510 of 1984 KB |
+
+## Alternatives
+
+- **TLS with certificates.** EvolOS has TLS 1.3 already, but only for the side that connects. Each device would need a certificate, and somebody who issues it. For two sides that know each other, this adds parts without a gain.
+- **A code to type or compare.** It needs no cable, but a method that withstands guessing, and a device that can show or knows a code. It can be added later and ends in the same exchange of keys.
+- **The first one who asks owns the device.** Easy, and open to everybody in the network.
+- **A shared password for all devices.** One stolen device would open all others.
+
+## Consequences
+
+- Whoever gets hold of a device can take it over with a cable. The keys of EvolOS stay safe, only this device is lost.
+- The keys on the device are not encrypted, as its Wi-Fi password.
+- EvolOS keeps its private key on the stick, readable for whoever has the stick. That is part of [issue 5](https://github.com/Rothy/EvolOS/issues/5).
+- EvolOS needs secure random numbers for its key and for each connection. Some old PCs offer none, see [issue 1](https://github.com/Rothy/EvolOS/issues/1). They cannot pair until this is solved.
+- Random numbers on the device can only be trusted while its radio is on, says the [manufacturer's library](https://docs.espressif.com/projects/rust/esp-hal/latest/). So it makes its key only then.
+- `snow` was [audited once](https://github.com/trailofbits/publications/blob/bf5f47b1b4a53560e36b81655142329751230883/reviews/2024-03-agilebits-snow-securityreview.pdf), in 2024. An independent look at our use of it is still needed.
+
+## Open
+
+- How EvolOS finds a device again after its address has changed: by its name in the network (mDNS), or because the device reports itself.
+- Whether an owner may add another one from far away.

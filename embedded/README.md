@@ -35,6 +35,8 @@ wifi leave
 
 [`boards/`](cable/boards) has two descriptions for the ESP32-C3 Super Mini that need nothing connected.
 
+If the build on Windows asks for `dlltool.exe`, `Cargo.lock` lost a choice: the package `winapi-util` has to use `windows-sys` 0.52.0. Newer ones need a program that the GNU toolchain of Rust does not bring completely.
+
 ## Wi-Fi
 
 The network belongs to the device and never to the firmware, so it can be changed at any time without installing anything. The [messages](../sdk/device/src/network.rs) are the same for everybody who may change it: the cable today, later EvolOS from far away or a screen on the device.
@@ -55,7 +57,7 @@ Still open: an address in the new network does not mean that EvolOS reaches the 
 - A description is used only as a whole. If one part is wrong or saving fails, nothing changes. A power cut while saving leaves the old one.
 - The state in an answer is measured at the pin.
 
-Whoever holds the cable may do everything. Rights come with [pairing](https://github.com/Rothy/EvolOS/issues/9), before a device can be reached over a network.
+Whoever holds the cable may do everything. Rights come with [pairing](../docs/adr/0026-pairing.md), which is decided but not built yet, before a device can be reached over a network.
 
 ## Tested boards
 

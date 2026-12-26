@@ -1,12 +1,20 @@
 //! Letters as pictures, and where lines of text break.
 
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{collections::BTreeMap, string::ToString, vec::Vec};
 use core::ops::Range;
 use fontdue::{Font, FontSettings};
+use libm::roundf;
 
-use crate::style::CLOCK;
+use crate::{content::Align, paint::Shape, style::CLOCK, symbols};
 
-const MONO: &[u8] = include_bytes!("../assets/AtkinsonHyperlegibleMono-Regular.ttf");
+const FILES: [&[u8]; 3] = [
+    include_bytes!("../assets/AtkinsonHyperlegibleNext-Regular.ttf"),
+    include_bytes!("../assets/AtkinsonHyperlegibleNext-Bold.ttf"),
+    include_bytes!("../assets/AtkinsonHyperlegibleMono-Regular.ttf"),
+];
+
+/// Height of a capital letter, as a part of the font size.
+const CAPITAL: f32 = 0.67;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Face {
@@ -34,56 +42,94 @@ pub struct Glyph {
     pub coverage: Vec<u8>,
 }
 
+/// Larger letters would only cost memory.
+const LARGEST: u16 = 1000;
+/// From this size on, text needs finer curves.
+const LARGE: u16 = 40;
+/// Bytes of drawn letters that are kept.
+const MOST_DRAWN: usize = 4 << 20;
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Source {
+    Face,
+    Symbols,
+    /// Takes no place.
+    Nothing,
+}
+
 /// The default has no faces and only fills a gap.
 #[derive(Default)]
 pub struct Fonts {
     faces: Vec<Font>,
-    /// The monospaced face with finer curves, as soon as large text needs it.
-    large: Option<Font>,
-    glyphs: BTreeMap<(Style, u16), Glyph>,
+    /// The same with finer curves, as soon as large text needs them.
+    large: [Option<Font>; 3],
+    /// Is read with the first symbol.
+    symbols: Option<Font>,
+    glyphs: BTreeMap<(Style, Source, u16), Glyph>,
+    /// Bytes in `glyphs`.
+    drawn: usize,
 }
 
 impl Fonts {
     pub fn new() -> Self {
-        let files: [&[u8]; 3] = [
-            include_bytes!("../assets/AtkinsonHyperlegibleNext-Regular.ttf"),
-            include_bytes!("../assets/AtkinsonHyperlegibleNext-Bold.ttf"),
-            MONO,
-        ];
         Fonts {
-            faces: files.iter().map(|file| load(file, 20)).collect(),
+            faces: FILES.iter().map(|file| load(file, 20)).collect(),
             ..Fonts::default()
         }
     }
 
-    /// Letters the font does not know become a box, but emojis disappear.
+    /// Letters that no font knows become a box, but emojis disappear.
     pub fn glyph(&mut self, style: Style, letter: char) -> &Glyph {
-        const NOTHING: u16 = u16::MAX;
-        let font = &self.faces[style.face as usize];
-        let index = match font.lookup_glyph_index(letter) {
-            0 if is_silent(letter) => NOTHING,
-            index => index,
+        let style = Style {
+            size: style.size.clamp(1, LARGEST),
+            ..style
         };
-        let is_large = style.face == Face::Mono && style.size > 40;
-        let font = if is_large && index != NOTHING {
-            self.large.get_or_insert_with(|| load(MONO, CLOCK))
-        } else {
-            font
+        let (source, index) = self.find(style.face, letter);
+        let key = (style, source, index);
+        if !self.glyphs.contains_key(&key) {
+            let glyph = self.draw(style, source, index);
+            if self.drawn > MOST_DRAWN {
+                self.glyphs.clear();
+                self.drawn = 0;
+            }
+            self.drawn += glyph.coverage.len();
+            self.glyphs.insert(key, glyph);
+        }
+        &self.glyphs[&key]
+    }
+
+    fn find(&self, face: Face, letter: char) -> (Source, u16) {
+        match self.faces[face as usize].lookup_glyph_index(letter) {
+            0 => match symbols::index(letter) {
+                Some(index) => (Source::Symbols, index),
+                None if is_silent(letter) => (Source::Nothing, 0),
+                None => (Source::Face, 0),
+            },
+            index => (Source::Face, index),
+        }
+    }
+
+    fn draw(&mut self, style: Style, source: Source, index: u16) -> Glyph {
+        let face = style.face as usize;
+        let font = match source {
+            Source::Nothing => return Glyph::default(),
+            Source::Symbols => self
+                .symbols
+                .get_or_insert_with(|| load(symbols::FILE, CLOCK)),
+            Source::Face if style.size > LARGE => {
+                self.large[face].get_or_insert_with(|| load(FILES[face], CLOCK))
+            }
+            Source::Face => &self.faces[face],
         };
-        self.glyphs.entry((style, index)).or_insert_with(|| {
-            if index == NOTHING {
-                return Glyph::default();
-            }
-            let (metrics, coverage) = font.rasterize_indexed(index, style.size.into());
-            Glyph {
-                advance: metrics.advance_width,
-                left: metrics.xmin,
-                top: metrics.ymin + metrics.height as i32,
-                width: metrics.width as i32,
-                height: metrics.height as i32,
-                coverage,
-            }
-        })
+        let (metrics, coverage) = font.rasterize_indexed(index, style.size.into());
+        Glyph {
+            advance: metrics.advance_width,
+            left: metrics.xmin,
+            top: metrics.ymin + metrics.height as i32,
+            width: metrics.width as i32,
+            height: metrics.height as i32,
+            coverage,
+        }
     }
 
     /// Text for a letter that cannot be shown as it is.
@@ -91,26 +137,25 @@ impl Fonts {
         match letter {
             '\t' => return Some("    "),
             '\r' => return Some(""),
-            _ if self.faces[face as usize].lookup_glyph_index(letter) != 0 => return None,
             _ => {}
         }
+        if !matches!(
+            self.find(face, letter),
+            (Source::Face, 0) | (Source::Nothing, _)
+        ) {
+            return None;
+        }
         Some(match letter {
-            '✅' | '✓' | '✔' | '☑' => "[yes]",
-            '❌' | '✗' | '✘' | '✖' | '❎' => "[no]",
-            '⚠' => "[!]",
-            '→' | '➜' | '➡' | '➔' | '⟶' => "->",
-            '←' | '⬅' => "<-",
-            '↔' => "<->",
-            '⇒' => "=>",
+            '➡' => "→",
+            '⬅' => "←",
+            '⬆' => "↑",
+            '⬇' => "↓",
             '≤' => "<=",
             '≥' => ">=",
             '≠' => "!=",
             '≈' => "~",
-            '−' | '‐' | '‑' | '─' => "-",
-            '│' => "|",
-            '├' | '└' | '┌' | '┐' | '┘' | '┼' => "+",
-            '●' | '○' | '■' | '□' | '▪' | '◦' | '‣' => "•",
-            '★' | '☆' | '⭐' => "*",
+            '−' | '‐' | '‑' => "-",
+            '‣' => "•",
             '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' => " ",
             _ if is_silent(letter) => "",
             _ => return None,
@@ -121,6 +166,51 @@ impl Fonts {
         text.chars()
             .map(|letter| self.glyph(style, letter).advance)
             .sum()
+    }
+
+    /// How far the baseline is below the middle of a text.
+    pub fn below_middle(&mut self, style: Style, text: &str) -> i32 {
+        let is_symbol = |letter| self.find(style.face, letter).0 != Source::Face;
+        if !is_visible(text) || !text.chars().all(is_symbol) {
+            return roundf(f32::from(style.size) * CAPITAL / 2.0) as i32;
+        }
+        // Symbols have different heights, so what is seen counts.
+        let mut edges = (i32::MIN, i32::MAX);
+        for letter in text.chars() {
+            let glyph = self.glyph(style, letter);
+            if glyph.height > 0 {
+                edges = (
+                    edges.0.max(glyph.top),
+                    edges.1.min(glyph.top - glyph.height),
+                );
+            }
+        }
+        (edges.0 + edges.1) / 2
+    }
+
+    /// A text that begins, ends or has its center at `x`, with the middle of
+    /// its letters at `y`.
+    pub fn line(
+        &mut self,
+        (x, y): (f32, f32),
+        align: Align,
+        style: Style,
+        color: u32,
+        text: &str,
+    ) -> Shape {
+        let width = self.width(style, text);
+        let left = match align {
+            Align::Start => x,
+            Align::Center => x - width / 2.0,
+            Align::End => x - width,
+        };
+        Shape::Text {
+            x: roundf(left) as i32,
+            baseline: roundf(y) as i32 + self.below_middle(style, text),
+            style,
+            color,
+            text: text.to_string(),
+        }
     }
 }
 
@@ -133,9 +223,9 @@ fn load(file: &[u8], size: u16) -> Font {
     Font::from_bytes(file, settings).expect("a font file")
 }
 
-/// Emojis, and letters that only control others.
+/// Emojis that no font knows, and letters that only control others.
 fn is_silent(letter: char) -> bool {
-    matches!(
+    let is_silent = matches!(
         u32::from(letter),
         0x1F000..=0x1FAFF
             | 0x2600..=0x27BF
@@ -145,7 +235,8 @@ fn is_silent(letter: char) -> bool {
             | 0x2060..=0x2064
             | 0xFE00..=0xFE0F
             | 0xFEFF
-    )
+    );
+    is_silent && symbols::index(letter).is_none()
 }
 
 pub fn is_visible(text: &str) -> bool {
@@ -217,8 +308,80 @@ mod tests {
             face: Face::Regular,
             size: 20,
         };
-        assert_eq!(fonts.width(style, "😀❤️"), 0.0);
+        assert_eq!(fonts.width(style, "🧿\u{FE0F}\u{200D}🏽🇩"), 0.0);
+        assert_eq!(fonts.width(style, "❤\u{FE0F}"), fonts.width(style, "❤"));
         assert!(fonts.width(style, "漢") > 0.0);
+    }
+
+    #[test]
+    fn symbols_are_read_with_the_first_one() {
+        let mut fonts = Fonts::new();
+        let style = Style {
+            face: Face::Bold,
+            size: 60,
+        };
+        fonts.width(style, "Ace of spades");
+        assert!(fonts.symbols.is_none());
+        for letter in "♠♥♦♣♔♟←→↑↓↺↻★☆✓✗●○■□▲▼◆⚑⚐☀☁⚀⚅─│┌█🎮🏆💣🚩🍎🐍🔥⭐❤⏱🎲✏🗑🔍⚙📅📌♪☾①".chars()
+        {
+            assert!(is_visible(letter.encode_utf8(&mut [0; 4])), "{letter}");
+            assert_eq!(fonts.replacement(style.face, letter), None, "{letter}");
+            let glyph = fonts.glyph(style, letter);
+            assert!(glyph.coverage.iter().any(|part| *part > 200), "{letter}");
+        }
+        assert!(fonts.symbols.is_some());
+    }
+
+    #[test]
+    fn symbols_stay_where_text_is_drawn() {
+        let mut fonts = Fonts::new();
+        let style = Style {
+            face: Face::Mono,
+            size: 100,
+        };
+        for letter in (0x20..0x1_FB00).filter_map(char::from_u32) {
+            if fonts.find(style.face, letter).0 != Source::Symbols {
+                continue;
+            }
+            let glyph = fonts.glyph(style, letter);
+            let area = crate::paint::text_area(0, 0, style, glyph.advance);
+            let own = crate::paint::Rect::new(glyph.left, -glyph.top, glyph.width, glyph.height);
+            assert_eq!(own.intersection(area), own, "{letter}");
+        }
+    }
+
+    #[test]
+    fn the_middle_of_a_symbol_is_what_is_seen() {
+        let mut fonts = Fonts::new();
+        let style = Style {
+            face: Face::Regular,
+            size: 80,
+        };
+        for text in ["♠", "🎲", "→", "●", "❤\u{FE0F}"] {
+            let below = fonts.below_middle(style, text);
+            let letter = text.chars().next().unwrap();
+            let glyph = fonts.glyph(style, letter);
+            assert!(
+                (2 * (below - glyph.top) + glyph.height).abs() <= 2,
+                "{text}"
+            );
+        }
+        let letters = fonts.below_middle(style, "7♠");
+        assert_eq!(letters, 27);
+        assert_eq!(fonts.below_middle(style, ""), letters);
+    }
+
+    #[test]
+    fn old_letters_make_room() {
+        let mut fonts = Fonts::new();
+        for size in (0..3000).step_by(7) {
+            let style = Style {
+                face: Face::Bold,
+                size,
+            };
+            assert!(fonts.width(style, "W8") > 0.0);
+            assert!(fonts.drawn < MOST_DRAWN + 2_000_000);
+        }
     }
 
     #[test]

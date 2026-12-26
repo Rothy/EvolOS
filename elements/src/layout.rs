@@ -169,15 +169,16 @@ mod tests {
     }
 
     #[test]
-    fn symbols_without_a_picture_become_text() {
+    fn only_symbols_without_a_picture_become_text() {
         let mut fonts = Fonts::new();
         let mut shown = |text| {
             let page = plain(&mut fonts, text, BODY, Face::Mono, 500);
             let texts: Vec<&str> = page.pieces.iter().map(|piece| &*piece.text).collect();
             texts.concat()
         };
-        assert_eq!(shown("✅ a\u{200B}b\t😀\r"), "[yes] ab    ");
-        assert_eq!(shown("❌⚠️"), "[no][!]");
+        assert_eq!(shown("✅ a\u{200B}b\t🧿\r"), "✅ ab    ");
+        assert_eq!(shown("❌⚠️├─ 👍🏽"), "❌⚠├─ 👍");
+        assert_eq!(shown("➡️ a‑b"), "→ a-b");
         assert_eq!(shown("ä €"), "ä €");
     }
 

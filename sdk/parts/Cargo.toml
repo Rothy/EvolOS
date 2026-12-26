@@ -8,3 +8,4 @@ description = "The format of a view in parts that a strong language model writes
 
 [dependencies]
 evolos-script = { path = "../script" }
+evolos-views = { path = "../views" }

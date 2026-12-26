@@ -15,7 +15,7 @@ Unless a file or folder says otherwise, the GPL applies.
 | Part | License |
 |---|---|
 | [`vendor/nightrun/`](vendor/nightrun): engine for language models from [NightRun](https://github.com/hardrave/NIGHTRUN) | [MIT](vendor/nightrun/LICENSE) |
-| [`elements/assets/`](elements/assets): the fonts Atkinson Hyperlegible Next and Mono | [OFL-1.1](elements/assets/OFL.txt) |
+| [`elements/assets/`](elements/assets): the fonts Atkinson Hyperlegible Next and Mono, and symbols from the Noto fonts | [OFL-1.1](elements/assets/OFL.txt) |
 | [`boot/assets/`](boot/assets): the font [Spleen](https://github.com/fcambus/spleen) | [BSD-2-Clause](boot/assets/SPLEEN-LICENSE) |
 | [`drivers/net/e1000e/`](drivers/net/e1000e): steps and constants from [Intel's driver in FreeBSD](drivers/net/e1000e/SOURCES.md) | [BSD-3-Clause](drivers/net/e1000e/LICENSE-INTEL) |
 | [`abilities/time/zones/`](abilities/time/zones): rules from the [IANA time zone database](https://www.iana.org/time-zones) | Public domain |

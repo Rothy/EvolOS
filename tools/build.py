@@ -18,6 +18,8 @@ DRIVERS = tuple(
     for file in sorted((ROOT / "drivers").glob("*/*/driver.toml"))
 )
 CELLS = SERVICES + DRIVERS
+# Runs drivers that are programs. It is the image of many cells and not a cell itself.
+INTERPRETER = "driver"
 
 
 def find_cargo() -> str:
@@ -51,7 +53,7 @@ def compile_package(package: str, target: str) -> Path:
 
 def build_system(folder: Path, model: Path | None = MODEL) -> None:
     """Fills a folder with everything a stick needs. It works without a model too."""
-    build_folder(folder, {f"{cell.upper()}.ELF": cell for cell in CELLS})
+    build_folder(folder, {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER)})
     (folder / "EVOLOS" / "MODEL.NRM").unlink(missing_ok=True)
     target = folder / "EVOLOS" / MODEL.name
     if model is None or not model.exists():

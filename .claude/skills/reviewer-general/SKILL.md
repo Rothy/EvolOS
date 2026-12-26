@@ -33,12 +33,12 @@ Start with what changed since the last review.
 
 Look at the whole list, local and on GitHub, with `git worktree list` and `git cherry -v origin/main <branch>`. The second one also finds work that reached `main` as another commit.
 
-- **Finished:** Everything is in `main`, nothing is uncommitted and nobody works there. Suggest to remove it.
+- **Finished:** Everything is in `main`, nothing is uncommitted and nobody works there. Remove the local branch and its worktree, and name them with their last commit in the report.
 - **In use:** Other people and agents work at the same time. Uncommitted or recent changes mean hands off.
 - **Forgotten:** Work that is not in `main` and has not moved for two weeks. Ask what should happen to it.
 - `catalog` on GitHub is not a leftover. A [workflow](../../../.github/workflows/catalog.yml) publishes the ready-made views there.
 
-Remove a branch or worktree only after a person agreed to this one, and never with force.
+Everything else, and every branch on GitHub, is removed only after a person agreed to this one. Never remove a worktree with force. `git branch -D` is only for a branch where `git cherry` shows nothing but `-`.
 
 ## Findings
 

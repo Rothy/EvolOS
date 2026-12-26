@@ -20,7 +20,7 @@
 
 ## 1. Mission
 
-EvolOS is an **independent, AI-native, bootable operating system** that is not built on a Linux, BSD, Windows or macOS kernel. It should work on as much hardware as possible, from microcontrollers, phones and PCs that no longer get a current Windows or macOS to powerful workstations, provide basic AI functions locally and offline, and integrate local or remote LLMs, MCP tools and software components when needed.
+EvolOS is an **independent, AI-centric, bootable operating system** that is not built on a Linux, BSD, Windows or macOS kernel. It should work on as much hardware as possible, from microcontrollers, phones and PCs that no longer get a current Windows or macOS to powerful workstations, provide basic AI functions locally and offline, and integrate local or remote LLMs, MCP tools and software components when needed.
 
 **The intention is to question computers as we have used them so far, and to find better solutions where they exist.** Generic operating systems start generic apps, and both carry decades of legacy. With AI, a computer can instead do exactly what its user needs. E-mail is an example: a mail is usually either an asynchronous chat or a task, so EvolOS should show it as a chat or a task instead of in a mail program. Every familiar concept has to pass this test before EvolOS adopts it.
 

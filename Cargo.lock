@@ -673,6 +673,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-parts"
+version = "0.1.0"
+dependencies = [
+ "evolos-script",
+]
+
+[[package]]
 name = "evolos-picker"
 version = "0.2.0"
 dependencies = [
@@ -711,6 +718,13 @@ dependencies = [
 [[package]]
 name = "evolos-saved"
 version = "0.2.0"
+
+[[package]]
+name = "evolos-script"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "evolos-search"

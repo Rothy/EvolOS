@@ -1,0 +1,10 @@
+[package]
+name = "evolos-script"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Runs the programs of a view, a part of JavaScript with hard limits"
+
+[dependencies]
+libm = "0.2.16"

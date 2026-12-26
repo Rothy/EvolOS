@@ -16,7 +16,7 @@ What it does not know is refused when the program is read, with the line and wha
 
 `Program::read` reads the processes and knows their parts: name, parameters, comment, line, text and the names they use. `Expression::read` reads a calculation, `Statements::read` what an event does. Both take the names of the locals, such as the row of a repetition.
 
-A `Machine` keeps the values of one view. It calculates with `value`, runs with `run`, writes to a place such as `task.done` with `set`, and asks its `Host` for abilities and the seed of the random numbers. `snapshot`, `changed` and `restore` belong to one machine. They hold the values and the variables outside of functions, but not the variables that a closure keeps for itself.
+A `Machine` keeps the values of one view. It calculates with `value`, runs with `run`, writes to a place such as `task.done` with `set`, and asks its `Host` for abilities and the seed of the random numbers. If a host is strict, a mistake in one of its abilities ends the program, and `try` cannot catch it. `snapshot`, `changed` and `restore` belong to one machine. They hold the values and the variables outside of functions, but not the variables that a closure keeps for itself.
 
 `json` reads JSON with the lines, also with the usual mistakes of models, and writes it.
 

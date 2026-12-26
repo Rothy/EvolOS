@@ -219,7 +219,11 @@ fn values_and_parts_cannot_have_the_same_name() {
     assert!(begin("other").is_ok());
 }
 
-struct Weather(Vec<String>);
+#[derive(Default)]
+struct Weather {
+    calls: Vec<String>,
+    is_strict: bool,
+}
 
 impl Host for Weather {
     fn abilities(&self) -> &[&str] {
@@ -227,12 +231,12 @@ impl Host for Weather {
     }
 
     fn call(&mut self, ability: &str, name: &str, arguments: &[Value]) -> Result<Value, String> {
-        self.0.push(format!("{ability}.{name}"));
+        self.calls.push(format!("{ability}.{name}"));
         if name != "at" {
             return Err(format!("weather has no {name}."));
         }
         let place = arguments[0].clone();
-        let calls = Value::Number(self.0.len() as f64);
+        let calls = Value::Number(self.calls.len() as f64);
         Ok(Value::new_object(vec![
             ("place".into(), place),
             ("calls".into(), calls),
@@ -242,13 +246,17 @@ impl Host for Weather {
     fn seed(&mut self) -> u64 {
         3
     }
+
+    fn is_strict(&self) -> bool {
+        self.is_strict
+    }
 }
 
 #[test]
 fn abilities_answer_and_can_fail() {
     let program = Program::read("function look(place) { return weather.at(place); }").unwrap();
     let mut budget = Budget::new(EVENT_STEPS);
-    let host = Box::new(Weather(Vec::new()));
+    let host = Box::new(Weather::default());
     let mut machine = Machine::new(&program, Vec::new(), host, &mut budget).unwrap();
     assert_eq!(
         text(&mut machine, "look('Bern')"),
@@ -261,6 +269,28 @@ fn abilities_answer_and_can_fail() {
     let fault = tries(&mut machine, "weather.rain()").unwrap_err();
     assert_eq!(fault.text, "weather has no rain.");
     run(&mut machine, "try { weather.rain() } catch { }").unwrap();
+}
+
+#[test]
+fn a_strict_host_ends_a_program_that_catches() {
+    const SOURCE: &str = r#"
+function look() {
+  try { weather.rain(); } catch { found = 1; } finally { found = 2; }
+}
+"#;
+    let program = Program::read(SOURCE).unwrap();
+    let mut budget = Budget::new(EVENT_STEPS);
+    let host = Box::new(Weather {
+        is_strict: true,
+        ..Weather::default()
+    });
+    let values = vec![("found".into(), Value::Number(0.0))];
+    let mut machine = Machine::new(&program, values, host, &mut budget).unwrap();
+    let fault = run(&mut machine, "look()").unwrap_err();
+    assert_eq!((&*fault.function, fault.line), ("look", 3));
+    assert_eq!(fault.text, "weather has no rain.");
+    assert!(!fault.limit);
+    assert_eq!(text(&mut machine, "found"), "0");
 }
 
 #[test]

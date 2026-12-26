@@ -17,6 +17,8 @@ pub enum Stop {
     Fail(String),
     /// Nothing can catch this.
     Limit(&'static str),
+    /// A mistake that nothing can catch, see `Host::is_strict`.
+    End(String),
 }
 
 pub type Result<T = Value, E = Stop> = core::result::Result<T, E>;

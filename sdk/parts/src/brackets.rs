@@ -84,7 +84,9 @@ pub fn missing(source: &str) -> Option<(u32, Option<String>)> {
     missing.extend(open.pop_if(|_| true).map(|last| (last.line, end)));
     let (first, place) = *missing.first()?;
     let closed = [&source[..place], "\n}", &source[place..]].concat();
-    let is_clear = missing.len() == 1 && Program::read(&closed).is_ok();
+    // Without any content, more than the bracket is missing.
+    let is_empty = source[..place].ends_with('{');
+    let is_clear = missing.len() == 1 && !is_empty && Program::read(&closed).is_ok();
     Some((first, is_clear.then_some(closed)))
 }
 
@@ -128,6 +130,7 @@ mod tests {
             "'",
             "/*",
             "}",
+            "function a(b) {",
             "`${",
             "function a() { return {\n}; }",
         ] {

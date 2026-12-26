@@ -99,11 +99,12 @@ pub fn tidy(text: &str) -> String {
                     matches!(last, ':' | '[') || last == ',' && open.last() == Some(&'[');
                 if is_value && let Some(source) = calculation(rest) {
                     let name = tidy[start..].split('"').next().unwrap_or("");
-                    if last == ':' && TEXTS.contains(&name) {
-                        json::write_text(&["{", source, "}"].concat(), &mut tidy);
-                    } else {
-                        json::write_text(source, &mut tidy);
-                    }
+                    let is_text = last == ':' && TEXTS.contains(&name);
+                    let what = Is::Text(match is_text {
+                        true => ["{", source, "}"].concat(),
+                        false => source.into(),
+                    });
+                    tidy.push_str(&Json { line: 0, what }.write(false));
                     rest = &rest[source.len()..];
                     last = '"';
                     continue;

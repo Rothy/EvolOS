@@ -20,6 +20,8 @@ pub struct Signature {
     pub name: String,
     pub takes: Vec<String>,
     pub size: [f64; 2],
+    /// Its part could be read.
+    pub is_known: bool,
 }
 
 impl Signature {
@@ -40,6 +42,7 @@ impl Signature {
             name: name.into(),
             takes: takes.collect(),
             size: [size(0), size(1)],
+            is_known: true,
         }
     }
 }
@@ -220,7 +223,18 @@ pub fn element(reader: &mut Reader, value: &Json, fields: &Fields) -> Option<Sha
         _ => None,
     };
     let Some(element) = place else {
-        let text = format!("There is no part `=== element` for {}.", short(value));
+        let text = match &value.what {
+            Is::Text(name) => format!("There is no part `=== element {name}`."),
+            _ => format!(
+                "The name of an own element is needed, not {}.",
+                short(value)
+            ),
+        };
+        let others: Vec<&str> = names.elements.iter().map(|one| &*one.name).collect();
+        let text = match others.as_slice() {
+            [] => text,
+            others => format!("{text} There are: {}.", others.join(", ")),
+        };
         reader.wrong(value.line, text);
         return None;
     };
@@ -239,6 +253,7 @@ pub fn element(reader: &mut Reader, value: &Json, fields: &Fields) -> Option<Sha
         let calc = reader.parameter(json);
         match signature.takes.iter().position(|one| one == name) {
             Some(at) => given[at] = calc.unwrap_or(Calc::Nothing),
+            None if !signature.is_known => {}
             None => {
                 let takes = signature.takes.join(", ");
                 let text = format!(

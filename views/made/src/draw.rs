@@ -1,21 +1,32 @@
 //! Shows the content of a view with the elements of EvolOS.
 
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use evolos_elements::{
     content::{Align, Tone},
     editor::Editor,
     field::{Field, Limits, NumberActions},
-    flow::{At, Flow},
+    flow::{At, Flow, Stop},
     font::Face,
     icon,
     list::Column,
     paint::Rect,
     scene::{self, Button, Look},
     select::{Choice, Menu},
-    style::{BADGE, BODY, BUTTON, GAP, HEADING, ICON, LEAST_COLUMN, NEAR, SMALL},
+    style::{
+        BADGE, BODY, BUTTON, GAP, HEADING, ICON, LEAST_COLUMN, NEAR, PINK, RADIUS, SMALL, TEXT,
+    },
 };
 
-use crate::{AlertLook, ButtonLook, ChoiceLook, Icon, Id, Node, Range, Shown, tree::Row};
+use crate::{
+    AlertLook, ButtonLook, ChoiceLook, Icon, Id, Node, Range, Shown,
+    board::{self, Board, Thing},
+    hand::Hand,
+    screen::Placed,
+    tree::{Row, has_board},
+};
+
+/// The widest column beside a board.
+const BESIDE: i32 = 320;
 
 /// What a part of the screen does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,6 +39,9 @@ pub enum Action {
     Choose(Id, usize),
     /// Opens and closes the list of a choice.
     Open(Id),
+    /// The free places of a board.
+    Board(Id),
+    Thing(Id),
 }
 
 type Scene<'a> = scene::Scene<'a, Action>;
@@ -42,6 +56,11 @@ pub struct Drawing<'a> {
     /// What buttons and marks take in the widest line of a list, so that its
     /// columns stand below each other.
     pub reserved: i32,
+    /// The space for a board.
+    pub most_height: i32,
+    pub hand: &'a Hand,
+    /// Every board that was drawn, and where.
+    pub boards: &'a mut Vec<Placed>,
 }
 
 impl Drawing<'_> {
@@ -167,7 +186,9 @@ impl Drawing<'_> {
             Shown::Button { .. } => scene.buttons(at, button(node).as_slice()),
             Shown::List { rows, empty, .. } if rows.is_empty() => scene.note(at, empty),
             Shown::List { across, rows, .. } => self.list(scene, at, (*across).into(), rows),
-            Shown::Table { rows, empty, .. } if rows.is_empty() => scene.note(at, empty),
+            Shown::Table { rows, empty, .. } if rows.is_empty() && !empty.is_empty() => {
+                scene.note(at, empty)
+            }
             Shown::Table { titles, rows, .. } => {
                 let columns: Vec<_> = titles
                     .iter()
@@ -216,6 +237,50 @@ impl Drawing<'_> {
                 flow.add(|at| self.flow(scene, at, content));
                 flow.height()
             }
+            Shown::Board(board) => self.board(scene, at, id, board),
+        }
+    }
+
+    fn board(&mut self, scene: &mut Scene, at: At, id: Id, board: &Rc<Board>) -> i32 {
+        let spot = board::spot(board, at, self.most_height);
+        if !scene.clip.is_empty() {
+            let moved = self.hand.moved(id, board, spot.scale);
+            board::draw(scene, board, spot, &moved);
+            if board.hears_pointer || board.things.iter().any(Thing::is_usable) {
+                scene.hit(spot.rect, Action::Board(id));
+            }
+            for thing in board.things.iter().filter(|thing| thing.is_usable()) {
+                scene.stops.push(Stop {
+                    action: Action::Thing(thing.id),
+                    area: spot.area(thing.bounds, (0.0, 0.0)),
+                    clip: scene.clip,
+                });
+            }
+            self.marks(scene, id, board, spot);
+            self.boards.retain(|placed| placed.id != id);
+            self.boards.push(Placed {
+                id,
+                board: Rc::clone(board),
+                spot,
+            });
+        }
+        spot.rect.height
+    }
+
+    /// Shows what the keys mean on a board.
+    fn marks(&self, scene: &mut Scene, id: Id, board: &Board, spot: board::Spot) {
+        let held = self.hand.held.as_ref().filter(|held| held.board == id);
+        let (thing, color, width) = match (held, scene.focus) {
+            (Some(held), _) => match held.place() {
+                Some(place) => (place, PINK, 3),
+                None => return,
+            },
+            (None, Some(Action::Thing(id))) => (id, TEXT, 2),
+            _ => return,
+        };
+        if let Some(thing) = board.find(thing) {
+            let area = spot.area(thing.bounds, (0.0, 0.0)).grown(3);
+            scene.outline(area, RADIUS, color, width);
         }
     }
 
@@ -224,6 +289,7 @@ impl Drawing<'_> {
     fn row(&mut self, scene: &mut Scene, at: At, nodes: &[Node]) -> i32 {
         let widths: Vec<_> = nodes.iter().map(|node| own_width(scene, node)).collect();
         let wide = widths.iter().filter(|width| width.is_none()).count() as i32;
+        let boards = nodes.iter().filter(|node| has_board(node)).count() as i32;
         let fixed = fixed_width(scene, nodes);
         let reserved = core::mem::take(&mut self.reserved).max(fixed);
         let left = at.width - reserved;
@@ -233,6 +299,8 @@ impl Drawing<'_> {
         let is_labelled = nodes.iter().any(has_label);
         let has_control = nodes.iter().any(|node| first_line(node) == Some(BUTTON));
         let last_wide = widths.iter().rposition(Option::is_none);
+        // A board needs the space more than a text beside it.
+        let beside = (left / wide.max(1)).min(BESIDE);
         let (mut x, mut height) = (at.x, 0);
         for (index, (node, width)) in nodes.iter().zip(widths).enumerate() {
             let rest = if Some(index) == last_wide {
@@ -240,7 +308,11 @@ impl Drawing<'_> {
             } else {
                 0
             };
-            let width = width.unwrap_or_else(|| left / wide + rest);
+            let width = width.unwrap_or_else(|| match boards {
+                0 => left / wide + rest,
+                _ if has_board(node) => (left - (wide - boards) * beside) / boards,
+                _ => beside,
+            });
             // Texts stand on the same line as the controls beside them.
             let down = match first_line(node) {
                 Some(line) if has_control && !has_label(node) => {
@@ -396,6 +468,7 @@ fn own_width(scene: &mut Scene, node: &Node) -> Option<i32> {
             let width = scene.fonts.width(SMALL.style(Face::Regular), text);
             Some((width as i32 + BADGE).min(2 * LEAST_COLUMN))
         }
+        Shown::Board(board) if board.is_element => Some(board.size.0 as i32),
         _ => None,
     }
 }

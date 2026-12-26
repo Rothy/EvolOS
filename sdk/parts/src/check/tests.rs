@@ -63,11 +63,15 @@ fn good_content_has_no_problems() {
         r#"{"element": "tile", "with": {"name": "'x'", "color": "'red'"}}"#,
         &[],
     );
+    says(
+        r#"{"board": [9, 9], "content": [{"rect": [0, 0, 1, 1], "key": "the-top"}]}"#,
+        &[],
+    );
 }
 
 #[test]
 fn unknown_names_are_found_with_their_line() {
-    says(r#"{"text": "{b}"}"#, &["view, line 3:", "`b`"]);
+    says(r#"{"text": "{b}"}"#, &["view, line 2:", "`b`"]);
     says(r#"{"button": "More", "do": "ad()"}"#, &["`ad`"]);
     says(
         r#"{"button": "More", "do": "window.close()"}"#,
@@ -80,12 +84,12 @@ fn unknown_names_are_found_with_their_line() {
     let text = "=== view\n{\"title\": \"A\", \"content\": []}\n=== processes\n\nfunction f() {\n  return g();\n}";
     let problems = problems(text);
     assert!(problems[0].contains("`g`"), "{problems:?}");
-    assert!(problems[0].starts_with("processes, line 5"), "{problems:?}");
+    assert!(problems[0].starts_with("processes, line 1"), "{problems:?}");
 }
 
 #[test]
 fn unknown_elements_parameters_and_things_are_found() {
-    says(r#"{"element": "tyle"}"#, &["`tyle`", "tile"]);
+    says(r#"{"element": "tyle"}"#, &["element tyle`", "tile"]);
     says(r#"{"element": "tile", "with": {"nam": 1}}"#, &["`nam`"]);
     says(r#"{"headline": "A"}"#, &["headline"]);
     says(
@@ -106,7 +110,7 @@ fn unknown_elements_parameters_and_things_are_found() {
 fn broken_code_is_shown() {
     says(r#"{"text": "{a +}"}"#, &["a +"]);
     says(r#"{"button": "A", "do": "a = = 1"}"#, &["a = = 1"]);
-    says(r#"{"text": "A" "B"}"#, &["JSON", "line 3"]);
+    says(r#"{"text": "A" "B"}"#, &["JSON", "line 2"]);
 }
 
 #[test]

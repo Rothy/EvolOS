@@ -322,10 +322,13 @@ impl<'a> Reader<'a> {
             return self.any(json);
         };
         let plain = || Calc::Text(Text([Piece::Plain(source.clone())].into()));
+        let mut parts = source.split('-');
+        let is_joined = source.contains('-') && parts.all(|part| is_word(part) || is_digits(part));
         let inner = without_braces(source).filter(|inner| is_word(inner));
         if let Some(expression) = self.try_calc(inner.unwrap_or(source)) {
             let mut names = expression.names().iter();
-            if names.any(|name| !self.is_known(name)) && color(source).is_some() {
+            // `stock-top` is a name, unless both are there.
+            if names.any(|name| !self.is_known(name)) && (is_joined || color(source).is_some()) {
                 return Some(plain());
             }
             self.check_names(json.line, source, expression.names());
@@ -544,6 +547,10 @@ pub fn cut(text: &str) -> String {
         Some((end, _)) => format!("{}…", &text[..end]),
         None => text.into(),
     }
+}
+
+fn is_digits(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|letter| letter.is_ascii_digit())
 }
 
 pub fn is_word(text: &str) -> bool {

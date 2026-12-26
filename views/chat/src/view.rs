@@ -801,6 +801,7 @@ fn footnote(
         End::Stopped => parts.push("Stopped".to_string()),
         End::Interrupted => parts.push("Interrupted. Ask again to continue".to_string()),
         End::Full => parts.push("Ended here, because the chat is full".to_string()),
+        End::Unable => parts.push("No model could answer this".to_string()),
     }
     parts.extend(words_per_second(speed));
     (!parts.is_empty()).then(|| parts.join(". "))

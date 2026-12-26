@@ -442,6 +442,30 @@ pub enum ModelRequest {
     Words {
         chat: u32,
     },
+    /// Comes after `View`: the description of the view that is open, which the
+    /// wish changes. Several belong together.
+    Open {
+        chat: u32,
+        text: String,
+    },
+    /// What is wrong with the view in parts that was answered last. The last
+    /// part asks for a correction.
+    Repair {
+        chat: u32,
+        text: String,
+        last: bool,
+    },
+}
+
+/// How the description of a view is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Format {
+    /// One JSON object, for models that need to be guided.
+    Json,
+    /// Parts of the open view that change, or all parts of a new one.
+    Parts,
+    /// Parts that take the place of those in the answer so far.
+    Repair,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -490,6 +514,16 @@ pub enum ModelEvent {
     /// Who writes the answers from here on, `None` is the model on this PC.
     /// Until the first of these, it is that one.
     By(Option<RemoteModel>),
+    /// The answer to `View` begins, or begins again because of a mistake or
+    /// with another model. What came before no longer counts.
+    Begins {
+        chat: u32,
+        format: Format,
+    },
+    /// The model thinks before it writes.
+    Thinking {
+        chat: u32,
+    },
 }
 
 /// Why an answer is over.
@@ -503,6 +537,8 @@ pub enum End {
     Full,
     /// The model is gone.
     Interrupted,
+    /// No model that is there can write this view.
+    Unable,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

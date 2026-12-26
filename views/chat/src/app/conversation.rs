@@ -95,6 +95,16 @@ impl App {
                     }
                 }
             }
+            ModelEvent::Begins { chat, format } => {
+                if chat == self.chat && self.is_answering() {
+                    self.begin_view(format);
+                }
+            }
+            ModelEvent::Thinking { chat } => {
+                if chat == self.chat && self.is_answering() {
+                    self.thinks_about_view();
+                }
+            }
             ModelEvent::Done {
                 chat,
                 end,
@@ -109,6 +119,9 @@ impl App {
                     } else {
                         left
                     };
+                    if end == End::Finished && self.corrects_view() {
+                        return;
+                    }
                     self.end_answer(end, speed);
                     self.model = Model::Ready;
                     self.read_answer(end);
@@ -185,6 +198,9 @@ impl App {
             }
             if let Some(view) = &mut message.view {
                 view.read(&message.text);
+                if end.is_some() {
+                    view.recall(&message.text);
+                }
             } else if !user
                 && end.is_some()
                 && let Answer::Call(call) = evolos_actions::read(&message.text)

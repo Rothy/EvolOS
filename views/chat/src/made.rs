@@ -1,38 +1,42 @@
 //! Views that the model makes: the wish, and the time until they are complete.
 
 mod card;
+mod draft;
 mod open;
 #[cfg(test)]
 mod tests;
 
 use alloc::{string::String, vec, vec::Vec};
-use evolos_protocol::{End, ModelRequest, parts};
-use evolos_views::{
-    Begun, Choice, Filled, Offers, about_open_view, begin_with, begun, check, offers::OPEN, tidy,
-};
+use core::time::Duration;
+use evolos_protocol::{End, Format, ModelRequest, parts};
+use evolos_views::{Choice, Filled, Offers, begin_with, check, offers::OPEN, tidy};
 
 use crate::{
-    app::{Action, App, Author, Message, View},
+    app::{Action, App, Author, Message, Model, View},
     share::Share,
 };
 
 pub(crate) use card::draw_card;
 pub(crate) use open::Open;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+use draft::Draft;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum State {
     Building,
     Ready,
     /// The model had to choose, and nothing fits.
     Missing,
     /// Why there is no view, in a sentence for the user.
-    Failed(&'static str),
+    Failed(String),
 }
 
 /// What is known about the view in a message.
 pub(crate) struct Built {
     state: State,
-    begun: Begun,
+    draft: Draft,
+    /// When the user asked for it, on the steady clock.
+    since: Duration,
     /// The message with the view that this one changes.
     of: Option<usize>,
     /// The user had it open, and it may have had other values.
@@ -58,7 +62,8 @@ impl Built {
     fn new(of: Option<usize>) -> Self {
         Built {
             state: State::Building,
-            begun: Begun::default(),
+            draft: Draft::new(),
+            since: Duration::ZERO,
             of,
             was_open: false,
             entry: None,
@@ -80,14 +85,21 @@ impl Built {
     }
 
     pub fn title(&self, instead: &str) -> String {
-        match self.begun.title.trim() {
+        match self.draft.title.trim() {
             "" => instead.into(),
             title => title.into(),
         }
     }
 
     pub fn read(&mut self, text: &str) {
-        self.begun = begun(text);
+        self.draft.read(text);
+    }
+
+    /// The answer is complete, from before this program was started again.
+    pub fn recall(&mut self, text: &str) {
+        if self.draft.is_in_parts() {
+            self.draft.recall(text);
+        }
     }
 }
 
@@ -112,19 +124,32 @@ impl App {
             }
         }
         if let Some(open) = of.and_then(|of| self.messages.get(of)) {
-            let context = about_open_view(&open.text);
-            self.tell_facts(&context);
+            let open = open.text.clone();
+            for text in parts(&open) {
+                let text = text.into();
+                self.ask_model(ModelRequest::Open { chat, text });
+            }
         }
         self.asked.clear();
         self.tell(wish);
+        let since = self.now;
         if let Some(answer) = self.messages.last_mut() {
             let offers = offers.into_iter().flat_map(|offers| offers.views);
             answer.view = Some(Built {
                 offered: offers.map(|offer| offer.id).collect(),
                 is_free,
+                since,
                 ..Built::new(of)
             });
         }
+    }
+
+    /// The seconds that building takes are counted.
+    pub(crate) fn rest_of_building(&self) -> Option<Duration> {
+        let (.., view) = self.last_view()?;
+        let passed = self.now.saturating_sub(view.since);
+        let part = Duration::from_nanos(passed.subsec_nanos().into());
+        (view.state == State::Building).then(|| Duration::from_secs(1) - part)
     }
 
     /// The last question was a wish for a tool, and the model understood that.
@@ -215,9 +240,59 @@ impl App {
         Some((ready.with(&open.text).filled(choice), entry))
     }
 
+    /// The model begins its description, or begins again.
+    pub(crate) fn begin_view(&mut self, format: Format) {
+        let Some((answer, before)) = self.messages.split_last_mut() else {
+            return;
+        };
+        if let Some(view) = &mut answer.view {
+            let open = view.of.and_then(|of| before.get(of));
+            view.draft.begin(format, open.map(|open| &*open.text));
+            answer.text.clear();
+        }
+    }
+
+    pub(crate) fn thinks_about_view(&mut self) {
+        let last = self.messages.last_mut();
+        if let Some(view) = last.and_then(|last| last.view.as_mut()) {
+            view.draft.is_thinking = true;
+        }
+    }
+
+    /// Tries the view that is complete now. Returns whether the model corrects
+    /// it first.
+    pub(crate) fn corrects_view(&mut self) -> bool {
+        let Some(answer) = self.messages.last_mut() else {
+            return false;
+        };
+        let Some(view) = answer.view.as_mut().filter(|it| it.draft.is_in_parts()) else {
+            return false;
+        };
+        view.draft.finish(&mut answer.text);
+        if view.draft.problems.is_empty() || view.answers_instead {
+            return false;
+        }
+        let problems = evolos_parts::repair(&view.draft.problems);
+        view.draft.begin(Format::Repair, None);
+        answer.text.clear();
+        self.model = Model::Reading { done: 0, total: 0 };
+        let mut rest = parts(&problems).peekable();
+        while let Some(text) = rest.next() {
+            let request = ModelRequest::Repair {
+                chat: self.chat,
+                text: text.into(),
+                last: rest.peek().is_none(),
+            };
+            self.ask_model(request);
+        }
+        true
+    }
+
     /// The last answer is over.
     pub(crate) fn end_view(&mut self, end: End) {
-        let last = self.messages.last().filter(|last| last.view.is_some());
+        let is_in_parts = |view: &Built| view.draft.is_in_parts();
+        let last = self.messages.last();
+        let last = last.filter(|last| last.view.as_ref().is_some_and(|view| !is_in_parts(view)));
         let choice = last.and_then(|last| Choice::read(&last.text));
         let chosen = choice.as_ref().and_then(|choice| self.chosen(choice));
         let Some(answer) = self.messages.last_mut() else {
@@ -234,24 +309,37 @@ impl App {
         } else if let Some(Choice { view: id, .. }) = choice {
             view.state = match id {
                 None => State::Missing,
-                Some(_) => State::Failed("This ready-made view is not here any more."),
+                Some(_) => State::Failed("This ready-made view is not here any more.".into()),
             };
             return;
-        } else if let Some(tidied) = tidy(&answer.text) {
+        } else if !is_in_parts(view)
+            && let Some(tidied) = tidy(&answer.text)
+        {
             answer.text = tidied;
         }
-        view.state = match (check(&answer.text), end) {
-            (Ok(description), _) if !description.is_blank() => {
-                view.begun.title = description.title;
-                State::Ready
+        let checked = if is_in_parts(view) {
+            let is_good = end == End::Finished && view.draft.problems.is_empty();
+            is_good.then_some(()).ok_or_else(|| view.draft.failure())
+        } else {
+            match check(&answer.text) {
+                Ok(description) if !description.is_blank() => {
+                    view.draft.title = description.title;
+                    Ok(())
+                }
+                Ok(_) => Err("The model ended before the view had content.".into()),
+                Err(refused) => Err(refused.user.into()),
             }
-            (Ok(_), End::Finished) => State::Failed("The model ended before the view had content."),
-            (Err(refused), End::Finished) => State::Failed(refused.user),
-            (_, End::Stopped) => State::Failed("Stopped before the view was complete."),
-            (_, End::Interrupted) => State::Failed("Interrupted before the view was complete."),
-            (_, End::TooLong) => State::Failed("The view became too long."),
-            (_, End::Full) => State::Failed("This chat has no room for the view. Start a new one."),
         };
+        let reason = match (checked, end) {
+            (Ok(()), _) => None,
+            (Err(reason), End::Finished) => Some(reason),
+            (_, End::Unable) => Some(view.draft.failure()),
+            (_, End::Stopped) => Some("Stopped before the view was complete.".into()),
+            (_, End::Interrupted) => Some("Interrupted before the view was complete.".into()),
+            (_, End::TooLong) => Some("The view became too long.".into()),
+            (_, End::Full) => Some("This chat has no room for the view. Start a new one.".into()),
+        };
+        view.state = reason.map_or(State::Ready, State::Failed);
         // The next version takes its place.
         let old = view.of.filter(|_| view.state == State::Ready);
         let old = old.and_then(|of| self.messages.get_mut(of)?.view.as_mut());
@@ -338,7 +426,9 @@ impl App {
 
     /// A finished view stays, everything else makes room for the answer.
     pub(crate) fn answer_instead(&mut self) {
-        let last = self.last_view().map(|(index, _, view)| (index, view.state));
+        let last = self
+            .last_view()
+            .map(|(index, _, view)| (index, view.state.clone()));
         let Some((index, state)) = last.filter(|&(index, _)| self.can_answer_instead(index)) else {
             return;
         };

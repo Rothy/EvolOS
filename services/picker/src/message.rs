@@ -5,8 +5,8 @@ use evolos_protocol::{End, RemoteModel};
 use evolos_views::{Choice, offers::OPEN};
 
 /// Older messages are forgotten.
-const LONGEST_CONVERSATION: usize = 64 << 10;
-const MOST_MESSAGES: usize = 120;
+const LONGEST_CONVERSATION: usize = 128 << 10;
+const MOST_MESSAGES: usize = 80;
 
 pub struct Message {
     pub user: bool,
@@ -23,7 +23,10 @@ impl Message {
         let Some(summary) = &mut self.summary else {
             return;
         };
-        if let Some(Choice { view, .. }) = Choice::read(&self.text) {
+        if is_in_parts(&self.text) {
+            let title = evolos_parts::begun(&self.text).title.unwrap_or_default();
+            *summary = format!("I built the view \"{title}\".");
+        } else if let Some(Choice { view, .. }) = Choice::read(&self.text) {
             *summary = view.map_or(
                 "There is no ready-made view for this.".into(),
                 |id| match &*id {
@@ -56,4 +59,9 @@ pub fn shorten(messages: &mut Vec<Message>) -> usize {
     }
     messages.drain(..forgotten);
     forgotten
+}
+
+/// Otherwise the description of a view is one JSON object.
+pub fn is_in_parts(description: &str) -> bool {
+    description.starts_with("=== ")
 }

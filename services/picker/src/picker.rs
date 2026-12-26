@@ -2,12 +2,14 @@
 
 mod views;
 
+use views::Draft;
+
 use crate::{
     http,
     lookup::Lookups,
-    message::{Message, shorten},
+    message::{Message, is_in_parts, shorten},
     openai,
-    question::{Attempt, question},
+    question::{Attempt, LONGEST_CONTEXT, Question},
 };
 use alloc::{
     collections::VecDeque,
@@ -17,17 +19,19 @@ use alloc::{
 };
 use core::{mem, net::SocketAddrV4, time::Duration};
 use evolos_protocol::{
-    CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, MAX_CHOSEN, MAX_POST,
-    MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, PostEvent, RemoteModel, Server,
-    Speed, parts,
+    CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, Format, MAX_CHOSEN,
+    MAX_POST, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, PostEvent,
+    RemoteModel, Server, Speed, parts,
 };
-use evolos_views::Offers;
+use evolos_views::{Offers, about_open_view};
 
 const LONGEST_QUESTION: usize = 64 << 10;
 /// Models sometimes repeat themselves without end.
 pub const LONGEST_ANSWER: usize = 32 << 10;
 /// The same for the description of a view.
 pub const LONGEST_VIEW: usize = 16 << 10;
+/// The same in parts. The checker allows less, but a model can correct that.
+pub const LONGEST_PARTS: usize = 96 << 10;
 /// Billions of parameters up to which a model chooses among ready-made views
 /// instead of building one.
 const SMALL: f32 = 14.0;
@@ -38,7 +42,7 @@ const LONGEST_RECAP_MESSAGE: usize = 1000;
 const CONNECT_LIMIT: Duration = Duration::from_secs(5);
 /// A large model has to be loaded first, from a slow disk if need be.
 pub const FIRST_WORD_LIMIT: Duration = Duration::from_secs(300);
-const NEXT_WORD_LIMIT: Duration = Duration::from_secs(60);
+pub const NEXT_WORD_LIMIT: Duration = Duration::from_secs(120);
 /// For models that think before they answer.
 const THINKING_LIMIT: Duration = Duration::from_secs(600);
 /// How long a model that failed is left out.
@@ -88,6 +92,8 @@ struct Pause {
 /// A question that waits for its answer.
 struct Turn {
     facts: String,
+    /// The view that the wish changes, or nothing.
+    open: String,
     is_view: bool,
     in_words: bool,
     /// The ready-made views for this wish.
@@ -96,6 +102,7 @@ struct Turn {
     others: VecDeque<RemoteModel>,
     /// The model on this PC answers if there is none.
     remote: Option<Remote>,
+    draft: Option<Draft>,
 }
 
 impl Turn {
@@ -118,8 +125,10 @@ struct Remote {
     began: Option<Duration>,
     pieces: u32,
     attempt: Option<Attempt>,
-    /// The chat only gets it if it is valid.
+    /// The description so far. If it is one JSON object, the chat only gets it
+    /// if it is valid.
     view: String,
+    has_thought: bool,
 }
 
 /// The size of a model, if its name says it, as in "gemma3:4b".
@@ -160,10 +169,15 @@ pub struct Picker {
     pauses: Vec<Pause>,
     incoming: String,
     facts: String,
+    open: String,
     form: String,
     wants_view: bool,
     wants_words: bool,
     turn: Option<Turn>,
+    /// The last turn if its answer is a view in parts, as long as the chat may
+    /// find a mistake in it.
+    tried: Option<Turn>,
+    repair: String,
     lookups: Lookups,
     ids: u32,
     told_by: Option<RemoteModel>,
@@ -191,10 +205,13 @@ impl Default for Picker {
             pauses: Vec::new(),
             incoming: String::new(),
             facts: String::new(),
+            open: String::new(),
             form: String::new(),
             wants_view: false,
             wants_words: false,
             turn: None,
+            tried: None,
+            repair: String::new(),
             lookups: Lookups::default(),
             ids: 0,
             told_by: None,
@@ -333,15 +350,24 @@ impl Picker {
     fn chat_lost(&mut self) {
         self.give_up();
         self.lookups.stop(&mut self.outputs);
-        self.incoming.clear();
-        self.facts.clear();
-        self.form.clear();
-        self.wants_view = false;
-        self.wants_words = false;
+        self.forget_wish();
         self.chosen.clear();
         self.has_chat = false;
         self.told_by = None;
         self.told_status = None;
+    }
+
+    /// What the chat said before its question, and what is wrong with the last
+    /// view.
+    fn forget_wish(&mut self) {
+        self.incoming.clear();
+        self.facts.clear();
+        self.open.clear();
+        self.form.clear();
+        self.wants_view = false;
+        self.wants_words = false;
+        self.tried = None;
+        self.repair.clear();
     }
 
     fn tell_history(&mut self) {
@@ -392,6 +418,17 @@ impl Picker {
                     self.facts.push_str(&text);
                 }
             }
+            ModelRequest::Open { chat, text } => {
+                let fits = self.open.len() + text.len() <= LONGEST_PARTS;
+                if chat == self.chat && self.turn.is_none() && fits {
+                    self.open.push_str(&text);
+                }
+            }
+            ModelRequest::Repair { chat, text, last } => {
+                if chat == self.chat && self.turn.is_none() {
+                    self.repair(&text, last);
+                }
+            }
             ModelRequest::Form { chat, text } => {
                 let fits = self.form.len() + text.len() <= LONGEST_QUESTION;
                 if chat == self.chat && self.turn.is_none() && fits {
@@ -406,11 +443,7 @@ impl Picker {
             },
             ModelRequest::NewChat { chat } => {
                 self.give_up();
-                self.incoming.clear();
-                self.facts.clear();
-                self.form.clear();
-                self.wants_view = false;
-                self.wants_words = false;
+                self.forget_wish();
                 self.messages.clear();
                 self.is_fresh = false;
                 self.chat = chat;
@@ -457,13 +490,17 @@ impl Picker {
                 summary,
             });
         }
+        self.tried = None;
+        self.repair.clear();
         self.turn = Some(Turn {
             facts: mem::take(&mut self.facts),
+            open: mem::take(&mut self.open),
             is_view,
             in_words: mem::take(&mut self.wants_words),
             offers: Offers::read(&mem::take(&mut self.form)).filter(|_| is_view),
             others: self.chosen.iter().cloned().collect(),
             remote: None,
+            draft: None,
         });
         self.ask_next();
     }
@@ -474,6 +511,7 @@ impl Picker {
                 return;
             };
             turn.remote = None;
+            turn.draft = None;
             match turn.others.pop_front() {
                 Some(model) if self.is_usable(&model) => break Some(model),
                 Some(_) => {}
@@ -484,21 +522,32 @@ impl Picker {
             answer.by.clone_from(&next);
         }
         self.tell_by(next.clone());
-        if self.has_nothing_ready(next.as_ref()) {
-            self.write(evolos_views::NOTHING);
-            return self.finish(End::Finished, Speed::default());
-        }
+        let Some(turn) = &self.turn else {
+            return;
+        };
+        let (is_view, is_in_parts) = (turn.is_view, is_in_parts(&turn.open));
         match next {
-            Some(model) => {
-                let is_view = self.turn.as_ref().is_some_and(|turn| turn.is_view);
-                let attempt = is_view.then_some(Attempt {
-                    has_schema: true,
-                    refused: None,
-                });
-                self.ask_remote(model, attempt);
+            Some(model) if is_view => {
+                self.begin(Format::Parts);
+                self.ask_remote(model, Some(Attempt::Parts { repair: None }));
             }
-            None => self.ask_local(),
+            Some(model) => self.ask_remote(model, None),
+            None if is_view && is_in_parts => self.finish(End::Unable, Speed::default()),
+            None => {
+                if is_view {
+                    self.begin(Format::Json);
+                }
+                if self.has_nothing_ready(None) {
+                    return self.answer_with_nothing();
+                }
+                self.ask_local();
+            }
         }
+    }
+
+    fn answer_with_nothing(&mut self) {
+        self.write(evolos_views::NOTHING);
+        self.finish(End::Finished, Speed::default());
     }
 
     /// Whether this model would have to choose, but there is nothing to choose
@@ -519,10 +568,22 @@ impl Picker {
         let Some(turn) = &mut self.turn else {
             return;
         };
+        let is_in_parts = attempt.as_ref().is_some_and(Attempt::is_in_parts);
         let offers = turn.offers_for(&model.name, false);
-        // The offers say all that a choice needs.
-        let facts = offers.map_or(&*turn.facts, |_| "");
-        let json = question(&model.name, facts, &self.messages, attempt.as_ref(), offers);
+        let offers = offers.filter(|_| !is_in_parts);
+        let question = Question {
+            model: &model.name,
+            // The offers say all that a choice needs.
+            facts: offers.map_or(&*turn.facts, |_| ""),
+            open: &turn.open,
+            messages: &self.messages,
+            attempt: attempt.as_ref(),
+            offers,
+        };
+        let mut json = question.write(LONGEST_CONTEXT);
+        if json.len() > MAX_POST {
+            json = question.write(0);
+        }
         self.ids += 1;
         let id = self.ids;
         let (question, limit) = match model.server {
@@ -562,6 +623,7 @@ impl Picker {
             pieces: 0,
             attempt,
             view: String::new(),
+            has_thought: false,
         });
     }
 
@@ -578,7 +640,8 @@ impl Picker {
         let form = turn.offers_for(&name, true).map(Offers::write);
         let facts = match form {
             Some(_) => String::new(),
-            None => missed + &mem::take(&mut turn.facts),
+            None if turn.open.is_empty() => missed + &turn.facts,
+            None => missed + &turn.facts + &about_open_view(&turn.open),
         };
         let chat = self.chat;
         if is_view {
@@ -651,7 +714,8 @@ impl Picker {
     }
 
     fn finish(&mut self, end: End, speed: Speed) {
-        self.turn = None;
+        let turn = self.turn.take();
+        self.tried = turn.filter(|turn| end == End::Finished && turn.draft.is_some());
         if let Some(answer) = self.messages.last_mut() {
             answer.end = end;
             answer.summarize();
@@ -752,7 +816,7 @@ impl Picker {
                     self.finish(end, speed);
                 }
             }
-            ModelEvent::By(_) => {}
+            ModelEvent::By(_) | ModelEvent::Begins { .. } | ModelEvent::Thinking { .. } => {}
         }
     }
 
@@ -963,15 +1027,18 @@ impl Picker {
                     remote.began.get_or_insert(now);
                     remote.pieces += 1;
                     if remote.attempt.is_some() {
-                        remote.view.push_str(&text);
-                        if remote.view.len() > LONGEST_VIEW {
-                            self.pass_on();
-                        }
-                        return;
+                        return self.add_to_view(&text);
                     }
                 }
                 if !self.write(&text) {
                     self.finish_remote(End::TooLong);
+                }
+            }
+            openai::Piece::Thinking => {
+                if let Some(remote) = self.remote_mut()
+                    && !mem::replace(&mut remote.has_thought, true)
+                {
+                    self.tell(ModelEvent::Thinking { chat: self.chat });
                 }
             }
             openai::Piece::End(is_cut) => {
@@ -996,15 +1063,17 @@ impl Picker {
         let room = LONGEST_ANSWER.saturating_sub(answer.text.len());
         let fitting = &text[..text.floor_char_boundary(room)];
         answer.text.push_str(fitting);
-        if !fitting.is_empty() {
-            for part in parts(fitting) {
-                self.tell(ModelEvent::Text {
-                    chat: self.chat,
-                    text: part.to_string(),
-                });
-            }
-        }
+        self.tell_text(fitting);
         fitting.len() == text.len()
+    }
+
+    fn tell_text(&mut self, text: &str) {
+        for part in parts(text).filter(|part| !part.is_empty()) {
+            self.tell(ModelEvent::Text {
+                chat: self.chat,
+                text: part.to_string(),
+            });
+        }
     }
 
     fn finish_remote(&mut self, end: End) {
@@ -1029,12 +1098,16 @@ impl Picker {
         let has_begun = remote.began.is_some();
         if only_this_model
             && !has_begun
-            && let Some(attempt) = remote.attempt.take_if(|attempt| attempt.has_schema)
+            && let Some(Attempt::Json {
+                has_schema: true,
+                refused,
+            }) = &mut remote.attempt
         {
             // Maybe the server only does not know schemas.
-            return self.ask_again(Attempt {
+            let refused = refused.take();
+            return self.ask_again(Attempt::Json {
                 has_schema: false,
-                ..attempt
+                refused,
             });
         }
         let has_told = has_begun && remote.attempt.is_none();

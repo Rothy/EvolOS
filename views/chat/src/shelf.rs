@@ -198,7 +198,7 @@ mod tests {
         let (offers, others) = asked(&mut app);
         let offers = offers.unwrap();
         assert!(offers.is_open && offers.question().contains("now 90"));
-        assert!(matches!(others[1], ModelRequest::Facts { .. }));
+        assert!(matches!(others[1], ModelRequest::Open { .. }));
         let more = r#"{"view":"open","values":{"bill":null,"percent":null,"people":5}}"#;
         answer(&mut app, more);
         assert_eq!(app.view, View::Made(3));

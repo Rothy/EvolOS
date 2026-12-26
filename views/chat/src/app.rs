@@ -299,7 +299,11 @@ impl App {
 
     /// Until something changes by itself.
     pub fn rest(&self) -> Option<Duration> {
-        let rests = [self.setup.clock.rest(), self.rest_of_views()];
+        let rests = [
+            self.setup.clock.rest(),
+            self.rest_of_views(),
+            self.rest_of_building(),
+        ];
         rests.into_iter().flatten().min()
     }
 

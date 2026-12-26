@@ -5,6 +5,7 @@ use evolos_elements::{
     flow::{At, Flow},
     scene::{Button, Look},
 };
+use evolos_protocol::Format;
 
 use super::{Built, Offer, State};
 use crate::{
@@ -23,14 +24,37 @@ pub(crate) struct Card {
 }
 
 impl App {
-    pub(super) fn progress(&self, message: &Message, view: &Built) -> String {
-        match view.begun.parts {
-            _ if message.text.is_empty() => waiting(&self.model, self.setup.models.writer.as_ref()),
-            0 if is_choice(&message.text) => "Filling in a ready-made view".into(),
-            0 => "Planning how it works".into(),
-            1 => "1 part so far".into(),
-            parts => format!("{parts} parts so far"),
+    /// What the model does right now. `object` follows the word for it.
+    pub(super) fn progress(&self, message: &Message, view: &Built, object: &str) -> String {
+        /// Before that, nobody wonders how long it takes.
+        const LEAST_SECONDS: u64 = 5;
+        let is_repair = view.draft.format == Format::Repair;
+        let doing = if is_repair { "Correcting" } else { "Building" };
+        let so_far = view.draft.so_far();
+        let state = if view.draft.is_thinking && message.text.is_empty() {
+            "Thinking".into()
+        } else if !so_far.is_empty() {
+            so_far
+        } else if is_repair {
+            String::new()
+        } else if message.text.is_empty() {
+            waiting(&self.model, self.setup.models.writer.as_ref())
+        } else if is_choice(&message.text) {
+            "Filling in a ready-made view".into()
+        } else {
+            "Planning how it works".into()
+        };
+        let seconds = self.now.saturating_sub(view.since).as_secs();
+        let time = match seconds {
+            0..LEAST_SECONDS => String::new(),
+            LEAST_SECONDS..60 => format!("{seconds} seconds"),
+            _ => format!("{}:{:02} minutes", seconds / 60, seconds % 60),
+        };
+        let mut text = format!("{doing}{object}.");
+        for part in [state, time].iter().filter(|part| !part.is_empty()) {
+            text += &format!(" {part}.");
         }
+        text
     }
 
     /// What the user can do if nothing fits.
@@ -56,13 +80,13 @@ impl App {
         let title = |instead| view.title(instead);
         let instead = (Action::AnswerInstead, "Answer instead");
         let instead = self.can_answer_instead(index).then_some(instead);
-        Some(match view.state {
+        Some(match &view.state {
             State::Building => Card {
                 title: title("A new view"),
                 note: if view.answers_instead {
                     "Stopping. The answer comes next.".into()
                 } else {
-                    format!("Building. {}.", self.progress(message, view))
+                    self.progress(message, view, "")
                 },
                 buttons: instead.into_iter().collect(),
             },
@@ -104,7 +128,7 @@ impl App {
                 let again = can_try.then_some((Action::TryAgain, "Try again"));
                 Card {
                     title: title("No view yet"),
-                    note: reason.into(),
+                    note: reason.clone(),
                     buttons: again.into_iter().chain(instead).collect(),
                 }
             }

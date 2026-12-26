@@ -287,10 +287,11 @@ fn a_change_leaves_the_old_view_until_the_new_one_is_ready() {
         (&effects[0], &effects[2..]),
         (&view(0), &[say(0, "more")][..])
     );
-    let Effect::Model(ModelRequest::Facts { text: facts, .. }) = &effects[1] else {
-        panic!("{effects:?}");
+    let open = ModelRequest::Open {
+        chat: 0,
+        text: VIEW.into(),
     };
-    assert!(facts.contains(VIEW));
+    assert_eq!(effects[1], Effect::Model(open));
     app.model(text(0, "{\"title\": \"Oth"));
     assert!(shows(&mut app, "Building the new view."));
     press(&mut app, keys::ESCAPE);

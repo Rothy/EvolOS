@@ -15,12 +15,13 @@ use evolos_elements::{
     scene::{Button, Drawn, Look},
     style::{AMBER, BESIDE, BODY, BUTTON, GROUND, LINE, MARGIN, MUTED, NEAR, SMALL, TEXT},
 };
-use evolos_made::{Made, Screen};
+use evolos_made::{Live, Made, Screen};
+use evolos_parts::{Checked, Parts};
 use evolos_protocol::{Key, keys};
 use evolos_setup::keyboard;
 use evolos_views::check;
 
-use super::{Offer, State};
+use super::{Offer, State, draft::is_in_parts};
 use crate::{
     app::{Action, App, View},
     view::{COLUMN, HEADER, Scene},
@@ -33,9 +34,27 @@ const MAX_LETTERS: usize = 2000;
 const NARROW: i32 = 640;
 const SECOND: u64 = 1000;
 
+/// What a description becomes if nothing is wrong with it.
+enum Ready {
+    Json(evolos_views::Description),
+    Parts(Checked),
+}
+
+impl Ready {
+    fn read(text: &str) -> Option<Ready> {
+        if is_in_parts(text) {
+            let view = evolos_parts::check(&Parts::read(text).ok()?).ok()?;
+            Some(Ready::Parts(view))
+        } else {
+            check(text).ok().map(Ready::Json)
+        }
+    }
+}
+
 /// A view with its values.
 pub(crate) struct Open {
     pub(super) message: usize,
+    is_in_parts: bool,
     pub screen: Screen,
     /// What should change in it.
     pub(super) change: Editor,
@@ -47,20 +66,43 @@ impl App {
         let open = if let Some(old) = old {
             self.open.remove(old)
         } else {
+            let (now, seed) = (self.seconds(), self.seed());
             let Some(answer) = self.messages.get_mut(message) else {
                 return;
             };
-            let (Ok(description), Some(view)) = (check(&answer.text), &mut answer.view) else {
+            let (Some(ready), Some(view)) = (Ready::read(&answer.text), &mut answer.view) else {
                 return;
             };
-            view.was_open = true;
-            if self.open.len() == MOST_OPEN {
-                self.open.remove(0);
-            }
-            Open {
-                message,
-                screen: Screen::new(Made::new(description, self.seconds(), self.seed())),
-                change: Editor::line(MAX_LETTERS),
+            let is_first = !core::mem::replace(&mut view.was_open, true);
+            // The next version goes on where the one before was.
+            let before = view.of.filter(|_| is_first);
+            let before = before.and_then(|of| {
+                let mut open = self.open.iter();
+                open.position(|open| open.message == of && open.is_in_parts)
+            });
+            match (ready, before) {
+                (Ready::Parts(ready), Some(before)) => {
+                    let mut open = self.open.remove(before);
+                    open.screen.change(ready);
+                    open.message = message;
+                    open
+                }
+                (ready, _) => {
+                    if self.open.len() == MOST_OPEN {
+                        self.open.remove(0);
+                    }
+                    let is_in_parts = matches!(ready, Ready::Parts(_));
+                    let screen = match ready {
+                        Ready::Json(view) => Screen::new(Made::new(view, now, seed)),
+                        Ready::Parts(view) => Screen::parts(Live::new(view, now, seed)),
+                    };
+                    Open {
+                        message,
+                        is_in_parts,
+                        screen,
+                        change: Editor::line(MAX_LETTERS),
+                    }
+                }
             }
         };
         self.open.push(open);
@@ -305,10 +347,10 @@ impl App {
             .last_view()
             .filter(|(.., view)| view.of == Some(message));
         let (status, is_warning) = self.status();
-        match last.map(|(index, answer, view)| (index, answer, view, view.state)) {
+        match last.map(|(index, answer, view)| (index, answer, view, &view.state)) {
             Some((_, answer, view, State::Building)) => {
-                let progress = self.progress(answer, view);
-                Some((format!("Building the new view. {progress}."), MUTED, None))
+                let progress = self.progress(answer, view, " the new view");
+                Some((progress, MUTED, None))
             }
             Some((index, _, view, State::Missing)) => {
                 let can_build = self.can_build_anyway(index);
@@ -318,7 +360,7 @@ impl App {
             Some((_, answer, _, State::Failed(reason))) => {
                 let can_try = self.can_try_again(answer);
                 let button = can_try.then_some((Action::TryAgain, "Try again"));
-                Some((reason.into(), AMBER, button))
+                Some((reason.clone(), AMBER, button))
             }
             _ if is_warning => Some((status, AMBER, None)),
             Some((index, .., State::Ready)) => {

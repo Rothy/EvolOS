@@ -511,6 +511,7 @@ dependencies = [
  "evolos-elements",
  "evolos-handbook",
  "evolos-made",
+ "evolos-parts",
  "evolos-protocol",
  "evolos-setup",
  "evolos-views",
@@ -687,6 +688,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-actions",
  "evolos-cell",
+ "evolos-parts",
  "evolos-protocol",
  "evolos-views",
  "serde",

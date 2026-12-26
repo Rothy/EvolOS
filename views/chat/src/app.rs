@@ -212,6 +212,8 @@ pub struct App {
     pub(crate) question: Option<Question>,
     /// What the last command did, and whether it is a warning.
     pub(crate) hint: Option<(String, bool)>,
+    /// The user sent the text in the field before the model was ready.
+    sends_when_ready: bool,
     /// `None` is the text field.
     pub(crate) focus: Option<Action>,
     pub(crate) hover: Option<Action>,
@@ -264,6 +266,7 @@ impl App {
             shown: None,
             question: None,
             hint: None,
+            sends_when_ready: false,
             focus: None,
             hover: None,
             pressed: None,
@@ -322,8 +325,6 @@ impl App {
             let name = &cell.name;
             let text = "Open the cells at the top left to start it.";
             (format!("The {name} cell has failed. {text}"), true)
-        } else if let Some(text) = self.replacement().filter(|_| !self.messages.is_empty()) {
-            (text, true)
         } else if let Model::Unavailable(reason) = &self.model {
             (format!("There is no model: {reason}."), true)
         } else if self.is_full() {
@@ -363,15 +364,6 @@ impl App {
         }
     }
 
-    /// What to say if the model was refused and another one takes over.
-    pub(crate) fn replacement(&self) -> Option<String> {
-        let is_refused = matches!(self.model, Model::Unavailable(_));
-        let (refused, next) = self.setup.successor().filter(|_| is_refused)?;
-        Some(format!(
-            "{refused} does not run on this PC, so {next} answers after a restart."
-        ))
-    }
-
     pub fn fetcher_connected(&mut self) {
         self.setup.fetcher_connected();
         self.shelf.fetcher_connected();
@@ -398,13 +390,6 @@ impl App {
 
     pub fn library(&mut self, event: LibraryEvent) {
         self.setup.library(event);
-        self.replace_refused();
-    }
-
-    fn replace_refused(&mut self) {
-        if matches!(self.model, Model::Unavailable(_)) {
-            self.setup.own_model_refused();
-        }
     }
 
     pub fn manager(&mut self, message: FromManager) {

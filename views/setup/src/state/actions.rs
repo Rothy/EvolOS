@@ -323,7 +323,13 @@ mod tests {
         screen.click(Action::Show(2));
         screen.click(Action::Next(2));
         screen.setup.library(state(ModelState::Next));
-        assert!(screen.is_shown(Action::Run(Call::Restart)));
+        assert!(!screen.is_shown(Action::Next(2)), "it starts already");
+        assert!(!screen.is_shown(Action::Run(Call::Restart)));
+        screen.setup.library(LibraryEvent::State {
+            id: "usual".into(),
+            state: ModelState::OnStick,
+        });
+        screen.setup.library(state(ModelState::Running));
         screen.click(Action::Show(1));
         screen.click(Action::Next(1));
         screen.setup.library(state(ModelState::OnStick));

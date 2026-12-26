@@ -13,7 +13,7 @@ use evolos_protocol::{Key, keys};
 use evolos_views::description::Value;
 
 use crate::{
-    ButtonLook, Event, Id, Made, Node, Shown,
+    ButtonLook, Event, Id, Live, Made, Node, Shown,
     draw::{Action, Drawing, choices, limits},
     entries,
     tree::walk,
@@ -57,6 +57,33 @@ impl Screen {
             hits: Vec::new(),
             stops: Vec::new(),
         }
+    }
+
+    /// Opens a view in parts.
+    pub fn parts(_view: Live) -> Self {
+        todo!()
+    }
+
+    /// Replaces a view in parts by a changed one.
+    pub fn change(&mut self, _view: evolos_parts::Checked) {
+        todo!()
+    }
+
+    /// What went wrong in the programs of the view when it was used last. The
+    /// view goes on with the values from before.
+    pub fn problem(&self) -> Option<&evolos_parts::Problem> {
+        todo!()
+    }
+
+    /// Seconds until the view wants to hear of the time again. `Some(0.0)`
+    /// while something moves, then every picture needs a new one.
+    pub fn rest(&self) -> Option<f64> {
+        todo!()
+    }
+
+    /// The values of a view in parts as JSON, for a model that changes it.
+    pub fn values_as_json(&self) -> alloc::string::String {
+        todo!()
     }
 
     pub fn title(&self) -> &str {

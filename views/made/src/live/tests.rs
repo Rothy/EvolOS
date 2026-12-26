@@ -207,3 +207,64 @@ fn columns_also_work_the_other_way_around() {
     ];
     assert_eq!(tables, expected);
 }
+
+#[test]
+fn the_trial_waits_for_an_answer_after_matching_presses() {
+    let view = r##"{"title": "T",
+        "values": {"turn": 0, "from": -1},
+        "every": {"seconds": 0.5, "do": "if (turn === 1) answer()"},
+        "content": [{"board": [80, 80], "content": [
+            {"each": "64", "as": "at", "content": [
+                {"rect": ["10 * (at % 8)", "10 * Math.floor(at / 8)", 10, 10],
+                 "fill": "{at === from ? 'yellow' : 'gray'}", "press": "take(at)"},
+                {"circle": ["10 * (at % 8) + 5", "10 * Math.floor(at / 8) + 5", 2],
+                 "fill": "red", "if": "from >= 0 && at === from - 16", "press": "take(at)"}]}]}]}"##;
+    let processes = "// Chooses a piece, then its place.\nfunction take(at) {\n  \
+        if (at >= 48) { from = at; return; }\n  \
+        if (from >= 0 && at === from - 16) { from = -1; turn = 1; }\n}\n\
+        // Answers.\nfunction answer() {\n  let best = null;\n  turn = best.to;\n}";
+    let problems = Live::trial(&checked(view, processes)).expect_err("the answer fails");
+    assert!(problems[0].text.contains("best"), "{problems:?}");
+}
+
+#[test]
+fn symbols_without_a_picture_are_named() {
+    let view = r#"{"title": "T", "content": [{"text": "🔴 ⭐ ❤️"},
+        {"text": "🧿"}]}"#;
+    let processes = "// 🧿 is fine here.\nfunction name() { return '🧿'; }";
+    let problems = Live::trial(&checked(view, processes)).expect_err("nobody sees it");
+    let places: Vec<_> = problems.iter().map(|one| (&*one.part, one.line)).collect();
+    assert_eq!(places, [("view", Some(2)), ("processes", Some(2))]);
+    assert!(problems[0].text.contains('🧿'));
+}
+
+#[test]
+fn long_words_stay_in_their_card() {
+    let view = |more: &str| {
+        format!(
+            r##"{{"title": "T", "values": {{"task": "Donaudampfschifffahrt with everybody"}},
+                "content": [{{"board": [300, 200], "background": "#000000", "content": [
+                    {{"text": "{{task}}", "at": [10, 20], "size": 20, "color": "#FFFFFF"{more}}}]}}]}}"##
+        )
+    };
+    let bounds = |more: &str| {
+        let mut live = live(&view(more), "");
+        let mut bounds = None;
+        walk(&live.nodes(), &mut |node| {
+            if let Shown::Board(board) = &node.what {
+                bounds = Some(board.pieces[0].bounds);
+            }
+        });
+        bounds.expect("there is a text")
+    };
+    assert!(bounds("").right > 200.0);
+    let (wrapped, cut) = (
+        bounds(r#", "width": 100"#),
+        bounds(r#", "width": 100, "lines": 1"#),
+    );
+    assert!(
+        wrapped.right <= 110.0 && wrapped.bottom > 60.0,
+        "{wrapped:?}"
+    );
+    assert!(cut.right <= 110.0 && cut.bottom <= 30.0, "{cut:?}");
+}

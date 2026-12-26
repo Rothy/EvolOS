@@ -7,43 +7,29 @@
 extern crate alloc;
 
 mod begun;
+mod check;
+mod color;
+pub mod description;
 mod instructions;
+mod json;
 mod list;
 mod parts;
 mod problem;
+mod reader;
 mod share;
+mod things;
+mod view;
 
 pub use begun::{Begun, begun};
+pub use check::{Checked, check};
+pub use color::color;
+use description::Text;
 pub use instructions::{INSTRUCTIONS, about_open, repair};
 pub use list::{Kind, Part, list, together, with_needs};
 pub use parts::Parts;
 pub use problem::Problem;
+pub use reader::ABILITIES;
 pub use share::{Shareable, shareable};
 
 /// All parts of a view together.
 pub const LONGEST: usize = 64 << 10;
-
-/// Parts that work together.
-#[derive(Clone, Debug)]
-pub struct Checked {
-    parts: Parts,
-}
-
-impl Checked {
-    pub fn title(&self) -> &str {
-        todo!()
-    }
-
-    /// The parts as they were checked, with known slips corrected.
-    pub fn parts(&self) -> &Parts {
-        &self.parts
-    }
-}
-
-/// Corrects what models often write wrong, and reads all parts. The problems
-/// are for the model.
-pub fn check(parts: &Parts) -> Result<Checked, alloc::vec::Vec<Problem>> {
-    Ok(Checked {
-        parts: parts.clone(),
-    })
-}

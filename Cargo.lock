@@ -678,6 +678,7 @@ name = "evolos-parts"
 version = "0.1.0"
 dependencies = [
  "evolos-script",
+ "evolos-views",
 ]
 
 [[package]]

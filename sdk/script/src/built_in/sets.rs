@@ -1,6 +1,6 @@
 //! `Set` and `Map`.
 
-use alloc::vec::Vec;
+use alloc::{rc::Rc, vec::Vec};
 
 use super::{Entry, Value, at, calling, lists, native, objects::as_table};
 use crate::{
@@ -9,6 +9,9 @@ use crate::{
     table::Table,
     value::{Callable, Function},
 };
+
+/// The bytes for one more value, also while the table grows.
+const ENTRY: usize = 128;
 
 pub static FUNCTIONS: &[Entry] = &[calling("groupBy", "groupInMap")];
 
@@ -28,34 +31,34 @@ pub static SETS: &[Entry] = &[
     calling("forEach", "forEachIn"),
     native("union", |limits, value, arguments| {
         let mut table = copy(limits, value)?;
-        let other = copy(limits, at(arguments, 0))?;
-        for (key, value) in other.into_entries() {
-            table.set(key, value);
-        }
+        let other = other(at(arguments, 0))?;
+        let count = other.with_table(Table::len);
+        limits.charge(count * 2)?;
+        limits.room(count.saturating_mul(ENTRY))?;
+        other.with_table(|other| {
+            for (key, value) in other.entries() {
+                table.set(key.clone(), value.clone());
+            }
+        });
         Ok(new_set(limits, table))
     }),
     native("intersection", |limits, value, arguments| {
-        let other = copy(limits, at(arguments, 0))?;
-        kept(limits, value, |key| other.get(key).is_some())
+        kept(limits, value, at(arguments, 0), true)
     }),
     native("difference", |limits, value, arguments| {
-        let other = copy(limits, at(arguments, 0))?;
-        kept(limits, value, |key| other.get(key).is_none())
+        kept(limits, value, at(arguments, 0), false)
     }),
     native("isSubsetOf", |limits, value, arguments| {
-        let other = copy(limits, at(arguments, 0))?;
-        let mut mine = copy(limits, value)?.into_entries();
-        Ok(Value::Flag(mine.all(|(key, _)| other.get(&key).is_some())))
+        holds(limits, at(arguments, 0), value)
     }),
     native("isSupersetOf", |limits, value, arguments| {
-        let mine = copy(limits, value)?;
-        let mut other = copy(limits, at(arguments, 0))?.into_entries();
-        Ok(Value::Flag(other.all(|(key, _)| mine.get(&key).is_some())))
+        holds(limits, value, at(arguments, 0))
     }),
 ];
 
 pub static MAPS: &[Entry] = &[
-    native("get", |_, value, arguments| {
+    native("get", |limits, value, arguments| {
+        limits.key(at(arguments, 0))?;
         let found = as_table(value)
             .and_then(|shared| shared.with_table(|table| table.get(at(arguments, 0)).cloned()));
         Ok(found.unwrap_or(Value::Undefined))
@@ -82,10 +85,8 @@ fn put(limits: &mut Limits, value: &Value, key: &Value, item: &Value) -> Result 
     let Some(shared) = as_table(value) else {
         return fail("This is no Set and no Map.");
     };
-    // The table can double.
-    if shared.with_table(Table::len).is_power_of_two() {
-        limits.room(shared.with_table(Table::bytes))?;
-    }
+    limits.key(key)?;
+    limits.grow(shared)?;
     shared.change_table(|table| {
         // Zero has no sign as a key.
         let key = match key {
@@ -97,13 +98,15 @@ fn put(limits: &mut Limits, value: &Value, key: &Value, item: &Value) -> Result 
     Ok(value.clone())
 }
 
-fn has(_: &mut Limits, value: &Value, arguments: &[Value]) -> Result {
+fn has(limits: &mut Limits, value: &Value, arguments: &[Value]) -> Result {
+    limits.key(at(arguments, 0))?;
     let is_there = as_table(value)
         .is_some_and(|shared| shared.with_table(|table| table.get(at(arguments, 0)).is_some()));
     Ok(Value::Flag(is_there))
 }
 
-fn delete(_: &mut Limits, value: &Value, arguments: &[Value]) -> Result {
+fn delete(limits: &mut Limits, value: &Value, arguments: &[Value]) -> Result {
+    limits.key(at(arguments, 0))?;
     let shared = as_table(value);
     let removed =
         shared.and_then(|shared| shared.change_table(|table| table.remove(at(arguments, 0))));
@@ -139,7 +142,7 @@ fn all<T>(
 }
 
 fn pairs(limits: &mut Limits, entries: Vec<(Value, Value)>) -> Result {
-    limits.items(entries.len().saturating_mul(8))?;
+    limits.pairs(entries.len())?;
     let entries = entries.into_iter();
     let entries: Vec<Value> = entries
         .map(|(key, value)| limits.list(alloc::vec![key, value]))
@@ -148,21 +151,44 @@ fn pairs(limits: &mut Limits, entries: Vec<(Value, Value)>) -> Result {
 }
 
 fn copy(limits: &mut Limits, value: &Value) -> Result<Table> {
-    let Some(shared) = as_table(value) else {
-        return fail("This method needs another Set.");
-    };
-    limits.items(shared.with_table(Table::len).saturating_mul(4))?;
+    let shared = other(value)?;
+    limits.charge(shared.with_table(Table::len))?;
+    limits.room(shared.with_table(Table::bytes))?;
     Ok(shared.with_table(Table::clone))
 }
 
-fn kept(limits: &mut Limits, value: &Value, is_kept: impl Fn(&Value) -> bool) -> Result {
-    let mut table = Table::default();
-    for (key, value) in copy(limits, value)?.into_entries() {
-        if is_kept(&key) {
-            table.set(key, value);
-        }
+fn other(value: &Value) -> Result<&Rc<Shared>> {
+    match as_table(value) {
+        Some(shared) => Ok(shared),
+        None => fail("This method needs another Set."),
     }
+}
+
+/// The values of a `Set` that another one has, or has not.
+fn kept(limits: &mut Limits, value: &Value, by: &Value, is_kept: bool) -> Result {
+    let by = other(by)?;
+    let keys = all(limits, value, |key, _| key.clone())?;
+    limits.charge(keys.len() * 4)?;
+    limits.room(keys.len().saturating_mul(ENTRY))?;
+    let mut table = Table::default();
+    by.with_table(|by| {
+        for key in keys {
+            if by.get(&key).is_some() == is_kept {
+                table.set(key.clone(), key);
+            }
+        }
+    });
     Ok(new_set(limits, table))
+}
+
+/// Whether one `Set` has all values of another.
+fn holds(limits: &mut Limits, large: &Value, small: &Value) -> Result {
+    let (large, small) = (other(large)?, other(small)?);
+    limits.charge(small.with_table(Table::len) * 2)?;
+    let has_all = small.with_table(|small| {
+        large.with_table(|large| small.entries().all(|(key, _)| large.get(key).is_some()))
+    });
+    Ok(Value::Flag(has_all))
 }
 
 fn new_set(limits: &Limits, table: Table) -> Value {
@@ -204,7 +230,10 @@ fn given(limits: &mut Limits, value: &Value) -> Result<Vec<Value>> {
         return Ok(Vec::new());
     }
     match lists::listed(limits, value, None)? {
-        Value::List(list) => Ok(list.items()),
+        Value::List(list) => {
+            limits.items(list.len())?;
+            Ok(list.items())
+        }
         _ => Ok(Vec::new()),
     }
 }

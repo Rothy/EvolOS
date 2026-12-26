@@ -57,6 +57,45 @@ const DEPTH: u32 = 30;
 /// The longest text that is made of a value outside of a program.
 const LONGEST: usize = 1 << 20;
 
+/// Bytes that are copied or compared in the time of one step.
+pub const COPIED: usize = 64;
+/// The same for looking at each one, for a hash, and for reading a number.
+pub const SEARCHED: usize = 16;
+pub const HASHED: usize = 8;
+pub const PARSED: usize = 4;
+/// The steps for writing a number.
+pub const NUMBER: usize = 5;
+/// Texts from this length on are not compared twice.
+const LONG: usize = 256;
+
+/// How much a text that is being made may still grow, and how much work that
+/// may be.
+pub struct Left {
+    pub bytes: usize,
+    pub steps: usize,
+}
+
+impl Left {
+    pub fn take(&mut self, bytes: usize, steps: usize) -> bool {
+        let fits = bytes <= self.bytes && steps <= self.steps;
+        self.bytes = self.bytes.saturating_sub(bytes);
+        self.steps = self.steps.saturating_sub(steps);
+        fits
+    }
+
+    pub fn add(&mut self, into: &mut String, text: &str) -> bool {
+        // Never more than what may come, so that growing needs little.
+        if into.capacity() - into.len() < text.len() && text.len() <= self.bytes {
+            into.reserve_exact(into.len().max(64).min(self.bytes).max(text.len()));
+        }
+        let fits = self.take(text.len(), text.len() / COPIED);
+        if fits {
+            into.push_str(text);
+        }
+        fits
+    }
+}
+
 struct Letters {
     heap: Option<Rc<Heap>>,
     /// 0 until somebody asks.
@@ -119,6 +158,22 @@ impl Text {
         end.map_or(rest, |(end, _)| &rest[..end])
     }
 
+    /// The steps for reading so much of both that it is known whether they are
+    /// equal.
+    pub(crate) fn work_to_compare(&self, other: &Text) -> usize {
+        let len = self.as_str().len();
+        if len != other.as_str().len() || Rc::ptr_eq(&self.0, &other.0) {
+            return 0;
+        }
+        len / COPIED
+    }
+
+    /// The steps for looking for this name in a table.
+    pub(crate) fn work_as_key(&self) -> usize {
+        let is_known = self.0.hash.get() != 0;
+        self.as_str().len() / if is_known { COPIED } else { HASHED }
+    }
+
     pub(crate) fn hash(&self) -> u32 {
         if self.0.hash.get() == 0 {
             let hash = self.as_str().bytes().fold(0x811C_9DC5_u32, |hash, byte| {
@@ -132,7 +187,9 @@ impl Text {
 
 impl PartialEq for Text {
     fn eq(&self, other: &Self) -> bool {
-        Rc::ptr_eq(&self.0, &other.0) || self.as_str() == other.as_str()
+        let (left, right) = (self.0.hash.get(), other.0.hash.get());
+        let differs = left != right && left != 0 && right != 0;
+        Rc::ptr_eq(&self.0, &other.0) || !differs && self.as_str() == other.as_str()
     }
 }
 
@@ -264,32 +321,35 @@ impl Value {
     /// `String(value)`
     pub fn text(&self) -> String {
         let mut text = String::new();
-        self.write(&mut text, LONGEST);
+        let mut left = Left {
+            bytes: LONGEST,
+            steps: LONGEST,
+        };
+        self.write(&mut text, &mut left);
         text
     }
 
-    /// Adds the value as text. False if the text would become longer than
-    /// `most`.
-    pub(crate) fn write(&self, into: &mut String, most: usize) -> bool {
-        let mut room = most;
-        self.write_nested(into, &mut room, DEPTH)
+    /// Adds the value as text. False if that is more than what is left.
+    pub(crate) fn write(&self, into: &mut String, left: &mut Left) -> bool {
+        self.write_nested(into, left, DEPTH)
     }
 
-    fn write_nested(&self, into: &mut String, room: &mut usize, depth: u32) -> bool {
-        let before = into.len();
+    fn write_nested(&self, into: &mut String, left: &mut Left, depth: u32) -> bool {
         match self {
-            Value::Undefined => into.push_str("undefined"),
-            Value::Null => into.push_str("null"),
-            Value::Flag(true) => into.push_str("true"),
-            Value::Flag(false) => into.push_str("false"),
-            Value::Number(number) => number::write(*number, into),
-            Value::Text(text) => {
-                if text.as_str().len() > *room {
+            Value::Undefined => left.add(into, "undefined"),
+            Value::Null => left.add(into, "null"),
+            Value::Flag(true) => left.add(into, "true"),
+            Value::Flag(false) => left.add(into, "false"),
+            Value::Number(number) => {
+                let before = into.len();
+                number::write(*number, into);
+                left.take(into.len() - before, NUMBER)
+            }
+            Value::Text(text) => left.add(into, text.as_str()),
+            Value::Object(object) => {
+                if !left.take(0, 4) {
                     return false;
                 }
-                into.push_str(text.as_str());
-            }
-            Value::Object(object) => {
                 // A thrown error says what happened.
                 let message = object
                     .0
@@ -299,41 +359,26 @@ impl Value {
                     });
                 match (message, object.get("name")) {
                     (Some(message), Some(Value::Text(name))) => {
-                        into.push_str(name.as_str());
-                        into.push_str(": ");
-                        into.push_str(message.as_str());
+                        left.add(into, name.as_str())
+                            && left.add(into, ": ")
+                            && left.add(into, message.as_str())
                     }
-                    _ => into.push_str("[object Object]"),
+                    _ => left.add(into, "[object Object]"),
                 }
             }
-            Value::Function(Function(Callable::Set(_))) => into.push_str("[object Set]"),
-            Value::Function(Function(Callable::Map(_))) => into.push_str("[object Map]"),
-            Value::Function(_) => into.push_str("function"),
-            Value::List(list) => {
-                if depth == 0 {
-                    return true;
-                }
-                return list.0.with_list(|items| {
-                    for (index, item) in items.iter().enumerate() {
-                        if *room == 0 {
-                            return false;
-                        }
-                        *room -= 1;
-                        if index > 0 {
-                            into.push(',');
-                        }
-                        if !item.is_nothing() && !item.write_nested(into, room, depth - 1) {
-                            return false;
-                        }
-                    }
-                    true
-                });
-            }
+            Value::Function(Function(Callable::Set(_))) => left.add(into, "[object Set]"),
+            Value::Function(Function(Callable::Map(_))) => left.add(into, "[object Map]"),
+            Value::Function(_) => left.add(into, "function"),
+            Value::List(_) if depth == 0 => true,
+            Value::List(list) => list.0.with_list(|items| {
+                items.iter().enumerate().all(|(index, item)| {
+                    // An empty list costs something as well.
+                    left.take(0, 1)
+                        && (index == 0 || left.add(into, ","))
+                        && (item.is_nothing() || item.write_nested(into, left, depth - 1))
+                })
+            }),
         }
-        let added = into.len() - before;
-        let fits = added <= *room;
-        *room = room.saturating_sub(added);
-        fits
     }
 
     /// `Number(value)`
@@ -376,19 +421,6 @@ impl Value {
                 Value::Function(Function(Callable::Ability(b))),
             ) => a == b,
             _ => self.address() != 0 && self.address() == other.address(),
-        }
-    }
-
-    /// `==`
-    pub(crate) fn loosely_same(&self, other: &Value) -> bool {
-        let (left, right) = (self.shared().is_some(), other.shared().is_some());
-        match (self, other) {
-            _ if self.is_nothing() || other.is_nothing() => self.is_nothing() && other.is_nothing(),
-            (Value::Text(_), Value::Text(_)) => self.same(other),
-            _ if left && right => self.same(other),
-            (Value::Text(text), _) if right => text.as_str() == other.text(),
-            (_, Value::Text(text)) if left => text.as_str() == self.text(),
-            _ => self.number() == other.number(),
         }
     }
 
@@ -444,12 +476,13 @@ impl Value {
                         && left
                             .iter()
                             .zip(right)
-                            .all(|(a, b)| later(a, b, &mut waiting))
+                            .all(|(a, b)| later(a, b, &mut waiting, &mut known))
                 }
                 (Body::Table(left), Body::Table(right)) => {
                     left.len() == right.len()
                         && left.entries().zip(right.entries()).all(|(a, b)| {
-                            later(a.0, b.0, &mut waiting) && later(a.1, b.1, &mut waiting)
+                            later(a.0, b.0, &mut waiting, &mut known)
+                                && later(a.1, b.1, &mut waiting, &mut known)
                         })
                 }
                 _ => false,
@@ -480,7 +513,19 @@ impl Value {
 }
 
 /// Compares what is simple at once and keeps the rest for later.
-fn later(a: &Value, b: &Value, waiting: &mut Vec<(Value, Value)>) -> bool {
+fn later(
+    a: &Value,
+    b: &Value,
+    waiting: &mut Vec<(Value, Value)>,
+    known: &mut BTreeSet<(usize, usize)>,
+) -> bool {
+    if let (Value::Text(a), Value::Text(b)) = (a, b)
+        && a.as_str().len() >= LONG
+        && a.work_to_compare(b) > 0
+    {
+        let places = (Rc::as_ptr(&a.0).addr(), Rc::as_ptr(&b.0).addr());
+        return !known.insert(places) || a == b;
+    }
     if a.shared().is_some() && b.shared().is_some() {
         waiting.push((a.clone(), b.clone()));
         return true;

@@ -18,6 +18,9 @@ const MOST_FRAMES: usize = 10_000;
 /// How many values they may hold together.
 const MOST_VALUES: usize = 200_000;
 
+/// How many are looked at to say where a mistake is.
+const MOST_LOOKED_AT: usize = 100;
+
 pub struct Frame {
     pub module: Rc<Module>,
     /// Not there for lines outside of functions.
@@ -69,6 +72,7 @@ impl Machine {
         if self.frames.len() >= MOST_FRAMES || end > MOST_VALUES {
             return Err(TOO_DEEP);
         }
+        self.limits.charge(code.slots as usize / 16)?;
         self.stack.resize(end, Value::Undefined);
         if module.machine.get() != self.id {
             self.link(&module);
@@ -234,7 +238,7 @@ impl Machine {
         let arguments = &self.stack[floor + 1..];
         let result = self.host.call(ability, function, arguments);
         let result = result.map_err(Stop::Fail)?;
-        let result = adopt(&self.limits, &result).ok_or(TOO_LARGE)?;
+        let result = adopt(&mut self.limits, &result)?;
         self.stack.truncate(floor);
         self.stack.push(result);
         Ok(())
@@ -258,7 +262,8 @@ impl Machine {
     /// The function and the line that run right now, for the author. Leaves
     /// out the prelude.
     pub(super) fn here(&self) -> (String, u32) {
-        let mut frames = self.frames.iter().rev();
+        // A program may catch many mistakes while thousands wait.
+        let mut frames = self.frames.iter().rev().take(MOST_LOOKED_AT);
         let Some(frame) = frames.find(|frame| !frame.module.is_hidden) else {
             return (String::new(), 1);
         };

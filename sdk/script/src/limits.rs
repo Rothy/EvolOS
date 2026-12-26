@@ -5,7 +5,7 @@ use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use crate::{
     heap::{Body, Heap, Shared},
     table::Table,
-    value::{List, Object, Text, Value},
+    value::{COPIED, Left, List, Object, PARSED, Text, Value},
 };
 
 /// Why a program does not go on at this place.
@@ -26,8 +26,19 @@ pub const TOO_LARGE: Stop = Stop::Limit("This needs too much memory, so it was s
 pub const TOO_DEEP: Stop =
     Stop::Limit("Too many functions wait for each other, so this was stopped.");
 
+/// The steps for a place of its own in the memory.
+pub const ALLOCATED: usize = 4;
+/// The bytes of a list with two values.
+const PAIR: usize = 160;
+
 pub fn fail<T>(text: impl Into<String>) -> Result<T> {
     Err(Stop::Fail(text.into()))
+}
+
+/// The beginning of a text that a program made, for a message.
+pub fn short(text: &str) -> &str {
+    let end = text.char_indices().nth(100);
+    end.map_or(text, |(end, _)| &text[..end])
 }
 
 pub struct Limits {
@@ -39,6 +50,7 @@ pub struct Limits {
 impl Limits {
     /// Pays for work that takes longer than one step.
     pub fn charge(&mut self, steps: usize) -> Result<()> {
+        let steps = steps.saturating_add(self.heap.take_work());
         let left = usize::try_from(self.steps).unwrap_or(usize::MAX);
         if steps > left {
             self.steps = 0;
@@ -63,23 +75,53 @@ impl Limits {
     }
 
     fn room_after_search(&mut self, bytes: usize) -> Result<()> {
-        let looked_at = self.heap.search();
+        let steps = self.heap.search();
         if !self.heap.has_room(bytes) {
             return Err(TOO_LARGE);
         }
-        self.charge(looked_at / 8)
+        self.charge(steps)
     }
 
-    /// Pays for so many values, and makes sure that they fit.
+    /// Makes sure that one more value fits into something. Nothing may be
+    /// borrowed here.
+    #[inline]
+    pub fn grow(&mut self, shared: &Shared) -> Result<()> {
+        match shared.growth() {
+            0 => Ok(()),
+            bytes => self.room(bytes),
+        }
+    }
+
+    /// Pays for so many values, and makes sure that they fit. What can never
+    /// fit is refused for its size, not for its steps.
     pub fn items(&mut self, count: usize) -> Result<()> {
-        self.charge(count / 4)?;
-        self.room(count.saturating_mul(size_of::<Value>()))
+        self.room(count.saturating_mul(size_of::<Value>()))?;
+        self.charge(count / 4)
+    }
+
+    /// Pays for more values in a list, and makes sure that they fit. Nothing
+    /// may be borrowed here.
+    pub fn extend(&mut self, list: &Shared, more: usize) -> Result<()> {
+        self.charge(more / 4)?;
+        let (len, places) = list.places();
+        if len + more <= places {
+            return Ok(());
+        }
+        // Growing copies what is there.
+        self.charge(len / 16)?;
+        self.room(more.max(len) * size_of::<Value>())
+    }
+
+    /// The same for so many new lists with a key and a value.
+    pub fn pairs(&mut self, count: usize) -> Result<()> {
+        self.room(count.saturating_mul(PAIR))?;
+        self.charge(count.saturating_mul(ALLOCATED))
     }
 
     /// The same for the letters of a text.
     pub fn letters(&mut self, count: usize) -> Result<()> {
-        self.charge(count / 16)?;
-        self.room(count)
+        self.room(count)?;
+        self.charge(count / COPIED)
     }
 
     pub fn text(&self, text: impl Into<Box<str>>) -> Value {
@@ -106,12 +148,86 @@ impl Limits {
 
     /// Adds a value to a text that is not counted yet.
     pub fn write(&mut self, value: &Value, into: &mut String) -> Result<()> {
-        let before = into.len();
-        let most = self.heap.room().saturating_sub(before);
-        if !value.write(into, most) {
-            return Err(TOO_LARGE);
+        self.within(into.len(), |left| value.write(into, left))
+    }
+
+    /// Makes a text that ends in time if it gets too long. So many bytes of it
+    /// are there already.
+    pub fn within(&mut self, bytes: usize, make: impl FnOnce(&mut Left) -> bool) -> Result<()> {
+        let mut left = Left {
+            bytes: self.heap.room().saturating_sub(bytes),
+            steps: self.steps as usize,
+        };
+        let is_done = make(&mut left);
+        self.steps = left.steps as u32;
+        match is_done {
+            true => Ok(()),
+            false if left.steps == 0 => Err(TOO_LONG),
+            false => Err(TOO_LARGE),
         }
-        self.charge((into.len() - before) / 16)
+    }
+
+    /// `Number(value)`
+    #[inline]
+    pub fn number(&mut self, value: &Value) -> Result<f64> {
+        if let Value::Number(number) = value {
+            return Ok(*number);
+        }
+        self.read_number(value)
+    }
+
+    fn read_number(&mut self, value: &Value) -> Result<f64> {
+        let work = |value: &Value| value.as_text().map_or(0, str::len) / PARSED;
+        let steps = match value {
+            Value::List(list) if list.len() == 1 => list.get(0).as_ref().map_or(0, work),
+            value => work(value),
+        };
+        self.charge(steps)?;
+        Ok(value.number())
+    }
+
+    /// Pays for comparing two values.
+    #[inline]
+    pub fn compare(&mut self, a: &Value, b: &Value) -> Result<()> {
+        match (a, b) {
+            (Value::Text(a), Value::Text(b)) => match a.work_to_compare(b) {
+                0 => Ok(()),
+                steps => self.charge(steps),
+            },
+            _ => Ok(()),
+        }
+    }
+
+    /// `===`
+    #[inline]
+    pub fn same(&mut self, a: &Value, b: &Value) -> Result<bool> {
+        self.compare(a, b)?;
+        Ok(a.same(b))
+    }
+
+    /// `==`
+    pub fn loosely_same(&mut self, a: &Value, b: &Value) -> Result<bool> {
+        let (left, right) = (a.shared().is_some(), b.shared().is_some());
+        match (a, b) {
+            _ if a.is_nothing() || b.is_nothing() => Ok(a.is_nothing() && b.is_nothing()),
+            (Value::Text(_), Value::Text(_)) => self.same(a, b),
+            _ if left && right => Ok(a.same(b)),
+            (Value::Text(text), other) | (other, Value::Text(text)) if left || right => {
+                let other = self.string(other)?;
+                self.charge(text.work_to_compare(&other))?;
+                Ok(*text == other)
+            }
+            _ => Ok(self.number(a)? == self.number(b)?),
+        }
+    }
+
+    /// Pays for looking for a key in a table.
+    #[inline]
+    pub fn key(&mut self, key: &Value) -> Result<()> {
+        match key {
+            Value::Text(text) => self.charge(text.work_as_key()),
+            _ => self.charge(0),
+        }
     }
 
     /// The next random number from 0 up to 1.

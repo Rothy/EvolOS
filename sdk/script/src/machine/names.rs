@@ -7,7 +7,7 @@ use crate::{
     code::{Module, UNKNOWN},
     copy::Copier,
     heap::Heap,
-    limits::{Limits, Result, fail},
+    limits::{Limits, Result, TOO_LARGE, TOO_LONG, fail},
     prelude,
     value::Value,
 };
@@ -44,16 +44,30 @@ impl Drop for Snapshot {
     }
 }
 
-/// Copies what is not from this machine. `None` if it does not fit.
-pub fn adopt(limits: &Limits, value: &Value) -> Option<Value> {
+/// Copies what is not from this machine.
+pub fn adopt(limits: &mut Limits, value: &Value) -> Result {
     if value.shared().is_none() && !matches!(value, Value::Text(_)) {
-        return Some(value.clone());
+        return Ok(value.clone());
     }
-    let copied = Copier::new(&limits.heap, true).copy(value);
-    copied.or_else(|| {
-        limits.heap.search();
-        Copier::new(&limits.heap, true).copy(value)
+    copied(limits, value, |heap| Copier::new(heap, true))
+}
+
+/// A copy that the program pays for.
+pub fn copied(limits: &mut Limits, value: &Value, copier: fn(&Rc<Heap>) -> Copier) -> Result {
+    try_to_copy(limits, value, copier).or_else(|_| {
+        limits.collect()?;
+        try_to_copy(limits, value, copier)
     })
+}
+
+fn try_to_copy(limits: &mut Limits, value: &Value, copier: fn(&Rc<Heap>) -> Copier) -> Result {
+    let mut copier = copier(&limits.heap);
+    copier.left = limits.steps as usize;
+    let copied = copier.copy(value);
+    let left = copier.left;
+    drop(copier);
+    limits.steps = left as u32;
+    copied.ok_or(if left == 0 { TOO_LONG } else { TOO_LARGE })
 }
 
 impl Machine {

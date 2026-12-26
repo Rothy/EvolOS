@@ -7,8 +7,11 @@ use crate::{
     limits::{Limits, Result, fail},
     number::to_int,
     syntax::{Binary, Unary},
-    value::{Callable, Function, Value},
+    value::{COPIED, Callable, Function, Value},
 };
+
+/// The steps for the rest of a huge number divided by a tiny one.
+const FAR_REMAINDER: usize = 300;
 
 /// The fast way for two numbers. `None` if the operator needs something else.
 #[inline]
@@ -18,7 +21,7 @@ pub fn numbers(binary: Binary, a: f64, b: f64) -> Option<Value> {
         Binary::Subtract => Value::Number(a - b),
         Binary::Multiply => Value::Number(a * b),
         Binary::Divide => Value::Number(a / b),
-        Binary::Remainder => Value::Number(remainder(a, b)),
+        Binary::Remainder => Value::Number(remainder(a, b)?),
         Binary::Power => Value::Number(raise(a, b)),
         Binary::And => Value::Number((to_int(a) & to_int(b)).into()),
         Binary::Or => Value::Number((to_int(a) | to_int(b)).into()),
@@ -47,22 +50,24 @@ pub fn compare_numbers(binary: Binary, a: f64, b: f64) -> bool {
     }
 }
 
-fn remainder(a: f64, b: f64) -> f64 {
+/// `None` if it takes much longer than one step.
+fn remainder(a: f64, b: f64) -> Option<f64> {
     let (left, right) = (a as i32, b as i32);
     let is_whole = f64::from(left) == a && f64::from(right) == b;
     // A result of zero keeps the sign, which whole numbers do not have.
     if is_whole && left > 0 && right > 0 {
-        return (left % right).into();
+        return Some((left % right).into());
     }
-    libm::fmod(a, b)
+    // The time grows with the distance between the two.
+    ((a / b).abs() < 1e20).then(|| libm::fmod(a, b))
 }
 
 pub fn binary(limits: &mut Limits, binary: Binary, a: &Value, b: &Value) -> Result {
     Ok(Value::Flag(match binary {
-        Binary::Same => a.same(b),
-        Binary::NotSame => !a.same(b),
-        Binary::Equal => a.loosely_same(b),
-        Binary::NotEqual => !a.loosely_same(b),
+        Binary::Same => limits.same(a, b)?,
+        Binary::NotSame => !limits.same(a, b)?,
+        Binary::Equal => limits.loosely_same(a, b)?,
+        Binary::NotEqual => !limits.loosely_same(a, b)?,
         Binary::Less | Binary::LessOrSame | Binary::More | Binary::MoreOrSame => {
             return ordered(limits, binary, a, b);
         }
@@ -75,8 +80,12 @@ pub fn binary(limits: &mut Limits, binary: Binary, a: &Value, b: &Value) -> Resu
         Binary::InstanceOf => return is_instance(a, b),
         Binary::Add if is_textual(a) || is_textual(b) => return joined(limits, a, b),
         _ => {
-            let result = numbers(binary, a.number(), b.number());
-            return Ok(result.unwrap_or(Value::Undefined));
+            let (a, b) = (limits.number(a)?, limits.number(b)?);
+            if let Some(result) = numbers(binary, a, b) {
+                return Ok(result);
+            }
+            limits.charge(FAR_REMAINDER)?;
+            return Ok(Value::Number(libm::fmod(a, b)));
         }
     }))
 }
@@ -117,6 +126,7 @@ fn ordered(limits: &mut Limits, binary: Binary, a: &Value, b: &Value) -> Result 
         b.clone()
     };
     if let (Some(a), Some(b)) = (a.as_text(), b.as_text()) {
+        limits.charge(a.len().min(b.len()) / COPIED)?;
         return Ok(Value::Flag(match binary {
             Binary::Less => a < b,
             Binary::LessOrSame => a <= b,
@@ -124,7 +134,11 @@ fn ordered(limits: &mut Limits, binary: Binary, a: &Value, b: &Value) -> Result 
             _ => a >= b,
         }));
     }
-    Ok(Value::Flag(compare_numbers(binary, a.number(), b.number())))
+    Ok(Value::Flag(compare_numbers(
+        binary,
+        limits.number(&a)?,
+        limits.number(&b)?,
+    )))
 }
 
 fn is_instance(value: &Value, kind: &Value) -> Result {
@@ -144,12 +158,12 @@ fn is_instance(value: &Value, kind: &Value) -> Result {
     }))
 }
 
-pub fn unary(limits: &Limits, unary: Unary, value: &Value) -> Value {
-    match unary {
+pub fn unary(limits: &mut Limits, unary: Unary, value: &Value) -> Result {
+    Ok(match unary {
         Unary::Not => Value::Flag(!value.truthy()),
-        Unary::Minus => Value::Number(-value.number()),
-        Unary::Plus => Value::Number(value.number()),
-        Unary::Invert => Value::Number((!to_int(value.number())).into()),
+        Unary::Minus => Value::Number(-limits.number(value)?),
+        Unary::Plus => Value::Number(limits.number(value)?),
+        Unary::Invert => Value::Number((!to_int(limits.number(value)?)).into()),
         Unary::Void => Value::Undefined,
         Unary::TypeOf => limits.text(match value {
             Value::Undefined => "undefined",
@@ -163,5 +177,5 @@ pub fn unary(limits: &Limits, unary: Unary, value: &Value) -> Value {
                 _ => "object",
             },
         }),
-    }
+    })
 }

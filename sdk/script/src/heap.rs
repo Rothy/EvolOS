@@ -17,6 +17,8 @@ use crate::{
 
 /// Nothing is searched while there are fewer lists and objects than this.
 const FIRST_SEARCH: usize = 4096;
+/// The steps that can wait until the next safe moment.
+const MOST_WORK: usize = 1000;
 
 #[derive(Debug)]
 pub struct Heap {
@@ -25,6 +27,8 @@ pub struct Heap {
     tracked: RefCell<Vec<Weak<Shared>>>,
     /// The next search takes place when there are so many.
     next_search: Cell<usize>,
+    /// Steps that nobody could foresee and nobody paid for yet.
+    work: Cell<usize>,
 }
 
 impl Heap {
@@ -34,6 +38,7 @@ impl Heap {
             limit,
             tracked: RefCell::new(Vec::new()),
             next_search: Cell::new(FIRST_SEARCH),
+            work: Cell::new(0),
         })
     }
 
@@ -50,9 +55,15 @@ impl Heap {
         self.live.get().saturating_add(bytes) <= self.limit
     }
 
+    pub fn take_work(&self) -> usize {
+        self.work.take()
+    }
+
     /// Whether [`Heap::search`] should be called at the next safe moment.
     pub fn needs_search(&self) -> bool {
-        self.live.get() > self.limit || self.tracked.borrow().len() >= self.next_search.get()
+        self.live.get() > self.limit
+            || self.work.get() > MOST_WORK
+            || self.tracked.borrow().len() >= self.next_search.get()
     }
 
     /// How many more bytes fit.
@@ -68,14 +79,15 @@ impl Heap {
 
     /// Frees what nothing outside can reach. Whatever is held from outside,
     /// also by the stack of a running program, has more owners than there are
-    /// inside. Nothing may be borrowed while this runs. Returns how many it
-    /// looked at.
+    /// inside. Nothing may be borrowed while this runs. Returns how
+    /// many steps that took.
     pub fn search(&self) -> usize {
         let mut tracked = self.tracked.borrow_mut();
+        let known = tracked.len();
         tracked.retain(|item| item.strong_count() > 0);
         // Most of it went without a search.
         if self.has_room(0) && tracked.len() < self.next_search.get() / 2 {
-            return tracked.len();
+            return known / 8;
         }
         let items: Vec<Rc<Shared>> = tracked.iter().filter_map(Weak::upgrade).collect();
         for (index, item) in items.iter().enumerate() {
@@ -112,7 +124,8 @@ impl Heap {
                 }
             });
         }
-        let count = items.len();
+        let bytes: usize = items.iter().map(|item| item.counted.get()).sum();
+        let steps = known / 8 + items.len() * 3 + bytes / 128;
         let mut lost = Vec::new();
         for (item, reached) in items.iter().zip(&reached) {
             if !reached {
@@ -125,7 +138,7 @@ impl Heap {
         // Whatever is dropped now can give memory back.
         drop(tracked);
         drop(lost);
-        count
+        steps
     }
 }
 
@@ -210,9 +223,41 @@ impl Shared {
 
     pub fn change_table<R>(&self, change: impl FnOnce(&mut Table) -> R) -> Option<R> {
         self.change(|body| match body {
-            Body::Table(table) => Some(change(table)),
+            Body::Table(table) => {
+                let result = change(table);
+                self.wait_with(table);
+                Some(result)
+            }
             _ => None,
         })
+    }
+
+    fn wait_with(&self, table: &Table) {
+        let work = table.take_work();
+        if work > 0
+            && let Some(heap) = &self.heap
+        {
+            heap.work.set(heap.work.get() + work);
+        }
+    }
+
+    /// How much larger one more value can make it.
+    pub fn growth(&self) -> usize {
+        match &*self.body.borrow() {
+            Body::List(items) if items.len() == items.capacity() => {
+                items.len().max(4) * mem::size_of::<Value>()
+            }
+            Body::Table(table) => table.growth(),
+            _ => 0,
+        }
+    }
+
+    /// How many values a list has, and how many it could have.
+    pub fn places(&self) -> (usize, usize) {
+        match &*self.body.borrow() {
+            Body::List(items) => (items.len(), items.capacity()),
+            _ => (0, 0),
+        }
     }
 
     pub fn with_list<R>(&self, look: impl FnOnce(&[Value]) -> R) -> R {
@@ -224,7 +269,11 @@ impl Shared {
 
     pub fn with_table<R>(&self, look: impl FnOnce(&Table) -> R) -> R {
         match &*self.body.borrow() {
-            Body::Table(table) => look(table),
+            Body::Table(table) => {
+                let result = look(table);
+                self.wait_with(table);
+                result
+            }
             _ => look(&Table::default()),
         }
     }

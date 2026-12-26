@@ -5,9 +5,9 @@ use core::cmp::Ordering;
 
 use super::{Entry, Value, at, calling, count, either, found, native, place, whole, written};
 use crate::{
-    limits::{Limits, Result, fail},
+    limits::{ALLOCATED, Limits, Result, fail},
     table::Table,
-    value::{Callable, Function},
+    value::{COPIED, Callable, Function},
 };
 
 /// The most items that `Array(count)` makes, and the longest list.
@@ -25,7 +25,7 @@ pub static FUNCTIONS: &[Entry] = &[
 
 pub static METHODS: &[Entry] = &[
     native("push", |limits, value, arguments| {
-        limits.items(arguments.len())?;
+        extend(limits, value, arguments.len())?;
         change(value, "push", |items| {
             items.extend_from_slice(arguments);
             count(items.len())
@@ -46,7 +46,7 @@ pub static METHODS: &[Entry] = &[
         })
     }),
     native("unshift", |limits, value, arguments| {
-        limits.items(arguments.len())?;
+        extend(limits, value, arguments.len())?;
         limits.charge(len(value) / 16)?;
         change(value, "unshift", |items| {
             items.splice(0..0, arguments.iter().cloned());
@@ -54,10 +54,11 @@ pub static METHODS: &[Entry] = &[
         })
     }),
     native("splice", |limits, value, arguments| {
-        let (from, to) = cut(len(value), arguments);
-        limits.items(to - from + arguments.len())?;
-        limits.charge(len(value) / 16)?;
+        let (from, to) = cut(limits, len(value), arguments)?;
         let new = arguments.get(2..).unwrap_or_default();
+        limits.items(to - from + new.len())?;
+        extend(limits, value, new.len().saturating_sub(to - from))?;
+        limits.charge(len(value) / 16)?;
         let removed = change_with(value, "splice", |items| {
             items.splice(from..to, new.iter().cloned()).collect()
         })?;
@@ -65,15 +66,15 @@ pub static METHODS: &[Entry] = &[
     }),
     native("toSpliced", |limits, value, arguments| {
         let mut items = copy(limits, value)?;
-        let (from, to) = cut(items.len(), arguments);
-        limits.items(arguments.len())?;
+        let (from, to) = cut(limits, items.len(), arguments)?;
+        limits.items(items.len() + arguments.len())?;
         let new = arguments.get(2..).unwrap_or_default();
         items.splice(from..to, new.iter().cloned());
         Ok(limits.list(items))
     }),
     native("with", |limits, value, arguments| {
         let mut items = copy(limits, value)?;
-        let wanted = whole(at(arguments, 0));
+        let wanted = whole(limits, at(arguments, 0))?;
         let index = if wanted < 0.0 {
             items.len() as f64 + wanted
         } else {
@@ -90,42 +91,49 @@ pub static METHODS: &[Entry] = &[
     }),
     native("slice", |limits, value, arguments| {
         let len = len(value);
-        let from = place(at(arguments, 0), len, 0);
-        let to = place(at(arguments, 1), len, len).max(from);
+        let from = place(limits, at(arguments, 0), len, 0)?;
+        let to = place(limits, at(arguments, 1), len, len)?.max(from);
         limits.items(to - from)?;
         Ok(limits.list(with(value, |items| items[from..to].to_vec())))
     }),
     native("concat", |limits, value, arguments| {
-        let mut items = copy(limits, value)?;
+        let more = arguments.iter().map(|argument| match argument {
+            Value::List(list) => list.len(),
+            _ => 1,
+        });
+        let count = len(value) + more.sum::<usize>();
+        limits.items(count)?;
+        let mut items = Vec::with_capacity(count);
+        with(value, |own| items.extend_from_slice(own));
         for argument in arguments {
-            if matches!(argument, Value::List(_)) {
-                limits.items(items.len() + len(argument))?;
-                with(argument, |more| items.extend_from_slice(more));
-            } else {
-                items.push(argument.clone());
+            match argument {
+                Value::List(_) => with(argument, |more| items.extend_from_slice(more)),
+                _ => items.push(argument.clone()),
             }
         }
         Ok(limits.list(items))
     }),
     native("join", |limits, value, arguments| {
         let separator = match at(arguments, 0) {
-            Value::Undefined => limits.string(&Value::new_text(","))?,
-            separator => limits.string(separator)?,
+            Value::Undefined => limits.text(","),
+            separator => Value::Text(limits.string(separator)?),
         };
-        let mut text = String::new();
-        let mut index = 0;
-        while let Some(item) = with(value, |items| items.get(index).cloned()) {
-            if index > 0 {
-                text.push_str(separator.as_str());
-            }
-            if !item.is_nothing() {
-                limits.write(&item, &mut text)?;
-            }
-            index += 1;
-            if index % 64 == 0 {
-                limits.letters(text.len())?;
-            }
-        }
+        let separator = separator.as_text().unwrap_or_default();
+        limits.charge(len(value) / 4)?;
+        let letters = |item: &Value| item.as_text().map_or(0, str::len);
+        let bytes: usize = with(value, |items| items.iter().map(letters).sum());
+        let bytes = bytes + separator.len() * len(value).saturating_sub(1);
+        limits.room(bytes)?;
+        let mut text = String::with_capacity(bytes);
+        limits.within(0, |left| {
+            with(value, |items| {
+                items.iter().enumerate().all(|(index, item)| {
+                    left.take(0, 1)
+                        && (index == 0 || left.add(&mut text, separator))
+                        && (item.is_nothing() || item.write(&mut text, left))
+                })
+            })
+        })?;
         limits.letters(text.len())?;
         Ok(limits.text(text))
     }),
@@ -143,31 +151,31 @@ pub static METHODS: &[Entry] = &[
         Ok(limits.list(items))
     }),
     native("indexOf", |limits, value, arguments| {
-        limits.charge(len(value) / 8)?;
-        let from = place(at(arguments, 1), len(value), 0);
+        let from = place(limits, at(arguments, 1), len(value), 0)?;
         let wanted = at(arguments, 0);
+        look_for(limits, value, wanted)?;
         let place = with(value, |items| {
             items[from..].iter().position(|item| item.same(wanted))
         });
         Ok(found(place.map(|place| place + from)))
     }),
     native("lastIndexOf", |limits, value, arguments| {
-        limits.charge(len(value) / 8)?;
         let wanted = at(arguments, 0);
+        look_for(limits, value, wanted)?;
         Ok(found(with(value, |items| {
             items.iter().rposition(|item| item.same(wanted))
         })))
     }),
     native("includes", |limits, value, arguments| {
-        limits.charge(len(value) / 8)?;
-        let from = place(at(arguments, 1), len(value), 0);
+        let from = place(limits, at(arguments, 1), len(value), 0)?;
         let wanted = at(arguments, 0);
+        look_for(limits, value, wanted)?;
         Ok(Value::Flag(with(value, |items| {
             items[from..].iter().any(|item| item.is_key(wanted))
         })))
     }),
-    native("at", |_, value, arguments| {
-        let wanted = whole(at(arguments, 0));
+    native("at", |limits, value, arguments| {
+        let wanted = whole(limits, at(arguments, 0))?;
         let index = if wanted < 0.0 {
             len(value) as f64 + wanted
         } else {
@@ -182,8 +190,8 @@ pub static METHODS: &[Entry] = &[
     native("fill", |limits, value, arguments| {
         let len = len(value);
         limits.items(len)?;
-        let from = place(at(arguments, 1), len, 0);
-        let to = place(at(arguments, 2), len, len).max(from);
+        let from = place(limits, at(arguments, 1), len, 0)?;
+        let to = place(limits, at(arguments, 2), len, len)?.max(from);
         change(value, "fill", |items| {
             items[from..to].fill(at(arguments, 0).clone());
             Value::Undefined
@@ -193,7 +201,7 @@ pub static METHODS: &[Entry] = &[
     native("flat", |limits, value, arguments| {
         let depth = match at(arguments, 0) {
             Value::Undefined => 1.0,
-            depth => whole(depth),
+            depth => whole(limits, depth)?,
         };
         let mut flat = Vec::new();
         // The lists that are open, with the place in each.
@@ -205,14 +213,14 @@ pub static METHODS: &[Entry] = &[
             };
             *index += 1;
             limits.charge(1)?;
-            if matches!(item, Value::List(_)) && open.len() as f64 <= depth {
-                limits.items(open.len())?;
-                open.push((item, 0));
-                continue;
+            let held = flat.len() + open.len();
+            if held.is_power_of_two() {
+                limits.room(held * 2 * size_of::<(Value, usize)>())?;
             }
-            flat.push(item);
-            if flat.len() % 256 == 0 {
-                limits.items(flat.len())?;
+            if matches!(item, Value::List(_)) && open.len() as f64 <= depth {
+                open.push((item, 0));
+            } else {
+                flat.push(item);
             }
         }
         Ok(limits.list(flat))
@@ -226,11 +234,10 @@ pub static METHODS: &[Entry] = &[
         Ok(limits.list(items))
     }),
     native("entries", |limits, value, _| {
-        let mut entries = Vec::new();
-        for (index, item) in copy(limits, value)?.into_iter().enumerate() {
-            limits.items(1)?;
-            entries.push(limits.list(alloc::vec![count(index), item]));
-        }
+        limits.pairs(len(value))?;
+        let items = copy(limits, value)?.into_iter().enumerate();
+        let entries = items.map(|(index, item)| limits.list(alloc::vec![count(index), item]));
+        let entries: Vec<Value> = entries.collect();
         Ok(limits.list(entries))
     }),
     native("toString", |limits, value, _| {
@@ -268,6 +275,31 @@ fn copy(limits: &mut Limits, value: &Value) -> Result<Vec<Value>> {
     Ok(with(value, <[Value]>::to_vec))
 }
 
+/// Pays for more items at the end, and makes sure that they fit.
+fn extend(limits: &mut Limits, value: &Value, more: usize) -> Result<()> {
+    match value {
+        Value::List(list) => limits.extend(&list.0, more),
+        _ => Ok(()),
+    }
+}
+
+/// Pays for comparing all items with one value.
+fn look_for(limits: &mut Limits, value: &Value, wanted: &Value) -> Result<()> {
+    let Value::Text(wanted) = wanted else {
+        return limits.charge(len(value) / 8);
+    };
+    limits.charge(len(value) / 2)?;
+    if wanted.as_str().len() < COPIED {
+        return Ok(());
+    }
+    let work = |item: &Value| match item {
+        Value::Text(text) => wanted.work_to_compare(text),
+        _ => 0,
+    };
+    let work = with(value, |items| items.iter().map(work).sum());
+    limits.charge(work)
+}
+
 fn change(value: &Value, name: &str, change: impl FnOnce(&mut Vec<Value>) -> Value) -> Result {
     change_with(value, name, change)
 }
@@ -290,20 +322,21 @@ fn change_with<R>(
 }
 
 /// What `splice(start, count)` removes.
-fn cut(len: usize, arguments: &[Value]) -> (usize, usize) {
+fn cut(limits: &mut Limits, len: usize, arguments: &[Value]) -> Result<(usize, usize)> {
     if arguments.is_empty() {
-        return (0, 0);
+        return Ok((0, 0));
     }
-    let from = place(at(arguments, 0), len, 0);
+    let from = place(limits, at(arguments, 0), len, 0)?;
     let count = match arguments.get(1) {
-        Some(count) => whole(count).clamp(0.0, (len - from) as f64) as usize,
+        Some(count) => whole(limits, count)?.clamp(0.0, (len - from) as f64) as usize,
         None => len - from,
     };
-    (from, from + count)
+    Ok((from, from + count))
 }
 
 /// Sorts by the text of each item.
 fn sort(limits: &mut Limits, value: &Value, _: &[Value]) -> Result {
+    limits.room(len(value).saturating_mul(4 * size_of::<Value>()))?;
     let items = copy(limits, value)?;
     let mut size = 0;
     let mut texts = Vec::new();
@@ -318,7 +351,7 @@ fn sort(limits: &mut Limits, value: &Value, _: &[Value]) -> Result {
         texts.push((text, item));
     }
     let rounds = usize::BITS - texts.len().leading_zeros();
-    limits.charge((texts.len() + size / 16) * rounds as usize / 4)?;
+    limits.charge((texts.len() + size / COPIED) * rounds as usize)?;
     texts.sort_by(|a, b| {
         // Both are often the same text.
         if a.0 == b.0 {
@@ -361,6 +394,7 @@ pub fn listed(limits: &mut Limits, value: &Value, words: Option<&str>) -> Result
     match value {
         Value::List(_) => Ok(value.clone()),
         Value::Text(text) => {
+            limits.charge(text.count() * ALLOCATED)?;
             limits.items(text.count().saturating_mul(4))?;
             let mut letter = [0; 4];
             let letters = text.as_str().chars();
@@ -377,12 +411,12 @@ pub fn listed(limits: &mut Limits, value: &Value, words: Option<&str>) -> Result
             Ok(limits.list(keys))
         }
         Value::Function(Function(Callable::Map(shared))) => {
+            limits.pairs(shared.with_table(Table::len))?;
             let entries = shared.with_table(|table| {
                 let entries = table.entries();
                 let pairs = entries.map(|(key, value)| alloc::vec![key.clone(), value.clone()]);
                 pairs.collect::<Vec<_>>()
             });
-            limits.items(entries.len().saturating_mul(8))?;
             let entries = entries.into_iter().map(|entry| limits.list(entry));
             let entries: Vec<Value> = entries.collect();
             Ok(limits.list(entries))

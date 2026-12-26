@@ -4,6 +4,7 @@ use super::{Entry, Value, at, native, whole};
 use crate::{
     limits::{Limits, Result, fail},
     number,
+    value::PARSED,
 };
 
 pub static NUMBERS: &[(&str, f64)] = &[
@@ -45,14 +46,16 @@ pub static FUNCTIONS: &[Entry] = &[
 
 pub static METHODS: &[Entry] = &[
     native("toFixed", |limits, value, arguments| {
-        let digits = digits(at(arguments, 0), 0.0, "toFixed")?;
+        let digits = digits(limits, at(arguments, 0), 0.0, "toFixed")?;
+        limits.charge(work(digits))?;
         Ok(limits.text(number::fixed(value.number(), digits)))
     }),
     native("toPrecision", |limits, value, arguments| {
         if matches!(at(arguments, 0), Value::Undefined) {
             return Ok(limits.text(number::text(value.number())));
         }
-        let digits = digits(at(arguments, 0), 1.0, "toPrecision")?;
+        let digits = digits(limits, at(arguments, 0), 1.0, "toPrecision")?;
+        limits.charge(5 * work(digits))?;
         Ok(limits.text(number::precise(value.number(), digits)))
     }),
     native("toString", |limits, value, arguments| {
@@ -60,10 +63,13 @@ pub static METHODS: &[Entry] = &[
         let Some(number) = value.as_number().filter(|_| !base.is_nothing()) else {
             return Ok(limits.text(value.text()));
         };
-        let base = whole(base);
+        let base = whole(limits, base)?;
         if !(2.0..=36.0).contains(&base) {
             return fail("toString needs a base from 2 to 36.");
         }
+        // Each digit of a huge number is a division of the whole.
+        let size = libm::ilogb(number).unsigned_abs().min(1100) as usize;
+        limits.charge(work(size * size / 8))?;
         Ok(limits.text(number::in_base(number, base as u32)))
     }),
     native("toLocaleString", |limits, value, arguments| {
@@ -81,25 +87,32 @@ pub static METHODS: &[Entry] = &[
         let least = option("minimumFractionDigits");
         let most = option("maximumFractionDigits").unwrap_or(least.unwrap_or(0).max(3));
         let least = least.unwrap_or(0).min(most);
+        limits.charge(2 * work(most))?;
         Ok(limits.text(number::grouped(number, least, most, is_german)))
     }),
     native("valueOf", |_, value, _| Ok(value.clone())),
 ];
 
+/// The steps for a number with so many digits.
+fn work(digits: usize) -> usize {
+    20 + digits
+}
+
 fn is_whole(number: f64) -> bool {
     number.is_finite() && libm::trunc(number) == number
 }
 
-fn digits(value: &Value, least: f64, name: &str) -> Result<usize> {
-    let digits = whole(value);
+fn digits(limits: &mut Limits, value: &Value, least: f64, name: &str) -> Result<usize> {
+    let digits = whole(limits, value)?;
     if !(least..=100.0).contains(&digits) {
         return fail(alloc::format!("{name} needs {least} to 100 digits."));
     }
     Ok(digits as usize)
 }
 
-pub fn number(_: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
-    Ok(Value::Number(arguments.first().map_or(0.0, Value::number)))
+pub fn number(limits: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
+    let number = arguments.first().map(|value| limits.number(value));
+    Ok(Value::Number(number.transpose()?.unwrap_or(0.0)))
 }
 
 pub fn flag(_: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
@@ -108,19 +121,23 @@ pub fn flag(_: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
 
 pub fn parse_int(limits: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
     let text = limits.string(at(arguments, 0))?;
-    let base = whole(at(arguments, 1));
+    limits.charge(text.as_str().len() / PARSED)?;
+    let base = whole(limits, at(arguments, 1))?;
     Ok(Value::Number(number::read_whole(text.as_str(), base)))
 }
 
 pub fn parse_float(limits: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
     let text = limits.string(at(arguments, 0))?;
+    limits.charge(text.as_str().len() / PARSED)?;
     Ok(Value::Number(number::read_start(text.as_str())))
 }
 
-pub fn is_nan(_: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
-    Ok(Value::Flag(at(arguments, 0).number().is_nan()))
+pub fn is_nan(limits: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
+    let number = limits.number(at(arguments, 0))?;
+    Ok(Value::Flag(number.is_nan()))
 }
 
-pub fn is_finite(_: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
-    Ok(Value::Flag(at(arguments, 0).number().is_finite()))
+pub fn is_finite(limits: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
+    let number = limits.number(at(arguments, 0))?;
+    Ok(Value::Flag(number.is_finite()))
 }

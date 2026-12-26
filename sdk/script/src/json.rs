@@ -6,15 +6,18 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use core::fmt::Write;
 
 use crate::{
     Problem, Value,
     heap::{Body, Heap, Shared},
-    number,
     table::Table,
-    value::{Callable, Function, List, Object, Text},
+    value::{List, Object, Text},
 };
+
+mod write;
+
+pub(crate) use write::{Trouble, stringify};
+use write::{write_number, write_text};
 
 /// Something in a JSON text.
 #[derive(Clone, Debug, PartialEq)]
@@ -39,6 +42,14 @@ pub enum What {
 pub const DEPTH: usize = 100;
 /// How many values one text can have.
 const MOST: usize = 500_000;
+/// Letters of a text that count as much as one value.
+const LETTERS: usize = 16;
+/// How many different names are remembered while values are made.
+const NAMES: usize = 256;
+/// The bytes for reading one value, one name, and the first entry of an object.
+const VALUE: usize = 100;
+const NAME: usize = 100;
+const OBJECT: usize = 200;
 /// Longer lists and objects are written in several lines.
 const WIDTH: usize = 100;
 
@@ -56,25 +67,27 @@ impl Json {
     }
 
     pub fn value(&self) -> Value {
-        self.value_in(None)
+        self.clone().into_value(None, &mut Table::default())
     }
 
-    /// The same, counted in the memory of a machine.
-    pub(crate) fn value_in(&self, heap: Option<&Rc<Heap>>) -> Value {
-        match &self.what {
+    /// The same, counted in the memory of a machine. Names that come again
+    /// are the same text.
+    pub(crate) fn into_value(self, heap: Option<&Rc<Heap>>, names: &mut Table) -> Value {
+        match self.what {
             What::Null => Value::Null,
-            What::Flag(flag) => Value::Flag(*flag),
-            What::Number(number) => Value::Number(*number),
-            What::Text(text) => Value::Text(Text::new(heap, text.as_str())),
+            What::Flag(flag) => Value::Flag(flag),
+            What::Number(number) => Value::Number(number),
+            What::Text(text) => Value::Text(Text::new(heap, text)),
             What::List(items) => {
-                let items = items.iter().map(|item| item.value_in(heap)).collect();
+                let items = items.into_iter();
+                let items = items.map(|item| item.into_value(heap, names)).collect();
                 Value::List(List(Shared::new(heap, Body::List(items))))
             }
             What::Object(entries) => {
                 let mut table = Table::default();
                 for (name, value) in entries {
-                    let name = Value::Text(Text::new(heap, name.as_str()));
-                    table.set(name, value.value_in(heap));
+                    let name = known(Value::Text(Text::new(heap, name)), names);
+                    table.set(name, value.into_value(heap, names));
                 }
                 Value::Object(Object(Shared::new(heap, Body::Table(table))))
             }
@@ -82,6 +95,7 @@ impl Json {
     }
 
     /// Functions and undefined are left out, and what contains itself is null.
+    /// So is a text for which nothing is left of 8 MiB.
     pub fn of(value: &Value) -> Json {
         let mut left = MOST;
         copy(value, &mut Vec::new(), &mut left).unwrap_or(Json {
@@ -185,6 +199,16 @@ impl Json {
     }
 }
 
+fn known(name: Value, names: &mut Table) -> Value {
+    if let Some(known) = names.get(&name) {
+        return known.clone();
+    }
+    if names.len() < NAMES {
+        names.set(name.clone(), name.clone());
+    }
+    name
+}
+
 fn copy(value: &Value, path: &mut Vec<usize>, left: &mut usize) -> Option<Json> {
     let what = match value {
         Value::Undefined | Value::Function(_) => return None,
@@ -192,7 +216,10 @@ fn copy(value: &Value, path: &mut Vec<usize>, left: &mut usize) -> Option<Json> 
         Value::Flag(flag) => What::Flag(*flag),
         Value::Number(number) if !number.is_finite() => What::Null,
         Value::Number(number) => What::Number(*number),
-        Value::Text(text) => What::Text(text.as_str().to_string()),
+        Value::Text(text) => {
+            *left = left.checked_sub(text.as_str().len() / LETTERS)?;
+            What::Text(text.as_str().to_string())
+        }
         Value::List(_) | Value::Object(_)
             if path.len() == DEPTH || path.contains(&value.address()) =>
         {
@@ -217,8 +244,9 @@ fn copy(value: &Value, path: &mut Vec<usize>, left: &mut usize) -> Option<Json> 
             path.push(value.address());
             let entries = object.0.with_table(Table::listed);
             let entries = entries.iter().map_while(|(name, value)| {
-                *left = left.checked_sub(1)?;
-                Some(copy(value, path, left).map(|value| (name.text(), value)))
+                let name = name.as_text().unwrap_or_default();
+                *left = left.checked_sub(1 + name.len() / LETTERS)?;
+                Some(copy(value, path, left).map(|value| (name.to_string(), value)))
             });
             let entries = entries.flatten().collect();
             path.pop();
@@ -228,183 +256,27 @@ fn copy(value: &Value, path: &mut Vec<usize>, left: &mut usize) -> Option<Json> 
     Some(Json { line: 0, what })
 }
 
-fn write_number(number: f64, into: &mut String) {
-    if number.is_finite() {
-        number::write(number, into);
-    } else {
-        into.push_str("null");
-    }
-}
-
-pub fn write_text(text: &str, into: &mut String) {
-    into.push('"');
-    for letter in text.chars() {
-        match letter {
-            '"' => into.push_str("\\\""),
-            '\\' => into.push_str("\\\\"),
-            '\n' => into.push_str("\\n"),
-            '\r' => into.push_str("\\r"),
-            '\t' => into.push_str("\\t"),
-            '\u{8}' => into.push_str("\\b"),
-            '\u{c}' => into.push_str("\\f"),
-            ..' ' => {
-                let _ = write!(into, "\\u{:04x}", letter as u32);
-            }
-            _ => into.push(letter),
-        }
-    }
-    into.push('"');
-}
-
-/// Why `JSON.stringify` cannot write something.
-pub enum Trouble {
-    ContainsItself,
-    TooDeep,
-    TooLong,
-}
-
-/// `JSON.stringify(value, names, indent)`. `None` for what JSON cannot hold.
-pub fn stringify(
-    value: &Value,
-    names: Option<&[Value]>,
-    indent: &str,
-    most: usize,
-) -> Result<Option<String>, Trouble> {
-    let mut writer = Writer {
-        text: String::new(),
-        names,
-        indent,
-        most,
-        path: Vec::new(),
-    };
-    if !is_json(value) {
-        return Ok(None);
-    }
-    writer.write(value)?;
-    Ok(Some(writer.text))
-}
-
-fn is_json(value: &Value) -> bool {
-    match value {
-        Value::Undefined => false,
-        Value::Function(Function(callable)) => {
-            matches!(callable, Callable::Set(_) | Callable::Map(_))
-        }
-        _ => true,
-    }
-}
-
-struct Writer<'a> {
-    text: String,
-    names: Option<&'a [Value]>,
-    indent: &'a str,
-    most: usize,
-    path: Vec<usize>,
-}
-
-impl Writer<'_> {
-    fn write(&mut self, value: &Value) -> Result<(), Trouble> {
-        match value {
-            Value::Flag(true) => self.text.push_str("true"),
-            Value::Flag(false) => self.text.push_str("false"),
-            Value::Number(number) => write_number(*number, &mut self.text),
-            Value::Text(text) => write_text(text.as_str(), &mut self.text),
-            Value::Undefined | Value::Null => self.text.push_str("null"),
-            // A `Set` or a `Map` has no entries for JSON.
-            Value::Function(function) => self.text.push_str(match function.0 {
-                Callable::Set(_) | Callable::Map(_) => "{}",
-                _ => "null",
-            }),
-            Value::List(list) => {
-                self.enter(value)?;
-                self.text.push('[');
-                let mut index = 0;
-                while let Some(item) = list.get(index) {
-                    self.begin(index == 0);
-                    self.write(&item)?;
-                    index += 1;
-                }
-                self.leave(index == 0, ']');
-            }
-            Value::Object(object) => {
-                self.enter(value)?;
-                self.text.push('{');
-                let mut is_first = true;
-                for (name, value) in object.0.with_table(Table::listed) {
-                    let is_wanted = self.names.is_none_or(|names| {
-                        names.iter().any(|wanted| wanted.text() == name.text())
-                    });
-                    if !is_wanted || !is_json(&value) {
-                        continue;
-                    }
-                    self.begin(is_first);
-                    is_first = false;
-                    write_text(&name.text(), &mut self.text);
-                    self.text.push(':');
-                    if !self.indent.is_empty() {
-                        self.text.push(' ');
-                    }
-                    self.write(&value)?;
-                }
-                self.leave(is_first, '}');
-            }
-        }
-        if self.text.len() > self.most {
-            return Err(Trouble::TooLong);
-        }
-        Ok(())
-    }
-
-    fn enter(&mut self, value: &Value) -> Result<(), Trouble> {
-        if self.path.contains(&value.address()) {
-            return Err(Trouble::ContainsItself);
-        }
-        if self.path.len() == DEPTH {
-            return Err(Trouble::TooDeep);
-        }
-        self.path.push(value.address());
-        Ok(())
-    }
-
-    fn begin(&mut self, is_first: bool) {
-        if !is_first {
-            self.text.push(',');
-        }
-        self.line();
-    }
-
-    fn leave(&mut self, is_empty: bool, end: char) {
-        self.path.pop();
-        if !is_empty {
-            self.line();
-        }
-        self.text.push(end);
-    }
-
-    fn line(&mut self) {
-        if !self.indent.is_empty() {
-            self.text.push('\n');
-            for _ in 0..self.path.len() {
-                self.text.push_str(self.indent);
-            }
-        }
-    }
-}
-
 /// Reads JSON exactly.
 pub fn read(text: &str) -> Result<Json, Problem> {
-    Reader::new(text, false, MOST).all()
+    Reader::new(text, false).all()
 }
 
 /// Also accepts what models get wrong: comments, commas at the end, names
 /// without quotes, single quotes, and line breaks in texts.
 pub fn read_kindly(text: &str) -> Result<Json, Problem> {
-    Reader::new(text, true, MOST).all()
+    Reader::new(text, true).all()
 }
 
-/// Reads JSON exactly, but not more than so many values.
-pub fn read_some(text: &str, most: usize) -> Result<Json, Problem> {
-    Reader::new(text, false, most.min(MOST)).all()
+/// Reads JSON exactly and counts the values. Without a problem in the text if
+/// it needs more than so many bytes.
+pub(crate) fn read_within(text: &str, bytes: usize) -> Result<(Json, usize), Option<Problem>> {
+    let mut reader = Reader::new(text, false);
+    reader.bytes = bytes;
+    match reader.all() {
+        Ok(json) => Ok((json, MOST - reader.left)),
+        Err(_) if reader.is_full => Err(None),
+        Err(problem) => Err(Some(problem)),
+    }
 }
 
 struct Reader<'a> {
@@ -415,6 +287,9 @@ struct Reader<'a> {
     start: usize,
     kindly: bool,
     left: usize,
+    /// How much memory it may still take.
+    bytes: usize,
+    is_full: bool,
     depth: usize,
 }
 
@@ -426,25 +301,36 @@ struct Place {
 }
 
 impl<'a> Reader<'a> {
-    fn new(text: &'a str, kindly: bool, most: usize) -> Self {
+    fn new(text: &'a str, kindly: bool) -> Self {
         Reader {
             text,
             at: 0,
             line: 1,
             start: 0,
             kindly,
-            left: most,
+            left: MOST,
+            bytes: usize::MAX,
+            is_full: false,
             depth: 0,
         }
     }
 
-    fn all(mut self) -> Result<Json, Problem> {
+    fn all(&mut self) -> Result<Json, Problem> {
         let json = self.value()?;
         self.space()?;
         match self.peek() {
             None => Ok(json),
             Some(_) => Err(self.problem("Nothing can follow after the end of the JSON.")),
         }
+    }
+
+    fn take(&mut self, bytes: usize) -> Result<(), Problem> {
+        self.is_full |= bytes > self.bytes;
+        if self.is_full {
+            return Err(self.problem("This JSON is too large."));
+        }
+        self.bytes -= bytes;
+        Ok(())
     }
 
     fn peek(&self) -> Option<char> {
@@ -530,6 +416,7 @@ impl<'a> Reader<'a> {
             return Err(self.problem("This JSON has too many values."));
         }
         self.left -= 1;
+        self.take(VALUE)?;
         let line = self.line;
         let what = match self.peek() {
             None => return Err(self.problem("The JSON ends too early.")),
@@ -592,11 +479,13 @@ impl<'a> Reader<'a> {
 
     fn object(&mut self) -> Result<What, Problem> {
         let mut entries = Vec::new();
+        self.take(OBJECT)?;
         loop {
             self.space()?;
             if (entries.is_empty() || self.kindly) && self.skip('}') {
                 return Ok(What::Object(entries));
             }
+            self.take(NAME)?;
             let name = self.name()?;
             self.space()?;
             if !self.skip(':') {
@@ -646,7 +535,10 @@ impl<'a> Reader<'a> {
                 return Err(self.problem_at(open, "The text has no end. Close it with a quote."));
             };
             match letter {
-                _ if Some(letter) == quote => return Ok(text),
+                _ if Some(letter) == quote => {
+                    self.take(text.capacity())?;
+                    return Ok(text);
+                }
                 '\\' => self.escape(&mut text)?,
                 '\r' if self.kindly && self.peek() == Some('\n') => {}
                 ..' ' if !self.kindly => {

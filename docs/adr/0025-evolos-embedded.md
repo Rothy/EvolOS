@@ -51,7 +51,7 @@ What exists of this decision is in [`embedded/`](../../embedded/README.md).
 - The first chip is the ESP32-C3, because the normal Rust compiler builds for it and boards are cheap and at hand. The ESP32-C6 fits for the same reason and can follow.
 - A device tries another network before it keeps it, and otherwise goes back. So its network can be changed from far away.
 - Wi-Fi needs closed parts of the manufacturer. Before we pass them on, their license has to be checked.
-- Returning to the old version depends on the bootloader, so it has to be right from the first installation. The one that `espflash` installs cannot do it. Boards installed before ours is ready need the cable once more. The memory already has two places for the firmware.
+- Returning to the old version depends on the bootloader, so it has to be right from the first installation. The one that `espflash` installs cannot do it, [ours](0028-updates-for-devices.md) can. Boards that still have the other one need the cable once more. The memory already has two places for the firmware.
 - A copy of the website can offer our signed firmware or its own. Updates for its own need its own key, and a person has to trust that key first.
 - Browsers allow access to USB devices only on pages with HTTPS or on the same PC. A website inside a network therefore needs a certificate.
 - Pairing is also needed for sharing keys, for a strong computer that serves the home and for remote management. It is built once.

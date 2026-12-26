@@ -15,6 +15,8 @@ pub const TRIAL_SECONDS: u32 = 5 * 60;
 
 pub struct Update {
     last: LastUpdate,
+    /// Whether this is the first start of this firmware.
+    first_start: bool,
     /// What is on its way, and how much of it is there.
     coming: Option<(Firmware, u32)>,
     restart: bool,
@@ -22,8 +24,10 @@ pub struct Update {
 
 impl Update {
     pub fn start(board: &mut impl Board) -> Self {
+        let last = last(board).unwrap_or(LastUpdate::Fine);
         Self {
-            last: last(board).unwrap_or(LastUpdate::Fine),
+            last,
+            first_start: last == LastUpdate::Trial,
             coming: None,
             restart: false,
         }
@@ -31,6 +35,10 @@ impl Update {
 
     pub fn last(&self) -> LastUpdate {
         self.last
+    }
+
+    pub fn first_start(&self) -> bool {
+        self.first_start
     }
 
     /// Somebody who may use the device reached it.
@@ -57,6 +65,10 @@ impl Update {
         trusted: &Publishers,
         offer: &Offer,
     ) -> Result<u32, Refusal> {
+        // What is installed already must not be overwritten before it starts.
+        if self.restart {
+            return Err(Refusal::NoUpdate);
+        }
         let firmware = &offer.firmware;
         if let Some((coming, next)) = &self.coming
             && coming == firmware
@@ -157,6 +169,13 @@ fn entries(board: &mut impl Board) -> Option<[Entry; 2]> {
 fn last(board: &mut impl Board) -> Option<LastUpdate> {
     let entries = entries(board)?;
     let active = choice::active(&entries)?;
+    // The bootloader found the chosen firmware damaged and started the other.
+    if board
+        .running()
+        .is_some_and(|running| choice::place_of(&entries[active]) != Some(running))
+    {
+        return Some(LastUpdate::WentBack);
+    }
     Some(match choice::state(&entries[active]) {
         Some(State::New | State::Trial) => LastUpdate::Trial,
         _ if choice::is_newer(&entries[1 - active], &entries[active]) => LastUpdate::WentBack,

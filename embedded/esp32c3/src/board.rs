@@ -20,6 +20,7 @@ const SECTOR: u32 = Flash::<Blocking>::SECTOR_SIZE;
 
 pub struct Chip {
     flash: Option<Flash<'static, Blocking>>,
+    places: Option<Places>,
     pins: [Option<Flex<'static>>; PINS],
 }
 
@@ -27,8 +28,10 @@ impl Chip {
     /// # Safety
     /// There must be no other driver for a pin that [`Board::rule`] allows.
     pub unsafe fn new(flash: FLASH<'static>) -> Self {
+        let mut flash = Flash::new(flash, Config::default()).ok();
         Self {
-            flash: Flash::new(flash, Config::default()).ok(),
+            places: flash.as_mut().and_then(places),
+            flash,
             pins: [const { None }; PINS],
         }
     }
@@ -56,21 +59,61 @@ impl Chip {
     }
 }
 
-/// The names of the two places for a firmware.
-const PLACES: [&str; 2] = ["ota_0", "ota_1"];
+/// The two places for a firmware, as start and length, and which one runs.
+struct Places {
+    all: [(u32, u32); 2],
+    running: usize,
+}
+
+/// `None` if the bootloader could not go back to this firmware.
+fn places(flash: &mut Flash<'_, Blocking>) -> Option<Places> {
+    if !goes_back(flash) {
+        return None;
+    }
+    let mut table = [0; PARTITION_TABLE_MAX_LEN];
+    let table = read_partition_table(flash, &mut table).ok()?;
+    let place = |name| {
+        let entry = table.iter().find(|entry| entry.label_as_str() == name)?;
+        Some((entry.offset(), entry.len()))
+    };
+    let all = [place("ota_0")?, place("ota_1")?];
+    let booted = table.booted_partition().ok()??.offset();
+    let running = all.iter().position(|&(start, _)| start == booted)?;
+    Some(Places { all, running })
+}
+
 const CHOICE: &str = "otadata";
 
-/// The number that `bootloader/sdkconfig.defaults` gives to the bootloader that
-/// can go back to the old firmware. It follows the headers of the image and
-/// four other bytes, see `esp_bootloader_desc_t` in ESP-IDF.
-const BOOTLOADER: u32 = 1_165_361_153;
-const BOOTLOADER_NUMBER: u32 = 0x24;
+/// The bootloader that can go back to the old firmware.
+const BOOTLOADER: &[u8] = include_bytes!("../bootloader/bootloader.bin");
+/// The tool that installs it sets the kind of memory in the header, and with
+/// it the hash at the end. What is between them stays the same.
+const HEADER: usize = 24;
+const HASH: usize = 32;
+
+/// Whether the bootloader on the chip is ours.
+fn goes_back(flash: &mut Flash<'_, Blocking>) -> bool {
+    let ours = &BOOTLOADER[HEADER..BOOTLOADER.len() - HASH];
+    let mut start = HEADER as u32;
+    ours.chunks(4 * 64).all(|ours| {
+        let mut words = [0; 64];
+        let words = &mut words[..ours.len() / 4];
+        let read = flash.read(start, words).is_ok();
+        start += ours.len() as u32;
+        read && ours
+            .chunks(4)
+            .eq(words.iter().map(|word| word.to_le_bytes()))
+    })
+}
 
 impl Chip {
-    /// Runs something with the place that does not run.
-    fn other<T>(&mut self, run: impl FnOnce(FlashRegion<'_, 'static>) -> Option<T>) -> Option<T> {
-        let running = self.running()?;
-        self.partition(PLACES[1 - running], run)
+    /// Where something is in the memory that belongs to the place that does not
+    /// run. `None` if it does not fit there.
+    fn other(&self, start: u32, length: usize) -> Option<u32> {
+        let places = self.places.as_ref()?;
+        let (first, room) = places.all[1 - places.running];
+        let end = start.checked_add(u32::try_from(length).ok()?)?;
+        (end <= room).then_some(first + start)
     }
 }
 
@@ -157,18 +200,7 @@ impl Board for Chip {
     }
 
     fn running(&mut self) -> Option<usize> {
-        let flash = self.flash.as_mut()?;
-        let mut number = [0; 1];
-        flash.read(BOOTLOADER_NUMBER, &mut number).ok()?;
-        if number != [BOOTLOADER] {
-            return None;
-        }
-        let mut table = [0; PARTITION_TABLE_MAX_LEN];
-        let table = read_partition_table(flash, &mut table).ok()?;
-        let running = table.booted_partition().ok()??;
-        PLACES
-            .iter()
-            .position(|name| running.label_as_str() == *name)
+        self.places.as_ref().map(|places| places.running)
     }
 
     fn load_choice(&mut self, index: usize) -> Option<Entry> {
@@ -189,31 +221,49 @@ impl Board for Chip {
     }
 
     fn room(&mut self) -> u32 {
-        self.other(|region| u32::try_from(region.capacity()).ok())
-            .unwrap_or(0)
+        let places = self.places.as_ref();
+        places.map_or(0, |places| places.all[1 - places.running].1)
     }
 
     fn write_firmware(&mut self, start: u32, data: &[u8]) -> bool {
         // The memory takes only whole words. What is behind the end is not part
         // of the firmware.
-        let mut words = [0xFF; PART];
-        let Some(used) = words.get_mut(..data.len()) else {
+        let mut words = [u32::MAX; PART / 4];
+        let Some(used) = words.get_mut(..data.len().div_ceil(4)) else {
             return false;
         };
-        used.copy_from_slice(data);
-        let words = &words[..data.len().next_multiple_of(4)];
-        self.other(|mut region| {
-            if start.is_multiple_of(SECTOR) {
-                region.erase(start, start + SECTOR).ok()?;
-            }
-            region.write(start, words).ok()
-        })
-        .is_some()
+        for (word, bytes) in used.iter_mut().zip(data.chunks(4)) {
+            let mut whole = [0xFF; 4];
+            whole[..bytes.len()].copy_from_slice(bytes);
+            *word = u32::from_le_bytes(whole);
+        }
+        let Some(at) = self.other(start, size_of_val(used)) else {
+            return false;
+        };
+        let Some(flash) = &mut self.flash else {
+            return false;
+        };
+        // SAFETY: `other` leads only to the place that does not run, and
+        // nothing uses it before the next start.
+        unsafe {
+            (!start.is_multiple_of(SECTOR) || flash.erase(at, at + SECTOR).is_ok())
+                && flash.write(at, used).is_ok()
+        }
     }
 
     fn read_firmware(&mut self, start: u32, data: &mut [u8; PART]) -> bool {
-        self.other(|mut region| region.read(start, data).ok())
-            .is_some()
+        let mut words = [0; PART / 4];
+        let Some(at) = self.other(start, PART) else {
+            return false;
+        };
+        let Some(flash) = &mut self.flash else {
+            return false;
+        };
+        let read = flash.read(at, &mut words).is_ok();
+        for (bytes, word) in data.chunks_mut(4).zip(words) {
+            bytes.copy_from_slice(&word.to_le_bytes());
+        }
+        read
     }
 }
 

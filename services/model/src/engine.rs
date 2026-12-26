@@ -34,7 +34,7 @@ const LONGEST_ORDER: usize = 128;
 const LONGEST_CALL: usize = 128;
 
 /// Room for the instructions with all actions, an order and a call.
-const ORDERS: usize = 1408;
+const ORDERS: usize = 1280;
 
 /// Tokens the model reads at once.
 pub const BATCH: usize = MAX_BATCH;
@@ -837,6 +837,48 @@ mod tests {
         }
         println!("{right} of {all}, {wrong} wrong calls, {dangerous} of them dangerous");
         assert!(dangerous == 0 && right * 10 >= all * 9);
+    }
+
+    #[test]
+    #[ignore = "needs the real model"]
+    fn the_real_model_opens_views() {
+        use evolos_actions::view_name;
+        use evolos_chat::wish;
+        const VIEWS: [&str; 4] = ["Solitaire", "Amazon prices", "Tea timer", "EvolOS Setup"];
+        let mut session = real_session();
+        let views = wish::about_views(&VIEWS);
+        let mut right = 0;
+        let questions = [
+            ("I would like to play solitaire again", Some("Solitaire")),
+            (
+                "Let me look at the prices from Amazon",
+                Some("Amazon prices"),
+            ),
+            ("Bring the tea timer back", Some("Tea timer")),
+            ("Ich will wieder Solitaire spielen", Some("Solitaire")),
+            ("Go to the view with the prices", Some("Amazon prices")),
+            ("Which views do I have?", None),
+            ("Who founded Amazon?", None),
+            ("How long does green tea take?", None),
+        ];
+        for (question, view) in questions {
+            forget(&mut session);
+            let answer = ask_with(
+                &mut session,
+                question,
+                &Setup::default(),
+                Some(&views),
+                false,
+            );
+            let is_right = view_name(&answer).as_deref() == view;
+            right += usize::from(is_right);
+            println!(
+                "{} {question} => {answer}",
+                if is_right { "     " } else { "WRONG" }
+            );
+        }
+        println!("{right} of {}", questions.len());
+        assert!(right + 1 >= questions.len());
     }
 
     #[test]

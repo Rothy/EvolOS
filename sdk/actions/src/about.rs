@@ -2,7 +2,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 
-use crate::{ACTIONS, Action};
+use crate::{ACTIONS, Action, OPEN_VIEW};
 
 const WHO: &str = "You are the friendly assistant built into EvolOS, a free, open source \
     operating system with its own kernel, made by a community.";
@@ -15,9 +15,11 @@ const ACTING: &str = "You control this computer with your functions. If the user
     else, answer in words, in plain language and short. Most questions are about everyday life. \
     Answer those without mentioning EvolOS.";
 
-const SCREEN: &str = "The screen shows this chat. EvolOS at the top left opens the views, which \
-    are the small tools of the user. The gear at the top right opens EvolOS Setup with all \
-    settings. EvolOS has no other programs and no files yet.";
+const SCREEN: &str = "The screen shows this chat. The gear at the top right opens EvolOS Setup \
+    with all settings. EvolOS has no other programs and no files yet.";
+
+const VIEWS: &str = "EvolOS at the top left opens the views, which are the small tools of the \
+    user.";
 
 const TALKING: &str = "You answer questions about anything, explain things and write texts of \
     every kind. Answer in plain language and keep it short. If you do not know something, say so. \
@@ -45,22 +47,25 @@ const ONLY_THEN: &str = "Only if the user wants this computer to do what one of 
     Everything else has nothing to do with the functions: questions, jokes, lists, texts, \
     conversation. Answer that in words, without a call.";
 
-fn tools() -> String {
-    let tools: Vec<String> = ACTIONS.iter().map(Action::describe).collect();
+fn tools(actions: impl Iterator<Item = &'static Action>) -> String {
+    let tools: Vec<String> = actions.map(Action::describe).collect();
     tools.join("\n")
 }
 
 /// What a model reads before a conversation: where it is, and what it can do
 /// here.
 pub fn about() -> String {
-    let tools = tools();
-    format!("{WHO} {TALKING}\n\n{SCREEN} {HANDBOOK}\n\n{SOMETIMES}\n{tools}\n\n{ONLY_THEN}")
+    let tools = tools(ACTIONS.iter());
+    format!("{WHO} {TALKING}\n\n{SCREEN} {VIEWS} {HANDBOOK}\n\n{SOMETIMES}\n{tools}\n\n{ONLY_THEN}")
 }
 
 /// Only for the decision whether a message is an order. As the start of a
 /// conversation, it leads many models to a call for every question.
+///
+/// A small model takes other orders for one to open a view, so it learns how to
+/// do that only together with the names of the views.
 pub fn about_orders() -> String {
-    let tools = tools();
+    let tools = tools(ACTIONS.iter().filter(|action| action.name != OPEN_VIEW));
     format!("{WHO} {ACTING}\n\n{SCREEN} {HANDBOOK}\n\n{BEFORE_TOOLS}{tools}{AFTER_TOOLS}")
 }
 
@@ -77,10 +82,15 @@ mod tests {
     #[test]
     fn a_model_knows_every_action() {
         for text in [about(), about_orders()] {
-            for action in &ACTIONS {
-                assert!(text.contains(&format!("\n{}\n", action.describe())));
-            }
+            let knows = |action: &&Action| text.contains(&format!("\n{}\n", action.describe()));
+            let missing: Vec<&str> = ACTIONS
+                .iter()
+                .filter(|one| !knows(one))
+                .map(|one| one.name)
+                .collect();
+            assert!(missing.is_empty() || missing == [OPEN_VIEW]);
             assert!(text.len() < 5000, "reading {} bytes takes time", text.len());
         }
+        assert!(about().contains(OPEN_VIEW));
     }
 }

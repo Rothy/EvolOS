@@ -19,7 +19,10 @@ pub const NO_VIEW: &str = "You have no view with this name yet. Write \"I need\"
 pub fn about_views(names: &[&str]) -> String {
     let names: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
     let names = names.join(", ");
-    format!("I have these views, and you can open them: {names}.\n")
+    format!(
+        "I have these views: {names}. If I want to see or use one of them, answer with nothing but \
+         {{\"name\": \"open_view\", \"arguments\": {{\"name\": \"<name of the view>\"}}}}\n"
+    )
 }
 
 /// What a model learns later, because it does not remember its calls.

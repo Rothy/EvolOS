@@ -16,6 +16,8 @@ A view belonged to the message that built it. A new chat or a restart ended it, 
 
 **The name is enough.** Whoever writes `Amazon` opens the view with this name, without a model. A part of the name is enough if only one view has it. A longer question goes to the model, which has the action `open_view`. It hears the names only with a question that can be about views, so they do not go to a model on another computer with every message. Opening needs no card, because it changes nothing.
 
+**The small model on this PC learns `open_view` only together with the names.** In its fixed list, one more action made it take other orders for this one, such as a question about the network. Large models have the action in their list all the time.
+
 **A view on the stick is a text.** The first line says the version, then come the name, the icon, the entry of the catalog, the openings of each day, an empty line and the description of the view. A version that EvolOS does not know keeps its place and is never overwritten.
 
 **One file holds 32 places,** `VIEWS.DAT`, and each place has two halves that take turns, as in [ADR 0015](0015-save-on-the-stick.md). The storage cell does not know what is in a place, and the chat reads it like the words of a stranger: a view is checked again before it opens. If all places are taken, the view that is used least makes room.

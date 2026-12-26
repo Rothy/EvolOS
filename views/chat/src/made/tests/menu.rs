@@ -94,9 +94,12 @@ fn the_keyboard_reaches_the_menu() {
     let mut app = started();
     build(&mut app, "Amazon");
     press(&mut app, keys::ESCAPE);
-    write(&mut app, "show views");
-    press(&mut app, keys::ENTER);
-    assert!(shows(&mut app, "Views"));
+    for text in ["show views", "Which views do I have?"] {
+        press(&mut app, keys::ESCAPE);
+        write(&mut app, text);
+        press(&mut app, keys::ENTER);
+        assert!(shows(&mut app, "Views"), "{text}");
+    }
     press(&mut app, keys::ENTER);
     assert_eq!(app.view, View::Made(Origin::Message(1)));
 }

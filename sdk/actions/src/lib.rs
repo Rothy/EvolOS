@@ -74,6 +74,8 @@ const LAYOUTS: &[Choice] = &[
     },
 ];
 
+const OPEN_VIEW: &str = "open_view";
+
 pub static ACTIONS: [Action; 12] = [
     Action {
         name: "set_keyboard",
@@ -133,8 +135,8 @@ pub static ACTIONS: [Action; 12] = [
     },
     Action {
         name: "find_models",
-        description: "Looks for AI models on other computers in the network, such as Ollama, and \
-                      uses them",
+        description: "Connects to AI models on other computers in the network, such as Ollama, or \
+                      looks for them",
         parameters: &[Parameter {
             name: "computer",
             description: "The IP address of the computer, if the user names one",
@@ -164,7 +166,7 @@ pub static ACTIONS: [Action; 12] = [
         }],
     },
     Action {
-        name: "open_view",
+        name: OPEN_VIEW,
         description: "Opens a view that is already there",
         parameters: &[Parameter {
             name: "name",
@@ -371,7 +373,7 @@ impl Call {
             Call::OpenSettings => "open_settings",
             Call::ShowHardware => "show_hardware",
             Call::MakeTool => "make_tool",
-            Call::OpenView => "open_view",
+            Call::OpenView => OPEN_VIEW,
             Call::ShowDevices => "show_devices",
             Call::ReadDevice(_) => "read_device",
             Call::SwitchDevice(..) => "switch_device",
@@ -540,7 +542,7 @@ impl Written {
             "open_settings" => Some(Call::OpenSettings),
             "show_hardware" => Some(Call::ShowHardware),
             "make_tool" => Some(Call::MakeTool),
-            "open_view" => self.argument("name").map(|_| Call::OpenView),
+            OPEN_VIEW => self.argument("name").map(|_| Call::OpenView),
             "show_devices" => Some(Call::ShowDevices),
             "read_device" => self.function().map(Call::ReadDevice),
             "switch_device" => match self.argument("state")?.to_lowercase().as_str() {

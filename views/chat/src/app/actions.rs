@@ -270,7 +270,12 @@ fn command(text: &str) -> Option<Action> {
         "shut down" | "shutdown" | "power off" | "restart" | "reboot" => Some(Action::Power),
         "new chat" => Some(Action::NewChat),
         "cells" | "show cells" => Some(Action::ToggleCells),
-        "views" | "my views" | "show views" | "show my views" => Some(Action::ShowViews),
+        "views"
+        | "my views"
+        | "show views"
+        | "show my views"
+        | "which views do i have"
+        | "what views do i have" => Some(Action::ShowViews),
         "settings" | "open settings" | "show settings" | "setup" | "open setup" | "show setup" => {
             Some(Action::Run(Call::OpenSettings))
         }

@@ -37,6 +37,19 @@ fn stops(text: &str) {
 }
 
 #[test]
+fn an_endless_program_names_its_line() {
+    let mut machine = machine("function f() {
+  let n = 0;
+  while (true) n++;
+}");
+    let call = Expression::read("f()", &[]).unwrap();
+    for steps in 1000..1010 {
+        let fault = machine.value(&call, &[], &mut Budget::new(steps));
+        assert_eq!(fault.unwrap_err().line, 3);
+    }
+}
+
+#[test]
 fn endless_programs_stop() {
     stops("while (true) {}");
     stops("for (;;) {}");

@@ -66,6 +66,7 @@ impl Machine {
                 }};
             }
             if self.limits.steps == 0 {
+                at += 1;
                 break TOO_LONG;
             }
             self.limits.steps -= 1;

@@ -33,9 +33,12 @@ pub use problem::{Fault, Problem};
 pub use program::{Expression, Kind, Part, Program, Statements, instead_of, is_built_in};
 pub use value::{Function, List, Object, Text, Value};
 
-/// Enough steps for what a click or a tick starts.
-pub const EVENT_STEPS: u32 = 5_000_000;
+/// Enough steps for what a click or a tick starts, such as a search for the
+/// next move in chess.
+pub const EVENT_STEPS: u32 = 30_000_000;
 /// Enough steps for everything that is calculated to draw a view once.
-pub const LOOK_STEPS: u32 = 1_000_000;
-/// The memory in bytes that the values of one machine may use.
+pub const LOOK_STEPS: u32 = 5_000_000;
+/// The bytes that the values of one machine may use. Four open views, the
+/// snapshot of an event and the letters have to fit into the 48 MiB of the
+/// chat.
 pub const MEMORY: usize = 6 << 20;

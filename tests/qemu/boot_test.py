@@ -43,6 +43,16 @@ CLOCK = 120
 QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
 SHARE_QUESTION = (560, 362)
+PARTS_QUESTION = (560, 1040)
+SCREEN = (1920, 1080)
+BACK = (230, 28)
+# On the table of the card game.
+STOCK = (548, 215)
+WASTE = (700, 270)
+FREE = (1000, 900)
+NOT_NOW = (827, 1021)
+# The buttons of an element and of a process.
+SHOW_PARTS = ((1185, 291), (1185, 605))
 CLOUD_QUESTION = (440, 190)
 # Colors in elements/src/style.rs.
 TEXT = b"\xe9\xf1\xec"
@@ -164,6 +174,18 @@ class Picture:
     def big_line(self) -> bytes:
         return self.part(self.left, HEADER, self.left + COLUMN, HEADER + BIG)
 
+    def waste(self) -> bytes:
+        """Where a card from the stock arrives."""
+        return self.part(650, 120, 790, 310)
+
+    def free(self) -> bytes:
+        """Where no card lies."""
+        return self.part(850, 780, 1150, 1000)
+
+    def parts(self) -> bytes:
+        """The list of what can be shared, without the buttons at its right."""
+        return self.part(700, 100, 1130, 700)
+
     def answer_lines(self) -> int:
         return self.lines(TEXT, HEADER, self.height - COMPOSER)
 
@@ -213,6 +235,14 @@ class Person:
         self.wait("EvolOS Setup", Picture.shows_setup)
         self.press("ret")
         self.wait("the chat", lambda now: not now.shows_setup())
+
+    def move(self, x: int, y: int) -> None:
+        self.guest.point(x / SCREEN[0], y / SCREEN[1])
+
+    def click(self, x: int, y: int) -> None:
+        self.move(x, y)
+        self.guest.hold(True)
+        self.guest.hold(False)
 
     def close_setup(self) -> None:
         self.wait("EvolOS Setup", Picture.shows_setup)
@@ -514,8 +544,36 @@ def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.wait("the view", Picture.shows_view)
     (first, second) = server.conversations
     assert first[-1] == ("user", "I need a solitaire")
-    assert second[-2] == ("assistant", broken) and "drawCard" in second[-1][1], second[-1]
-    table = person.look()
+    assert second[-2][0] == "assistant" and "function takeCard(" in second[-2][1], second[-2]
+    assert "`drawCard`" in second[-1][1], second[-1]
+
+    person.move(*FREE)
+    empty = person.look()
+    person.click(*STOCK)
+    person.move(*FREE)
+    drawn = person.look()
+    assert drawn.waste() != empty.waste()
+    person.move(*WASTE)
+    guest.hold(True)
+    for step in range(1, 11):
+        person.move(*(start + (end - start) * step // 10 for start, end in zip(WASTE, FREE)))
+    dragged = person.look()
+    assert dragged.waste() != drawn.waste() and dragged.free() != drawn.free()
+    guest.hold(False)  # No card may lie there.
+    person.wait("the card in its old place", lambda now: now.waste() == drawn.waste())
+
+    network.github.names.clear()
+    person.click(*BACK)
+    person.wait("the parts", lambda now: now.shows_question(PARTS_QUESTION))
+    page = person.look()
+    for show in SHOW_PARTS:
+        person.click(*show)
+        assert person.look().parts() != page.parts()
+        person.press("ret")  # "Back"
+        person.wait("the page as before", lambda now: now.parts() == page.parts())
+    person.click(*NOT_NOW)
+    person.wait("the chat", lambda now: not now.shows_question(PARTS_QUESTION))
+    assert not network.github.names
 
 
 def in_pieces(text: str) -> list[str]:

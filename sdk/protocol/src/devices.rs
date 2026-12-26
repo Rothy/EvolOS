@@ -132,6 +132,11 @@ pub enum DevicesRequest {
     Remove {
         device: PublicKey,
     },
+    /// Finds out what is at this port. Ask the person first, because whatever
+    /// is there may start again.
+    Look {
+        port: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,6 +158,10 @@ pub enum DevicesEvent {
         functions: Vec<Function>,
     },
     Removed(PublicKey),
+    /// Something is plugged in over USB. Comes again with every change.
+    Plugged(Plugged),
+    /// The port with this number. It is never used again.
+    Unplugged(u32),
     /// Measured at the pin.
     State {
         id: u32,
@@ -167,6 +176,61 @@ pub enum DevicesEvent {
         id: u32,
         problem: DeviceProblem,
     },
+}
+
+/// A serial port over USB. All names come from what is plugged in and prove
+/// nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plugged {
+    pub port: u32,
+    pub name: String,
+    pub state: PluggedState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PluggedState {
+    /// Anything can be behind it, so a person decides about a
+    /// [`DevicesRequest::Look`].
+    Waiting,
+    Looking,
+    /// Known, but EvolOS Embedded does not run on it. Says what it is.
+    Unsupported(String),
+    /// EvolOS Embedded runs there.
+    Embedded {
+        /// Empty if nobody gave it one.
+        name: String,
+        chip: String,
+        firmware: String,
+        id: [u8; 6],
+    },
+    /// EvolOS Embedded runs there, but it speaks another version.
+    OtherVersion,
+    Board(Board),
+    /// Nothing answered. Some boards need a finger on the button BOOT while
+    /// they are plugged in.
+    Silent,
+    /// The port does not work.
+    Failed,
+}
+
+/// A microcontroller without EvolOS Embedded.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Board {
+    /// Empty if it is not known.
+    pub chip: String,
+    /// EvolOS Embedded exists for this chip.
+    pub is_supported: bool,
+    pub id: Option<[u8; 6]>,
+    /// In bytes.
+    pub memory: Option<u32>,
+    /// It takes only firmware of whoever locked it.
+    pub is_locked: bool,
+    /// The firmware cannot be saved.
+    pub is_encrypted: bool,
+    /// `None` if it cannot be read.
+    pub has_firmware: Option<bool>,
+    /// What the firmware says it is. Often empty.
+    pub firmware: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

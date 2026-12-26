@@ -33,7 +33,7 @@ Functions are `disk`, `input`, `net` and `usb` today. Others such as `graphics` 
 name = "usb"                            # of the cell and of the program
 memory_mib = 16                         # the most it can use
 rights = ["device", "device-memory"]    # device-memory for devices that read and write memory
-provides = ["input", "blocks"]          # input, frames or blocks
+provides = ["input", "blocks"]          # input, frames, blocks or serial
 
 [[match]]
 bus = "pci"

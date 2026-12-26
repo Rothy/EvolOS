@@ -27,6 +27,7 @@ enum Provides {
     Input,
     Frames,
     Blocks,
+    Serial,
 }
 
 #[derive(Deserialize)]

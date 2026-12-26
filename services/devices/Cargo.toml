@@ -15,6 +15,7 @@ test = false
 evolos-cell = { path = "../../sdk/cell" }
 evolos-device = { path = "../../sdk/device" }
 evolos-protocol = { path = "../../sdk/protocol" }
+evolos-recognize = { path = "../../embedded/recognize" }
 evolos-saved = { path = "../../sdk/saved" }
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }

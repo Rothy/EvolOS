@@ -9,6 +9,7 @@ A small firmware of our own for microcontrollers. What is connected to a device 
 | [`core/`](core) | What a device does on every chip, without any hardware. Tested on your PC |
 | [`parts/`](parts) | Drivers for sensors and screens, for every chip and board |
 | [`espressif/`](espressif) | The firmware for chips of this manufacturer. What differs between them is one file per chip in [`src/chip/`](espressif/src/chip) |
+| [`recognize/`](recognize) | Says [what is connected](#what-is-connected) to a USB port |
 | [`cable/`](cable) | The tool for the development PC |
 | [`../sdk/device/`](../sdk/device) | The messages between both |
 | [`../sdk/secure/`](../sdk/secure) | The encrypted connection, for both sides |
@@ -40,6 +41,28 @@ wifi leave
 **The ESP32 needs the Rust compiler of its manufacturer.** [`espup`](https://github.com/esp-rs/espup) installs it: `espup install --targets esp32`. On Windows, it also needs the linker of Microsoft. Without that, build on Linux and give the result to `tools/embedded.py esp32 --built FILE`. Name the port, because the USB chip on these boards is also in many other devices.
 
 If the build on Windows asks for `dlltool.exe`, `Cargo.lock` lost a choice: the package `winapi-util` has to use `windows-sys` 0.52.0. Newer ones need a program that the GNU toolchain of Rust does not bring completely.
+
+## What is connected
+
+```text
+cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- look
+```
+
+This looks at everything on the USB ports, also at boards that you know nothing about:
+
+```text
+COM7: ESP32
+Id: 30:ae:a4:00:00:00
+Memory: 4 MB
+Firmware: "blink", version "1", built Mar 4 2024 with v5.1.2
+EvolOS Embedded runs on this chip
+```
+
+- **It only reads.** The firmware stays as it is, but a device without EvolOS Embedded starts again.
+- Many boards have a USB chip that says nothing about what is behind it. Such a port is only listed, because a machine could be there that must not restart. Name it to look behind it: `--port COM7 look`.
+- It knows eleven chips of Espressif. EvolOS Embedded runs on the ESP32 and the ESP32-C3.
+- It cannot see what is soldered to the board. [Parts on a bus](#parts-on-a-bus) are found once EvolOS Embedded runs.
+- If nothing answers, hold the button BOOT while you connect the cable, and look again.
 
 ## Parts on a bus
 

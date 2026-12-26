@@ -7,7 +7,7 @@ use evolos_device::{
     Function, Functions, Kind, Owner, PART, PublicKey, Pull, Refusal, Reply, Request, Right,
     Rights, Start, VERSION, frame::Frame,
 };
-use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, Rule, SLOTS};
+use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, NoBus, Node, Rule, SLOTS, Wires};
 use evolos_protocol::{
     DeviceInfo, DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS, Harm,
     MAX_DEVICES, MAX_SAID, MAX_TAGS, Said, Tag, read_tags, tags_text,
@@ -33,6 +33,14 @@ struct World {
 struct FakeBoard(Rc<RefCell<World>>);
 
 impl Board for FakeBoard {
+    type Bus = NoBus;
+
+    fn connect(&mut self, _: Option<Wires>) {}
+
+    fn bus(&mut self) -> Option<&mut NoBus> {
+        None
+    }
+
     fn rule(&self, _: u8) -> Rule {
         Rule::Free
     }

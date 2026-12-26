@@ -19,6 +19,7 @@ mod library;
 mod link;
 mod model_files;
 mod models;
+mod serial;
 mod settings;
 mod sharing;
 mod tags;
@@ -35,9 +36,9 @@ pub use cloud::{
     is_cloud,
 };
 pub use devices::{
-    DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest, DeviceProblem, DevicesEvent,
+    Board, DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest, DeviceProblem, DevicesEvent,
     DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, MAX_DEVICES, MAX_FOLDERS, MAX_SAID, Offers,
-    Said,
+    Plugged, PluggedState, Said,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
@@ -56,6 +57,7 @@ pub use models::{
     ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
     ModelsRequest, RemoteModel, Server,
 };
+pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
     MAX_POST, MAX_SHARING, PostEvent, PostPlace, PostRequest, SIGN_IN_ADDRESS, SharingEvent,
@@ -151,6 +153,9 @@ pub enum Service {
     /// The cell `devices` sends [`DeviceListRequest`], the storage answers with
     /// [`DeviceListEvent`].
     DeviceList,
+    /// The driver of serial ports sends [`SerialEvent`], the cell `devices`
+    /// answers with [`SerialRequest`].
+    Serial,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -24,7 +24,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
      or e1000e
 
     chat, picker, storage, fetcher ---- keys
-    chat, storage --------------------- devices
+    chat, storage, usb ---------------- devices
   ------------------------------------------------
                      kernel         separates the cells, passes messages
 ```
@@ -36,7 +36,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`manager`](../services/manager) | Starts the other cells, connects them, starts them again when they crash and lists the hardware | All that the kernel can give |
 | [`display`](../services/display) | Draws the window and the mouse pointer, turns input into keys and clicks | Screen |
 | [`ps2`](../drivers/input/ps2) | Driver for old keyboards and most built-in ones | Keyboard ports |
-| [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks and disks | USB controllers, device memory |
+| [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks, disks and serial ports | USB controllers, device memory |
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It only reads | NVMe controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
@@ -46,7 +46,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`library`](../services/library) | Knows the [list of language models](../services/library/models.json), loads a model onto the stick and compares every byte with the list | None |
 | [`sharing`](../services/sharing) | Signs the user in at GitHub with a code and sends the views the user wants to share. It keeps the key in memory until the PC is switched off | None |
 | [`keys`](../services/keys) | Opens the user's file of keys with the passphrase and sends questions together with the right key to a model in the cloud. Tells nobody a key | None |
-| [`devices`](../services/devices) | Keeps the list of paired devices and checks what may be done with them. It has no connection yet, so no device can be paired or reached: [ADR 0027](adr/0027-device-management.md) | None |
+| [`devices`](../services/devices) | Keeps the list of paired devices and checks what may be done with them. It has no connection yet, so no device can be paired or reached: [ADR 0027](adr/0027-device-management.md). It also finds out [what is plugged in over USB](adr/0032-devices-over-usb.md) | None |
 | [`storage`](../services/storage) | Keeps the settings, the list of paired devices, loaded models and the list of the hardware on the stick from which EvolOS started, gives `keys` the locked file of keys, and finds the partitions of all disks | All disks, but NVMe only for reading |
 | [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [EvolOS Setup](../views/setup), the [list of devices](../views/devices) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
 | [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC, in the home network or in the cloud | None |
@@ -89,7 +89,7 @@ EvolOS is a prototype. Please do not protect real data with it.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.
-- **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt.
+- **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt. Serial ports work with the USB standard for them and with the chips CP210x, FTDI and CH340. So far, the driver was tried only with an FTDI chip that QEMU emulates.
 - **The list of the hardware** knows devices on PCI and USB. Others, such as many touchpads, are missing.
 - **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). There, it loads no models and no newer catalog from the internet, uses none in the cloud, and shares nothing. The chat with the included model works without them.
 - **Models on the stick:** At most eight. The stick has to be FAT32 and must not have been pulled out while something was written. A loading that is interrupted starts from the beginning after a restart. The start compares only the size of a model, not its content.

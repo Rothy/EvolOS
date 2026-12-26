@@ -2,10 +2,12 @@
 
 mod description;
 mod image;
+mod looked;
 mod owners;
 mod words;
 
 pub use description::{description, listed};
 pub use image::firmware;
+pub use looked::looked;
 pub use owners::{key, owners, publishers, rights};
 pub use words::{about, network, part, refusal, task};

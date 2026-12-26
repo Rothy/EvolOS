@@ -13,7 +13,8 @@ mod update;
 pub use choice::Entry;
 pub use kept::{MAX_KEPT, SLOTS};
 
-use embedded_hal::i2c::I2c;
+use core::convert::Infallible;
+use embedded_hal::i2c::{ErrorType, I2c, Operation};
 use evolos_device::{
     About, Access, Addresses, Caution, Function, Functions, Kept, Kind, Name, NetworkProblem,
     Owner, Owners, PART, Problem, PublicKey, Publisher, Publishers, Pull, Refusal, Reply, Request,
@@ -51,6 +52,19 @@ pub struct Facts {
 pub struct Wires {
     pub data: u8,
     pub clock: u8,
+}
+
+/// For a board without a bus.
+pub enum NoBus {}
+
+impl ErrorType for NoBus {
+    type Error = Infallible;
+}
+
+impl I2c for NoBus {
+    fn transaction(&mut self, _: u8, _: &mut [Operation<'_>]) -> Result<(), Infallible> {
+        match *self {}
+    }
 }
 
 /// A chip and the board around it.

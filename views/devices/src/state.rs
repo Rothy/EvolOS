@@ -267,6 +267,8 @@ impl Devices {
                     self.select(None);
                 }
             }
+            // The view does not show it yet.
+            DevicesEvent::Plugged(_) | DevicesEvent::Unplugged(_) => {}
             DevicesEvent::State { id, .. } | DevicesEvent::Described { id, .. } => {
                 return self.answered(id, None);
             }

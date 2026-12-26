@@ -13,14 +13,15 @@ use std::{
 };
 
 use evolos_cable::{
-    about, description, firmware, key, listed, network, owners, part, publishers, refusal, rights,
-    task,
+    about, description, firmware, key, listed, looked, network, owners, part, publishers, refusal,
+    rights, task,
 };
 use evolos_device::{
     Access, Change, Functions, LastUpdate, Link, Name, NetworkStatus, Offer, Owner, PART, Password,
     PublicKey, Publisher, Reply, Request, Rights, VERSION, Values,
     frame::{self, Frame, MAX_FRAME, Receiver},
 };
+use evolos_recognize::{Adapter, Answer, Look, SPEED, Todo, adapter};
 use remote::Remote;
 use serialport::{SerialPort, SerialPortType};
 
@@ -28,6 +29,9 @@ const HELP: &str = "\
 cable [--port PORT | --device NAME] COMMAND
 
   ports               list the connected chips
+  look                what is connected, also without EvolOS Embedded. Only
+                      reads, but starts other devices again
+  look chip           the same, but always asks the chip itself
   about               chip, version, free memory and the last start
   functions           what is connected
   describe FILE       replace the description, see embedded/cable/boards
@@ -106,6 +110,8 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
     };
     let request = match arguments {
         ["ports"] => return Ok(ports()?.join("\n")),
+        ["look"] => return look(port.as_deref(), Look::new),
+        ["look", "chip"] => return look(port.as_deref(), Look::at_chip),
         ["about"] => Request::About,
         ["functions"] => Request::Functions,
         ["describe", file] => {
@@ -286,6 +292,80 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
 
 fn state(on: bool) -> &'static str {
     if on { "on" } else { "off" }
+}
+
+type Start = fn(Option<Adapter>) -> Look;
+
+/// Without a port, all adapters are listed, but only the USB connection inside a
+/// chip of Espressif is opened: anything can be behind the others.
+fn look(wanted: Option<&str>, start: Start) -> Result<String, String> {
+    let ports = serialport::available_ports().map_err(|error| error.to_string())?;
+    let mut lines = Vec::new();
+    for port in ports {
+        let SerialPortType::UsbPort(usb) = &port.port_type else {
+            continue;
+        };
+        let name = port.port_name;
+        if wanted.is_some_and(|wanted| !wanted.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        let adapter = adapter(usb.vid, usb.pid, usb.product.as_deref().unwrap_or(""));
+        let text = if wanted.is_some() || adapter == Some(Adapter::Espressif) {
+            match look_at(&name, start(adapter)) {
+                Ok(answer) => looked(&answer),
+                Err(error) => error,
+            }
+        } else {
+            match adapter {
+                Some(Adapter::Other(what)) => what.into(),
+                Some(Adapter::Bridge(what)) => format!(
+                    "a serial adapter ({what}). Look behind it with --port {name}, if a restart \
+                     does no harm"
+                ),
+                _ => format!("unknown, USB {:04x}:{:04x}", usb.vid, usb.pid),
+            }
+        };
+        lines.push(format!("{name}: {text}"));
+    }
+    if lines.is_empty() {
+        return Err("Nothing is connected.".into());
+    }
+    Ok(lines.join("\n\n"))
+}
+
+fn look_at(name: &str, mut look: Look) -> Result<Answer, String> {
+    const STEP: Duration = Duration::from_millis(5);
+    let text = |error: &dyn std::fmt::Display| format!("{name}: {error}");
+    let mut port = serialport::new(name, SPEED)
+        .timeout(STEP)
+        .open()
+        .map_err(|error| text(&error))?;
+    let start = Instant::now();
+    let mut data = [0; 256];
+    let mut count = 0;
+    loop {
+        let progress = look.next(start.elapsed(), &data[..count]);
+        for todo in progress.todo {
+            match todo {
+                Todo::Send(data) => port.write_all(&data).map_err(|error| text(&error))?,
+                Todo::Lines { dtr, rts } => {
+                    port.write_data_terminal_ready(dtr)
+                        .and_then(|()| port.write_request_to_send(rts))
+                        // The driver of Windows passes on DTR only with RTS.
+                        .and_then(|()| port.write_request_to_send(rts))
+                        .map_err(|error| text(&error))?;
+                }
+            }
+        }
+        if let Some(answer) = progress.answer {
+            return Ok(answer);
+        }
+        count = match port.read(&mut data) {
+            Ok(count) => count,
+            Err(error) if error.kind() == ErrorKind::TimedOut => 0,
+            Err(error) => return Err(text(&error)),
+        };
+    }
 }
 
 fn ports() -> Result<Vec<String>, String> {

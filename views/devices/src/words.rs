@@ -75,6 +75,7 @@ pub(crate) fn wiring(function: &Function) -> String {
             };
             format!("Input at pin {pin}{resistor}")
         }
+        Kind::Bus { clock } => format!("Sensors and screens at pins {pin} and {clock}"),
     }
 }
 

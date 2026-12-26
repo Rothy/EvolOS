@@ -142,6 +142,7 @@ impl Driver {
         let user = match service {
             Service::Frames => "network",
             Service::Blocks => "storage",
+            Service::Serial => "devices",
             _ => "display",
         };
         Connection {
@@ -560,11 +561,16 @@ mod tests {
     }
 
     #[test]
-    fn the_devices_cannot_reach_anything_yet() {
+    fn the_devices_reach_only_what_is_plugged_in() {
         let devices = CELLS.iter().find(|cell| cell.name == "devices").unwrap();
         assert!(devices.grants.is_empty() && !devices.essential);
         let around: Vec<_> = neighbours("devices").collect();
-        assert_eq!(around, ["chat", "storage"]);
+        assert_eq!(around, ["chat", "storage", "usb"]);
+        let between = |service| {
+            let mut all = CONNECTIONS.iter().filter(move |it| it.service == service);
+            all.all(|it| it.cells == ["usb", "devices"])
+        };
+        assert!(between(Service::Serial));
     }
 
     #[test]
@@ -579,8 +585,10 @@ mod tests {
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
         assert_eq!(
             neighbours("usb").collect::<Vec<_>>(),
-            ["display", "storage"]
+            ["display", "storage", "devices"]
         );
+        let mut disks = CONNECTIONS.iter();
+        assert!(disks.all(|it| it.service != Service::Blocks || it.cells[1] == "storage"));
     }
 
     #[test]

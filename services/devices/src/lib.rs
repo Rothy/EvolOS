@@ -8,11 +8,13 @@ extern crate alloc;
 
 mod device;
 mod devices;
+mod plugged;
 mod saved;
 mod stick;
 #[cfg(test)]
 mod tests;
 
 pub use devices::{Devices, Input, NotAdded, Output};
+pub use plugged::{Ports, Told};
 pub use saved::Unreadable;
 pub use stick::OnStick;

@@ -306,6 +306,8 @@ def without_model(guest: Guest, person: Person) -> None:
 def talking(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect(": keyboard", BOOT_TIMEOUT)
+    # Nobody knows what is behind it, so nothing may open it without a person.
+    guest.expect("port 1: waits for a person", BOOT_TIMEOUT)
     person.finish_setup()
     person.check_typing()
     person.ask("Hello, who are you?")
@@ -317,6 +319,7 @@ def talking(guest: Guest, person: Person) -> None:
     person.restart_cell("usb")
     guest.expect("start usb", REPLY_TIMEOUT, log)
     guest.expect(": keyboard", REPLY_TIMEOUT, log)
+    guest.expect("port 1: waits for a person", REPLY_TIMEOUT, log)
     guest.key("esc")
     person.wait("the chat after a restart of the keyboard driver", lambda now: now == before)
 
@@ -894,7 +897,12 @@ SCENES = [
         "answers, and goes on after crashes of the USB driver and the chat",
         talking,
         {"answer": LIST},
-        ("-device", "usb-kbd", "-device", "usb-mouse"),
+        (
+            "-device", "usb-kbd",
+            "-device", "usb-mouse",
+            "-chardev", "null,id=machine",
+            "-device", "usb-serial,chardev=machine,always-plugged=on",
+        ),
     ),
     (
         "lets the model switch off only if a person agrees",

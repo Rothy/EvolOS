@@ -1524,6 +1524,7 @@ name = "evolos-cable"
 version = "0.1.0"
 dependencies = [
  "evolos-device",
+ "evolos-recognize",
  "evolos-secure",
  "serde",
  "serialport",
@@ -1598,6 +1599,7 @@ dependencies = [
  "evolos-device",
  "evolos-embedded",
  "evolos-protocol",
+ "evolos-recognize",
  "evolos-saved",
  "postcard",
  "serde",
@@ -1836,6 +1838,13 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
+]
+
+[[package]]
+name = "evolos-recognize"
+version = "0.1.0"
+dependencies = [
+ "evolos-device",
 ]
 
 [[package]]

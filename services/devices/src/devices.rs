@@ -185,6 +185,8 @@ impl Devices {
 
     fn request(&mut self, request: DevicesRequest, now: Duration) -> Vec<Output> {
         match request {
+            // Belongs to what is plugged in, see `Ports`.
+            DevicesRequest::Look { .. } => Vec::new(),
             DevicesRequest::Read {
                 id,
                 device,

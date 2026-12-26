@@ -8,6 +8,8 @@
 | HID | [Device Class Definition for Human Interface Devices](https://www.usb.org/document-library/device-class-definition-hid-111), version 1.11 |
 | Bulk-Only | [Universal Serial Bus Mass Storage Class, Bulk-Only Transport](https://www.usb.org/document-library/mass-storage-bulk-only-10), revision 1.0 |
 | SCSI | SCSI Primary Commands (SPC-4) and SCSI Block Commands (SBC-3) of [T10](https://www.t10.org/) |
+| CDC | [Class definitions for communication devices](https://www.usb.org/document-library/class-definitions-communication-devices-12), version 1.2, with the part for PSTN devices |
+| Android | [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android), MIT. Only compared, no code was taken |
 | FreeBSD | [`sys`](https://github.com/freebsd/freebsd-src/tree/5fafd63b475cfd8a3558e7e403ad0ac0fbfec236/sys) at commit `5fafd63b475c`, BSD-2-Clause. Only compared, no code was taken |
 
 No code from Linux was used.
@@ -24,4 +26,8 @@ No code from Linux was used.
 | `descriptor.rs` | USB 2, 9.6. USB 3, 9.6.7. Bulk-Only, 4.3 | FreeBSD `usb.h` |
 | `hid.rs` | HID, 5 to 7 | |
 | Wrapper and status in `storage.rs` | Bulk-Only, 5.1 and 5.2 | FreeBSD `umass.c` |
+| `serial.rs`, the standard | CDC, PSTN 6.3 | Android `CdcAcmSerialDriver` |
+| `serial.rs`, CP210x | FreeBSD `uslcom.c` | Android `Cp21xxSerialDriver` |
+| `serial.rs`, FTDI | FreeBSD `uftdi.c`, `uftdi_reg.h` | Android `FtdiSerialDriver`. Tried with the FTDI chip of QEMU |
+| `serial.rs`, CH340 | Android `Ch34xSerialDriver` | FreeBSD `uchcom.c`, only the names of the registers and the lines |
 | Commands and troubles in `storage.rs` | SCSI | FreeBSD `scsi_all.h` |

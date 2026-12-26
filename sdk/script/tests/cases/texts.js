@@ -1,0 +1,37 @@
+const text = "Hello, World";
+show(text.length, text[0], text[-1], text[99], text.at(-1), text.at(0), text.at(50), text.charAt(4), text.charAt(99), text["1"]);
+show(text.charCodeAt(0), text.charCodeAt(99), text.codePointAt(1), text.codePointAt(99), String.fromCharCode(72, 105), String.fromCodePoint(65, 66));
+show(text.indexOf("o"), text.indexOf("o", 5), text.indexOf("z"), text.indexOf(""), text.lastIndexOf("o"), text.lastIndexOf("o", 5), text.lastIndexOf("z"), text.lastIndexOf("Hello", 0));
+show(text.includes("World"), text.includes("world"), text.includes("Hello", 1), text.startsWith("Hell"), text.startsWith("World", 7), text.endsWith("ld"), text.endsWith("Hello", 5));
+show(text.slice(1, 3), text.slice(-5), text.slice(-5, -2), text.slice(3, 1), text.slice(), text.slice(2, 100));
+show(text.substring(1, 3), text.substring(3, 1), text.substring(-5, 2), text.substring(7), text.substr(-5, 3), text.substr(2, 2), text.substr(2));
+show(text.toUpperCase(), text.toLowerCase(), "ß".toUpperCase(), "ÄÖÜ".toLowerCase());
+show("  a b \n".trim(), "  a".trimStart(), "a  ".trimEnd(), "\ta\t".trim().length);
+show("5".padStart(3, "0"), "5".padEnd(3, "ab"), "5".padStart(6, "ab"), "abc".padStart(2), "a".padStart(3), "a".padEnd(3, ""));
+show("ab".repeat(3), "ab".repeat(0), "".repeat(5), "a".repeat(2.9));
+show("a,b,,c".split(","), "abc".split(""), "abc".split(), "".split(","), "".split(""), "a,b,c".split(",", 2), "abc".split("b"), ",".split(","));
+show("a-b-c".replace("-", "+"), "a-b-c".replaceAll("-", "+"), "abc".replace("x", "y"), "aaa".replace("a", found => found.toUpperCase() + "!"));
+show("a-b-c".replaceAll("-", (found, place) => place), "abc".replaceAll("", "."), "price".replace("price", "$$5 $& x"), "aXbX".replaceAll("X", "[$&]"));
+show("a".concat("b", 1, null), "abc".toString(), String(null), String(undefined), String(true), String([1, [2, 3]]), String({}), String());
+show("a" < "b", "a" < "B", "10" < "9", "10" < 9, "abc" < "abd", "a" < "ab", "a" > "", "Z" < "a", "a" <= "a", "b" >= "c");
+show("a".localeCompare("b"), "b".localeCompare("a"), "a".localeCompare("a"), "a".localeCompare("B"), "ä".localeCompare("b"), "ä".localeCompare("a"), "a".localeCompare("A"), "Z".localeCompare("a"));
+show(["b", "a", "C", "ä", "A", "z", "Ö", "o"].sort((a, b) => a.localeCompare(b)));
+show("file10".localeCompare("file2", undefined, { numeric: true }), "file10".localeCompare("file2"), "a".localeCompare("A", undefined, { sensitivity: "base" }));
+show("line\nbreak\ttab \"quote\" 'single' \\ A \x41 \u{1F600}".split(" "));
+show('single "double"', `back 'tick' ${1 + 1} ${"in" + `ner ${text.length}`} \${no}`, `a
+b`);
+show("a\
+b");
+show([..."abc"], [..."abc"].reverse().join(""), Array.from("xyz"), "abc".split("").map(letter => letter.charCodeAt(0)));
+show("Title case here".split(" ").map(word => word[0].toUpperCase() + word.slice(1)).join(" "));
+show(typeof "a", typeof 1, typeof true, typeof undefined, typeof null, typeof {}, typeof [], typeof show, typeof Math, typeof missing, typeof Number);
+show("abc" == "abc", "1" == 1, "" == 0, "a" === "a", null == undefined, null === undefined, null == 0, NaN == NaN, "1,2" == [1, 2], [1] == 1);
+show("♠♥♦♣".length, "♠♥♦♣"[1], "♠♥♦♣".indexOf("♦"), "♠♥♦♣".slice(1, 3), "♠♥♦♣".split(""), "é".length);
+let built = "";
+for (let i = 0; i < 5; i++) built += i + ",";
+show(built, built.length);
+for (const letter of "a♥b") show(letter);
+for (const place in "ab") show(place);
+show("abc".valueOf(), "a b  c".split(" "), "a".codePointAt(), "x".normalize());
+show("" || "empty", "a" && "b", "" ?? "no", !"", !!"a");
+show("%", "50%".replace("%", ""), "a.b.c".split(".").length, "A".charCodeAt() - 65);

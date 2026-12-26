@@ -209,6 +209,14 @@ def check_kept() -> None:
     files = Volume(picture).files()[0]
     assert files["/EVOLOS     /SAVED      /SETTINGSDAT"] == contents["SETTINGS.DAT"]
     assert files["/EVOLOS     /MANAGER ELF"] == b"new"
+
+    # A system larger than the smallest image leaves room for the same files.
+    usual, fat32.MIN_CLUSTERS = fat32.MIN_CLUSTERS, 0
+    fat32.write_image(folder, picture)
+    fat32.MIN_CLUSTERS = usual
+    volume = Volume(picture)
+    free = (volume.clusters - len(volume.files()[1])) * fat32.CLUSTER
+    assert free > 32 << 20, f"only {free} bytes are free"
     picture.unlink()
 
 

@@ -36,7 +36,7 @@ QEMU is much faster with hardware acceleration. To use it in the tests, set the 
 
 `python tools/run.py` builds EvolOS and opens it in a window. The terminal shows the log of the kernel and all cells. QEMU gives EvolOS a network of its own that leads into the internet. If Ollama or LM Studio runs on your PC, write `find models at 10.0.2.2` to use it. To try a [model in the cloud](usb-stick.md#use-a-model-in-the-cloud), put your file of keys into `dist/EVOLOS` after the build. Anything you add is passed on to QEMU, for example `python tools/run.py -m 2048` for less memory.
 
-Each start begins with a new stick. With `python tools/run.py --keep`, settings, models and devices stay for the next start, in `target/kept`. The key of this EvolOS is there too, without encryption.
+Each start begins with a new stick. With `python tools/run.py --keep`, settings and devices stay for the next start, in `target/kept`. The key of this EvolOS is there too, without encryption.
 
 ### Manage a device
 

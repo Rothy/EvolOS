@@ -209,3 +209,49 @@ fn broken_parts_never_panic() {
         }
     }
 }
+
+#[test]
+fn slips_that_are_clear_are_corrected() {
+    says(
+        r#"{"board": [99, 99], "content": [
+            {"each": "list", "index": "i", "content": [
+                {"text": "{item", "at": [8, 70 + i*8]}, {"rect": [i * 2, 0, 9, 9], "text": "A", "at": [1, 1]}]}]}"#,
+        &[],
+    );
+    says(
+        r#"{"note": "A.\", \"table\": \"list\", \"as\": \"one\", \"columns\": {\"Name\": \"{one}\"}}"#,
+        &[],
+    );
+    says(
+        r#"{"board": [99, 99], "content": [{"rect": [0, 0, 9, 9], "text": "A"}]}"#,
+        &["`rect` does not know `text`"],
+    );
+    says(r#"{"text": "{a +"}"#, &["A `}` is missing"]);
+}
+
+#[test]
+fn a_forgotten_bracket_is_added_or_named() {
+    let with = |processes: &str| {
+        problems(&format!(
+            "=== view\n{{\"title\": \"T\", \"content\": [\"{{a()}}\"]}}\n=== processes\n{processes}"
+        ))
+    };
+    let clear = "function a() {\n  if (b()) {\n    return 1;\n  return 2;\n}\n\nfunction b() {\n  return 0;\n}";
+    assert_eq!(with(clear), [""; 0]);
+    let unclear = "function a() {\n  if (b()) {\n    return 1;\n}\n\nfunction b() {\n  return 0;\n";
+    assert!(with(unclear)[0].contains("processes, line 2: This `{` is never closed"));
+}
+
+#[test]
+fn a_title_has_no_calculations() {
+    for (text, title) in [
+        ("Week – {done()} of {a.b} {`}`}", "Week"),
+        ("{a} points", "points"),
+        ("Tasks (home)", "Tasks (home)"),
+    ] {
+        let answer = format!("=== view\n{{\"title\": \"{text}\", \"content\": []}}");
+        let checked = check(&Parts::read(&answer).unwrap()).unwrap();
+        assert_eq!(checked.title(), title);
+        assert_eq!(crate::begun(&answer).title.unwrap(), title);
+    }
+}

@@ -113,7 +113,7 @@ pub enum What {
     },
     Table {
         rows: Calc,
-        columns: Vec<(Text, Text)>,
+        columns: Vec<Column>,
     },
     Chart {
         rows: Calc,
@@ -140,6 +140,15 @@ pub struct Field {
     pub label: Text,
     /// Runs after the change.
     pub code: Option<Rc<Code<Statements>>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Column {
+    pub title: Text,
+    pub cell: Text,
+    /// Models also write `"name": "Heading"`. Then this is the name, which
+    /// counts if the rows have it.
+    pub field: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]

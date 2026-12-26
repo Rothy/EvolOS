@@ -13,6 +13,7 @@ use crate::{
     description::{Calc, Code, Each, Numbers, Paint, Piece, Text},
     json::sentence,
     things::Signature,
+    tidy::{is_kind, is_property},
 };
 
 /// What EvolOS offers to programs.
@@ -130,6 +131,7 @@ impl<'a> Reader<'a> {
     /// Looks for names that nobody asked for.
     pub fn end(&mut self, what: &str, fields: &Fields) {
         let known = fields.known.borrow();
+        debug_assert!(known.iter().all(|name| is_property(name)));
         for (name, json) in fields.entries {
             if known.contains(&&**name) || json.what == Is::Null {
                 continue;
@@ -140,7 +142,8 @@ impl<'a> Reader<'a> {
             let names = names.join(", ");
             let text = format!("{what} does not know `{name}`. It knows: {names}.");
             let is_code = matches!(&json.what, Is::Text(text) if text.contains('('));
-            if is_code || name.starts_with("on") {
+            let is_kind = is_kind(name) && matches!(json.what, Is::Text(_) | Is::List(_));
+            if is_code || is_kind || name.starts_with("on") {
                 self.wrong(json.line, text);
             } else {
                 self.hint(json.line, text);
@@ -230,6 +233,15 @@ impl<'a> Reader<'a> {
     /// Tries to read a calculation without a word about it.
     fn try_calc(&self, source: &str) -> Option<Expression> {
         Expression::read(source, &self.locals()).ok()
+    }
+
+    /// Whether it is a calculation with the innermost name.
+    pub fn speaks_of_entry(&self, source: &str) -> bool {
+        Expression::read(source, &[]).is_ok_and(|expression| {
+            let names = expression.names();
+            let is_there = |name: &String| self.scope.contains(name) || self.is_known(name);
+            names.iter().any(|name| self.scope.last() == Some(name)) && names.iter().all(is_there)
+        })
     }
 
     fn locals(&self) -> Vec<&str> {
@@ -370,7 +382,11 @@ impl<'a> Reader<'a> {
                 pieces.push(Piece::Plain(rest[..start].into()));
             }
             rest = &rest[start + 1..];
-            let Some(end) = end_of_braces(rest) else {
+            let end = end_of_braces(rest).or_else(|| {
+                let is_whole = self.try_calc(rest.trim()).is_some();
+                is_whole.then_some(rest.len())
+            });
+            let Some(end) = end else {
                 self.wrong(line, format!("A `}}` is missing in `{}`.", cut(text)));
                 return Text(pieces);
             };
@@ -380,7 +396,7 @@ impl<'a> Reader<'a> {
             } else {
                 pieces.extend(self.expression(line, source).map(Piece::Run));
             }
-            rest = &rest[end + 1..];
+            rest = rest.get(end + 1..).unwrap_or("");
         }
         if !rest.is_empty() {
             pieces.push(Piece::Plain(rest.into()));

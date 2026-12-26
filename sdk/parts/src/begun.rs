@@ -2,7 +2,10 @@
 
 use alloc::string::String;
 
-use crate::parts::{Header, header};
+use crate::{
+    parts::{Header, header},
+    view,
+};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Begun {
@@ -43,7 +46,7 @@ fn title(line: &str) -> Option<String> {
     let mut letters = text.chars();
     loop {
         match letters.next()? {
-            '"' => return Some(title),
+            '"' => return Some(view::title(&title).into()),
             '\\' => title.push(letters.next().filter(|letter| !letter.is_alphanumeric())?),
             letter => title.push(letter),
         }

@@ -1,11 +1,12 @@
 //! Reads own elements, and what stands on a board.
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{borrow::Cow, format, string::String, vec::Vec};
 use evolos_script::json::{Json, What as Is};
 
 use crate::{
     description::{Calc, Look, Numbers, OwnElement, Shape, Thing, Writing},
     reader::{Fields, Reader, is_word, short},
+    tidy::apart,
 };
 
 pub const KINDS: &[&str] = &[
@@ -81,7 +82,7 @@ pub fn own_element(reader: &mut Reader, json: &Json, signature: &Signature) -> O
         }
         reader.scope.clone_from(&signature.takes);
         match fields.get("content") {
-            Some(json) => content = reader.items(json, thing),
+            Some(json) => content = reader.items(&whole(json), thing),
             None => reader.wrong(json.line, "The element needs a \"content\"."),
         }
         reader.end("An own element", &fields);
@@ -92,6 +93,11 @@ pub fn own_element(reader: &mut Reader, json: &Json, signature: &Signature) -> O
         size: signature.size,
         content,
     }
+}
+
+/// The content of a board or an element, each thing in its own object.
+pub fn whole(json: &Json) -> Cow<'_, Json> {
+    apart(json, KINDS).map_or(Cow::Borrowed(json), Cow::Owned)
 }
 
 pub fn thing(reader: &mut Reader, json: &Json) -> Option<Thing> {
@@ -110,7 +116,7 @@ pub fn thing(reader: &mut Reader, json: &Json) -> Option<Thing> {
         let (each, condition, content) = reader.each(value, &fields, |reader| {
             let content = fields.get("content");
             content
-                .map(|json| reader.items(json, self::thing))
+                .map(|json| reader.items(&whole(json), self::thing))
                 .unwrap_or_default()
         })?;
         let mut thing = Thing::new(json.line, number, Shape::Each { each, content });
@@ -184,7 +190,7 @@ fn shape(reader: &mut Reader, kind: &str, value: &Json, fields: &Fields) -> Opti
             is_bold: reader.maybe_calc(fields.get("bold")),
         }),
         "group" => Shape::Group {
-            content: reader.items(value, thing),
+            content: reader.items(&whole(value), thing),
             at: at(reader),
         },
         _ => {

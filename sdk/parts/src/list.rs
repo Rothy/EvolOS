@@ -4,12 +4,7 @@
 use alloc::{collections::BTreeSet, format, string::String, vec::Vec};
 
 use crate::{
-    Parts,
-    check::read,
-    json::{pretty, tidy},
-    reader::Reader,
-    things::own_element,
-    view::view,
+    Parts, check::read, json::pretty, reader::Reader, things::own_element, tidy::tidy, view::view,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

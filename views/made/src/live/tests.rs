@@ -183,3 +183,27 @@ function fill() {
     };
     assert_eq!(live.offers(dragged).len(), 2, "each result once");
 }
+
+#[test]
+fn columns_also_work_the_other_way_around() {
+    let mut live = live(
+        r#"{"title": "T", "values": {"people": [{"name": "Ada", "age": 36}, {"name": "Bo"}], "pairs": [[1, "a"]]}, "content": [
+            {"table": "people", "columns": {"Name": "{item.name}!", "Age": "item.age", "Note": "none"}},
+            {"table": "people", "columns": {"name": "First name", "age": "Age"}},
+            {"table": "pairs", "columns": {"0": "Number", "1": "Letter"}}]}"#,
+        "",
+    );
+    let mut tables = Vec::new();
+    walk(&live.nodes(), &mut |node| {
+        if let Shown::Table { titles, rows, .. } = &node.what {
+            let rows: Vec<String> = rows.iter().map(|cells| cells.join("|")).collect();
+            tables.push(format!("{}: {}", titles.join("|"), rows.join(", ")));
+        }
+    });
+    let expected = [
+        "Name|Age|Note: Ada!|36|none, Bo!||none",
+        "First name|Age: Ada|36, Bo|",
+        "Number|Letter: 1|a",
+    ];
+    assert_eq!(tables, expected);
+}

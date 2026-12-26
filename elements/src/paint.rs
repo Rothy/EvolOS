@@ -395,11 +395,13 @@ pub fn text_area(x: i32, baseline: i32, style: Style, width: f32) -> Rect {
 
 pub(crate) fn mix(below: u32, above: u32, coverage: u32) -> u32 {
     let coverage = coverage * (255 - (above >> 24)) / 255;
-    let channel = |shift: u32| {
-        let (below, above) = (below >> shift & 0xFF, above >> shift & 0xFF);
-        ((below * (255 - coverage) + above * coverage + 127) / 255) << shift
+    // Two channels at once. The shifts divide by 255 without any difference.
+    let channels = |below: u32, above: u32| {
+        let sum = below * (255 - coverage) + above * coverage + 0x7F_007F;
+        (sum + 0x1_0001 + (sum >> 8 & 0xFF_00FF)) >> 8 & 0xFF_00FF
     };
-    channel(16) | channel(8) | channel(0)
+    channels(below & 0xFF_00FF, above & 0xFF_00FF)
+        | channels(below >> 8 & 0xFF, above >> 8 & 0xFF) << 8
 }
 
 #[cfg(test)]
@@ -429,6 +431,20 @@ mod tests {
         let removed = [filled(0, 1), filled(40, 1)];
         assert_eq!(damage(&old, &removed), Rect::new(20, 0, 10, 10));
         assert_eq!(damage(&[], &old), Rect::new(0, 0, 50, 10));
+    }
+
+    #[test]
+    fn colors_are_mixed_exactly() {
+        for coverage in 0..=255 {
+            for below in 0..=255 {
+                for above in (0..=255).step_by(5).chain([1, 254]) {
+                    let one = (below * (255 - coverage) + above * coverage + 127) / 255;
+                    let all = mix(below * 0x1_0101, above * 0x1_0101, coverage);
+                    assert_eq!(all & 0xFF_FFFF, one * 0x1_0101);
+                }
+            }
+        }
+        assert_eq!(mix(0x12_3456, 0x80_FEDCBA, 255) >> 24, 0);
     }
 
     #[test]

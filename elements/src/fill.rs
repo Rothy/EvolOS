@@ -5,7 +5,7 @@
 
 use alloc::{vec, vec::Vec};
 use core::mem::swap;
-use libm::{floorf, roundf, sqrtf};
+use libm::{floorf, sqrtf};
 
 use crate::{
     outline::{Outline, Point, sound},
@@ -68,7 +68,7 @@ impl Row {
             swap(&mut left, &mut right);
         }
         let turn = if edge.is_down { 1 } else { -1 };
-        let count = |part: f32| roundf(part * FULL as f32) as i32 * turn;
+        let count = |part: f32| (part * FULL as f32 + 0.5) as i32 * turn;
         let first = floorf(left) as i32;
         let last = floorf(right) as i32;
         let end = self.x + self.here.len() as i32;
@@ -195,14 +195,16 @@ impl Picture {
                     let part = (here.0 * along.0 + here.1 * along.1) / length.max(1e-6);
                     let part = part.clamp(0.0, 1.0);
                     let away = (here.0 - part * along.0, here.1 - part * along.1);
-                    let distance = sqrtf(away.0 * away.0 + away.1 * away.1);
-                    let coverage = &mut row[(x - clip.x) as usize];
-                    *coverage = coverage.max((reach - distance).min(1.0));
+                    let square = away.0 * away.0 + away.1 * away.1;
+                    if square < reach * reach {
+                        let coverage = &mut row[(x - clip.x) as usize];
+                        *coverage = coverage.max((reach - sqrtf(square)).min(1.0));
+                    }
                 }
             }
             for x in first..last {
                 let coverage = &mut row[(x - clip.x) as usize];
-                self.span(y, x, x + 1, color, roundf(*coverage * 255.0) as u32);
+                self.span(y, x, x + 1, color, (*coverage * 255.0 + 0.5) as u32);
                 *coverage = 0.0;
             }
         }

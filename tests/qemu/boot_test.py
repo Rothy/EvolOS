@@ -224,7 +224,14 @@ class Person:
         for letter in text:
             self.press(key_name(letter))
 
+    def clear_hint(self) -> None:
+        """A hint, such as the one about a device at USB, goes with the first key."""
+        self.look()
+        self.press("x")
+        self.press("backspace")
+
     def check_typing(self) -> None:
+        self.clear_hint()
         empty = self.look()
         self.press("x")
         self.guest.key("backspace")
@@ -325,6 +332,7 @@ def talking(guest: Guest, person: Person) -> None:
     guest.expect(": keyboard", REPLY_TIMEOUT, log)
     guest.expect("port 1: waits for a person", REPLY_TIMEOUT, log)
     guest.key("esc")
+    person.clear_hint()
     person.wait("the chat after a restart of the keyboard driver", lambda now: now == before)
 
     log = len(guest.output)

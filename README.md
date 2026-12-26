@@ -76,6 +76,7 @@ This is how everything should work here: each task starts with no rights and get
 | Ask the AI to change the keyboard layout or the address, restart or switch off | Switches off a real PC, the others tested in QEMU |
 | A crashed cell starts again while the others go on | Works in QEMU |
 | Encrypted connection to GitHub, the first step to drivers from the internet | Works in QEMU with the real GitHub |
+| Microcontrollers with [EvolOS Embedded](embedded/README.md): [paired over USB](docs/testing.md#manage-a-device), then used over the home network | Works in QEMU, also with a real ESP32-C3 |
 | Driver for PS/2 keyboards | Works in QEMU |
 
 The real PCs are an HP and a Lenovo ThinkCentre M710q, both with an Intel Core i5-7400T and 8 GB of memory. They start from a USB stick, with Secure Boot off. [Tell us about yours](CONTRIBUTING.md#ideas-and-questions).

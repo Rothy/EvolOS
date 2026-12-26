@@ -28,11 +28,11 @@ impl Rect {
     }
 
     pub fn right(self) -> i32 {
-        self.x + self.width
+        self.x.saturating_add(self.width)
     }
 
     pub fn bottom(self) -> i32 {
-        self.y + self.height
+        self.y.saturating_add(self.height)
     }
 
     pub fn is_empty(self) -> bool {
@@ -44,11 +44,12 @@ impl Rect {
     }
 
     pub fn grown(self, by: i32) -> Self {
+        let twice = by.saturating_mul(2);
         Rect::new(
-            self.x - by,
-            self.y - by,
-            self.width + 2 * by,
-            self.height + 2 * by,
+            self.x.saturating_sub(by),
+            self.y.saturating_sub(by),
+            self.width.saturating_add(twice),
+            self.height.saturating_add(twice),
         )
     }
 
@@ -58,8 +59,8 @@ impl Rect {
         Rect {
             x,
             y,
-            width: (self.right().min(other.right()) - x).max(0),
-            height: (self.bottom().min(other.bottom()) - y).max(0),
+            width: self.right().min(other.right()).saturating_sub(x).max(0),
+            height: self.bottom().min(other.bottom()).saturating_sub(y).max(0),
         }
     }
 
@@ -75,8 +76,8 @@ impl Rect {
         Rect {
             x,
             y,
-            width: self.right().max(other.right()) - x,
-            height: self.bottom().max(other.bottom()) - y,
+            width: self.right().max(other.right()).saturating_sub(x),
+            height: self.bottom().max(other.bottom()).saturating_sub(y),
         }
     }
 }
@@ -240,8 +241,39 @@ impl Picture {
                     text,
                 } => self.draw_text(clip, (*x, *baseline), *style, *color, text, fonts),
                 &Shape::Icon { icon, rect, color } => self.draw_icon(clip, rect, icon, color),
-                Shape::Path { .. } | Shape::Shadow { .. } => {}
+                Shape::Path {
+                    outline,
+                    fill,
+                    line,
+                } => {
+                    if let Some(color) = *fill {
+                        self.fill_outline(clip, outline, color);
+                    }
+                    if let Some((color, width)) = *line {
+                        self.draw_outline(clip, outline, color, width);
+                    }
+                }
+                &Shape::Shadow {
+                    rect,
+                    radius,
+                    blur,
+                    color,
+                } => self.draw_shadow(clip, rect, radius, blur, color),
             }
+        }
+    }
+
+    /// Colors a part of a row that is covered equally, from 0 to 255.
+    pub(crate) fn span(&mut self, y: i32, from: i32, to: i32, color: u32, coverage: u32) {
+        if coverage == 0 || from >= to {
+            return;
+        }
+        let row = self.row(y, from, to);
+        if coverage == 255 && color >> 24 == 0 {
+            row.fill(color);
+        } else {
+            row.iter_mut()
+                .for_each(|pixel| *pixel = mix(*pixel, color, coverage));
         }
     }
 
@@ -258,13 +290,7 @@ impl Picture {
         for y in clip.y..clip.bottom() {
             let straight = y >= rect.y + edge && y < rect.bottom() - edge;
             if border.is_none() && straight {
-                let row = self.row(y, clip.x, clip.right());
-                if color >> 24 == 0 {
-                    row.fill(color);
-                } else {
-                    row.iter_mut()
-                        .for_each(|pixel| *pixel = mix(*pixel, color, 255));
-                }
+                self.span(y, clip.x, clip.right(), color, 255);
                 continue;
             }
             let down = fabsf((y - rect.y) as f32 + 0.5 - half.1) - half.1 + radius;

@@ -1,10 +1,10 @@
 //! The files on the stick in which EvolOS keeps what it saves. The boot part
 //! creates them with the firmware, and the storage service writes them.
 //!
-//! The file with the settings has two halves, and each holds a whole
-//! [`Record`]. A new one replaces the older one, so a power cut leaves at least
-//! one that is complete. The halves are far apart, because the memory of a
-//! stick is erased in large pieces.
+//! Settings and views are kept twice, and each copy is a whole [`Record`]. A
+//! new one replaces the older one, so a power cut leaves at least one that is
+//! complete. The first copies are in one half of a file and the second ones in
+//! the other, because the memory of a stick is erased in large pieces.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
@@ -32,6 +32,14 @@ pub const HALF: usize = 512 << 10;
 pub const SETTINGS_BYTES: usize = 2 * HALF;
 pub const MAX_CONTENT: usize = 16 << 10;
 
+/// The views of the user. Zeros mean that a place is free.
+pub const VIEWS: &str = "VIEWS.DAT";
+pub const MAX_VIEWS: usize = 32;
+/// Room for one copy of one view.
+pub const VIEW: usize = 64 << 10;
+pub const VIEWS_BYTES: usize = 2 * MAX_VIEWS * VIEW;
+pub const MAX_VIEW: usize = VIEW - HEAD;
+
 /// Drawn at random for each stick, so that no other one is written by mistake.
 pub type Id = [u8; 16];
 
@@ -47,9 +55,10 @@ pub struct Record {
 }
 
 impl Record {
-    /// Returns whole blocks, or `None` if the content is too long.
-    pub fn write(&self) -> Option<Vec<u8>> {
-        if self.content.len() > MAX_CONTENT {
+    /// Returns whole blocks, or `None` if the content has more bytes than
+    /// `most`.
+    pub fn write(&self, most: usize) -> Option<Vec<u8>> {
+        if self.content.len() > most {
             return None;
         }
         let mut data = Vec::with_capacity((HEAD + self.content.len()).next_multiple_of(BLOCK));
@@ -97,14 +106,15 @@ pub fn fill_report(text: &str) -> Option<Vec<u8>> {
 }
 
 /// Reads from the first block how many blocks the record has.
-pub fn blocks(start: &[u8]) -> Option<usize> {
-    Some(content_end(start)?.div_ceil(BLOCK))
+pub fn blocks(start: &[u8], most: usize) -> Option<usize> {
+    let end = content_end(start)?;
+    (end - HEAD <= most).then_some(end.div_ceil(BLOCK))
 }
 
 fn content_end(start: &[u8]) -> Option<usize> {
     let head = start.get(..HEAD)?;
     let length = u32::from_le_bytes(head[40..44].try_into().ok()?) as usize;
-    (head.starts_with(MAGIC) && length <= MAX_CONTENT).then_some(HEAD + length)
+    head.starts_with(MAGIC).then_some(HEAD + length)
 }
 
 /// CRC-32 as in Ethernet and ZIP.
@@ -152,12 +162,18 @@ mod tests {
     #[test]
     fn records_survive_the_way() {
         for length in [0, 1, BLOCK - HEAD, BLOCK - HEAD + 1, MAX_CONTENT] {
-            let data = record(length).write().unwrap();
+            let data = record(length).write(MAX_CONTENT).unwrap();
             assert!(data.len().is_multiple_of(BLOCK) && data.len() <= HALF);
-            assert_eq!(blocks(&data[..BLOCK]), Some(data.len() / BLOCK));
+            let count = Some(data.len() / BLOCK);
+            assert_eq!(blocks(&data[..BLOCK], length), count);
+            assert_eq!(
+                blocks(&data[..BLOCK], length.saturating_sub(1)).is_none(),
+                length > 0
+            );
             assert_eq!(Record::read(&data), Some(record(length)));
         }
-        assert_eq!(record(MAX_CONTENT + 1).write(), None);
+        assert_eq!(record(MAX_CONTENT + 1).write(MAX_CONTENT), None);
+        assert_eq!(record(MAX_VIEW).write(MAX_VIEW).unwrap().len(), VIEW);
     }
 
     #[test]
@@ -167,8 +183,8 @@ mod tests {
             content: vec![0xFF; 3000],
             ..record(0)
         };
-        let old = old.write().unwrap();
-        let new = record(3000).write().unwrap();
+        let old = old.write(MAX_CONTENT).unwrap();
+        let new = record(3000).write(MAX_CONTENT).unwrap();
         for written in 1..new.len() / BLOCK {
             let mut mixed = new.clone();
             mixed[written * BLOCK..].copy_from_slice(&old[written * BLOCK..]);
@@ -178,15 +194,15 @@ mod tests {
 
     #[test]
     fn every_change_is_noticed() {
-        let data = record(20).write().unwrap();
+        let data = record(20).write(MAX_CONTENT).unwrap();
         for place in 0..HEAD + 20 {
             let mut broken = data.clone();
             broken[place] ^= 0x10;
             assert_eq!(Record::read(&broken), None, "{place}");
         }
         assert_eq!(Record::read(&[]), None);
-        assert_eq!(blocks(&[0; BLOCK]), None);
-        assert_eq!(blocks(&[0xFF; BLOCK]), None);
+        assert_eq!(blocks(&[0; BLOCK], MAX_VIEW), None);
+        assert_eq!(blocks(&[0xFF; BLOCK], MAX_VIEW), None);
     }
 
     #[test]

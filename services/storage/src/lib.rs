@@ -14,6 +14,7 @@ mod models;
 pub mod numbers;
 mod partitions;
 mod report;
+mod views;
 
 use alloc::{
     collections::{BTreeMap, BTreeSet},
@@ -25,7 +26,8 @@ use core::time::Duration;
 use evolos_protocol::{
     BLOCK, BlockEvent, DiskContent, DiskInfo, KeyFileEvent, MAX_DEVICE_NAME, MAX_SETTING_NAME,
     MAX_SETTING_VALUE, ModelFileRequest, ModelFilesEvent, ModelFilesRequest, RunningModel,
-    SavedFiles, Saving, SettingsEvent, SettingsRequest, ToManager, is_offer_id,
+    SavedFiles, Saving, SettingsEvent, SettingsRequest, ToManager, ViewsEvent, ViewsRequest,
+    is_offer_id,
 };
 use evolos_saved::{CHOICE, ModelFile};
 
@@ -35,6 +37,7 @@ use keys::KeyFile;
 pub use model_reader::Answer;
 use model_reader::ModelReader;
 use models::{Home, Models, NOTE, Settings, is_own};
+use views::Views;
 
 /// Together they always fit into the file.
 const MAX_SETTINGS: usize = 64;
@@ -132,6 +135,7 @@ pub struct Storage {
     models: Models,
     model_reader: ModelReader,
     key_file: KeyFile,
+    views: Views,
     /// Set before the stick was read, so they count more.
     early: BTreeSet<String>,
     was_read: bool,
@@ -274,11 +278,15 @@ impl Storage {
                 let disk = disks.disk(open.disk, open.blocks);
                 let line = self.key_file.work(disk, files.start, now);
                 self.notes.extend(line);
+                let disk = disks.disk(open.disk, open.blocks);
+                let line = self.views.work(disk, files, now);
+                self.notes.extend(line);
             }
         }
         let no_more = self.was_read || self.files == Some(None) || now >= limit;
         if no_more && self.open.is_none() {
             self.key_file.no_stick();
+            self.views.no_stick();
         }
         if no_more && !self.is_all_sent {
             self.is_all_sent = true;
@@ -350,6 +358,19 @@ impl Storage {
     /// For the cell with the keys.
     pub fn take_key_events(&mut self) -> Vec<KeyFileEvent> {
         self.key_file.take_events()
+    }
+
+    pub fn views_connected(&mut self) {
+        self.views.connected();
+    }
+
+    pub fn views_request(&mut self, request: ViewsRequest) {
+        self.views.request(request);
+    }
+
+    /// No more follow while the user of this service cannot take them.
+    pub fn take_views_events(&mut self, can_send: bool) -> Vec<ViewsEvent> {
+        self.views.take_events(can_send)
     }
 
     pub fn library_connected(&mut self) {
@@ -449,7 +470,11 @@ impl Storage {
         let limit = self.since.filter(|_| !self.is_all_sent);
         let limit = limit.map(|since| since + PATIENCE);
         let unknown = self.unknown.iter().map(|(_, waiting)| waiting.attempt.due);
-        let files = [self.key_file.due(), self.model_reader.due()];
+        let files = [
+            self.key_file.due(),
+            self.views.due(),
+            self.model_reader.due(),
+        ];
         let files = files.into_iter().flatten().filter(|_| self.open.is_some());
         let all = settings.into_iter().chain(other).chain(limit).chain(files);
         all.chain(unknown).min()
@@ -509,6 +534,7 @@ impl Storage {
             attempt: Attempt::default(),
         });
         self.key_file.read_again();
+        self.views.stick_is_new();
         self.report_is_new();
     }
 
@@ -735,7 +761,8 @@ mod tests {
             let Some(due) = storage.deadline() else {
                 return time;
             };
-            assert!(due > time || !storage.unknown.is_empty(), "it never sleeps");
+            let has_more = !storage.unknown.is_empty() || storage.views.due().is_some();
+            assert!(due > time || has_more, "it never sleeps");
             time = time.max(due);
         }
         panic!("it never ends");
@@ -928,6 +955,45 @@ mod tests {
         storage.disk(plugged(1));
         storage.work(&mut shelf, LATER);
         assert_eq!(joined(storage.take_key_events()), KEYS);
+    }
+
+    #[test]
+    fn views_come_back_with_the_stick() {
+        let save = |storage: &mut Storage, view: &[u8]| {
+            storage.views_request(ViewsRequest::Save {
+                place: 2,
+                data: view.into(),
+                last: true,
+            });
+        };
+        let mut stick = new_stick();
+        stick.add_file(b"VIEWS   DAT", 200, &vec![0; evolos_saved::VIEWS_BYTES]);
+        let mut shelf = Shelf([(1, stick)].into());
+        let mut storage = started(&mut shelf, 1);
+        storage.views_connected();
+        work_on(&mut storage, &mut shelf);
+        assert_eq!(storage.take_views_events(true), [ViewsEvent::AllSent]);
+        storage.disk(BlockEvent::Gone { disk: 1 });
+        save(&mut storage, b"a view");
+        storage.work(&mut shelf, LATER);
+        assert_eq!(storage.deadline(), None, "it waits for the stick");
+        let fails = ViewsEvent::Saving(Saving::Fails);
+        assert_eq!(storage.take_views_events(true), [fails]);
+        storage.disk(plugged(1));
+        work_on(&mut storage, &mut shelf);
+        let done = ViewsEvent::Saving(Saving::Done);
+        assert_eq!(storage.take_views_events(true), [done]);
+
+        let mut storage = started(&mut shelf, 1);
+        storage.views_connected();
+        work_on(&mut storage, &mut shelf);
+        let content = ViewsEvent::Content {
+            place: 2,
+            data: b"a view".into(),
+            last: true,
+        };
+        let events = storage.take_views_events(true);
+        assert_eq!(events, [content, ViewsEvent::AllSent]);
     }
 
     #[test]

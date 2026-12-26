@@ -21,6 +21,7 @@ mod models;
 mod settings;
 mod sharing;
 mod time;
+mod views;
 
 use alloc::{string::String, vec::Vec};
 use core::net::{Ipv4Addr, SocketAddrV4};
@@ -60,6 +61,7 @@ pub use sharing::{
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
 };
+pub use views::{ViewsEvent, ViewsRequest};
 
 pub const VERSION: u32 = 3;
 
@@ -143,6 +145,9 @@ pub enum Service {
     /// The model cell sends [`ModelFileRequest`], the storage answers with
     /// [`ModelFileEvent`].
     ModelFile,
+    /// The program sends [`ViewsRequest`], the storage answers with
+    /// [`ViewsEvent`].
+    Views,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -749,6 +754,12 @@ mod tests {
             data: vec![0xFF; MAX_TEXT],
         };
         assert!(link::encode(&data).len() <= MAX_MESSAGE);
+        let view = ViewsEvent::Content {
+            place: u8::MAX,
+            data: vec![0xFF; MAX_TEXT],
+            last: true,
+        };
+        assert!(link::encode(&view).len() <= MAX_MESSAGE);
         let get = FetchRequest::Get {
             id: u32::MAX,
             address: "x".repeat(MAX_TEXT),

@@ -14,7 +14,7 @@ use evolos_cell::{
 use evolos_protocol::{
     BLOCK, BlockEvent, BlockRequest, FromManager, KeyFileEvent, Link, MANAGER, MANY_BLOCKS,
     ModelFileEvent, ModelFileRequest, ModelFilesEvent, ModelFilesRequest, ROUND, Service,
-    SettingsEvent, SettingsRequest, TextJoin, ToManager, VERSION,
+    SettingsEvent, SettingsRequest, TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
 };
 use evolos_storage::{Answer, Disks, Storage, fat::Disk, numbers::Numbers};
 
@@ -53,8 +53,18 @@ type User = Option<Link<SettingsEvent, SettingsRequest>>;
 type Library = Option<Link<ModelFilesEvent, ModelFilesRequest>>;
 /// The cell with the keys asks nothing.
 type Keys = Option<Link<KeyFileEvent, ()>>;
-
+type Views = Option<Link<ViewsEvent, ViewsRequest>>;
 type Model = Option<Link<ModelFileEvent, ModelFileRequest>>;
+
+/// The cells that this one serves.
+#[derive(Default)]
+struct Served {
+    user: User,
+    library: Library,
+    keys: Keys,
+    views: Views,
+    model: Model,
+}
 
 /// Carries the parts of a model to the cell that runs it, which can only read.
 struct Window {
@@ -64,10 +74,7 @@ struct Window {
 
 fn main() {
     let mut manager = Link::<ToManager, FromManager>::new(Handle::given(MANAGER));
-    let mut user: User = None;
-    let mut library: Library = None;
-    let mut keys: Keys = None;
-    let mut model: Model = None;
+    let mut served = Served::default();
     // Stays for the next model, because a cell cannot give memory back.
     let mut window: Option<Window> = None;
     let mut blocks = Blocks::default();
@@ -94,19 +101,23 @@ fn main() {
                     Some(channel),
                 ) => match service {
                     Service::Settings => {
-                        user = Some(Link::new(channel));
+                        served.user = Some(Link::new(channel));
                         storage.user_connected();
                     }
                     Service::ModelFiles => {
-                        library = Some(Link::new(channel));
+                        served.library = Some(Link::new(channel));
                         storage.library_connected();
                     }
                     Service::KeyFile => {
-                        keys = Some(Link::new(channel));
+                        served.keys = Some(Link::new(channel));
                         storage.keys_connected();
                     }
+                    Service::Views => {
+                        served.views = Some(Link::new(channel));
+                        storage.views_connected();
+                    }
                     Service::ModelFile => {
-                        model = Some(Link::new(channel));
+                        served.model = Some(Link::new(channel));
                         storage.model_connected();
                     }
                     Service::Blocks => blocks.add(Link::new(channel)),
@@ -116,9 +127,9 @@ fn main() {
             }
         }
         for _ in 0..ROUND {
-            match user.as_mut().map(Link::receive) {
+            match served.user.as_mut().map(Link::receive) {
                 Some(Ok(Some((request, _)))) => storage.request(request, now()),
-                Some(Err(_)) => user = None,
+                Some(Err(_)) => served.user = None,
                 _ => break,
             }
         }
@@ -127,14 +138,15 @@ fn main() {
             storage.disk(event);
         }
         storage.work(&mut blocks, now());
-        tell(&mut user, &mut storage);
+        tell(&mut served.user, &mut storage);
         storage.look_around(&mut blocks, now());
-        tell(&mut user, &mut storage);
-        hand_on(&mut keys, &mut storage);
-        serve(&mut library, &mut storage, &mut blocks);
-        let served = hand_out(&mut model, &mut window, &mut storage, &mut blocks);
-        if let Err(error) = served {
-            model = None;
+        tell(&mut served.user, &mut storage);
+        hand_on(&mut served.keys, &mut storage);
+        serve_views(&mut served.views, &mut storage);
+        serve(&mut served.library, &mut storage, &mut blocks);
+        let result = hand_out(&mut served.model, &mut window, &mut storage, &mut blocks);
+        if let Err(error) = result {
+            served.model = None;
             if error != Error::Closed {
                 log!("the model does not get its file: {error:?}");
             }
@@ -146,7 +158,7 @@ fn main() {
         for note in storage.take_notes() {
             log!("{note}");
         }
-        sleep(&manager, &user, &library, &keys, &model, &blocks, &storage);
+        sleep(&manager, &served, &blocks, &storage);
     }
 }
 
@@ -164,6 +176,21 @@ fn hand_on(keys: &mut Keys, storage: &mut Storage) {
     }
     for event in storage.take_key_events() {
         keys.take_if(|keys| keys.send(&event).is_err());
+    }
+}
+
+fn serve_views(views: &mut Views, storage: &mut Storage) {
+    for _ in 0..ROUND {
+        match views.as_mut().map(Link::receive) {
+            Some(Ok(Some((request, _)))) => storage.views_request(request),
+            Some(Err(_)) => *views = None,
+            _ => break,
+        }
+    }
+    views.take_if(|views| views.flush().is_err());
+    let can_send = views.as_ref().is_some_and(|views| !views.is_behind());
+    for event in storage.take_views_events(can_send) {
+        views.take_if(|views| views.send(&event).is_err());
     }
 }
 
@@ -192,16 +219,21 @@ fn is_behind(library: &Library) -> bool {
 
 fn sleep(
     manager: &Link<ToManager, FromManager>,
-    user: &User,
-    library: &Library,
-    keys: &Keys,
-    model: &Model,
+    served: &Served,
     blocks: &Blocks,
     storage: &Storage,
 ) {
+    let Served {
+        user,
+        library,
+        keys,
+        views,
+        model,
+    } = served;
     let mut handles = Vec::from([manager.handle()]);
     handles.extend(user.as_ref().map(Link::handle));
     handles.extend(keys.as_ref().map(Link::handle));
+    handles.extend(views.as_ref().map(Link::handle));
     handles.extend(model.as_ref().map(Link::handle));
     // Its requests wait in the channel until there is time for them.
     let listens = storage.takes_model_requests() && !is_behind(library);
@@ -217,6 +249,7 @@ fn sleep(
         || user.as_ref().is_some_and(Link::is_behind)
         || is_behind(library)
         || keys.as_ref().is_some_and(Link::is_behind)
+        || views.as_ref().is_some_and(Link::is_behind)
         || model.as_ref().is_some_and(Link::is_behind)
     {
         limit = Some(limit.map_or(RETRY, |limit| limit.min(RETRY)));

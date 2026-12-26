@@ -1,10 +1,66 @@
-//! Reads and writes the file with the settings, so that a power cut at any
-//! moment leaves one complete copy.
+//! Reads and writes what is kept twice, so that a power cut at any moment
+//! leaves one complete copy.
 
 use alloc::vec::Vec;
-use evolos_saved::{BLOCK, FOLDER, HALF, Id, Record, SETTINGS, SETTINGS_BYTES, blocks};
+use evolos_saved::{
+    BLOCK, FOLDER, HALF, Id, MAX_CONTENT, Record, SETTINGS, SETTINGS_BYTES, blocks,
+};
 
 use crate::fat::{self, Disk, Place};
+
+/// Where two copies of the same are in a file.
+#[derive(Clone, Copy)]
+pub struct Copies {
+    /// First block of each.
+    pub first: [usize; 2],
+    /// Most bytes that one can hold.
+    pub most: usize,
+}
+
+impl Copies {
+    /// Also returns which one it is.
+    pub fn newest(
+        self,
+        disk: &mut impl Disk,
+        place: &Place,
+        is_good: impl Fn(&Record) -> bool,
+    ) -> Option<(usize, Record)> {
+        let copies = [0, 1].map(|half| self.read(disk, place, half));
+        let copies = copies.into_iter().enumerate();
+        copies
+            .filter_map(|(half, copy)| Some((half, copy.filter(&is_good)?)))
+            .max_by_key(|(_, copy)| copy.counter)
+    }
+
+    fn read(self, disk: &mut impl Disk, place: &Place, half: usize) -> Option<Record> {
+        let first = self.first[half];
+        let mut data = disk.read(place.block(first)?)?;
+        for index in 1..blocks(&data, self.most)? {
+            data.extend(disk.read(place.block(first + index)?)?);
+        }
+        Record::read(&data)
+    }
+
+    /// Checks the result.
+    pub fn write(
+        self,
+        disk: &mut impl Disk,
+        place: &Place,
+        half: usize,
+        record: &Record,
+    ) -> Option<()> {
+        for (index, data) in record.write(self.most)?.chunks(BLOCK).enumerate() {
+            disk.write(place.block(self.first[half] + index)?, data)?;
+        }
+        disk.flush()?;
+        (self.read(disk, place, half)? == *record).then_some(())
+    }
+}
+
+const COPIES: Copies = Copies {
+    first: [0, HALF / BLOCK],
+    most: MAX_CONTENT,
+};
 
 pub struct SettingsFile {
     place: Place,
@@ -20,11 +76,7 @@ impl SettingsFile {
         if place.bytes as usize != SETTINGS_BYTES {
             return None;
         }
-        let copies = [0, 1].map(|half| read(disk, &place, half).filter(|copy| copy.id == *id));
-        let copies = copies.into_iter().enumerate();
-        let (half, newest) = copies
-            .filter_map(|(half, copy)| Some((half, copy?)))
-            .max_by_key(|(_, copy)| copy.counter)?;
+        let (half, newest) = COPIES.newest(disk, &place, |copy| copy.id == *id)?;
         Some(SettingsFile {
             place,
             half,
@@ -44,30 +96,11 @@ impl SettingsFile {
             counter: self.newest.counter.checked_add(1)?,
             content,
         };
-        for (index, data) in record.write()?.chunks(BLOCK).enumerate() {
-            disk.write(self.place.block(first_block(half) + index)?, data)?;
-        }
-        disk.flush()?;
-        if read(disk, &self.place, half)? != record {
-            return None;
-        }
+        COPIES.write(disk, &self.place, half, &record)?;
         self.half = half;
         self.newest = record;
         Some(())
     }
-}
-
-fn first_block(half: usize) -> usize {
-    half * HALF / BLOCK
-}
-
-fn read(disk: &mut impl Disk, place: &Place, half: usize) -> Option<Record> {
-    let first = first_block(half);
-    let mut data = disk.read(place.block(first)?)?;
-    for index in 1..blocks(&data)? {
-        data.extend(disk.read(place.block(first + index)?)?);
-    }
-    Record::read(&data)
 }
 
 #[cfg(test)]
@@ -87,7 +120,9 @@ pub(crate) mod tests {
             content: vec![],
         };
         let block = find_settings(&mut stick).unwrap().block(0).unwrap();
-        stick.write(block, &record.write().unwrap()).unwrap();
+        stick
+            .write(block, &record.write(MAX_CONTENT).unwrap())
+            .unwrap();
         stick.writes = 0;
         stick
     }

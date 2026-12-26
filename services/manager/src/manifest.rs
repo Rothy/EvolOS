@@ -407,6 +407,10 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["model", "storage"],
         service: Service::ModelFile,
     },
+    Connection {
+        cells: ["chat", "storage"],
+        service: Service::Views,
+    },
 ];
 
 /// Names of the cells a cell can talk to.

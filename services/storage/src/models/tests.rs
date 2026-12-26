@@ -128,7 +128,10 @@ pub fn volume(free: impl Fn(u32) -> bool) -> Stick {
         counter: 1,
         content: vec![],
     };
-    stick.blocks.insert(block_of(10), record.write().unwrap());
+    stick.blocks.insert(
+        block_of(10),
+        record.write(evolos_saved::MAX_CONTENT).unwrap(),
+    );
 
     let rest = (5..10).chain(3000..CLUSTERS + 2);
     let used: Vec<u32> = rest.filter(|cluster| !free(*cluster)).collect();

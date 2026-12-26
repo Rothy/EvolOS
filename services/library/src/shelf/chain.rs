@@ -98,7 +98,10 @@ impl Stick {
             counter: 1,
             content: vec![],
         };
-        stick.blocks.insert(block_of(10), record.write().unwrap());
+        stick.blocks.insert(
+            block_of(10),
+            record.write(evolos_saved::MAX_CONTENT).unwrap(),
+        );
         stick
     }
 

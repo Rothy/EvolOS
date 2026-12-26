@@ -117,7 +117,7 @@ fn main() {
                 counter: 1,
                 content: vec![],
             };
-            let mut data = record.write().unwrap();
+            let mut data = record.write(evolos_saved::MAX_CONTENT).unwrap();
             data.resize(SETTINGS_BYTES, 0);
             fs::write(path, data).unwrap();
         }

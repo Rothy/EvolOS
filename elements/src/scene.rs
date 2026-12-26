@@ -174,7 +174,7 @@ impl<A: Copy + PartialEq> Scene<'_, A> {
     }
 
     /// The height of something, without drawing it.
-    pub(crate) fn measure(&mut self, draw: impl FnOnce(&mut Self) -> i32) -> i32 {
+    pub fn measure(&mut self, draw: impl FnOnce(&mut Self) -> i32) -> i32 {
         let around = (take(&mut self.clip), take(&mut self.bounds));
         let mark = self.mark();
         let height = draw(self);

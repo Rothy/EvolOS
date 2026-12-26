@@ -23,6 +23,7 @@ use evolos_protocol::{DeviceKind, DeviceSetup, DevicesRequest, Harm, MAX_SAID, S
 
 use crate::{
     Action, Devices, Field,
+    plugged::draw_pair,
     state::{Device, Question, is_output},
     words::wiring,
 };
@@ -65,6 +66,8 @@ pub(crate) struct Draft {
     pub problem: String,
     /// The wish that the dialog waits for.
     pub saving: Option<u32>,
+    /// How far pairing is.
+    pub step: &'static str,
 }
 
 impl Default for Draft {
@@ -83,6 +86,7 @@ impl Default for Draft {
             harm: Harm::Unknown,
             problem: String::new(),
             saving: None,
+            step: "",
         }
     }
 }
@@ -153,9 +157,26 @@ impl Draft {
     }
 }
 
-fn is_name(name: &str) -> bool {
+pub(crate) fn is_name(name: &str) -> bool {
     let is_fine = |letter: char| letter.is_alphanumeric() || matches!(letter, ' ' | '-' | '_');
     !name.is_empty() && name.len() <= MAX_NAME && name.chars().all(is_fine)
+}
+
+/// The Wi-Fi that a person wrote.
+pub(crate) fn access(draft: &Draft) -> Result<Access, String> {
+    let name = draft.network.text();
+    let password = draft.password.text();
+    if name.is_empty() {
+        return Err("Write the name of the Wi-Fi.".into());
+    }
+    if !matches!(password.len(), 0 | 8..=63) {
+        return Err("A Wi-Fi password has 8 to 63 characters.".into());
+    }
+    let long = |_| String::from("This name is too long for a Wi-Fi.");
+    Ok(Access {
+        name: name.as_str().try_into().map_err(long)?,
+        password: Password(password.as_str().try_into().map_err(long)?),
+    })
 }
 
 impl Device {
@@ -217,6 +238,7 @@ impl Devices {
             Some(Question::Name) => self.save_name(),
             Some(Question::Network) => self.save_network(),
             Some(Question::Function(place)) => self.save_function(place),
+            Some(Question::Pair(port)) => self.save_pair(port),
             _ => return,
         };
         self.draft.problem = result.err().unwrap_or_default();
@@ -224,6 +246,9 @@ impl Devices {
 
     /// Nothing that was written stays, above all no password.
     pub(crate) fn close_dialog(&mut self) {
+        if matches!(self.question, Some(Question::Pair(_))) && self.draft.saving.is_some() {
+            self.effects.push(DevicesRequest::StopPairing);
+        }
         self.draft = Draft::default();
         self.question = None;
         self.focus = None;
@@ -255,20 +280,7 @@ impl Devices {
     }
 
     fn save_network(&mut self) -> Result<(), String> {
-        let draft = &self.draft;
-        let name = draft.network.text();
-        let password = draft.password.text();
-        if name.is_empty() {
-            return Err("Write the name of the Wi-Fi.".into());
-        }
-        if !matches!(password.len(), 0 | 8..=63) {
-            return Err("A Wi-Fi password has 8 to 63 characters.".into());
-        }
-        let long = |_| String::from("This name is too long for a Wi-Fi.");
-        let access = Access {
-            name: name.as_str().try_into().map_err(long)?,
-            password: Password(password.as_str().try_into().map_err(long)?),
-        };
+        let access = access(&self.draft)?;
         if let Some(key) = self.current().map(|device| device.info.key) {
             self.set_up(key, DeviceSetup::Join(access));
         }
@@ -374,14 +386,13 @@ impl Device {
 /// How the dialogs look.
 impl Devices {
     pub(crate) fn draw_setup(&mut self, scene: &mut Scene, question: Question) {
-        let Some(device) = self.current() else {
-            return;
-        };
-        let may_setup = device.may_setup();
-        let (title, chip) = match question {
-            Question::Name => ("Change the name".into(), None),
-            Question::Network => (format!("Wi-Fi of {}", device.info.name), None),
-            Question::Function(place) => {
+        let device = self.current();
+        let may_setup = device.is_some_and(Device::may_setup);
+        let (title, chip) = match (question, device) {
+            (Question::Pair(_), _) => ("Pair this device".into(), None),
+            (Question::Name, _) => ("Change the name".into(), None),
+            (Question::Network, Some(device)) => (format!("Wi-Fi of {}", device.info.name), None),
+            (Question::Function(place), Some(device)) => {
                 let old = place.and_then(|place| device.functions.get(place));
                 let name = old.map(|one| String::from(one.function.name.as_str()));
                 let title = name.unwrap_or_else(|| "Add a connection".into());
@@ -399,12 +410,19 @@ impl Devices {
             flow.add(|at| match question {
                 Question::Name => draw_name(scene, at, &mut draft, may_setup),
                 Question::Network => draw_network(scene, at, &mut draft),
+                Question::Pair(_) => draw_pair(scene, at, &mut draft),
                 _ => draw_function(scene, at, &mut draft, chip.as_ref(), may_setup),
             });
             flow.add(|at| {
                 let is_saving = draft.saving.is_some();
                 let save = (!is_saving).then_some(Action::Save);
-                let label = if is_saving { "Saving" } else { "Save" };
+                let is_pair = matches!(question, Question::Pair(_));
+                let label = match (is_pair, is_saving) {
+                    (true, true) => "Pairing",
+                    (true, false) => "Pair",
+                    (false, true) => "Saving",
+                    (false, false) => "Save",
+                };
                 let mut buttons = Vec::from([
                     Button::new(Some(Action::Cancel), "Cancel", Look::Outlined),
                     Button::new(save, label, Look::Strong),

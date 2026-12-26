@@ -189,7 +189,7 @@ pub(crate) fn wifi(status: &NetworkStatus) -> String {
     }
 }
 
-const fn network(problem: NetworkProblem) -> &'static str {
+pub(crate) const fn network(problem: NetworkProblem) -> &'static str {
     match problem {
         NetworkProblem::NotFound => "it was not found",
         NetworkProblem::Password => "most likely the password is wrong",
@@ -200,7 +200,7 @@ const fn network(problem: NetworkProblem) -> &'static str {
 }
 
 /// Anybody can give a network a name with characters that change the text.
-fn plain(name: &str) -> String {
+pub(crate) fn plain(name: &str) -> String {
     let letters = name.chars();
     letters.filter(|letter| !letter.is_control()).collect()
 }

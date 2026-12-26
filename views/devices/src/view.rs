@@ -67,7 +67,8 @@ impl Devices {
         (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         scene.fill(whole, 0, GROUND);
         match self.selected {
-            _ if self.all.is_empty() => draw_nothing(&mut scene, whole),
+            _ if self.all.is_empty() && self.plugged.is_empty() => draw_nothing(&mut scene, whole),
+            _ if self.all.is_empty() => self.draw_only_plugged(&mut scene, whole),
             Some(_) => self.draw_page(&mut scene, whole),
             None => self.draw_overview(&mut scene, whole),
         }
@@ -122,7 +123,27 @@ impl Devices {
         let area = Rect::new(0, top, whole.width, (whole.height - top).max(ROW));
         let mut scroll = take(&mut self.list);
         scene.scroll(area, width, &mut scroll, |scene, at| {
-            self.draw_rows(scene, at, is_wide)
+            let mut flow = Flow::new(at);
+            flow.add(|at| self.draw_plugged(scene, at));
+            flow.apart(|at| self.draw_rows(scene, at, is_wide));
+            flow.height()
+        });
+        self.list = scroll;
+    }
+
+    /// Before the first device is paired, there is nothing to search.
+    fn draw_only_plugged(&mut self, scene: &mut Scene, whole: Rect) {
+        let width = LIST.min(whole.width - 2 * MARGIN).max(1);
+        let mut scroll = take(&mut self.list);
+        let area = Rect::new(0, STRIP, whole.width, whole.height - STRIP);
+        scene.scroll(area, width, &mut scroll, |scene, at| {
+            let mut flow = Flow::new(at);
+            flow.add(|at| scene.heading(at, 1, "Devices"));
+            flow.add(|at| self.draw_plugged(scene, at));
+            let text = "Paired devices appear here. You use them over your network, without the \
+                        cable.";
+            flow.add(|at| scene.note(at, text));
+            flow.height()
         });
         self.list = scroll;
     }
@@ -523,7 +544,12 @@ impl Devices {
             Some(Question::Folders) => return self.draw_folder_choice(scene),
             Some(Question::Tags) => return self.draw_tag_choice(scene),
             Some(Question::MoreTags) => return self.draw_more_tags(scene),
-            Some(question @ (Question::Name | Question::Network | Question::Function(_))) => {
+            Some(
+                question @ (Question::Name
+                | Question::Network
+                | Question::Function(_)
+                | Question::Pair(_)),
+            ) => {
                 return self.draw_setup(scene, question);
             }
             _ => {}
@@ -659,7 +685,8 @@ fn draw_changed(scene: &mut Scene, at: At, functions: &[Function], is_new: bool)
 fn draw_nothing(scene: &mut Scene, whole: Rect) {
     let width = 480.min(whole.width - 2 * MARGIN).max(1);
     let at = At::new((whole.width - width) / 2, whole.height * 3 / 10, width);
-    let text = "Once a device is paired with this EvolOS, it appears here.";
+    let text = "Connect a microcontroller with EvolOS Embedded to this PC by USB. It appears here, \
+                and you can pair it.";
     scene.empty(at, "No devices yet", text, &[]);
 }
 

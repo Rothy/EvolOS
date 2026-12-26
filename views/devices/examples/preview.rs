@@ -19,7 +19,7 @@ use evolos_elements::{
 use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, SCREEN};
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest,
-    FunctionInfo, Harm, Offers, PartInfo, Said, read_tags,
+    FunctionInfo, Harm, Offers, PartInfo, Plugged, PluggedState, Said, read_tags,
 };
 
 const NOW: Duration = Duration::from_secs(4000);
@@ -221,6 +221,24 @@ fn fill(view: &mut Devices, count: u16) {
     }
 }
 
+fn plug(view: &mut Devices) {
+    let embedded = PluggedState::Embedded {
+        name: String::new(),
+        chip: "ESP32-C3".into(),
+        firmware: "0.4.0".into(),
+        id: [1; 6],
+    };
+    let states = [
+        ("USB JTAG/serial debug unit", embedded),
+        ("CP2102N USB to UART Bridge", PluggedState::Waiting),
+        ("USB Serial", PluggedState::Silent),
+    ];
+    for (port, (name, state)) in (1..).zip(states) {
+        let name = name.into();
+        view.event(DevicesEvent::Plugged(Plugged { port, name, state }));
+    }
+}
+
 /// What a device says about itself while its page is open.
 fn equip(view: &mut Devices) {
     let device = PublicKey([1; 32]);
@@ -302,8 +320,18 @@ fn main() {
     std::fs::create_dir_all(&folder).expect("the folder");
     let usual = (1366, 768);
     save(&mut Devices::default(), &folder, "0-nothing", usual);
+    let mut first = Devices::default();
+    plug(&mut first);
+    save(&mut first, &folder, "19-only-usb", usual);
+    first.act(Action::AskPair(1));
+    save(&mut first, &folder, "20-pair", usual);
     let mut view = home();
     fill(&mut view, 309);
+    plug(&mut view);
+    save(&mut view, &folder, "21-usb-and-list", usual);
+    view.event(DevicesEvent::Unplugged(1));
+    view.event(DevicesEvent::Unplugged(2));
+    view.event(DevicesEvent::Unplugged(3));
     save(&mut view, &folder, "1-list", usual);
     save(&mut view, &folder, "2-list-wide", (1920, 1080));
     save(&mut view, &folder, "3-list-small", (640, 480));

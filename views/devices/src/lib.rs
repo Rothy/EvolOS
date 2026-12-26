@@ -10,6 +10,7 @@ extern crate alloc;
 
 mod board;
 mod folders;
+mod plugged;
 mod setup;
 mod state;
 #[cfg(test)]

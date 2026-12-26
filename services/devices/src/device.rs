@@ -223,7 +223,7 @@ impl Device {
         &self.addresses
     }
 
-    fn reached_at(&mut self, address: SocketAddr) {
+    pub fn reached_at(&mut self, address: SocketAddr) {
         // The same place can be written in the form of IPv4 and of IPv6.
         let address = match address {
             SocketAddr::V6(six) if six.ip().to_ipv4_mapped().is_some() => {

@@ -1,12 +1,14 @@
 use std::time::Duration;
 
 use evolos_actions::Layout;
-use evolos_device::{Function, Kind, Part, Problem, PublicKey, Refusal, Right, Rights, Start};
+use evolos_device::{
+    Function, Kind, NetworkProblem, Part, Problem, PublicKey, Refusal, Right, Rights, Start,
+};
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent,
-    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PartInfo, Said, keys, read_tags,
-    tags_text,
+    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PairingProblem, PairingStep,
+    PartInfo, Plugged, PluggedState, Said, keys, read_tags, tags_text,
 };
 
 use crate::{Action, Choose, Devices, Field, Show, Sort, explain, state::Question};
@@ -456,6 +458,104 @@ fn a_failed_wish_is_explained_at_its_device() {
     }));
     assert_eq!(view.all[0].problem, Some(explain(&problem)));
     assert_eq!(view.all[1].problem, None);
+}
+
+fn plugged(state: PluggedState) -> DevicesEvent {
+    DevicesEvent::Plugged(Plugged {
+        port: 3,
+        name: "USB\u{202e} port\n".into(),
+        state,
+    })
+}
+
+fn embedded(name: &str) -> PluggedState {
+    PluggedState::Embedded {
+        name: name.into(),
+        chip: "ESP32-C3".into(),
+        firmware: "0.4.0".into(),
+        id: [1; 6],
+    }
+}
+
+#[test]
+fn a_device_at_usb_is_paired_and_opened() {
+    let mut view = Devices::default();
+    assert!(!view.has_any());
+    view.event(plugged(PluggedState::Waiting));
+    assert!(view.has_any());
+    assert!(actions(&mut view, SIZE).contains(&Action::Look(3)));
+    view.act(Action::Look(3));
+    view.act(Action::AskPair(3));
+    assert_eq!(view.question, None, "nobody knows yet what it is");
+    assert_eq!(view.take_effects(), [DevicesRequest::Look { port: 3 }]);
+
+    view.event(plugged(embedded("")));
+    for size in [SIZE, (800, 600), (320, 200)] {
+        assert!(actions(&mut view, size).contains(&Action::AskPair(3)));
+    }
+    view.act(Action::AskPair(3));
+    view.act(Action::Save);
+    assert!(view.draft.problem.contains("name"));
+    write(&mut view, Field::Name, "Balcony");
+    write(&mut view, Field::Password, "a long password");
+    view.act(Action::Save);
+    assert!(view.draft.problem.contains("name of the Wi-Fi"));
+    write(&mut view, Field::Network, "Home");
+    view.act(Action::Save);
+    let effects = view.take_effects();
+    let [
+        DevicesRequest::Pair {
+            id,
+            port: 3,
+            name,
+            access: Some(_),
+        },
+    ] = &effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(name, "Balcony");
+    let id = *id;
+    let step = PairingStep::Joining;
+    assert!(view.event(DevicesEvent::Pairing { id, step }));
+    let problem = PairingProblem::Network(NetworkProblem::Password);
+    view.event(DevicesEvent::NotPaired { id, problem });
+    assert!(view.draft.problem.contains("password"));
+    assert_eq!(view.draft.network.text(), "Home", "only one field is wrong");
+
+    view.act(Action::Save);
+    let effects = view.take_effects();
+    let [DevicesRequest::Pair { id, .. }] = effects[..] else {
+        panic!("{effects:?}");
+    };
+    add(&mut view, KEY, FIRST_RIGHTS, &[]);
+    let device = KEY;
+    view.event(DevicesEvent::Paired { id, device });
+    assert_eq!((view.question, view.selected), (None, Some(KEY)));
+    assert_eq!(view.draft.password.text(), "");
+    assert_eq!(view.take_effects(), []);
+}
+
+#[test]
+fn whoever_cancels_ends_the_pairing() {
+    let mut view = Devices::default();
+    view.event(plugged(embedded("Balcony")));
+    view.act(Action::AskPair(3));
+    view.act(Action::Cancel);
+    assert_eq!(view.take_effects(), []);
+    view.act(Action::AskPair(3));
+    view.act(Action::Save);
+    let effects = view.take_effects();
+    assert!(matches!(
+        effects[..],
+        [DevicesRequest::Pair { access: None, .. }]
+    ));
+    view.act(Action::Cancel);
+    assert_eq!(view.take_effects(), [DevicesRequest::StopPairing]);
+
+    view.act(Action::AskPair(3));
+    view.event(DevicesEvent::Unplugged(3));
+    assert_eq!((view.question, view.has_any()), (None, false));
 }
 
 #[test]

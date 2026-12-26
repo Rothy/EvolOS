@@ -38,7 +38,8 @@ pub use cloud::{
 pub use devices::{
     Board, DeviceDetails, DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest,
     DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm,
-    MAX_DEVICES, MAX_FOLDERS, MAX_SAID, Offers, PartInfo, Plugged, PluggedState, Said,
+    MAX_DEVICES, MAX_FOLDERS, MAX_SAID, Offers, PairingProblem, PairingStep, PartInfo, Plugged,
+    PluggedState, Said,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};

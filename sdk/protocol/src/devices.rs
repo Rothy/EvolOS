@@ -8,7 +8,8 @@
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 use evolos_device::{
-    Access, Caution, Function, NetworkStatus, Part, PublicKey, Refusal, Right, Rights, Start, Value,
+    Access, Caution, Function, NetworkProblem, NetworkStatus, Part, PublicKey, Refusal, Right,
+    Rights, Start, Value,
 };
 use serde::{Deserialize, Serialize};
 
@@ -148,6 +149,52 @@ pub enum DevicesRequest {
         device: PublicKey,
         setup: DeviceSetup,
     },
+    /// Pairs the device at this port, which EvolOS found to be
+    /// [`PluggedState::Embedded`]. A device that is paired already keeps its
+    /// place in the list. Without `access`, it stays in its Wi-Fi.
+    Pair {
+        id: u32,
+        port: u32,
+        name: String,
+        access: Option<Access>,
+    },
+    /// Ends the pairing that runs, wherever it is.
+    StopPairing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PairingStep {
+    /// Whether the device is there.
+    Asking,
+    /// The device tries its Wi-Fi.
+    Joining,
+    /// Each side learns the key of the other one.
+    Exchanging,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PairingProblem {
+    Unplugged,
+    /// It did not answer.
+    Silent,
+    /// Its firmware does not fit this EvolOS.
+    OtherVersion,
+    /// It knows no Wi-Fi, or does not get into the one that it knows.
+    NoNetwork,
+    /// The new one did not work.
+    Network(NetworkProblem),
+    Refused(Refusal),
+    /// It answered something else than asked.
+    Nonsense,
+    /// This PC offers no secure random numbers, or the list on the stick cannot
+    /// be used.
+    NoKey,
+    /// Another device is being paired, or this port is in use.
+    Busy,
+    /// It cannot be a name, or another device has it.
+    Name,
+    /// There is no room for another device.
+    Full,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +268,19 @@ pub enum DevicesEvent {
     /// The device has taken the setup.
     Done {
         id: u32,
+    },
+    Pairing {
+        id: u32,
+        step: PairingStep,
+    },
+    /// The device is in the list now.
+    Paired {
+        id: u32,
+        device: PublicKey,
+    },
+    NotPaired {
+        id: u32,
+        problem: PairingProblem,
     },
 }
 

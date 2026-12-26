@@ -13,6 +13,9 @@ mod device;
 mod devices;
 mod lines;
 mod list_file;
+mod pairing;
+#[cfg(test)]
+mod pairing_tests;
 mod plugged;
 mod saved;
 mod stick;
@@ -22,6 +25,7 @@ mod tests;
 pub use center::{Center, Effect};
 pub use devices::{Devices, Input, NotAdded, Output};
 pub use list_file::{Change, ListFile};
+pub use pairing::{Paired, Pairing, Progress, Wanted};
 pub use plugged::{Ports, Told};
 pub use saved::Unreadable;
 pub use stick::OnStick;

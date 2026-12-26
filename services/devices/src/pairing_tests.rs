@@ -1,0 +1,231 @@
+//! Pairing with the code of a real device at the other end of the cable.
+
+use std::{net::IpAddr, time::Duration};
+
+use evolos_device::{
+    Access, Addresses, Name, NetworkProblem, Password, PublicKey, Reply, Request, Rights,
+    frame::{self, MAX_FRAME, Receiver},
+};
+use evolos_embedded::Asker;
+use evolos_fake_device::{FakeDevice, random};
+use evolos_protocol::{MAX_SERIAL, PairingProblem, PairingStep, SerialEvent, SerialRequest};
+
+use crate::{
+    Center, Effect,
+    pairing::{Paired, Pairing, Progress, Wanted},
+    tests::output,
+};
+
+const PORT: u32 = 3;
+
+/// The device on a cable, with a Wi-Fi that has one password.
+struct Cable {
+    device: FakeDevice,
+    receiver: Receiver,
+    password: &'static str,
+    /// So many bytes of its answers get lost.
+    lost: usize,
+    is_mute: bool,
+}
+
+impl Cable {
+    fn new() -> Cable {
+        Cable {
+            device: FakeDevice::new(&[output("light", 8)]),
+            receiver: Receiver::new(),
+            password: "a long password",
+            lost: 0,
+            is_mute: false,
+        }
+    }
+
+    fn take(&mut self, request: &SerialRequest) -> Vec<SerialEvent> {
+        let port = PORT;
+        match request {
+            SerialRequest::Open { .. } => vec![SerialEvent::Opened { port }],
+            SerialRequest::Write { bytes, .. } => {
+                assert!(bytes.len() <= MAX_SERIAL);
+                let mut answers = b"boot: noise\0".to_vec();
+                for byte in bytes {
+                    if let Some(request) = self.receiver.push::<Request>(*byte) {
+                        let reply = self.device.node.answer(Asker::Cable, &request);
+                        let mut buffer = [0; MAX_FRAME];
+                        let frame = frame::write(request.number, &reply, &mut buffer).unwrap();
+                        answers.extend_from_slice(frame);
+                    }
+                }
+                let lost = self.lost.min(answers.len());
+                self.lost -= lost;
+                if self.is_mute {
+                    answers.clear();
+                }
+                let parts = answers[lost.min(answers.len())..].chunks(9);
+                let parts = parts.map(|bytes| SerialEvent::Data {
+                    port,
+                    bytes: bytes.into(),
+                });
+                parts.collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// The radio of the device needs a while.
+    fn use_radio(&mut self) {
+        if let (_, Some(access)) = self.device.node.network() {
+            if access.password.0 == self.password {
+                let addresses: [IpAddr; 2] =
+                    ["fe80::1".parse().unwrap(), "192.168.1.40".parse().unwrap()];
+                let addresses = Addresses::from_slice(&addresses).unwrap();
+                self.device.node.network_connected(&addresses, -50);
+            } else {
+                self.device.node.network_failed(NetworkProblem::Password);
+            }
+        }
+    }
+}
+
+fn access(password: &str) -> Option<Access> {
+    Some(Access {
+        name: "Home".try_into().unwrap(),
+        password: Password(password.try_into().unwrap()),
+    })
+}
+
+fn wanted(access: Option<Access>) -> Wanted {
+    Wanted {
+        id: 1,
+        port: PORT,
+        name: "Balcony".into(),
+        access,
+    }
+}
+
+const ME: PublicKey = PublicKey([9; 32]);
+
+fn pair(
+    cable: &mut Cable,
+    wanted: Wanted,
+    me: PublicKey,
+) -> (Result<Paired, PairingProblem>, Vec<PairingStep>) {
+    let mut now = Duration::from_secs(50);
+    let (mut pairing, open) = Pairing::new(wanted, me, now);
+    let mut requests = vec![open];
+    let mut steps = Vec::new();
+    let mut take = |progress: Progress, requests: &mut Vec<_>| {
+        requests.extend(progress.driver);
+        steps.extend(progress.step);
+        progress.result
+    };
+    for round in 0..400 {
+        for request in std::mem::take(&mut requests) {
+            for event in cable.take(&request) {
+                let progress = pairing.event(event, now);
+                if let Some(result) = take(progress, &mut requests) {
+                    let close = SerialRequest::Close { port: PORT };
+                    assert_eq!(requests.last(), Some(&close));
+                    assert_eq!(
+                        pairing.time(now + Duration::from_secs(99)),
+                        Progress::default()
+                    );
+                    return (result, steps);
+                }
+            }
+        }
+        if requests.is_empty() {
+            assert!(pairing.deadline() >= now);
+            now = now.max(pairing.deadline());
+            if round % 4 == 3 {
+                cable.use_radio();
+            }
+            if let Some(result) = take(pairing.time(now), &mut requests) {
+                return (result, steps);
+            }
+        }
+    }
+    panic!("it never ends");
+}
+
+#[test]
+fn a_device_gets_its_wifi_its_owner_and_its_name() {
+    let mut cable = Cable::new();
+    let (result, steps) = pair(&mut cable, wanted(access("a long password")), ME);
+    let paired = result.unwrap();
+    assert_eq!(paired.key, cable.device.key());
+    assert_eq!(paired.addresses, ["192.168.1.40:48630".parse().unwrap()]);
+    assert_eq!(
+        steps,
+        [
+            PairingStep::Asking,
+            PairingStep::Joining,
+            PairingStep::Exchanging
+        ]
+    );
+    assert_eq!(cable.device.node.rights(&ME), Some(Rights::ALL));
+    let Reply::About(about) = cable.device.over_cable(Request::About) else {
+        panic!("no answer");
+    };
+    assert_eq!(about.name, Name::try_from("Balcony").unwrap());
+
+    // Once more, and it keeps its Wi-Fi.
+    let again = pair(&mut cable, wanted(None), ME).0;
+    assert_eq!(again, Ok(paired));
+}
+
+#[test]
+fn a_wrong_password_gives_nothing_away() {
+    let mut cable = Cable::new();
+    let (result, _) = pair(&mut cable, wanted(access("something else")), ME);
+    let problem = PairingProblem::Network(NetworkProblem::Password);
+    assert_eq!(result, Err(problem));
+    assert_eq!(cable.device.node.rights(&ME), None);
+    let (result, _) = pair(&mut cable, wanted(None), ME);
+    assert_eq!(result, Err(PairingProblem::NoNetwork));
+}
+
+#[test]
+fn lost_answers_are_asked_for_again() {
+    for lost in [1, 30, 200] {
+        let mut cable = Cable::new();
+        cable.lost = lost;
+        let (result, _) = pair(&mut cable, wanted(access("a long password")), ME);
+        assert!(result.is_ok(), "{result:?}");
+    }
+}
+
+#[test]
+fn a_mute_device_does_not_hold_anybody_up() {
+    let mut cable = Cable::new();
+    cable.is_mute = true;
+    let (result, _) = pair(&mut cable, wanted(None), ME);
+    assert_eq!(result, Err(PairingProblem::Silent));
+}
+
+#[test]
+fn a_paired_device_is_in_the_list_and_stays_once() {
+    let mut center = Center::new(random);
+    assert_eq!(center.loaded(&[], true), Ok(true));
+    let paired = Paired {
+        key: PublicKey([4; 32]),
+        addresses: vec!["192.168.1.40:48630".parse().unwrap()],
+    };
+    let effects = center.paired("Balcony", &paired).unwrap();
+    assert!(matches!(effects[..], [Effect::Chat(_)]), "{effects:?}");
+    let moved = Paired {
+        addresses: vec!["192.168.1.41:48630".parse().unwrap()],
+        ..paired.clone()
+    };
+    center.paired("Window", &moved).unwrap();
+    assert_eq!(center.devices.names(), [(paired.key, "Window".into())]);
+    let addresses = center.devices.addresses(paired.key);
+    assert_eq!(addresses[0], moved.addresses[0]);
+    let other = Paired {
+        key: PublicKey([5; 32]),
+        ..paired
+    };
+    assert_eq!(
+        center.paired("window", &other),
+        Err(PairingProblem::Name),
+        "two devices would have one name"
+    );
+}

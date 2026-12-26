@@ -12,7 +12,7 @@ use evolos_elements::{
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Key,
-    MAX_TAG, MAX_TAGS, PartInfo, Said, Tag, add_tag, keys, read_tags, tags_text,
+    MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, add_tag, keys, read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
@@ -91,6 +91,10 @@ pub enum Action {
     AddFunction,
     AskName,
     AskNetwork,
+    /// Finds out what is at this USB port. Can restart it.
+    Look(u32),
+    /// Opens the dialog for pairing the device at this port.
+    AskPair(u32),
     Write(Field),
     Choose(Choose),
     /// Keeps what the open dialog says.
@@ -132,6 +136,8 @@ pub(crate) enum Question {
     Network,
     /// One of the device, or a new one.
     Function(Option<usize>),
+    /// The device at this port.
+    Pair(u32),
 }
 
 pub(crate) struct Device {
@@ -162,6 +168,7 @@ pub struct Known<'a> {
 
 pub struct Devices {
     pub(crate) all: Vec<Device>,
+    pub(crate) plugged: Vec<Plugged>,
     /// The device whose page is open.
     pub(crate) selected: Option<PublicKey>,
     pub(crate) search: Editor,
@@ -207,6 +214,7 @@ impl Default for Devices {
     fn default() -> Self {
         Devices {
             all: Vec::new(),
+            plugged: Vec::new(),
             selected: None,
             search: Editor::new(MAX_SEARCH),
             shows: Show::All,
@@ -252,8 +260,10 @@ impl Devices {
     /// The service is gone. A new one sends its list again.
     pub fn lost(&mut self) {
         self.all.clear();
+        self.plugged.clear();
         self.waiting.clear();
         self.say_after = None;
+        self.draft.saving = None;
         self.edits_tags = false;
         self.close_dialog();
     }
@@ -314,8 +324,11 @@ impl Devices {
                     self.select(None);
                 }
             }
-            // The view does not show it yet.
-            DevicesEvent::Plugged(_) | DevicesEvent::Unplugged(_) => {}
+            DevicesEvent::Plugged(plugged) => self.plug(plugged),
+            DevicesEvent::Unplugged(port) => self.unplug(port),
+            event @ (DevicesEvent::Pairing { .. }
+            | DevicesEvent::Paired { .. }
+            | DevicesEvent::NotPaired { .. }) => return self.pairing(event),
             DevicesEvent::Details { device, details } => {
                 if let Some(device) = self.find(device) {
                     device.coming.clear();
@@ -602,6 +615,11 @@ impl Devices {
                 self.edits_tags = false;
                 return;
             }
+            Action::Look(port) => {
+                self.effects.push(DevicesRequest::Look { port });
+                return;
+            }
+            Action::AskPair(port) => return self.ask_pair(port),
             Action::AskName => return self.ask_name(),
             Action::AskNetwork => return self.ask_network(),
             Action::Details(place) => return self.ask_function(Some(place)),
@@ -631,6 +649,8 @@ impl Devices {
             | Action::AskMore
             | Action::AskName
             | Action::AskNetwork
+            | Action::Look(_)
+            | Action::AskPair(_)
             | Action::Details(_)
             | Action::AddFunction
             | Action::Choose(_)
@@ -758,8 +778,13 @@ impl Devices {
 
     /// The number for a wish to this device.
     pub(crate) fn wait_for(&mut self, device: PublicKey) -> u32 {
+        let id = self.next_number();
+        self.waiting.push((id, device));
+        id
+    }
+
+    pub(crate) fn next_number(&mut self) -> u32 {
         self.next = self.next.wrapping_add(1).max(Self::FIRST);
-        self.waiting.push((self.next, device));
         self.next
     }
 

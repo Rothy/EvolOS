@@ -187,6 +187,29 @@ impl Devices {
         Ok(events.into_iter().map(Output::Chat).collect())
     }
 
+    /// Adds a device after pairing, or finds it again. The new addresses count.
+    pub fn paired(
+        &mut self,
+        key: PublicKey,
+        name: &str,
+        addresses: &[SocketAddr],
+    ) -> Result<Vec<Output>, NotAdded> {
+        if !self.keys().any(|one| one == key) {
+            return self.add(key, name, addresses);
+        }
+        if !self.is_free(name, key) {
+            return Err(NotAdded::Name);
+        }
+        Ok(self.with(key, |device| {
+            device.name = name.into();
+            addresses
+                .iter()
+                .rev()
+                .for_each(|one| device.reached_at(*one));
+            shown()
+        }))
+    }
+
     /// Where to look for a device, the best address first.
     pub fn addresses(&self, key: PublicKey) -> &[SocketAddr] {
         let device = self.all.iter().find(|device| device.key == key);
@@ -233,7 +256,9 @@ impl Devices {
     fn request(&mut self, request: DevicesRequest, now: Duration) -> Vec<Output> {
         match request {
             // Belongs to what is plugged in, see `Ports`.
-            DevicesRequest::Look { .. } => Vec::new(),
+            DevicesRequest::Look { .. }
+            | DevicesRequest::Pair { .. }
+            | DevicesRequest::StopPairing => Vec::new(),
             DevicesRequest::Read {
                 id,
                 device,

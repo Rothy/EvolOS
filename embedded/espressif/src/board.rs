@@ -1,4 +1,4 @@
-//! The pins and the memory of the ESP32-C3.
+//! The pins and the memory of the chip.
 
 use esp_bootloader_esp_idf::partitions::{
     FlashRegion, PARTITION_TABLE_MAX_LEN, read_partition_table,
@@ -8,14 +8,15 @@ use esp_hal::{
     flash::{Config, Flash},
     gpio::{AnyPin, Flex, InputConfig, Level, Pull as Resistor},
     peripherals::FLASH,
-    rtc_cntl::{SocResetReason, reset_reason},
+    rtc_cntl::reset_reason,
     system::Cpu,
     time::Instant,
 };
-use evolos_device::{PART, Pull, Start, Task};
+use evolos_device::{PART, Pull, Start};
 use evolos_embedded::{Board, Entry, Facts, MAX_KEPT, Rule};
 
-const PINS: usize = 22;
+use crate::chip::{self, BOOTLOADER, BOOTLOADER_START, PINS};
+
 const SECTOR: u32 = Flash::<Blocking>::SECTOR_SIZE;
 
 pub struct Chip {
@@ -84,17 +85,15 @@ fn places(flash: &mut Flash<'_, Blocking>) -> Option<Places> {
 
 const CHOICE: &str = "otadata";
 
-/// The bootloader that can go back to the old firmware.
-const BOOTLOADER: &[u8] = include_bytes!("../bootloader/bootloader.bin");
 /// The tool that installs it sets the kind of memory in the header, and with
 /// it the hash at the end. What is between them stays the same.
 const HEADER: usize = 24;
 const HASH: usize = 32;
 
-/// Whether the bootloader on the chip is ours.
+/// Whether the bootloader on the chip is ours, which can go back.
 fn goes_back(flash: &mut Flash<'_, Blocking>) -> bool {
     let ours = &BOOTLOADER[HEADER..BOOTLOADER.len() - HASH];
-    let mut start = HEADER as u32;
+    let mut start = BOOTLOADER_START + HEADER as u32;
     ours.chunks(4 * 64).all(|ours| {
         let mut words = [0; 64];
         let words = &mut words[..ours.len() / 4];
@@ -122,16 +121,8 @@ fn slot_start(slot: usize) -> u32 {
 }
 
 impl Board for Chip {
-    /// The sources are in `SOURCES.md`.
     fn rule(&self, pin: u8) -> Rule {
-        match pin {
-            0 | 1 | 3..=7 | 10 => Rule::Free,
-            2 | 8 | 9 => Rule::Caution(Task::Start),
-            20 | 21 => Rule::Caution(Task::StartMessages),
-            11..=17 => Rule::Needed(Task::Flash),
-            18 | 19 => Rule::Needed(Task::Usb),
-            _ => Rule::Missing,
-        }
+        chip::rule(pin)
     }
 
     fn output(&mut self, pin: u8, high: bool) {
@@ -174,12 +165,12 @@ impl Board for Chip {
         let mut id = [0; 6];
         id.copy_from_slice(efuse::base_mac_address().as_bytes());
         Facts {
-            chip: "ESP32-C3",
+            chip: chip::NAME,
             firmware: env!("CARGO_PKG_VERSION"),
             id,
             uptime_seconds: Instant::now().duration_since_epoch().as_secs() as u32,
             free_memory: esp_alloc::HEAP.free() as u32,
-            start: start(),
+            start: reset_reason(Cpu::ProCpu).map_or(Start::Other, chip::start),
         }
     }
 
@@ -264,20 +255,5 @@ impl Board for Chip {
             bytes.copy_from_slice(&word.to_le_bytes());
         }
         read
-    }
-}
-
-fn start() -> Start {
-    use SocResetReason::*;
-    match reset_reason(Cpu::ProCpu) {
-        Some(ChipPowerOn) => Start::Power,
-        Some(CoreUsbUart | CoreUsbJtag) => Start::Cable,
-        Some(CoreSw | Cpu0Sw) => Start::Crash,
-        Some(
-            CoreMwdt0 | CoreMwdt1 | CoreRtcWdt | Cpu0Mwdt0 | Cpu0Mwdt1 | Cpu0RtcWdt | SysRtcWdt
-            | SysSuperWdt,
-        ) => Start::Hang,
-        Some(SysBrownOut) => Start::LowVoltage,
-        _ => Start::Other,
     }
 }

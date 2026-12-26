@@ -13,10 +13,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 RELEASE = "https://github.com/espressif/arduino-esp32/releases/download/4.0.0"
-# Name, SHA-256 from package_esp32_index.json of the release, chip id in the
-# header, oldest and newest revision of the chip from the sdkconfig.
+# SHA-256 from package_esp32_index.json of the release, file in the package, chip
+# id in the header, oldest and newest revision of the chip from the sdkconfig.
 CHIPS = {
-    "esp32c3": ("esp32c3-libs-4.0.0.zip", "b0b156f7ee2b7f52f47ed08385a42b972c54288a1c8e5ea03be5515a9170d820", 5, 3, 199),
+    "esp32": ("2dd193923a6483a00116edfc7026a0789225e345785d4bd7a9871c5e14f8d927", "bootloader_dio_40m.elf", 0, 0, 399),
+    "esp32c3": ("b0b156f7ee2b7f52f47ed08385a42b972c54288a1c8e5ea03be5515a9170d820", "bootloader_dio_80m.elf", 5, 3, 199),
 }
 WANTED = "CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y"
 DESCRIPTION = ".dram0.bootdesc"
@@ -75,16 +76,16 @@ def main() -> None:
     parser.add_argument("package", type=Path, help=f"the package for the chip from {RELEASE}")
     parser.add_argument("--check", action="store_true", help="only compare the result with the file in the repository")
     options = parser.parse_args()
-    name, digest, number, oldest, newest = CHIPS[options.chip]
+    digest, name, number, oldest, newest = CHIPS[options.chip]
 
     package = options.package.read_bytes()
     if hashlib.sha256(package).hexdigest() != digest:
-        sys.exit(f"This is not the original {name}.")
+        sys.exit(f"This is not the original package for the {options.chip}.")
     with zipfile.ZipFile(BytesIO(package)) as files:
         if WANTED not in files.read(f"{options.chip}-libs/sdkconfig").decode().splitlines():
             sys.exit("This bootloader cannot go back to the old firmware.")
-        result = image(files.read(f"{options.chip}-libs/bin/bootloader_dio_80m.elf"), number, oldest, newest)
-    target = ROOT / "embedded" / options.chip / "bootloader" / "bootloader.bin"
+        result = image(files.read(f"{options.chip}-libs/bin/{name}"), number, oldest, newest)
+    target = ROOT / "embedded" / "espressif" / "bootloader" / f"{options.chip}.bin"
     if options.check:
         same = target.read_bytes() == result
         sys.exit(None if same else "The file in the repository is a different one.")

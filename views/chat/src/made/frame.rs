@@ -1,0 +1,193 @@
+//! What is around an open view: the header with its news, and the field for
+//! changes.
+
+use alloc::{format, string::String};
+use evolos_elements::{
+    field::Field,
+    flow::At,
+    font::{Face, Fonts},
+    icon::Icon,
+    paint::Rect,
+    scene::{Button, Drawn, Look},
+    style::{
+        AMBER, BESIDE, BODY, BUTTON, CARD_RADIUS, EDGE, GROUND, LINE, MARGIN, MUTED, NEAR, RAISED,
+        SMALL, TEXT,
+    },
+};
+
+use super::{Offer, State, open::Open};
+use crate::{
+    app::{Action, App},
+    view::{HEADER, Scene},
+};
+
+/// Below this width, the header has no room for the network and all names.
+const ROOMY: i32 = 1000;
+/// Below this one, its own buttons are only icons.
+const NARROW: i32 = 640;
+/// Width of the field for changes.
+const CHANGE: i32 = 560;
+
+impl App {
+    /// The open view with everything around it.
+    pub(crate) fn draw_made(
+        &mut self,
+        fonts: &mut Fonts,
+        whole: Rect,
+        message: usize,
+    ) -> Drawn<Action> {
+        let (panel, is_covered) = (self.panel_area(whole), self.is_covered());
+        let width = panel.map_or(whole.width, |panel| panel.x);
+        let area = Rect::new(0, HEADER, width, (whole.height - HEADER).max(0));
+        let open = self.open.last_mut().filter(|_| !is_covered);
+        let of_view = open.map(|open| open.screen.view(fonts, area));
+
+        let mut ground = self.scene(fonts, whole);
+        ground.fill(whole, 0, GROUND);
+        let mut items = ground.finish().items;
+        items.extend(of_view.into_iter().flatten());
+
+        let mut scene = self.scene(fonts, whole);
+        self.draw_title(&mut scene, whole, message);
+        if let Some(panel) = panel {
+            self.draw_panel(&mut scene, panel);
+        }
+        if !is_covered {
+            self.draw_change(&mut scene, area);
+        }
+        let mut drawn = scene.finish();
+        items.append(&mut drawn.items);
+        Drawn { items, ..drawn }
+    }
+
+    /// The header stays above every view. Below the title are the news, or where
+    /// the view comes from.
+    fn draw_title(&self, scene: &mut Scene, whole: Rect, message: usize) {
+        let (is_roomy, is_narrow) = (whole.width >= ROOMY, whole.width < NARROW);
+        let y = (HEADER - BUTTON) / 2;
+        let left = self.draw_home(scene, is_roomy) + NEAR;
+        let state = self.draw_state(scene, whole, is_roomy);
+        scene.fill(Rect::new(0, HEADER - 1, whole.width, 1), 0, LINE);
+
+        let label = if is_narrow { "" } else { "Back to chat" };
+        let back = Button::new(Some(Action::BackToChat), label, Look::Quiet).icon(Icon::Left);
+        let width = scene.width_of(&back);
+        scene.buttons(At::new(left, y, width), &[back]);
+        let left = left + width + BESIDE;
+
+        let is_open = self.open.last().is_some_and(|open| open.is_change_open);
+        let (label, icon) = if is_open {
+            ("Close", Icon::Close)
+        } else {
+            ("Change", Icon::Edit)
+        };
+        let change = |label| Button::new(Some(Action::OpenChange), label, Look::Outlined);
+        let change = if is_narrow {
+            change("").icon(icon)
+        } else {
+            change(label)
+        };
+        let news = self.news(message);
+        let button = news.as_ref().and_then(|(.., button)| *button);
+        let button = button.map(|(action, label)| Button::new(Some(action), label, Look::Outlined));
+        let mut right = state - NEAR;
+        for button in [button, Some(change)].into_iter().flatten().rev() {
+            let width = scene.width_of(&button);
+            right -= width;
+            scene.buttons(At::new(right, y, width), &[button]);
+            right -= BESIDE;
+        }
+
+        let title = self.open.last().map_or("", |open| open.screen.title());
+        let view = self.messages.get(message).and_then(|it| it.view.as_ref());
+        let origin = if view.is_some_and(|view| view.entry.is_some()) {
+            "A ready-made view"
+        } else {
+            "A view you asked for"
+        };
+        let (line, color) = news.map_or((origin.into(), MUTED), |(text, color, _)| (text, color));
+        let y = (HEADER - BODY.1 - SMALL.1) / 2;
+        for (y, size, face, color, text) in [
+            (y, BODY, Face::Bold, TEXT, title),
+            (y + BODY.1, SMALL, Face::Regular, color, &line),
+        ] {
+            let text = scene.shortened(size, face, text, right - left);
+            scene.text((left, y), size, face, color, &text);
+        }
+    }
+
+    /// The field for changes hangs below its button and covers the view, which
+    /// keeps its size.
+    fn draw_change(&mut self, scene: &mut Scene, area: Rect) {
+        let can_ask = self.can_ask();
+        let Some(open) = self.open.last_mut().filter(|open| open.is_change_open) else {
+            return;
+        };
+        let width = CHANGE.min(area.width - 2 * MARGIN).max(1);
+        let x = area.right() - MARGIN - width;
+        let card = Rect::new(x, area.y + NEAR, width, BUTTON + 2 * BESIDE);
+        scene.hit(card, Action::Nothing);
+        scene.fill(card, CARD_RADIUS, RAISED);
+        scene.outline(card, CARD_RADIUS, EDGE, 1);
+
+        let (y, inner) = (card.y + BESIDE, width - 2 * BESIDE);
+        let can_change = can_ask && !open.change.is_blank();
+        let action = can_change.then_some(Action::Change);
+        let button = Button::new(action, "Change", Look::Strong);
+        let button_width = scene.width_of(&button);
+        let field = Field {
+            placeholder: "What should change?",
+            ..Field::default()
+        };
+        let place = At::new(x + BESIDE, y, (inner - button_width - BESIDE).max(1));
+        scene.field(place, &field, &mut open.change, Some(Action::WriteChange));
+        let place = At::new(x + BESIDE + inner - button_width, y, button_width);
+        scene.buttons(place, &[button]);
+    }
+
+    /// Whether the model writes a new version of this view.
+    pub(super) fn is_changing(&self, message: usize) -> bool {
+        self.last_view()
+            .is_some_and(|(.., view)| view.of == Some(message) && view.state == State::Building)
+    }
+
+    /// What the user should know, and what to do about it.
+    fn news(&self, message: usize) -> Option<(String, u32, Option<Offer>)> {
+        let last = self
+            .last_view()
+            .filter(|(.., view)| view.of == Some(message));
+        let (status, is_warning) = self.status();
+        let problem = self.open.last().and_then(Open::problem);
+        match (last, problem) {
+            (Some((_, answer, view)), _) if view.state == State::Building => {
+                let progress = self.progress(answer, view, " the new view");
+                Some((progress, MUTED, Some((Action::Stop, "Stop"))))
+            }
+            (Some((index, _, view)), _) if view.state == State::Missing => {
+                let can_build = self.can_build_anyway(index);
+                let button = can_build.then_some((Action::BuildAnyway, "Build it anyway"));
+                Some((self.missing(view).into(), MUTED, button))
+            }
+            (Some((_, answer, view)), _) if let State::Failed(reason) = &view.state => {
+                let can_try = self.can_try_again(answer);
+                let button = can_try.then_some((Action::TryAgain, "Try again"));
+                Some((reason.clone(), AMBER, button))
+            }
+            (None, Some((problem, _))) => {
+                let button = self.can_ask().then_some((Action::RepairView, "Repair"));
+                Some((format!("Something went wrong: {problem}"), AMBER, button))
+            }
+            _ if is_warning => Some((status, AMBER, None)),
+            (Some((index, ..)), _) => {
+                let button = Some((Action::OpenView(index), "Open"));
+                Some(("The new view is ready.".into(), MUTED, button))
+            }
+            (None, None) => {
+                let view = self.messages.get(message)?.view.as_ref()?;
+                let adjusted = view.adjusted.join(", ");
+                let text = format!("Adjusted to what this view allows: {adjusted}.");
+                (!adjusted.is_empty()).then_some((text, MUTED, None))
+            }
+        }
+    }
+}

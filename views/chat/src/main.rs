@@ -9,7 +9,7 @@ extern crate alloc;
 use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
-use evolos_chat::app::{App, Effect};
+use evolos_chat::app::{App, Effect, input::Moves};
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
     Area, FetchEvent, FetchRequest, FromManager, KeysEvent, KeysRequest, LibraryEvent,
@@ -44,6 +44,7 @@ struct Chat {
     app: App,
     manager: Link<ToManager, FromManager>,
     window: Option<Window>,
+    moves: Moves,
     model: Option<Model>,
     models: Option<Models>,
     network: Option<Network>,
@@ -60,6 +61,7 @@ fn main() {
         app: App::new(),
         manager: Link::new(Handle::given(MANAGER)),
         window: None,
+        moves: Moves::default(),
         model: None,
         models: None,
         network: None,
@@ -191,16 +193,21 @@ impl Chat {
     fn serve_window(&mut self) {
         for _ in 0..ROUND {
             let Some(window) = &mut self.window else {
-                return;
+                break;
             };
             match window.link.receive() {
                 Ok(Some((event, memory))) => {
                     window.event(event, memory);
-                    self.app.window(event);
+                    if let Some(event) = self.moves.add(event) {
+                        self.app.window(event);
+                    }
                 }
-                Ok(None) => return,
+                Ok(None) => break,
                 Err(_) => self.window = None,
             }
+        }
+        if let Some(event) = self.moves.take() {
+            self.app.window(event);
         }
     }
 

@@ -1,4 +1,4 @@
-//! Views that are open: their time, their keys and what is around them.
+//! Views that are open: their time, their keys and what changes in them.
 
 use alloc::{
     format,
@@ -7,13 +7,8 @@ use alloc::{
 use core::time::Duration;
 use evolos_elements::{
     editor::Editor,
-    field::Field,
-    flow::{At, Stop, next_stop},
-    font::{Face, Fonts},
-    icon::Icon,
-    paint::Rect,
-    scene::{Button, Drawn, Look},
-    style::{AMBER, BESIDE, BODY, BUTTON, GROUND, LINE, MARGIN, MUTED, NEAR, SMALL, TEXT},
+    flow::{Stop, next_stop},
+    font::Fonts,
 };
 use evolos_made::{Live, Made, Screen};
 use evolos_parts::{Checked, Parts};
@@ -21,18 +16,16 @@ use evolos_protocol::{Key, keys};
 use evolos_setup::keyboard;
 use evolos_views::check;
 
-use super::{Offer, State, draft::is_in_parts};
-use crate::{
-    app::{Action, App, View},
-    view::{COLUMN, HEADER, Scene},
-};
+use super::draft::is_in_parts;
+use crate::app::{Action, App, View};
 
 /// How many views keep their values.
 pub(super) const MOST_OPEN: usize = 4;
 const MAX_LETTERS: usize = 2000;
-/// Below this width, the header has no room for everything.
-const NARROW: i32 = 640;
 const SECOND: u64 = 1000;
+/// Between two pictures of something that moves.
+const PICTURE: Duration = Duration::from_millis(16);
+const LONGEST_REST: Duration = Duration::from_secs(60);
 
 /// What a description becomes if nothing is wrong with it.
 enum Ready {
@@ -58,6 +51,15 @@ pub(crate) struct Open {
     pub screen: Screen,
     /// What should change in it.
     pub(super) change: Editor,
+    pub(super) is_change_open: bool,
+}
+
+impl Open {
+    /// What went wrong when it was used, and the message it is in.
+    pub(super) fn problem(&self) -> Option<(String, usize)> {
+        let problem = self.is_in_parts.then(|| self.screen.problem())??;
+        Some((problem.to_string(), self.message))
+    }
 }
 
 impl App {
@@ -101,6 +103,7 @@ impl App {
                         is_in_parts,
                         screen,
                         change: Editor::line(MAX_LETTERS),
+                        is_change_open: false,
                     }
                 }
             }
@@ -117,7 +120,40 @@ impl App {
         {
             let (text, of) = (open.change.text().trim().to_string(), open.message);
             open.change.clear();
+            self.close_change();
             self.ask_view(text, Some(of), false);
+        }
+    }
+
+    pub(crate) fn toggle_change(&mut self) {
+        if self.close_change() {
+            return;
+        }
+        if let Some(open) = self.open.last_mut() {
+            open.is_change_open = true;
+            open.screen.leave();
+            self.focus = Some(Action::WriteChange);
+        }
+    }
+
+    /// Returns whether it was open. What is written there stays.
+    pub(crate) fn close_change(&mut self) -> bool {
+        let is_shown = matches!(self.view, View::Made(_));
+        let open = self.open.last_mut().filter(|_| is_shown);
+        let was_open = open.is_some_and(|open| core::mem::take(&mut open.is_change_open));
+        if was_open {
+            self.focus = None;
+        }
+        was_open
+    }
+
+    /// The model corrects what went wrong when the view was used.
+    pub(crate) fn repair_view(&mut self) {
+        if let Some((problem, of)) = self.open.last().and_then(Open::problem)
+            && self.can_ask()
+        {
+            self.focus = None;
+            self.ask_view(format!("Repair this: {problem}"), Some(of), false);
         }
     }
 
@@ -149,10 +185,29 @@ impl App {
         }
     }
 
-    /// Until the next second begins, if a view counts them.
+    /// Until an open view needs the time again. Only the one that is shown gets
+    /// it more often than every second.
     pub(crate) fn rest_of_views(&self) -> Option<Duration> {
-        let counts = self.open.iter().any(|open| open.screen.needs_time());
-        counts.then(|| Duration::from_millis(SECOND - self.wall() % SECOND))
+        let shown = self
+            .open
+            .len()
+            .checked_sub(1)
+            .filter(|_| self.is_on_screen());
+        let rests = self.open.iter().enumerate().filter_map(|(index, open)| {
+            if !open.is_in_parts {
+                let next = Duration::from_millis(SECOND - self.wall() % SECOND);
+                return open.screen.needs_time().then_some(next);
+            }
+            let rest = open.screen.rest()?;
+            let rest = Duration::try_from_secs_f64(rest).unwrap_or(LONGEST_REST);
+            let least = if shown == Some(index) {
+                PICTURE
+            } else {
+                Duration::from_millis(SECOND)
+            };
+            Some(rest.max(least))
+        });
+        rests.min()
     }
 
     /// Whether the keys and the pointer can reach a made view.
@@ -215,164 +270,6 @@ impl App {
         if let Some(stop) = next {
             self.focus = Some(stop.action);
             self.panel_scroll.show(&stop);
-        }
-    }
-
-    /// The open view with everything around it.
-    pub(crate) fn draw_made(
-        &mut self,
-        fonts: &mut Fonts,
-        whole: Rect,
-        message: usize,
-    ) -> Drawn<Action> {
-        let mut scene = self.scene(fonts, whole);
-        scene.fill(whole, 0, GROUND);
-        let (panel, is_covered) = (self.panel_area(whole), self.is_covered());
-        let width = panel.map_or(whole.width, |panel| panel.x);
-        let below = Rect::new(0, HEADER, width, (whole.height - HEADER).max(0));
-        let mut area = below;
-        if !is_covered {
-            area.height = self.draw_change(&mut scene, below, message);
-        }
-        self.draw_title(&mut scene, whole);
-        if let Some(panel) = panel {
-            self.draw_panel(&mut scene, panel);
-        }
-        let mut drawn = scene.finish();
-        if let Some(open) = self.open.last_mut()
-            && !is_covered
-        {
-            drawn.items.extend(open.screen.view(fonts, area));
-        }
-        drawn
-    }
-
-    /// The header stays above every view and says where it comes from.
-    fn draw_title(&self, scene: &mut Scene, whole: Rect) {
-        let is_narrow = whole.width < NARROW;
-        let left = self.draw_home(scene, !is_narrow) + NEAR;
-        let right = self.draw_state(scene, whole, !is_narrow) - BESIDE;
-        let label = if is_narrow { "" } else { "Back to chat" };
-        let y = (HEADER - BUTTON) / 2;
-        let back = Button::new(Some(Action::BackToChat), label, Look::Quiet).icon(Icon::Left);
-        let width = scene.width_of(&back);
-        scene.buttons(At::new(left, y, width), &[back]);
-        scene.fill(Rect::new(0, HEADER - 1, whole.width, 1), 0, LINE);
-
-        let left = left + width + BESIDE;
-        let title = self.open.last().map_or("", |open| open.screen.title());
-        let message = self
-            .open
-            .last()
-            .and_then(|open| self.messages.get(open.message));
-        let view = message.and_then(|message| message.view.as_ref());
-        let origin = if view.is_some_and(|view| view.entry.is_some()) {
-            "A ready-made view"
-        } else {
-            "A view you asked for"
-        };
-        let y = (HEADER - BODY.1 - SMALL.1) / 2;
-        for (y, size, face, color, text) in [
-            (y, BODY, Face::Bold, TEXT, title),
-            (y + BODY.1, SMALL, Face::Regular, MUTED, origin),
-        ] {
-            let text = scene.shortened(size, face, text, right - left);
-            scene.text((left, y), size, face, color, &text);
-        }
-    }
-
-    /// The field for changes at the lower end. Returns the height above it.
-    fn draw_change(&mut self, scene: &mut Scene, area: Rect, message: usize) -> i32 {
-        let width = COLUMN.min(area.width - 2 * MARGIN).max(1);
-        let x = (area.width - width) / 2;
-        let news = self.news(message);
-        let news_height = match &news {
-            None => 0,
-            Some((.., Some(_))) => BUTTON + NEAR,
-            Some(_) => SMALL.1 + NEAR,
-        };
-        let top = area.bottom() - 2 * BESIDE - BUTTON - news_height;
-        scene.fill(Rect::new(0, top, area.width, 1), 0, LINE);
-        let mut y = top + BESIDE;
-        if let Some((text, color, button)) = news {
-            let button =
-                button.map(|(action, label)| Button::new(Some(action), label, Look::Outlined));
-            let end = button.map_or(0, |button| {
-                let width_of_button = scene.width_of(&button);
-                let place = At::new(x + width - width_of_button, y, width_of_button);
-                scene.buttons(place, &[button]);
-                width_of_button + BESIDE
-            });
-            let text = scene.shortened(SMALL, Face::Regular, &text, width - end);
-            let middle = (news_height - NEAR - SMALL.1) / 2;
-            scene.text((x, y + middle), SMALL, Face::Regular, color, &text);
-            y += news_height;
-        }
-
-        let can_ask = self.can_ask();
-        let is_building = self.is_changing(message);
-        let Some(open) = self.open.last_mut() else {
-            return 0;
-        };
-        let can_change = can_ask && !open.change.is_blank();
-        let button = if is_building {
-            Button::new(Some(Action::Stop), "Stop", Look::Outlined)
-        } else {
-            let action = can_change.then_some(Action::Change);
-            Button::new(action, "Change", Look::Strong)
-        };
-        let button_width = scene.width_of(&button);
-        let field = Field {
-            placeholder: "What should change?",
-            ..Field::default()
-        };
-        let place = At::new(x, y, (width - button_width - BESIDE).max(1));
-        scene.field(place, &field, &mut open.change, Some(Action::WriteChange));
-        scene.buttons(
-            At::new(x + width - button_width, y, button_width),
-            &[button],
-        );
-        (top - area.y).max(0)
-    }
-
-    /// Whether the model writes a new version of this view.
-    pub(super) fn is_changing(&self, message: usize) -> bool {
-        self.last_view()
-            .is_some_and(|(_, _, view)| view.of == Some(message) && view.state == State::Building)
-    }
-
-    /// What the user should know above the field for changes.
-    fn news(&self, message: usize) -> Option<(String, u32, Option<Offer>)> {
-        let last = self
-            .last_view()
-            .filter(|(.., view)| view.of == Some(message));
-        let (status, is_warning) = self.status();
-        match last.map(|(index, answer, view)| (index, answer, view, &view.state)) {
-            Some((_, answer, view, State::Building)) => {
-                let progress = self.progress(answer, view, " the new view");
-                Some((progress, MUTED, None))
-            }
-            Some((index, _, view, State::Missing)) => {
-                let can_build = self.can_build_anyway(index);
-                let button = can_build.then_some((Action::BuildAnyway, "Build it anyway"));
-                Some((self.missing(view).into(), MUTED, button))
-            }
-            Some((_, answer, _, State::Failed(reason))) => {
-                let can_try = self.can_try_again(answer);
-                let button = can_try.then_some((Action::TryAgain, "Try again"));
-                Some((reason.clone(), AMBER, button))
-            }
-            _ if is_warning => Some((status, AMBER, None)),
-            Some((index, .., State::Ready)) => {
-                let button = Some((Action::OpenView(index), "Open"));
-                Some(("The new view is ready.".into(), MUTED, button))
-            }
-            None => {
-                let view = self.messages.get(message)?.view.as_ref()?;
-                let adjusted = view.adjusted.join(", ");
-                let text = format!("Adjusted to what this view allows: {adjusted}.");
-                (!adjusted.is_empty()).then_some((text, MUTED, None))
-            }
         }
     }
 }

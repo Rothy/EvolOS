@@ -493,7 +493,7 @@ fn views(all: &mut Pictures) {
     all.app.act(Action::ToggleCells);
     all.save("view-cells", USUAL);
     all.app.act(Action::ToggleCells);
-    all.app.act(Action::WriteChange);
+    all.app.act(Action::OpenChange);
     all.type_text("More room at the top");
     all.save("view-change", USUAL);
     all.app.act(Action::Change);

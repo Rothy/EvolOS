@@ -47,7 +47,7 @@ fn with_view(description: &str) -> App {
 }
 
 fn change(app: &mut App, text: &str) {
-    click(app, Action::WriteChange);
+    click(app, Action::OpenChange);
     write(app, text);
     press(app, keys::ENTER);
 }
@@ -313,7 +313,7 @@ fn a_change_leaves_the_old_view_until_the_new_one_is_ready() {
     assert!(shows(&mut app, "Thing") && shows(&mut app, "= 3"));
 
     change(&mut app, "again");
-    click(&mut app, Action::WriteChange);
+    click(&mut app, Action::OpenChange);
     write(&mut app, "and");
     answer(&mut app, VIEW, End::Finished);
     assert_eq!(app.view, View::Made(1), "the user writes something");
@@ -473,7 +473,7 @@ fn the_tab_key_reaches_everything_and_comes_back() {
         );
     }
     let stops: Vec<Action> = app.stops.iter().map(|stop| stop.action).collect();
-    assert!(stops.contains(&Action::WriteChange) && stops.contains(&Action::BackToChat));
+    assert!(stops.contains(&Action::OpenChange) && stops.contains(&Action::BackToChat));
     assert_eq!(around[..stops.len()], stops);
     press(&mut app, keys::ESCAPE);
     app.act(Action::OpenView(1));
@@ -486,6 +486,62 @@ fn the_tab_key_reaches_everything_and_comes_back() {
     app.window(WindowEvent::Key(back));
     app.view();
     assert_eq!(app.focus, stops.last().copied());
+}
+
+#[test]
+fn a_change_is_written_above_the_view() {
+    let mut app = with_view(VIEW);
+    app.view();
+    let place = |app: &mut App| {
+        let shown = app.view().into_iter();
+        let mut text = shown.filter(
+            |item| matches!(&item.shape, Shape::Text { text, .. } if text.starts_with("= ")),
+        );
+        text.next().unwrap().visible
+    };
+    let before = place(&mut app);
+    click(&mut app, Action::OpenChange);
+    write(&mut app, "mo");
+    assert_eq!(place(&mut app), before, "the view keeps its size");
+    press(&mut app, keys::TAB);
+    assert_eq!(app.focus, Some(Action::Change));
+    press(&mut app, keys::ESCAPE);
+    assert!(app.view == View::Made(1) && !is_shown(&mut app, Action::WriteChange));
+    press(&mut app, keys::TAB);
+    press(&mut app, keys::ENTER);
+    assert!(shows(&mut app, "= 2"), "the keys belong to the view again");
+
+    click(&mut app, Action::OpenChange);
+    write(&mut app, "re");
+    press(&mut app, keys::ENTER);
+    assert!(!is_shown(&mut app, Action::WriteChange));
+    assert_eq!(app.messages[2].text, "more", "it was still there");
+    press(&mut app, keys::ESCAPE);
+    assert_eq!(app.view, View::Chat);
+}
+
+#[test]
+fn the_field_for_a_change_covers_the_view() {
+    let buttons = r#"{"button":"B","do":"a += 1"},"#.repeat(30);
+    let mut app = with_view(&VIEW.replace(r#"{"text":"#, &format!("{buttons}{}", r#"{"text":"#)));
+    app.act(Action::OpenChange);
+    app.view();
+    let field = app
+        .hits
+        .iter()
+        .find(|(_, action)| *action == Action::Nothing);
+    let area = field.unwrap().0;
+    for (x, y) in [(area.x + 2, area.y + 2), (area.x + 2, area.bottom() - 2)] {
+        for pressed in [false, true, false] {
+            let (x, y) = (x as u32, y as u32);
+            app.window(WindowEvent::Pointer { x, y, pressed });
+            app.view();
+        }
+    }
+    assert!(!app.open.last().unwrap().screen.has_focus());
+    app.act(Action::OpenChange);
+    app.window(WindowEvent::Wheel(-1000));
+    assert!(shows(&mut app, "= 1"));
 }
 
 #[test]

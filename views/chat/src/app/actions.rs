@@ -83,6 +83,8 @@ impl App {
             Action::TryAgain => self.try_again(false),
             Action::BuildAnyway => self.try_again(true),
             Action::BackToChat => self.leave_view(),
+            Action::OpenChange => self.toggle_change(),
+            Action::RepairView => self.repair_view(),
             Action::Change => self.send_change(),
             Action::WriteChange => self.write_change(),
             Action::AnswerInstead => {

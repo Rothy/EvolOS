@@ -2,7 +2,7 @@
 
 mod actions;
 mod conversation;
-mod input;
+pub mod input;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -85,6 +85,10 @@ pub enum Action {
     /// The model builds the last view by itself instead of choosing one.
     BuildAnyway,
     BackToChat,
+    /// Opens the field for what should change, or closes it.
+    OpenChange,
+    /// The model corrects what went wrong in the open view.
+    RepairView,
     /// Sends what should change in the open view.
     Change,
     WriteChange,
@@ -218,6 +222,9 @@ pub struct App {
     pub(crate) pressed: Option<Action>,
     pub(crate) pointer: (i32, i32),
     button: bool,
+    /// The button went down in the open view, which hears of the pointer until it
+    /// is up again.
+    is_in_view: bool,
     pub(crate) hits: Vec<(Rect, Action)>,
     pub(crate) stops: Vec<Stop<Action>>,
 
@@ -269,6 +276,7 @@ impl App {
             pressed: None,
             pointer: (-1, -1),
             button: false,
+            is_in_view: false,
             hits: Vec::new(),
             stops: Vec::new(),
             scroll: Scroll {

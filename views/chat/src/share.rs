@@ -787,7 +787,7 @@ mod tests {
     fn only_the_newest_version_is_offered() {
         let mut app = connected();
         build(&mut app, VIEW);
-        click(&mut app, Action::WriteChange);
+        click(&mut app, Action::OpenChange);
         write(&mut app, "bigger");
         press(&mut app, keys::ENTER);
         assert_eq!(app.question, None);

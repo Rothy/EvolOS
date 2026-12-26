@@ -2,6 +2,7 @@
 
 mod card;
 mod draft;
+mod frame;
 mod open;
 #[cfg(test)]
 mod tests;
@@ -375,7 +376,8 @@ impl App {
             View::Setup => false,
             View::Made(message) => {
                 let current = self.open.last();
-                view.of == Some(message) && current.is_none_or(|open| open.change.is_blank())
+                view.of == Some(message)
+                    && current.is_none_or(|open| !open.is_change_open || open.change.is_blank())
             }
         };
         if waits && self.editor.is_blank() && self.question.is_none() && self.shown.is_none() {

@@ -193,7 +193,7 @@ mod tests {
         assert_eq!(app.view, View::Made(1));
         assert!(shows(&mut app, "A ready-made view") && shows(&mut app, "33.00 each"));
 
-        click(&mut app, Action::WriteChange);
+        click(&mut app, Action::OpenChange);
         send(&mut app, "two more people");
         let (offers, others) = asked(&mut app);
         let offers = offers.unwrap();
@@ -204,7 +204,7 @@ mod tests {
         assert_eq!(app.view, View::Made(3));
         assert!(shows(&mut app, "19.80 each"));
 
-        click(&mut app, Action::WriteChange);
+        click(&mut app, Action::OpenChange);
         send(&mut app, "make it a game");
         asked(&mut app);
         answer(&mut app, NONE);
@@ -351,7 +351,7 @@ mod tests {
         write(&mut app, "60");
         assert!(shows(&mut app, "22.00 each"));
         asked(&mut app);
-        click(&mut app, Action::WriteChange);
+        click(&mut app, Action::OpenChange);
         send(&mut app, "one person less");
         let (offers, _) = asked(&mut app);
         assert!(offers.unwrap().question().contains("now 60"));

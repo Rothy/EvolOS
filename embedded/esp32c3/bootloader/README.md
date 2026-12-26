@@ -1,9 +1,18 @@
 # Bootloader for the ESP32-C3
 
-The settings for the bootloader of [ESP-IDF](https://github.com/espressif/esp-idf) 6.1.1, which goes back to the old firmware if a new one fails. Why: [ADR 0028](../../../docs/adr/0028-updates-for-devices.md).
+`bootloader.bin` runs first after every start and chooses the firmware. If a new one fails, it goes back to the old one. The one that `espflash` brings does not, see [ADR 0028](../../../docs/adr/0028-updates-for-devices.md). [`tools/embedded.py`](../../../tools/embedded.py) installs it.
 
-It has not been built and tried yet. With ESP-IDF installed, this builds it:
+| | |
+|---|---|
+| Origin | `bootloader_dio_80m.elf` from [`esp32c3-libs-4.0.0.zip`](https://github.com/espressif/arduino-esp32/releases/tag/4.0.0), the package with which Arduino builds for this chip. Built by the manufacturer |
+| Source | [ESP-IDF](https://github.com/espressif/esp-idf) 6.1.1, `051e4c4eb20`. The file calls itself `v6.1.1-dirty`, so it was built with changes that we have not looked at |
+| License | [Apache-2.0](../../../LICENSES/Apache-2.0.txt), Espressif Systems |
+| Changed by us | Only the form, from ELF to the image that the chip starts |
+
+With the package, this compares its SHA-256 with the one in the release and shows whether `bootloader.bin` comes from it:
 
 ```text
-idf.py bootloader
+python tools/bootloader.py esp32c3 esp32c3-libs-4.0.0.zip --check
 ```
+
+**The firmware recognizes the bootloader by its content** and otherwise takes no update. So whoever replaces this file has to let new firmware recognize the old one as well. Otherwise, devices that have it need the cable.

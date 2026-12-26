@@ -13,9 +13,9 @@ pub use choice::Entry;
 pub use kept::{MAX_KEPT, SLOTS};
 
 use evolos_device::{
-    About, Access, Addresses, Caution, Function, Functions, Kept, Kind, LastUpdate, Name,
-    NetworkProblem, Owner, Owners, PART, Problem, PublicKey, Publisher, Publishers, Pull, Refusal,
-    Reply, Request, Right, Rights, Start, Task,
+    About, Access, Addresses, Caution, Function, Functions, Kept, Kind, Name, NetworkProblem,
+    Owner, Owners, PART, Problem, PublicKey, Publisher, Publishers, Pull, Refusal, Reply, Request,
+    Right, Rights, Start, Task,
     frame::{Frame, refusal},
 };
 use evolos_secure::{Identity, Key, Random};
@@ -364,10 +364,9 @@ impl<B: Board> Node<B> {
 
     fn about(&self) -> About {
         let facts = self.board.facts();
-        let update = self.update.last();
         let start = match facts.start {
             // The firmware before this one started the chip again.
-            Start::Crash if update == LastUpdate::Trial => Start::Update,
+            Start::Crash if self.update.first_start() => Start::Update,
             start => start,
         };
         About {
@@ -379,7 +378,7 @@ impl<B: Board> Node<B> {
             free_memory: facts.free_memory,
             start,
             description: self.kept,
-            update,
+            update: self.update.last(),
         }
     }
 

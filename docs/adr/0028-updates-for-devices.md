@@ -1,6 +1,6 @@
 # ADR 0028: A device tries a new firmware and goes back if nobody reaches it
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-26
 
 ## Context
@@ -9,13 +9,13 @@
 
 The memory of a device has two places for the firmware. Which one starts is decided by the bootloader of the manufacturer, a small program that runs first. The one that `espflash` installs always starts the new firmware, even if it crashes each time.
 
-The device and the [tool for the cable](../../embedded/cable) can do what follows. The bootloader is not built yet, so every device still refuses an update. EvolOS itself cannot send one yet.
+The device and the [tool for the cable](../../embedded/cable) can do what follows. EvolOS itself cannot send an update yet.
 
 ## Decision
 
 **A new firmware is on trial.** It starts once. It stays when an owner reaches it over the network or somebody asks it over the cable. If it crashes, hangs, loses power or is not reached within five minutes, the old one starts again. So a firmware that runs but cannot join the Wi-Fi goes back too.
 
-**The bootloader is the one of the manufacturer with one more setting.** The settings are in [`bootloader/`](../../embedded/esp32c3/bootloader). It carries a number by which our firmware recognizes it. Without it, the device takes no update.
+**The bootloader is a ready-made one of the manufacturer that can go back.** It comes from the package with which Arduino builds for the chip. The file is [in the repository](../../embedded/esp32c3/bootloader), and a script shows that it comes from there. Our firmware compares the one on the chip with it. If it is another one, the device takes no update.
 
 **Only signed firmware is taken.** The signature is Ed25519 over chip, version, length and the SHA-256 of the firmware. The device checks it before it writes anything, and reads the memory back before it starts something new.
 
@@ -28,12 +28,37 @@ The device and the [tool for the cable](../../embedded/cable) can do what follow
 ## Alternatives
 
 - **A bootloader of our own in Rust.** It would be a new program in the one place that no update can repair. The one of the manufacturer runs on very many devices.
+- **Building the one of the manufacturer ourselves.** We could look at every line of it. But it needs a large set of tools for every type of chip, and the settings would be the same.
 - **Counting failed starts in the firmware.** It does not help against a firmware that crashes before it can count.
 - **No signature, because the connection is encrypted already.** Then every PC with the right to develop could be misled by a changed download.
 - **One fixed key in the firmware.** Nobody else could publish a firmware, and a lost key could not be replaced.
 
+## Measured
+
+On two ESP32-C3, on 2026-12-26, over the cable unless it says something else:
+
+| Case | Result |
+|---|---|
+| Good firmware, 662 KB | Sent and checked in 8 s, runs and stays |
+| The largest that fits, 1984 KB | 19 s |
+| It crashes at the start | Back after 4 s at most |
+| It hangs at the start | Back after 9 s at most |
+| Power lost while sending | The old one runs, and the next update works |
+| Power lost during the trial | Back |
+| Nobody reaches it | Back after five minutes |
+| Good firmware over Wi-Fi | Sent in 14 s, runs and stays. Network, owners and functions are kept |
+| It crashes, over Wi-Fi | Back, and reachable over Wi-Fi again |
+| Signed by somebody unknown | Refused |
+
+A reset of the chip stood in for the lost power.
+
+The first tries on the board found three mistakes in our own code that the tests on the PC had not shown. The tests cover two of them now. The third was the time for the last check, which was too long for a large firmware.
+
 ## Consequences
 
+- We trust a file that the manufacturer built. It is the same trust as in the closed parts for Wi-Fi.
+- The manufacturer publishes such a package for other chips too, for example the ESP32-C6. We have not looked at those yet.
+- A new bootloader reaches a device only over the cable. New firmware has to recognize the old one too.
 - Devices that were installed with `espflash` alone need the cable once more.
 - The firmware grows by about 80 KB for the signature and the update.
 - An older firmware with a valid signature can be installed again. This is wanted for going back by hand, but it also brings back old mistakes.
@@ -43,4 +68,3 @@ The device and the [tool for the cable](../../embedded/cable) can do what follow
 ## Open
 
 - Who holds the key for the firmware that we publish, and how it is protected. Until then there is no published firmware.
-- How the bootloader is built so that everybody gets the same file, and whether the file is part of the repository.

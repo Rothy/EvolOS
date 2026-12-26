@@ -60,6 +60,10 @@ fn place(number: u32) -> usize {
     (number as usize - 1) % 2
 }
 
+pub fn place_of(entry: &Entry) -> Option<usize> {
+    number(entry).map(place)
+}
+
 /// The index of the entry that the bootloader follows.
 pub fn active(entries: &[Entry; 2]) -> Option<usize> {
     let usable = |entry| match state(entry) {
@@ -84,10 +88,11 @@ pub fn is_newer(entry: &Entry, than: &Entry) -> bool {
 /// bootloader needs it to go back.
 pub fn other(entries: &[Entry; 2], running: usize) -> Option<(usize, Entry)> {
     let active = active(entries)?;
-    let current = number(&entries[active])?;
-    if place(current) != running {
-        return None;
-    }
+    // The bootloader starts another place than the active one if the firmware
+    // there is damaged.
+    let kept = [active, 1 - active]
+        .into_iter()
+        .find(|&index| place_of(&entries[index]) == Some(running))?;
     let highest = entries.iter().filter_map(number).max()?;
     let next = highest.checked_add(1)?;
     let next = if place(next) == running {
@@ -95,7 +100,7 @@ pub fn other(entries: &[Entry; 2], running: usize) -> Option<(usize, Entry)> {
     } else {
         next
     };
-    (next != UNUSED).then(|| (1 - active, entry(next, State::New)))
+    (next != UNUSED).then(|| (1 - kept, entry(next, State::New)))
 }
 
 /// The same entry with another state.

@@ -39,6 +39,8 @@ def main() -> None:
         sys.exit(subprocess.run(save).returncode)
     command = [
         espflash, "flash", "--skip-update-check", "--non-interactive", "--chip", options.chip,
+        # The one of espflash cannot go back to the old firmware after an update.
+        "--bootloader", str(ROOT / "embedded" / options.chip / "bootloader" / "bootloader.bin"),
         "--partition-table", str(ROOT / "embedded" / options.chip / "partitions.csv"),
         "--partition-table-offset", TABLE, "--target-app-partition", "ota_0",
         # Without this, the chip would go on starting an update from the second place.

@@ -2,7 +2,7 @@
 
 A small firmware of our own for microcontrollers. What is connected to a device is data, so the same firmware switches a lamp here and reads a door there. Why it is built this way: [ADR 0025](../docs/adr/0025-evolos-embedded.md).
 
-**Today:** It runs on the ESP32-C3. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. Updates over the network are [prepared](#updates), but no device takes one yet. There is no connection to EvolOS yet.
+**Today:** It runs on the ESP32-C3. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. It takes [signed updates](#updates) and goes back to the old firmware if a new one fails. There is no connection to EvolOS yet.
 
 | Folder | Content |
 |---|---|
@@ -69,7 +69,18 @@ How it works and what its limits are: [ADR 0026](../docs/adr/0026-pairing.md).
 
 ## Updates
 
-The firmware can receive a signed update over the network, try it, and go back to the old one if nobody reaches it. For this it needs [another bootloader](esp32c3/bootloader), which is not ready. Until then, a device refuses updates, and `tools/embedded.py` installs over the cable. How it will work: [ADR 0028](../docs/adr/0028-updates-for-devices.md).
+A paired device takes new firmware from your PC, over the network or the cable:
+
+```text
+python tools/embedded.py esp32c3 --save firmware.bin
+cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- --device Kitchen update firmware.bin
+```
+
+- **A new firmware is on trial.** If it crashes, hangs, loses power or nobody reaches it within five minutes, the old one starts again by itself.
+- **A device takes only firmware from publishers it trusts.** Pairing adds your PC. `publishers add` and `publishers remove` change the list, only over the cable.
+- A board that was installed before 2026-12-26 needs `tools/embedded.py` over the cable once more, because it still has another [bootloader](esp32c3/bootloader). It keeps its settings.
+
+How it works: [ADR 0028](../docs/adr/0028-updates-for-devices.md).
 
 ## What you can rely on
 
@@ -83,6 +94,6 @@ The firmware can receive a signed update over the network, try it, and go back t
 
 | Board | Chip | Tested | Result |
 |---|---|---|---|
-| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. On one of them, pairing, switching over the network, also with only the IPv6 address, refusing what an owner may not do, and restarting while paired. Recorded and changed messages had no effect, and many wrong connections at once did not stop it, but [kept its owner out](../docs/adr/0026-pairing.md#consequences) meanwhile. Not tried: a network without a password, and days of running with Wi-Fi |
+| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. On one of them, pairing, switching over the network, also with only the IPv6 address, refusing what an owner may not do, and restarting while paired. Recorded and changed messages had no effect, and many wrong connections at once did not stop it, but [kept its owner out](../docs/adr/0026-pairing.md#consequences) meanwhile. [Good and broken updates](../docs/adr/0028-updates-for-devices.md#measured), over the cable and over Wi-Fi. Not tried: a network without a password, and days of running with Wi-Fi |
 
 The checks need no board. They cannot show whether a real one works, so please report yours.

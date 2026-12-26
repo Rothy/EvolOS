@@ -1,7 +1,8 @@
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 
 use evolos_device::{
-    Change, Firmware, Link, MAX_OWNERS, MAX_PUBLISHERS, NetworkStatus, Offer, Password, VERSION,
+    Change, Firmware, LastUpdate, Link, MAX_OWNERS, MAX_PUBLISHERS, NetworkStatus, Offer, Password,
+    VERSION,
 };
 
 use super::{
@@ -904,6 +905,11 @@ fn a_new_firmware_stays_when_somebody_reaches_it() {
         let content = vec![round as u8 + 7; length];
         assert!(!node.wants_restart());
         assert_eq!(update(&mut node, &content), Reply::Installing);
+        // Until it starts, nothing may overwrite it.
+        assert_eq!(
+            update(&mut node, &[99; 700]),
+            Reply::Refused(Refusal::NoUpdate)
+        );
         assert!(node.wants_restart());
         board.0.borrow_mut().start = Start::Crash;
         node = board.restart();
@@ -911,7 +917,7 @@ fn a_new_firmware_stays_when_somebody_reaches_it() {
         assert!(board.0.borrow().firmwares[running].starts_with(&content));
         assert_eq!(last_update(&mut node), (LastUpdate::Trial, Start::Update));
         ask(&mut node, Request::Functions);
-        assert_eq!(last_update(&mut node).0, LastUpdate::Fine);
+        assert_eq!(last_update(&mut node), (LastUpdate::Fine, Start::Update));
         board.0.borrow_mut().uptime = TRIAL_SECONDS;
         assert!(!node.wants_restart());
         node = board.restart();
@@ -952,6 +958,27 @@ fn a_firmware_that_crashes_or_reaches_nobody_goes_back() {
     node = board.restart();
     ask(&mut node, Request::About);
     assert_eq!(last_update(&mut board.restart()).0, LastUpdate::Fine);
+}
+
+#[test]
+fn a_firmware_that_the_bootloader_refuses_does_not_end_all_updates() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    for _ in 0..3 {
+        assert_eq!(update(&mut node, &[9; 700]), Reply::Installing);
+        // It chooses the new one, finds it damaged and starts the old one.
+        board.restart();
+        board.0.borrow_mut().running = 0;
+        let choices = board.0.borrow().choices;
+        node = Node::start(board.clone());
+        assert_eq!(last_update(&mut node).0, LastUpdate::WentBack);
+        ask(&mut node, Request::About);
+        assert_eq!(board.0.borrow().choices, choices);
+    }
+    assert_eq!(update(&mut node, &[9; 700]), Reply::Installing);
+    node = board.restart();
+    assert_eq!(board.0.borrow().running, 1);
+    assert_eq!(last_update(&mut node).0, LastUpdate::Trial);
 }
 
 #[test]

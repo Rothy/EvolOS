@@ -58,6 +58,15 @@ Only over the cable:
 /// The USB interface that is part of the chips of Espressif.
 const ESPRESSIF: (u16, u16) = (0x303A, 0x1001);
 const ANSWER: Duration = Duration::from_secs(2);
+/// Before it installs a firmware, a device reads all of it again.
+const INSTALLED: Duration = Duration::from_secs(15);
+
+fn patience(request: &Request) -> Duration {
+    match request {
+        Request::Install => INSTALLED,
+        _ => ANSWER,
+    }
+}
 /// A new device makes its key in the first moments.
 const KEY: Duration = Duration::from_secs(5);
 /// Longer than a device waits before it goes back, and starts twice.
@@ -332,7 +341,7 @@ impl Cable {
         self.port
             .write_all(data)
             .map_err(|error| error.to_string())?;
-        let end = Instant::now() + ANSWER;
+        let end = Instant::now() + patience(request);
         let mut data = [0; 256];
         while Instant::now() < end {
             let count = match self.port.read(&mut data) {

@@ -21,6 +21,7 @@ use super::{
 };
 use crate::{
     AlertLook, Bar, ButtonLook, ChoiceLook, Id, Node, Range, Row, Shown,
+    board::work,
     single::{self, read_number, shown},
 };
 
@@ -58,6 +59,8 @@ pub struct Look<'a> {
     pub part: String,
     pub row: u32,
     pub names: BTreeSet<String>,
+    /// What is left of the time for drawing.
+    pub work: u64,
     locals: Vec<Value>,
     shared: Option<Rc<[Value]>>,
     room: u32,
@@ -86,6 +89,7 @@ impl<'a> Look<'a> {
             part: "view".into(),
             row: 0,
             names: BTreeSet::new(),
+            work: work::MOST,
             locals: Vec::new(),
             shared: None,
             room: ROOM,
@@ -113,7 +117,7 @@ impl<'a> Look<'a> {
         !self.is_over
     }
 
-    fn wrong(&mut self, line: u32, text: impl Into<String>) {
+    pub fn wrong(&mut self, line: u32, text: impl Into<String>) {
         let problem = Problem::new(&*self.part, Some(line), text);
         note(&mut self.problems, problem);
     }

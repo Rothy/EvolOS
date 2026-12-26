@@ -4,6 +4,7 @@ mod act;
 mod beat;
 mod fault;
 mod look;
+mod print;
 mod things;
 mod trial;
 
@@ -140,6 +141,10 @@ impl Live {
     pub fn values(&self) -> String {
         let values = self.machine.as_ref().map(Machine::values);
         Json::of(&Value::new_object(values.unwrap_or_default())).write(false)
+    }
+
+    fn print(&self) -> Option<u64> {
+        print::fingerprint(self.machine.as_ref()?.values())
     }
 
     /// Why something did not work, until it does.
@@ -425,7 +430,8 @@ impl Live {
         };
         let problem = self.problem.take();
         let mut offers: Vec<Id> = Vec::new();
-        let mut results = Vec::from([self.values()]);
+        let first = self.print();
+        let mut results = Vec::new();
         let mut budget = Budget::new(EVENT_STEPS);
         for place in drops(&self.nodes(), dragged) {
             if budget.steps == 0 {
@@ -434,8 +440,9 @@ impl Live {
             match self.try_drops(dragged, &[place], &mut budget) {
                 Outcome::Same => continue,
                 Outcome::Changed => {
-                    let result = self.values();
-                    if !results.contains(&result) {
+                    // Some views keep what changed in a place of their own.
+                    let result = self.print().filter(|print| Some(*print) != first);
+                    if result.is_none() || !results.contains(&result) {
                         results.push(result);
                         offers.push(place);
                     }

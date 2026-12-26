@@ -128,3 +128,58 @@ fn the_trial_finds_what_only_happens_in_use() {
     }
     assert_eq!(tried(r#"{"switch": "on", "label": "L"}"#), Ok(()));
 }
+
+#[test]
+fn a_picture_that_takes_too_long_is_not_drawn() {
+    let shapes = |count: u32, side: u32| {
+        format!(
+            r##"{{"title": "T", "content": [{{"board": [1000, 700], "content": [
+                {{"each": "{count}", "as": "at", "content": [
+                    {{"rect": [0, 0, {side}, {side}], "radius": 20, "fill": "#123456",
+                      "shadow": true}}]}}]}}]}}"##
+        )
+    };
+    let much = shapes(1000, 600);
+    let problems = Live::trial(&checked(&much, "")).expect_err("it takes too long");
+    assert!(problems[0].text.contains("too long"), "{problems:?}");
+    let mut live = live(&much, "");
+    live.nodes();
+    assert!(live.problem().is_some());
+    assert_eq!(Live::trial(&checked(&shapes(1000, 30), "")), Ok(()));
+}
+
+#[test]
+fn large_values_are_compared_without_writing_them() {
+    let mut live = live(
+        r#"{"title": "T", "values": {"list": [], "at": 0}, "content": [
+            {"button": "Fill", "do": "fill()"},
+            {"board": [300, 100], "content": [
+                {"rect": [0, 0, 20, 20], "fill": "red", "drag": "1"},
+                {"rect": [50, 0, 20, 20], "fill": "red", "drop": "at = 1"},
+                {"rect": [100, 0, 20, 20], "fill": "red", "drop": "at = 1"},
+                {"rect": [150, 0, 20, 20], "fill": "red", "drop": "at = 2"},
+                {"rect": [200, 0, 20, 20], "fill": "red", "drop": "at = 0"}]}]}"#,
+        "// One text, often.
+function fill() {
+  const text = 'x'.repeat(1000000);
+  for (let i = 0; i < 2000; i++) list.push(text);
+}",
+    );
+    let button = ids(&mut live)[0];
+    live.handle(&Event::Press(button));
+    assert_eq!(live.problem(), None);
+    let dragged = {
+        let mut dragged = None;
+        walk(&live.nodes(), &mut |node| {
+            if let Shown::Board(board) = &node.what {
+                dragged = board
+                    .things
+                    .iter()
+                    .find(|thing| thing.is_draggable)
+                    .map(|thing| thing.id);
+            }
+        });
+        dragged.expect("it can be dragged")
+    };
+    assert_eq!(live.offers(dragged).len(), 2, "each result once");
+}

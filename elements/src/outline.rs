@@ -198,7 +198,7 @@ impl Outline {
 
     /// The outline in straight pieces. With `closed`, every part ends where it
     /// began, as it is needed to fill it.
-    pub(crate) fn pieces(&self, closed: bool, mut add: impl FnMut(Point, Point)) {
+    pub fn pieces(&self, closed: bool, mut add: impl FnMut(Point, Point)) {
         let (mut start, mut here) = ((0.0, 0.0), (0.0, 0.0));
         for step in &self.steps {
             match *step {

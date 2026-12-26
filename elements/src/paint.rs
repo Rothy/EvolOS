@@ -1,7 +1,7 @@
 //! Shapes and how they become pixels.
 
 use alloc::{rc::Rc, string::String, vec, vec::Vec};
-use libm::{ceilf, fabsf, floorf, hypotf, roundf};
+use libm::{ceilf, fabsf, floorf, hypotf, roundf, sqrtf};
 
 use crate::{
     font::{Fonts, Style},
@@ -272,8 +272,7 @@ impl Picture {
         if coverage == 255 && color >> 24 == 0 {
             row.fill(color);
         } else {
-            row.iter_mut()
-                .for_each(|pixel| *pixel = mix(*pixel, color, coverage));
+            mix_row(row, color, coverage);
         }
     }
 
@@ -286,29 +285,32 @@ impl Picture {
         let clip = clip.intersection(rect);
         let half = (rect.width as f32 / 2.0, rect.height as f32 / 2.0);
         let radius = (radius as f32).min(half.0).min(half.1);
-        let edge = ceilf(radius) as i32;
+        // As far as here, all pixels are alike: full, or free inside of a border.
+        let alike = radius - border.unwrap_or(0) as f32 - 0.5;
         for y in clip.y..clip.bottom() {
-            let straight = y >= rect.y + edge && y < rect.bottom() - edge;
-            if border.is_none() && straight {
-                self.span(y, clip.x, clip.right(), color, 255);
-                continue;
-            }
-            // A border leaves the middle free, and a filled middle is full.
-            let sides = edge.max(border.map_or(0, |width| width + 1));
-            let is_free =
-                border.is_some_and(|width| y > rect.y + width && y < rect.bottom() - width - 1);
-            let (from, to) = if is_free || border.is_none() {
-                let from = (rect.x + sides).clamp(clip.x, clip.right());
-                (from, (rect.right() - sides).clamp(from, clip.right()))
-            } else {
-                (clip.right(), clip.right())
-            };
             let down = fabsf((y - rect.y) as f32 + 0.5 - half.1) - half.1 + radius;
-            if border.is_none() && from < to {
-                let coverage = (0.5 - down.max(0.0) + radius).clamp(0.0, 1.0);
-                self.span(y, from, to, color, (coverage * 255.0) as u32);
+            // The columns that are at most so far from the middle of the corners.
+            let columns = |limit: f32, spare: f32| {
+                let across = if down > limit {
+                    return (clip.right(), clip.right());
+                } else if limit > 0.0 && down > 0.0 {
+                    sqrtf(limit * limit - down * down)
+                } else {
+                    limit
+                };
+                let reach = half.0 - radius + across + spare;
+                let middle = rect.x as f32 + half.0 - 0.5;
+                let from = (ceilf(middle - reach) as i32).clamp(clip.x, clip.right());
+                let to = (floorf(middle + reach) as i32).saturating_add(1);
+                (from, to.clamp(from, clip.right()))
+            };
+            let (left, right) = columns(radius + 0.5, 0.01);
+            let (from, to) = columns(alike, -0.01);
+            let (from, to) = (from.clamp(left, right), to.clamp(left, right));
+            if border.is_none() {
+                self.span(y, from, to, color, 255);
             }
-            for x in (clip.x..from).chain(to..clip.right()) {
+            for x in (left..from).chain(to..right) {
                 let across = fabsf((x - rect.x) as f32 + 0.5 - half.0) - half.0 + radius;
                 let outside = if across > 0.0 && down > 0.0 {
                     hypotf(across, down)
@@ -412,14 +414,22 @@ pub fn text_area(x: i32, baseline: i32, style: Style, width: f32) -> Rect {
 }
 
 pub(crate) fn mix(below: u32, above: u32, coverage: u32) -> u32 {
+    let mut pixel = [below];
+    mix_row(&mut pixel, above, coverage);
+    pixel[0]
+}
+
+fn mix_row(row: &mut [u32], above: u32, coverage: u32) {
     let coverage = coverage * (255 - (above >> 24)) / 255;
+    let rest = 255 - coverage;
     // Two channels at once. The shifts divide by 255 without any difference.
-    let channels = |below: u32, above: u32| {
-        let sum = below * (255 - coverage) + above * coverage + 0x7F_007F;
-        (sum + 0x1_0001 + (sum >> 8 & 0xFF_00FF)) >> 8 & 0xFF_00FF
-    };
-    channels(below & 0xFF_00FF, above & 0xFF_00FF)
-        | channels(below >> 8 & 0xFF, above >> 8 & 0xFF) << 8
+    let red_blue = (above & 0xFF_00FF) * coverage + 0x7F_007F;
+    let green = (above >> 8 & 0xFF) * coverage + 0x7F;
+    let divided = |sum: u32| (sum + 0x1_0001 + (sum >> 8 & 0xFF_00FF)) >> 8 & 0xFF_00FF;
+    for pixel in row {
+        *pixel = divided((*pixel & 0xFF_00FF) * rest + red_blue)
+            | divided((*pixel >> 8 & 0xFF) * rest + green) << 8;
+    }
 }
 
 #[cfg(test)]
@@ -499,6 +509,20 @@ mod tests {
             }
         }
         assert_eq!(mix(0x12_3456, 0x80_FEDCBA, 255) >> 24, 0);
+    }
+
+    #[test]
+    fn a_row_is_mixed_like_its_pixels() {
+        for coverage in 0..=255 {
+            for color in [0x00_FF8001, 0x40_12FE7F, 0xF0_FFFFFF, 0] {
+                let below = |at: u32| at.wrapping_mul(0x9E_3779B1) >> 8;
+                let mut row: Vec<u32> = (0..263).map(below).collect();
+                mix_row(&mut row, color, coverage);
+                for (at, pixel) in (0..).zip(row) {
+                    assert_eq!(pixel, mix(below(at), color, coverage));
+                }
+            }
+        }
     }
 
     #[test]

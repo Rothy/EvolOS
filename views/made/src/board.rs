@@ -2,6 +2,7 @@
 
 mod draw;
 mod place;
+pub mod work;
 
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::ops::Range;

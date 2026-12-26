@@ -22,7 +22,7 @@ use super::{
 };
 use crate::{
     Id,
-    board::{self, Board, Form, Piece, Point, Use, Writing, moved, together},
+    board::{self, Board, Form, Piece, Point, Use, Writing, moved, together, work::Sight},
 };
 
 const FARTHEST: f64 = 1e6;
@@ -35,6 +35,7 @@ const SHADOW: u32 = 0x9C00_0000;
 /// Where a shadow without a soft edge lies.
 const BELOW: Point = (2.0, 3.0);
 const MOST_PATHS: usize = 500;
+const TOO_MUCH_WORK: &str = "Drawing this takes too long. Use fewer or smaller shapes, shadows and lines, above all large ones that lie over each other.";
 
 /// Paths are long, and most of them stay the same.
 #[derive(Debug, Default)]
@@ -86,6 +87,7 @@ impl Look<'_> {
             opacity: 1.0,
         };
         self.things(&mut canvas, &board.content);
+        self.limit(&mut canvas.pieces, Sight::new(size, board.is_element), line);
         let listeners = [&board.down, &board.moved, &board.up];
         Board {
             size,
@@ -95,6 +97,18 @@ impl Look<'_> {
             things: canvas.things,
             uses: canvas.uses,
             hears_pointer: listeners.into_iter().any(Option::is_some),
+        }
+    }
+
+    /// Leaves out what a picture has no time for.
+    fn limit(&mut self, pieces: &mut [Piece], sight: Sight, line: u32) {
+        for piece in pieces {
+            let left = self.work.checked_sub(sight.work(piece));
+            self.work = left.unwrap_or(0);
+            if left.is_none() {
+                (piece.fill, piece.line) = (None, None);
+                self.wrong(line, TOO_MUCH_WORK);
+            }
         }
     }
 

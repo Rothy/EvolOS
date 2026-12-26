@@ -162,19 +162,28 @@ impl Picture {
         if clip.is_empty() || color >> 24 == 255 {
             return;
         }
-        let mut pieces = Vec::new();
-        outline.pieces(false, |from, to| pieces.push((from, to)));
         let half = width.max(1.0) / 2.0;
         let reach = half + 0.5;
+        let (start, end) = (clip.y as f32 - reach, clip.bottom() as f32 + reach);
+        let mut pieces = Vec::new();
+        outline.pieces(false, |from, to| {
+            if from.1.min(to.1) < end && from.1.max(to.1) > start {
+                pieces.push((from, to));
+            }
+        });
+        let top = |(from, to): &(Point, Point)| from.1.min(to.1) - reach;
+        pieces.sort_unstable_by(|a, b| top(a).total_cmp(&top(b)));
+        let mut waiting = pieces.iter().peekable();
+        let mut active: Vec<&(Point, Point)> = Vec::new();
         let mut row = vec![0.0_f32; clip.width as usize];
         for y in clip.y..clip.bottom() {
             let (mut first, mut last) = (clip.right(), clip.x);
             let middle = y as f32 + 0.5;
-            for &(from, to) in &pieces {
-                let (top, bottom) = (from.1.min(to.1), from.1.max(to.1));
-                if middle < top - reach || middle > bottom + reach {
-                    continue;
-                }
+            while let Some(piece) = waiting.next_if(|piece| top(piece) <= middle) {
+                active.push(piece);
+            }
+            active.retain(|(from, to)| from.1.max(to.1) + reach >= middle);
+            for &&(from, to) in &active {
                 let along = (to.0 - from.0, to.1 - from.1);
                 let length = along.0 * along.0 + along.1 * along.1;
                 let (mut left, mut right) = (from.0.min(to.0) - reach, from.0.max(to.0) + reach);

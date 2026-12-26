@@ -49,6 +49,7 @@ So that its keys work at once, a view in parts begins without a focus, unless it
 - A view reaches nothing but its own values. It has no files, no network and no rights.
 - Nothing is drawn or can be clicked outside of `area`, in any size.
 - Each event and each look at the view has a limit of steps, so a view cannot stop the chat.
+- The drawing of a view has a limit too, by the pixels and edges it covers. What exceeds it is left out, and the view says so.
 - In a described view, a calculation without a result shows `-` instead of a number, and the view goes on.
 - Time passes only while a view needs it. `needs_time` says so.
 

@@ -212,6 +212,8 @@ pub struct App {
     pub(crate) question: Option<Question>,
     /// What the last command did, and whether it is a warning.
     pub(crate) hint: Option<(String, bool)>,
+    /// The user sent the text in the field before the model was ready.
+    sends_when_ready: bool,
     /// `None` is the text field.
     pub(crate) focus: Option<Action>,
     pub(crate) hover: Option<Action>,
@@ -264,6 +266,7 @@ impl App {
             shown: None,
             question: None,
             hint: None,
+            sends_when_ready: false,
             focus: None,
             hover: None,
             pressed: None,

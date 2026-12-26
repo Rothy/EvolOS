@@ -48,6 +48,45 @@ fn a_question_gets_an_answer() {
 }
 
 #[test]
+fn a_question_waits_until_the_model_is_ready() {
+    let mut app = started();
+    app.model_connected();
+    app.model(ModelEvent::Loading(40));
+    write(
+        &mut app, "hello
+",
+    );
+    assert_eq!(app.take_effects(), []);
+    assert!(app.hint.is_some());
+    app.model(ready(0));
+    assert_eq!(app.take_effects(), [say(0, "hello")]);
+    assert!(app.hint.is_none() && app.editor.is_blank());
+
+    app.model_connected();
+    write(
+        &mut app, "why
+",
+    );
+    app.model(ModelEvent::Unavailable("too old".into()));
+    assert!(app.hint.is_none(), "it would hide the reason");
+    app.editor.clear();
+
+    app.model_connected();
+    app.model(ModelEvent::Loading(40));
+    write(
+        &mut app, "never
+",
+    );
+    write(&mut app, "mind");
+    app.model(ready(0));
+    let clear = Effect::Model(ModelRequest::NewChat { chat: 1 });
+    assert_eq!(app.take_effects(), [clear]);
+    app.model(ready(1));
+    assert_eq!(app.take_effects(), [], "the text was changed after Enter");
+    assert_eq!(app.editor.text(), "nevermind");
+}
+
+#[test]
 fn long_questions_arrive_complete() {
     let mut app = started();
     let long = "ä".repeat(1000);

@@ -172,13 +172,21 @@ def check_refused_parts() -> None:
 
 
 def check_from_evolos() -> None:
-    """What the sharing cell writes for a whole view can be read."""
-    script = [find_cargo(), "run", "--quiet", "--locked", "--package", "evolos-sharing", "--example", "issue"]
-    script += ["--target", host_target()]
+    """What the sharing cell writes for a whole view can be read and drawn."""
+    script = cargo_example("evolos-sharing", "issue")
     example = ROOT / "sdk" / "parts" / "examples" / "solitaire.txt"
     issue = json.loads(subprocess.run([*script, str(example)], cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout)
     files = run(issue["body"])
-    assert len(files) >= 4 and all(path.startswith("views/solitaire/") for path in files), list(files)
+    name = "klondike-solitaire"
+    assert len(files) >= 4 and all(path.startswith(f"views/{name}/") for path in files), list(files)
+    look = [*cargo_example("evolos-catalog", "look"), str(WORK), str(WORK / "shared" / "views" / name)]
+    answer = subprocess.run(look, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=True)
+    assert answer.stdout.strip() == f"{name}: fine", answer.stdout
+
+
+def cargo_example(package: str, name: str) -> list[str]:
+    command = [find_cargo(), "run", "--quiet", "--locked", "--package", package, "--example", name]
+    return [*command, "--target", host_target(), "--"]
 
 
 def first_file(text: str) -> Path:
@@ -188,8 +196,7 @@ def first_file(text: str) -> Path:
 
 def check_drawing() -> None:
     """EvolOS takes what comes out, also from the largest entry there is."""
-    look = [find_cargo(), "run", "--quiet", "--locked", "--package", "evolos-catalog", "--example", "look"]
-    look += ["--target", host_target(), "--", str(WORK)]
+    look = [*cargo_example("evolos-catalog", "look"), str(WORK)]
     largest = max((CATALOG / "views").glob("*.json"), key=lambda file: file.stat().st_size)
     # GitHub Actions obeys lines that begin like this.
     order = {**view(), "content": [{"x\n::error::y\r::error::y": 1}]}

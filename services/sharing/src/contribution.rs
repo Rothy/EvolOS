@@ -68,7 +68,8 @@ fn one_json(view: &str) -> Option<Contribution> {
 }
 
 fn in_parts(text: &str) -> Option<Contribution> {
-    if text.contains('\r') {
+    // `Parts` also reads the untidy answers of models.
+    if text.contains('\r') || !text.starts_with("=== ") {
         return None;
     }
     let parts = Parts::default().changed_by(text).ok()?;
@@ -166,14 +167,16 @@ mod tests {
 
     #[test]
     fn every_part_has_its_own_section() {
-        let made = Contribution::new(SOLITAIRE).ok().unwrap();
+        let parts = Parts::read(SOLITAIRE).unwrap();
+        // The chat sends the parts one by one.
+        let sent = evolos_parts::together(&evolos_parts::list(&parts));
+        let made = Contribution::new(&sent.write()).ok().unwrap();
         assert!(made.title.starts_with("View: "), "{}", made.title);
         let sections = made.body.lines().filter(|line| line.starts_with("## "));
         let sections: Vec<&str> = sections.collect();
-        let parts = Parts::read(SOLITAIRE).unwrap();
         assert_eq!(sections[0], "## View");
-        assert_eq!(sections.last(), Some(&"## Processes"));
-        assert_eq!(sections.len(), 2 + parts.elements.len());
+        assert_eq!(sections.last(), Some(&"## Abilities"));
+        assert_eq!(sections.len(), 3 + parts.elements.len());
         assert!(made.body.starts_with(IN_PARTS) && made.body.ends_with(CONSENT));
     }
 
@@ -189,6 +192,7 @@ mod tests {
         for text in [
             "",
             "Hello",
+            "```\n{\"title\":\"T\",\"content\":[]}\n```",
             "=== abilities\n[\"time\"]",
             "=== element a/../b\n{}",
             "=== element a\n[1]",

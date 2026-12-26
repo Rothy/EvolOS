@@ -95,7 +95,27 @@ impl Parts {
             }
             parts.view = view.into();
         }
+        parts.forget_unused(&self.elements);
         Ok(parts)
+    }
+
+    /// Nobody asks a model to clean up, so old elements go with their last use.
+    fn forget_unused(&mut self, old: &[(String, String)]) {
+        let (mut unused, new): (Vec<_>, Vec<_>) =
+            (self.elements.iter()).partition(|element| old.contains(element));
+        let mut texts = Vec::from([&*self.view]);
+        texts.extend(new.iter().map(|(_, text)| &**text));
+        while let Some(text) = texts.pop() {
+            unused.retain(|(name, element)| {
+                let is_used = text.contains(&format!("\"{name}\""));
+                if is_used {
+                    texts.push(element);
+                }
+                !is_used
+            });
+        }
+        let unused: Vec<String> = unused.into_iter().map(|(name, _)| name.clone()).collect();
+        self.elements.retain(|(name, _)| !unused.contains(name));
     }
 
     /// Path and content of each file, as the catalog keeps them: `view.json`,
@@ -295,16 +315,29 @@ mod tests {
 
     #[test]
     fn a_change_replaces_only_what_it_brings() {
-        let parts = Parts::read("=== view\n{}\n=== element a\n1\n=== processes\nf()").unwrap();
+        let parts = Parts::read("=== view\n[\"a\"]\n=== element a\n1\n=== processes\nf()").unwrap();
         let new = parts.changed_by("=== element a\n2\n=== element b\n3\n=== abilities\n[\"time\"]");
         let new = new.unwrap();
-        assert_eq!((&*new.view, &*new.processes), ("{}", "f()"));
+        assert_eq!((&*new.view, &*new.processes), ("[\"a\"]", "f()"));
         assert_eq!(
             new.elements,
             [("a".into(), "2".into()), ("b".into(), "3".into())]
         );
         assert_eq!(new.abilities, ["time"]);
         assert!(parts.changed_by("Nothing to do").is_err());
+    }
+
+    #[test]
+    fn a_change_takes_unused_elements_along() {
+        let parts = "=== view\n[\"a\"]\n=== element a\n\"b\"\n=== element b\n1\n=== element c\n2";
+        let parts = Parts::read(parts).unwrap();
+        let names = |answer: &str| -> Vec<String> {
+            let elements = parts.changed_by(answer).unwrap().elements;
+            elements.into_iter().map(|(name, _)| name).collect()
+        };
+        assert_eq!(names("=== processes\nf()"), ["a", "b"]);
+        assert_eq!(names("=== view\n[\"b\"]"), ["b"]);
+        assert_eq!(names("=== view\n[]\n=== element d\n\"c\""), ["c", "d"]);
     }
 
     #[test]

@@ -88,7 +88,7 @@ def check_names() -> None:
     entry(view("sheep " * 100), "sheep-sheep-sheep-sheep-sheep-sh")
     entry(view("ä" * 300), "a" * 32)
     entry(view("../../.github/workflows/x"), "github-workflows-x")
-    assert entry(view("safe‮\x07 title"), "safe-title")["about"] == "safe title"
+    assert entry(view("safe\x07 title"), "safe-title")["about"] == "safe title"
     # The longest that EvolOS sends, see `LONGEST` in sdk/views/src/share.rs.
     long = view(" ".join(f"{chr(97 + part % 26) * 38}ä" for part in range(50)))
     rest = (30 << 10) - len(json.dumps(long, ensure_ascii=False, separators=(",", ":")).encode())
@@ -121,6 +121,8 @@ def check_refusals() -> None:
         body(json.dumps(view(title=" \n"))),
         body(json.dumps(view(text="\ud800"))),
         body(json.dumps(view(text="x" * LONGEST_ENTRY))),
+        body(json.dumps(view(text="a\u202eb"))),
+        body(json.dumps(view(title="a\u200bb"))),
     ):
         assert run(text) == {}, text and text[:200]
 

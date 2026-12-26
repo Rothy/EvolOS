@@ -186,6 +186,7 @@ def about(view: dict) -> dict:
 def entry_for(view: dict) -> bytes:
     entry = {**about(view), "fill in": {}, "view": view}
     texts = (written(entry), json.dumps(entry, ensure_ascii=False, separators=(",", ":")))
+    check_letters(texts[0])
     for text in texts:
         data = f"{text}\n".encode()
         if len(data) <= LONGEST_ENTRY:

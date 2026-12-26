@@ -85,6 +85,7 @@ fn a_view_in_parts_shows_what_is_done_and_opens() {
     app.model(done(0, End::Finished, 90));
     assert_eq!(app.view, View::Made(1));
     assert!(shows(&mut app, "= 1"));
+    press(&mut app, keys::TAB);
     press(&mut app, keys::ENTER);
     assert!(shows(&mut app, "= 2"));
 }
@@ -138,6 +139,7 @@ fn another_model_can_begin_again_in_the_other_format() {
 #[test]
 fn a_change_of_parts_keeps_what_the_user_did() {
     let mut app = built(BOXES);
+    press(&mut app, keys::TAB);
     press(&mut app, keys::ENTER);
     assert!(shows(&mut app, "= 2"));
     change(&mut app, "blue");
@@ -188,6 +190,7 @@ fn a_view_in_parts_is_there_after_a_restart() {
 #[test]
 fn a_problem_while_it_is_used_can_be_repaired() {
     let mut app = built(BOXES);
+    press(&mut app, keys::TAB);
     for _ in 1..40 {
         press(&mut app, keys::ENTER);
     }
@@ -204,6 +207,7 @@ fn only_what_moves_wakes_the_chat_often() {
     let mut app = built(CLOCK);
     let fine = Duration::from_millis(100);
     assert!(app.rest().is_none_or(|rest| rest > fine));
+    press(&mut app, keys::TAB);
     press(&mut app, keys::ENTER);
     let rest = app.rest().unwrap();
     assert!(

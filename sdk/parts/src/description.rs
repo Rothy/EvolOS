@@ -1,6 +1,6 @@
 //! A view in parts as it is after reading: everything that can run was read.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{rc::Rc, string::String, vec::Vec};
 use evolos_script::{Expression, Statements, json::Json};
 
 /// Names of repeated entries and of parameters are given to the programs by
@@ -9,9 +9,9 @@ use evolos_script::{Expression, Statements, json::Json};
 pub struct View {
     pub title: String,
     pub values: Vec<(String, Json)>,
-    pub start: Option<Statements>,
+    pub start: Option<Rc<Code<Statements>>>,
     pub every: Vec<Every>,
-    pub keys: Vec<(String, Statements)>,
+    pub keys: Vec<(String, Rc<Code<Statements>>)>,
     pub content: Vec<Element>,
     pub is_wide: bool,
 }
@@ -20,7 +20,16 @@ pub struct View {
 pub struct Every {
     pub seconds: Calc,
     pub condition: Option<Calc>,
-    pub code: Statements,
+    pub code: Rc<Code<Statements>>,
+}
+
+/// Code that was read, and how its author wrote it.
+#[derive(Clone, Debug)]
+pub struct Code<T> {
+    /// In its part.
+    pub line: u32,
+    pub source: String,
+    pub run: T,
 }
 
 /// Something that gives a value.
@@ -32,7 +41,7 @@ pub enum Calc {
     Text(Text),
     List(Vec<Calc>),
     Object(Vec<(String, Calc)>),
-    Run(Expression),
+    Run(Rc<Code<Expression>>),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -41,7 +50,7 @@ pub struct Text(pub Vec<Piece>);
 #[derive(Clone, Debug)]
 pub enum Piece {
     Plain(String),
-    Run(Expression),
+    Run(Rc<Code<Expression>>),
 }
 
 #[derive(Clone, Debug)]
@@ -55,6 +64,8 @@ pub enum Paint {
 #[derive(Clone, Debug)]
 pub struct Element {
     pub line: u32,
+    /// Different for each one in its part.
+    pub number: u16,
     pub condition: Option<Calc>,
     pub what: What,
 }
@@ -79,7 +90,7 @@ pub enum What {
     Button {
         label: Text,
         look: Text,
-        code: Statements,
+        code: Rc<Code<Statements>>,
     },
     Input {
         field: Field,
@@ -125,10 +136,10 @@ pub enum What {
 /// What the user changes.
 #[derive(Clone, Debug)]
 pub struct Field {
-    pub place: Expression,
+    pub place: Rc<Code<Expression>>,
     pub label: Text,
     /// Runs after the change.
-    pub code: Option<Statements>,
+    pub code: Option<Rc<Code<Statements>>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -162,23 +173,25 @@ pub struct Board {
     pub is_element: bool,
     pub content: Vec<Thing>,
     /// These know `x` and `y`.
-    pub down: Option<Statements>,
-    pub moved: Option<Statements>,
-    pub up: Option<Statements>,
+    pub down: Option<Rc<Code<Statements>>>,
+    pub moved: Option<Rc<Code<Statements>>>,
+    pub up: Option<Rc<Code<Statements>>>,
 }
 
 /// Something on a board or in an own element.
 #[derive(Clone, Debug)]
 pub struct Thing {
     pub line: u32,
+    /// Different for each one in its part.
+    pub number: u16,
     pub condition: Option<Calc>,
     pub shape: Shape,
     pub look: Look,
-    pub press: Option<Statements>,
+    pub press: Option<Rc<Code<Statements>>>,
     pub drag: Option<Calc>,
     pub takes_rest: bool,
     /// Knows `dropped`.
-    pub drop: Option<Statements>,
+    pub drop: Option<Rc<Code<Statements>>>,
     pub key: Option<Calc>,
 }
 

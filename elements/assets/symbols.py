@@ -12,6 +12,7 @@ import pathlib
 import urllib.request
 
 from fontTools.fontBuilder import FontBuilder
+from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.recordingPen import DecomposingRecordingPen
 from fontTools.pens.transformPen import TransformPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
@@ -22,6 +23,8 @@ SOURCE = "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f
 UNITS = 1000
 # As wide as the letters of Atkinson Hyperlegible Mono, 0.632 instead of 0.6.
 MONO_SCALE = 0.632 / 0.6
+# How far lines for boxes reach down and up, so that they touch the next row.
+ROW = (-400, 1095)
 
 EMOJIS = (
     "🌀🌈🌊🌍🌎🌏🌐🌕🌙🌞🌟🌡🌧🌨🌩🌪🌱🌲🌳🌴🌵🌷🌸🌹🌺🌻🌼🌽🌾🌿🍀🍁🍂🍃🍄"
@@ -59,7 +62,7 @@ PARTS = [
     ("notosanssymbols/NotoSansSymbols%5Bwght%5D.ttf", 500, 1.0, "⚐⚑⚙♲♻⚲☽☾♩♪♫♬♭♯⌂" + span(0x2460, 0x2473)),
     ("notosanssymbols2/NotoSansSymbols2-Regular.ttf", None, 1.0,
      span(0x2654, 0x2667) + span(0x2680, 0x2685) + "★☆✓✔✕✖✗✘●○◉◎◌◍◐◑◒◓■□▢▣▪▫▬▭▮▯▲△▴▵▶▷▸▹►▼▽▾▿◀◁◂◃◄◆◇◈◊◢◣◤◥◦"
-     "☀☰☱☲☳☴☵☶☷⚿☐☑☒❖✎✚✛✜✦✧✱✶✷✹❀❁❂❍❏❑❒❚❯❮➔➜➤⌘⌥⌫⏻⏼"),
+     "☀☰☱☲☳☴☵☶☷⚿☐☑☒❖✎✚✛✜✦✧✱✶✷✹❀❁❂❍❏❑❒❚❤❯❮➔➜➤⌘⌥⌫⏻⏼"),
     ("notoemoji/NotoEmoji%5Bwght%5D.ttf", 400, 1.0, EMOJIS),
 ]
 
@@ -72,13 +75,20 @@ def main():
         names = font.getBestCmap()
         source = font.getGlyphSet(location={"wght": weight} if weight else None)
         scale *= UNITS / font["head"].unitsPerEm
+        height, up = scale, 0
+        if "│" in wanted:
+            line = BoundsPen(source)
+            source[names[ord("│")]].draw(line)
+            _, bottom, _, top = line.bounds
+            height = (ROW[1] - ROW[0]) / (top - bottom)
+            up = ROW[0] - bottom * height
         for letter in map(ord, wanted):
             if letter in letters or letter not in names:
                 continue
             drawing = DecomposingRecordingPen(source)
             source[names[letter]].draw(drawing)
             pen = TTGlyphPen(None)
-            drawing.replay(TransformPen(pen, (scale, 0, 0, scale, 0, 0)))
+            drawing.replay(TransformPen(pen, (scale, 0, 0, height, 0, up)))
             name = f"u{letter:04X}"
             letters[letter] = name
             glyphs[name] = pen.glyph()

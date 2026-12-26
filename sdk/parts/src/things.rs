@@ -45,9 +45,10 @@ impl Signature {
 }
 
 impl Thing {
-    pub fn new(line: u32, shape: Shape) -> Self {
+    pub fn new(line: u32, number: u16, shape: Shape) -> Self {
         Thing {
             line,
+            number,
             condition: None,
             shape,
             look: Look::default(),
@@ -92,6 +93,7 @@ pub fn own_element(reader: &mut Reader, json: &Json, signature: &Signature) -> O
 
 pub fn thing(reader: &mut Reader, json: &Json) -> Option<Thing> {
     let fields = reader.fields(json)?;
+    let number = reader.number();
     let Some((kind, value)) = fields.kind(KINDS) else {
         let kinds = KINDS.join(", ");
         let text = format!(
@@ -108,12 +110,12 @@ pub fn thing(reader: &mut Reader, json: &Json) -> Option<Thing> {
                 .map(|json| reader.items(json, self::thing))
                 .unwrap_or_default()
         })?;
-        let mut thing = Thing::new(json.line, Shape::Each { each, content });
+        let mut thing = Thing::new(json.line, number, Shape::Each { each, content });
         thing.condition = condition;
         thing
     } else {
         let condition = reader.maybe_calc(fields.get("if"));
-        let mut thing = Thing::new(json.line, shape(reader, kind, value, &fields)?);
+        let mut thing = Thing::new(json.line, number, shape(reader, kind, value, &fields)?);
         thing.condition = condition;
         thing
     };

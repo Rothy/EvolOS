@@ -11,7 +11,7 @@ use evolos_elements::{
 };
 
 use crate::Id;
-pub use draw::{Moved, draw};
+pub use draw::{Moved, draw, draw_use};
 pub use place::{Spot, spot};
 
 pub type Point = (f32, f32);
@@ -29,6 +29,16 @@ pub struct Board {
     pub things: Vec<Thing>,
     /// Whether it wants to know where the pointer is.
     pub hears_pointer: bool,
+    /// Where own elements stand on it.
+    pub uses: Vec<Use>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Use {
+    /// Its place in the list of own elements.
+    pub element: usize,
+    pub pieces: Range<usize>,
+    pub area: Bounds,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +104,12 @@ impl Thing {
 }
 
 impl Board {
+    /// How much there is to see of an own element.
+    pub fn visible(&self, one: &Use) -> usize {
+        let pieces = self.pieces[one.pieces.clone()].iter();
+        pieces.filter(|piece| piece.is_visible()).count()
+    }
+
     pub fn find(&self, id: Id) -> Option<&Thing> {
         self.things.iter().find(|thing| thing.id == id)
     }
@@ -275,6 +291,7 @@ mod tests {
             pieces,
             things,
             hears_pointer: false,
+            uses: Vec::new(),
         }
     }
 

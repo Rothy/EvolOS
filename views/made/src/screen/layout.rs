@@ -1,10 +1,20 @@
 //! How wide the column of elements is, and how high its boards.
 
 use alloc::{rc::Rc, vec::Vec};
-use evolos_elements::{flow::At, font::Fonts, paint::Rect, scene::Scene, style::MARGIN};
+use evolos_elements::{
+    flow::At,
+    font::Fonts,
+    paint::Rect,
+    scene::Scene,
+    style::{APART, GAP, MARGIN},
+};
 
 use super::{Screen, drawing};
-use crate::{Node, Shown, tree::has_board};
+use crate::{
+    Node, Shown,
+    draw::{Action, Drawing},
+    tree::has_board,
+};
 
 /// The widest useful column of elements.
 const COLUMN: i32 = 760;
@@ -12,11 +22,17 @@ const COLUMN: i32 = 760;
 const LEAST_BOARD: i32 = 240;
 /// The elements above and below a board change their height with its width.
 const ROUNDS: usize = 6;
+/// The column of elements beside a board.
+const SIDE: i32 = 320;
+/// How much larger a board has to be to change the order of the elements.
+const LARGER: f32 = 1.2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub column: i32,
     pub most_height: i32,
+    /// The board that has all other elements at its left.
+    pub beside: Option<usize>,
 }
 
 /// What a layout was made for.
@@ -39,6 +55,7 @@ impl Screen {
             return Layout {
                 column,
                 most_height: area.height,
+                beside: None,
             };
         }
         if let Some(((of, place), layout)) = &self.layout.0
@@ -74,6 +91,7 @@ impl Screen {
         let at = |height: i32| Layout {
             column: column(height),
             most_height: height,
+            beside: None,
         };
         let mut layout = at(room.max(LEAST_BOARD));
         let mut height = self.height(fonts, nodes, layout);
@@ -90,13 +108,79 @@ impl Screen {
             }
             (layout, height) = (next, less);
         }
-        layout
+        let above = |shape: f32| (layout.most_height as f32).min(layout.column as f32 / shape);
+        let beside = self.beside(fonts, nodes, (full, room));
+        match (shapes.as_slice(), beside) {
+            (&[shape], Some(beside))
+                if height > room || beside.most_height as f32 > LARGER * above(shape) =>
+            {
+                beside
+            }
+            _ => layout,
+        }
+    }
+
+    /// The layout with the only board at the right, if everything fits.
+    fn beside(
+        &mut self,
+        fonts: &mut Fonts,
+        nodes: &[Node],
+        (full, room): (i32, i32),
+    ) -> Option<Layout> {
+        let place = nodes.iter().position(has_board)?;
+        let shape = shape(&nodes[place])?;
+        let width = full - SIDE - APART;
+        let height = room.min((width as f32 / shape) as i32);
+        if nodes.len() == 1 || width < LEAST_BOARD || height < LEAST_BOARD {
+            return None;
+        }
+        let layout = Layout {
+            column: SIDE + APART + (height as f32 * shape) as i32,
+            most_height: height,
+            beside: Some(place),
+        };
+        (self.height(fonts, nodes, layout) <= room).then_some(layout)
     }
 
     fn height(&mut self, fonts: &mut Fonts, nodes: &[Node], layout: Layout) -> i32 {
         let mut scene = Scene::new(fonts, Rect::default());
         let mut boards = Vec::new();
-        drawing!(self, layout, boards).flow(&mut scene, At::new(0, 0, layout.column), nodes)
+        let at = At::new(0, 0, layout.column);
+        drawing!(self, layout, boards).all(&mut scene, at, nodes, layout)
+    }
+}
+
+impl Drawing<'_> {
+    pub fn all(
+        &mut self,
+        scene: &mut Scene<Action>,
+        at: At,
+        nodes: &[Node],
+        layout: Layout,
+    ) -> i32 {
+        let Some(place) = layout.beside else {
+            return self.flow(scene, at, nodes);
+        };
+        let side = At { width: SIDE, ..at };
+        let (before, after) = (&nodes[..place], &nodes[place + 1..]);
+        let mut height = self.flow(scene, side, before);
+        let board = At {
+            x: at.x + SIDE + APART,
+            width: at.width - SIDE - APART,
+            ..at
+        };
+        let board = self.flow(scene, board, &nodes[place..=place]);
+        if !after.is_empty() {
+            if height > 0 {
+                height += GAP;
+            }
+            let side = At {
+                y: at.y + height,
+                ..side
+            };
+            height += self.flow(scene, side, after);
+        }
+        height.max(board)
     }
 }
 

@@ -203,6 +203,15 @@ fn seen(bus: &Fake) -> Vec<String> {
         .collect();
     let last = &data[data.len() - 1024..];
     let lit = |x: usize, y: usize| last[y / 8 * 128 + x] >> (y % 8) & 1 == 1;
+    lines(lit)
+}
+
+/// The same for a picture that is sent row by row.
+fn rows(dots: &[u8]) -> Vec<String> {
+    lines(|x, y| dots[y * 16 + x / 8] << (x % 8) & 0x80 != 0)
+}
+
+fn lines(lit: impl Fn(usize, usize) -> bool) -> Vec<String> {
     let dot = |x, y| match (lit(x, y), lit(x, y + 1)) {
         (true, true) => '█',
         (true, false) => '▀',
@@ -233,15 +242,31 @@ fn the_screen_shows_what_the_sensor_measures() {
     println!("{}", picture.join("\n"));
     assert!(picture.iter().any(|line| line.trim() != ""));
 
+    // Whoever asks gets the same picture, in pieces of any length.
+    let (shown, turn) = parts.picture().unwrap();
+    let mut dots = Vec::new();
+    loop {
+        let mut piece = [0xFF; 300];
+        match shown.dots(dots.len(), &mut piece) {
+            0 => break,
+            count => dots.extend_from_slice(&piece[..count]),
+        }
+    }
+    assert_eq!(dots.len(), ssd1306::BYTES);
+    assert_eq!(rows(&dots), picture);
+    assert_eq!(shown.dots(usize::MAX, &mut [0; 8]), 0);
+
     // Nothing new, nothing sent.
     bus.written.clear();
     parts.work(&mut bus, "Kitchen");
     assert_eq!(bus.written, []);
+    assert_eq!(parts.picture().unwrap().1, turn);
 
     // Another temperature, another picture.
     bus.parts[0].1[0x2B] = 1;
     parts.work(&mut bus, "Kitchen");
     assert_ne!(seen(&bus), picture);
+    assert_ne!(parts.picture().unwrap().1, turn);
 }
 
 #[test]
@@ -252,6 +277,7 @@ fn a_part_that_goes_is_forgotten_and_starts_again() {
     let gone = std::mem::take(&mut bus.parts);
     parts.work(&mut bus, "another");
     assert!(!parts.works(0x5F) && !parts.works(0x3C));
+    assert!(parts.picture().is_none());
     bus.parts = gone;
     bus.written.clear();
     for _ in 0..SEARCH {

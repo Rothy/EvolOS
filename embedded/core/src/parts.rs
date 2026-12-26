@@ -1,7 +1,8 @@
 //! What is on the bus, for whoever asks.
 
-use evolos_device::{Found, Part, Refusal, Reply, Value, Values};
-use evolos_parts::{Sure, search};
+use evolos_device::{Found, PICTURE_PART, Part, Picture, Refusal, Reply, Value, Values};
+use evolos_parts::{Sure, search, ssd1306};
+use heapless::Vec;
 
 use crate::{Board, Node};
 
@@ -26,6 +27,22 @@ impl<B: Board> Node<B> {
             });
         }
         Ok(Reply::Found(all))
+    }
+
+    /// Draws only what was asked for, so it needs no room for all of it.
+    pub(crate) fn picture(&self, start: u16) -> Result<Reply, Refusal> {
+        let (picture, turn) = self.parts.picture().ok_or(Refusal::NoScreen)?;
+        let mut dots = Vec::from_array([0; PICTURE_PART]);
+        let count = picture.dots(start.into(), &mut dots);
+        dots.truncate(count);
+        let (width, height) = ssd1306::SIZE;
+        Ok(Reply::Picture(Picture {
+            address: ssd1306::ADDRESS,
+            width,
+            height,
+            turn,
+            dots,
+        }))
     }
 
     pub(crate) fn measured(&self, address: u8) -> Result<Reply, Refusal> {

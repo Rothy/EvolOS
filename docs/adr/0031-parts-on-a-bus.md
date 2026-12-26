@@ -23,6 +23,8 @@ The goal is that somebody connects a microcontroller to EvolOS, and it says itse
 
 **A screen shows something useful at once:** the name of the device and the first two values. Nobody has to set it up.
 
+**EvolOS can ask what the screen shows.** The device draws the same picture once more, in pieces, and sends its dots. So EvolOS shows the real picture without knowing fonts or parts, and the device needs no memory for it.
+
 ## Alternatives
 
 - **Asking every address.** It would find unknown parts too, but only their number, and reading can already disturb some parts.

@@ -187,6 +187,7 @@ impl<B: Board> Node<B> {
             }
             Request::Search => self.search(),
             Request::Measure(address) => self.measured(*address),
+            Request::Picture { start } => self.picture(*start),
         };
         result.unwrap_or_else(Reply::Refused)
     }
@@ -197,9 +198,11 @@ impl<B: Board> Node<B> {
         };
         let needed = match request {
             Request::About | Request::Functions => None,
-            Request::Read { .. } | Request::Network | Request::Search | Request::Measure(_) => {
-                Some(Right::Observe)
-            }
+            Request::Read { .. }
+            | Request::Network
+            | Request::Search
+            | Request::Measure(_)
+            | Request::Picture { .. } => Some(Right::Observe),
             Request::Switch { .. } => Some(Right::Control),
             Request::Describe(_)
             | Request::Join(_)

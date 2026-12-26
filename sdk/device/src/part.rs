@@ -21,6 +21,24 @@ pub struct Part {
     pub works: bool,
 }
 
+/// Bytes of a picture in one answer.
+pub const PICTURE_PART: usize = 512;
+
+/// What the device drew on its screen last. One bit for each dot, row by row,
+/// the highest bit on the left.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Picture {
+    /// Which part is the screen.
+    pub address: u8,
+    pub width: u16,
+    pub height: u16,
+    /// Changes with every new picture. If it is not the same in all answers,
+    /// ask again from the start.
+    pub turn: u8,
+    /// From the byte that was asked for. Empty after the end.
+    pub dots: Vec<u8, PICTURE_PART>,
+}
+
 /// The device names what it measures, so EvolOS can show parts that it does not
 /// know.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

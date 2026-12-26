@@ -86,6 +86,7 @@ SSD1306 (address 0x3C, probably): works
 
 - **A screen shows the name of the device and the first two values** as soon as it is connected.
 - "probably" means that the part has no number of its own, so only its address fits.
+- `screen` shows on your PC what is on the screen of the device.
 - [`parts/`](parts) lists all drivers and says how to add one.
 - If the device does not find a part, check its power and whether the two wires are the right way round.
 

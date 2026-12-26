@@ -13,8 +13,8 @@ use std::{
 };
 
 use evolos_cable::{
-    about, description, firmware, key, listed, looked, network, owners, part, publishers, refusal,
-    rights, task,
+    about, description, firmware, key, listed, looked, network, owners, part, picture, publishers,
+    refusal, rights, task,
 };
 use evolos_device::{
     Access, Change, Functions, LastUpdate, Link, Name, NetworkStatus, Offer, Owner, PART, Password,
@@ -39,6 +39,7 @@ cable [--port PORT | --device NAME] COMMAND
   read NAME           read an input or an output
   watch NAME          show every change until you press Ctrl+C
   parts               what is on the bus, and what it measures
+  screen              what the device shows on its screen
   wifi                how the device is connected
   wifi join NETWORK   try another network, and keep it if it works
   wifi leave          forget the network and its password
@@ -127,6 +128,7 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
         ["wifi", "join", name] => Request::Join(access(name)?),
         ["name", name] => Request::Rename(named(name)?),
         ["parts"] => return open()?.parts(),
+        ["screen"] => return open()?.screen(),
         ["pair", name] => return open()?.pair(&named(name)?),
         ["update", file] => return update(&open, file),
         ["publishers"] => Request::Publishers,
@@ -281,8 +283,8 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
         Reply::Owners { key, owners: list } => owners(key.as_ref(), list),
         Reply::Publishers(list) => publishers(list),
         Reply::Next(_) | Reply::Installing => "Started.".into(),
-        // `parts` asks for these and shows them itself.
-        Reply::Found(_) | Reply::Measured(_) => "Done.".into(),
+        // `parts` and `screen` ask for these and show them themselves.
+        Reply::Found(_) | Reply::Measured(_) | Reply::Picture(_) => "Done.".into(),
         Reply::Forgotten => {
             "The device forgot its owners, publishers, network, name, description and key.".into()
         }
@@ -493,6 +495,32 @@ impl Device {
             return Ok("No known part answers on the bus.".into());
         }
         Ok(lines.join("\n"))
+    }
+
+    fn screen(&mut self) -> Result<String, String> {
+        const TRIES: usize = 5;
+        for _ in 0..TRIES {
+            let mut dots = Vec::new();
+            let mut turns = Vec::new();
+            loop {
+                let request = Request::Picture {
+                    start: dots.len() as u16,
+                };
+                let part = match self.ask(&request)? {
+                    Reply::Picture(part) => part,
+                    other => return answer(&request, &other),
+                };
+                dots.extend(&part.dots);
+                turns.push(part.turn);
+                if part.dots.is_empty() {
+                    if turns.iter().all(|turn| *turn == turns[0]) {
+                        return Ok(picture(part.width.into(), &dots));
+                    }
+                    break;
+                }
+            }
+        }
+        Err("The picture changed all the time. Try it again.".into())
     }
 
     fn pair(&mut self, name: &Name) -> Result<String, String> {

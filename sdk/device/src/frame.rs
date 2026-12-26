@@ -145,8 +145,8 @@ pub fn checksum(data: &[u8]) -> u32 {
 mod tests {
     use super::*;
     use crate::{
-        Function, Functions, Kind, MAX_FUNCTIONS, MAX_NAME, MAX_PARTS, MAX_VALUES, Name, Part,
-        Pull, Value,
+        Function, Functions, Kind, MAX_FUNCTIONS, MAX_NAME, MAX_PARTS, MAX_VALUES, Name,
+        PICTURE_PART, Part, Picture, Pull, Value,
     };
 
     fn push_all<T: DeserializeOwned>(receiver: &mut Receiver, data: &[u8]) -> Vec<Frame<T>> {
@@ -227,6 +227,13 @@ mod tests {
         for reply in [
             Reply::Found(core::iter::repeat_n(part, MAX_PARTS).collect()),
             Reply::Measured(core::iter::repeat_n(value, MAX_VALUES).collect()),
+            Reply::Picture(Picture {
+                address: 0xFF,
+                width: u16::MAX,
+                height: u16::MAX,
+                turn: 0xFF,
+                dots: [0; PICTURE_PART].into_iter().collect(),
+            }),
         ] {
             assert!(write(1, &reply, &mut [0; MAX_FRAME]).is_some());
         }

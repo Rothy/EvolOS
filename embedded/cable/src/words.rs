@@ -43,6 +43,26 @@ pub fn about(about: &About) -> String {
 }
 
 /// One line for a part, with what it measures.
+/// Two rows of dots in one line of text. Every row starts with a new byte.
+pub fn picture(width: usize, dots: &[u8]) -> String {
+    let rows: Vec<_> = dots.chunks(width.div_ceil(8).max(1)).collect();
+    let lit = |row: Option<&&[u8]>, x: usize| {
+        let byte = row.and_then(|row| row.get(x / 8)).unwrap_or(&0);
+        byte << (x % 8) & 0x80 != 0
+    };
+    let line = |pair: &[&[u8]]| {
+        let dots = (0..width).map(|x| match (lit(pair.first(), x), lit(pair.get(1), x)) {
+            (true, true) => '█',
+            (true, false) => '▀',
+            (false, true) => '▄',
+            (false, false) => ' ',
+        });
+        dots.collect::<String>().trim_end().to_string()
+    };
+    let lines: Vec<_> = rows.chunks(2).map(line).collect();
+    lines.join("\n")
+}
+
 pub fn part(part: &Part, values: &[Value]) -> String {
     let sure = if part.certain { "" } else { ", probably" };
     let state = match (part.works, values) {
@@ -124,6 +144,7 @@ pub fn refusal(refusal: &Refusal, sent: Option<&Functions>) -> String {
         Refusal::NotAnOutput => "This is an input. It can only be read.".into(),
         Refusal::Bus => "This is a bus. The command parts shows what is connected to it.".into(),
         Refusal::NoBus => "The description of this device has no bus.".into(),
+        Refusal::NoScreen => "The device has no screen, or it shows nothing yet.".into(),
         Refusal::NoSuchPart => "No part that works is at this address.".into(),
         Refusal::Access => {
             "A network needs a name, and a password of 8 to 63 characters or none.".into()

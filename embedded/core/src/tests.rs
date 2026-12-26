@@ -46,7 +46,7 @@ impl ErrorType for FakeBus {
 
 impl I2c for FakeBus {
     fn transaction(&mut self, address: u8, steps: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
-        if !matches!(address, 0x23 | 0x5F) {
+        if !matches!(address, 0x23 | 0x3C | 0x5F) {
             return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address));
         }
         let mut register = 0;
@@ -661,6 +661,7 @@ fn requests() -> Vec<(Request, Result<Option<Right>, ()>)> {
         (Request::Network, Ok(Some(Right::Observe))),
         (Request::Search, Ok(Some(Right::Observe))),
         (Request::Measure(0x5F), Ok(Some(Right::Observe))),
+        (Request::Picture { start: 0 }, Ok(Some(Right::Observe))),
         (
             Request::Switch {
                 name: light(),
@@ -1210,6 +1211,9 @@ fn a_bus_needs_two_free_pins_for_itself() {
 fn a_bus_shows_its_parts_but_cannot_be_switched() {
     let mut node = Fake::new().restart();
     describe(&mut node, &[bus("parts", 5, 9)]);
+    let picture = |node: &mut Node<Fake>, start| ask(node, Request::Picture { start });
+    let none = Reply::Refused(Refusal::NoScreen);
+    assert_eq!(picture(&mut node, 0), none);
     node.work();
     node.work();
     let Reply::Found(found) = ask(&mut node, Request::Search) else {
@@ -1219,7 +1223,14 @@ fn a_bus_shows_its_parts_but_cannot_be_switched() {
         .iter()
         .map(|part| (part.name.as_str(), part.certain, part.works))
         .collect();
-    assert_eq!(found, [("HTS221", true, true), ("BH1750", false, true)]);
+    assert_eq!(
+        found,
+        [
+            ("HTS221", true, true),
+            ("BH1750", false, true),
+            ("SSD1306", false, true)
+        ]
+    );
     let Reply::Measured(values) = ask(&mut node, Request::Measure(0x5F)) else {
         panic!("nothing was measured");
     };
@@ -1233,6 +1244,20 @@ fn a_bus_shows_its_parts_but_cannot_be_switched() {
     );
     let missing = Reply::Refused(Refusal::NoSuchPart);
     assert_eq!(ask(&mut node, Request::Measure(0x44)), missing);
+    let mut dots = Vec::new();
+    for count in [512, 512, 0] {
+        let Reply::Picture(part) = picture(&mut node, dots.len() as u16) else {
+            panic!("no picture");
+        };
+        assert_eq!((part.address, part.width, part.height), (0x3C, 128, 64));
+        assert_eq!(part.dots.len(), count);
+        dots.extend(part.dots);
+    }
+    assert!(dots.iter().any(|byte| *byte != 0));
+    assert!(matches!(
+        picture(&mut node, u16::MAX),
+        Reply::Picture(part) if part.dots.is_empty()
+    ));
     let refused = Reply::Refused(Refusal::Bus);
     assert_eq!(switch(&mut node, "parts", true), refused);
     let read = Request::Read {

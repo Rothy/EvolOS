@@ -202,6 +202,8 @@ pub struct Parts {
     running: Vec<Running, { KNOWN.len() }>,
     turn: u32,
     shown: Option<ssd1306::Picture>,
+    /// Counts the pictures.
+    pictures: u8,
 }
 
 /// So many calls of [`Parts::work`] are between two searches.
@@ -248,11 +250,17 @@ impl Parts {
         }
         if ssd1306::show(bus, &picture) {
             self.shown = Some(picture);
+            self.pictures = self.pictures.wrapping_add(1);
         } else {
             // The next search starts it again.
             self.running.retain(|part| part.address != ssd1306::ADDRESS);
             self.shown = None;
         }
+    }
+
+    /// What the screen shows, and a number that changes with it.
+    pub fn picture(&self) -> Option<(&ssd1306::Picture, u8)> {
+        Some((self.shown.as_ref()?, self.pictures))
     }
 
     /// Whether the part at this address has a driver that runs.

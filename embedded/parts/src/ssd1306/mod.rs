@@ -2,7 +2,7 @@
 //!
 //! The commands are in the package `ssd1306`. Here is only what it shows.
 
-use core::fmt::Write;
+use core::{convert::Infallible, fmt::Write};
 
 use ::ssd1306::{I2CDisplayInterface, Ssd1306, mode::BufferedGraphicsMode, prelude::*};
 use embedded_graphics::{
@@ -25,6 +25,11 @@ pub const ADDRESS: u8 = 0x3C;
 /// Shown when nothing else is.
 const NAME: &str = "EvolOS";
 const WIDTH: i32 = 128;
+const HEIGHT: i32 = 64;
+/// In dots.
+pub const SIZE: (u16, u16) = (WIDTH as u16, HEIGHT as u16);
+/// Of a whole picture.
+pub const BYTES: usize = (WIDTH * HEIGHT / 8) as usize;
 /// So many letters of the small font fit.
 const LETTERS: usize = 21;
 const LINES: usize = 2;
@@ -53,6 +58,57 @@ impl Picture {
             title: title.chars().take(LETTERS).collect(),
             lines,
         }
+    }
+}
+
+/// Some bytes of a picture, so that nobody needs room for all of it.
+struct Dots<'a> {
+    start: usize,
+    bytes: &'a mut [u8],
+}
+
+impl OriginDimensions for Dots<'_> {
+    fn size(&self) -> Size {
+        Size::new(SIZE.0.into(), SIZE.1.into())
+    }
+}
+
+impl DrawTarget for Dots<'_> {
+    type Color = BinaryColor;
+    type Error = Infallible;
+
+    fn draw_iter<I: IntoIterator<Item = Pixel<BinaryColor>>>(
+        &mut self,
+        dots: I,
+    ) -> Result<(), Infallible> {
+        for Pixel(Point { x, y }, color) in dots {
+            if !(0..WIDTH).contains(&x) || !(0..HEIGHT).contains(&y) {
+                continue;
+            }
+            let place = (y * WIDTH + x) as usize;
+            let byte = (place / 8).checked_sub(self.start);
+            if let Some(byte) = byte.and_then(|byte| self.bytes.get_mut(byte)) {
+                let bit = 0x80 >> (place % 8);
+                *byte = if color.is_on() {
+                    *byte | bit
+                } else {
+                    *byte & !bit
+                };
+            }
+        }
+        Ok(())
+    }
+}
+
+impl Picture {
+    /// Draws the bytes from `start`: a bit for each dot, row by row, the highest
+    /// bit on the left. Returns how many there are.
+    pub fn dots(&self, start: usize, to: &mut [u8]) -> usize {
+        let count = BYTES.saturating_sub(start).min(to.len());
+        let bytes = &mut to[..count];
+        bytes.fill(0);
+        let Ok(()) = draw(&mut Dots { start, bytes }, self);
+        count
     }
 }
 

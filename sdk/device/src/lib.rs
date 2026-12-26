@@ -14,7 +14,7 @@ pub use network::{
     Access, Addresses, Change, Link, NetworkName, NetworkProblem, NetworkStatus, Password,
 };
 pub use owner::{MAX_OWNERS, Owner, Owners, PublicKey, Right, Rights};
-pub use part::{Found, MAX_PARTS, MAX_VALUES, Part, Value, Values};
+pub use part::{Found, MAX_PARTS, MAX_VALUES, PICTURE_PART, Part, Picture, Value, Values};
 pub use update::{Firmware, LastUpdate, MAX_PUBLISHERS, Offer, PART, Publisher, Publishers};
 
 use heapless::{String, Vec};
@@ -116,6 +116,10 @@ pub enum Request {
     Search,
     /// What the part at this address measured last.
     Measure(u8),
+    /// What the screen shows, from this byte.
+    Picture {
+        start: u16,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +149,7 @@ pub enum Reply {
     Found(Found),
     /// Empty if the part has not measured anything yet, or never does.
     Measured(Values),
+    Picture(Picture),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -251,6 +256,8 @@ pub enum Refusal {
     NoBus,
     /// No part that works is at this address.
     NoSuchPart,
+    /// There is no screen, or it shows nothing yet.
+    NoScreen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

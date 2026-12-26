@@ -1,6 +1,6 @@
 # The language of processes
 
-Runs the programs of a [view in parts](../parts/README.md). It is a part of JavaScript, written in Rust, without the standard library and without a way to the outside.
+Runs the programs of a [view in parts](../parts/README.md) and of a [driver](../../drivers/README.md#a-driver-as-a-program). It is a part of JavaScript, written in Rust, without the standard library and without a way to the outside.
 
 | Known | Not known |
 |---|---|

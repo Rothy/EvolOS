@@ -72,8 +72,9 @@ fn main() {
         sharing: None,
         keys: None,
     };
-    chat.app.tick(now());
     loop {
+        // Events count from now on, not from before the sleep.
+        chat.app.tick(now());
         chat.serve_manager();
         chat.serve_window();
         chat.serve_model();

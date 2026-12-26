@@ -1,6 +1,6 @@
 //! Letters as pictures, and where lines of text break.
 
-use alloc::{collections::BTreeMap, string::ToString, vec::Vec};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 use core::ops::Range;
 use fontdue::{Font, FontSettings};
 use libm::roundf;
@@ -156,6 +156,10 @@ impl Fonts {
             '≈' => "~",
             '−' | '‐' | '‑' => "-",
             '‣' => "•",
+            '⋯' => "…",
+            // Handles to drag something, and menus.
+            '⠿' | '⣿' | '≡' => "☰",
+            '⋮' | '︙' => "┇",
             '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' => " ",
             _ if is_silent(letter) => "",
             _ => return None,
@@ -198,6 +202,14 @@ impl Fonts {
         color: u32,
         text: &str,
     ) -> Shape {
+        let mut shown = String::with_capacity(text.len());
+        for letter in text.chars() {
+            match self.replacement(style.face, letter) {
+                Some(instead) => shown.push_str(instead),
+                None => shown.push(letter),
+            }
+        }
+        let text = &*shown;
         let width = self.width(style, text);
         let left = match align {
             Align::Start => x,
@@ -209,7 +221,7 @@ impl Fonts {
             baseline: roundf(y) as i32 + self.below_middle(style, text),
             style,
             color,
-            text: text.to_string(),
+            text: shown,
         }
     }
 }
@@ -223,12 +235,15 @@ fn load(file: &[u8], size: u16) -> Font {
     Font::from_bytes(file, settings).expect("a font file")
 }
 
-/// Emojis that no font knows, and letters that only control others.
+/// Emojis and pictures that no font knows, and letters that only control others.
 fn is_silent(letter: char) -> bool {
     let is_silent = matches!(
         u32::from(letter),
         0x1F000..=0x1FAFF
-            | 0x2600..=0x27BF
+            | 0x2300..=0x23FF
+            | 0x2500..=0x27BF
+            | 0x2800..=0x28FF
+            | 0x2B00..=0x2BFF
             | 0xAD
             | 0x200B..=0x200F
             | 0x202A..=0x202E
@@ -311,6 +326,28 @@ mod tests {
         assert_eq!(fonts.width(style, "🧿\u{FE0F}\u{200D}🏽🇩"), 0.0);
         assert_eq!(fonts.width(style, "❤\u{FE0F}"), fonts.width(style, "❤"));
         assert!(fonts.width(style, "漢") > 0.0);
+    }
+
+    #[test]
+    fn pictures_that_are_missing_leave_no_box() {
+        let mut fonts = Fonts::new();
+        let style = Style {
+            face: Face::Regular,
+            size: 20,
+        };
+        assert_eq!(fonts.width(style, "\u{2825}\u{2BFF}"), 0.0);
+        for letter in "⠿⣿≡⋮︙⋯".chars() {
+            let instead = fonts.replacement(style.face, letter).unwrap();
+            assert_eq!(
+                fonts.replacement(style.face, instead.chars().next().unwrap()),
+                None
+            );
+        }
+        let handle = fonts.line((0.0, 0.0), Align::Start, style, 0, "⠿ a\tb");
+        let Shape::Text { text, .. } = handle else {
+            panic!("it is a text");
+        };
+        assert_eq!(text, "☰ a    b");
     }
 
     #[test]

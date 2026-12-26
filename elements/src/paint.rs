@@ -293,10 +293,28 @@ impl Picture {
                 self.span(y, clip.x, clip.right(), color, 255);
                 continue;
             }
+            // A border leaves the middle free, and a filled middle is full.
+            let sides = edge.max(border.map_or(0, |width| width + 1));
+            let is_free =
+                border.is_some_and(|width| y > rect.y + width && y < rect.bottom() - width - 1);
+            let (from, to) = if is_free || border.is_none() {
+                let from = (rect.x + sides).clamp(clip.x, clip.right());
+                (from, (rect.right() - sides).clamp(from, clip.right()))
+            } else {
+                (clip.right(), clip.right())
+            };
             let down = fabsf((y - rect.y) as f32 + 0.5 - half.1) - half.1 + radius;
-            for x in clip.x..clip.right() {
+            if border.is_none() && from < to {
+                let coverage = (0.5 - down.max(0.0) + radius).clamp(0.0, 1.0);
+                self.span(y, from, to, color, (coverage * 255.0) as u32);
+            }
+            for x in (clip.x..from).chain(to..clip.right()) {
                 let across = fabsf((x - rect.x) as f32 + 0.5 - half.0) - half.0 + radius;
-                let outside = hypotf(across.max(0.0), down.max(0.0)) + across.max(down).min(0.0);
+                let outside = if across > 0.0 && down > 0.0 {
+                    hypotf(across, down)
+                } else {
+                    across.max(down)
+                };
                 let distance = outside - radius;
                 let mut coverage = (0.5 - distance).clamp(0.0, 1.0);
                 if let Some(width) = border {
@@ -419,6 +437,42 @@ mod tests {
                 border: None,
             },
             visible: rect,
+        }
+    }
+
+    /// How a box looks if every pixel is calculated alone.
+    fn slow_box(picture: &mut Picture, rect: Rect, radius: i32, color: u32, border: Option<i32>) {
+        let half = (rect.width as f32 / 2.0, rect.height as f32 / 2.0);
+        let radius = (radius as f32).min(half.0).min(half.1);
+        for y in rect.y..rect.bottom() {
+            for x in rect.x..rect.right() {
+                let across = fabsf((x - rect.x) as f32 + 0.5 - half.0) - half.0 + radius;
+                let down = fabsf((y - rect.y) as f32 + 0.5 - half.1) - half.1 + radius;
+                let outside = hypotf(across.max(0.0), down.max(0.0)) + across.max(down).min(0.0);
+                let distance = outside - radius;
+                let mut coverage = (0.5 - distance).clamp(0.0, 1.0);
+                if let Some(width) = border {
+                    coverage -= (0.5 - distance - width as f32).clamp(0.0, 1.0);
+                }
+                picture.blend(x, y, color, coverage);
+            }
+        }
+    }
+
+    #[test]
+    fn the_middle_of_a_box_is_only_faster() {
+        for (width, height) in [(1, 1), (1, 9), (9, 1), (2, 5), (12, 7), (31, 30)] {
+            for radius in [0, 1, 3, 8, 40] {
+                for border in [None, Some(1), Some(2), Some(6)] {
+                    let rect = Rect::new(2, 3, width, height);
+                    let mut fast = Picture::new(40, 40);
+                    let mut slow = Picture::new(40, 40);
+                    let color = 0x40_FF_C0_20;
+                    fast.draw_box(fast.whole(), rect, radius, color, border);
+                    slow_box(&mut slow, rect, radius, color, border);
+                    assert!(fast.pixels == slow.pixels, "{rect:?} {radius} {border:?}");
+                }
+            }
         }
     }
 

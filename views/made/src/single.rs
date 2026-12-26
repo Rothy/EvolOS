@@ -235,8 +235,14 @@ pub fn date(single: &Single) -> String {
     if !days.is_finite() || days.abs() >= 1e7 {
         return "-".into();
     }
+    let (year, month, day) = calendar(days as i64);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// The year, the month and the day, from the days since 1970.
+pub fn calendar(days: i64) -> (i64, i64, i64) {
     // Counts from the first of March, so that a leap day is the last one.
-    let days = days as i64 + 719_468;
+    let days = days + 719_468;
     let era = days.div_euclid(146_097);
     let of_era = days.rem_euclid(146_097);
     let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
@@ -245,7 +251,7 @@ pub fn date(single: &Single) -> String {
     let day = of_year - (153 * month + 2) / 5 + 1;
     let month = if month < 10 { month + 3 } else { month - 9 };
     let year = year + era * 400 + i64::from(month <= 2);
-    format!("{year:04}-{month:02}-{day:02}")
+    (year, month, day)
 }
 
 /// Days since 1970, of a date or of seconds.

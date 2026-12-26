@@ -58,7 +58,8 @@ fn show_all(json: &mut Json) {
     }
 }
 
-fn visible(text: &str) -> String {
+/// Without the letters that nobody sees.
+pub fn visible(text: &str) -> String {
     let letters = text.chars().filter_map(|letter| match letter {
         // Some programs break lines here.
         '\u{85}' | '\u{2028}' | '\u{2029}' => Some(' '),
@@ -96,7 +97,8 @@ fn any_text(json: &Json, is_it: &dyn Fn(&str) -> bool) -> bool {
     }
 }
 
-fn looks_personal(text: &str) -> bool {
+/// Whether it may contain an e-mail address or a phone number.
+pub fn looks_personal(text: &str) -> bool {
     let is_address = |word: &str| {
         let mut parts = word.split(['@', '\u{ff20}']);
         let mut name = parts.next().unwrap_or_default();

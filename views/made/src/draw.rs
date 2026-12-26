@@ -8,6 +8,7 @@ use evolos_elements::{
     flow::{At, Flow, Stop},
     font::Face,
     icon,
+    layout::Size,
     list::Column,
     paint::Rect,
     scene::{self, Button, Look},
@@ -27,6 +28,8 @@ use crate::{
 
 /// The widest column beside a board.
 const BESIDE: i32 = 320;
+/// The largest letters beside something else, so that they are all the same.
+const BIG: Size = Size(56, 0);
 
 /// What a part of the screen does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,14 +56,54 @@ pub struct Drawing<'a> {
     pub menu: &'a mut Option<(Id, Menu)>,
     /// A card never lies in another one.
     pub is_in_card: bool,
-    /// What buttons and marks take in the widest line of a list, so that its
-    /// columns stand below each other.
-    pub reserved: i32,
+    pub places: Places,
+    /// Something stands beside it.
+    pub is_in_row: bool,
+    /// The height of the highest card in a row.
+    pub card_height: i32,
     /// The space for a board.
     pub most_height: i32,
     pub hand: &'a Hand,
     /// Every board that was drawn, and where.
     pub boards: &'a mut Vec<Placed>,
+}
+
+/// Makes the columns of a list stand below each other.
+#[derive(Clone, Default)]
+pub struct Places {
+    /// What buttons and badges take in the widest line.
+    reserved: i32,
+    /// The width of each, or nothing if the lines are not alike.
+    widths: Vec<Option<i32>>,
+}
+
+impl Places {
+    fn new(scene: &mut Scene, rows: &[Row]) -> Self {
+        let mut places = Places::default();
+        let mut are_alike = true;
+        for nodes in rows.iter().filter_map(|row| line(&row.content)) {
+            places.reserved = places.reserved.max(fixed_width(scene, nodes));
+            let widths: Vec<_> = nodes.iter().map(|node| own_width(scene, node)).collect();
+            if places.widths.is_empty() {
+                places.widths = widths;
+                continue;
+            }
+            let mut both = places.widths.iter().zip(&widths);
+            are_alike &= places.widths.len() == widths.len()
+                && both.all(|(one, other)| one.is_some() == other.is_some());
+            for (one, other) in places.widths.iter_mut().zip(widths) {
+                *one = (*one).max(other);
+            }
+        }
+        if !are_alike {
+            places.widths.clear();
+        }
+        places
+    }
+
+    fn of(&self, row: &Row) -> Self {
+        line(&row.content).map_or_else(Places::default, |_| self.clone())
+    }
 }
 
 impl Drawing<'_> {
@@ -102,7 +145,14 @@ impl Drawing<'_> {
             Shown::Heading(text) => scene.heading(at, 2 + u8::from(self.is_in_card), text),
             Shown::Text(text) => scene.body(at, text),
             Shown::Note(text) => scene.note(at, text),
-            Shown::Big(text) => scene.clock(at, text, Align::Start),
+            Shown::Big(text) => {
+                let mut width = at.width;
+                if self.is_in_row {
+                    let most = scene.fonts.width(BIG.style(Face::Mono), text);
+                    width = width.min(most as i32 + 1);
+                }
+                scene.clock(At { width, ..at }, text, Align::Start)
+            }
             Shown::Badge(text) => scene.badge(at, Tone::Plain, text),
             Shown::Alert { text, look } => {
                 let tone = match look {
@@ -216,7 +266,13 @@ impl Drawing<'_> {
             }
             Shown::Card { title, content } => {
                 self.is_in_card = true;
-                let height = scene.card(at, title, |scene, at| self.flow(scene, at, content));
+                let least = core::mem::take(&mut self.card_height);
+                let height = scene.card(at, title, |scene, inner| {
+                    let above = inner.y - at.y;
+                    let below = inner.x - at.x;
+                    let height = self.flow(scene, inner, content);
+                    height.max(least - above - below)
+                });
                 self.is_in_card = false;
                 height
             }
@@ -284,23 +340,40 @@ impl Drawing<'_> {
         }
     }
 
-    /// Buttons keep their width, everything else shares what is left. Without
-    /// enough width, the elements go below each other.
+    /// Buttons and badges keep their width, everything else shares what is left.
+    /// Without enough width, the elements go below each other.
     fn row(&mut self, scene: &mut Scene, at: At, nodes: &[Node]) -> i32 {
-        let widths: Vec<_> = nodes.iter().map(|node| own_width(scene, node)).collect();
+        let places = core::mem::take(&mut self.places);
+        let widths = if places.widths.len() == nodes.len() {
+            places.widths
+        } else {
+            nodes.iter().map(|node| own_width(scene, node)).collect()
+        };
         let wide = widths.iter().filter(|width| width.is_none()).count() as i32;
         let boards = nodes.iter().filter(|node| has_board(node)).count() as i32;
-        let fixed = fixed_width(scene, nodes);
-        let reserved = core::mem::take(&mut self.reserved).max(fixed);
+        let fixed = GAP * (nodes.len() as i32 - 1) + widths.iter().flatten().sum::<i32>();
+        let reserved = places.reserved.max(fixed);
         let left = at.width - reserved;
-        if left < wide * LEAST_COLUMN || nodes.iter().all(is_button) {
+        let is_narrow = left < wide * LEAST_COLUMN;
+        if nodes.iter().all(is_button) || is_narrow && fixed == GAP * (nodes.len() as i32 - 1) {
             return self.flow(scene, at, nodes);
+        }
+        if is_narrow {
+            return self.lines(scene, at, nodes, &widths);
         }
         let is_labelled = nodes.iter().any(has_label);
         let has_control = nodes.iter().any(|node| first_line(node) == Some(BUTTON));
         let last_wide = widths.iter().rposition(Option::is_none);
         // A board needs the space more than a text beside it.
         let beside = (left / wide.max(1)).min(BESIDE);
+        let was_in_row = self.is_in_row;
+        self.is_in_row |= wide > 1;
+        let cards = nodes.iter().filter(|node| self.is_card(node)).count() as i32;
+        let card_height = if cards == wide {
+            self.tallest(scene, left / wide.max(1), nodes)
+        } else {
+            0
+        };
         let (mut x, mut height) = (at.x, 0);
         for (index, (node, width)) in nodes.iter().zip(widths).enumerate() {
             let rest = if Some(index) == last_wide {
@@ -321,28 +394,95 @@ impl Drawing<'_> {
                 _ => 0,
             };
             let at = At::new(x, at.y + down, width);
+            self.card_height = card_height;
             height = height.max(down + self.node(scene, at, node));
             x += width + GAP;
         }
+        self.card_height = 0;
+        self.is_in_row = was_in_row;
         height
+    }
+
+    /// The height of the highest card, if there are several.
+    fn tallest<'a>(
+        &mut self,
+        scene: &mut Scene,
+        width: i32,
+        nodes: impl IntoIterator<Item = &'a Node>,
+    ) -> i32 {
+        let nodes = nodes.into_iter().filter(|node| self.is_card(node));
+        let cards: Vec<_> = nodes.collect();
+        if cards.len() < 2 || scene.clip.is_empty() {
+            return 0;
+        }
+        let at = At::new(0, 0, width);
+        let heights = cards.into_iter();
+        let heights = heights.map(|card| scene.measure(|scene| self.node(scene, at, card)));
+        heights.max().unwrap_or(0)
+    }
+
+    fn is_card(&self, node: &Node) -> bool {
+        !self.is_in_card && matches!(node.what, Shown::Card { .. })
+    }
+
+    /// The elements of a row that is too narrow, as many in a line as fit.
+    fn lines(&mut self, scene: &mut Scene, at: At, nodes: &[Node], widths: &[Option<i32>]) -> i32 {
+        let mut flow = Flow::new(at);
+        let mut begin = 0;
+        while begin < nodes.len() {
+            let mut left = at.width + GAP;
+            let fitting = widths[begin..].iter().take_while(|width| {
+                left -= width.unwrap_or(LEAST_COLUMN) + GAP;
+                left >= 0
+            });
+            let end = begin + fitting.count().max(1);
+            let line = &nodes[begin..end];
+            let is_near = begin > 0 && line.iter().all(is_small);
+            let draw = |at| match line {
+                [node] => self.node(scene, at, node),
+                _ => self.row(scene, at, line),
+            };
+            if is_near {
+                flow.near(draw);
+            } else {
+                flow.add(draw);
+            }
+            begin = end;
+        }
+        flow.height()
     }
 
     fn list(&mut self, scene: &mut Scene, at: At, across: i32, rows: &[Row]) -> i32 {
         /// A button with an icon fits into it.
         const LEAST: i32 = BUTTON + NEAR;
         let mut flow = Flow::new(at);
+        let places = Places::new(scene, rows);
         if across <= 1 {
-            let lines = rows.iter().filter_map(|row| line(&row.content));
-            let reserved = lines.map(|nodes| fixed_width(scene, nodes)).max();
             for (index, row) in rows.iter().enumerate() {
                 if index > 0 {
                     flow.near(|at| scene.divider(at));
                 }
-                self.reserved = line(&row.content).and(reserved).unwrap_or(0);
+                self.places = places.of(row);
                 flow.near(|at| self.flow(scene, at, &row.content));
             }
             return flow.height();
         }
+        let grow = rows.iter().filter_map(|row| line(&row.content));
+        let grow = grow.map(|nodes| {
+            let nodes = nodes.iter();
+            nodes
+                .filter(|node| own_width(scene, node).is_none())
+                .count()
+        });
+        let needed = grow.max().map(|grow| {
+            let widths = places.widths.iter().flatten().sum::<i32>();
+            let gaps = GAP * (places.widths.len() as i32 - 1);
+            places.reserved.max(gaps + widths) + grow as i32 * LEAST_COLUMN
+        });
+        let across = match needed.filter(|&needed| needed <= at.width) {
+            Some(needed) => across.min((at.width + GAP) / (needed + GAP)),
+            None => across,
+        };
         let is_wide = at.width / across - GAP >= LEAST_COLUMN;
         let gap = if is_wide { GAP } else { NEAR };
         let across = across.min((at.width + gap) / (LEAST + gap)).max(1);
@@ -350,10 +490,18 @@ impl Drawing<'_> {
         for line in rows.chunks(across as usize) {
             let draw = |at: At| {
                 let mut height = 0;
+                let alone = line.iter().filter_map(|row| match row.content.as_slice() {
+                    [node] => Some(node),
+                    _ => None,
+                });
+                let card_height = self.tallest(scene, width, alone);
                 for (column, row) in (0..).zip(line) {
+                    self.card_height = card_height;
+                    self.places = places.of(row);
                     let at = At::new(at.x + column * (width + gap), at.y, width);
                     height = height.max(self.place(scene, at, &row.content));
                 }
+                self.card_height = 0;
                 height
             };
             if is_wide {
@@ -422,6 +570,10 @@ pub fn choices(id: Id, labels: &[String]) -> Vec<Choice<'_, Action>> {
 
 fn is_mark(what: &Shown) -> bool {
     matches!(what, Shown::Checkbox { .. } | Shown::Switch { .. })
+}
+
+fn is_small(node: &Node) -> bool {
+    matches!(node.what, Shown::Badge(_) | Shown::Note(_))
 }
 
 fn is_button(node: &Node) -> bool {
@@ -502,12 +654,39 @@ fn first_line(node: &Node) -> Option<i32> {
     }
 }
 
+/// Whether it is a number, also one with a unit or a currency.
+fn is_amount(cell: &str) -> bool {
+    /// "km/h" and a space.
+    const LONGEST: usize = 5;
+    let number = cell.trim_start_matches(|letter: char| "-+€$£ ".contains(letter));
+    let unit = number.trim_start_matches(|letter: char| letter.is_ascii_digit() || letter == '.');
+    let number = &number[..number.len() - unit.len()];
+    number.parse::<f64>().is_ok()
+        && unit.chars().count() <= LONGEST
+        && !unit.contains(|letter: char| letter.is_ascii_digit())
+}
+
 /// Numbers stand at the right, below each other.
 fn align(rows: &[Vec<String>], column: usize) -> Align {
     let mut cells = rows.iter().filter_map(|row| row.get(column));
-    if cells.all(|cell| cell.is_empty() || cell == "-" || cell.parse::<f64>().is_ok()) {
+    if cells.all(|cell| cell.is_empty() || cell == "-" || is_amount(cell)) {
         Align::End
     } else {
         Align::Start
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amounts_have_units() {
+        for amount in ["12", "-3.5", "1187.00 €", "$5", "84 %", "3 km/h"] {
+            assert!(is_amount(amount), "{amount}");
+        }
+        for other in ["Rent", "24.12.2026", "10:30", "2 rooms", "€", "3 of 4"] {
+            assert!(!is_amount(other), "{other}");
+        }
     }
 }

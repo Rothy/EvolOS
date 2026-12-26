@@ -2,6 +2,7 @@ use super::*;
 
 const TASKS: &str = include_str!("../../examples/tasks.txt");
 const SOLITAIRE: &str = include_str!("../../examples/solitaire.txt");
+const BUDGET: &str = include_str!("../../examples/budget.txt");
 
 fn problems(answer: &str) -> Vec<String> {
     let problems = check(&Parts::read(answer).unwrap()).err();
@@ -39,7 +40,7 @@ fn says(content: &str, expected: &[&str]) {
 
 #[test]
 fn real_answers_open() {
-    for example in [TASKS, SOLITAIRE] {
+    for example in [TASKS, SOLITAIRE, BUDGET] {
         let checked = check(&Parts::read(example).unwrap());
         let checked = checked.unwrap_or_else(|problems| panic!("{problems:#?}"));
         assert_eq!(checked.elements().len(), 1);
@@ -178,7 +179,7 @@ fn there_are_limits() {
 /// Whatever a model writes, the answer is a list of problems at worst.
 #[test]
 fn broken_parts_never_panic() {
-    for example in [TASKS, SOLITAIRE] {
+    for example in [TASKS, SOLITAIRE, BUDGET] {
         let letters: Vec<char> = example.chars().collect();
         let mut random = 7_u64;
         for _ in 0..150 {

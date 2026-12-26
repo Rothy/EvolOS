@@ -13,11 +13,12 @@ use std::{
 };
 
 use evolos_cable::{
-    about, description, firmware, key, listed, network, owners, publishers, refusal, rights, task,
+    about, description, firmware, key, listed, network, owners, part, publishers, refusal, rights,
+    task,
 };
 use evolos_device::{
     Access, Change, Functions, LastUpdate, Link, Name, NetworkStatus, Offer, Owner, PART, Password,
-    PublicKey, Publisher, Reply, Request, Rights, VERSION,
+    PublicKey, Publisher, Reply, Request, Rights, VERSION, Values,
     frame::{self, Frame, MAX_FRAME, Receiver},
 };
 use remote::Remote;
@@ -33,6 +34,7 @@ cable [--port PORT | --device NAME] COMMAND
   switch NAME on|off  switch an output
   read NAME           read an input or an output
   watch NAME          show every change until you press Ctrl+C
+  parts               what is on the bus, and what it measures
   wifi                how the device is connected
   wifi join NETWORK   try another network, and keep it if it works
   wifi leave          forget the network and its password
@@ -118,6 +120,7 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
         ["wifi", "leave"] => Request::Leave,
         ["wifi", "join", name] => Request::Join(access(name)?),
         ["name", name] => Request::Rename(named(name)?),
+        ["parts"] => return open()?.parts(),
         ["pair", name] => return open()?.pair(&named(name)?),
         ["update", file] => return update(&open, file),
         ["publishers"] => Request::Publishers,
@@ -272,6 +275,8 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
         Reply::Owners { key, owners: list } => owners(key.as_ref(), list),
         Reply::Publishers(list) => publishers(list),
         Reply::Next(_) | Reply::Installing => "Started.".into(),
+        // `parts` asks for these and shows them itself.
+        Reply::Found(_) | Reply::Measured(_) => "Done.".into(),
         Reply::Forgotten => {
             "The device forgot its owners, publishers, network, name, description and key.".into()
         }
@@ -388,6 +393,26 @@ impl Device {
             }
             sleep(Duration::from_millis(20));
         }
+    }
+
+    fn parts(&mut self) -> Result<String, String> {
+        let request = Request::Search;
+        let found = match self.ask(&request)? {
+            Reply::Found(found) => found,
+            other => return answer(&request, &other),
+        };
+        let mut lines = Vec::new();
+        for one in &found {
+            let values = match self.ask(&Request::Measure(one.address))? {
+                Reply::Measured(values) => values,
+                _ => Values::new(),
+            };
+            lines.push(part(one, &values));
+        }
+        if lines.is_empty() {
+            return Ok("No known part answers on the bus.".into());
+        }
+        Ok(lines.join("\n"))
     }
 
     fn pair(&mut self, name: &Name) -> Result<String, String> {

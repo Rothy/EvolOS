@@ -10,6 +10,8 @@ struct File {
     output: Vec<Output>,
     #[serde(default)]
     input: Vec<Input>,
+    #[serde(default)]
+    bus: Vec<Bus>,
 }
 
 #[derive(Deserialize)]
@@ -32,6 +34,14 @@ struct Input {
     active_low: bool,
     #[serde(default)]
     pull: Resistor,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Bus {
+    name: String,
+    data: u8,
+    clock: u8,
 }
 
 #[derive(Deserialize, PartialEq)]
@@ -78,8 +88,12 @@ pub fn description(text: &str) -> Result<Functions, String> {
             },
         )
     });
+    let buses = file.bus.into_iter().map(|bus| {
+        let clock = bus.clock;
+        (bus.name, bus.data, Kind::Bus { clock })
+    });
     let mut functions = Functions::new();
-    for (name, pin, kind) in outputs.chain(inputs) {
+    for (name, pin, kind) in outputs.chain(inputs).chain(buses) {
         let short = name
             .as_str()
             .try_into()
@@ -118,6 +132,10 @@ pub fn listed(functions: &Functions) -> String {
                     pull: Pull::Up,
                 } => ("input, pulled up", active_low),
                 Kind::Input { active_low, .. } => ("input, pulled down", active_low),
+                Kind::Bus { clock } => {
+                    let (name, data) = (&function.name, function.pin);
+                    return format!("{name}: bus with data on pin {data} and clock on pin {clock}");
+                }
             };
             let active = if active_low { ", on when low" } else { "" };
             format!("{}: pin {}, {what}{active}", function.name, function.pin)
@@ -135,6 +153,7 @@ mod tests {
         for text in [
             include_str!("../boards/super-mini.toml"),
             include_str!("../boards/super-mini-other.toml"),
+            include_str!("../boards/esp32-azure-iot-kit.toml"),
         ] {
             assert!(!description(text).unwrap().is_empty());
         }
@@ -144,7 +163,8 @@ mod tests {
     fn a_file_becomes_functions() {
         let functions = description(
             "[[output]]\nname = \"light\"\npin = 8\nactive_low = true\nsafe = \"off\"\n\
-             [[input]]\nname = \"button\"\npin = 9\npull = \"up\"",
+             [[input]]\nname = \"button\"\npin = 9\npull = \"up\"\n\
+             [[bus]]\nname = \"parts\"\ndata = 5\nclock = 6",
         )
         .unwrap();
         assert_eq!(
@@ -163,7 +183,8 @@ mod tests {
         );
         assert_eq!(
             listed(&functions),
-            "light: pin 8, output, off after a start, on when low\nbutton: pin 9, input, pulled up"
+            "light: pin 8, output, off after a start, on when low\nbutton: pin 9, input, pulled up\n\
+             parts: bus with data on pin 5 and clock on pin 6"
         );
     }
 

@@ -19,3 +19,8 @@ name = "button"         # the right one, the left one restarts the chip
 pin = 0
 active_low = true
 pull = "up"
+
+[[bus]]
+name = "parts"          # five sensors and the screen
+data = 25
+clock = 26

@@ -7,12 +7,14 @@
 pub mod frame;
 mod network;
 mod owner;
+mod part;
 mod update;
 
 pub use network::{
     Access, Addresses, Change, Link, NetworkName, NetworkProblem, NetworkStatus, Password,
 };
 pub use owner::{MAX_OWNERS, Owner, Owners, PublicKey, Right, Rights};
+pub use part::{Found, MAX_PARTS, MAX_VALUES, Part, Value, Values};
 pub use update::{Firmware, LastUpdate, MAX_PUBLISHERS, Offer, PART, Publisher, Publishers};
 
 use heapless::{String, Vec};
@@ -50,6 +52,11 @@ pub enum Kind {
     Input {
         active_low: bool,
         pull: Pull,
+    },
+    /// Two wires (I2C) for many parts. The pin of the function carries the
+    /// data. A device has at most one.
+    Bus {
+        clock: u8,
     },
 }
 
@@ -105,6 +112,10 @@ pub enum Request {
     },
     /// Starts the firmware on trial once all of it is there.
     Install,
+    /// Which known parts are on the bus now.
+    Search,
+    /// What the part at this address measured last.
+    Measure(u8),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -131,6 +142,9 @@ pub enum Reply {
     Next(u32),
     /// The device starts again at once, with the new firmware.
     Installing,
+    Found(Found),
+    /// Empty if the part has not measured anything yet, or never does.
+    Measured(Values),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -232,6 +246,11 @@ pub enum Refusal {
     /// The bootloader could not go back to the old firmware. The device needs
     /// the cable once.
     Bootloader,
+    /// This function is a bus, which can neither be switched nor read.
+    Bus,
+    NoBus,
+    /// No part that works is at this address.
+    NoSuchPart,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,4 +262,5 @@ pub enum Problem {
     PinTwice,
     /// The chip cannot work without this pin.
     PinNeeded(Task),
+    SecondBus,
 }

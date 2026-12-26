@@ -45,6 +45,20 @@ function put(what, to) {
 }
 "##;
 
+/// A message that comes and goes with each press on the board.
+const MESSAGE: &str = r##"=== view
+{"title": "Message", "values": {"on": true},
+ "content": [
+  {"row": [{"text": "Moves"}, {"button": "New", "do": "on = on"}]},
+  {"alert": "Good luck", "if": "on"},
+  {"board": [1440, 984], "content": [
+   {"rect": [0, 0, 1440, 984], "fill": "#20403a", "press": "on = !on"},
+   {"text": "Pile", "at": [100, 100]}
+  ]},
+  {"note": "Lay every card on a higher one."}
+ ]}
+"##;
+
 struct Table {
     screen: Screen,
     fonts: Fonts,
@@ -557,4 +571,24 @@ fn views_fit_on_the_stack_of_a_cell() {
     };
     let stack = std::thread::Builder::new().stack_size(256 << 10);
     stack.spawn(work).unwrap().join().unwrap();
+}
+
+#[test]
+fn a_message_that_goes_away_does_not_move_the_board() {
+    let mut table = Table::new(MESSAGE, 1);
+    table.area = Rect::new(0, 56, 1920, 1024);
+    table.draw();
+    let pile = |table: &Table| {
+        table
+            .texts
+            .iter()
+            .find(|(text, _)| text == "Pile")
+            .unwrap()
+            .1
+    };
+    let before = pile(&table);
+    for _ in 0..3 {
+        table.press((before.x + 200, before.y + 200));
+        assert_eq!(pile(&table), before);
+    }
 }

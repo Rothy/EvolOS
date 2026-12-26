@@ -25,7 +25,7 @@ const ROUNDS: usize = 6;
 /// The column of elements beside a board.
 const SIDE: i32 = 320;
 /// How much larger a board has to be to change the order of the elements.
-const LARGER: f32 = 1.2;
+const LARGER: f32 = 1.1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
@@ -64,7 +64,10 @@ impl Screen {
         {
             return *layout;
         }
-        let layout = self.new_layout(fonts, area, nodes, is_wide);
+        let last = self.layout.0.as_ref();
+        let was_beside =
+            last.is_some_and(|((_, place), last)| *place == area && last.beside.is_some());
+        let layout = self.new_layout(fonts, area, nodes, (is_wide, was_beside));
         self.layout = Last(Some(((Rc::clone(nodes), area), layout)));
         layout
     }
@@ -74,7 +77,7 @@ impl Screen {
         fonts: &mut Fonts,
         area: Rect,
         nodes: &[Node],
-        is_wide: bool,
+        (is_wide, was_beside): (bool, bool),
     ) -> Layout {
         let full = (area.width - 2 * MARGIN).max(1);
         let room = area.height - 2 * MARGIN;
@@ -111,8 +114,11 @@ impl Screen {
         let above = |shape: f32| (layout.most_height as f32).min(layout.column as f32 / shape);
         let beside = self.beside(fonts, nodes, (full, room));
         match (shapes.as_slice(), beside) {
+            // A message that goes away must not move the board under the mouse.
             (&[shape], Some(beside))
-                if height > room || beside.most_height as f32 > LARGER * above(shape) =>
+                if was_beside
+                    || height > room
+                    || beside.most_height as f32 > LARGER * above(shape) =>
             {
                 beside
             }

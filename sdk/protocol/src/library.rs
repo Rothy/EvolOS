@@ -29,7 +29,7 @@ pub enum LibraryRequest {
     Get { id: String },
     /// Ends the loading and forgets what is there.
     Stop,
-    /// Runs this model from the next start on.
+    /// Runs this model now and after every start.
     Use { id: String },
     /// Makes room on the stick. Not for the model that runs, nor for the one
     /// that came with EvolOS.

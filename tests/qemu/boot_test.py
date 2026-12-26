@@ -57,6 +57,9 @@ SAVED = b"EvolOS saved 1\n"
 SAVED_BYTES = 1 << 20
 CHOICE = "setup finished\nmodel chosen-1.5\nstorage.file.1 chosen-1.5 {size} {memory}\n"
 CHOSEN = "chosen.gguf"
+INCLUDED = "the model that came with EvolOS"
+# The included model has to fit, or a person cannot choose it.
+MEMORY_TO_CHOOSE = 2560
 REPORT = b"EvolOS hardware report 1\n"
 REPORT_BYTES = 32 << 10
 
@@ -215,6 +218,21 @@ class Person:
         self.wait("EvolOS Setup", Picture.shows_setup)
         self.guest.key("esc")
         self.wait("the chat", lambda now: not now.shows_setup())
+
+    def use_model(self, keys: list[str], name: str) -> None:
+        """Presses the keys from the section of the models on."""
+        log = len(self.guest.output)
+        lines = self.look().answer_lines()
+        self.ask("find models")
+        self.wait("EvolOS Setup", Picture.shows_setup)
+        self.look()
+        for key in keys:
+            self.press(key)
+        self.guest.expect(f"{name} takes over", REPLY_TIMEOUT, log)
+        self.guest.expect("model ready", BOOT_TIMEOUT, log)
+        self.look()
+        self.close_setup()
+        assert self.look().answer_lines() == lines, "the conversation stays"
 
     def type(self, text: str) -> None:
         for letter in text:
@@ -771,27 +789,48 @@ def change_choice(image: Path, counter: int, size: int, memory: int) -> None:
 
 def answer_as(guest: Guest, person: Person, log: int, answer: list[str]) -> None:
     guest.expect("model ready", BOOT_TIMEOUT, log)
+    answer_next(person, 0, answer)
+
+
+def answer_next(person: Person, lines: int, answer: list[str]) -> int:
+    """Returns the lines of all answers so far."""
     person.ask("Hello")
-    person.wait("the answer", lambda now: now.answer_lines() >= len(answer))
-    assert person.look().answer_lines() == len(answer)
-    guest.stop()
+    lines += len(answer)
+    person.wait("the answer", lambda now: now.answer_lines() >= lines)
+    assert person.look().answer_lines() == lines
+    return lines
 
 
 def start_chosen_model(guest: Guest, person: Person, image: Path) -> None:
     log = guest.expect("load chosen-1.5, ", BOOT_TIMEOUT)
-    answer_as(guest, person, log, REMOTE_LIST)
+    guest.expect("model ready", BOOT_TIMEOUT, log)
+    lines = answer_next(person, 0, REMOTE_LIST)
+
+    # EvolOS recommends the included model above the list, because it is stronger.
+    steps = ["tab"] * 6
+    person.use_model([*steps, "ret"], INCLUDED)
+    lines = answer_next(person, lines, LIST)
+    assert "model chosen-1.5\n" not in read_settings(image)
+    person.use_model([*steps, "ret", "tab", "ret"], "chosen-1.5")
+    answer_next(person, lines, REMOTE_LIST)
+    assert "model chosen-1.5\n" in read_settings(image)
+    starts = [guest.output.count(f"start {name}\n") for name in ("chat", "model")]
+    assert starts == [1, 3], starts
+    guest.stop()
     change_choice(image, counter=1 << 8, size=image.with_name(CHOSEN).stat().st_size, memory=1 << 20)
 
 
 def without_enough_memory(guest: Guest, person: Person, image: Path) -> None:
     log = guest.expect("chosen-1.5 cannot run: memory", BOOT_TIMEOUT)
     answer_as(guest, person, log, LIST)
+    guest.stop()
     change_choice(image, counter=1 << 16, size=1, memory=1)
 
 
 def without_chosen_file(guest: Guest, person: Person, image: Path) -> None:
     log = guest.expect("chosen-1.5 cannot run: missing", BOOT_TIMEOUT)
     answer_as(guest, person, log, LIST)
+    guest.stop()
     chosen = image.with_name(CHOSEN).read_bytes()
     change_choice(image, counter=1 << 24, size=len(chosen), memory=1)
     at = image.read_bytes().index(chosen)
@@ -801,21 +840,13 @@ def without_chosen_file(guest: Guest, person: Person, image: Path) -> None:
 
 
 def with_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
-    guest.expect("load chosen-1.5, ", BOOT_TIMEOUT)
-    person.wait("a warning", Picture.has_warning)
-    deadline = time.monotonic() + REPLY_TIMEOUT
-    while "model chosen-1.5\n" in (settings := read_settings(image)):
-        assert time.monotonic() < deadline, settings
-        time.sleep(0.5)
+    log = guest.expect("load chosen-1.5, ", BOOT_TIMEOUT)
+    log = guest.expect(f"{INCLUDED} takes over", BOOT_TIMEOUT, log)
+    answer_as(guest, person, log, LIST)
+    settings = read_settings(image)
+    assert "model chosen-1.5\n" in settings, "the next start tries it again"
     assert "storage.file.1 chosen-1.5 " in settings, "the file stays"
-    assert "model ready" not in guest.output
-    person.look()
     guest.stop()
-
-
-def after_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
-    answer_as(guest, person, 0, LIST)
-    assert "chosen-1.5" not in guest.output
 
 
 # Several parts use the same stick one after another, and it keeps what they write.
@@ -870,13 +901,12 @@ SCENES = [
         (),
     ),
     (
-        "starts with the model a person chose, or says why it cannot",
+        "changes the model while the chat goes on, or says why it cannot",
         (
             start_chosen_model,
             without_enough_memory,
             without_chosen_file,
             with_a_damaged_file,
-            after_a_damaged_file,
         ),
         {"answer": LIST},
         (),
@@ -951,7 +981,9 @@ def run() -> None:
             build_system(folder / "stick", model)
             saved = folder / "stick" / "EVOLOS" / "SAVED"
             shutil.rmtree(saved, ignore_errors=True)
+            memory = 1024
             if isinstance(scene, tuple) and start_chosen_model in scene:
+                memory = MEMORY_TO_CHOOSE
                 write_gguf(folder / CHOSEN, REMOTE_LIST)
                 choose_model(saved, folder / CHOSEN)
             keys = folder / "stick" / "EVOLOS" / "keys.kdbx"
@@ -962,7 +994,8 @@ def run() -> None:
             write_image(folder / "stick", image)
             if isinstance(scene, tuple):
                 for part in scene:
-                    play(name, part, Guest(image, folder, devices=devices, keeps=True), folder, image)
+                    guest = Guest(image, folder, memory, devices=devices, keeps=True)
+                    play(name, part, guest, folder, image)
             elif callable(devices):
                 around = devices()
                 try:

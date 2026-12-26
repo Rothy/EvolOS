@@ -13,8 +13,8 @@ use alloc::format;
 use evolos_actions::Call;
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
-    Cloud, DiskContent, Key, KeyFileFault, LibraryProblem, ModelState, ModelsRequest,
-    SettingsRequest, TimeSource, keys,
+    Cloud, DiskContent, Key, KeyFileFault, LibraryProblem, LibraryRequest, ModelState,
+    ModelsRequest, SettingsRequest, TimeSource, keys,
 };
 
 pub(super) const SERVER: &str = "192.168.1.30:11434";
@@ -185,7 +185,7 @@ fn a_search_leads_to_the_first_model_in_the_network() {
 }
 
 #[test]
-fn the_included_model_replaces_one_that_does_not_run() {
+fn the_included_model_can_take_over_again() {
     let mut screen = Screen::full();
     screen.open(Section::Model);
     for (id, state) in [
@@ -195,47 +195,11 @@ fn the_included_model_replaces_one_that_does_not_run() {
         let id = id.into();
         screen.setup.library(LibraryEvent::State { id, state });
     }
-    assert!(!screen.is_shown(Action::Next(1)), "the large one answers");
-    screen.has_model = false;
+    screen.click(Action::Show(1));
     screen.click(Action::Next(1));
     let id = "usual".into();
     let expected = Effect::Library(LibraryRequest::Use { id });
     assert_eq!(screen.caused(), [expected]);
-}
-
-#[test]
-fn a_refused_model_gives_way_once() {
-    let state = |id: &str, state| LibraryEvent::State {
-        id: id.into(),
-        state,
-    };
-    let mut setup = Setup::default();
-    setup.own_model_refused();
-    for event in events(three()) {
-        setup.library(event);
-    }
-    setup.own_model_refused();
-    assert_eq!(setup.take_effects(), [], "the included one runs");
-
-    setup.library(state("usual", ModelState::OnStick));
-    setup.library(state("large", ModelState::Running));
-    setup.library(state("small", ModelState::Next));
-    setup.own_model_refused();
-    assert_eq!(setup.take_effects(), [], "somebody chose another one");
-    assert_eq!(setup.successor(), Some(("LARGE", "SMALL")));
-
-    setup.library(state("small", ModelState::OnStick));
-    assert_eq!(setup.successor(), None);
-    setup.own_model_refused();
-    let id = "usual".into();
-    let expected = Effect::Library(LibraryRequest::Use { id });
-    assert_eq!(setup.take_effects(), [expected]);
-    setup.own_model_refused();
-    setup.library(state("usual", ModelState::Next));
-    assert_eq!(setup.successor(), Some(("LARGE", "USUAL")));
-    setup.library(state("usual", ModelState::OnStick));
-    setup.own_model_refused();
-    assert_eq!(setup.take_effects(), [], "a person wants the large one");
 }
 
 #[test]

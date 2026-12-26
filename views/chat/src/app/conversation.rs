@@ -57,7 +57,6 @@ impl App {
             ModelEvent::Unavailable(reason) => {
                 self.interrupt();
                 self.model = Model::Unavailable(reason);
-                self.replace_refused();
             }
             ModelEvent::By(writer) => {
                 self.setup.models.writer = writer;

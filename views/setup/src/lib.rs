@@ -89,7 +89,7 @@ pub enum Action {
     /// Takes the next step to the model that is recommended.
     Recommended,
     StopLoading,
-    /// Uses it from the next start on.
+    /// Uses it now and after every start.
     Next(usize),
     Remove(usize),
     /// Lets a model answer that does not run here, after a question if its

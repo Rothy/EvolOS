@@ -471,6 +471,10 @@ impl Registers<'_> {
         })
     }
 
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
     fn place<T>(&self, offset: usize) -> *mut T {
         let end = offset.checked_add(size_of::<T>());
         assert!(end.is_some_and(|end| end <= self.bytes) && offset.is_multiple_of(align_of::<T>()));

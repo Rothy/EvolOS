@@ -1,12 +1,16 @@
 //! Letters as pictures, and where lines of text break.
 
-use alloc::{collections::BTreeMap, vec::Vec};
+use alloc::{collections::BTreeMap, string::ToString, vec::Vec};
 use core::ops::Range;
 use fontdue::{Font, FontSettings};
+use libm::roundf;
 
-use crate::style::CLOCK;
+use crate::{content::Align, paint::Shape, style::CLOCK};
 
 const MONO: &[u8] = include_bytes!("../assets/AtkinsonHyperlegibleMono-Regular.ttf");
+
+/// Height of a capital letter, as a part of the font size.
+const CAPITAL: f32 = 0.67;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Face {
@@ -121,6 +125,36 @@ impl Fonts {
         text.chars()
             .map(|letter| self.glyph(style, letter).advance)
             .sum()
+    }
+
+    /// How far the baseline is below the middle of a text.
+    pub fn below_middle(&mut self, style: Style, _text: &str) -> i32 {
+        roundf(f32::from(style.size) * CAPITAL / 2.0) as i32
+    }
+
+    /// A text that begins, ends or has its center at `x`, with the middle of
+    /// its letters at `y`.
+    pub fn line(
+        &mut self,
+        (x, y): (f32, f32),
+        align: Align,
+        style: Style,
+        color: u32,
+        text: &str,
+    ) -> Shape {
+        let width = self.width(style, text);
+        let left = match align {
+            Align::Start => x,
+            Align::Center => x - width / 2.0,
+            Align::End => x - width,
+        };
+        Shape::Text {
+            x: roundf(left) as i32,
+            baseline: roundf(y) as i32 + self.below_middle(style, text),
+            style,
+            color,
+            text: text.to_string(),
+        }
     }
 }
 

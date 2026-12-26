@@ -14,10 +14,12 @@ pub mod icon;
 pub mod layout;
 pub mod list;
 pub mod markdown;
+pub mod outline;
 mod overlay;
 pub mod paint;
 pub mod scene;
 pub mod select;
 pub mod style;
+mod svg;
 #[cfg(test)]
 mod tests;

@@ -75,6 +75,10 @@ fn unknown_names_are_found_with_their_line() {
     says(r#"{"text": "{b}"}"#, &["view, line 2:", "`b`"]);
     says(r#"{"button": "More", "do": "ad()"}"#, &["`ad`"]);
     says(
+        r#"{"button": "More", "do": "setTimeout(add, 5)"}"#,
+        &["`setTimeout`", "every"],
+    );
+    says(
         r#"{"button": "More", "do": "window.close()"}"#,
         &["`window`"],
     );

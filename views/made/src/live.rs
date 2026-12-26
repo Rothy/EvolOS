@@ -25,8 +25,6 @@ use look::{Draft, Look};
 use things::Paths;
 
 const MOST_CHOICES: usize = 200;
-/// Places that somebody without a mouse can choose from.
-const MOST_OFFERS: usize = 40;
 
 /// Runs the program of a view, and knows what there is to see.
 pub struct Live {
@@ -384,10 +382,11 @@ impl Live {
 
     /// Drops a thing on the first place that takes it.
     pub fn drop_on(&mut self, dragged: Id, places: &[Id]) -> bool {
-        self.user(|live| live.try_drops(dragged, places)) == Outcome::Changed
+        let mut budget = Budget::new(EVENT_STEPS);
+        self.user(|live| live.try_drops(dragged, places, &mut budget)) == Outcome::Changed
     }
 
-    fn try_drops(&mut self, dragged: Id, places: &[Id]) -> Outcome {
+    fn try_drops(&mut self, dragged: Id, places: &[Id], budget: &mut Budget) -> Outcome {
         let act = self.act(dragged);
         let Some(Deed::Thing {
             drag: Some(value), ..
@@ -395,7 +394,6 @@ impl Live {
         else {
             return Outcome::Same;
         };
-        let mut budget = Budget::new(EVENT_STEPS);
         for place in places {
             let Some(act) = self.acts.get(place).map(Rc::clone) else {
                 continue;
@@ -409,7 +407,7 @@ impl Live {
             };
             let mut locals = act.locals.to_vec();
             locals.push(value.clone());
-            let outcome = self.attempt(&mut budget, |machine, budget| {
+            let outcome = self.attempt(budget, |machine, budget| {
                 act::run(machine, program, &locals, budget)
             });
             if outcome != Outcome::Same {
@@ -419,7 +417,8 @@ impl Live {
         Outcome::Same
     }
 
-    /// Where a thing can be dropped now, each result once.
+    /// Where a thing can be dropped now, each result once. All places together
+    /// may take as many steps as one event.
     pub fn offers(&mut self, dragged: Id) -> Vec<Id> {
         let Some(before) = self.machine.as_ref().map(Machine::snapshot) else {
             return Vec::new();
@@ -427,8 +426,12 @@ impl Live {
         let problem = self.problem.take();
         let mut offers: Vec<Id> = Vec::new();
         let mut results = Vec::from([self.values()]);
-        for place in drops(&self.nodes(), dragged).into_iter().take(MOST_OFFERS) {
-            match self.try_drops(dragged, &[place]) {
+        let mut budget = Budget::new(EVENT_STEPS);
+        for place in drops(&self.nodes(), dragged) {
+            if budget.steps == 0 {
+                break;
+            }
+            match self.try_drops(dragged, &[place], &mut budget) {
                 Outcome::Same => continue,
                 Outcome::Changed => {
                     let result = self.values();
@@ -442,8 +445,10 @@ impl Live {
             if let Some(machine) = &mut self.machine {
                 machine.restore(&before);
             }
-            self.is_stale = true;
+            // The values are as before, so what is there to see is as well.
+            self.is_stale = false;
         }
+        self.is_stale = true;
         self.problem = problem;
         offers
     }

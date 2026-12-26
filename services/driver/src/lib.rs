@@ -82,6 +82,8 @@ pub trait Outside {
 /// A program that drives its device.
 pub struct Driver {
     machine: Machine,
+    start: Expression,
+    round: Expression,
     state: Rc<RefCell<State>>,
 }
 
@@ -107,33 +109,40 @@ impl Driver {
         let state = calls.state();
         state.borrow_mut().begin(START);
         let mut budget = Budget::new(START.steps);
+        let call = |text| Expression::read(text, &[]).expect("a call");
         let machine = Machine::new(&program, Vec::new(), Box::new(calls), &mut budget);
         Ok(Driver {
             machine: machine.map_err(|fault| place(&fault))?,
+            start: call("start()"),
+            round: call("round()"),
             state,
         })
     }
 
     /// Prepares the device. Returns whether there is one.
     pub fn start(&mut self) -> Result<bool, String> {
-        let found = self.call("start()", START)?;
+        let found = call(&mut self.machine, &self.state, &self.start, START)?;
         Ok(found.as_flag() != Some(false))
     }
 
     /// Looks at the device once. Returns how long to rest after it.
     pub fn round(&mut self) -> Result<Duration, String> {
-        self.call("round()", ROUND)?;
+        call(&mut self.machine, &self.state, &self.round, ROUND)?;
         // A slow program gets half of a core at most.
         Ok(self.state.borrow().elapsed().max(REST))
     }
+}
 
-    fn call(&mut self, call: &str, limit: Limit) -> Result<Value, String> {
-        let call = Expression::read(call, &[]).expect("a call");
-        self.state.borrow_mut().begin(limit);
-        let mut budget = Budget::new(limit.steps);
-        let result = self.machine.value(&call, &[], &mut budget);
-        result.map_err(|fault| place(&fault))
-    }
+fn call(
+    machine: &mut Machine,
+    state: &RefCell<State>,
+    function: &Expression,
+    limit: Limit,
+) -> Result<Value, String> {
+    state.borrow_mut().begin(limit);
+    let mut budget = Budget::new(limit.steps);
+    let result = machine.value(function, &[], &mut budget);
+    result.map_err(|fault| place(&fault))
 }
 
 /// Finds missing names before anything reaches the device.

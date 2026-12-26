@@ -2,7 +2,7 @@
 
 use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
-use evolos_actions::Layout;
+use evolos_actions::{Layout, is_written_in};
 use evolos_device::{Function, Kind, PublicKey, Right};
 use evolos_elements::{
     editor::{Edit, Editor},
@@ -113,6 +113,15 @@ pub(crate) struct Device {
     pub labels: Vec<Label>,
 }
 
+/// A function that a person accepted, for orders in the chat.
+#[derive(Clone, Copy)]
+pub struct Known<'a> {
+    pub device: PublicKey,
+    pub device_name: &'a str,
+    pub name: &'a str,
+    pub said: &'a Said,
+}
+
 pub struct Devices {
     pub(crate) all: Vec<Device>,
     /// The device whose page is open.
@@ -204,6 +213,31 @@ impl Devices {
         self.edits_tags = false;
         self.question = None;
         self.details = None;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
+    }
+
+    pub fn functions(&self) -> impl Iterator<Item = Known<'_>> {
+        self.all.iter().flat_map(|device| {
+            device.functions.iter().map(|one| Known {
+                device: device.info.key,
+                device_name: &device.info.name,
+                name: &one.function.name,
+                said: &one.said,
+            })
+        })
+    }
+
+    /// The device whose name is in the text, if it is only one.
+    pub fn named_in(&self, text: &str) -> Option<PublicKey> {
+        let mut named = self.all.iter().map(|device| &device.info);
+        let mut named = named
+            .by_ref()
+            .filter(|info| is_written_in(&info.name, text));
+        let first = named.next()?;
+        named.next().is_none().then_some(first.key)
     }
 
     /// Returns whether the event answers a wish of this view.

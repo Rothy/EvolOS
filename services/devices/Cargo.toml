@@ -6,12 +6,18 @@ license = "GPL-3.0-or-later"
 publish = false
 description = "Knows the paired devices and checks what may be done with them"
 
+[[bin]]
+name = "devices"
+path = "src/main.rs"
+test = false
+
 [dependencies]
+evolos-cell = { path = "../../sdk/cell" }
 evolos-device = { path = "../../sdk/device" }
 evolos-protocol = { path = "../../sdk/protocol" }
+evolos-saved = { path = "../../sdk/saved" }
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
 
 [dev-dependencies]
 evolos-embedded = { path = "../../embedded/core" }
-evolos-saved = { path = "../../sdk/saved" }

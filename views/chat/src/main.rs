@@ -1,6 +1,7 @@
 //! The desktop. It has no access to hardware, only channels to the display,
 //! the picker of models, the network, the fetcher, the storage, the clock, the
-//! library of models, the sharing cell, the keys cell and the manager.
+//! library of models, the sharing cell, the keys cell, the devices cell
+//! and the manager.
 #![no_std]
 #![no_main]
 
@@ -12,10 +13,11 @@ use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_chat::app::{App, Effect};
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
-    Area, FetchEvent, FetchRequest, FromManager, KeysEvent, KeysRequest, LibraryEvent,
-    LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest,
-    NetworkRequest, NetworkState, ROUND, Service, SettingsEvent, SettingsRequest, SharingEvent,
-    SharingRequest, TimeEvent, TimeRequest, ToManager, VERSION, WindowEvent, WindowRequest,
+    Area, DevicesEvent, DevicesRequest, FetchEvent, FetchRequest, FromManager, KeysEvent,
+    KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest,
+    ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service, SettingsEvent,
+    SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest, ToManager, VERSION,
+    WindowEvent, WindowRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -30,6 +32,7 @@ type Clock = Link<TimeRequest, TimeEvent>;
 type Library = Link<LibraryRequest, LibraryEvent>;
 type Sharing = Link<SharingRequest, SharingEvent>;
 type Keys = Link<KeysRequest, KeysEvent>;
+type Devices = Link<DevicesRequest, DevicesEvent>;
 
 struct Window {
     link: Link<WindowRequest, WindowEvent>,
@@ -53,6 +56,7 @@ struct Chat {
     library: Option<Library>,
     sharing: Option<Sharing>,
     keys: Option<Keys>,
+    devices: Option<Devices>,
 }
 
 fn main() {
@@ -69,6 +73,7 @@ fn main() {
         library: None,
         sharing: None,
         keys: None,
+        devices: None,
     };
     chat.app.tick(now());
     loop {
@@ -83,6 +88,7 @@ fn main() {
         chat.serve_library();
         chat.serve_sharing();
         chat.serve_keys();
+        chat.serve_devices();
         chat.apply_effects();
         chat.app.tick(now());
         chat.draw();
@@ -103,6 +109,7 @@ impl Chat {
         handles.extend(self.library.as_ref().map(Link::handle));
         handles.extend(self.sharing.as_ref().map(Link::handle));
         handles.extend(self.keys.as_ref().map(Link::handle));
+        handles.extend(self.devices.as_ref().map(Link::handle));
         let behind = self.manager.is_behind()
             || self.model.as_ref().is_some_and(Link::is_behind)
             || self.models.as_ref().is_some_and(Link::is_behind)
@@ -112,7 +119,8 @@ impl Chat {
             || self.clock.as_ref().is_some_and(Link::is_behind)
             || self.library.as_ref().is_some_and(Link::is_behind)
             || self.sharing.as_ref().is_some_and(Link::is_behind)
-            || self.keys.as_ref().is_some_and(Link::is_behind);
+            || self.keys.as_ref().is_some_and(Link::is_behind)
+            || self.devices.as_ref().is_some_and(Link::is_behind);
         let limit = if behind {
             Some(Duration::from_millis(10))
         } else {
@@ -179,6 +187,10 @@ impl Chat {
                     Service::Keys => {
                         self.keys = Some(Link::new(channel));
                         self.app.setup.keys_lost();
+                    }
+                    Service::Devices => {
+                        self.devices = Some(Link::new(channel));
+                        self.app.devices_lost();
                     }
                     _ => {}
                 },
@@ -342,6 +354,22 @@ impl Chat {
         }
     }
 
+    fn serve_devices(&mut self) {
+        for _ in 0..ROUND {
+            let Some(devices) = &mut self.devices else {
+                return;
+            };
+            match devices.flush().and_then(|()| devices.receive()) {
+                Ok(Some((event, _))) => self.app.device(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.devices = None;
+                    self.app.devices_lost();
+                }
+            }
+        }
+    }
+
     fn apply_effects(&mut self) {
         for effect in self.app.take_effects() {
             match effect {
@@ -402,6 +430,13 @@ impl Chat {
                     if !matches!(sent, Some(Ok(()))) {
                         self.sharing = None;
                         self.app.sharing_lost();
+                    }
+                }
+                Effect::Devices(request) => {
+                    let sent = self.devices.as_mut().map(|devices| devices.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.devices = None;
+                        self.app.devices_lost();
                     }
                 }
                 Effect::Crash => panic!("the user asked for a crash"),

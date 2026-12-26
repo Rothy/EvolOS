@@ -5,7 +5,7 @@
 
 ## Context
 
-EvolOS should manage other devices: know which ones belong to it, show them, and read and switch what is connected, by a button or by an order in the chat ([issue 10](https://github.com/Rothy/EvolOS/issues/10)). [Pairing](0026-pairing.md) decides how both sides know each other. This decision is about the side of EvolOS.
+EvolOS should manage other devices: know which ones belong to it, show them, and read and switch what is connected, by a button or by an order in the chat ([issue 10](https://github.com/Rothy/EvolOS/issues/10)). [Pairing](0030-pairing.md) decides how both sides know each other. This decision is about the side of EvolOS.
 
 Two things shape it:
 
@@ -70,7 +70,7 @@ The new cell `devices` in `services/devices` keeps the list, holds the connectio
 |---|---|
 | `Devices`, with the chat | Requests of the user, and what the list shows |
 | `DeviceConnections`, with the network | Open, send and close, like the connections of the picker |
-| `DeviceMemory`, with the storage | What has to survive a restart |
+| `DeviceList`, with the storage | What has to survive a restart |
 | Manager | As for every cell |
 
 It alone holds the private key of EvolOS and speaks Noise. The chat never sees the key, and the network sees only encrypted bytes.
@@ -139,18 +139,19 @@ Until then, these three apply:
 
 **A larger model is the normal case, the small one on this PC the exception.** The actions are made for a model that understands them. The small one gets only what fixed rules can hold.
 
-Four new entries in the [list of actions](0013-one-list-of-actions.md). A button in the view leads to the same call.
+Four actions in the form of the [list of actions](0013-one-list-of-actions.md), but in [a list of their own](../../sdk/actions/src/devices.rs), because a model learns them only with a device. The first three exist. The chat sends their description and the names together with a question, so nothing about devices is in the fixed instructions of a model.
 
 | Action | Values | Right | Asks |
 |---|---|---|---|
-| `show_devices` | Words to search for and a filter, both optional | None | Never |
+| `show_devices` | None. If the message names a device, its page opens | None | Never |
 | `read_device` | Function | Observe | Never |
 | `switch_device` | Function, on or off | Control | See below |
 | `describe_device` | Function, pin, input or output | Develop | Always |
 
-- The function is a name that a person gave, such as "garden light". The user must have written it, and it must exist. If several devices have it, a card asks which one.
+- The function is a name that a person gave, such as "garden light". The user must have written it, and it must exist. If several devices have it, the message has to name the device too, or EvolOS asks for it.
 - Only `describe_device` knows a pin, and its number must come from the user. The card shows the whole description, because the device replaces it as a whole.
 - **Switching asks unless a person said that the function is harmless** and named it in the order. Without this statement, or if it can do harm, a card asks each time. For something that can do harm, the button in the view asks too.
+- A plain order such as "Turn on the garden light" follows fixed rules and works without a model.
 - The answer names the state measured at the pin, not the wish: "The garden light is on." This proves the level at the pin, not that the lamp shines.
 - If no answer comes after a switch, EvolOS says that it does not know the state, and reads it as soon as the device can be reached. It never repeats a switch by itself.
 
@@ -168,7 +169,7 @@ So the small model decides only between a few finished choices, and without a de
 
 ### The view
 
-`views/devices` runs in the cell of the chat, like Setup. It opens by an order and from Setup. It has two parts: a list to find a device, and a page for each device.
+`views/devices` runs in the cell of the chat, like Setup. It opens by an order. Before there is a device, "show devices" still means the parts of this PC. A way from Setup follows together with pairing. It has two parts: a list to find a device, and a page for each device.
 
 ```text
   Devices
@@ -224,14 +225,14 @@ Each is a pull request of its own.
 1. Messages, list, rights, tags, folders and the view, tested on the PC with a connection in memory.
 2. Actions, saving and the topic in the [handbook](../../sdk/handbook/README.md), still without a real connection and hidden from users.
 3. Noise, the channel to the network and the fake device in QEMU. It uses [`sdk/secure`](../../sdk/secure/src/lib.rs), as the device does. A person tries it with a real ESP32-C3. Only then does EvolOS offer it.
-4. Pairing two computers with a code on the screen, and a network service that accepts connections. This extends [ADR 0026](0026-pairing.md). The five rights come before it.
+4. Pairing two computers with a code on the screen, and a network service that accepts connections. This extends [ADR 0030](0030-pairing.md). The five rights come before it.
 5. The stream.
 6. Handing out secrets.
 7. Programming from far away.
 
 Steps 4 to 7 each need a decision of their own for the details.
 
-Until EvolOS can speak USB serial, the keys travel by hand, as [ADR 0026](0026-pairing.md) describes.
+Until EvolOS can speak USB serial, the keys travel by hand, as [ADR 0030](0030-pairing.md) describes.
 
 ## Alternatives
 
@@ -256,6 +257,6 @@ Until EvolOS can speak USB serial, the keys travel by hand, as [ADR 0026](0026-p
 ## Open
 
 - **The private key of EvolOS lies on the stick without encryption.** Accepted for the prototype on 2026-12-26. It has to end with [issue 5](https://github.com/Rothy/EvolOS/issues/5). Until then, Setup and the handbook have to say so, and a lost stick means pairing every device again.
-- How a device is found again when no known address works, see [ADR 0026](0026-pairing.md).
+- How a device is found again when no known address works, see [ADR 0030](0030-pairing.md).
 - How the stream is encoded, and how it gets through a company network. The plan names a server in between.
 - Rules that the device runs by itself. They belong to a later decision.

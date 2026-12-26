@@ -235,7 +235,7 @@ fn a_chosen_model_that_runs_stays() {
 }
 
 /// The user asks and the model answers.
-pub(super) fn exchange(app: &mut App, question: &str, answer: &str, end: End) {
+pub(crate) fn exchange(app: &mut App, question: &str, answer: &str, end: End) {
     enter(app, question);
     app.take_effects();
     app.model(text(0, answer));

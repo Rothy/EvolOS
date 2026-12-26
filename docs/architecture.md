@@ -24,6 +24,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
      or e1000e
 
     chat, picker, storage, fetcher ---- keys
+    chat, storage --------------------- devices
   ------------------------------------------------
                      kernel         separates the cells, passes messages
 ```
@@ -45,8 +46,9 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`library`](../services/library) | Knows the [list of language models](../services/library/models.json), loads a model onto the stick and compares every byte with the list | None |
 | [`sharing`](../services/sharing) | Signs the user in at GitHub with a code and sends the views the user wants to share. It keeps the key in memory until the PC is switched off | None |
 | [`keys`](../services/keys) | Opens the user's file of keys with the passphrase and sends questions together with the right key to a model in the cloud. Tells nobody a key | None |
-| [`storage`](../services/storage) | Keeps the settings, loaded models and the list of the hardware on the stick from which EvolOS started, gives `keys` the locked file of keys, and finds the partitions of all disks | All disks, but NVMe only for reading |
-| [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [EvolOS Setup](../views/setup) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
+| [`devices`](../services/devices) | Keeps the list of paired devices and checks what may be done with them. It has no connection yet, so no device can be paired or reached: [ADR 0027](adr/0027-device-management.md) | None |
+| [`storage`](../services/storage) | Keeps the settings, the list of paired devices, loaded models and the list of the hardware on the stick from which EvolOS started, gives `keys` the locked file of keys, and finds the partitions of all disks | All disks, but NVMe only for reading |
+| [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [EvolOS Setup](../views/setup), the [list of devices](../views/devices) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
 | [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC, in the home network or in the cloud | None |
 | [`model`](../services/model) | Runs the language model on the processor | Read the model file |
 
@@ -92,4 +94,4 @@ EvolOS is a prototype. Please do not protect real data with it.
 - **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). There, it loads no models and no newer catalog from the internet, uses none in the cloud, and shares nothing. The chat with the included model works without them.
 - **Models on the stick:** At most eight. The stick has to be FAT32 and must not have been pulled out while something was written. A loading that is interrupted starts from the beginning after a restart. The start compares only the size of a model, not its content.
 - **Memory for the model:** The firmware has to give it in one piece, so a large model needs much more memory than its size.
-- **Only settings, models and the list of the hardware are saved,** readable for everybody who has the stick. The conversation is gone after switching off. The file of keys is as safe as its passphrase.
+- **Only settings, paired devices, models and the list of the hardware are saved,** readable for everybody who has the stick. The conversation is gone after switching off. The file of keys is as safe as its passphrase.

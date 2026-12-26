@@ -1394,6 +1394,7 @@ dependencies = [
 name = "evolos-actions"
 version = "0.2.0"
 dependencies = [
+ "evolos-device",
  "evolos-protocol",
  "evolos-zones",
  "serde",
@@ -1455,6 +1456,8 @@ dependencies = [
  "evolos-actions",
  "evolos-catalog",
  "evolos-cell",
+ "evolos-device",
+ "evolos-devices-view",
  "evolos-elements",
  "evolos-handbook",
  "evolos-made",
@@ -1488,6 +1491,7 @@ dependencies = [
 name = "evolos-devices"
 version = "0.1.0"
 dependencies = [
+ "evolos-cell",
  "evolos-device",
  "evolos-embedded",
  "evolos-protocol",

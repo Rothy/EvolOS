@@ -4,11 +4,13 @@
 
 use evolos_actions::{Call, Layout};
 use evolos_chat::app::{Action, App};
+use evolos_device::{Function, Kind, PublicKey, Rights};
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
-    Address, CellInfo, CellState, Cloud, Computer, DiskContent, DiskInfo, End, FromManager, Key,
-    KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem, ModelEvent, ModelOffer,
-    ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState, RemoteModel, Saving, Server,
+    Address, CellInfo, CellState, Cloud, Computer, DeviceInfo, DeviceKind, DevicesEvent,
+    DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, Key, KeyFileFault, KeysEvent,
+    KeysState, LibraryEvent, LibraryProblem, ModelEvent, ModelOffer, ModelState, ModelsEvent,
+    NetworkCard, NetworkStage, NetworkState, Offers, RemoteModel, Said, Saving, Server,
     SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, TimeEvent, TimeSource, WindowEvent,
     keys,
 };
@@ -624,6 +626,56 @@ fn main() {
     all.save("power-question", OLD);
     all.app.act(Action::Cancel);
     all.app.change(Change::Close);
+    own_devices(&mut all);
     cloud_models(&mut all);
     chat(&mut all);
+}
+
+/// A paired device, and the question before something is switched.
+fn own_devices(all: &mut Pictures) {
+    let device = PublicKey([1; 32]);
+    all.app.device(DevicesEvent::Device(DeviceInfo {
+        key: device,
+        kind: DeviceKind::Embedded,
+        offers: Offers { functions: true },
+        name: "Balcony".into(),
+        tags: Vec::new(),
+        rights: Rights::ALL,
+        is_connected: true,
+        address: None,
+        last_contact: Some(Duration::ZERO),
+        chip: "ESP32-C3".into(),
+        firmware: "0.2.0".into(),
+        functions: 1,
+    }));
+    all.app.device(DevicesEvent::Function {
+        device,
+        index: 0,
+        function: FunctionInfo {
+            function: Function {
+                name: "heater".try_into().expect("a short name"),
+                pin: 8,
+                kind: Kind::Output {
+                    active_low: false,
+                    safe: false,
+                },
+            },
+            said: Said {
+                about: "Radiator beside the door".into(),
+                harm: Harm::Possible,
+            },
+            on: Some(false),
+        },
+    });
+    for (order, name) in [
+        ("turn on the heater", "device-question"),
+        ("show devices", "device-list"),
+    ] {
+        order.chars().for_each(|letter| all.app.write(letter));
+        all.app.act(Action::Send);
+        all.save(name, OLD);
+        all.app.act(Action::Cancel);
+    }
+    all.app.change_device(evolos_devices_view::Action::Close);
+    all.app.device(DevicesEvent::Removed(device));
 }

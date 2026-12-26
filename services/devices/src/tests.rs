@@ -9,11 +9,11 @@ use evolos_device::{
 };
 use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, Rule, SLOTS};
 use evolos_protocol::{
-    DeviceInfo, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS, Harm, MAX_DEVICES,
-    MAX_SAID, MAX_TAGS, Said, Tag, read_tags, tags_text,
+    DeviceInfo, DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS, Harm,
+    MAX_DEVICES, MAX_SAID, MAX_TAGS, Said, Tag, read_tags, tags_text,
 };
 
-use crate::{Devices, Input, NotAdded, Output, Unreadable};
+use crate::{Devices, Input, NotAdded, OnStick, Output, Unreadable};
 
 const KEY: PublicKey = PublicKey([7; 32]);
 const LIGHT: &str = "garden light";
@@ -894,4 +894,81 @@ fn a_damaged_list_is_not_replaced() {
     }
     home.devices.load(&[]).unwrap();
     assert!(home.devices.handle(Input::ChatConnected, home.now).len() == 1);
+}
+
+/// Everything the storage is told now, as a list for each save.
+fn saved(stick: &mut OnStick, devices: &Devices) -> Vec<Vec<u8>> {
+    let (mut lists, mut list) = (vec![], vec![]);
+    while let Some(DeviceListRequest::Save { data, last }) = stick.next_request(devices) {
+        list.extend(data);
+        if last {
+            lists.push(std::mem::take(&mut list));
+        }
+    }
+    assert_eq!(list, [], "a list was not sent to its end");
+    lists
+}
+
+#[test]
+fn a_new_list_never_replaces_one_that_was_not_seen() {
+    let mut old = Devices::default();
+    old.add(KEY, "Balcony", &[]).unwrap();
+    let list = old.save();
+
+    let (mut stick, mut devices) = (OnStick::default(), Devices::default());
+    stick.changed();
+    assert_eq!(stick.next_request(&devices), None, "nothing was read yet");
+    let (first, rest) = list.split_at(5);
+    assert_eq!(stick.receive(first, false, &mut devices), Ok(false));
+    assert_eq!(devices.count(), 0);
+    assert_eq!(stick.receive(rest, true, &mut devices), Ok(true));
+    assert_eq!(devices.save(), list);
+    stick.changed();
+    assert_eq!(saved(&mut stick, &devices), [] as [Vec<u8>; 0]);
+
+    devices.add(ME, "Cellar", &[]).unwrap();
+    stick.changed();
+    assert_eq!(saved(&mut stick, &devices), [devices.save()]);
+
+    // A new storage has the list from before the last change.
+    stick.storage_connected();
+    stick.changed();
+    assert_eq!(stick.next_request(&devices), None);
+    assert_eq!(stick.receive(&list, true, &mut devices), Ok(false));
+    assert_eq!(devices.count(), 2);
+    assert_eq!(saved(&mut stick, &devices), [devices.save()]);
+
+    // Another EvolOS has written this one.
+    stick.storage_connected();
+    assert_eq!(stick.receive(&[200], true, &mut devices), Err(Unreadable));
+    stick.changed();
+    assert_eq!(stick.next_request(&devices), None);
+}
+
+#[test]
+fn a_change_waits_until_a_long_list_is_sent() {
+    let mut devices = Devices::default();
+    for number in 0..MAX_DEVICES {
+        let mut key = [0; 32];
+        key[..8].copy_from_slice(&number.to_le_bytes());
+        let name = format!("Device {number}");
+        devices.add(PublicKey(key), &name, &[]).unwrap();
+    }
+    let mut stick = OnStick::default();
+    let mut nothing = Devices::default();
+    assert_eq!(stick.receive(&[], true, &mut nothing), Ok(true));
+    stick.changed();
+    let Some(DeviceListRequest::Save { data, last: false }) = stick.next_request(&devices) else {
+        panic!("the list is long");
+    };
+    let before = devices.save();
+    devices.add(KEY, "One more", &[]).unwrap_err();
+    let remove = DevicesRequest::Remove {
+        device: PublicKey([0; 32]),
+    };
+    devices.handle(Input::Chat(remove), Duration::ZERO);
+    stick.changed();
+    let mut lists = saved(&mut stick, &devices);
+    lists[0].splice(0..0, data);
+    assert_eq!(lists, [before, devices.save()]);
 }

@@ -145,6 +145,9 @@ pub enum Service {
     /// The cell `keys` sends [`PostRequest`] for a [`CloudPlace`], the fetcher
     /// answers with [`PostEvent`].
     CloudPosts,
+    /// The program sends [`DevicesRequest`], the cell `devices` answers with
+    /// [`DevicesEvent`].
+    Devices,
     /// The cell `devices` sends [`DeviceListRequest`], the storage answers with
     /// [`DeviceListEvent`].
     DeviceList,

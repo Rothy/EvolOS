@@ -319,7 +319,7 @@ impl App {
         };
         let waits = match self.view {
             View::Chat => true,
-            View::Setup => false,
+            View::Setup | View::Devices => false,
             View::Made(message) => {
                 let current = self.open.last();
                 view.of == Some(message) && current.is_none_or(|open| open.change.is_blank())

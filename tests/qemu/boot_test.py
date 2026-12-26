@@ -682,6 +682,7 @@ def other_files(data: bytes) -> bytes:
 # Each of them ends with a power cut.
 def set_settings(guest: Guest, person: Person, image: Path) -> None:
     guest.expect("[storage] found 0 settings", BOOT_TIMEOUT)
+    guest.expect("[devices] found 0 devices", REPLY_TIMEOUT)
     person.finish_setup()
     guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT)
     person.wait("a warning", Picture.has_warning)

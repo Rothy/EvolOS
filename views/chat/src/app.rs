@@ -10,10 +10,11 @@ use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_actions::Call;
 use evolos_protocol::{
-    CellInfo, CellState, End, FetchEvent, FetchRequest, FromManager, LibraryEvent, ModelRequest,
-    Server, SettingsEvent, SharingRequest, Speed, ToManager,
+    CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, LibraryEvent,
+    ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager,
 };
 
+use evolos_devices_view::{Action as DeviceChange, Devices};
 use evolos_elements::{
     editor::Editor,
     flow::{Scroll, Stop},
@@ -24,6 +25,7 @@ use evolos_elements::{
 use evolos_setup::{Action as Change, Effect as Request, Section, Setup};
 
 use crate::{
+    devices::Ordered,
     made::{Built, Open},
     share::Sharing,
     shelf::Shelf,
@@ -105,6 +107,7 @@ pub enum View {
     #[default]
     Chat,
     Setup,
+    Devices,
     /// The view of this message.
     Made(usize),
 }
@@ -128,6 +131,7 @@ pub enum Effect {
     Setup(Request),
     Manager(ToManager),
     Sharing(SharingRequest),
+    Devices(DevicesRequest),
     Crash,
 }
 
@@ -177,6 +181,15 @@ pub struct App {
     /// Where Setup leads back to.
     before_setup: View,
     pub setup: Setup,
+    /// Where the devices lead back to.
+    pub(crate) before_devices: View,
+    pub(crate) devices: Devices,
+    /// Orders for devices without an answer yet.
+    pub(crate) ordered: Vec<Ordered>,
+    /// Counts the orders.
+    pub(crate) orders: u32,
+    /// The message that tells what became of the next order, with the question.
+    pub(crate) answers_order: Option<(usize, String)>,
     /// Setup had its chance to open by itself.
     was_welcomed: bool,
     pub(crate) now: Duration,
@@ -203,7 +216,7 @@ pub struct App {
     /// What the user asked last. Decides what the answer may cause.
     pub(crate) asked: String,
     /// What the model does not know yet: the last order and what came of it.
-    did: Option<String>,
+    pub(crate) did: Option<String>,
     /// The user wants an answer to it and no tool.
     in_words: bool,
 
@@ -243,6 +256,11 @@ impl App {
             view: View::default(),
             before_setup: View::default(),
             setup: Setup::default(),
+            before_devices: View::default(),
+            devices: Devices::default(),
+            ordered: Vec::new(),
+            orders: 0,
+            answers_order: None,
             was_welcomed: false,
             now: Duration::ZERO,
             messages: Vec::new(),
@@ -287,6 +305,8 @@ impl App {
             self.shelf.displaced();
         }
         effects.extend(of_setup.into_iter().map(Effect::Setup));
+        let of_devices = self.devices.take_effects();
+        effects.extend(of_devices.into_iter().map(Effect::Devices));
         effects
     }
 
@@ -294,12 +314,15 @@ impl App {
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
         self.setup.clock.tick(now);
+        self.devices.tick(now);
         self.tick_views();
     }
 
     /// Until something changes by itself.
     pub fn rest(&self) -> Option<Duration> {
-        let rests = [self.setup.clock.rest(), self.rest_of_views()];
+        // The list says how long ago a device was there.
+        let of_devices = (self.view == View::Devices).then_some(Duration::from_secs(30));
+        let rests = [self.setup.clock.rest(), self.rest_of_views(), of_devices];
         rests.into_iter().flatten().min()
     }
 
@@ -468,6 +491,13 @@ impl App {
         if view == View::Setup && self.view != View::Setup {
             self.before_setup = self.view;
         }
+        if view == View::Devices && self.view != View::Devices {
+            // Setup could lead back here, and then nothing would lead out.
+            self.before_devices = match self.view {
+                View::Made(_) => self.view,
+                _ => View::Chat,
+            };
+        }
         self.view = view;
         if let Some(open) = self.open.last_mut() {
             match view {
@@ -491,6 +521,19 @@ impl App {
             }
             _ => self.setup.act(change),
         }
+    }
+
+    /// Does what the user chose in the view of the devices.
+    pub fn change_device(&mut self, change: DeviceChange) {
+        if change == DeviceChange::Close {
+            self.show(self.before_devices);
+        } else {
+            self.devices.act(change);
+        }
+    }
+
+    fn is_at_devices(&self) -> bool {
+        self.view == View::Devices && self.question.is_none()
     }
 
     fn is_in_setup(&self) -> bool {

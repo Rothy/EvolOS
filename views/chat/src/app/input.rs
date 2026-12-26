@@ -14,6 +14,7 @@ impl App {
             WindowEvent::Key(key) => self.key(key),
             WindowEvent::Pointer { x, y, pressed } => self.point((x as i32, y as i32), pressed),
             WindowEvent::Wheel(steps) if self.is_in_setup() => self.setup.wheel(steps),
+            WindowEvent::Wheel(steps) if self.is_at_devices() => self.devices.wheel(steps),
             WindowEvent::Wheel(steps) if self.question.is_some() => {
                 self.sharing.scroll.wheel(steps);
             }
@@ -37,6 +38,13 @@ impl App {
             self.button = button;
             if let Some(change) = self.setup.point(&mut self.fonts, place, button) {
                 self.change(change);
+            }
+            return;
+        }
+        if self.is_at_devices() {
+            self.button = button;
+            if let Some(change) = self.devices.point(&mut self.fonts, place, button) {
+                self.change_device(change);
             }
             return;
         }
@@ -77,6 +85,13 @@ impl App {
         if self.is_in_setup() {
             if let Some(change) = self.setup.key(&mut self.fonts, key) {
                 self.change(change);
+            }
+            return;
+        }
+        if self.is_at_devices() {
+            let layout = self.setup.layout;
+            if let Some(change) = self.devices.key(&mut self.fonts, key, layout) {
+                self.change_device(change);
             }
             return;
         }

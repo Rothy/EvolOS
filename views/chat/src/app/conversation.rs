@@ -5,6 +5,7 @@ mod tests;
 
 use super::{App, Author, Effect, Message, Model, View};
 use crate::{
+    devices::Ordered,
     made::Built,
     wish::{self, sentence},
 };
@@ -153,17 +154,26 @@ impl App {
         };
         let has_room = self.left > 0;
         let call = call.filter(|call| !self.in_words && (*call != Call::MakeTool || has_room));
-        match call {
-            Some(call) => {
-                let is_named = wish::is_named(call, &self.asked);
-                message.text = sentence(call, is_named);
-                self.did = Some(wish::did(&self.asked, &message.text));
-                self.request(call, is_named);
+        let call = call.ok_or_else(|| wish::UNUSABLE.into());
+        let call = call.and_then(|call| self.with_device(call, &self.asked));
+        let is_named = match &call {
+            // The small model is wrong too often to switch something by itself.
+            Ok(Call::SwitchDevice(function, _)) => {
+                self.setup.models.writer.is_some() && self.is_harmless(function)
             }
-            None => {
-                self.did = None;
-                message.text = wish::UNUSABLE.into();
-            }
+            Ok(call) => wish::is_named(*call, &self.asked),
+            Err(_) => false,
+        };
+        let text = match &call {
+            Ok(call) => sentence(*call, is_named),
+            Err(problem) => problem.clone(),
+        };
+        self.did = call.is_ok().then(|| wish::did(&self.asked, &text));
+        let place = self.messages.len() - 1;
+        self.messages[place].text = text;
+        if let Ok(call) = call {
+            self.answers_order = Some((place, self.asked.clone()));
+            self.request(call, is_named);
         }
     }
 
@@ -266,7 +276,11 @@ impl App {
         if in_words {
             self.ask_model(ModelRequest::Words { chat: self.chat });
         }
-        if let Some(context) = wish::context(&text, &self.setup, self.did.as_deref(), in_words) {
+        let mut before = self.did.clone().unwrap_or_default();
+        if !in_words && let Some(facts) = self.device_facts(&text) {
+            before += &facts;
+        }
+        if let Some(context) = wish::context(&text, &self.setup, Some(&before), in_words) {
             self.tell_facts(&context);
         }
         self.asked.clone_from(&text);
@@ -307,6 +321,10 @@ impl App {
         self.open.clear();
         self.builds = false;
         self.before_setup = View::Chat;
+        self.before_devices = View::Chat;
+        // Their results no longer have a place in the conversation.
+        self.ordered.iter_mut().for_each(Ordered::leave_message);
+        self.answers_order = None;
         if let View::Made(_) = self.view {
             self.show(View::Chat);
         }

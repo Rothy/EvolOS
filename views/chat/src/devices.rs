@@ -1,0 +1,254 @@
+//! Orders for the devices that belong to this EvolOS. The model only makes a
+//! wish: what it names has to be in the message of the user and in the list,
+//! and the cell `devices` checks the rights.
+
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
+use evolos_actions::{Call, DeviceFunction, FunctionName, about_devices, is_written_in};
+use evolos_devices_view::{Action as Change, Known, explain};
+use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, Harm};
+
+use crate::{
+    app::{App, Effect, View},
+    wish,
+};
+
+/// More names cost more than they help.
+const MOST_NAMES: usize = 20;
+
+/// An order that has no answer yet.
+pub(crate) struct Ordered {
+    id: u32,
+    function: DeviceFunction,
+    /// The answer in the chat that tells the result, and what was asked. An
+    /// order that needed no model has its result below the text field.
+    message: Option<(usize, String)>,
+}
+
+impl Ordered {
+    pub fn leave_message(&mut self) {
+        self.message = None;
+    }
+}
+
+impl App {
+    pub fn devices_lost(&mut self) {
+        self.devices.lost();
+        for order in core::mem::take(&mut self.ordered) {
+            self.report(&order, explain(&DeviceProblem::Unconfirmed), true);
+        }
+    }
+
+    pub fn device(&mut self, event: DevicesEvent) {
+        let (id, result) = match &event {
+            DevicesEvent::State { id, on } => (*id, Ok(*on)),
+            DevicesEvent::Failed { id, problem } => (*id, Err(explain(problem))),
+            _ => {
+                self.devices.event(event);
+                return;
+            }
+        };
+        if self.devices.event(event) {
+            return;
+        }
+        let Some(place) = self.ordered.iter().position(|one| one.id == id) else {
+            return;
+        };
+        let order = self.ordered.remove(place);
+        let is_warning = result.is_err();
+        let text = result.map_or_else(
+            |problem| problem,
+            |on| format!("{} is {}.", quoted(&order.function), state(on)),
+        );
+        self.report(&order, text, is_warning);
+    }
+
+    fn report(&mut self, order: &Ordered, text: String, is_warning: bool) {
+        let last = self.messages.len().checked_sub(1);
+        let answer = order.message.as_ref().and_then(|(place, asked)| {
+            let message = self.messages.get_mut(*place)?;
+            Some((message, asked, Some(*place) == last))
+        });
+        match answer {
+            Some((message, asked, is_last)) => {
+                if is_last {
+                    self.did = Some(wish::did(asked, &text));
+                }
+                message.text = text;
+                message.page = None;
+            }
+            None => self.hint = Some((text, is_warning)),
+        }
+    }
+
+    /// Opens the list, or the page of the device that the text names.
+    pub(crate) fn show_devices(&mut self, text: &str) {
+        self.show(View::Devices);
+        self.devices.act(Change::Back);
+        if let Some(key) = self.devices.named_in(text) {
+            self.devices.act(Change::Open(key));
+        }
+    }
+
+    /// Whether the user wants to see the list. Before there is a device, the
+    /// same words mean the parts of this PC.
+    pub(crate) fn asks_for_devices(&self, text: &str) -> bool {
+        let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();
+        let all = ["devices", "show devices", "my devices", "show my devices"];
+        !self.devices.is_empty() && all.contains(&plain.as_str())
+    }
+
+    /// An order that needs no model, such as "Turn on the garden light".
+    pub(crate) fn device_order(&self, text: &str) -> Option<Result<Call, String>> {
+        let named = self.named(text);
+        let mut names: Vec<&str> = named.iter().map(|one| one.name).collect();
+        names.dedup();
+        names.extend(named.iter().map(|one| one.device_name));
+        let on = evolos_actions::wanted_state(text, &names)?;
+        let name = FunctionName::new(named.first()?.name)?;
+        let function = DeviceFunction { device: None, name };
+        Some(self.with_device(Call::SwitchDevice(function, on), text))
+    }
+
+    /// The functions that the text names. "Garden light" does not mean "light".
+    fn named(&self, text: &str) -> Vec<Known<'_>> {
+        let mut named: Vec<Known> = self.devices.functions().collect();
+        named.retain(|one| is_written_in(one.name, text));
+        let names: Vec<&str> = named.iter().map(|one| one.name).collect();
+        named.retain(|one| {
+            let is_longer = |name: &&str| name.len() > one.name.len();
+            let mut longer = names.iter().filter(|name| is_longer(name));
+            !longer.any(|name| is_written_in(one.name, name))
+        });
+        named.sort_by_key(|one| one.name.to_lowercase());
+        named
+    }
+
+    /// Finds the device that is meant. Only what the user wrote counts, not
+    /// what a model made of it.
+    pub(crate) fn with_device(&self, call: Call, text: &str) -> Result<Call, String> {
+        let function = match call {
+            Call::ShowDevices if self.devices.is_empty() => return Err(wish::UNUSABLE.into()),
+            Call::ReadDevice(function) | Call::SwitchDevice(function, _) => function,
+            _ => return Ok(call),
+        };
+        let mut named = self.named(text);
+        let is_same = |one: &str, other: &str| one.to_lowercase() == other.to_lowercase();
+        let Some(first) = named.first() else {
+            return Err("Please write the name of what you mean, as your devices know it.".into());
+        };
+        let (first, wanted) = (first.name, function.name.as_str());
+        if named.iter().any(|one| is_same(one.name, wanted)) {
+            named.retain(|one| is_same(one.name, wanted));
+        } else if !named.iter().all(|one| is_same(one.name, first)) {
+            return Err("Please name only one thing at a time.".into());
+        }
+        if named.len() > 1 && named.iter().any(|one| is_written_in(one.device_name, text)) {
+            named.retain(|one| is_written_in(one.device_name, text));
+        }
+        let one = named[0];
+        if named.len() > 1 {
+            let devices: Vec<&str> = named.iter().map(|one| one.device_name).collect();
+            return Err(format!(
+                "Several devices have \"{}\": {}. Please write which one.",
+                one.name,
+                devices.join(", ")
+            ));
+        }
+        let name = FunctionName::new(one.name).ok_or(wish::UNUSABLE)?;
+        let function = DeviceFunction {
+            device: Some(one.device),
+            name,
+        };
+        Ok(match call {
+            Call::SwitchDevice(_, on) => Call::SwitchDevice(function, on),
+            _ => Call::ReadDevice(function),
+        })
+    }
+
+    pub(crate) fn known(&self, function: &DeviceFunction) -> Option<Known<'_>> {
+        let mut all = self.devices.functions();
+        all.find(|one| Some(one.device) == function.device && one.name == function.name.as_str())
+    }
+
+    pub(crate) fn is_harmless(&self, function: &DeviceFunction) -> bool {
+        let known = self.known(function);
+        known.is_some_and(|one| one.said.harm == Harm::Harmless)
+    }
+
+    /// With `agreed`, a person has seen exactly this on a card.
+    pub(crate) fn order(&mut self, function: DeviceFunction, on: Option<bool>, agreed: bool) {
+        let message = self.answers_order.take();
+        let Some(device) = function.device else {
+            return;
+        };
+        // The view has the upper half of the numbers.
+        self.orders = (self.orders + 1) & (u32::MAX >> 1);
+        let id = self.orders;
+        let name = function.name.as_str().to_string();
+        let request = match on {
+            Some(on) => DevicesRequest::Switch {
+                id,
+                device,
+                function: name,
+                on,
+                agreed,
+            },
+            None => DevicesRequest::Read {
+                id,
+                device,
+                function: name,
+            },
+        };
+        self.ordered.push(Ordered {
+            id,
+            function,
+            message,
+        });
+        self.effects.push(Effect::Devices(request));
+    }
+
+    /// What the model needs to know about the devices for this question. The
+    /// small one on this PC reads it only if the question is about them.
+    pub(crate) fn device_facts(&self, question: &str) -> Option<String> {
+        if self.devices.is_empty() {
+            return None;
+        }
+        let is_small = self.setup.models.writer.is_none();
+        let mut names: Vec<&str> = self.named(question).iter().map(|one| one.name).collect();
+        let is_about = !names.is_empty()
+            || self.devices.named_in(question).is_some()
+            || ["device", "devices", "gerät", "geräte"]
+                .iter()
+                .any(|word| is_written_in(word, question));
+        if is_small && !is_about {
+            return None;
+        }
+        names.dedup();
+        let mut more = 0;
+        if !is_small {
+            let mut others: Vec<&str> = self.devices.functions().map(|one| one.name).collect();
+            others.sort_unstable();
+            others.dedup();
+            others.retain(|name| !names.contains(name));
+            names.extend(others);
+            more = names.len().saturating_sub(MOST_NAMES);
+        }
+        names.truncate(MOST_NAMES);
+        Some(about_devices(&names, more))
+    }
+}
+
+pub(crate) fn state(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
+}
+
+pub(crate) fn quoted(function: &DeviceFunction) -> String {
+    format!("\"{}\"", function.name.as_str())
+}
+
+#[cfg(test)]
+mod tests;

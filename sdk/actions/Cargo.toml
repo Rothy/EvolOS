@@ -7,6 +7,7 @@ publish = false
 description = "What a person, a program or a model may ask EvolOS to do"
 
 [dependencies]
+evolos-device = { path = "../device" }
 evolos-protocol = { path = "../protocol" }
 evolos-zones = { path = "../../abilities/time/zones" }
 serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }

@@ -233,7 +233,7 @@ const SERVICES: &[Manifest] = &[
         name: "storage",
         file: "STORAGE.ELF",
         priority: Priority::Interactive,
-        memory_limit: 32 * MIB,
+        memory_limit: 48 * MIB,
         grants: &[Grant::SavedFiles, Grant::Hardware],
         essential: false,
     },
@@ -261,6 +261,14 @@ const SERVICES: &[Manifest] = &[
         // A passphrase usually costs 64 MiB and at most 256, so that guessing
         // is expensive. The cell keeps both.
         memory_limit: 352 * MIB,
+        grants: &[],
+        essential: false,
+    },
+    Manifest {
+        name: "devices",
+        file: "DEVICES.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 32 * MIB,
         grants: &[],
         essential: false,
     },
@@ -388,6 +396,14 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["keys", "fetcher"],
         service: Service::CloudPosts,
     },
+    Connection {
+        cells: ["chat", "devices"],
+        service: Service::Devices,
+    },
+    Connection {
+        cells: ["devices", "storage"],
+        service: Service::DeviceList,
+    },
 ];
 
 /// The first one on the stick is used. Older sticks have the second one.
@@ -483,7 +499,7 @@ mod tests {
             chat,
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
-                "sharing", "keys"
+                "sharing", "keys", "devices"
             ]
         );
     }
@@ -544,13 +560,21 @@ mod tests {
     }
 
     #[test]
+    fn the_devices_cannot_reach_anything_yet() {
+        let devices = CELLS.iter().find(|cell| cell.name == "devices").unwrap();
+        assert!(devices.grants.is_empty() && !devices.essential);
+        let around: Vec<_> = neighbours("devices").collect();
+        assert_eq!(around, ["chat", "storage"]);
+    }
+
+    #[test]
     fn only_the_storage_writes_to_disks() {
         assert_eq!(holders(Grant::SavedFiles), ["storage"]);
         let storage = CELLS.iter().find(|cell| cell.name == "storage").unwrap();
         assert_eq!(storage.grants, [Grant::SavedFiles, Grant::Hardware]);
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
-            ["chat", "library", "keys", "nvme", "usb"]
+            ["chat", "library", "keys", "devices", "nvme", "usb"]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
         assert_eq!(

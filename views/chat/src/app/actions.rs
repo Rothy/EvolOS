@@ -21,7 +21,7 @@ impl App {
                 self.focus = Some(Action::Cancel);
             }
             Action::NewChat | Action::ForgetChat => self.new_chat(),
-            Action::Run(call) => self.run(call),
+            Action::Run(call) => self.run(call, true),
             Action::Power => {
                 self.question = Some(Question::Power);
                 self.focus = Some(Action::Cancel);
@@ -65,7 +65,7 @@ impl App {
                 self.open(Section::Model);
                 self.setup.open_keys();
             }
-            Action::CheckNetwork => self.run(Call::CheckNetwork),
+            Action::CheckNetwork => self.run(Call::CheckNetwork, true),
             Action::EndCell(index) => {
                 let request = ToManager::EndCell(index as u8);
                 self.effects.push(Effect::Manager(request));
@@ -107,12 +107,13 @@ impl App {
             self.question = Some(Question::Call(call));
             self.focus = Some(Action::Cancel);
         } else {
-            self.run(call);
+            self.run(call, false);
         }
     }
 
-    /// The one place where actions happen, whoever asked for them.
-    fn run(&mut self, call: Call) {
+    /// The one place where actions happen, whoever asked for them. With `agreed`,
+    /// a person pressed a button for exactly this.
+    fn run(&mut self, call: Call, agreed: bool) {
         if self.question.take().is_some() {
             self.focus = None;
         }
@@ -131,6 +132,12 @@ impl App {
             Call::OpenSettings => self.open(Section::Keyboard),
             Call::ShowHardware => self.open(Section::Hardware),
             Call::MakeTool => self.make_tool(),
+            Call::ShowDevices => {
+                let asked = self.asked.clone();
+                self.show_devices(&asked);
+            }
+            Call::ReadDevice(function) => self.order(function, None, agreed),
+            Call::SwitchDevice(function, on) => self.order(function, Some(on), agreed),
             Call::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),
             Call::ShutDown => self.effects.push(Effect::Manager(ToManager::ShutDown)),
         }
@@ -147,6 +154,21 @@ impl App {
             if self.can_send() {
                 self.editor.clear();
                 self.ask_view(text.trim().to_string(), None, false);
+            }
+        } else if self.asks_for_devices(&text) {
+            self.editor.clear();
+            self.show_devices("");
+        } else if let Some(order) = self.device_order(&text) {
+            match order {
+                Ok(call @ Call::SwitchDevice(function, _)) => {
+                    self.editor.clear();
+                    self.answers_order = None;
+                    let is_harmless = self.is_harmless(&function);
+                    self.hint = is_harmless.then(|| (sentence(call, true), false));
+                    self.request(call, is_harmless);
+                }
+                Ok(_) => {}
+                Err(problem) => self.hint = Some((problem, true)),
             }
         } else if let Some(action) = command(&text) {
             self.editor.clear();

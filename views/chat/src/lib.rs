@@ -5,6 +5,7 @@
 extern crate alloc;
 
 pub mod app;
+mod devices;
 mod made;
 mod share;
 mod shelf;

@@ -43,6 +43,9 @@ impl Setup {
             | Call::OpenSettings
             | Call::ShowHardware
             | Call::MakeTool
+            | Call::ShowDevices
+            | Call::ReadDevice(_)
+            | Call::SwitchDevice(..)
             | Call::Restart
             | Call::ShutDown => {}
         }

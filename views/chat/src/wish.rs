@@ -6,6 +6,8 @@ use evolos_handbook as handbook;
 use evolos_protocol::{Addressing, NetworkState};
 use evolos_setup::{Setup, layout_name, models, network};
 
+use crate::devices::{quoted, state};
+
 /// What the chat shows if the answer was a call that cannot be used.
 pub const UNUSABLE: &str = "That did not work. Please say it in other words.";
 
@@ -133,6 +135,12 @@ pub fn sentence(call: Call, is_named: bool) -> String {
         Call::OpenSettings => "Here are the settings.".into(),
         Call::ShowHardware => "Here is the hardware of this PC.".into(),
         Call::MakeTool => "A small tool for this.".into(),
+        Call::ShowDevices => "Here are your devices.".into(),
+        Call::ReadDevice(function) => format!("Measuring {}.", quoted(&function)),
+        Call::SwitchDevice(function, on) if is_named => {
+            format!("Switching {} {}.", quoted(&function), state(on))
+        }
+        Call::SwitchDevice(function, on) => format!("Switch {} {}?", quoted(&function), state(on)),
         Call::Restart => "Restart this PC?".into(),
         Call::ShutDown => "Shut down this PC?".into(),
     }

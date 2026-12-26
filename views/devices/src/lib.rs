@@ -15,5 +15,5 @@ mod tests;
 mod view;
 mod words;
 
-pub use state::{Action, Devices, Field, Show};
+pub use state::{Action, Devices, Field, Known, Show};
 pub use words::explain;

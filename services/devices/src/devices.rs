@@ -80,6 +80,10 @@ impl Devices {
         Ok(())
     }
 
+    pub fn count(&self) -> usize {
+        self.all.len()
+    }
+
     /// Everything that has to survive a restart.
     pub fn save(&self) -> Vec<u8> {
         let list = SavedList {

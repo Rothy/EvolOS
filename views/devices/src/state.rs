@@ -139,7 +139,7 @@ pub struct Devices {
     /// Wishes of this view that have no answer yet.
     waiting: Vec<(u32, PublicKey)>,
     next: u32,
-    effects: Vec<DevicesRequest>,
+    pub(crate) effects: Vec<DevicesRequest>,
 
     pub(crate) focus: Option<Action>,
     pub(crate) hover: Option<Action>,
@@ -209,6 +209,7 @@ impl Devices {
     /// Returns whether the event answers a wish of this view.
     pub fn event(&mut self, event: DevicesEvent) -> bool {
         match event {
+            DevicesEvent::Folders(groups) => self.show_folders(&groups),
             DevicesEvent::Device(info) => self.show(info),
             DevicesEvent::Function {
                 device,

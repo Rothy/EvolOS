@@ -20,11 +20,11 @@ use evolos_elements::{
         MUTED, NEAR, RADIUS, RAISED, RAISED_MORE, ROW, ROW_WITH_DETAIL, SMALL, STROKE, TEXT,
     },
 };
-use evolos_protocol::{DeviceKind, FunctionInfo, Harm, tags_text};
+use evolos_protocol::{DeviceKind, FunctionInfo, Harm, MAX_FOLDERS, tags_text};
 
 use crate::{
     Action, Devices, Field, Show,
-    folders::{Folder, MOST_LEVELS},
+    folders::Folder,
     state::{Device, Question, is_output},
     words::{kind_name, right_name, right_text, since, version, wiring},
 };
@@ -549,7 +549,7 @@ impl Devices {
             };
             rows.push((group, String::from(self.words.get(group)), level, trailing));
         }
-        let is_full = self.levels.len() >= MOST_LEVELS;
+        let is_full = self.levels.len() >= MAX_FOLDERS;
         let entry = |(group, title, level, trailing): &'_ (_, String, Option<usize>, String)| {
             let can = level.is_some() || !is_full;
             (

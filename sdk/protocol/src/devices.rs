@@ -10,10 +10,30 @@ use core::{net::SocketAddr, time::Duration};
 use evolos_device::{Caution, Function, PublicKey, Refusal, Right, Rights};
 use serde::{Deserialize, Serialize};
 
-use crate::Tag;
+use crate::{Saving, Tag};
 
 /// Many homes and offices have hundreds.
 pub const MAX_DEVICES: usize = 500;
+/// Folders inside of each other.
+pub const MAX_FOLDERS: usize = 3;
+
+/// The storage keeps the list for the cell `devices` and does not read it. A
+/// list comes in parts of at most [`crate::MAX_TEXT`] bytes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceListEvent {
+    /// What is on the stick, empty on a new one. Can come late, and comes again
+    /// only to a new cell. Before that, nothing can be saved.
+    Content {
+        data: Vec<u8>,
+        last: bool,
+    },
+    Saving(Saving),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceListRequest {
+    Save { data: Vec<u8>, last: bool },
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeviceKind {
@@ -88,6 +108,8 @@ pub enum DevicesRequest {
         device: PublicKey,
         tags: Vec<Tag>,
     },
+    /// The groups of tags that make folders, at most [`MAX_FOLDERS`].
+    Folders(Vec<String>),
     /// Only a person may cause this and everything below, never a model.
     Allow {
         device: PublicKey,
@@ -114,6 +136,8 @@ pub enum DevicesRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DevicesEvent {
+    /// The groups that make folders. Sent first and after every change.
+    Folders(Vec<String>),
     /// Sent first for each device and after every change. As many
     /// [`DevicesEvent::Function`] as it says follow.
     Device(DeviceInfo),

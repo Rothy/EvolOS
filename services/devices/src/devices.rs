@@ -1,11 +1,18 @@
 //! The list of all paired devices, and who gets which message.
 
-use alloc::{boxed::Box, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
+#[cfg(test)]
+use evolos_device::Function;
 use evolos_device::{Functions, PublicKey, Reply, Request};
-use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, MAX_DEVICES};
+use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, MAX_DEVICES, MAX_FOLDERS, Tag};
+#[cfg(test)]
+use evolos_protocol::{Harm, Said};
 
-use crate::device::{Device, Outcome, Wish, is_name};
+use crate::{
+    device::{Device, Outcome, Wish, is_name},
+    saved::{SavedList, Unreadable},
+};
 
 /// The connection proves the key before anything arrives here.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -51,9 +58,68 @@ pub enum NotAdded {
 #[derive(Default)]
 pub struct Devices {
     all: Vec<Device>,
+    /// The groups of tags that make folders, from the outside to the inside.
+    folders: Vec<String>,
 }
 
 impl Devices {
+    /// Takes the list from the stick in place of this one. It stays as it is if
+    /// the stick has something that this EvolOS does not understand, and then
+    /// nothing may be saved over it.
+    pub fn load(&mut self, data: &[u8]) -> Result<(), Unreadable> {
+        let saved = SavedList::read(data)?;
+        let mut new = Devices::default();
+        for device in saved.devices {
+            let is_new = new.all.iter().all(|other| other.key != device.key);
+            if is_new && new.all.len() < MAX_DEVICES && new.is_free(&device.name, device.key) {
+                new.all.push(Device::from_saved(device));
+            }
+        }
+        new.sort_by(saved.folders);
+        *self = new;
+        Ok(())
+    }
+
+    /// Everything that has to survive a restart.
+    pub fn save(&self) -> Vec<u8> {
+        let list = SavedList {
+            folders: self.folders.clone(),
+            devices: self.all.iter().map(Device::to_saved).collect(),
+        };
+        list.write()
+    }
+
+    /// As if the device had reported these functions and a person had
+    /// described each of them.
+    #[cfg(test)]
+    pub(crate) fn know(&mut self, key: PublicKey, functions: &[Function], about: &str) {
+        let device = self.all.iter_mut().find(|device| device.key == key);
+        let device = device.expect("a device");
+        let mut saved = device.to_saved();
+        let said = Said {
+            about: about.into(),
+            harm: Harm::Possible,
+        };
+        let functions = functions.iter().cloned();
+        saved.functions = functions.map(|one| (one, said.clone())).collect();
+        *device = Device::from_saved(saved);
+    }
+
+    fn sort_by(&mut self, folders: Vec<String>) -> bool {
+        let is_group = |group: &String| {
+            Tag {
+                group: None,
+                value: group.clone(),
+            }
+            .is_valid()
+        };
+        let is_fine = folders.len() <= MAX_FOLDERS && folders.iter().all(is_group);
+        if is_fine {
+            self.folders = folders;
+        }
+        is_fine
+    }
+
     /// Adds a device after pairing. Nothing but its key makes it known.
     pub fn add(
         &mut self,
@@ -90,7 +156,9 @@ impl Devices {
     pub fn handle(&mut self, input: Input, now: Duration) -> Vec<Output> {
         match input {
             Input::ChatConnected => {
-                let events = self.all.iter().flat_map(Device::show);
+                let folders = DevicesEvent::Folders(self.folders.clone());
+                let devices = self.all.iter().flat_map(Device::show);
+                let events = core::iter::once(folders).chain(devices);
                 events.map(Output::Chat).collect()
             }
             Input::Chat(request) => self.request(request, now),
@@ -153,6 +221,13 @@ impl Devices {
                 })
             }
             DevicesRequest::Tag { device, tags } => self.with(device, |device| device.tag(tags)),
+            DevicesRequest::Folders(folders) => {
+                if !self.sort_by(folders) {
+                    return Vec::new();
+                }
+                let folders = DevicesEvent::Folders(self.folders.clone());
+                Vec::from([Output::Chat(folders)])
+            }
             DevicesRequest::Say {
                 device,
                 function,

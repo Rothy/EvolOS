@@ -15,7 +15,7 @@ use std::{
 use evolos_protocol::{
     BLOCK, BlockEvent, MAX_TEXT, ModelFilesEvent, ModelFilesRequest, SavedFiles, StickModel,
 };
-use evolos_saved::{Record, SETTINGS_BYTES};
+use evolos_saved::{Record, SETTINGS};
 use evolos_storage::{Disks, Storage, fat::Disk};
 
 const ID: [u8; 16] = *b"0123456789abcdef";
@@ -117,8 +117,8 @@ fn main() {
                 counter: 1,
                 content: vec![],
             };
-            let mut data = record.write().unwrap();
-            data.resize(SETTINGS_BYTES, 0);
+            let mut data = record.write(SETTINGS.most).unwrap();
+            data.resize(SETTINGS.bytes(), 0);
             fs::write(path, data).unwrap();
         }
         ["use", path, seed, writes] => play(path, seed.parse().unwrap(), writes.parse().unwrap()),

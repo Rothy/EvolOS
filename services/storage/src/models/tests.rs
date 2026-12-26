@@ -8,7 +8,7 @@ use crate::{
 };
 use alloc::{collections::BTreeSet, vec};
 use evolos_protocol::{BlockEvent, SavedFiles, SettingsRequest, StartProblem};
-use evolos_saved::{Id, MAX_CONTENT, Record, SETTINGS_BYTES};
+use evolos_saved::{Id, Record, SETTINGS};
 
 const ID: Id = *b"0123456789abcdef";
 const FILES: SavedFiles = SavedFiles {
@@ -120,15 +120,17 @@ fn volume(free: impl Fn(u32) -> bool) -> Stick {
     link(&mut stick, 2, u32::MAX);
     add(&mut stick, 2, 0, b"EVOLOS     ", 0, &[3]);
     add(&mut stick, 3, 0, b"SAVED      ", 0, &[4]);
-    let settings: Vec<u32> = (10..10 + SETTINGS_BYTES as u32 / BLOCK as u32).collect();
-    let bytes = SETTINGS_BYTES as u32;
+    let settings: Vec<u32> = (10..10 + SETTINGS.bytes() as u32 / BLOCK as u32).collect();
+    let bytes = SETTINGS.bytes() as u32;
     add(&mut stick, 4, 0, b"SETTINGSDAT", bytes, &settings);
     let record = Record {
         id: ID,
         counter: 1,
         content: vec![],
     };
-    stick.blocks.insert(block_of(10), record.write().unwrap());
+    stick
+        .blocks
+        .insert(block_of(10), record.write(SETTINGS.most).unwrap());
 
     let rest = (5..10).chain(3000..CLUSTERS + 2);
     let used: Vec<u32> = rest.filter(|cluster| !free(*cluster)).collect();
@@ -717,7 +719,7 @@ fn all_settings_fit_together() {
     pc.storage.own.insert(NOTE.into(), note.write());
     pc.storage.own.insert(CHOICE.into(), "x".repeat(32));
     let content = write(&pc.storage.settings, &pc.storage.own);
-    assert!(content.len() <= MAX_CONTENT);
+    assert!(content.len() <= SETTINGS.most);
     assert_eq!(crate::read(&content), pc.storage.settings);
     assert_eq!(crate::read_own(&content), pc.storage.own);
 }

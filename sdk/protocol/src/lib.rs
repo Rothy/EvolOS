@@ -35,8 +35,9 @@ pub use cloud::{
     is_cloud,
 };
 pub use devices::{
-    DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS,
-    FunctionInfo, Harm, MAX_DEVICES, MAX_SAID, Offers, Said,
+    DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest, DeviceProblem, DevicesEvent,
+    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, MAX_DEVICES, MAX_FOLDERS, MAX_SAID, Offers,
+    Said,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
@@ -144,6 +145,9 @@ pub enum Service {
     /// The cell `keys` sends [`PostRequest`] for a [`CloudPlace`], the fetcher
     /// answers with [`PostEvent`].
     CloudPosts,
+    /// The cell `devices` sends [`DeviceListRequest`], the storage answers with
+    /// [`DeviceListEvent`].
+    DeviceList,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

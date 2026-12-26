@@ -1,7 +1,7 @@
 //! The files on the stick in which EvolOS keeps what it saves. The boot part
 //! creates them with the firmware, and the storage service writes them.
 //!
-//! The file with the settings has two halves, and each holds a whole
+//! A [`Layout`] describes a file with two halves, and each holds a whole
 //! [`Record`]. A new one replaces the older one, so a power cut leaves at least
 //! one that is complete. The halves are far apart, because the memory of a
 //! stick is erased in large pieces.
@@ -17,7 +17,34 @@ pub use models::{CHOICE, CHOSEN_MODULE, MAX_MODELS, ModelFile, chosen, model_nam
 
 /// In the folder EVOLOS of the stick.
 pub const FOLDER: &str = "SAVED";
-pub const SETTINGS: &str = "SETTINGS.DAT";
+
+/// A file with two copies of its content.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub name: &'static str,
+    pub half: usize,
+    /// Most bytes of content.
+    pub most: usize,
+}
+
+impl Layout {
+    pub const fn bytes(self) -> usize {
+        2 * self.half
+    }
+}
+
+pub const SETTINGS: Layout = Layout {
+    name: "SETTINGS.DAT",
+    half: 512 << 10,
+    most: 16 << 10,
+};
+
+/// The paired devices. Hundreds of them fit in, with everything a person says.
+pub const DEVICES: Layout = Layout {
+    name: "DEVICES.DAT",
+    half: 2 << 20,
+    most: (2 << 20) - BLOCK,
+};
 
 /// The devices in the PC as text that anybody can read. Behind it are spaces.
 pub const REPORT: &str = "HARDWARE.TXT";
@@ -26,9 +53,6 @@ pub const REPORT_BYTES: usize = 32 << 10;
 pub const REPORT_HEADER: &str = "EvolOS hardware report 1\n";
 
 pub const BLOCK: usize = 512;
-pub const HALF: usize = 512 << 10;
-pub const SETTINGS_BYTES: usize = 2 * HALF;
-pub const MAX_CONTENT: usize = 16 << 10;
 
 /// Drawn at random for each stick, so that no other one is written by mistake.
 pub type Id = [u8; 16];
@@ -46,8 +70,8 @@ pub struct Record {
 
 impl Record {
     /// Returns whole blocks, or `None` if the content is too long.
-    pub fn write(&self) -> Option<Vec<u8>> {
-        if self.content.len() > MAX_CONTENT {
+    pub fn write(&self, most: usize) -> Option<Vec<u8>> {
+        if self.content.len() > most {
             return None;
         }
         let mut data = Vec::with_capacity((HEAD + self.content.len()).next_multiple_of(BLOCK));
@@ -62,8 +86,8 @@ impl Record {
     }
 
     /// `None` means that it was not written to the end.
-    pub fn read(data: &[u8]) -> Option<Record> {
-        let end = content_end(data)?;
+    pub fn read(data: &[u8], most: usize) -> Option<Record> {
+        let end = content_end(data, most)?;
         let (head, content) = data.get(..end)?.split_at(HEAD);
         let (checked, sum) = head.split_at(HEAD - 4);
         if checksum(&[checked, content]).to_le_bytes() != sum {
@@ -95,14 +119,19 @@ pub fn fill_report(text: &str) -> Option<Vec<u8>> {
 }
 
 /// Reads from the first block how many blocks the record has.
-pub fn blocks(start: &[u8]) -> Option<usize> {
-    Some(content_end(start)?.div_ceil(BLOCK))
+pub fn blocks(start: &[u8], most: usize) -> Option<usize> {
+    Some(content_end(start, most)?.div_ceil(BLOCK))
 }
 
-fn content_end(start: &[u8]) -> Option<usize> {
+/// Whether a record begins here that was written for this stick.
+pub fn belongs_to(start: &[u8], id: &Id) -> bool {
+    start.starts_with(MAGIC) && start.get(16..32) == Some(id)
+}
+
+fn content_end(start: &[u8], most: usize) -> Option<usize> {
     let head = start.get(..HEAD)?;
     let length = u32::from_le_bytes(head[40..44].try_into().ok()?) as usize;
-    (head.starts_with(MAGIC) && length <= MAX_CONTENT).then_some(HEAD + length)
+    (head.starts_with(MAGIC) && length <= most).then_some(HEAD + length)
 }
 
 /// CRC-32 as in Ethernet and ZIP.
@@ -139,6 +168,8 @@ pub fn checksum(parts: &[&[u8]]) -> u32 {
 mod tests {
     use super::*;
 
+    const MOST: usize = SETTINGS.most;
+
     fn record(length: usize) -> Record {
         Record {
             id: *b"0123456789abcdef",
@@ -149,13 +180,13 @@ mod tests {
 
     #[test]
     fn records_survive_the_way() {
-        for length in [0, 1, BLOCK - HEAD, BLOCK - HEAD + 1, MAX_CONTENT] {
-            let data = record(length).write().unwrap();
-            assert!(data.len().is_multiple_of(BLOCK) && data.len() <= HALF);
-            assert_eq!(blocks(&data[..BLOCK]), Some(data.len() / BLOCK));
-            assert_eq!(Record::read(&data), Some(record(length)));
+        for length in [0, 1, BLOCK - HEAD, BLOCK - HEAD + 1, MOST] {
+            let data = record(length).write(MOST).unwrap();
+            assert!(data.len().is_multiple_of(BLOCK) && data.len() <= SETTINGS.half);
+            assert_eq!(blocks(&data[..BLOCK], MOST), Some(data.len() / BLOCK));
+            assert_eq!(Record::read(&data, MOST), Some(record(length)));
         }
-        assert_eq!(record(MAX_CONTENT + 1).write(), None);
+        assert_eq!(record(MOST + 1).write(MOST), None);
     }
 
     #[test]
@@ -165,26 +196,26 @@ mod tests {
             content: vec![0xFF; 3000],
             ..record(0)
         };
-        let old = old.write().unwrap();
-        let new = record(3000).write().unwrap();
+        let old = old.write(MOST).unwrap();
+        let new = record(3000).write(MOST).unwrap();
         for written in 1..new.len() / BLOCK {
             let mut mixed = new.clone();
             mixed[written * BLOCK..].copy_from_slice(&old[written * BLOCK..]);
-            assert_eq!(Record::read(&mixed), None);
+            assert_eq!(Record::read(&mixed, MOST), None);
         }
     }
 
     #[test]
     fn every_change_is_noticed() {
-        let data = record(20).write().unwrap();
+        let data = record(20).write(MOST).unwrap();
         for place in 0..HEAD + 20 {
             let mut broken = data.clone();
             broken[place] ^= 0x10;
-            assert_eq!(Record::read(&broken), None, "{place}");
+            assert_eq!(Record::read(&broken, MOST), None, "{place}");
         }
-        assert_eq!(Record::read(&[]), None);
-        assert_eq!(blocks(&[0; BLOCK]), None);
-        assert_eq!(blocks(&[0xFF; BLOCK]), None);
+        assert_eq!(Record::read(&[], MOST), None);
+        assert_eq!(blocks(&[0; BLOCK], MOST), None);
+        assert_eq!(blocks(&[0xFF; BLOCK], MOST), None);
     }
 
     #[test]

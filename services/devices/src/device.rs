@@ -10,6 +10,8 @@ use evolos_protocol::{
     MAX_TAGS, Offers, Said, Tag, add_tag,
 };
 
+use crate::saved::SavedDevice;
+
 /// Addresses that worked, the last one first.
 const MOST_ADDRESSES: usize = 4;
 /// Wishes that may wait, enough to read every function twice.
@@ -107,6 +109,38 @@ impl Device {
         };
         for &address in addresses.iter().rev() {
             device.reached_at(address);
+        }
+        device
+    }
+
+    pub fn to_saved(&self) -> SavedDevice {
+        let functions = self.known.iter();
+        SavedDevice {
+            key: self.key,
+            name: self.name.clone(),
+            rights: self.rights,
+            tags: self.tags.clone(),
+            addresses: self.addresses.clone(),
+            functions: functions
+                .map(|known| (known.function.clone(), known.said.clone()))
+                .collect(),
+        }
+    }
+
+    /// Its name was checked. Functions that make no sense are forgotten, and
+    /// then a person has to accept what the device reports.
+    pub fn from_saved(saved: SavedDevice) -> Self {
+        let mut device = Self::new(saved.key, saved.name, &saved.addresses);
+        device.rights = saved.rights;
+        device.tag(saved.tags);
+        let (functions, said): (Vec<Function>, Vec<Said>) = saved.functions.into_iter().unzip();
+        if let Ok(functions) = Functions::from_slice(&functions)
+            && are_possible(&functions)
+        {
+            device.accept(&functions);
+            for (function, said) in functions.iter().zip(said) {
+                device.say(&function.name, said);
+            }
         }
         device
     }

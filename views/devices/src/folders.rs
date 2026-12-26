@@ -2,16 +2,13 @@
 //! chooses other groups gets other folders, and no device has to move.
 
 use alloc::{string::String, vec::Vec};
-use evolos_protocol::{TYPE, Tag};
+use evolos_protocol::{DevicesRequest, MAX_FOLDERS, TYPE, Tag};
 
 use crate::{
     Show,
     state::{Device, Devices},
     words::{in_order, kind_name},
 };
-
-/// Folders inside of each other.
-pub(crate) const MOST_LEVELS: usize = 3;
 
 /// All words of tags that were seen so far. A place in it never changes, so an
 /// action can name a tag.
@@ -162,12 +159,15 @@ impl Devices {
     }
 
     /// Makes folders of the groups with these names, as they were saved.
-    pub fn show_folders(&mut self, groups: &[&str]) {
-        self.levels.clear();
-        self.path.clear();
-        for group in groups.iter().take(MOST_LEVELS) {
-            let group = self.words.find(group);
+    pub fn show_folders(&mut self, groups: &[impl AsRef<str>]) {
+        let before = core::mem::take(&mut self.levels);
+        for group in groups.iter().take(MAX_FOLDERS) {
+            let group = self.words.find(group.as_ref());
             self.levels.push(group);
+        }
+        // The answer to an own change must not close the open folder.
+        if self.levels != before {
+            self.path.clear();
         }
     }
 
@@ -180,10 +180,15 @@ impl Devices {
     pub(crate) fn toggle_level(&mut self, group: Word) {
         if let Some(level) = self.levels.iter().position(|&other| other == group) {
             self.levels.remove(level);
-        } else if self.levels.len() < MOST_LEVELS {
+        } else if self.levels.len() < MAX_FOLDERS {
             self.levels.push(group);
         }
         self.path.clear();
+        let groups = self
+            .levels
+            .iter()
+            .map(|&group| self.words.get(group).into());
+        self.effects.push(DevicesRequest::Folders(groups.collect()));
     }
 
     pub(crate) fn toggle_tag(&mut self, label: Label) {

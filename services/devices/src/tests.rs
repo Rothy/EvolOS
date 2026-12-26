@@ -13,7 +13,7 @@ use evolos_protocol::{
     MAX_SAID, MAX_TAGS, Said, Tag, read_tags, tags_text,
 };
 
-use crate::{Devices, Input, NotAdded, Output};
+use crate::{Devices, Input, NotAdded, Output, Unreadable};
 
 const KEY: PublicKey = PublicKey([7; 32]);
 const LIGHT: &str = "garden light";
@@ -310,6 +310,7 @@ impl Home {
                 Output::Chat(event) => event,
                 other => panic!("{other:?}"),
             });
+        assert!(matches!(all.next(), Some(DevicesEvent::Folders(_))));
         let Some(DevicesEvent::Device(info)) = all.next() else {
             panic!("no device");
         };
@@ -792,4 +793,105 @@ fn no_answer_of_a_device_does_harm() {
                 .is_none_or(|at| at + Duration::from_secs(60) > home.now)
         );
     }
+}
+
+#[test]
+fn a_restart_keeps_what_a_person_decided() {
+    let mut home = Home::ready();
+    let tags = read_tags("Place: Berlin, spare").unwrap();
+    home.chat(DevicesRequest::Tag { device: KEY, tags });
+    home.chat(DevicesRequest::Folders(vec!["Place".into(), "Type".into()]));
+    let before = home.shown();
+    home.devices.load(&home.devices.save()).unwrap();
+    let after = home.shown();
+    assert!(!after.0.is_connected);
+    let kept = |info: &DeviceInfo| (info.rights, info.address, tags_text(&info.tags));
+    assert_eq!(kept(&after.0), kept(&before.0));
+    assert_eq!(home.said_about(LIGHT), said(Harm::Harmless));
+    // The device is still the same, so it works at once.
+    home.connect();
+    assert_eq!(
+        home.switch(true, false),
+        Some(DevicesEvent::State { id: 2, on: true })
+    );
+    let all = home.devices.handle(Input::ChatConnected, home.now);
+    let folders = DevicesEvent::Folders(vec!["Place".into(), "Type".into()]);
+    assert_eq!(all[0], Output::Chat(folders));
+}
+
+#[test]
+fn a_change_during_the_restart_is_noticed() {
+    let mut home = Home::ready();
+    let data = home.devices.save();
+    home.devices.load(&data).unwrap();
+    home.describe_over_cable(&[output(LIGHT, 5)]);
+    home.connect();
+    assert_eq!(home.switch(true, true), failed(2, DeviceProblem::Changed));
+}
+
+#[test]
+fn the_longest_list_fits_on_the_stick() {
+    let mut devices = Devices::default();
+    let long = "ü".repeat(MAX_SAID);
+    for index in 0..MAX_DEVICES {
+        let mut key = [255; 32];
+        key[..2].copy_from_slice(&(index as u16).to_le_bytes());
+        let key = PublicKey(key);
+        let name = format!("{index:03}{}", "x".repeat(21));
+        let addresses: Vec<_> = (1..=4)
+            .map(|last| {
+                address(&format!(
+                    "[ffff:ffff:ffff:ffff:ffff:ffff:ffff:{last}]:65535"
+                ))
+            })
+            .collect();
+        devices.add(key, &name, &addresses).unwrap();
+        let tags = (0..MAX_TAGS).map(|tag| Tag {
+            group: Some(format!("{tag}{}", "x".repeat(31))),
+            value: "x".repeat(32),
+        });
+        let request = DevicesRequest::Tag {
+            device: key,
+            tags: tags.collect(),
+        };
+        devices.handle(Input::Chat(request), Duration::ZERO);
+        let functions: Vec<Function> = (0..evolos_device::MAX_FUNCTIONS as u8)
+            .map(|pin| output(&format!("{pin:02}{}", "x".repeat(22)), pin))
+            .collect();
+        devices.know(key, &functions, &long);
+    }
+    let data = devices.save();
+    assert!(data.len() <= evolos_saved::DEVICES.most, "{}", data.len());
+    let mut again = Devices::default();
+    again.load(&data).unwrap();
+    assert!(again.save() == data);
+}
+
+#[test]
+fn a_damaged_list_is_not_replaced() {
+    let mut home = Home::ready();
+    let data = home.devices.save();
+    let mut newer = data.clone();
+    newer[0] = 2;
+    for bad in [
+        &newer[..],
+        &data[..data.len() - 1],
+        &[1, 255, 255],
+        &[data.clone(), vec![0]].concat(),
+    ] {
+        assert_eq!(home.devices.load(bad), Err(Unreadable));
+        assert_eq!(home.devices.save(), data);
+    }
+    // Every other change in the file does no harm.
+    for place in 1..data.len() {
+        for bits in [0x01, 0x80, 0xFF] {
+            let mut broken = data.clone();
+            broken[place] ^= bits;
+            let mut devices = Devices::default();
+            let _ = devices.load(&broken);
+            devices.handle(Input::ChatConnected, Duration::ZERO);
+        }
+    }
+    home.devices.load(&[]).unwrap();
+    assert!(home.devices.handle(Input::ChatConnected, home.now).len() == 1);
 }

@@ -6,7 +6,7 @@ use crate::list::tests::{entry, list};
 use alloc::{format, sync::Arc, vec};
 use evolos_fetcher::{Fetcher, Input as ToFetcher, Output as FromFetcher};
 use evolos_protocol::{BLOCK, BlockEvent, ConnectionEvent, InternetRequest, SavedFiles};
-use evolos_saved::{CHOICE, Record, SETTINGS_BYTES, chosen, model_name};
+use evolos_saved::{CHOICE, Record, SETTINGS, chosen, model_name};
 use evolos_storage::{
     Disks, Storage,
     fat::{self, Disk},
@@ -92,25 +92,27 @@ impl Stick {
         stick.link(2, u32::MAX);
         stick.add(2, b"EVOLOS     ", 0, 3);
         stick.add(3, b"SAVED      ", 0, 4);
-        stick.add(4, b"SETTINGSDAT", SETTINGS_BYTES as u32, 10);
+        stick.add(4, b"SETTINGSDAT", SETTINGS.bytes() as u32, 10);
         let record = Record {
             id: ID,
             counter: 1,
             content: vec![],
         };
-        stick.blocks.insert(block_of(10), record.write().unwrap());
+        stick
+            .blocks
+            .insert(block_of(10), record.write(SETTINGS.most).unwrap());
         stick
     }
 
     /// What the next start finds, with its content.
     fn chosen(&mut self) -> Option<(String, Vec<u8>)> {
-        let halves = [0, SETTINGS_BYTES / 2 / BLOCK].map(|index| {
+        let halves = [0, SETTINGS.bytes() / 2 / BLOCK].map(|index| {
             let place = fat::find(&mut &mut *self, START, &["EVOLOS", "SAVED"], "SETTINGS.DAT");
             let first = place.unwrap().block(index).unwrap();
             let blocks: Vec<u8> = (first..first + 40)
                 .flat_map(|block| Disk::read(&mut &mut *self, block).unwrap())
                 .collect();
-            Record::read(&blocks)
+            Record::read(&blocks, SETTINGS.most)
         });
         let newest = halves.into_iter().flatten().max_by_key(|half| half.counter);
         let (id, file) = chosen(&newest.unwrap().content)?;
@@ -500,7 +502,7 @@ fn a_wrong_file_never_counts() {
 #[test]
 fn a_block_that_the_stick_loses_is_noticed() {
     let mut world = World::new(content(100_000));
-    world.stick.broken = Some(block_of(10 + SETTINGS_BYTES as u32 / BLOCK as u32 + 50));
+    world.stick.broken = Some(block_of(10 + SETTINGS.bytes() as u32 / BLOCK as u32 + 50));
     world.ask(load());
     assert_eq!(world.state(), ModelState::Failed(LibraryProblem::Stick));
     world.ask(choose());

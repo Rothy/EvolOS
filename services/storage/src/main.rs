@@ -12,13 +12,13 @@ use evolos_cell::{
     log, now, wait,
 };
 use evolos_protocol::{
-    BLOCK, BlockEvent, BlockRequest, FromManager, KeyFileEvent, Link, MANAGER, MANY_BLOCKS,
-    ModelFilesEvent, ModelFilesRequest, ROUND, Service, SettingsEvent, SettingsRequest, TextJoin,
-    ToManager, VERSION,
+    BLOCK, BlockEvent, BlockRequest, DeviceListEvent, DeviceListRequest, FromManager, KeyFileEvent,
+    Link, MANAGER, MANY_BLOCKS, ModelFilesEvent, ModelFilesRequest, ROUND, Service, SettingsEvent,
+    SettingsRequest, TextJoin, ToManager, VERSION,
 };
 use evolos_storage::{Disks, Storage, fat::Disk, numbers::Numbers};
 
-evolos_cell::main!(main, heap: 16 << 20);
+evolos_cell::main!(main, heap: 32 << 20);
 
 /// The driver gives up earlier than this.
 const LONGEST: Duration = Duration::from_secs(60);
@@ -53,12 +53,14 @@ type User = Option<Link<SettingsEvent, SettingsRequest>>;
 type Library = Option<Link<ModelFilesEvent, ModelFilesRequest>>;
 /// The cell with the keys asks nothing.
 type Keys = Option<Link<KeyFileEvent, ()>>;
+type Devices = Option<Link<DeviceListEvent, DeviceListRequest>>;
 
 fn main() {
     let mut manager = Link::<ToManager, FromManager>::new(Handle::given(MANAGER));
     let mut user: User = None;
     let mut library: Library = None;
     let mut keys: Keys = None;
+    let mut devices: Devices = None;
     let mut blocks = Blocks::default();
     let mut storage = Storage::default();
     let mut report = TextJoin::default();
@@ -94,6 +96,10 @@ fn main() {
                         keys = Some(Link::new(channel));
                         storage.keys_connected();
                     }
+                    Service::DeviceList => {
+                        devices = Some(Link::new(channel));
+                        storage.devices_connected();
+                    }
                     Service::Blocks => blocks.add(Link::new(channel)),
                     _ => {}
                 },
@@ -107,6 +113,13 @@ fn main() {
                 _ => break,
             }
         }
+        for _ in 0..ROUND {
+            match devices.as_mut().map(Link::receive) {
+                Some(Ok(Some((request, _)))) => storage.device_list_request(request),
+                Some(Err(_)) => devices = None,
+                _ => break,
+            }
+        }
         blocks.receive();
         for event in blocks.news.drain(..) {
             storage.disk(event);
@@ -116,6 +129,7 @@ fn main() {
         storage.look_around(&mut blocks, now());
         tell(&mut user, &mut storage);
         hand_on(&mut keys, &mut storage);
+        tell_devices(&mut devices, &mut storage);
         serve(&mut library, &mut storage, &mut blocks);
         for found in storage.take_found() {
             let _ = manager.send(&found);
@@ -124,7 +138,9 @@ fn main() {
         for note in storage.take_notes() {
             log!("{note}");
         }
-        sleep(&manager, &user, &library, &keys, &blocks, &storage);
+        sleep(
+            &manager, &user, &library, &keys, &devices, &blocks, &storage,
+        );
     }
 }
 
@@ -142,6 +158,18 @@ fn hand_on(keys: &mut Keys, storage: &mut Storage) {
     }
     for event in storage.take_key_events() {
         keys.take_if(|keys| keys.send(&event).is_err());
+    }
+}
+
+/// The list can be long, so no more leaves than the channel takes.
+fn tell_devices(devices: &mut Devices, storage: &mut Storage) {
+    devices.take_if(|devices| devices.flush().is_err());
+    while let Some(link) = devices.as_mut().filter(|link| !link.is_behind())
+        && let Some(event) = storage.next_device_list_event()
+    {
+        if link.send(&event).is_err() {
+            *devices = None;
+        }
     }
 }
 
@@ -173,12 +201,14 @@ fn sleep(
     user: &User,
     library: &Library,
     keys: &Keys,
+    devices: &Devices,
     blocks: &Blocks,
     storage: &Storage,
 ) {
     let mut handles = Vec::from([manager.handle()]);
     handles.extend(user.as_ref().map(Link::handle));
     handles.extend(keys.as_ref().map(Link::handle));
+    handles.extend(devices.as_ref().map(Link::handle));
     // Its requests wait in the channel until there is time for them.
     let listens = storage.takes_model_requests() && !is_behind(library);
     let library_handle = library.as_ref().filter(|_| listens).map(Link::handle);
@@ -193,6 +223,7 @@ fn sleep(
         || user.as_ref().is_some_and(Link::is_behind)
         || is_behind(library)
         || keys.as_ref().is_some_and(Link::is_behind)
+        || devices.as_ref().is_some_and(Link::is_behind)
     {
         limit = Some(limit.map_or(RETRY, |limit| limit.min(RETRY)));
     }

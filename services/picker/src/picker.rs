@@ -1,6 +1,14 @@
 //! Holds the conversation and hands each question to the best model there is.
 
-use crate::{http, lookup::Lookups, openai};
+mod views;
+
+use crate::{
+    http,
+    lookup::Lookups,
+    message::{Message, shorten},
+    openai,
+    question::{Attempt, question},
+};
 use alloc::{
     collections::VecDeque,
     format,
@@ -8,13 +16,12 @@ use alloc::{
     vec::Vec,
 };
 use core::{mem, net::SocketAddrV4, time::Duration};
-use evolos_actions::about;
 use evolos_protocol::{
     CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, MAX_CHOSEN, MAX_POST,
     MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, PostEvent, RemoteModel, Server,
     Speed, parts,
 };
-use evolos_views::{Choice, INSTRUCTIONS, Offers, offers::OPEN};
+use evolos_views::Offers;
 
 const LONGEST_QUESTION: usize = 64 << 10;
 /// Models sometimes repeat themselves without end.
@@ -24,11 +31,6 @@ pub const LONGEST_VIEW: usize = 16 << 10;
 /// Billions of parameters up to which a model chooses among ready-made views
 /// instead of building one.
 const SMALL: f32 = 14.0;
-/// Older messages are forgotten.
-const LONGEST_CONVERSATION: usize = 64 << 10;
-const MOST_MESSAGES: usize = 120;
-/// How much of the conversation goes to another computer with a question.
-const LONGEST_CONTEXT: usize = 24 << 10;
 /// The model on this PC reads slowly, so it gets less of what it missed.
 const LONGEST_RECAP: usize = 3000;
 const LONGEST_RECAP_MESSAGE: usize = 1000;
@@ -69,39 +71,6 @@ pub enum Output {
     Cloud(CloudRequest),
 }
 
-struct Message {
-    user: bool,
-    text: String,
-    end: End,
-    by: Option<RemoteModel>,
-    /// What models hear instead of the text, if that is the description of a
-    /// view.
-    summary: Option<String>,
-}
-
-impl Message {
-    fn summarize(&mut self) {
-        let Some(summary) = &mut self.summary else {
-            return;
-        };
-        if let Some(Choice { view, .. }) = Choice::read(&self.text) {
-            *summary = view.map_or(
-                "There is no ready-made view for this.".into(),
-                |id| match &*id {
-                    OPEN => "I changed the open view.".into(),
-                    _ => format!("I opened the ready-made view \"{id}\"."),
-                },
-            );
-        } else if let Ok(view) = evolos_views::check(&self.text) {
-            *summary = format!("I built the view \"{}\".", view.title);
-        }
-    }
-
-    fn for_models(&self) -> &str {
-        self.summary.as_deref().unwrap_or(&self.text)
-    }
-}
-
 /// The model on this PC.
 enum Local {
     Loading(u8),
@@ -137,25 +106,6 @@ impl Turn {
     }
 }
 
-/// The size of a model, if its name says it, as in "gemma3:4b".
-fn billions(name: &str) -> Option<f32> {
-    let name = name.to_ascii_lowercase();
-    let parts = name.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '.');
-    let sizes = parts.filter_map(|part| {
-        let size = part.strip_suffix('b')?;
-        size.strip_prefix('e').unwrap_or(size).parse::<f32>().ok()
-    });
-    sizes.reduce(f32::max)
-}
-
-/// How a model on another computer is asked for a view.
-struct Attempt {
-    /// Not every server can hold its models to a schema.
-    has_schema: bool,
-    /// The answer before and what was wrong with it.
-    refused: Option<(String, String)>,
-}
-
 struct Remote {
     model: RemoteModel,
     id: u32,
@@ -170,6 +120,17 @@ struct Remote {
     attempt: Option<Attempt>,
     /// The chat only gets it if it is valid.
     view: String,
+}
+
+/// The size of a model, if its name says it, as in "gemma3:4b".
+fn billions(name: &str) -> Option<f32> {
+    let name = name.to_ascii_lowercase();
+    let parts = name.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '.');
+    let sizes = parts.filter_map(|part| {
+        let size = part.strip_suffix('b')?;
+        size.strip_prefix('e').unwrap_or(size).parse::<f32>().ok()
+    });
+    sizes.reduce(f32::max)
 }
 
 pub struct Picker {
@@ -1027,54 +988,6 @@ impl Picker {
         }
     }
 
-    /// A model that made a mistake gets one chance to correct it.
-    fn finish_view(&mut self, is_cut: bool) {
-        let Some(turn) = &self.turn else {
-            return;
-        };
-        let Some(remote) = &turn.remote else {
-            return;
-        };
-        let view = remote.view.clone();
-        let result = match turn.offers_for(&remote.model.name, false) {
-            Some(offers) => offers.check(&view),
-            None => evolos_views::check(&view).map(|_| ()),
-        };
-        let Err(refused) = result else {
-            self.write(&view);
-            return self.finish_remote(End::Finished);
-        };
-        match &remote.attempt {
-            Some(Attempt {
-                has_schema,
-                refused: None,
-            }) if !is_cut => {
-                let attempt = Attempt {
-                    has_schema: *has_schema,
-                    refused: Some((view, refused.model)),
-                };
-                self.ask_again(attempt);
-            }
-            _ => self.pass_on(),
-        }
-    }
-
-    fn ask_again(&mut self, attempt: Attempt) {
-        if let Some(Remote { id, model, .. }) = self.remote() {
-            let (id, model) = (*id, model.clone());
-            self.disconnect(id, model.server);
-            self.ask_remote(model, Some(attempt));
-        }
-    }
-
-    /// The next model answers, although nothing is wrong with the connection.
-    fn pass_on(&mut self) {
-        if let Some(Remote { id, model, .. }) = self.remote() {
-            self.disconnect(*id, model.server);
-            self.ask_next();
-        }
-    }
-
     /// Returns whether everything fitted into the answer.
     fn write(&mut self, text: &str) -> bool {
         let Some(answer) = self.messages.last_mut() else {
@@ -1139,70 +1052,4 @@ impl Picker {
             self.ask_next();
         }
     }
-}
-
-/// Forgets the oldest questions with their answers and returns how many
-/// messages that were.
-fn shorten(messages: &mut Vec<Message>) -> usize {
-    let mut length: usize = messages.iter().map(|message| message.text.len()).sum();
-    let mut forgotten = 0;
-    while messages.len() - forgotten > 2
-        && (messages.len() - forgotten > MOST_MESSAGES || length > LONGEST_CONVERSATION)
-    {
-        for message in &messages[forgotten..forgotten + 2] {
-            length -= message.text.len();
-        }
-        forgotten += 2;
-    }
-    messages.drain(..forgotten);
-    forgotten
-}
-
-/// The question with as much of the conversation as fits.
-fn question(
-    model: &str,
-    facts: &str,
-    messages: &[Message],
-    view: Option<&Attempt>,
-    offers: Option<&Offers>,
-) -> String {
-    let (before, now) = messages.split_at(messages.len() - 2);
-    let question = format!("{facts}{}", now[0].text);
-    let mut said = Vec::from([("user", question.as_str())]);
-    let mut room = LONGEST_CONTEXT;
-    for pair in before.rchunks_exact(2) {
-        let [question, answer] = pair else {
-            break;
-        };
-        let answer = answer.for_models();
-        let length = question.text.len() + answer.len();
-        if length > room {
-            break;
-        }
-        // Some models insist on turns.
-        if !question.text.is_empty() && !answer.is_empty() {
-            room -= length;
-            said.push(("assistant", answer));
-            said.push(("user", &question.text));
-        }
-    }
-    let Some(view) = view else {
-        let about = about();
-        said.push(("system", &about));
-        said.reverse();
-        return openai::question(model, &said, None);
-    };
-    let choose = offers.map(Offers::question);
-    said.push(("system", choose.as_deref().unwrap_or(INSTRUCTIONS)));
-    said.reverse();
-    let correction;
-    if let Some((answer, refused)) = &view.refused {
-        correction =
-            format!("This is wrong: {refused}\nCorrect it and write the whole JSON again.");
-        said.push(("assistant", answer));
-        said.push(("user", &correction));
-    }
-    let schema = || offers.map_or_else(evolos_views::schema, Offers::schema);
-    let schema = view.has_schema.then(schema);
-    openai::question(model, &said, schema.as_deref())
 }

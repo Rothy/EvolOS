@@ -5,6 +5,8 @@
 
 extern crate alloc;
 
+mod programs;
+
 use alloc::{boxed::Box, format, sync::Arc, vec, vec::Vec};
 use core::{
     arch::asm,
@@ -133,12 +135,13 @@ fn check_all(info: &Handle) {
     let spawner = Handle::given(first::SPAWNER);
     let power = Handle::given(first::POWER);
     let info = evolos_cell::text(info).unwrap();
-    let position = info
-        .lines()
-        .filter_map(|line| line.strip_prefix("module "))
-        .position(|name| name == "MANAGER.ELF")
-        .unwrap();
-    let image = Handle::given(first::MODULES + position as u32);
+    let module = |file| {
+        let mut names = info.lines().filter_map(|line| line.strip_prefix("module "));
+        let position = names.position(|name| name == file).unwrap();
+        Handle::given(first::MODULES + position as u32)
+    };
+    let image = module("MANAGER.ELF");
+    let interpreter = module("DRIVER.ELF");
 
     let mut failed = 0;
     for (index, attempt) in ATTEMPTS.iter().enumerate() {
@@ -150,10 +153,22 @@ fn check_all(info: &Handle) {
             log!("FAILED {}: {result:?}", attempt.name);
         }
     }
+    let echoes = || {
+        let echo = &ATTEMPTS[0];
+        check(&spawner, &image, 0, echo) == Ok(Some(echo.expected))
+    };
+    for program in programs::ALL {
+        let result = programs::check(&spawner, &interpreter, program, echoes);
+        if result == Ok(Some(program.expected)) {
+            log!("ok {}", program.name);
+        } else {
+            failed += 1;
+            log!("FAILED {}: {result:?}", program.name);
+        }
+    }
     // Everything the cells used must have come back.
     for _ in 0..200 {
-        let echo = &ATTEMPTS[0];
-        if check(&spawner, &image, 0, echo) != Ok(Some(echo.expected)) {
+        if !echoes() {
             failed += 1;
             log!("FAILED repeated start");
             break;
@@ -167,20 +182,26 @@ fn check_all(info: &Handle) {
     let _ = power.power(PowerAction::Shutdown);
 }
 
+/// Returns the cell and the channel to it.
+fn start(spawner: &Handle, image: &Handle, name: &str) -> Result<(Handle, Handle), Error> {
+    let (own, other) = Handle::channel()?;
+    let cell = spawner.spawn(Spawn {
+        name,
+        image,
+        priority: Priority::Interactive,
+        memory_limit: LIMIT,
+        handles: vec![other],
+    })?;
+    Ok((cell, own))
+}
+
 fn check(
     spawner: &Handle,
     image: &Handle,
     index: u8,
     attempt: &Attempt,
 ) -> Result<Option<ExitReason>, Error> {
-    let (own, other) = Handle::channel()?;
-    let cell = spawner.spawn(Spawn {
-        name: attempt.name,
-        image,
-        priority: Priority::Interactive,
-        memory_limit: LIMIT,
-        handles: vec![other],
-    })?;
+    let (cell, own) = start(spawner, image, attempt.name)?;
     own.send(&[index], None)?;
     if index == 0 {
         wait(&[&own], Some(Duration::from_secs(5)))?;

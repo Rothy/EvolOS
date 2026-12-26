@@ -169,6 +169,8 @@ pub struct Known<'a> {
 pub struct Devices {
     pub(crate) all: Vec<Device>,
     pub(crate) plugged: Vec<Plugged>,
+    /// Which device a port became by pairing, as long as it stays plugged in.
+    pub(crate) paired: Vec<(u32, PublicKey)>,
     /// The device whose page is open.
     pub(crate) selected: Option<PublicKey>,
     pub(crate) search: Editor,
@@ -215,6 +217,7 @@ impl Default for Devices {
         Devices {
             all: Vec::new(),
             plugged: Vec::new(),
+            paired: Vec::new(),
             selected: None,
             search: Editor::new(MAX_SEARCH),
             shows: Show::All,
@@ -261,6 +264,7 @@ impl Devices {
     pub fn lost(&mut self) {
         self.all.clear();
         self.plugged.clear();
+        self.paired.clear();
         self.waiting.clear();
         self.say_after = None;
         self.draft.saving = None;

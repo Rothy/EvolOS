@@ -534,6 +534,12 @@ fn a_device_at_usb_is_paired_and_opened() {
     assert_eq!((view.question, view.selected), (None, Some(KEY)));
     assert_eq!(view.draft.password.text(), "");
     assert_eq!(view.take_effects(), []);
+
+    view.act(Action::Back);
+    let seen = actions(&mut view, SIZE);
+    assert!(seen.contains(&Action::Open(KEY)) && !seen.contains(&Action::AskPair(3)));
+    view.event(DevicesEvent::Removed(KEY));
+    assert!(actions(&mut view, SIZE).contains(&Action::AskPair(3)));
 }
 
 #[test]

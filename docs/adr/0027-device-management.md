@@ -12,7 +12,7 @@ Two things shape it:
 - **There can be hundreds of devices.** Finding one is the main task, not controlling a home. Rules, rooms and scenes are not part of it.
 - **Every EvolOS can be managed, small or large.** A microcontroller and a computer are in the same list, with the same page, rights and rules. The type is only something to filter by.
 
-The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs), the view in [`views/devices`](../../views/devices/src/lib.rs). EvolOS reaches a device with EvolOS Embedded over the network, and the boot test does so with a fake one. EvolOS itself cannot pair yet: [`tools/pair.py`](../testing.md#manage-a-device) on a PC does it. A computer with EvolOS cannot be paired yet and accepts no connections.
+The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs), the view in [`views/devices`](../../views/devices/src/lib.rs). EvolOS reaches a device with EvolOS Embedded over the network, and the boot test does so with a fake one. EvolOS pairs a device [over USB](0030-pairing.md#how-evolos-does-it). A computer with EvolOS cannot be paired yet and accepts no connections.
 
 ## Decision
 
@@ -169,7 +169,7 @@ So the small model decides only between a few finished choices, and without a de
 
 ### The view
 
-`views/devices` runs in the cell of the chat, like Setup. It opens by an order. Before there is a device, "show devices" still means the parts of this PC. A way from Setup follows together with pairing. It has two parts: a list to find a device, and a page for each device.
+`views/devices` runs in the cell of the chat, like Setup. It opens by an order. Before a device is paired or plugged in, "show devices" still means the parts of this PC. A way from Setup is still missing. It has two parts: a list to find a device, and a page for each device.
 
 ```text
   Devices
@@ -250,7 +250,7 @@ Steps 4 to 7 each need a decision of their own for the details.
 
 Steps 1 to 3 are built. EvolOS in QEMU has used a real ESP32-C3 over Wi-Fi. EvolOS on a real PC has not yet.
 
-Until EvolOS can speak USB serial, `tools/pair.py` on a PC carries the keys, as [ADR 0030](0030-pairing.md) describes. It writes the device into the list on the stick, and EvolOS into the owners of the device.
+Pairing over USB is built too, see [ADR 0030](0030-pairing.md#how-evolos-does-it). Installing the firmware from EvolOS is not.
 
 ## Alternatives
 

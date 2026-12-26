@@ -31,6 +31,8 @@ The [tool for the PC](../../embedded/cable) uses the same recognition, so it can
 
 **Nothing gets lost and nothing piles up.** The driver reports each finished write. If the reader is slow, it stops receiving.
 
+**The page of the devices shows it.** What is plugged in stands above the list, with one button for what makes sense next: **Find out** for an unknown port, **Pair** for a device with EvolOS Embedded. [Pairing](0030-pairing.md#how-evolos-does-it) uses the same port, so a look and pairing never happen on it at the same time.
+
 ## Alternatives
 
 - **A list of boards by their USB numbers.** Boards with the same USB chip look the same, so it would often be wrong.
@@ -58,6 +60,5 @@ Both boards got their old memory back and ran as before.
 
 ## Open
 
-- The page that shows what was found and asks the person.
 - Saving, installing and going back from EvolOS. The tool on a PC can do it. EvolOS still needs a place on the stick for saved memories and the firmware for each chip.
 - Chips from other makers, such as the RP2040.

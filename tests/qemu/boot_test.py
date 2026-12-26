@@ -903,6 +903,39 @@ def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
     person.shut_down()
 
 
+def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """Only the port is known at first. After pairing, the cable carries nothing more."""
+    log = guest.expect("waits for a person", BOOT_TIMEOUT)
+    person.finish_setup()
+    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT)
+    before = person.look()
+    person.ask("show devices")
+    person.wait("the devices", lambda now: now != before)
+    person.look()
+    person.press("tab")
+    person.press("ret")  # Find out
+    guest.expect(": EvolOS Embedded", REPLY_TIMEOUT, log)
+    person.look()
+    person.press("tab")
+    person.press("ret")  # Pair
+    person.look()
+    person.type("balcony")
+    person.press("tab")
+    person.type("home")
+    person.press("tab")
+    person.type("a long password")
+    assert network.device.visits == 0
+    person.press("ret")
+    guest.expect("[devices] paired a device", REPLY_TIMEOUT, log)
+    person.wait("a visit over the network", lambda _: network.device.visits > 0)
+    person.look()
+    person.guest.key("esc")
+    person.look()
+    person.guest.key("esc")
+    person.look()
+    person.shut_down()
+
+
 def connect_fan(person: Person, device: FakeDevice) -> None:
     """Changes the setup of the device on its page."""
     person.press("tab")
@@ -978,6 +1011,12 @@ SCENES = [
         use_device,
         None,
         lambda: FakeNetwork(device=FakeDevice()),
+    ),
+    (
+        "pairs a device over USB, and then uses it over the network",
+        pair_over_usb,
+        None,
+        lambda: FakeNetwork(device=FakeDevice(has_cable=True)),
     ),
     (
         "starts with the model a person chose, or says why it cannot",

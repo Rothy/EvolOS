@@ -26,7 +26,7 @@ The tools find QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other l
 3. **Sharing test:** `shared_test.py` gives [`shared.py`](../tools/shared.py) views as EvolOS shares them, and as strangers might write them. Only what has the right form may become an entry of the catalog, and EvolOS has to draw it.
 4. **Stick test:** `files_test.py` checks what `run.py --keep` keeps, lets `storage` write models into a picture of a stick, cuts the power 40 times and checks with a reader of its own that no other file changed and no room is lost.
 5. **Isolation test** in QEMU: `probe_test.py` starts a cell that tries to break out in many ways, with one and with four cores. Only this cell may be harmed.
-6. **Boot test** in QEMU: `boot_test.py` uses EvolOS like a person, with a keyboard, a mouse and a look at the picture on the screen. It chats, crashes cells while they work and switches off. It also uses a view that the model builds, leaves it and finds it again as it was, and opens a ready-made one that the model fills in. It pairs with a [device](../tests/qemu/fake_device.py) that runs the code of a real one, and switches it only after a person agrees, and connects something new to one of its pins on its page. For the network, it plays a [router](../tests/qemu/fake_network.py) that sometimes assigns no address, loses the internet or sends broken frames, a [false GitHub](../tests/qemu/fake_github.py) whose certificate EvolOS has to refuse, [time servers](../tests/qemu/fake_time.py) that do not all tell the truth, and a [computer with a stronger model](../tests/qemu/fake_models.py) that breaks off or disappears. It opens a file of keys, and a false Mistral must get neither the key nor the question. For the settings, it cuts the power, damages the newest copy and pulls out the stick. It starts with a chosen model, and with the included one if the chosen one is missing, too large or damaged. One PC starts with a clock that is years behind, and one with a processor without random numbers, where EvolOS must not open an encrypted connection. It also reads the list of the hardware from the stick. With two [NVMe disks](../tests/qemu/fake_disks.py), it checks that EvolOS describes them and that not one byte on them changes. No test reaches your real network.
+6. **Boot test** in QEMU: `boot_test.py` uses EvolOS like a person, with a keyboard, a mouse and a look at the picture on the screen. It chats, crashes cells while they work and switches off. It also uses a view that the model builds, leaves it and finds it again as it was, and opens a ready-made one that the model fills in. It pairs with a [device](../tests/qemu/fake_device.py) that runs the code of a real one, and switches it only after a person agrees, and connects something new to one of its pins on its page. It plugs in a second one over USB, pairs it and reaches it over the network. For the network, it plays a [router](../tests/qemu/fake_network.py) that sometimes assigns no address, loses the internet or sends broken frames, a [false GitHub](../tests/qemu/fake_github.py) whose certificate EvolOS has to refuse, [time servers](../tests/qemu/fake_time.py) that do not all tell the truth, and a [computer with a stronger model](../tests/qemu/fake_models.py) that breaks off or disappears. It opens a file of keys, and a false Mistral must get neither the key nor the question. For the settings, it cuts the power, damages the newest copy and pulls out the stick. It starts with a chosen model, and with the included one if the chosen one is missing, too large or damaged. One PC starts with a clock that is years behind, and one with a processor without random numbers, where EvolOS must not open an encrypted connection. It also reads the list of the hardware from the stick. With two [NVMe disks](../tests/qemu/fake_disks.py), it checks that EvolOS describes them and that not one byte on them changes. No test reaches your real network.
 
 The boot test builds a tiny model whose answers are known in advance. If it fails, the last picture is in `target/boot-test-failed.png`. Sometimes the firmware of QEMU cannot read the stick on a busy PC, before EvolOS runs. The test then says so and starts the PC again, at most twice.
 
@@ -40,7 +40,21 @@ Each start begins with a new stick. With `python tools/run.py --keep`, settings 
 
 ### Manage a device
 
-EvolOS manages a microcontroller with [EvolOS Embedded](../embedded/README.md) that is in your home network. It cannot pair by itself yet, so a tool does it over a USB cable:
+EvolOS manages a microcontroller with [EvolOS Embedded](../embedded/README.md) that is in your home network. On a real PC:
+
+1. Install the firmware from a development PC, see [EvolOS Embedded](../embedded/README.md#try-it). EvolOS cannot install it yet.
+2. Start EvolOS, connect the PC to the home network by cable and plug in the device over USB.
+3. Write `show devices`. The device stands under **Connected by USB**. If EvolOS does not know what it is, select **Find out**.
+4. Select **Pair**. Enter a name, and the name and password of your Wi-Fi. Leave the Wi-Fi empty if the device already knows it.
+5. The page of the device opens. Unplug it if you like: EvolOS reaches it over the network, and any USB charger can power it.
+6. Select **Use these functions**, and allow Observe and Control.
+7. Write an order with the name of a function, such as `turn on the garden light`. EvolOS shows the state that the device has measured.
+
+The page of the device shows its parts and values, and **Change the setup** connects something new. To end it, remove the device in EvolOS, and EvolOS on the device with `cable owners remove`.
+
+### Pair with a PC
+
+EvolOS in QEMU does not see your USB ports. For it, a tool pairs over the cable:
 
 1. Install the firmware and connect the device to your Wi-Fi, see [EvolOS Embedded](../embedded/README.md#try-it).
 2. Start EvolOS once with `python tools/run.py --keep` and turn it off with `shut down`. Now it has a key.
@@ -51,12 +65,9 @@ EvolOS manages a microcontroller with [EvolOS Embedded](../embedded/README.md) t
    ```
 
    For EvolOS on a real stick, add `--stick F:\`. Turn EvolOS off before, because it does not notice the change.
-4. Start EvolOS again with `--keep` and write `show devices`. Open the device, select **Use these functions**, and allow Observe and Control.
-5. Write an order with the name of a function, such as `turn on the garden light`. EvolOS shows the state that the device has measured.
+4. Start EvolOS again with `--keep` and write `show devices`.
 
-The page of the device shows its parts and values. **Change the setup** there needs a device that allows it. One that was paired with an older `pair.py` does not, so pair it once more with the same name.
-
-To end it, remove the device in EvolOS, and EvolOS on the device with `cable owners remove`.
+**Change the setup** needs a device that allows it. One that was paired with an older `pair.py` does not, so pair it once more with the same name.
 
 To see the window without starting EvolOS, for example while working on its look, use [`preview.rs`](../views/chat/examples/preview.rs) for the chat and views that a model builds, [`look.rs`](../views/catalog/examples/look.rs) for views of the catalog, and [`gallery.rs`](../elements/examples/gallery.rs) for all elements.
 

@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use embedded_hal::i2c::{ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation};
 use evolos_device::{
     Function, Functions, PART, PublicKey, Pull, Reply, Request, Start, VERSION,
-    frame::{self, Frame, MAX_PACKED},
+    frame::{self, Frame, MAX_FRAME, MAX_PACKED, Receiver},
 };
 use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, Rule, SLOTS, Wires};
 use evolos_secure::{Connection, EXTRA, FIRST, accept};
@@ -174,6 +174,7 @@ pub struct Place {
 pub struct FakeDevice {
     pub node: Node<FakeBoard>,
     pub board: FakeBoard,
+    cable: Receiver,
     /// Of which requests the answers get lost.
     pub is_silent: fn(&Request) -> bool,
 }
@@ -186,6 +187,7 @@ impl FakeDevice {
         let mut device = FakeDevice {
             node,
             board,
+            cable: Receiver::new(),
             is_silent: |_| false,
         };
         let functions = Functions::from_slice(functions).expect("few functions");
@@ -207,6 +209,22 @@ impl FakeDevice {
         let reply = self.node.answer(Asker::Cable, &frame);
         assert!(!matches!(reply, Reply::Refused(_)), "{reply:?}");
         reply
+    }
+
+    /// Does the same as the firmware with bytes from the cable. Returns what to
+    /// send.
+    pub fn arrived_by_cable(&mut self, data: &[u8]) -> Vec<u8> {
+        let mut answers = Vec::new();
+        for byte in data {
+            if let Some(request) = self.cable.push::<Request>(*byte) {
+                let reply = self.node.answer(Asker::Cable, &request);
+                let mut buffer = [0; MAX_FRAME];
+                answers.extend_from_slice(
+                    frame::write(request.number, &reply, &mut buffer).expect("a short answer"),
+                );
+            }
+        }
+        answers
     }
 
     /// Does the same as the firmware with bytes from the network. Returns what

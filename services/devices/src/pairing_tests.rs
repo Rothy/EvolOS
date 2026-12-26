@@ -4,9 +4,7 @@ use std::{net::IpAddr, time::Duration};
 
 use evolos_device::{
     Access, Addresses, Name, NetworkProblem, Password, PublicKey, Reply, Request, Rights,
-    frame::{self, MAX_FRAME, Receiver},
 };
-use evolos_embedded::Asker;
 use evolos_fake_device::{FakeDevice, random};
 use evolos_protocol::{MAX_SERIAL, PairingProblem, PairingStep, SerialEvent, SerialRequest};
 
@@ -21,7 +19,6 @@ const PORT: u32 = 3;
 /// The device on a cable, with a Wi-Fi that has one password.
 struct Cable {
     device: FakeDevice,
-    receiver: Receiver,
     password: &'static str,
     /// So many bytes of its answers get lost.
     lost: usize,
@@ -32,7 +29,6 @@ impl Cable {
     fn new() -> Cable {
         Cable {
             device: FakeDevice::new(&[output("light", 8)]),
-            receiver: Receiver::new(),
             password: "a long password",
             lost: 0,
             is_mute: false,
@@ -46,14 +42,7 @@ impl Cable {
             SerialRequest::Write { bytes, .. } => {
                 assert!(bytes.len() <= MAX_SERIAL);
                 let mut answers = b"boot: noise\0".to_vec();
-                for byte in bytes {
-                    if let Some(request) = self.receiver.push::<Request>(*byte) {
-                        let reply = self.device.node.answer(Asker::Cable, &request);
-                        let mut buffer = [0; MAX_FRAME];
-                        let frame = frame::write(request.number, &reply, &mut buffer).unwrap();
-                        answers.extend_from_slice(frame);
-                    }
-                }
+                answers.extend(self.device.arrived_by_cable(bytes));
                 let lost = self.lost.min(answers.len());
                 self.lost -= lost;
                 if self.is_mute {

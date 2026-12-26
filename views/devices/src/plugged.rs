@@ -22,7 +22,7 @@ use evolos_protocol::{
 use crate::{
     Action, Devices, Field,
     setup::{Draft, access, is_name},
-    state::Question,
+    state::{Device, Question},
     words::{explain, network, plain},
 };
 
@@ -42,6 +42,7 @@ impl Devices {
 
     pub(crate) fn unplug(&mut self, port: u32) {
         self.plugged.retain(|one| one.port != port);
+        self.paired.retain(|&(one, _)| one != port);
         // While it is being paired, the service tells how that ended.
         if self.question == Some(Question::Pair(port)) && self.draft.saving.is_none() {
             self.close_dialog();
@@ -102,6 +103,10 @@ impl Devices {
             DevicesEvent::Pairing { step, .. } => self.draft.step = step_text(step),
             DevicesEvent::Paired { device, .. } => {
                 self.draft.saving = None;
+                if let Some(Question::Pair(port)) = self.question {
+                    self.paired.retain(|&(one, _)| one != port);
+                    self.paired.push((port, device));
+                }
                 self.close_dialog();
                 // Now a person decides what EvolOS may do there.
                 self.act(Action::Open(device));
@@ -170,20 +175,37 @@ impl Devices {
         }
         flow.add(|at| scene.heading(at, 3, "Connected by USB"));
         for one in &self.plugged {
-            flow.near(|at| draw_one(scene, at, one));
+            let device = self.paired_at(one.port);
+            flow.near(|at| draw_one(scene, at, one, device));
         }
         flow.height()
     }
+
+    /// The device at this port, unless a person removed it from the list.
+    fn paired_at(&self, port: u32) -> Option<&Device> {
+        let (_, key) = self.paired.iter().find(|&&(one, _)| one == port)?;
+        self.all.iter().find(|device| device.info.key == *key)
+    }
 }
 
-fn draw_one(scene: &mut Scene, at: At, one: &Plugged) -> i32 {
+fn draw_one(scene: &mut Scene, at: At, one: &Plugged, device: Option<&Device>) -> i32 {
     const PADDING: i32 = 12;
-    let (title, text) = describe(one);
+    let (title, text) = match device {
+        Some(device) => (
+            plain(&device.info.name),
+            "Paired. You can unplug it and use it over your network.".into(),
+        ),
+        None => describe(one),
+    };
     let look = |label| Button::new(Some(Action::Look(one.port)), label, Look::Outlined);
     let button = match &one.state {
         PluggedState::Waiting => Some(look("Find out")),
         PluggedState::Silent | PluggedState::Failed | PluggedState::Board(_) => {
             Some(look("Look again"))
+        }
+        PluggedState::Embedded { .. } if let Some(device) = device => {
+            let open = Some(Action::Open(device.info.key));
+            Some(Button::new(open, "Open", Look::Outlined))
         }
         PluggedState::Embedded { .. } => {
             let pair = Some(Action::AskPair(one.port));

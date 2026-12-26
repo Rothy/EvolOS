@@ -2,13 +2,13 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-26
-- **Changes:** [ADR 0006](0006-parts-from-the-community.md), [ADR 0020](0020-views-by-the-model.md), [ADR 0024](0024-sharing.md)
+- **Changes:** [ADR 0006](0006-abilities-elements-views.md), [ADR 0020](0020-views-by-the-model.md), [ADR 0024](0024-sharing.md)
 
 ## Context
 
 [ADR 0020](0020-views-by-the-model.md) lets a model describe a view as one JSON object made of fixed elements. That format was made for the small model on this PC, and it keeps such a model from mistakes. A strong model got the same format, and with it the same limits. A user asked Mistral for Solitaire and got a list of texts: the format knows no cards, no piles, no free placement, no dragging and no functions.
 
-The parts from [ADR 0006](0006-parts-from-the-community.md) were also missing. A view was one object. Its look, its logic and what it uses from outside could not be told apart, and sharing showed one long JSON.
+The parts from [ADR 0006](0006-abilities-elements-views.md) were also missing. A view was one object. Its look, its logic and what it uses from outside could not be told apart, and sharing showed one long JSON.
 
 We asked Mistral Flash for the same wishes in a format of separate parts. It built a board for tasks and a complete Solitaire with piles, dragging, undo and hints, each in the first answer.
 

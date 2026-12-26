@@ -4,4 +4,4 @@
 >
 > Covers: make_tool
 
-Write what you need and start with "I need", such as `I need a timer for 10 minutes`. EvolOS fills in a ready-made tool, or the AI builds a new one. **Build a view** at the text field does the same for any text. Select **Open** to use the tool. To change it, select **Change** at the top and write what should be different. Tools can calculate, list, count and time things. They cannot reach the internet or files, and are gone after switching off. **Share** gives a new one to everybody.
+Write what you need and start with "I need", such as `I need a timer for 10 minutes`. EvolOS fills in a ready-made tool or builds a new one. **Build a view** at the text field does the same. Select **Open** to use the tool, and **Change** at the top to change it. Tools can calculate, list, count and time things. A strong model on another computer also builds games and boards. They cannot reach the internet or files, and are gone after switching off. **Share** gives a new one to everybody.

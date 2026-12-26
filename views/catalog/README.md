@@ -75,4 +75,4 @@ A deleted file stays on every PC whose EvolOS brought it along. To take a view a
 - It is useful to many people. A view that only differs in its values from another one is better a value of that one.
 - No names, brands or data of real people.
 
-A view reaches nothing but its own values and the abilities it names, today the time and chance. Its processes run in an interpreter with limits, never as a program of the PC. It can still be wrong, and that is why people check it.
+A view reaches nothing but its own values and the abilities it names, today only the time. Its processes run in an interpreter with limits, never as a program of the PC. It can still be wrong, and that is why people check it.

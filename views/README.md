@@ -9,11 +9,14 @@ A view is what you see for a task. It arranges [elements](../elements/README.md)
 | Colors, font sizes and shared measures | [`elements/src/style.rs`](../elements/src/style.rs) |
 | How an element looks everywhere, or a new one | [`elements`](../elements/README.md) |
 | What the chat shows and where | [`chat/src/view.rs`](chat/src/view.rs) |
-| What the chat does | [`chat/src/app.rs`](chat/src/app.rs) |
+| What the chat knows, and what other cells tell it | [`chat/src/app.rs`](chat/src/app.rs) |
+| How user and model talk | [`chat/src/app/conversation.rs`](chat/src/app/conversation.rs) |
+| What buttons and orders do | [`chat/src/app/actions.rs`](chat/src/app/actions.rs), for Setup [`setup/src/state/actions.rs`](setup/src/state/actions.rs) |
+| What mouse and keyboard do | [`chat/src/app/input.rs`](chat/src/app/input.rs), for Setup [`setup/src/state/input.rs`](setup/src/state/input.rs) |
 | How the chat builds, opens and changes views | [`chat/src/made.rs`](chat/src/made.rs) |
 | Which ready-made views there are, or a new one | [`catalog`](catalog/README.md) |
 | What a section of Setup shows | [`setup/src/sections.rs`](setup/src/sections.rs) |
-| What Setup does | [`setup/src/state.rs`](setup/src/state.rs) |
+| What Setup knows, and what other cells tell it | [`setup/src/state.rs`](setup/src/state.rs) |
 
 You can look at the result [without starting EvolOS](../docs/testing.md#use-it-by-hand).
 

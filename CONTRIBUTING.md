@@ -24,6 +24,15 @@ Every part has its own folder, so many people can work at the same time.
 
 `drivers`, `abilities`, `elements` and `views` have a short guide inside.
 
+### Files
+
+1. A file has one task and is named after it in one plain word: `conversation.rs`, not `utils.rs` or `helpers.rs`. Its first line says what it does.
+2. What is drawn is in `view.rs`, apart from what the program knows and does.
+3. Split a file when it gets a second task, and check for one when its code without tests grows beyond 800 lines. Split by task, not by length.
+4. The parts of `app.rs` are in the folder `app`, such as `app/input.rs`. There is no `mod.rs`.
+5. Tests are at the end of the file they test, or in `app/tests.rs` if they are longer than the code or if other parts use them too.
+6. A split is a commit of its own and changes nothing else.
+
 ## Code
 
 1. For larger changes, open an issue first so that nobody builds the same thing twice.

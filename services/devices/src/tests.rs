@@ -1,13 +1,14 @@
 //! The service against the same code that runs on a real device, on a board
 //! that exists only in memory.
 
-use std::{cell::RefCell, collections::BTreeMap, net::SocketAddr, rc::Rc, time::Duration};
+use std::{net::SocketAddr, time::Duration};
 
 use evolos_device::{
-    Function, Functions, Kind, Owner, PART, PublicKey, Pull, Refusal, Reply, Request, Right,
-    Rights, Start, VERSION, frame::Frame,
+    Function, Functions, Kind, Owner, PublicKey, Pull, Refusal, Reply, Request, Right, Rights,
+    VERSION, frame::Frame,
 };
-use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, Rule, SLOTS};
+use evolos_embedded::{Asker, Node};
+use evolos_fake_device::FakeBoard;
 use evolos_protocol::{
     DeviceInfo, DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS, Harm,
     MAX_DEVICES, MAX_SAID, MAX_TAGS, Said, Tag, read_tags, tags_text,
@@ -22,86 +23,6 @@ const ALL: Rights = Rights::ALL;
 /// The key of this EvolOS.
 const ME: PublicKey = PublicKey([42; 32]);
 
-struct World {
-    slots: [Vec<u8>; SLOTS],
-    pins: BTreeMap<u8, bool>,
-    /// A cable that holds a pin at a level, whatever the chip does.
-    forced: BTreeMap<u8, bool>,
-}
-
-#[derive(Clone)]
-struct FakeBoard(Rc<RefCell<World>>);
-
-impl Board for FakeBoard {
-    fn rule(&self, _: u8) -> Rule {
-        Rule::Free
-    }
-
-    fn output(&mut self, pin: u8, high: bool) {
-        self.0.borrow_mut().pins.insert(pin, high);
-    }
-
-    fn input(&mut self, pin: u8, pull: Pull) {
-        self.0.borrow_mut().pins.insert(pin, pull == Pull::Up);
-    }
-
-    fn release(&mut self, pin: u8) {
-        self.0.borrow_mut().pins.remove(&pin);
-    }
-
-    fn is_high(&self, pin: u8) -> bool {
-        let world = self.0.borrow();
-        let level = world.forced.get(&pin).or(world.pins.get(&pin));
-        level.copied().unwrap_or_default()
-    }
-
-    fn facts(&self) -> Facts {
-        Facts {
-            chip: "Fake",
-            firmware: "0.1.0",
-            id: [1; 6],
-            uptime_seconds: 1,
-            free_memory: 1000,
-            start: Start::Power,
-        }
-    }
-
-    fn load(&mut self, slot: usize, data: &mut [u8; MAX_KEPT]) -> bool {
-        data.copy_from_slice(&self.0.borrow().slots[slot]);
-        true
-    }
-
-    fn save(&mut self, slot: usize, data: &[u8; MAX_KEPT]) -> bool {
-        self.0.borrow_mut().slots[slot] = data.to_vec();
-        true
-    }
-
-    /// This board takes no updates.
-    fn running(&mut self) -> Option<usize> {
-        None
-    }
-
-    fn load_choice(&mut self, _: usize) -> Option<Entry> {
-        None
-    }
-
-    fn save_choice(&mut self, _: usize, _: &Entry) -> bool {
-        false
-    }
-
-    fn room(&mut self) -> u32 {
-        0
-    }
-
-    fn write_firmware(&mut self, _: u32, _: &[u8]) -> bool {
-        false
-    }
-
-    fn read_firmware(&mut self, _: u32, _: &mut [u8; PART]) -> bool {
-        false
-    }
-}
-
 /// EvolOS on one side, a device on the other, and a connection in memory.
 struct Home {
     devices: Devices,
@@ -115,11 +36,11 @@ struct Home {
     is_silent: bool,
 }
 
-fn address(text: &str) -> SocketAddr {
+pub(crate) fn address(text: &str) -> SocketAddr {
     text.parse().unwrap()
 }
 
-fn output(name: &str, pin: u8) -> Function {
+pub(crate) fn output(name: &str, pin: u8) -> Function {
     Function {
         name: name.try_into().unwrap(),
         pin,
@@ -150,11 +71,7 @@ fn said(harm: Harm) -> Said {
 
 impl Home {
     fn new() -> Home {
-        let board = FakeBoard(Rc::new(RefCell::new(World {
-            slots: [(); SLOTS].map(|()| vec![0xFF; MAX_KEPT]),
-            pins: BTreeMap::new(),
-            forced: BTreeMap::new(),
-        })));
+        let board = FakeBoard::default();
         let mut devices = Devices::default();
         devices.add(KEY, "Workshop", &[]).unwrap();
         let mut home = Home {
@@ -297,7 +214,7 @@ impl Home {
     }
 
     fn pin(&self, pin: u8) -> Option<bool> {
-        self.board.0.borrow().pins.get(&pin).copied()
+        self.board.pin(pin)
     }
 
     /// What the list shows now, as a chat that just started gets it.
@@ -436,7 +353,7 @@ fn only_what_is_harmless_works_without_a_yes() {
 #[test]
 fn the_measured_state_counts_and_not_the_wish() {
     let mut home = Home::ready();
-    home.board.0.borrow_mut().forced.insert(LIGHT_PIN, false);
+    home.board.force(LIGHT_PIN, false);
     let state = home.switch(true, false);
     assert_eq!(state, Some(DevicesEvent::State { id: 2, on: false }));
 }

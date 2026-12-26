@@ -251,7 +251,7 @@ impl Devices {
         // Of a device that is away, a person wants to know since when.
         let is_away = device.changed.is_none() && !info.is_connected;
         let state = match info.last_contact {
-            Some(_) if is_away => {
+            Some(_) if is_away && !info.is_refused => {
                 let ago = since(info.last_contact, self.now).to_lowercase();
                 format!("Last seen {ago}")
             }
@@ -301,7 +301,7 @@ impl Devices {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", problem));
             }
             if let Some(functions) = &device.changed {
-                flow.add(|at| draw_changed(scene, at, functions));
+                flow.add(|at| draw_changed(scene, at, functions, device.functions.is_empty()));
             }
             flow.add(|at| {
                 let name = kind_name(info.kind);
@@ -706,19 +706,32 @@ fn said(info: &FunctionInfo) -> String {
 
 fn state(device: &Device) -> (&'static str, u32) {
     if device.changed.is_some() {
-        ("Has other functions now", AMBER)
+        let is_new = device.functions.is_empty();
+        let text = ["Has other functions now", "Has new functions"][usize::from(is_new)];
+        (text, AMBER)
     } else if device.info.is_connected {
         ("Connected", LIVING)
+    } else if device.info.is_refused {
+        ("Does not accept this EvolOS", AMBER)
     } else {
         ("Not reached", EDGE)
     }
 }
 
-fn draw_changed(scene: &mut Scene, at: At, functions: &[Function]) -> i32 {
+fn draw_changed(scene: &mut Scene, at: At, functions: &[Function], is_new: bool) -> i32 {
     let mut flow = Flow::new(at);
-    let title = "This device has other functions now";
-    let text = "Somebody changed them, for example with a cable. EvolOS does nothing with this \
-                device until you have looked at them.";
+    let (title, text) = if is_new {
+        (
+            "This device has functions you have not seen yet",
+            "EvolOS uses them once you have looked at them.",
+        )
+    } else {
+        (
+            "This device has other functions now",
+            "Somebody changed them, for example with a cable. EvolOS does nothing with this \
+             device until you have looked at them.",
+        )
+    };
     flow.add(|at| scene.alert(at, Tone::Warning, title, text));
     for function in functions {
         flow.near(|at| {

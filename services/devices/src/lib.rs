@@ -1,18 +1,25 @@
 //! Knows the paired devices and decides what may be done with them.
 //!
-//! This is the part without a connection, so no device can be reached yet. Why it is built this way:
+//! It turns requests of the chat into messages for the network. Why it is built this way:
 //! docs/adr/0027-device-management.md
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 
+mod center;
+#[cfg(test)]
+mod center_tests;
 mod device;
 mod devices;
+mod lines;
+mod list_file;
 mod saved;
 mod stick;
 #[cfg(test)]
 mod tests;
 
+pub use center::{Center, Effect};
 pub use devices::{Devices, Input, NotAdded, Output};
+pub use list_file::{Change, ListFile};
 pub use saved::Unreadable;
 pub use stick::OnStick;

@@ -80,6 +80,7 @@ fn info(
         tags: Vec::new(),
         rights,
         is_connected,
+        is_refused: false,
         address: contact.map(|_| SocketAddr::from(([192, 0, 2, key], 48630))),
         last_contact: contact.map(|ago| NOW - Duration::from_secs(ago)),
         chip: contact.map_or("", |_| "ESP32-C3").into(),

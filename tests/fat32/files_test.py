@@ -7,6 +7,7 @@ and shares no code with EvolOS.
 
 import hashlib
 import random
+import shutil
 import struct
 import subprocess
 import sys
@@ -186,6 +187,31 @@ def check_at_rest(picture: Path, before: dict[str, str], said: list[str]) -> int
     return len(models)
 
 
+def check_kept() -> None:
+    """What `run.py --keep` takes out of one stick is on the next one."""
+    folder, kept, picture = WORK / "system", WORK / "kept" / "SAVED", WORK / "kept.img"
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.rmtree(kept.parent, ignore_errors=True)
+    (folder / "EVOLOS").mkdir(parents=True)
+    (folder / "EVOLOS" / "MANAGER.ELF").write_bytes(b"new")
+    fat32.write_image(folder, picture)
+    assert not fat32.read_saved(picture, kept) and not kept.exists(), "nothing was saved"
+    contents = {"SETTINGS.DAT": random.randbytes(100_000), "EMPTY.TXT": b"", "SHORT": b"1"}
+    (folder / "EVOLOS" / "SAVED").mkdir()
+    for name, content in contents.items():
+        (folder / "EVOLOS" / "SAVED" / name).write_bytes(content)
+    fat32.write_image(folder, picture)
+    assert fat32.read_saved(picture, kept)
+    shutil.rmtree(folder / "EVOLOS" / "SAVED")
+    fat32.write_image(folder, picture, kept)
+    found = {file.name: file.read_bytes() for file in kept.iterdir()}
+    assert found == contents, "the kept files differ"
+    files = Volume(picture).files()[0]
+    assert files["/EVOLOS     /SAVED      /SETTINGSDAT"] == contents["SETTINGS.DAT"]
+    assert files["/EVOLOS     /MANAGER ELF"] == b"new"
+    picture.unlink()
+
+
 def main() -> None:
     cargo = [find_cargo(), "build", "--locked", "--profile", "test", "--target", host_target(), "--package", "evolos-storage"]
     subprocess.run([*cargo, "--example", "pictures"], cwd=ROOT, check=True)
@@ -194,6 +220,8 @@ def main() -> None:
     seed = int(sys.argv[1]) if len(sys.argv) > 1 else random.randrange(1 << 20)
     print(f"Seed {seed}", flush=True)
     random.seed(seed)
+    WORK.mkdir(parents=True, exist_ok=True)
+    check_kept()
 
     picture = make_picture(program)
     before = others(Volume(picture).files()[0])

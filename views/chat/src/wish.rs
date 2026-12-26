@@ -232,7 +232,7 @@ pub(crate) mod tests {
             let inside = fs::read_dir(path).unwrap();
             inside.map(|one| read(&one.unwrap().path())).collect()
         }
-        let sources = ["src", "../setup/src"]
+        let sources = ["src", "../setup/src", "../devices/src"]
             .map(|folder| read(&Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)))
             .concat();
         for topic in handbook::topics() {

@@ -7,6 +7,8 @@ import struct
 import threading
 
 import fake_time
+from fake_device import ADDRESS as DEVICE
+from fake_device import FakeDevice
 from fake_github import FakeGitHub
 from fake_models import ADDRESS as SERVER
 from fake_models import ModelServer
@@ -30,12 +32,16 @@ class FakeNetwork:
         card: str = "virtio-net-pci",
         assigns: bool = True,
         server: ModelServer | None = None,
+        device: FakeDevice | None = None,
         clock: str | None = None,
         has_random: bool = True,
     ):
         self.card = card
         self.assigns = assigns
         self.server = server
+        self.device = device
+        others = {SERVER: server, DEVICE: device}
+        self.others = {packed(address): other for address, other in others.items() if other}
         # The date at which the clock of the PC starts.
         self.clock = clock
         # Whether the processor of the PC offers random numbers.
@@ -67,6 +73,8 @@ class FakeNetwork:
 
     def stop(self) -> None:
         self.socket.close()
+        if self.device:
+            self.device.stop()
 
     def _send(self, frame: bytes) -> None:
         self.socket.sendto(frame, ("127.0.0.1", self.port))
@@ -96,18 +104,18 @@ class FakeNetwork:
             self.guest = frame[6:12]
             kind = int.from_bytes(frame[12:14])
             head = struct.pack("!H", kind)
-            if self.server and kind == IPV4 and frame[:6] == self.server.mac:
+            other = next((one for one in self.others.values() if one.mac == frame[:6]), None)
+            if other and kind == IPV4:
                 self._note(frame[14:])
-                for answer in self.server.receive(frame[14:]):
-                    self._send(self.guest + self.server.mac + head + answer)
+                for answer in other.receive(frame[14:]):
+                    self._send(self.guest + other.mac + head + answer)
                 continue
             for answer in {ARP: self._arp, IPV4: self._ipv4}.get(kind, lambda _: [])(frame[14:]):
                 self._send(self.guest + MAC + head + answer)
 
     def _arp(self, packet: bytes) -> list[bytes]:
         macs = {packed(ROUTER): MAC}
-        if self.server and self.server.is_on:
-            macs[packed(SERVER)] = self.server.mac
+        macs |= {address: other.mac for address, other in self.others.items() if other.is_on}
         operation, wanted = int.from_bytes(packet[6:8]), packet[24:28]
         if operation != 1 or wanted not in macs:
             return []

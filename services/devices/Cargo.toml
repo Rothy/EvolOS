@@ -16,8 +16,12 @@ evolos-cell = { path = "../../sdk/cell" }
 evolos-device = { path = "../../sdk/device" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-saved = { path = "../../sdk/saved" }
+evolos-secure = { path = "../../sdk/secure" }
+getrandom = "0.4.4"
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
 
 [dev-dependencies]
+evolos-cable = { path = "../../embedded/cable" }
+evolos-fake-device = { path = "../../tests/device" }
 evolos-embedded = { path = "../../embedded/core" }

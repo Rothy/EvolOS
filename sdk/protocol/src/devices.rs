@@ -177,7 +177,11 @@ pub struct DeviceInfo {
     pub name: String,
     pub tags: Vec<Tag>,
     pub rights: Rights,
+    /// The last visit worked.
     pub is_connected: bool,
+    /// Somebody answers at its address, but not as this device, or it does not
+    /// know this EvolOS any more.
+    pub is_refused: bool,
     /// Where it was reached last.
     pub address: Option<SocketAddr>,
     /// On the steady clock of all cells. `None` if it was not reached since

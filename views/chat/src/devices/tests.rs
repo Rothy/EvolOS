@@ -21,6 +21,7 @@ fn add(app: &mut App, key: PublicKey, name: &str, functions: &[(&str, Harm)]) {
         tags: vec![],
         rights: FIRST_RIGHTS,
         is_connected: true,
+        is_refused: false,
         address: None,
         last_contact: None,
         chip: "Fake".into(),

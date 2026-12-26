@@ -1,0 +1,14 @@
+[package]
+name = "evolos-fake-device"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "The code of a real device on a board that exists only in memory, for tests"
+
+[dependencies]
+evolos-cable = { path = "../../embedded/cable" }
+evolos-device = { path = "../../sdk/device" }
+evolos-embedded = { path = "../../embedded/core" }
+evolos-secure = { path = "../../sdk/secure" }
+getrandom = "0.4.4"

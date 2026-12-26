@@ -53,8 +53,8 @@ pub use library::{
 pub use link::{Link, ROUND};
 pub use model_files::{ModelFilesEvent, ModelFilesRequest, RunningModel, StartProblem, StickModel};
 pub use models::{
-    ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
-    ModelsRequest, RemoteModel, Server,
+    ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME,
+    MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, Server,
 };
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
@@ -148,6 +148,9 @@ pub enum Service {
     /// The program sends [`DevicesRequest`], the cell `devices` answers with
     /// [`DevicesEvent`].
     Devices,
+    /// The cell `devices` sends [`DeviceConnectionRequest`], the network answers
+    /// with [`ConnectionEvent`].
+    DeviceConnections,
     /// The cell `devices` sends [`DeviceListRequest`], the storage answers with
     /// [`DeviceListEvent`].
     DeviceList,
@@ -812,6 +815,7 @@ mod tests {
             tags: vec![tag; MAX_TAGS],
             rights: evolos_device::Rights::ALL,
             is_connected: true,
+            is_refused: false,
             address: Some("[ff::ff]:65535".parse().unwrap()),
             last_contact: Some(core::time::Duration::MAX),
             chip: "x".repeat(evolos_device::MAX_NAME),

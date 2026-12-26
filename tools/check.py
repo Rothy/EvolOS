@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build import CELL_TARGET, CELLS, KERNEL_TARGET, MODEL, ROOT, find_cargo, host_target  # noqa: E402
 from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
-HOST = ("actions", "cell", "handbook", "protocol", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "made", "catalog", "device", "devices-view", "secure", "embedded", "cable", *CELLS)
+HOST = ("actions", "cell", "handbook", "protocol", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "made", "catalog", "device", "devices-view", "secure", "embedded", "cable", "fake-device", *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
 SCRIPTS = ("shared_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py")
 
@@ -37,7 +37,7 @@ def main() -> None:
             firmware(chip, "clippy", "--no-deps", "--", "-D", "warnings")
         else:
             print(f"Without the Rust compiler of the manufacturer, the firmware for the {chip} is not checked.", flush=True)
-    clippy(host, "--bins", *packages(("cable",)))
+    clippy(host, "--bins", *packages(("cable", "fake-device")))
     clippy(host, "--lib", "--tests", "--examples", *packages(HOST))
     cargo("test", "--locked", "--target", host, "--lib", "--test", "*", *packages(HOST))
     vendored = [part for name in VENDORED for part in ("--package", name)]

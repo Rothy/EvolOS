@@ -401,6 +401,10 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Devices,
     },
     Connection {
+        cells: ["devices", "network"],
+        service: Service::DeviceConnections,
+    },
+    Connection {
         cells: ["devices", "storage"],
         service: Service::DeviceList,
     },
@@ -560,11 +564,11 @@ mod tests {
     }
 
     #[test]
-    fn the_devices_cannot_reach_anything_yet() {
+    fn the_devices_only_reach_the_home_network() {
         let devices = CELLS.iter().find(|cell| cell.name == "devices").unwrap();
         assert!(devices.grants.is_empty() && !devices.essential);
         let around: Vec<_> = neighbours("devices").collect();
-        assert_eq!(around, ["chat", "storage"]);
+        assert_eq!(around, ["chat", "network", "storage"]);
     }
 
     #[test]
@@ -589,7 +593,9 @@ mod tests {
         assert_eq!(network.grants, [Grant::NetworkCards]);
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
-            ["chat", "picker", "fetcher", "clock", "e1000e", "virtnet"]
+            [
+                "chat", "picker", "fetcher", "clock", "devices", "e1000e", "virtnet"
+            ]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
     }

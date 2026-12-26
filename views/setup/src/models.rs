@@ -1,11 +1,11 @@
-//! Models on other computers: which ones are known, which ones the user chose
+//! Models that do not run on this PC: which ones are known, which ones the user chose
 //! and who answers. The model on this PC always comes last.
 
 use alloc::{format, string::String, vec, vec::Vec};
 use core::net::SocketAddrV4;
 use evolos_actions::RemoteComputer;
 use evolos_protocol::{
-    MAX_CHOSEN, MODEL_PORTS, ModelsEvent, ModelsRequest, NetworkRequest, RemoteModel,
+    Cloud, MAX_CHOSEN, MODEL_PORTS, ModelsEvent, ModelsRequest, NetworkRequest, RemoteModel, Server,
 };
 
 use crate::Effect;
@@ -38,16 +38,21 @@ pub enum Standing {
     OutOfReach,
     /// Takes over if those before it are out of reach.
     Waits,
+    /// Its key is not open.
+    Locked,
 }
 
 #[derive(Default)]
 pub struct Models {
-    /// What a search found. Contains everything the user chose.
+    /// What a search found, and the models in the cloud. Contains everything
+    /// the user chose.
     known: Vec<RemoteModel>,
     /// The best one first.
     chosen: Vec<RemoteModel>,
     /// The user agreed that a chat goes there.
-    approved: Vec<SocketAddrV4>,
+    approved: Vec<Server>,
+    /// Models in the cloud whose keys are open.
+    open: Vec<RemoteModel>,
     /// Who writes the next answer. `None` is the model on this PC.
     pub writer: Option<RemoteModel>,
     /// The program that asks other models is there.
@@ -89,7 +94,7 @@ impl Models {
             self.approved.push(server);
         }
         self.chosen.push(model);
-        vec![Effect::Network(NetworkRequest::Allow(server)), self.tell()]
+        allow(server).into_iter().chain([self.tell()]).collect()
     }
 
     /// With their numbers, the best one first.
@@ -98,7 +103,8 @@ impl Models {
             .chosen
             .iter()
             .position(|one| Some(one) == self.writer.as_ref());
-        let standing = |place: usize| match writer {
+        let standing = |place: usize, model| match writer {
+            _ if is_cloud(model) && !self.open.contains(model) => Standing::Locked,
             Some(writer) if place == writer => Standing::Answers,
             Some(writer) if place > writer => Standing::Waits,
             _ => Standing::OutOfReach,
@@ -108,21 +114,58 @@ impl Models {
             .enumerate()
             .filter_map(|(place, model)| {
                 let index = self.known.iter().position(|one| one == model)?;
-                Some((index, model, standing(place)))
+                Some((index, model, standing(place, model)))
             })
             .collect()
     }
 
-    /// Found, but not chosen.
+    /// Found in the network, but not chosen.
     pub fn others(&self) -> Vec<(usize, &RemoteModel)> {
+        self.not_chosen(|model| !is_cloud(model))
+    }
+
+    /// Those in the cloud that can answer, but are not chosen.
+    pub fn in_the_cloud(&self) -> Vec<(usize, &RemoteModel)> {
+        self.not_chosen(|model| self.open.contains(model))
+    }
+
+    fn not_chosen(&self, fits: impl Fn(&RemoteModel) -> bool) -> Vec<(usize, &RemoteModel)> {
         let models = self.known.iter().enumerate();
         models
-            .filter(|(_, model)| !self.chosen.contains(model))
+            .filter(|(_, model)| fits(model) && !self.chosen.contains(model))
             .collect()
     }
 
+    pub fn has_open(&self) -> bool {
+        !self.open.is_empty()
+    }
+
+    /// These can answer now. Returns whether the numbers of the models mean
+    /// others.
+    pub fn opened(&mut self, open: Vec<RemoteModel>) -> bool {
+        if self.open == open {
+            return false;
+        }
+        self.known
+            .retain(|model| !is_cloud(model) || self.chosen.contains(model));
+        for model in &open {
+            if !self.known.contains(model) {
+                self.known.push(model.clone());
+            }
+        }
+        self.open = open;
+        true
+    }
+
+    /// The model that should answer first, if it waits for its key.
+    pub fn waits_for_key(&self) -> Option<&RemoteModel> {
+        let first = self.chosen.first()?;
+        (is_cloud(first) && !self.open.contains(first)).then_some(first)
+    }
+
     pub fn find(&mut self, computer: Option<RemoteComputer>) -> Vec<Effect> {
-        self.known.retain(|model| self.chosen.contains(model));
+        self.known
+            .retain(|model| is_cloud(model) || self.chosen.contains(model));
         self.outcome = None;
         self.computer = computer;
         let Some(computer) = computer else {
@@ -145,14 +188,16 @@ impl Models {
     pub fn event(&mut self, event: ModelsEvent) {
         match event {
             ModelsEvent::Found(model) => {
-                if self.known.len() < MOST && !self.known.contains(&model) {
+                let found = self.known.iter().filter(|model| !is_cloud(model));
+                if found.count() < MOST && !self.known.contains(&model) {
                     self.known.push(model);
                     self.outcome = None;
                 }
                 return;
             }
             ModelsEvent::Server { server, answers } => {
-                let is_empty = self.known.iter().all(|model| model.server != server);
+                let place = Server::Computer(server);
+                let is_empty = self.known.iter().all(|model| model.server != place);
                 if answers && is_empty {
                     self.outcome = Some(Outcome::Empty(server));
                 }
@@ -164,9 +209,11 @@ impl Models {
             }
             ModelsEvent::Searched => self.is_searching = false,
         }
-        let is_wanted = |model: &RemoteModel| {
-            self.computer
-                .is_none_or(|computer| computer.ip == *model.server.ip())
+        let is_wanted = |model: &RemoteModel| match model.server {
+            Server::Computer(server) => self
+                .computer
+                .is_none_or(|computer| computer.ip == *server.ip()),
+            Server::Cloud(_) => false,
         };
         if self.is_busy() {
         } else if self.known.iter().any(is_wanted) {
@@ -190,11 +237,11 @@ impl Models {
         if self.needs_consent(index) {
             self.approved.push(model.server);
         }
-        let allow = Effect::Network(NetworkRequest::Allow(model.server));
+        let server = model.server;
         self.chosen.retain(|one| *one != model);
         self.chosen.insert(0, model);
         self.chosen.truncate(MAX_CHOSEN);
-        vec![allow, self.tell()]
+        allow(server).into_iter().chain([self.tell()]).collect()
     }
 
     pub fn remove(&mut self, index: usize) -> Vec<Effect> {
@@ -228,21 +275,71 @@ impl Models {
 
     /// What a new network has to know.
     pub fn network_connected(&self) -> Vec<Effect> {
-        let allow = |&server| Effect::Network(NetworkRequest::Allow(server));
-        self.approved.iter().map(allow).collect()
+        self.approved.iter().copied().filter_map(allow).collect()
     }
 
     pub fn network_lost(&mut self) {
         self.is_searching = false;
     }
 
+    /// Everybody in the cloud who may get the chat, also if somebody else
+    /// answers at the moment.
+    pub fn clouds(&self) -> Option<String> {
+        let may_answer = self.chosen.iter().filter(|model| self.open.contains(model));
+        let mut names: Vec<&str> = Vec::new();
+        for model in self.writer.iter().chain(may_answer) {
+            if let Server::Cloud(cloud) = model.server
+                && !names.contains(&provider(cloud))
+            {
+                names.push(provider(cloud));
+            }
+        }
+        (!names.is_empty()).then(|| names.join(" or "))
+    }
+
     /// Who writes, if that is worth a word.
     pub fn signature(&self) -> Option<String> {
         match &self.writer {
-            Some(model) => Some(alloc::format!("{} on {}", model.name, model.server.ip())),
+            Some(model) => Some(described(model)),
             None => self.has_chosen().then(|| "This PC".into()),
         }
     }
+}
+
+fn is_cloud(model: &RemoteModel) -> bool {
+    matches!(model.server, Server::Cloud(_))
+}
+
+/// The cloud needs no permission of the network.
+fn allow(server: Server) -> Option<Effect> {
+    match server {
+        Server::Computer(server) => Some(Effect::Network(NetworkRequest::Allow(server))),
+        Server::Cloud(_) => None,
+    }
+}
+
+pub fn provider(cloud: Cloud) -> &'static str {
+    match cloud {
+        Cloud::Mistral => "Mistral",
+        Cloud::Foundry => "Microsoft Foundry",
+    }
+}
+
+pub fn place(server: Server) -> String {
+    match server {
+        Server::Computer(server) => format!("{}", server.ip()),
+        Server::Cloud(cloud) => provider(cloud).into(),
+    }
+}
+
+/// A model and who runs it.
+pub fn described(model: &RemoteModel) -> String {
+    let RemoteModel { server, name } = model;
+    let word = match server {
+        Server::Computer(_) => "on",
+        Server::Cloud(_) => "from",
+    };
+    format!("{name} {word} {}", place(*server))
 }
 
 /// Headline and advice.
@@ -302,7 +399,14 @@ pub(crate) mod tests {
 
     pub fn model(server: &str, name: &str) -> RemoteModel {
         RemoteModel {
-            server: server.parse().unwrap(),
+            server: Server::Computer(server.parse().unwrap()),
+            name: name.into(),
+        }
+    }
+
+    pub fn cloud(cloud: Cloud, name: &str) -> RemoteModel {
+        RemoteModel {
+            server: Server::Cloud(cloud),
             name: name.into(),
         }
     }
@@ -471,6 +575,77 @@ pub(crate) mod tests {
         models.find(Some("192.168.1.30".parse().unwrap()));
         models.lost();
         assert!(!models.is_busy() && !models.is_connected);
+    }
+
+    #[test]
+    fn every_cloud_that_may_get_the_chat_has_a_name() {
+        let mut models = with_three();
+        let flash = cloud(Cloud::Mistral, "flash");
+        let nano = cloud(Cloud::Mistral, "nano");
+        let mine = cloud(Cloud::Foundry, "mine");
+        models.opened(vec![flash.clone(), nano, mine]);
+        assert_eq!(models.clouds(), None, "nothing is chosen");
+        models.choose(3);
+        models.choose(0);
+        models.writer = Some(model(OLLAMA, "a"));
+        assert_eq!(models.clouds().unwrap(), "Mistral");
+        models.choose(5);
+        models.choose(4);
+        models.writer = Some(flash);
+        assert_eq!(models.clouds().unwrap(), "Mistral or Microsoft Foundry");
+        models.opened(vec![]);
+        assert_eq!(models.clouds().unwrap(), "Mistral", "it still writes");
+        models.only_this_pc();
+        models.writer = None;
+        assert_eq!(models.clouds(), None);
+    }
+
+    #[test]
+    fn models_in_the_cloud_come_and_go_with_their_keys() {
+        let mut models = with_three();
+        let flash = cloud(Cloud::Mistral, "flash");
+        let mine = cloud(Cloud::Foundry, "mine");
+        assert!(models.opened(vec![flash.clone(), mine.clone()]));
+        assert!(!models.opened(vec![flash.clone(), mine.clone()]));
+        assert_eq!(models.in_the_cloud(), [(3, &flash), (4, &mine)]);
+        assert_eq!(models.others().len(), 3);
+        assert!(models.needs_consent(3));
+        let using = |list: &[&RemoteModel]| {
+            let list = list.iter().copied().cloned().collect();
+            Effect::Models(ModelsRequest::Use(list))
+        };
+        assert_eq!(models.choose(3), [using(&[&flash])], "nothing to allow");
+        assert!(models.needs_consent(4), "each provider is asked about");
+        assert_eq!(models.network_connected(), []);
+        models.writer = Some(flash.clone());
+        assert_eq!(models.signature().unwrap(), "flash from Mistral");
+        assert_eq!(names(&models), [("flash", Standing::Answers)]);
+        models.find(None);
+        models.event(ModelsEvent::Searched);
+        assert_eq!(models.outcome, Some(Outcome::Nothing(None)));
+        assert_eq!(
+            models.in_the_cloud(),
+            [(1, &mine)],
+            "a search changes nothing"
+        );
+
+        assert_eq!(models.waits_for_key(), None);
+        assert!(models.opened(vec![]));
+        assert!(models.in_the_cloud().is_empty());
+        assert_eq!(names(&models), [("flash", Standing::Locked)]);
+        assert_eq!(models.waits_for_key(), Some(&flash));
+
+        let mut models = Models::default();
+        assert_eq!(models.restore(flash.clone()), [using(&[&flash])]);
+        assert_eq!(models.clouds(), None, "its key is not open");
+        models.opened(vec![flash]);
+        assert!(models.in_the_cloud().is_empty());
+        assert_eq!(names(&models), [("flash", Standing::OutOfReach)]);
+        for number in 0..1000 {
+            models.event(found(OLLAMA, &format!("{number}")));
+        }
+        models.opened(vec![mine]);
+        assert_eq!(models.in_the_cloud().len(), 1, "there is always room");
     }
 
     #[test]

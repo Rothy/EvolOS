@@ -10,8 +10,9 @@ use alloc::{
 use core::{mem, net::SocketAddrV4, time::Duration};
 use evolos_actions::about;
 use evolos_protocol::{
-    ConnectionEvent, ConnectionRequest, End, MAX_CHOSEN, MAX_TEXT, ModelEvent, ModelRequest,
-    ModelsEvent, ModelsRequest, RemoteModel, Speed, parts,
+    CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, MAX_CHOSEN, MAX_POST,
+    MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, PostEvent, RemoteModel, Server,
+    Speed, parts,
 };
 use evolos_views::{Choice, INSTRUCTIONS, Offers, offers::OPEN};
 
@@ -52,6 +53,9 @@ pub enum Input {
     NetworkConnected,
     NetworkLost,
     Network(ConnectionEvent),
+    CloudConnected,
+    CloudLost,
+    Cloud(CloudEvent),
     /// Only time went by.
     Nothing,
 }
@@ -62,6 +66,7 @@ pub enum Output {
     Models(ModelsEvent),
     Local(ModelRequest),
     Network(ConnectionRequest),
+    Cloud(CloudRequest),
 }
 
 struct Message {
@@ -105,7 +110,7 @@ enum Local {
 }
 
 struct Pause {
-    server: SocketAddrV4,
+    server: Server,
     /// Without a name, the whole server is left out.
     name: Option<String>,
     until: Duration,
@@ -172,6 +177,8 @@ pub struct Picker {
     outputs: Vec<Output>,
     has_chat: bool,
     has_network: bool,
+    /// Models on the internet whose keys are open.
+    cloud: Vec<RemoteModel>,
     local: Local,
     /// Until its first sign of being ready, the model on this PC tells what was
     /// said before.
@@ -209,6 +216,7 @@ impl Default for Picker {
             outputs: Vec::new(),
             has_chat: false,
             has_network: false,
+            cloud: Vec::new(),
             local: Local::Loading(0),
             is_local_new: true,
             local_owes: 0,
@@ -254,6 +262,8 @@ impl Picker {
             }
             Input::NetworkLost => self.network_lost(),
             Input::Network(event) => self.network(event),
+            Input::CloudConnected | Input::CloudLost => self.cloud_lost(),
+            Input::Cloud(event) => self.cloud(event),
             Input::Nothing => {}
         }
         if self.remote().is_some_and(|remote| now >= remote.until) {
@@ -312,7 +322,11 @@ impl Picker {
             pause.server == model.server
                 && pause.name.as_ref().is_none_or(|name| *name == model.name)
         });
-        self.has_network && !is_paused
+        let is_there = match model.server {
+            Server::Computer(_) => self.has_network,
+            Server::Cloud(_) => self.cloud.contains(model),
+        };
+        is_there && !is_paused
     }
 
     /// `None` as long as the model on this PC gets ready for this conversation.
@@ -330,9 +344,14 @@ impl Picker {
         }
         match &self.local {
             Local::Loading(percent) => Some(ModelEvent::Loading(*percent)),
-            // Without a network it does not matter why this PC has no model.
+            // It does not matter why this PC has no model.
             Local::Unavailable(_) if !self.chosen.is_empty() => {
-                Some(ModelEvent::Unavailable("this PC is offline".into()))
+                let is_computer = |model: &RemoteModel| matches!(model.server, Server::Computer(_));
+                let reason = match self.chosen.iter().any(is_computer) {
+                    true => "this PC is offline",
+                    false => "the keys are locked",
+                };
+                Some(ModelEvent::Unavailable(reason.into()))
             }
             Local::Unavailable(reason) => Some(ModelEvent::Unavailable(reason.clone())),
             Local::Ready { name, chat, left } => (*chat == self.chat).then(|| ModelEvent::Ready {
@@ -545,22 +564,44 @@ impl Picker {
         let json = question(&model.name, facts, &self.messages, attempt.as_ref(), offers);
         self.ids += 1;
         let id = self.ids;
-        let to = model.server;
+        let (question, limit) = match model.server {
+            Server::Computer(to) => {
+                let open = ConnectionRequest::Open { id, to };
+                self.outputs.push(Output::Network(open));
+                (http::post(to, openai::CHAT, &json), CONNECT_LIMIT)
+            }
+            Server::Cloud(_) => {
+                if json.len() > MAX_POST {
+                    return self.ask_next();
+                }
+                let ask = CloudRequest::Ask {
+                    id,
+                    model: model.clone(),
+                    size: json.len() as u32,
+                };
+                self.outputs.push(Output::Cloud(ask));
+                for part in json.as_bytes().chunks(MAX_TEXT) {
+                    let data = part.to_vec();
+                    let data = CloudRequest::Data { id, data };
+                    self.outputs.push(Output::Cloud(data));
+                }
+                // The fetcher gives up earlier if nobody connects.
+                (Vec::new(), FIRST_WORD_LIMIT)
+            }
+        };
         turn.remote = Some(Remote {
-            question: http::post(to, openai::CHAT, &json),
+            question,
             model,
             id,
             response: http::Response::default(),
             stream: openai::Stream::default(),
-            until: self.now + CONNECT_LIMIT,
+            until: self.now + limit,
             asked: self.now,
             began: None,
             pieces: 0,
             attempt,
             view: String::new(),
         });
-        self.outputs
-            .push(Output::Network(ConnectionRequest::Open { id, to }));
     }
 
     fn ask_local(&mut self) {
@@ -643,7 +684,7 @@ impl Picker {
             return;
         };
         match turn.remote {
-            Some(Remote { id, .. }) => self.disconnect(id),
+            Some(Remote { id, model, .. }) => self.disconnect(id, model.server),
             None => self.tell_local(ModelRequest::Stop),
         }
     }
@@ -805,21 +846,66 @@ impl Picker {
         }
     }
 
-    fn disconnect(&mut self, id: u32) {
-        self.outputs
-            .push(Output::Network(ConnectionRequest::Close { id }));
+    fn disconnect(&mut self, id: u32, server: Server) {
+        self.outputs.push(match server {
+            Server::Computer(_) => Output::Network(ConnectionRequest::Close { id }),
+            Server::Cloud(_) => Output::Cloud(CloudRequest::Stop),
+        });
+    }
+
+    fn is_asking_cloud(&self) -> Option<bool> {
+        let remote = self.remote()?;
+        Some(matches!(remote.model.server, Server::Cloud(_)))
     }
 
     fn network_lost(&mut self) {
         self.has_network = false;
         self.lookups.network_lost(&mut self.outputs);
-        if self.remote().is_some() {
+        if self.is_asking_cloud() == Some(false) {
             self.fail(false);
         }
     }
 
+    fn cloud_lost(&mut self) {
+        self.cloud.clear();
+        if self.is_asking_cloud() == Some(true) {
+            self.fail(false);
+        }
+    }
+
+    fn cloud(&mut self, event: CloudEvent) {
+        let event = match event {
+            CloudEvent::Models(models) => {
+                self.cloud = models;
+                // Maybe with other keys.
+                let is_computer = |pause: &Pause| matches!(pause.server, Server::Computer(_));
+                return self.pauses.retain(is_computer);
+            }
+            CloudEvent::Answer(event) => event,
+        };
+        let (PostEvent::Answer { id, .. }
+        | PostEvent::Data { id, .. }
+        | PostEvent::Done { id }
+        | PostEvent::Failed { id, .. }) = event;
+        if self.is_asking_cloud() != Some(true) || self.remote().is_none_or(|it| it.id != id) {
+            return;
+        }
+        match event {
+            PostEvent::Answer { status, .. } => match status {
+                200..=299 => {}
+                // The provider works, but not for this model or question.
+                400 | 404 | 413 | 422 => self.fail(true),
+                _ => self.fail(false),
+            },
+            PostEvent::Data { data, .. } => self.read_content(&data),
+            PostEvent::Done { .. } => self.answer_is_over(),
+            PostEvent::Failed { .. } => self.fail(false),
+        }
+    }
+
     fn network(&mut self, event: ConnectionEvent) {
-        let is_answer = |id| self.remote().is_some_and(|remote| remote.id == id);
+        let has_question = self.is_asking_cloud() == Some(false);
+        let is_answer = |id| has_question && self.remote().is_some_and(|it| it.id == id);
         match event {
             ConnectionEvent::Found(server) => self.look_up(server),
             ConnectionEvent::Searched => self.lookups.search_is_over(),
@@ -867,12 +953,31 @@ impl Picker {
     }
 
     fn read_answer(&mut self, data: &[u8]) {
-        let now = self.now;
         let Some(remote) = self.remote_mut() else {
             return;
         };
+        let id = remote.id;
         let Ok(content) = remote.response.add(data) else {
             return self.fail(true);
+        };
+        self.read_content(&content);
+        let is_over = |remote: &Remote| remote.id == id && remote.response.is_over();
+        if self.remote().is_some_and(is_over) {
+            self.answer_is_over();
+        }
+    }
+
+    fn answer_is_over(&mut self) {
+        match self.remote().and_then(|remote| remote.stream.end()) {
+            Some(piece) => self.piece(piece),
+            None => self.fail(true),
+        }
+    }
+
+    fn read_content(&mut self, content: &[u8]) {
+        let now = self.now;
+        let Some(remote) = self.remote_mut() else {
+            return;
         };
         // Also counts if the model only thinks so far.
         remote.until = match remote.began {
@@ -880,19 +985,11 @@ impl Picker {
             None => (now + FIRST_WORD_LIMIT).min(remote.asked + THINKING_LIMIT),
         };
         let id = remote.id;
-        for piece in remote.stream.add(&content) {
+        for piece in remote.stream.add(content) {
             self.piece(piece);
             // The next model may have its turn already.
             if self.remote().is_none_or(|remote| remote.id != id) {
                 return;
-            }
-        }
-        let is_over = |remote: &Remote| remote.response.is_over();
-        if self.remote().is_some_and(is_over) {
-            let end = self.remote().and_then(|remote| remote.stream.end());
-            match end {
-                Some(piece) => self.piece(piece),
-                None => self.fail(true),
             }
         }
     }
@@ -965,15 +1062,15 @@ impl Picker {
     fn ask_again(&mut self, attempt: Attempt) {
         if let Some(Remote { id, model, .. }) = self.remote() {
             let (id, model) = (*id, model.clone());
-            self.disconnect(id);
+            self.disconnect(id, model.server);
             self.ask_remote(model, Some(attempt));
         }
     }
 
     /// The next model answers, although nothing is wrong with the connection.
     fn pass_on(&mut self) {
-        if let Some(Remote { id, .. }) = self.remote() {
-            self.disconnect(*id);
+        if let Some(Remote { id, model, .. }) = self.remote() {
+            self.disconnect(*id, model.server);
             self.ask_next();
         }
     }
@@ -1007,7 +1104,7 @@ impl Picker {
             tokens: remote.pieces,
             milliseconds: (now - began).as_millis() as u32,
         };
-        self.disconnect(remote.id);
+        self.disconnect(remote.id, remote.model.server);
         self.finish(end, speed);
     }
 
@@ -1038,7 +1135,7 @@ impl Picker {
         if has_told {
             self.finish_remote(End::Interrupted);
         } else {
-            self.disconnect(id);
+            self.disconnect(id, server);
             self.ask_next();
         }
     }

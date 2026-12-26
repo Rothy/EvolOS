@@ -5,7 +5,7 @@
 
 ## Context
 
-[ADR 0025](0025-evolos-embedded.md) says that updates come over the network, are signed, and that a device returns to the old firmware if the new one does not start. A device can hang behind a wall. If an update breaks it, somebody has to get it out.
+[ADR 0029](0029-evolos-embedded.md) says that updates come over the network, are signed, and that a device returns to the old firmware if the new one does not start. A device can hang behind a wall. If an update breaks it, somebody has to get it out.
 
 The memory of a device has two places for the firmware. Which one starts is decided by the bootloader of the manufacturer, a small program that runs first. The one that `espflash` installs always starts the new firmware, even if it crashes each time.
 

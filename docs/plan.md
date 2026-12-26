@@ -60,7 +60,7 @@ Classic systems usually run programs with the rights of the logged-in user. That
 | RISC-V | Long-term architecture port | P3 |
 | Android smartphones | Research goal for selected unlockable devices | P3; bootloader, proprietary firmware, modem, camera, GPU, power management |
 | iPhone and Apple silicon Macs | Long-term research, no early commitment | Strong boot and hardware restrictions |
-| ESP32 and other microcontrollers | EvolOS Embedded instead of full EvolOS, e.g. for sensors, switches, a display or a microphone | [Own small firmware](adr/0025-evolos-embedded.md) that pairs with an EvolOS device; no local LLM and no equivalent cell isolation |
+| ESP32 and other microcontrollers | EvolOS Embedded instead of full EvolOS, e.g. for sensors, switches, a display or a microphone | [Own small firmware](adr/0029-evolos-embedded.md) that pairs with an EvolOS device; no local LLM and no equivalent cell isolation |
 | PowerPC Macs | Optional later port | Not an initial priority |
 
 **Important:** Rust supports many CPU targets, but a working kernel and drivers must be developed separately for each architecture and often for each board. We make no blanket compatibility claims.
@@ -146,7 +146,7 @@ A weak device should have a good AI too, without anybody setting up much:
 - **Nobody is misled about where a question goes.** Each device shows when a question leaves the home, also when it goes through the gateway, and the user has agreed to that before.
 - **Nobody needs a second computer.** An EvolOS alone can load the largest model its hardware holds, and use a cloud model directly.
 
-Before that, EvolOS needs three things: connections that others open to it, a way for two devices to recognize each other, and a safe place for keys.
+Before that, EvolOS needs three things: connections that others open to it, a way for two devices to recognize each other, and a safe place for keys. The last one [exists](adr/0025-models-in-the-cloud-and-keys.md).
 
 #### Choosing a local model
 
@@ -446,7 +446,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 4. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
 5. Views: more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, and views that use abilities.
 6. Hardware reports for version 0.2 from more PCs.
-7. [EvolOS Embedded](adr/0025-evolos-embedded.md): the [first firmware](../embedded/README.md) works over a cable, joins a Wi-Fi network and answers its owners there. It takes [signed updates](adr/0028-updates-for-devices.md) and goes back if one fails. Next are installing from a website, then managing and updating it from EvolOS.
+7. [EvolOS Embedded](adr/0029-evolos-embedded.md): the [first firmware](../embedded/README.md) works over a cable, joins a Wi-Fi network and answers its owners there. It takes [signed updates](adr/0028-updates-for-devices.md) and goes back if one fails. Next are installing from a website, then managing and updating it from EvolOS.
 
 ## 11. Repository structure
 

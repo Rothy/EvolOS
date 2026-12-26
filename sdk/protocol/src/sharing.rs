@@ -1,6 +1,7 @@
 //! Giving away what was built, and the few places in the internet that take it.
 
 use alloc::{string::String, vec::Vec};
+use core::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::FetchProblem;
@@ -68,7 +69,8 @@ pub enum SharingProblem {
     Unconfirmed,
 }
 
-/// Where something can be sent to. There is no way to name another place.
+/// Where the sharing cell can send something to. There is no way to name
+/// another place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PostPlace {
     /// Where GitHub gives a code for signing in. Takes a form.
@@ -79,14 +81,15 @@ pub enum PostPlace {
     Issues,
 }
 
-/// Asks the fetcher to send something to the internet.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PostRequest {
+/// Asks the fetcher to send something to a place on the internet. Each cell
+/// that may do so has its own kind of places.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PostRequest<P> {
     /// Ends the one before, because there is one at a time. `size` bytes follow
     /// as [`PostRequest::Data`], at most [`MAX_POST`].
     Post {
         id: u32,
-        place: PostPlace,
+        place: P,
         /// Proves who sends it. Empty for the places that need no proof.
         key: String,
         size: u32,
@@ -99,7 +102,20 @@ pub enum PostRequest {
     Stop,
 }
 
-/// Bytes in what is sent, and in the answer.
+/// Says nothing about the key.
+impl<P: fmt::Debug> fmt::Debug for PostRequest<P> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            PostRequest::Post {
+                id, place, size, ..
+            } => write!(f, "Post {id} of {size} bytes to {place:?}"),
+            PostRequest::Data { id, data } => write!(f, "Data of {} bytes for {id}", data.len()),
+            PostRequest::Stop => f.write_str("Stop"),
+        }
+    }
+}
+
+/// Most bytes in what is sent.
 pub const MAX_POST: usize = 128 << 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

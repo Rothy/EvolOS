@@ -33,6 +33,16 @@ opt-level = 3
 [profile.release.package.fontdue]
 opt-level = 3
 
+# A file with keys opens slowly on purpose, but not slower than elsewhere.
+[profile.release.package.argon2]
+opt-level = 3
+
+[profile.release.package.blake2]
+opt-level = 3
+
+[profile.release.package.aes]
+opt-level = 3
+
 # The random kernel test checks every invariant after every step.
 [profile.test]
 opt-level = 2

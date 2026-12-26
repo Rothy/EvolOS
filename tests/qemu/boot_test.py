@@ -29,6 +29,7 @@ BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
 # Seconds without a change. Two pictures can be the same while a new one is drawn.
 REST = 0.5
+KEYS = ROOT / "tests" / "keys" / "chacha-argon2id.kdbx"
 FAILED = ROOT / "target" / "boot-test-failed.png"
 
 HEADER = 56
@@ -43,6 +44,7 @@ CLOCK = 120
 QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
 SHARE_QUESTION = (440, 335)
+CLOUD_QUESTION = (440, 190)
 # Colors in elements/src/style.rs.
 TEXT = b"\xe9\xf1\xec"
 AMBER = b"\xf2\xc1\x4e"
@@ -479,6 +481,56 @@ def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
     }
 
 
+def model_in_the_cloud(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    guest.expect("model ready", BOOT_TIMEOUT)
+    guest.expect("[network] Online", BOOT_TIMEOUT)
+    log = guest.expect("[keys] the keys are Locked", BOOT_TIMEOUT)
+    person.finish_setup()
+    person.ask("switch keyboard to german")
+    person.ask("find models")
+    guest.expect("searched the network", REPLY_TIMEOUT, log)
+    person.look()
+    for _ in range(7):  # Back to the passphrase.
+        person.press("shift-tab")
+    person.type("correct horse\n")
+    guest.expect("[keys] the passphrase is wrong", REPLY_TIMEOUT, log)
+    log = guest.expect("[keys] the keys are Locked", REPLY_TIMEOUT, log)
+    person.look()
+    person.type("correct horse ")
+    person.press("apostrophe")  # An "ä" on this keyboard.
+    person.press("ret")
+    log = guest.expect("[keys] the keys are Open", REPLY_TIMEOUT, log)
+
+    before = person.look()
+    # The focus is on the first model that has a key.
+    person.press("ret")
+    person.wait("the question", lambda now: now.shows_question(CLOUD_QUESTION))
+    person.press("right")
+    person.press("ret")
+    assert person.look() != before
+    person.close_setup()
+
+    # This Mistral cannot prove who it is, so it gets no key and no question.
+    assert not network.github.names
+    person.ask("Hello")
+    log = guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
+    person.wait("the answer of this PC", lambda now: now.answer_lines() == len(LIST))
+    assert (network.github.names, network.github.requests) == (["api.mistral.ai"], [])
+
+    person.look()
+    person.open_cells()
+    person.restart_cell("keys")
+    guest.expect("[keys] the keys are Locked", REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.wait("the chat", lambda now: not now.shows_panel())
+    person.look()
+    person.ask("Again")
+    person.wait("another answer", lambda now: now.answer_lines() == 2 * len(LIST))
+    assert len(network.github.names) == 1
+    for secret in ("horse", "mistral-key", "foundry-key"):
+        assert secret not in guest.output, "a secret is in the log"
+
+
 def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> None:
     log = guest.expect("[network] Online", BOOT_TIMEOUT)
     person.finish_setup()
@@ -808,6 +860,12 @@ SCENES = [
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST)),
     ),
     (
+        "opens the keys with a passphrase, and shows them to nobody but the real provider",
+        model_in_the_cloud,
+        {"answer": LIST},
+        FakeNetwork,
+    ),
+    (
         "keeps settings through power cuts, damage and a stick that is pulled out",
         (set_settings, keep_settings, survive_faults),
         None,
@@ -898,6 +956,10 @@ def run() -> None:
             if isinstance(scene, tuple) and start_chosen_model in scene:
                 write_gguf(folder / CHOSEN, REMOTE_LIST)
                 choose_model(saved, folder / CHOSEN)
+            keys = folder / "stick" / "EVOLOS" / "keys.kdbx"
+            keys.unlink(missing_ok=True)
+            if scene is model_in_the_cloud:
+                shutil.copyfile(KEYS, keys)
             image = folder / "stick.img"
             write_image(folder / "stick", image)
             if isinstance(scene, tuple):

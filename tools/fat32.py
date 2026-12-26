@@ -18,6 +18,24 @@ MIN_CLUSTERS = 66000
 END_OF_CHAIN = 0x0FFFFFFF
 
 
+def names(name: str) -> tuple[bytes, bytes]:
+    """The short name, and before its entry the one for a longer name."""
+    stem, _, extension = name.partition(".")
+    if len(stem) <= 8 and len(extension) <= 3:
+        return short_name(name), b""
+    if len(name) > 13:
+        raise ValueError(f"{name!r} has more than 13 letters")
+    short = short_name(f"{stem[:6]}~1.{extension[:3]}")
+    checksum = 0
+    for letter in short:
+        checksum = ((checksum << 7 | checksum >> 1) + letter) & 0xFF
+    letters = name.encode("utf-16-le")
+    letters = (letters + b"\0\0" * (len(name) < 13)).ljust(26, b"\xff")
+    place = bytes([0, checksum])
+    long = b"\x41" + letters[:10] + b"\x0f" + place + letters[10:22] + b"\0\0" + letters[22:]
+    return short, long
+
+
 def short_name(name: str) -> bytes:
     stem, _, extension = name.upper().partition(".")
     if not 1 <= len(stem) <= 8 or len(extension) > 3 or "." in extension:
@@ -47,21 +65,23 @@ class Image:
 
     def add_folder(self, folder: Path, parent: int, own: int | None = None) -> int:
         children = sorted(child for child in folder.iterdir() if not child.name.startswith("."))
-        own = own or self.allocate((len(children) + 2) * 32)
+        own = own or self.allocate((2 * len(children) + 2) * 32)
         listing = b""
         if parent >= 0:
             listing += entry(b".          ", 0x10, own, 0) + entry(b"..         ", 0x10, parent, 0)
         for child in children:
+            short, long = names(child.name)
+            listing += long
             if child.is_dir():
                 # Folders directly below the root refer to it as cluster 0.
                 cluster = self.add_folder(child, 0 if parent < 0 else own)
-                listing += entry(short_name(child.name), 0x10, cluster, 0)
+                listing += entry(short, 0x10, cluster, 0)
             else:
                 size = child.stat().st_size
                 if size >= 1 << 32:
                     raise ValueError(f"{child.name} is too large. FAT32 takes files below 4 GB.")
                 cluster = self.allocate(size) if size else 0
-                listing += entry(short_name(child.name), 0x20, cluster, size)
+                listing += entry(short, 0x20, cluster, size)
                 self.content.append((cluster, child))
         self.content.append((own, listing))
         return own
@@ -69,7 +89,7 @@ class Image:
 
 def write_image(folder: Path, target: Path) -> None:
     image = Image()
-    root = image.allocate((len(list(folder.iterdir())) + 2) * 32)
+    root = image.allocate((2 * len(list(folder.iterdir())) + 2) * 32)
     image.add_folder(folder, -1, root)
 
     clusters = max(MIN_CLUSTERS, len(image.fat) + 1024)

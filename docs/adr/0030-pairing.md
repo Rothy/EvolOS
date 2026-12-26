@@ -1,11 +1,11 @@
-# ADR 0026: Devices are paired over the cable and know each other by a key
+# ADR 0030: Devices are paired over the cable and know each other by a key
 
 - **Status:** Accepted
 - **Date:** 2026-12-26
 
 ## Context
 
-A device with [EvolOS Embedded](0025-evolos-embedded.md) can join a Wi-Fi network, but answers nothing there except a ping. Before it may switch something over the network, it has to know who asks, and EvolOS has to know which device answers. An address proves neither: another computer can get it, see [ADR 0014](0014-stronger-models-in-the-home-network.md).
+A device with [EvolOS Embedded](0029-evolos-embedded.md) can join a Wi-Fi network, but answers nothing there except a ping. Before it may switch something over the network, it has to know who asks, and EvolOS has to know which device answers. An address proves neither: another computer can get it, see [ADR 0014](0014-stronger-models-in-the-home-network.md).
 
 Most devices have no screen and no keyboard. All of them have USB, and the first installation uses it anyway.
 

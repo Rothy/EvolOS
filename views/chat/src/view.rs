@@ -7,7 +7,7 @@ use alloc::{
     vec::Vec,
 };
 use evolos_actions::{Call, Layout};
-use evolos_protocol::{Addressing, CellInfo, CellState, End, RemoteModel, Speed};
+use evolos_protocol::{Addressing, CellInfo, CellState, End, RemoteModel, Server, Speed};
 
 use evolos_elements::{
     content::Align,
@@ -25,6 +25,7 @@ use evolos_elements::{
 use evolos_setup::{
     Known, OwnModel, Section, clock,
     map::{draw_map, map_height, state_color},
+    models::described,
     network::{self, Mood},
 };
 
@@ -288,17 +289,33 @@ impl App {
         } else {
             format!("{}, a language model", self.model_name)
         };
+        let cloud_title;
         let mut title = "Your chat stays on this PC";
         let replacement = self.replacement();
         let restart = (Action::Run(Call::Restart), "Restart now");
         let choose = (Action::OpenModels, "Choose a model");
         let first = replacement.as_ref().map_or(choose, |_| restart);
-        let text = if let Some(RemoteModel { server, name }) = &self.setup.models.writer {
-            title = "Your chat stays in your network";
-            format!(
-                "You are talking to {name} on {}. If it is out of reach, another model takes over.",
-                server.ip()
-            )
+        let locked = self.setup.locked_model().map(described);
+        let text = if let Some(writer) = &self.setup.models.writer {
+            title = match self.setup.models.clouds() {
+                None => "Your chat stays in your network",
+                Some(names) => {
+                    let word = match writer.server {
+                        Server::Computer(_) => "can go",
+                        Server::Cloud(_) => "goes",
+                    };
+                    cloud_title = format!("Your chat {word} to {names}");
+                    &cloud_title
+                }
+            };
+            let writer = described(writer);
+            format!("You are talking to {writer}. If it is out of reach, another model takes over.")
+        } else if let Some(locked) = locked.as_ref().filter(|_| has_model) {
+            let own = match self.model_name.as_str() {
+                "" => "the model on this PC",
+                name => name,
+            };
+            format!("{locked} waits for the passphrase of your keys. Until then, {own} answers.")
         } else if has_model {
             format!(
                 "You are talking to {name}. It runs in a cell of its own and reaches neither \
@@ -311,7 +328,7 @@ impl App {
              from another computer in your network."
                 .to_string()
         };
-        let starters: Vec<(Action, &str)> = if has_model {
+        let mut starters: Vec<(Action, &str)> = if has_model {
             let starters = STARTERS.iter().enumerate();
             starters
                 .map(|(index, text)| (Action::Starter(index), *text))
@@ -319,6 +336,9 @@ impl App {
         } else {
             vec![first]
         };
+        if locked.is_some() {
+            starters.insert(0, (Action::OpenKeys, "Open your keys"));
+        }
         let title = plain(scene.fonts, title, TITLE, Face::Bold, area.width);
         let text = plain(scene.fonts, &text, BODY, Face::Regular, area.width.min(640));
         const ROW: i32 = 44;
@@ -739,10 +759,13 @@ fn draw_fact(scene: &mut Scene, (x, y): (i32, i32), width: i32, label: &str, val
 /// Why there is no word of the answer yet.
 pub(crate) fn waiting(model: &Model, elsewhere: Option<&RemoteModel>) -> String {
     match (elsewhere, model) {
-        (Some(RemoteModel { server, name }), _) => format!(
-            "Waiting for {name} on {}. Loading it can take a few minutes",
-            server.ip()
-        ),
+        (Some(model), _) => {
+            let hint = match model.server {
+                Server::Computer(_) => ". Loading it can take a few minutes",
+                Server::Cloud(_) => "",
+            };
+            format!("Waiting for {}{hint}", described(model))
+        }
         (None, Model::Reading { done, total }) if *total > 0 => {
             let percent = u64::from(*done) * 100 / u64::from(*total);
             format!("Reading your message, {} percent", percent.min(100))
@@ -819,6 +842,7 @@ fn own_model<'a>(model: &Model, name: &'a str) -> OwnModel<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use evolos_protocol::Cloud;
 
     #[test]
     fn a_model_that_still_loads_is_not_missing() {
@@ -844,9 +868,14 @@ mod tests {
         let note = |elsewhere| footnote(&message, Some(&reading), elsewhere, false).unwrap();
         assert_eq!(note(None), "Reading your message, 25 percent");
         let gemma = RemoteModel {
-            server: "192.168.1.30:11434".parse().unwrap(),
+            server: Server::Computer("192.168.1.30:11434".parse().unwrap()),
             name: "gemma3:4b".into(),
         };
+        let flash = RemoteModel {
+            server: Server::Cloud(Cloud::Mistral),
+            name: "flash".into(),
+        };
+        assert_eq!(note(Some(&flash)), "Waiting for flash from Mistral");
         assert_eq!(
             note(Some(&gemma)),
             "Waiting for gemma3:4b on 192.168.1.30. Loading it can take a few minutes"

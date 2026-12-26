@@ -5,6 +5,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
+use evolos_protocol::is_cloud;
 
 const MOST_HEAD: usize = 16 << 10;
 /// Bytes in the line before a chunk, with everything that nobody needs.
@@ -20,8 +21,8 @@ pub struct Place {
 }
 
 impl Place {
-    /// Only encrypted, only the usual port, and nothing that could change the
-    /// request.
+    /// Only encrypted, only the usual port, nothing that could change the
+    /// request, and no server that takes keys.
     pub fn parse(address: &str) -> Option<Self> {
         let rest = address.strip_prefix("https://")?;
         let (server, path) = match rest.find('/') {
@@ -33,8 +34,9 @@ impl Place {
             && server.bytes().all(is_name)
             && path.bytes().all(|letter| letter.is_ascii_graphic());
         let path = path.split('#').next()?;
-        is_good.then(|| Place {
-            server: server.to_ascii_lowercase(),
+        let server = server.to_ascii_lowercase();
+        (is_good && !is_cloud(server.trim_end_matches('.'))).then(|| Place {
+            server,
             path: path.to_string(),
         })
     }

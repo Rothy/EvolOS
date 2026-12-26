@@ -30,7 +30,7 @@ pub enum Input {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Output {
     Chat(SharingEvent),
-    Fetcher(PostRequest),
+    Fetcher(PostRequest<PostPlace>),
 }
 
 pub struct Sharing {

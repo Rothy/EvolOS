@@ -1,5 +1,5 @@
-//! Sends something to one of three places at GitHub. Nobody can name another
-//! one, and only the last of them gets a key.
+//! Sends something to a place that the program names, and passes on the answer.
+//! Which places there are is in `places`.
 
 use crate::{
     http::{self, Body},
@@ -7,25 +7,24 @@ use crate::{
 };
 use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
-use evolos_protocol::{FetchProblem, MAX_POST, MAX_TEXT, PostEvent, PostPlace, PostRequest};
+use evolos_protocol::{FetchProblem, MAX_POST, MAX_TEXT, PostEvent, PostRequest};
+use places::Place;
 
+mod places;
 #[cfg(test)]
 mod tests;
 
-/// Longer than any key of GitHub.
-const LONGEST_KEY: usize = 1024;
-
 /// Sends one thing at a time and never sends it a second time by itself.
-pub type Poster = Worker<Post>;
+pub type Poster<P> = Worker<Post<P>>;
 
-pub struct Post {
-    stage: Stage,
+pub struct Post<P> {
+    stage: Stage<P>,
 }
 
-enum Stage {
+enum Stage<P> {
     /// Waits until everything is here that has to be sent.
     Collecting {
-        place: PostPlace,
+        place: P,
         key: String,
         size: usize,
         data: Vec<u8>,
@@ -35,9 +34,11 @@ enum Stage {
     Answer(Body),
 }
 
-impl Job for Post {
-    type Request = PostRequest;
+impl<P: Place> Job for Post<P> {
+    type Request = PostRequest<P>;
     type Event = PostEvent;
+
+    const PATIENCE: Option<Duration> = P::PATIENCE;
 
     fn failed(id: u32, problem: FetchProblem) -> PostEvent {
         PostEvent::Failed { id, problem }
@@ -50,7 +51,7 @@ impl Job for Post {
         }
     }
 
-    fn asked(worker: &mut Poster, request: PostRequest, now: Duration) {
+    fn asked(worker: &mut Poster<P>, request: PostRequest<P>, now: Duration) {
         match request {
             PostRequest::Post {
                 id,
@@ -63,14 +64,18 @@ impl Job for Post {
         }
     }
 
-    fn answered(worker: &mut Poster, mut data: Vec<u8>, now: Duration) -> Result<(), FetchProblem> {
+    fn answered(
+        worker: &mut Poster<P>,
+        mut data: Vec<u8>,
+        now: Duration,
+    ) -> Result<(), FetchProblem> {
         let Some(task) = &mut worker.task else {
             return Ok(());
         };
         let id = task.id;
         if let Stage::Head(answer) = &mut task.job.stage {
             answer.append(&mut data);
-            let found = http::answer(answer, MAX_POST).map_err(|_| FetchProblem::Broken)?;
+            let found = http::answer(answer, P::MOST_ANSWER).map_err(|_| FetchProblem::Broken)?;
             let Some((status, body, end)) = found else {
                 return Ok(());
             };
@@ -82,6 +87,9 @@ impl Job for Post {
         let Some(task) = &mut worker.task else {
             return Ok(());
         };
+        if let Some(patience) = P::PATIENCE {
+            task.deadline = now + patience;
+        }
         if let Stage::Answer(body) = &mut task.job.stage {
             let part = body.read(&data).map_err(|_| FetchProblem::Broken)?;
             let is_complete = body.is_complete();
@@ -98,9 +106,9 @@ impl Job for Post {
     }
 }
 
-impl Poster {
-    fn post(&mut self, id: u32, place: PostPlace, key: String, size: usize, now: Duration) {
-        let is_good = is_key_right(place, &key) && size <= MAX_POST;
+impl<P: Place> Poster<P> {
+    fn post(&mut self, id: u32, place: P, key: String, size: usize, now: Duration) {
+        let is_good = is_right(&place, &key) && size <= MAX_POST;
         let checked = match is_good {
             true => self.check(now),
             false => Err(FetchProblem::Address),
@@ -138,46 +146,34 @@ impl Poster {
             return self.fail(FetchProblem::Address);
         }
         if data.len() == *size {
-            let (server, head) = head(*place, key, *size);
+            let (server, head) = head(place, key, *size);
             let request = [head.as_bytes(), data].concat();
             task.job.stage = Stage::Head(Vec::new());
             task.deadline = now + START_LIMIT;
-            self.open(server.into(), request);
+            self.open(server, request);
         }
     }
 }
 
-/// A key goes to one place only, and cannot bring lines of its own.
-fn is_key_right(place: PostPlace, key: &str) -> bool {
-    match place {
-        PostPlace::SignInCode | PostPlace::SignInKey => key.is_empty(),
-        PostPlace::Issues => {
-            (1..=LONGEST_KEY).contains(&key.len())
-                && key.bytes().all(|letter| letter.is_ascii_graphic())
+/// A key only goes where it belongs, and cannot bring lines of its own.
+fn is_right(place: &impl Place, key: &str) -> bool {
+    let is_key =
+        (1..=MAX_TEXT).contains(&key.len()) && key.bytes().all(|letter| letter.is_ascii_graphic());
+    place.is_right()
+        && if place.has_key() {
+            is_key
+        } else {
+            key.is_empty()
         }
-    }
 }
 
 /// The server and the start of what it gets.
-fn head(place: PostPlace, key: &str, size: usize) -> (&'static str, String) {
-    const FORM: &str =
-        "Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json\r\n";
-    let (server, path, fields) = match place {
-        PostPlace::SignInCode => ("github.com", "/login/device/code", FORM.into()),
-        PostPlace::SignInKey => ("github.com", "/login/oauth/access_token", FORM.into()),
-        PostPlace::Issues => (
-            "api.github.com",
-            "/repos/Rothy/EvolOS/issues",
-            format!(
-                "Content-Type: application/json\r\nAccept: application/vnd.github+json\r\n\
-                 X-GitHub-Api-Version: 2022-11-28\r\nAuthorization: Bearer {key}\r\n"
-            ),
-        ),
-    };
+fn head(place: &impl Place, key: &str, size: usize) -> (String, String) {
+    let (server, path, fields) = place.head(key);
     let head = format!(
         "POST {path} HTTP/1.1\r\nHost: {server}\r\nUser-Agent: EvolOS\r\n\
          Accept-Encoding: identity\r\n{fields}Content-Length: {size}\r\n\
          Connection: close\r\n\r\n"
     );
-    (server, head)
+    (server.into(), head)
 }

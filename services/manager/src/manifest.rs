@@ -253,6 +253,17 @@ const SERVICES: &[Manifest] = &[
         grants: &[],
         essential: false,
     },
+    Manifest {
+        name: "keys",
+        file: "KEYS.ELF",
+        // Opening the keys keeps a processor busy for seconds.
+        priority: Priority::Batch,
+        // A passphrase usually costs 64 MiB and at most 256, so that guessing
+        // is expensive. The cell keeps both.
+        memory_limit: 352 * MIB,
+        grants: &[],
+        essential: false,
+    },
 ];
 
 #[derive(Clone, Copy)]
@@ -361,6 +372,22 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["sharing", "fetcher"],
         service: Service::Posts,
     },
+    Connection {
+        cells: ["chat", "keys"],
+        service: Service::Keys,
+    },
+    Connection {
+        cells: ["storage", "keys"],
+        service: Service::KeyFile,
+    },
+    Connection {
+        cells: ["picker", "keys"],
+        service: Service::CloudModels,
+    },
+    Connection {
+        cells: ["keys", "fetcher"],
+        service: Service::CloudPosts,
+    },
 ];
 
 /// The first one on the stick is used. Older sticks have the second one.
@@ -449,13 +476,14 @@ mod tests {
         assert!(picker.grants.is_empty() && !picker.essential);
         assert_eq!(
             neighbours("picker").collect::<Vec<_>>(),
-            ["chat", "model", "network"]
+            ["chat", "model", "network", "keys"]
         );
         let chat: Vec<_> = neighbours("chat").collect();
         assert_eq!(
             chat,
             [
-                "display", "picker", "network", "fetcher", "storage", "clock", "library", "sharing"
+                "display", "picker", "network", "fetcher", "storage", "clock", "library",
+                "sharing", "keys"
             ]
         );
     }
@@ -466,7 +494,7 @@ mod tests {
         let around: [(&str, &[&str]); 2] = [
             (
                 "fetcher",
-                &["chat", "network", "clock", "library", "sharing"],
+                &["chat", "network", "clock", "library", "sharing", "keys"],
             ),
             ("clock", &["chat", "fetcher", "network"]),
         ];
@@ -500,13 +528,29 @@ mod tests {
     }
 
     #[test]
+    fn only_the_keys_open_the_way_to_the_cloud() {
+        let keys = CELLS.iter().find(|cell| cell.name == "keys").unwrap();
+        assert!(keys.grants.is_empty() && !keys.essential);
+        let around: Vec<_> = neighbours("keys").collect();
+        assert_eq!(around, ["chat", "storage", "picker", "fetcher"]);
+        for (service, cells) in [
+            (Service::CloudPosts, ["keys", "fetcher"]),
+            (Service::KeyFile, ["storage", "keys"]),
+        ] {
+            let mut all = CONNECTIONS.iter().filter(|it| it.service == service);
+            assert_eq!(all.next().unwrap().cells, cells);
+            assert!(all.next().is_none());
+        }
+    }
+
+    #[test]
     fn only_the_storage_writes_to_disks() {
         assert_eq!(holders(Grant::SavedFiles), ["storage"]);
         let storage = CELLS.iter().find(|cell| cell.name == "storage").unwrap();
         assert_eq!(storage.grants, [Grant::SavedFiles, Grant::Hardware]);
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
-            ["chat", "library", "nvme", "usb"]
+            ["chat", "library", "keys", "nvme", "usb"]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
         assert_eq!(

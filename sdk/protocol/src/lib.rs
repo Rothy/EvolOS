@@ -7,6 +7,7 @@
 extern crate alloc;
 
 mod blocks;
+mod cloud;
 mod disks;
 mod driver;
 mod frames;
@@ -26,6 +27,11 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, MANY_BLOCKS};
+pub use cloud::{
+    Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeyFileEvent, KeyFileFault, KeysEvent,
+    KeysRequest, KeysState, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE, MISTRAL_SERVER,
+    is_cloud,
+};
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
 pub use frames::{FrameJoin, split_frame};
@@ -41,7 +47,7 @@ pub use link::{Link, ROUND};
 pub use model_files::{ModelFilesEvent, ModelFilesRequest, RunningModel, StartProblem, StickModel};
 pub use models::{
     ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
-    ModelsRequest, RemoteModel,
+    ModelsRequest, RemoteModel, Server,
 };
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
@@ -52,7 +58,7 @@ pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
 };
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.
@@ -120,6 +126,17 @@ pub enum Service {
     /// The sharing cell sends [`PostRequest`], the fetcher answers with
     /// [`PostEvent`].
     Posts,
+    /// The program sends [`KeysRequest`], the cell `keys` answers with
+    /// [`KeysEvent`].
+    Keys,
+    /// The storage sends [`KeyFileEvent`] to the cell `keys` and expects nothing.
+    KeyFile,
+    /// The picker sends [`CloudRequest`], the cell `keys` answers with
+    /// [`CloudEvent`].
+    CloudModels,
+    /// The cell `keys` sends [`PostRequest`] for a [`CloudPlace`], the fetcher
+    /// answers with [`PostEvent`].
+    CloudPosts,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -652,11 +669,24 @@ mod tests {
     #[test]
     fn the_longest_lists_and_data_fit_into_a_message() {
         let model = RemoteModel {
-            server: SocketAddrV4::new(Ipv4Addr::BROADCAST, u16::MAX),
+            server: Server::Computer(SocketAddrV4::new(Ipv4Addr::BROADCAST, u16::MAX)),
             name: "x".repeat(MAX_MODEL_NAME),
         };
-        let all = ModelsRequest::Use(vec![model; MAX_CHOSEN]);
+        let all = ModelsRequest::Use(vec![model.clone(); MAX_CHOSEN]);
         assert!(link::encode(&all).len() <= MAX_MESSAGE);
+        let model = RemoteModel {
+            server: Server::Cloud(Cloud::Foundry),
+            ..model
+        };
+        let all = CloudEvent::Models(vec![model; MAX_CLOUD_MODELS]);
+        assert!(link::encode(&all).len() <= MAX_MESSAGE);
+        let open = KeysRequest::Open("x".repeat(MAX_PASSPHRASE));
+        assert!(link::encode(&open).len() <= MAX_MESSAGE);
+        let file = KeyFileEvent::Content {
+            data: vec![0xFF; MAX_TEXT],
+            last: true,
+        };
+        assert!(link::encode(&file).len() <= MAX_MESSAGE);
         let data = ConnectionEvent::Data {
             id: u32::MAX,
             data: vec![0xFF; MAX_TEXT],
@@ -700,7 +730,7 @@ mod tests {
             is_included: true,
         });
         assert!(link::encode(&offer).len() <= MAX_MESSAGE);
-        let post = PostRequest::Data {
+        let post = PostRequest::<PostPlace>::Data {
             id: u32::MAX,
             data: vec![u8::MAX; MAX_TEXT],
         };

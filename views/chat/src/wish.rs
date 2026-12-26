@@ -217,12 +217,16 @@ pub(crate) mod tests {
 
     #[test]
     fn the_handbook_names_what_is_on_the_screen() {
-        let sources: String = ["src", "../setup/src"]
-            .into_iter()
-            .map(|folder| Path::new(env!("CARGO_MANIFEST_DIR")).join(folder))
-            .flat_map(|folder| fs::read_dir(folder).unwrap())
-            .map(|file| fs::read_to_string(file.unwrap().path()).unwrap())
-            .collect();
+        fn read(path: &Path) -> String {
+            if path.is_file() {
+                return fs::read_to_string(path).unwrap();
+            }
+            let inside = fs::read_dir(path).unwrap();
+            inside.map(|one| read(&one.unwrap().path())).collect()
+        }
+        let sources = ["src", "../setup/src"]
+            .map(|folder| read(&Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)))
+            .concat();
         for topic in handbook::topics() {
             for label in topic.text.split("**").skip(1).step_by(2) {
                 let is_there = sources.contains(&format!("\"{label}\""));

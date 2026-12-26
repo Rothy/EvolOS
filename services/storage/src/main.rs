@@ -12,9 +12,9 @@ use evolos_cell::{
     log, now, wait,
 };
 use evolos_protocol::{
-    BLOCK, BlockEvent, BlockRequest, FromManager, Link, MANAGER, MANY_BLOCKS, ModelFilesEvent,
-    ModelFilesRequest, ROUND, Service, SettingsEvent, SettingsRequest, TextJoin, ToManager,
-    VERSION,
+    BLOCK, BlockEvent, BlockRequest, FromManager, KeyFileEvent, Link, MANAGER, MANY_BLOCKS,
+    ModelFilesEvent, ModelFilesRequest, ROUND, Service, SettingsEvent, SettingsRequest, TextJoin,
+    ToManager, VERSION,
 };
 use evolos_storage::{Disks, Storage, fat::Disk, numbers::Numbers};
 
@@ -51,11 +51,14 @@ struct Blocks {
 
 type User = Option<Link<SettingsEvent, SettingsRequest>>;
 type Library = Option<Link<ModelFilesEvent, ModelFilesRequest>>;
+/// The cell with the keys asks nothing.
+type Keys = Option<Link<KeyFileEvent, ()>>;
 
 fn main() {
     let mut manager = Link::<ToManager, FromManager>::new(Handle::given(MANAGER));
     let mut user: User = None;
     let mut library: Library = None;
+    let mut keys: Keys = None;
     let mut blocks = Blocks::default();
     let mut storage = Storage::default();
     let mut report = TextJoin::default();
@@ -87,6 +90,10 @@ fn main() {
                         library = Some(Link::new(channel));
                         storage.library_connected();
                     }
+                    Service::KeyFile => {
+                        keys = Some(Link::new(channel));
+                        storage.keys_connected();
+                    }
                     Service::Blocks => blocks.add(Link::new(channel)),
                     _ => {}
                 },
@@ -108,6 +115,7 @@ fn main() {
         tell(&mut user, &mut storage);
         storage.look_around(&mut blocks, now());
         tell(&mut user, &mut storage);
+        hand_on(&mut keys, &mut storage);
         serve(&mut library, &mut storage, &mut blocks);
         for found in storage.take_found() {
             let _ = manager.send(&found);
@@ -116,7 +124,7 @@ fn main() {
         for note in storage.take_notes() {
             log!("{note}");
         }
-        sleep(&manager, &user, &library, &blocks, &storage);
+        sleep(&manager, &user, &library, &keys, &blocks, &storage);
     }
 }
 
@@ -125,6 +133,16 @@ fn tell(user: &mut User, storage: &mut Storage) {
         user.take_if(|user| user.send(&event).is_err());
     }
     user.take_if(|user| user.flush().is_err());
+}
+
+fn hand_on(keys: &mut Keys, storage: &mut Storage) {
+    keys.take_if(|keys| keys.receive().is_err() || keys.flush().is_err());
+    if keys.as_ref().is_some_and(Link::is_behind) {
+        return;
+    }
+    for event in storage.take_key_events() {
+        keys.take_if(|keys| keys.send(&event).is_err());
+    }
 }
 
 /// Works on the files with models. Settings come first, so it does little.
@@ -154,11 +172,13 @@ fn sleep(
     manager: &Link<ToManager, FromManager>,
     user: &User,
     library: &Library,
+    keys: &Keys,
     blocks: &Blocks,
     storage: &Storage,
 ) {
     let mut handles = Vec::from([manager.handle()]);
     handles.extend(user.as_ref().map(Link::handle));
+    handles.extend(keys.as_ref().map(Link::handle));
     // Its requests wait in the channel until there is time for them.
     let listens = storage.takes_model_requests() && !is_behind(library);
     let library_handle = library.as_ref().filter(|_| listens).map(Link::handle);
@@ -172,6 +192,7 @@ fn sleep(
     } else if manager.is_behind()
         || user.as_ref().is_some_and(Link::is_behind)
         || is_behind(library)
+        || keys.as_ref().is_some_and(Link::is_behind)
     {
         limit = Some(limit.map_or(RETRY, |limit| limit.min(RETRY)));
     }

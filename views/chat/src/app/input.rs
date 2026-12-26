@@ -1,0 +1,302 @@
+//! What mouse and keyboard mean.
+
+use super::{Action, App, View};
+use evolos_elements::{editor::Edit, flow::next_stop, font::Fonts};
+use evolos_made::Screen;
+use evolos_protocol::{Key, WindowEvent, keys};
+use evolos_setup::keyboard;
+
+impl App {
+    pub fn window(&mut self, event: WindowEvent) {
+        match event {
+            WindowEvent::Surface { width, height } => self.size = (width as i32, height as i32),
+            WindowEvent::Devices { keyboard, .. } => self.keyboard = Some(keyboard),
+            WindowEvent::Key(key) => self.key(key),
+            WindowEvent::Pointer { x, y, pressed } => self.point((x as i32, y as i32), pressed),
+            WindowEvent::Wheel(steps) if self.is_in_setup() => self.setup.wheel(steps),
+            WindowEvent::Wheel(steps) if self.question.is_some() => {
+                self.sharing.scroll.wheel(steps);
+            }
+            WindowEvent::Wheel(steps) => {
+                let in_panel =
+                    self.shown.is_some() && self.panel_scroll.area.contains(self.pointer);
+                match self.view {
+                    _ if in_panel => self.panel_scroll.wheel(steps),
+                    View::Made(_) => _ = self.on_screen(|screen, _| screen.wheel(steps)),
+                    _ => self.scroll.wheel(steps),
+                }
+            }
+            WindowEvent::Shown => {}
+        }
+        self.open_sign_in();
+    }
+
+    fn point(&mut self, place: (i32, i32), button: bool) {
+        self.pointer = place;
+        if self.is_in_setup() {
+            self.button = button;
+            if let Some(change) = self.setup.point(&mut self.fonts, place, button) {
+                self.change(change);
+            }
+            return;
+        }
+        let is_on_screen =
+            |screen: &mut Screen, fonts: &mut Fonts| screen.point(fonts, place, button);
+        if self.on_screen(is_on_screen) == Some(true) {
+            self.focus = None;
+        }
+        let hit = self
+            .hits
+            .iter()
+            .rev()
+            .find(|(area, _)| area.contains(place))
+            .map(|&(_, action)| action)
+            .filter(|&action| action != Action::Nothing);
+        self.hover = hit;
+        if button && !self.button {
+            self.pressed = hit;
+            if hit.is_some() {
+                self.on_screen(|screen, _| screen.leave());
+            }
+        }
+        if !button
+            && self.button
+            && let Some(action) = self.pressed.take()
+            && hit == Some(action)
+        {
+            self.focus = None;
+            self.act(action);
+            if action == Action::ToggleCells {
+                self.focus = None;
+            }
+        }
+        self.button = button;
+    }
+
+    fn key(&mut self, key: Key) {
+        if self.is_in_setup() {
+            if let Some(change) = self.setup.key(&mut self.fonts, key) {
+                self.change(change);
+            }
+            return;
+        }
+        if self.is_on_screen() {
+            self.key_on_screen(key);
+            return;
+        }
+        match key.usage {
+            keys::ESCAPE => self.escape(),
+            keys::TAB => self.move_focus(!key.shift),
+            keys::LEFT | keys::RIGHT if self.question.is_some() => {
+                self.move_focus(key.usage == keys::RIGHT);
+            }
+            keys::PAGE_UP | keys::PAGE_DOWN => {
+                let scroll = if self.question.is_some() {
+                    &mut self.sharing.scroll
+                } else if self.shown.is_some() && self.panel_scroll.limit > 0 {
+                    &mut self.panel_scroll
+                } else {
+                    &mut self.scroll
+                };
+                scroll.page(key.usage == keys::PAGE_DOWN);
+            }
+            keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE if self.focus.is_some() => {
+                let action = self.focus.unwrap_or(Action::Nothing);
+                self.act(action);
+            }
+            _ if self.question.is_some() || self.is_covered() => {}
+            _ => {
+                self.focus = None;
+                self.edit(key);
+            }
+        }
+    }
+
+    pub(crate) fn escape(&mut self) {
+        if self.question.is_some() {
+            self.act(Action::Cancel);
+        } else if self.shown.is_some() {
+            self.act(Action::ClosePanel);
+        } else if self.focus.is_some() {
+            self.focus = None;
+        } else if matches!(self.view, View::Made(_)) {
+            self.act(Action::BackToChat);
+        } else if self.builds {
+            self.builds = false;
+        } else if self.is_answering() {
+            self.act(Action::Stop);
+        }
+    }
+
+    fn move_focus(&mut self, forward: bool) {
+        let end = if forward {
+            self.stops.last()
+        } else {
+            self.stops.first()
+        };
+        let is_at_end = end.is_some_and(|stop| Some(stop.action) == self.focus);
+        let has_field = self.question.is_none() && !self.is_covered();
+        if is_at_end && has_field {
+            self.focus = None;
+        } else if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
+            self.focus = Some(stop.action);
+            if self.question.is_some() {
+                self.sharing.scroll.show(&stop);
+            } else {
+                self.panel_scroll.show(&stop);
+                self.scroll.show(&stop);
+            }
+        }
+    }
+
+    fn edit(&mut self, key: Key) {
+        self.hint = None;
+        const N: u8 = keys::A + 13;
+        let shortcut = key.control && !key.alt && !key.alt_graph;
+        let edit = match key.usage {
+            keys::ENTER | keys::KEYPAD_ENTER if !key.shift => return self.act(Action::Send),
+            keys::ENTER | keys::KEYPAD_ENTER => Some(Edit::Insert('\n')),
+            N if shortcut => return self.act(Action::NewChat),
+            _ => keyboard::edit(self.setup.layout, key),
+        };
+        if let Some(edit) = edit {
+            self.editor.edit(&mut self.fonts, edit);
+        }
+    }
+
+    pub fn write(&mut self, letter: char) {
+        self.editor.insert(letter);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::*;
+    use super::super::{Effect, Question};
+    use super::*;
+    use evolos_actions::Call;
+    use evolos_protocol::ToManager;
+    use evolos_setup::Section;
+    use std::vec;
+
+    #[test]
+    fn everything_works_without_a_mouse() {
+        let mut app = started();
+        let mut seen = vec![];
+        loop {
+            press(&mut app, keys::TAB);
+            match app.focus {
+                Some(action) if !seen.contains(&action) => seen.push(action),
+                _ => break,
+            }
+        }
+        assert_eq!(app.focus, None, "the way ends in the text field");
+        for action in [
+            Action::ToggleCells,
+            Action::Open(Section::Model),
+            Action::Open(Section::Network),
+            Action::Open(Section::Keyboard),
+            Action::NewChat,
+            Action::Starter(2),
+        ] {
+            assert!(seen.contains(&action), "{action:?}");
+        }
+        write(&mut app, "show cells\n");
+        assert_eq!(app.focus, Some(Action::SelectCell(1)));
+        let mut seen = vec![];
+        while !seen.contains(&app.focus) {
+            seen.push(app.focus);
+            press(&mut app, keys::TAB);
+        }
+        for action in [Action::ClosePanel, Action::EndCell(1), Action::Crash] {
+            assert!(seen.contains(&Some(action)), "{action:?}");
+        }
+        while app.focus != Some(Action::ClosePanel) {
+            press(&mut app, keys::TAB);
+        }
+        press(&mut app, keys::ENTER);
+        assert_eq!((app.shown, app.focus), (None, None));
+        app.setup.is_finished = true;
+        while app.focus != Some(Action::Open(Section::Keyboard)) {
+            press(&mut app, keys::TAB);
+        }
+        press(&mut app, keys::SPACE);
+        assert_eq!(app.view, View::Setup);
+        press(&mut app, keys::UP);
+        while app.setup.section() != Section::Power {
+            press(&mut app, keys::DOWN);
+        }
+        press(&mut app, keys::RIGHT);
+        press(&mut app, keys::RIGHT);
+        press(&mut app, keys::ENTER);
+        assert_eq!(app.question, Some(Question::Call(Call::Restart)));
+        press(&mut app, keys::RIGHT);
+        press(&mut app, keys::ENTER);
+        assert_eq!(app.take_effects(), [Effect::Manager(ToManager::Restart)]);
+    }
+
+    #[test]
+    fn what_the_cells_cover_cannot_be_used() {
+        let mut app = started();
+        app.window(WindowEvent::Surface {
+            width: 800,
+            height: 600,
+        });
+        click(&mut app, Action::ToggleCells);
+        assert!(is_shown(&mut app, Action::Open(Section::Keyboard)));
+        assert!(!is_shown(&mut app, Action::Starter(0)) && !is_shown(&mut app, Action::Write));
+        write(&mut app, "hello\n");
+        assert!(app.editor.letters().is_empty());
+        for _ in 0..20 {
+            press(&mut app, keys::TAB);
+            assert_ne!(app.focus, None);
+        }
+        press(&mut app, keys::ESCAPE);
+        write(&mut app, "hello");
+        assert_eq!(app.editor.text(), "hello");
+    }
+
+    #[test]
+    fn scrolling_up_stops_following() {
+        let mut app = started();
+        write(&mut app, "hello\n");
+        for _ in 0..100 {
+            app.model(text(0, "line\n\n"));
+        }
+        app.view();
+        assert!(app.scroll.top > 0 && !is_shown(&mut app, Action::Latest));
+        app.window(WindowEvent::Wheel(2));
+        app.view();
+        let top = app.scroll.top;
+        app.model(text(0, "more\n\nand more"));
+        app.view();
+        assert_eq!(app.scroll.top, top);
+        click(&mut app, Action::Latest);
+        assert_eq!(app.scroll.top, app.scroll.limit);
+        for steps in [i32::MIN, i32::MAX] {
+            app.window(WindowEvent::Wheel(steps));
+            app.view();
+        }
+    }
+
+    #[test]
+    fn the_cursor_moves_between_lines() {
+        let mut app = started();
+        let words = "word ".repeat(60);
+        words.chars().for_each(|letter| app.editor.insert(letter));
+        app.view();
+        let lines = app.editor.lines(&mut app.fonts);
+        assert!(lines.len() > 2);
+        press(&mut app, keys::HOME);
+        assert_eq!(app.editor.cursor(), lines.last().unwrap().start);
+        press(&mut app, keys::UP);
+        let line = &lines[lines.len() - 2];
+        assert_eq!(app.editor.cursor(), line.start);
+        press(&mut app, keys::END);
+        assert_eq!(app.editor.cursor(), line.end - 1);
+        (0..9).for_each(|_| press(&mut app, keys::UP));
+        assert_eq!(app.editor.cursor(), 0);
+        click(&mut app, Action::Write);
+        assert_ne!(app.editor.cursor(), 0);
+    }
+}

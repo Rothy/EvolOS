@@ -54,6 +54,12 @@ const FEWEST_CLUSTERS: u32 = 65_525;
 const ENTRY: usize = 32;
 const IS_VOLUME: u8 = 0x08;
 const IS_FOLDER: u8 = 0x10;
+/// Marks a part of a long name, which stands before its entry.
+const IS_LONG_NAME: u8 = 0x0F;
+/// The number of a part that is the first and the last one.
+const ONLY_PART: u8 = 0x41;
+/// Where the letters of such a part are.
+const LETTERS: [core::ops::Range<usize>; 3] = [1..11, 14..26, 28..32];
 /// Changed since the last backup.
 const IS_NEW: u8 = 0x20;
 const WAS_REMOVED: u8 = 0xE5;
@@ -101,7 +107,8 @@ struct Volume<'a, D> {
     shape: Shape,
 }
 
-/// The volume begins at the block `start`. Names are written as in "A.TXT".
+/// The volume begins at the block `start`. Names are written as in "A.TXT". A
+/// longer one has at most 13 letters, all of them ASCII.
 pub fn find(disk: &mut impl Disk, start: u64, folders: &[&str], file: &str) -> Option<Place> {
     let shape = Shape::read(disk, start)?;
     let mut volume = Volume { disk, shape };
@@ -275,9 +282,9 @@ impl<D: Disk> Volume<'_, D> {
     }
 
     fn look_up(&mut self, folder: u32, name: &str) -> Option<Option<Entry>> {
-        let Some(name) = short_name(name) else {
-            return Some(None);
-        };
+        let short = short_name(name);
+        // The checksum of the entry that has this long name.
+        let mut named = None;
         for cluster in self.chain(folder)? {
             for block in cluster..cluster + self.shape.blocks_per_cluster {
                 let data = self.disk.read(block)?;
@@ -285,7 +292,16 @@ impl<D: Disk> Volume<'_, D> {
                     if entry[0] == 0 {
                         return Some(None);
                     }
-                    if entry.starts_with(&name) && entry[11] & IS_VOLUME == 0 {
+                    let is_named = named.take() == Some(checksum(entry));
+                    if entry[11] == IS_LONG_NAME {
+                        named = has_long_name(entry, name).then_some(entry[13]);
+                        continue;
+                    }
+                    let is_meant = match &short {
+                        Some(short) => entry.starts_with(short),
+                        None => is_named && entry[0] != WAS_REMOVED,
+                    };
+                    if is_meant && entry[11] & IS_VOLUME == 0 {
                         let high = u32::from(word(entry, 20)?);
                         return Some(Some(Entry {
                             place: (block, index),
@@ -333,6 +349,27 @@ fn short_name(name: &str) -> Option<[u8; 11]> {
         .get_mut(..ending.len())?
         .copy_from_slice(ending.as_bytes());
     Some(short)
+}
+
+/// Whether this part is the whole name.
+fn has_long_name(entry: &[u8; ENTRY], name: &str) -> bool {
+    let units = LETTERS
+        .iter()
+        .flat_map(|range| entry[range.clone()].as_chunks::<2>().0);
+    let units = units.map(|unit| u16::from_le_bytes(*unit));
+    let letters = units.take_while(|unit| *unit != 0);
+    entry[0] == ONLY_PART
+        && letters
+            .map(|unit| u8::try_from(unit).unwrap_or_default().to_ascii_lowercase())
+            .eq(name.bytes().map(|letter| letter.to_ascii_lowercase()))
+}
+
+/// Ties a long name to the short one behind it.
+fn checksum(entry: &[u8; ENTRY]) -> u8 {
+    let short = entry[..11].iter();
+    short.fold(0, |sum: u8, letter| {
+        sum.rotate_right(1).wrapping_add(*letter)
+    })
 }
 
 pub(crate) fn word(data: &[u8], place: usize) -> Option<u16> {
@@ -448,6 +485,55 @@ pub(crate) mod tests {
         }
     }
 
+    pub const KEYS: &[u8] = &[7; 1500];
+
+    /// The part of a long name that Windows puts before the short one.
+    fn long_name(name: &str, short: &[u8; 11]) -> [u8; ENTRY] {
+        let mut units: Vec<u16> = name.encode_utf16().collect();
+        if units.len() < 13 {
+            units.push(0);
+        }
+        units.resize(13, 0xFFFF);
+        let mut entry = [0; ENTRY];
+        entry[0] = 0x41;
+        entry[11] = 0x0F;
+        let mut sum = 0_u8;
+        for letter in short {
+            sum = sum.rotate_right(1).wrapping_add(*letter);
+        }
+        entry[13] = sum;
+        let places = (1..11).chain(14..26).chain(28..32);
+        for (place, byte) in places.zip(units.iter().flat_map(|unit| unit.to_le_bytes())) {
+            entry[place] = byte;
+        }
+        entry
+    }
+
+    /// As Windows writes EVOLOS/keys.kdbx.
+    pub fn add_keys(stick: &mut Stick, content: &[u8]) {
+        add_long(stick, "keys.kdbx", b"KEYS~1  KDB", content);
+    }
+
+    fn add_long(stick: &mut Stick, name: &str, short: &[u8; 11], content: &[u8]) {
+        const CLUSTER: u32 = 20_000;
+        let long = long_name(name, short);
+        stick.put(block_of(3), 2 * ENTRY, &long);
+        let to = (CLUSTER, content.len() as u32);
+        stick.entry(block_of(3), 3, short, 0x20, to);
+        for (index, data) in content.chunks(BLOCK).enumerate() {
+            stick.put(block_of(CLUSTER) + index as u64, 0, data);
+        }
+        let count = content.len().div_ceil(PER_CLUSTER as usize * BLOCK) as u32;
+        for index in 0..count.max(1) {
+            let next = if index + 1 < count {
+                CLUSTER + index + 1
+            } else {
+                LAST_CLUSTER
+            };
+            stick.link(CLUSTER + index, next);
+        }
+    }
+
     pub fn block_of(cluster: u32) -> u64 {
         DATA + u64::from(cluster - FIRST_CLUSTER) * PER_CLUSTER
     }
@@ -532,6 +618,40 @@ pub(crate) mod tests {
         }
         assert_eq!(find(&mut stick, 0, &[], "A.TXT"), None);
         assert_eq!(find(&mut stick, u64::MAX, &[], "A.TXT"), None);
+    }
+
+    #[test]
+    fn a_long_name_is_found() {
+        let find = |stick: &mut Stick, name| find(stick, START, &["EVOLOS"], name);
+        let mut good = stick(3000);
+        assert_eq!(find(&mut good, "keys.kdbx"), None);
+        add_keys(&mut good, KEYS);
+        let place = find(&mut good, "keys.kdbx").unwrap();
+        assert_eq!(place.bytes as usize, KEYS.len());
+        assert_eq!(find(&mut good, "KEYS.KDBX"), Some(place));
+        for name in ["keys.kdb", "keys.kdbx2", "eys.kdbx", "keys.kdbx\0"] {
+            assert_eq!(find(&mut good, name), None, "{name}");
+        }
+        let mut thirteen = stick(3000);
+        add_long(&mut thirteen, "Exactly13.txt", b"EXACTL~1TXT", KEYS);
+        assert!(find(&mut thirteen, "exactly13.txt").is_some());
+
+        for (index, place, byte) in [
+            (2, 0, WAS_REMOVED),
+            (2, 0, 0x42),
+            (2, 13, 0),
+            (2, 2, 1),
+            (3, 0, WAS_REMOVED),
+            (3, 0, b'X'),
+        ] {
+            let mut other = good.clone();
+            other.put(block_of(3), index * ENTRY + place, &[byte]);
+            assert_eq!(find(&mut other, "keys.kdbx"), None, "{index} {place}");
+        }
+        let mut apart = good.clone();
+        apart.entry(block_of(3), 3, b"OTHER   TXT", 0x20, (9, 9));
+        apart.entry(block_of(3), 4, b"KEYS~1  KDB", 0x20, (9, 9));
+        assert_eq!(find(&mut apart, "keys.kdbx"), None);
     }
 
     #[test]

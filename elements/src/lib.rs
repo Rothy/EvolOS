@@ -8,6 +8,7 @@ mod choices;
 pub mod content;
 pub mod editor;
 pub mod field;
+mod fill;
 pub mod flow;
 pub mod font;
 pub mod icon;
@@ -19,7 +20,9 @@ mod overlay;
 pub mod paint;
 pub mod scene;
 pub mod select;
+mod shadow;
 pub mod style;
 mod svg;
+mod symbols;
 #[cfg(test)]
 mod tests;

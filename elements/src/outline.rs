@@ -8,7 +8,7 @@ use crate::{paint::Rect, svg};
 /// Nothing sensible is further away, and larger numbers lose their precision.
 const FARTHEST: f32 = 30_000.0;
 /// How far straight pieces may be away from a curve, in pixels.
-const TOLERANCE: f32 = 0.1;
+const TOLERANCE: f32 = 0.05;
 const MOST_PIECES: f32 = 64.0;
 /// How far the points of a curve pull for a quarter of a circle.
 const ROUND: f32 = 0.552_284_8;
@@ -239,7 +239,7 @@ impl Outline {
     }
 }
 
-fn sound(number: f32) -> f32 {
+pub(crate) fn sound(number: f32) -> f32 {
     if number.is_nan() {
         0.0
     } else {
@@ -264,4 +264,42 @@ fn count_of_pieces([from, a, b, to]: [Point; 4]) -> u32 {
     let bend = |p: Point, q: Point, r: Point| hypotf(p.0 - 2.0 * q.0 + r.0, p.1 - 2.0 * q.1 + r.1);
     let bend = bend(from, a, b).max(bend(a, b, to));
     ceilf(sqrtf(0.75 * bend / TOLERANCE)).clamp(1.0, MOST_PIECES) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shapes_contain_what_is_inside() {
+        let card = Outline::rect((10.0, 10.0), 60.0, 80.0, 8.0);
+        assert!(card.contains((40.0, 50.0)) && card.contains((10.5, 50.0)));
+        assert!(!card.contains((10.5, 10.5)) && !card.contains((71.0, 50.0)));
+        let ellipse = Outline::ellipse((0.0, 0.0), 20.0, 5.0);
+        assert!(ellipse.contains((19.0, 0.0)) && !ellipse.contains((0.0, 6.0)));
+        // The inner square turns the other way.
+        let frame = Outline::path("M0 0h30v30h-30z M10 10v10h10v-10z").unwrap();
+        assert!(frame.contains((5.0, 15.0)) && !frame.contains((15.0, 15.0)));
+        assert!(!Outline::default().contains((0.0, 0.0)));
+    }
+
+    #[test]
+    fn shapes_can_be_moved_and_scaled() {
+        let triangle = Outline::polygon(&[(0.0, 0.0), (10.0, 0.0), (5.0, 8.0)]);
+        let bounds = triangle.scaled(2.0).moved((5.0, -4.0)).bounds();
+        let expected = Bounds {
+            left: 5.0,
+            top: -4.0,
+            right: 25.0,
+            bottom: 12.0,
+        };
+        assert_eq!(bounds, Some(expected));
+        assert_eq!(Outline::polygon(&[]).bounds(), None);
+    }
+
+    #[test]
+    fn a_negative_size_is_the_same_box() {
+        let expected = Outline::rect((10.0, 10.0), 20.0, 30.0, 4.0);
+        assert_eq!(Outline::rect((30.0, 40.0), -20.0, -30.0, 4.0), expected);
+    }
 }

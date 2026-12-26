@@ -29,8 +29,8 @@ impl Remote {
     pub fn open(name: &str) -> Result<Self, String> {
         let device = known::device(name)?;
         let mut problem = format!("\"{name}\" had no address when it was paired.");
-        for address in &device.addresses {
-            for _ in 0..ATTEMPTS {
+        for _ in 0..ATTEMPTS {
+            for address in &device.addresses {
                 match TcpStream::connect_timeout(&SocketAddr::new(*address, PORT), WAIT) {
                     Ok(stream) => return Self::greet(stream, &device),
                     Err(error) => problem = format!("\"{name}\" at {address}: {error}"),

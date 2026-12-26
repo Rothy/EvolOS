@@ -1,10 +1,11 @@
 //! Keeps the device connected to the network that the [`Node`] wants.
 
-use core::cell::RefCell;
+use core::{cell::RefCell, net::Ipv6Addr};
 
 use embassy_futures::select::{Either, select};
-use embassy_net::Stack;
+use embassy_net::{Ipv6Cidr, Stack, StaticConfigV6};
 use embassy_time::{Duration, Instant, Timer, with_timeout};
+use esp_hal::efuse;
 use esp_radio::wifi::{
     AuthenticationMethodConfig, Config, ConnectionError, DisconnectReason, WifiController,
     WifiError, sta::StationConfig,
@@ -34,8 +35,30 @@ pub async fn run(mut radio: WifiController<'_>, stack: Stack<'_>, node: &RefCell
         }
         let _ = with_timeout(DISCONNECT, radio.disconnect_async()).await;
         // The address of one network must not count for the next.
-        let _ = with_timeout(DISCONNECT, stack.wait_config_down()).await;
+        let gone = async {
+            while stack.config_v4().is_some() {
+                Timer::after(LOOK).await;
+            }
+        };
+        let _ = with_timeout(DISCONNECT, gone).await;
         select(Timer::after(PAUSE), changed(node, turn)).await;
+    }
+}
+
+/// The IPv6 address that is valid only inside the own network. It is made from
+/// the number of the chip, as RFC 4291 describes, so it never changes.
+pub fn own_address() -> StaticConfigV6 {
+    let id = efuse::base_mac_address();
+    let &[a, b, c, d, e, f] = id.as_bytes() else {
+        unreachable!("it has six bytes");
+    };
+    let pair = |high, low| u16::from_be_bytes([high, low]);
+    let host = [pair(a ^ 2, b), pair(c, 0xFF), pair(0xFE, d), pair(e, f)];
+    let address = Ipv6Addr::new(0xFE80, 0, 0, 0, host[0], host[1], host[2], host[3]);
+    StaticConfigV6 {
+        address: Ipv6Cidr::new(address, 64),
+        gateway: None,
+        dns_servers: Default::default(),
     }
 }
 
@@ -68,7 +91,8 @@ async fn stay(
         if let Some(config) = stack.config_v4() {
             last_address = Instant::now();
             let address = config.address.address().into();
-            let addresses = [address].into_iter().collect();
+            let own = own_address().address.address().into();
+            let addresses = [address, own].into_iter().collect();
             let signal = radio.rssi().unwrap_or(0).clamp(-128, 0) as i8;
             node.borrow_mut().network_connected(&addresses, signal);
             select(Timer::after(MEASURE), radio.wait_for_disconnect_async()).await;

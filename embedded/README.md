@@ -45,6 +45,7 @@ The network belongs to the device and never to the firmware, so it can be change
 - **A new network is only tried at first.** The device keeps it when it got an address there. After three failures, it goes back to the one it knew and says why. A wrong password therefore locks nobody out.
 - The tool asks for the password. It is not shown, and no answer of the device contains it.
 - **On the device, the password is not encrypted.** Whoever holds the board can read it. For trying things out, a guest network is a good choice. `wifi leave` overwrites it.
+- The device has two addresses: one with IPv4 from the router, and one with IPv6 that never changes, but is valid only inside the own network. It has no IPv6 address for the internet.
 - Only 2.4 GHz, and networks with WPA2 or without a password. No networks that allow only WPA3.
 - Never write the name or password of a real network into a file of this repository.
 
@@ -59,7 +60,7 @@ pair Kitchen
 --device Kitchen switch light on
 ```
 
-- `pair` names the device and exchanges the public keys. The PC keeps its private key and the address of the device in the folder `evolos-cable` of your user settings. If the address changes, pair again.
+- `pair` names the device and exchanges the public keys. The PC keeps its private key and the address of the device in the folder `evolos-cable` of your user settings. If the router gives the device another address, the PC finds it by its [fixed one](#wi-fi). If it does not, for example from Linux, pair again.
 - `owners` shows the key of the device and who may use it. `owners add` gives somebody else access, with only the rights you choose: `observe`, `control` or `develop`.
 - `forget` makes the device forget everything, also its own key. Do this before you give it away.
 - **Whoever holds the device and a cable can take it over** and read what it has stored.
@@ -78,6 +79,6 @@ How it works and what its limits are: [ADR 0026](../docs/adr/0026-pairing.md).
 
 | Board | Chip | Tested | Result |
 |---|---|---|---|
-| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. On one of them, pairing, switching over the network, refusing what an owner may not do, and restarting while paired. Recorded and changed messages had no effect, and many wrong connections at once did not stop it, but [kept its owner out](../docs/adr/0026-pairing.md#consequences) meanwhile. Not tried: a network without a password, and days of running with Wi-Fi |
+| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. On one of them, pairing, switching over the network, also with only the IPv6 address, refusing what an owner may not do, and restarting while paired. Recorded and changed messages had no effect, and many wrong connections at once did not stop it, but [kept its owner out](../docs/adr/0026-pairing.md#consequences) meanwhile. Not tried: a network without a password, and days of running with Wi-Fi |
 
 The checks need no board. They cannot show whether a real one works, so please report yours.

@@ -47,7 +47,7 @@ On an ESP32-C3 with the settings of our firmware, on 2026-12-26:
 | Connecting, the part of the device | 0.31 s |
 | Encrypting or decrypting a short message | 0.1 ms |
 | Memory for one connection | about 0.5 KB, besides buffers |
-| Firmware | 525 of 2032 KB, all of pairing included |
+| Firmware | 551 of 2032 KB, with pairing and IPv6 |
 | From the PC over Wi-Fi: connect, ask and get the answer | 0.4 s |
 
 ## Alternatives
@@ -68,7 +68,13 @@ On an ESP32-C3 with the settings of our firmware, on 2026-12-26:
 
 - **Somebody in the same network can keep the owners out for as long as they try,** by taking both places again and again. They cannot switch or read anything, and the cable and the device itself go on working.
 
+## IPv6
+
+Every device also has the IPv6 address for its own network (`fe80::`), made from the number of its chip. It never changes, so a side that knows IPv6 finds the device again after the router gave it another IPv4 address.
+
+It gets no IPv6 address for the internet. The network library asks a router for one only in the first seconds after the start, and keeps the old one after changing to another network. In the home network it would add nothing, and nobody from outside should reach a device directly.
+
 ## Open
 
-- How EvolOS finds a device again after its address has changed: by its name in the network (mDNS), or because the device reports itself.
+- How EvolOS finds a device again after its IPv4 address has changed, as it has no IPv6 yet: by its name in the network (mDNS), or because the device reports itself.
 - Whether an owner may add another one from far away.

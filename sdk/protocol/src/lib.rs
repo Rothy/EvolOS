@@ -7,6 +7,7 @@
 extern crate alloc;
 
 mod blocks;
+mod devices;
 mod disks;
 mod driver;
 mod frames;
@@ -26,6 +27,10 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, MANY_BLOCKS};
+pub use devices::{
+    DeviceInfo, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm,
+    MAX_DEVICES, MAX_SAID, Said,
+};
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
 pub use frames::{FrameJoin, split_frame};
@@ -732,6 +737,30 @@ mod tests {
             used_as: "😀".repeat(MAX_DEVICE_NAME),
         });
         assert!(link::encode(&device).len() <= MAX_MESSAGE);
+        let function = evolos_device::Function {
+            name: "x"
+                .repeat(evolos_device::MAX_NAME)
+                .as_str()
+                .try_into()
+                .unwrap(),
+            pin: u8::MAX,
+            kind: evolos_device::Kind::Output {
+                active_low: true,
+                safe: true,
+            },
+        };
+        let functions = vec![function; evolos_device::MAX_FUNCTIONS];
+        let describe = DevicesRequest::Describe {
+            id: u32::MAX,
+            device: evolos_device::PublicKey([u8::MAX; 32]),
+            functions: functions.clone(),
+        };
+        assert!(link::encode(&describe).len() <= MAX_MESSAGE);
+        let changed = DevicesEvent::Changed {
+            device: evolos_device::PublicKey([u8::MAX; 32]),
+            functions,
+        };
+        assert!(link::encode(&changed).len() <= MAX_MESSAGE);
         let disk = ToManager::Disk {
             number: u32::MAX,
             name: "€".repeat(MAX_DEVICE_NAME),

@@ -1446,6 +1446,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-devices"
+version = "0.1.0"
+dependencies = [
+ "evolos-device",
+ "evolos-embedded",
+ "evolos-protocol",
+]
+
+[[package]]
 name = "evolos-display"
 version = "0.2.0"
 dependencies = [
@@ -1625,6 +1634,7 @@ name = "evolos-protocol"
 version = "0.2.0"
 dependencies = [
  "evolos-cell",
+ "evolos-device",
  "postcard",
  "serde",
 ]

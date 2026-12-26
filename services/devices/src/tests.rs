@@ -1,0 +1,742 @@
+//! The service against the same code that runs on a real device, on a board
+//! that exists only in memory.
+
+use std::{cell::RefCell, collections::BTreeMap, net::SocketAddr, rc::Rc, time::Duration};
+
+use evolos_device::{
+    Function, Functions, Kind, Owner, PublicKey, Pull, Refusal, Reply, Request, Right, Rights,
+    Start, VERSION, frame::Frame,
+};
+use evolos_embedded::{Asker, Board, Facts, MAX_KEPT, Node, Rule, SLOTS};
+use evolos_protocol::{
+    DeviceInfo, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS, Harm, MAX_DEVICES,
+    MAX_SAID, Said,
+};
+
+use crate::{Devices, Input, NotAdded, Output};
+
+const KEY: PublicKey = PublicKey([7; 32]);
+const LIGHT: &str = "garden light";
+const LIGHT_PIN: u8 = 8;
+const ALL: Rights = Rights::ALL;
+/// The key of this EvolOS.
+const ME: PublicKey = PublicKey([42; 32]);
+
+struct World {
+    slots: [Vec<u8>; SLOTS],
+    pins: BTreeMap<u8, bool>,
+    /// A cable that holds a pin at a level, whatever the chip does.
+    forced: BTreeMap<u8, bool>,
+}
+
+#[derive(Clone)]
+struct FakeBoard(Rc<RefCell<World>>);
+
+impl Board for FakeBoard {
+    fn rule(&self, _: u8) -> Rule {
+        Rule::Free
+    }
+
+    fn output(&mut self, pin: u8, high: bool) {
+        self.0.borrow_mut().pins.insert(pin, high);
+    }
+
+    fn input(&mut self, pin: u8, pull: Pull) {
+        self.0.borrow_mut().pins.insert(pin, pull == Pull::Up);
+    }
+
+    fn release(&mut self, pin: u8) {
+        self.0.borrow_mut().pins.remove(&pin);
+    }
+
+    fn is_high(&self, pin: u8) -> bool {
+        let world = self.0.borrow();
+        let level = world.forced.get(&pin).or(world.pins.get(&pin));
+        level.copied().unwrap_or_default()
+    }
+
+    fn facts(&self) -> Facts {
+        Facts {
+            chip: "Fake",
+            firmware: "0.1.0",
+            id: [1; 6],
+            uptime_seconds: 1,
+            free_memory: 1000,
+            start: Start::Power,
+        }
+    }
+
+    fn load(&mut self, slot: usize, data: &mut [u8; MAX_KEPT]) -> bool {
+        data.copy_from_slice(&self.0.borrow().slots[slot]);
+        true
+    }
+
+    fn save(&mut self, slot: usize, data: &[u8; MAX_KEPT]) -> bool {
+        self.0.borrow_mut().slots[slot] = data.to_vec();
+        true
+    }
+}
+
+/// EvolOS on one side, a device on the other, and a connection in memory.
+struct Home {
+    devices: Devices,
+    node: Node<FakeBoard>,
+    board: FakeBoard,
+    now: Duration,
+    /// Everything the device got.
+    requests: Vec<Request>,
+    events: Vec<DevicesEvent>,
+    /// Requests that the device got, while its answers are lost.
+    is_silent: bool,
+}
+
+fn address(text: &str) -> SocketAddr {
+    text.parse().unwrap()
+}
+
+fn output(name: &str, pin: u8) -> Function {
+    Function {
+        name: name.try_into().unwrap(),
+        pin,
+        kind: Kind::Output {
+            active_low: false,
+            safe: false,
+        },
+    }
+}
+
+fn button() -> Function {
+    Function {
+        name: "button".try_into().unwrap(),
+        pin: 9,
+        kind: Kind::Input {
+            active_low: true,
+            pull: Pull::Up,
+        },
+    }
+}
+
+fn said(harm: Harm) -> Said {
+    Said {
+        about: "lamp at the gate".into(),
+        harm,
+    }
+}
+
+impl Home {
+    fn new() -> Home {
+        let board = FakeBoard(Rc::new(RefCell::new(World {
+            slots: [(); SLOTS].map(|()| vec![0xFF; MAX_KEPT]),
+            pins: BTreeMap::new(),
+            forced: BTreeMap::new(),
+        })));
+        let mut devices = Devices::default();
+        devices.add(KEY, "Workshop", &[]).unwrap();
+        let mut home = Home {
+            devices,
+            node: Node::start(board.clone()),
+            board,
+            now: Duration::from_secs(100),
+            requests: Vec::new(),
+            events: Vec::new(),
+            is_silent: false,
+        };
+        home.own(ALL);
+        home
+    }
+
+    /// What the device lets this EvolOS do. Only the cable changes it.
+    fn own(&mut self, rights: Rights) {
+        let owner = Owner {
+            key: ME,
+            name: "EvolOS".try_into().unwrap(),
+            rights,
+        };
+        let reply = self.ask(Asker::Cable, 0, Request::AddOwner(owner));
+        assert!(!matches!(reply, Reply::Refused(_)), "{reply:?}");
+    }
+
+    /// Connected, with all rights, a harmless light and a button.
+    fn ready() -> Home {
+        let mut home = Home::new();
+        home.connect();
+        home.allow(ALL);
+        home.describe(vec![output(LIGHT, LIGHT_PIN), button()]);
+        home.say(LIGHT, said(Harm::Harmless));
+        home.requests.clear();
+        home.events.clear();
+        home
+    }
+
+    fn input(&mut self, input: Input) {
+        let mut waiting = self.devices.handle(input, self.now);
+        while !waiting.is_empty() {
+            let mut next = Vec::new();
+            for output in waiting {
+                match output {
+                    Output::Chat(event) => self.events.push(event),
+                    Output::Disconnect(_) => {}
+                    Output::Send {
+                        device,
+                        number,
+                        request,
+                    } => {
+                        self.requests.push((*request).clone());
+                        let reply = Box::new(self.ask_node(number, *request));
+                        if !self.is_silent {
+                            let input = Input::Reply {
+                                device,
+                                number,
+                                reply,
+                            };
+                            next.extend(self.devices.handle(input, self.now));
+                        }
+                    }
+                }
+            }
+            waiting = next;
+        }
+    }
+
+    fn ask_node(&mut self, number: u16, request: Request) -> Reply {
+        self.ask(Asker::Owner(ME), number, request)
+    }
+
+    fn ask(&mut self, asker: Asker, number: u16, request: Request) -> Reply {
+        let frame = Frame {
+            version: VERSION,
+            number,
+            content: Some(request),
+        };
+        self.node.answer(asker, &frame)
+    }
+
+    fn connect(&mut self) {
+        self.input(Input::Connected {
+            device: KEY,
+            address: address("192.168.1.40:4000"),
+        });
+    }
+
+    fn chat(&mut self, request: DevicesRequest) -> Option<DevicesEvent> {
+        self.input(Input::Chat(request));
+        self.events.last().cloned()
+    }
+
+    fn allow(&mut self, rights: Rights) {
+        self.chat(DevicesRequest::Allow {
+            device: KEY,
+            rights,
+        });
+    }
+
+    fn say(&mut self, function: &str, said: Said) {
+        self.chat(DevicesRequest::Say {
+            device: KEY,
+            function: function.into(),
+            said,
+        });
+    }
+
+    fn describe(&mut self, functions: Vec<Function>) -> Option<DevicesEvent> {
+        self.chat(DevicesRequest::Describe {
+            id: 1,
+            device: KEY,
+            functions,
+        })
+    }
+
+    fn switch(&mut self, on: bool, agreed: bool) -> Option<DevicesEvent> {
+        self.chat(DevicesRequest::Switch {
+            id: 2,
+            device: KEY,
+            function: LIGHT.into(),
+            on,
+            agreed,
+        })
+    }
+
+    fn read(&mut self, function: &str) -> Option<DevicesEvent> {
+        self.chat(DevicesRequest::Read {
+            id: 3,
+            device: KEY,
+            function: function.into(),
+        })
+    }
+
+    /// Somebody else changes the description, for example over the cable.
+    fn describe_over_cable(&mut self, functions: &[Function]) {
+        let functions = Functions::from_slice(functions).unwrap();
+        let reply = self.ask(Asker::Cable, 0, Request::Describe(functions));
+        assert!(matches!(reply, Reply::Described(_)));
+    }
+
+    fn pin(&self, pin: u8) -> Option<bool> {
+        self.board.0.borrow().pins.get(&pin).copied()
+    }
+
+    /// What the list shows now, as a chat that just started gets it.
+    fn shown(&mut self) -> (DeviceInfo, Vec<DevicesEvent>) {
+        let mut all = self
+            .devices
+            .handle(Input::ChatConnected, self.now)
+            .into_iter()
+            .map(|output| match output {
+                Output::Chat(event) => event,
+                other => panic!("{other:?}"),
+            });
+        let Some(DevicesEvent::Device(info)) = all.next() else {
+            panic!("no device");
+        };
+        (info, all.collect())
+    }
+
+    fn said_about(&mut self, name: &str) -> Said {
+        let (_, functions) = self.shown();
+        let mut all = functions.into_iter().filter_map(|event| match event {
+            DevicesEvent::Function { function, .. } => Some(function),
+            _ => None,
+        });
+        all.find(|info| info.function.name == name).unwrap().said
+    }
+
+    fn has_switched(&self) -> bool {
+        let mut all = self.requests.iter();
+        all.any(|request| matches!(request, Request::Switch { .. }))
+    }
+}
+
+fn failed(id: u32, problem: DeviceProblem) -> Option<DevicesEvent> {
+    Some(DevicesEvent::Failed { id, problem })
+}
+
+#[test]
+fn a_light_is_described_and_switched() {
+    let mut home = Home::new();
+    home.connect();
+    home.allow(ALL);
+    let described = home.describe(vec![output(LIGHT, LIGHT_PIN)]);
+    assert_eq!(
+        described,
+        Some(DevicesEvent::Described {
+            id: 1,
+            cautions: vec![]
+        })
+    );
+    for on in [true, false] {
+        let state = home.switch(on, true);
+        assert_eq!(state, Some(DevicesEvent::State { id: 2, on }));
+        assert_eq!(home.pin(LIGHT_PIN), Some(on));
+    }
+    let (info, _) = home.shown();
+    assert_eq!((info.chip.as_str(), info.functions), ("Fake", 1));
+    assert!(info.is_connected && info.last_contact == Some(home.now));
+}
+
+#[test]
+fn no_right_includes_another() {
+    let only = |right| Rights {
+        observe: right == Right::Observe,
+        control: right == Right::Control,
+        develop: right == Right::Develop,
+    };
+    let rights = [Right::Observe, Right::Control, Right::Develop];
+    for given in rights {
+        let mut home = Home::ready();
+        home.allow(only(given));
+        home.requests.clear();
+        let results = [
+            (Right::Observe, home.read("button")),
+            (Right::Control, home.switch(true, true)),
+            (Right::Develop, home.describe(vec![output("fan", 3)])),
+        ];
+        for (needed, result) in results {
+            let is_missing = matches!(
+                result,
+                Some(DevicesEvent::Failed { problem: DeviceProblem::Missing(right), .. })
+                    if right == needed
+            );
+            assert_eq!(is_missing, needed != given, "{given:?}: {result:?}");
+        }
+        assert_eq!(home.has_switched(), given == Right::Control);
+    }
+    let mut home = Home::ready();
+    home.allow(Rights {
+        observe: false,
+        control: false,
+        develop: false,
+    });
+    home.requests.clear();
+    home.switch(true, true);
+    home.read("button");
+    assert_eq!(home.requests, [], "nothing may arrive at the device");
+}
+
+/// Even if EvolOS made a mistake, the device keeps to its own list.
+#[test]
+fn the_device_sets_the_limit() {
+    let mut home = Home::ready();
+    home.own(FIRST_RIGHTS);
+    let refused = |right| DeviceProblem::Refused(Refusal::NotAllowed(right));
+    assert_eq!(home.switch(true, true), failed(2, refused(Right::Control)));
+    assert_eq!(home.pin(LIGHT_PIN), Some(false));
+    let described = home.describe(vec![output("fan", 3)]);
+    assert_eq!(described, failed(1, refused(Right::Develop)));
+    let state = home.read(LIGHT);
+    assert_eq!(state, Some(DevicesEvent::State { id: 3, on: false }));
+}
+
+#[test]
+fn after_pairing_a_device_can_only_be_observed() {
+    let mut home = Home::new();
+    assert_eq!(home.shown().0.rights, FIRST_RIGHTS);
+    assert_eq!((FIRST_RIGHTS.control, FIRST_RIGHTS.develop), (false, false));
+}
+
+#[test]
+fn only_what_is_harmless_works_without_a_yes() {
+    for harm in [Harm::Unknown, Harm::Possible] {
+        let mut home = Home::ready();
+        home.say(LIGHT, said(harm));
+        assert_eq!(home.switch(true, false), failed(2, DeviceProblem::Consent));
+        assert!(!home.has_switched());
+        let state = home.switch(true, true);
+        assert_eq!(state, Some(DevicesEvent::State { id: 2, on: true }));
+    }
+    let state = Home::ready().switch(true, false);
+    assert_eq!(state, Some(DevicesEvent::State { id: 2, on: true }));
+}
+
+#[test]
+fn the_measured_state_counts_and_not_the_wish() {
+    let mut home = Home::ready();
+    home.board.0.borrow_mut().forced.insert(LIGHT_PIN, false);
+    let state = home.switch(true, false);
+    assert_eq!(state, Some(DevicesEvent::State { id: 2, on: false }));
+}
+
+#[test]
+fn another_description_stops_everything_until_a_person_accepts_it() {
+    let mut home = Home::ready();
+    let heater = [output(LIGHT, 5), button()];
+    home.describe_over_cable(&heater);
+    home.requests.clear();
+    // The connection never broke, so only the look before switching notices it.
+    assert_eq!(home.switch(true, true), failed(2, DeviceProblem::Changed));
+    assert!(!home.has_switched());
+    assert_eq!(home.pin(5), Some(false));
+    let changed = DevicesEvent::Changed {
+        device: KEY,
+        functions: heater.to_vec(),
+    };
+    assert!(home.shown().1.contains(&changed));
+
+    // Accepting something else than the device has does nothing.
+    let mut accept = |functions: &[Function]| {
+        home.chat(DevicesRequest::Accept {
+            device: KEY,
+            functions: functions.to_vec(),
+        });
+        home.switch(true, true)
+    };
+    let other = [output(LIGHT, 6), button()];
+    assert_eq!(accept(&other), failed(2, DeviceProblem::Changed));
+    let state = accept(&heater);
+    assert_eq!(state, Some(DevicesEvent::State { id: 2, on: true }));
+    // The light is on another pin, so nobody knows any more what it is.
+    assert_eq!(home.said_about(LIGHT), Said::default());
+}
+
+#[test]
+fn what_a_person_said_stays_with_the_same_function() {
+    let mut home = Home::ready();
+    home.describe(vec![output("fan", 3), output(LIGHT, LIGHT_PIN)]);
+    assert_eq!(home.said_about(LIGHT), said(Harm::Harmless));
+    assert_eq!(home.said_about("fan"), Said::default());
+}
+
+#[test]
+fn nobody_claims_to_know_what_became_of_a_lost_switch() {
+    let mut home = Home::ready();
+    home.is_silent = true;
+    home.switch(true, false);
+    let late = home.requests.len();
+    home.now += Duration::from_secs(6);
+    home.input(Input::Nothing);
+    // The device only got the question for its functions, so nothing happened.
+    let last = home.events.last().cloned();
+    assert_eq!(last, failed(2, DeviceProblem::Unreachable));
+    assert_eq!(home.requests.len(), late);
+
+    let mut home = Home::ready();
+    let sent = home.devices.handle(
+        Input::Chat(DevicesRequest::Switch {
+            id: 2,
+            device: KEY,
+            function: LIGHT.into(),
+            on: true,
+            agreed: false,
+        }),
+        home.now,
+    );
+    let [Output::Send { number, .. }] = sent[..] else {
+        panic!("{sent:?}");
+    };
+    let functions = home.ask_node(number, Request::Functions);
+    let sent = home.devices.handle(
+        Input::Reply {
+            device: KEY,
+            number,
+            reply: Box::new(functions),
+        },
+        home.now,
+    );
+    let [Output::Send { request, .. }] = &sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert!(matches!(**request, Request::Switch { .. }));
+    home.input(Input::Lost(KEY));
+    let last = home.events.last().cloned();
+    assert_eq!(last, failed(2, DeviceProblem::Unconfirmed));
+    // Coming back reads the state and never switches again.
+    home.connect();
+    assert!(!home.has_switched());
+    assert!(home.requests.contains(&Request::Read {
+        name: LIGHT.try_into().unwrap()
+    }));
+}
+
+#[test]
+fn a_late_answer_belongs_to_nothing() {
+    let mut home = Home::ready();
+    for number in 0..200 {
+        home.input(Input::Reply {
+            device: KEY,
+            number,
+            reply: Box::new(Reply::State { on: true }),
+        });
+    }
+    assert_eq!(home.events, []);
+}
+
+#[test]
+fn a_right_taken_back_counts_at_once() {
+    let mut home = Home::ready();
+    let request = DevicesRequest::Switch {
+        id: 2,
+        device: KEY,
+        function: LIGHT.into(),
+        on: true,
+        agreed: true,
+    };
+    let sent = home.devices.handle(Input::Chat(request), home.now);
+    let [Output::Send { number, .. }] = sent[..] else {
+        panic!("{sent:?}");
+    };
+    home.allow(FIRST_RIGHTS);
+    let reply = Box::new(home.ask_node(number, Request::Functions));
+    home.input(Input::Reply {
+        device: KEY,
+        number,
+        reply,
+    });
+    let missing = DeviceProblem::Missing(Right::Control);
+    assert_eq!(home.events.last().cloned(), failed(2, missing));
+    assert!(!home.has_switched());
+}
+
+#[test]
+fn the_key_counts_and_not_the_address() {
+    let mut home = Home::ready();
+    let places = [
+        "10.0.0.9:4000",
+        "[fe80::1234]:4000",
+        "[2001:db8::7]:4000",
+        "192.168.1.40:4000",
+        "[fd00::5]:4000",
+    ];
+    for place in places {
+        home.input(Input::Connected {
+            device: KEY,
+            address: address(place),
+        });
+        assert_eq!(home.shown().0.address, Some(address(place)));
+        assert_eq!(home.said_about(LIGHT), said(Harm::Harmless));
+    }
+    let known = home.devices.addresses(KEY);
+    let expected = places.iter().rev().take(4).map(|place| address(place));
+    assert!(known.iter().copied().eq(expected), "{known:?}");
+
+    // The form of IPv6 for an address of IPv4 is the same place.
+    home.input(Input::Connected {
+        device: KEY,
+        address: address("[::ffff:192.168.1.40]:4000"),
+    });
+    let known = home.devices.addresses(KEY);
+    assert_eq!(known[0], address("192.168.1.40:4000"));
+    assert_eq!(known.len(), 4);
+
+    // A stranger at the same address is not in the list.
+    home.events.clear();
+    home.requests.clear();
+    home.input(Input::Connected {
+        device: PublicKey([8; 32]),
+        address: address("192.168.1.40:4000"),
+    });
+    assert_eq!((home.events.len(), home.requests.len()), (0, 0));
+}
+
+#[test]
+fn the_list_has_limits() {
+    let mut devices = Devices::default();
+    for index in 0..MAX_DEVICES as u8 {
+        let name = format!("Device {index}");
+        devices.add(PublicKey([index; 32]), &name, &[]).unwrap();
+    }
+    let full = devices.add(PublicKey([99; 32]), "One more", &[]);
+    assert_eq!(full, Err(NotAdded::Full));
+    assert_eq!(
+        devices.add(PublicKey([0; 32]), "New", &[]),
+        Err(NotAdded::Known)
+    );
+
+    let mut devices = Devices::default();
+    devices.add(KEY, "Workshop", &[]).unwrap();
+    for name in ["workshop", "", " x", "a\nb", "<tool_call>", &"x".repeat(25)] {
+        let result = devices.add(PublicKey([1; 32]), name, &[]);
+        assert_eq!(result, Err(NotAdded::Name), "{name}");
+    }
+}
+
+#[test]
+fn a_person_cannot_say_too_much() {
+    let mut home = Home::ready();
+    for about in ["x".repeat(MAX_SAID + 1), "a\nb".into()] {
+        let harm = Harm::Harmless;
+        home.say(LIGHT, Said { about, harm });
+        assert_eq!(home.said_about(LIGHT), said(Harm::Harmless));
+    }
+    home.say(
+        LIGHT,
+        Said {
+            about: "ü".repeat(MAX_SAID),
+            harm: Harm::Possible,
+        },
+    );
+    assert_eq!(home.said_about(LIGHT).harm, Harm::Possible);
+}
+
+#[test]
+fn wishes_that_make_no_sense_are_refused() {
+    let mut home = Home::ready();
+    let unknown = DeviceProblem::UnknownFunction;
+    assert_eq!(home.read("pin 8"), failed(3, unknown));
+    home.say("button", said(Harm::Harmless));
+    let switch = DevicesRequest::Switch {
+        id: 4,
+        device: KEY,
+        function: "button".into(),
+        on: true,
+        agreed: true,
+    };
+    assert_eq!(home.chat(switch), failed(4, DeviceProblem::NotAnOutput));
+    let read = DevicesRequest::Read {
+        id: 5,
+        device: PublicKey([9; 32]),
+        function: LIGHT.into(),
+    };
+    assert_eq!(home.chat(read), failed(5, DeviceProblem::UnknownDevice));
+    let many = home.describe(vec![button(); 17]);
+    assert_eq!(many, failed(1, DeviceProblem::TooMany));
+    let twice = home.describe(vec![button(), button()]);
+    let is_refused = matches!(
+        twice,
+        Some(DevicesEvent::Failed {
+            problem: DeviceProblem::Refused(Refusal::Description { index: 1, .. }),
+            ..
+        })
+    );
+    assert!(is_refused, "{twice:?}");
+}
+
+#[test]
+fn a_removed_device_is_forgotten() {
+    let mut home = Home::ready();
+    let request = DevicesRequest::Remove { device: KEY };
+    let outputs = home.devices.handle(Input::Chat(request), home.now);
+    assert_eq!(
+        outputs,
+        [
+            Output::Chat(DevicesEvent::Removed(KEY)),
+            Output::Disconnect(KEY)
+        ]
+    );
+    home.requests.clear();
+    home.connect();
+    assert_eq!(home.requests, []);
+    let gone = home.switch(true, true);
+    assert_eq!(gone, failed(2, DeviceProblem::UnknownDevice));
+}
+
+/// A device that was taken over answers what it wants.
+#[test]
+fn no_answer_of_a_device_does_harm() {
+    let mut state = 1u32;
+    let mut random = move |most: u32| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 16) % most
+    };
+    let mut home = Home::ready();
+    let odd = |name: &str| {
+        let function = output(name, 1);
+        Reply::Functions(Functions::from_slice(&[function.clone(), function]).unwrap())
+    };
+    let known = Functions::from_slice(&[output(LIGHT, LIGHT_PIN), button()]).unwrap();
+    let replies = [
+        Reply::State { on: true },
+        odd("same"),
+        odd("<tool_call>"),
+        Reply::Functions(Functions::new()),
+        Reply::Functions(known),
+        Reply::Described(Default::default()),
+        Reply::Refused(Refusal::NotUnderstood),
+    ];
+    let mut waiting: Vec<u16> = Vec::new();
+    for _ in 0..20_000 {
+        home.now += Duration::from_millis(random(900).into());
+        let input = match random(8) {
+            0 => Input::Lost(KEY),
+            1 => Input::Connected {
+                device: KEY,
+                address: address("[fd00::5]:4000"),
+            },
+            2 => Input::Nothing,
+            3 | 4 => Input::Chat(DevicesRequest::Switch {
+                id: 2,
+                device: KEY,
+                function: LIGHT.into(),
+                on: true,
+                agreed: random(2) == 0,
+            }),
+            _ => Input::Reply {
+                device: KEY,
+                number: waiting.pop().unwrap_or_default(),
+                reply: Box::new(replies[random(replies.len() as u32) as usize].clone()),
+            },
+        };
+        for output in home.devices.handle(input, home.now) {
+            match output {
+                Output::Send { number, .. } => waiting.push(number),
+                Output::Chat(DevicesEvent::Changed { functions, .. }) => {
+                    assert!(functions.iter().all(|one| one.name != "<tool_call>"));
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            home.devices
+                .deadline()
+                .is_none_or(|at| at + Duration::from_secs(60) > home.now)
+        );
+    }
+}

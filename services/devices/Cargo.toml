@@ -1,0 +1,14 @@
+[package]
+name = "evolos-devices"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Knows the paired devices and checks what may be done with them"
+
+[dependencies]
+evolos-device = { path = "../../sdk/device" }
+evolos-protocol = { path = "../../sdk/protocol" }
+
+[dev-dependencies]
+evolos-embedded = { path = "../../embedded/core" }

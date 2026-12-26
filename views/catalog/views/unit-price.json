@@ -7,6 +7,7 @@
   },
   "view": {
     "title": "Which pack is cheaper?",
+    "icon": "🔎",
     "values": {
       "unit": "g",
       "packs": [{"name": "Small pack", "price": 2.49, "amount": 250}, {"name": "Large pack", "price": 6.99, "amount": 1000}]

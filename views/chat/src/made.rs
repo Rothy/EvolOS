@@ -4,10 +4,15 @@ mod card;
 mod draft;
 mod frame;
 mod open;
+mod origin;
 #[cfg(test)]
 mod tests;
 
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{
+    string::{String, ToString},
+    vec,
+    vec::Vec,
+};
 use core::time::Duration;
 use evolos_protocol::{End, Format, ModelRequest, parts};
 use evolos_views::{Choice, Filled, Offers, begin_with, check, offers::OPEN, tidy};
@@ -20,6 +25,7 @@ use crate::{
 pub(crate) use card::draw_card;
 pub(crate) use draft::is_in_parts;
 pub(crate) use open::Open;
+pub use origin::Origin;
 
 use draft::Draft;
 
@@ -39,10 +45,12 @@ pub(crate) struct Built {
     draft: Draft,
     /// When the user asked for it, on the steady clock.
     since: Duration,
-    /// The message with the view that this one changes.
-    of: Option<usize>,
+    /// The view that this one changes.
+    of: Option<Origin>,
     /// The user had it open, and it may have had other values.
     was_open: bool,
+    /// Its number in the menu, as soon as it was open.
+    kept: Option<u32>,
     /// The entry of the catalog it came from.
     entry: Option<String>,
     /// The entries that the model could choose from.
@@ -61,13 +69,14 @@ pub(crate) struct Built {
 type Offer = (Action, &'static str);
 
 impl Built {
-    fn new(of: Option<usize>) -> Self {
+    fn new(of: Option<Origin>) -> Self {
         Built {
             state: State::Building,
             draft: Draft::new(),
             since: Duration::ZERO,
             of,
             was_open: false,
+            kept: None,
             entry: None,
             offered: Vec::new(),
             adjusted: Vec::new(),
@@ -108,7 +117,7 @@ impl Built {
 impl App {
     /// Large models build the view, small ones choose a ready-made one, unless
     /// `is_free`.
-    pub(crate) fn ask_view(&mut self, wish: String, of: Option<usize>, is_free: bool) {
+    pub(crate) fn ask_view(&mut self, wish: String, of: Option<Origin>, is_free: bool) {
         let chat = self.chat;
         self.ask_model(ModelRequest::View { chat });
         if let Some(of) = of {
@@ -125,8 +134,8 @@ impl App {
                 self.ask_model(ModelRequest::Form { chat, text });
             }
         }
-        if let Some(open) = of.and_then(|of| self.messages.get(of)) {
-            let open = open.text.clone();
+        if let Some((open, _)) = of.and_then(|of| self.source(of)) {
+            let open = open.to_string();
             for text in parts(&open) {
                 let text = text.into();
                 self.ask_model(ModelRequest::Open { chat, text });
@@ -163,28 +172,26 @@ impl App {
     }
 
     /// The next version of a ready-made view begins with what the user did.
-    fn keep_values(&mut self, message: usize) {
-        let open = self.open.iter().find(|open| open.message == message);
-        let (Some(open), Some(answer)) = (open, self.messages.get_mut(message)) else {
+    fn keep_values(&mut self, origin: Origin) {
+        let open = self.open.iter().find(|open| open.origin == origin);
+        let (Some(open), Some((text, Some(_)))) = (open, self.source(origin)) else {
             return;
         };
-        if answer
-            .view
-            .as_ref()
-            .is_some_and(|view| view.entry.is_some())
-        {
-            answer.text = begin_with(&answer.text, &open.screen.values());
+        let text = begin_with(text, &open.screen.values());
+        match origin {
+            Origin::Message(message) => self.messages[message].text = text,
+            Origin::Kept(id) => self.kept.set_text(id, text),
         }
     }
 
     /// What a small model may choose from, unless the wish is for a view that
     /// was built.
-    fn offers(&mut self, wish: &str, of: Option<usize>) -> Option<Offers> {
+    fn offers(&mut self, wish: &str, of: Option<Origin>) -> Option<Offers> {
         let views = if let Some(of) = of {
-            let open = self.messages.get(of)?;
-            let entry = open.view.as_ref()?.entry.as_deref()?;
-            let ready = self.shelf.catalog().get(entry)?;
-            let mut offer = ready.with(&open.text).offer();
+            let (text, entry) = self.source(of)?;
+            let (text, entry) = (text.to_string(), entry?.to_string());
+            let ready = self.shelf.catalog().get(&entry)?;
+            let mut offer = ready.with(&text).offer();
             offer.id = OPEN.into();
             vec![offer]
         } else {
@@ -233,26 +240,28 @@ impl App {
         }
         let (last, before) = self.messages.split_last()?;
         // After a restart nobody knows any more which one was open.
-        let open = match last.view.as_ref()?.of {
-            Some(of) => before.get(of)?,
-            None => before.iter().rev().find(|message| {
+        let origin = match last.view.as_ref()?.of {
+            Some(of) => of,
+            None => Origin::Message(before.iter().rposition(|message| {
                 let view = message.view.as_ref();
                 view.is_some_and(|view| view.entry.is_some())
-            })?,
+            })?),
         };
-        let entry = open.view.as_ref()?.entry.clone()?;
+        let (text, entry) = self.source(origin)?;
+        let (text, entry) = (text.to_string(), entry?.to_string());
         let ready = self.shelf.catalog().get(&entry)?;
-        Some((ready.with(&open.text).filled(choice), entry))
+        Some((ready.with(&text).filled(choice), entry))
     }
 
     /// The model begins its description, or begins again.
     pub(crate) fn begin_view(&mut self, format: Format) {
-        let Some((answer, before)) = self.messages.split_last_mut() else {
-            return;
-        };
-        if let Some(view) = &mut answer.view {
-            let open = view.of.and_then(|of| before.get(of));
-            view.draft.begin(format, open.map(|open| &*open.text));
+        let last = self.messages.last().and_then(|last| last.view.as_ref());
+        let open = last.and_then(|view| self.source(view.of?));
+        let open = open.map(|(text, _)| text.to_string());
+        if let Some(answer) = self.messages.last_mut()
+            && let Some(view) = &mut answer.view
+        {
+            view.draft.begin(format, open.as_deref());
             answer.text.clear();
         }
     }
@@ -347,8 +356,11 @@ impl App {
         };
         view.state = reason.map_or(State::Ready, State::Failed);
         // The next version takes its place.
-        let old = view.of.filter(|_| view.state == State::Ready);
-        let old = old.and_then(|of| self.messages.get_mut(of)?.view.as_mut());
+        let old = match view.of {
+            Some(Origin::Message(old)) if view.state == State::Ready => self.messages.get_mut(old),
+            _ => None,
+        };
+        let old = old.and_then(|old| old.view.as_mut());
         if let Some(old) = old.filter(|old| old.share == Some(Share::New)) {
             old.share = Some(Share::Asked);
         }
@@ -360,7 +372,7 @@ impl App {
         let view = self.messages.get(message).and_then(|it| it.view.as_ref());
         view.is_some_and(|view| {
             let is_new = view.state == State::Ready && view.share == Some(Share::New);
-            is_new && view.was_open && !self.is_changing(message)
+            is_new && view.was_open && !self.is_changing(Origin::Message(message))
         })
     }
 
@@ -379,9 +391,9 @@ impl App {
         let waits = match self.view {
             View::Chat => true,
             View::Setup => false,
-            View::Made(message) => {
+            View::Made(origin) => {
                 let current = self.open.last();
-                view.of == Some(message)
+                view.of == Some(origin)
                     && current.is_none_or(|open| !open.is_change_open || open.change.is_blank())
             }
         };

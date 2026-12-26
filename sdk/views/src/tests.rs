@@ -641,3 +641,15 @@ impl Random {
         (self.0 >> 11) as usize % limit
     }
 }
+
+#[test]
+fn a_view_has_a_symbol_for_the_menu() {
+    let icon = |icon: &str| {
+        let text = format!(r#"{{"title":"T 🎲","icon":{icon},"content":[{{"text":"x 🎲"}}]}}"#);
+        let description = check(&text).unwrap();
+        assert_eq!(description.title, "T");
+        description.icon
+    };
+    assert_eq!(icon(r#"" 🎲""#), "🎲");
+    assert_eq!(icon("5"), "");
+}

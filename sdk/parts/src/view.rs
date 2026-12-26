@@ -56,6 +56,10 @@ pub fn view(reader: &mut Reader, json: &Json) -> View {
             String::new()
         }
     };
+    let icon = match fields.get("icon").map(|json| &json.what) {
+        Some(Is::Text(icon)) => icon.trim().into(),
+        _ => String::new(),
+    };
     let values = match fields.get("values") {
         None => Vec::new(),
         Some(values) => match &values.what {
@@ -82,6 +86,7 @@ pub fn view(reader: &mut Reader, json: &Json) -> View {
     reader.end("The view", &fields);
     View {
         title,
+        icon,
         values,
         start,
         every: every.unwrap_or_default(),

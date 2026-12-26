@@ -6,6 +6,7 @@
   },
   "view": {
     "title": "Tic-tac-toe",
+    "icon": "❌",
     "values": {
       "computer": true,
       "low": 0,

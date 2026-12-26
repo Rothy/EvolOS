@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Grades",
+    "icon": "🎓",
     "values": {
       "target": 2.2,
       "grades": [

@@ -27,6 +27,7 @@ const PROPERTIES: &[&str] = &[
     "every",
     "fill",
     "if",
+    "icon",
     "index",
     "key",
     "keys",

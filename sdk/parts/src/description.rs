@@ -8,6 +8,8 @@ use evolos_script::{Expression, Statements, json::Json};
 #[derive(Clone, Debug, Default)]
 pub struct View {
     pub title: String,
+    /// What a model or a person wrote, so it can be anything.
+    pub icon: String,
     pub values: Vec<(String, Json)>,
     pub start: Option<Rc<Code<Statements>>>,
     pub every: Vec<Every>,

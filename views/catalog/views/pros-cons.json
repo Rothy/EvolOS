@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Pros and cons",
+    "icon": "👍",
     "values": {
       "question": "Should I do it?",
       "reason": "",

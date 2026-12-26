@@ -1,3 +1,4 @@
+mod menu;
 mod parts;
 
 use super::{open::MOST_OPEN, *};
@@ -83,7 +84,7 @@ fn a_wish_grows_into_a_view_and_opens() {
     }
     assert!(shows(&mut app, "Thing") && shows(&mut app, "Building. 2 parts so far."));
     app.model(done(0, End::Finished, 90));
-    assert_eq!(app.view, View::Made(1));
+    assert_eq!(app.view, View::Made(Origin::Message(1)));
     assert!(shows(&mut app, "A view you asked for") && shows(&mut app, "= 1"));
     assert!(is_shown(&mut app, Action::ToggleCells), "the header stays");
 
@@ -149,7 +150,7 @@ fn setup_leads_back_to_the_open_view() {
     click(&mut app, Action::Open(Section::Keyboard));
     assert_eq!(app.view, View::Setup);
     app.change(Change::Close);
-    assert_eq!(app.view, View::Made(1));
+    assert_eq!(app.view, View::Made(Origin::Message(1)));
     app.view();
     press(&mut app, keys::ENTER);
     assert!(shows(&mut app, "= 2"));
@@ -182,7 +183,7 @@ fn a_failed_view_can_be_tried_again() {
         assert_eq!(asked(&mut app), [view(0), say(0, WISH)]);
         assert_eq!(app.messages.len(), 2);
         answer(&mut app, VIEW, End::Finished);
-        assert_eq!(app.view, View::Made(1));
+        assert_eq!(app.view, View::Made(Origin::Message(1)));
     }
     let mut app = started();
     app.ask_view(WISH.into(), None, false);
@@ -303,13 +304,13 @@ fn a_change_leaves_the_old_view_until_the_new_one_is_ready() {
     assert!(shows(&mut app, "= 3"), "the old view can be used");
     click(&mut app, Action::Stop);
     app.model(done(0, End::Stopped, 90));
-    assert_eq!(app.view, View::Made(1));
+    assert_eq!(app.view, View::Made(Origin::Message(1)));
     assert!(shows(&mut app, "Stopped before the view was complete."));
 
     click(&mut app, Action::TryAgain);
     assert_eq!(app.messages.len(), 4);
     answer(&mut app, &VIEW.replace("Thing", "Other"), End::Finished);
-    assert_eq!(app.view, View::Made(3));
+    assert_eq!(app.view, View::Made(Origin::Message(3)));
     assert!(shows(&mut app, "Other") && shows(&mut app, "= 1"));
     app.act(Action::OpenView(1));
     assert!(shows(&mut app, "Thing") && shows(&mut app, "= 3"));
@@ -318,9 +319,13 @@ fn a_change_leaves_the_old_view_until_the_new_one_is_ready() {
     click(&mut app, Action::OpenChange);
     write(&mut app, "and");
     answer(&mut app, VIEW, End::Finished);
-    assert_eq!(app.view, View::Made(1), "the user writes something");
+    assert_eq!(
+        app.view,
+        View::Made(Origin::Message(1)),
+        "the user writes something"
+    );
     click(&mut app, Action::OpenView(5));
-    assert_eq!(app.view, View::Made(5));
+    assert_eq!(app.view, View::Made(Origin::Message(5)));
 }
 
 #[test]
@@ -508,7 +513,7 @@ fn a_change_is_written_above_the_view() {
     press(&mut app, keys::TAB);
     assert_eq!(app.focus, Some(Action::Change));
     press(&mut app, keys::ESCAPE);
-    assert!(app.view == View::Made(1) && !is_shown(&mut app, Action::WriteChange));
+    assert!(app.view == View::Made(Origin::Message(1)) && !is_shown(&mut app, Action::WriteChange));
     press(&mut app, keys::TAB);
     press(&mut app, keys::ENTER);
     assert!(shows(&mut app, "= 2"), "the keys belong to the view again");

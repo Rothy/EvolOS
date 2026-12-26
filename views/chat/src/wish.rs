@@ -35,7 +35,7 @@ pub fn context(question: &str, setup: &Setup, did: Option<&str>, in_words: bool)
     (!text.is_empty()).then(|| text + "My question: ")
 }
 
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '\'');
     words
         .filter(|word| !word.is_empty())

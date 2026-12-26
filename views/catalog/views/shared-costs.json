@@ -6,6 +6,7 @@
   },
   "view": {
     "title": "Shared costs",
+    "icon": "🤝",
     "values": {"people": [{"name": "Person 1", "paid": 90}, {"name": "Person 2", "paid": 30}, {"name": "Person 3", "paid": 0}]},
     "computed": {"total": "sum(people, item.paid)", "share": "total / count(people)"},
     "content": [

@@ -54,6 +54,7 @@ impl App {
                 let chat = self.cells.iter().position(|cell| cell.name == "chat");
                 let cell = chat.unwrap_or(0);
                 self.panel_scroll = Scroll::default();
+                self.menu_scroll = Scroll::default();
                 self.shown = Some(cell);
                 self.focus = Some(Action::SelectCell(cell));
             }
@@ -61,6 +62,14 @@ impl App {
                 self.shown = None;
                 self.focus = None;
             }
+            Action::ShowViews => {
+                if self.shown.is_none() {
+                    self.act(Action::ToggleCells);
+                }
+                let views = self.kept.sorted(self.setup.clock.on_the_wall());
+                self.focus = views.first().map(|view| Action::OpenKept(view.id));
+            }
+            Action::OpenKept(id) => self.open_kept(id),
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
             Action::OpenModels => self.open(Section::Model),
@@ -162,6 +171,9 @@ impl App {
             if let Action::Run(call @ Call::SetKeyboard(_)) = action {
                 self.hint = Some((sentence(call, true), false));
             }
+        } else if let Some(view) = self.kept.named(&text) {
+            self.editor.clear();
+            self.open_kept(view);
         } else if wish::asks_for_time(&text) {
             self.editor.clear();
             let time = self.setup.clock.sentence();
@@ -203,6 +215,9 @@ impl App {
                     self.hint = Some((format!("{hint}{}", models::EXAMPLE), true));
                 }
             }
+        } else if let Some(view) = self.kept.meant(&text) {
+            self.editor.clear();
+            self.open_kept(view);
         } else if self.can_send() {
             self.editor.clear();
             let text = text.trim().to_string();
@@ -231,6 +246,7 @@ fn command(text: &str) -> Option<Action> {
         "shut down" | "shutdown" | "power off" | "restart" | "reboot" => Some(Action::Power),
         "new chat" => Some(Action::NewChat),
         "cells" | "show cells" => Some(Action::ToggleCells),
+        "views" | "my views" | "show views" | "show my views" => Some(Action::ShowViews),
         "settings" | "open settings" | "show settings" | "setup" | "open setup" | "show setup" => {
             Some(Action::Run(Call::OpenSettings))
         }

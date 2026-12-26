@@ -12,6 +12,7 @@
   },
   "view": {
     "title": "Paint for a room",
+    "icon": "🎨",
     "values": {"length": 4, "width": 3, "height": 2.5, "openings": 3, "coats": 2, "cover": 7, "ceiling": false},
     "computed": {
       "walls": "max(0, 2 * (length + width) * height - openings)",

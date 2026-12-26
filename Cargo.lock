@@ -514,6 +514,7 @@ dependencies = [
  "evolos-made",
  "evolos-parts",
  "evolos-protocol",
+ "evolos-saved",
  "evolos-setup",
  "evolos-views",
  "evolos-zones",

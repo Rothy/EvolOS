@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Egg timer",
+    "icon": "🥚",
     "values": {"wish": "Soft", "size": "M", "cold": true, "left": 0},
     "computed": {
       "wanted": "(wish == 'Soft' ? 330 : wish == 'Medium' ? 450 : 600) + (size == 'S' ? -30 : size == 'L' ? 30 : 0) - (cold ? 0 : 60)"

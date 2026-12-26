@@ -11,7 +11,7 @@ use core::time::Duration;
 use evolos_actions::Call;
 use evolos_protocol::{
     CellInfo, CellState, End, FetchEvent, FetchRequest, FromManager, LibraryEvent, ModelRequest,
-    Server, SettingsEvent, SharingRequest, Speed, ToManager,
+    Server, SettingsEvent, SharingRequest, Speed, ToManager, ViewsRequest,
 };
 
 use evolos_elements::{
@@ -24,7 +24,8 @@ use evolos_elements::{
 use evolos_setup::{Action as Change, Effect as Request, Section, Setup};
 
 use crate::{
-    made::{Built, Open},
+    kept::{SETUP, Views},
+    made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
 };
@@ -94,6 +95,10 @@ pub enum Action {
     WriteChange,
     /// Sends the last wish for a view as an ordinary question.
     AnswerInstead,
+    /// Opens a view of the menu.
+    OpenKept(u32),
+    /// Opens the menu with the views, for the keyboard.
+    ShowViews,
     /// Opens the question whether to share the view of this message.
     ShareView(usize),
     /// Takes one of several views into the question, or out of it.
@@ -114,8 +119,7 @@ pub enum View {
     #[default]
     Chat,
     Setup,
-    /// The view of this message.
-    Made(usize),
+    Made(Origin),
 }
 
 /// Asked on a card above everything else.
@@ -137,6 +141,7 @@ pub enum Effect {
     Setup(Request),
     Manager(ToManager),
     Sharing(SharingRequest),
+    Views(ViewsRequest),
     Crash,
 }
 
@@ -193,6 +198,7 @@ pub struct App {
     pub(crate) messages: Vec<Message>,
     /// The views that keep their values. What the user sees is at the end.
     pub(crate) open: Vec<Open>,
+    pub(crate) kept: Views,
     pub(crate) shelf: Shelf,
     pub(crate) sharing: Sharing,
     pub(crate) editor: Editor,
@@ -236,7 +242,10 @@ pub struct App {
     pub(crate) stops: Vec<Stop<Action>>,
 
     pub(crate) scroll: Scroll,
+    /// Of the cells at the right.
     pub(crate) panel_scroll: Scroll,
+    /// Of the views at the left.
+    pub(crate) menu_scroll: Scroll,
 
     pub(crate) effects: Vec<Effect>,
 }
@@ -261,6 +270,7 @@ impl App {
             now: Duration::ZERO,
             messages: Vec::new(),
             open: Vec::new(),
+            kept: Views::default(),
             shelf: Shelf::default(),
             sharing: Sharing::default(),
             editor: Editor::new(MAX_LETTERS),
@@ -292,6 +302,7 @@ impl App {
                 ..Scroll::default()
             },
             panel_scroll: Scroll::default(),
+            menu_scroll: Scroll::default(),
             effects: Vec::new(),
         }
     }
@@ -454,11 +465,19 @@ impl App {
             || self.builds
             || self.view != View::Chat;
         if !self.setup.is_finished && !was_restarted && !is_used {
-            self.open(Section::Keyboard);
+            self.open_setup(Section::Keyboard);
         }
     }
 
     pub(crate) fn open(&mut self, section: Section) {
+        if self.view != View::Setup {
+            self.kept.opened(SETUP, self.setup.clock.on_the_wall());
+            self.save_views();
+        }
+        self.open_setup(section);
+    }
+
+    fn open_setup(&mut self, section: Section) {
         // Setup keeps its place if it shows this already.
         if self.view != View::Setup || self.setup.section() != section {
             self.setup.open(section);

@@ -7,6 +7,7 @@
   },
   "view": {
     "title": "Food diary",
+    "icon": "🥗",
     "values": {"goal": 2000, "meals": [{"name": "Breakfast", "kcal": 450}, {"name": "Lunch", "kcal": 700}]},
     "computed": {"eaten": "sum(meals, item.kcal)", "left": "goal - eaten"},
     "content": [

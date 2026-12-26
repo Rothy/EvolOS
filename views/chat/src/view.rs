@@ -33,6 +33,7 @@ use evolos_setup::{
 
 use crate::{
     app::{Action, App, Author, Message, Model, STARTERS, View},
+    kept::menu::MENU,
     made::draw_card,
 };
 
@@ -51,9 +52,9 @@ const LEAST_CLOCK: i32 = 88;
 const LEAST_WORDS: i32 = 480;
 
 impl App {
-    /// On a narrow screen, the panel hides the chat.
+    /// On a narrow screen, the menus hide what is behind them.
     pub(crate) fn is_covered(&self) -> bool {
-        self.shown.is_some() && self.size.0 < PANEL + 480
+        self.shown.is_some() && self.size.0 < MENU + PANEL + 480
     }
 
     pub fn view(&mut self) -> Vec<Item> {
@@ -77,7 +78,7 @@ impl App {
                     stops: Vec::new(),
                 }
             }
-            View::Made(message) => self.draw_made(&mut fonts, whole, message),
+            View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
         };
         if let Some(question) = self.question {
             let mut scene = self.scene(&mut fonts, whole);
@@ -99,26 +100,29 @@ impl App {
         scene
     }
 
-    pub(crate) fn panel_area(&self, whole: Rect) -> Option<Rect> {
-        let wide = if self.is_covered() {
-            whole.width
+    /// The one with the views at the left, and the one with the cells.
+    pub(crate) fn menus(&self, whole: Rect) -> Option<(Rect, Rect)> {
+        self.shown?;
+        let (views, cells) = if self.is_covered() {
+            let cells = PANEL.min(whole.width * 11 / 20);
+            (whole.width - cells, cells)
         } else {
-            PANEL
+            (MENU, PANEL)
         };
-        let area = Rect::new(whole.width - wide, HEADER, wide, whole.height - HEADER);
-        self.shown.map(|_| area)
+        let menu = |x, width| Rect::new(x, HEADER, width, whole.height - HEADER);
+        Some((menu(0, views), menu(whole.width - cells, cells)))
     }
 
     fn draw_chat(&mut self, scene: &mut Scene, whole: Rect) {
         scene.fill(whole, 0, GROUND);
-        let panel = self.panel_area(whole);
-        let free = panel.map_or(whole.width, |panel| {
-            if panel.x == 0 { whole.width } else { panel.x }
-        });
-        let width = COLUMN.min(free - 2 * MARGIN).max(1);
+        let menus = self.menus(whole);
+        let beside = menus.filter(|_| !self.is_covered());
+        let (left, free) =
+            beside.map_or((0, whole.width), |(views, cells)| (views.right(), cells.x));
+        let width = COLUMN.min(free - left - 2 * MARGIN).max(1);
         let x = ((whole.width - width) / 2)
             .min(free - MARGIN - width)
-            .max(0);
+            .max(left);
 
         let room = free - MARGIN - (x + width + GAP + NEAR);
         let has_room = room >= LEAST_CLOCK;
@@ -136,12 +140,13 @@ impl App {
         }
         let composer = Rect::new(x, bottom, width, whole.height - bottom);
         self.draw_composer(scene, composer, !has_room && !self.is_covered());
-        if let Some(panel) = panel {
+        if let Some((views, cells)) = menus {
             if self.is_covered() {
                 scene.hits.retain(|(area, _)| area.y < HEADER);
                 scene.stops.retain(|stop| stop.area.y < HEADER);
             }
-            self.draw_panel(scene, panel);
+            self.draw_menu(scene, views);
+            self.draw_panel(scene, cells);
         }
     }
 

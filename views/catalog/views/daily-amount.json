@@ -10,6 +10,7 @@
   },
   "view": {
     "title": "Finish in time",
+    "icon": "📖",
     "values": {"unit": "pages", "total": 320, "done": 0, "until": ""},
     "computed": {
       "last": "trim(until) == '' ? days(now) + 29 : days(until)",

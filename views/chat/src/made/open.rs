@@ -16,7 +16,7 @@ use evolos_protocol::{Key, keys};
 use evolos_setup::keyboard;
 use evolos_views::check;
 
-use super::draft::is_in_parts;
+use super::{draft::is_in_parts, origin::Origin};
 use crate::app::{Action, App, View};
 
 /// How many views keep their values.
@@ -46,7 +46,7 @@ impl Ready {
 
 /// A view with its values.
 pub(crate) struct Open {
-    pub(crate) message: usize,
+    pub(crate) origin: Origin,
     is_in_parts: bool,
     pub screen: Screen,
     /// What should change in it.
@@ -55,61 +55,50 @@ pub(crate) struct Open {
 }
 
 impl Open {
-    /// What went wrong when it was used, and the message it is in.
-    pub(super) fn problem(&self) -> Option<(String, usize)> {
+    /// What went wrong when it was used, and which view it is.
+    pub(super) fn problem(&self) -> Option<(String, Origin)> {
         let problem = self.is_in_parts.then(|| self.screen.problem())??;
-        Some((problem.to_string(), self.message))
+        Some((problem.to_string(), self.origin))
     }
 }
 
 impl App {
     pub(crate) fn open_view(&mut self, message: usize) {
-        let old = self.open.iter().position(|open| open.message == message);
-        let open = if let Some(old) = old {
-            self.open.remove(old)
-        } else {
-            let (now, seed) = (self.seconds(), self.seed());
-            let Some(answer) = self.messages.get_mut(message) else {
-                return;
-            };
-            let (Some(ready), Some(view)) = (Ready::read(&answer.text), &mut answer.view) else {
-                return;
-            };
+        self.open_from(Origin::Message(message));
+    }
+
+    pub(super) fn load(&mut self, origin: Origin) -> Option<Open> {
+        let (now, seed) = (self.seconds(), self.seed());
+        let ready = Ready::read(self.source(origin)?.0)?;
+        // The next version goes on where the one before was.
+        let mut before = None;
+        if let Origin::Message(message) = origin
+            && let Some(view) = &mut self.messages[message].view
+        {
             let is_first = !core::mem::replace(&mut view.was_open, true);
-            // The next version goes on where the one before was.
-            let before = view.of.filter(|_| is_first);
-            let before = before.and_then(|of| {
-                let mut open = self.open.iter();
-                open.position(|open| open.message == of && open.is_in_parts)
-            });
-            match (ready, before) {
-                (Ready::Parts(ready), Some(before)) => {
-                    let mut open = self.open.remove(before);
-                    open.screen.change(ready);
-                    open.message = message;
-                    open
-                }
-                (ready, _) => {
-                    if self.open.len() == MOST_OPEN {
-                        self.open.remove(0);
-                    }
-                    let is_in_parts = matches!(ready, Ready::Parts(_));
-                    let screen = match ready {
-                        Ready::Json(view) => Screen::new(Made::new(view, now, seed)),
-                        Ready::Parts(view) => Screen::parts(Live::new(view, now, seed)),
-                    };
-                    Open {
-                        message,
-                        is_in_parts,
-                        screen,
-                        change: Editor::line(MAX_LETTERS),
-                        is_change_open: false,
-                    }
-                }
+            before = view.of.filter(|_| is_first);
+        }
+        let before = before.and_then(|of| {
+            let mut open = self.open.iter();
+            open.position(|open| open.origin == of && open.is_in_parts)
+        });
+        let is_in_parts = matches!(ready, Ready::Parts(_));
+        let screen = match (ready, before) {
+            (Ready::Parts(ready), Some(before)) => {
+                let mut open = self.open.remove(before);
+                open.screen.change(ready);
+                return Some(Open { origin, ..open });
             }
+            (Ready::Json(view), _) => Screen::new(Made::new(view, now, seed)),
+            (Ready::Parts(view), None) => Screen::parts(Live::new(view, now, seed)),
         };
-        self.open.push(open);
-        self.show(View::Made(message));
+        Some(Open {
+            origin,
+            is_in_parts,
+            screen,
+            change: Editor::line(MAX_LETTERS),
+            is_change_open: false,
+        })
     }
 
     pub(crate) fn send_change(&mut self) {
@@ -118,7 +107,7 @@ impl App {
             && can_ask
             && !open.change.is_blank()
         {
-            let (text, of) = (open.change.text().trim().to_string(), open.message);
+            let (text, of) = (open.change.text().trim().to_string(), open.origin);
             open.change.clear();
             self.close_change();
             self.ask_view(text, Some(of), false);
@@ -227,8 +216,8 @@ impl App {
     pub(crate) fn key_on_screen(&mut self, key: Key) {
         let edit = keyboard::edit(self.setup.layout, key);
         let is_page = matches!(key.usage, keys::PAGE_UP | keys::PAGE_DOWN);
-        if is_page && self.shown.is_some() && self.panel_scroll.limit > 0 {
-            self.panel_scroll.page(key.usage == keys::PAGE_DOWN);
+        if is_page && let Some(scroll) = self.scroll_of_menus() {
+            scroll.page(key.usage == keys::PAGE_DOWN);
             return;
         }
         if key.usage == keys::TAB {
@@ -269,7 +258,7 @@ impl App {
         let next: Option<Stop<Action>> = next_stop(&self.stops, self.focus, forward);
         if let Some(stop) = next {
             self.focus = Some(stop.action);
-            self.panel_scroll.show(&stop);
+            self.show_in_menus(&stop);
         }
     }
 }

@@ -1,7 +1,12 @@
 //! What mouse and keyboard mean.
 
 use super::{Action, App, View};
-use evolos_elements::{editor::Edit, flow::next_stop, font::Fonts, scene::hit_at};
+use evolos_elements::{
+    editor::Edit,
+    flow::{Scroll, Stop, next_stop},
+    font::Fonts,
+    scene::hit_at,
+};
 use evolos_made::Screen;
 use evolos_protocol::{Key, WindowEvent, keys};
 use evolos_setup::keyboard;
@@ -55,10 +60,11 @@ impl App {
                 self.sharing.scroll.wheel(steps);
             }
             WindowEvent::Wheel(steps) => {
-                let in_panel =
-                    self.shown.is_some() && self.panel_scroll.area.contains(self.pointer);
+                let is_in =
+                    |scroll: &Scroll| self.shown.is_some() && scroll.area.contains(self.pointer);
                 match self.view {
-                    _ if in_panel => self.panel_scroll.wheel(steps),
+                    _ if is_in(&self.panel_scroll) => self.panel_scroll.wheel(steps),
+                    _ if is_in(&self.menu_scroll) => self.menu_scroll.wheel(steps),
                     View::Made(_) => _ = self.on_screen(|screen, _| screen.wheel(steps)),
                     _ => self.scroll.wheel(steps),
                 }
@@ -134,8 +140,8 @@ impl App {
             keys::PAGE_UP | keys::PAGE_DOWN => {
                 let scroll = if self.question.is_some() {
                     &mut self.sharing.scroll
-                } else if self.shown.is_some() && self.panel_scroll.limit > 0 {
-                    &mut self.panel_scroll
+                } else if let Some(scroll) = self.scroll_of_menus() {
+                    scroll
                 } else {
                     &mut self.scroll
                 };
@@ -150,6 +156,23 @@ impl App {
                 self.focus = None;
                 self.edit(key);
             }
+        }
+    }
+
+    /// The page keys move the menu with the focus, or the cells.
+    pub(crate) fn scroll_of_menus(&mut self) -> Option<&mut Scroll> {
+        self.shown?;
+        let is_in_views = matches!(self.focus, Some(Action::OpenKept(_)));
+        let scrolls = [&mut self.menu_scroll, &mut self.panel_scroll];
+        let scroll = scrolls.into_iter().nth(usize::from(!is_in_views))?;
+        (scroll.limit > 0).then_some(scroll)
+    }
+
+    pub(crate) fn show_in_menus(&mut self, stop: &Stop<Action>) {
+        if matches!(stop.action, Action::OpenKept(_)) {
+            self.menu_scroll.show(stop);
+        } else {
+            self.panel_scroll.show(stop);
         }
     }
 
@@ -187,7 +210,7 @@ impl App {
             if self.question.is_some() {
                 self.sharing.scroll.show(&stop);
             } else {
-                self.panel_scroll.show(&stop);
+                self.show_in_menus(&stop);
                 self.scroll.show(&stop);
             }
         }

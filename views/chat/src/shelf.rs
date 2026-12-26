@@ -107,6 +107,7 @@ mod tests {
         Action, App, Effect, View,
         tests::{caused, click, done, is_shown, press, ready, started, text, write},
     };
+    use crate::made::Origin;
     use crate::wish::tests::{online, time};
     use evolos_elements::paint::Shape;
     use evolos_protocol::{End, FetchProblem, ModelEvent, ModelRequest, keys};
@@ -190,7 +191,7 @@ mod tests {
         assert!(shows(&mut app, "Filling in a ready-made view") && !shows(&mut app, "{"));
         app.model(text(0, &TIP[20..]));
         app.model(done(0, End::Finished, 90));
-        assert_eq!(app.view, View::Made(1));
+        assert_eq!(app.view, View::Made(Origin::Message(1)));
         assert!(shows(&mut app, "A ready-made view") && shows(&mut app, "33.00 each"));
 
         click(&mut app, Action::OpenChange);
@@ -201,14 +202,14 @@ mod tests {
         assert!(matches!(others[1], ModelRequest::Open { .. }));
         let more = r#"{"view":"open","values":{"bill":null,"percent":null,"people":5}}"#;
         answer(&mut app, more);
-        assert_eq!(app.view, View::Made(3));
+        assert_eq!(app.view, View::Made(Origin::Message(3)));
         assert!(shows(&mut app, "19.80 each"));
 
         click(&mut app, Action::OpenChange);
         send(&mut app, "make it a game");
         asked(&mut app);
         answer(&mut app, NONE);
-        assert_eq!(app.view, View::Made(3));
+        assert_eq!(app.view, View::Made(Origin::Message(3)));
         assert!(shows(&mut app, "do not cover that") && shows(&mut app, "19.80 each"));
         click(&mut app, Action::BuildAnyway);
         let (offers, others) = asked(&mut app);
@@ -280,7 +281,7 @@ mod tests {
         assert_eq!(ids(offers), ["flibber"]);
         assert_eq!(app.messages.len(), 4);
         answer(&mut app, r#"{"view":"flibber","values":{"count":7}}"#);
-        assert!(app.view == View::Made(3) && shows(&mut app, "= 7"));
+        assert!(app.view == View::Made(Origin::Message(3)) && shows(&mut app, "= 7"));
         app.act(Action::BackToChat);
         send(&mut app, "i need a tip splitter");
         assert_eq!(fetches(&mut app), [], "once is enough");
@@ -356,7 +357,7 @@ mod tests {
         let (offers, _) = asked(&mut app);
         assert!(offers.unwrap().question().contains("now 60"));
         answer(&mut app, r#"{"view":"open","values":{"people":2}}"#);
-        assert!(app.view == View::Made(3) && shows(&mut app, "33.00 each"));
+        assert!(app.view == View::Made(Origin::Message(3)) && shows(&mut app, "33.00 each"));
         assert!(!shows(&mut app, "Adjusted"));
     }
 

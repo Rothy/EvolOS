@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Focus timer",
+    "icon": "🍅",
     "values": {"work": 25, "pause": 5, "long_pause": 20, "left": 0, "ended": 0},
     "computed": {"finished": "ceil(ended / 2)"},
     "content": [

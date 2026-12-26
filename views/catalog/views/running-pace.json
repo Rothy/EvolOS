@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Running pace",
+    "icon": "🏃",
     "values": {
       "distance": 10, "mins": 55, "secs": 0,
       "races": [{"name": "1 km", "km": 1}, {"name": "5 km", "km": 5}, {"name": "10 km", "km": 10}, {"name": "Half marathon", "km": 21.0975}, {"name": "Marathon", "km": 42.195}]

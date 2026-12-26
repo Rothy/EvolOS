@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Loan",
+    "icon": "🏦",
     "values": {"amount": 10000, "rate": 5, "years": 5},
     "computed": {
       "months": "years * 12",

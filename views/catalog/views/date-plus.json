@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Date calculator",
+    "icon": "📅",
     "values": {
       "from": "",
       "amount": 0,

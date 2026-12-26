@@ -150,6 +150,13 @@ impl Screen {
         }
     }
 
+    pub fn icon(&self) -> &str {
+        match &self.source {
+            Source::Made(made) => made.icon(),
+            Source::Live(live) => live.icon(),
+        }
+    }
+
     /// Draws an own element alone, as it stands in the view right now, and at
     /// most as large. If it is there more than once, the one with the most to
     /// see. Returns its height, or nothing if it is not on the screen.

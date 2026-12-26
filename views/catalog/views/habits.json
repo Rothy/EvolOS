@@ -7,6 +7,7 @@
   },
   "view": {
     "title": "Habits of the week",
+    "icon": "🔁",
     "values": {
       "habit": "",
       "habits": [

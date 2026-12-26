@@ -9,6 +9,7 @@
   },
   "view": {
     "title": "Scoreboard",
+    "icon": "🏆",
     "values": {
       "step": 1,
       "goal": 0,

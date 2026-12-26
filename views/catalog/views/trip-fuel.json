@@ -10,6 +10,7 @@
   },
   "view": {
     "title": "Cost of a drive",
+    "icon": "⛽",
     "values": {"distance": 300, "back": false, "use": 7, "price": 1.75, "people": 1},
     "computed": {
       "km": "back ? distance * 2 : distance",

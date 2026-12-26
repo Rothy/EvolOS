@@ -20,7 +20,7 @@ use evolos_setup::Consents;
 use super::offer::{Offer, Part};
 use crate::{
     app::{Action, App, Question},
-    made::Open,
+    made::{Open, Origin},
     view::Scene,
 };
 
@@ -84,7 +84,9 @@ impl App {
             }
             match one {
                 Some((index, offer)) => {
-                    let open = open.iter_mut().find(|open| open.message == offer.message);
+                    let open = open
+                        .iter_mut()
+                        .find(|open| open.origin == Origin::Message(offer.message));
                     flow.add(|at| draw_parts(scene, at, (index, offer), consents, open));
                 }
                 None => {

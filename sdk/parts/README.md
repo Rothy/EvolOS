@@ -34,6 +34,7 @@ The checker corrects slips whose meaning is clear: calculations without quotes, 
 | Property | What it holds |
 |---|---|
 | `title` | The name of the view, without calculations |
+| `icon` | One emoji for the menu with the views. Without it, the menu shows the first letters of the name |
 | `values` | What the view remembers. Any JSON. The names are variables in all code |
 | `start` | Statements that run once when the view opens |
 | `every` | A list of `{"seconds", "if", "do"}`. Repeats while the condition holds |

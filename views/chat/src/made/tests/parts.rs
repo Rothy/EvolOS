@@ -83,7 +83,7 @@ fn a_view_in_parts_shows_what_is_done_and_opens() {
         assert!(seen.iter().any(|shown| shown.contains(part)), "{part}");
     }
     app.model(done(0, End::Finished, 90));
-    assert_eq!(app.view, View::Made(1));
+    assert_eq!(app.view, View::Made(Origin::Message(1)));
     assert!(shows(&mut app, "= 1"));
     press(&mut app, keys::TAB);
     press(&mut app, keys::ENTER);
@@ -105,7 +105,7 @@ fn a_broken_view_goes_back_to_the_model_before_anybody_sees_it() {
     begins(&mut app, Format::Repair);
     let processes = &BOXES[BOXES.find("=== processes").unwrap()..];
     answer(&mut app, processes, End::Finished);
-    assert_eq!(app.view, View::Made(1));
+    assert_eq!(app.view, View::Made(Origin::Message(1)));
     assert!(shows(&mut app, "Boxes") && shows(&mut app, "= 1"));
     assert!(app.messages[1].text.contains("=== element box"));
 }
@@ -158,7 +158,7 @@ fn a_change_of_parts_keeps_what_the_user_did() {
         &element.replace("#cc3333", "#3333cc"),
         End::Finished,
     );
-    assert_eq!(app.view, View::Made(3));
+    assert_eq!(app.view, View::Made(Origin::Message(3)));
     assert!(shows(&mut app, "= 2"));
     assert!(app.messages[3].text.contains("#3333cc"));
     assert!(app.messages[3].text.contains("function more"));
@@ -251,7 +251,11 @@ fn a_part_of_a_board_follows_the_pointer_to_its_place() {
     pointer(&mut app, (x, y), false);
     pointer(&mut app, (x, y), true);
     pointer(&mut app, (x + 50, 5), true);
-    assert_eq!(app.view, View::Made(1), "the header does not take it");
+    assert_eq!(
+        app.view,
+        View::Made(Origin::Message(1)),
+        "the header does not take it"
+    );
     pointer(&mut app, there, true);
     pointer(&mut app, there, false);
     let picture = Duration::from_millis(16);

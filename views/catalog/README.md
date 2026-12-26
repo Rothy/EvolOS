@@ -16,6 +16,7 @@ One view is one file in [`views`](views). You do not have to program, a view is 
   },
   "view": {
     "title": "Split the bill",
+    "icon": "🍽",
     "values": {"bill": 50, "people": 2},
     "content": []
   }
@@ -72,6 +73,7 @@ A deleted file stays on every PC whose EvolOS brought it along. To take a view a
 
 - It does one thing, and what it does is right. Say where a formula or a number comes from in the pull request.
 - It looks good in a small window too.
+- Its icon is one emoji that shows what it is for. No other view has it.
 - It is useful to many people. A view that only differs in its values from another one is better a value of that one.
 - No names, brands or data of real people.
 

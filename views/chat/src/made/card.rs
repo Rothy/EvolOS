@@ -7,7 +7,7 @@ use evolos_elements::{
 };
 use evolos_protocol::Format;
 
-use super::{Built, Offer, State};
+use super::{Built, Offer, Origin, State};
 use crate::{
     app::{Action, App, Message},
     share::Share,
@@ -91,7 +91,10 @@ impl App {
                 buttons: instead.into_iter().collect(),
             },
             State::Ready => {
-                let is_open = self.open.iter().any(|open| open.message == index);
+                let is_open = self
+                    .open
+                    .iter()
+                    .any(|open| open.origin == Origin::Message(index));
                 let is_new = view.was_open && !is_open;
                 let begins = is_new.then_some("It starts from the beginning");
                 let ready = view.entry.is_some().then_some("Ready-made");

@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "VAT",
+    "icon": "🧾",
     "values": {"amount": 100, "rate": 19, "kind": "Without tax"},
     "computed": {
       "net": "kind == 'Without tax' ? amount : amount / (1 + rate / 100)",

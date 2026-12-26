@@ -131,6 +131,10 @@ impl Made {
         &self.view.title
     }
 
+    pub fn icon(&self) -> &str {
+        &self.view.icon
+    }
+
     /// What the user made out of the values of the description.
     pub fn values(&self) -> Vec<Value> {
         self.state.present(&self.view)

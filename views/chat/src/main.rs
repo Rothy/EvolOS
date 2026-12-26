@@ -15,7 +15,8 @@ use evolos_protocol::{
     Area, FetchEvent, FetchRequest, FromManager, KeysEvent, KeysRequest, LibraryEvent,
     LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest,
     NetworkRequest, NetworkState, ROUND, Service, SettingsEvent, SettingsRequest, SharingEvent,
-    SharingRequest, TimeEvent, TimeRequest, ToManager, VERSION, WindowEvent, WindowRequest,
+    SharingRequest, TimeEvent, TimeRequest, ToManager, VERSION, ViewsEvent, ViewsRequest,
+    WindowEvent, WindowRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -30,6 +31,7 @@ type Clock = Link<TimeRequest, TimeEvent>;
 type Library = Link<LibraryRequest, LibraryEvent>;
 type Sharing = Link<SharingRequest, SharingEvent>;
 type Keys = Link<KeysRequest, KeysEvent>;
+type Views = Link<ViewsRequest, ViewsEvent>;
 
 struct Window {
     link: Link<WindowRequest, WindowEvent>,
@@ -54,6 +56,7 @@ struct Chat {
     library: Option<Library>,
     sharing: Option<Sharing>,
     keys: Option<Keys>,
+    views: Option<Views>,
 }
 
 fn main() {
@@ -71,6 +74,7 @@ fn main() {
         library: None,
         sharing: None,
         keys: None,
+        views: None,
     };
     loop {
         // Events count from now on, not from before the sleep.
@@ -86,6 +90,7 @@ fn main() {
         chat.serve_library();
         chat.serve_sharing();
         chat.serve_keys();
+        chat.serve_views();
         chat.apply_effects();
         chat.app.tick(now());
         chat.draw();
@@ -106,6 +111,7 @@ impl Chat {
         handles.extend(self.library.as_ref().map(Link::handle));
         handles.extend(self.sharing.as_ref().map(Link::handle));
         handles.extend(self.keys.as_ref().map(Link::handle));
+        handles.extend(self.views.as_ref().map(Link::handle));
         let behind = self.manager.is_behind()
             || self.model.as_ref().is_some_and(Link::is_behind)
             || self.models.as_ref().is_some_and(Link::is_behind)
@@ -115,7 +121,8 @@ impl Chat {
             || self.clock.as_ref().is_some_and(Link::is_behind)
             || self.library.as_ref().is_some_and(Link::is_behind)
             || self.sharing.as_ref().is_some_and(Link::is_behind)
-            || self.keys.as_ref().is_some_and(Link::is_behind);
+            || self.keys.as_ref().is_some_and(Link::is_behind)
+            || self.views.as_ref().is_some_and(Link::is_behind);
         let limit = if behind {
             Some(Duration::from_millis(10))
         } else {
@@ -182,6 +189,10 @@ impl Chat {
                     Service::Keys => {
                         self.keys = Some(Link::new(channel));
                         self.app.setup.keys_lost();
+                    }
+                    Service::Views => {
+                        self.views = Some(Link::new(channel));
+                        self.app.views_connected();
                     }
                     _ => {}
                 },
@@ -334,6 +345,22 @@ impl Chat {
         }
     }
 
+    fn serve_views(&mut self) {
+        for _ in 0..ROUND {
+            let Some(views) = &mut self.views else {
+                return;
+            };
+            match views.flush().and_then(|()| views.receive()) {
+                Ok(Some((event, _))) => self.app.views(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.views = None;
+                    self.app.views_connected();
+                }
+            }
+        }
+    }
+
     fn serve_keys(&mut self) {
         for _ in 0..ROUND {
             let Some(keys) = &mut self.keys else {
@@ -411,6 +438,9 @@ impl Chat {
                         self.sharing = None;
                         self.app.sharing_lost();
                     }
+                }
+                Effect::Views(request) => {
+                    self.views.take_if(|views| views.send(&request).is_err());
                 }
                 Effect::Crash => panic!("the user asked for a crash"),
             }

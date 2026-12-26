@@ -7,6 +7,7 @@
   },
   "view": {
     "title": "BMI",
+    "icon": "🧍",
     "values": {"height": 175, "weight": 70},
     "computed": {"square": "height * height / 10000", "bmi": "round(weight / square, 1)"},
     "content": [

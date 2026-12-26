@@ -130,6 +130,10 @@ impl Live {
         self.view.title()
     }
 
+    pub fn icon(&self) -> &str {
+        &self.view.view().icon
+    }
+
     pub fn is_wide(&self) -> bool {
         self.view.view().is_wide
     }

@@ -9,6 +9,7 @@
   },
   "view": {
     "title": "When can I go home?",
+    "icon": "🏠",
     "values": {"hour": 8, "minute": 0, "hours": 8, "pause": 30},
     "computed": {
       "start": "hour * 3600 + minute * 60",

@@ -9,6 +9,7 @@
   },
   "view": {
     "title": "Savings goal",
+    "icon": "🐷",
     "values": {"goal": 1500, "have": 300, "monthly": 100},
     "computed": {"left": "max(0, goal - have)", "months": "ceil(left / monthly)"},
     "content": [

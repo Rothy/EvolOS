@@ -53,6 +53,23 @@ const SMALL: Size = (800, 600);
 const TINY: Size = (320, 200);
 const SIZES: [Size; 5] = [WIDE, USUAL, (1280, 800), OLD, SMALL];
 
+const NAMES: [(&str, &str); 14] = [
+    ("", "Notes"),
+    ("🌿", "Watering plan"),
+    ("🛒", "Shopping"),
+    ("", "Split a bill"),
+    ("⏱", "Tea timer"),
+    ("📅", "Calendar of the family"),
+    ("", "Paint"),
+    ("🎲", "Dice"),
+    ("", "Habits"),
+    ("", "Packing for the summer holidays"),
+    ("☀", "Weather"),
+    ("", "Amazon"),
+    ("💰", "Budget"),
+    ("♠", "Solitaire"),
+];
+
 const OWN: &str = "Qwen3 1.7B";
 const LARGE: &str = "qwen3-4b";
 
@@ -583,6 +600,33 @@ fn parts(all: &mut Pictures) {
     all.forget();
 }
 
+fn menus(all: &mut Pictures) {
+    all.app.act(Action::ShowViews);
+    all.save("menus-few", USUAL);
+    all.app.act(Action::ToggleCells);
+    for (icon, title) in NAMES {
+        all.app.act(Action::BackToChat);
+        all.forget();
+        all.app.act(Action::Build);
+        all.enter("Everything on one page");
+        let content = r#"[{"text":"Hello"}]"#;
+        all.answer(&format!(
+            r#"{{"title":"{title}","icon":"{icon}","content":{content}}}"#
+        ));
+    }
+    all.app.act(Action::BackToChat);
+    all.forget();
+    all.app.act(Action::ShowViews);
+    for size in SIZES.into_iter().chain([TINY]) {
+        all.save(&format!("menus-{}", size.0), size);
+    }
+    all.app.act(Action::ToggleCells);
+    all.enter("Weather");
+    all.app.act(Action::ShowViews);
+    all.save("menus-view", USUAL);
+    all.app.act(Action::BackToChat);
+}
+
 fn chat(all: &mut Pictures) {
     for size in SIZES {
         all.save(&format!("welcome-{}", size.0), size);
@@ -618,6 +662,7 @@ fn chat(all: &mut Pictures) {
     views(all);
     sharing(all);
     parts(all);
+    menus(all);
     let reason = "MODEL.GGU is not on the stick".into();
     all.app.model(ModelEvent::Unavailable(reason));
     all.save("no-model", USUAL);

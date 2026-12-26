@@ -9,6 +9,7 @@
   },
   "view": {
     "title": "Pancakes",
+    "icon": "🍲",
     "values": {
       "before": 4, "after": 6,
       "ingredients": [

@@ -19,6 +19,7 @@ evolos-handbook = { path = "../../sdk/handbook" }
 evolos-made = { path = "../made" }
 evolos-parts = { path = "../../sdk/parts" }
 evolos-protocol = { path = "../../sdk/protocol" }
+evolos-saved = { path = "../../sdk/saved" }
 evolos-setup = { path = "../setup" }
 evolos-views = { path = "../../sdk/views" }
 libm = "0.2.16"

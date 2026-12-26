@@ -15,7 +15,7 @@ use evolos_elements::{
     },
 };
 
-use super::{Offer, State, open::Open};
+use super::{Offer, Origin, State, open::Open};
 use crate::{
     app::{Action, App},
     view::{HEADER, Scene},
@@ -34,11 +34,12 @@ impl App {
         &mut self,
         fonts: &mut Fonts,
         whole: Rect,
-        message: usize,
+        origin: Origin,
     ) -> Drawn<Action> {
-        let (panel, is_covered) = (self.panel_area(whole), self.is_covered());
-        let width = panel.map_or(whole.width, |panel| panel.x);
-        let area = Rect::new(0, HEADER, width, (whole.height - HEADER).max(0));
+        let (menus, is_covered) = (self.menus(whole), self.is_covered());
+        let (left, right) =
+            menus.map_or((0, whole.width), |(views, cells)| (views.right(), cells.x));
+        let area = Rect::new(left, HEADER, right - left, (whole.height - HEADER).max(0));
         let open = self.open.last_mut().filter(|_| !is_covered);
         let of_view = open.map(|open| open.screen.view(fonts, area));
 
@@ -48,9 +49,10 @@ impl App {
         items.extend(of_view.into_iter().flatten());
 
         let mut scene = self.scene(fonts, whole);
-        self.draw_title(&mut scene, whole, message);
-        if let Some(panel) = panel {
-            self.draw_panel(&mut scene, panel);
+        self.draw_title(&mut scene, whole, origin);
+        if let Some((views, cells)) = menus {
+            self.draw_menu(&mut scene, views);
+            self.draw_panel(&mut scene, cells);
         }
         if !is_covered {
             self.draw_change(&mut scene, area);
@@ -62,7 +64,7 @@ impl App {
 
     /// The header stays above every view. Below the title are the news, or where
     /// the view comes from.
-    fn draw_title(&self, scene: &mut Scene, whole: Rect, message: usize) {
+    fn draw_title(&self, scene: &mut Scene, whole: Rect, origin: Origin) {
         let (is_roomy, is_narrow) = (whole.width >= ROOMY, whole.width < NARROW);
         let y = (HEADER - BUTTON) / 2;
         let left = self.draw_home(scene, is_roomy) + NEAR;
@@ -87,7 +89,7 @@ impl App {
         } else {
             change(label)
         };
-        let news = self.news(message);
+        let news = self.news(origin);
         let button = news.as_ref().and_then(|(.., button)| *button);
         let button = button.map(|(action, label)| Button::new(Some(action), label, Look::Outlined));
         let mut right = state - NEAR;
@@ -99,8 +101,10 @@ impl App {
         }
 
         let title = self.open.last().map_or("", |open| open.screen.title());
-        let view = self.messages.get(message).and_then(|it| it.view.as_ref());
-        let origin = if view.is_some_and(|view| view.entry.is_some()) {
+        let is_ready_made = self
+            .source(origin)
+            .is_some_and(|(_, entry)| entry.is_some());
+        let origin = if is_ready_made {
             "A ready-made view"
         } else {
             "A view you asked for"
@@ -146,16 +150,16 @@ impl App {
     }
 
     /// Whether the model writes a new version of this view.
-    pub(super) fn is_changing(&self, message: usize) -> bool {
+    pub(super) fn is_changing(&self, origin: Origin) -> bool {
         self.last_view()
-            .is_some_and(|(.., view)| view.of == Some(message) && view.state == State::Building)
+            .is_some_and(|(.., view)| view.of == Some(origin) && view.state == State::Building)
     }
 
     /// What the user should know, and what to do about it.
-    fn news(&self, message: usize) -> Option<(String, u32, Option<Offer>)> {
+    fn news(&self, origin: Origin) -> Option<(String, u32, Option<Offer>)> {
         let last = self
             .last_view()
-            .filter(|(.., view)| view.of == Some(message));
+            .filter(|(.., view)| view.of == Some(origin));
         let (status, is_warning) = self.status();
         let problem = self.open.last().and_then(Open::problem);
         match (last, problem) {
@@ -183,6 +187,9 @@ impl App {
                 Some(("The new view is ready.".into(), MUTED, button))
             }
             (None, None) => {
+                let Origin::Message(message) = origin else {
+                    return None;
+                };
                 let view = self.messages.get(message)?.view.as_ref()?;
                 let adjusted = view.adjusted.join(", ");
                 let text = format!("Adjusted to what this view allows: {adjusted}.");

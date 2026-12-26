@@ -1,9 +1,10 @@
 use std::{fs, path::Path};
 
+use evolos_elements::font::{is_visible, missing};
 use evolos_made::Live;
 use evolos_parts::Parts;
 use evolos_views::Choice;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use super::*;
 use files::parts_in;
@@ -199,12 +200,22 @@ fn older_versions_can_read_the_catalog() {
     }
 }
 
+fn icon(entry: &str) -> String {
+    let mut entry: Value = serde_json::from_str(entry).unwrap();
+    let view = match entry["files"]["view.json"].as_str() {
+        Some(view) => serde_json::from_str(view).unwrap(),
+        None => entry["view"].take(),
+    };
+    view["icon"].as_str().unwrap_or_default().into()
+}
+
 #[test]
 fn every_view_is_valid_and_can_be_found() {
     let catalog = Catalog::built_in();
     let file: File = serde_json::from_str(BUILT_IN).unwrap();
     let in_one = file.views.iter().map(|(id, text)| (id, text, false));
     let in_parts = file.parts.iter().map(|(id, text)| (id, text, true));
+    let mut icons = BTreeMap::new();
     for (id, text, is_in_parts) in in_one.chain(in_parts) {
         assert!(is_id(id), "{id}");
         if text.get() == WITHDRAWN {
@@ -215,6 +226,14 @@ fn every_view_is_valid_and_can_be_found() {
         if let Found::InParts(view) = &entry {
             let checked = evolos_parts::check(view.parts()).unwrap();
             Live::trial(&checked).unwrap_or_else(|problems| panic!("{id}: {problems:?}"));
+        }
+        let icon = icon(text.get());
+        assert!(
+            is_visible(&icon) && missing(&icon).is_empty() && icon.chars().count() < 3,
+            "{id} needs an icon that EvolOS can draw: {icon:?}"
+        );
+        if let Some(other) = icons.insert(icon, id) {
+            panic!("{id} and {other} have the same icon");
         }
         for wish in [entry.words().join(" "), entry.about().into()] {
             let found = catalog.find(&wish);

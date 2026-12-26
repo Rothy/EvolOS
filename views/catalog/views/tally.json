@@ -9,6 +9,7 @@
   },
   "view": {
     "title": "Counter",
+    "icon": "🔢",
     "values": {"total": 0, "step": 1, "goal": 0},
     "content": [
       {"big": "{total}"},

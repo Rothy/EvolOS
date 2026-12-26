@@ -10,6 +10,7 @@
   },
   "view": {
     "title": "Soil for the garden",
+    "icon": "🌱",
     "values": {"length": 200, "width": 100, "depth": 30, "beds": 1, "bag": 40},
     "computed": {"liters": "length * width * depth / 1000 * beds"},
     "content": [

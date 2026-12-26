@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Timer",
+    "icon": "⏰",
     "values": {"minutes": 10, "seconds": 0, "left": 0},
     "computed": {"length": "minutes * 60 + seconds"},
     "content": [

@@ -1,6 +1,6 @@
 # Instructions for coding agents
 
-EvolOS is an early prototype of an independent, AI-native operating system. [docs/plan.md](docs/plan.md) is the product goal. Most of it is not implemented yet, so never present planned features as existing.
+EvolOS is an early prototype of an independent, AI-centric operating system. [docs/plan.md](docs/plan.md) is the product goal. Most of it is not implemented yet, so never present planned features as existing.
 
 Build and test commands, sign-off and pull request rules are in [CONTRIBUTING.md](CONTRIBUTING.md). They apply to agents too. [docs/testing.md](docs/testing.md) explains how to test locally.
 

@@ -1,6 +1,8 @@
 # EvolOS
 
-**The operating system that belongs to everyone. It has its own AI, is made for the PC you already have, and needs no cloud and no account.**
+**The AI-centric operating system. Only what you need, instead of one size fits all.**
+
+Every feature you never use still needs updates and can have security holes. EvolOS starts small, and the goal is to add only what this device is for. An open AI model of your choice runs on the PC you already have, without a cloud and without an account.
 
 Plug in a USB stick, start the PC, chat. There is no Windows and no Linux underneath, but our own microkernel written in Rust. Every driver and even the AI runs isolated from the rest. On an office PC with a processor from 2017, which Windows 11 does not officially support, the AI answers at about 12 tokens per second, without any network.
 

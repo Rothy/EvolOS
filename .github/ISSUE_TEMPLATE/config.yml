@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or idea
+    url: https://github.com/Rothy/EvolOS/discussions
+    about: Talk to us first. Good ideas become issues.
+  - name: Security problem
+    url: https://github.com/Rothy/EvolOS/security/advisories/new
+    about: Please report it privately.

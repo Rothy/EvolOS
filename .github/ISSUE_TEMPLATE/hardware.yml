@@ -1,0 +1,35 @@
+name: I tried EvolOS on my PC
+description: Tell us what worked and what did not. Both help.
+title: "Hardware: "
+body:
+  - type: input
+    id: pc
+    attributes:
+      label: Which PC?
+      description: Manufacturer and model, without the serial number.
+      placeholder: Lenovo ThinkCentre M710q
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How far did it get?
+      options:
+        - The chat opened and the AI answered
+        - The chat opened, but the AI did not answer
+        - Something appeared, but no chat
+        - The PC did not start from the stick
+    validations:
+      required: true
+  - type: textarea
+    id: seen
+    attributes:
+      label: What did you see?
+      description: English or German. A photo of the screen helps, without serial numbers.
+    validations:
+      required: true
+  - type: textarea
+    id: hardware
+    attributes:
+      label: Your hardware list
+      description: If EvolOS started, drag EVOLOS\SAVED\HARDWARE.TXT from the stick into this field. It contains no serial numbers.

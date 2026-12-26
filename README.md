@@ -10,6 +10,12 @@ Plug in a USB stick, start the PC, chat. There is no Windows and no Linux undern
 
 [Try it](#try-it) · [Start from a USB stick](docs/usb-stick.md) · [How it works today](docs/architecture.md) · [Full plan](docs/plan.md) · [Contribute](CONTRIBUTING.md)
 
+## Why start again?
+
+A tablet that only plays films still downloads updates of several gigabytes, for features nobody uses on it. Today's systems come from a time when one system had to do everything for everybody. All of that has to be stored, updated and protected, on every device.
+
+EvolOS starts from the other end: **a small core, an AI you can talk to, and only what this device is for.** The way in is neither a command line nor a desktop, but a chat. Yes, that means writing everything new. In return, nothing has to be the way it was before AI.
+
 ## 1. No more picking sides
 
 Windows, macOS or Linux? Today you pick a side, and your apps, your files and your habits are tied to it. EvolOS is not one more side. The goal is one system for everything you own: the PC that no longer gets updates, the phone, the Raspberry Pi.
@@ -18,7 +24,9 @@ And nobody can take it away from you. The GPL keeps it free, and everyone who co
 
 ## 2. Say what you need, not which app
 
-Why does every app bring its own PDF reader? In EvolOS there should be one shared "Read PDF" that shows up in chat, mail and files. You say what you need, and the system should put it together from such abilities. Whoever improves one improves it for everybody.
+Why does every app bring its own PDF reader? In EvolOS there should be one shared "Read PDF" that shows up in chat, mail and files. You say what you need, and the system should put it together from such abilities. Whoever improves one improves it for everybody. Apps remain for special cases, such as games.
+
+The goal for a new device: install EvolOS and say what you want to do with it. EvolOS checks what that takes and which abilities already exist. What is missing gets built, and you can share it with everyone. The first step works today: say which small tool you need, and the AI fills in a [ready-made one](views/catalog) or builds a new one.
 
 ![The goal: today every app contains its own PDF reader. In EvolOS, chat, mail and files share one ability called Read PDF](docs/images/abilities.svg)
 

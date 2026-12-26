@@ -2,7 +2,9 @@
 
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use evolos_actions::{Layout, RemoteComputer};
-use evolos_protocol::{Address, Addressing, MAX_CHOSEN, RemoteModel, SettingsRequest};
+use evolos_protocol::{
+    Address, Addressing, Cloud, MAX_CHOSEN, RemoteModel, Server, SettingsRequest,
+};
 use evolos_zones::{Zone, find};
 
 use crate::{Consent, Effect, Part};
@@ -14,6 +16,7 @@ const SETUP: &str = "setup";
 const FINISHED: &str = "finished";
 /// With the place in the list behind it, beginning with 1.
 const MODEL: &str = "model.";
+const CLOUDS: [(Cloud, &str); 2] = [(Cloud::Mistral, "mistral"), (Cloud::Foundry, "foundry")];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Setting {
@@ -74,8 +77,14 @@ impl Settings {
         places
             .flat_map(|place| {
                 let value = models.get(place).map(|model| {
-                    let RemoteModel { server, name } = model;
-                    format!("{server} {name}")
+                    let name = &model.name;
+                    match model.server {
+                        Server::Computer(server) => format!("{server} {name}"),
+                        Server::Cloud(cloud) => {
+                            let word = CLOUDS.iter().find(|it| it.0 == cloud);
+                            format!("{} {name}", word.map_or("", |it| it.1))
+                        }
+                    }
                 });
                 self.set(format!("{MODEL}{}", place + 1), value.unwrap_or_default())
             })
@@ -147,10 +156,16 @@ fn address(value: &str) -> Option<Addressing> {
 
 fn model(value: &str) -> Option<RemoteModel> {
     let (server, name) = value.split_once(' ')?;
-    // Refuses computers outside of the own network.
-    server.parse::<RemoteComputer>().ok()?;
+    let server = match CLOUDS.iter().find(|it| it.1 == server) {
+        Some(&(cloud, _)) => Server::Cloud(cloud),
+        None => {
+            // Refuses computers outside of the own network.
+            server.parse::<RemoteComputer>().ok()?;
+            Server::Computer(server.parse().ok()?)
+        }
+    };
     Some(RemoteModel {
-        server: server.parse().ok()?,
+        server,
         name: name.into(),
     })
 }
@@ -158,7 +173,7 @@ fn model(value: &str) -> Option<RemoteModel> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::tests::model;
+    use crate::models::tests::{cloud, model};
     use evolos_protocol::{MAX_MODEL_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE};
 
     fn lines(effects: Vec<Effect>) -> Vec<(String, String)> {
@@ -185,6 +200,8 @@ mod tests {
         let models = [
             model("192.168.1.30:11434", "qwen3 with space"),
             model("10.0.0.255:65535", &"x".repeat(MAX_MODEL_NAME)),
+            cloud(Cloud::Mistral, "mistral-5-flash"),
+            cloud(Cloud::Foundry, &"x".repeat(MAX_MODEL_NAME)),
         ];
         let mut settings = Settings::default();
         let mut saved = lines(settings.models(&models));
@@ -215,7 +232,7 @@ mod tests {
         }
         saved.extend(lines(settings.finished()));
         expected.push(Setting::Finished);
-        assert_eq!(saved.len(), expected.len() + 3, "three places are empty");
+        assert_eq!(saved.len(), expected.len() + 1, "one place is empty");
         let empty = Settings::default();
         let read = |(name, value): &(String, String)| {
             assert!(name.len() <= MAX_SETTING_NAME && value.len() <= MAX_SETTING_VALUE);
@@ -250,6 +267,8 @@ mod tests {
             ("model.1", "192.168.1.30:11434"),
             ("model.1", "192.168.1.30 a"),
             ("model.1", "203.0.113.7:11434 a"),
+            ("model.1", "mistral"),
+            ("model.1", "example.com a"),
             ("zone", "Berlin"),
             ("zone", ""),
             ("setup", "started"),

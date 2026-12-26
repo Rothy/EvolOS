@@ -1,4 +1,5 @@
-//! Stands between the chat and the models, here and on other computers.
+//! Stands between the chat and the models, here, on other computers and on
+//! the internet.
 #![no_std]
 #![no_main]
 
@@ -8,8 +9,8 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, now, wait};
 use evolos_picker::{Input, Output, Picker};
 use evolos_protocol::{
-    ConnectionEvent, ConnectionRequest, FromManager, Link, MANAGER, ModelEvent, ModelRequest,
-    ModelsEvent, ModelsRequest, ROUND, Service, ToManager, VERSION,
+    CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, FromManager, Link, MANAGER,
+    ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, ROUND, Service, ToManager, VERSION,
 };
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -24,6 +25,7 @@ struct Cell {
     models: Option<Link<ModelsEvent, ModelsRequest>>,
     local: Option<Link<ModelRequest, ModelEvent>>,
     network: Option<Link<ConnectionRequest, ConnectionEvent>>,
+    cloud: Option<Link<CloudRequest, CloudEvent>>,
 }
 
 fn main() {
@@ -34,6 +36,7 @@ fn main() {
         models: None,
         local: None,
         network: None,
+        cloud: None,
     };
     loop {
         cell.serve_manager();
@@ -48,6 +51,7 @@ fn main() {
             }
             cell.read(|cell| &mut cell.local, Input::Local, Input::LocalLost);
             cell.read(|cell| &mut cell.network, Input::Network, Input::NetworkLost);
+            cell.read(|cell| &mut cell.cloud, Input::Cloud, Input::CloudLost);
         }
         cell.handle(Input::Nothing);
         cell.sleep();
@@ -84,6 +88,10 @@ impl Cell {
                 Service::Connections => {
                     self.network = Some(Link::new(channel));
                     self.handle(Input::NetworkConnected);
+                }
+                Service::CloudModels => {
+                    self.cloud = Some(Link::new(channel));
+                    self.handle(Input::CloudConnected);
                 }
                 _ => {}
             }
@@ -124,6 +132,9 @@ impl Cell {
                 Output::Network(request) => {
                     send(&mut self.network, request).then_some(Input::NetworkLost)
                 }
+                Output::Cloud(request) => {
+                    send(&mut self.cloud, request).then_some(Input::CloudLost)
+                }
             };
             if let Some(lost) = lost {
                 self.handle(lost);
@@ -144,9 +155,11 @@ impl Cell {
         if !is_behind {
             handles.extend(self.local.as_ref().map(Link::handle));
             handles.extend(self.network.as_ref().map(Link::handle));
+            handles.extend(self.cloud.as_ref().map(Link::handle));
         }
         is_behind |= self.local.as_ref().is_some_and(Link::is_behind)
-            || self.network.as_ref().is_some_and(Link::is_behind);
+            || self.network.as_ref().is_some_and(Link::is_behind)
+            || self.cloud.as_ref().is_some_and(Link::is_behind);
         let mut limit = self
             .picker
             .deadline()

@@ -1,8 +1,10 @@
-//! Models on other computers, and the connections that lead there.
+//! Models that do not run on this PC, and the connections to other computers.
 
 use alloc::{string::String, vec::Vec};
 use core::net::SocketAddrV4;
 use serde::{Deserialize, Serialize};
+
+use crate::Cloud;
 
 /// Where servers for models usually listen: Ollama, LM Studio, llama.cpp and
 /// vLLM.
@@ -14,10 +16,17 @@ pub const MAX_MODEL_NAME: usize = 100;
 /// Most models that can be chosen at once.
 pub const MAX_CHOSEN: usize = 5;
 
-/// A model that a computer in the network offers.
+/// Who runs a model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Server {
+    /// A computer in the own network.
+    Computer(SocketAddrV4),
+    Cloud(Cloud),
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RemoteModel {
-    pub server: SocketAddrV4,
+    pub server: Server,
     pub name: String,
 }
 

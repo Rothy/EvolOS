@@ -529,3 +529,25 @@ fn a_lost_network_ends_the_transfer() {
         assert_eq!(world.failed(), Some(FetchProblem::Broken));
     }
 }
+
+#[test]
+fn servers_that_take_keys_send_no_files() {
+    for server in [
+        "api.mistral.ai",
+        "API.Mistral.AI",
+        "api.mistral.ai.",
+        "evolos.openai.azure.com",
+    ] {
+        let mut world = World::new(&[]);
+        world.get(1, &alloc::format!("https://{server}/v1/models"));
+        let problem = FetchProblem::Address;
+        assert_eq!(world.events, [FetchEvent::Failed { id: 1, problem }]);
+        assert!(world.opened.is_empty());
+    }
+    let moved = b"HTTP/1.1 302 Found\r\nLocation: https://api.mistral.ai/v1\r\n\r\n";
+    let mut world = World::new(&[moved]);
+    world.get(1, ADDRESS);
+    assert_eq!(world.opened, ["github.com"]);
+    let problem = FetchProblem::Broken;
+    assert_eq!(world.events, [FetchEvent::Failed { id: 1, problem }]);
+}

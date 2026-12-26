@@ -63,7 +63,7 @@ let Drawn { items, hits, stops } = scene.finish();
 - `hits` are the areas that can be used now, in order. If several contain the pointer, the last one counts.
 - `stops` also contain what is scrolled away. `next_stop` finds the next one for the Tab key, and `Scroll::show` brings it into view.
 - An action belongs to one element only. An element without an action is shown as disabled.
-- `Editor`, `Limits` and `Menu` take an `Edit`. The view decides which key means which `Edit`, so elements know no keyboard layout.
+- `Editor`, `Limits` and `Menu` take an `Edit`. The view decides which key means which `Edit`, so elements know no keyboard layout. `Editor::secret` shows dots instead of what is typed.
 
 ## Add an element
 

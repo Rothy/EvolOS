@@ -4,8 +4,9 @@ use crate::{
 };
 use core::{net::SocketAddrV4, time::Duration};
 use evolos_protocol::{
-    ConnectionEvent, ConnectionRequest, End, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent,
-    ModelsRequest, RemoteModel, Speed,
+    Cloud, CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, FetchProblem,
+    MAX_POST, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, PostEvent,
+    RemoteModel, Server, Speed,
 };
 use serde_json::{Value, json};
 
@@ -18,7 +19,7 @@ fn server(text: &str) -> SocketAddrV4 {
 
 fn model(on: &str, name: &str) -> RemoteModel {
     RemoteModel {
-        server: server(on),
+        server: Server::Computer(server(on)),
         name: name.into(),
     }
 }
@@ -31,6 +32,13 @@ fn small() -> RemoteModel {
     model(OTHER, "small")
 }
 
+fn cloudy() -> RemoteModel {
+    RemoteModel {
+        server: Server::Cloud(Cloud::Mistral),
+        name: "cloudy".into(),
+    }
+}
+
 /// A picker with everybody around it, who only do what a test says.
 struct World {
     picker: Picker,
@@ -39,6 +47,7 @@ struct World {
     models: Vec<ModelsEvent>,
     local: Vec<ModelRequest>,
     network: Vec<ConnectionRequest>,
+    cloud: Vec<CloudRequest>,
 }
 
 impl World {
@@ -50,6 +59,7 @@ impl World {
             models: Vec::new(),
             local: Vec::new(),
             network: Vec::new(),
+            cloud: Vec::new(),
         }
     }
 
@@ -83,6 +93,7 @@ impl World {
                 Output::Models(event) => self.models.push(event),
                 Output::Local(request) => self.local.push(request),
                 Output::Network(request) => self.network.push(request),
+                Output::Cloud(request) => self.cloud.push(request),
             }
         }
     }
@@ -154,6 +165,42 @@ impl World {
         self.data(id, &word(text));
         self.data(id, "data: [DONE]\n\n");
         body(&question)
+    }
+
+    fn open_keys(&mut self, models: &[RemoteModel]) {
+        self.give(Input::Cloud(CloudEvent::Models(models.to_vec())));
+    }
+
+    fn cloud(&mut self, event: PostEvent) {
+        self.give(Input::Cloud(CloudEvent::Answer(event)));
+    }
+
+    /// The only question to a model on the internet since the last look.
+    fn asked(&mut self) -> (u32, Value) {
+        let mut requests = self
+            .cloud
+            .drain(..)
+            .skip_while(|it| *it == CloudRequest::Stop);
+        let Some(CloudRequest::Ask { id, model, size }) = requests.next() else {
+            panic!("no question");
+        };
+        assert_eq!(model, cloudy());
+        let data = requests.flat_map(|request| match request {
+            CloudRequest::Data { id: of, data } => {
+                assert!(of == id && data.len() <= MAX_TEXT);
+                data
+            }
+            other => panic!("{other:?}"),
+        });
+        let data: Vec<u8> = data.collect();
+        assert_eq!(data.len(), size as usize);
+        (id, serde_json::from_slice(&data).unwrap())
+    }
+
+    fn cloud_writes(&mut self, id: u32, text: &str) {
+        self.cloud(PostEvent::Answer { id, status: 200 });
+        let data = word(text).into();
+        self.cloud(PostEvent::Data { id, data });
     }
 
     /// The same on this PC.
@@ -1299,7 +1346,8 @@ fn any_message_at_any_time_is_fine() {
         for _ in 0..200 {
             let chat = next(2);
             let id = next(12);
-            let input = match next(29) {
+            let answer = |event| Input::Cloud(CloudEvent::Answer(event));
+            let input = match next(37) {
                 0 => Input::ChatConnected,
                 1 => Input::ChatLost,
                 2 | 3 => {
@@ -1309,7 +1357,11 @@ fn any_message_at_any_time_is_fine() {
                 4 => Input::Chat(ModelRequest::Stop),
                 5 => Input::Chat(ModelRequest::NewChat { chat }),
                 6 => Input::Chat(facts(chat, "x")),
-                7 => Input::Models(ModelsRequest::Use(vec![big(), model(OTHER, "small:1b")])),
+                7 => Input::Models(ModelsRequest::Use(vec![
+                    big(),
+                    cloudy(),
+                    model(OTHER, "small:1b"),
+                ])),
                 8 => Input::Models(ModelsRequest::Use(vec![])),
                 9 => Input::Models(ModelsRequest::Ask(server(HOME))),
                 10 => Input::LocalConnected,
@@ -1335,6 +1387,16 @@ fn any_message_at_any_time_is_fine() {
                 25 => Input::Chat(ModelRequest::View { chat }),
                 26 => Input::Chat(form(chat, OFFERS)),
                 27 => Input::Chat(ModelRequest::Words { chat }),
+                28 => Input::CloudConnected,
+                29 => Input::CloudLost,
+                30 | 31 => Input::Cloud(CloudEvent::Models(vec![cloudy()])),
+                32 => Input::Cloud(CloudEvent::Models(vec![])),
+                33 => answer(PostEvent::Data {
+                    id,
+                    data: word("x").into(),
+                }),
+                34 => answer(PostEvent::Answer { id, status: 401 }),
+                35 => answer(PostEvent::Done { id }),
                 _ => {
                     world.now += Duration::from_secs(next(100).into());
                     Input::Nothing
@@ -1347,4 +1409,180 @@ fn any_message_at_any_time_is_fine() {
             assert!(deadline.is_none_or(|deadline| deadline > world.now));
         }
     }
+}
+
+/// The keys are open, and nothing else was chosen.
+fn with_cloud() -> World {
+    let mut world = World::new();
+    world.open_keys(&[cloudy()]);
+    world.choose(&[cloudy()]);
+    let by = ModelEvent::By(Some(cloudy()));
+    assert_eq!(world.chat(), [by, ready(0, 100)]);
+    world
+}
+
+#[test]
+fn a_model_on_the_internet_answers() {
+    let mut world = with_cloud();
+    world.give(Input::Chat(facts(0, "It is noon. ")));
+    world.say(0, "Hi");
+    let (id, question) = world.asked();
+    assert_eq!(question["model"], "cloudy");
+    assert_eq!(question["messages"][1]["content"], "It is noon. Hi");
+    world.cloud_writes(id, "Hello");
+    let data = b"data: [DONE]\n\n".to_vec();
+    world.cloud(PostEvent::Data { id, data });
+    world.cloud(PostEvent::Done { id });
+    let events = world.chat();
+    assert_eq!(text(&events), "Hello");
+    assert_eq!(ends(&events), [End::Finished]);
+    assert_eq!(world.cloud, [CloudRequest::Stop]);
+    assert!(world.network.is_empty() && world.local().is_empty());
+}
+
+#[test]
+fn an_open_key_alone_sends_nothing_to_the_internet() {
+    let mut world = World::new();
+    world.open_keys(&[cloudy()]);
+    world.say(0, "Hi");
+    assert_eq!(world.local(), [say(0, "Hi")]);
+    assert!(world.cloud.is_empty() && world.chat().is_empty());
+}
+
+#[test]
+fn without_its_key_nobody_asks_a_model_on_the_internet() {
+    let mut world = World::new();
+    world.choose(&[cloudy()]);
+    assert_eq!(world.chat(), []);
+    world.say(0, "Hi");
+    world.answer_here(0, "Hello");
+    assert!(world.cloud.is_empty());
+    world.chat();
+    world.open_keys(&[cloudy()]);
+    assert_eq!(next_by(&world.chat()), Some(cloudy()));
+    world.open_keys(&[]);
+    assert_eq!(world.chat()[0], ModelEvent::By(None));
+
+    let mut world = World::empty();
+    world.give(Input::ChatConnected);
+    world.give(Input::Local(ModelEvent::Unavailable("too old".into())));
+    world.choose(&[cloudy()]);
+    let locked = ModelEvent::Unavailable("the keys are locked".into());
+    assert_eq!(world.chat().last(), Some(&locked));
+}
+
+#[test]
+fn if_the_internet_fails_the_next_one_answers() {
+    let failures: [fn(u32) -> CloudEvent; 5] = [
+        |id| CloudEvent::Answer(PostEvent::Answer { id, status: 401 }),
+        |id| CloudEvent::Answer(PostEvent::Answer { id, status: 404 }),
+        |id| CloudEvent::Answer(PostEvent::Answer { id, status: 429 }),
+        |id| CloudEvent::Answer(PostEvent::Done { id }),
+        |id| {
+            let problem = FetchProblem::Offline;
+            CloudEvent::Answer(PostEvent::Failed { id, problem })
+        },
+    ];
+    for fail in failures {
+        let mut world = World::new();
+        world.open_keys(&[cloudy()]);
+        world.choose(&[cloudy(), big()]);
+        world.say(0, "Hi");
+        let (id, _) = world.asked();
+        world.give(Input::Cloud(fail(id)));
+        assert_eq!(world.cloud, [CloudRequest::Stop]);
+        world.chat();
+        world.answer(HOME, "Hello");
+        assert_eq!(text(&world.chat()), "Hello");
+        world.say(0, "Again");
+        assert_eq!(world.cloud, [CloudRequest::Stop], "not so soon");
+        world.answer(HOME, "Yes");
+        world.cloud.clear();
+        world.wait(PAUSE);
+        world.say(0, "Later");
+        world.asked();
+    }
+}
+
+#[test]
+fn the_ways_to_other_models_are_apart() {
+    let mut world = with_cloud();
+    world.say(0, "Hi");
+    let (id, _) = world.asked();
+    world.give(Input::NetworkLost);
+    world.cloud(PostEvent::Failed {
+        id: id + 1,
+        problem: FetchProblem::Broken,
+    });
+    world.network(ConnectionEvent::Closed { id });
+    world.cloud_writes(id, "Hel");
+    world.give(Input::CloudLost);
+    let events = world.chat();
+    assert_eq!(
+        (text(&events).as_str(), &ends(&events)[..]),
+        ("Hel", &[End::Interrupted][..])
+    );
+    assert_eq!(next_by(&events), None);
+
+    let mut world = World::with(&[big()]);
+    world.say(0, "Hi");
+    let (id, _) = world.opened();
+    world.give(Input::CloudLost);
+    world.cloud_writes(id, "no");
+    assert_eq!(world.chat(), []);
+}
+
+#[test]
+fn a_model_on_the_internet_may_think_for_a_while() {
+    let mut world = with_cloud();
+    world.say(0, "Hi");
+    let (id, _) = world.asked();
+    world.wait(FIRST_WORD_LIMIT - Duration::from_secs(1));
+    world.cloud(PostEvent::Answer { id, status: 200 });
+    let thought = r#"data: {"choices":[{"delta":{"content":[{"type":"thinking"}]}}]}"#;
+    let data = format!("{thought}\n\n").into_bytes();
+    world.cloud(PostEvent::Data { id, data });
+    assert_eq!(world.chat(), []);
+    world.wait(FIRST_WORD_LIMIT - Duration::from_secs(1));
+    world.cloud_writes(id, "Hello");
+    assert_eq!(text(&world.chat()), "Hello");
+    world.wait(FIRST_WORD_LIMIT);
+    assert_eq!(ends(&world.chat()), [End::Interrupted]);
+}
+
+#[test]
+fn a_model_on_the_internet_makes_a_view() {
+    let mut world = with_cloud();
+    wish(&mut world, "A list");
+    let (id, question) = world.asked();
+    assert!(question["response_format"].is_object());
+    world.cloud(PostEvent::Answer { id, status: 422 });
+    let (id, question) = world.asked();
+    assert!(question.get("response_format").is_none());
+    world.cloud_writes(id, "{}");
+    world.cloud(PostEvent::Data {
+        id,
+        data: b"data: [DONE]\n\n".to_vec(),
+    });
+    let (_, question) = world.asked();
+    let messages = question["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 4, "it may correct its mistake");
+    assert_eq!(text(&world.chat()), "");
+}
+
+#[test]
+fn a_question_that_is_too_long_stays_here() {
+    let mut world = with_cloud();
+    let long = "\\".repeat(MAX_TEXT);
+    for _ in 0..MAX_POST / MAX_TEXT / 2 - 5 {
+        world.give(Input::Chat(ModelRequest::Say {
+            chat: 0,
+            text: long.clone(),
+            last: false,
+        }));
+        world.give(Input::Chat(facts(0, &long)));
+    }
+    world.say(0, "Hi");
+    assert!(world.cloud.is_empty());
+    assert!(!world.local().is_empty());
 }

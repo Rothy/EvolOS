@@ -99,6 +99,11 @@ impl Tls {
         Ok(())
     }
 
+    /// Whether the server has proved who it is and gets what was written.
+    pub fn is_ready(&self) -> bool {
+        self.to_encrypt.is_empty()
+    }
+
     /// What has to go to the server.
     pub fn take_outgoing(&mut self) -> Vec<u8> {
         core::mem::take(&mut self.outgoing)

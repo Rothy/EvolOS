@@ -95,6 +95,10 @@ impl Setup {
             }
             items = self.draw(fonts, whole, known);
         }
+        if take(&mut self.seeks_keys) {
+            self.scroll.by(self.cloud_at - self.scroll.area.y);
+            items = self.draw(fonts, whole, known);
+        }
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
         if self.focus.is_some_and(|focus| !is_there(focus)) {
             self.focus = Some(match self.question {

@@ -8,6 +8,7 @@ mod clusters;
 mod content;
 pub mod fat;
 mod file;
+mod keys;
 mod models;
 pub mod numbers;
 mod partitions;
@@ -21,14 +22,15 @@ use alloc::{
 };
 use core::time::Duration;
 use evolos_protocol::{
-    BLOCK, BlockEvent, DiskContent, DiskInfo, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE,
-    ModelFilesEvent, ModelFilesRequest, RunningModel, SavedFiles, Saving, SettingsEvent,
-    SettingsRequest, ToManager, is_offer_id,
+    BLOCK, BlockEvent, DiskContent, DiskInfo, KeyFileEvent, MAX_DEVICE_NAME, MAX_SETTING_NAME,
+    MAX_SETTING_VALUE, ModelFilesEvent, ModelFilesRequest, RunningModel, SavedFiles, Saving,
+    SettingsEvent, SettingsRequest, ToManager, is_offer_id,
 };
 use evolos_saved::{CHOICE, ModelFile};
 
 use fat::Disk;
 use file::SettingsFile;
+use keys::KeyFile;
 use models::{Home, Models, NOTE, Settings, is_own};
 
 /// Together they always fit into the file.
@@ -125,6 +127,7 @@ pub struct Storage {
     /// Those of the storage itself. The stick decides what they are.
     own: Settings,
     models: Models,
+    key_file: KeyFile,
     /// Set before the stick was read, so they count more.
     early: BTreeSet<String>,
     was_read: bool,
@@ -263,8 +266,16 @@ impl Storage {
                 self.open(disks, files, waiting, now);
             }
             self.save_report(disks, files, now);
+            if let Some(open) = &self.open {
+                let disk = disks.disk(open.disk, open.blocks);
+                let line = self.key_file.work(disk, files.start, now);
+                self.notes.extend(line);
+            }
         }
         let no_more = self.was_read || self.files == Some(None) || now >= limit;
+        if no_more && self.open.is_none() {
+            self.key_file.no_stick();
+        }
         if no_more && !self.is_all_sent {
             self.is_all_sent = true;
             self.events.push(SettingsEvent::AllSent);
@@ -326,6 +337,15 @@ impl Storage {
         };
         self.events.push(SettingsEvent::Disk(info.clone()));
         self.known.insert(disk, info);
+    }
+
+    pub fn keys_connected(&mut self) {
+        self.key_file.read_again();
+    }
+
+    /// For the cell with the keys.
+    pub fn take_key_events(&mut self) -> Vec<KeyFileEvent> {
+        self.key_file.take_events()
     }
 
     pub fn library_connected(&mut self) {
@@ -404,7 +424,8 @@ impl Storage {
         let limit = self.since.filter(|_| !self.is_all_sent);
         let limit = limit.map(|since| since + PATIENCE);
         let unknown = self.unknown.iter().map(|(_, waiting)| waiting.attempt.due);
-        let all = settings.into_iter().chain(other).chain(limit);
+        let keys = self.open.as_ref().and(self.key_file.due());
+        let all = settings.into_iter().chain(other).chain(limit).chain(keys);
         all.chain(unknown).min()
     }
 
@@ -461,6 +482,7 @@ impl Storage {
             file,
             attempt: Attempt::default(),
         });
+        self.key_file.read_again();
         self.report_is_new();
     }
 
@@ -578,11 +600,13 @@ fn read_own(content: &[u8]) -> Settings {
 mod tests {
     use super::*;
     use crate::{
-        fat::tests::{START, Stick},
+        fat::tests::{KEYS, START, Stick, add_keys},
         file::tests::{ID, new_stick},
         partitions::tests::with_mbr,
         report::tests::{add_file, content as report_on},
     };
+    use alloc::vec;
+    use evolos_protocol::{MAX_KEY_FILE, MAX_TEXT};
     use evolos_saved::{MAX_CONTENT, REPORT_HEADER, fill_report};
 
     #[derive(Default)]
@@ -775,6 +799,111 @@ mod tests {
         assert_eq!(shelf.0[&3].writes, 1);
     }
 
+    fn joined(events: Vec<KeyFileEvent>) -> Vec<u8> {
+        let count = events.len();
+        let parts = events.into_iter().enumerate();
+        parts
+            .flat_map(|(index, event)| match event {
+                KeyFileEvent::Content { data, last } => {
+                    assert!((1..=MAX_TEXT).contains(&data.len()));
+                    assert_eq!(last, index + 1 == count);
+                    data
+                }
+                _ => panic!("there is a file"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_file_with_the_keys_is_handed_on() {
+        for bytes in [1, 512, MAX_TEXT, 3000, MAX_KEY_FILE] {
+            let keys: Vec<u8> = (0..bytes).map(|index| index as u8).collect();
+            let mut stick = new_stick();
+            add_keys(&mut stick, &keys);
+            let mut shelf = Shelf([(1, stick)].into());
+            let mut storage = started(&mut shelf, 1);
+            assert_eq!(joined(storage.take_key_events()), keys);
+            work_on(&mut storage, &mut shelf);
+            assert!(storage.take_key_events().is_empty());
+            storage.keys_connected();
+            storage.work(&mut shelf, LATER);
+            assert_eq!(joined(storage.take_key_events()), keys, "somebody new");
+            assert_eq!(shelf.0[&1].writes, 0);
+        }
+    }
+
+    #[test]
+    fn there_may_be_no_file_with_keys() {
+        let (mut empty, mut large) = (new_stick(), new_stick());
+        add_keys(&mut empty, &[]);
+        add_keys(&mut large, &vec![0; MAX_KEY_FILE + 1]);
+        for (stick, event) in [
+            (new_stick(), KeyFileEvent::Missing),
+            (empty, KeyFileEvent::Missing),
+            (large, KeyFileEvent::TooLarge),
+        ] {
+            let mut shelf = Shelf([(1, stick)].into());
+            let mut storage = started(&mut shelf, 1);
+            assert!(storage.take_key_events() == [event]);
+        }
+        let mut shelf = Shelf::default();
+        let mut storage = Storage::default();
+        storage.keys_connected();
+        storage.work(&mut shelf, Duration::ZERO);
+        assert!(storage.take_key_events().is_empty());
+        assert_eq!(storage.deadline(), Some(PATIENCE));
+        storage.work(&mut shelf, PATIENCE);
+        assert!(storage.take_key_events() == [KeyFileEvent::Missing]);
+        storage.work(&mut shelf, PATIENCE);
+        assert!(storage.take_key_events().is_empty());
+        storage.files(None);
+        storage.keys_connected();
+        storage.work(&mut shelf, PATIENCE);
+        assert!(storage.take_key_events() == [KeyFileEvent::Missing]);
+    }
+
+    #[test]
+    fn a_file_with_keys_that_cannot_be_read_is_tried_again() {
+        let mut stick = new_stick();
+        add_keys(&mut stick, KEYS);
+        let mut shelf = Shelf([(1, stick)].into());
+        let mut storage = started(&mut shelf, 1);
+        storage.take_key_events();
+        for fails_after in 0..6 {
+            storage.keys_connected();
+            shelf.0.get_mut(&1).unwrap().fails_after = Some(fails_after);
+            storage.work(&mut shelf, LATER);
+            shelf.0.get_mut(&1).unwrap().fails_after = None;
+            assert!(storage.take_key_events().is_empty(), "{fails_after}");
+            assert_eq!(storage.deadline(), Some(LATER + PAUSE));
+            storage.work(&mut shelf, LATER + PAUSE);
+            assert_eq!(joined(storage.take_key_events()), KEYS);
+        }
+        storage.keys_connected();
+        for index in 1..=TRIES {
+            assert!(storage.take_key_events().is_empty());
+            shelf.0.get_mut(&1).unwrap().fails_after = Some(0);
+            storage.work(&mut shelf, index * 2 * LATER);
+        }
+        assert!(storage.take_key_events() == [KeyFileEvent::Missing]);
+        assert_eq!(storage.deadline(), None);
+    }
+
+    #[test]
+    fn the_keys_stay_when_the_stick_is_pulled_out() {
+        let mut stick = new_stick();
+        add_keys(&mut stick, KEYS);
+        let mut shelf = Shelf([(1, stick)].into());
+        let mut storage = started(&mut shelf, 1);
+        storage.take_key_events();
+        storage.disk(BlockEvent::Gone { disk: 1 });
+        storage.work(&mut shelf, LATER);
+        assert!(storage.take_key_events().is_empty());
+        storage.disk(plugged(1));
+        storage.work(&mut shelf, LATER);
+        assert_eq!(joined(storage.take_key_events()), KEYS);
+    }
+
     #[test]
     fn a_copy_of_the_stick_that_cannot_be_written_is_only_described() {
         let mut shelf = Shelf([(1, new_stick())].into());
@@ -833,19 +962,29 @@ mod tests {
             storage.request(set("a", content), Duration::ZERO);
             storage.work(&mut shelf, time);
         }
-        let mut reads = 0;
+        let (mut reads, mut of_keys) = (0, 0);
         loop {
             shelf.0.get_mut(&1).unwrap().fails_after = Some(reads);
             let mut storage = opened(&mut shelf, 1);
             if shelf.0.get_mut(&1).unwrap().fails_after.take().is_some() {
                 break;
             }
-            assert_eq!(events(&mut storage), [], "read {reads}");
+            let all = [value("a", "new"), ALL_SENT];
+            let known = events(&mut storage);
+            if known == all {
+                // Only the file with the keys has to wait.
+                assert!(storage.take_key_events().is_empty(), "read {reads}");
+                of_keys += 1;
+            } else {
+                assert_eq!((known, of_keys), (vec![], 0), "read {reads}");
+            }
             assert_eq!(work_on(&mut storage, &mut shelf), PAUSE);
-            assert_eq!(events(&mut storage), [value("a", "new"), ALL_SENT]);
+            let expected = if of_keys == 0 { &all[..] } else { &[] };
+            assert_eq!(events(&mut storage), expected);
+            assert!(storage.take_key_events() == [KeyFileEvent::Missing]);
             reads += 1;
         }
-        assert!(reads > 5);
+        assert!(reads - of_keys > 5 && of_keys > 1);
 
         events(&mut storage);
         storage.request(set("a", "newer"), 3 * LATER);

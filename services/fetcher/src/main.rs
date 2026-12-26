@@ -1,5 +1,5 @@
-//! Fetches files from the internet for other cells, and sends something to
-//! GitHub for one of them. It reads what strangers send, so it holds no rights
+//! Fetches files from the internet for other cells, sends something to GitHub
+//! for one of them, and asks models on the internet for another one. It reads what strangers send, so it holds no rights
 //! except to know the date.
 #![no_std]
 #![no_main]
@@ -11,8 +11,8 @@ use core::{convert::Infallible, time::Duration};
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_fetcher::{File, Input, Job, Output, Post, Worker};
 use evolos_protocol::{
-    ConnectionEvent, FromManager, InternetRequest, Link, MANAGER, ROUND, Service, TimeEvent,
-    TimeRequest, TimeSource, ToManager, VERSION,
+    CloudPlace, ConnectionEvent, FromManager, InternetRequest, Link, MANAGER, PostPlace, ROUND,
+    Service, TimeEvent, TimeRequest, TimeSource, ToManager, VERSION,
 };
 use rustls::RootCertStore;
 use serde::{Serialize, de::DeserializeOwned};
@@ -21,7 +21,7 @@ evolos_cell::main!(main, heap: 8 << 20);
 
 const RETRY: Duration = Duration::from_millis(1);
 /// More only come if the manager has gone mad.
-const MOST_PROGRAMS: usize = 4;
+const MOST_PROGRAMS: usize = 8;
 
 /// What means the same for every program.
 type News = Input<Infallible>;
@@ -170,7 +170,8 @@ impl Cell {
                 {
                     match service {
                         Service::Files => self.add::<File>(channel),
-                        Service::Posts => self.add::<Post>(channel),
+                        Service::Posts => self.add::<Post<PostPlace>>(channel),
+                        Service::CloudPosts => self.add::<Post<CloudPlace>>(channel),
                         Service::Internet => {
                             self.network = Some(Link::new(channel));
                             self.is_network_lost = false;

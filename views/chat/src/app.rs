@@ -9,7 +9,8 @@ use core::time::Duration;
 use evolos_actions::{Answer, Call, Consent, Layout, is_wish_for_view, may_be_call};
 use evolos_protocol::{
     CellInfo, CellState, End, FetchEvent, FetchRequest, FromManager, Key, LibraryEvent, ModelEvent,
-    ModelRequest, SettingsEvent, SharingRequest, Speed, ToManager, WindowEvent, keys, parts,
+    ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager, WindowEvent, keys,
+    parts,
 };
 
 use evolos_elements::{
@@ -69,6 +70,8 @@ pub enum Action {
     /// The same from a card. The focus knows a button by its action, and the
     /// header has one for the models already.
     OpenModels,
+    /// Leads to the field for the passphrase of the keys.
+    OpenKeys,
     CheckNetwork,
     /// Shows what happens when this program crashes.
     Crash,
@@ -325,6 +328,7 @@ impl App {
             let is_needed = match cell.name.as_str() {
                 "picker" => true,
                 "model" => self.setup.models.writer.is_none(),
+                "keys" => self.setup.models.waits_for_key().is_some(),
                 _ => false,
             };
             is_needed && cell.state == CellState::Failed
@@ -354,8 +358,24 @@ impl App {
                 }
                 (_, None) => "The model runs on this PC.".into(),
                 (_, Some(model)) => {
-                    let ip = model.server.ip();
-                    format!("What you write goes to {ip} in your network.")
+                    let clouds = self.setup.models.clouds();
+                    let clouds = clouds.map(|names| format!("over the internet to {names}"));
+                    let home = match model.server {
+                        Server::Computer(server) => {
+                            Some(format!("to {} in your network", server.ip()))
+                        }
+                        Server::Cloud(_) => None,
+                    };
+                    match (home, clouds) {
+                        (Some(home), Some(clouds)) => {
+                            format!("What you write goes {home}, or {clouds}.")
+                        }
+                        (Some(way), None) => format!("What you write goes {way}."),
+                        (None, clouds) => {
+                            let way = clouds.unwrap_or_default();
+                            format!("What you write goes {way}, encrypted.")
+                        }
+                    }
                 }
             };
             (text, false)
@@ -982,6 +1002,10 @@ impl App {
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
             Action::OpenModels => self.open(Section::Model),
+            Action::OpenKeys => {
+                self.open(Section::Model);
+                self.setup.open_keys();
+            }
             Action::CheckNetwork => self.run(Call::CheckNetwork),
             Action::EndCell(index) => {
                 let request = ToManager::EndCell(index as u8);
@@ -1193,8 +1217,9 @@ pub(crate) mod tests {
     use evolos_actions::RemoteComputer;
     use evolos_elements::paint::{Item, damage};
     use evolos_protocol::{
-        Addressing, LibraryRequest, ModelOffer, ModelState, ModelsEvent, ModelsRequest,
-        NetworkRequest, RemoteModel, Saving, SettingsRequest,
+        Addressing, Cloud, KeysEvent, KeysRequest, KeysState, LibraryRequest, ModelOffer,
+        ModelState, ModelsEvent, ModelsRequest, NetworkRequest, RemoteModel, Saving,
+        SettingsRequest,
     };
     use evolos_zones::named;
     use std::vec;
@@ -1990,8 +2015,15 @@ pub(crate) mod tests {
 
     fn model(server: &str, name: &str) -> RemoteModel {
         RemoteModel {
-            server: server.parse().unwrap(),
+            server: Server::Computer(server.parse().unwrap()),
             name: name.into(),
+        }
+    }
+
+    fn flash() -> RemoteModel {
+        RemoteModel {
+            server: Server::Cloud(Cloud::Mistral),
+            name: "flash".into(),
         }
     }
 
@@ -2047,8 +2079,7 @@ pub(crate) mod tests {
         let writer = |app: &App| app.messages.last().unwrap().writer.clone();
         app.model(ModelEvent::By(Some(model(SERVER, "gemma3:4b"))));
         write(&mut app, "hello\n");
-        let ip = model(SERVER, "").server.ip().to_string();
-        assert_eq!(writer(&app).unwrap(), format!("gemma3:4b on {ip}"));
+        assert_eq!(writer(&app).unwrap(), "gemma3:4b on 192.168.1.30");
         app.model(ModelEvent::By(None));
         assert_eq!(writer(&app).unwrap(), "This PC");
         app.model(text(0, "Hi"));
@@ -2059,6 +2090,75 @@ pub(crate) mod tests {
         app.model(ModelEvent::By(None));
         write(&mut app, "hello\n");
         assert_eq!(writer(&app), None, "nothing special");
+    }
+
+    #[test]
+    fn a_model_in_the_cloud_never_answers_unnoticed() {
+        let mut app = started();
+        assert!(!is_shown(&mut app, Action::OpenKeys));
+        app.setup.keys(KeysEvent::Models(vec![flash()]));
+        app.setup.keys(KeysEvent::State(KeysState::Open));
+        assert_eq!(caused(&mut app), [], "a key alone sends nothing");
+        app.open(Section::Model);
+        app.change(Change::UseModel(0));
+        assert_eq!(caused(&mut app), [], "a person has to agree");
+        app.change(Change::Agree);
+        let using = ModelsRequest::Use(vec![flash()]);
+        let using = Effect::Setup(Request::Models(using));
+        assert_eq!(caused(&mut app), [using]);
+        app.show(View::Chat);
+        assert_eq!(app.status().0, "The model runs on this PC.", "not yet");
+        app.model(ModelEvent::By(Some(flash())));
+        assert!(app.status().0.contains("over the internet to Mistral"));
+        write(&mut app, "hello\n");
+        let writer = app.messages.last().unwrap().writer.clone();
+        assert_eq!(writer.unwrap(), "flash from Mistral");
+    }
+
+    #[test]
+    fn a_cloud_behind_a_model_at_home_is_named() {
+        let mut app = with_models();
+        app.change(Change::UseModel(0));
+        app.change(Change::Agree);
+        let home = model(SERVER, "gemma3:4b");
+        app.model(ModelEvent::By(Some(home.clone())));
+        assert_eq!(
+            app.status().0,
+            "What you write goes to 192.168.1.30 in your network."
+        );
+        app.setup.keys(KeysEvent::Models(vec![flash()]));
+        app.setup.keys(KeysEvent::State(KeysState::Open));
+        for index in [2, 0] {
+            app.change(Change::UseModel(index));
+            app.change(Change::Agree);
+        }
+        assert_eq!(app.setup.models.list(), [home, flash()]);
+        assert_eq!(
+            app.status().0,
+            "What you write goes to 192.168.1.30 in your network, or over the internet to Mistral."
+        );
+    }
+
+    #[test]
+    fn after_a_start_the_keys_are_one_click_away() {
+        let mut app = started();
+        app.setup.settings(SettingsEvent::Value {
+            name: "model.1".into(),
+            value: "mistral flash".into(),
+        });
+        app.setup.keys(KeysEvent::Models(vec![]));
+        app.setup.keys(KeysEvent::State(KeysState::Locked));
+        caused(&mut app);
+        click(&mut app, Action::OpenKeys);
+        assert!(is_open(&app, Section::Model));
+        write(&mut app, "secret\n");
+        let open = KeysRequest::Open("secret".into());
+        assert_eq!(caused(&mut app), [Effect::Setup(Request::Keys(open))]);
+        app.setup.keys(KeysEvent::Models(vec![flash()]));
+        app.setup.keys(KeysEvent::State(KeysState::Open));
+        press(&mut app, keys::ESCAPE);
+        assert_eq!(app.view, View::Chat);
+        assert!(!is_shown(&mut app, Action::OpenKeys));
     }
 
     #[test]

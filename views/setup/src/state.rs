@@ -10,9 +10,10 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{
-    Addressing, Computer, DiskInfo, FetchEvent, FetchRequest, Key, LibraryEvent, LibraryRequest,
-    ModelOffer, ModelState, ModelsEvent, NetworkRequest, NetworkStage, NetworkState, Saving,
-    SettingsEvent, TextJoin, TimeRequest, keys,
+    Addressing, Computer, DiskInfo, FetchEvent, FetchRequest, Key, KeysEvent, KeysRequest,
+    KeysState, LibraryEvent, LibraryRequest, MAX_PASSPHRASE, ModelOffer, ModelState, ModelsEvent,
+    NetworkRequest, NetworkStage, NetworkState, RemoteModel, Saving, SettingsEvent, TextJoin,
+    TimeRequest, keys,
 };
 use evolos_zones::{ZONES, Zone, search};
 
@@ -20,6 +21,7 @@ use crate::{
     Action, Consents, Effect, Field, Section,
     clock::Clock,
     disks, keyboard,
+    keys::Keys,
     library::{Library, is_unusable},
     models::Models,
     network::{self, Probe},
@@ -29,12 +31,16 @@ use crate::{
 /// Zones below the field before somebody asks for all.
 pub(crate) const FEW_ZONES: usize = 5;
 
+/// In letters. Each has at most four bytes.
+const LONGEST_PASSPHRASE: usize = 200;
+const _: () = assert!(LONGEST_PASSPHRASE * 4 <= MAX_PASSPHRASE);
+
 /// Asked on a card above everything else.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Question {
     /// Whether to load the model with this id.
     Load(String),
-    /// Whether a chat may go to the computer of this model.
+    /// Whether a chat may go to the computer or the provider of this model.
     UseModel(usize),
 }
 
@@ -53,6 +59,7 @@ pub struct Setup {
     /// Number of the last probe.
     probes: u32,
     pub models: Models,
+    pub(crate) keys: Keys,
     pub(crate) library: Library,
     /// Happens once, so that nobody is overruled who chooses again.
     has_gone_back: bool,
@@ -75,6 +82,7 @@ pub struct Setup {
     pub(crate) trial: Editor,
     pub(crate) zone_search: Editor,
     pub(crate) remote: Editor,
+    pub(crate) passphrase: Editor,
 
     pub(crate) focus: Option<Action>,
     pub(crate) hover: Option<Action>,
@@ -96,6 +104,10 @@ pub struct Setup {
     pub(crate) open_at: i32,
     /// Where the models on other computers begin on the screen.
     pub(crate) others_at: i32,
+    /// The keys move to the top as soon as they are drawn.
+    pub(crate) seeks_keys: bool,
+    /// Where the models in the cloud begin on the screen.
+    pub(crate) cloud_at: i32,
     pub(crate) scroll: Scroll,
     /// Of the sections beside the open one.
     pub(crate) overview: Scroll,
@@ -118,6 +130,7 @@ impl Default for Setup {
             probe: None,
             probes: 0,
             models: Models::default(),
+            keys: Keys::default(),
             library: Library::default(),
             has_gone_back: false,
             disks: Vec::new(),
@@ -134,6 +147,7 @@ impl Default for Setup {
             trial: Editor::line(80),
             zone_search: Editor::line(40),
             remote: Editor::line(40),
+            passphrase: Editor::secret(LONGEST_PASSPHRASE),
             focus: None,
             hover: None,
             pressed: None,
@@ -147,6 +161,8 @@ impl Default for Setup {
             awaits_models: false,
             open_at: 0,
             others_at: 0,
+            seeks_keys: false,
+            cloud_at: 0,
             scroll: Scroll::default(),
             overview: Scroll::default(),
             dialog: Scroll::default(),
@@ -189,6 +205,47 @@ impl Setup {
 
     pub fn models(&mut self, event: ModelsEvent) {
         self.models.event(event);
+    }
+
+    pub fn keys_lost(&mut self) {
+        self.keys = Keys::default();
+        self.opened(Vec::new());
+    }
+
+    pub fn keys(&mut self, event: KeysEvent) {
+        let is_tried = self.keys.event(&event);
+        if let KeysEvent::Models(models) = event {
+            self.opened(models);
+        }
+        if is_tried && self.section == Section::Model && self.question.is_none() {
+            let found = self.models.in_the_cloud();
+            self.focus = match (self.keys.state, found.first()) {
+                (KeysState::Locked, _) => Some(Action::Write(Field::Passphrase)),
+                (_, Some(&(index, _))) => Some(Action::UseModel(index)),
+                _ => None,
+            };
+        }
+    }
+
+    fn opened(&mut self, models: Vec<RemoteModel>) {
+        if self.models.opened(models) {
+            // The numbers of the models mean others now.
+            self.leave();
+            self.forget_model();
+        }
+    }
+
+    /// A question about a model that may have another number now.
+    fn forget_model(&mut self) {
+        if matches!(self.question, Some(Question::UseModel(_))) {
+            self.question = None;
+        }
+    }
+
+    /// The model that should answer, if only the passphrase is missing.
+    pub fn locked_model(&self) -> Option<&RemoteModel> {
+        let model = self.models.waits_for_key()?;
+        (self.keys.state == KeysState::Locked).then_some(model)
     }
 
     pub fn fetcher_connected(&mut self) {
@@ -318,6 +375,8 @@ impl Setup {
         self.scroll = Scroll::default();
         self.jumps = section != Section::Keyboard;
         self.awaits_models = false;
+        self.seeks_keys = false;
+        self.passphrase.clear();
         self.leave();
         self.button = false;
         self.focus = Some(if self.is_finished {
@@ -331,6 +390,13 @@ impl Setup {
     pub fn open_search(&mut self) {
         self.open(Section::Model);
         self.awaits_models = true;
+    }
+
+    /// Goes to the field for the passphrase.
+    pub fn open_keys(&mut self) {
+        self.open(Section::Model);
+        self.seeks_keys = true;
+        self.focus = Some(Action::Write(Field::Passphrase));
     }
 
     pub fn section(&self) -> Section {
@@ -376,6 +442,7 @@ impl Setup {
                 self.effects.extend(self.settings.address(addressing));
             }
             Call::FindModels(computer) if self.models.is_connected => {
+                self.forget_model();
                 self.effects.extend(self.models.find(computer));
             }
             Call::SetTimeZone(None)
@@ -549,6 +616,15 @@ impl Setup {
             }
             // `submitted` turns it into a call.
             Action::FindOnComputer => {}
+            Action::Unlock if self.can_unlock() => {
+                let passphrase = self.passphrase.text();
+                self.passphrase.clear();
+                self.keys.is_opening = true;
+                self.keys.is_wrong = false;
+                self.effects
+                    .push(Effect::Keys(KeysRequest::Open(passphrase)));
+            }
+            Action::Unlock => {}
             Action::CheckNetwork => self.check_network(),
             Action::Agree => {
                 self.focus = None;
@@ -568,6 +644,11 @@ impl Setup {
         }
     }
 
+    pub(crate) fn can_unlock(&self) -> bool {
+        let is_ready = self.keys.state == KeysState::Locked && !self.keys.is_opening;
+        is_ready && !self.passphrase.letters().is_empty()
+    }
+
     fn use_model(&mut self, index: usize) {
         self.effects.extend(self.models.choose(index));
         self.save_models();
@@ -585,6 +666,7 @@ impl Setup {
             Field::Try => &mut self.trial,
             Field::Zone => &mut self.zone_search,
             Field::Computer => &mut self.remote,
+            Field::Passphrase => &mut self.passphrase,
         }
     }
 
@@ -592,6 +674,7 @@ impl Setup {
     fn submitted(&mut self, field: Field) -> Option<Action> {
         match field {
             Field::Try => None,
+            Field::Passphrase => self.can_unlock().then_some(Action::Unlock),
             Field::Zone if self.zone_search.is_blank() => None,
             Field::Zone => self.found_zones().first().map(|zone| zone_action(zone)),
             Field::Computer => {
@@ -723,6 +806,7 @@ impl Setup {
         match field {
             Field::Zone => self.shows_all_zones = false,
             Field::Computer => self.is_computer_wrong = false,
+            Field::Passphrase => self.keys.is_wrong = false,
             Field::Try => {}
         }
     }
@@ -755,12 +839,13 @@ mod tests {
         disks::tests::disk,
         hardware::tests::REPORT,
         library::tests::{events, offer, three},
-        models::tests::model,
+        models::tests::{cloud, model},
         network::{self, tests::online},
     };
     use alloc::{format, vec, vec::Vec};
     use evolos_protocol::{
-        DiskContent, FetchProblem, LibraryProblem, ModelsRequest, SettingsRequest, TimeSource,
+        Cloud, DiskContent, FetchProblem, KeyFileFault, LibraryProblem, ModelsRequest,
+        SettingsRequest, TimeSource,
     };
 
     const SERVER: &str = "192.168.1.30:11434";
@@ -1369,6 +1454,102 @@ mod tests {
         assert_eq!(screen.caused(), [using(&[])]);
     }
 
+    const PASSPHRASE: Action = Action::Write(Field::Passphrase);
+
+    fn opened(screen: &mut Screen, models: &[RemoteModel], state: KeysState) {
+        screen.setup.keys(KeysEvent::Models(models.to_vec()));
+        screen.setup.keys(KeysEvent::State(state));
+        screen.draw();
+    }
+
+    #[test]
+    fn a_passphrase_leads_to_a_model_in_the_cloud() {
+        let mut screen = Screen::full();
+        opened(&mut screen, &[], KeysState::NoFile);
+        screen.open(Section::Model);
+        assert!(!screen.is_shown(PASSPHRASE));
+        opened(&mut screen, &[], KeysState::Locked);
+        screen.setup.open_keys();
+        screen.draw();
+        assert_eq!(screen.setup.focus, Some(PASSPHRASE));
+        assert!(!screen.is_shown(Action::Unlock), "nothing is written");
+        screen.press(keys::ENTER);
+        assert_eq!(screen.caused(), []);
+
+        screen.write("wrong");
+        assert_eq!(screen.press(keys::ENTER), Some(Action::Unlock));
+        let tries = |text: &str| Effect::Keys(KeysRequest::Open(text.into()));
+        assert_eq!(screen.caused(), [tries("wrong")]);
+        assert!(screen.setup.passphrase.letters().is_empty());
+        assert!(!screen.is_shown(PASSPHRASE), "one attempt at a time");
+        screen.setup.act(Action::Unlock);
+        assert_eq!(screen.caused(), []);
+        screen.setup.keys(KeysEvent::WrongPassphrase);
+        opened(&mut screen, &[], KeysState::Locked);
+        assert!(screen.setup.keys.is_wrong);
+        assert_eq!(screen.setup.focus, Some(PASSPHRASE), "to write it again");
+        screen.write("right");
+        assert!(!screen.setup.keys.is_wrong);
+        screen.click(Action::Unlock);
+        assert_eq!(screen.caused(), [tries("right")]);
+
+        let flash = cloud(Cloud::Mistral, "flash");
+        opened(&mut screen, core::slice::from_ref(&flash), KeysState::Open);
+        assert_eq!(screen.setup.focus, Some(Action::UseModel(0)));
+        screen.press(keys::ENTER);
+        assert_eq!(screen.setup.question, Some(Question::UseModel(0)));
+        assert_eq!(screen.caused(), [], "a person has to agree");
+        screen.click(Action::Agree);
+        let using = Effect::Models(ModelsRequest::Use(vec![flash]));
+        assert_eq!(screen.caused(), [using]);
+        assert_eq!(screen.setup.locked_model(), None);
+        screen.setup.keys_lost();
+        assert_eq!(screen.setup.locked_model(), None, "nobody asks for it yet");
+        opened(&mut screen, &[], KeysState::Locked);
+        assert_eq!(screen.setup.locked_model().unwrap().name, "flash");
+    }
+
+    #[test]
+    fn the_passphrase_stays_nowhere() {
+        let mut screen = Screen::full();
+        opened(&mut screen, &[], KeysState::Locked);
+        screen.setup.open_keys();
+        screen.draw();
+        screen.write("secret");
+        screen.open(Section::Network);
+        screen.open(Section::Model);
+        assert!(screen.setup.passphrase.letters().is_empty());
+        screen.setup.open_keys();
+        screen.draw();
+        screen.write("secret");
+        screen.press(keys::ENTER);
+        let effects = screen.setup.take_effects();
+        assert!(!format!("{effects:?}").contains("secret"));
+        assert_eq!(screen.setup.settings.connected(), []);
+    }
+
+    #[test]
+    fn closed_keys_take_back_an_open_question() {
+        let mut screen = Screen::full();
+        screen.open(Section::Model);
+        let flash = [cloud(Cloud::Mistral, "flash")];
+        opened(&mut screen, &flash, KeysState::Open);
+        screen.click(Action::UseModel(0));
+        opened(&mut screen, &[], KeysState::Locked);
+        assert_eq!(screen.setup.question, None);
+        screen.setup.act(Action::Agree);
+        assert_eq!(screen.caused(), []);
+    }
+
+    #[test]
+    fn a_new_search_takes_back_an_open_question() {
+        let mut screen = with_models();
+        screen.click(Action::UseModel(1));
+        assert_eq!(screen.setup.question, Some(Question::UseModel(1)));
+        screen.setup.run(Call::FindModels(None));
+        assert_eq!(screen.setup.question, None);
+    }
+
     #[test]
     fn a_computer_is_asked_by_hand() {
         let ask = |screen: &mut Screen, address: &str| {
@@ -1568,6 +1749,29 @@ mod tests {
                 walk(&mut screen);
             }
         }
+        let faults = [
+            KeyFileFault::Damaged,
+            KeyFileFault::Unsupported,
+            KeyFileFault::TooLarge,
+            KeyFileFault::TooCostly,
+        ];
+        let states = [
+            KeysState::Unknown,
+            KeysState::NoFile,
+            KeysState::Locked,
+            KeysState::Open,
+        ];
+        for state in states.into_iter().chain(faults.map(KeysState::Unusable)) {
+            for cloud in [Cloud::Mistral, Cloud::Foundry] {
+                let status = u16::MAX;
+                screen.setup.keys(KeysEvent::Answered { cloud, status });
+            }
+            opened(&mut screen, &[], state);
+            walk(&mut screen);
+            let models = strange().map(|name| cloud(Cloud::Foundry, &name));
+            opened(&mut screen, &models, state);
+            walk(&mut screen);
+        }
         for text in strange() {
             screen.setup.hardware(&(REPORT.repeat(9) + &text), true);
             walk(&mut screen);
@@ -1603,6 +1807,7 @@ mod tests {
                 Action::RemoveModel(place),
                 Action::StopLoading,
                 Action::FindOnComputer,
+                Action::Unlock,
                 Action::Agree,
                 Action::Recommended,
                 Action::Cancel,

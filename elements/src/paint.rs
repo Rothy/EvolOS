@@ -1,11 +1,12 @@
 //! Shapes and how they become pixels.
 
-use alloc::{string::String, vec, vec::Vec};
+use alloc::{rc::Rc, string::String, vec, vec::Vec};
 use libm::{ceilf, fabsf, floorf, hypotf, roundf};
 
 use crate::{
     font::{Fonts, Style},
     icon::{GRID, Icon},
+    outline::Outline,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -108,6 +109,64 @@ pub enum Shape {
         rect: Rect,
         color: u32,
     },
+    /// The line lies on the edge, half inside and half outside.
+    Path {
+        outline: Rc<Outline>,
+        fill: Option<u32>,
+        /// Its color and its width.
+        line: Option<(u32, f32)>,
+    },
+    /// What a thing with this place and these corners throws on the ground.
+    Shadow {
+        rect: Rect,
+        radius: i32,
+        blur: i32,
+        color: u32,
+    },
+}
+
+impl Shape {
+    /// The pixels it can change.
+    pub fn area(&self, fonts: &mut Fonts) -> Rect {
+        match self {
+            Shape::Box { rect, .. } | Shape::Icon { rect, .. } => *rect,
+            &Shape::Line {
+                from, to, width, ..
+            } => line_area(from, to, width),
+            Shape::Text {
+                x,
+                baseline,
+                style,
+                text,
+                ..
+            } => text_area(*x, *baseline, *style, fonts.width(*style, text)),
+            Shape::Path { outline, line, .. } => outline.area(line.map_or(0.0, |line| line.1)),
+            Shape::Shadow { rect, blur, .. } => rect.grown((*blur).max(0)),
+        }
+    }
+
+    /// With 0, nothing of it is left. With 1, it stays as it is.
+    pub fn faded(mut self, opacity: f32) -> Self {
+        match &mut self {
+            Shape::Box { color, .. }
+            | Shape::Line { color, .. }
+            | Shape::Text { color, .. }
+            | Shape::Icon { color, .. }
+            | Shape::Shadow { color, .. } => *color = faded(*color, opacity),
+            Shape::Path { fill, line, .. } => {
+                *fill = fill.map(|color| faded(color, opacity));
+                *line = line.map(|(color, width)| (faded(color, opacity), width));
+            }
+        }
+        self
+    }
+}
+
+/// A color with less of it. Its own transparency counts too.
+pub fn faded(color: u32, opacity: f32) -> u32 {
+    let opaque = (255 - (color >> 24)) as f32;
+    let left = roundf(opaque * opacity.clamp(0.0, 1.0)) as u32;
+    (255 - left) << 24 | color & 0xFF_FFFF
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -181,6 +240,7 @@ impl Picture {
                     text,
                 } => self.draw_text(clip, (*x, *baseline), *style, *color, text, fonts),
                 &Shape::Icon { icon, rect, color } => self.draw_icon(clip, rect, icon, color),
+                Shape::Path { .. } | Shape::Shadow { .. } => {}
             }
         }
     }

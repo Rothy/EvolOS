@@ -34,7 +34,7 @@ const LONGEST_ORDER: usize = 128;
 const LONGEST_CALL: usize = 128;
 
 /// Room for the instructions with all actions, an order and a call.
-const ORDERS: usize = 1280;
+const ORDERS: usize = 1408;
 
 /// Tokens the model reads at once.
 pub const BATCH: usize = MAX_BATCH;
@@ -466,6 +466,14 @@ mod tests {
 
     #[test]
     #[ignore = "needs the real model"]
+    fn the_real_model_has_room_for_all_actions() {
+        let model = real_model();
+        println!("{} of {ORDERS} tokens", model.actions.len());
+        assert!(model.marks.is_some());
+    }
+
+    #[test]
+    #[ignore = "needs the real model"]
     fn the_real_model_answers_and_remembers() {
         let mut session = real_session();
         let first = ask(&mut session, "What is the capital of France?");
@@ -863,7 +871,7 @@ mod tests {
         assert_eq!(say("I want to count my push-ups", true).0, Answer::Words);
     }
 
-    fn real_session() -> Session<LanguageModel<'static>> {
+    fn real_model() -> LanguageModel<'static> {
         // All tests share the file, because it is large.
         static BLOB: LazyLock<&[u8]> = LazyLock::new(|| {
             let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/MODEL.GGU");
@@ -873,7 +881,11 @@ mod tests {
         let memory = memory(vec![0; LanguageModel::memory_needed(model, 2048)]);
         let mut model = LanguageModel::new(model, 2048, memory, 1, |_| {}).unwrap();
         model.sampler.temperature = 0.0;
-        let mut session = Session::new(model, || Duration::ZERO);
+        model
+    }
+
+    fn real_session() -> Session<LanguageModel<'static>> {
+        let mut session = Session::new(real_model(), || Duration::ZERO);
         while session.prepare() {}
         session
     }

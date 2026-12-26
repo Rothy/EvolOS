@@ -149,6 +149,8 @@ impl App {
             Call::OpenSettings => self.open(Section::Keyboard),
             Call::ShowHardware => self.open(Section::Hardware),
             Call::MakeTool => self.make_tool(),
+            // Only an answer has the name, and it is opened there.
+            Call::OpenView => {}
             Call::ShowDevices => {
                 let asked = self.asked.clone();
                 self.show_devices(&asked);

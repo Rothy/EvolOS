@@ -9,8 +9,11 @@ use crate::{
     made::Built,
     wish::{self, sentence},
 };
-use alloc::string::{String, ToString};
-use evolos_actions::{Answer, Call, may_be_call};
+use alloc::{
+    format,
+    string::{String, ToString},
+};
+use evolos_actions::{Answer, Call, may_be_call, view_name};
 use evolos_protocol::{End, ModelEvent, ModelRequest, Speed, parts};
 
 impl App {
@@ -174,10 +177,14 @@ impl App {
             Answer::Call(call) if self.question.is_none() => Some(call),
             _ => None,
         };
+        let view = view_name(&message.text);
         let has_room = self.left > 0;
         let call = call.filter(|call| !self.in_words && (*call != Call::MakeTool || has_room));
         let call = call.ok_or_else(|| wish::UNUSABLE.into());
         let call = call.and_then(|call| self.with_device(call, &self.asked));
+        if call == Ok(Call::OpenView) {
+            return self.open_called(&view.unwrap_or_default());
+        }
         let is_named = match &call {
             // The small model is wrong too often to switch something by itself.
             Ok(Call::SwitchDevice(function, _)) => {
@@ -196,6 +203,20 @@ impl App {
         if let Ok(call) = call {
             self.answers_order = Some((place, self.asked.clone()));
             self.request(call, is_named);
+        }
+    }
+
+    /// Opens the view that a model named.
+    fn open_called(&mut self, name: &str) {
+        let view = self.kept.called(name);
+        let name = view.and_then(|id| self.kept.get(id));
+        let text = name.map(|view| format!("Here is {}.", view.name));
+        self.did = text.as_ref().map(|text| wish::did(&self.asked, text));
+        if let Some(message) = self.messages.last_mut() {
+            message.text = text.unwrap_or(wish::NO_VIEW.into());
+        }
+        if let Some(view) = view {
+            self.open_kept(view);
         }
     }
 
@@ -308,6 +329,13 @@ impl App {
         let mut before = self.did.clone().unwrap_or_default();
         if !in_words && let Some(facts) = self.device_facts(&text) {
             before += &facts;
+        }
+        if !in_words {
+            let wall = self.setup.clock.on_the_wall();
+            let names = self.kept.names_for(&text, wall);
+            if !names.is_empty() {
+                before += &wish::about_views(&names);
+            }
         }
         if let Some(context) = wish::context(&text, &self.setup, Some(&before), in_words) {
             self.tell_facts(&context);

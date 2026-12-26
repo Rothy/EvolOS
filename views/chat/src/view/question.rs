@@ -98,6 +98,7 @@ impl App {
                     ),
                     Call::CheckNetwork => ("Check the network?", "", use_it),
                     Call::MakeTool => ("Make a tool?", "", use_it),
+                    Call::OpenView => ("Open this view?", "", use_it),
                     Call::OpenSettings => ("Open the settings?", "", use_it),
                     Call::ShowHardware => ("Show the hardware?", "", use_it),
                     Call::ShowDevices => ("Show your devices?", "", use_it),

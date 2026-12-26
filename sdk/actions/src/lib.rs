@@ -74,7 +74,7 @@ const LAYOUTS: &[Choice] = &[
     },
 ];
 
-pub static ACTIONS: [Action; 11] = [
+pub static ACTIONS: [Action; 12] = [
     Action {
         name: "set_keyboard",
         description: "Switches the keyboard layout of this computer, also if letters are mixed up \
@@ -159,6 +159,16 @@ pub static ACTIONS: [Action; 11] = [
         parameters: &[Parameter {
             name: "what",
             description: "What the tool is for",
+            kind: Kind::Text,
+            required: true,
+        }],
+    },
+    Action {
+        name: "open_view",
+        description: "Opens a view that is already there",
+        parameters: &[Parameter {
+            name: "name",
+            description: "The name of the view",
             kind: Kind::Text,
             required: true,
         }],
@@ -330,6 +340,8 @@ pub enum Call {
     ShowHardware,
     /// A view for what the user wrote.
     MakeTool,
+    /// The one that [`view_name`] finds in the answer.
+    OpenView,
     ShowDevices,
     ReadDevice(DeviceFunction),
     SwitchDevice(DeviceFunction, bool),
@@ -359,6 +371,7 @@ impl Call {
             Call::OpenSettings => "open_settings",
             Call::ShowHardware => "show_hardware",
             Call::MakeTool => "make_tool",
+            Call::OpenView => "open_view",
             Call::ShowDevices => "show_devices",
             Call::ReadDevice(_) => "read_device",
             Call::SwitchDevice(..) => "switch_device",
@@ -374,6 +387,7 @@ impl Call {
             | Call::OpenSettings
             | Call::ShowHardware
             | Call::MakeTool
+            | Call::OpenView
             | Call::ShowDevices
             | Call::ReadDevice(_) => Consent::Never,
             Call::SetKeyboard(_)
@@ -404,21 +418,35 @@ const START: &str = "{\"name\":\"";
 /// Reads the answer of a model. It has to begin with a call, so that an
 /// example inside a text does nothing. After a marked call, nothing counts.
 pub fn read(answer: &str) -> Answer {
+    match written(answer) {
+        None => Answer::Words,
+        Some(written) => {
+            let call = written.and_then(|written| written.call());
+            call.map_or(Answer::Unusable, Answer::Call)
+        }
+    }
+}
+
+/// What a model calls the view that it wants to open.
+pub fn view_name(answer: &str) -> Option<String> {
+    let written = written(answer)??;
+    written.argument("name").map(String::from)
+}
+
+/// None if the answer is for reading, and nothing in it if it is broken.
+fn written(answer: &str) -> Option<Option<Written>> {
     let text = unwrapped(answer);
-    let written = match text.strip_prefix(MARK) {
+    match text.strip_prefix(MARK) {
         Some(marked) => match marked.split_once(END_MARK) {
             // Small models sometimes write only the name.
-            Some((call, _)) => Some(Written::read(call).unwrap_or_else(|| Written {
+            Some((call, _)) => Some(Some(Written::read(call).unwrap_or_else(|| Written {
                 name: call.trim().into(),
                 arguments: BTreeMap::new(),
-            })),
-            None => Written::read(marked),
+            }))),
+            None => Some(Written::read(marked)),
         },
-        None if names_action(text) => Written::read(text),
-        None => return Answer::Words,
-    };
-    let call = written.and_then(|written| written.call());
-    call.map_or(Answer::Unusable, Answer::Call)
+        None => names_action(text).then(|| Written::read(text)),
+    }
 }
 
 /// Also the ones that a model learns only with a device.
@@ -512,6 +540,7 @@ impl Written {
             "open_settings" => Some(Call::OpenSettings),
             "show_hardware" => Some(Call::ShowHardware),
             "make_tool" => Some(Call::MakeTool),
+            "open_view" => self.argument("name").map(|_| Call::OpenView),
             "show_devices" => Some(Call::ShowDevices),
             "read_device" => self.function().map(Call::ReadDevice),
             "switch_device" => match self.argument("state")?.to_lowercase().as_str() {
@@ -598,6 +627,7 @@ mod tests {
             ("{}", Answer::Call(Call::OpenSettings)),
             ("{}", Answer::Call(Call::ShowHardware)),
             (r#"{"what": "Pizza"}"#, Answer::Call(Call::MakeTool)),
+            (r#"{"name": "Amazon"}"#, Answer::Call(Call::OpenView)),
             ("{}", Answer::Call(Call::Restart)),
             ("{}", Answer::Call(Call::ShutDown)),
         ];
@@ -608,6 +638,20 @@ mod tests {
             assert_eq!(read(&text), expected, "{text}");
             assert!(matches!(expected, Answer::Call(call) if call.name() == name));
         }
+    }
+
+    #[test]
+    fn a_view_needs_a_name() {
+        let call = r#"{"name": "open_view", "arguments": {"name": "Amazon prices"}}"#;
+        for answer in [call.into(), format!("{MARK}{call}{END_MARK}")] {
+            assert_eq!(view_name(&answer).as_deref(), Some("Amazon prices"));
+        }
+        for arguments in ["{}", r#"{"name": ""}"#, r#"{"name": null}"#] {
+            let answer = format!(r#"{{"name": "open_view", "arguments": {arguments}}}"#);
+            assert_eq!(read(&answer), Answer::Unusable, "{answer}");
+            assert_eq!(view_name(&answer), None);
+        }
+        assert_eq!(view_name("Amazon is a shop"), None);
     }
 
     #[test]

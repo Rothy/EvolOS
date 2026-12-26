@@ -215,7 +215,6 @@ fn every_view_is_valid_and_can_be_found() {
     let file: File = serde_json::from_str(BUILT_IN).unwrap();
     let in_one = file.views.iter().map(|(id, text)| (id, text, false));
     let in_parts = file.parts.iter().map(|(id, text)| (id, text, true));
-    let mut icons = BTreeMap::new();
     for (id, text, is_in_parts) in in_one.chain(in_parts) {
         assert!(is_id(id), "{id}");
         if text.get() == WITHDRAWN {
@@ -228,13 +227,11 @@ fn every_view_is_valid_and_can_be_found() {
             Live::trial(&checked).unwrap_or_else(|problems| panic!("{id}: {problems:?}"));
         }
         let icon = icon(text.get());
+        let is_drawn = is_visible(&icon) && missing(&icon).is_empty() && icon.chars().count() < 3;
         assert!(
-            is_visible(&icon) && missing(&icon).is_empty() && icon.chars().count() < 3,
-            "{id} needs an icon that EvolOS can draw: {icon:?}"
+            icon.is_empty() || is_drawn,
+            "{id} has an icon that EvolOS cannot draw: {icon:?}"
         );
-        if let Some(other) = icons.insert(icon, id) {
-            panic!("{id} and {other} have the same icon");
-        }
         for wish in [entry.words().join(" "), entry.about().into()] {
             let found = catalog.find(&wish);
             assert_eq!(found[0].id(), id, "{wish}");

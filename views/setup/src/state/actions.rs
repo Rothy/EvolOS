@@ -43,6 +43,7 @@ impl Setup {
             | Call::OpenSettings
             | Call::ShowHardware
             | Call::MakeTool
+            | Call::OpenView
             | Call::ShowDevices
             | Call::ReadDevice(_)
             | Call::SwitchDevice(..)

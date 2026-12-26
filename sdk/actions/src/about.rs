@@ -15,8 +15,9 @@ const ACTING: &str = "You control this computer with your functions. If the user
     else, answer in words, in plain language and short. Most questions are about everyday life. \
     Answer those without mentioning EvolOS.";
 
-const SCREEN: &str = "The screen shows this chat. The gear at the top right opens EvolOS Setup \
-    with all settings. EvolOS has no other programs and no files yet.";
+const SCREEN: &str = "The screen shows this chat. EvolOS at the top left opens the views, which \
+    are the small tools of the user. The gear at the top right opens EvolOS Setup with all \
+    settings. EvolOS has no other programs and no files yet.";
 
 const TALKING: &str = "You answer questions about anything, explain things and write texts of \
     every kind. Answer in plain language and keep it short. If you do not know something, say so. \

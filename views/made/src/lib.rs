@@ -8,6 +8,7 @@ extern crate alloc;
 mod calculate;
 mod draw;
 mod entries;
+mod live;
 mod screen;
 mod single;
 mod slides;
@@ -24,6 +25,7 @@ use evolos_views::description::{
 };
 
 use calculate::{Evaluator, Steps};
+pub use live::Live;
 pub use screen::Screen;
 use state::{Place, State};
 use timer::Clock;

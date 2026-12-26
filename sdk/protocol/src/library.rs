@@ -83,7 +83,7 @@ pub enum ModelState {
     /// All bytes are there and are being compared with the list.
     Checking,
     OnStick,
-    /// Runs from the next start on.
+    /// Was chosen and takes over in a moment.
     Next,
     Running,
     Failed(LibraryProblem),

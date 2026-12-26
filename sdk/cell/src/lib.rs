@@ -455,8 +455,17 @@ unsafe impl Send for Registers<'_> {}
 
 impl Registers<'_> {
     pub fn map(memory: &Handle) -> Result<Registers<'static>, Error> {
+        Self::map_as(memory, true)
+    }
+
+    /// For memory of another cell. Writing to it ends this one.
+    pub fn map_to_read(memory: &Handle) -> Result<Registers<'static>, Error> {
+        Self::map_as(memory, false)
+    }
+
+    fn map_as(memory: &Handle, writable: bool) -> Result<Registers<'static>, Error> {
         Ok(Registers {
-            base: memory.map(true)?,
+            base: memory.map(writable)?,
             bytes: memory.size()? as usize,
             memory: PhantomData,
         })

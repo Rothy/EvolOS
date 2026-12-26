@@ -13,10 +13,10 @@ use evolos_cell::{
 };
 use evolos_protocol::{
     BLOCK, BlockEvent, BlockRequest, FromManager, KeyFileEvent, Link, MANAGER, MANY_BLOCKS,
-    ModelFilesEvent, ModelFilesRequest, ROUND, Service, SettingsEvent, SettingsRequest, TextJoin,
-    ToManager, VERSION,
+    ModelFileEvent, ModelFileRequest, ModelFilesEvent, ModelFilesRequest, ROUND, Service,
+    SettingsEvent, SettingsRequest, TextJoin, ToManager, VERSION,
 };
-use evolos_storage::{Disks, Storage, fat::Disk, numbers::Numbers};
+use evolos_storage::{Answer, Disks, Storage, fat::Disk, numbers::Numbers};
 
 evolos_cell::main!(main, heap: 16 << 20);
 
@@ -54,11 +54,19 @@ type Library = Option<Link<ModelFilesEvent, ModelFilesRequest>>;
 /// The cell with the keys asks nothing.
 type Keys = Option<Link<KeyFileEvent, ()>>;
 
+/// The cell that runs the model. It can only read the memory.
+struct Model {
+    link: Link<ModelFileEvent, ModelFileRequest>,
+    window: Handle,
+    place: Registers<'static>,
+}
+
 fn main() {
     let mut manager = Link::<ToManager, FromManager>::new(Handle::given(MANAGER));
     let mut user: User = None;
     let mut library: Library = None;
     let mut keys: Keys = None;
+    let mut model: Option<Model> = None;
     let mut blocks = Blocks::default();
     let mut storage = Storage::default();
     let mut report = TextJoin::default();
@@ -94,6 +102,10 @@ fn main() {
                         keys = Some(Link::new(channel));
                         storage.keys_connected();
                     }
+                    Service::ModelFile => {
+                        model = Model::new(channel, model);
+                        storage.model_connected();
+                    }
                     Service::Blocks => blocks.add(Link::new(channel)),
                     _ => {}
                 },
@@ -117,6 +129,7 @@ fn main() {
         tell(&mut user, &mut storage);
         hand_on(&mut keys, &mut storage);
         serve(&mut library, &mut storage, &mut blocks);
+        model.take_if(|model| model.serve(&mut storage, &mut blocks).is_err());
         for found in storage.take_found() {
             let _ = manager.send(&found);
         }
@@ -124,7 +137,7 @@ fn main() {
         for note in storage.take_notes() {
             log!("{note}");
         }
-        sleep(&manager, &user, &library, &keys, &blocks, &storage);
+        sleep(&manager, &user, &library, &keys, &model, &blocks, &storage);
     }
 }
 
@@ -173,12 +186,14 @@ fn sleep(
     user: &User,
     library: &Library,
     keys: &Keys,
+    model: &Option<Model>,
     blocks: &Blocks,
     storage: &Storage,
 ) {
     let mut handles = Vec::from([manager.handle()]);
     handles.extend(user.as_ref().map(Link::handle));
     handles.extend(keys.as_ref().map(Link::handle));
+    handles.extend(model.as_ref().map(|model| model.link.handle()));
     // Its requests wait in the channel until there is time for them.
     let listens = storage.takes_model_requests() && !is_behind(library);
     let library_handle = library.as_ref().filter(|_| listens).map(Link::handle);
@@ -193,12 +208,58 @@ fn sleep(
         || user.as_ref().is_some_and(Link::is_behind)
         || is_behind(library)
         || keys.as_ref().is_some_and(Link::is_behind)
+        || model.as_ref().is_some_and(|model| model.link.is_behind())
     {
         limit = Some(limit.map_or(RETRY, |limit| limit.min(RETRY)));
     }
     match wait(&handles, limit) {
         Ok(_) | Err(Error::TimedOut) => {}
         Err(error) => panic!("cannot wait: {error:?}"),
+    }
+}
+
+impl Model {
+    /// The memory of the last one stays, because a cell cannot give it back.
+    fn new(channel: Handle, last: Option<Model>) -> Option<Model> {
+        let (window, place) = match last {
+            Some(last) => (last.window, last.place),
+            None => {
+                let window = Handle::memory((MANY_BLOCKS * BLOCK) as u64).ok()?;
+                let place = Registers::map(&window).ok()?;
+                (window, place)
+            }
+        };
+        Some(Model {
+            link: Link::new(channel),
+            window,
+            place,
+        })
+    }
+
+    fn serve(&mut self, storage: &mut Storage, blocks: &mut Blocks) -> Result<(), Error> {
+        self.link.flush()?;
+        if let Some((request, _)) = self.link.receive()? {
+            storage.model_file_request(request);
+        }
+        match storage.read_model(blocks, now()) {
+            Some(Answer::File { bytes }) => {
+                let window = self.window.duplicate(Rights::READ)?;
+                let file = ModelFileEvent::File { bytes };
+                self.link.give(&file, window, Rights::READ)
+            }
+            Some(Answer::Part(data)) => {
+                let (words, rest) = data.as_chunks();
+                for (index, word) in words.iter().enumerate() {
+                    self.place.write(index * 8, u64::from_le_bytes(*word));
+                }
+                for (index, byte) in rest.iter().enumerate() {
+                    self.place.write(words.len() * 8 + index, *byte);
+                }
+                self.link.send(&ModelFileEvent::Part(data.len() as u32))
+            }
+            Some(Answer::Failed(problem)) => self.link.send(&ModelFileEvent::Failed(problem)),
+            None => Ok(()),
+        }
     }
 }
 

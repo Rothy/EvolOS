@@ -102,6 +102,52 @@ pub struct Shape {
     top: u32,
 }
 
+/// The clusters of a file, one after the other.
+pub struct Chain {
+    shape: Shape,
+    /// `None` behind the last one.
+    next: Option<u32>,
+    /// The part of the table that was read last.
+    known: Option<(u64, Vec<u8>)>,
+}
+
+impl Chain {
+    pub fn new(shape: Shape, first: u32) -> Self {
+        Chain {
+            shape,
+            next: Some(first),
+            known: None,
+        }
+    }
+
+    /// Whether the next cluster begins with this block.
+    pub fn continues_at(&self, block: u64) -> bool {
+        let next = self.next.filter(|cluster| *cluster >= FIRST_CLUSTER);
+        next.is_some_and(|cluster| self.shape.first_block(cluster) == block)
+    }
+
+    /// The first block of the next cluster. The outer `None` means that the
+    /// disk cannot be read or that the table makes no sense. It is worth
+    /// another try.
+    pub fn next(&mut self, disk: &mut impl Disk) -> Option<Option<u64>> {
+        let Some(cluster) = self.next else {
+            return Some(None);
+        };
+        if cluster.checked_sub(FIRST_CLUSTER)? >= self.shape.clusters {
+            return None;
+        }
+        let place = cluster as usize * 4;
+        let block = self.shape.table + (place / BLOCK) as u64;
+        if self.known.as_ref().is_none_or(|(known, _)| *known != block) {
+            self.known = Some((block, disk.read(block)?));
+        }
+        let (_, data) = self.known.as_ref()?;
+        let next = long(data, place % BLOCK)? & CLUSTER_BITS;
+        self.next = (next < LAST_CLUSTER).then_some(next);
+        Some(Some(self.shape.first_block(cluster)))
+    }
+}
+
 struct Volume<'a, D> {
     disk: &'a mut D,
     shape: Shape,
@@ -246,26 +292,15 @@ fn change_entry(
 impl<D: Disk> Volume<'_, D> {
     /// First block of every cluster of a file or folder.
     fn chain(&mut self, first: u32) -> Option<Vec<u64>> {
-        let mut chain = Vec::new();
-        let mut cached = None;
-        let mut cluster = first;
-        loop {
-            let index = cluster.checked_sub(FIRST_CLUSTER)?;
-            if index >= self.shape.clusters || chain.len() == MAX_CLUSTERS {
+        let mut chain = Chain::new(self.shape, first);
+        let mut blocks = Vec::new();
+        while let Some(block) = chain.next(self.disk)? {
+            if blocks.len() == MAX_CLUSTERS {
                 return None;
             }
-            chain.push(self.shape.first_block(cluster));
-            let place = cluster as usize * 4;
-            let block = self.shape.table + (place / BLOCK) as u64;
-            if cached.as_ref().is_none_or(|(number, _)| *number != block) {
-                cached = Some((block, self.disk.read(block)?));
-            }
-            let (_, data) = cached.as_ref()?;
-            cluster = long(data, place % BLOCK)? & CLUSTER_BITS;
-            if cluster >= LAST_CLUSTER {
-                return Some(chain);
-            }
+            blocks.push(block);
         }
+        Some(blocks)
     }
 
     /// The first cluster of the last folder. The outer `None` means that the

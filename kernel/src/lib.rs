@@ -22,7 +22,7 @@ use alloc::{
     vec::Vec,
 };
 use core::fmt;
-use evolos_api::{Error, ExitReason, MAX_HANDLES, MAX_OBJECTS, PowerAction, Rights};
+use evolos_api::{Error, ExitReason, MAX_HANDLES, MAX_OBJECTS, PAGE, PowerAction, Rights};
 use slab::{Id, Slab};
 
 const FIRST_SERIAL: u64 = 1;
@@ -113,6 +113,15 @@ impl Memory {
             for_devices: false,
             exposed: false,
         }
+    }
+
+    /// Whole pages the boot loader filled. They go back to the machine with
+    /// the last handle, so nobody else may know them.
+    pub fn loaded(address: u64, bytes: u64) -> Memory {
+        let mut memory = Memory::fixed(address, bytes, Caching::Normal);
+        memory.extents[0].bytes = bytes.next_multiple_of(PAGE);
+        memory.owned = true;
+        memory
     }
 }
 

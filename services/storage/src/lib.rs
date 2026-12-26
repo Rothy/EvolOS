@@ -9,6 +9,7 @@ mod content;
 pub mod fat;
 mod file;
 mod keys;
+mod model_reader;
 mod models;
 pub mod numbers;
 mod partitions;
@@ -23,14 +24,16 @@ use alloc::{
 use core::time::Duration;
 use evolos_protocol::{
     BLOCK, BlockEvent, DiskContent, DiskInfo, KeyFileEvent, MAX_DEVICE_NAME, MAX_SETTING_NAME,
-    MAX_SETTING_VALUE, ModelFilesEvent, ModelFilesRequest, RunningModel, SavedFiles, Saving,
-    SettingsEvent, SettingsRequest, ToManager, is_offer_id,
+    MAX_SETTING_VALUE, ModelFileRequest, ModelFilesEvent, ModelFilesRequest, RunningModel,
+    SavedFiles, Saving, SettingsEvent, SettingsRequest, ToManager, is_offer_id,
 };
 use evolos_saved::{CHOICE, ModelFile};
 
 use fat::Disk;
 use file::SettingsFile;
 use keys::KeyFile;
+pub use model_reader::Answer;
+use model_reader::ModelReader;
 use models::{Home, Models, NOTE, Settings, is_own};
 
 /// Together they always fit into the file.
@@ -127,6 +130,7 @@ pub struct Storage {
     /// Those of the storage itself. The stick decides what they are.
     own: Settings,
     models: Models,
+    model_reader: ModelReader,
     key_file: KeyFile,
     /// Set before the stick was read, so they count more.
     early: BTreeSet<String>,
@@ -369,6 +373,27 @@ impl Storage {
     pub fn model_request(&mut self, request: ModelFilesRequest, disks: &mut impl Disks) {
         let (models, home) = self.home(disks);
         models.request(request, home);
+        let wanted = self.models.take_wanted();
+        let wanted = wanted.map(|id| ToManager::RunModel { id });
+        self.found.extend(wanted);
+    }
+
+    /// The cell that runs the model is there, perhaps again.
+    pub fn model_connected(&mut self) {
+        self.model_reader = ModelReader::default();
+    }
+
+    pub fn model_file_request(&mut self, request: ModelFileRequest) {
+        self.model_reader.request(request);
+    }
+
+    /// Reads a part of the model that runs. Without the stick it waits.
+    pub fn read_model(&mut self, disks: &mut impl Disks, now: Duration) -> Option<Answer> {
+        let mut reader = core::mem::take(&mut self.model_reader);
+        let (models, home) = self.home(disks);
+        let answer = home.and_then(|mut home| reader.work(&mut home, models.running_id(), now));
+        self.model_reader = reader;
+        answer
     }
 
     /// Does a small part of the work on the files with models.
@@ -424,8 +449,9 @@ impl Storage {
         let limit = self.since.filter(|_| !self.is_all_sent);
         let limit = limit.map(|since| since + PATIENCE);
         let unknown = self.unknown.iter().map(|(_, waiting)| waiting.attempt.due);
-        let keys = self.open.as_ref().and(self.key_file.due());
-        let all = settings.into_iter().chain(other).chain(limit).chain(keys);
+        let files = [self.key_file.due(), self.model_reader.due()];
+        let files = files.into_iter().flatten().filter(|_| self.open.is_some());
+        let all = settings.into_iter().chain(other).chain(limit).chain(files);
         all.chain(unknown).min()
     }
 

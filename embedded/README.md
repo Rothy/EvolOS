@@ -61,6 +61,6 @@ Whoever holds the cable may do everything. Rights come with [pairing](https://gi
 
 | Board | Chip | Tested | Result |
 |---|---|---|---|
-| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED. Looking for a network that does not exist. Not tried yet: the button, and joining a real network |
+| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. Not tried: a network without a password, and days of running with Wi-Fi |
 
 The checks need no board. They cannot show whether a real one works, so please report yours.

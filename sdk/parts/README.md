@@ -81,7 +81,7 @@ The input of an element names the value that it changes, such as `task.done`. `d
 | `line` | x1, y1, x2, y2 |
 | `polygon` | x and y of each corner, or a calculation of such a list |
 | `path` | The data of an SVG path |
-| `text` | `at`, `size`, `align`, `bold`. y is the middle of the letters |
+| `text` | `at`, `size`, `align`, `bold`. y is the middle of the letters. With `width`, long lines break. With `lines`, at most so many are shown, and `…` ends the last one |
 | `element` | `with`, `at` |
 | `group` | `at`. Holds things |
 | `each` | `as`, `index`, `content` |

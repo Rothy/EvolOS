@@ -188,6 +188,8 @@ fn shape(reader: &mut Reader, kind: &str, value: &Json, fields: &Fields) -> Opti
             size: reader.maybe_calc(fields.get("size")),
             align: reader.word(fields.get("align"), ALIGNS),
             is_bold: reader.maybe_calc(fields.get("bold")),
+            width: reader.maybe_calc(fields.get("width")),
+            lines: reader.maybe_calc(fields.get("lines")),
         }),
         "group" => Shape::Group {
             content: reader.items(&whole(value), thing),

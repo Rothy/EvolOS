@@ -250,6 +250,10 @@ pub struct Writing {
     pub size: Option<Calc>,
     pub align: Text,
     pub is_bold: Option<Calc>,
+    /// Longer lines break.
+    pub width: Option<Calc>,
+    /// What does not fit into so many lines is cut off.
+    pub lines: Option<Calc>,
 }
 
 #[derive(Clone, Debug)]

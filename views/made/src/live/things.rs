@@ -9,6 +9,7 @@ use alloc::{
 };
 use evolos_elements::{
     content::Align,
+    font::wrap,
     outline::{Bounds, Outline},
     paint::faded,
     style::{RAISED_MORE, TEXT},
@@ -22,7 +23,9 @@ use super::{
 };
 use crate::{
     Id,
-    board::{self, Board, Form, Piece, Point, Use, Writing, moved, together, work::Sight},
+    board::{
+        self, Board, Form, LINE, Limit, Piece, Point, Use, Writing, moved, together, work::Sight,
+    },
 };
 
 const FARTHEST: f64 = 1e6;
@@ -30,7 +33,6 @@ const LARGEST_BOARD: f64 = 20_000.0;
 const LETTERS: f32 = 18.0;
 /// The part of the size that a letter is wide, on average.
 const LETTER_WIDTH: f32 = 0.55;
-const LINE: f32 = 1.25;
 const SHADOW: u32 = 0x9C00_0000;
 /// Where a shadow without a soft edge lies.
 const BELOW: Point = (2.0, 3.0);
@@ -366,9 +368,32 @@ impl Look<'_> {
         // Letters have no outline of their own.
         let stroke = colors.line.take().map(|(color, _)| color);
         colors.fill = colors.fill.or(stroke).or(fill);
-        for (row, text) in text.split('\n').enumerate() {
+        let limit = writing.width.as_ref();
+        let limit = limit.and_then(|width| self.number(width, line));
+        let limit = limit.filter(|width| *width > 0.0).map(near);
+        let lines = writing.lines.as_ref();
+        let lines = lines.and_then(|lines| self.number(lines, line));
+        let lines = lines.map_or(usize::MAX, |lines| lines.max(1.0) as usize);
+        let limit = limit.map(|width| Limit { width, lines });
+        // With a width, only the fonts know where the lines end.
+        let rows: Vec<&str> = match limit {
+            Some(_) => Vec::from([&*text]),
+            None => text.split('\n').take(lines).collect(),
+        };
+        for (row, text) in rows.into_iter().enumerate() {
             let y = y + row as f32 * LINE * size;
-            let width = LETTER_WIDTH * size * text.chars().count() as f32;
+            let letter = LETTER_WIDTH * size;
+            let mut width = letter * text.chars().count() as f32;
+            let mut below = 0.0;
+            if let Some(limit) = limit {
+                let letters: Vec<(char, f32)> = text.chars().map(|one| (one, letter)).collect();
+                let count = wrap(&letters, limit.width).len().min(limit.lines);
+                below = (count - 1) as f32 * LINE * size;
+                if count > 1 {
+                    width = limit.width;
+                }
+                width = width.min(limit.width);
+            }
             let left = match align {
                 Align::Start => x,
                 Align::Center => x - width / 2.0,
@@ -378,7 +403,7 @@ impl Look<'_> {
                 left,
                 top: y - size / 2.0,
                 right: left + width,
-                bottom: y + size / 2.0,
+                bottom: y + below + size / 2.0,
             };
             let writing = Writing {
                 text: text.to_string(),
@@ -386,6 +411,7 @@ impl Look<'_> {
                 size,
                 align,
                 is_bold,
+                limit,
             };
             let colors = Colors { ..colors };
             to.shape(Form::Text(writing), bounds, colors, None);

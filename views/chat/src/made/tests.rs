@@ -1,3 +1,5 @@
+mod parts;
+
 use super::{open::MOST_OPEN, *};
 use alloc::{format, string::ToString};
 use core::time::Duration;

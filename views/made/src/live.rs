@@ -512,3 +512,6 @@ fn drops(nodes: &[Node], dragged: Id) -> Vec<Id> {
     });
     places
 }
+
+#[cfg(test)]
+mod tests;

@@ -223,3 +223,6 @@ impl Screen {
         self.source.live_mut().is_some_and(|live| live.key(name))
     }
 }
+
+#[cfg(test)]
+mod tests;

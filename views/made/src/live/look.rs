@@ -514,11 +514,7 @@ impl<'a> Look<'a> {
                         text
                     }
                 };
-                let what = Shown::Number {
-                    label,
-                    text,
-                    range: range.clone(),
-                };
+                let what = Shown::Number { label, text, range };
                 (Kind::Number(range), what)
             }
             What::Slider { range, .. } => {
@@ -537,7 +533,7 @@ impl<'a> Look<'a> {
                     label,
                     text: shown(number),
                     value: number,
-                    range: range.clone(),
+                    range,
                 };
                 (Kind::Slider(range), what)
             }

@@ -11,7 +11,8 @@
 //! - `type:Text`
 //! - `wait:1.5` seconds
 //! - `picture:NAME`
-//! - `measure` how long a picture takes
+//! - `measure` how long a picture takes while time goes on and the pointer
+//!   moves, with a thing in the hand after `hold`
 //!
 //! Without steps, there is one picture. The program says what is wrong in the
 //! view, what happened while it ran, and its values at the end.
@@ -20,7 +21,11 @@ mod png;
 
 use std::{fs, path::Path, time::Instant};
 
-use evolos_elements::{editor::Edit, font::Fonts, paint::Picture};
+use evolos_elements::{
+    editor::Edit,
+    font::Fonts,
+    paint::{Picture, damage},
+};
 use evolos_made::{Live, Screen};
 use evolos_parts::{Parts, check};
 use evolos_protocol::{Key, keys};
@@ -35,6 +40,8 @@ struct Desk {
     fonts: Fonts,
     now: f64,
     size: (i32, i32),
+    /// Where the pointer is, and whether its button is pressed.
+    pointer: ((i32, i32), bool),
 }
 
 impl Desk {
@@ -59,6 +66,7 @@ impl Desk {
     fn point(&mut self, place: (i32, i32), button: bool) {
         self.screen.tick(self.now);
         self.screen.point(&mut self.fonts, place, button);
+        self.pointer = (place, button);
         self.draw();
     }
 
@@ -102,17 +110,30 @@ impl Desk {
     fn measure(&mut self) {
         let mut picture = Picture::new(self.size.0, self.size.1);
         let area = picture.whole();
-        let (mut whole, mut painted) = (Vec::new(), Vec::new());
+        let (mut views, mut changes, mut wholes) = (Vec::new(), Vec::new(), Vec::new());
+        let mut before = Vec::new();
+        let ((x, y), button) = self.pointer;
         for turn in 0..60 {
+            let begin = Instant::now();
             // A change of the time makes everything new.
             self.screen.tick(self.now + f64::from(turn));
-            let begin = Instant::now();
+            let place = (x + turn % 9 * 5, y + turn % 7 * 5);
+            self.screen.point(&mut self.fonts, place, button);
             let items = self.screen.view(&mut self.fonts, area);
-            whole.push(begin.elapsed());
+            views.push(begin.elapsed());
+            picture.paint(&items, damage(&before, &items), &mut self.fonts);
+            changes.push(begin.elapsed());
+            let begin = Instant::now();
             picture.paint(&items, area, &mut self.fonts);
-            painted.push(begin.elapsed());
+            wholes.push(begin.elapsed());
+            before = items;
         }
-        for (what, mut times) in [("view", whole), ("view and paint", painted)] {
+        let kinds = [
+            ("evaluate and arrange", views),
+            ("the same and paint what changed", changes),
+            ("paint everything", wholes),
+        ];
+        for (what, mut times) in kinds {
             times.sort_unstable();
             println!("{what}: {:?} usually, {:?} at most", times[30], times[59]);
         }
@@ -148,6 +169,7 @@ fn main() {
         fonts: Fonts::new(),
         now: NOW,
         size: (1366, 768),
+        pointer: ((0, 0), false),
     };
     desk.screen.tick(NOW);
     desk.draw();

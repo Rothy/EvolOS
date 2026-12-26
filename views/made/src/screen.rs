@@ -63,7 +63,9 @@ macro_rules! drawing {
             fields: &mut $screen.fields,
             menu: &mut $screen.menu,
             is_in_card: false,
-            reserved: 0,
+            places: crate::draw::Places::default(),
+            is_in_row: false,
+            card_height: 0,
             most_height: $layout.most_height,
             hand: &$screen.hand,
             boards: &mut $boards,
@@ -259,10 +261,9 @@ impl Screen {
         self.stops.iter().position(|stop| stop.action == action)
     }
 
-    /// The keys of a view work best without a focus.
+    /// The keys of a view in parts work best without a focus.
     fn is_good_start(&self, first: Action) -> bool {
-        let has_keys = self.source.live().is_some_and(Live::has_keys);
-        matches!(first, Action::Write(_)) || !has_keys && !matches!(first, Action::Thing(_))
+        self.source.live().is_none() || matches!(first, Action::Write(_))
     }
 
     fn draw(&mut self, fonts: &mut Fonts, area: Rect, nodes: &Rc<Vec<Node>>) -> Vec<Item> {

@@ -15,7 +15,7 @@ use libm::{ceilf, floorf, roundf};
 use super::{Board, Form, Piece, Point, Spot, Use, together};
 
 /// The ground below something that throws a shadow.
-const SHADOW: u32 = 0x9C_00_0000;
+const SHADOW: u32 = 0x9C00_0000;
 /// How far a shadow reaches, and how far it lies below.
 const LYING: (f32, f32) = (8.0, 3.0);
 /// The same for something in the hand of the user.

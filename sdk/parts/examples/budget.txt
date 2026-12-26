@@ -1,0 +1,104 @@
+=== view
+{"title": "Household budget",
+ "values": {
+  "limit": 1800, "name": "", "amount": 25, "group": "Food", "search": "", "warn": true, "nextId": 8,
+  "groups": ["Home", "Food", "Travel", "Leisure"],
+  "items": [
+   {"id": 1, "name": "Rent", "group": "Home", "amount": 920, "paid": true},
+   {"id": 2, "name": "Electricity", "group": "Home", "amount": 74, "paid": true},
+   {"id": 3, "name": "Weekly shopping", "group": "Food", "amount": 96, "paid": true},
+   {"id": 4, "name": "Bakery", "group": "Food", "amount": 14, "paid": false},
+   {"id": 5, "name": "Train ticket", "group": "Travel", "amount": 49, "paid": true},
+   {"id": 6, "name": "Cinema", "group": "Leisure", "amount": 22, "paid": false},
+   {"id": 7, "name": "Swimming", "group": "Leisure", "amount": 12, "paid": false}
+  ]},
+ "width": "wide",
+ "content": [
+  {"heading": "Household budget"},
+  {"row": [
+   {"panel": "Spent", "content": [{"big": "{euro(spent())}"}, {"progress": "spent()", "max": "limit"}, {"note": "of {euro(limit)} this month"}]},
+   {"panel": "Left", "content": [{"big": "{euro(limit - spent())}"}, {"note": "{euro(open())} of all bills are not paid yet"}]},
+   {"panel": "Largest group", "content": [{"element": "share", "with": {"name": "largest().name", "part": "largest().amount / Math.max(1, spent())"}}]}
+  ]},
+  {"alert": "You are {euro(spent() - limit)} over your limit.", "look": "warning", "if": "warn && spent() > limit"},
+  {"tabs": [
+   {"tab": "Bills", "content": [
+    {"row": [
+     {"input": "name", "label": "What for", "lines": 1, "do": ""},
+     {"number": "amount", "label": "Amount in euros", "min": 1, "max": 2000, "step": 5},
+     {"choice": "group", "label": "Group", "options": ["Home", "Food", "Travel", "Leisure"], "look": "menu"},
+     {"button": "Add bill", "do": "add()", "look": "main"}
+    ]},
+    {"input": "search", "label": "Search", "lines": 1},
+    {"each": "found()", "as": "item", "across": 2, "content": [
+     {"row": [{"checkbox": "item.paid", "label": "{item.name}"}, {"badge": "{item.group}"}, {"text": "{euro(item.amount)}"}, {"button": "Delete", "do": "remove(item.id)"}]}
+    ]},
+    {"note": "No bill has this name.", "if": "found().length === 0"}
+   ]},
+   {"tab": "Groups", "content": [
+    {"row": [
+     {"chart": "sums()", "as": "sum", "label": "{sum.name}", "amount": "sum.amount"},
+     {"table": "sums()", "as": "sum", "columns": {"Group": "{sum.name}", "Bills": "{sum.count}", "Amount": "{euro(sum.amount)}"}}
+    ]}
+   ]},
+   {"tab": "Settings", "content": [
+    {"slider": "limit", "label": "Limit for a month", "min": 200, "max": 4000, "step": 50},
+    {"switch": "warn", "label": "Warn me if I spend more"},
+    {"divider": true},
+    {"facts": {"Bills": "{items.length}", "Paid": "{items.filter(item => item.paid).length}"}},
+    {"button": "Delete all bills", "do": "items = []", "look": "danger"}
+   ]}
+  ]}
+ ]}
+=== element share
+{"takes": ["name", "part"], "size": [280, 96], "content": [
+ {"rect": [0, 56, 280, 12], "round": 6, "fill": "#24403c"},
+ {"rect": [0, 56, "280 * part", 12], "round": 6, "fill": "#f2c14e"},
+ {"text": "{name}", "at": [0, 20], "size": 26, "bold": true},
+ {"text": "{Math.round(part * 100)} %", "at": [280, 20], "size": 22, "align": "right"}
+]}
+=== processes
+// Writes an amount as money.
+function euro(amount) {
+  return `${amount.toFixed(2)} €`;
+}
+
+// Adds all bills.
+function spent() {
+  return items.reduce((sum, item) => sum + item.amount, 0);
+}
+
+// Adds the bills that are not paid.
+function open() {
+  return items.filter(item => !item.paid).reduce((sum, item) => sum + item.amount, 0);
+}
+
+// Counts and adds the bills of each group.
+function sums() {
+  return groups.map(name => {
+    const own = items.filter(item => item.group === name);
+    return { name, count: own.length, amount: own.reduce((sum, item) => sum + item.amount, 0) };
+  });
+}
+
+// Finds the group that costs the most.
+function largest() {
+  return sums().sort((a, b) => b.amount - a.amount)[0];
+}
+
+// Finds the bills whose names hold the search.
+function found() {
+  return items.filter(item => item.name.toLowerCase().includes(search.toLowerCase()));
+}
+
+// Adds the bill of the form.
+function add() {
+  if (!name.trim()) return;
+  items.push({ id: nextId++, name: name.trim(), group, amount, paid: false });
+  name = "";
+}
+
+// Deletes a bill.
+function remove(id) {
+  items = items.filter(item => item.id !== id);
+}

@@ -1,0 +1,130 @@
+use alloc::{format, string::String};
+use evolos_parts::{Parts, check};
+
+use super::*;
+
+fn checked(view: &str, processes: &str) -> Checked {
+    let mut text = format!("=== view\n{view}\n");
+    if !processes.is_empty() {
+        text.push_str(&format!("=== processes\n{processes}\n"));
+    }
+    let checked = check(&Parts::read(&text).unwrap());
+    checked.unwrap_or_else(|problems| panic!("{problems:#?}"))
+}
+
+fn live(view: &str, processes: &str) -> Live {
+    Live::new(checked(view, processes), 100.0, 1)
+}
+
+fn ids(live: &mut Live) -> Vec<Id> {
+    let mut ids = Vec::new();
+    walk(&live.nodes(), &mut |node| ids.push(node.id));
+    ids
+}
+
+fn texts(live: &mut Live) -> Vec<String> {
+    let mut texts = Vec::new();
+    walk(&live.nodes(), &mut |node| {
+        if let Shown::Text(text) = &node.what {
+            texts.push(text.clone());
+        }
+    });
+    texts
+}
+
+#[test]
+fn a_fault_leaves_the_values_as_they_were() {
+    let mut live = live(
+        r#"{"title": "T", "values": {"a": 1, "list": []}, "content": [
+            {"button": "Bad", "do": "bad()"}, {"button": "Good", "do": "a++"}, {"text": "{a}"}]}"#,
+        "// Fails in the middle.\nfunction bad() {\n  a = 5;\n  list[0].name = 1;\n}",
+    );
+    let ids = ids(&mut live);
+    live.handle(&Event::Press(ids[0]));
+    let problem = live.problem().expect("it failed").clone();
+    assert_eq!(
+        (problem.part.as_str(), problem.line),
+        ("processes", Some(4))
+    );
+    assert_eq!(texts(&mut live), ["1"]);
+    live.handle(&Event::Press(ids[1]));
+    assert!(live.problem().is_none(), "it works again");
+    assert_eq!(texts(&mut live), ["2"]);
+}
+
+#[test]
+fn a_view_that_never_ends_is_stopped() {
+    let mut live = live(
+        r#"{"title": "T", "values": {"a": 1}, "content": [{"button": "B", "do": "run()"}]}"#,
+        "// Never ends.\nfunction run() { while (true) a++; }",
+    );
+    let id = ids(&mut live)[0];
+    live.handle(&Event::Press(id));
+    assert!(live.problem().is_some());
+    assert_eq!(live.values(), r#"{"a":1}"#);
+}
+
+#[test]
+fn beats_run_as_often_as_they_are_due() {
+    let mut live = live(
+        r#"{"title": "T", "values": {"a": 0, "on": true},
+            "every": [{"seconds": 0.25, "if": "on", "do": "a++"}],
+            "content": [{"text": "{a}"}, {"button": "B", "do": "on = !on"}]}"#,
+        "",
+    );
+    live.tick(100.0);
+    assert_eq!(live.rest(), Some(0.25));
+    live.tick(100.125);
+    assert_eq!(texts(&mut live), ["0"]);
+    live.tick(100.5);
+    assert_eq!(texts(&mut live), ["2"], "none is lost");
+    let button = ids(&mut live)[1];
+    live.handle(&Event::Press(button));
+    assert_eq!(live.rest(), None);
+    live.tick(110.0);
+    assert_eq!(texts(&mut live), ["2"]);
+    live.handle(&Event::Press(button));
+    live.tick(110.0);
+    live.tick(110.25);
+    assert_eq!(texts(&mut live), ["3"]);
+}
+
+#[test]
+fn a_changed_look_keeps_the_values() {
+    let view = |title: &str, step: u32| {
+        format!(
+            r#"{{"title": "{title}", "values": {{"a": 0, "step": {step}}}, "content": [
+                {{"button": "B", "do": "a += step"}}, {{"text": "{{a}}"}}]}}"#
+        )
+    };
+    let mut live = live(&view("One", 1), "");
+    let button = ids(&mut live)[0];
+    live.handle(&Event::Press(button));
+    let mut live = live.changed(checked(&view("Two", 10), ""));
+    assert_eq!(live.title(), "Two");
+    assert_eq!(texts(&mut live), ["1"]);
+    live.handle(&Event::Press(button));
+    assert_eq!(texts(&mut live), ["11"], "a changed value is new");
+}
+
+#[test]
+fn the_trial_finds_what_only_happens_in_use() {
+    const FAILS: &str = "// Fails.\nfunction fail(a) { return a.b.c; }";
+    let tried = |content: &str| {
+        let view =
+            format!(r#"{{"title": "T", "values": {{"on": false}}, "content": [{content}]}}"#);
+        Live::trial(&checked(&view, FAILS))
+    };
+    for content in [
+        r#"{"button": "B", "do": "fail({})"}"#,
+        r#"{"checkbox": "on", "label": "L", "do": "fail({})"}"#,
+        r#"{"board": [100, 100], "content": [
+            {"rect": [0, 0, 20, 20], "fill": "red", "drag": "1"},
+            {"rect": [50, 0, 20, 20], "fill": "red", "drop": "fail(dropped)"}]}"#,
+        r#"{"tabs": [{"tab": "A", "content": []}, {"tab": "B", "content": [{"text": "{fail({})}"}]}]}"#,
+    ] {
+        let problems = tried(content).expect_err(content);
+        assert_eq!(problems[0].part, "processes", "{problems:?}");
+    }
+    assert_eq!(tried(r#"{"switch": "on", "label": "L"}"#), Ok(()));
+}

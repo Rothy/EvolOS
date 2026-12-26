@@ -31,7 +31,7 @@ const LETTERS: f32 = 18.0;
 /// The part of the size that a letter is wide, on average.
 const LETTER_WIDTH: f32 = 0.55;
 const LINE: f32 = 1.25;
-const SHADOW: u32 = 0x9C_00_0000;
+const SHADOW: u32 = 0x9C00_0000;
 /// Where a shadow without a soft edge lies.
 const BELOW: Point = (2.0, 3.0);
 const MOST_PATHS: usize = 500;
@@ -489,8 +489,8 @@ impl Look<'_> {
         if !self.take(line, numbers.len()) {
             return None;
         }
-        let corners = numbers.chunks_exact(2);
-        Some(corners.map(|at| (near(at[0]), near(at[1]))).collect())
+        let corners = numbers.as_chunks::<2>().0.iter();
+        Some(corners.map(|&[x, y]| (near(x), near(y))).collect())
     }
 
     /// The numbers of a list, also of one with a list for each corner.

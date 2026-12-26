@@ -48,7 +48,7 @@ fn adler(data: &[u8]) -> u32 {
         a = (a + u32::from(byte)) % 65_521;
         b = (b + a) % 65_521;
     }
-    b << 16 | a
+    (b << 16) | a
 }
 
 fn crc(data: &[u8]) -> u32 {
@@ -56,7 +56,7 @@ fn crc(data: &[u8]) -> u32 {
     for &byte in data {
         crc ^= u32::from(byte);
         for _ in 0..8 {
-            crc = crc >> 1 ^ 0xedb8_8320 * (crc & 1);
+            crc = (crc >> 1) ^ (0xedb8_8320 * (crc & 1));
         }
     }
     !crc

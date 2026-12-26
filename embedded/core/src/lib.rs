@@ -5,6 +5,7 @@
 mod choice;
 mod kept;
 mod network;
+mod parts;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -12,12 +13,14 @@ mod update;
 pub use choice::Entry;
 pub use kept::{MAX_KEPT, SLOTS};
 
+use embedded_hal::i2c::I2c;
 use evolos_device::{
     About, Access, Addresses, Caution, Function, Functions, Kept, Kind, Name, NetworkProblem,
     Owner, Owners, PART, Problem, PublicKey, Publisher, Publishers, Pull, Refusal, Reply, Request,
     Right, Rights, Start, Task,
     frame::{Frame, refusal},
 };
+use evolos_parts::Parts;
 use evolos_secure::{Identity, Key, Random};
 use kept::Place;
 use network::Network;
@@ -43,14 +46,26 @@ pub struct Facts {
     pub start: Start,
 }
 
+/// The pins of a bus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wires {
+    pub data: u8,
+    pub clock: u8,
+}
+
 /// A chip and the board around it.
 pub trait Board {
+    type Bus: I2c;
     fn rule(&self, pin: u8) -> Rule;
     /// Sets the level before the pin starts to drive, so nothing flickers.
     fn output(&mut self, pin: u8, high: bool);
     fn input(&mut self, pin: u8, pull: Pull);
     /// The pin neither drives nor pulls any more.
     fn release(&mut self, pin: u8);
+    /// Replaces the bus. Without wires, its pins are free again.
+    fn connect(&mut self, wires: Option<Wires>);
+    /// Nothing on it may stop the chip for long, whatever its wires do.
+    fn bus(&mut self) -> Option<&mut Self::Bus>;
     /// The level at the pin itself, also for an output.
     fn is_high(&self, pin: u8) -> bool;
     fn facts(&self) -> Facts;
@@ -90,6 +105,7 @@ pub struct Node<B> {
     owners: Owners,
     publishers: Publishers,
     update: Update,
+    parts: Parts,
 }
 
 impl<B: Board> Node<B> {
@@ -123,6 +139,7 @@ impl<B: Board> Node<B> {
             owners: owners.unwrap_or_default(),
             publishers: publishers.unwrap_or_default(),
             update,
+            parts: Parts::default(),
         };
         node.apply();
         node
@@ -141,7 +158,7 @@ impl<B: Board> Node<B> {
             Request::Functions => Ok(Reply::Functions(self.functions.clone())),
             Request::Describe(functions) => self.describe(functions),
             Request::Switch { name, on } => self.switch(name, *on),
-            Request::Read { name } => self.find(name).map(|function| self.state(function)),
+            Request::Read { name } => self.find(name).and_then(|function| self.state(function)),
             Request::Network => Ok(Reply::Network(self.network.status())),
             Request::Join(access) if self.network.join(access) => {
                 Ok(Reply::Network(self.network.status()))
@@ -168,6 +185,8 @@ impl<B: Board> Node<B> {
                 let installed = self.update.install(&mut self.board);
                 installed.map(|()| Reply::Installing)
             }
+            Request::Search => self.search(),
+            Request::Measure(address) => self.measured(*address),
         };
         result.unwrap_or_else(Reply::Refused)
     }
@@ -178,7 +197,9 @@ impl<B: Board> Node<B> {
         };
         let needed = match request {
             Request::About | Request::Functions => None,
-            Request::Read { .. } | Request::Network => Some(Right::Observe),
+            Request::Read { .. } | Request::Network | Request::Search | Request::Measure(_) => {
+                Some(Right::Observe)
+            }
             Request::Switch { .. } => Some(Right::Control),
             Request::Describe(_)
             | Request::Join(_)
@@ -387,9 +408,12 @@ impl<B: Board> Node<B> {
         if !kept::save(&mut self.board, Place::Description, functions) {
             return Err(Refusal::NotSaved);
         }
-        for function in &self.functions {
-            if !functions.iter().any(|new| new.pin == function.pin) {
-                self.board.release(function.pin);
+        // First of all, so that the bus no longer moves its pins.
+        self.board.connect(None);
+        self.parts = Parts::default();
+        for pin in self.functions.iter().flat_map(pins) {
+            if !functions.iter().flat_map(pins).any(|new| new == pin) {
+                self.board.release(pin);
             }
         }
         self.functions = functions.clone();
@@ -400,12 +424,14 @@ impl<B: Board> Node<B> {
 
     fn switch(&mut self, name: &Name, on: bool) -> Result<Reply, Refusal> {
         let function = self.find(name)?;
-        let Kind::Output { active_low, .. } = function.kind else {
-            return Err(Refusal::NotAnOutput);
+        let active_low = match function.kind {
+            Kind::Output { active_low, .. } => active_low,
+            Kind::Input { .. } => return Err(Refusal::NotAnOutput),
+            Kind::Bus { .. } => return Err(Refusal::Bus),
         };
         let pin = function.pin;
         self.board.output(pin, on != active_low);
-        self.find(name).map(|function| self.state(function))
+        self.find(name).and_then(|function| self.state(function))
     }
 
     fn find(&self, name: &Name) -> Result<&Function, Refusal> {
@@ -415,11 +441,14 @@ impl<B: Board> Node<B> {
             .ok_or(Refusal::UnknownName)
     }
 
-    fn state(&self, function: &Function) -> Reply {
-        let (Kind::Output { active_low, .. } | Kind::Input { active_low, .. }) = function.kind;
-        Reply::State {
+    fn state(&self, function: &Function) -> Result<Reply, Refusal> {
+        let (Kind::Output { active_low, .. } | Kind::Input { active_low, .. }) = function.kind
+        else {
+            return Err(Refusal::Bus);
+        };
+        Ok(Reply::State {
             on: self.board.is_high(function.pin) != active_low,
-        }
+        })
     }
 
     fn apply(&mut self) {
@@ -429,9 +458,21 @@ impl<B: Board> Node<B> {
                     self.board.output(function.pin, safe != active_low);
                 }
                 Kind::Input { pull, .. } => self.board.input(function.pin, pull),
+                Kind::Bus { clock } => self.board.connect(Some(Wires {
+                    data: function.pin,
+                    clock,
+                })),
             }
         }
     }
+}
+
+fn pins(function: &Function) -> impl Iterator<Item = u8> {
+    let clock = match function.kind {
+        Kind::Bus { clock } => Some(clock),
+        Kind::Output { .. } | Kind::Input { .. } => None,
+    };
+    core::iter::once(function.pin).chain(clock)
 }
 
 type Cautions = heapless::Vec<Caution, { evolos_device::MAX_FUNCTIONS }>;
@@ -440,7 +481,6 @@ fn check(board: &impl Board, functions: &Functions) -> Result<Cautions, Refusal>
     let mut cautions = Cautions::new();
     for (index, function) in functions.iter().enumerate() {
         let earlier = &functions[..index];
-        let rule = board.rule(function.pin);
         let problem = if !is_name(&function.name) {
             Some(Problem::Name)
         } else if earlier
@@ -448,14 +488,20 @@ fn check(board: &impl Board, functions: &Functions) -> Result<Cautions, Refusal>
             .any(|other| other.name.eq_ignore_ascii_case(&function.name))
         {
             Some(Problem::NameTwice)
-        } else if earlier.iter().any(|other| other.pin == function.pin) {
-            Some(Problem::PinTwice)
+        } else if is_bus(function) && earlier.iter().any(is_bus) {
+            Some(Problem::SecondBus)
         } else {
-            match rule {
-                Rule::Missing => Some(Problem::NoSuchPin),
-                Rule::Needed(task) => Some(Problem::PinNeeded(task)),
-                Rule::Free | Rule::Caution(_) => None,
-            }
+            let others = || earlier.iter().flat_map(pins);
+            pins(function).enumerate().find_map(|(at, pin)| {
+                if others().chain(pins(function).take(at)).any(|it| it == pin) {
+                    return Some(Problem::PinTwice);
+                }
+                match board.rule(pin) {
+                    Rule::Missing => Some(Problem::NoSuchPin),
+                    Rule::Needed(task) => Some(Problem::PinNeeded(task)),
+                    Rule::Free | Rule::Caution(_) => None,
+                }
+            })
         };
         if let Some(problem) = problem {
             return Err(Refusal::Description {
@@ -463,15 +509,21 @@ fn check(board: &impl Board, functions: &Functions) -> Result<Cautions, Refusal>
                 problem,
             });
         }
-        if let Rule::Caution(task) = rule {
-            // There is room for every function.
-            let _ = cautions.push(Caution {
-                name: function.name.clone(),
-                task,
-            });
+        for pin in pins(function) {
+            if let Rule::Caution(task) = board.rule(pin) {
+                // There is room for every function. Only a bus could have two.
+                let _ = cautions.push(Caution {
+                    name: function.name.clone(),
+                    task,
+                });
+            }
         }
     }
     Ok(cautions)
+}
+
+fn is_bus(function: &Function) -> bool {
+    matches!(function.kind, Kind::Bus { .. })
 }
 
 /// Names reach the AI later, so they must not look like anything else.

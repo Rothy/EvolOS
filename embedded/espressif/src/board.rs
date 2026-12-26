@@ -6,14 +6,15 @@ use esp_bootloader_esp_idf::partitions::{
 use esp_hal::{
     Blocking, efuse,
     flash::{Config, Flash},
-    gpio::{AnyPin, Flex, InputConfig, Level, Pull as Resistor},
-    peripherals::FLASH,
+    gpio::{AnyPin, Flex, InputConfig, Level, OutputConfig, Pull as Resistor},
+    i2c::master::{Config as BusConfig, I2c, SoftwareTimeout},
+    peripherals::{FLASH, I2C0},
     rtc_cntl::reset_reason,
     system::Cpu,
-    time::Instant,
+    time::{Duration, Instant, Rate},
 };
 use evolos_device::{PART, Pull, Start};
-use evolos_embedded::{Board, Entry, Facts, MAX_KEPT, Rule};
+use evolos_embedded::{Board, Entry, Facts, MAX_KEPT, Rule, Wires};
 
 use crate::chip::{self, BOOTLOADER, BOOTLOADER_START, PINS};
 
@@ -23,22 +24,35 @@ pub struct Chip {
     flash: Option<Flash<'static, Blocking>>,
     places: Option<Places>,
     pins: [Option<Flex<'static>>; PINS],
+    bus: Option<I2c<'static, Blocking>>,
 }
+
+/// Every known part can do this, also with long wires.
+const SPEED: Rate = Rate::from_khz(100);
+/// Longer than one line of a screen takes. Without it, a wire that is held
+/// low would stop the chip.
+const PATIENCE: Duration = Duration::from_millis(50);
 
 impl Chip {
     /// # Safety
-    /// There must be no other driver for a pin that [`Board::rule`] allows.
+    /// There must be no other driver for the first I2C bus, and none for a pin
+    /// that [`Board::rule`] allows.
     pub unsafe fn new(flash: FLASH<'static>) -> Self {
         let mut flash = Flash::new(flash, Config::default()).ok();
         Self {
             places: flash.as_mut().and_then(places),
             flash,
             pins: [const { None }; PINS],
+            bus: None,
         }
     }
 
+    fn may_use(&self, pin: u8) -> bool {
+        matches!(self.rule(pin), Rule::Free | Rule::Caution(_))
+    }
+
     fn pin(&mut self, pin: u8) -> Option<&mut Flex<'static>> {
-        if !matches!(self.rule(pin), Rule::Free | Rule::Caution(_)) {
+        if !self.may_use(pin) {
             return None;
         }
         // SAFETY: Each pin gets one driver, and `new` rules out others.
@@ -121,6 +135,8 @@ fn slot_start(slot: usize) -> u32 {
 }
 
 impl Board for Chip {
+    type Bus = I2c<'static, Blocking>;
+
     fn rule(&self, pin: u8) -> Rule {
         chip::rule(pin)
     }
@@ -128,6 +144,8 @@ impl Board for Chip {
     fn output(&mut self, pin: u8, high: bool) {
         if let Some(pin) = self.pin(pin) {
             pin.apply_input_config(&InputConfig::default());
+            // A bus leaves a pin that only pulls down.
+            pin.apply_output_config(&OutputConfig::default());
             pin.set_level(Level::from(high));
             pin.set_output_enable(true);
             // To measure what really arrives at the pin.
@@ -154,6 +172,34 @@ impl Board for Chip {
             pin.apply_input_config(&InputConfig::default());
             pin.set_input_enable(false);
         }
+    }
+
+    fn connect(&mut self, wires: Option<Wires>) {
+        self.bus = None;
+        let Some(Wires { data, clock }) = wires else {
+            return;
+        };
+        if data == clock || !self.may_use(data) || !self.may_use(clock) {
+            return;
+        }
+        for pin in [data, clock] {
+            self.pins[usize::from(pin)] = None;
+        }
+        let config = BusConfig::default()
+            .with_frequency(SPEED)
+            .with_software_timeout(SoftwareTimeout::Transaction(PATIENCE));
+        // SAFETY: The bus before is gone, and so are the drivers of both pins.
+        // `new` rules out others.
+        self.bus = unsafe {
+            I2c::new(I2C0::steal(), config).ok().map(|bus| {
+                bus.with_sda(AnyPin::steal(data))
+                    .with_scl(AnyPin::steal(clock))
+            })
+        };
+    }
+
+    fn bus(&mut self) -> Option<&mut Self::Bus> {
+        self.bus.as_mut()
     }
 
     fn is_high(&self, pin: u8) -> bool {

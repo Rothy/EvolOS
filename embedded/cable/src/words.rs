@@ -1,8 +1,8 @@
 //! What a device says, in words for people.
 
 use evolos_device::{
-    About, Change, Functions, Kept, LastUpdate, Link, NetworkProblem, NetworkStatus, Problem,
-    Refusal, Right, Start, Task,
+    About, Change, Functions, Kept, Kind, LastUpdate, Link, NetworkProblem, NetworkStatus, Part,
+    Problem, Refusal, Right, Start, Task, Value,
 };
 
 pub fn about(about: &About) -> String {
@@ -40,6 +40,28 @@ pub fn about(about: &About) -> String {
         about.uptime_seconds,
         about.free_memory / 1024,
     )
+}
+
+/// One line for a part, with what it measures.
+pub fn part(part: &Part, values: &[Value]) -> String {
+    let sure = if part.certain { "" } else { ", probably" };
+    let state = match (part.works, values) {
+        (false, _) => "no driver yet".into(),
+        (true, []) => "works".into(),
+        (true, values) => {
+            let values: Vec<_> = values.iter().map(value).collect();
+            values.join(", ")
+        }
+    };
+    format!(
+        "{} (address 0x{:02X}{sure}): {state}",
+        part.name, part.address
+    )
+}
+
+fn value(value: &Value) -> String {
+    let number = f64::from(value.thousandths) / 1000.0;
+    format!("{} {number:.1} {}", value.what, value.unit)
 }
 
 pub fn network(status: &NetworkStatus) -> String {
@@ -100,6 +122,9 @@ pub fn refusal(refusal: &Refusal, sent: Option<&Functions>) -> String {
         Refusal::OtherVersion => "The device and this tool have different versions.".into(),
         Refusal::UnknownName => "The device has no function with this name.".into(),
         Refusal::NotAnOutput => "This is an input. It can only be read.".into(),
+        Refusal::Bus => "This is a bus. The command parts shows what is connected to it.".into(),
+        Refusal::NoBus => "The description of this device has no bus.".into(),
+        Refusal::NoSuchPart => "No part that works is at this address.".into(),
         Refusal::Access => {
             "A network needs a name, and a password of 8 to 63 characters or none.".into()
         }
@@ -134,18 +159,56 @@ pub fn refusal(refusal: &Refusal, sent: Option<&Functions>) -> String {
         Refusal::NotSaved => "The device could not save this. Nothing was changed.".into(),
         Refusal::Description { index, problem } => {
             let function = sent.and_then(|sent| sent.get(usize::from(*index)));
-            let (name, pin) =
-                function.map_or(("?", 0), |function| (function.name.as_str(), function.pin));
+            let (name, pin) = function.map_or(("?", "pin ?".into()), |function| {
+                let pin = match function.kind {
+                    Kind::Bus { clock } => format!("pin {} or {clock}", function.pin),
+                    _ => format!("pin {}", function.pin),
+                };
+                (function.name.as_str(), pin)
+            });
             let why = match problem {
                 Problem::Name => {
                     "a name needs letters or digits, with spaces, - and _ between them".into()
                 }
                 Problem::NameTwice => "another function has the same name".into(),
-                Problem::NoSuchPin => format!("this chip has no pin {pin}"),
-                Problem::PinTwice => format!("another function uses pin {pin}"),
-                Problem::PinNeeded(needed) => format!("pin {pin} is not free, {}", task(*needed)),
+                Problem::NoSuchPin => format!("this chip has no {pin}"),
+                Problem::PinTwice => format!("something else uses {pin}"),
+                Problem::PinNeeded(needed) => format!("{pin} is not free, {}", task(*needed)),
+                Problem::SecondBus => "a device has only one bus".into(),
             };
             format!("\"{name}\" is not possible: {why}. Nothing was changed.")
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_says_what_it_measures_or_why_not() {
+        let mut one = Part {
+            address: 0x0E,
+            name: "HTS221".try_into().unwrap(),
+            certain: true,
+            works: true,
+        };
+        let value = |what: &str, thousandths| Value {
+            what: what.try_into().unwrap(),
+            unit: "%".try_into().unwrap(),
+            thousandths,
+        };
+        let values = [value("humidity", 48_249), value("change", -1_260)];
+        assert_eq!(
+            part(&one, &values),
+            "HTS221 (address 0x0E): humidity 48.2 %, change -1.3 %"
+        );
+        assert_eq!(part(&one, &[]), "HTS221 (address 0x0E): works");
+        one.certain = false;
+        one.works = false;
+        assert_eq!(
+            part(&one, &[]),
+            "HTS221 (address 0x0E, probably): no driver yet"
+        );
     }
 }

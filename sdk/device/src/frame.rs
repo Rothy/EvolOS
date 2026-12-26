@@ -144,7 +144,10 @@ pub fn checksum(data: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Function, Functions, Kind, MAX_FUNCTIONS, MAX_NAME, Name, Pull};
+    use crate::{
+        Function, Functions, Kind, MAX_FUNCTIONS, MAX_NAME, MAX_PARTS, MAX_VALUES, Name, Part,
+        Pull, Value,
+    };
 
     fn push_all<T: DeserializeOwned>(receiver: &mut Receiver, data: &[u8]) -> Vec<Frame<T>> {
         data.iter()
@@ -206,6 +209,27 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn the_longest_answers_about_parts_fit() {
+        let part = Part {
+            address: 127,
+            name: "x".repeat(16).as_str().try_into().unwrap(),
+            certain: true,
+            works: true,
+        };
+        let value = Value {
+            what: part.name.clone(),
+            unit: "x".repeat(8).as_str().try_into().unwrap(),
+            thousandths: i32::MIN,
+        };
+        for reply in [
+            Reply::Found(core::iter::repeat_n(part, MAX_PARTS).collect()),
+            Reply::Measured(core::iter::repeat_n(value, MAX_VALUES).collect()),
+        ] {
+            assert!(write(1, &reply, &mut [0; MAX_FRAME]).is_some());
+        }
     }
 
     #[test]

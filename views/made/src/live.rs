@@ -4,6 +4,7 @@ mod act;
 mod beat;
 mod fault;
 mod look;
+mod print;
 mod things;
 mod trial;
 
@@ -46,6 +47,8 @@ pub struct Live {
     look_problem: Option<Problem>,
     hints: Vec<Problem>,
     paths: Paths,
+    /// How many steps an event may take, and how many were taken so far.
+    steps: u32,
     spent: u64,
 }
 
@@ -113,6 +116,7 @@ impl Live {
             look_problem: None,
             hints: Vec::new(),
             paths: Paths::default(),
+            steps: EVENT_STEPS,
             spent: 0,
         };
         if with_start && let Some(start) = live.view.view().start.clone() {
@@ -140,6 +144,10 @@ impl Live {
     pub fn values(&self) -> String {
         let values = self.machine.as_ref().map(Machine::values);
         Json::of(&Value::new_object(values.unwrap_or_default())).write(false)
+    }
+
+    fn print(&self) -> Option<u64> {
+        print::fingerprint(self.machine.as_ref()?.values())
     }
 
     /// Why something did not work, until it does.
@@ -244,7 +252,7 @@ impl Live {
     }
 
     fn run(&mut self, program: &Program, locals: &[Value]) -> Outcome {
-        let mut budget = Budget::new(EVENT_STEPS);
+        let mut budget = Budget::new(self.steps);
         self.attempt(&mut budget, |machine, budget| {
             act::run(machine, program, locals, budget)
         })
@@ -318,7 +326,7 @@ impl Live {
         let Some((value, typed)) = act::after(kind, event, &now) else {
             return Outcome::Same;
         };
-        let mut budget = Budget::new(EVENT_STEPS);
+        let mut budget = Budget::new(self.steps);
         let outcome = self.attempt(&mut budget, |machine, budget| {
             act::set(machine, act, value, budget)
         });
@@ -338,7 +346,7 @@ impl Live {
         let Deed::Field { place, .. } = &act.deed else {
             return None;
         };
-        let mut budget = Budget::new(EVENT_STEPS);
+        let mut budget = Budget::new(self.steps);
         let machine = self.machine.as_mut()?;
         let value = machine.value(&place.run, &act.locals, &mut budget);
         value.ok()
@@ -364,7 +372,7 @@ impl Live {
         {
             let value = act::limited(range, number);
             self.user(|live| {
-                let mut budget = Budget::new(EVENT_STEPS);
+                let mut budget = Budget::new(live.steps);
                 live.attempt(&mut budget, |machine, budget| {
                     act::set(machine, &act, value, budget)
                 })
@@ -382,7 +390,7 @@ impl Live {
 
     /// Drops a thing on the first place that takes it.
     pub fn drop_on(&mut self, dragged: Id, places: &[Id]) -> bool {
-        let mut budget = Budget::new(EVENT_STEPS);
+        let mut budget = Budget::new(self.steps);
         self.user(|live| live.try_drops(dragged, places, &mut budget)) == Outcome::Changed
     }
 
@@ -425,8 +433,9 @@ impl Live {
         };
         let problem = self.problem.take();
         let mut offers: Vec<Id> = Vec::new();
-        let mut results = Vec::from([self.values()]);
-        let mut budget = Budget::new(EVENT_STEPS);
+        let first = self.print();
+        let mut results = Vec::new();
+        let mut budget = Budget::new(self.steps);
         for place in drops(&self.nodes(), dragged) {
             if budget.steps == 0 {
                 break;
@@ -434,8 +443,9 @@ impl Live {
             match self.try_drops(dragged, &[place], &mut budget) {
                 Outcome::Same => continue,
                 Outcome::Changed => {
-                    let result = self.values();
-                    if !results.contains(&result) {
+                    // Some views keep what changed in a place of their own.
+                    let result = self.print().filter(|print| Some(*print) != first);
+                    if result.is_none() || !results.contains(&result) {
                         results.push(result);
                         offers.push(place);
                     }

@@ -4,12 +4,13 @@ use alloc::{format, string::String, vec::Vec};
 use evolos_script::{Expression, Program, json::Json};
 
 use crate::{
-    LONGEST, Parts, Problem,
+    LONGEST, Parts, Problem, brackets,
     description::{OwnElement, View},
-    json::{self, tidy},
+    json,
     parts::is_name,
     reader::{ABILITIES, Names, Reader, is_word},
     things::{Signature, own_element},
+    tidy::tidy,
     view::{values, view},
 };
 
@@ -71,7 +72,7 @@ pub fn check(parts: &Parts) -> Result<Checked, Vec<Problem>> {
             "At most {MOST_ELEMENTS} own elements are possible."
         )));
     }
-    let parts = Parts {
+    let mut parts = Parts {
         view: tidy(&parts.view),
         elements: parts
             .elements
@@ -81,6 +82,16 @@ pub fn check(parts: &Parts) -> Result<Checked, Vec<Problem>> {
         ..parts.clone()
     };
     let (mut problems, mut hints) = (Vec::new(), Vec::new());
+    if Program::read(&parts.processes).is_err() {
+        match brackets::missing(&parts.processes) {
+            Some((_, Some(whole))) => parts.processes = whole,
+            Some((line, None)) => {
+                let text = "This `{` is never closed, or a `}` is at the wrong place.";
+                problems.push(Problem::new("processes", Some(line), text));
+            }
+            None => {}
+        }
+    }
     let read = read(&parts, &mut problems);
     check_names(&read.names, &mut problems);
     // Without the view, nobody knows the values.
@@ -162,6 +173,7 @@ pub fn read(parts: &Parts, problems: &mut Vec<Problem>) -> Read {
             processes: processes.map(|part| part.name.clone()).collect(),
             abilities: parts.abilities.clone(),
             elements: signatures,
+            is_whole: program.is_some(),
         },
         view,
         elements,

@@ -5,7 +5,7 @@ use core::ops::Range;
 use fontdue::{Font, FontSettings};
 use libm::roundf;
 
-use crate::{content::Align, paint::Shape, style::CLOCK, symbols};
+use crate::{content::Align, emoji::AS_PICTURE, paint::Shape, style::CLOCK, symbols};
 
 const FILES: [&[u8]; 3] = [
     include_bytes!("../assets/AtkinsonHyperlegibleNext-Regular.ttf"),
@@ -63,8 +63,6 @@ pub struct Fonts {
     faces: Vec<Font>,
     /// The same with finer curves, as soon as large text needs them.
     large: [Option<Font>; 3],
-    /// Is read with the first symbol.
-    symbols: Option<Font>,
     glyphs: BTreeMap<(Style, Source, u16), Glyph>,
     /// Bytes in `glyphs`.
     drawn: usize,
@@ -113,9 +111,7 @@ impl Fonts {
         let face = style.face as usize;
         let font = match source {
             Source::Nothing => return Glyph::default(),
-            Source::Symbols => self
-                .symbols
-                .get_or_insert_with(|| load(symbols::FILE, CLOCK)),
+            Source::Symbols => return symbols::draw(index, style.size),
             Source::Face if style.size > LARGE => {
                 self.large[face].get_or_insert_with(|| load(FILES[face], CLOCK))
             }
@@ -139,31 +135,57 @@ impl Fonts {
             '\r' => return Some(""),
             _ => {}
         }
-        if !matches!(
-            self.find(face, letter),
-            (Source::Face, 0) | (Source::Nothing, _)
-        ) {
-            return None;
+        match self.find(face, letter) {
+            (Source::Face, 0) | (Source::Nothing, _) => instead(letter),
+            _ => None,
         }
-        Some(match letter {
-            '➡' => "→",
-            '⬅' => "←",
-            '⬆' => "↑",
-            '⬇' => "↓",
-            '≤' => "<=",
-            '≥' => ">=",
-            '≠' => "!=",
-            '≈' => "~",
-            '−' | '‐' | '‑' => "-",
-            '‣' => "•",
-            '⋯' => "…",
-            // Handles to drag something, and menus.
-            '⠿' | '⣿' | '≡' => "☰",
-            '⋮' | '︙' => "┇",
-            '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' => " ",
-            _ if is_silent(letter) => "",
-            _ => return None,
-        })
+    }
+
+    /// The letters that are drawn for a text.
+    pub fn shown(&self, face: Face, text: &str) -> String {
+        let mut shown = String::with_capacity(text.len());
+        for letter in text.chars() {
+            if letter == AS_PICTURE && shown.ends_with('❤') {
+                shown.push(letter);
+                continue;
+            }
+            match self.replacement(face, letter) {
+                Some(instead) => shown.push_str(instead),
+                None => shown.push(letter),
+            }
+        }
+        shown
+    }
+
+    /// Splits a text into at most so many lines. The last one ends with `…`
+    /// if there is more.
+    pub fn lines(&mut self, style: Style, text: &str, limit: f32, most: usize) -> Vec<String> {
+        let text = self.shown(style.face, text);
+        let letters = text.chars();
+        let letters: Vec<(char, f32)> = letters
+            .map(|letter| (letter, self.glyph(style, letter).advance))
+            .collect();
+        let written = |range: Range<usize>| -> String {
+            let letters = letters[range].iter();
+            letters.map(|(letter, _)| letter).collect()
+        };
+        let ranges = wrap(&letters, limit);
+        let mut lines: Vec<String> = Vec::new();
+        for (index, range) in ranges.iter().take(most).enumerate() {
+            if index + 1 < most || ranges.len() == most {
+                lines.push(written(range.clone()));
+                continue;
+            }
+            let mut width = self.glyph(style, '…').advance;
+            let rest = letters[range.start..].iter();
+            let fitting = rest.take_while(|(letter, advance)| {
+                width += advance;
+                *letter != '\n' && width <= limit
+            });
+            let line = written(range.start..range.start + fitting.count());
+            lines.push([line.trim_end(), "…"].concat());
+        }
+        lines
     }
 
     pub fn width(&mut self, style: Style, text: &str) -> f32 {
@@ -202,13 +224,7 @@ impl Fonts {
         color: u32,
         text: &str,
     ) -> Shape {
-        let mut shown = String::with_capacity(text.len());
-        for letter in text.chars() {
-            match self.replacement(style.face, letter) {
-                Some(instead) => shown.push_str(instead),
-                None => shown.push(letter),
-            }
-        }
+        let shown = self.shown(style.face, text);
         let text = &*shown;
         let width = self.width(style, text);
         let left = match align {
@@ -224,6 +240,49 @@ impl Fonts {
             text: shown,
         }
     }
+}
+
+/// What is drawn if no font has a letter.
+fn instead(letter: char) -> Option<&'static str> {
+    Some(match letter {
+        '➡' => "→",
+        '⬅' => "←",
+        '⬆' => "↑",
+        '⬇' => "↓",
+        '−' | '‐' | '‑' => "-",
+        '‣' => "•",
+        '⋯' => "…",
+        // Handles to drag something, and menus.
+        '⠿' | '⣿' | '≡' => "☰",
+        '⋮' | '︙' => "┇",
+        '\u{2000}'..='\u{200A}' | '\u{202F}' | '\u{205F}' => " ",
+        _ if is_silent(letter) => "",
+        _ => return None,
+    })
+}
+
+/// The symbols of a text that no font has.
+pub fn missing(text: &str) -> Vec<char> {
+    let mut missing = Vec::new();
+    let Ok(face) = ttf_parser::Face::parse(FILES[0], 0) else {
+        return missing;
+    };
+    for letter in text.chars() {
+        let is_symbol = matches!(
+            u32::from(letter),
+            0x2010..=0x2BFF | 0x3000..=0x303F | 0x1F000..=0x1FAFF
+        );
+        if is_symbol
+            && instead(letter).is_none_or(str::is_empty)
+            && !is_control(letter)
+            && face.glyph_index(letter).is_none()
+            && symbols::index(letter).is_none()
+            && !missing.contains(&letter)
+        {
+            missing.push(letter);
+        }
+    }
+    missing
 }
 
 /// Curves are smooth up to `size`.
@@ -244,14 +303,23 @@ fn is_silent(letter: char) -> bool {
             | 0x2500..=0x27BF
             | 0x2800..=0x28FF
             | 0x2B00..=0x2BFF
-            | 0xAD
+    );
+    is_control(letter) || is_silent && symbols::index(letter).is_none()
+}
+
+/// Letters that change others, such as the frame of a key.
+fn is_control(letter: char) -> bool {
+    matches!(
+        u32::from(letter),
+        0xAD
             | 0x200B..=0x200F
             | 0x202A..=0x202E
             | 0x2060..=0x2064
+            | 0x20E3
             | 0xFE00..=0xFE0F
             | 0xFEFF
-    );
-    is_silent && symbols::index(letter).is_none()
+            | 0x1F3FB..=0x1F3FF
+    )
 }
 
 pub fn is_visible(text: &str) -> bool {
@@ -351,14 +419,44 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_read_with_the_first_one() {
+    fn a_text_stays_in_its_width() {
+        let mut fonts = Fonts::new();
+        let style = Style {
+            face: Face::Regular,
+            size: 20,
+        };
+        let text = "Plan the weekend with Bartholomew\nAnd more";
+        for limit in [60.0, 100.0, 300.0] {
+            for most in 1..5 {
+                let lines = fonts.lines(style, text, limit, most);
+                assert!(lines.len() <= most);
+                for line in &lines {
+                    assert!(fonts.width(style, line.trim_end()) <= limit, "{line}");
+                }
+                let all = fonts.lines(style, text, limit, usize::MAX);
+                let is_cut = lines.last().unwrap().ends_with('…');
+                assert_eq!(is_cut, all.len() > most);
+            }
+        }
+        assert_eq!(fonts.lines(style, "Short", 300.0, 1), ["Short"]);
+        assert_eq!(fonts.lines(style, "Weekend", 0.0, 1), ["…"]);
+        assert!(fonts.lines(style, "None", 9.0, 0).is_empty());
+    }
+
+    #[test]
+    fn symbols_that_no_font_has_are_found() {
+        let text = "Ä漢字 αβ ≤ ➡️ ⋮ 👍🏽 1️⃣ ❤️ – „“ ⭐ 🔴\t\u{200B}";
+        assert_eq!(missing(text), []);
+        assert_eq!(missing("🧿 ⅓ 🧿 🇩🇪"), ['🧿', '⅓', '🇩', '🇪']);
+    }
+
+    #[test]
+    fn symbols_can_be_seen() {
         let mut fonts = Fonts::new();
         let style = Style {
             face: Face::Bold,
             size: 60,
         };
-        fonts.width(style, "Ace of spades");
-        assert!(fonts.symbols.is_none());
         for letter in "♠♥♦♣♔♟←→↑↓↺↻★☆✓✗●○■□▲▼◆⚑⚐☀☁⚀⚅─│┌█🎮🏆💣🚩🍎🐍🔥⭐❤⏱🎲✏🗑🔍⚙📅📌♪☾①".chars()
         {
             assert!(is_visible(letter.encode_utf8(&mut [0; 4])), "{letter}");
@@ -366,7 +464,6 @@ mod tests {
             let glyph = fonts.glyph(style, letter);
             assert!(glyph.coverage.iter().any(|part| *part > 200), "{letter}");
         }
-        assert!(fonts.symbols.is_some());
     }
 
     #[test]

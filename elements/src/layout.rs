@@ -106,15 +106,9 @@ impl Page {
         let mut faces = Vec::new();
         let mut letters = Vec::new();
         for &(face, text) in spans {
-            for letter in text.chars() {
-                let mut own = [0; 4];
-                let text = fonts
-                    .replacement(face, letter)
-                    .unwrap_or_else(|| letter.encode_utf8(&mut own));
-                for letter in text.chars() {
-                    faces.push(face);
-                    letters.push((letter, fonts.glyph(size.style(face), letter).advance));
-                }
+            for letter in fonts.shown(face, text).chars() {
+                faces.push(face);
+                letters.push((letter, fonts.glyph(size.style(face), letter).advance));
             }
         }
         for line in wrap(&letters, (right - left) as f32) {

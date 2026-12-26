@@ -27,11 +27,13 @@ function again() { moves = 0; }
 | `processes` | none or one | Functions and constants. The line of comment before a function says what it does |
 | `abilities` | none or one | What the view uses from outside. Using one without naming it is a mistake |
 
+The checker corrects slips whose meaning is clear: calculations without quotes, texts without their end, two elements in one object, and a missing `}`. Everything else becomes a problem with its part and line, for the model.
+
 ## The view
 
 | Property | What it holds |
 |---|---|
-| `title` | The name of the view |
+| `title` | The name of the view, without calculations |
 | `values` | What the view remembers. Any JSON. The names are variables in all code |
 | `start` | Statements that run once when the view opens |
 | `every` | A list of `{"seconds", "if", "do"}`. Repeats while the condition holds |
@@ -64,6 +66,8 @@ A **text** can hold calculations in braces. A **calculation** is an expression i
 | `element` | `with` |
 | `board` | `background`, `content`, `down`, `move`, `up` |
 
+`columns` holds `{"Heading": TEXT}`, and a text knows the entry of its row. `{"name": "Heading"}` works too if the rows have that property.
+
 The input of an element names the value that it changes, such as `task.done`. `do` runs after the change.
 
 ## Things on a board and in own elements
@@ -77,7 +81,7 @@ The input of an element names the value that it changes, such as `task.done`. `d
 | `line` | x1, y1, x2, y2 |
 | `polygon` | x and y of each corner, or a calculation of such a list |
 | `path` | The data of an SVG path |
-| `text` | `at`, `size`, `align`, `bold`. y is the middle of the letters |
+| `text` | `at`, `size`, `align`, `bold`. y is the middle of the letters. With `width`, long lines break. With `lines`, at most so many are shown, and `…` ends the last one |
 | `element` | `with`, `at` |
 | `group` | `at`. Holds things |
 | `each` | `as`, `index`, `content` |

@@ -8,13 +8,14 @@ use evolos_script::{
 
 use crate::{
     description::{
-        Board, Calc, Code, Element, Every, Field, Options, Range, Shape, Thing, View, What,
+        Board, Calc, Code, Column, Element, Every, Field, Options, Range, Shape, Thing, View, What,
     },
     reader::{Fields, Reader, short},
     things::{self, thing},
+    tidy::apart,
 };
 
-const KINDS: &[&str] = &[
+pub const KINDS: &[&str] = &[
     "heading", "text", "note", "big", "badge", "alert", "facts", "progress", "divider", "button",
     "input", "number", "slider", "checkbox", "switch", "choice", "table", "chart", "row", "column",
     "panel", "section", "tabs", "each", "element", "board",
@@ -49,7 +50,7 @@ pub fn view(reader: &mut Reader, json: &Json) -> View {
         return View::default();
     };
     let title = match fields.get("title").map(|json| &json.what) {
-        Some(Is::Text(title)) if !title.trim().is_empty() => title.trim().into(),
+        Some(Is::Text(text)) if !title(text).is_empty() => title(text).into(),
         _ => {
             reader.wrong(fields.line, "The view needs a \"title\".");
             String::new()
@@ -70,7 +71,7 @@ pub fn view(reader: &mut Reader, json: &Json) -> View {
     let every = every.map(|json| reader.items(json, self::every));
     let keys = fields.get("keys").map(|json| keys(reader, json));
     let content = match fields.get("content") {
-        Some(json) => reader.items(json, element),
+        Some(_) => content(reader, fields.get("content")),
         None => {
             reader.wrong(fields.line, "The view needs a \"content\".");
             Vec::new()
@@ -87,6 +88,21 @@ pub fn view(reader: &mut Reader, json: &Json) -> View {
         keys: keys.unwrap_or_default(),
         content,
         is_wide,
+    }
+}
+
+/// The title is a name, so it has no calculations.
+pub fn title(text: &str) -> &str {
+    let Some((before, rest)) = text.split_once('{') else {
+        return text.trim();
+    };
+    let after = rest.rsplit('}').next().unwrap_or("");
+    let is_joint = |letter: char| !letter.is_alphanumeric() && !")!?".contains(letter);
+    let parts = [before, after].map(|part| part.trim_end_matches(is_joint).trim_start());
+    if parts[0].is_empty() {
+        parts[1]
+    } else {
+        parts[0]
     }
 }
 
@@ -199,8 +215,11 @@ fn element(reader: &mut Reader, json: &Json) -> Option<Element> {
 }
 
 fn content(reader: &mut Reader, json: Option<&Json>) -> Vec<Element> {
-    json.map(|json| reader.items(json, element))
-        .unwrap_or_default()
+    let Some(json) = json else {
+        return Vec::new();
+    };
+    let apart = apart(json, KINDS);
+    reader.items(apart.as_ref().unwrap_or(json), element)
 }
 
 fn what(reader: &mut Reader, kind: &str, value: &Json, fields: &Fields) -> Option<What> {
@@ -256,8 +275,9 @@ fn what(reader: &mut Reader, kind: &str, value: &Json, fields: &Fields) -> Optio
         },
         "table" => {
             let columns = needed(reader, fields, "columns")?;
-            let (rows, columns) =
-                rows(reader, value, fields, |reader| Some(pairs(reader, columns)))?;
+            let (rows, columns) = rows(reader, value, fields, |reader| {
+                Some(self::columns(reader, columns))
+            })?;
             What::Table { rows, columns }
         }
         "chart" => {
@@ -290,18 +310,56 @@ fn needed<'a>(reader: &mut Reader, fields: &Fields<'a>, name: &'static str) -> O
     json
 }
 
+fn columns(reader: &mut Reader, json: &Json) -> Vec<Column> {
+    let entries = named(reader, json).iter();
+    let columns = entries.map(|(name, json)| {
+        let cell = match &json.what {
+            Is::Text(cell) => cell.trim(),
+            _ => "",
+        };
+        let is_plain = !cell.is_empty() && !cell.contains('{');
+        // `item.name` without its braces.
+        if is_plain && reader.speaks_of_entry(cell) {
+            let braces = Json {
+                line: json.line,
+                what: Is::Text(["{", cell, "}"].concat()),
+            };
+            return Column {
+                title: reader.text_in(json.line, name),
+                cell: reader.text(&braces),
+                field: None,
+            };
+        }
+        Column {
+            title: reader.text_in(json.line, name),
+            cell: reader.text(json),
+            field: (is_plain && is_field(name)).then(|| name.clone()),
+        }
+    });
+    columns.collect()
+}
+
+fn is_field(name: &str) -> bool {
+    let is_part = |letter: char| letter.is_alphanumeric() || matches!(letter, '_' | '$');
+    !name.is_empty() && name.chars().all(is_part)
+}
+
 fn pairs(reader: &mut Reader, json: &Json) -> Vec<(crate::Text, crate::Text)> {
+    let entries = named(reader, json).iter();
+    let pairs = entries.map(|(name, json)| (reader.text_in(json.line, name), reader.text(json)));
+    pairs.collect()
+}
+
+fn named<'a>(reader: &mut Reader, json: &'a Json) -> &'a [(String, Json)] {
     let Is::Object(entries) = &json.what else {
         let text = format!(
             "An object of names and texts is needed, not {}.",
             short(json)
         );
         reader.wrong(json.line, text);
-        return Vec::new();
+        return &[];
     };
-    let entries = entries.iter();
-    let pairs = entries.map(|(name, json)| (reader.text_in(json.line, name), reader.text(json)));
-    pairs.collect()
+    entries
 }
 
 fn field(reader: &mut Reader, value: &Json, fields: &Fields) -> Option<Field> {
@@ -356,7 +414,7 @@ fn board(reader: &mut Reader, value: &Json, fields: &Fields) -> Option<Board> {
     };
     let background = reader.paint(fields.get("background"));
     let things = fields.get("content");
-    let things = things.map(|json| reader.items(json, thing));
+    let things = things.map(|json| reader.items(&things::whole(json), thing));
     let mut pointer = |name| {
         let json = fields.get(name);
         reader.with(&["x", "y"], |reader| reader.maybe_code(json))

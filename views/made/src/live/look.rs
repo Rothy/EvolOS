@@ -10,7 +10,9 @@ use alloc::{
 };
 use evolos_parts::{
     Checked, Problem,
-    description::{Calc, Code, Each, Element, Field, Options, Piece, Range as Between, Text, What},
+    description::{
+        Calc, Code, Column, Each, Element, Field, Options, Piece, Range as Between, Text, What,
+    },
 };
 use evolos_script::{Budget, Expression, LOOK_STEPS, Machine, Value};
 
@@ -21,6 +23,7 @@ use super::{
 };
 use crate::{
     AlertLook, Bar, ButtonLook, ChoiceLook, Id, Node, Range, Row, Shown,
+    board::work,
     single::{self, read_number, shown},
 };
 
@@ -58,6 +61,8 @@ pub struct Look<'a> {
     pub part: String,
     pub row: u32,
     pub names: BTreeSet<String>,
+    /// What is left of the time for drawing.
+    pub work: u64,
     locals: Vec<Value>,
     shared: Option<Rc<[Value]>>,
     room: u32,
@@ -86,6 +91,7 @@ impl<'a> Look<'a> {
             part: "view".into(),
             row: 0,
             names: BTreeSet::new(),
+            work: work::MOST,
             locals: Vec::new(),
             shared: None,
             room: ROOM,
@@ -113,7 +119,7 @@ impl<'a> Look<'a> {
         !self.is_over
     }
 
-    fn wrong(&mut self, line: u32, text: impl Into<String>) {
+    pub fn wrong(&mut self, line: u32, text: impl Into<String>) {
         let problem = Problem::new(&*self.part, Some(line), text);
         note(&mut self.problems, problem);
     }
@@ -619,18 +625,35 @@ impl<'a> Look<'a> {
         }
     }
 
-    fn table(&mut self, rows: &Calc, columns: &[(Text, Text)], line: u32) -> Shown {
+    fn table(&mut self, rows: &Calc, columns: &[Column], line: u32) -> Shown {
         let list = self.calc(rows);
         let entries = self.entries(&list, rows, line);
         let first = entries.first().cloned().unwrap_or(Value::Undefined);
+        // `"name": "Heading"` instead of `"Heading": "{item.name}"`.
+        let fields: Vec<Option<&str>> = columns
+            .iter()
+            .map(|column| {
+                let field = column.field.as_deref()?;
+                (entries.is_empty() || part(&first, field).is_some()).then_some(field)
+            })
+            .collect();
         let titles = self.with(first, |look| {
-            columns.iter().map(|(title, _)| look.text(title)).collect()
+            let titles = columns.iter().zip(&fields);
+            let titles = titles.map(|(column, field)| match field {
+                Some(_) => look.text(&column.cell),
+                None => look.text(&column.title),
+            });
+            titles.collect()
         });
         let mut rows = Vec::new();
         for entry in entries {
-            let cells: Vec<String> = self.with(entry, |look| {
-                let cells = columns.iter();
-                cells.map(|(_, cell)| look.text(cell)).collect()
+            let cells: Vec<String> = self.with(entry.clone(), |look| {
+                let cells = columns.iter().zip(&fields);
+                let cells = cells.map(|(column, field)| match field {
+                    Some(field) => written(part(&entry, field)),
+                    None => look.text(&column.cell),
+                });
+                cells.collect()
             });
             let size = cells.iter().map(|cell| LETTERS + cell.len()).sum();
             if !self.take(line, size) {
@@ -685,6 +708,22 @@ fn write(value: &Value, into: &mut String) {
         Value::Text(text) => into.push_str(text.as_str()),
         other => into.push_str(&other.text()),
     }
+}
+
+/// What an entry of a list has under a name or an index.
+fn part(entry: &Value, name: &str) -> Option<Value> {
+    match entry {
+        Value::Object(object) => object.get(name),
+        Value::List(list) => list.get(name.parse().ok()?),
+        _ => None,
+    }
+}
+
+fn written(value: Option<Value>) -> String {
+    let mut text = String::new();
+    write(&value.unwrap_or(Value::Undefined), &mut text);
+    text.truncate(text.floor_char_boundary(LONGEST));
+    text
 }
 
 /// Another number for each way through the repetitions.

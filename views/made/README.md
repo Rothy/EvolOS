@@ -21,7 +21,7 @@ let items = screen.view(&mut fonts, area);
 
 ## Views in parts
 
-- `Live::trial` uses a view once before anybody sees it: it presses, drags, types and waits. Its problems name the part and the line, so that the model can correct them.
+- `Live::trial` uses a view once before anybody sees it: it presses, drags, types and waits for answers. An event may only take half of its steps there, because later there is often more to calculate. It also names symbols that no font has. Its problems name the part and the line, so that the model can correct them.
 - Call `tick` before every event and again when `rest` is over. `rest` is `0.0` while something moves.
 - If a program fails, the values are as before the event, and `problem` says why. The view goes on.
 - `change` gives an open view new parts. Its values stay, except the ones whose first value is another one now.
@@ -49,6 +49,7 @@ So that its keys work at once, a view in parts begins without a focus, unless it
 - A view reaches nothing but its own values. It has no files, no network and no rights.
 - Nothing is drawn or can be clicked outside of `area`, in any size.
 - Each event and each look at the view has a limit of steps, so a view cannot stop the chat.
+- The drawing of a view has a limit too, by the pixels and edges it covers. What exceeds it is left out, and the view says so.
 - In a described view, a calculation without a result shows `-` instead of a number, and the view goes on.
 - Time passes only while a view needs it. `needs_time` says so.
 

@@ -2,6 +2,7 @@
 
 mod draw;
 mod place;
+pub mod work;
 
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::ops::Range;
@@ -52,6 +53,9 @@ pub struct Piece {
     pub thing: Option<usize>,
 }
 
+/// The height of a line of text, as a part of the size of its letters.
+pub const LINE: f32 = 1.25;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Form {
     Rect { radius: f32 },
@@ -61,7 +65,7 @@ pub enum Form {
     Shadow { radius: f32 },
 }
 
-/// One line of text. `at` is the middle of its letters.
+/// `at` is the middle of the letters in the first line.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Writing {
     pub text: String,
@@ -69,6 +73,14 @@ pub struct Writing {
     pub size: f32,
     pub align: Align,
     pub is_bold: bool,
+    pub limit: Option<Limit>,
+}
+
+/// The room for a text.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Limit {
+    pub width: f32,
+    pub lines: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]

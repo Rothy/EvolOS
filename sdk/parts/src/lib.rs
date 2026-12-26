@@ -7,6 +7,7 @@
 extern crate alloc;
 
 mod begun;
+mod brackets;
 mod check;
 mod color;
 pub mod description;
@@ -18,6 +19,7 @@ mod problem;
 mod reader;
 mod share;
 mod things;
+mod tidy;
 mod view;
 
 pub use begun::{Begun, begun};

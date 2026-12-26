@@ -12,7 +12,7 @@ use evolos_elements::{
 };
 use libm::{ceilf, floorf, roundf};
 
-use super::{Board, Form, Piece, Point, Spot, Use, together};
+use super::{Board, Form, LINE, Piece, Point, Spot, Use, together};
 
 /// The ground below something that throws a shadow.
 const SHADOW: u32 = 0x9C00_0000;
@@ -174,8 +174,19 @@ impl<A: Copy + PartialEq> Pen<'_, '_, A> {
                 };
                 let at = self.spot.to_screen(text.at, by);
                 let fonts = &mut *self.scene.fonts;
-                let shape = fonts.line(at, text.align, style, color, &text.text);
-                self.scene.draw(shape);
+                let Some(limit) = text.limit else {
+                    let shape = fonts.line(at, text.align, style, color, &text.text);
+                    self.scene.draw(shape);
+                    return;
+                };
+                let width = limit.width * self.spot.scale;
+                let lines = fonts.lines(style, &text.text, width, limit.lines);
+                for (row, line) in lines.iter().enumerate() {
+                    let at = (at.0, at.1 + row as f32 * LINE * size);
+                    let fonts = &mut *self.scene.fonts;
+                    let shape = fonts.line(at, text.align, style, color, line.trim_end());
+                    self.scene.draw(shape);
+                }
             }
         }
     }

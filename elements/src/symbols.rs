@@ -1,4 +1,16 @@
 //! The font for symbols and emojis. `assets/symbols.py` builds it.
+//!
+//! Only the letters that are needed are read. All of them would take 20 MiB.
+
+use alloc::vec::Vec;
+use libm::floorf;
+use ttf_parser::{Face, GlyphId, OutlineBuilder};
+
+use crate::{
+    font::Glyph,
+    outline::{Outline, Point, Step},
+    paint::Picture,
+};
 
 pub const FILE: &[u8] = include_bytes!("../assets/Symbols.ttf");
 
@@ -25,6 +37,76 @@ pub fn index(letter: char) -> Option<u16> {
         }
     }
     None
+}
+
+/// A symbol with its number in the font.
+pub fn draw(index: u16, size: u16) -> Glyph {
+    let Ok(face) = Face::parse(FILE, 0) else {
+        return Glyph::default();
+    };
+    let scale = f32::from(size) / f32::from(face.units_per_em());
+    let mut drawing = Drawing::default();
+    face.outline_glyph(GlyphId(index), &mut drawing);
+    let outline = Outline::new(drawing.steps).scaled(scale);
+    let advance = face.glyph_hor_advance(GlyphId(index)).unwrap_or(0);
+    let mut glyph = Glyph {
+        advance: f32::from(advance) * scale,
+        ..Glyph::default()
+    };
+    let Some(bounds) = outline.bounds() else {
+        return glyph;
+    };
+    let (left, top) = (floorf(bounds.left), floorf(bounds.top));
+    let area = outline.area(0.0);
+    (glyph.left, glyph.top) = (left as i32, -top as i32);
+    glyph.width = area.right() - 1 - glyph.left;
+    glyph.height = area.bottom() - 1 + glyph.top;
+    let mut picture = Picture::new(glyph.width, glyph.height);
+    let outline = outline.moved((-left, -top));
+    picture.fill_outline(picture.whole(), &outline, 0xFF);
+    glyph.coverage = picture.pixels.iter().map(|pixel| *pixel as u8).collect();
+    glyph
+}
+
+/// In a font, larger numbers are further up.
+#[derive(Default)]
+struct Drawing {
+    steps: Vec<Step>,
+    here: Point,
+}
+
+impl Drawing {
+    fn add(&mut self, step: Step, to: Point) {
+        self.steps.push(step);
+        self.here = to;
+    }
+}
+
+impl OutlineBuilder for Drawing {
+    fn move_to(&mut self, x: f32, y: f32) {
+        self.add(Step::Move((x, -y)), (x, -y));
+    }
+
+    fn line_to(&mut self, x: f32, y: f32) {
+        self.add(Step::Line((x, -y)), (x, -y));
+    }
+
+    fn quad_to(&mut self, x: f32, y: f32, to_x: f32, to_y: f32) {
+        let towards = |from: f32, pull: f32| from + (pull - from) * 2.0 / 3.0;
+        let (from, to) = (self.here, (to_x, -to_y));
+        let a = (towards(from.0, x), towards(from.1, -y));
+        let b = (towards(to.0, x), towards(to.1, -y));
+        self.add(Step::Curve(a, b, to), to);
+    }
+
+    fn curve_to(&mut self, ax: f32, ay: f32, bx: f32, by: f32, x: f32, y: f32) {
+        let to = (x, -y);
+        self.add(Step::Curve((ax, -ay), (bx, -by), to), to);
+    }
+
+    fn close(&mut self) {
+        self.steps.push(Step::Close);
+    }
 }
 
 fn short(place: usize) -> Option<u16> {

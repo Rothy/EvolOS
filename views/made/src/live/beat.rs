@@ -1,7 +1,7 @@
 //! Lets time pass, and runs what a view does every few seconds.
 
 use alloc::rc::Rc;
-use evolos_script::{Budget, EVENT_STEPS};
+use evolos_script::Budget;
 
 use super::{Live, Outcome, act, look::Look};
 use crate::LONGEST_BREAK;
@@ -85,7 +85,7 @@ impl Live {
     }
 
     fn run_beats(&mut self, before: f64, now: f64) {
-        let mut budget = Budget::new(EVENT_STEPS);
+        let mut budget = Budget::new(self.steps);
         for _ in 0..MOST_RUNS {
             let due = self.beats.iter().enumerate();
             let due = due.filter_map(|(at, beat)| Some((at, beat.due()?)));
@@ -104,7 +104,7 @@ impl Live {
                 Outcome::Changed => self.set_beats(),
                 Outcome::Failed => self.beats[at].is_broken = true,
             }
-            if budget.steps < EVENT_STEPS / 2 {
+            if budget.steps < self.steps / 2 {
                 return;
             }
         }

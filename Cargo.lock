@@ -551,6 +551,7 @@ version = "0.2.0"
 dependencies = [
  "fontdue",
  "libm",
+ "ttf-parser",
 ]
 
 [[package]]

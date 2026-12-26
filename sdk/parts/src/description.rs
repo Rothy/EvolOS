@@ -113,7 +113,7 @@ pub enum What {
     },
     Table {
         rows: Calc,
-        columns: Vec<(Text, Text)>,
+        columns: Vec<Column>,
     },
     Chart {
         rows: Calc,
@@ -140,6 +140,15 @@ pub struct Field {
     pub label: Text,
     /// Runs after the change.
     pub code: Option<Rc<Code<Statements>>>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Column {
+    pub title: Text,
+    pub cell: Text,
+    /// Models also write `"name": "Heading"`. Then this is the name, which
+    /// counts if the rows have it.
+    pub field: Option<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -241,6 +250,10 @@ pub struct Writing {
     pub size: Option<Calc>,
     pub align: Text,
     pub is_bold: Option<Calc>,
+    /// Longer lines break.
+    pub width: Option<Calc>,
+    /// What does not fit into so many lines is cut off.
+    pub lines: Option<Calc>,
 }
 
 #[derive(Clone, Debug)]

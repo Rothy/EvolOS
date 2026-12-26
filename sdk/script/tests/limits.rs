@@ -38,10 +38,7 @@ fn stops(text: &str) {
 
 #[test]
 fn an_endless_program_names_its_line() {
-    let mut machine = machine("function f() {
-  let n = 0;
-  while (true) n++;
-}");
+    let mut machine = machine("function f() {\n  let n = 0;\n  while (true) n++;\n}");
     let call = Expression::read("f()", &[]).unwrap();
     for steps in 1000..1010 {
         let fault = machine.value(&call, &[], &mut Budget::new(steps));

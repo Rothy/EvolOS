@@ -1,4 +1,4 @@
-# ADR 0025: EvolOS Embedded for microcontrollers
+# ADR 0029: EvolOS Embedded for microcontrollers
 
 - **Status:** Accepted
 - **Date:** 2026-12-25

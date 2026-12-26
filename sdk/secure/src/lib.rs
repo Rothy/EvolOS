@@ -1,5 +1,5 @@
 //! Signatures, and an encrypted connection between EvolOS and a device, see
-//! `docs/adr/0026-pairing.md`. Both sides know each other by a key.
+//! `docs/adr/0030-pairing.md`. Both sides know each other by a key.
 //!
 //! This knows neither a network nor hardware: it turns bytes into other bytes.
 //! The side that calls sends [`FIRST`] bytes, the other one answers with

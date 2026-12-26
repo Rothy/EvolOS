@@ -288,6 +288,58 @@ fn two_presses_move_as_well() {
     table.is_well();
 }
 
+/// A whole game: `d` draws, and otherwise a card goes from the first pile to
+/// the second. `w` is the waste, `f` a foundation.
+const GAME: (u64, &str) = (
+    15,
+    "
+        36 32 d wf 4f d d w4 w4 d d 04 w5 d d w0 50 d d wf 4f 1f 1f d wf 4f 54 65 36 63 56 51 54
+        4f 2f d wf 53 d d wf d d wf d w5 65 46 4f w4 64 60 w6 wf d 36 63 6f d d wf d w0 4f 2f 4f
+        4f d wf d w3 d wf 5f d wf wf wf wf 4f 4f 41 3f wf 4f 3f 2f 0f 3f 3f 0f 3f 2f 5f 5f 5f 0f
+        3f 1f 1f 5f 0f 0f 3f
+    ",
+);
+
+/// The pile on which something lies, by its place on the board.
+fn pile(table: &Table, thing: Id) -> char {
+    let bounds = table.board().board.find(thing).unwrap().bounds;
+    let middle = (bounds.left + bounds.right) / 2.0;
+    match (bounds.top > 200.0, middle > 600.0) {
+        (true, _) => char::from(b'0' + ((middle - 30.0) / 165.0) as u8),
+        (false, true) => 'f',
+        (false, false) => 'w',
+    }
+}
+
+#[test]
+fn a_whole_game_can_be_won() {
+    let mut table = Table::new(SOLITAIRE, GAME.0);
+    for step in GAME.1.split_whitespace() {
+        if step == "d" {
+            assert!(table.key(keys::SPACE));
+        } else {
+            let [from, to] = [step.chars().next(), step.chars().last()];
+            let mut things = table.draggable();
+            things.retain(|&thing| Some(pile(&table, thing)) == from);
+            let found = things.into_iter().find_map(|thing| {
+                let mut places = table.offers(thing).into_iter();
+                let place = places.find(|&place| Some(pile(&table, place)) == to)?;
+                Some((thing, place))
+            });
+            let (thing, place) = found.unwrap_or_else(|| panic!("nobody offers {step}"));
+            table.drag_onto(thing, place);
+            table.wait(0.0);
+            table.wait(0.2);
+        }
+        table.is_well();
+    }
+    assert!(table.value("won").truthy());
+    assert_eq!(table.counts("foundations"), [13; 4]);
+    assert_eq!(table.draggable(), []);
+    table.wait(1.0);
+    table.is_well();
+}
+
 #[test]
 fn a_task_is_added_and_dragged_to_another_column() {
     let mut table = Table::new(TASKS, 1);

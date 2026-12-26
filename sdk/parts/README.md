@@ -2,7 +2,7 @@
 
 A strong model builds a view from separate parts, with programs of its own. This crate knows the format. Why it exists: [ADR 0026](../../docs/adr/0026-views-in-parts.md). The small model on this PC writes the [other format](../views/README.md).
 
-Two real answers of a model are in [`examples/`](examples).
+The [`examples/`](examples) are two real answers of a model, a board for tasks and a game, and a household budget that shows most of the elements. [`look`](../../views/made/README.md#look-at-it) draws them.
 
 ## The parts
 

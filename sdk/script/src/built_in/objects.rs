@@ -326,7 +326,7 @@ pub fn put_all(limits: &mut Limits, target: &Value, source: &Value) -> Result<()
 pub fn message(stop: &Stop) -> String {
     let value = match stop {
         Stop::Throw(value) => value,
-        Stop::Fail(text) => return text.clone(),
+        Stop::Fail(text) | Stop::End(text) => return text.clone(),
         Stop::Limit(text) => return (*text).into(),
     };
     if let Value::Object(object) = value

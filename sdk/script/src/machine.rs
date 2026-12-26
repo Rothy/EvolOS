@@ -61,6 +61,11 @@ pub trait Host {
     fn memory(&self) -> usize {
         MEMORY
     }
+
+    /// Whether a mistake in `call` ends the program, even inside of `try`.
+    fn is_strict(&self) -> bool {
+        false
+    }
 }
 
 /// For a view that uses nothing from outside. Holds the seed.

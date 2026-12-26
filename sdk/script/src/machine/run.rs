@@ -66,6 +66,7 @@ impl Machine {
                 }};
             }
             if self.limits.steps == 0 {
+                at += 1;
                 break TOO_LONG;
             }
             self.limits.steps -= 1;
@@ -470,11 +471,12 @@ impl Machine {
     /// Goes on at the last `try`, or ends everything.
     fn catch(&mut self, stop: Stop) -> Result<(), Fault> {
         let is_limit = matches!(stop, Stop::Limit(_));
+        let is_end = is_limit || matches!(stop, Stop::End(_));
         let place = match mem::take(&mut self.is_again) {
             true => mem::take(&mut self.origin),
             false => self.here(),
         };
-        let handler = if is_limit { None } else { self.handlers.pop() };
+        let handler = if is_end { None } else { self.handlers.pop() };
         let Some(handler) = handler else {
             return Err(Fault {
                 function: place.0,

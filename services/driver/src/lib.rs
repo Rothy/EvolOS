@@ -1,0 +1,185 @@
+//! Runs a driver written in the language of `sdk/script`, within its rights
+//! and limits. What such a program looks like: `drivers/README.md`.
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
+
+mod calls;
+#[cfg(test)]
+mod tests;
+
+use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
+use calls::{Calls, State};
+use core::{cell::RefCell, time::Duration};
+use evolos_protocol::InputEvent;
+use evolos_script::{Budget, Expression, Fault, Host, Kind, Machine, Program, Value, is_built_in};
+
+pub const LONGEST_PROGRAM: usize = 64 << 10;
+pub const PAGE: usize = 4096;
+
+const START: Limit = Limit {
+    steps: 5_000_000,
+    time: Duration::from_secs(10),
+    text: "10 seconds",
+};
+const ROUND: Limit = Limit {
+    steps: 200_000,
+    time: Duration::from_secs(1),
+    text: "1 second",
+};
+/// How often a driver looks at its device.
+const REST: Duration = Duration::from_millis(5);
+
+#[derive(Clone, Copy)]
+struct Limit {
+    steps: u32,
+    time: Duration,
+    text: &'static str,
+}
+
+/// What the manager gave to this cell.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Rights {
+    /// Those of the PS/2 controller.
+    pub ports: bool,
+    /// Size of the registers.
+    pub registers: Option<usize>,
+    /// Memory for the device.
+    pub memory: bool,
+    /// Sending events of keyboards and mice.
+    pub input: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Port {
+    Data,
+    Command,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    Registers,
+    /// The block of memory with this number.
+    Memory(usize),
+}
+
+/// What is around the program. Only calls within the rights and the size of
+/// an area get here.
+pub trait Outside {
+    fn now(&self) -> Duration;
+    fn wait(&mut self, time: Duration);
+    fn log(&mut self, text: &str);
+    fn read_port(&mut self, port: Port) -> u8;
+    fn write_port(&mut self, port: Port, value: u8);
+    /// Reads 1, 2 or 4 bytes.
+    fn read(&mut self, area: Area, offset: usize, bytes: u8) -> u32;
+    fn write(&mut self, area: Area, offset: usize, bytes: u8, value: u32);
+    /// The next block of memory. Returns its address for the device.
+    fn take(&mut self, pages: usize) -> Option<u64>;
+    fn send(&mut self, event: InputEvent);
+}
+
+/// A program that drives its device.
+pub struct Driver {
+    machine: Machine,
+    start: Expression,
+    round: Expression,
+    state: Rc<RefCell<State>>,
+}
+
+impl Driver {
+    /// Every error is a sentence that names the place in the program.
+    pub fn new(
+        source: &str,
+        rights: Rights,
+        outside: Rc<RefCell<dyn Outside>>,
+    ) -> Result<Self, String> {
+        if source.len() > LONGEST_PROGRAM {
+            return Err(format!(
+                "The program is longer than {} KiB.",
+                LONGEST_PROGRAM >> 10
+            ));
+        }
+        let program = Program::read(source).map_err(|problem| {
+            let evolos_script::Problem { line, column, text } = problem;
+            format!("line {line}, column {column}: {text}")
+        })?;
+        let calls = Calls::new(rights, outside);
+        check(&program, calls.abilities())?;
+        let state = calls.state();
+        state.borrow_mut().begin(START);
+        let mut budget = Budget::new(START.steps);
+        let call = |text| Expression::read(text, &[]).expect("a call");
+        let machine = Machine::new(&program, Vec::new(), Box::new(calls), &mut budget);
+        Ok(Driver {
+            machine: machine.map_err(|fault| place(&fault))?,
+            start: call("start()"),
+            round: call("round()"),
+            state,
+        })
+    }
+
+    /// Prepares the device. Returns whether there is one.
+    pub fn start(&mut self) -> Result<bool, String> {
+        let found = call(&mut self.machine, &self.state, &self.start, START)?;
+        Ok(found.as_flag() != Some(false))
+    }
+
+    /// Looks at the device once. Returns how long to rest after it.
+    pub fn round(&mut self) -> Result<Duration, String> {
+        call(&mut self.machine, &self.state, &self.round, ROUND)?;
+        // A slow program gets half of a core at most.
+        Ok(self.state.borrow().elapsed().max(REST))
+    }
+}
+
+fn call(
+    machine: &mut Machine,
+    state: &RefCell<State>,
+    function: &Expression,
+    limit: Limit,
+) -> Result<Value, String> {
+    state.borrow_mut().begin(limit);
+    let mut budget = Budget::new(limit.steps);
+    let result = machine.value(function, &[], &mut budget);
+    result.map_err(|fault| place(&fault))
+}
+
+/// Finds missing names before anything reaches the device.
+fn check(program: &Program, abilities: &[&str]) -> Result<(), String> {
+    for needed in ["start", "round"] {
+        let mut parts = program.parts().iter();
+        if !parts.any(|part| part.kind == Kind::Function && part.name == needed) {
+            return Err(format!("The program has no function {needed}."));
+        }
+    }
+    let is_missing = |name: &&String| !abilities.contains(&&***name) && !is_built_in(name);
+    let Some(name) = program.names().iter().find(is_missing) else {
+        return Ok(());
+    };
+    let text = if calls::ALL.contains(&&**name) {
+        format!("This driver has no right to use {name}.")
+    } else {
+        let known = abilities.join(", ");
+        format!("{name} is not known. This driver can use {known}.")
+    };
+    let mut parts = program.parts().iter();
+    Err(match parts.find(|part| part.names.contains(name)) {
+        Some(part) => format!("{}, line {}: {text}", part.name, part.line),
+        None => text,
+    })
+}
+
+fn place(fault: &Fault) -> String {
+    let Fault {
+        function,
+        line,
+        text,
+        ..
+    } = fault;
+    if function.is_empty() {
+        format!("line {line}: {text}")
+    } else {
+        format!("{function}, line {line}: {text}")
+    }
+}

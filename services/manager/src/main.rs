@@ -6,7 +6,7 @@
 extern crate alloc;
 
 use alloc::{
-    collections::BTreeMap,
+    collections::{BTreeMap, btree_map::Entry},
     format,
     string::{String, ToString},
     vec::Vec,
@@ -20,7 +20,10 @@ use evolos_cell::{
 use evolos_manager::{
     boot_info::{BootInfo, screen_bytes},
     hardware::{About, Hardware},
-    manifest::{CELLS, CONNECTIONS, Grant, Match, driver_for, neighbours},
+    manifest::{
+        CELLS, CONNECTIONS, Driver, Grant, INTERPRETER, Match, PROGRAM_MEMORY, driver_for,
+        neighbours, program,
+    },
     pci::{self, Configuration},
     policy::Policy,
     switch,
@@ -150,6 +153,8 @@ struct Manager {
     power: Handle,
     info: BootInfo,
     modules: BTreeMap<String, Handle>,
+    /// The texts of drivers, by the number of the cell.
+    programs: BTreeMap<usize, Handle>,
     resources: Vec<Resource>,
     network_cards: Vec<NetworkCard>,
     report: Hardware,
@@ -187,6 +192,7 @@ fn main() {
         power: Handle::given(first::POWER),
         info,
         modules,
+        programs: BTreeMap::new(),
         resources: found.resources,
         network_cards: found.network_cards,
         report,
@@ -279,13 +285,13 @@ impl Manager {
 
     fn start(&mut self, index: usize) -> Result<(), Error> {
         let manifest = &CELLS[index];
-        let image = self.modules.get(manifest.file).ok_or(Error::BadArgument)?;
+        let (image, program) = self.image(index).ok_or(Error::BadArgument)?;
         let (own, other) = Handle::channel()?;
         let handle = self.spawner.spawn(Spawn {
             name: manifest.name,
             image,
             priority: manifest.priority,
-            memory_limit: manifest.memory_limit,
+            memory_limit: program.map_or(manifest.memory_limit, |_| PROGRAM_MEMORY),
             handles: [other].into(),
         })?;
         self.cells[index].handle = Some(handle);
@@ -293,11 +299,38 @@ impl Manager {
         for &grant in manifest.grants {
             self.grant(index, grant)?;
         }
+        if let Some(driver) = program {
+            self.give_program(index, driver)?;
+        }
         self.connect(index)?;
         if manifest.grants.contains(&Grant::Hardware) {
             self.tell_report(index)?;
         }
         Ok(())
+    }
+
+    /// What runs in a cell, and the driver if it is a program.
+    fn image(&self, index: usize) -> Option<(&Handle, Option<&'static Driver>)> {
+        if let Some(own) = self.modules.get(CELLS[index].file) {
+            return Some((own, None));
+        }
+        let driver = program(index)?;
+        Some((self.modules.get(INTERPRETER)?, Some(driver)))
+    }
+
+    fn give_program(&mut self, index: usize, driver: &Driver) -> Result<(), Error> {
+        let memory = match self.programs.entry(index) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(place) => place.insert(copy(driver.program.unwrap_or_default())?),
+        };
+        let memory = memory.duplicate(Rights::ALL)?;
+        let provides = driver.provides.to_vec();
+        self.give(
+            index,
+            FromManager::Program { provides },
+            memory,
+            Rights::READ,
+        )
     }
 
     fn grant(&mut self, index: usize, grant: Grant) -> Result<(), Error> {
@@ -629,8 +662,8 @@ impl Manager {
 
     fn crashed(&mut self, index: usize) {
         let manifest = &CELLS[index];
+        let known = self.image(index).is_some();
         let cell = &mut self.cells[index];
-        let known = self.modules.contains_key(manifest.file);
         let next = cell.crashes.ended(now());
         if manifest.essential && (next.too_often || !known) {
             panic!("the cell {} does not work", manifest.name);
@@ -653,6 +686,15 @@ impl Manager {
             }
         }
     }
+}
+
+/// The text in memory that can be given to a cell.
+fn copy(text: &str) -> Result<Handle, Error> {
+    let memory = Handle::memory(text.len() as u64)?;
+    let place = memory.map(true)?;
+    // SAFETY: New memory with room for the text. Nobody else has it yet.
+    unsafe { place.copy_from_nonoverlapping(text.as_ptr(), text.len()) }
+    Ok(memory)
 }
 
 fn cell_message(index: usize, cells: &[Cell]) -> FromManager {

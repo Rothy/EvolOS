@@ -237,7 +237,8 @@ impl Machine {
         };
         let arguments = &self.stack[floor + 1..];
         let result = self.host.call(ability, function, arguments);
-        let result = result.map_err(Stop::Fail)?;
+        let is_strict = self.host.is_strict();
+        let result = result.map_err(if is_strict { Stop::End } else { Stop::Fail })?;
         let result = adopt(&mut self.limits, &result)?;
         self.stack.truncate(floor);
         self.stack.push(result);

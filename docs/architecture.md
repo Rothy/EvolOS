@@ -35,6 +35,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`manager`](../services/manager) | Starts the other cells, connects them, starts them again when they crash and lists the hardware | All that the kernel can give |
 | [`display`](../services/display) | Draws the window and the mouse pointer, turns input into keys and clicks | Screen |
 | [`ps2`](../drivers/input/ps2) | Driver for old keyboards and most built-in ones | Keyboard ports |
+| [`driver`](../services/driver) | Runs a [driver that is a program](../drivers/README.md#a-driver-as-a-program), one cell for each. Today that is only `ps2`, and only if its own file is missing on the stick | Those of the driver |
 | [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks and disks | USB controllers, device memory |
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It only reads | NVMe controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |

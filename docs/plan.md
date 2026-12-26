@@ -442,10 +442,11 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 
 1. A first ability with a contract and its own cell, to try out the central idea. It describes itself like the [actions](adr/0013-one-list-of-actions.md) that the model can already ask for.
 2. Reports from real PCs for the driver of [Intel network cards](../drivers/net/e1000e/driver.toml), then drivers for more devices, chosen by the [lists of hardware](usb-stick.md#see-your-hardware) that people send.
-3. [Drivers from the internet](adr/0017-drivers-from-the-internet.md), so that a new one does not mean writing the stick again. Encrypted connections to GitHub work, the signed lists are next.
-4. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
-5. Views: more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, a cell for each view [in parts](adr/0026-views-in-parts.md), and more abilities for them than the time.
-6. Hardware reports for version 0.2 from more PCs.
+3. [Drivers that EvolOS builds itself](adr/0027-drivers-built-on-evolos.md). A [driver can be a program](../drivers/README.md#a-driver-as-a-program), and the one for PS/2 works in QEMU. The workshop is next, where a model writes such a program and a person tries it.
+4. [Drivers from the internet](adr/0017-drivers-from-the-internet.md), so that a new one does not mean writing the stick again. Encrypted connections to GitHub work, the signed lists are next.
+5. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
+6. Views: more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, a cell for each view [in parts](adr/0026-views-in-parts.md), and more abilities for them than the time.
+7. Hardware reports for version 0.2 from more PCs.
 
 ## 11. Repository structure
 

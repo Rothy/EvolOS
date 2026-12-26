@@ -6,7 +6,8 @@ use evolos_device::{
     Function, Functions, Kind, MAX_NAME, PublicKey, Reply, Request, Right, Rights,
 };
 use evolos_protocol::{
-    DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, FIRST_RIGHTS, FunctionInfo, MAX_SAID, Said,
+    DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, FIRST_RIGHTS, FunctionInfo, MAX_SAID,
+    MAX_TAGS, Offers, Said, Tag, add_tag,
 };
 
 /// Addresses that worked, the last one first.
@@ -55,6 +56,7 @@ pub struct Device {
     pub key: PublicKey,
     pub name: String,
     pub rights: Rights,
+    tags: Vec<Tag>,
     addresses: Vec<SocketAddr>,
     /// The functions that a person accepted.
     known: Vec<Known>,
@@ -91,6 +93,7 @@ impl Device {
             key,
             name,
             rights: FIRST_RIGHTS,
+            tags: Vec::new(),
             addresses: Vec::new(),
             known: Vec::new(),
             changed: None,
@@ -125,6 +128,21 @@ impl Device {
         self.addresses.truncate(MOST_ADDRESSES);
     }
 
+    /// Takes all of these tags or none.
+    pub fn tag(&mut self, tags: Vec<Tag>) -> Outcome {
+        let is_fine = tags.len() <= MAX_TAGS && tags.iter().all(Tag::is_valid);
+        if is_fine {
+            self.tags.clear();
+            for tag in tags {
+                add_tag(&mut self.tags, tag);
+            }
+        }
+        Outcome {
+            is_changed: is_fine,
+            ..Outcome::default()
+        }
+    }
+
     /// Everything the view shows of it.
     pub fn show(&self) -> Vec<DevicesEvent> {
         let device = self.key;
@@ -132,7 +150,9 @@ impl Device {
             key: device,
             // Only these can be paired so far.
             kind: DeviceKind::Embedded,
+            offers: Offers { functions: true },
             name: self.name.clone(),
+            tags: self.tags.clone(),
             rights: self.rights,
             is_connected: self.is_connected,
             address: self.addresses.first().copied(),

@@ -10,11 +10,51 @@ EvolOS should manage other devices: know which ones belong to it, show them, and
 Two things shape it:
 
 - **There can be hundreds of devices.** Finding one is the main task, not controlling a home. Rules, rooms and scenes are not part of it.
-- **A device can be small or a computer.** Today, only devices with [EvolOS Embedded](0025-evolos-embedded.md) can be paired. The messages and the view also know the type EvolOS, so that other computers fit in later. How they are paired and what can be done there needs a decision of its own.
+- **Every EvolOS can be managed, small or large.** A microcontroller and a computer are in the same list, with the same page, rights and rules. The type is only something to filter by.
 
-The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs), the view in [`views/devices`](../../views/devices/src/lib.rs). Both are tested on a PC. Nothing starts them yet, so EvolOS reaches no device. The device already answers its owners over the network.
+The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs), the view in [`views/devices`](../../views/devices/src/lib.rs). Both are tested on a PC. Nothing starts them yet, so EvolOS reaches no device. A device with EvolOS Embedded already answers its owners over the network. A computer with EvolOS cannot be paired yet and accepts no connections.
 
 ## Decision
+
+### One kind of device that says what it offers
+
+No part of the management asks whether something is a microcontroller or a computer. Each device says what it offers, and its page has a part for each:
+
+| Offer | EvolOS Embedded | EvolOS | State |
+|---|---|---|---|
+| Functions to read and switch | Yes | Later, if it has any | In the service and the view |
+| Screen | Only with a display | Yes | Decided here, not built |
+| Programs and setup | Description, [updates](0028-updates-for-devices.md) | Views and abilities in a cell | Decided here, not built |
+| Secrets | A few, one by one | Yes | Decided here, not built |
+
+**A stream whenever possible.** The page of a device with a screen opens with its stream. A device without one sends its states live instead. The stream is for people. A model uses the [actions](0013-one-list-of-actions.md) of the device and never the stream, because there it could answer the questions that are meant for a person.
+
+While somebody watches, the screen of the other device says so and offers to stop. This is the [idea from the plan](../plan.md#later-proposals-not-approved).
+
+**Programming from far away** changes data and signed programs, never the kernel. On EvolOS, a view or an ability runs in a cell with only the rights that its task needs. Code that nobody reviewed never gets the rights of the kernel.
+
+### Tags and folders
+
+- A tag is one word such as `important`, or has a group: `Place: Berlin`. A device has at most eight, and one of each group.
+- **Folders are made of groups.** A person chooses up to three, for example Place, Room and Type. No folder is saved and no device is moved: other groups give other folders at once. A device without a tag of the group stays beside the folders.
+- Whoever searches or filters by state sees all devices below the open folder at once.
+- All devices in the list can get a tag together, otherwise nobody would do it for hundreds.
+- **A tag never gives a right.** Otherwise a device in the wrong folder could be used by the wrong person. Rights for a whole folder are set by a person, who sees and confirms the devices. A device that gets the tag later does not get these rights.
+
+### Secrets
+
+The keys of EvolOS lie in `EVOLOS/keys.kdbx`, which only its cell `keys` opens ([decision in `main`](https://github.com/Rothy/EvolOS/blob/main/docs/adr/0025-models-in-the-cloud-and-keys.md)). This file stays the source, but it is not what devices get:
+
+- Whoever can open it has all secrets. A device gets only the ones that a person chose for it.
+- An ESP32-C3 has 400 KB of memory. KeePassXC normally needs 64 MB to open such a file.
+
+So one EvolOS hands them out:
+
+- **Best is not to hand out at all.** The device asks through the EvolOS that has the secret. This can be ended at any time.
+- **Otherwise one secret for one device.** The cell `keys` encrypts it for the key of this device. The chat, the cell `devices` and the network see only encrypted bytes. The cell `devices` says who the device is, so `keys` shows its name and key in the question to the person.
+- Only a person hands out a secret, never a model and never a tag.
+- The list says which device got which secret. **Taking back does not delete it for sure.** The view says that it has to be replaced at its provider.
+- A computer with EvolOS keeps it only in memory and gets it again after a start, so the stick still holds no key except in `keys.kdbx`. A microcontroller has to keep its Wi-Fi password in its memory, where whoever holds the device can read it. So it should get only secrets that are worth no more than itself.
 
 ### A cell of its own
 
@@ -64,7 +104,23 @@ The service asks for the functions after each connection and again right before 
 
 What a device sends is data. Texts have a fixed length and only the characters that names may have. The model gets the names of functions and measured states, no other text of the device.
 
-### Three rights for each device
+### Rights
+
+Three rights exist today. They were made for microcontrollers and are too coarse for a computer: who may see that it runs should not see its screen. They become five:
+
+| Right | Allows | Today |
+|---|---|---|
+| See the state | Values, version, network | Observe |
+| See the screen | The stream, without input | None |
+| Operate | Switching, mouse and keyboard | Control |
+| Program | Setup, programs, updates | Develop |
+| Receive secrets | Only the ones a person chose for this device | None |
+
+**Operating a computer is almost everything**, because whoever clicks there can also agree to questions. The switch in the view says so.
+
+The new form changes `Rights` in `sdk/device` and the owners that devices have saved. A new firmware has to read the old form, and may write the new one only after its trial, or the old firmware could not read it after going back. Whoever has an old right gets only the new right beside it in the table.
+
+Until then, these three apply:
 
 | Right | Allows |
 |---|---|
@@ -116,25 +172,27 @@ So the small model decides only between a few finished choices, and without a de
 
 ```text
   Devices
-  [ Search by name, type or version                                   ]
+  [ Search by name, tag, type or version                              ]
   [ All 312 | Needs you 1 | Connected 287 | Not reached 25 ]   [ Every type | EvolOS | Embedded ]
+  Folders: Place, Room     Filter by tag     Tag these 312
 
-    Name               Type        Version    State
-  o Balcony            Embedded    0.2.0      Has other functions now
-  o Gate sensor 1      Embedded    0.2.0      Connected
-  o Office PC 13       EvolOS      0.2.0      Last seen 43 minutes ago
+    Name           Tags         Type        Version    State
+  > Berlin                                             104 devices
+  > Hamburg                                            104 devices
+  o Balcony                     Embedded    0.2.0      Has other functions now
+  o Office PC 13   spare        EvolOS      0.2.0      Last seen 43 minutes ago
 ```
 
-- Search and filters work together, and each filter shows how many devices it would leave. The search also finds functions and what a person said about them.
+- Search and filters work together, and each filter shows how many devices it would leave. The search also finds tags, functions and what a person said about them.
 - What needs a person comes first, then the names in order, with "Sensor 2" before "Sensor 10".
 - Whoever begins to write in the list searches. Enter opens the first device. Going back leads to the same place in the list.
-- The page shows the state, type, version, last contact and address, then the rights. For a device with EvolOS Embedded, it also shows what is connected, with a button for each output.
+- The page shows the state, type, version, last contact and address, its tags and the rights, then a part for each offer. For functions, this is what is connected, with a button for each output.
 
 Removing asks first. It deletes the key of the device here, and the text explains that the device itself forgets its owner only over the cable.
 
 ### Saving
 
-The [settings](0015-save-on-the-stick.md) hold 16 KB, too little for hundreds of devices. So the storage keeps the list in a file of its own on the stick. Only `devices` can read and write it, and the chat never receives it. The list has at most 500 devices. A test fills it completely, with the longest names and statements.
+The [settings](0015-save-on-the-stick.md) hold 16 KB, too little for hundreds of devices. So the storage keeps the list in a file of its own on the stick. Only `devices` can read and write it, and the chat never receives it. The list has at most 500 devices, with their tags and the groups for the folders. A test fills it completely, with the longest names and statements.
 
 A channel holds only a few messages at once. The service therefore sends a long list piece by piece, as fast as the receiver takes it, in both directions.
 
@@ -163,15 +221,23 @@ Orders and questions about devices, in English and German, are tried with a larg
 
 Each is a pull request of its own.
 
-1. Messages, list and rights in the service, tested on the PC with a connection in memory. Needs nothing from the firmware.
-2. Actions, view, saving and the topic in the [handbook](../../sdk/handbook/README.md), still without a real connection and hidden from users.
-3. Noise, the channel to the network and the fake device in QEMU. It uses [`sdk/secure`](../../sdk/secure/src/lib.rs), as the device does.
-4. A person tries it with a real ESP32-C3. Only then does EvolOS offer it.
+1. Messages, list, rights, tags, folders and the view, tested on the PC with a connection in memory.
+2. Actions, saving and the topic in the [handbook](../../sdk/handbook/README.md), still without a real connection and hidden from users.
+3. Noise, the channel to the network and the fake device in QEMU. It uses [`sdk/secure`](../../sdk/secure/src/lib.rs), as the device does. A person tries it with a real ESP32-C3. Only then does EvolOS offer it.
+4. Pairing two computers with a code on the screen, and a network service that accepts connections. This extends [ADR 0026](0026-pairing.md). The five rights come before it.
+5. The stream.
+6. Handing out secrets.
+7. Programming from far away.
+
+Steps 4 to 7 each need a decision of their own for the details.
 
 Until EvolOS can speak USB serial, the keys travel by hand, as [ADR 0026](0026-pairing.md) describes.
 
 ## Alternatives
 
+- **Two managements, one for computers and one for microcontrollers.** Everything about lists, keys and rights would exist twice, and whoever has both would have to look in two places.
+- **Folders that a person makes and fills.** Known from files, but a device could be only in one order, and hundreds would have to be moved for another one.
+- **Giving every device `keys.kdbx` and its passphrase.** Simple, but one lost device would give away all secrets.
 - **Inside the chat.** Fewer messages, but then the cell that draws everything and reads the text of models also holds the key.
 - **Inside the network service.** It would have to know keys, rights and devices. Today it does not look at what it carries.
 - **Rights only in EvolOS.** Whoever takes over EvolOS, or a second owner, would have no limit.
@@ -184,10 +250,12 @@ Until EvolOS can speak USB serial, the keys travel by hand, as [ADR 0026](0026-p
 - With only the small model, managing devices is less comfortable in the chat. The view can do everything.
 - `Call` can be copied freely today and holds no text. The name of a function needs a form with a fixed length.
 - [ADR 0015](0015-save-on-the-stick.md) forbids keys in the settings until there is a safe place. The private key of EvolOS is the first exception, only for the prototype. Whoever has the stick can read it and use every paired device within the rights that EvolOS has there.
+- Whoever takes over an EvolOS that manages others reaches all of them within its rights. So the managing one has to be the best protected.
 - PCs without secure random numbers cannot use devices.
 
 ## Open
 
 - **The private key of EvolOS lies on the stick without encryption.** Accepted for the prototype on 2026-12-26. It has to end with [issue 5](https://github.com/Rothy/EvolOS/issues/5). Until then, Setup and the handbook have to say so, and a lost stick means pairing every device again.
 - How a device is found again when no known address works, see [ADR 0026](0026-pairing.md).
+- How the stream is encoded, and how it gets through a company network. The plan names a server in between.
 - Rules that the device runs by itself. They belong to a later decision.

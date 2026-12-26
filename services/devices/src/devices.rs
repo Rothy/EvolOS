@@ -152,6 +152,7 @@ impl Devices {
                     shown()
                 })
             }
+            DevicesRequest::Tag { device, tags } => self.with(device, |device| device.tag(tags)),
             DevicesRequest::Say {
                 device,
                 function,

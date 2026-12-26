@@ -14,7 +14,8 @@ use evolos_elements::{
     paint::{Picture, Rect},
 };
 use evolos_protocol::{
-    DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Said,
+    DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest, FunctionInfo, Harm,
+    Offers, Said, read_tags,
 };
 
 const NOW: Duration = Duration::from_secs(4000);
@@ -75,6 +76,8 @@ fn info(
         key: PublicKey([key; 32]),
         kind: DeviceKind::Embedded,
         name: name.into(),
+        offers: Offers { functions: true },
+        tags: Vec::new(),
         rights,
         is_connected,
         address: contact.map(|_| SocketAddr::from(([192, 0, 2, key], 48630))),
@@ -172,6 +175,9 @@ fn fill(view: &mut Devices, count: u16) {
         key[..2].copy_from_slice(&index.to_le_bytes());
         let place = PLACES[usize::from(index) % PLACES.len()];
         let what = if is_computer { "PC" } else { "sensor" };
+        let site = ["Berlin", "Hamburg", "Cologne"][usize::from(index / 8) % 3];
+        let more = if index % 9 == 0 { ", important" } else { "" };
+        let tags = format!("Place: {site}, Room: {place}{more}");
         let is_connected = index % 13 != 5;
         let ago = if is_connected {
             3
@@ -185,6 +191,10 @@ fn fill(view: &mut Devices, count: u16) {
             } else {
                 DeviceKind::Embedded
             },
+            offers: Offers {
+                functions: !is_computer,
+            },
+            tags: read_tags(&tags).expect("tags"),
             chip: if is_computer { "" } else { "ESP32-C3" }.into(),
             firmware: if index % 7 == 2 { "0.1.0" } else { "0.2.0" }.into(),
             ..info(
@@ -214,6 +224,22 @@ fn main() {
     }
     view.act(Action::Kind(Some(DeviceKind::Computer)));
     save(&mut view, &folder, "4-filtered", usual);
+    let mut sorted = home();
+    fill(&mut sorted, 309);
+    sorted.show_folders(&["Place", "Room"]);
+    save(&mut sorted, &folder, "10-folders", usual);
+    sorted.open_folder("Berlin");
+    save(&mut sorted, &folder, "11-in-a-folder", usual);
+    sorted.open_folder("Office");
+    save(&mut sorted, &folder, "12-in-a-room", usual);
+    sorted.act(Action::AskFolders);
+    save(&mut sorted, &folder, "13-choose-folders", usual);
+    sorted.act(Action::Cancel);
+    sorted.act(Action::AskTags);
+    save(&mut sorted, &folder, "14-choose-tags", usual);
+    sorted.act(Action::Cancel);
+    sorted.act(Action::AskMore);
+    save(&mut sorted, &folder, "15-tag-many", usual);
     view.act(Action::Open(PublicKey([1; 32])));
     save(&mut view, &folder, "5-embedded", (1366, 1100));
     view.act(Action::Details(0));

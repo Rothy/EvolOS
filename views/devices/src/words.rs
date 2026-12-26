@@ -108,3 +108,20 @@ pub(crate) fn version(info: &DeviceInfo) -> &str {
         version => version,
     }
 }
+
+/// Sorts "Sensor 2" before "Sensor 10": each number begins with its length.
+pub(crate) fn in_order(name: &str) -> String {
+    let name = name.to_lowercase();
+    let mut key = String::new();
+    let mut rest = name.as_str();
+    while let Some(start) = rest.find(|letter: char| letter.is_ascii_digit()) {
+        key.push_str(&rest[..start]);
+        rest = rest[start..].trim_start_matches('0');
+        let end = rest.find(|letter: char| !letter.is_ascii_digit());
+        let (number, after) = rest.split_at(end.unwrap_or(rest.len()));
+        key.push(char::from(b'0' + number.len().min(9) as u8));
+        key.push_str(number);
+        rest = after;
+    }
+    key + rest
+}

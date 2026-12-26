@@ -1,6 +1,6 @@
 //! What the view knows and what a person does in it, without drawing it.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_actions::Layout;
 use evolos_device::{Function, Kind, PublicKey, Right};
@@ -11,15 +11,21 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{
-    DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Key, MAX_SAID, Said,
-    keys,
+    DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Key, MAX_SAID,
+    MAX_TAG, MAX_TAGS, Said, Tag, add_tag, keys, read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
-use crate::{explain, words::kind_name};
+use crate::{
+    explain,
+    folders::{Label, Word, Words},
+    words::{in_order, kind_name},
+};
 
 /// Letters in the search.
 const MAX_SEARCH: usize = 40;
+/// Letters in all tags of a device, as a person writes them.
+const MAX_TAGS_TEXT: usize = MAX_TAGS * 2 * (MAX_TAG + 2);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -27,6 +33,8 @@ pub enum Field {
     Search,
     /// What is connected to the open function.
     About,
+    /// Of the open device, or for all in the list.
+    Tags,
 }
 
 /// Which devices the list shows.
@@ -51,6 +59,23 @@ pub enum Action {
     Show(Show),
     /// Only this kind, or every kind.
     Kind(Option<DeviceKind>),
+    /// Opens a folder in the open one.
+    Folder(Word),
+    /// Goes up until only so many folders are open.
+    Up(usize),
+    /// Opens the choice of groups that make the folders.
+    AskFolders,
+    /// Uses a group for the next level of folders, or not any more.
+    Level(Word),
+    /// Opens the choice of tags to filter by.
+    AskTags,
+    /// Only devices with this tag, or not any more.
+    Tag(Label),
+    /// Asks which tags all devices in the list should get.
+    AskMore,
+    /// Changes the tags of the open device.
+    EditTags,
+    SaveTags,
     Switch(usize, bool),
     /// Opens what a person can say about a function, or closes it.
     Details(usize),
@@ -70,6 +95,10 @@ pub enum Action {
 /// Asked on a card above everything else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Question {
+    Folders,
+    Tags,
+    /// Tags for all devices in the list.
+    MoreTags,
     Switch(usize, bool),
     Remove,
 }
@@ -81,6 +110,7 @@ pub(crate) struct Device {
     pub changed: Option<Vec<Function>>,
     /// Why the last wish did not work.
     pub problem: Option<String>,
+    pub labels: Vec<Label>,
 }
 
 pub struct Devices {
@@ -90,6 +120,17 @@ pub struct Devices {
     pub(crate) search: Editor,
     pub(crate) shows: Show,
     pub(crate) kind: Option<DeviceKind>,
+    pub(crate) words: Words,
+    /// Only devices with these.
+    pub(crate) wanted: Vec<Label>,
+    /// The groups that make the folders, from the outside to the inside.
+    pub(crate) levels: Vec<Word>,
+    /// The open folder, with one value for each level.
+    pub(crate) path: Vec<Word>,
+    pub(crate) tags: Editor,
+    pub(crate) edits_tags: bool,
+    /// What is wrong with the written tags.
+    pub(crate) tags_problem: String,
     /// The function with its details.
     pub(crate) details: Option<usize>,
     pub(crate) about: Editor,
@@ -120,6 +161,13 @@ impl Default for Devices {
             search: Editor::new(MAX_SEARCH),
             shows: Show::All,
             kind: None,
+            words: Words::default(),
+            wanted: Vec::new(),
+            levels: Vec::new(),
+            path: Vec::new(),
+            tags: Editor::new(MAX_TAGS_TEXT),
+            edits_tags: false,
+            tags_problem: String::new(),
             details: None,
             about: Editor::new(MAX_SAID),
             question: None,
@@ -153,6 +201,7 @@ impl Devices {
     pub fn lost(&mut self) {
         self.all.clear();
         self.waiting.clear();
+        self.edits_tags = false;
         self.question = None;
         self.details = None;
     }
@@ -196,6 +245,7 @@ impl Devices {
     fn show(&mut self, info: DeviceInfo) {
         let key = info.key;
         let device = Device {
+            labels: self.words.labels(&info),
             info,
             functions: Vec::new(),
             changed: None,
@@ -234,6 +284,7 @@ impl Devices {
         self.selected = key;
         self.details = None;
         self.question = None;
+        self.edits_tags = false;
         self.scroll = Scroll::default();
     }
 }
@@ -259,7 +310,8 @@ impl Devices {
         let words: Vec<String> = text.split_whitespace().map(String::from).collect();
         let of_kind = move |device: &&Device| {
             let is_kind = self.kind.is_none_or(|kind| kind == device.info.kind);
-            is_kind && words.iter().all(|word| device.has(word))
+            let is_here = self.is_inside(device) && self.is_wanted(device);
+            is_kind && is_here && words.iter().all(|word| device.has(word))
         };
         self.all.iter().filter(of_kind)
     }
@@ -283,10 +335,15 @@ impl Device {
             let name = one.function.name.as_str();
             [name, one.said.about.as_str()]
         });
+        let tags = info
+            .tags
+            .iter()
+            .flat_map(|tag| [tag.group.as_deref(), Some(&tag.value)]);
         let mut all = own
             .into_iter()
             .chain([kind_name(info.kind)])
-            .chain(functions);
+            .chain(functions)
+            .chain(tags.flatten());
         all.any(|text| text.to_lowercase().contains(word))
     }
 }
@@ -322,6 +379,45 @@ impl Devices {
                 self.focus = Some(action);
                 return;
             }
+            Action::Folder(value) => {
+                if self.path.len() < self.levels.len() {
+                    self.path.push(value);
+                    self.list = Scroll::default();
+                }
+                return;
+            }
+            Action::Up(count) => {
+                let from = self.path.get(count).copied().map(Action::Folder);
+                self.path.truncate(count);
+                self.list = Scroll::default();
+                self.focus = from;
+                return;
+            }
+            Action::AskFolders => return self.ask(Question::Folders),
+            Action::AskTags => return self.ask(Question::Tags),
+            Action::AskMore => {
+                self.write_tags("");
+                self.ask(Question::MoreTags);
+                self.focus = Some(Action::Write(Field::Tags));
+                return;
+            }
+            Action::Level(group) => {
+                self.toggle_level(group);
+                self.list = Scroll::default();
+                return;
+            }
+            Action::Tag(label) => {
+                self.toggle_tag(label);
+                self.list = Scroll::default();
+                return;
+            }
+            Action::Agree if self.question == Some(Question::MoreTags) => return self.add_tags(),
+            Action::Cancel => {
+                self.question = None;
+                self.edits_tags = false;
+                self.focus = None;
+                return;
+            }
             _ => {}
         }
         let Some(device) = self.current() else {
@@ -334,7 +430,29 @@ impl Devices {
             | Action::Back
             | Action::Show(_)
             | Action::Kind(_)
-            | Action::Write(_) => {}
+            | Action::Write(_)
+            | Action::Folder(_)
+            | Action::Up(_)
+            | Action::AskFolders
+            | Action::Level(_)
+            | Action::AskTags
+            | Action::Tag(_)
+            | Action::AskMore
+            | Action::Cancel => {}
+            Action::EditTags => {
+                let text = tags_text(&device.info.tags);
+                self.write_tags(&text);
+                self.edits_tags = true;
+                self.focus = Some(Action::Write(Field::Tags));
+            }
+            Action::SaveTags => {
+                if let Some(tags) = self.read_tags()
+                    && self.edits_tags
+                {
+                    self.edits_tags = false;
+                    self.effects.push(DevicesRequest::Tag { device: key, tags });
+                }
+            }
             Action::Switch(place, on) => {
                 let harm = device.functions.get(place).map(|one| one.said.harm);
                 match harm {
@@ -383,14 +501,49 @@ impl Devices {
                     Some(Question::Remove) => {
                         self.effects.push(DevicesRequest::Remove { device: key });
                     }
-                    None => {}
+                    _ => {}
                 }
             }
-            Action::Cancel => {
-                self.question = None;
-                self.focus = None;
+        }
+    }
+
+    fn write_tags(&mut self, text: &str) {
+        self.tags.set(text);
+        self.tags_problem.clear();
+    }
+
+    fn read_tags(&mut self) -> Option<Vec<Tag>> {
+        let problem = match read_tags(&self.tags.text()) {
+            Ok(tags) if tags.len() <= MAX_TAGS => return Some(tags),
+            Ok(_) => format!("A device can have {MAX_TAGS} tags."),
+            Err(part) => format!("\"{part}\" cannot be a tag. Write it like Lab or Place: Berlin."),
+        };
+        self.tags_problem = problem;
+        None
+    }
+
+    /// Gives the written tags to all devices in the list, or to none.
+    fn add_tags(&mut self) {
+        let Some(more) = self.read_tags() else {
+            return;
+        };
+        let mut wishes = Vec::new();
+        for device in self.found() {
+            let mut tags = device.info.tags.clone();
+            more.iter().for_each(|tag| add_tag(&mut tags, tag.clone()));
+            if tags.len() > MAX_TAGS {
+                let name = &device.info.name;
+                self.tags_problem = format!("{name} would have more than {MAX_TAGS} tags.");
+                return;
+            }
+            if tags != device.info.tags {
+                let device = device.info.key;
+                wishes.push(DevicesRequest::Tag { device, tags });
             }
         }
+        self.effects.extend(wishes);
+        self.question = None;
+        self.focus = None;
     }
 
     fn ask(&mut self, question: Question) {
@@ -480,7 +633,11 @@ impl Devices {
         let writes = field.is_some();
         match key.usage {
             keys::ESCAPE if self.question.is_some() => return Some(Action::Cancel),
+            keys::ESCAPE if self.edits_tags => return Some(Action::Cancel),
             keys::ESCAPE if self.selected.is_some() => return Some(Action::Back),
+            keys::ESCAPE if !self.path.is_empty() => {
+                return Some(Action::Up(self.path.len() - 1));
+            }
             keys::ESCAPE => return Some(Action::Close),
             keys::TAB => self.move_focus(!key.shift),
             keys::PAGE_UP | keys::PAGE_DOWN => {
@@ -490,15 +647,19 @@ impl Devices {
             keys::ENTER | keys::KEYPAD_ENTER if writes => {
                 return match field? {
                     Field::Search => {
-                        let first = self.found().first().map(|device| device.info.key);
-                        first.map(Action::Open)
+                        let (folders, devices) = self.listed();
+                        let device = devices.first().map(|device| Action::Open(device.info.key));
+                        let folder = folders.first();
+                        folder.map(|folder| Action::Folder(folder.value)).or(device)
                     }
+                    Field::Tags if self.question.is_some() => Some(Action::Agree),
+                    Field::Tags => Some(Action::SaveTags),
                     Field::About => Some(Action::Save),
                 };
             }
             keys::LEFT | keys::RIGHT if !writes => self.move_focus(key.usage == keys::RIGHT),
             keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE if !writes => return self.focus,
-            _ if self.question.is_none() => {
+            _ if self.question.is_none() || writes => {
                 if let Some(edit) = keyboard::edit(layout, key) {
                     self.edit(fonts, field, edit);
                 }
@@ -512,6 +673,7 @@ impl Devices {
         match field {
             Field::Search => &mut self.search,
             Field::About => &mut self.about,
+            Field::Tags => &mut self.tags,
         }
     }
 
@@ -526,7 +688,8 @@ impl Devices {
 
     /// Whoever just begins to write in the list means the search.
     fn edit(&mut self, fonts: &mut Fonts, field: Option<Field>, edit: Edit) {
-        let begins = self.selected.is_none() && matches!(edit, Edit::Insert(_));
+        let begins =
+            self.selected.is_none() && matches!(edit, Edit::Insert(_)) && self.question.is_none();
         let Some(field) = field.or(begins.then_some(Field::Search)) else {
             return;
         };
@@ -545,23 +708,6 @@ impl Devices {
             self.dialog.show(&stop);
         }
     }
-}
-
-/// Sorts "Sensor 2" before "Sensor 10": each number begins with its length.
-fn in_order(name: &str) -> String {
-    let name = name.to_lowercase();
-    let mut key = String::new();
-    let mut rest = name.as_str();
-    while let Some(start) = rest.find(|letter: char| letter.is_ascii_digit()) {
-        key.push_str(&rest[..start]);
-        rest = rest[start..].trim_start_matches('0');
-        let end = rest.find(|letter: char| !letter.is_ascii_digit());
-        let (number, after) = rest.split_at(end.unwrap_or(rest.len()));
-        key.push(char::from(b'0' + number.len().min(9) as u8));
-        key.push_str(number);
-        rest = after;
-    }
-    key + rest
 }
 
 pub(crate) fn is_output(function: &Function) -> bool {

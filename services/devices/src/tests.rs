@@ -10,7 +10,7 @@ use evolos_device::{
 use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, Rule, SLOTS};
 use evolos_protocol::{
     DeviceInfo, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS, Harm, MAX_DEVICES,
-    MAX_SAID, Said,
+    MAX_SAID, MAX_TAGS, Said, Tag, read_tags, tags_text,
 };
 
 use crate::{Devices, Input, NotAdded, Output};
@@ -634,6 +634,31 @@ fn the_list_has_limits() {
         let result = devices.add(PublicKey([1; 32]), name, &[]);
         assert_eq!(result, Err(NotAdded::Name), "{name}");
     }
+}
+
+#[test]
+fn tags_sort_and_give_no_rights() {
+    let mut home = Home::new();
+    home.connect();
+    let rights = home.shown().0.rights;
+    let mut tag = |tags: Vec<Tag>| {
+        home.chat(DevicesRequest::Tag { device: KEY, tags });
+        let info = home.shown().0;
+        assert_eq!(info.rights, rights);
+        tags_text(&info.tags)
+    };
+    let own = read_tags("Place: Berlin, control").unwrap();
+    assert_eq!(tag(own.clone()), "Place: Berlin, control");
+    let twice = [own.clone(), read_tags("place: Bonn").unwrap()].concat();
+    assert_eq!(tag(twice), "place: Bonn, control");
+    let not_valid = Tag {
+        group: None,
+        value: "a, b".into(),
+    };
+    assert_eq!(tag(vec![not_valid]), "place: Bonn, control");
+    let many = (0..=MAX_TAGS).map(|index| Tag::read(&format!("t{index}")).unwrap());
+    assert_eq!(tag(many.collect()), "place: Bonn, control");
+    assert_eq!(tag(Vec::new()), "");
 }
 
 #[test]

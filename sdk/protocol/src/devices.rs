@@ -10,6 +10,8 @@ use core::{net::SocketAddr, time::Duration};
 use evolos_device::{Caution, Function, PublicKey, Refusal, Right, Rights};
 use serde::{Deserialize, Serialize};
 
+use crate::Tag;
+
 /// Many homes and offices have hundreds.
 pub const MAX_DEVICES: usize = 500;
 
@@ -19,6 +21,14 @@ pub enum DeviceKind {
     Embedded,
     /// A computer with EvolOS. None can be paired yet.
     Computer,
+}
+
+/// What a device can be used for. The view shows a part for each, so it does not
+/// have to know the kinds. A screen, programs and secrets will follow.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Offers {
+    /// Named things that can be read or switched.
+    pub functions: bool,
 }
 
 /// Characters in what a person says about a function.
@@ -72,6 +82,11 @@ pub enum DevicesRequest {
         id: u32,
         device: PublicKey,
         functions: Vec<Function>,
+    },
+    /// Replaces all tags. They only sort and give no rights.
+    Tag {
+        device: PublicKey,
+        tags: Vec<Tag>,
     },
     /// Only a person may cause this and everything below, never a model.
     Allow {
@@ -134,7 +149,9 @@ pub enum DevicesEvent {
 pub struct DeviceInfo {
     pub key: PublicKey,
     pub kind: DeviceKind,
+    pub offers: Offers,
     pub name: String,
+    pub tags: Vec<Tag>,
     pub rights: Rights,
     pub is_connected: bool,
     /// Where it was reached last.

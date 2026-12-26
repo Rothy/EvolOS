@@ -20,6 +20,7 @@ mod model_files;
 mod models;
 mod settings;
 mod sharing;
+mod tags;
 mod time;
 
 use alloc::{string::String, vec::Vec};
@@ -29,7 +30,7 @@ use serde::{Deserialize, Serialize};
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, MANY_BLOCKS};
 pub use devices::{
     DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS,
-    FunctionInfo, Harm, MAX_DEVICES, MAX_SAID, Said,
+    FunctionInfo, Harm, MAX_DEVICES, MAX_SAID, Offers, Said,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
@@ -53,6 +54,7 @@ pub use sharing::{
     MAX_POST, MAX_SHARING, PostEvent, PostPlace, PostRequest, SIGN_IN_ADDRESS, SharingEvent,
     SharingProblem, SharingRequest, SignIn,
 };
+pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
 };
@@ -761,6 +763,25 @@ mod tests {
             functions,
         };
         assert!(link::encode(&changed).len() <= MAX_MESSAGE);
+        let tag = Tag {
+            group: Some("x".repeat(MAX_TAG)),
+            value: "x".repeat(MAX_TAG),
+        };
+        let device = DevicesEvent::Device(DeviceInfo {
+            key: evolos_device::PublicKey([u8::MAX; 32]),
+            kind: DeviceKind::Computer,
+            offers: Offers { functions: true },
+            name: "x".repeat(evolos_device::MAX_NAME),
+            tags: vec![tag; MAX_TAGS],
+            rights: evolos_device::Rights::ALL,
+            is_connected: true,
+            address: Some("[ff::ff]:65535".parse().unwrap()),
+            last_contact: Some(core::time::Duration::MAX),
+            chip: "x".repeat(evolos_device::MAX_NAME),
+            firmware: "x".repeat(evolos_device::MAX_NAME),
+            functions: u8::MAX,
+        });
+        assert!(link::encode(&device).len() <= MAX_MESSAGE);
         let disk = ToManager::Disk {
             number: u32::MAX,
             name: "€".repeat(MAX_DEVICE_NAME),

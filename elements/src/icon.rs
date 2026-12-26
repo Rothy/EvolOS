@@ -26,6 +26,8 @@ pub enum Icon {
     Chip,
     Network,
     Edit,
+    Folder,
+    Tag,
 }
 
 /// Every icon is described in a square of this size.
@@ -51,7 +53,7 @@ enum Stroke {
 use Stroke::{Arc, Dot, Line, Ring, WideLine, WideRing};
 
 impl Icon {
-    pub const ALL: [Icon; 21] = [
+    pub const ALL: [Icon; 23] = [
         Icon::Gear,
         Icon::Power,
         Icon::Close,
@@ -73,6 +75,8 @@ impl Icon {
         Icon::Chip,
         Icon::Network,
         Icon::Edit,
+        Icon::Folder,
+        Icon::Tag,
     ];
 
     fn strokes(self) -> &'static [Stroke] {
@@ -174,6 +178,22 @@ impl Icon {
                 Line([2.5, 17.5, 3.0, 13.5]),
                 Line([3.0, 13.5, 14.0, 2.5]),
                 Line([11.5, 5.0, 15.0, 8.5]),
+            ],
+            Icon::Folder => &[
+                Line([2.0, 4.0, 8.0, 4.0]),
+                Line([8.0, 4.0, 10.0, 6.5]),
+                Line([10.0, 6.5, 18.0, 6.5]),
+                Line([18.0, 6.5, 18.0, 16.0]),
+                Line([18.0, 16.0, 2.0, 16.0]),
+                Line([2.0, 16.0, 2.0, 4.0]),
+            ],
+            Icon::Tag => &[
+                Line([3.0, 3.0, 10.0, 3.0]),
+                Line([10.0, 3.0, 17.5, 10.5]),
+                Line([17.5, 10.5, 10.5, 17.5]),
+                Line([10.5, 17.5, 3.0, 10.0]),
+                Line([3.0, 10.0, 3.0, 3.0]),
+                Dot(7.0, 7.0),
             ],
             Icon::Network => &[
                 Ring([10.0, 4.0, 2.0]),

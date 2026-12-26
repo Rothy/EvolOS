@@ -5,7 +5,7 @@ use evolos_device::{Function, Kind, PublicKey, Right, Rights};
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
     DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS,
-    FunctionInfo, Harm, Key, Said, keys,
+    FunctionInfo, Harm, Key, Offers, Said, keys, read_tags, tags_text,
 };
 
 use crate::{Action, Devices, Field, Show, explain, state::Question};
@@ -36,6 +36,8 @@ fn add(view: &mut Devices, key: PublicKey, rights: Rights, functions: &[Function
     view.event(DevicesEvent::Device(DeviceInfo {
         key,
         kind: DeviceKind::Embedded,
+        offers: Offers { functions: true },
+        tags: Vec::new(),
         name: format!("Device {}", key.0[0]),
         rights,
         is_connected: true,
@@ -233,6 +235,8 @@ fn everything_can_be_reached_on_every_screen() {
             Action::Write(Field::Search),
             Action::Show(Show::NotReached),
             Action::Kind(Some(DeviceKind::Computer)),
+            Action::AskFolders,
+            Action::AskMore,
             Action::Open(KEY),
             Action::Open(OTHER),
         ] {
@@ -245,6 +249,7 @@ fn everything_can_be_reached_on_every_screen() {
             Action::Close,
             Action::Back,
             Action::Switch(0, true),
+            Action::EditTags,
             Action::Write(Field::About),
             Action::Allow(Right::Develop, false),
             Action::Remove,
@@ -259,12 +264,21 @@ fn many(count: u16) -> Devices {
     for index in 0..count {
         let mut key = [0; 32];
         key[..2].copy_from_slice(&index.to_le_bytes());
+        // Nobody writes the same word in the same way every time.
+        let tags = match index % 4 {
+            0 => "Place: Berlin, Room: Lab",
+            1 => "place: berlin, Room: Office 10",
+            2 => "Place: Bonn, spare",
+            _ => "",
+        };
         view.event(DevicesEvent::Device(DeviceInfo {
             key: PublicKey(key),
             kind: match index % 5 {
                 0 => DeviceKind::Computer,
                 _ => DeviceKind::Embedded,
             },
+            offers: Offers::default(),
+            tags: read_tags(tags).unwrap(),
             name: format!("Device {index:03}"),
             rights: FIRST_RIGHTS,
             is_connected: index % 10 != 3,
@@ -368,4 +382,184 @@ fn the_list_keeps_its_place_and_can_be_used_by_keys() {
     assert_eq!(press(&mut view, 0x1F), None);
     let found = view.all[42].info.key;
     assert_eq!(press(&mut view, keys::ENTER), Some(Action::Open(found)));
+}
+
+fn folders(view: &Devices) -> Vec<(&str, usize)> {
+    let folders = view.listed().0.into_iter();
+    folders
+        .map(|folder| (view.words.get(folder.value), folder.count))
+        .collect()
+}
+
+/// Chooses groups for the folders, as a person does in the dialog.
+fn sort_by(view: &mut Devices, groups: &[&str]) {
+    for &name in groups {
+        let mut all = view.groups().into_iter();
+        let group = all.find(|&(group, _)| view.words.get(group) == name);
+        view.act(Action::Level(group.unwrap().0));
+    }
+}
+
+fn open(view: &mut Devices, name: &str) {
+    let mut all = view.listed().0.into_iter();
+    let folder = all.find(|folder| view.words.get(folder.value) == name);
+    let value = folder.unwrap().value;
+    view.act(Action::Folder(value));
+}
+
+#[test]
+fn folders_come_from_tags() {
+    let mut view = many(40);
+    assert_eq!((folders(&view).len(), view.listed().1.len()), (0, 40));
+    sort_by(&mut view, &["Place", "Room", "Type"]);
+    assert_eq!(folders(&view), [("Berlin", 20), ("Bonn", 10)]);
+    assert_eq!(view.listed().1.len(), 10, "those without a place");
+    assert_eq!(view.short_tags(&view.all[0]), "Berlin, Lab");
+    open(&mut view, "Berlin");
+    assert_eq!(view.short_tags(&view.all[0]), "Lab");
+    assert_eq!(folders(&view), [("Lab", 10), ("Office 10", 10)]);
+    open(&mut view, "Lab");
+    assert_eq!(folders(&view), [("Embedded", 8), ("EvolOS", 2)]);
+    open(&mut view, "EvolOS");
+    assert_eq!(names(&view), ["Device 000", "Device 020"]);
+    assert_eq!(folders(&view), []);
+    view.act(Action::Folder(0));
+    assert_eq!(view.path.len(), 3, "there is nothing deeper");
+    // Other groups give other folders at once.
+    sort_by(&mut view, &["Place", "Room"]);
+    assert_eq!(folders(&view), [("Embedded", 32), ("EvolOS", 8)]);
+}
+
+#[test]
+fn there_are_only_three_levels() {
+    let mut view = many(4);
+    let mut first = view.all[0].info.clone();
+    first.tags = read_tags("A: 1, B: 1, C: 1, D: 1").unwrap();
+    view.event(DevicesEvent::Device(first));
+    sort_by(&mut view, &["A", "B", "C", "D"]);
+    let levels = view.levels.iter().map(|&one| view.words.get(one));
+    assert_eq!(levels.collect::<Vec<_>>(), ["A", "B", "C"]);
+}
+
+#[test]
+fn a_search_looks_into_all_folders_below() {
+    let mut view = many(40);
+    sort_by(&mut view, &["Place", "Room"]);
+    open(&mut view, "Berlin");
+    search(&mut view, "00");
+    assert_eq!(folders(&view), []);
+    assert_eq!(names(&view).len(), 6);
+    search(&mut view, "lab 00");
+    assert_eq!(names(&view), ["Device 000", "Device 004", "Device 008"]);
+    search(&mut view, "");
+    let mut fonts = Fonts::new();
+    let escape = Key {
+        usage: keys::ESCAPE,
+        ..Key::default()
+    };
+    assert_eq!(
+        view.key(&mut fonts, escape, Layout::Us),
+        Some(Action::Up(0))
+    );
+}
+
+#[test]
+fn tags_filter_the_list() {
+    let mut view = many(40);
+    let tags = view.tags().into_iter();
+    let tags: Vec<_> = tags
+        .map(|(label, count)| (view.words.text(label), count, label))
+        .collect();
+    let shown: Vec<_> = tags
+        .iter()
+        .map(|(text, count, _)| (&text[..], *count))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Place: Berlin", 20),
+            ("Place: Bonn", 10),
+            ("Room: Lab", 10),
+            ("Room: Office 10", 10),
+            ("spare", 10)
+        ]
+    );
+    let mut count = |place: usize| {
+        view.act(Action::Tag(tags[place].2));
+        names(&view).len()
+    };
+    assert_eq!(count(0), 20);
+    assert_eq!(count(1), 30, "either of two places");
+    assert_eq!(count(2), 10, "and in this room");
+    assert_eq!(count(4), 0, "and spare");
+    assert_eq!(count(2), 10, "spare without the room");
+}
+
+#[test]
+fn tags_are_written_with_commas() {
+    let mut fonts = Fonts::new();
+    let mut view = view(Rights::ALL);
+    view.act(Action::EditTags);
+    assert_eq!(view.focus, Some(Action::Write(Field::Tags)));
+    view.tags.set("Place: Berlin, <b>");
+    view.act(Action::SaveTags);
+    assert!(view.tags_problem.contains("<b>"));
+    assert_eq!(view.take_effects(), []);
+    view.tags.set("Place: Berlin, spare");
+    view.act(Action::SaveTags);
+    let effects = view.take_effects();
+    let [DevicesRequest::Tag { device: KEY, tags }] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(tags_text(tags), "Place: Berlin, spare");
+    // Escape leaves only the field.
+    view.act(Action::EditTags);
+    let escape = Key {
+        usage: keys::ESCAPE,
+        ..Key::default()
+    };
+    let left = view.key(&mut fonts, escape, Layout::Us);
+    assert_eq!(left, Some(Action::Cancel));
+    view.act(Action::Cancel);
+    assert_eq!((view.edits_tags, view.selected), (false, Some(KEY)));
+}
+
+#[test]
+fn all_devices_in_the_list_can_get_a_tag() {
+    let mut view = many(40);
+    search(&mut view, "spare");
+    view.act(Action::AskMore);
+    view.tags.set("Place: Köln");
+    view.act(Action::Agree);
+    let effects = view.take_effects();
+    assert_eq!((effects.len(), view.question), (10, None));
+    let is_right = |effect: &DevicesRequest| matches!(effect, DevicesRequest::Tag { tags, .. } if tags_text(tags) == "Place: Köln, spare");
+    assert!(effects.iter().all(is_right), "{effects:?}");
+    // One device without room stops it for all.
+    view.act(Action::AskMore);
+    view.tags.set("a, b, c, d, e, f, g");
+    view.act(Action::Agree);
+    assert_eq!(view.take_effects(), []);
+    assert_eq!(view.question, Some(Question::MoreTags));
+}
+
+#[test]
+fn the_dialogs_can_be_used_on_every_screen() {
+    for size in [(1920, 1080), SIZE, (320, 200)] {
+        let mut view = many(40);
+        let last = view.tags()[4].0;
+        let group = view.groups()[0].0;
+        for (ask, wanted) in [
+            (Action::AskFolders, Action::Level(group)),
+            (Action::AskTags, Action::Tag(last)),
+            (Action::AskMore, Action::Agree),
+        ] {
+            view.act(ask);
+            let shown = actions(&mut view, size);
+            assert!(shown.contains(&wanted), "{wanted:?} at {size:?}");
+            assert!(shown.contains(&Action::Cancel));
+            assert!(!shown.contains(&Action::Close), "only the dialog");
+            view.act(Action::Cancel);
+        }
+    }
 }

@@ -21,7 +21,7 @@ let items = screen.view(&mut fonts, area);
 
 ## Views in parts
 
-- `Live::trial` uses a view once before anybody sees it: it presses, drags, types and waits for answers. It also names symbols that no font has. Its problems name the part and the line, so that the model can correct them.
+- `Live::trial` uses a view once before anybody sees it: it presses, drags, types and waits for answers. An event may only take half of its steps there, because later there is often more to calculate. It also names symbols that no font has. Its problems name the part and the line, so that the model can correct them.
 - Call `tick` before every event and again when `rest` is over. `rest` is `0.0` while something moves.
 - If a program fails, the values are as before the event, and `problem` says why. The view goes on.
 - `change` gives an open view new parts. Its values stay, except the ones whose first value is another one now.

@@ -268,3 +268,24 @@ fn long_words_stay_in_their_card() {
     );
     assert!(cut.right <= 110.0 && cut.bottom <= 30.0, "{cut:?}");
 }
+
+#[test]
+fn the_trial_wants_a_reserve() {
+    let view = |count: u32| {
+        format!(
+            r#"{{"title": "T", "values": {{"sum": 0}}, "content": [
+                {{"button": "B", "do": "count({count})"}}]}}"#
+        )
+    };
+    let processes = "// Counts.\nfunction count(to) { for (let i = 0; i < to; i++) sum += 1; }";
+    let works = |count: &u32| {
+        let mut live = live(&view(*count), processes);
+        let button = ids(&mut live)[0];
+        live.handle(&Event::Press(button));
+        live.problem().is_none()
+    };
+    let counts = (0..32).map(|power| 1 << power);
+    let most = counts.take_while(works).last().expect("a little works");
+    assert!(Live::trial(&checked(&view(most), processes)).is_err());
+    assert_eq!(Live::trial(&checked(&view(most / 4), processes)), Ok(()));
+}

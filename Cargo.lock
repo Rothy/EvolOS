@@ -621,6 +621,7 @@ dependencies = [
  "evolos-elements",
  "evolos-parts",
  "evolos-protocol",
+ "evolos-script",
  "evolos-views",
  "libm",
 ]

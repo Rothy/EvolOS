@@ -91,10 +91,12 @@ pub fn pretty(text: &str) -> String {
 
 /// Models forget to end a text and go on as if they were inside of another
 /// one: `"fill": "{color}\", \"thick\": 2`. Every such place gets its end.
+/// They also close more brackets than they opened.
 pub fn tidy(text: &str) -> String {
     let mut tidy = String::with_capacity(text.len());
     let mut rest = text;
     let mut now = Inside::Nothing;
+    let mut open = 0;
     while let Some(letter) = rest.chars().next() {
         let (mut length, mut end) = (letter.len_utf8(), None);
         match now {
@@ -103,7 +105,19 @@ pub fn tidy(text: &str) -> String {
                 (length, end) = (2, Some('"'));
                 now = Inside::Escaped(0);
             }
-            Inside::Nothing => {}
+            Inside::Nothing => match letter {
+                '{' | '[' => open += 1,
+                '}' | ']' => {
+                    open -= 1;
+                    let is_closing =
+                        |letter: char| letter.is_whitespace() || "}],".contains(letter);
+                    if open == 0 && rest[1..].chars().all(is_closing) {
+                        tidy.push(letter);
+                        return tidy;
+                    }
+                }
+                _ => {}
+            },
             Inside::Escaped(_) if letter == '"' => now = Inside::Nothing,
             Inside::Escaped(depth) if rest.starts_with("\\\"") && depth <= 0 => {
                 (length, end) = (2, Some('"'));
@@ -178,6 +192,13 @@ mod tests {
             assert_eq!(tidy(text), expected);
             assert_eq!(tidy(expected), expected);
         }
+    }
+
+    #[test]
+    fn too_many_closed_brackets_are_removed() {
+        assert_eq!(tidy(r#"{"a":[1,"}"]}]}"#), r#"{"a":[1,"}"]}"#);
+        assert_eq!(tidy("[{}],\n"), "[{}]");
+        assert_eq!(tidy("{}{}"), "{}{}");
     }
 
     #[test]

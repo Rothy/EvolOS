@@ -5,9 +5,11 @@
 
 extern crate alloc;
 
+mod board;
 mod calculate;
 mod draw;
 mod entries;
+mod hand;
 mod live;
 mod screen;
 mod single;
@@ -15,6 +17,7 @@ mod slides;
 mod state;
 #[cfg(test)]
 mod tests;
+mod time;
 mod timer;
 mod tree;
 

@@ -83,7 +83,8 @@ pub fn check(parts: &Parts) -> Result<Checked, Vec<Problem>> {
     let (mut problems, mut hints) = (Vec::new(), Vec::new());
     let read = read(&parts, &mut problems);
     check_names(&read.names, &mut problems);
-    if let Some(program) = &read.program {
+    // Without the view, nobody knows the values.
+    if let Some(program) = read.program.as_ref().filter(|_| read.view.is_some()) {
         let mut reader = Reader::new(&read.names, "processes");
         reader.program(program);
         reader.finish(&mut problems, &mut hints);

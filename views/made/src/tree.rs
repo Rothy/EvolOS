@@ -1,12 +1,13 @@
 //! What can be seen of a view right now.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{rc::Rc, string::String, vec::Vec};
 use evolos_views::description::{
     AlertLook, ButtonLook, ChoiceLook, Element, Expression, Icon, Range, Single, Target, Text, What,
 };
 
 use crate::{
     Id, Made,
+    board::Board,
     calculate::{Evaluator, Steps},
     single::{is_equal, is_true, number, shown},
     state,
@@ -114,6 +115,8 @@ pub enum Shown {
         chosen: usize,
         content: Vec<Node>,
     },
+    /// Shapes at free places.
+    Board(Rc<Board>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -144,6 +147,15 @@ pub fn walk<'a>(nodes: &'a [Node], look: &mut impl FnMut(&'a Node)) {
             _ => {}
         }
     }
+}
+
+/// Whether there is a board that wants more space, not only an own element.
+pub fn has_board(node: &Node) -> bool {
+    let mut has_board = false;
+    walk(core::slice::from_ref(node), &mut |node| {
+        has_board |= matches!(&node.what, Shown::Board(board) if !board.is_element);
+    });
+    has_board
 }
 
 pub fn button(id: Id, label: &str, look: ButtonLook, icon: Option<Icon>) -> Node {

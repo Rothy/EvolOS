@@ -5,9 +5,13 @@ use core::mem;
 
 use crate::{
     heap::{Body, Heap, Shared},
+    limits::ALLOCATED,
     table::Table,
-    value::{Callable, Function, List, Object, Text, Value},
+    value::{COPIED, Callable, Function, List, Object, Text, Value},
 };
+
+/// The steps for one more list or object.
+const COPY: usize = 8;
 
 pub struct Copier<'a> {
     heap: &'a Rc<Heap>,
@@ -17,6 +21,8 @@ pub struct Copier<'a> {
     thaws: bool,
     known: BTreeMap<usize, Value>,
     waiting: Vec<(Rc<Shared>, Rc<Shared>)>,
+    /// The steps that it may still take.
+    pub left: usize,
 }
 
 impl Copier<'_> {
@@ -27,6 +33,7 @@ impl Copier<'_> {
             thaws: false,
             known: BTreeMap::new(),
             waiting: Vec::new(),
+            left: usize::MAX,
         }
     }
 
@@ -38,7 +45,7 @@ impl Copier<'_> {
     }
 
     /// The same list twice in what was copied stays the same list. `None` if
-    /// the heap is too small.
+    /// the heap is too small, or if nothing is left of the steps.
     pub fn copy(&mut self, value: &Value) -> Option<Value> {
         self.copied(value, |heap, bytes| heap.has_room(bytes))
     }
@@ -56,6 +63,15 @@ impl Copier<'_> {
         }
         let copied = self.shallow(value);
         while let Some((from, to)) = self.waiting.pop() {
+            let steps = match &*from.body.borrow() {
+                Body::List(items) => items.len() / 2 + COPY,
+                Body::Table(table) => table.len() * ALLOCATED + COPY,
+                _ => 0,
+            };
+            self.left = self.left.saturating_sub(steps);
+            if self.left == 0 {
+                return None;
+            }
             let body = match &*from.body.borrow() {
                 Body::List(items) => {
                     if !fits(self.heap, items.len() * mem::size_of::<Value>()) {
@@ -98,6 +114,7 @@ impl Copier<'_> {
             }
             // Texts never change, but one from outside has to be counted.
             Value::Text(text) if self.keep && !text.is_of(self.heap) => {
+                self.left = self.left.saturating_sub(text.as_str().len() / COPIED);
                 return Value::Text(Text::new(Some(self.heap), text.as_str()));
             }
             // Functions have no content to copy.

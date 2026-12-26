@@ -15,7 +15,7 @@ use crate::{
     heap::{Body, Shared},
     limits::{Result, Stop, TOO_LONG, fail},
     table::Table,
-    value::{Callable, Function, Value},
+    value::{Callable, Function, List, Value},
 };
 
 /// Where a `try` goes on if something goes wrong.
@@ -66,6 +66,7 @@ impl Machine {
                 }};
             }
             if self.limits.steps == 0 {
+                at += 1;
                 break TOO_LONG;
             }
             self.limits.steps -= 1;
@@ -138,10 +139,10 @@ impl Machine {
                     match &mut self.stack[base + slot as usize] {
                         Value::Number(number) => *number += step,
                         Value::Function(Function(Callable::Variable(shared))) => {
-                            let number = read_variable(shared).number();
+                            let number = done!(self.limits.number(&read_variable(shared)));
                             write_variable(shared, Value::Number(number + step));
                         }
-                        other => *other = Value::Number(other.number() + step),
+                        other => *other = Value::Number(done!(self.limits.number(other)) + step),
                     }
                 }
                 Op::Pop => drop(self.pop()),
@@ -155,8 +156,8 @@ impl Machine {
                 }
                 Op::Unary(unary) => {
                     let value = self.pop();
-                    self.stack
-                        .push(operators::unary(&self.limits, unary, &value));
+                    let result = done!(operators::unary(&mut self.limits, unary, &value));
+                    self.stack.push(result);
                 }
                 Op::Binary(binary) => {
                     if let [.., left, Value::Number(b)] = &mut self.stack[..]
@@ -172,9 +173,10 @@ impl Machine {
                     self.stack.push(result);
                 }
                 Op::Number => {
-                    let value = self.top();
-                    if !matches!(value, Value::Number(_)) {
-                        *value = Value::Number(value.number());
+                    if !matches!(self.top(), Value::Number(_)) {
+                        let value = self.pop();
+                        let number = done!(self.limits.number(&value));
+                        self.stack.push(Value::Number(number));
                     }
                 }
                 Op::Join(count) => {
@@ -309,6 +311,10 @@ impl Machine {
                     self.stack.push(self.limits.list(items));
                 }
                 Op::Push => {
+                    let from = self.stack.len() - 2;
+                    if let Value::List(list) = &self.stack[from] {
+                        done!(self.limits.grow(&list.0));
+                    }
                     let value = self.pop();
                     if let Value::List(list) = self.top() {
                         list.0.change_list(|items| items.push(value));
@@ -318,7 +324,7 @@ impl Machine {
                     let value = self.pop();
                     let more = done!(listed(&mut self.limits, &value, None));
                     if let (Value::List(more), Value::List(list)) = (more, self.top().clone()) {
-                        done!(self.limits.items(list.len() + more.len()));
+                        done!(self.limits.extend(&list.0, more.len()));
                         let more = more.items();
                         list.0.change_list(|items| items.extend(more));
                     }
@@ -330,16 +336,14 @@ impl Machine {
                 Op::Put(name) => {
                     let value = self.pop();
                     let name = module.constants[name as usize].value.clone();
-                    if let Value::Object(object) = self.top() {
-                        access::put(object, name, value);
+                    if let Value::Object(object) = self.top().clone() {
+                        done!(access::put(&mut self.limits, &object, name, value));
                     }
                 }
                 Op::PutKey => {
                     let (value, key) = (self.pop(), self.pop());
-                    let name = Value::Text(done!(self.limits.string(&key)));
-                    if let Value::Object(object) = self.top() {
-                        access::put(object, name, value);
-                    }
+                    let object = self.top().clone();
+                    done!(access::set(&mut self.limits, &object, &key, value, place));
                 }
                 Op::PutAll => {
                     let value = self.pop();
@@ -404,7 +408,7 @@ impl Machine {
                 Op::Next { slot, to } => {
                     let slot = base + slot as usize;
                     let from = self.stack[slot + 1].as_number().unwrap_or(0.0) as usize;
-                    match access::next(&self.limits, &self.stack[slot], from) {
+                    match done!(access::next(&mut self.limits, &self.stack[slot], from)) {
                         Some((value, next)) => {
                             self.stack[slot + 1] = Value::Number(next as f64);
                             self.stack.push(value);
@@ -428,9 +432,14 @@ impl Machine {
                 }
                 Op::Rest(from) => {
                     let list = self.pop();
-                    let mut items = list.as_list().map_or(Vec::new(), |list| list.items());
-                    done!(self.limits.items(items.len()));
-                    items.drain(..(from as usize).min(items.len()));
+                    let from = from as usize;
+                    let len = list.as_list().map_or(0, |list| list.len());
+                    done!(self.limits.items(len.saturating_sub(from)));
+                    let rest = |list: &List| {
+                        let rest = |items: &[Value]| items.get(from..).map(<[Value]>::to_vec);
+                        list.0.with_list(rest)
+                    };
+                    let items = list.as_list().and_then(rest).unwrap_or_default();
                     self.stack.push(self.limits.list(items));
                 }
                 Op::RestObject(count) => {
@@ -462,11 +471,12 @@ impl Machine {
     /// Goes on at the last `try`, or ends everything.
     fn catch(&mut self, stop: Stop) -> Result<(), Fault> {
         let is_limit = matches!(stop, Stop::Limit(_));
+        let is_end = is_limit || matches!(stop, Stop::End(_));
         let place = match mem::take(&mut self.is_again) {
             true => mem::take(&mut self.origin),
             false => self.here(),
         };
-        let handler = if is_limit { None } else { self.handlers.pop() };
+        let handler = if is_end { None } else { self.handlers.pop() };
         let Some(handler) = handler else {
             return Err(Fault {
                 function: place.0,

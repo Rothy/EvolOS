@@ -19,9 +19,9 @@ pub static NUMBERS: &[(&str, f64)] = &[
 
 macro_rules! simple {
     ($name:literal, $run:expr) => {
-        native($name, |_, _, arguments| {
+        native($name, |limits, _, arguments| {
             let run: fn(f64) -> f64 = $run;
-            Ok(Value::Number(run(at(arguments, 0).number())))
+            Ok(Value::Number(run(limits.number(at(arguments, 0))?)))
         })
     };
 }
@@ -61,32 +61,38 @@ pub static FUNCTIONS: &[Entry] = &[
         }
     }),
     native("random", |limits, _, _| Ok(Value::Number(limits.random()))),
-    native("max", |_, _, arguments| {
-        Ok(extreme(arguments, f64::NEG_INFINITY, |a, b| {
+    native("max", |limits, _, arguments| {
+        extreme(limits, arguments, f64::NEG_INFINITY, |a, b| {
             a > b || (a == b && !a.is_sign_negative())
-        }))
+        })
     }),
-    native("min", |_, _, arguments| {
-        Ok(extreme(arguments, f64::INFINITY, |a, b| {
+    native("min", |limits, _, arguments| {
+        extreme(limits, arguments, f64::INFINITY, |a, b| {
             a < b || (a == b && a.is_sign_negative())
-        }))
+        })
     }),
-    native("pow", |_, _, arguments| {
-        let (base, power) = (at(arguments, 0).number(), at(arguments, 1).number());
+    native("pow", |limits, _, arguments| {
+        let (base, power) = (
+            limits.number(at(arguments, 0))?,
+            limits.number(at(arguments, 1))?,
+        );
         Ok(Value::Number(raise(base, power)))
     }),
-    native("atan2", |_, _, arguments| {
-        let (y, x) = (at(arguments, 0).number(), at(arguments, 1).number());
+    native("atan2", |limits, _, arguments| {
+        let (y, x) = (
+            limits.number(at(arguments, 0))?,
+            limits.number(at(arguments, 1))?,
+        );
         Ok(Value::Number(libm::atan2(y, x)))
     }),
     native("hypot", hypot),
-    native("imul", |_, _, arguments| {
-        let a = number::to_int(at(arguments, 0).number());
-        let b = number::to_int(at(arguments, 1).number());
+    native("imul", |limits, _, arguments| {
+        let a = number::to_int(limits.number(at(arguments, 0))?);
+        let b = number::to_int(limits.number(at(arguments, 1))?);
         Ok(Value::Number(a.wrapping_mul(b).into()))
     }),
-    native("clz32", |_, _, arguments| {
-        let bits = number::to_int(at(arguments, 0).number());
+    native("clz32", |limits, _, arguments| {
+        let bits = number::to_int(limits.number(at(arguments, 0))?);
         Ok(Value::Number(bits.leading_zeros().into()))
     }),
 ];
@@ -100,23 +106,33 @@ fn round(number: f64) -> f64 {
     libm::copysign(below, number)
 }
 
-fn extreme(arguments: &[Value], start: f64, is_better: fn(f64, f64) -> bool) -> Value {
+fn extreme(
+    limits: &mut Limits,
+    arguments: &[Value],
+    start: f64,
+    is_better: fn(f64, f64) -> bool,
+) -> Result {
+    limits.charge(arguments.len() / 4)?;
     let mut best = start;
     for value in arguments {
-        let number = value.number();
+        let number = limits.number(value)?;
         if number.is_nan() {
-            return Value::Number(number);
+            return Ok(Value::Number(number));
         }
         if is_better(number, best) {
             best = number;
         }
     }
-    Value::Number(best)
+    Ok(Value::Number(best))
 }
 
-fn hypot(_: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
-    let numbers = arguments.iter().map(Value::number);
-    Ok(Value::Number(numbers.fold(0.0, libm::hypot)))
+fn hypot(limits: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
+    limits.charge(arguments.len() * 2)?;
+    let mut length = 0.0;
+    for value in arguments {
+        length = libm::hypot(length, limits.number(value)?);
+    }
+    Ok(Value::Number(length))
 }
 
 /// `base ** power`

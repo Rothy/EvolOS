@@ -2,14 +2,15 @@
 
 use alloc::{format, rc::Rc, string::String, vec::Vec};
 
-use super::{Entry, Value, at, calling, count, lists, native, whole};
+use super::{Entry, Value, at, calling, count, lists, native};
 use crate::{
     copy::Copier,
-    heap::{Heap, Shared},
+    heap::Shared,
     json,
-    limits::{Limits, Result, Stop, TOO_LARGE, fail},
+    limits::{ALLOCATED, Limits, Result, Stop, TOO_LARGE, fail},
+    machine::copied,
     table::Table,
-    value::{Callable, Function},
+    value::{Callable, Function, List, NUMBER},
 };
 
 pub static CONSOLE: &[Entry] = &[
@@ -23,7 +24,7 @@ pub static CONSOLE: &[Entry] = &[
 pub static JSON: &[Entry] = &[
     native("stringify", |limits, _, arguments| {
         let names = match at(arguments, 1) {
-            Value::List(names) => Some(names.items()),
+            Value::List(names) => Some(as_names(limits, names)?),
             other if other.is_nothing() => None,
             _ => return fail("JSON.stringify only takes a list of names as its second argument."),
         };
@@ -33,11 +34,15 @@ pub static JSON: &[Entry] = &[
             _ => String::new(),
         };
         // It is counted at the end, so it may only fill half of the rest.
-        let most = limits.heap.room() / 2;
-        let text = json::stringify(at(arguments, 0), names.as_deref(), &indent, most);
-        match text {
+        let half = limits.heap.room() / 2;
+        let mut result = Ok(None);
+        limits.within(half, |left| {
+            result = json::stringify(at(arguments, 0), names.as_ref(), &indent, left);
+            !matches!(result, Err(json::Trouble::TooMuch))
+        })?;
+        match result {
             Ok(Some(text)) => {
-                limits.charge(text.len() / 2)?;
+                limits.letters(text.len())?;
                 Ok(limits.text(text))
             }
             Ok(None) => Ok(Value::Undefined),
@@ -45,7 +50,7 @@ pub static JSON: &[Entry] = &[
                 fail("JSON cannot hold something that contains itself.")
             }
             Err(json::Trouble::TooDeep) => fail("This is nested too deep for JSON."),
-            Err(json::Trouble::TooLong) => Err(TOO_LARGE),
+            Err(json::Trouble::TooMuch) => Err(TOO_LARGE),
         }
     }),
     native("parse", |limits, _, arguments| {
@@ -54,15 +59,23 @@ pub static JSON: &[Entry] = &[
         }
         let text = limits.string(at(arguments, 0))?;
         limits.charge(text.as_str().len())?;
-        let most = limits.heap.room() / JSON_BYTES;
-        let read = json::read_some(text.as_str(), most);
+        let mut room = limits.heap.room();
+        let mut read = json::read_within(text.as_str(), room);
+        if matches!(read, Err(None)) {
+            limits.collect()?;
+            room = limits.heap.room();
+            limits.charge(text.as_str().len())?;
+            read = json::read_within(text.as_str(), room);
+        }
         match read {
-            Ok(json) => {
-                let value = json.value_in(Some(&limits.heap));
+            Ok((json, values)) => {
+                limits.charge(values * ALLOCATED)?;
+                let value = json.into_value(Some(&limits.heap), &mut Table::default());
                 limits.room(0)?;
                 Ok(value)
             }
-            Err(problem) => fail(format!(
+            Err(None) => Err(TOO_LARGE),
+            Err(Some(problem)) => fail(format!(
                 "This is no JSON: {} (line {}, column {})",
                 problem.text, problem.line, problem.column
             )),
@@ -70,8 +83,8 @@ pub static JSON: &[Entry] = &[
     }),
 ];
 
-/// What a small value of a JSON text needs while it is read.
-const JSON_BYTES: usize = 64;
+/// The bytes for one more entry, also while an object grows.
+const ENTRY: usize = 128;
 
 pub static FUNCTIONS: &[Entry] = &[
     native("keys", |limits, _, arguments| {
@@ -85,11 +98,11 @@ pub static FUNCTIONS: &[Entry] = &[
         Ok(limits.list(values))
     }),
     native("entries", |limits, _, arguments| {
-        let mut listed = Vec::new();
-        for (key, value) in entries(limits, at(arguments, 0), "entries")? {
-            limits.items(4)?;
-            listed.push(limits.list(alloc::vec![key, value]));
-        }
+        let entries = entries(limits, at(arguments, 0), "entries")?;
+        limits.pairs(entries.len())?;
+        let entries = entries.into_iter();
+        let listed = entries.map(|(key, value)| limits.list(alloc::vec![key, value]));
+        let listed = listed.collect();
         Ok(limits.list(listed))
     }),
     native("fromEntries", |limits, _, arguments| {
@@ -97,7 +110,8 @@ pub static FUNCTIONS: &[Entry] = &[
         let Value::List(list) = list else {
             return Ok(Value::Undefined);
         };
-        limits.items(list.len().saturating_mul(4))?;
+        limits.charge(list.len() * 2)?;
+        limits.room(list.len().saturating_mul(ENTRY))?;
         let mut table = Table::default();
         for entry in list.items() {
             let Value::List(entry) = entry else {
@@ -125,13 +139,13 @@ pub static FUNCTIONS: &[Entry] = &[
         let shared = at(arguments, 0).shared();
         Ok(Value::Flag(shared.is_none_or(|shared| shared.frozen.get())))
     }),
-    native("is", |_, _, arguments| {
+    native("is", |limits, _, arguments| {
         let (one, other) = (at(arguments, 0), at(arguments, 1));
         Ok(Value::Flag(match (one, other) {
             (Value::Number(one), Value::Number(other)) => {
                 one.to_bits() == other.to_bits() || one.is_nan() && other.is_nan()
             }
-            _ => one.same(other),
+            _ => limits.same(one, other)?,
         }))
     }),
     native("hasOwn", |limits, _, arguments| {
@@ -161,6 +175,7 @@ pub fn object(limits: &mut Limits, _: &Value, arguments: &[Value]) -> Result {
 }
 
 fn make_error(limits: &mut Limits, name: &str, arguments: &[Value]) -> Result {
+    limits.charge(3 * ALLOCATED)?;
     let message = match at(arguments, 0) {
         Value::Undefined => limits.text(""),
         message => Value::Text(limits.string(message)?),
@@ -192,26 +207,33 @@ pub fn structured_clone(limits: &mut Limits, _: &Value, arguments: &[Value]) -> 
     copied(limits, at(arguments, 0), Copier::thawing)
 }
 
-fn copied(limits: &mut Limits, value: &Value, copier: fn(&Rc<Heap>) -> Copier) -> Result {
-    let before = limits.heap.room();
-    let copied = copier(&limits.heap).copy(value);
-    limits.charge(before.saturating_sub(limits.heap.room()) / 64)?;
-    copied.ok_or(TOO_LARGE)
+/// A value as the name of an entry, paid for one search in a table.
+pub fn key(limits: &mut Limits, value: &Value) -> Result {
+    let name = Value::Text(limits.string(value)?);
+    limits.key(&name)?;
+    Ok(name)
 }
 
-/// A value as the name of an entry.
-pub fn key(limits: &mut Limits, value: &Value) -> Result {
-    Ok(Value::Text(limits.string(value)?))
+fn as_names(limits: &mut Limits, names: &List) -> Result<Table> {
+    limits.charge(names.len())?;
+    limits.room(names.len().saturating_mul(ENTRY))?;
+    let mut table = Table::default();
+    for name in names.items() {
+        table.set(key(limits, &name)?, Value::Null);
+    }
+    Ok(table)
 }
 
 /// The names and values in anything, in the order of JavaScript.
 pub fn entries(limits: &mut Limits, value: &Value, name: &str) -> Result<Vec<(Value, Value)>> {
     match value {
         Value::Object(object) => {
+            limits.charge(object.0.with_table(Table::work_to_list))?;
             limits.items(object.0.with_table(Table::len).saturating_mul(2))?;
             Ok(object.0.with_table(Table::listed))
         }
         Value::List(list) => {
+            limits.charge(list.len() * (ALLOCATED + NUMBER))?;
             limits.items(list.len().saturating_mul(6))?;
             let items = list.items().into_iter().enumerate();
             let entry = |(index, item)| (limits.text(count(index).text()), item);
@@ -249,8 +271,8 @@ pub fn contains(limits: &mut Limits, value: &Value, name: &Value) -> Result {
             object.0.with_table(|table| table.get(&name).is_some())
         }
         Value::List(list) => {
-            let index = name.number();
-            let is_place = index >= 0.0 && index < list.len() as f64 && whole(name) == index;
+            let index = limits.number(name)?;
+            let is_place = (0.0..list.len() as f64).contains(&index) && libm::trunc(index) == index;
             is_place || name.as_text() == Some("length")
         }
         _ => false,
@@ -265,13 +287,16 @@ pub fn put_all(limits: &mut Limits, target: &Value, source: &Value) -> Result<()
     }
     let new = entries(limits, source, "assign")?;
     if let Value::List(list) = target {
-        for (index, (_, item)) in new.into_iter().enumerate() {
-            limits.items(1)?;
-            list.0.change_list(|items| match items.get_mut(index) {
-                Some(place) => *place = item,
-                None => items.push(item),
-            });
-        }
+        limits.charge(new.len())?;
+        limits.extend(&list.0, new.len().saturating_sub(list.len()))?;
+        list.0.change_list(|items| {
+            for (index, (_, item)) in new.into_iter().enumerate() {
+                match items.get_mut(index) {
+                    Some(place) => *place = item,
+                    None => items.push(item),
+                }
+            }
+        });
         return Ok(());
     }
     let Value::Object(target) = target else {
@@ -283,7 +308,12 @@ pub fn put_all(limits: &mut Limits, target: &Value, source: &Value) -> Result<()
     if target.0.frozen.get() {
         return fail("This object is frozen, so nothing can be added.");
     }
-    limits.items(new.len().saturating_mul(4))?;
+    let work = |(name, _): &(Value, Value)| match name {
+        Value::Text(name) => name.work_as_key(),
+        _ => 0,
+    };
+    limits.charge(new.len() * 2 + new.iter().map(work).sum::<usize>())?;
+    limits.room(new.len().saturating_mul(ENTRY))?;
     target.0.change_table(|table| {
         for (name, value) in new {
             table.set(name, value);
@@ -296,7 +326,7 @@ pub fn put_all(limits: &mut Limits, target: &Value, source: &Value) -> Result<()
 pub fn message(stop: &Stop) -> String {
     let value = match stop {
         Stop::Throw(value) => value,
-        Stop::Fail(text) => return text.clone(),
+        Stop::Fail(text) | Stop::End(text) => return text.clone(),
         Stop::Limit(text) => return (*text).into(),
     };
     if let Value::Object(object) = value

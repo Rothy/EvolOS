@@ -7,6 +7,7 @@ drivers/<function>/<driver or chip family>/
   Cargo.toml
   driver.toml     its devices and what it may do
   src/
+  program.js      the same driver as a program, if there is one
   SOURCES.md      the documents the driver was written from
 ```
 
@@ -26,6 +27,32 @@ Functions are `disk`, `input`, `net` and `usb` today. Others such as `graphics` 
 - **No code from Linux** in the prompt or in the driver, unless its license allows it. Most of Linux is GPL-2.0-only, which is [not compatible](https://www.gnu.org/licenses/license-list.html) with the GPL-3.0 of EvolOS. Prefer data sheets and code under a permissive license, and name them.
 - **Never write to permanent memory, firmware, voltages or clocks** of a device unless a person has approved exactly this. It can destroy the hardware.
 - **"Tested" means tested on the real device,** with its id and a report from a person. Compiling and QEMU do not count, except for devices that exist only in virtual machines.
+
+## A driver as a program
+
+A driver can also be a program in the [language of processes](../sdk/script/README.md), which EvolOS runs without compiling it ([ADR 0027](../docs/adr/0027-drivers-built-on-evolos.md)). Each one gets a [cell of its own](../services/driver). The example is [`program.js`](input/ps2/program.js) for PS/2. It does the same as the driver in Rust and runs only if `PS2.ELF` is not on the stick.
+
+A program has two functions:
+
+- `start()` prepares the device. It returns `false` if there is none.
+- `round()` looks at the device once. The cell calls it about every 5 milliseconds, because cells cannot wait for interrupts yet.
+
+It can use only what its `driver.toml` names. The rest is missing in its cell, and the kernel would refuse it as well.
+
+| Name | Functions | Needs |
+|---|---|---|
+| `time` | `now()` and `wait(milliseconds)` | |
+| `log` | `write(text)` | |
+| `ports` | `read(port)` and `write(port, value)` with `"data"` or `"command"` | `device` and PS/2 |
+| `registers` | `read8(place)`, `write8(place, value)`, the same with `16` and `32` | `device` on PCI |
+| `memory` | `take(bytes)` returns an address for the device. `read8(address)`, `write8(address, value)`, the same with `16` and `32` | `device-memory` |
+| `input` | `devices(keyboard, mouse)`, `key(usage, pressed)`, `move(x, y)`, `position(x, y)`, `button(number, pressed)`, `wheel(steps)` | `input` in `provides` |
+
+**Limits:** `start()` has 10 seconds and 5 million steps, `round()` 1 second, 200,000 steps and 128 messages. A program is at most 64 KiB long and can take 1 MiB of memory for its device. If it breaks a rule or a limit, its cell ends, the log names the function and the line, and the manager starts it again after a pause. A program cannot catch this with `try`.
+
+**Not yet:** Programs for devices on PCI, which `registers` and `memory` are for. They could make their device overwrite any memory, so the build refuses them until EvolOS uses the IOMMU. The services `frames` and `blocks` are missing as well.
+
+**Locked:** For PS/2, the cell knows all commands of the controller and lets only those for keyboard and mouse through. It cannot know which registers of another device, or which commands to a keyboard or mouse, change something for good. There, only the rules above and the person who reads the program protect the hardware.
 
 ## `driver.toml`
 

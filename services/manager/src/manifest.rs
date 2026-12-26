@@ -134,6 +134,20 @@ pub struct Driver {
     pub cell: Manifest,
     /// Decides which services the driver is connected to.
     pub provides: &'static [Service],
+    /// The same driver as a program. It runs if the file of the cell is not on
+    /// the stick.
+    pub program: Option<&'static str>,
+}
+
+/// Runs the programs, each in a cell of its own.
+pub const INTERPRETER: &str = "DRIVER.ELF";
+/// For the values of a program and for the interpreter itself.
+pub const PROGRAM_MEMORY: u64 = 16 * MIB;
+
+/// The driver of this cell, if it can run as a program.
+pub fn program(cell: usize) -> Option<&'static Driver> {
+    let driver = DRIVERS.get(cell.checked_sub(SERVICES.len())?);
+    driver.filter(|driver| driver.program.is_some())
 }
 
 impl Driver {
@@ -577,6 +591,16 @@ mod tests {
             ["chat", "picker", "fetcher", "clock", "e1000e", "virtnet"]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
+    }
+
+    #[test]
+    fn a_program_drives_nothing_that_reaches_all_memory() {
+        let cells = (0..CELLS.len()).filter(|cell| program(*cell).is_some());
+        let names: Vec<&str> = cells.map(|cell| CELLS[cell].name).collect();
+        assert_eq!(names, ["ps2"]);
+        for driver in DRIVERS.iter().filter(|driver| driver.program.is_some()) {
+            assert!(!driver.cell.grants.contains(&Grant::Dma));
+        }
     }
 
     #[test]

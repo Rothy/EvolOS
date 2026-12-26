@@ -17,7 +17,7 @@ use crate::{
     Expression, Fault, MEMORY, Program, Statements, built_in,
     code::Module,
     heap::Heap,
-    limits::{Limits, Stop, TOO_LARGE},
+    limits::{Limits, Stop},
     prelude,
     value::{Callable, Function, Value},
 };
@@ -29,8 +29,8 @@ mod operators;
 mod run;
 
 use calls::Frame;
-pub use names::Snapshot;
 use names::{Kind, Name, adopt};
+pub use names::{Snapshot, copied};
 use run::Handler;
 
 /// How long something may still run.
@@ -56,6 +56,16 @@ pub trait Host {
 
     /// Begins the random numbers.
     fn seed(&mut self) -> u64;
+
+    /// How many bytes the values may use.
+    fn memory(&self) -> usize {
+        MEMORY
+    }
+
+    /// Whether a mistake in `call` ends the program, even inside of `try`.
+    fn is_strict(&self) -> bool {
+        false
+    }
 }
 
 /// For a view that uses nothing from outside. Holds the seed.
@@ -119,7 +129,7 @@ impl Machine {
         let abilities: Vec<String> = abilities.collect();
         let mut machine = Machine {
             limits: Limits {
-                heap: Heap::new(MEMORY),
+                heap: Heap::new(host.memory()),
                 steps: 0,
                 random: host.seed(),
             },
@@ -138,7 +148,10 @@ impl Machine {
             machine.add_name(name, Value::Undefined, Kind::Hidden);
         }
         machine.start(&hidden, &[], None, &mut Budget::new(PRELUDE_STEPS))?;
-        machine.add_names(program, values)?;
+        machine.limits.steps = budget.steps;
+        let added = machine.add_names(program, values);
+        budget.steps = machine.limits.steps;
+        added?;
         machine.start(&program.module, &[], None, budget)?;
         Ok(machine)
     }
@@ -165,7 +178,7 @@ impl Machine {
                     limit: false,
                 });
             }
-            let value = adopt(&self.limits, &value).ok_or_else(|| fault(&TOO_LARGE))?;
+            let value = adopt(&mut self.limits, &value).map_err(|stop| fault(&stop))?;
             self.add_name(&name, value, Kind::Value);
         }
         for (name, is_constant) in &*program.defined {
@@ -252,13 +265,13 @@ impl Machine {
         last: Option<Value>,
     ) -> Result<(), Stop> {
         for local in locals {
-            let local = adopt(&self.limits, local).ok_or(TOO_LARGE)?;
+            let local = adopt(&mut self.limits, local)?;
             self.stack.push(local);
         }
         if let Some(value) = last {
             let place = module.codes[0].parameters as usize - 1;
             self.stack.resize(place, Value::Undefined);
-            let value = adopt(&self.limits, &value).ok_or(TOO_LARGE)?;
+            let value = adopt(&mut self.limits, &value)?;
             self.stack.push(value);
         }
         self.begin(module)

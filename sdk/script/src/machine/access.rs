@@ -7,10 +7,10 @@ use crate::{
     built_in::{self, entries, listed, new_length},
     code::Code,
     heap::Shared,
-    limits::{Limits, Result, fail},
+    limits::{Limits, Result, fail, short},
     number,
     table::Table,
-    value::{Callable, Function, Object, Text, Value},
+    value::{Callable, Function, HASHED, Object, Value},
 };
 
 /// An instruction, for the words that its message needs.
@@ -75,7 +75,7 @@ pub fn index(limits: &mut Limits, object: &Value, key: &Value, place: Place) -> 
         }
         return item(limits, object, *index as usize);
     }
-    let name = Value::Text(limits.string(key)?);
+    let name = built_in::key(limits, key)?;
     member(limits, object, &name, place)
 }
 
@@ -84,7 +84,7 @@ fn item(limits: &mut Limits, object: &Value, index: usize) -> Result {
         Value::List(list) => list.get(index),
         Value::Text(text) if index < text.count() => {
             if text.count() != text.as_str().len() {
-                limits.charge(index / 16)?;
+                limits.charge(index / HASHED)?;
             }
             Some(limits.text(text.part(index, index + 1)))
         }
@@ -112,17 +112,21 @@ pub fn set(
                     (index as f64 == *number).then_some(index)
                 }
                 Value::Text(text) if text.as_str() == "length" => {
-                    return set_length(limits, &list.0, value.number());
+                    let length = limits.number(&value)?;
+                    return set_length(limits, &list.0, length);
                 }
                 _ => number::read_place(limits.string(key)?.as_str()),
             };
             let Some(index) = index else {
                 let key = limits.string(key)?;
-                return fail(format!("{} is no place in a list.", key.as_str()));
+                return fail(format!("{} is no place in a list.", short(key.as_str())));
             };
             let len = list.len();
             if index > len {
                 set_length(limits, &list.0, index as f64)?;
+            }
+            if index >= len {
+                limits.grow(&list.0)?;
             }
             // The old value is dropped when nothing is borrowed any more.
             drop(list.0.change_list(|items| match items.get_mut(index) {
@@ -135,15 +139,14 @@ pub fn set(
             Ok(())
         }
         Value::Object(object) => {
-            let key = Value::Text(limits.string(key)?);
-            object.0.change_table(|table| table.set(key, value));
-            Ok(())
+            let key = built_in::key(limits, key)?;
+            put(limits, object, key, value)
         }
         Value::Undefined | Value::Null => {
             let key = limits.string(key)?;
             fail(format!(
                 "Cannot write {} of {}.",
-                key.as_str(),
+                short(key.as_str()),
                 place.describe(object)
             ))
         }
@@ -151,7 +154,7 @@ pub fn set(
             let key = limits.string(key)?;
             fail(format!(
                 "Cannot write {}, because this is {}.",
-                key.as_str(),
+                short(key.as_str()),
                 object.kind()
             ))
         }
@@ -176,7 +179,7 @@ fn set_length(limits: &mut Limits, list: &Rc<Shared>, length: f64) -> Result<()>
 pub fn delete(limits: &mut Limits, object: &Value, key: &Value, place: Place) -> Result {
     match object {
         Value::Object(object) if !object.0.frozen.get() => {
-            let key = Value::Text(limits.string(key)?);
+            let key = built_in::key(limits, key)?;
             object.0.change_table(|table| table.remove(&key));
         }
         Value::List(list) if !list.0.frozen.get() => {
@@ -215,49 +218,54 @@ pub fn each(limits: &mut Limits, value: Value, names: bool, place: Place) -> Res
 }
 
 /// The next value of a loop, and where it goes on.
-pub fn next(limits: &Limits, value: &Value, at: usize) -> Option<(Value, usize)> {
-    match value {
-        Value::List(list) => Some((list.get(at)?, at + 1)),
+pub fn next(limits: &mut Limits, value: &Value, at: usize) -> Result<Option<(Value, usize)>> {
+    Ok(match value {
+        Value::List(list) => list.get(at).map(|item| (item, at + 1)),
         Value::Text(text) => {
-            let letter = text.as_str().get(at..)?.chars().next()?;
-            let end = at + letter.len_utf8();
-            Some((limits.text(&text.as_str()[at..end]), end))
+            let rest = text.as_str().get(at..);
+            let letter = rest.and_then(|rest| rest.chars().next());
+            letter.map(|letter| {
+                let end = at + letter.len_utf8();
+                (limits.text(&text.as_str()[at..end]), end)
+            })
         }
-        Value::Function(Function(Callable::Set(shared))) => shared.with_table(|table| {
-            let (next, key, _) = table.after(at)?;
-            Some((key.clone(), next))
-        }),
-        Value::Function(Function(Callable::Map(shared))) => {
-            let (next, key, value) = shared.with_table(|table| {
+        Value::Function(Function(Callable::Set(shared) | Callable::Map(shared))) => {
+            let found = shared.with_table(|table| {
                 let (next, key, value) = table.after(at)?;
                 Some((next, key.clone(), value.clone()))
-            })?;
-            Some((limits.list(alloc::vec![key, value]), next))
+            });
+            // There may have been many gaps.
+            limits.charge(0)?;
+            let is_map = matches!(value, Value::Function(Function(Callable::Map(_))));
+            found.map(|(next, key, value)| match is_map {
+                true => (limits.list(alloc::vec![key, value]), next),
+                false => (key, next),
+            })
         }
         _ => None,
-    }
+    })
 }
 
 /// An object with everything but some names.
 pub fn without(limits: &mut Limits, object: &Value, names: &[Value]) -> Result {
-    let mut left = Vec::new();
+    let mut left = Table::default();
     for name in names {
-        left.push(limits.string(name)?);
+        left.set(built_in::key(limits, name)?, Value::Null);
     }
-    let is_left = |key: &Value| {
-        let is_same = |name: &Text| key.as_text() == Some(name.as_str());
-        left.iter().any(is_same)
-    };
     let mut table = Table::default();
     for (key, value) in entries(limits, object, "entries")? {
-        if !is_left(&key) {
+        limits.key(&key)?;
+        if left.get(&key).is_none() {
             table.set(key, value);
         }
     }
+    limits.room(table.bytes())?;
     Ok(limits.object(table))
 }
 
-/// Adds a value under a name to an object that was just made.
-pub fn put(object: &Object, name: Value, value: Value) {
+/// Writes a value under a name. Nothing may be borrowed here.
+pub fn put(limits: &mut Limits, object: &Object, name: Value, value: Value) -> Result<()> {
+    limits.grow(&object.0)?;
     object.0.change_table(|table| table.set(name, value));
+    Ok(())
 }

@@ -1,0 +1,19 @@
+[package]
+name = "evolos-driver"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "driver"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-script = { path = "../../sdk/script" }
+
+[dev-dependencies]
+evolos-ps2 = { path = "../../drivers/input/ps2" }

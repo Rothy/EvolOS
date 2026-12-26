@@ -563,7 +563,7 @@ words! {
 
 /// Reads text such as the boot information.
 pub fn text(memory: &Handle) -> Result<String, Error> {
-    // SAFETY: Boot modules never change.
+    // SAFETY: Boot modules and programs never change.
     let bytes = unsafe { memory.map_constant() }?;
     Ok(String::from_utf8_lossy(bytes).into_owned())
 }

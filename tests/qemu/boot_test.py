@@ -351,6 +351,28 @@ def without_model(guest: Guest, person: Person) -> None:
     person.shut_down()
 
 
+def driver_as_program(guest: Guest, person: Person) -> None:
+    """The stick has no PS2.ELF, so the program in the same folder has to do."""
+    prepared = "[ps2] keyboard true, mouse true"
+    guest.expect(prepared, BOOT_TIMEOUT)
+    person.finish_setup()
+    person.wait("a warning", Picture.has_warning)
+    person.check_typing()
+    person.switch_keyboard()
+    before = person.look()
+    guest.do("mouse_move 60 40")
+    person.wait("the mouse pointer", lambda now: now != before)
+
+    before = person.look()
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("ps2")
+    guest.expect(prepared, REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.wait("the chat after a restart of the driver", lambda now: now == before)
+    person.shut_down()
+
+
 def talking(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect(": keyboard", BOOT_TIMEOUT)
@@ -933,6 +955,7 @@ def with_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
 # Several parts use the same stick one after another, and it keeps what they write.
 SCENES = [
     ("starts, types and shuts down without a model", without_model, None, ()),
+    ("does the same with a driver that is a program", driver_as_program, None, ()),
     (
         "finds the way into the internet again after every fault",
         into_the_internet,
@@ -1075,6 +1098,8 @@ def run() -> None:
                 choose_model(saved, folder / CHOSEN)
             keys = folder / "stick" / "EVOLOS" / "keys.kdbx"
             keys.unlink(missing_ok=True)
+            if scene is driver_as_program:
+                (folder / "stick" / "EVOLOS" / "PS2.ELF").unlink()
             if scene is model_in_the_cloud:
                 shutil.copyfile(KEYS, keys)
             image = folder / "stick.img"

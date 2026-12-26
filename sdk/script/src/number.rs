@@ -180,7 +180,8 @@ pub fn to_int(number: f64) -> i32 {
     if libm::fabs(number) < 2_147_483_648.0 {
         return number as i32;
     }
-    if !number.is_finite() {
+    // From here on all bits that count are zero.
+    if number.is_nan() || libm::fabs(number) >= 1e26 {
         return 0;
     }
     libm::fmod(libm::trunc(number), 4_294_967_296.0) as i64 as i32

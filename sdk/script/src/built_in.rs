@@ -20,7 +20,7 @@ mod texts;
 
 pub use lists::{listed, new_length};
 pub use math::raise;
-pub use objects::{contains, entries, error_of, is_error, message, put_all};
+pub use objects::{contains, entries, error_of, is_error, key, message, put_all};
 
 /// The value before the point and the arguments.
 type Native = fn(&mut Limits, &Value, &[Value]) -> Result;
@@ -258,24 +258,26 @@ fn at(arguments: &[Value], place: usize) -> &Value {
 }
 
 /// A whole number, as methods read a place or a count.
-fn whole(value: &Value) -> f64 {
-    let number = value.number();
-    if number.is_nan() {
-        return 0.0;
-    }
-    libm::trunc(number)
+fn whole(limits: &mut Limits, value: &Value) -> Result<f64> {
+    let number = limits.number(value)?;
+    Ok(if number.is_nan() {
+        0.0
+    } else {
+        libm::trunc(number)
+    })
 }
 
 /// A place in something of this length. Negative ones count from the end.
-fn place(value: &Value, len: usize, missing: usize) -> usize {
+fn place(limits: &mut Limits, value: &Value, len: usize, missing: usize) -> Result<usize> {
     if matches!(value, Value::Undefined) {
-        return missing;
+        return Ok(missing);
     }
-    let place = whole(value);
-    if place < 0.0 {
-        return (len as f64 + place).max(0.0) as usize;
-    }
-    (place as usize).min(len)
+    let place = whole(limits, value)?;
+    Ok(if place < 0.0 {
+        (len as f64 + place).max(0.0) as usize
+    } else {
+        (place as usize).min(len)
+    })
 }
 
 fn count(number: usize) -> Value {

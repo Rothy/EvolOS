@@ -20,6 +20,7 @@ Unless a file or folder says otherwise, the GPL applies.
 | [`drivers/net/e1000e/`](drivers/net/e1000e): steps and constants from [Intel's driver in FreeBSD](drivers/net/e1000e/SOURCES.md) | [BSD-3-Clause](drivers/net/e1000e/LICENSE-INTEL) |
 | [`abilities/time/zones/`](abilities/time/zones): rules from the [IANA time zone database](https://www.iana.org/time-zones) | Public domain |
 | [`embedded/espressif/bootloader/`](embedded/espressif/bootloader): the bootloaders of ESP-IDF, built by Espressif | [Apache-2.0](LICENSES/Apache-2.0.txt) |
+| [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), adapted from the [Contributor Covenant](https://www.contributor-covenant.org/version/3/0/) | [CC-BY-SA-4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
 | Rust packages named in [`Cargo.lock`](Cargo.lock), not in the repository | See each package |
 | Wi-Fi for EvolOS Embedded: closed libraries of Espressif inside [`esp-wifi-sys`](https://github.com/esp-rs/esp-wifi-sys) and `esp-phy`, not in the repository. To check before we pass on a firmware: whether the license covers every file | MIT or Apache-2.0, as the packages say |
 | Language model [Qwen3-1.7B](https://huggingface.co/Qwen/Qwen3-1.7B), [converted by Unsloth](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF), not in the repository | Apache-2.0 |

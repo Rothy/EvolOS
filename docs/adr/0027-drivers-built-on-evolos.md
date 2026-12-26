@@ -1,6 +1,6 @@
 # ADR 0027: Every EvolOS can build a driver and contribute it
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-26
 - **Builds on:** [ADR 0007](0007-use-proposes-people-decide.md), [ADR 0017](0017-drivers-from-the-internet.md), [ADR 0024](0024-sharing.md), [ADR 0026](0026-views-in-parts.md)
 
@@ -15,6 +15,16 @@ Our drivers are Rust programs, and EvolOS has no compiler. The Rust compiler and
 **A driver can be written in the language of [processes](../../sdk/script/README.md).** EvolOS reads and runs it directly, so nothing has to be compiled. The text that a model writes on one PC is the same text that is reviewed, published and run on all others. It is a full driver of EvolOS and not a draft for a later one in Rust.
 
 **Each such driver runs in a cell of its own.** The interpreter in it offers what a driver needs: the registers of its device, interrupts, memory that the device can reach, waiting, and the services from [`driver.toml`](../../drivers/README.md#drivertoml). It reaches no other device, no file and no network. If it hangs or fails, the cell ends and the device is reset.
+
+**The kernel does not grow for this, and the cells stay small.** The kernel gets only what no cell can do, and each such addition needs its own reason. The rest is split by task:
+
+| Cell | Does | Cannot |
+|---|---|---|
+| Driver, one for each device | Runs one program with the rights from its `driver.toml` | Reach another device, the network or files |
+| `workshop` | Leads through the steps, holds the draft and the log of each try | Reach a device or start a cell |
+| `manager` | Starts and ends the driver after the person agreed | Ask a model, read a document |
+
+The model, the internet and sharing stay with the cells that have them today. All driver cells use the same small interpreter.
 
 **EvolOS brings the workshop.** For a device without a driver it goes through these steps, and a person sees each of them:
 

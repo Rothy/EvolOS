@@ -29,21 +29,20 @@ BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
 # Seconds without a change. Two pictures can be the same while a new one is drawn.
 REST = 0.5
+SOLITAIRE = ROOT / "sdk" / "parts" / "examples" / "solitaire.txt"
 KEYS = ROOT / "tests" / "keys" / "chacha-argon2id.kdbx"
 FAILED = ROOT / "target" / "boot-test-failed.png"
 
 HEADER = 56
 COLUMN = 760
 COMPOSER = 86
-# Below a view, where a person asks for a change.
-FOOTER = 56
 # What the first line of the view below needs.
 BIG = 150
 # What the clock may use in the corner at the bottom right.
 CLOCK = 120
 QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
-SHARE_QUESTION = (440, 335)
+SHARE_QUESTION = (560, 362)
 CLOUD_QUESTION = (440, 190)
 # Colors in elements/src/style.rs.
 TEXT = b"\xe9\xf1\xec"
@@ -155,8 +154,9 @@ class Picture:
         return self.color(self.width - 3, self.height - 3) == RAISED and not self.shows_setup()
 
     def shows_view(self) -> bool:
-        """Only the line above the footer is as wide as the screen."""
-        return self.color(3, self.height - FOOTER) == LINE
+        """The header is bright, and there is no field for a message."""
+        has_field = self.color(self.width // 2, self.height - COMPOSER + 8) == RAISED
+        return self.color(3, HEADER - 1) == LINE and not has_field
 
     def big_line(self) -> bytes:
         return self.part(self.left, HEADER, self.left + COLUMN, HEADER + BIG)
@@ -422,8 +422,7 @@ def open_ready_made(guest: Guest, person: Person) -> None:
     assert person.look().answer_lines() >= len(TASKS)
 
 
-def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
-    server = network.server
+def choose_strong_model(guest: Guest, person: Person, server: ModelServer) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect("[network] Online", BOOT_TIMEOUT)
     person.finish_setup()
@@ -444,6 +443,10 @@ def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.close_setup()
     person.wait("the name of the model", lambda now: now.header() != before.header())
 
+
+def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    server = network.server
+    choose_strong_model(guest, person, server)
     person.ask("Hello")
     lines = len(REMOTE_LIST)
     person.wait("the answer of the server", lambda now: now.answer_lines() == lines)
@@ -479,6 +482,26 @@ def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert {ip for ip, _ in network.targets} == {
         "255.255.255.255", ROUTER, ANSWER, SERVER, *fake_time.SERVERS.values()
     }
+
+
+def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    server = network.server
+    choose_strong_model(guest, person, server)
+    cards = SOLITAIRE.read_text(encoding="utf-8")
+    broken = cards.replace("function drawCard(", "function takeCard(")
+    assert broken != cards
+    processes = cards[cards.index("=== processes") :]
+    server.first = [in_pieces(broken), in_pieces(processes)]
+    person.ask("I need a solitaire")
+    person.wait("the view", Picture.shows_view)
+    (first, second) = server.conversations
+    assert first[-1] == ("user", "I need a solitaire")
+    assert second[-2] == ("assistant", broken) and "drawCard" in second[-1][1], second[-1]
+    table = person.look()
+
+
+def in_pieces(text: str) -> list[str]:
+    return [text[at : at + 400] for at in range(0, len(text), 400)]
 
 
 def model_in_the_cloud(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -856,6 +879,12 @@ SCENES = [
         strong_model,
         {"answer": LIST},
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST)),
+    ),
+    (
+        "plays a card game that a stronger model builds, corrects and shares in parts",
+        play_cards,
+        {"answer": LIST},
+        lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=("-device", "usb-tablet")),
     ),
     (
         "opens the keys with a passphrase, and shows them to nobody but the real provider",

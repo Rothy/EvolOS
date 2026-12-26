@@ -32,6 +32,7 @@ class FakeNetwork:
         server: ModelServer | None = None,
         clock: str | None = None,
         has_random: bool = True,
+        more: tuple[str, ...] = (),
     ):
         self.card = card
         self.assigns = assigns
@@ -40,6 +41,8 @@ class FakeNetwork:
         self.clock = clock
         # Whether the processor of the PC offers random numbers.
         self.has_random = has_random
+        # Devices that have nothing to do with the network.
+        self.more = more
         self.github = FakeGitHub(ANSWER)
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
@@ -62,6 +65,7 @@ class FakeNetwork:
             "-netdev", f"dgram,id=net,{local},{remote}",
             "-device", f"{self.card},netdev=net",
             *(("-rtc", f"base={self.clock}") if self.clock else ()),
+            *self.more,
             *(() if self.has_random else ("-cpu", "max,rdrand=off")),
         )
 

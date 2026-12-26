@@ -59,8 +59,8 @@ fn words(text: &str) -> Vec<&str> {
         rest = &rest[at..];
         let (start, end) = if rest.starts_with("//") {
             (2, rest.find('\n'))
-        } else if rest.starts_with("/*") {
-            (2, rest[2..].find("*/").map(|end| end + 2))
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            (2, comment.find("*/").map(|end| end + 2))
         } else if rest.starts_with('/') {
             rest = &rest[1..];
             continue;

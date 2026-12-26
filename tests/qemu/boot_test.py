@@ -482,7 +482,9 @@ def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
 def into_the_internet(guest: Guest, person: Person, network: FakeNetwork) -> None:
     log = guest.expect("[network] Online", BOOT_TIMEOUT)
     person.finish_setup()
-    guest.expect("[clock] time from the network", REPLY_TIMEOUT)
+    line = guest.expect("[clock] time from the network", REPLY_TIMEOUT)
+    # The rest of the line can come a moment later.
+    guest.expect("\n", REPLY_TIMEOUT, line)
     check_time(guest.output)
     assert network.targets == {
         ("255.255.255.255", 67),

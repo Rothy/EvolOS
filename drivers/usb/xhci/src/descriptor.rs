@@ -392,7 +392,7 @@ mod tests {
     fn a_bridge_on_a_board_is_found() {
         let configuration = Configuration::read(BRIDGE).unwrap();
         let [bridge] = configuration.interfaces[..] else {
-            panic!("{configuration:?}");
+            panic!("{:?}", configuration.interfaces);
         };
         let Class::Serial { output, control } = bridge.class else {
             panic!("{bridge:?}");

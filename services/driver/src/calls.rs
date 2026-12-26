@@ -11,6 +11,8 @@ use crate::{Area, Limit, Outside, PAGE, Port, Rights, START};
 pub const ALL: [&str; 6] = ["time", "log", "ports", "registers", "memory", "input"];
 
 const MOST_MEMORY: usize = 1 << 20;
+/// For the values of the program. It has to fit into the heap of the cell.
+const MOST_VALUES: usize = 6 << 20;
 /// For the service, in one round.
 const MOST_MESSAGES: u32 = 128;
 const MOST_LINES: u32 = 100;
@@ -119,6 +121,10 @@ impl Host for Calls {
 
     fn seed(&mut self) -> u64 {
         self.state.borrow().outside.borrow().now().as_nanos() as u64
+    }
+
+    fn memory(&self) -> usize {
+        MOST_VALUES
     }
 
     fn is_strict(&self) -> bool {

@@ -21,7 +21,7 @@ KEPT = ROOT / "target" / "kept" / "SAVED"
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, epilog="QEMU gets all other options.")
-    parser.add_argument("--keep", action="store_true", help="keep settings, models and devices for the next start")
+    parser.add_argument("--keep", action="store_true", help="keep settings and devices for the next start")
     options, others = parser.parse_known_args()
     build_system(DIST)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:

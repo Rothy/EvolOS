@@ -16,6 +16,8 @@ CLUSTER = SECTOR * CLUSTER_SECTORS
 RESERVED = 32
 PARTITION_START = 2048
 MIN_CLUSTERS = 66000
+# 64 MB for what EvolOS saves, also behind a large model.
+FREE_CLUSTERS = 16384
 END_OF_CHAIN = 0x0FFFFFFF
 # Where EvolOS keeps what it saves.
 SYSTEM, SAVED = "EVOLOS", "SAVED"
@@ -101,7 +103,7 @@ def write_image(folder: Path, target: Path, saved: Path | None = None) -> None:
     root = image.allocate((2 * len(list(folder.iterdir())) + 2) * 32)
     image.add_folder(folder, -1, root)
 
-    clusters = max(MIN_CLUSTERS, len(image.fat) + 1024)
+    clusters = max(MIN_CLUSTERS, len(image.fat) + FREE_CLUSTERS)
     fat_sectors = -(-(clusters + 2) * 4 // SECTOR)
     data_start = RESERVED + 2 * fat_sectors
     total = data_start + clusters * CLUSTER_SECTORS

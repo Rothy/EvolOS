@@ -1,10 +1,6 @@
 //! What each section shows.
 
-use alloc::{
-    format,
-    string::{String, ToString},
-    vec::Vec,
-};
+use alloc::{format, string::String, vec::Vec};
 use core::mem::take;
 use evolos_actions::{Call, Layout};
 use evolos_elements::{
@@ -16,13 +12,15 @@ use evolos_elements::{
     scene::{Button, Look, Scene as AnyScene},
     select::Choice,
 };
-use evolos_protocol::{Addressing, ModelOffer, ModelState, TimeSource};
+use evolos_protocol::{
+    Addressing, KeysState, ModelOffer, ModelState, RemoteModel, Server, TimeSource,
+};
 
 use crate::{
     Action, Consent, Field, Known, OwnModel, Part, Section, Setup,
     disks::{self, Verdict},
     hardware::{self, MISSING, THIS_PC},
-    library, memory,
+    keys, library, memory,
     models::{self, Standing},
     network::{self, Mood},
     size,
@@ -39,6 +37,19 @@ fn outlined(action: Option<Action>, label: &str) -> Button<'_, Action> {
 const NEXT: &str = "Use after the next start";
 const REMOVE: &str = "Remove from the stick";
 
+/// How an entry with a key has to look.
+const ENTRY: [(&str, &str); 3] = [
+    (
+        "User name",
+        "The models, such as mistral-5-nano, mistral-5-flash",
+    ),
+    ("Password", "Your key"),
+    (
+        "URL",
+        "https://api.mistral.ai, or the address of your Foundry resource",
+    ),
+];
+
 fn load(offer: &ModelOffer) -> String {
     format!("Load {}", size(offer.bytes))
 }
@@ -52,6 +63,8 @@ impl Setup {
             Section::Zone => self.draw_zone(scene, &mut flow),
             Section::Model => {
                 self.draw_own_models(scene, &mut flow, known);
+                self.draw_chosen_models(scene, &mut flow);
+                self.draw_cloud(scene, &mut flow);
                 self.draw_other_models(scene, &mut flow);
             }
             Section::Network => self.draw_network(scene, &mut flow),
@@ -190,7 +203,7 @@ impl Setup {
 
     fn draw_own_models(&mut self, scene: &mut Scene, flow: &mut Flow, known: &Known) {
         let text = match (&self.models.writer, known.model) {
-            (Some(model), _) => format!("{} on {} answers you.", model.name, model.server.ip()),
+            (Some(model), _) => format!("{} answers you.", models::described(model)),
             (None, OwnModel::Runs(name)) => format!(
                 "{name} answers you. It runs on this PC, also without a network. You need \
                  nothing else."
@@ -410,34 +423,34 @@ impl Setup {
         (!self.is_online()).then(|| text.into())
     }
 
-    fn draw_other_models(&mut self, scene: &mut Scene, flow: &mut Flow) {
-        flow.apart(|at| {
-            self.others_at = at.y;
-            scene.heading(at, 3, "On other computers in your network")
-        });
+    /// All models that do not run on this PC and may answer.
+    fn draw_chosen_models(&self, scene: &mut Scene, flow: &mut Flow) {
         let chosen = self.models.chosen();
-        let text = if chosen.is_empty() {
-            "A stronger model on another computer can answer. If it is out of reach, this PC \
-             takes over."
-        } else {
-            "The first one answers. If it is out of reach, the next one takes over, and this PC \
-             at the end."
-        };
+        if chosen.is_empty() {
+            return;
+        }
+        flow.apart(|at| scene.heading(at, 3, "Who answers"));
+        let text = "The first one answers. If it is out of reach, the next one takes over, and \
+                    this PC at the end.";
         flow.near(|at| scene.note(at, text));
-        let ip = |index: usize| {
-            let model = self.models.get(index);
-            model.map_or(String::new(), |model| model.server.ip().to_string())
+        let places = chosen
+            .iter()
+            .map(|(_, model, _)| models::place(model.server));
+        let places: Vec<String> = places.collect();
+        let locked = match self.keys.state {
+            KeysState::Locked => "Locked",
+            _ => "No key",
         };
-        let rows: Vec<String> = chosen.iter().map(|&(index, ..)| ip(index)).collect();
         let entries: Vec<Entry<Action>> = chosen
             .iter()
-            .zip(&rows)
-            .map(|(&(index, model, standing), ip)| Entry {
+            .zip(&places)
+            .map(|(&(index, model, standing), place)| Entry {
                 title: &model.name,
-                detail: ip,
+                detail: place,
                 badge: match standing {
                     Standing::Answers => Some((Tone::Success, "Answers now")),
                     Standing::OutOfReach => Some((Tone::Warning, "Out of reach")),
+                    Standing::Locked => Some((Tone::Warning, locked)),
                     Standing::Waits => None,
                 },
                 button: Some(outlined(Some(Action::RemoveModel(index)), "Remove")),
@@ -446,26 +459,92 @@ impl Setup {
             })
             .collect();
         flow.near(|at| scene.list(at, &entries));
-        if !chosen.is_empty() {
-            let only = outlined(Some(Action::UseThisPc), "Let only this PC answer");
-            flow.near(|at| scene.buttons(at, &[only]));
-        }
+        let only = outlined(Some(Action::UseThisPc), "Let only this PC answer");
+        flow.near(|at| scene.buttons(at, &[only]));
+    }
 
+    fn draw_cloud(&mut self, scene: &mut Scene, flow: &mut Flow) {
+        flow.apart(|at| {
+            self.cloud_at = at.y;
+            scene.heading(at, 3, "In the cloud")
+        });
+        let text = "Models from Mistral and Microsoft Foundry answer with your own key.";
+        flow.near(|at| scene.note(at, text));
+        for (title, text) in self.keys.refusals() {
+            flow.add(|at| scene.alert(at, Tone::Warning, &title, text));
+        }
+        match self.keys.state {
+            KeysState::Unknown => {
+                flow.add(|at| scene.note(at, "Looking for your keys on the stick."));
+            }
+            KeysState::NoFile => {
+                let text = "Make a database named keys.kdbx with KeePassXC on another PC and \
+                            save it on the stick, in the folder EVOLOS. Add an entry for each \
+                            provider:";
+                flow.add(|at| scene.body(at, text));
+                flow.add(|at| scene.facts(at, &ENTRY));
+            }
+            KeysState::Unusable(fault) => {
+                let (title, text) = keys::explain(fault);
+                flow.add(|at| scene.alert(at, Tone::Warning, title, text));
+            }
+            KeysState::Locked => self.draw_lock(scene, flow),
+            KeysState::Open => self.draw_open_models(scene, flow),
+        }
+    }
+
+    fn draw_lock(&mut self, scene: &mut Scene, flow: &mut Flow) {
+        if self.keys.is_opening {
+            let text = "This takes a few seconds.";
+            flow.add(|at| scene.alert(at, Tone::Info, "Opening your keys", text));
+            return;
+        }
+        let error = if self.keys.is_wrong {
+            "That passphrase does not open keys.kdbx."
+        } else {
+            ""
+        };
+        let words = Words {
+            label: "Passphrase of your keys",
+            placeholder: "",
+            error,
+        };
+        flow.add(|at| {
+            let mut passphrase = take(&mut self.passphrase);
+            let action = Some(Action::Write(Field::Passphrase));
+            let height = scene.field(at, &words, &mut passphrase, action);
+            self.passphrase = passphrase;
+            height
+        });
+        let open = self.can_unlock().then_some(Action::Unlock);
+        flow.near(|at| scene.buttons(at, &[outlined(open, "Open your keys")]));
+    }
+
+    fn draw_open_models(&self, scene: &mut Scene, flow: &mut Flow) {
+        let models = self.models.in_the_cloud();
+        if !models.is_empty() {
+            flow.near(|at| draw_found(scene, at, &models));
+        } else if self.models.has_open() {
+            flow.add(|at| scene.note(at, "All models with a key are in your list."));
+        } else {
+            let title = "No entry in keys.kdbx names a model";
+            let text = "Each entry for a provider needs these fields:";
+            flow.add(|at| scene.alert(at, Tone::Warning, title, text));
+            flow.add(|at| scene.facts(at, &ENTRY));
+        }
+    }
+
+    fn draw_other_models(&mut self, scene: &mut Scene, flow: &mut Flow) {
+        flow.apart(|at| {
+            self.others_at = at.y;
+            scene.heading(at, 3, "On other computers in your network")
+        });
+        let text = "A stronger model on another computer can answer.";
+        flow.near(|at| scene.note(at, text));
         let others = self.models.others();
-        let rows: Vec<String> = others.iter().map(|&(index, _)| ip(index)).collect();
-        let entries: Vec<Entry<Action>> = others
-            .iter()
-            .zip(&rows)
-            .map(|(&(index, model), ip)| Entry {
-                title: &model.name,
-                detail: ip,
-                button: Some(outlined(Some(Action::UseModel(index)), "Use")),
-                ..Entry::default()
-            })
-            .collect();
-        if !entries.is_empty() {
+        if !others.is_empty() {
             flow.add(|at| scene.note(at, "Found in your network"));
-            flow.near(|at| scene.list(at, &entries));
+            flow.near(|at| draw_found(scene, at, &others));
         }
 
         let can_find = self.can_find();
@@ -643,10 +722,18 @@ impl Setup {
                 let Some(model) = self.models.get(*index) else {
                     return;
                 };
-                let text = format!(
-                    "This chat then goes to {} in your network, without encryption.",
-                    model.server
-                );
+                let text = match model.server {
+                    Server::Computer(server) => format!(
+                        "This chat then goes to {server} in your network, without encryption."
+                    ),
+                    Server::Cloud(cloud) => {
+                        let name = models::provider(cloud);
+                        format!(
+                            "This chat then goes over the internet to {name}, encrypted. {name} \
+                             may charge your account for it."
+                        )
+                    }
+                };
                 (format!("Use {}?", model.name), text, "Use it".into())
             }
         };
@@ -661,6 +748,23 @@ impl Setup {
         });
         self.dialog = scroll;
     }
+}
+
+/// Models that can be chosen, with their numbers.
+fn draw_found(scene: &mut Scene, at: At, models: &[(usize, &RemoteModel)]) -> i32 {
+    let places = models.iter().map(|(_, model)| models::place(model.server));
+    let places: Vec<String> = places.collect();
+    let entries: Vec<Entry<Action>> = models
+        .iter()
+        .zip(&places)
+        .map(|(&(index, model), place)| Entry {
+            title: &model.name,
+            detail: place,
+            button: Some(outlined(Some(Action::UseModel(index)), "Use")),
+            ..Entry::default()
+        })
+        .collect();
+    scene.list(at, &entries)
 }
 
 fn draw_power(scene: &mut Scene, flow: &mut Flow) {

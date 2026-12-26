@@ -13,7 +13,7 @@ Build and test commands, sign-off and pull request rules are in [CONTRIBUTING.md
 5. Run `python tools/check.py` yourself after every change. If the screen or keyboard input changes, also check a screenshot from QEMU. Ask for a test on a real PC only for what QEMU cannot show, and never report real hardware as tested without a report from a person.
 6. Never weaken a test to get a green result. Prefer independent verification.
 7. Document architecture decisions in `docs/adr/`. Mark open questions as issues or ADRs instead of silently treating them as decided.
-8. Put new parts where [CONTRIBUTING.md](CONTRIBUTING.md#where-things-go) says, and read the guide in that folder first. Search for an existing driver, ability, element or view, then combine or improve it. Build new only if nothing fits.
+8. Put new parts where [CONTRIBUTING.md](CONTRIBUTING.md#where-things-go) says, read the guide in that folder first, and follow its [rules for files](CONTRIBUTING.md#files). Search for an existing driver, ability, element or view, then combine or improve it. Build new only if nothing fits.
 9. Write code, comments, documentation and interface text in English. Keep each fact in one place and link to it.
 10. Keep the [handbook](sdk/handbook/README.md) current: the AI in EvolOS answers from it. A commit that changes what a person can do, see or write also changes its topic, or adds one. Before you commit, search the topics for what you changed.
 11. Texts for users are short, confident and true. Say what EvolOS can do, and build the interface so that it explains itself.

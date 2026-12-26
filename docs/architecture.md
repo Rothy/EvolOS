@@ -22,6 +22,8 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
                                  |    |        |     |
     virtnet ---- network --------+----+--------+-----+
      or e1000e
+
+    chat, picker, storage, fetcher ---- keys
   ------------------------------------------------
                      kernel         separates the cells, passes messages
 ```
@@ -37,14 +39,15 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It only reads | NVMe controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
-| [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections: for the picker to servers the user named or searched for, for the fetcher to GitHub and Hugging Face. It also carries packets between the clock and time servers | See the list of network cards |
-| [`fetcher`](../services/fetcher) | Gets files from GitHub and Hugging Face, encrypted with TLS 1.3, and passes them on piece by piece. For `sharing`, and for nobody else, it also sends to three fixed places at GitHub. The `clock` tells it the time in case that of the PC cannot be right | Know the date |
+| [`network`](../services/network) | Gets an address, finds out how far the way into the internet works and opens connections: for the picker to servers the user named or searched for, for the fetcher to GitHub, Hugging Face, Mistral and Microsoft Foundry. It also carries packets between the clock and time servers | See the list of network cards |
+| [`fetcher`](../services/fetcher) | Gets files from GitHub and Hugging Face, encrypted with TLS 1.3, and passes them on piece by piece. It also sends to fixed places: for `sharing` to three at GitHub, for `keys` to the two providers of models, and for nobody else. The `clock` tells it the time in case that of the PC cannot be right | Know the date |
 | [`clock`](../abilities/time) | Knows the time, first from the PC and then from time servers that agree. The chat shows it in the time zone the user chose, or else in UTC. The fetcher checks certificates with it if the clock of the PC cannot be right | Know the date |
 | [`library`](../services/library) | Knows the [list of language models](../services/library/models.json), loads a model onto the stick and compares every byte with the list | None |
 | [`sharing`](../services/sharing) | Signs the user in at GitHub with a code and sends the views the user wants to share. It keeps the key in memory until the PC is switched off | None |
-| [`storage`](../services/storage) | Keeps the settings, loaded models and the list of the hardware on the stick from which EvolOS started, and finds the partitions of all disks | All disks, but NVMe only for reading |
+| [`keys`](../services/keys) | Opens the user's file of keys with the passphrase and sends questions together with the right key to a model in the cloud. Tells nobody a key | None |
+| [`storage`](../services/storage) | Keeps the settings, loaded models and the list of the hardware on the stick from which EvolOS started, gives `keys` the locked file of keys, and finds the partitions of all disks | All disks, but NVMe only for reading |
 | [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [EvolOS Setup](../views/setup) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
-| [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC or in the home network | None |
+| [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC, in the home network or in the cloud | None |
 | [`model`](../services/model) | Runs the language model on the processor | Read the model file |
 
 Which cell gets which rights is written in [`manifest.rs`](../services/manager/src/manifest.rs), and for a driver in its [`driver.toml`](../drivers/README.md#drivertoml). The overview in EvolOS shows the same list.
@@ -60,6 +63,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - If a cell crashes, the manager starts it again and waits longer each time, up to five minutes. After six crashes in a row the overview shows it as failed. Without the display or the chat nobody can use the PC, so then EvolOS stops with a message.
 - The picker outlives a crash of the chat or the model, so the conversation comes back.
 - Models on other computers are found, approved and ordered by the user: [ADR 0014](adr/0014-stronger-models-in-the-home-network.md).
+- Models in the cloud answer with the user's own key. It is in a file of KeePassXC on the stick, which EvolOS only reads: [ADR 0025](adr/0025-models-in-the-cloud-and-keys.md).
 - Whoever needs something from the internet asks the `fetcher`, with the messages in [`internet.rs`](../sdk/protocol/src/internet.rs). It alone knows TLS and HTTP, and the `network` decides which servers it reaches: [ADR 0017](adr/0017-drivers-from-the-internet.md).
 - What the user sets, such as keyboard, time zone, address and chosen models, is saved on the stick and survives a power cut: [ADR 0015](adr/0015-save-on-the-stick.md).
 - A model counts only when all of it is on the stick, was read back and has the checksum from the list. Until then it has no entry in the settings, and what a power cut leaves behind is removed at the next start. The storage adds files of its own and never changes the file of somebody else: [ADR 0021](adr/0021-list-of-models.md).
@@ -79,13 +83,13 @@ A cell is a program with its own memory. It reaches everything else through **ha
 EvolOS is a prototype. Please do not protect real data with it.
 
 - **Drivers for USB, disks and network:** Devices write into memory on their own. EvolOS does not use the IOMMU yet, so such a driver could reach all memory if it was taken over.
-- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models go only to private addresses and are not encrypted. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, asks [four time servers](../abilities/time/README.md#time-servers) for the time, and reaches GitHub when the user checks the network. For the first wish for a view, it also fetches the newest [catalog](../views/catalog/README.md) from there, without telling the wish. The library asks GitHub for a newer list and Hugging Face for a model only on request. If the user shares a view, EvolOS signs in at `github.com` and sends the view to `api.github.com`. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
+- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models at home go only to private addresses and are not encrypted, those to the cloud always are. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, asks [four time servers](../abilities/time/README.md#time-servers) for the time, and reaches GitHub when the user checks the network. For the first wish for a view, it also fetches the newest [catalog](../views/catalog/README.md) from there, without telling the wish. The library asks GitHub for a newer list and Hugging Face for a model only on request. If the user shares a view, EvolOS signs in at `github.com` and sends the view to `api.github.com`. If the user chose a model in the cloud, the conversation goes to its provider. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.
 - **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt.
 - **The list of the hardware** knows devices on PCI and USB. Others, such as many touchpads, are missing.
-- **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). There, it loads no models and no newer catalog from the internet, and shares nothing. The chat with the included model works without them.
+- **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). There, it loads no models and no newer catalog from the internet, uses none in the cloud, and shares nothing. The chat with the included model works without them.
 - **Models on the stick:** At most eight. The stick has to be FAT32 and must not have been pulled out while something was written. A loading that is interrupted starts from the beginning after a restart. The start compares only the size of a model, not its content.
 - **Memory for the model:** The firmware has to give it in one piece, so a large model needs much more memory than its size.
-- **Only settings, models and the list of the hardware are saved,** readable for everybody who has the stick. The conversation is gone after switching off.
+- **Only settings, models and the list of the hardware are saved,** readable for everybody who has the stick. The conversation is gone after switching off. The file of keys is as safe as its passphrase.

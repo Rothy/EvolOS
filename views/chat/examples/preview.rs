@@ -6,10 +6,11 @@ use evolos_actions::{Call, Layout};
 use evolos_chat::app::{Action, App};
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
-    Address, CellInfo, CellState, Computer, DiskContent, DiskInfo, End, FromManager, Key,
-    LibraryEvent, LibraryProblem, ModelEvent, ModelOffer, ModelState, ModelsEvent, NetworkCard,
-    NetworkStage, NetworkState, RemoteModel, Saving, SettingsEvent, SharingEvent, SharingProblem,
-    SignIn, Speed, TimeEvent, TimeSource, WindowEvent, keys,
+    Address, CellInfo, CellState, Cloud, Computer, DiskContent, DiskInfo, End, FromManager, Key,
+    KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem, ModelEvent, ModelOffer,
+    ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState, RemoteModel, Saving, Server,
+    SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, TimeEvent, TimeSource, WindowEvent,
+    keys,
 };
 use evolos_setup::{Action as Change, Section};
 use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
@@ -133,6 +134,22 @@ impl Pictures {
         });
     }
 
+    fn type_text(&mut self, text: &str) {
+        for letter in text.chars() {
+            let usage = match letter.to_ascii_lowercase() {
+                ' ' => keys::SPACE,
+                letter => keys::A + (letter as u8 - b'a'),
+            };
+            let shift = letter.is_uppercase();
+            let key = Key {
+                usage,
+                shift,
+                ..Key::default()
+            };
+            self.app.window(WindowEvent::Key(key));
+        }
+    }
+
     fn enter(&mut self, text: &str) {
         for letter in text.chars() {
             self.app.write(letter);
@@ -209,7 +226,14 @@ fn network() -> NetworkState {
 
 fn remote(server: &str, name: &str) -> RemoteModel {
     RemoteModel {
-        server: server.parse().expect("an address"),
+        server: Server::Computer(server.parse().expect("an address")),
+        name: name.into(),
+    }
+}
+
+fn cloud(cloud: Cloud, name: &str) -> RemoteModel {
+    RemoteModel {
+        server: Server::Cloud(cloud),
         name: name.into(),
     }
 }
@@ -357,6 +381,69 @@ fn other_models(all: &mut Pictures) {
     all.lower_end("others", OLD);
 }
 
+fn cloud_models(all: &mut Pictures) {
+    let state = |all: &mut Pictures, state, name: &str| {
+        all.app.setup.keys(KeysEvent::State(state));
+        all.app.act(Action::OpenKeys);
+        all.save(name, OLD);
+    };
+    state(all, KeysState::NoFile, "keys-no-file");
+    let fault = KeyFileFault::Unsupported;
+    state(all, KeysState::Unusable(fault), "keys-unusable");
+    state(all, KeysState::Open, "keys-no-models");
+    state(all, KeysState::Locked, "keys-locked");
+    all.app.act(Action::OpenKeys);
+    all.save("keys-locked-small", SMALL);
+    all.app.act(Action::OpenKeys);
+    all.type_text("correct horse");
+    all.save("keys-typed", OLD);
+    all.app.change(Change::Unlock);
+    all.save("keys-opening", OLD);
+    all.app.setup.keys(KeysEvent::WrongPassphrase);
+    all.app.setup.keys(KeysEvent::State(KeysState::Locked));
+    all.save("keys-wrong", OLD);
+    let flash = cloud(Cloud::Mistral, "mistral-5-flash");
+    let models = vec![
+        cloud(Cloud::Mistral, "mistral-5-nano"),
+        flash.clone(),
+        cloud(Cloud::Foundry, "my-deployment"),
+    ];
+    all.app.setup.keys(KeysEvent::Models(models));
+    all.app.setup.keys(KeysEvent::State(KeysState::Open));
+    all.save("keys-open", OLD);
+    let chosen = all.app.setup.models.chosen().len();
+    all.app.setup.act(Change::UseModel(chosen + 1));
+    all.save("cloud-question", OLD);
+    all.app.setup.act(Change::Agree);
+    all.app.model(ModelEvent::By(Some(flash)));
+    all.save("cloud-chosen", OLD);
+    let refused = KeysEvent::Answered {
+        cloud: Cloud::Mistral,
+        status: 401,
+    };
+    all.app.setup.keys(refused);
+    all.app.act(Action::OpenKeys);
+    all.save("cloud-refused", OLD);
+    all.app.change(Change::Close);
+    all.save("cloud-welcome", USUAL);
+    all.app.act(Action::Starter(0));
+    all.save("cloud-waiting", USUAL);
+    all.answer(ANSWER);
+    all.save("cloud-answer", USUAL);
+    all.forget();
+    let home = remote("192.168.1.30:11434", "gemma3:27b");
+    all.app.model(ModelEvent::By(Some(home)));
+    all.save("cloud-behind", USUAL);
+    all.save("cloud-behind-small", SMALL);
+    all.app.model(ModelEvent::By(None));
+    all.app.setup.keys(KeysEvent::Models(Vec::new()));
+    all.app.setup.keys(KeysEvent::State(KeysState::Locked));
+    all.save("cloud-locked", USUAL);
+    all.save("cloud-locked-small", SMALL);
+    all.save("cloud-locked-tiny", TINY);
+    all.app.setup.act(Change::UseThisPc);
+}
+
 fn devices(all: &mut Pictures) {
     all.section(Section::Network, "network", OLD);
     let mut state = network();
@@ -407,19 +494,7 @@ fn views(all: &mut Pictures) {
     all.save("view-cells", USUAL);
     all.app.act(Action::ToggleCells);
     all.app.act(Action::WriteChange);
-    for letter in "More room at the top".chars() {
-        let usage = match letter.to_ascii_lowercase() {
-            ' ' => keys::SPACE,
-            letter => keys::A + (letter as u8 - b'a'),
-        };
-        let shift = letter.is_uppercase();
-        let key = Key {
-            usage,
-            shift,
-            ..Key::default()
-        };
-        all.app.window(WindowEvent::Key(key));
-    }
+    all.type_text("More room at the top");
     all.save("view-change", USUAL);
     all.app.act(Action::Change);
     all.write(begin);
@@ -549,5 +624,6 @@ fn main() {
     all.save("power-question", OLD);
     all.app.act(Action::Cancel);
     all.app.change(Change::Close);
+    cloud_models(&mut all);
     chat(&mut all);
 }

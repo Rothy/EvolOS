@@ -57,6 +57,10 @@ pub trait Job: Sized {
     type Request;
     type Event;
 
+    /// How long a server may be silent after it got the request, if that is
+    /// longer than usual.
+    const PATIENCE: Option<Duration> = None;
+
     fn failed(id: u32, problem: FetchProblem) -> Self::Event;
 
     /// The other way round.
@@ -136,7 +140,7 @@ impl<J: Job> Worker<J> {
             }
             Input::Busy => {
                 if let Some(task) = &mut self.task {
-                    task.deadline = now + STEP_LIMIT;
+                    task.deadline = task.deadline.max(now + STEP_LIMIT);
                 }
             }
             Input::Nothing => {
@@ -267,7 +271,10 @@ impl<J: Job> Worker<J> {
 
     fn ask(&mut self, now: Duration) -> Result<(), FetchProblem> {
         let seconds = self.seconds(now).ok_or(FetchProblem::Date)?;
-        let connection = self.task.as_mut().and_then(|task| task.connection.as_mut());
+        let Some(task) = &mut self.task else {
+            return Ok(());
+        };
+        let connection = task.connection.as_mut();
         // Whoever opens a connection twice does not get the request twice.
         let Some(connection) = connection.filter(|connection| connection.tls.is_none()) else {
             return Ok(());
@@ -281,12 +288,18 @@ impl<J: Job> Worker<J> {
     }
 
     fn read(&mut self, data: &[u8], now: Duration) -> Result<(), FetchProblem> {
-        let connection = self.task.as_mut().and_then(|task| task.connection.as_mut());
-        let Some(connection) = connection else {
+        let Some(task) = &mut self.task else {
+            return Ok(());
+        };
+        let Some(connection) = &mut task.connection else {
             return Ok(());
         };
         let tls = connection.tls.as_mut().ok_or(FetchProblem::Broken)?;
+        let was_ready = tls.is_ready();
         tls.arrived(data)?;
+        if let Some(patience) = J::PATIENCE.filter(|_| !was_ready && tls.is_ready()) {
+            task.deadline = now + patience;
+        }
         send(tls, connection.id, &mut self.outputs);
         let received = tls.take_received();
         let has_ended = tls.has_ended();

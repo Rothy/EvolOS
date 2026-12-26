@@ -3,7 +3,7 @@
 use crate::{Output, http, openai};
 use alloc::{collections::VecDeque, vec::Vec};
 use core::{net::SocketAddrV4, time::Duration};
-use evolos_protocol::{ConnectionRequest, ModelsEvent, RemoteModel};
+use evolos_protocol::{ConnectionRequest, ModelsEvent, RemoteModel, Server};
 
 /// Leaves connections for the answer.
 const AT_ONCE: usize = 4;
@@ -128,6 +128,7 @@ impl Lookups {
         let names = is_complete.then(|| openai::models(&list)).flatten();
         let answers = names.is_some();
         for name in names.into_iter().flatten() {
+            let server = Server::Computer(server);
             let model = RemoteModel { server, name };
             outputs.push(Output::Models(ModelsEvent::Found(model)));
         }

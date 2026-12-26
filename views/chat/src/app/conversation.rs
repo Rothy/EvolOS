@@ -1,0 +1,322 @@
+//! What the user and the model write to each other.
+
+#[cfg(test)]
+mod tests;
+
+use super::{App, Author, Effect, Message, Model, View};
+use crate::{
+    made::Built,
+    wish::{self, sentence},
+};
+use alloc::string::{String, ToString};
+use evolos_actions::{Answer, Call, may_be_call};
+use evolos_protocol::{End, ModelEvent, ModelRequest, Speed, parts};
+
+impl App {
+    pub fn is_answering(&self) -> bool {
+        matches!(self.model, Model::Reading { .. } | Model::Writing)
+    }
+
+    pub fn is_full(&self) -> bool {
+        self.left == 0
+    }
+
+    pub(crate) fn can_ask(&self) -> bool {
+        self.model == Model::Ready && !self.is_full()
+    }
+
+    pub fn can_send(&self) -> bool {
+        self.can_ask() && !self.editor.is_blank()
+    }
+
+    pub fn model_connected(&mut self) {
+        self.model_lost();
+        self.setup.models.writer = None;
+        self.first_ready = true;
+        self.restored = false;
+        self.history_open = false;
+    }
+
+    pub fn model_lost(&mut self) {
+        self.interrupt();
+        self.model = Model::Away;
+    }
+
+    fn interrupt(&mut self) {
+        if self.is_answering() {
+            self.end_answer(End::Interrupted, Speed::default());
+        }
+    }
+
+    pub fn model(&mut self, event: ModelEvent) {
+        match event {
+            ModelEvent::Loading(percent) => {
+                self.interrupt();
+                self.model = Model::Loading(percent.min(100));
+            }
+            ModelEvent::Unavailable(reason) => {
+                self.interrupt();
+                self.model = Model::Unavailable(reason);
+                self.replace_refused();
+            }
+            ModelEvent::By(writer) => {
+                self.setup.models.writer = writer;
+                if self.is_answering()
+                    && let Some(message) = self.messages.last_mut()
+                {
+                    message.writer = self.setup.models.signature();
+                }
+            }
+            ModelEvent::History {
+                user,
+                text,
+                last,
+                end,
+                view,
+            } => self.history(user, &text, last.then_some(end), view),
+            ModelEvent::Ready { name, chat, left } => {
+                self.model_name = name;
+                self.ready(chat, left);
+            }
+            ModelEvent::Reading { chat, done, total } => {
+                if chat == self.chat && self.is_answering() {
+                    self.model = Model::Reading { done, total };
+                }
+            }
+            ModelEvent::Text { chat, text } => {
+                if chat == self.chat && self.is_answering() {
+                    self.model = Model::Writing;
+                    if let Some(message) = self.messages.last_mut() {
+                        message.text.push_str(&text);
+                        message.page = None;
+                        if let Some(view) = &mut message.view {
+                            view.read(&message.text);
+                        }
+                    }
+                }
+            }
+            ModelEvent::Done {
+                chat,
+                end,
+                left,
+                speed,
+            } => {
+                if chat == self.chat && self.is_answering() {
+                    // A question may still fit where a view does not.
+                    let is_view = self.messages.last().is_some_and(|last| last.view.is_some());
+                    self.left = if end == End::Full && !is_view {
+                        0
+                    } else {
+                        left
+                    };
+                    self.end_answer(end, speed);
+                    self.model = Model::Ready;
+                    self.read_answer(end);
+                    if self.waits_for_answer() {
+                        self.answer_instead();
+                    } else {
+                        self.open_new_view();
+                        self.choose_again();
+                    }
+                }
+            }
+        }
+    }
+
+    /// Whether the answer that is being written is a call and not for reading.
+    pub(crate) fn is_calling(&self) -> bool {
+        let answer = self.messages.last();
+        answer.is_some_and(|answer| answer.view.is_none() && may_be_call(&answer.text))
+    }
+
+    fn read_answer(&mut self, end: End) {
+        if !self.is_calling() {
+            if self.messages.last().is_some_and(|last| last.view.is_none()) {
+                self.did = None;
+            }
+            return;
+        }
+        let Some(message) = self.messages.last_mut() else {
+            return;
+        };
+        message.page = None;
+        if end != End::Finished {
+            message.text.clear();
+            return;
+        }
+        let (network, layout) = (self.setup.network.as_ref(), self.setup.layout);
+        let call = match wish::read(&message.text, &self.asked, network, layout) {
+            Answer::Words => return,
+            // The card that is open was there first.
+            Answer::Call(call) if self.question.is_none() => Some(call),
+            _ => None,
+        };
+        let has_room = self.left > 0;
+        let call = call.filter(|call| !self.in_words && (*call != Call::MakeTool || has_room));
+        match call {
+            Some(call) => {
+                let is_named = wish::is_named(call, &self.asked);
+                message.text = sentence(call, is_named);
+                self.did = Some(wish::did(&self.asked, &message.text));
+                self.request(call, is_named);
+            }
+            None => {
+                self.did = None;
+                message.text = wish::UNUSABLE.into();
+            }
+        }
+    }
+
+    fn history(&mut self, user: bool, text: &str, end: Option<End>, is_view: bool) {
+        if !self.first_ready || self.knows_messages() && !self.restored {
+            return;
+        }
+        self.restored = true;
+        if !self.history_open {
+            let author = if user { Author::User } else { Author::Model };
+            self.say(author, String::new());
+        }
+        if let Some(message) = self.messages.last_mut() {
+            message.text.push_str(text);
+            message.page = None;
+            message.result = end.map(|end| (end, Speed::default()));
+            if is_view && !user && message.view.is_none() {
+                message.view = Some(Built::again());
+            }
+            if let Some(view) = &mut message.view {
+                view.read(&message.text);
+            } else if !user
+                && end.is_some()
+                && let Answer::Call(call) = evolos_actions::read(&message.text)
+            {
+                // Nobody knows any more which layout was in use.
+                message.text = match call {
+                    Call::SetKeyboard(_) => "Switch the keyboard layout?".into(),
+                    _ => sentence(call, false),
+                };
+            }
+        }
+        if let Some(end) = end {
+            self.end_view(end);
+        }
+        self.history_open = end.is_none();
+    }
+
+    fn ready(&mut self, chat: u32, left: u8) {
+        if core::mem::take(&mut self.first_ready) {
+            if self.knows_messages() && !self.restored {
+                self.say(
+                    Author::Notice,
+                    "The model was started again. It no longer knows what was said above.".into(),
+                );
+                self.chat = chat;
+                self.clear_model();
+                return;
+            }
+            self.chat = chat;
+        }
+        if chat == self.chat {
+            self.left = left;
+            if !self.is_answering() {
+                self.model = Model::Ready;
+            }
+        }
+    }
+
+    pub(crate) fn knows_messages(&self) -> bool {
+        self.messages
+            .iter()
+            .any(|message| message.author != Author::Notice)
+    }
+
+    fn clear_model(&mut self) {
+        self.chat = self.chat.wrapping_add(1);
+        self.left = 100;
+        self.model = Model::Clearing;
+        let chat = self.chat;
+        self.ask_model(ModelRequest::NewChat { chat });
+    }
+
+    pub(crate) fn ask_model(&mut self, request: ModelRequest) {
+        self.effects.push(Effect::Model(request));
+    }
+
+    fn end_answer(&mut self, end: End, speed: Speed) {
+        if let Some(message) = self.messages.last_mut() {
+            message.result = Some((end, speed));
+        }
+        self.end_view(end);
+    }
+
+    fn say(&mut self, author: Author, text: String) {
+        let writer = (author == Author::Model).then(|| self.setup.models.signature());
+        self.messages.push(Message {
+            author,
+            text,
+            writer: writer.flatten(),
+            result: None,
+            page: None,
+            view: None,
+        });
+    }
+
+    /// With `in_words`, the answer must not be a tool.
+    pub(crate) fn ask(&mut self, text: String, in_words: bool) {
+        self.in_words = in_words;
+        if in_words {
+            self.ask_model(ModelRequest::Words { chat: self.chat });
+        }
+        if let Some(context) = wish::context(&text, &self.setup, self.did.as_deref(), in_words) {
+            self.tell_facts(&context);
+        }
+        self.asked.clone_from(&text);
+        self.tell(text);
+    }
+
+    /// What the model should know about the next message.
+    pub(crate) fn tell_facts(&mut self, context: &str) {
+        for part in parts(context) {
+            self.ask_model(ModelRequest::Facts {
+                chat: self.chat,
+                text: part.to_string(),
+            });
+        }
+    }
+
+    /// Sends a message and makes room for the answer.
+    pub(crate) fn tell(&mut self, text: String) {
+        let mut rest = parts(&text).peekable();
+        while let Some(part) = rest.next() {
+            let request = ModelRequest::Say {
+                chat: self.chat,
+                text: part.to_string(),
+                last: rest.peek().is_none(),
+            };
+            self.effects.push(Effect::Model(request));
+        }
+        drop(rest);
+        self.say(Author::User, text);
+        self.say(Author::Model, String::new());
+        self.model = Model::Reading { done: 0, total: 0 };
+        self.builds = false;
+        self.scroll.follows = true;
+    }
+
+    pub(super) fn new_chat(&mut self) {
+        self.messages.clear();
+        self.open.clear();
+        self.builds = false;
+        self.before_setup = View::Chat;
+        if let View::Made(_) = self.view {
+            self.show(View::Chat);
+        }
+        self.question = None;
+        self.did = None;
+        self.focus = None;
+        self.scroll.follows = true;
+        self.left = 100;
+        if self.is_answering() || matches!(self.model, Model::Ready | Model::Clearing) {
+            self.clear_model();
+        }
+    }
+}

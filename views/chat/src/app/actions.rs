@@ -1,0 +1,448 @@
+//! What the user or the model wants to happen.
+
+use super::{Action, App, Effect, Model, Question, STARTERS, View};
+use crate::wish::{self, sentence};
+use alloc::{
+    format,
+    string::{String, ToString},
+};
+use evolos_actions::{Call, Consent, Layout, is_wish_for_view};
+use evolos_elements::flow::Scroll;
+use evolos_protocol::{ModelRequest, ToManager};
+use evolos_setup::{Section, clock, models, network};
+
+impl App {
+    pub fn act(&mut self, action: Action) {
+        match action {
+            Action::Send => self.send(),
+            Action::Stop => self.ask_model(ModelRequest::Stop),
+            Action::NewChat if self.knows_messages() => {
+                self.question = Some(Question::NewChat);
+                self.focus = Some(Action::Cancel);
+            }
+            Action::NewChat | Action::ForgetChat => self.new_chat(),
+            Action::Run(call) => self.run(call),
+            Action::Power => {
+                self.question = Some(Question::Power);
+                self.focus = Some(Action::Cancel);
+            }
+            Action::Cancel => {
+                if self.question.take() == Some(Question::SignIn) {
+                    self.stop_sharing();
+                }
+                self.focus = None;
+            }
+            Action::Starter(index) => {
+                self.focus = None;
+                if self.model == Model::Ready {
+                    self.ask(STARTERS[index].to_string(), false);
+                } else {
+                    self.editor.clear();
+                    STARTERS[index]
+                        .chars()
+                        .for_each(|letter| self.write(letter));
+                }
+            }
+            Action::Latest => {
+                self.scroll.follows = true;
+                self.focus = None;
+            }
+            Action::ToggleCells if self.shown.is_none() => {
+                let chat = self.cells.iter().position(|cell| cell.name == "chat");
+                let cell = chat.unwrap_or(0);
+                self.panel_scroll = Scroll::default();
+                self.shown = Some(cell);
+                self.focus = Some(Action::SelectCell(cell));
+            }
+            Action::ToggleCells | Action::ClosePanel => {
+                self.shown = None;
+                self.focus = None;
+            }
+            Action::SelectCell(index) => self.shown = Some(index),
+            Action::Open(section) => self.open(section),
+            Action::OpenModels => self.open(Section::Model),
+            Action::OpenKeys => {
+                self.open(Section::Model);
+                self.setup.open_keys();
+            }
+            Action::CheckNetwork => self.run(Call::CheckNetwork),
+            Action::EndCell(index) => {
+                let request = ToManager::EndCell(index as u8);
+                self.effects.push(Effect::Manager(request));
+            }
+            Action::Crash => self.effects.push(Effect::Crash),
+            Action::Write => {
+                self.editor.point(&mut self.fonts, self.pointer);
+            }
+            Action::Nothing => {}
+            Action::Build => {
+                self.builds = !self.builds;
+                self.focus = None;
+            }
+            Action::OpenView(message) => self.open_view(message),
+            Action::TryAgain => self.try_again(false),
+            Action::BuildAnyway => self.try_again(true),
+            Action::BackToChat => self.leave_view(),
+            Action::Change => self.send_change(),
+            Action::WriteChange => self.write_change(),
+            Action::AnswerInstead => {
+                self.focus = None;
+                self.answer_instead();
+            }
+            Action::ShareView(message) => self.share_view(message),
+            Action::ChooseOffer(index) => self.choose_offer(index),
+            Action::ShowSent => self.show_sent(),
+            Action::Share => self.share(),
+        }
+    }
+
+    /// Asks the user first where the action needs it.
+    pub(super) fn request(&mut self, call: Call, by_user: bool) {
+        let asks = match call.consent() {
+            Consent::Never => false,
+            Consent::ForOthers => !by_user,
+            Consent::Always => true,
+        };
+        if asks {
+            self.question = Some(Question::Call(call));
+            self.focus = Some(Action::Cancel);
+        } else {
+            self.run(call);
+        }
+    }
+
+    /// The one place where actions happen, whoever asked for them.
+    fn run(&mut self, call: Call) {
+        if self.question.take().is_some() {
+            self.focus = None;
+        }
+        self.setup.run(call);
+        match call {
+            Call::SetKeyboard(_) | Call::SetTimeZone(Some(_)) => {}
+            Call::SetTimeZone(None) => self.open_zones(""),
+            Call::SetAddress(_) | Call::CheckNetwork => self.open(Section::Network),
+            Call::FindModels(_) => {
+                let is_open = self.view == View::Setup && self.setup.section() == Section::Model;
+                self.show(View::Setup);
+                if !is_open {
+                    self.setup.open_search();
+                }
+            }
+            Call::OpenSettings => self.open(Section::Keyboard),
+            Call::ShowHardware => self.open(Section::Hardware),
+            Call::MakeTool => self.make_tool(),
+            Call::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),
+            Call::ShutDown => self.effects.push(Effect::Manager(ToManager::ShutDown)),
+        }
+    }
+
+    fn open_zones(&mut self, typed: &str) {
+        self.show(View::Setup);
+        self.setup.open_zones(typed);
+    }
+
+    fn send(&mut self) {
+        let text = self.editor.text();
+        if self.builds {
+            if self.can_send() {
+                self.editor.clear();
+                self.ask_view(text.trim().to_string(), None, false);
+            }
+        } else if let Some(action) = command(&text) {
+            self.editor.clear();
+            self.act(action);
+            if let Action::Run(call @ Call::SetKeyboard(_)) = action {
+                self.hint = Some((sentence(call, true), false));
+            }
+        } else if wish::asks_for_time(&text) {
+            self.editor.clear();
+            let time = self.setup.clock.sentence();
+            let is_unknown = time.is_none();
+            let time = time.unwrap_or("EvolOS does not know the time yet.".into());
+            self.hint = Some((time, is_unknown));
+        } else if let Some(wish) = clock::wish(&text) {
+            self.editor.clear();
+            match wish {
+                clock::Wish::Use(zone) => {
+                    self.setup.set_zone(zone);
+                    let time = self.setup.clock.sentence();
+                    let text = time.unwrap_or(format!("The time zone is {} now.", zone.city()));
+                    self.hint = Some((text, false));
+                }
+                clock::Wish::Search(typed) => {
+                    self.open_zones(&typed);
+                }
+            }
+        } else if let Some(wish) = network::wish(&text) {
+            match wish {
+                network::Wish::Use(addressing) => {
+                    self.editor.clear();
+                    self.request(Call::SetAddress(addressing), true);
+                }
+                network::Wish::Unclear => {
+                    let hint = format!("Write it like this: {}", network::EXAMPLE);
+                    self.hint = Some((hint, true));
+                }
+            }
+        } else if let Some(wish) = models::wish(&text) {
+            match wish {
+                models::Wish::Find(computer) => {
+                    self.editor.clear();
+                    self.request(Call::FindModels(computer), true);
+                }
+                models::Wish::Unclear => {
+                    let hint = "Models have to be in your own network. Write it like this: ";
+                    self.hint = Some((format!("{hint}{}", models::EXAMPLE), true));
+                }
+            }
+        } else if self.can_send() {
+            self.editor.clear();
+            let text = text.trim().to_string();
+            if is_wish_for_view(&text) {
+                self.ask_view(text, None, false);
+            } else {
+                self.ask(text, false);
+            }
+        }
+    }
+}
+
+/// Fixed words work without the model, which could misunderstand them.
+fn command(text: &str) -> Option<Action> {
+    let plain: String = text
+        .chars()
+        .filter(|letter| letter.is_alphanumeric() || *letter == ' ')
+        .flat_map(char::to_lowercase)
+        .collect();
+    match plain.trim() {
+        "shut down" | "shutdown" | "power off" | "restart" | "reboot" => Some(Action::Power),
+        "new chat" => Some(Action::NewChat),
+        "cells" | "show cells" => Some(Action::ToggleCells),
+        "settings" | "open settings" | "show settings" | "setup" | "open setup" | "show setup" => {
+            Some(Action::Run(Call::OpenSettings))
+        }
+        "hardware" | "show hardware" | "show devices" | "show drivers" | "about this pc" => {
+            Some(Action::Run(Call::ShowHardware))
+        }
+        "network" | "show network" => Some(Action::Open(Section::Network)),
+        "models" | "show models" => Some(Action::Open(Section::Model)),
+        "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
+        "check network" | "check internet" => Some(Action::CheckNetwork),
+        other => wanted_layout(other).map(|layout| Action::Run(Call::SetKeyboard(layout))),
+    }
+}
+
+/// Understands "Switch keyboard to German", but no other text about keyboards.
+fn wanted_layout(text: &str) -> Option<Layout> {
+    const EXTRA: [&str; 9] = [
+        "please", "switch", "change", "set", "use", "the", "my", "layout", "to",
+    ];
+    let mut words = text.split_whitespace().filter(|word| !EXTRA.contains(word));
+    let (one, other) = (words.next()?, words.next()?);
+    if words.next().is_some() {
+        return None;
+    }
+    // On a German keyboard with the US layout, the Y key writes a Z.
+    let language = match (one, other) {
+        ("keyboard" | "kezboard", language) | (language, "keyboard" | "kezboard") => language,
+        _ => return None,
+    };
+    match language {
+        "german" | "germany" => Some(Layout::German),
+        "us" | "english" | "american" => Some(Layout::Us),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::*;
+    use super::super::{Change, Request};
+    use super::*;
+    use crate::wish::tests::{online, time};
+    use evolos_protocol::{
+        Addressing, End, ModelEvent, ModelsRequest, NetworkRequest, SettingsRequest, keys,
+    };
+    use std::vec;
+
+    #[test]
+    fn switching_off_needs_a_confirmation() {
+        let mut app = started();
+        app.model(ModelEvent::Unavailable("no file".into()));
+        write(&mut app, "shut down\n");
+        assert_eq!(app.question, Some(Question::Power));
+        press(&mut app, keys::ENTER);
+        assert_eq!(app.question, None, "holding Enter must not confirm");
+        assert_eq!(app.take_effects(), []);
+        write(&mut app, "shut down\n");
+        assert!(!is_shown(&mut app, Action::NewChat), "the card covers all");
+        click(&mut app, Action::Run(Call::ShutDown));
+        assert_eq!(app.take_effects(), [Effect::Manager(ToManager::ShutDown)]);
+        for call in [Call::ShutDown, Call::Restart] {
+            app.open(Section::Power);
+            app.change(Change::Run(call));
+            assert_eq!(app.question, Some(Question::Call(call)));
+            press(&mut app, keys::ENTER);
+            assert_eq!((app.question, app.take_effects()), (None, vec![]));
+            assert_eq!(app.view, View::Setup);
+        }
+    }
+
+    #[test]
+    fn the_chat_switches_the_keyboard() {
+        let mut app = started();
+        app.model(ready(1));
+        app.take_effects();
+        write(&mut app, "switch keyboard to german\n");
+        assert_eq!(app.setup.layout, Layout::German);
+        assert_eq!(caused(&mut app), [], "the model is not asked");
+        for text in ["Switch Kezboard to US!", "english keyboard layout, please"] {
+            assert_eq!(
+                command(text),
+                Some(Action::Run(Call::SetKeyboard(Layout::Us))),
+                "{text}"
+            );
+        }
+        for text in [
+            "keyboard",
+            "german",
+            "keyboard keyboard",
+            "Switch keyboard to Klingon",
+            "Is a German keyboard good?",
+            "Do not use the German keyboard",
+        ] {
+            assert_eq!(command(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn cells_can_be_restarted() {
+        let mut app = started();
+        click(&mut app, Action::ToggleCells);
+        assert_eq!(app.shown, Some(1));
+        assert!(is_shown(&mut app, Action::Crash));
+        click(&mut app, Action::SelectCell(2));
+        assert!(!is_shown(&mut app, Action::Crash));
+        click(&mut app, Action::EndCell(2));
+        let effect = Effect::Manager(ToManager::EndCell(2));
+        assert_eq!(app.take_effects(), [effect]);
+        press(&mut app, keys::ESCAPE);
+        assert_eq!(app.shown, None);
+    }
+
+    #[test]
+    fn the_network_can_be_checked() {
+        let mut app = started();
+        let check = [Effect::Setup(Request::Network(NetworkRequest::Check))];
+        click(&mut app, Action::Open(Section::Network));
+        assert!(is_open(&app, Section::Network));
+        app.setup.network = Some(online());
+        app.change(Change::CheckNetwork);
+        assert_eq!(app.take_effects(), check);
+        press(&mut app, keys::ESCAPE);
+        write(&mut app, "network\n");
+        assert!(is_open(&app, Section::Network));
+        assert_eq!(app.take_effects(), []);
+        press(&mut app, keys::ESCAPE);
+        write(&mut app, "check network\n");
+        assert_eq!(app.take_effects(), check);
+        assert!(is_open(&app, Section::Network));
+    }
+
+    #[test]
+    fn settings_need_a_confirmation_but_no_model() {
+        let mut app = started();
+        app.model(ModelEvent::Unavailable("no file".into()));
+        enter(&mut app, network::EXAMPLE);
+        assert_eq!(
+            app.question,
+            Some(Question::Call(Call::SetAddress(usual())))
+        );
+        press(&mut app, keys::ENTER);
+        assert_eq!((app.question, app.take_effects()), (None, vec![]));
+        enter(&mut app, network::EXAMPLE);
+        click(&mut app, Action::Run(Call::SetAddress(usual())));
+        assert_eq!(caused(&mut app), [set(usual())]);
+        assert!(is_open(&app, Section::Network));
+
+        app.setup.network_lost();
+        app.setup.network_connected();
+        assert_eq!(app.take_effects(), [set(usual())], "a new cell is told");
+        app.change(Change::Run(AUTOMATIC));
+        assert_eq!(caused(&mut app), [set(Addressing::Automatic)]);
+    }
+
+    #[test]
+    fn wrong_settings_can_be_corrected() {
+        let mut app = started();
+        let wrong = "set address 192.168.1.500";
+        enter(&mut app, wrong);
+        assert_eq!(app.editor.text(), wrong);
+        assert_eq!((app.question, app.take_effects()), (None, vec![]));
+        assert!(app.status().0.contains(network::EXAMPLE) && app.status().1);
+        press(&mut app, keys::BACKSPACE);
+        assert!(!app.status().1);
+        press(&mut app, keys::ENTER);
+        assert!(matches!(app.question, Some(Question::Call(_))));
+    }
+
+    #[test]
+    fn a_computer_is_asked_by_hand() {
+        let mut app = started();
+        app.setup.network = Some(online());
+        enter(&mut app, models::EXAMPLE);
+        assert_eq!(app.take_effects(), [], "nobody is there to ask");
+        assert!(is_open(&app, Section::Model));
+        app.setup.models_connected();
+        press(&mut app, keys::ESCAPE);
+        enter(&mut app, "connect to 192.168.1.30:11434");
+        let ask = ModelsRequest::Ask(SERVER.parse().unwrap());
+        let ask = Effect::Setup(Request::Models(ask));
+        assert_eq!(app.take_effects(), [allow(), ask]);
+        press(&mut app, keys::ESCAPE);
+        enter(&mut app, "connect to 203.0.113.7");
+        assert!(app.status().0.contains(models::EXAMPLE));
+        assert_eq!(app.take_effects(), []);
+    }
+
+    #[test]
+    fn settings_open_at_the_right_place() {
+        for (text, section) in [
+            ("Open settings", Section::Keyboard),
+            ("Hardware", Section::Hardware),
+            ("Show models", Section::Model),
+            ("Sharing", Section::Sharing),
+            ("Set the time zone to USA", Section::Zone),
+        ] {
+            let mut app = started();
+            enter(&mut app, text);
+            assert!(is_open(&app, section), "{text}");
+            assert!(app.editor.is_blank() && app.take_effects().is_empty());
+        }
+        let mut app = started();
+        let open = r#"{"name": "open_settings", "arguments": {}}"#;
+        exchange(&mut app, "Please open the settings", open, End::Finished);
+        assert!(is_open(&app, Section::Keyboard));
+        assert_eq!(app.messages[1].text, "Here are the settings.");
+    }
+
+    #[test]
+    fn the_clock_answers_without_a_model() {
+        let mut app = started();
+        enter(&mut app, "What time is it?");
+        assert!(app.status().1 && app.take_effects().is_empty());
+        app.setup.clock.event(time());
+        enter(&mut app, "What time is it?");
+        let utc = "It is 15:04 UTC on Thursday, 24 December 2026.";
+        assert_eq!(app.status(), (utc.into(), false));
+        enter(&mut app, "Set the time zone to Berlin");
+        let berlin = "It is 16:04 in Berlin on Thursday, 24 December 2026.";
+        assert_eq!(app.status(), (berlin.into(), false));
+        let saved = Effect::Setup(Request::Settings(SettingsRequest::Set {
+            name: "zone".into(),
+            value: "Europe/Berlin".into(),
+        }));
+        assert_eq!(app.take_effects(), [saved]);
+        assert!(app.messages.is_empty());
+    }
+}

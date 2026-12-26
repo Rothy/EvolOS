@@ -9,7 +9,7 @@ use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_protocol::{
-    FromManager, Link, MANAGER, PostEvent, PostRequest, ROUND, Service, SharingEvent,
+    FromManager, Link, MANAGER, PostEvent, PostPlace, PostRequest, ROUND, Service, SharingEvent,
     SharingRequest, ToManager, VERSION,
 };
 use evolos_sharing::{CLIENT, Input, Output, Sharing};
@@ -22,7 +22,7 @@ struct Cell {
     sharing: Sharing,
     manager: Link<ToManager, FromManager>,
     chat: Option<Link<SharingEvent, SharingRequest>>,
-    fetcher: Option<Link<PostRequest, PostEvent>>,
+    fetcher: Option<Link<PostRequest<PostPlace>, PostEvent>>,
 }
 
 fn main() {

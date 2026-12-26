@@ -34,11 +34,16 @@ pub struct Editor {
     /// The most letters.
     limit: usize,
     is_line: bool,
+    /// Shows dots.
+    is_secret: bool,
     area: Rect,
     /// Lines that are scrolled out at the top, and pixels at the left.
     skipped: usize,
     shift: f32,
 }
+
+/// Drawn for every letter of a secret.
+const DOT: char = '\u{2022}';
 
 /// Letters with their widths.
 type Measured = Vec<(char, f32)>;
@@ -57,6 +62,16 @@ impl Editor {
         Editor {
             is_line: true,
             ..Editor::new(limit)
+        }
+    }
+
+    /// For a line that nobody should read on the screen.
+    pub fn secret(limit: usize) -> Self {
+        Editor {
+            is_secret: true,
+            // Never moves, and so leaves no copy behind.
+            letters: Vec::with_capacity(limit),
+            ..Editor::line(limit)
         }
     }
 
@@ -83,6 +98,7 @@ impl Editor {
     /// Replaces the text and puts the cursor at its end.
     pub fn set(&mut self, text: &str) {
         let is_line = self.is_line;
+        self.letters.fill('\0');
         self.letters.clear();
         self.letters.extend(
             text.chars()
@@ -158,6 +174,7 @@ impl Editor {
     fn measured(&self, fonts: &mut Fonts) -> (Measured, Vec<Range<usize>>) {
         let style = BODY.style(Face::Regular);
         let width = |&letter: &char| match letter {
+            _ if self.is_secret => (DOT, fonts.glyph(style, DOT).advance),
             '\n' => (letter, 0.0),
             _ => (letter, fonts.glyph(style, letter).advance),
         };
@@ -175,6 +192,9 @@ impl Editor {
         if !word {
             return self.cursor.saturating_sub(1);
         }
+        if self.is_secret {
+            return 0;
+        }
         let mut place = self.cursor;
         for blank in [true, false] {
             while place > 0 && self.letters[place - 1].is_whitespace() == blank {
@@ -187,6 +207,9 @@ impl Editor {
     fn after(&self, word: bool) -> usize {
         if !word {
             return (self.cursor + 1).min(self.letters.len());
+        }
+        if self.is_secret {
+            return self.letters.len();
         }
         let mut place = self.cursor;
         for blank in [false, true] {
@@ -416,6 +439,27 @@ mod tests {
         writer.draw(area);
         writer.0.point(&mut writer.1, (100, 110));
         assert!((470..490).contains(&writer.0.cursor()));
+    }
+
+    #[test]
+    fn a_secret_shows_nothing_but_its_length() {
+        let fonts = Fonts::new();
+        assert_eq!(fonts.replacement(Face::Regular, DOT), None);
+        let mut editor = Editor::secret(20);
+        "one two\nill".chars().for_each(|it| editor.insert(it));
+        let mut writer = Writer(editor, fonts);
+        let area = Rect::new(0, 0, 400, 24);
+        let first = writer.draw(area);
+        assert_eq!(writer.0.text(), "one two ill");
+        writer.0.set("WWW.WWW.WWW");
+        assert_eq!(writer.draw(area), first);
+        writer.0.set("a b c");
+        writer.edit(Edit::Left { word: WORD });
+        assert_eq!(writer.0.cursor(), 0, "blanks stay secret, too");
+        writer.edit(Edit::Right { word: WORD });
+        assert_eq!(writer.0.cursor(), 5);
+        writer.0.clear();
+        assert!(writer.0.letters().is_empty());
     }
 
     #[test]

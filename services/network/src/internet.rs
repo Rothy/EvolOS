@@ -10,6 +10,7 @@ use core::{
     task::Poll,
     time::Duration,
 };
+use evolos_protocol::is_cloud;
 use smoltcp::{
     iface::{Interface, SocketHandle},
     socket::dns,
@@ -17,7 +18,8 @@ use smoltcp::{
 };
 
 /// Where the files of the project and the language models are, and at the second
-/// what people share. GitHub sends downloads on to the third.
+/// what people share. GitHub sends downloads on to the third. Models of the
+/// providers in [`is_cloud`] can be asked as well.
 const SERVERS: &[&str] = &[
     "github.com",
     "api.github.com",
@@ -134,7 +136,9 @@ pub fn is_known(server: &str) -> bool {
         !label.is_empty() && label.bytes().all(is_fine)
     };
     let below = server.strip_suffix(DOWNLOADS);
-    SERVERS.contains(&server) || below.is_some_and(|below| below.split('.').all(is_label))
+    SERVERS.contains(&server)
+        || is_cloud(server)
+        || below.is_some_and(|below| below.split('.').all(is_label))
 }
 
 /// The answer to a question for a name, which ends without patience.
@@ -207,6 +211,9 @@ mod tests {
             "us.aws.cdn.hf.co",
             "eu.aws.cdn.hf.co",
             "cas-bridge.cdn.hf.co",
+            "api.mistral.ai",
+            "evolos.openai.azure.com",
+            "evolos.services.ai.azure.com",
         ] {
             assert!(is_known(server), "{server}");
         }
@@ -227,6 +234,10 @@ mod tests {
             "cdn-hf.co",
             "example.com/.cdn.hf.co",
             "us.aws.cdn.hf.co.example.com",
+            "mistral.ai",
+            "a.b.openai.azure.com",
+            "openai.azure.com",
+            "evolos.openai.azure.com.example.com",
         ] {
             assert!(!is_known(server), "{server}");
         }

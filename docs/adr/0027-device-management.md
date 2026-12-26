@@ -43,7 +43,7 @@ While somebody watches, the screen of the other device says so and offers to sto
 
 ### Secrets
 
-The keys of EvolOS lie in `EVOLOS/keys.kdbx`, which only its cell `keys` opens ([decision in `main`](https://github.com/Rothy/EvolOS/blob/main/docs/adr/0025-models-in-the-cloud-and-keys.md)). This file stays the source, but it is not what devices get:
+The keys of EvolOS lie in `EVOLOS/keys.kdbx`, which only its cell `keys` opens ([ADR 0025](0025-models-in-the-cloud-and-keys.md)). This file stays the source, but it is not what devices get:
 
 - Whoever can open it has all secrets. A device gets only the ones that a person chose for it.
 - An ESP32-C3 has 400 KB of memory. KeePassXC normally needs 64 MB to open such a file.

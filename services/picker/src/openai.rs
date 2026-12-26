@@ -83,7 +83,33 @@ struct Choice {
 
 #[derive(Default, Deserialize)]
 struct Delta {
-    content: Option<String>,
+    content: Option<Content>,
+}
+
+/// Models of Mistral that think send lists instead of text.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Content {
+    Text(String),
+    Parts(Vec<Part>),
+}
+
+#[derive(Deserialize)]
+struct Part {
+    #[serde(rename = "type")]
+    kind: String,
+    text: Option<String>,
+}
+
+impl Content {
+    fn text(self) -> String {
+        let parts = match self {
+            Content::Text(text) => return text,
+            Content::Parts(parts) => parts,
+        };
+        let texts = parts.into_iter().filter(|part| part.kind == "text");
+        texts.filter_map(|part| part.text).collect()
+    }
 }
 
 /// Reads an answer while it is being written.
@@ -137,7 +163,7 @@ impl Stream {
         let choice = event.choices.into_iter().next()?;
         self.has_ended |= choice.finish_reason.is_some();
         self.is_cut |= choice.finish_reason.as_deref() == Some("length");
-        let text = self.thoughts.leave_out(&choice.delta.content?);
+        let text = self.thoughts.leave_out(&choice.delta.content?.text());
         (!text.is_empty()).then_some(Piece::Text(text))
     }
 }
@@ -320,6 +346,28 @@ data: [DONE]
         assert!(matches!(&stream.thoughts, Thoughts::Start(text) if text.is_empty()));
         let answer = stream.add(event(" Yes").as_bytes());
         assert_eq!(answer, [Piece::Text("Yes".into())]);
+    }
+
+    /// As `mistral-5-nano` sent it on 2026-12-26, without what nobody reads.
+    #[test]
+    fn thoughts_in_lists_are_left_out() {
+        let deltas = [
+            r#"{"role":"assistant","content":""}"#,
+            r#"{"content":[{"type":"thinking","thinking":[{"type":"text","text":"I need respond to"}]}]}"#,
+            r#"{"content":[{"type":"thinking","thinking":[{"type":"text","text":". Ensure no extra."}]},{"type":"text","text":"Hi there"}]}"#,
+            r#"{"content":", friend!"}"#,
+            r#"{"content":null}"#,
+            r#"{"content":[{"type":"reference","reference_ids":[1]}]}"#,
+        ];
+        let events = deltas.map(|delta| {
+            let event = format!(r#"{{"index":0,"delta":{delta},"finish_reason":null}}"#);
+            format!("data: {{\"choices\":[{event}],\"p\":\"abc\"}}\n\n")
+        });
+        let answer = events.concat() + "data: [DONE]\n\n";
+        let expected = ("Hi there, friend!".into(), vec![Piece::End(false)]);
+        assert_eq!(read(&answer, 60), expected);
+        let other = r#"data: {"choices":[{"delta":{"content":7}}]}"#.to_owned() + "\n";
+        assert_eq!(read(&other, 60).1, [Piece::Failed]);
     }
 
     #[test]

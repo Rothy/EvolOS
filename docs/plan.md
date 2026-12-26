@@ -146,7 +146,7 @@ A weak device should have a good AI too, without anybody setting up much:
 - **Nobody is misled about where a question goes.** Each device shows when a question leaves the home, also when it goes through the gateway, and the user has agreed to that before.
 - **Nobody needs a second computer.** An EvolOS alone can load the largest model its hardware holds, and use a cloud model directly.
 
-Before that, EvolOS needs three things: connections that others open to it, a way for two devices to recognize each other, and a safe place for keys.
+Before that, EvolOS needs three things: connections that others open to it, a way for two devices to recognize each other, and a safe place for keys. The last one [exists](adr/0025-models-in-the-cloud-and-keys.md).
 
 #### Choosing a local model
 

@@ -1,4 +1,4 @@
-use super::Poster;
+use super::{Poster, places::Place};
 use crate::{
     Input, Output,
     tests::{DATE, START, roots, server},
@@ -6,8 +6,8 @@ use crate::{
 use alloc::{collections::VecDeque, format, string::String, vec, vec::Vec};
 use core::time::Duration;
 use evolos_protocol::{
-    ConnectionEvent, FetchProblem, InternetRequest, MAX_POST, MAX_TEXT, PostEvent, PostPlace,
-    PostRequest,
+    CloudPlace, ConnectionEvent, FetchProblem, InternetRequest, MAX_POST, MAX_TEXT, PostEvent,
+    PostPlace, PostRequest,
 };
 use rustls::{RootCertStore, ServerConnection};
 use std::io::{Read, Write};
@@ -16,8 +16,8 @@ const KEY: &str = "ghu_16C7e42F292c6912E7710c838347Ae178B4a";
 const FORM: &[u8] = b"client_id=Iv1.x&scope=";
 
 /// The poster and an internet in which every server gives the next answer.
-struct World {
-    poster: Poster,
+struct World<P: Place = PostPlace> {
+    poster: Poster<P>,
     answers: VecDeque<Vec<u8>>,
     /// Bytes of the answer that are encrypted together.
     step: usize,
@@ -30,15 +30,15 @@ struct World {
     now: Duration,
 }
 
-impl World {
-    fn new(answers: &[&[u8]]) -> World {
+impl<P: Place> World<P> {
+    fn new(answers: &[&[u8]]) -> World<P> {
         let mut world = World::with(Poster::new(roots(), true, 1), answers);
         world.input(Input::Date(DATE));
         world.input(Input::NetworkConnected);
         world
     }
 
-    fn with(poster: Poster, answers: &[&[u8]]) -> World {
+    fn with(poster: Poster<P>, answers: &[&[u8]]) -> World<P> {
         World {
             poster,
             answers: answers.iter().map(|answer| answer.to_vec()).collect(),
@@ -52,7 +52,7 @@ impl World {
         }
     }
 
-    fn begin(&mut self, id: u32, place: PostPlace, key: &str, size: usize) {
+    fn begin(&mut self, id: u32, place: P, key: &str, size: usize) {
         self.input(Input::Program(PostRequest::Post {
             id,
             place,
@@ -66,18 +66,14 @@ impl World {
         self.input(Input::Program(PostRequest::Data { id, data }));
     }
 
-    fn post(&mut self, id: u32, place: PostPlace, key: &str, body: &[u8]) {
+    fn post(&mut self, id: u32, place: P, key: &str, body: &[u8]) {
         self.begin(id, place, key, body.len());
         for part in body.chunks(MAX_TEXT) {
             self.data(id, part);
         }
     }
 
-    fn sign_in(&mut self, id: u32) {
-        self.post(id, PostPlace::SignInCode, "", FORM);
-    }
-
-    fn input(&mut self, input: Input<PostRequest>) {
+    fn input(&mut self, input: Input<PostRequest<P>>) {
         let mut inputs = VecDeque::from([input]);
         while let Some(input) = inputs.pop_front() {
             for output in self.poster.handle(input, self.now) {
@@ -175,6 +171,12 @@ impl World {
     }
 }
 
+impl World {
+    fn sign_in(&mut self, id: u32) {
+        self.post(id, PostPlace::SignInCode, "", FORM);
+    }
+}
+
 fn send(server: &mut ServerConnection, id: u32) -> Vec<ConnectionEvent> {
     let mut sent = Vec::new();
     while server.wants_write() {
@@ -202,6 +204,129 @@ fn is_whole(request: &[u8]) -> bool {
 fn sized(status: &str, body: &str) -> Vec<u8> {
     let size = body.len();
     format!("HTTP/1.1 {status}\r\nContent-Length: {size}\r\n\r\n{body}").into_bytes()
+}
+
+#[test]
+fn a_question_to_a_model_has_exactly_this_text() {
+    let answer = sized("200 OK", "{}");
+    for (place, server, path, key) in [
+        (
+            CloudPlace::Mistral,
+            "api.mistral.ai",
+            "/v1/chat/completions",
+            "Authorization: Bearer a-key_1",
+        ),
+        (
+            foundry("evolos.openai.azure.com"),
+            "evolos.openai.azure.com",
+            "/openai/v1/chat/completions",
+            "api-key: a-key_1",
+        ),
+    ] {
+        let mut world = World::new(&[&answer]);
+        world.post(4, place, "a-key_1", b"hello");
+        assert_eq!(world.answer(4), Some((200, b"{}".to_vec())));
+        assert_eq!(world.opened, [server]);
+        let expected = format!(
+            "POST {path} HTTP/1.1\r\nHost: {server}\r\nUser-Agent: EvolOS\r\n\
+             Accept-Encoding: identity\r\nContent-Type: application/json\r\n\
+             Accept: text/event-stream\r\n{key}\r\nContent-Length: 5\r\n\
+             Connection: close\r\n\r\nhello"
+        );
+        assert_eq!(str::from_utf8(&world.requests[0]).unwrap(), expected);
+    }
+}
+
+fn foundry(server: &str) -> CloudPlace {
+    let server = server.into();
+    CloudPlace::Foundry { server }
+}
+
+#[test]
+fn a_key_for_a_model_only_goes_to_its_provider() {
+    let too_long = "a".repeat(MAX_TEXT + 1);
+    for (place, key) in [
+        (CloudPlace::Mistral, ""),
+        (CloudPlace::Mistral, &too_long),
+        (CloudPlace::Mistral, "a\r\nHost: example.com"),
+        (foundry("evolos.openai.azure.com"), "a b"),
+        (foundry("example.com"), KEY),
+        (foundry("api.mistral.ai"), KEY),
+        (foundry("openai.azure.com"), KEY),
+        (foundry("a.b.openai.azure.com"), KEY),
+        (foundry("a\r\n.openai.azure.com"), KEY),
+        (foundry("evolos.openai.azure.com.example.com"), KEY),
+    ] {
+        let mut world = World::new(&[]);
+        world.post(1, place, key, b"{}");
+        assert_eq!(world.failed(), Some(FetchProblem::Address), "{key:?}");
+        assert!(world.opened.is_empty());
+    }
+    // Whoever has no certificate for the name learns nothing.
+    let mut world = World::new(&[]);
+    world.post(1, foundry("other.openai.azure.com"), KEY, b"{}");
+    assert_eq!(world.failed(), Some(FetchProblem::Identity));
+    assert!(world.requests.is_empty() && world.arriving.is_empty());
+}
+
+#[test]
+fn a_model_may_think_and_then_write_for_long() {
+    let mut world = World::new(&[]);
+    world.post(1, CloudPlace::Mistral, KEY, b"{}");
+    let (id, mut server) = world.connection.take().unwrap();
+    let mut answer = |world: &mut World<CloudPlace>, text: &[u8]| {
+        server.writer().write_all(text).unwrap();
+        for event in send(&mut server, id) {
+            world.input(Input::Network(event));
+        }
+    };
+    let wait = |world: &mut World<CloudPlace>, seconds| {
+        world.now += Duration::from_secs(seconds);
+        world.input(Input::Busy);
+        world.input(Input::Nothing);
+    };
+    wait(&mut world, 299);
+    answer(
+        &mut world,
+        b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n",
+    );
+    assert_eq!(world.events, [PostEvent::Answer { id: 1, status: 200 }]);
+    for _ in 0..5 {
+        wait(&mut world, 299);
+        answer(&mut world, b"2\r\nab\r\n");
+        let data = b"ab".to_vec();
+        assert_eq!(world.events.pop(), Some(PostEvent::Data { id: 1, data }));
+    }
+    world.now += Duration::from_secs(300);
+    world.input(Input::Nothing);
+    let problem = FetchProblem::Broken;
+    assert_eq!(
+        world.events.pop(),
+        Some(PostEvent::Failed { id: 1, problem })
+    );
+    assert_eq!(world.poster.deadline(), None);
+}
+
+#[test]
+fn a_provider_that_does_not_connect_is_given_up_early() {
+    let mut poster = World::<CloudPlace>::new(&[]).poster;
+    let post = PostRequest::Post {
+        id: 1,
+        place: CloudPlace::Mistral,
+        key: KEY.into(),
+        size: 0,
+    };
+    let outputs = poster.handle(Input::Program(post), START);
+    let limit = START + Duration::from_secs(30);
+    assert_eq!(poster.deadline(), Some(limit));
+
+    let [Output::Network(InternetRequest::Open { id, .. })] = outputs[..] else {
+        panic!("{outputs:?}");
+    };
+    let opened = Input::Network(ConnectionEvent::Opened { id });
+    let later = START + Duration::from_secs(10);
+    assert!(!poster.handle(opened, later).is_empty());
+    assert_eq!(poster.deadline(), Some(limit), "nobody has proved anything");
 }
 
 #[test]
@@ -313,7 +438,7 @@ fn every_status_is_passed_on_with_its_body() {
 
 #[test]
 fn a_key_only_goes_where_it_belongs() {
-    let long = "k".repeat(1025);
+    let long = "k".repeat(MAX_TEXT + 1);
     for (place, key) in [
         (PostPlace::SignInCode, KEY),
         (PostPlace::SignInKey, KEY),
@@ -431,7 +556,7 @@ fn a_request_is_sent_once_even_if_the_connection_opens_twice() {
 
 #[test]
 fn only_github_gets_something() {
-    let mut world = World::with(Poster::new(RootCertStore::empty(), true, 1), &[]);
+    let mut world = World::<PostPlace>::with(Poster::new(RootCertStore::empty(), true, 1), &[]);
     world.input(Input::Date(DATE));
     world.input(Input::NetworkConnected);
     world.post(1, PostPlace::Issues, KEY, b"{}");

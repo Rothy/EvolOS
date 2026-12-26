@@ -8,6 +8,7 @@ pub mod clock;
 mod disks;
 pub mod hardware;
 pub mod keyboard;
+mod keys;
 mod library;
 pub mod map;
 pub mod models;
@@ -25,7 +26,8 @@ pub use view::{Known, OwnModel, layout_name};
 use alloc::{format, string::String};
 use evolos_actions::Call;
 use evolos_protocol::{
-    FetchRequest, LibraryRequest, ModelsRequest, NetworkRequest, SettingsRequest, TimeRequest,
+    FetchRequest, KeysRequest, LibraryRequest, ModelsRequest, NetworkRequest, SettingsRequest,
+    TimeRequest,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +64,8 @@ pub enum Field {
     Zone,
     /// Of a computer that has models.
     Computer,
+    /// Of the file with the keys.
+    Passphrase,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,13 +92,15 @@ pub enum Action {
     /// Uses it from the next start on.
     Next(usize),
     Remove(usize),
-    /// Lets a model in the network answer, after a question if its computer
-    /// is new.
+    /// Lets a model answer that does not run here, after a question if its
+    /// computer or provider is new.
     UseModel(usize),
     RemoveModel(usize),
     /// Lets no other model answer.
     UseThisPc,
     FindOnComputer,
+    /// Tries the passphrase.
+    Unlock,
     CheckNetwork,
     Share(Part, Consent),
     /// Does what the open question asks.
@@ -110,6 +116,7 @@ pub enum Effect {
     Settings(SettingsRequest),
     Library(LibraryRequest),
     Time(TimeRequest),
+    Keys(KeysRequest),
 }
 
 /// As on the packaging of disks, such as "2.5 GB".

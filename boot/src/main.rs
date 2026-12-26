@@ -27,7 +27,7 @@ use evolos_kernel::{
     paging::{self, NOT_EXECUTABLE, WRITABLE},
     smbios::{self, Names},
 };
-use evolos_saved::CHOSEN_MODULE;
+use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
 use uefi::{
     boot::{self, AllocateType, MemoryType},
     mem::memory_map::{MemoryMap, MemoryMapOwned},
@@ -48,8 +48,6 @@ const HEAP_BYTES: usize = 64 << 20;
 const READ_BYTES: usize = 4 << 20;
 const FIRST_CELL_MEMORY: u64 = 64 << 20;
 const FIRST_CELL: &str = "MANAGER.ELF";
-/// The model that comes with EvolOS. Older sticks have the second one, or both.
-const MODELS: [&str; 2] = ["MODEL.GGU", "MODEL.NRM"];
 /// The kernel map uses one entry of the first level.
 const MAP_END: u64 = 1 << 39;
 /// Interrupt controllers and firmware memory lie between here and 4 GB.
@@ -68,6 +66,12 @@ impl Module {
             address: memory.as_ptr() as u64,
             bytes: memory.len() as u64,
         }
+    }
+
+    /// The pages of a model, which are free as soon as another one runs.
+    fn passing(&self) -> Option<(u64, u64)> {
+        let end = (self.address + self.bytes).next_multiple_of(PAGE);
+        (!self.name.ends_with(".ELF") && end <= MAP_END).then_some((self.address, end))
     }
 }
 
@@ -260,7 +264,7 @@ fn load_modules() -> (Vec<Module>, Vec<String>, String) {
     let is_chosen = chosen.is_some();
     modules.extend(chosen);
     let mut included = None;
-    for model in MODELS {
+    for model in INCLUDED_MODELS {
         if let Some(file) = files.iter().find(|file| name(file) == model) {
             let state = match is_chosen {
                 true => "waits",
@@ -520,7 +524,9 @@ unsafe fn take_over(
         console::forget_screen();
     }
 
-    let mut frames = Frames::new(free.iter().map(|&(_, end)| end).max().unwrap_or(0));
+    let later_free = modules.iter().filter_map(Module::passing);
+    let data: Vec<_> = free.iter().copied().chain(later_free).collect();
+    let mut frames = Frames::new(data.iter().map(|&(_, end)| end).max().unwrap_or(0));
     for &(start, end) in &free {
         frames.release(Extent {
             address: start,
@@ -531,7 +537,7 @@ unsafe fn take_over(
     // SAFETY: The frames are free and visible, as the firmware mapped all
     // memory at its own address and that mapping is still active.
     unsafe {
-        let root = kernel_map(&mut frames, &free, &memory, screen);
+        let root = kernel_map(&mut frames, &data, &memory, screen);
         let interrupts = new_page(&mut frames);
         cpu::write_interrupt_table(interrupts);
         let processors: Vec<Processor> = processors
@@ -601,7 +607,7 @@ unsafe fn new_page(frames: &mut Frames) -> u64 {
 /// As for [`new_page`].
 unsafe fn kernel_map(
     frames: &mut Frames,
-    free: &[(u64, u64)],
+    data: &[(u64, u64)],
     memory: &[(u64, u64)],
     screen: Option<Screen>,
 ) -> u64 {
@@ -622,7 +628,7 @@ unsafe fn kernel_map(
             let page_end = page + LARGE_PAGE;
             let overlaps = |(start, end): (u64, u64)| page < end && start < page_end;
             let mut flags = WRITABLE;
-            if free
+            if data
                 .iter()
                 .any(|&(start, end)| start <= page && page_end <= end)
             {
@@ -726,7 +732,12 @@ fn start_first_cell(kernel: &mut Kernel<X86>, modules: Vec<Module>, info: Module
         .unwrap_or_else(|| panic!("{FIRST_CELL} is missing on the stick"));
     let program = memory(program);
     const { assert!(first::MODULES == first::BOOT_INFO + 1) }
-    let handles = [&info].into_iter().chain(&modules).map(memory).collect();
+    let module = |module: &Module| match module.passing() {
+        Some(_) => Memory::loaded(module.address, module.bytes),
+        None => memory(module),
+    };
+    let modules = modules.iter().map(module);
+    let handles = [memory(&info)].into_iter().chain(modules).collect();
     kernel
         .start("manager", program, FIRST_CELL_MEMORY, handles)
         .unwrap_or_else(|_| panic!("{FIRST_CELL} is not a valid program"));

@@ -212,6 +212,11 @@ impl App {
                 self.ask(text, false);
             }
         }
+        if !self.editor.is_blank() && self.hint.is_none() && self.is_model_coming() {
+            self.sends_when_ready = true;
+            let hint = "EvolOS sends your message as soon as the model is ready.";
+            self.hint = Some((hint.into(), false));
+        }
     }
 }
 

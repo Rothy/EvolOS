@@ -23,7 +23,7 @@ pub enum ModelFilesRequest {
     /// Forgets the new file, if there is one. Always answered by
     /// [`ModelFilesEvent::Dropped`].
     Drop,
-    /// Runs this model from the next start on. Empty for the one that came
+    /// Runs this model now and after every start. Empty for the one that came
     /// with EvolOS.
     Use { id: String },
     /// Not for the model that runs.
@@ -63,7 +63,29 @@ pub struct StickModel {
     pub memory_mib: u32,
 }
 
-/// The model with which EvolOS started.
+/// What the cell that runs the model asks the storage. It can only ask for the
+/// file of [`RunningModel::id`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModelFileRequest {
+    /// Begins with the first byte. Answered by [`ModelFileEvent::File`].
+    Open,
+    /// Puts the next bytes into the window. Answered by
+    /// [`ModelFileEvent::Part`].
+    Next,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModelFileEvent {
+    /// Comes with the window, memory in which one part after the other appears.
+    File {
+        bytes: u32,
+    },
+    /// So many bytes are at the start of the window, until the next request.
+    Part(u32),
+    Failed(StartProblem),
+}
+
+/// The model that runs or is about to.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunningModel {
     /// Empty for the one that came with EvolOS, nothing if no model runs.

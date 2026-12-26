@@ -10,10 +10,22 @@
 
 extern crate alloc;
 
+mod built_in;
+mod code;
+mod compile;
+mod copy;
+mod heap;
 pub mod json;
+mod limits;
 mod machine;
+mod number;
+mod parse;
+mod prelude;
 mod problem;
 mod program;
+mod syntax;
+mod table;
+mod tokens;
 mod value;
 
 pub use machine::{Budget, Host, Machine, NoAbilities, Snapshot};

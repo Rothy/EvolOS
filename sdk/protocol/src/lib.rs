@@ -44,7 +44,10 @@ pub use library::{
     MAX_OFFERS, ModelOffer, ModelState, is_offer_id,
 };
 pub use link::{Link, ROUND};
-pub use model_files::{ModelFilesEvent, ModelFilesRequest, RunningModel, StartProblem, StickModel};
+pub use model_files::{
+    ModelFileEvent, ModelFileRequest, ModelFilesEvent, ModelFilesRequest, RunningModel,
+    StartProblem, StickModel,
+};
 pub use models::{
     ConnectionEvent, ConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME, MODEL_PORTS, ModelsEvent,
     ModelsRequest, RemoteModel, Server,
@@ -137,6 +140,9 @@ pub enum Service {
     /// The cell `keys` sends [`PostRequest`] for a [`CloudPlace`], the fetcher
     /// answers with [`PostEvent`].
     CloudPosts,
+    /// The model cell sends [`ModelFileRequest`], the storage answers with
+    /// [`ModelFileEvent`].
+    ModelFile,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -194,8 +200,12 @@ pub enum FromManager {
     Date {
         seconds: u64,
     },
-    /// Comes with the place of the saved files.
+    /// Comes with the place of the saved files, and whenever another one runs.
     RunningModel(RunningModel),
+    /// Instead of [`FromManager::ModelFile`]: the storage has the file.
+    ModelOnStick {
+        cores: u32,
+    },
 }
 
 /// How to find the files that EvolOS may write.
@@ -251,6 +261,13 @@ pub enum ToManager {
     DiskGone {
         number: u32,
     },
+    /// The storage has the file of this model, and it should run now. Empty for
+    /// the one that came with EvolOS.
+    RunModel {
+        id: String,
+    },
+    /// The file that the model cell got does not run.
+    ModelFailed(StartProblem),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

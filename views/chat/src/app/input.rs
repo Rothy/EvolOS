@@ -195,6 +195,7 @@ impl App {
 
     fn edit(&mut self, key: Key) {
         self.hint = None;
+        self.sends_when_ready = false;
         const N: u8 = keys::A + 13;
         let shortcut = key.control && !key.alt && !key.alt_graph;
         let edit = match key.usage {

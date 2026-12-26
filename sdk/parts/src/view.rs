@@ -1,10 +1,15 @@
 //! Reads the part `view` with its elements.
 
-use alloc::{format, string::String, vec::Vec};
-use evolos_script::json::{Json, What as Is};
+use alloc::{format, rc::Rc, string::String, vec::Vec};
+use evolos_script::{
+    Statements,
+    json::{Json, What as Is},
+};
 
 use crate::{
-    description::{Board, Calc, Element, Every, Field, Options, Range, Shape, Thing, View, What},
+    description::{
+        Board, Calc, Code, Element, Every, Field, Options, Range, Shape, Thing, View, What,
+    },
     reader::{Fields, Reader, short},
     things::{self, thing},
 };
@@ -105,7 +110,7 @@ fn every(reader: &mut Reader, json: &Json) -> Option<Every> {
     })
 }
 
-fn keys(reader: &mut Reader, json: &Json) -> Vec<(String, evolos_script::Statements)> {
+fn keys(reader: &mut Reader, json: &Json) -> Vec<(String, Rc<Code<Statements>>)> {
     let Is::Object(entries) = &json.what else {
         reader.wrong(json.line, "\"keys\" needs an object of keys and code.");
         return Vec::new();
@@ -142,9 +147,11 @@ pub fn key_name(name: &str) -> Option<String> {
 }
 
 fn element(reader: &mut Reader, json: &Json) -> Option<Element> {
+    let number = reader.number();
     if let Is::Text(_) = &json.what {
         return Some(Element {
             line: json.line,
+            number,
             condition: None,
             what: What::Text(reader.text(json)),
         });
@@ -185,6 +192,7 @@ fn element(reader: &mut Reader, json: &Json) -> Option<Element> {
     reader.end(&format!("`{kind}`"), &fields);
     Some(Element {
         line: json.line,
+        number,
         condition,
         what: what?,
     })
@@ -373,7 +381,7 @@ fn own_element(reader: &mut Reader, value: &Json, fields: &Fields) -> Option<Boa
     };
     let thing = Thing {
         press,
-        ..Thing::new(value.line, shape)
+        ..Thing::new(value.line, reader.number(), shape)
     };
     Some(Board {
         size: reader.names.elements[element].size.map(Calc::Number),

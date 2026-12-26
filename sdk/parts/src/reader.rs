@@ -1,6 +1,6 @@
 //! Reads texts, calculations and code, and knows which names they may use.
 
-use alloc::{borrow::ToOwned, collections::BTreeSet, format, string::String, vec::Vec};
+use alloc::{borrow::ToOwned, collections::BTreeSet, format, rc::Rc, string::String, vec::Vec};
 use core::cell::RefCell;
 use evolos_script::{
     Expression, Statements, instead_of, is_built_in,
@@ -10,7 +10,7 @@ use evolos_script::{
 use crate::{
     Problem,
     color::color,
-    description::{Calc, Each, Numbers, Paint, Piece, Text},
+    description::{Calc, Code, Each, Numbers, Paint, Piece, Text},
     json::sentence,
     things::Signature,
 };
@@ -222,6 +222,11 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Tells the current item from all others.
+    pub fn number(&self) -> u16 {
+        self.count as u16
+    }
+
     /// Tries to read a calculation without a word about it.
     fn try_calc(&self, source: &str) -> Option<Expression> {
         Expression::read(source, &self.locals()).ok()
@@ -231,11 +236,11 @@ impl<'a> Reader<'a> {
         self.scope.iter().map(|name| &**name).collect()
     }
 
-    fn expression(&mut self, line: u32, source: &str) -> Option<Expression> {
+    fn expression(&mut self, line: u32, source: &str) -> Option<Rc<Code<Expression>>> {
         match Expression::read(source, &self.locals()) {
             Ok(expression) => {
                 self.check_names(line, source, expression.names());
-                Some(expression)
+                Some(code(line, source, expression))
             }
             Err(problem) => {
                 let text = format!("In `{}`: {}", cut(source), sentence(&problem.text));
@@ -245,7 +250,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub fn code(&mut self, json: &Json) -> Option<Statements> {
+    pub fn code(&mut self, json: &Json) -> Option<Rc<Code<Statements>>> {
         let Is::Text(source) = &json.what else {
             self.wrong(json.line, format!("Code is needed, not {}.", short(json)));
             return None;
@@ -253,7 +258,7 @@ impl<'a> Reader<'a> {
         match Statements::read(source, &self.locals()) {
             Ok(statements) => {
                 self.check_names(json.line, source, statements.names());
-                Some(statements)
+                Some(code(json.line, source, statements))
             }
             Err(problem) => {
                 let text = format!("In `{}`: {}", cut(source), sentence(&problem.text));
@@ -263,7 +268,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub fn maybe_code(&mut self, json: Option<&Json>) -> Option<Statements> {
+    pub fn maybe_code(&mut self, json: Option<&Json>) -> Option<Rc<Code<Statements>>> {
         json.and_then(|json| self.code(json))
     }
 
@@ -324,7 +329,7 @@ impl<'a> Reader<'a> {
                 return Some(plain());
             }
             self.check_names(json.line, source, expression.names());
-            return Some(Calc::Run(expression));
+            return Some(Calc::Run(code(json.line, source, expression)));
         }
         if color(source).is_some() || source.is_empty() {
             return Some(plain());
@@ -420,7 +425,7 @@ impl<'a> Reader<'a> {
         match self.try_calc(source) {
             Some(expression) if expression.names().iter().all(|name| self.is_known(name)) => {
                 self.check_names(json.line, source, expression.names());
-                Some(Paint::Calc(Calc::Run(expression)))
+                Some(Paint::Calc(Calc::Run(code(json.line, source, expression))))
             }
             _ => {
                 let source = cut(source);
@@ -455,7 +460,7 @@ impl<'a> Reader<'a> {
         }
     }
 
-    pub fn place(&mut self, json: &Json) -> Option<Expression> {
+    pub fn place(&mut self, json: &Json) -> Option<Rc<Code<Expression>>> {
         let Is::Text(source) = &json.what else {
             let text = format!("The name of a value is needed, not {}.", short(json));
             self.wrong(json.line, text);
@@ -463,7 +468,7 @@ impl<'a> Reader<'a> {
         };
         let source = without_braces(source).unwrap_or(source);
         let expression = self.expression(json.line, source)?;
-        if !expression.is_place() {
+        if !expression.run.is_place() {
             let source = cut(source);
             let text = format!("`{source}` cannot be changed. Use a value such as task.done.");
             self.wrong(json.line, text);
@@ -521,6 +526,11 @@ impl<'a> Reader<'a> {
         };
         Some((each, outer, content))
     }
+}
+
+fn code<T>(line: u32, source: &str, run: T) -> Rc<Code<T>> {
+    let source = source.into();
+    Rc::new(Code { line, source, run })
 }
 
 /// How a problem shows a piece of JSON.

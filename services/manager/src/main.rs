@@ -294,7 +294,6 @@ impl Manager {
         }
         self.connect(index)?;
         if manifest.grants.contains(&Grant::Hardware) {
-            // Last, because no handle fits behind a long report.
             self.tell_report(index)?;
         }
         Ok(())

@@ -242,7 +242,12 @@ impl Handle {
 
     /// Fails with [`Error::Full`] instead of waiting. A failed call closes the
     /// handle that should have moved. It arrives with the given rights at most.
-    pub fn send(&self, message: &[u8], moved: Option<(Handle, Rights)>) -> Result<(), Error> {
+    pub fn send(&self, message: &[u8], mut moved: Option<(Handle, Rights)>) -> Result<(), Error> {
+        self.offer(message, &mut moved)
+    }
+
+    /// Like [`Handle::send`], but a failed call leaves the handle where it is.
+    pub fn offer(&self, message: &[u8], moved: &mut Option<(Handle, Rights)>) -> Result<(), Error> {
         let (number, rights) = moved
             .as_ref()
             .map_or((0, 0), |(handle, rights)| (handle.0, rights.0));
@@ -260,7 +265,7 @@ impl Handle {
                 ],
             )
         }?;
-        moved.map(|(handle, _)| handle.into_number());
+        moved.take().map(|(handle, _)| handle.into_number());
         Ok(())
     }
 

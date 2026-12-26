@@ -206,6 +206,10 @@ pub enum FromManager {
     ModelOnStick {
         cores: u32,
     },
+    /// Comes with the text of a driver, after everything it may use.
+    Program {
+        provides: Vec<Service>,
+    },
 }
 
 /// How to find the files that EvolOS may write.

@@ -536,6 +536,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-driver"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "evolos-ps2",
+ "evolos-script",
+]
+
+[[package]]
 name = "evolos-e1000e"
 version = "0.2.0"
 dependencies = [

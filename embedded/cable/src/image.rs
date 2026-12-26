@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 const IMAGE: u8 = 0xE9;
 const DESCRIPTION: [u8; 4] = 0xABCD_5432_u32.to_le_bytes();
 /// The numbers of the chips, and their names as a device says them.
-const CHIPS: [(u16, &str); 1] = [(5, "ESP32-C3")];
+const CHIPS: [(u16, &str); 2] = [(0, "ESP32"), (5, "ESP32-C3")];
 
 /// The description for a file that `python tools/embedded.py CHIP --save FILE`
 /// made.

@@ -1,9 +1,10 @@
-//! EvolOS Embedded for the ESP32-C3. It answers requests that come over USB
+//! EvolOS Embedded for chips of Espressif. It answers requests that come over USB
 //! and joins a Wi-Fi network. There, it answers only its owners.
 #![no_std]
 #![no_main]
 
 mod board;
+mod chip;
 mod connection;
 mod radio;
 
@@ -14,11 +15,9 @@ use embassy_futures::join::{join, join5};
 use embassy_net::{ConfigV6, DhcpConfig, StackResources};
 use embassy_time::{Duration, Timer, with_timeout};
 use esp_hal::{
-    Async,
     peripherals::TIMG0,
     rng::Rng,
     timer::timg::{MwdtStage, TimerGroup, Wdt},
-    usb::usb_serial_jtag::{Config, UsbSerialJtag},
 };
 use esp_radio::wifi::{ControllerConfig, Interface, WifiController};
 use evolos_device::{
@@ -28,6 +27,7 @@ use evolos_device::{
 use evolos_embedded::{Asker, Node};
 
 use board::Chip;
+use chip::Cable;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -62,9 +62,7 @@ async fn main(_spawner: Spawner) -> ! {
 
     esp_rtos::start(timers.timer0);
 
-    let usb = UsbSerialJtag::new(chip.USB_DEVICE, chip.GPIO19, chip.GPIO18, Config::default())
-        .expect("these are the USB pins of this chip")
-        .into_async();
+    let usb = chip::cable!(chip);
 
     let radio = WifiController::new(chip.WIFI, ControllerConfig::default())
         .expect("nothing else uses the radio");
@@ -89,7 +87,7 @@ async fn main(_spawner: Spawner) -> ! {
     .0
 }
 
-async fn answer(mut usb: UsbSerialJtag<'_, Async>, node: &RefCell<Node<Chip>>) -> ! {
+async fn answer(mut usb: Cable, node: &RefCell<Node<Chip>>) -> ! {
     let mut receiver = Receiver::new();
     let mut data = [0; 64];
     let mut buffer = [0; MAX_FRAME];
@@ -107,7 +105,7 @@ async fn answer(mut usb: UsbSerialJtag<'_, Async>, node: &RefCell<Node<Chip>>) -
     }
 }
 
-async fn send(usb: &mut UsbSerialJtag<'_, Async>, mut data: &[u8]) {
+async fn send(usb: &mut Cable, mut data: &[u8]) {
     while let Ok(sent @ 1..) = usb.write_async(data).await {
         data = &data[sent..];
     }

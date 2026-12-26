@@ -2,19 +2,19 @@
 
 A small firmware of our own for microcontrollers. What is connected to a device is data, so the same firmware switches a lamp here and reads a door there. Why it is built this way: [ADR 0029](../docs/adr/0029-evolos-embedded.md).
 
-**Today:** It runs on the ESP32-C3. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. It takes [signed updates](#updates) and goes back to the old firmware if a new one fails. There is no connection to EvolOS yet.
+**Today:** It runs on the ESP32-C3 and the ESP32. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. It takes [signed updates](#updates) and goes back to the old firmware if a new one fails. There is no connection to EvolOS yet.
 
 | Folder | Content |
 |---|---|
 | [`core/`](core) | What a device does on every chip, without any hardware. Tested on your PC |
-| [`esp32c3/`](esp32c3) | Pins, memory and start of this chip. Another chip gets a folder next to it |
+| [`espressif/`](espressif) | The firmware for chips of this manufacturer. What differs between them is one file per chip in [`src/chip/`](espressif/src/chip) |
 | [`cable/`](cable) | The tool for the development PC |
 | [`../sdk/device/`](../sdk/device) | The messages between both |
 | [`../sdk/secure/`](../sdk/secure) | The encrypted connection, for both sides |
 
 ## Try it
 
-You need a board with an ESP32-C3, a USB cable that carries data, and [`espflash`](https://github.com/esp-rs/espflash/releases) on the `PATH` or its path in the environment variable `ESPFLASH`. **Installing replaces what is on the board.**
+You need a board with an ESP32-C3 or an ESP32, a USB cable that carries data, and [`espflash`](https://github.com/esp-rs/espflash/releases) on the `PATH` or its path in the environment variable `ESPFLASH`. **Installing replaces what is on the board.**
 
 ```text
 python tools/embedded.py esp32c3
@@ -34,7 +34,9 @@ wifi
 wifi leave
 ```
 
-[`boards/`](cable/boards) has two descriptions for the ESP32-C3 Super Mini that need nothing connected.
+[`boards/`](cable/boards) has descriptions for the ESP32-C3 Super Mini and the ESP32-Azure IoT Kit that need nothing connected.
+
+**The ESP32 needs the Rust compiler of its manufacturer.** [`espup`](https://github.com/esp-rs/espup) installs it: `espup install --targets esp32`. On Windows, it also needs the linker of Microsoft. Without that, build on Linux and give the result to `tools/embedded.py esp32 --built FILE`. Name the port, because the USB chip on these boards is also in many other devices.
 
 If the build on Windows asks for `dlltool.exe`, `Cargo.lock` lost a choice: the package `winapi-util` has to use `windows-sys` 0.52.0. Newer ones need a program that the GNU toolchain of Rust does not bring completely.
 
@@ -78,7 +80,7 @@ cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- --device Kitchen upd
 
 - **A new firmware is on trial.** If it crashes, hangs, loses power or nobody reaches it within five minutes, the old one starts again by itself.
 - **A device takes only firmware from publishers it trusts.** Pairing adds your PC. `publishers add` and `publishers remove` change the list, only over the cable.
-- A board that was installed before 2026-12-26 needs `tools/embedded.py` over the cable once more, because it still has another [bootloader](esp32c3/bootloader). It keeps its settings.
+- A board that was installed before 2026-12-26 needs `tools/embedded.py` over the cable once more, because it still has another [bootloader](espressif/bootloader). It keeps its settings.
 
 How it works: [ADR 0028](../docs/adr/0028-updates-for-devices.md).
 
@@ -95,5 +97,6 @@ How it works: [ADR 0028](../docs/adr/0028-updates-for-devices.md).
 | Board | Chip | Tested | Result |
 |---|---|---|---|
 | ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. On one of them, pairing, switching over the network, also with only the IPv6 address, refusing what an owner may not do, and restarting while paired. Recorded and changed messages had no effect, and many wrong connections at once did not stop it, but [kept its owner out](../docs/adr/0030-pairing.md#consequences) meanwhile. [Good and broken updates](../docs/adr/0028-updates-for-devices.md#measured), over the cable and over Wi-Fi. Not tried: a network without a password, and days of running with Wi-Fi |
+| ESP32-Azure IoT Kit | ESP32, revision 1.0, 4 MB | 2026-12-26, over USB | Installing, describing, switching both lights and reading back, pairing, a good update and one that crashes. Not tried yet: Wi-Fi, and a person pressing the button |
 
 The checks need no board. They cannot show whether a real one works, so please report yours.

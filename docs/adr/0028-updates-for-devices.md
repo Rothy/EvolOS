@@ -15,7 +15,7 @@ The device and the [tool for the cable](../../embedded/cable) can do what follow
 
 **A new firmware is on trial.** It starts once. It stays when an owner reaches it over the network or somebody asks it over the cable. If it crashes, hangs, loses power or is not reached within five minutes, the old one starts again. So a firmware that runs but cannot join the Wi-Fi goes back too.
 
-**The bootloader is a ready-made one of the manufacturer that can go back.** It comes from the package with which Arduino builds for the chip. The file is [in the repository](../../embedded/esp32c3/bootloader), and a script shows that it comes from there. Our firmware compares the one on the chip with it. If it is another one, the device takes no update.
+**The bootloader is a ready-made one of the manufacturer that can go back.** It comes from the package with which Arduino builds for the chip. The file is [in the repository](../../embedded/espressif/bootloader), and a script shows that it comes from there. Our firmware compares the one on the chip with it. If it is another one, the device takes no update.
 
 **Only signed firmware is taken.** The signature is Ed25519 over chip, version, length and the SHA-256 of the firmware. The device checks it before it writes anything, and reads the memory back before it starts something new.
 
@@ -50,14 +50,14 @@ On two ESP32-C3, on 2026-12-26, over the cable unless it says something else:
 | It crashes, over Wi-Fi | Back, and reachable over Wi-Fi again |
 | Signed by somebody unknown | Refused |
 
-A reset of the chip stood in for the lost power.
+A reset of the chip stood in for the lost power. On an ESP32, a good firmware of 717 KB took 80 s over its slower cable and stayed, and one that crashes went back.
 
 The first tries on the board found three mistakes in our own code that the tests on the PC had not shown. The tests cover two of them now. The third was the time for the last check, which was too long for a large firmware.
 
 ## Consequences
 
 - We trust a file that the manufacturer built. It is the same trust as in the closed parts for Wi-Fi.
-- The manufacturer publishes such a package for other chips too, for example the ESP32-C6. We have not looked at those yet.
+- The ESP32 has its own file from the same release. There are packages for other chips too, for example the ESP32-C6. We have not looked at those yet.
 - A new bootloader reaches a device only over the cable. New firmware has to recognize the old one too.
 - Devices that were installed with `espflash` alone need the cable once more.
 - The firmware grows by about 80 KB for the signature and the update.

@@ -1,0 +1,21 @@
+# The ESP32-Azure IoT Kit as it comes, with nothing connected. The pins are
+# from the description of the manufacturer:
+# https://github.com/espressif/esp-bsp/tree/master/bsp/esp32_azure_iot_kit
+
+[[output]]
+name = "wifi light"
+pin = 32
+active_low = false
+safe = "off"
+
+[[output]]
+name = "azure light"
+pin = 33
+active_low = false
+safe = "off"
+
+[[input]]
+name = "button"         # the right one, the left one restarts the chip
+pin = 0
+active_low = true
+pull = "up"

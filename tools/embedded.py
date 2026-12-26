@@ -69,6 +69,7 @@ def main() -> None:
     parser.add_argument("--port", help="such as COM5, needed if several devices are connected")
     parser.add_argument("--forget", action="store_true", help="the device also forgets everything it was told, and its key")
     parser.add_argument("--save", metavar="FILE", help="only write the firmware to a file, for an update over the network")
+    parser.add_argument("--save-all", metavar="FILE", help="write all that a new board needs to a file, for the command replace of the tool for the cable")
     parser.add_argument("--built", metavar="FILE", type=Path, help="use what another computer has built")
     options = parser.parse_args()
 
@@ -80,12 +81,20 @@ def main() -> None:
         save = [espflash, "save-image", "--skip-update-check", "--chip", options.chip, *oldest, program, options.save]
         sys.exit(subprocess.run(save).returncode)
     folder = ROOT / "embedded" / "espressif"
-    command = [
-        espflash, "flash", "--skip-update-check", "--non-interactive", "--chip", options.chip, *oldest,
+    layout = [
         # The one of espflash cannot go back to the old firmware after an update.
         "--bootloader", str(folder / "bootloader" / f"{options.chip}.bin"),
         "--partition-table", str(folder / "partitions.csv"),
         "--partition-table-offset", TABLE, "--target-app-partition", "ota_0",
+    ]
+    if options.save_all:
+        save = [
+            espflash, "save-image", "--skip-update-check", "--chip", options.chip, *oldest,
+            "--merge", "--skip-padding", *layout, program, options.save_all,
+        ]
+        sys.exit(subprocess.run(save).returncode)
+    command = [
+        espflash, "flash", "--skip-update-check", "--non-interactive", "--chip", options.chip, *oldest, *layout,
         # Without this, the chip would go on starting an update from the second place.
         "--erase-parts", "otadata,settings" if options.forget else "otadata",
     ]

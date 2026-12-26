@@ -3,6 +3,8 @@
 
 mod hidden;
 mod known;
+mod memory;
+mod port;
 mod remote;
 
 use std::{
@@ -21,7 +23,8 @@ use evolos_device::{
     PublicKey, Publisher, Reply, Request, Rights, VERSION, Values,
     frame::{self, Frame, MAX_FRAME, Receiver},
 };
-use evolos_recognize::{Adapter, Answer, Look, SPEED, Todo, adapter};
+use evolos_recognize::{Adapter, Look, adapter};
+use port::look_at;
 use remote::Remote;
 use serialport::{SerialPort, SerialPortType};
 
@@ -60,7 +63,14 @@ Only over the cable:
                       take firmware that somebody else signs
   publishers remove KEY
                       take it no longer
-  forget              forget everything, for example before selling it";
+  forget              forget everything, for example before selling it
+
+For every board with a chip that EvolOS Embedded knows, only with --port:
+
+  save FILE           save everything that is in its memory
+  replace FILE OLD    save the memory to OLD, then replace all of it with FILE,
+                      which can be such an OLD or come from
+                      python tools/embedded.py CHIP --save-all FILE";
 
 /// The USB interface that is part of the chips of Espressif.
 const ESPRESSIF: (u16, u16) = (0x303A, 0x1001);
@@ -113,6 +123,8 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
         ["ports"] => return Ok(ports()?.join("\n")),
         ["look"] => return look(port.as_deref(), Look::new),
         ["look", "chip"] => return look(port.as_deref(), Look::at_chip),
+        ["save", file] => return memory::save(chosen(&port)?, file),
+        ["replace", new, old] => return memory::replace(chosen(&port)?, new, old),
         ["about"] => Request::About,
         ["functions"] => Request::Functions,
         ["describe", file] => {
@@ -296,6 +308,12 @@ fn state(on: bool) -> &'static str {
     if on { "on" } else { "off" }
 }
 
+/// Nobody should replace the memory of a board by not saying which one.
+fn chosen(port: &Option<String>) -> Result<&str, String> {
+    port.as_deref()
+        .ok_or_else(|| "Choose the board with --port.".into())
+}
+
 type Start = fn(Option<Adapter>) -> Look;
 
 /// Without a port, all adapters are listed, but only the USB connection inside a
@@ -333,41 +351,6 @@ fn look(wanted: Option<&str>, start: Start) -> Result<String, String> {
         return Err("Nothing is connected.".into());
     }
     Ok(lines.join("\n\n"))
-}
-
-fn look_at(name: &str, mut look: Look) -> Result<Answer, String> {
-    const STEP: Duration = Duration::from_millis(5);
-    let text = |error: &dyn std::fmt::Display| format!("{name}: {error}");
-    let mut port = serialport::new(name, SPEED)
-        .timeout(STEP)
-        .open()
-        .map_err(|error| text(&error))?;
-    let start = Instant::now();
-    let mut data = [0; 256];
-    let mut count = 0;
-    loop {
-        let progress = look.next(start.elapsed(), &data[..count]);
-        for todo in progress.todo {
-            match todo {
-                Todo::Send(data) => port.write_all(&data).map_err(|error| text(&error))?,
-                Todo::Lines { dtr, rts } => {
-                    port.write_data_terminal_ready(dtr)
-                        .and_then(|()| port.write_request_to_send(rts))
-                        // The driver of Windows passes on DTR only with RTS.
-                        .and_then(|()| port.write_request_to_send(rts))
-                        .map_err(|error| text(&error))?;
-                }
-            }
-        }
-        if let Some(answer) = progress.answer {
-            return Ok(answer);
-        }
-        count = match port.read(&mut data) {
-            Ok(count) => count,
-            Err(error) if error.kind() == ErrorKind::TimedOut => 0,
-            Err(error) => return Err(text(&error)),
-        };
-    }
 }
 
 fn ports() -> Result<Vec<String>, String> {

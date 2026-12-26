@@ -17,6 +17,9 @@ pub enum Todo {
         dtr: bool,
         rts: bool,
     },
+    /// Changes the speed of the port, in bits a second. A [`crate::Look`] never
+    /// wants it.
+    Speed(u32),
 }
 
 #[derive(Default)]
@@ -42,6 +45,10 @@ impl Line {
 
     pub fn lines(&self, dtr: bool, rts: bool) {
         self.todo.borrow_mut().push(Todo::Lines { dtr, rts });
+    }
+
+    pub fn speed(&self, speed: u32) {
+        self.todo.borrow_mut().push(Todo::Speed(speed));
     }
 
     pub fn forget(&self) {

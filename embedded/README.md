@@ -64,6 +64,21 @@ EvolOS Embedded runs on this chip
 - It cannot see what is soldered to the board. [Parts on a bus](#parts-on-a-bus) are found once EvolOS Embedded runs.
 - If nothing answers, hold the button BOOT while you connect the cable, and look again.
 
+## Save and replace what is on a board
+
+```text
+cable --port COM7 save old.bin
+cable --port COM7 replace new.bin old.bin
+```
+
+`save` writes the whole memory of the chip to a file, whatever is in it. `replace` does the same first, and only then puts the other file there. So the way back is the same command with the saved file.
+
+- **It takes a minute** for 4 MB. The chip adds up each piece itself, so a damaged one is found and sent again. Empty pieces are not sent.
+- `python tools/embedded.py esp32 --save-all new.bin` makes the file with EvolOS Embedded for a new board. The tool still needs `espflash` for it.
+- **A saved memory can contain passwords**, for example for the Wi-Fi. Keep it to yourself.
+- It works with the chips on which EvolOS Embedded runs. A chip that is locked or encrypted is left alone.
+- If the cable is pulled out while it replaces, the board does not work, but it still takes the next `replace`. Put the first saved file back then, because the new one is only half of something.
+
 ## Parts on a bus
 
 Many sensors and small screens share two wires, called I2C. The description names only these two pins:

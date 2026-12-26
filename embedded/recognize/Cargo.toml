@@ -8,3 +8,4 @@ description = "Says what is connected to a USB port"
 
 [dependencies]
 evolos-device = { path = "../../sdk/device" }
+md-5 = { version = "0.11", default-features = false }

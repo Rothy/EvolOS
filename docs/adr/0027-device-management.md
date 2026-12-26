@@ -12,7 +12,7 @@ Two things shape it:
 - **There can be hundreds of devices.** Finding one is the main task, not controlling a home. Rules, rooms and scenes are not part of it.
 - **Every EvolOS can be managed, small or large.** A microcontroller and a computer are in the same list, with the same page, rights and rules. The type is only something to filter by.
 
-The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs), the view in [`views/devices`](../../views/devices/src/lib.rs). EvolOS reaches a device with EvolOS Embedded over the network, and the boot test does so with a fake one. EvolOS itself cannot pair yet: [`tools/pair.py`](../testing.md#manage-a-device) on a PC does it. A computer with EvolOS cannot be paired yet and accepts no connections.
+The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs), the view in [`views/devices`](../../views/devices/src/lib.rs). EvolOS reaches a device with EvolOS Embedded over the network, and the boot test does so with a fake one. EvolOS pairs a device [over USB](0030-pairing.md#how-evolos-does-it). A computer with EvolOS cannot be paired yet and accepts no connections.
 
 ## Decision
 
@@ -23,7 +23,7 @@ No part of the management asks whether something is a microcontroller or a compu
 | Offer | EvolOS Embedded | EvolOS | State |
 |---|---|---|---|
 | Functions to read and switch | Yes | Later, if it has any | In the service and the view |
-| Screen | Only with a display | Yes | Decided here, not built |
+| Screen | Only with a display | Yes | The picture of a small display is on the page. The stream is decided here, not built |
 | Programs and setup | Description, [updates](0028-updates-for-devices.md) | Views and abilities in a cell | Decided here, not built |
 | Secrets | A few, one by one | Yes | Decided here, not built |
 
@@ -169,7 +169,7 @@ So the small model decides only between a few finished choices, and without a de
 
 ### The view
 
-`views/devices` runs in the cell of the chat, like Setup. It opens by an order. Before there is a device, "show devices" still means the parts of this PC. A way from Setup follows together with pairing. It has two parts: a list to find a device, and a page for each device.
+`views/devices` runs in the cell of the chat, like Setup. It opens by an order. Before a device is paired or plugged in, "show devices" still means the parts of this PC. A way from Setup is still missing. It has two parts: a list to find a device, and a page for each device.
 
 ```text
   Devices
@@ -187,7 +187,23 @@ So the small model decides only between a few finished choices, and without a de
 - Search and filters work together, and each filter shows how many devices it would leave. The search also finds tags, functions and what a person said about them.
 - What needs a person comes first, then the names in order, with "Sensor 2" before "Sensor 10".
 - Whoever begins to write in the list searches. Enter opens the first device. Going back leads to the same place in the list.
-- The page shows the state, type, version, last contact and address, its tags and the rights, then a part for each offer. For functions, this is what is connected, with a button for each output.
+- The page shows the state and the tags, then a part for each offer, then what is known about the device and the rights.
+- **What is connected is drawn as on a workbench.** What a microcontroller senses is on the left, what it switches is on the right, with a wire to the chip. The chip and its screen are in the middle. On a narrow screen, all of it goes below each other.
+- A small display shows its current picture there. The device sends its last picture in pieces, and only if it is a new one.
+- Known parts on the [bus](0031-parts-on-a-bus.md) appear by themselves with their values, also those without a driver.
+
+### An open page
+
+The list needs little, so it is enough to visit a device now and then. The page shows more: values, memory, signal, parts. So the chat tells the service which page is open, and only this device keeps its connection and is asked every two seconds, and every ten seconds for new parts. What a person wants goes before these questions. When the page closes, they end.
+
+### Changing the setup
+
+With the right to develop, a person can change on the page what is connected, the name and the Wi-Fi of a device:
+
+- **What is connected** is one description for the whole device. Changing a part of it replaces all of it, and the outputs go to their state after a start. The dialog says so.
+- What is written stays in the dialog until the device has taken it, so a refused pin can be corrected.
+- **The Wi-Fi password** goes only to the device, over the encrypted connection. No cell saves it and no message of the device contains it. The device goes back to the old Wi-Fi if the new one does not work. EvolOS cannot know whether it reaches the device in the new one, so the dialog warns of that.
+- The name in EvolOS can be changed without this right, because it is only here. With it, the device gets the same name.
 
 Removing asks first. It deletes the key of the device here, and the text explains that the device itself forgets its owner only over the cable.
 
@@ -232,9 +248,9 @@ Each is a pull request of its own.
 
 Steps 4 to 7 each need a decision of their own for the details.
 
-Steps 1 to 3 are built. A person has not tried them with a real device yet.
+Steps 1 to 3 are built. EvolOS in QEMU has used a real ESP32-C3 over Wi-Fi. EvolOS on a real PC has not yet.
 
-Until EvolOS can speak USB serial, `tools/pair.py` on a PC carries the keys, as [ADR 0030](0030-pairing.md) describes. It writes the device into the list on the stick, and EvolOS into the owners of the device.
+Pairing over USB is built too, see [ADR 0030](0030-pairing.md#how-evolos-does-it). Installing the firmware from EvolOS is not.
 
 ## Alternatives
 

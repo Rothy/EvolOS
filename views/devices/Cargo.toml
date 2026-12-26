@@ -12,3 +12,6 @@ evolos-device = { path = "../../sdk/device" }
 evolos-elements = { path = "../../elements" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-setup = { path = "../setup" }
+
+[dev-dependencies]
+evolos-fake-device = { path = "../../tests/device" }

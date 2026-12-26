@@ -17,16 +17,16 @@ use evolos_elements::{
     select::Choice,
     style::{
         AMBER, BESIDE, BODY, BUTTON, DOT, EDGE, GAP, GROUND, ICON, INSET, LINE, LIVING, MARGIN,
-        MUTED, NEAR, RADIUS, RAISED, RAISED_MORE, ROW, ROW_WITH_DETAIL, SMALL, STROKE, TEXT,
+        MUTED, NEAR, RADIUS, RAISED, ROW, ROW_WITH_DETAIL, SMALL, TEXT,
     },
 };
-use evolos_protocol::{DeviceKind, FunctionInfo, Harm, MAX_FOLDERS, tags_text};
+use evolos_protocol::{DeviceKind, MAX_FOLDERS, tags_text};
 
 use crate::{
-    Action, Devices, Field, Show,
+    Action, Devices, Field, Show, board,
     folders::Folder,
-    state::{Device, Question, is_bus, is_output},
-    words::{kind_name, right_name, right_text, since, version, wiring},
+    state::{Device, Question},
+    words::{self, kind_name, right_name, right_text, since, version, wiring},
 };
 
 type Scene<'a> = AnyScene<'a, Action>;
@@ -34,14 +34,7 @@ type Scene<'a> = AnyScene<'a, Action>;
 /// From this width on, the list has columns.
 const WIDE: i32 = 720;
 const LIST: i32 = 1040;
-const CONTENT: i32 = 640;
 const STRIP: i32 = 60;
-/// The chip at the top of the wires.
-const CHIP: i32 = 40;
-/// From the left edge to the wire, and from there to the end of a branch.
-const WIRE: i32 = 20;
-const BRANCH: i32 = 22;
-const LAMP: i32 = 12;
 const SHOWS: [(Show, &str); 4] = [
     (Show::All, "All"),
     (Show::NeedsYou, "Needs you"),
@@ -60,8 +53,10 @@ impl Devices {
         let whole = Rect::new(0, 0, width, height);
         let items = self.draw(fonts, whole);
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
-        if self.focus.is_some_and(|focus| !is_there(focus)) {
-            self.focus = self.question.map(|_| Action::Cancel);
+        if let Some(focus) = self.focus.filter(|&focus| !is_there(focus)) {
+            // Whoever just used a switch stays there.
+            let turned = focus.turned().filter(|&turned| is_there(turned));
+            self.focus = turned.or(self.question.map(|_| Action::Cancel));
             return self.draw(fonts, whole);
         }
         items
@@ -72,7 +67,8 @@ impl Devices {
         (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         scene.fill(whole, 0, GROUND);
         match self.selected {
-            _ if self.all.is_empty() => draw_nothing(&mut scene, whole),
+            _ if self.all.is_empty() && self.plugged.is_empty() => draw_nothing(&mut scene, whole),
+            _ if self.all.is_empty() => self.draw_only_plugged(&mut scene, whole),
             Some(_) => self.draw_page(&mut scene, whole),
             None => self.draw_overview(&mut scene, whole),
         }
@@ -127,7 +123,27 @@ impl Devices {
         let area = Rect::new(0, top, whole.width, (whole.height - top).max(ROW));
         let mut scroll = take(&mut self.list);
         scene.scroll(area, width, &mut scroll, |scene, at| {
-            self.draw_rows(scene, at, is_wide)
+            let mut flow = Flow::new(at);
+            flow.add(|at| self.draw_plugged(scene, at));
+            flow.apart(|at| self.draw_rows(scene, at, is_wide));
+            flow.height()
+        });
+        self.list = scroll;
+    }
+
+    /// Before the first device is paired, there is nothing to search.
+    fn draw_only_plugged(&mut self, scene: &mut Scene, whole: Rect) {
+        let width = LIST.min(whole.width - 2 * MARGIN).max(1);
+        let mut scroll = take(&mut self.list);
+        let area = Rect::new(0, STRIP, whole.width, whole.height - STRIP);
+        scene.scroll(area, width, &mut scroll, |scene, at| {
+            let mut flow = Flow::new(at);
+            flow.add(|at| scene.heading(at, 1, "Devices"));
+            flow.add(|at| self.draw_plugged(scene, at));
+            let text = "Paired devices appear here. You use them over your network, without the \
+                        cable.";
+            flow.add(|at| scene.note(at, text));
+            flow.height()
         });
         self.list = scroll;
     }
@@ -274,7 +290,7 @@ impl Devices {
     }
 
     fn draw_page(&mut self, scene: &mut Scene, whole: Rect) {
-        let width = CONTENT.min(whole.width - 2 * MARGIN).max(1);
+        let width = LIST.min(whole.width - 2 * MARGIN).max(1);
         let back = Button::new(Some(Action::Back), "All devices", Look::Quiet).icon(Icon::Left);
         let place = At::new(
             (whole.width - width) / 2 - INSET,
@@ -291,57 +307,92 @@ impl Devices {
     }
 
     fn draw_device(&mut self, scene: &mut Scene, at: At) -> i32 {
-        let mut about = take(&mut self.about);
         let mut tags = take(&mut self.tags);
         let height = self.current().map_or(0, |device| {
             let info = &device.info;
             let mut flow = Flow::new(at);
             flow.add(|at| scene.heading(at, 1, &info.name));
+            flow.near(|at| {
+                let (text, color) = state(device);
+                scene.fill(
+                    Rect::new(at.x, at.y + (BODY.1 - DOT) / 2, DOT, DOT),
+                    DOT / 2,
+                    color,
+                );
+                let shift = DOT + BESIDE;
+                scene.body(At::new(at.x + shift, at.y, at.width - shift), text)
+            });
             if let Some(problem) = &device.problem {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", problem));
             }
             if let Some(functions) = &device.changed {
                 flow.add(|at| draw_changed(scene, at, functions, device.functions.is_empty()));
             }
-            flow.add(|at| {
-                let name = kind_name(info.kind);
-                let kind = match info.chip.as_str() {
-                    "" => name.into(),
-                    chip => format!("{name}, {chip}"),
-                };
-                let contact = since(info.last_contact, self.now);
-                let address = info.address.map(|address| format!("{}", address.ip()));
-                let address = address.as_deref().unwrap_or("Not known");
-                let facts = [
-                    ("State", state(device).0),
-                    ("Type", &kind),
-                    ("Version", version(info)),
-                    ("Last contact", &contact),
-                    ("Address", address),
-                ];
-                scene.facts(at, &facts)
-            });
             flow.add(|at| self.draw_tags(scene, at, device, &mut tags));
-            flow.apart(|at| scene.heading(at, 3, "What this EvolOS may do there"));
-            for right in RIGHTS {
-                let on = info.rights.has(right);
-                let action = Some(Action::Allow(right, !on));
-                flow.add(|at| scene.switch(at, right_name(right), on, action));
-                flow.near(|at| scene.note(at, right_text(right)));
-            }
             if info.offers.functions {
-                flow.apart(|at| scene.heading(at, 3, "What is connected to it"));
-                flow.add(|at| self.draw_wires(scene, at, device, &mut about));
+                flow.apart(|at| board::draw(scene, at, device));
+                if device.may_setup() {
+                    flow.add(|at| {
+                        let add = Some(Action::AddFunction);
+                        let add = Button::new(add, "Add a connection", Look::Outlined);
+                        scene.buttons(at, &[add.icon(Icon::Plus)])
+                    });
+                }
             }
+            flow.apart(|at| {
+                let weights: &[u32] = if at.width >= WIDE { &[1, 1] } else { &[1] };
+                let mut row = Row::new(at, weights);
+                row.add(|at| self.draw_facts(scene, at, device));
+                row.add(|at| draw_rights(scene, at, device));
+                row.height()
+            });
             flow.apart(|at| {
                 let remove = Button::new(Some(Action::Remove), "Remove device", Look::Outlined);
                 scene.buttons(at, &[remove.icon(Icon::Trash)])
             });
             flow.height() + MARGIN
         });
-        self.about = about;
         self.tags = tags;
         height
+    }
+
+    fn draw_facts(&self, scene: &mut Scene, at: At, device: &Device) -> i32 {
+        let info = &device.info;
+        let name = kind_name(info.kind);
+        let kind = match info.chip.as_str() {
+            "" => name.into(),
+            chip => format!("{name}, {chip}"),
+        };
+        let address = info.address.map(|address| format!("{}", address.ip()));
+        let mut facts = Vec::from([
+            ("Type", kind),
+            ("Version", version(info).into()),
+            ("Last contact", since(info.last_contact, self.now)),
+            ("Address", address.unwrap_or_else(|| "Not known".into())),
+        ]);
+        if let Some(details) = &device.details {
+            facts.extend(
+                details
+                    .network
+                    .as_ref()
+                    .map(|one| ("Wi-Fi", words::wifi(one))),
+            );
+            facts.push(("Running for", words::span(details.uptime_seconds.into())));
+            facts.push(("Last start", words::start(details.start).into()));
+            facts.push(("Memory", words::memory(details.free_memory)));
+            if !details.own_name.is_empty() && details.own_name != info.name {
+                facts.push(("Calls itself", details.own_name.clone()));
+            }
+            facts.push(("Hardware ID", words::id(details.id)));
+        }
+        let facts: Vec<(&str, &str)> = facts
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let mut flow = Flow::new(at);
+        flow.add(|at| scene.heading(at, 3, "About this device"));
+        flow.add(|at| scene.facts(at, &facts));
+        flow.height()
     }
 
     fn draw_tags(&self, scene: &mut Scene, at: At, device: &Device, editor: &mut Editor) -> i32 {
@@ -378,146 +429,6 @@ impl Devices {
             "Separate tags with commas. Groups such as \"Place: Berlin\" can become folders.";
         flow.near(|at| scene.note(at, text));
         flow.height()
-    }
-
-    /// The chip, and below it a wire with a branch for each function.
-    fn draw_wires(
-        &self,
-        scene: &mut Scene,
-        at: At,
-        device: &Device,
-        about: &mut evolos_elements::editor::Editor,
-    ) -> i32 {
-        let info = &device.info;
-        let label = match info.chip.as_str() {
-            "" => "Not known yet",
-            chip => chip,
-        };
-        let label = scene.shortened(BODY, Face::Regular, label, at.width - 64);
-        let words = text_width(scene, &label);
-        let chip = Rect::new(at.x, at.y, words + 2 * INSET + 28, CHIP);
-        scene.fill(chip, 6, RAISED_MORE);
-        scene.outline(chip, 6, EDGE, 1);
-        scene.icon((chip.x + 10, chip.y + 10), Icon::Chip, MUTED);
-        let place = (chip.x + 38, chip.y + (CHIP - BODY.1) / 2);
-        scene.text(place, BODY, Face::Regular, TEXT, &label);
-
-        let wire = at.x + WIRE;
-        let mut y = chip.bottom();
-        if device.functions.is_empty() {
-            let text = if device.changed.is_some() {
-                "Nothing here is accepted yet."
-            } else {
-                "Nothing is described yet."
-            };
-            let place = At::new(at.x, y + GAP, at.width);
-            return CHIP + GAP + scene.note(place, text);
-        }
-        let mut last = y;
-        for (place, function) in device.functions.iter().enumerate() {
-            let left = wire + BRANCH + LAMP + 12;
-            let inner = At::new(left, y + GAP, at.x + at.width - left);
-            let middle = inner.y + BUTTON / 2;
-            let (color, is_on) = match function.on {
-                Some(true) => (LIVING, true),
-                Some(false) => (EDGE, false),
-                None if is_bus(&function.function) => (EDGE, false),
-                None => (AMBER, false),
-            };
-            scene.line((wire, middle), (wire + BRANCH, middle), STROKE, color);
-            let lamp = Rect::new(wire + BRANCH, middle - LAMP / 2, LAMP, LAMP);
-            if is_on {
-                scene.fill(lamp, LAMP / 2, color);
-            } else {
-                scene.outline(lamp, LAMP / 2, color, STROKE);
-            }
-            last = middle;
-            y = inner.y + self.draw_function(scene, inner, device, (place, function), about);
-        }
-        scene.line((wire, chip.bottom()), (wire, last), STROKE, EDGE);
-        y - at.y
-    }
-
-    fn draw_function(
-        &self,
-        scene: &mut Scene,
-        at: At,
-        device: &Device,
-        (place, info): (usize, &FunctionInfo),
-        about: &mut Editor,
-    ) -> i32 {
-        let is_open = self.details == Some(place);
-        let is_fine = device.info.is_connected && device.changed.is_none();
-        let mut right = at.x + at.width;
-        if is_output(&info.function) {
-            let on = info.on != Some(true);
-            let label = if on { "Turn on" } else { "Turn off" };
-            let may = is_fine && device.info.rights.control;
-            let action = may.then_some(Action::Switch(place, on));
-            let button = Button::new(action, label, Look::Outlined);
-            let width = scene.width_of(&button);
-            right -= width;
-            scene.buttons(At::new(right, at.y, width), &[button]);
-        }
-        let state = match info.on {
-            Some(true) => "On",
-            Some(false) => "Off",
-            // Many parts are there, and each has values of its own.
-            None if is_bus(&info.function) => "",
-            None => "Not known",
-        };
-        let y = at.y + (BUTTON - BODY.1) / 2;
-        let width = text_width(scene, state);
-        right -= width + INSET;
-        let color = if info.on == Some(true) { LIVING } else { MUTED };
-        scene.text((right, y), BODY, Face::Regular, color, state);
-
-        let room = (right - INSET - at.x).max(0);
-        let name = Rect::new(at.x - 8, at.y, room, BUTTON);
-        if scene.active(name, RADIUS, Action::Details(place)) {
-            scene.fill(name, RADIUS, RAISED_MORE);
-        }
-        let text = scene.shortened(BODY, Face::Bold, &info.function.name, room - 16);
-        scene.text((at.x, y), BODY, Face::Bold, TEXT, &text);
-
-        let mut flow = Flow::new(At {
-            y: at.y + BUTTON,
-            ..at
-        });
-        if !is_open {
-            flow.near(|at| scene.note(at, &said(info)));
-            return BUTTON + flow.height();
-        }
-        flow.near(|at| scene.note(at, &wiring(&info.function)));
-        flow.add(|at| {
-            let field = TextField {
-                label: "What is connected here?",
-                placeholder: "For example: lamp at the gate",
-                error: "",
-            };
-            scene.field(at, &field, about, Some(Action::Write(Field::About)))
-        });
-        if is_output(&info.function) {
-            let choices = [
-                Choice::new("Harmless", Some(Action::Harm(Harm::Harmless))),
-                Choice::new("Can do harm", Some(Action::Harm(Harm::Possible))),
-            ];
-            let selected = match info.said.harm {
-                Harm::Unknown => None,
-                Harm::Harmless => Some(0),
-                Harm::Possible => Some(1),
-            };
-            let label = "What if it is switched on by mistake?";
-            flow.add(|at| scene.segments(at, label, &choices, selected));
-            let text = "Motors, heaters and locks can do harm. EvolOS asks you each time before \
-                        it switches them.";
-            flow.near(|at| scene.note(at, text));
-        }
-        flow.add(|at| {
-            let save = Button::new(Some(Action::Save), "Save", Look::Outlined);
-            scene.buttons(at, &[save])
-        });
-        BUTTON + flow.height() + NEAR
     }
 
     /// The groups or tags to choose from. Each choice counts at once.
@@ -633,6 +544,14 @@ impl Devices {
             Some(Question::Folders) => return self.draw_folder_choice(scene),
             Some(Question::Tags) => return self.draw_tag_choice(scene),
             Some(Question::MoreTags) => return self.draw_more_tags(scene),
+            Some(
+                question @ (Question::Name
+                | Question::Network
+                | Question::Function(_)
+                | Question::Pair(_)),
+            ) => {
+                return self.draw_setup(scene, question);
+            }
             _ => {}
         }
         let (Some(question), Some(device)) = (self.question, self.current()) else {
@@ -649,7 +568,6 @@ impl Devices {
                     if on { "Turn on" } else { "Turn off" },
                 )
             }
-            Question::Folders | Question::Tags | Question::MoreTags => return,
             Question::Remove => (
                 format!("Remove {}?", device.info.name),
                 "EvolOS forgets this device and cannot use it any more. The device still knows \
@@ -657,6 +575,7 @@ impl Devices {
                     .into(),
                 "Remove device",
             ),
+            _ => return,
         };
         let mut scroll = take(&mut self.dialog);
         scene.dialog(&title, &mut scroll, |scene, at| {
@@ -692,21 +611,6 @@ fn columns(at: At, is_wide: bool) -> Vec<(i32, i32)> {
     SHARES.into_iter().map(column).collect()
 }
 
-/// What a person said, which the device cannot know.
-fn said(info: &FunctionInfo) -> String {
-    let about = info.said.about.as_str();
-    let harm = match info.said.harm {
-        Harm::Possible => "can do harm",
-        Harm::Harmless | Harm::Unknown => "",
-    };
-    match (about, harm) {
-        ("", "") => "Say what is connected here".into(),
-        ("", harm) => format!("You said: {harm}"),
-        (about, "") => format!("You said: {about}"),
-        (about, harm) => format!("You said: {about}, {harm}"),
-    }
-}
-
 fn state(device: &Device) -> (&'static str, u32) {
     if device.changed.is_some() {
         let is_new = device.functions.is_empty();
@@ -719,6 +623,32 @@ fn state(device: &Device) -> (&'static str, u32) {
     } else {
         ("Not reached", EDGE)
     }
+}
+
+fn draw_rights(scene: &mut Scene, at: At, device: &Device) -> i32 {
+    let mut flow = Flow::new(at);
+    flow.add(|at| scene.heading(at, 3, "What this EvolOS may do there"));
+    for right in RIGHTS {
+        let on = device.info.rights.has(right);
+        let action = Some(Action::Allow(right, !on));
+        flow.add(|at| scene.switch(at, right_name(right), on, action));
+        flow.near(|at| scene.note(at, right_text(right)));
+    }
+    let may_setup = device.may_setup();
+    flow.add(|at| {
+        let name = Button::new(Some(Action::AskName), "Change the name", Look::Outlined);
+        let mut buttons = Vec::from([name.icon(Icon::Edit)]);
+        if may_setup {
+            let network = Button::new(Some(Action::AskNetwork), "Change the Wi-Fi", Look::Outlined);
+            buttons.push(network.icon(Icon::Network));
+        }
+        scene.buttons(at, &buttons)
+    });
+    if device.info.rights.develop && !may_setup {
+        let text = "More can be changed while the device is connected.";
+        flow.near(|at| scene.note(at, text));
+    }
+    flow.height()
 }
 
 fn draw_changed(scene: &mut Scene, at: At, functions: &[Function], is_new: bool) -> i32 {
@@ -755,7 +685,8 @@ fn draw_changed(scene: &mut Scene, at: At, functions: &[Function], is_new: bool)
 fn draw_nothing(scene: &mut Scene, whole: Rect) {
     let width = 480.min(whole.width - 2 * MARGIN).max(1);
     let at = At::new((whole.width - width) / 2, whole.height * 3 / 10, width);
-    let text = "Once a device is paired with this EvolOS, it appears here.";
+    let text = "Connect a microcontroller with EvolOS Embedded to this PC by USB. It appears here, \
+                and you can pair it.";
     scene.empty(at, "No devices yet", text, &[]);
 }
 

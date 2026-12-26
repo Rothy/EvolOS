@@ -5,17 +5,20 @@
 //! key                      its public key
 //! own KEY RIGHTS           what `cable owners add` does
 //! data CONNECTION BYTES    bytes from the network
+//! cable BYTES              bytes from USB
+//! wifi ADDRESS             gives the device this address in any Wi-Fi it joins
 //! pin NUMBER               what the board does with a pin
 //! ```
 
 use std::{
     collections::BTreeMap,
     io::{BufRead, stdin},
+    net::IpAddr,
 };
 
 use evolos_cable::{key, rights};
 use evolos_device::{Function, Kind, Owner, Request};
-use evolos_fake_device::{FakeDevice, Place};
+use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, Place, SCREEN};
 
 const LIGHT: u8 = 8;
 
@@ -28,9 +31,28 @@ fn main() {
             safe: false,
         },
     };
-    let mut device = FakeDevice::new(&[light]);
+    let bus = Function {
+        name: "parts".try_into().expect("a short name"),
+        pin: 6,
+        kind: Kind::Bus { clock: 7 },
+    };
+    let mut device = FakeDevice::new(&[light, bus]);
+    device.board.plug(LIGHT_SENSOR);
+    device.board.plug(SCREEN);
+    let mut address: Option<IpAddr> = None;
+    let mut joined = device.node.network().0;
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
     for line in stdin().lock().lines().map_while(Result::ok) {
+        device.node.work();
+        let (turn, access) = device.node.network();
+        if turn != joined
+            && access.is_some()
+            && let Some(address) = address
+        {
+            let addresses = [address].into_iter().collect();
+            device.node.network_connected(&addresses, -50);
+            joined = turn;
+        }
         let words: Vec<&str> = line.split(' ').collect();
         let answer = match words[..] {
             ["key"] => device.key().to_string(),
@@ -51,6 +73,14 @@ fn main() {
                         "close".into()
                     }
                 }
+            }
+            ["cable", bytes] => {
+                let answer = device.arrived_by_cable(&read_hex(bytes));
+                answer.iter().map(|byte| format!("{byte:02x}")).collect()
+            }
+            ["wifi", place] => {
+                address = Some(place.parse().expect("an address"));
+                "done".into()
             }
             ["pin", number] => match device.board.pin(number.parse().expect("a pin")) {
                 Some(true) => "high".into(),

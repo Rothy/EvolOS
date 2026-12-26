@@ -9,7 +9,7 @@ A device with [EvolOS Embedded](0029-evolos-embedded.md) can join a Wi-Fi networ
 
 Most devices have no screen and no keyboard. All of them have USB, and the first installation uses it anyway.
 
-The device and the [tool for the cable](../../embedded/cable) can do this. EvolOS itself cannot yet.
+EvolOS can do this [over USB](0032-devices-over-usb.md), and so can the [tool for the cable](../../embedded/cable) on a PC.
 
 ## Decision
 
@@ -34,9 +34,20 @@ The device and the [tool for the cable](../../embedded/cable) can do this. EvolO
 
 **The connection uses TCP** on port 48630, which [nobody has registered](https://www.iana.org/assignments/service-names-port-numbers/). Each message follows its length in two bytes. The code for both sides is one library, [`sdk/secure`](../../sdk/secure), so EvolOS and a device cannot differ. A device has room for two connections at a time. It ends one without a request after 5 seconds, and later after 30 seconds of silence.
 
-## Until EvolOS can do it itself
+## How EvolOS does it
 
-EvolOS has no driver for USB serial connections yet. Until then, the [tool for the cable](../../embedded/cable) on a development PC brings the public key of EvolOS to the device and the one of the device back. [`tools/pair.py`](../testing.md#manage-a-device) does both in one step. The driver is part of [issue 11](https://github.com/Rothy/EvolOS/issues/11).
+[`services/devices`](../../services/devices/src/pairing.rs) asks one step after the other over the cable, and shows which one it is at:
+
+1. What the device is. A firmware that does not answer or speaks another version ends the pairing here.
+2. The Wi-Fi, if the person gave one. An empty field keeps the one that the device has.
+3. Its address in the network. A device that cannot join is not paired, because EvolOS could not reach it later.
+4. Its key.
+5. EvolOS as an owner, with all rights on the device. In EvolOS itself, only Observe is on, and [a person gives the rest](0027-device-management.md#rights).
+6. The name.
+
+EvolOS writes the device into its list only at the end. If pairing stops before, trying again is safe. The password of the Wi-Fi goes only to the device. EvolOS does not save it and does not write it into its log.
+
+[`tools/pair.py`](../testing.md#pair-with-a-pc) on a PC does the same for an EvolOS that is turned off.
 
 ## Measured
 

@@ -50,6 +50,9 @@ SHARE_QUESTION = (560, 362)
 PARTS_QUESTION = (560, 1040)
 SCREEN = (1920, 1080)
 BACK = (230, 28)
+EVOLOS = (78, 28)
+# Behind the click on EvolOS.
+FIRST_VIEW = (78, 166)
 # On the table of the card game.
 STOCK = (548, 215)
 WASTE = (700, 270)
@@ -170,6 +173,10 @@ class Picture:
     def shows_panel(self) -> bool:
         return self.color(self.width - 3, self.height - 3) == RAISED and not self.shows_setup()
 
+    def shows_menu(self) -> bool:
+        """The views are on the left, and the cells on the right."""
+        return self.color(3, self.height - 3) == RAISED and self.shows_panel()
+
     def shows_view(self) -> bool:
         """The header is bright, and there is no field for a message."""
         has_field = self.color(self.width // 2, self.height - COMPOSER + 8) == RAISED
@@ -272,7 +279,14 @@ class Person:
         for letter in text:
             self.press(key_name(letter))
 
+    def clear_hint(self) -> None:
+        """A hint, such as the one about a device at USB, goes with the first key."""
+        self.look()
+        self.press("x")
+        self.press("backspace")
+
     def check_typing(self) -> None:
+        self.clear_hint()
         empty = self.look()
         self.press("x")
         self.guest.key("backspace")
@@ -395,6 +409,7 @@ def talking(guest: Guest, person: Person) -> None:
     guest.expect(": keyboard", REPLY_TIMEOUT, log)
     guest.expect("port 1: waits for a person", REPLY_TIMEOUT, log)
     guest.key("esc")
+    person.clear_hint()
     person.wait("the chat after a restart of the keyboard driver", lambda now: now == before)
 
     log = len(guest.output)
@@ -464,6 +479,33 @@ def make_view(guest: Guest, person: Person) -> None:
     person.look()
     person.use_card(3)  # "Open"
     person.wait("the view as it was", lambda now: now.big_line() == changed.big_line())
+
+
+def keep_view(guest: Guest, person: Person, image: Path) -> None:
+    guest.expect("[storage] found 0 views", BOOT_TIMEOUT)
+    guest.expect("model ready", BOOT_TIMEOUT)
+    person.finish_setup()
+    build_view(person)
+    guest.expect("[storage] saved a view", REPLY_TIMEOUT)
+
+
+def find_view(guest: Guest, person: Person, image: Path) -> None:
+    guest.expect("[storage] found 1 views", BOOT_TIMEOUT)
+    log = guest.expect("model ready", BOOT_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    person.look()
+    person.click(*EVOLOS)
+    person.wait("the views and the cells", Picture.shows_menu)
+    person.look()
+    person.click(*FIRST_VIEW)
+    begin = person.wait("the view", Picture.shows_view)
+    guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
+
+    guest.key("esc")
+    person.wait("the chat", lambda now: not now.shows_view())
+    person.look()
+    person.ask("first words")
+    person.wait("the same view", lambda now: now.shows_view() and now.big_line() == begin.big_line())
 
 
 def share_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -1001,7 +1043,7 @@ def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
     person.wait("the chat", lambda now: not now.shows_setup())
     person.look()
     assert device.visits == 0
-    device.own(own, "observe,control")
+    device.own(own, "observe,control,develop")
     person.wait("a visit", lambda _: device.visits > 0)
 
     # Until a person has seen the functions and gives the right, nothing happens.
@@ -1015,10 +1057,11 @@ def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
         person.press("tab")
     person.press("ret")
     person.look()
-    for _ in ["All devices", "Tags", "Observe", "Control"]:
+    for _ in ["All devices", "Tags", "parts", LIGHT, "Observe", "Control"]:
         person.press("tab")
     person.press("ret")
     person.look()
+    connect_fan(person, device)
     person.guest.key("esc")
     person.wait("the list", lambda _: True)
     person.look()
@@ -1033,6 +1076,58 @@ def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
     guest.expect("[devices] measured on", REPLY_TIMEOUT, log)
     assert device.light_is_on()
     person.shut_down()
+
+
+def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """Only the port is known at first. After pairing, the cable carries nothing more."""
+    log = guest.expect("waits for a person", BOOT_TIMEOUT)
+    person.finish_setup()
+    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT)
+    before = person.look()
+    person.ask("show devices")
+    person.wait("the devices", lambda now: now != before)
+    person.look()
+    person.press("tab")
+    person.press("ret")  # Find out
+    guest.expect(": EvolOS Embedded", REPLY_TIMEOUT, log)
+    person.look()
+    person.press("tab")
+    person.press("ret")  # Pair
+    person.look()
+    person.type("balcony")
+    person.press("tab")
+    person.type("home")
+    person.press("tab")
+    person.type("a long password")
+    assert network.device.visits == 0
+    person.press("ret")
+    guest.expect("[devices] paired a device", REPLY_TIMEOUT, log)
+    person.wait("a visit over the network", lambda _: network.device.visits > 0)
+    person.look()
+    person.guest.key("esc")
+    person.look()
+    person.guest.key("esc")
+    person.look()
+    person.shut_down()
+
+
+def connect_fan(person: Person, device: FakeDevice) -> None:
+    """Changes the setup of the device on its page."""
+    person.press("tab")
+    person.press("ret")  # Change the setup
+    person.look()
+    for _ in ["Control", "Observe", "Add a connection"]:
+        person.press("shift-tab")
+    person.press("ret")
+    person.look()
+    person.type("fan")
+    for _ in ["Switch", "Contact", "I2C bus", "Pin"]:
+        person.press("tab")
+    person.type("5")
+    assert not device.is_used(5)
+    person.press("ret")
+    person.wait("the fan at its pin", lambda _: device.is_used(5))
+    person.look()
 
 
 # Several parts use the same stick one after another, and it keeps what they write.
@@ -1100,6 +1195,12 @@ SCENES = [
         lambda: FakeNetwork(device=FakeDevice()),
     ),
     (
+        "pairs a device over USB, and then uses it over the network",
+        pair_over_usb,
+        None,
+        lambda: FakeNetwork(device=FakeDevice(has_cable=True)),
+    ),
+    (
         "changes the model while the chat goes on, or says why it cannot",
         (
             start_chosen_model,
@@ -1138,6 +1239,12 @@ SCENES = [
         make_view,
         {"answer": VIEW, "knows_pairs": True},
         (),
+    ),
+    (
+        "keeps a view through a power cut, and opens it from the menu and by its name",
+        (keep_view, find_view),
+        {"answer": VIEW, "knows_pairs": True},
+        ("-device", "usb-tablet"),
     ),
     (
         "shares a view only after a person agrees, and only with the real GitHub",

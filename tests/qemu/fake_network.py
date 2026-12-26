@@ -70,6 +70,7 @@ class FakeNetwork:
         return (
             "-netdev", f"dgram,id=net,{local},{remote}",
             "-device", f"{self.card},netdev=net",
+            *(self.device.usb if self.device else ()),
             *(("-rtc", f"base={self.clock}") if self.clock else ()),
             *self.more,
             *(() if self.has_random else ("-cpu", "max,rdrand=off")),

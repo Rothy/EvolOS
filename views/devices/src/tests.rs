@@ -1,14 +1,17 @@
 use std::time::Duration;
 
 use evolos_actions::Layout;
-use evolos_device::{Function, Kind, PublicKey, Right, Rights};
+use evolos_device::{
+    Function, Kind, NetworkProblem, Part, Problem, PublicKey, Refusal, Right, Rights, Start,
+};
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
-    DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS,
-    FunctionInfo, Harm, Key, Offers, Said, keys, read_tags, tags_text,
+    DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent,
+    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PairingProblem, PairingStep,
+    PartInfo, Plugged, PluggedState, Said, keys, read_tags, tags_text,
 };
 
-use crate::{Action, Devices, Field, Show, explain, state::Question};
+use crate::{Action, Choose, Devices, Field, Show, Sort, explain, state::Question};
 
 const KEY: PublicKey = PublicKey([1; 32]);
 const OTHER: PublicKey = PublicKey([2; 32]);
@@ -111,6 +114,15 @@ fn without_the_right_nothing_can_be_switched() {
 }
 
 #[test]
+fn whoever_used_a_switch_stays_there() {
+    let mut view = view(FIRST_RIGHTS);
+    view.focus = Some(Action::Allow(Right::Control, true));
+    add(&mut view, KEY, Rights::ALL, &three());
+    view.view(&mut Fonts::new(), SIZE);
+    assert_eq!(view.focus, Some(Action::Allow(Right::Control, false)));
+}
+
+#[test]
 fn a_right_changes_alone() {
     let mut view = view(FIRST_RIGHTS);
     view.act(Action::Allow(Right::Control, true));
@@ -146,39 +158,283 @@ fn other_functions_have_to_be_accepted_as_they_are_shown() {
     assert!(!actions(&mut view, SIZE).contains(&Action::Accept));
 }
 
+fn write(view: &mut Devices, field: Field, text: &str) {
+    view.act(Action::Write(field));
+    for letter in text.chars() {
+        view.write(&mut Fonts::new(), letter);
+    }
+}
+
+const FIRST: Rights = Rights {
+    develop: false,
+    ..Rights::ALL
+};
+
 #[test]
 fn what_a_person_says_is_kept() {
-    let mut fonts = Fonts::new();
-    let mut view = view(Rights::ALL);
+    let mut view = view(FIRST);
     view.act(Action::Details(2));
-    view.act(Action::Write(Field::About));
-    for usage in [0x0F, 0x04, 0x10, 0x13] {
-        let key = Key {
-            usage,
-            ..Key::default()
-        };
-        assert_eq!(view.key(&mut fonts, key, Layout::Us), None);
-    }
-    view.act(Action::Harm(Harm::Harmless));
-    let said = |about: &str, harm| {
-        [DevicesRequest::Say {
-            device: KEY,
-            function: "new".into(),
-            said: Said {
-                about: about.into(),
-                harm,
-            },
-        }]
-    };
-    assert_eq!(view.take_effects(), said("lamp", Harm::Harmless));
+    write(&mut view, Field::About, "lamp");
+    view.act(Action::Choose(Choose::Harm(Harm::Harmless)));
+    assert_eq!(view.take_effects(), []);
     let enter = Key {
         usage: keys::ENTER,
         ..Key::default()
     };
-    let save = view.key(&mut fonts, enter, Layout::Us);
+    let save = view.key(&mut Fonts::new(), enter, Layout::Us);
     assert_eq!(save, Some(Action::Save));
     view.act(Action::Save);
-    assert_eq!(view.take_effects(), said("lamp", Harm::Unknown));
+    let said = Said {
+        about: "lamp".into(),
+        harm: Harm::Harmless,
+    };
+    let say = DevicesRequest::Say {
+        device: KEY,
+        function: "new".into(),
+        said,
+    };
+    assert_eq!(view.take_effects(), [say]);
+    assert_eq!(view.question, None);
+}
+
+#[test]
+fn only_with_the_right_the_setup_can_be_changed() {
+    let setup = [Action::AddFunction, Action::AskNetwork];
+    let mut without = view(FIRST);
+    let shown = actions(&mut without, SIZE);
+    assert!(!setup.iter().any(|one| shown.contains(one)));
+    for action in setup {
+        without.act(action);
+        assert_eq!(without.question, None);
+    }
+    without.act(Action::Details(0));
+    assert!(!actions(&mut without, SIZE).contains(&Action::Write(Field::Pin)));
+    without.act(Action::RemoveFunction);
+    assert_eq!(without.take_effects(), []);
+
+    let mut with = view(Rights::ALL);
+    let shown = actions(&mut with, SIZE);
+    assert!(setup.iter().all(|one| shown.contains(one)));
+}
+
+#[test]
+fn a_new_connection_is_described_and_then_named() {
+    let mut view = view(Rights::ALL);
+    view.act(Action::AddFunction);
+    write(&mut view, Field::Name, "Heater");
+    write(&mut view, Field::About, "button");
+    view.act(Action::Choose(Choose::Sort(Sort::Input)));
+    view.act(Action::Save);
+    assert!(view.draft.problem.contains("pin"));
+    write(&mut view, Field::Pin, "9");
+    view.act(Action::Save);
+    assert!(view.draft.problem.contains("name"), "it is there already");
+    assert_eq!(view.take_effects(), []);
+    write(&mut view, Field::Name, " 2");
+    view.act(Action::Save);
+    view.act(Action::Save);
+    let effects = view.take_effects();
+    let [DevicesRequest::Describe { id, functions, .. }] = &effects[..] else {
+        panic!("once and nothing else: {effects:?}");
+    };
+    assert_eq!(functions.len(), 4);
+    assert_eq!(
+        (functions[3].name.as_str(), functions[3].pin),
+        ("Heater 2", 9)
+    );
+    assert!(matches!(functions[3].kind, Kind::Input { .. }));
+    let id = *id;
+    let problem = Refusal::Description {
+        index: 3,
+        problem: Problem::NoSuchPin,
+    };
+    let problem = DeviceProblem::Refused(problem);
+    view.event(DevicesEvent::Failed { id, problem });
+    assert_eq!(
+        view.question,
+        Some(Question::Function(None)),
+        "to correct it"
+    );
+    assert!(view.draft.problem.contains("no such pin"));
+    view.act(Action::Save);
+    let effects = view.take_effects();
+    let [DevicesRequest::Describe { id, .. }] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    view.event(DevicesEvent::Described {
+        id: *id,
+        cautions: Vec::new(),
+    });
+    assert_eq!(view.question, None);
+    let effects = view.take_effects();
+    assert!(
+        matches!(&effects[..], [DevicesRequest::Say { function, said, .. }]
+            if function == "Heater 2" && said.about == "button"),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_connection_can_be_removed() {
+    let mut view = view(Rights::ALL);
+    view.act(Action::Details(1));
+    view.act(Action::RemoveFunction);
+    let effects = view.take_effects();
+    let [DevicesRequest::Describe { functions, .. }] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    let names: Vec<&str> = functions.iter().map(|one| one.name.as_str()).collect();
+    assert_eq!(names, ["light", "new"]);
+}
+
+#[test]
+fn a_new_name_reaches_the_device_only_with_the_right() {
+    for (rights, count) in [(FIRST, 1), (Rights::ALL, 2)] {
+        let mut view = view(rights);
+        add(&mut view, OTHER, Rights::ALL, &[]);
+        view.act(Action::AskName);
+        view.draft.name.set("device 2");
+        view.act(Action::Save);
+        assert_eq!(view.take_effects(), [], "the other one has it");
+        view.draft.name.set("Workshop");
+        view.act(Action::Save);
+        let effects = view.take_effects();
+        let name = String::from("Workshop");
+        let device = KEY;
+        assert_eq!(effects[0], DevicesRequest::Rename { device, name });
+        assert_eq!(effects.len(), count);
+    }
+}
+
+#[test]
+fn a_password_goes_to_the_device_and_stays_nowhere() {
+    let mut view = view(Rights::ALL);
+    view.act(Action::AskNetwork);
+    write(&mut view, Field::Network, "Home");
+    write(&mut view, Field::Password, "short");
+    view.act(Action::Save);
+    assert_eq!(view.take_effects(), []);
+    write(&mut view, Field::Password, "-but-longer");
+    view.act(Action::Save);
+    let effects = view.take_effects();
+    let [DevicesRequest::Setup { id, setup, .. }] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    let DeviceSetup::Join(access) = setup else {
+        panic!("{setup:?}");
+    };
+    assert_eq!(access.password.0, "short-but-longer");
+    assert!(!format!("{effects:?}").contains("but-longer"));
+    view.event(DevicesEvent::Done { id: *id });
+    assert_eq!(
+        (view.question, view.draft.password.text()),
+        (None, "".into())
+    );
+
+    view.act(Action::AskNetwork);
+    write(&mut view, Field::Password, "something else");
+    view.act(Action::Cancel);
+    assert_eq!(view.draft.password.text(), "");
+}
+
+#[test]
+fn only_an_open_page_is_watched() {
+    let mut view = view(Rights::ALL);
+    let watch = |key| [DevicesRequest::Watch(key)];
+    assert_eq!(view.take_effects(), []);
+    view.set_shown(true);
+    assert_eq!(view.take_effects(), watch(Some(KEY)));
+    assert_eq!(view.take_effects(), []);
+    view.event(DevicesEvent::Folders(Vec::new()));
+    assert_eq!(view.take_effects(), watch(Some(KEY)), "a new service");
+    view.set_shown(false);
+    assert_eq!(view.take_effects(), watch(None));
+    view.set_shown(true);
+    view.take_effects();
+    view.act(Action::Back);
+    assert_eq!(view.take_effects(), watch(None));
+}
+
+fn details(parts: u8) -> DevicesEvent {
+    DevicesEvent::Details {
+        device: KEY,
+        details: Box::new(DeviceDetails {
+            own_name: String::new(),
+            id: [1, 2, 3, 4, 5, 0xAB],
+            uptime_seconds: 7200,
+            free_memory: 100 * 1024,
+            start: Start::Power,
+            network: None,
+            parts,
+        }),
+    }
+}
+
+fn part(index: u8, name: &str) -> DevicesEvent {
+    DevicesEvent::Part {
+        device: KEY,
+        index,
+        part: PartInfo {
+            part: Part {
+                address: index,
+                name: name.try_into().unwrap(),
+                certain: true,
+                works: true,
+            },
+            values: Vec::new(),
+        },
+    }
+}
+
+#[test]
+fn a_picture_appears_only_when_all_of_it_is_there() {
+    let mut view = view(Rights::ALL);
+    let picture = |width, start, count| DevicesEvent::Picture {
+        device: KEY,
+        width,
+        height: 64,
+        start,
+        dots: vec![0xF0; count],
+    };
+    let is_there = |view: &Devices| view.all[0].picture.is_some();
+    view.event(picture(128, 512, 512));
+    view.event(picture(128, 0, 512));
+    assert!(!is_there(&view));
+    let before = view.view(&mut Fonts::new(), SIZE).len();
+    view.event(picture(128, 512, 512));
+    assert!(is_there(&view));
+    let after = view.view(&mut Fonts::new(), SIZE).len();
+    assert_eq!(
+        after - before,
+        64 * 16 + 2,
+        "each line, the glass and its name"
+    );
+    view.event(picture(128, 0, 512));
+    assert!(is_there(&view), "the old one stays until then");
+    view.event(picture(0, 0, 0));
+    assert!(!is_there(&view));
+}
+
+#[test]
+fn parts_change_only_when_all_have_arrived() {
+    let mut view = view(Rights::ALL);
+    let parts = |view: &Devices| view.all[0].parts.len();
+    view.event(details(2));
+    view.event(part(0, "HTS221"));
+    assert_eq!(parts(&view), 0);
+    view.event(part(1, "SSD1306"));
+    assert_eq!(parts(&view), 2);
+    search(&mut view, "ssd13");
+    assert_eq!(names(&view).len(), 1, "the search finds parts");
+    view.event(details(1));
+    assert_eq!(parts(&view), 2, "nothing disappears for a moment");
+    add(&mut view, KEY, Rights::ALL, &three());
+    assert_eq!(parts(&view), 2);
+    assert!(view.all[0].details.is_some());
+    view.event(part(0, "HTS221"));
+    assert_eq!(parts(&view), 1);
+    view.event(details(0));
+    assert_eq!(parts(&view), 0);
 }
 
 #[test]
@@ -202,6 +458,110 @@ fn a_failed_wish_is_explained_at_its_device() {
     }));
     assert_eq!(view.all[0].problem, Some(explain(&problem)));
     assert_eq!(view.all[1].problem, None);
+}
+
+fn plugged(state: PluggedState) -> DevicesEvent {
+    DevicesEvent::Plugged(Plugged {
+        port: 3,
+        name: "USB\u{202e} port\n".into(),
+        state,
+    })
+}
+
+fn embedded(name: &str) -> PluggedState {
+    PluggedState::Embedded {
+        name: name.into(),
+        chip: "ESP32-C3".into(),
+        firmware: "0.4.0".into(),
+        id: [1; 6],
+    }
+}
+
+#[test]
+fn a_device_at_usb_is_paired_and_opened() {
+    let mut view = Devices::default();
+    assert!(!view.has_any());
+    view.event(plugged(PluggedState::Waiting));
+    assert!(view.has_any());
+    assert!(actions(&mut view, SIZE).contains(&Action::Look(3)));
+    view.act(Action::Look(3));
+    view.act(Action::AskPair(3));
+    assert_eq!(view.question, None, "nobody knows yet what it is");
+    assert_eq!(view.take_effects(), [DevicesRequest::Look { port: 3 }]);
+
+    view.event(plugged(embedded("")));
+    for size in [SIZE, (800, 600), (320, 200)] {
+        assert!(actions(&mut view, size).contains(&Action::AskPair(3)));
+    }
+    view.act(Action::AskPair(3));
+    view.act(Action::Save);
+    assert!(view.draft.problem.contains("name"));
+    write(&mut view, Field::Name, "Balcony");
+    write(&mut view, Field::Password, "a long password");
+    view.act(Action::Save);
+    assert!(view.draft.problem.contains("name of the Wi-Fi"));
+    write(&mut view, Field::Network, "Home");
+    view.act(Action::Save);
+    let effects = view.take_effects();
+    let [
+        DevicesRequest::Pair {
+            id,
+            port: 3,
+            name,
+            access: Some(_),
+        },
+    ] = &effects[..]
+    else {
+        panic!("{effects:?}");
+    };
+    assert_eq!(name, "Balcony");
+    let id = *id;
+    let step = PairingStep::Joining;
+    assert!(view.event(DevicesEvent::Pairing { id, step }));
+    let problem = PairingProblem::Network(NetworkProblem::Password);
+    view.event(DevicesEvent::NotPaired { id, problem });
+    assert!(view.draft.problem.contains("password"));
+    assert_eq!(view.draft.network.text(), "Home", "only one field is wrong");
+
+    view.act(Action::Save);
+    let effects = view.take_effects();
+    let [DevicesRequest::Pair { id, .. }] = effects[..] else {
+        panic!("{effects:?}");
+    };
+    add(&mut view, KEY, FIRST_RIGHTS, &[]);
+    let device = KEY;
+    view.event(DevicesEvent::Paired { id, device });
+    assert_eq!((view.question, view.selected), (None, Some(KEY)));
+    assert_eq!(view.draft.password.text(), "");
+    assert_eq!(view.take_effects(), []);
+
+    view.act(Action::Back);
+    let seen = actions(&mut view, SIZE);
+    assert!(seen.contains(&Action::Open(KEY)) && !seen.contains(&Action::AskPair(3)));
+    view.event(DevicesEvent::Removed(KEY));
+    assert!(actions(&mut view, SIZE).contains(&Action::AskPair(3)));
+}
+
+#[test]
+fn whoever_cancels_ends_the_pairing() {
+    let mut view = Devices::default();
+    view.event(plugged(embedded("Balcony")));
+    view.act(Action::AskPair(3));
+    view.act(Action::Cancel);
+    assert_eq!(view.take_effects(), []);
+    view.act(Action::AskPair(3));
+    view.act(Action::Save);
+    let effects = view.take_effects();
+    assert!(matches!(
+        effects[..],
+        [DevicesRequest::Pair { access: None, .. }]
+    ));
+    view.act(Action::Cancel);
+    assert_eq!(view.take_effects(), [DevicesRequest::StopPairing]);
+
+    view.act(Action::AskPair(3));
+    view.event(DevicesEvent::Unplugged(3));
+    assert_eq!((view.question, view.has_any()), (None, false));
 }
 
 #[test]
@@ -244,18 +604,43 @@ fn everything_can_be_reached_on_every_screen() {
             assert!(shown.contains(&action), "{action:?} at {size:?}");
         }
         view.act(Action::Open(KEY));
-        view.act(Action::Details(0));
-        let shown = actions(&mut view, size);
-        for action in [
+        let page = [
             Action::Close,
             Action::Back,
             Action::Switch(0, true),
+            Action::Details(0),
+            Action::AddFunction,
             Action::EditTags,
-            Action::Write(Field::About),
             Action::Allow(Right::Develop, false),
+            Action::AskName,
+            Action::AskNetwork,
             Action::Remove,
+        ];
+        let function = [
+            Action::Write(Field::Name),
+            Action::Write(Field::Pin),
+            Action::Write(Field::About),
+            Action::Choose(Choose::Harm(Harm::Possible)),
+            Action::Cancel,
+            Action::Save,
+            Action::RemoveFunction,
+        ];
+        let network = [
+            Action::Write(Field::Network),
+            Action::Write(Field::Password),
+            Action::Cancel,
+            Action::Save,
+        ];
+        for (open, expected) in [
+            (Action::Cancel, &page[..]),
+            (Action::Details(0), &function),
+            (Action::AskNetwork, &network),
         ] {
-            assert!(shown.contains(&action), "{action:?} at {size:?}");
+            view.act(open);
+            let shown = actions(&mut view, size);
+            for action in expected {
+                assert!(shown.contains(action), "{action:?} at {size:?}");
+            }
         }
     }
 }

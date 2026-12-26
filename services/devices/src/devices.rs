@@ -71,6 +71,8 @@ pub struct Devices {
     folders: Vec<String>,
     /// With it, this EvolOS proves to devices who it is. Nobody else may see it.
     private_key: Option<[u8; 32]>,
+    /// Its page is open.
+    watched: Option<PublicKey>,
 }
 
 impl Devices {
@@ -112,10 +114,10 @@ impl Devices {
             .collect()
     }
 
-    /// Whether somebody waits for something from this device.
+    /// Whether somebody waits for something from this device or looks at it.
     pub fn is_busy(&self, key: PublicKey) -> bool {
         let mut all = self.all.iter();
-        all.any(|device| device.key == key && device.is_busy())
+        self.watched == Some(key) || all.any(|device| device.key == key && device.is_busy())
     }
 
     pub fn count(&self) -> usize {
@@ -185,6 +187,29 @@ impl Devices {
         Ok(events.into_iter().map(Output::Chat).collect())
     }
 
+    /// Adds a device after pairing, or finds it again. The new addresses count.
+    pub fn paired(
+        &mut self,
+        key: PublicKey,
+        name: &str,
+        addresses: &[SocketAddr],
+    ) -> Result<Vec<Output>, NotAdded> {
+        if !self.keys().any(|one| one == key) {
+            return self.add(key, name, addresses);
+        }
+        if !self.is_free(name, key) {
+            return Err(NotAdded::Name);
+        }
+        Ok(self.with(key, |device| {
+            device.name = name.into();
+            addresses
+                .iter()
+                .rev()
+                .for_each(|one| device.reached_at(*one));
+            shown()
+        }))
+    }
+
     /// Where to look for a device, the best address first.
     pub fn addresses(&self, key: PublicKey) -> &[SocketAddr] {
         let device = self.all.iter().find(|device| device.key == key);
@@ -199,6 +224,7 @@ impl Devices {
     pub fn handle(&mut self, input: Input, now: Duration) -> Vec<Output> {
         match input {
             Input::ChatConnected => {
+                self.watch(None, now);
                 let folders = DevicesEvent::Folders(self.folders.clone());
                 let devices = self.all.iter().flat_map(Device::show);
                 let events = core::iter::once(folders).chain(devices);
@@ -230,7 +256,9 @@ impl Devices {
     fn request(&mut self, request: DevicesRequest, now: Duration) -> Vec<Output> {
         match request {
             // Belongs to what is plugged in, see `Ports`.
-            DevicesRequest::Look { .. } => Vec::new(),
+            DevicesRequest::Look { .. }
+            | DevicesRequest::Pair { .. }
+            | DevicesRequest::StopPairing => Vec::new(),
             DevicesRequest::Read {
                 id,
                 device,
@@ -289,7 +317,14 @@ impl Devices {
             DevicesRequest::Accept { device, functions } => {
                 self.with(device, |device| device.accept_seen(&functions, now))
             }
+            DevicesRequest::Watch(device) => self.watch(device, now),
+            DevicesRequest::Setup { id, device, setup } => {
+                self.wish(id, device, Wish::Setup(setup), now)
+            }
             DevicesRequest::Remove { device } => {
+                if self.watched == Some(device) {
+                    self.watched = None;
+                }
                 let Some(index) = self.all.iter().position(|one| one.key == device) else {
                     return Vec::new();
                 };
@@ -300,6 +335,16 @@ impl Devices {
                 outputs
             }
         }
+    }
+
+    fn watch(&mut self, key: Option<PublicKey>, now: Duration) -> Vec<Output> {
+        if let Some(old) = self.watched.take() {
+            self.with(old, |device| device.watch(false, now));
+        }
+        self.watched = key.filter(|key| self.keys().any(|one| one == *key));
+        self.watched.map_or(Vec::new(), |key| {
+            self.with(key, |device| device.watch(true, now))
+        })
     }
 
     fn wish(&mut self, id: u32, key: PublicKey, wish: Wish, now: Duration) -> Vec<Output> {

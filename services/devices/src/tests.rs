@@ -889,3 +889,39 @@ fn a_change_waits_until_a_long_list_is_sent() {
     lists[0].splice(0..0, data);
     assert_eq!(lists, [before, devices.save()]);
 }
+
+#[test]
+fn a_person_does_not_wait_for_the_news() {
+    let mut home = Home::ready();
+    home.chat(DevicesRequest::Watch(Some(KEY)));
+    let handle = |home: &mut Home, input| {
+        let outputs = home.devices.handle(input, home.now);
+        outputs.into_iter().find_map(|output| match output {
+            Output::Send {
+                number, request, ..
+            } => Some((number, *request)),
+            _ => None,
+        })
+    };
+    let (number, request) = handle(&mut home, Input::Nothing).unwrap();
+    assert_eq!(request, Request::About, "the first of many questions");
+    let wish = DevicesRequest::Switch {
+        id: 9,
+        device: KEY,
+        function: LIGHT.into(),
+        on: true,
+        agreed: true,
+    };
+    assert_eq!(handle(&mut home, Input::Chat(wish)), None);
+    let mut next = (number, request);
+    for expected in ["Functions", "Switch"] {
+        let reply = Box::new(home.ask_node(next.0, next.1));
+        let input = Input::Reply {
+            device: KEY,
+            number: next.0,
+            reply,
+        };
+        next = handle(&mut home, input).unwrap();
+        assert!(format!("{:?}", next.1).starts_with(expected), "{next:?}");
+    }
+}

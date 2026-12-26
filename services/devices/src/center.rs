@@ -3,14 +3,17 @@
 
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
+use evolos_device::PublicKey;
 use evolos_protocol::{
     ConnectionEvent, DeviceConnectionRequest, DeviceListRequest, DevicesEvent, DevicesRequest,
+    PairingProblem,
 };
 use evolos_secure::{Identity, Random};
 
 use crate::{
-    devices::{Devices, Input, Output},
+    devices::{Devices, Input, NotAdded, Output},
     lines::{Lines, Step},
+    pairing::Paired,
     saved::Unreadable,
     stick::OnStick,
 };
@@ -62,6 +65,31 @@ impl Center {
     /// The next part of the list for the stick, if it is not there yet.
     pub fn next_save(&mut self) -> Option<DeviceListRequest> {
         self.on_stick.next_request(&self.devices)
+    }
+
+    /// The public key of this EvolOS.
+    pub fn own_key(&self) -> Option<PublicKey> {
+        self.me.as_ref().map(|me| PublicKey(*me.public()))
+    }
+
+    /// Takes a device into the list after pairing. The visits begin at once.
+    pub fn paired(&mut self, name: &str, paired: &Paired) -> Result<Vec<Effect>, PairingProblem> {
+        let result = self.devices.paired(paired.key, name, &paired.addresses);
+        let outputs = result.map_err(|problem| match problem {
+            NotAdded::Full => PairingProblem::Full,
+            NotAdded::Name | NotAdded::Known => PairingProblem::Name,
+        })?;
+        self.on_stick.changed();
+        Ok(Self::chat_only(outputs))
+    }
+
+    /// Nothing is sent to a device by these.
+    fn chat_only(outputs: Vec<Output>) -> Vec<Effect> {
+        let events = outputs.into_iter().filter_map(|output| match output {
+            Output::Chat(event) => Some(Effect::Chat(event)),
+            Output::Send { .. } | Output::Disconnect(_) => None,
+        });
+        events.collect()
     }
 
     /// Whether this EvolOS can prove who it is.

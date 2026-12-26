@@ -6,7 +6,7 @@ use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
 use embedded_hal::i2c::{ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation};
 use evolos_device::{
     Function, Functions, PART, PublicKey, Pull, Reply, Request, Start, VERSION,
-    frame::{self, Frame, MAX_PACKED},
+    frame::{self, Frame, MAX_FRAME, MAX_PACKED, Receiver},
 };
 use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, Rule, SLOTS, Wires};
 use evolos_secure::{Connection, EXTRA, FIRST, accept};
@@ -20,19 +20,33 @@ struct World {
 }
 
 #[derive(Clone)]
-pub struct FakeBoard(Rc<RefCell<World>>, EmptyBus);
+pub struct FakeBoard(Rc<RefCell<World>>, FakeBus);
 
-/// Two wires with nothing at their end.
-#[derive(Clone)]
-pub struct EmptyBus;
+/// Two wires with the parts that a test plugs in: [`LIGHT_SENSOR`], [`SCREEN`]
+/// or something that answers without a driver.
+#[derive(Clone, Default)]
+pub struct FakeBus(Rc<RefCell<Vec<u8>>>);
 
-impl ErrorType for EmptyBus {
+pub const LIGHT_SENSOR: u8 = 0x23;
+pub const SCREEN: u8 = 0x3C;
+
+impl ErrorType for FakeBus {
     type Error = ErrorKind;
 }
 
-impl I2c for EmptyBus {
-    fn transaction(&mut self, _: u8, _: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
-        Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address))
+impl I2c for FakeBus {
+    fn transaction(&mut self, address: u8, steps: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
+        if !self.0.borrow().contains(&address) {
+            return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address));
+        }
+        for step in steps {
+            if let Operation::Read(data) = step {
+                // 120 counts of light.
+                data.fill(0);
+                data.last_mut().into_iter().for_each(|last| *last = 120);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -45,7 +59,7 @@ impl Default for FakeBoard {
                 forced: BTreeMap::new(),
                 has_bus: false,
             })),
-            EmptyBus,
+            FakeBus::default(),
         )
     }
 }
@@ -56,19 +70,24 @@ impl FakeBoard {
         self.0.borrow_mut().forced.insert(pin, high);
     }
 
+    /// Puts a part on the bus. The device notices it with [`Node::work`].
+    pub fn plug(&self, address: u8) {
+        self.1.0.borrow_mut().push(address);
+    }
+
     pub fn pin(&self, pin: u8) -> Option<bool> {
         self.0.borrow().pins.get(&pin).copied()
     }
 }
 
 impl Board for FakeBoard {
-    type Bus = EmptyBus;
+    type Bus = FakeBus;
 
     fn connect(&mut self, wires: Option<Wires>) {
         self.0.borrow_mut().has_bus = wires.is_some();
     }
 
-    fn bus(&mut self) -> Option<&mut EmptyBus> {
+    fn bus(&mut self) -> Option<&mut FakeBus> {
         self.0.borrow().has_bus.then_some(&mut self.1)
     }
 
@@ -155,6 +174,7 @@ pub struct Place {
 pub struct FakeDevice {
     pub node: Node<FakeBoard>,
     pub board: FakeBoard,
+    cable: Receiver,
     /// Of which requests the answers get lost.
     pub is_silent: fn(&Request) -> bool,
 }
@@ -167,6 +187,7 @@ impl FakeDevice {
         let mut device = FakeDevice {
             node,
             board,
+            cable: Receiver::new(),
             is_silent: |_| false,
         };
         let functions = Functions::from_slice(functions).expect("few functions");
@@ -188,6 +209,22 @@ impl FakeDevice {
         let reply = self.node.answer(Asker::Cable, &frame);
         assert!(!matches!(reply, Reply::Refused(_)), "{reply:?}");
         reply
+    }
+
+    /// Does the same as the firmware with bytes from the cable. Returns what to
+    /// send.
+    pub fn arrived_by_cable(&mut self, data: &[u8]) -> Vec<u8> {
+        let mut answers = Vec::new();
+        for byte in data {
+            if let Some(request) = self.cable.push::<Request>(*byte) {
+                let reply = self.node.answer(Asker::Cable, &request);
+                let mut buffer = [0; MAX_FRAME];
+                answers.extend_from_slice(
+                    frame::write(request.number, &reply, &mut buffer).expect("a short answer"),
+                );
+            }
+        }
+        answers
     }
 
     /// Does the same as the firmware with bytes from the network. Returns what

@@ -1619,6 +1619,7 @@ dependencies = [
  "evolos-actions",
  "evolos-device",
  "evolos-elements",
+ "evolos-fake-device",
  "evolos-protocol",
  "evolos-setup",
 ]

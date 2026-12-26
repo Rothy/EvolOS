@@ -3,11 +3,12 @@
 use alloc::{boxed::Box, collections::VecDeque, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 use evolos_device::{
-    Function, Functions, Kind, MAX_NAME, PublicKey, Reply, Request, Right, Rights,
+    About, Function, Functions, Kind, MAX_NAME, NetworkStatus, PICTURE_PART, Picture, PublicKey,
+    Refusal, Reply, Request, Right, Rights,
 };
 use evolos_protocol::{
-    DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, FIRST_RIGHTS, FunctionInfo, MAX_SAID,
-    MAX_TAGS, Offers, Said, Tag, add_tag,
+    DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent, FIRST_RIGHTS,
+    FunctionInfo, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Tag, add_tag,
 };
 
 use crate::saved::SavedDevice;
@@ -18,6 +19,10 @@ const MOST_ADDRESSES: usize = 4;
 const MOST_JOBS: usize = 32;
 /// A person waits for the answer. A later one no longer counts.
 const PATIENCE: Duration = Duration::from_secs(5);
+/// While its page is open.
+const FRESH: Duration = Duration::from_secs(2);
+/// Somebody can add a part while the page is open.
+const SEARCH: Duration = Duration::from_secs(10);
 /// If somebody has to connect to the device first.
 const LONGER: Duration = Duration::from_secs(8);
 
@@ -35,6 +40,54 @@ pub enum Wish {
         agreed: bool,
     },
     Describe(Box<Functions>),
+    Network,
+    /// What is on the bus.
+    Search,
+    Measure(u8),
+    /// What its screen shows, from this byte.
+    Picture(u16),
+    Setup(DeviceSetup),
+}
+
+impl Wish {
+    /// Whether it depends on what is connected, so that this is compared first.
+    fn needs_functions(&self) -> bool {
+        !matches!(
+            self,
+            Wish::About
+                | Wish::Network
+                | Wish::Search
+                | Wish::Measure(_)
+                | Wish::Picture(_)
+                | Wish::Setup(_)
+        )
+    }
+}
+
+/// The page of the device is open.
+struct Watch {
+    due: Duration,
+    search: Duration,
+    /// Something arrived that the page does not show yet.
+    is_new: bool,
+    has_new_picture: bool,
+}
+
+/// Bytes of a picture at most, enough for 256 times 128 dots.
+const MAX_DOTS: usize = 4096;
+
+#[derive(Clone, PartialEq, Eq)]
+struct Shown {
+    width: u16,
+    height: u16,
+    turn: u8,
+    dots: Vec<u8>,
+}
+
+impl Shown {
+    fn size(&self) -> usize {
+        usize::from(self.width).div_ceil(8) * usize::from(self.height)
+    }
 }
 
 struct Job {
@@ -77,6 +130,13 @@ pub struct Device {
     jobs: VecDeque<Job>,
     sent: Option<Sent>,
     number: u16,
+    about: Option<About>,
+    network: Option<NetworkStatus>,
+    parts: Vec<PartInfo>,
+    picture: Option<Shown>,
+    /// The next picture, until all of it is there.
+    coming: Option<Shown>,
+    watch: Option<Watch>,
 }
 
 /// What came out of a step.
@@ -114,6 +174,12 @@ impl Device {
             jobs: VecDeque::new(),
             sent: None,
             number: 0,
+            about: None,
+            network: None,
+            parts: Vec::new(),
+            picture: None,
+            coming: None,
+            watch: None,
         };
         for &address in addresses.iter().rev() {
             device.reached_at(address);
@@ -157,7 +223,7 @@ impl Device {
         &self.addresses
     }
 
-    fn reached_at(&mut self, address: SocketAddr) {
+    pub fn reached_at(&mut self, address: SocketAddr) {
         // The same place can be written in the form of IPv4 and of IPv6.
         let address = match address {
             SocketAddr::V6(six) if six.ip().to_ipv4_mapped().is_some() => {
@@ -244,6 +310,7 @@ impl Device {
         for wish in [Wish::About, Wish::Look] {
             self.add(None, wish, now);
         }
+        self.refresh(now);
         self.go_on(&mut outcome, now);
         outcome
     }
@@ -254,6 +321,7 @@ impl Device {
             ..Outcome::default()
         };
         (self.is_connected, self.has_line) = (false, false);
+        (self.picture, self.coming) = (None, None);
         self.forget_states();
         self.end_jobs(&mut outcome);
         self.go_on(&mut outcome, now);
@@ -276,6 +344,7 @@ impl Device {
     pub fn missed(&mut self, is_refused: bool) -> Outcome {
         let is_changed = self.is_connected || self.is_refused != is_refused;
         (self.is_connected, self.is_refused) = (false, is_refused);
+        self.picture = None;
         Outcome {
             is_changed,
             ..Outcome::default()
@@ -333,7 +402,10 @@ impl Device {
         self.rights = rights;
         if !rights.observe {
             self.known.iter_mut().for_each(|known| known.on = None);
+            self.network = None;
+            self.parts.clear();
         }
+        self.refresh(now);
         if is_new && self.has_line {
             self.add(None, Wish::Look, now);
             self.go_on(&mut outcome, now);
@@ -343,11 +415,109 @@ impl Device {
 
     fn add(&mut self, id: Option<u32>, wish: Wish, now: Duration) {
         let patience = if self.has_line { PATIENCE } else { LONGER };
-        self.jobs.push_back(Job {
+        let job = Job {
             id,
             wish,
             deadline: now + patience,
+        };
+        // Nobody waits for what the service asks by itself.
+        let first = usize::from(self.sent.is_some());
+        let own = self
+            .jobs
+            .iter()
+            .skip(first)
+            .position(|job| job.id.is_none());
+        match own {
+            Some(place) if id.is_some() => self.jobs.insert(first + place, job),
+            _ => self.jobs.push_back(job),
+        }
+    }
+
+    pub fn watch(&mut self, is_open: bool, now: Duration) -> Outcome {
+        let mut outcome = Outcome::default();
+        self.watch = is_open.then_some(Watch {
+            due: now,
+            search: now,
+            is_new: false,
+            has_new_picture: false,
         });
+        if is_open {
+            self.tell_details(&mut outcome);
+            self.tell_picture(&mut outcome);
+        }
+        outcome
+    }
+
+    /// Asks for everything again as soon as nothing else is to do.
+    fn refresh(&mut self, now: Duration) {
+        if let Some(watch) = &mut self.watch {
+            (watch.due, watch.search) = (now, now);
+        }
+    }
+
+    /// Asks for everything on the open page.
+    fn ask_news(&mut self, now: Duration) {
+        let is_idle = self.has_line && self.jobs.is_empty();
+        let Some(watch) = self
+            .watch
+            .as_mut()
+            .filter(|watch| is_idle && now >= watch.due)
+        else {
+            return;
+        };
+        watch.due = now + FRESH;
+        let searches = now >= watch.search;
+        if searches {
+            watch.search = now + SEARCH;
+        }
+        // Also a bus that nobody accepted yet, because this only looks.
+        let is_bus = |function: &Function| matches!(function.kind, Kind::Bus { .. });
+        let mut known = self.known.iter().map(|known| &known.function);
+        let has_bus = known.any(is_bus) || self.changed.iter().flatten().any(is_bus);
+        if !has_bus {
+            self.parts.clear();
+        }
+        let mut wishes = Vec::from([Wish::About, Wish::Look]);
+        if self.rights.observe {
+            wishes.push(Wish::Network);
+            if searches && has_bus {
+                wishes.push(Wish::Search);
+            }
+            let working = self.parts.iter().filter(|one| one.part.works);
+            wishes.extend(working.map(|one| Wish::Measure(one.part.address)));
+            if !self.parts.is_empty() {
+                wishes.push(Wish::Picture(0));
+            }
+        }
+        for wish in wishes {
+            self.add(None, wish, now);
+        }
+    }
+
+    fn tell_details(&self, outcome: &mut Outcome) {
+        let Some(about) = &self.about else {
+            return;
+        };
+        let device = self.key;
+        outcome.events.push(DevicesEvent::Details {
+            device,
+            details: Box::new(DeviceDetails {
+                own_name: printable(&about.name),
+                id: about.id,
+                uptime_seconds: about.uptime_seconds,
+                free_memory: about.free_memory,
+                start: about.start,
+                network: self.network.clone(),
+                parts: self.parts.len() as u8,
+            }),
+        });
+        for (index, part) in self.parts.iter().enumerate() {
+            outcome.events.push(DevicesEvent::Part {
+                device,
+                index: index as u8,
+                part: part.clone(),
+            });
+        }
     }
 
     /// The fixed rules. They count when the wish arrives and once more right
@@ -362,6 +532,18 @@ impl Device {
         match wish {
             Wish::About | Wish::Look => return Ok(()),
             Wish::Read(_) => needs(Right::Observe)?,
+            Wish::Network | Wish::Search | Wish::Measure(_) | Wish::Picture(_) => {
+                return needs(Right::Observe);
+            }
+            Wish::Setup(setup) => {
+                needs(Right::Develop)?;
+                return match setup {
+                    DeviceSetup::Rename(name) if !is_name(name) => {
+                        Err(DeviceProblem::Refused(Refusal::Name))
+                    }
+                    _ => Ok(()),
+                };
+            }
             Wish::Switch { .. } => needs(Right::Control)?,
             Wish::Describe(_) => needs(Right::Develop)?,
         }
@@ -412,11 +594,11 @@ impl Device {
             if !self.has_line {
                 return;
             }
-            let is_look = job.wish != Wish::About;
+            let is_look = job.wish.needs_functions();
             let request = if is_look {
                 Request::Functions
             } else {
-                Request::About
+                request(&job.wish)
             };
             self.send(request, is_look, outcome);
         }
@@ -441,9 +623,21 @@ impl Device {
         if sent.is_look {
             self.looked(reply, now, &mut outcome);
         } else if let Some(job) = self.jobs.pop_front() {
-            self.answered(job, reply, &mut outcome);
+            self.answered(job, reply, now, &mut outcome);
         }
         self.go_on(&mut outcome, now);
+        // The page changes once for each round, not with every value.
+        if self.jobs.is_empty()
+            && let Some(watch) = &mut self.watch
+            && core::mem::take(&mut watch.is_new)
+        {
+            self.tell_details(&mut outcome);
+        }
+        if let Some(watch) = &mut self.watch
+            && core::mem::take(&mut watch.has_new_picture)
+        {
+            self.tell_picture(&mut outcome);
+        }
         outcome
     }
 
@@ -470,19 +664,10 @@ impl Device {
         if now >= job.deadline {
             return outcome.fail(job.id, given_up(&job.wish, false));
         }
-        let request = match &job.wish {
-            Wish::Look => return self.read_all(now),
-            Wish::About => Request::About,
-            // Both were found in the check, so the name is not too long.
-            Wish::Read(name) => Request::Read {
-                name: name.as_str().try_into().unwrap_or_default(),
-            },
-            Wish::Switch { function, on, .. } => Request::Switch {
-                name: function.as_str().try_into().unwrap_or_default(),
-                on: *on,
-            },
-            Wish::Describe(functions) => Request::Describe((**functions).clone()),
-        };
+        if job.wish == Wish::Look {
+            return self.read_all(now);
+        }
+        let request = request(&job.wish);
         self.jobs.push_front(job);
         self.send(request, false, outcome);
     }
@@ -502,11 +687,17 @@ impl Device {
         }
     }
 
-    fn answered(&mut self, job: Job, reply: Reply, outcome: &mut Outcome) {
+    fn is_news(&mut self) {
+        self.watch.iter_mut().for_each(|watch| watch.is_new = true);
+    }
+
+    fn answered(&mut self, job: Job, reply: Reply, now: Duration, outcome: &mut Outcome) {
         match (job.wish, reply) {
             (Wish::About, Reply::About(about)) => {
                 self.chip = printable(&about.chip);
                 self.firmware = printable(&about.firmware);
+                self.about = Some(about);
+                self.is_news();
                 outcome.is_changed = true;
             }
             (Wish::Read(function) | Wish::Switch { function, .. }, Reply::State { on }) => {
@@ -518,9 +709,60 @@ impl Device {
                 self.accept(&functions);
                 outcome.is_changed = true;
                 let cautions = cautions.into_iter().collect();
+                self.refresh(now);
                 let described = job.id.map(|id| DevicesEvent::Described { id, cautions });
                 outcome.events.extend(described);
             }
+            (Wish::Network, Reply::Network(status)) => {
+                self.network = Some(status);
+                self.is_news();
+            }
+            (Wish::Search, Reply::Found(found)) => {
+                let mut before = core::mem::take(&mut self.parts);
+                self.parts = found
+                    .into_iter()
+                    .map(|part| {
+                        let same = before.iter().position(|old| old.part == part);
+                        let same = same.map(|place| before.swap_remove(place).values);
+                        PartInfo {
+                            values: same.unwrap_or_default(),
+                            part,
+                        }
+                    })
+                    .collect();
+                // Without waiting for the next round.
+                let working = self.parts.iter().filter(|one| one.part.works);
+                let new: Vec<u8> = working
+                    .filter(|one| one.values.is_empty())
+                    .map(|one| one.part.address)
+                    .collect();
+                for address in new {
+                    self.add(None, Wish::Measure(address), now);
+                }
+                if self.picture.is_none() && !self.parts.is_empty() {
+                    self.add(None, Wish::Picture(0), now);
+                }
+                self.is_news();
+            }
+            (Wish::Measure(address), Reply::Measured(values)) => {
+                let mut parts = self.parts.iter_mut();
+                if let Some(one) = parts.find(|one| one.part.address == address) {
+                    one.values = values.into_iter().collect();
+                    self.is_news();
+                }
+            }
+            (Wish::Setup(DeviceSetup::Rename(_)), Reply::Renamed)
+            | (Wish::Setup(DeviceSetup::Join(_)), Reply::Network(_)) => {
+                outcome
+                    .events
+                    .extend(job.id.map(|id| DevicesEvent::Done { id }));
+                self.refresh(now);
+            }
+            (Wish::Picture(start), Reply::Picture(part)) => self.drawn(start, part, now),
+            // No screen, or an older firmware.
+            (Wish::Picture(_), Reply::Refused(_)) => self.show_picture(None),
+            // An older firmware, or a device without a bus.
+            (Wish::Search, Reply::Refused(_)) => self.parts.clear(),
             (_, Reply::Refused(refusal)) => {
                 outcome.fail(job.id, DeviceProblem::Refused(refusal));
             }
@@ -529,6 +771,75 @@ impl Device {
                 outcome.fail(job.id, DeviceProblem::Nonsense);
             }
         }
+    }
+
+    fn drawn(&mut self, start: u16, part: Picture, now: Duration) {
+        if start == 0 {
+            self.coming = Some(Shown {
+                width: part.width,
+                height: part.height,
+                turn: part.turn,
+                dots: Vec::new(),
+            });
+        }
+        let Some(mut coming) = self.coming.take() else {
+            return;
+        };
+        let is_same = (coming.width, coming.height, coming.turn)
+            == (part.width, part.height, part.turn)
+            && coming.dots.len() == usize::from(start);
+        let size = coming.size();
+        // The first part says whether anything is new, which saves the others.
+        let is_known = self.picture.as_ref().is_some_and(|old| {
+            (old.width, old.height, old.turn) == (part.width, part.height, part.turn)
+        });
+        if start == 0 && is_known {
+            return;
+        }
+        // The next round begins again with a picture that changed meanwhile.
+        if !is_same || part.dots.is_empty() || !(1..=MAX_DOTS).contains(&size) {
+            return;
+        }
+        coming.dots.extend(part.dots);
+        if coming.dots.len() >= size {
+            coming.dots.truncate(size);
+            self.show_picture(Some(coming));
+        } else {
+            self.add(None, Wish::Picture(coming.dots.len() as u16), now);
+            self.coming = Some(coming);
+        }
+    }
+
+    fn show_picture(&mut self, picture: Option<Shown>) {
+        if self.picture != picture {
+            self.picture = picture;
+            let watch = self.watch.iter_mut();
+            watch.for_each(|watch| watch.has_new_picture = true);
+        }
+    }
+
+    fn tell_picture(&self, outcome: &mut Outcome) {
+        let device = self.key;
+        let Some(picture) = &self.picture else {
+            outcome.events.push(DevicesEvent::Picture {
+                device,
+                width: 0,
+                height: 0,
+                start: 0,
+                dots: Vec::new(),
+            });
+            return;
+        };
+        let parts = picture.dots.chunks(PICTURE_PART).enumerate();
+        outcome
+            .events
+            .extend(parts.map(|(index, dots)| DevicesEvent::Picture {
+                device,
+                width: picture.width,
+                height: picture.height,
+                start: (index * PICTURE_PART) as u16,
+                dots: dots.to_vec(),
+            }));
     }
 
     fn set_state(&mut self, name: &str, on: Option<bool>, outcome: &mut Outcome) {
@@ -557,12 +868,15 @@ impl Device {
             }
             outcome.fail(job.id, given_up(&job.wish, !sent.is_look));
         }
+        self.ask_news(now);
         self.go_on(&mut outcome, now);
         outcome
     }
 
     pub fn deadline(&self) -> Option<Duration> {
-        self.jobs.front().map(|job| job.deadline)
+        let job = self.jobs.front().map(|job| job.deadline);
+        let watch = self.watch.as_ref().filter(|_| self.has_line);
+        job.or(watch.map(|watch| watch.due))
     }
 
     pub fn say(&mut self, name: &str, said: Said) -> bool {
@@ -630,8 +944,34 @@ impl Device {
 /// Only a wish that changes something can leave a doubt behind.
 fn given_up(wish: &Wish, has_left: bool) -> DeviceProblem {
     match wish {
-        Wish::Switch { .. } | Wish::Describe(_) if has_left => DeviceProblem::Unconfirmed,
+        Wish::Switch { .. } | Wish::Describe(_) | Wish::Setup(_) if has_left => {
+            DeviceProblem::Unconfirmed
+        }
         _ => DeviceProblem::Unreachable,
+    }
+}
+
+/// The names were checked before, so none is too long.
+fn request(wish: &Wish) -> Request {
+    match wish {
+        Wish::About => Request::About,
+        Wish::Look => Request::Functions,
+        Wish::Read(name) => Request::Read {
+            name: name.as_str().try_into().unwrap_or_default(),
+        },
+        Wish::Switch { function, on, .. } => Request::Switch {
+            name: function.as_str().try_into().unwrap_or_default(),
+            on: *on,
+        },
+        Wish::Describe(functions) => Request::Describe((**functions).clone()),
+        Wish::Network => Request::Network,
+        Wish::Search => Request::Search,
+        Wish::Measure(address) => Request::Measure(*address),
+        Wish::Picture(start) => Request::Picture { start: *start },
+        Wish::Setup(DeviceSetup::Rename(name)) => {
+            Request::Rename(name.as_str().try_into().unwrap_or_default())
+        }
+        Wish::Setup(DeviceSetup::Join(access)) => Request::Join(access.clone()),
     }
 }
 

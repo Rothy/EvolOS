@@ -9,11 +9,11 @@ extern crate alloc;
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
-use evolos_devices::{Center, Effect, Ports, Told};
+use evolos_devices::{Center, Effect, Pairing, Ports, Progress, Told, Wanted};
 use evolos_protocol::{
     ConnectionEvent, DeviceConnectionRequest, DeviceListEvent, DeviceListRequest, DevicesEvent,
-    DevicesRequest, FromManager, Link, MANAGER, PluggedState, ROUND, SerialEvent, SerialRequest,
-    Service, ToManager, VERSION,
+    DevicesRequest, FromManager, Link, MANAGER, PairingProblem, PluggedState, ROUND, SerialEvent,
+    SerialRequest, Service, ToManager, VERSION,
 };
 
 evolos_cell::main!(main, heap: 24 << 20);
@@ -30,6 +30,8 @@ struct Cell {
     events: VecDeque<DevicesEvent>,
     storage: Option<Link<DeviceListRequest, DeviceListEvent>>,
     ports: Ports,
+    /// One at a time, because a person is there for it.
+    pairing: Option<Pairing>,
     driver: Option<Link<SerialRequest, SerialEvent>>,
     network: Option<Link<DeviceConnectionRequest, ConnectionEvent>>,
 }
@@ -42,6 +44,7 @@ fn main() {
         events: VecDeque::new(),
         storage: None,
         ports: Ports::default(),
+        pairing: None,
         driver: None,
         network: None,
     };
@@ -91,6 +94,7 @@ impl Cell {
                     self.follow(effects);
                 }
                 Service::Serial => {
+                    self.lose_driver();
                     let told = self.ports.disconnected();
                     self.driver = Some(Link::new(channel));
                     self.tell(told);
@@ -127,19 +131,99 @@ impl Cell {
         for _ in 0..ROUND {
             match self.driver.as_mut().map(Link::receive) {
                 Some(Ok(Some((event, _)))) => {
-                    let told = self.ports.event(event, now());
-                    self.tell(told);
+                    let port = port_of(&event);
+                    let is_gone = matches!(event, SerialEvent::Gone { .. });
+                    let pairing = self.pairing.as_mut();
+                    let pairing = pairing.filter(|pairing| pairing.wanted.port == port);
+                    let is_pairing = pairing.is_some();
+                    let progress = pairing.map(|pairing| pairing.event(event.clone(), now()));
+                    self.pair_on(progress);
+                    if !is_pairing || is_gone {
+                        let told = self.ports.event(event, now());
+                        self.tell(told);
+                    }
                 }
                 Some(Err(_)) => self.lose_driver(),
                 _ => break,
             }
         }
+        let progress = self.pairing.as_mut().map(|pairing| pairing.time(now()));
+        self.pair_on(progress);
         let told = self.ports.time(now());
         self.tell(told);
     }
 
+    fn pair(&mut self, wanted: Wanted) {
+        let id = wanted.id;
+        let is_free = self.pairing.is_none() && self.ports.can_pair(wanted.port);
+        let problem = match self.center.own_key() {
+            Some(me) if is_free => {
+                let (pairing, open) = Pairing::new(wanted, me, now());
+                self.pairing = Some(pairing);
+                self.tell(Told {
+                    driver: Vec::from([open]),
+                    ..Told::default()
+                });
+                return;
+            }
+            Some(_) => PairingProblem::Busy,
+            None => PairingProblem::NoKey,
+        };
+        self.events
+            .push_back(DevicesEvent::NotPaired { id, problem });
+    }
+
+    fn pair_on(&mut self, progress: Option<Progress>) {
+        let (Some(progress), Some(pairing)) = (progress, &self.pairing) else {
+            return;
+        };
+        let id = pairing.wanted.id;
+        let step = progress.step.map(|step| DevicesEvent::Pairing { id, step });
+        self.events.extend(step);
+        if let Some(result) = progress.result {
+            let name = pairing.wanted.name.clone();
+            let result = result.and_then(|paired| {
+                let effects = self.center.paired(&name, &paired)?;
+                Ok((effects, paired.key))
+            });
+            self.pairing = None;
+            match result {
+                Ok((effects, device)) => {
+                    log!("paired a device");
+                    self.follow(effects);
+                    self.events.push_back(DevicesEvent::Paired { id, device });
+                }
+                Err(problem) => {
+                    log!("not paired: {problem:?}");
+                    self.events
+                        .push_back(DevicesEvent::NotPaired { id, problem });
+                }
+            }
+        }
+        self.tell(Told {
+            driver: progress.driver,
+            ..Told::default()
+        });
+    }
+
+    fn stop_pairing(&mut self) {
+        if let Some(mut pairing) = self.pairing.take() {
+            let driver = Vec::from([pairing.stop()]);
+            self.tell(Told {
+                driver,
+                ..Told::default()
+            });
+        }
+    }
+
     fn lose_driver(&mut self) {
         self.driver = None;
+        if let Some(pairing) = self.pairing.take() {
+            self.events.push_back(DevicesEvent::NotPaired {
+                id: pairing.wanted.id,
+                problem: PairingProblem::Unplugged,
+            });
+        }
         let told = self.ports.disconnected();
         self.events.extend(told.chat);
     }
@@ -168,17 +252,42 @@ impl Cell {
             }
             match self.chat.as_mut().map(Link::receive) {
                 Some(Ok(Some((request, _)))) => {
-                    if let DevicesRequest::Look { port } = request {
-                        let told = self.ports.look(port);
-                        self.tell(told);
-                    } else {
-                        let effects = self.center.chat(request, now());
-                        self.follow(effects);
-                    }
+                    self.asked(request);
                     self.tell_chat();
                 }
                 Some(Err(_)) => self.chat = None,
                 _ => break,
+            }
+        }
+    }
+
+    fn asked(&mut self, request: DevicesRequest) {
+        match request {
+            // While pairing has the port, nobody else may use it.
+            DevicesRequest::Look { port }
+                if self
+                    .pairing
+                    .as_ref()
+                    .is_some_and(|one| one.wanted.port == port) => {}
+            DevicesRequest::Look { port } => {
+                let told = self.ports.look(port);
+                self.tell(told);
+            }
+            DevicesRequest::Pair {
+                id,
+                port,
+                name,
+                access,
+            } => self.pair(Wanted {
+                id,
+                port,
+                name,
+                access,
+            }),
+            DevicesRequest::StopPairing => self.stop_pairing(),
+            request => {
+                let effects = self.center.chat(request, now());
+                self.follow(effects);
             }
         }
     }
@@ -278,13 +387,26 @@ impl Cell {
             Some(RETRY)
         } else {
             let ports = self.ports.deadline(now());
-            let deadline = self.center.deadline(now()).into_iter().chain(ports).min();
+            let pairing = self.pairing.as_ref().map(Pairing::deadline);
+            let all = [self.center.deadline(now()), ports, pairing];
+            let deadline = all.into_iter().flatten().min();
             deadline.map(|deadline| deadline.saturating_sub(now()))
         };
         match wait(&handles, limit) {
             Ok(_) | Err(Error::TimedOut) => {}
             Err(error) => panic!("cannot wait: {error:?}"),
         }
+    }
+}
+
+fn port_of(event: &SerialEvent) -> u32 {
+    match *event {
+        SerialEvent::Found { port, .. }
+        | SerialEvent::Gone { port }
+        | SerialEvent::Opened { port }
+        | SerialEvent::Refused { port }
+        | SerialEvent::Data { port, .. }
+        | SerialEvent::Written { port } => port,
     }
 }
 

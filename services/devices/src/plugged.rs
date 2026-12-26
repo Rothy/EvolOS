@@ -58,6 +58,15 @@ impl Ports {
         is_looking.then_some(now + STEP)
     }
 
+    /// Whether pairing may use this port now. Then its events belong to the
+    /// pairing, except [`SerialEvent::Gone`], which belongs to both.
+    pub fn can_pair(&self, number: u32) -> bool {
+        let is_ready = |port: &Port| {
+            port.look.is_none() && matches!(port.state, PluggedState::Embedded { .. })
+        };
+        self.all.get(&number).is_some_and(is_ready)
+    }
+
     /// A person wants to know what is there. It may start again by that.
     pub fn look(&mut self, number: u32) -> Told {
         let mut told = Told::default();

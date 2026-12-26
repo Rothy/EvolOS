@@ -9,7 +9,7 @@ use alloc::{
 };
 use evolos_actions::{Call, DeviceFunction, FunctionName, about_devices, is_written_in};
 use evolos_devices_view::{Action as Change, Known, explain};
-use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, Harm};
+use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, Harm, PluggedState};
 
 use crate::{
     app::{App, Effect, View},
@@ -47,6 +47,7 @@ impl App {
             DevicesEvent::State { id, on } => (*id, Ok(*on)),
             DevicesEvent::Failed { id, problem } => (*id, Err(explain(problem))),
             _ => {
+                self.notice(&event);
                 self.devices.event(event);
                 return;
             }
@@ -64,6 +65,23 @@ impl App {
             |on| format!("{} is {}.", quoted(&order.function), state(on)),
         );
         self.report(&order, text, is_warning);
+    }
+
+    /// Whoever plugs something in should know where to go on.
+    fn notice(&mut self, event: &DevicesEvent) {
+        let DevicesEvent::Plugged(plugged) = event else {
+            return;
+        };
+        let text = match &plugged.state {
+            PluggedState::Embedded { .. } => {
+                "A device is connected by USB. Write \"show devices\" to pair it."
+            }
+            PluggedState::Waiting => {
+                "Something is connected by USB. Write \"show devices\" to find out what it is."
+            }
+            _ => return,
+        };
+        self.hint = Some((text.into(), false));
     }
 
     fn report(&mut self, order: &Ordered, text: String, is_warning: bool) {
@@ -98,7 +116,7 @@ impl App {
     pub(crate) fn asks_for_devices(&self, text: &str) -> bool {
         let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();
         let all = ["devices", "show devices", "my devices", "show my devices"];
-        !self.devices.is_empty() && all.contains(&plain.as_str())
+        self.devices.has_any() && all.contains(&plain.as_str())
     }
 
     /// An order that needs no model, such as "Turn on the garden light".
@@ -131,7 +149,7 @@ impl App {
     /// what a model made of it.
     pub(crate) fn with_device(&self, call: Call, text: &str) -> Result<Call, String> {
         let function = match call {
-            Call::ShowDevices if self.devices.is_empty() => return Err(wish::UNUSABLE.into()),
+            Call::ShowDevices if !self.devices.has_any() => return Err(wish::UNUSABLE.into()),
             Call::ReadDevice(function) | Call::SwitchDevice(function, _) => function,
             _ => return Ok(call),
         };

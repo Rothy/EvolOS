@@ -1,6 +1,7 @@
 """A device with EvolOS Embedded in the home network. A program with the code
 of a real one answers, so nothing about it is written a second time here."""
 
+import socket
 import subprocess
 import sys
 import threading
@@ -21,13 +22,14 @@ LIGHT = "garden light"
 class FakeDevice(FakeServer):
     mac = b"\x52\x55\x00\x00\x00\x40"
 
-    def __init__(self) -> None:
+    def __init__(self, has_cable: bool = False) -> None:
         super().__init__(ADDRESS, PORT)
         self.is_on = True
         self.lock = threading.Lock()
         self.numbers: dict[int, int] = {}
         # How often somebody proved to be an owner.
         self.visits = 0
+        self.cable: socket.socket | None = None
         cargo = [find_cargo(), "run", "--quiet", "--locked", "--target", host_target()]
         self.program = subprocess.Popen(
             [*cargo, "--package", "evolos-fake-device"],
@@ -37,6 +39,7 @@ class FakeDevice(FakeServer):
             encoding="ascii",
         )
         self.key = self._do("key")
+        self.usb = self._plug() if has_cable else ()
 
     def _do(self, line: str) -> str:
         with self.lock:
@@ -50,8 +53,34 @@ class FakeDevice(FakeServer):
     def own(self, key: str, rights: str) -> None:
         assert self._do(f"own {key} {rights}") == "done"
 
+    def _plug(self) -> tuple[str, ...]:
+        """Puts the device on a cable too. Returns what QEMU needs for it."""
+        assert self._do(f"wifi {ADDRESS}") == "done"
+        self.cable = socket.create_server(("127.0.0.1", 0))
+        port = self.cable.getsockname()[1]
+        threading.Thread(target=self._serve_cable, daemon=True).start()
+        return (
+            "-chardev", f"socket,id=cable,host=127.0.0.1,port={port}",
+            "-device", "usb-serial,chardev=cable,always-plugged=on",
+        )
+
+    def _serve_cable(self) -> None:
+        # QEMU starts again if the firmware could not read the stick.
+        while True:
+            try:
+                guest, _ = self.cable.accept()
+                with guest:
+                    while data := guest.recv(4096):
+                        guest.sendall(bytes.fromhex(self._do(f"cable {data.hex()}")))
+            except (OSError, AssertionError, ValueError):
+                if self.cable.fileno() < 0:
+                    return
+
     def light_is_on(self) -> bool:
         return self._do(f"pin {LIGHT_PIN}") == "high"
+
+    def is_used(self, pin: int) -> bool:
+        return self._do(f"pin {pin}") != "free"
 
     def receive(self, packet: bytes) -> list[bytes]:
         return super().receive(packet) if self.is_on else []
@@ -66,5 +95,7 @@ class FakeDevice(FakeServer):
         return bytes.fromhex(answer), False
 
     def stop(self) -> None:
+        if self.cable:
+            self.cable.close()
         self.program.kill()
         self.program.wait()

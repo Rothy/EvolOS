@@ -37,9 +37,10 @@ pub use cloud::{
     is_cloud,
 };
 pub use devices::{
-    Board, DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest, DeviceProblem, DevicesEvent,
-    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, MAX_DEVICES, MAX_FOLDERS, MAX_SAID, Offers,
-    Plugged, PluggedState, Said,
+    Board, DeviceDetails, DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest,
+    DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm,
+    MAX_DEVICES, MAX_FOLDERS, MAX_SAID, Offers, PairingProblem, PairingStep, PartInfo, Plugged,
+    PluggedState, Said,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
@@ -896,6 +897,58 @@ mod tests {
             functions: u8::MAX,
         });
         assert!(link::encode(&device).len() <= MAX_MESSAGE);
+        let network = evolos_device::NetworkName::try_from("x".repeat(32).as_str()).unwrap();
+        let details = DevicesEvent::Details {
+            device: evolos_device::PublicKey([u8::MAX; 32]),
+            details: Box::new(DeviceDetails {
+                own_name: "x".repeat(evolos_device::MAX_NAME),
+                id: [u8::MAX; 6],
+                uptime_seconds: u32::MAX,
+                free_memory: u32::MAX,
+                start: evolos_device::Start::Other,
+                network: Some(evolos_device::NetworkStatus {
+                    kept: Some(network.clone()),
+                    link: evolos_device::Link::Connected {
+                        name: network.clone(),
+                        addresses: core::iter::repeat_n("ff::ff".parse().unwrap(), 4).collect(),
+                        signal: i8::MIN,
+                    },
+                    change: evolos_device::Change::Failed(
+                        network,
+                        evolos_device::NetworkProblem::Other,
+                    ),
+                }),
+                parts: u8::MAX,
+            }),
+        };
+        assert!(link::encode(&details).len() <= MAX_MESSAGE);
+        let value = evolos_device::Value {
+            what: "x".repeat(16).as_str().try_into().unwrap(),
+            unit: "x".repeat(8).as_str().try_into().unwrap(),
+            thousandths: i32::MIN,
+        };
+        let part = DevicesEvent::Part {
+            device: evolos_device::PublicKey([u8::MAX; 32]),
+            index: u8::MAX,
+            part: PartInfo {
+                part: evolos_device::Part {
+                    address: u8::MAX,
+                    name: "x".repeat(16).as_str().try_into().unwrap(),
+                    certain: true,
+                    works: true,
+                },
+                values: vec![value; evolos_device::MAX_VALUES],
+            },
+        };
+        assert!(link::encode(&part).len() <= MAX_MESSAGE);
+        let picture = DevicesEvent::Picture {
+            device: evolos_device::PublicKey([u8::MAX; 32]),
+            width: u16::MAX,
+            height: u16::MAX,
+            start: u16::MAX,
+            dots: vec![u8::MAX; evolos_device::PICTURE_PART],
+        };
+        assert!(link::encode(&picture).len() <= MAX_MESSAGE);
         let disk = ToManager::Disk {
             number: u32::MAX,
             name: "€".repeat(MAX_DEVICE_NAME),

@@ -5,7 +5,10 @@ use alloc::{
     string::{String, ToString},
 };
 use core::time::Duration;
-use evolos_device::{Function, Kind, Pull, Refusal, Right};
+use evolos_device::{
+    Caution, Change, Function, Kind, Link, NetworkProblem, NetworkStatus, Problem, Pull, Refusal,
+    Right, Start, Task, Value,
+};
 use evolos_protocol::{DeviceInfo, DeviceKind, DeviceProblem};
 
 /// Why something did not happen, and what helps.
@@ -38,13 +41,57 @@ pub fn explain(problem: &DeviceProblem) -> String {
             "The firmware of the device does not fit this version of EvolOS.".into()
         }
         DeviceProblem::Refused(Refusal::Bus) => {
-            "Sensors and screens are connected here. EvolOS cannot show their values yet.".into()
+            "Many parts are connected here. Each has values of its own, on the page of the device."
+                .into()
         }
+        DeviceProblem::Refused(Refusal::Name) => {
+            "The device does not take this name. Use letters, digits, spaces, - and _.".into()
+        }
+        DeviceProblem::Refused(Refusal::Access) => {
+            "No Wi-Fi can have such a name or password.".into()
+        }
+        DeviceProblem::Refused(Refusal::NotSaved) => {
+            "The device could not save this. Nothing was changed.".into()
+        }
+        DeviceProblem::Refused(Refusal::Description { problem, .. }) => wrong(*problem),
         DeviceProblem::Refused(_) => "The device refused this. Nothing was changed.".into(),
         DeviceProblem::Nonsense => {
             "The device answered something that makes no sense, so its state is not known.".into()
         }
     }
+}
+
+/// Why a device does not take a function.
+fn wrong(problem: Problem) -> String {
+    match problem {
+        Problem::Name => "The device does not take this name.".into(),
+        Problem::NameTwice => "Something else here has this name.".into(),
+        Problem::NoSuchPin => "This chip has no such pin.".into(),
+        Problem::PinTwice => "Something else is at this pin already.".into(),
+        Problem::PinNeeded(task) => {
+            format!("The chip needs this pin itself, {}.", task_name(task))
+        }
+        Problem::SecondBus => "A device can have only one I2C bus.".into(),
+    }
+}
+
+const fn task_name(task: Task) -> &'static str {
+    match task {
+        Task::Start => "to choose how it starts",
+        Task::StartMessages => "for messages while it starts",
+        Task::Flash => "for its memory",
+        Task::Usb => "for USB",
+    }
+}
+
+/// What to know about pins that work, but have a second task.
+pub(crate) fn cautions(all: &[Caution]) -> Option<String> {
+    let mut text = String::new();
+    for one in all {
+        let task = task_name(one.task);
+        text += &format!("The chip also uses the pin of {} {task}. ", one.name);
+    }
+    (!text.is_empty()).then(|| format!("{text}What is connected there can disturb it."))
 }
 
 pub(crate) const fn right_name(right: Right) -> &'static str {
@@ -78,7 +125,7 @@ pub(crate) fn wiring(function: &Function) -> String {
             };
             format!("Input at pin {pin}{resistor}")
         }
-        Kind::Bus { clock } => format!("Sensors and screens at pins {pin} and {clock}"),
+        Kind::Bus { clock } => format!("I2C bus for sensors and screens at pins {pin} and {clock}"),
     }
 }
 
@@ -86,16 +133,103 @@ pub(crate) fn since(contact: Option<Duration>, now: Duration) -> String {
     let Some(contact) = contact else {
         return "Not since EvolOS started".into();
     };
-    let count = |number: u64, unit: &str| {
-        let ending = if number == 1 { "" } else { "s" };
-        format!("{number} {unit}{ending} ago")
-    };
     match now.saturating_sub(contact).as_secs() {
         0..60 => "Just now".to_string(),
-        seconds @ 60..3600 => count(seconds / 60, "minute"),
-        seconds @ 3600..86_400 => count(seconds / 3600, "hour"),
-        seconds => count(seconds / 86_400, "day"),
+        seconds => format!("{} ago", span(seconds)),
     }
+}
+
+pub(crate) fn count(number: u64, unit: &str) -> String {
+    let ending = if number == 1 { "" } else { "s" };
+    format!("{number} {unit}{ending}")
+}
+
+pub(crate) fn span(seconds: u64) -> String {
+    match seconds {
+        0..60 => count(seconds, "second"),
+        60..3600 => count(seconds / 60, "minute"),
+        3600..86_400 => count(seconds / 3600, "hour"),
+        _ => count(seconds / 86_400, "day"),
+    }
+}
+
+pub(crate) const fn start(start: Start) -> &'static str {
+    match start {
+        Start::Power => "It got power",
+        Start::Cable => "Asked for over the cable",
+        Start::Update => "New firmware",
+        Start::Crash => "An error in the firmware",
+        Start::Hang => "The firmware did not react any more",
+        Start::LowVoltage => "Too little voltage",
+        Start::Other => "Not known",
+    }
+}
+
+pub(crate) fn wifi(status: &NetworkStatus) -> String {
+    let link = match &status.link {
+        Link::Off => "None".into(),
+        Link::Connecting(None) => "Connecting".into(),
+        Link::Connecting(Some(problem)) => format!("Not connected, {}", network(*problem)),
+        Link::Connected { name, signal, .. } => {
+            let strength = match signal {
+                -60.. => "strong",
+                -75..-60 => "good",
+                _ => "weak",
+            };
+            format!("{}, {strength} signal ({signal} dBm)", plain(name))
+        }
+    };
+    match &status.change {
+        Change::None | Change::Accepted(_) => link,
+        Change::Trying(name) => format!("{link}. Trying {}", plain(name)),
+        Change::Failed(name, problem) => {
+            let name = plain(name);
+            format!("{link}. {name} did not work, {}", network(*problem))
+        }
+    }
+}
+
+pub(crate) const fn network(problem: NetworkProblem) -> &'static str {
+    match problem {
+        NetworkProblem::NotFound => "it was not found",
+        NetworkProblem::Password => "most likely the password is wrong",
+        NetworkProblem::NoAddress => "it gave no address",
+        NetworkProblem::NotSaved => "it could not be saved",
+        NetworkProblem::Other => "for an unknown reason",
+    }
+}
+
+/// Anybody can give a network a name with characters that change the text.
+pub(crate) fn plain(name: &str) -> String {
+    let letters = name.chars();
+    letters.filter(|letter| !letter.is_control()).collect()
+}
+
+pub(crate) fn memory(bytes: u32) -> String {
+    format!("{} KB free", bytes / 1024)
+}
+
+pub(crate) fn address(address: u8) -> String {
+    format!("0x{address:02X}")
+}
+
+/// From the factory, as it is usually written.
+pub(crate) fn id(id: [u8; 6]) -> String {
+    id.map(|byte| format!("{byte:02X}")).join(":")
+}
+
+/// With one digit after the point.
+pub(crate) fn measured(value: &Value) -> String {
+    let rounded = (value.thousandths.unsigned_abs() + 50) / 100;
+    let is_below = value.thousandths < 0 && rounded > 0;
+    let minus = if is_below { "-" } else { "" };
+    let (whole, tenth) = (rounded / 10, rounded % 10);
+    let what = plain(&value.what);
+    let mut letters = what.chars();
+    let first = letters.next().map(|letter| letter.to_uppercase());
+    let first: String = first.into_iter().flatten().collect();
+    let unit = plain(&value.unit);
+    format!("{first}{} {minus}{whole}.{tenth} {unit}", letters.as_str())
 }
 
 /// What it is, for people.

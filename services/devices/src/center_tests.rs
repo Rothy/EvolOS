@@ -3,11 +3,13 @@
 
 use std::{collections::BTreeMap, net::SocketAddr, time::Duration};
 
-use evolos_device::{Function, Functions, Kind, Owner, PublicKey, Request, Rights};
-use evolos_fake_device::{FakeDevice, Place, random};
+use evolos_device::{
+    Access, Function, Functions, Kind, Owner, Password, PublicKey, Refusal, Request, Right, Rights,
+};
+use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, Place, SCREEN, random};
 use evolos_protocol::{
-    ConnectionEvent, DeviceConnectionRequest, DeviceInfo, DeviceProblem, DevicesEvent,
-    DevicesRequest, Harm, MAX_TEXT, Said,
+    ConnectionEvent, DeviceConnectionRequest, DeviceDetails, DeviceInfo, DeviceProblem,
+    DeviceSetup, DevicesEvent, DevicesRequest, Harm, MAX_TEXT, Said,
 };
 
 use crate::{
@@ -489,4 +491,153 @@ fn a_bus_is_not_asked_whether_it_is_on() {
     let mut events = home.events.iter();
     assert!(!events.any(|event| matches!(event, DevicesEvent::Device(info) if !info.is_connected)));
     assert!(home.infos()[0].is_connected);
+}
+
+fn sensors() -> Function {
+    Function {
+        name: "sensors".try_into().unwrap(),
+        pin: 4,
+        kind: Kind::Bus { clock: 5 },
+    }
+}
+
+/// With a light sensor and a screen on its bus, and its page open.
+fn with_open_page() -> (Home, PublicKey) {
+    let mut home = Home::new(1);
+    let thing = &mut home.things[0].device;
+    let functions = Functions::from_slice(&[output("light", PIN), sensors()]).unwrap();
+    thing.over_cable(Request::Describe(functions));
+    thing.board.plug(LIGHT_SENSOR);
+    thing.board.plug(SCREEN);
+    for _ in 0..2 {
+        thing.node.work();
+    }
+    let device = thing.key();
+    home.seconds(1);
+    home.events.clear();
+    home.chat(DevicesRequest::Watch(Some(device)));
+    home.seconds(1);
+    (home, device)
+}
+
+impl Home {
+    fn details(&self) -> Vec<&DeviceDetails> {
+        let details = self.events.iter().filter_map(|event| match event {
+            DevicesEvent::Details { details, .. } => Some(&**details),
+            _ => None,
+        });
+        details.collect()
+    }
+
+    fn done(&self) -> bool {
+        self.events.contains(&DevicesEvent::Done { id: 7 })
+    }
+}
+
+#[test]
+fn an_open_page_gets_fresh_details() {
+    let (mut home, _) = with_open_page();
+    let details = home.details();
+    let last = details.last().unwrap();
+    assert_eq!((last.id, last.parts), ([1; 6], 2));
+    assert!(last.network.is_some());
+    let mut parts = home.events.iter().filter_map(|event| match event {
+        DevicesEvent::Part { index, part, .. } => Some((*index, part)),
+        _ => None,
+    });
+    let (_, sensor) = parts
+        .rfind(|(_, part)| part.part.address == LIGHT_SENSOR)
+        .unwrap();
+    assert!(sensor.part.works);
+    assert_eq!(sensor.values[0].what, "light");
+    assert_eq!(sensor.values[0].thousandths, 100_000);
+
+    let mut dots: Vec<u8> = Vec::new();
+    for event in &home.events {
+        if let DevicesEvent::Picture {
+            width: 128,
+            height: 64,
+            start,
+            dots: more,
+            ..
+        } = event
+        {
+            dots.truncate((*start).into());
+            dots.extend(more);
+        }
+    }
+    assert_eq!(dots.len(), 128 * 64 / 8);
+    assert!(dots.iter().any(|byte| *byte != 0));
+
+    home.events.clear();
+    home.seconds(20);
+    let rounds = home.details().len();
+    assert!((8..=12).contains(&rounds), "{rounds} in 20 seconds");
+
+    home.chat(DevicesRequest::Watch(None));
+    home.events.clear();
+    home.seconds(20);
+    assert_eq!(home.details(), Vec::<&DeviceDetails>::new());
+}
+
+#[test]
+fn an_open_page_keeps_its_line() {
+    let mut home = Home::new(40);
+    home.seconds(60);
+    let device = home.things[0].device.key();
+    home.chat(DevicesRequest::Watch(Some(device)));
+    home.seconds(10);
+    for _ in 0..60 {
+        home.seconds(5);
+        assert!(home.sockets.values().any(|socket| socket.thing == 0));
+    }
+    assert!(home.infos().iter().all(|info| info.is_connected));
+}
+
+#[test]
+fn the_setup_changes_only_with_the_right_for_it() {
+    let (mut home, device) = with_open_page();
+    let rename = |name: &str| DevicesRequest::Setup {
+        id: 7,
+        device,
+        setup: DeviceSetup::Rename(name.into()),
+    };
+    home.chat(rename("Balcony"));
+    home.seconds(3);
+    assert!(home.done());
+    assert_eq!(home.details().last().unwrap().own_name, "Balcony");
+
+    home.events.clear();
+    home.chat(rename("a\nb"));
+    let wrong = DeviceProblem::Refused(Refusal::Name);
+    assert_eq!(home.problem(), Some(wrong));
+
+    let rights = Rights {
+        develop: false,
+        ..Rights::ALL
+    };
+    home.chat(DevicesRequest::Allow { device, rights });
+    home.events.clear();
+    home.chat(rename("Other"));
+    home.seconds(3);
+    assert_eq!(home.problem(), Some(DeviceProblem::Missing(Right::Develop)));
+    assert_eq!(home.details().last().unwrap().own_name, "Balcony");
+}
+
+#[test]
+fn another_network_reaches_the_device() {
+    let (mut home, device) = with_open_page();
+    let access = Access {
+        name: "home".try_into().unwrap(),
+        password: Password("a long password".try_into().unwrap()),
+    };
+    home.chat(DevicesRequest::Setup {
+        id: 7,
+        device,
+        setup: DeviceSetup::Join(access.clone()),
+    });
+    assert!(home.done());
+    assert_eq!(home.things[0].device.node.network().1, Some(access));
+    let shown = format!("{:?}", home.events);
+    assert!(!shown.contains("a long password"));
 }

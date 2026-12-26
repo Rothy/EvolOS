@@ -5,9 +5,12 @@
 //! a way to a device around the rights. The key of a device tells which one it
 //! is, because names and addresses can change.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
-use evolos_device::{Caution, Function, PublicKey, Refusal, Right, Rights};
+use evolos_device::{
+    Access, Caution, Function, NetworkProblem, NetworkStatus, Part, PublicKey, Refusal, Right,
+    Rights, Start, Value,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::{Saving, Tag};
@@ -137,6 +140,70 @@ pub enum DevicesRequest {
     Look {
         port: u32,
     },
+    /// The page of this device is open, so its details follow and stay fresh.
+    /// `None` when it closes. A new service has to be told again.
+    Watch(Option<PublicKey>),
+    /// Changes something on the device itself.
+    Setup {
+        id: u32,
+        device: PublicKey,
+        setup: DeviceSetup,
+    },
+    /// Pairs the device at this port, which EvolOS found to be
+    /// [`PluggedState::Embedded`]. A device that is paired already keeps its
+    /// place in the list. Without `access`, it stays in its Wi-Fi.
+    Pair {
+        id: u32,
+        port: u32,
+        name: String,
+        access: Option<Access>,
+    },
+    /// Ends the pairing that runs, wherever it is.
+    StopPairing,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PairingStep {
+    /// Whether the device is there.
+    Asking,
+    /// The device tries its Wi-Fi.
+    Joining,
+    /// Each side learns the key of the other one.
+    Exchanging,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PairingProblem {
+    Unplugged,
+    /// It did not answer.
+    Silent,
+    /// Its firmware does not fit this EvolOS.
+    OtherVersion,
+    /// It knows no Wi-Fi, or does not get into the one that it knows.
+    NoNetwork,
+    /// The new one did not work.
+    Network(NetworkProblem),
+    Refused(Refusal),
+    /// It answered something else than asked.
+    Nonsense,
+    /// This PC offers no secure random numbers, or the list on the stick cannot
+    /// be used.
+    NoKey,
+    /// Another device is being paired, or this port is in use.
+    Busy,
+    /// It cannot be a name, or another device has it.
+    Name,
+    /// There is no room for another device.
+    Full,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceSetup {
+    /// What the device calls itself, for example on its screen.
+    Rename(String),
+    /// Another Wi-Fi. The device goes back if it does not work. The password
+    /// goes only to the device and is not kept.
+    Join(Access),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +243,67 @@ pub enum DevicesEvent {
         id: u32,
         problem: DeviceProblem,
     },
+    /// Only while the page of the device is open. As many
+    /// [`DevicesEvent::Part`] as it says follow.
+    Details {
+        device: PublicKey,
+        details: Box<DeviceDetails>,
+    },
+    Part {
+        device: PublicKey,
+        index: u8,
+        part: PartInfo,
+    },
+    /// What the screen of the device shows, while its page is open. One bit for
+    /// each dot, row by row, the highest bit on the left. It comes in pieces,
+    /// and `start` is the first byte of this one. A width of 0 means that there
+    /// is no picture any more.
+    Picture {
+        device: PublicKey,
+        width: u16,
+        height: u16,
+        start: u16,
+        dots: Vec<u8>,
+    },
+    /// The device has taken the setup.
+    Done {
+        id: u32,
+    },
+    Pairing {
+        id: u32,
+        step: PairingStep,
+    },
+    /// The device is in the list now.
+    Paired {
+        id: u32,
+        device: PublicKey,
+    },
+    NotPaired {
+        id: u32,
+        problem: PairingProblem,
+    },
+}
+
+/// What a device says about itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceDetails {
+    /// Empty if nobody gave it one.
+    pub own_name: String,
+    /// From the factory. It proves nothing.
+    pub id: [u8; 6],
+    pub uptime_seconds: u32,
+    pub free_memory: u32,
+    pub start: Start,
+    /// `None` without the right to observe.
+    pub network: Option<NetworkStatus>,
+    pub parts: u8,
+}
+
+/// Something on the bus of a device, with what it measured last.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PartInfo {
+    pub part: Part,
+    pub values: Vec<Value>,
 }
 
 /// A serial port over USB. All names come from what is plugged in and prove

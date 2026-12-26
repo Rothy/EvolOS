@@ -1,0 +1,14 @@
+[package]
+name = "evolos-devices-view"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Shows the paired devices and what EvolOS may do with them"
+
+[dependencies]
+evolos-actions = { path = "../../sdk/actions" }
+evolos-device = { path = "../../sdk/device" }
+evolos-elements = { path = "../../elements" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-setup = { path = "../setup" }

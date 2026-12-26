@@ -1,4 +1,5 @@
-//! The devices with EvolOS Embedded that belong to this EvolOS.
+//! The devices that belong to this EvolOS: microcontrollers with EvolOS Embedded
+//! and, later, other computers with EvolOS.
 //!
 //! No message contains a key that has to stay secret, and none gives the chat
 //! a way to a device around the rights. The key of a device tells which one it
@@ -9,8 +10,16 @@ use core::{net::SocketAddr, time::Duration};
 use evolos_device::{Caution, Function, PublicKey, Refusal, Right, Rights};
 use serde::{Deserialize, Serialize};
 
-/// Most devices at first, so that the list fits beside the other settings.
-pub const MAX_DEVICES: usize = 8;
+/// Many homes and offices have hundreds.
+pub const MAX_DEVICES: usize = 500;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DeviceKind {
+    /// A microcontroller with EvolOS Embedded.
+    Embedded,
+    /// A computer with EvolOS. None can be paired yet.
+    Computer,
+}
 
 /// Characters in what a person says about a function.
 pub const MAX_SAID: usize = 40;
@@ -124,6 +133,7 @@ pub enum DevicesEvent {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceInfo {
     pub key: PublicKey,
+    pub kind: DeviceKind,
     pub name: String,
     pub rights: Rights,
     pub is_connected: bool,

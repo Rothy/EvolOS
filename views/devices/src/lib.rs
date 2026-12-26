@@ -1,0 +1,17 @@
+//! The view of all devices that belong to this EvolOS: a list to search and
+//! filter, also with hundreds of them, and a page for each. A program shows it beside its own view and passes on what it asks for.
+//!
+//! What a device measures and what a person said about it look different,
+//! because a device cannot know what is connected to it.
+#![cfg_attr(not(test), no_std)]
+
+extern crate alloc;
+
+mod state;
+#[cfg(test)]
+mod tests;
+mod view;
+mod words;
+
+pub use state::{Action, Devices, Field, Show};
+pub use words::explain;

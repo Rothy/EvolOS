@@ -28,8 +28,8 @@ use serde::{Deserialize, Serialize};
 
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, MANY_BLOCKS};
 pub use devices::{
-    DeviceInfo, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm,
-    MAX_DEVICES, MAX_SAID, Said,
+    DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS,
+    FunctionInfo, Harm, MAX_DEVICES, MAX_SAID, Said,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};

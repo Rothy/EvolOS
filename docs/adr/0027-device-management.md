@@ -5,9 +5,14 @@
 
 ## Context
 
-EvolOS should manage devices with [EvolOS Embedded](0025-evolos-embedded.md): know which ones belong to it, show them, and read and switch what is connected, by a button or by an order in the chat ([issue 10](https://github.com/Rothy/EvolOS/issues/10)). [Pairing](0026-pairing.md) decides how both sides know each other. This decision is about the side of EvolOS.
+EvolOS should manage other devices: know which ones belong to it, show them, and read and switch what is connected, by a button or by an order in the chat ([issue 10](https://github.com/Rothy/EvolOS/issues/10)). [Pairing](0026-pairing.md) decides how both sides know each other. This decision is about the side of EvolOS.
 
-The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs) and are tested on a PC. Nothing starts them yet, so EvolOS reaches no device. The device already answers its owners over the network.
+Two things shape it:
+
+- **There can be hundreds of devices.** Finding one is the main task, not controlling a home. Rules, rooms and scenes are not part of it.
+- **A device can be small or a computer.** Today, only devices with [EvolOS Embedded](0025-evolos-embedded.md) can be paired. The messages and the view also know the type EvolOS, so that other computers fit in later. How they are paired and what can be done there needs a decision of its own.
+
+The list, the rights and the rules for each wish exist in [`services/devices`](../../services/devices/src/lib.rs), the view in [`views/devices`](../../views/devices/src/lib.rs). Both are tested on a PC. Nothing starts them yet, so EvolOS reaches no device. The device already answers its owners over the network.
 
 ## Decision
 
@@ -34,6 +39,8 @@ The network connects this cell only to the home network and only to the port of 
 
 The device listens with TCP on port 48630 and holds two connections. Connecting and the first request together may take five seconds, so the service asks at once. The device ends a connection after 30 seconds without a message, so the service asks for the state before that. The first packets after a device joined its Wi-Fi can get lost, so one failed try means nothing.
 
+The network service holds eight connections for everything, so EvolOS cannot stay connected to hundreds of devices. The service visits them in turn with a few connections, asks for the state and ends the connection. A device that a person or the chat uses goes first, and the one with the open page stays connected. "Connected" in the list therefore means that the last visit worked.
+
 ### The key is the identity, an address is only a hint
 
 - A device is found in the list by its public key. Name, network, address and the number from the factory can all change or be copied.
@@ -51,7 +58,7 @@ Both are kept and shown apart:
 |---|---|
 | Chip, firmware, last start, functions with their pins, measured state | Name of the device, what is connected, whether it can do harm |
 
-"Last contact" is counted since the start of EvolOS. After a restart, it says "Not reached since the start" until the device answers.
+"Last contact" is counted since the start of EvolOS. After a restart, it says "Not since EvolOS started" until the device answers.
 
 The service asks for the functions after each connection and again right before each reading, switching and describing. If they differ from what a person last confirmed, for example because somebody used the cable, the view shows the difference, and nothing more is done on this device until a person confirms it. Otherwise "garden light" could suddenly be the heater.
 
@@ -80,7 +87,7 @@ Four new entries in the [list of actions](0013-one-list-of-actions.md). A button
 
 | Action | Values | Right | Asks |
 |---|---|---|---|
-| `show_devices` | None | None | Never |
+| `show_devices` | Words to search for and a filter, both optional | None | Never |
 | `read_device` | Function | Observe | Never |
 | `switch_device` | Function, on or off | Control | See below |
 | `describe_device` | Function, pin, input or output | Develop | Always |
@@ -97,7 +104,7 @@ EvolOS already calls the parts of the PC devices, in `show_hardware`. The descri
 |---|---|---|
 | Sees the actions for devices | As soon as a device is paired | Only if the message names a function or a device from the list, or asks for "my devices". Fixed code decides that, not the model |
 | Can choose | All four | `show_devices`, `read_device`, `switch_device` |
-| Names of functions | Gets the list, and the service checks its choice | Can write only the names found in the message, nothing else leaves the model |
+| Names of functions | Gets the ones that fit the message, at most 20, and how many more there are. The service checks its choice | Can write only the names found in the message, nothing else leaves the model |
 | Switching something harmless | Without a card if the user named it | Always with a card |
 | Describing | Fills in the card | Opens the view, where a person does it |
 
@@ -105,27 +112,31 @@ So the small model decides only between a few finished choices, and without a de
 
 ### The view
 
-`views/devices` runs in the cell of the chat, like Setup. It opens by an order and from **Hardware** in Setup.
+`views/devices` runs in the cell of the chat, like Setup. It opens by an order and from Setup. It has two parts: a list to find a device, and a page for each device.
 
 ```text
   Devices
+  [ Search by name, type or version                                   ]
+  [ All 312 | Needs you 1 | Connected 287 | Not reached 25 ]   [ Every type | EvolOS | Embedded ]
 
-  Workshop          Connected                     Super Mini at the window
-  ESP32-C3, version 0.1.0, last contact 4 seconds ago
-
-    garden light    On     [Switch off]    You said: lamp at the gate, harmless
-    button          Off                    You said nothing yet      [Describe]
-
-    May:  [x] Observe   [x] Control   [ ] Develop            [Remove device]
-
-  Cellar            Not reached since the start
+    Name               Type        Version    State
+  o Balcony            Embedded    0.2.0      Has other functions now
+  o Gate sensor 1      Embedded    0.2.0      Connected
+  o Office PC 13       EvolOS      0.2.0      Last seen 43 minutes ago
 ```
+
+- Search and filters work together, and each filter shows how many devices it would leave. The search also finds functions and what a person said about them.
+- What needs a person comes first, then the names in order, with "Sensor 2" before "Sensor 10".
+- Whoever begins to write in the list searches. Enter opens the first device. Going back leads to the same place in the list.
+- The page shows the state, type, version, last contact and address, then the rights. For a device with EvolOS Embedded, it also shows what is connected, with a button for each output.
 
 Removing asks first. It deletes the key of the device here, and the text explains that the device itself forgets its owner only over the cable.
 
 ### Saving
 
-The storage puts the list into the existing [settings](0015-save-on-the-stick.md), as lines whose names begin with `device.`. Only `devices` can read and write them. The chat neither receives nor sets such a line. At most eight devices at first, so that the list fits beside the other settings. A test fills it completely.
+The [settings](0015-save-on-the-stick.md) hold 16 KB, too little for hundreds of devices. So the storage keeps the list in a file of its own on the stick. Only `devices` can read and write it, and the chat never receives it. The list has at most 500 devices. A test fills it completely, with the longest names and statements.
+
+A channel holds only a few messages at once. The service therefore sends a long list piece by piece, as fast as the receiver takes it, in both directions.
 
 ## Test with a fake device
 

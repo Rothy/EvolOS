@@ -6,7 +6,7 @@ use evolos_device::{
     Function, Functions, Kind, MAX_NAME, PublicKey, Reply, Request, Right, Rights,
 };
 use evolos_protocol::{
-    DeviceInfo, DeviceProblem, DevicesEvent, FIRST_RIGHTS, FunctionInfo, MAX_SAID, Said,
+    DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, FIRST_RIGHTS, FunctionInfo, MAX_SAID, Said,
 };
 
 /// Addresses that worked, the last one first.
@@ -130,6 +130,8 @@ impl Device {
         let device = self.key;
         let mut events = Vec::from([DevicesEvent::Device(DeviceInfo {
             key: device,
+            // Only these can be paired so far.
+            kind: DeviceKind::Embedded,
             name: self.name.clone(),
             rights: self.rights,
             is_connected: self.is_connected,

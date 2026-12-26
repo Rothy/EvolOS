@@ -4,10 +4,10 @@
 use std::{cell::RefCell, collections::BTreeMap, net::SocketAddr, rc::Rc, time::Duration};
 
 use evolos_device::{
-    Function, Functions, Kind, Owner, PublicKey, Pull, Refusal, Reply, Request, Right, Rights,
-    Start, VERSION, frame::Frame,
+    Function, Functions, Kind, Owner, PART, PublicKey, Pull, Refusal, Reply, Request, Right,
+    Rights, Start, VERSION, frame::Frame,
 };
-use evolos_embedded::{Asker, Board, Facts, MAX_KEPT, Node, Rule, SLOTS};
+use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, Rule, SLOTS};
 use evolos_protocol::{
     DeviceInfo, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS, Harm, MAX_DEVICES,
     MAX_SAID, Said,
@@ -74,6 +74,31 @@ impl Board for FakeBoard {
     fn save(&mut self, slot: usize, data: &[u8; MAX_KEPT]) -> bool {
         self.0.borrow_mut().slots[slot] = data.to_vec();
         true
+    }
+
+    /// This board takes no updates.
+    fn running(&mut self) -> Option<usize> {
+        None
+    }
+
+    fn load_choice(&mut self, _: usize) -> Option<Entry> {
+        None
+    }
+
+    fn save_choice(&mut self, _: usize, _: &Entry) -> bool {
+        false
+    }
+
+    fn room(&mut self) -> u32 {
+        0
+    }
+
+    fn write_firmware(&mut self, _: u32, _: &[u8]) -> bool {
+        false
+    }
+
+    fn read_firmware(&mut self, _: u32, _: &mut [u8; PART]) -> bool {
+        false
     }
 }
 
@@ -589,16 +614,19 @@ fn the_key_counts_and_not_the_address() {
 #[test]
 fn the_list_has_limits() {
     let mut devices = Devices::default();
-    for index in 0..MAX_DEVICES as u8 {
-        let name = format!("Device {index}");
-        devices.add(PublicKey([index; 32]), &name, &[]).unwrap();
+    let key = |index: usize| {
+        let mut key = [0; 32];
+        key[..8].copy_from_slice(&(index as u64).to_le_bytes());
+        PublicKey(key)
+    };
+    for index in 0..MAX_DEVICES {
+        devices
+            .add(key(index), &format!("Device {index}"), &[])
+            .unwrap();
     }
     let full = devices.add(PublicKey([99; 32]), "One more", &[]);
     assert_eq!(full, Err(NotAdded::Full));
-    assert_eq!(
-        devices.add(PublicKey([0; 32]), "New", &[]),
-        Err(NotAdded::Known)
-    );
+    assert_eq!(devices.add(key(0), "New", &[]), Err(NotAdded::Known));
 
     let mut devices = Devices::default();
     devices.add(KEY, "Workshop", &[]).unwrap();

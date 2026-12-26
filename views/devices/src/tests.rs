@@ -1,0 +1,371 @@
+use std::time::Duration;
+
+use evolos_actions::Layout;
+use evolos_device::{Function, Kind, PublicKey, Right, Rights};
+use evolos_elements::font::Fonts;
+use evolos_protocol::{
+    DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS,
+    FunctionInfo, Harm, Key, Said, keys,
+};
+
+use crate::{Action, Devices, Field, Show, explain, state::Question};
+
+const KEY: PublicKey = PublicKey([1; 32]);
+const OTHER: PublicKey = PublicKey([2; 32]);
+const SIZE: (i32, i32) = (1366, 768);
+
+fn function(name: &str, harm: Harm) -> FunctionInfo {
+    FunctionInfo {
+        function: Function {
+            name: name.try_into().unwrap(),
+            pin: 8,
+            kind: Kind::Output {
+                active_low: false,
+                safe: false,
+            },
+        },
+        said: Said {
+            about: String::new(),
+            harm,
+        },
+        on: Some(false),
+    }
+}
+
+fn add(view: &mut Devices, key: PublicKey, rights: Rights, functions: &[FunctionInfo]) {
+    view.event(DevicesEvent::Device(DeviceInfo {
+        key,
+        kind: DeviceKind::Embedded,
+        name: format!("Device {}", key.0[0]),
+        rights,
+        is_connected: true,
+        address: None,
+        last_contact: Some(Duration::ZERO),
+        chip: "Fake".into(),
+        firmware: "1".into(),
+        functions: functions.len() as u8,
+    }));
+    for (index, function) in functions.iter().enumerate() {
+        view.event(DevicesEvent::Function {
+            device: key,
+            index: index as u8,
+            function: function.clone(),
+        });
+    }
+}
+
+fn three() -> [FunctionInfo; 3] {
+    [
+        function("light", Harm::Harmless),
+        function("heater", Harm::Possible),
+        function("new", Harm::Unknown),
+    ]
+}
+
+fn view(rights: Rights) -> Devices {
+    let mut view = Devices::default();
+    add(&mut view, KEY, rights, &three());
+    view.act(Action::Open(KEY));
+    view
+}
+
+fn actions(view: &mut Devices, size: (i32, i32)) -> Vec<Action> {
+    view.view(&mut Fonts::new(), size);
+    view.stops.iter().map(|stop| stop.action).collect()
+}
+
+#[test]
+fn only_what_can_do_harm_asks_after_a_click() {
+    let mut view = view(Rights::ALL);
+    for place in [0, 2] {
+        view.act(Action::Switch(place, true));
+        assert_eq!((view.question, view.take_effects().len()), (None, 1));
+    }
+    view.act(Action::Switch(1, true));
+    assert_eq!(view.question, Some(Question::Switch(1, true)));
+    assert_eq!(view.focus, Some(Action::Cancel), "Enter alone does nothing");
+    view.act(Action::Cancel);
+    assert_eq!(view.take_effects(), []);
+    view.act(Action::Switch(1, true));
+    view.act(Action::Agree);
+    let effects = view.take_effects();
+    let is_heater = matches!(
+        &effects[..],
+        [DevicesRequest::Switch { function, on: true, agreed: true, .. }] if function == "heater"
+    );
+    assert!(is_heater, "{effects:?}");
+}
+
+#[test]
+fn without_the_right_nothing_can_be_switched() {
+    let has_switch = |rights| {
+        let mut view = view(rights);
+        let actions = actions(&mut view, SIZE);
+        actions.iter().any(|one| matches!(one, Action::Switch(..)))
+    };
+    assert!(!has_switch(FIRST_RIGHTS));
+    assert!(has_switch(Rights::ALL));
+}
+
+#[test]
+fn a_right_changes_alone() {
+    let mut view = view(FIRST_RIGHTS);
+    view.act(Action::Allow(Right::Control, true));
+    let rights = Rights {
+        control: true,
+        ..FIRST_RIGHTS
+    };
+    let device = KEY;
+    assert_eq!(
+        view.take_effects(),
+        [DevicesRequest::Allow { device, rights }]
+    );
+}
+
+#[test]
+fn other_functions_have_to_be_accepted_as_they_are_shown() {
+    let mut view = view(Rights::ALL);
+    let functions = vec![function("pump", Harm::Unknown).function];
+    view.event(DevicesEvent::Changed {
+        device: KEY,
+        functions: functions.clone(),
+    });
+    let shown = actions(&mut view, SIZE);
+    assert!(shown.contains(&Action::Accept));
+    assert!(!shown.iter().any(|one| matches!(one, Action::Switch(..))));
+    view.act(Action::Accept);
+    let device = KEY;
+    assert_eq!(
+        view.take_effects(),
+        [DevicesRequest::Accept { device, functions }]
+    );
+    add(&mut view, KEY, Rights::ALL, &three());
+    assert!(!actions(&mut view, SIZE).contains(&Action::Accept));
+}
+
+#[test]
+fn what_a_person_says_is_kept() {
+    let mut fonts = Fonts::new();
+    let mut view = view(Rights::ALL);
+    view.act(Action::Details(2));
+    view.act(Action::Write(Field::About));
+    for usage in [0x0F, 0x04, 0x10, 0x13] {
+        let key = Key {
+            usage,
+            ..Key::default()
+        };
+        assert_eq!(view.key(&mut fonts, key, Layout::Us), None);
+    }
+    view.act(Action::Harm(Harm::Harmless));
+    let said = |about: &str, harm| {
+        [DevicesRequest::Say {
+            device: KEY,
+            function: "new".into(),
+            said: Said {
+                about: about.into(),
+                harm,
+            },
+        }]
+    };
+    assert_eq!(view.take_effects(), said("lamp", Harm::Harmless));
+    let enter = Key {
+        usage: keys::ENTER,
+        ..Key::default()
+    };
+    let save = view.key(&mut fonts, enter, Layout::Us);
+    assert_eq!(save, Some(Action::Save));
+    view.act(Action::Save);
+    assert_eq!(view.take_effects(), said("lamp", Harm::Unknown));
+}
+
+#[test]
+fn a_failed_wish_is_explained_at_its_device() {
+    let mut view = view(Rights::ALL);
+    add(&mut view, OTHER, Rights::ALL, &three());
+    view.act(Action::Switch(0, true));
+    let Some(DevicesRequest::Switch { id, .. }) = view.take_effects().pop() else {
+        panic!("no wish");
+    };
+    view.act(Action::Open(OTHER));
+    let problem = DeviceProblem::Unreachable;
+    let of_chat = DevicesEvent::Failed {
+        id: 5,
+        problem: problem.clone(),
+    };
+    assert!(!view.event(of_chat), "it belongs to somebody else");
+    assert!(view.event(DevicesEvent::Failed {
+        id,
+        problem: problem.clone()
+    }));
+    assert_eq!(view.all[0].problem, Some(explain(&problem)));
+    assert_eq!(view.all[1].problem, None);
+}
+
+#[test]
+fn a_removed_device_leaves_nothing_open() {
+    let mut view = view(Rights::ALL);
+    add(&mut view, OTHER, Rights::ALL, &three());
+    view.act(Action::Remove);
+    view.act(Action::Agree);
+    assert_eq!(
+        view.take_effects(),
+        [DevicesRequest::Remove { device: KEY }]
+    );
+    view.event(DevicesEvent::Removed(KEY));
+    assert_eq!(view.selected, None, "back in the list");
+    view.event(DevicesEvent::Removed(OTHER));
+    assert_eq!(actions(&mut view, SIZE), [Action::Close]);
+    for action in [Action::Switch(0, true), Action::Agree, Action::Save] {
+        view.act(action);
+    }
+    assert_eq!(view.take_effects(), []);
+}
+
+#[test]
+fn everything_can_be_reached_on_every_screen() {
+    for size in [(1920, 1080), SIZE, (800, 600), (320, 200), (1, 1)] {
+        let mut view = view(Rights::ALL);
+        add(&mut view, OTHER, FIRST_RIGHTS, &[]);
+        view.act(Action::Back);
+        let shown = actions(&mut view, size);
+        for action in [
+            Action::Close,
+            Action::Write(Field::Search),
+            Action::Show(Show::NotReached),
+            Action::Kind(Some(DeviceKind::Computer)),
+            Action::Open(KEY),
+            Action::Open(OTHER),
+        ] {
+            assert!(shown.contains(&action), "{action:?} at {size:?}");
+        }
+        view.act(Action::Open(KEY));
+        view.act(Action::Details(0));
+        let shown = actions(&mut view, size);
+        for action in [
+            Action::Close,
+            Action::Back,
+            Action::Switch(0, true),
+            Action::Write(Field::About),
+            Action::Allow(Right::Develop, false),
+            Action::Remove,
+        ] {
+            assert!(shown.contains(&action), "{action:?} at {size:?}");
+        }
+    }
+}
+
+fn many(count: u16) -> Devices {
+    let mut view = Devices::default();
+    for index in 0..count {
+        let mut key = [0; 32];
+        key[..2].copy_from_slice(&index.to_le_bytes());
+        view.event(DevicesEvent::Device(DeviceInfo {
+            key: PublicKey(key),
+            kind: match index % 5 {
+                0 => DeviceKind::Computer,
+                _ => DeviceKind::Embedded,
+            },
+            name: format!("Device {index:03}"),
+            rights: FIRST_RIGHTS,
+            is_connected: index % 10 != 3,
+            address: None,
+            last_contact: None,
+            chip: "Fake".into(),
+            firmware: if index < 7 { "0.1.0" } else { "0.2.0" }.into(),
+            functions: 0,
+        }));
+    }
+    view
+}
+
+fn names(view: &Devices) -> Vec<&str> {
+    let found = view.found().into_iter();
+    found.map(|device| device.info.name.as_str()).collect()
+}
+
+fn search(view: &mut Devices, text: &str) {
+    view.search.set(text);
+}
+
+#[test]
+fn filters_and_the_search_work_together() {
+    let mut view = many(500);
+    assert_eq!(names(&view).len(), 500);
+    view.act(Action::Show(Show::NotReached));
+    assert_eq!(names(&view).len(), 50);
+    view.act(Action::Kind(Some(DeviceKind::Computer)));
+    assert_eq!(names(&view).len(), 0);
+    view.act(Action::Show(Show::All));
+    assert_eq!(names(&view).len(), 100);
+    assert_eq!(view.count(Show::Connected), 100);
+    search(&mut view, " 0.1.0  DEVICE ");
+    assert_eq!(names(&view), ["Device 000", "Device 005"]);
+    search(&mut view, "evolos 495");
+    assert_eq!(names(&view), ["Device 495"]);
+    search(&mut view, "nobody");
+    assert_eq!(names(&view).len(), 0);
+}
+
+#[test]
+fn the_search_finds_what_a_person_said() {
+    let mut view = view(Rights::ALL);
+    add(&mut view, OTHER, Rights::ALL, &[]);
+    search(&mut view, "heater");
+    assert_eq!(names(&view), ["Device 1"]);
+}
+
+#[test]
+fn what_needs_a_person_comes_first() {
+    let mut view = many(30);
+    let last = view.all[29].info.key;
+    view.event(DevicesEvent::Changed {
+        device: last,
+        functions: Vec::new(),
+    });
+    assert_eq!(names(&view)[..2], ["Device 029", "Device 000"]);
+    assert_eq!(view.count(Show::NeedsYou), 1);
+}
+
+#[test]
+fn numbers_in_names_are_in_order() {
+    let mut view = Devices::default();
+    let wanted = [
+        "2 b", "10 a", "Hall", "hall 1", "Hall 2 a", "Hall 2 b", "Hall 010",
+    ];
+    for (index, name) in wanted.iter().enumerate().rev() {
+        let key = PublicKey([index as u8; 32]);
+        add(&mut view, key, Rights::ALL, &[]);
+        view.all.last_mut().unwrap().info.name = (*name).into();
+    }
+    assert_eq!(names(&view), wanted);
+}
+
+#[test]
+fn the_list_keeps_its_place_and_can_be_used_by_keys() {
+    let mut fonts = Fonts::new();
+    let mut view = many(100);
+    view.view(&mut fonts, SIZE);
+    view.wheel(-3);
+    let top = view.list.top;
+    assert!(top > 0);
+    let key = view.all[20].info.key;
+    view.act(Action::Open(key));
+    view.view(&mut fonts, SIZE);
+    let mut press = |view: &mut Devices, usage| {
+        let key = Key {
+            usage,
+            ..Key::default()
+        };
+        view.key(&mut fonts, key, Layout::Us)
+    };
+    assert_eq!(press(&mut view, keys::ESCAPE), Some(Action::Back));
+    view.act(Action::Back);
+    assert_eq!((view.list.top, view.focus), (top, Some(Action::Open(key))));
+    assert_eq!(press(&mut view, keys::ESCAPE), Some(Action::Close));
+    view.focus = None;
+    // "42" without choosing the field first.
+    assert_eq!(press(&mut view, 0x21), None);
+    assert_eq!(press(&mut view, 0x1F), None);
+    let found = view.all[42].info.key;
+    assert_eq!(press(&mut view, keys::ENTER), Some(Action::Open(found)));
+}

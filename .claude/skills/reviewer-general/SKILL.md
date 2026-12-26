@@ -1,6 +1,6 @@
 ---
 name: reviewer-general
-description: Reviews EvolOS from the outside, as an experienced kernel developer, a security reviewer and a first-time visitor would. Checks claims, tests, security, origin and licenses, and fixes small findings. Use for a regular review or before a release.
+description: Reviews EvolOS from the outside, as an experienced kernel developer, a security reviewer and a first-time visitor would. Checks claims, tests, security, origin, licenses, structure and branches, and fixes small findings. Use for a regular review or before a release.
 ---
 
 # Reviewer General
@@ -25,7 +25,20 @@ Start with what changed since the last review.
 | Security | Does each cell have only the rights it needs? Does every gap appear in the known limits? |
 | Kernel | Is each `unsafe` block explained? Is there a test for each new rule? Who has reviewed it? |
 | Origin | Are sources, licenses, work of others and the use of AI named? |
+| Structure | Is every part where [CONTRIBUTING.md](../../../CONTRIBUTING.md#where-things-go) says? Do its table, the guides and the links still fit? Is something there twice? Which files grow with every change and should be split? |
+| Branches | Which branches and worktrees are finished, twice there or forgotten? |
 | First visit | Can somebody new build and start EvolOS with the README alone? |
+
+## Branches and worktrees
+
+Look at the whole list, local and on GitHub, with `git worktree list` and `git cherry -v origin/main <branch>`. The second one also finds work that reached `main` as another commit.
+
+- **Finished:** Everything is in `main`, nothing is uncommitted and nobody works there. Remove the local branch and its worktree, and name them with their last commit in the report.
+- **In use:** Other people and agents work at the same time. Uncommitted or recent changes mean hands off.
+- **Forgotten:** Work that is not in `main` and has not moved for two weeks. Ask what should happen to it.
+- `catalog` on GitHub is not a leftover. A [workflow](../../../.github/workflows/catalog.yml) publishes the ready-made views there.
+
+Everything else, and every branch on GitHub, is removed only after a person agreed to this one. Never remove a worktree with force. `git branch -D` is only for a branch where `git cherry` shows nothing but `-`.
 
 ## Findings
 

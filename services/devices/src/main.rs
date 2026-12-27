@@ -11,10 +11,10 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_devices::{Center, Effect, Pairing, Ports, Progress, Told, Wanted};
 use evolos_protocol::{
-    ConnectionEvent, DeviceConnectionRequest, DeviceListEvent, DeviceListRequest, DevicesEvent,
-    DevicesRequest, FromManager, Joining, Link, MANAGER, PairingProblem, PluggedState, ROUND,
-    SerialEvent, SerialRequest, Service, ToManager, UnitConnectionEvent, UnitConnectionRequest,
-    VERSION,
+    ConnectionEvent, Contact, DeviceConnectionRequest, DeviceListEvent, DeviceListRequest,
+    DevicesEvent, DevicesRequest, FromManager, Joining, Link, MANAGER, PairingProblem,
+    PluggedState, ROUND, SerialEvent, SerialRequest, Service, ToManager, UnitConnectionEvent,
+    UnitConnectionRequest, VERSION,
 };
 
 evolos_cell::main!(main, heap: 24 << 20);
@@ -485,6 +485,21 @@ fn note(event: &DevicesEvent) {
     match event {
         DevicesEvent::State { on, .. } => log!("measured {}", if *on { "on" } else { "off" }),
         DevicesEvent::Failed { problem, .. } => log!("failed: {problem:?}"),
+        DevicesEvent::Unit(Some(unit)) => {
+            let others = unit.managers.iter().filter(|one| !one.is_me);
+            let connected = others
+                .clone()
+                .filter(|one| one.contact == Contact::Connected);
+            let ready = connected.clone().filter(|one| one.has_all);
+            log!(
+                "other managers: {}, connected: {}, up to date: {}",
+                others.count(),
+                connected.count(),
+                ready.count()
+            );
+        }
+        DevicesEvent::UnitFound { .. } => log!("found a unit"),
+        DevicesEvent::UnitsSearched => log!("searched for units"),
         // The digits are for people only.
         DevicesEvent::Joining(Joining::Digits(_)) => log!("joining: two people compare digits"),
         DevicesEvent::Joining(joining) => log!("joining: {joining:?}"),

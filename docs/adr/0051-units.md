@@ -118,7 +118,22 @@ This is also how two computers with EvolOS get to know each other in general, se
 | 5 | Change the active manager, planned and in an emergency | EvolOS |
 | 6 | Three or more managers decide by themselves | EvolOS |
 
-**Step 1 is built.** A unit has a name and one manager, and nothing about it leaves the PC yet. An older EvolOS refuses a list with a unit and leaves it as it is, because it would lose the unit when saving.
+**Steps 1 to 3 are built,** except for these parts:
+
+- The display of what is ready does not say yet how many devices know the passive manager. No device does before step 4.
+- There is no way to enter an address. In a network that does not pass on multicast, a unit is not found.
+- A passive manager shows the devices, but not their state. It would have to ask the active one.
+
+How it works in the code:
+
+- [`services/network`](../../services/network/src/units.rs) opens TCP port 48631 only while it announces a unit, and UDP port 5353 only while it announces one or looks for one. A connection from an address outside the home is ended before anybody reads from it. At most six can come from others. A search believes only the address from which an answer really came, not the one inside it.
+- [`services/devices`](../../services/devices/src/managers.rs) does everything else. The passive manager calls the active one, says every ten seconds which version it has, and gets the whole list if that is not the newest.
+- The version has a third part besides the number and the counter: a stamp by chance. After a power cut, the active manager can have lost its last changes and counts the same numbers again. The stamp tells the two apart, and what the active one has counts.
+- Only an EvolOS without devices and without a unit can join. Otherwise its own devices would be lost, because nothing is merged, and the active manager could not talk to them.
+- A unit has at most four managers, as many as a device can know as its owners.
+- An older EvolOS refuses a list with a unit and leaves it as it is, because it would lose the unit when saving.
+
+`tests/qemu/boot_test.py "joins the unit"` starts two computers in one network. Two real PCs have not been tested.
 
 ## Alternatives
 

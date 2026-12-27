@@ -18,7 +18,7 @@ A button on one device should switch a lamp on another one, also while EvolOS is
 
 **The desired state goes to the device, the reported one comes back.** Both keep the last twelve changes with the time, who wanted it, and what the pin did. EvolOS gets them later if it was off.
 
-**Only the newest wish is sent.** If the other device does not answer, the old wishes are forgotten and not sent late. The pauses between two tries grow from one to five seconds.
+**Only the newest wish is sent.** If the other device does not answer, the old wishes are forgotten and not sent late. The pauses between two tries grow from a quarter of a second to five seconds.
 
 **The last wish counts, from a device or a person.** A light switch on the wall has to work also after somebody used EvolOS.
 
@@ -38,7 +38,7 @@ A button on one device should switch a lamp on another one, also while EvolOS is
 
 - A connection for each wish takes about a third of a second for its keys on an ESP32-C3. That is fine for a light, and too slow for a dimmer.
 - **Measured on 2026-12-27** with two ESP32-C3 Super Mini in a home network with a weak signal (-75 to -81 dBm), one wish every three seconds for a minute: 19 changes arrived, most after 0.7 seconds, four after 1.8. Once, the other device was not reached for about ten seconds, and the changes in between were skipped. Then it went on by itself.
-- Calls go out one after the other. If a device does not answer, others wait for up to six seconds.
+- Calls go out one after the other. If a device cannot be reached, others wait for up to three seconds.
 - A device has room for four permits and three targets. They share one place in its memory.
 - The device that acts has two places for connections, for EvolOS and all devices together.
 - The events are gone after a restart, and blinking leaves none.

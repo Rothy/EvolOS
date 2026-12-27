@@ -27,8 +27,10 @@ const SEND: Duration = Duration::from_secs(5);
 /// the pause leaves time for everything else.
 const PAUSE: Duration = Duration::from_secs(1);
 
-/// Until another device is reached at one of its addresses.
-const CONNECT: Duration = Duration::from_secs(3);
+/// Until another device is reached at one of its addresses. The network repeats
+/// a lost message after one second, and then after two more. Starting again is
+/// faster than waiting for the second time.
+const CONNECT: Duration = Duration::from_millis(1500);
 /// From there to its answer.
 const ANSWER: Duration = Duration::from_secs(3);
 /// How often to look whether there is something to say.

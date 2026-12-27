@@ -21,7 +21,7 @@ use crate::{
 /// have started again.
 const CHECK: u64 = 60_000;
 /// After the first failure. It doubles up to the longest.
-const PAUSE: u64 = 1000;
+const PAUSE: u64 = 250;
 const LONGEST_PAUSE: u64 = 5000;
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -345,7 +345,7 @@ impl<B: Board> Node<B> {
             }
             (Some(_), _) => far.is_refused = true,
             (None, _) => {
-                let pause = PAUSE << far.failures.min(3);
+                let pause = PAUSE << far.failures.min(5);
                 far.failures = far.failures.saturating_add(1);
                 far.due = now + pause.min(LONGEST_PAUSE);
             }

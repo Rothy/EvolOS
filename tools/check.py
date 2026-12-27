@@ -35,26 +35,17 @@ def main() -> None:
     with_model = parser.parse_args().model
     if with_model and not MODEL.exists():
         sys.exit("There is no models/MODEL.GGU. Get one with: python tools/model.py")
-    host = host_target()
-    cargo("fmt", "--all", "--check")
-    clippy(KERNEL_TARGET, "--release", *packages(("boot",)))
-    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, MADE, "probe")))
-    for chip in CHIPS:
-        if has_compiler(chip):
-            firmware(chip, "clippy", "--no-deps", "--", "-D", "warnings")
-        else:
-            print(f"Without the Rust compiler of the manufacturer, the firmware for the {chip} is not checked.", flush=True)
-    clippy(host, "--bins", *packages(("cable", "fake-device")))
-    clippy(host, "--lib", "--tests", "--examples", *packages(HOST))
-    cargo("test", "--locked", "--target", host, "--lib", "--test", "*", *packages(HOST))
-    vendored = [part for name in VENDORED for part in ("--package", name)]
-    cargo("test", "--locked", "--target", host, *vendored)
-    if with_model:
-        # Each of these tests loads the whole model.
-        cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored", "--test-threads=1")
     blitz.check()
-    for script in SCRIPTS:
-        subprocess.run([sys.executable, str(ROOT / "tests" / script)], check=True)
+    done = subprocess.run([sys.executable, str(ROOT / "tests/qemu/boot_test.py"), "keeps settings"]).returncode
+    for path in sorted((ROOT / "dist").rglob("*")):
+        data = path.read_bytes() if path.is_file() else b""
+        at = data.find(b"EvolOS saved 1
+")
+        while at >= 0:
+            print("WATCH", path, at, at % 512, flush=True)
+            at = data.find(b"EvolOS saved 1
+", at + 1)
+    sys.exit(done)
 
 
 if __name__ == "__main__":

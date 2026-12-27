@@ -1047,6 +1047,11 @@ def keep_settings(guest: Guest, person: Person, image: Path) -> None:
     guest.stop()
 
     new, old = image.read_bytes(), image.with_suffix(".old").read_bytes()
+    for name, data in (("old", old), ("new", new)):
+        for at in blocks(data, SAVED):
+            print("WATCH", name, at, data[at : at + 100], flush=True)
+        for word in (b"EVOLOS     0", b"SAVED      0", b"HARDWARETXT ", REPORT):
+            print("WATCH", name, word, data.find(word), flush=True)
     assert new != old
     assert other_files(new) == other_files(old), "other files are changed"
     start = find_saved(new)

@@ -244,7 +244,7 @@ mod tests {
     const STARTED: i64 = (BUILT + 5_000) * 1000;
 
     std::thread_local! {
-        // It is const. Clippy only misses that where rust-src is installed.
+        // Clippy overlooks the `const` where the source of `std` is installed.
         #[allow(clippy::missing_const_for_thread_local)]
         static RANDOM: Cell<u64> = const { Cell::new(1) };
     }

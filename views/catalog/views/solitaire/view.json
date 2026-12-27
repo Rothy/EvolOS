@@ -1,0 +1,201 @@
+{
+  "title": "Solitaire",
+  "icon": "🃏",
+  "values": {
+    "stock": [],
+    "waste": [],
+    "foundations": [[], [], [], []],
+    "tableau": [[], [], [], [], [], [], []],
+    "moves": 0,
+    "selected": null,
+    "message": "",
+    "won": false,
+    "history": []
+  },
+  "start": "newGame()",
+  "keys": {
+    "space": "drawStock()",
+    "u": "undo()",
+    "backspace": "undo()",
+    "n": "newGame()",
+    "h": "hint()",
+    "escape": "clearSelection()"
+  },
+  "content": [
+    {
+      "row": [
+        {"heading": "Solitaire"},
+        {"text": "Moves: {moves}"},
+        {"text": "On the foundations: {foundationCount()} of 52"},
+        {"button": "New game", "do": "newGame()", "look": "main"},
+        {"button": "Undo", "do": "undo()"},
+        {"button": "Hint", "do": "hint()"}
+      ]
+    },
+    {
+      "if": "won",
+      "alert": "You won! All 52 cards are on the foundations. Start again with \"New game\".",
+      "look": "good"
+    },
+    {"if": "!won", "text": "{message}"},
+    {
+      "board": [1200, 760],
+      "background": "#175443",
+      "content": [
+        {"text": "Stock: {stock.length}", "at": [100, 24], "size": 18, "bold": true, "fill": "#d8e6df"},
+        {
+          "rect": [100, 48, 112, 156],
+          "round": 10,
+          "fill": "#123f35",
+          "stroke": "#6f9b8d",
+          "thick": 2,
+          "press": "drawStock()"
+        },
+        {"if": "stock.length > 0", "element": "back", "at": [100, 48], "key": "'stock'", "press": "drawStock()"},
+        {
+          "if": "stock.length === 0 && waste.length > 0",
+          "text": "↻",
+          "at": [156, 126],
+          "size": 44,
+          "align": "center",
+          "fill": "#e7b85c"
+        },
+        {
+          "if": "stock.length === 0 && waste.length === 0",
+          "text": "–",
+          "at": [156, 126],
+          "size": 34,
+          "align": "center",
+          "fill": "#6f9b8d"
+        },
+        {"text": "Waste: {waste.length}", "at": [248, 24], "size": 18, "bold": true, "fill": "#d8e6df"},
+        {
+          "rect": [248, 48, 112, 156],
+          "round": 10,
+          "fill": "#123f35",
+          "stroke": "#6f9b8d",
+          "thick": 2,
+          "press": "clickWaste()"
+        },
+        {"if": "waste.length === 0", "text": "◇", "at": [304, 126], "size": 38, "align": "center", "fill": "#6f9b8d"},
+        {
+          "each": "waste",
+          "as": "item",
+          "index": "i",
+          "content": [
+            {
+              "if": "i >= waste.length - 3",
+              "element": "card",
+              "with": {"card": "item", "chosen": "selected && selected.kind === 'waste' && i === waste.length - 1"},
+              "at": ["248 + (i - Math.max(0, waste.length - 3)) * 18", 48],
+              "key": "item.id",
+              "drag": "i === waste.length - 1 ? wasteSource() : null",
+              "press": "clickWaste()"
+            }
+          ]
+        },
+        {
+          "each": "foundations",
+          "as": "pile",
+          "index": "f",
+          "content": [
+            {
+              "text": "Foundation {suitSymbol(f)}",
+              "at": ["colX(f + 3) + 56", 24],
+              "size": 18,
+              "align": "center",
+              "bold": true,
+              "fill": "#e7b85c"
+            },
+            {
+              "rect": ["colX(f + 3)", 48, 112, 156],
+              "round": 10,
+              "fill": "#123f35",
+              "stroke": "selected && canMove(selected, foundationDest(f)) ? '#f2c14e' : '#6f9b8d'",
+              "thick": "selected && canMove(selected, foundationDest(f)) ? 4 : 2",
+              "press": "clickFoundation(f)",
+              "drop": "dropFoundation(dropped, f)"
+            },
+            {
+              "if": "pile.length === 0",
+              "text": "{suitSymbol(f)}",
+              "at": ["colX(f + 3) + 56", 126],
+              "size": 44,
+              "align": "center",
+              "fill": "#6f9b8d"
+            },
+            {
+              "if": "pile.length > 0",
+              "element": "card",
+              "with": {
+                "card": "pile[pile.length - 1]",
+                "chosen": "selected && selected.kind === 'foundation' && selected.f === f"
+              },
+              "at": ["colX(f + 3)", 48],
+              "key": "pile[pile.length - 1].id",
+              "drag": "foundationSource(f)",
+              "press": "clickFoundation(f)",
+              "drop": "dropFoundation(dropped, f)"
+            }
+          ]
+        },
+        {
+          "each": "tableau",
+          "as": "pile",
+          "index": "t",
+          "content": [
+            {
+              "rect": ["colX(t) - 8", 258, 128, 482],
+              "round": 12,
+              "fill": "selected && canMove(selected, tableauDest(t)) ? '#285f4f' : '#123f35'",
+              "stroke": "selected && canMove(selected, tableauDest(t)) ? '#f2c14e' : '#2d6656'",
+              "thick": "selected && canMove(selected, tableauDest(t)) ? 3 : 1",
+              "opacity": 0.7,
+              "press": "clickColumn(t)",
+              "drop": "dropTableau(dropped, t)"
+            },
+            {"text": "Column {t + 1}", "at": ["colX(t) + 56", 238], "size": 18, "align": "center", "fill": "#a7c8bc"},
+            {
+              "if": "pile.length === 0",
+              "rect": ["colX(t)", 270, 112, 156],
+              "round": 10,
+              "fill": "#123f35",
+              "stroke": "selected && canMove(selected, tableauDest(t)) ? '#f2c14e' : '#6f9b8d'",
+              "thick": 2,
+              "press": "clickColumn(t)",
+              "drop": "dropTableau(dropped, t)"
+            },
+            {
+              "if": "pile.length === 0",
+              "text": "K",
+              "at": ["colX(t) + 56", 348],
+              "size": 40,
+              "align": "center",
+              "fill": "#6f9b8d"
+            },
+            {
+              "each": "pile",
+              "as": "item",
+              "index": "i",
+              "content": [
+                {
+                  "element": "card",
+                  "with": {"card": "item", "chosen": "isChosen('tableau', t, i)"},
+                  "at": ["colX(t)", "tableauY(t, i)"],
+                  "key": "item.id",
+                  "drag": "item.up && validSequence(t, i) ? tableauSource(t, i) : null",
+                  "with rest": true,
+                  "press": "clickTableau(t, i)",
+                  "drop": "dropTableau(dropped, t)"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "note": "Klondike, one card at a time · Drag cards or click a card and its place · Only kings go on empty columns · Space: draw · U: undo · H: hint · N: new game · Esc: select nothing"
+    }
+  ]
+}

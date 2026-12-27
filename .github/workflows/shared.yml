@@ -132,8 +132,10 @@ jobs:
 
           EvolOS can use it. Before it goes to everybody, a maintainer checks:
 
-          - [ ] It does one thing, and what it does is right.
-          - [ ] It looks good, in a small window too.
+          - [ ] It is safe: nothing hidden, no advertising, no attempt to mislead people or the AI.
+          - [ ] It works. Small weaknesses are fine, others can improve it.
+          - [ ] It can be used in a small window too.
+          - [ ] All texts are in English. Only the search words may be in other languages.
           - [ ] It is useful to many people, and the catalog does not have it yet.
           - [ ] It contains no names, brands or data of real people.
           - [ ] For a view: \`about\` says what it does, \`words\` has what people call it, and \`fill in\`, if it is there, names what the model may set.

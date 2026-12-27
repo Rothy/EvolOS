@@ -14,9 +14,9 @@ Build and test commands, sign-off and pull request rules are in [CONTRIBUTING.md
 6. Never weaken a test to get a green result. Prefer independent verification.
 7. Document architecture decisions in `docs/adr/`. Mark open questions as issues or ADRs instead of silently treating them as decided.
 8. Put new parts where [CONTRIBUTING.md](CONTRIBUTING.md#where-things-go) says, read the guide in that folder first, and follow its [rules for files](CONTRIBUTING.md#files). Search for an existing driver, ability, element or view, then combine or improve it. Build new only if nothing fits.
-9. Write code, comments, documentation and interface text in English. Keep each fact in one place and link to it.
+9. Everything saved in the repository is in English: code, comments, documentation and texts for users. Only translations and search words may be in other languages. Keep each fact in one place and link to it.
 10. Keep the [handbook](sdk/handbook/README.md) current: the AI in EvolOS answers from it. A commit that changes what a person can do, see or write also changes its topic, or adds one. Before you commit, search the topics for what you changed.
-11. Texts for users are short, confident and true. Say what EvolOS can do, and build the interface so that it explains itself.
+11. Texts for users are short, confident and true. Say what EvolOS can do, and build the interface so that it explains itself. They have to be translatable: write whole sentences, never put them together from pieces, and keep them in one place in the file. [ADR 0045](docs/adr/0045-texts-and-origin.md) decides on files for them, which are not built yet, with a context for each text.
 
 ## Limits
 
@@ -30,5 +30,7 @@ Build and test commands, sign-off and pull request rules are in [CONTRIBUTING.md
 - Do not add proprietary firmware or model weights without proven rights.
 
 ## With each delivery
+
+Name the exact model that did the work in each commit, as `Co-Authored-By`, for example `Claude Opus 5.6` and not only `Claude Code`.
 
 State what is implemented, what is tested, what is not tested, the risks and the next steps.

@@ -1,7 +1,11 @@
 //! What this driver is connected to: the manager, the display, the storage and
 //! the cell for devices.
 
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{
+    collections::{BTreeMap, VecDeque},
+    string::String,
+    vec::Vec,
+};
 use core::{
     ops::{Deref, DerefMut},
     time::Duration,
@@ -14,7 +18,7 @@ use evolos_protocol::{
 
 type Storage = Link<BlockEvent, BlockRequest>;
 type Ports = Link<SerialEvent, SerialRequest>;
-type Trial = Link<UsbEvent, UsbRequest>;
+type Driver = Link<UsbEvent, UsbRequest>;
 
 #[derive(Default)]
 pub struct Links {
@@ -32,12 +36,11 @@ pub struct Links {
     /// Vendor, product and name of each serial port.
     found: BTreeMap<u32, (u16, u16, String)>,
     last_port: u32,
-    /// The driver that has a device on loan.
-    trial: Option<Trial>,
-    /// Like `connection`, for that driver.
-    trial_connection: u32,
-    /// The place of the device that it waits for.
-    wanted: Option<Vec<u8>>,
+    /// The drivers that have a device on loan or wait for one, by connection.
+    drivers: BTreeMap<u32, Driver>,
+    last_driver: u32,
+    /// The drivers that wait, each with the place of its device.
+    wanted: VecDeque<(u32, Vec<u8>)>,
     /// What the manager knows, by place.
     attached: BTreeMap<Vec<u8>, UsbDevice>,
 }
@@ -99,9 +102,9 @@ impl Links {
                     }
                 }
                 (FromManager::Lend { place }, Some(channel)) => {
-                    self.trial = Some(Link::new(channel));
-                    self.trial_connection += 1;
-                    self.wanted = Some(place);
+                    self.last_driver += 1;
+                    self.drivers.insert(self.last_driver, Link::new(channel));
+                    self.wanted.push_back((self.last_driver, place));
                 }
                 other => return Some(other),
             }
@@ -116,16 +119,14 @@ impl Links {
         if self.ports.as_mut().is_some_and(|it| it.flush().is_err()) {
             self.ports = None;
         }
-        if self.trial.as_mut().is_some_and(|it| it.flush().is_err()) {
-            self.trial = None;
-        }
+        self.drivers.retain(|_, driver| driver.flush().is_ok());
     }
 
     pub fn wait(&self, limit: Duration) {
         let mut handles = Vec::from([self.input.handle()]);
         handles.extend(self.storage.as_ref().map(Link::handle));
         handles.extend(self.ports.as_ref().map(Link::handle));
-        handles.extend(self.trial.as_ref().map(Link::handle));
+        handles.extend(self.drivers.values().map(Link::handle));
         let _ = wait(&handles, Some(limit));
     }
 
@@ -213,44 +214,37 @@ impl Links {
         }
     }
 
-    /// Which device a new driver on trial wants, only once.
-    pub fn next_loan(&mut self) -> Option<Vec<u8>> {
-        self.wanted.take()
+    /// The next driver that waits and the place of its device, only once.
+    pub fn next_loan(&mut self) -> Option<(u32, Vec<u8>)> {
+        self.wanted.pop_front()
     }
 
-    pub fn trial_connection(&self) -> u32 {
-        self.trial_connection
+    pub fn has_driver(&self, connection: u32) -> bool {
+        self.drivers.contains_key(&connection)
     }
 
-    pub fn is_on_trial(&self, connection: u32) -> bool {
-        self.trial.is_some() && connection == self.trial_connection
-    }
-
-    /// Its driver notices that the device is gone. A new one keeps waiting.
-    pub fn end_trial(&mut self) {
-        if self.wanted.is_none() {
-            self.trial = None;
-        }
+    /// All others notice that their device is gone, unless they still wait.
+    pub fn keep_drivers(&mut self, with_device: &[u32]) {
+        let wanted = &self.wanted;
+        self.drivers.retain(|connection, _| {
+            with_device.contains(connection) || wanted.iter().any(|(it, _)| it == connection)
+        });
     }
 
     pub fn tell_driver(&mut self, connection: u32, event: &UsbEvent) {
-        if connection == self.trial_connection
-            && self
-                .trial
-                .as_mut()
-                .is_some_and(|it| it.send(event).is_err())
-        {
-            self.trial = None;
+        let driver = self.drivers.get_mut(&connection);
+        if driver.is_some_and(|it| it.send(event).is_err()) {
+            self.drivers.remove(&connection);
         }
     }
 
-    /// The next request of the driver on trial, if it reads the answers.
-    pub fn next_for_device(&mut self) -> Option<UsbRequest> {
-        let trial = self.trial.as_mut().filter(|it| !it.is_behind())?;
-        match trial.receive() {
+    /// The next request of this driver, if it reads the answers.
+    pub fn next_for_device(&mut self, connection: u32) -> Option<UsbRequest> {
+        let driver = self.drivers.get_mut(&connection);
+        match driver.filter(|it| !it.is_behind())?.receive() {
             Ok(message) => message.map(|(request, _)| request),
             Err(_) => {
-                self.trial = None;
+                self.drivers.remove(&connection);
                 None
             }
         }

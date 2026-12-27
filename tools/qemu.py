@@ -21,6 +21,9 @@ FIRMWARE = [
 FAULTS = ("PANIC", "does not start")
 # On a busy PC, the firmware sometimes cannot read the stick. EvolOS does not run yet.
 UNREAD = "BdsDxe: failed to load Boot"
+# It says so only after a minute. Usually, it needs a moment from one to the other.
+LOADS, LOADED = "BdsDxe: loading Boot", "BdsDxe: starting Boot"
+SECONDS_TO_LOAD = 15
 STARTS = 3
 # A stick answers at once, even if the disk of this PC is busy.
 DRIVE = "if=none,format=raw,cache=unsafe"
@@ -133,6 +136,7 @@ class Guest:
         self.starts += 1
         self.output = ""
         self.end_reason: str | None = None
+        self.loads_since: float | None = None
         self.process = subprocess.Popen(
             [
                 *self.command(),
@@ -204,7 +208,7 @@ class Guest:
             if not running:
                 time.sleep(0.3)
             self._check_faults()
-            if UNREAD in self.output and self.starts < STARTS:
+            if self.starts < STARTS and self._cannot_read_stick():
                 print("The firmware could not read the stick, so the PC starts again.", flush=True)
                 self.stop()
                 self.reader.join()
@@ -220,6 +224,14 @@ class Guest:
             if time.monotonic() > deadline:
                 raise AssertionError(f"Timeout: {needle!r} not seen")
             time.sleep(0.05)
+
+    def _cannot_read_stick(self) -> bool:
+        if UNREAD in self.output:
+            return True
+        if LOADED in self.output or LOADS not in self.output:
+            return False
+        self.loads_since = self.loads_since or time.monotonic()
+        return time.monotonic() - self.loads_since > SECONDS_TO_LOAD
 
     def is_running(self) -> bool:
         return self.end_reason is None and self.process.poll() is None

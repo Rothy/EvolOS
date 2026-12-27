@@ -46,7 +46,11 @@ The boot loader creates both files once with the help of the firmware, and only 
 | `storage`, `nvme` | They may be writing |
 | `model`, `keys`, `sharing`, `devices`, `workshop` and the drivers a person built | They hold a conversation, open keys, a sign-in, connections or a driver at work |
 
-The chat decides when: the manager asks it, and it answers as soon as nobody would lose anything.
+The chat decides when: the manager asks it, and it answers as soon as nobody would lose anything. The version is already chosen for a trial at that point, so a restart before the answer starts it too.
+
+The manager keeps the new programs in its memory until then, and the old ones until it ends. It can give no memory back, so it takes at most 32 MB this way after a start. A version with more than that waits for the next start.
+
+If a replaced cell fails, all old programs come back, and EvolOS writes down that this version had its trial. Nothing tries it again by itself.
 
 **Keys, settings, views and models are not part of a version.** No update touches the folder `SAVED`. A new version must be able to read what the old one saved. It must not change the form of it before the trial is over, because the old one may have to read it again.
 

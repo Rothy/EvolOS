@@ -99,7 +99,7 @@ fn news(state: &UpdateState) -> Option<News> {
         UpdateState::TakesOver { version } => (
             Tone::Success,
             format!("EvolOS {version} is on the stick"),
-            "It takes over without a restart, once Setup is closed and the chat is empty.",
+            "It takes over without a restart once Setup is closed, the chat is empty and nothing loads.",
         ),
         UpdateState::OnTrial { version } => (
             Tone::Info,
@@ -226,7 +226,9 @@ impl Setup {
                 }
                 (Action::StopUpdate, "Stop loading")
             }
-            Some(UpdateState::NextStart { .. }) => (Action::Run(Call::Restart), "Restart now"),
+            Some(UpdateState::NextStart { .. } | UpdateState::TakesOver { .. }) => {
+                (Action::Run(Call::Restart), "Restart now")
+            }
             _ if updates.can_look() => (Action::FindUpdate, "Look for a new version"),
             _ => return,
         };

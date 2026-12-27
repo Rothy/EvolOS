@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod own_drivers;
+mod replacing;
 mod updating;
 mod versions;
 
@@ -39,6 +40,7 @@ use evolos_protocol::{
 use evolos_release::LIST_FILE;
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
 use own_drivers::is_own_driver;
+use replacing::Replacing;
 use updating::Updating;
 use versions::Versions;
 
@@ -173,6 +175,7 @@ struct Manager {
     switching_off: Option<(PowerAction, Duration)>,
     versions: Versions,
     updating: Updating,
+    replacing: Replacing,
 }
 
 fn main() {
@@ -202,6 +205,7 @@ fn main() {
     let mut manager = Manager {
         versions: Versions::new(&info, &list),
         updating: Updating::new(&list),
+        replacing: Replacing::default(),
         spawner: Handle::given(first::SPAWNER),
         hardware,
         dma: Handle::given(first::DMA),
@@ -427,7 +431,8 @@ impl Manager {
             Grant::Overview => {
                 self.tell(index, FromManager::Computer(self.info.computer.clone()))?;
                 (0..CELLS.len())
-                    .try_for_each(|other| self.tell(index, cell_message(other, &self.cells)))
+                    .try_for_each(|other| self.tell(index, cell_message(other, &self.cells)))?;
+                self.ask_to_replace(index)
             }
             Grant::Date => match self.info.date {
                 Some(seconds) => self.tell(index, FromManager::Date { seconds }),
@@ -588,6 +593,7 @@ impl Manager {
                         let _ = self.tell(index, FromManager::SwitchOff);
                     }
                 }
+                ToManager::Replace => self.take_over(),
                 ToManager::ShutDown => self.switch_off(PowerAction::Shutdown),
                 ToManager::Restart => self.switch_off(PowerAction::Reboot),
                 ToManager::EndCell(target) => self.end_cell(target.into()),

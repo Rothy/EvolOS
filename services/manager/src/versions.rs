@@ -19,17 +19,19 @@ use crate::{Manager, own_drivers::is_own_driver};
 
 /// What the storage works on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Asked {
+pub enum Asked {
     /// The version on trial works.
     Works,
     /// A part of a new version.
     Part,
     /// The new version starts the next time.
     Next,
+    /// The new version did not work, and the old one runs again.
+    Back,
 }
 
 pub struct Versions {
-    trial: Option<Trial>,
+    pub trial: Option<Trial>,
     asked: Option<Asked>,
     /// For the storage, which can only read it.
     window: Option<(Handle, Registers<'static>)>,
@@ -103,6 +105,7 @@ impl Manager {
             .map(|(_, (manifest, cell))| (manifest.name, cell.state));
         match trial.look(cells, now()) {
             Some(Verdict::Works) => self.choose(Asked::Works, Choice::works),
+            Some(Verdict::Fails) if self.go_back() => {}
             Some(Verdict::Fails) => {
                 log!("this version does not work, so the one before it starts again");
                 self.versions.trial = None;
@@ -112,7 +115,7 @@ impl Manager {
         }
     }
 
-    fn choose(&mut self, asked: Asked, choice: impl Fn(Place) -> Choice) {
+    pub fn choose(&mut self, asked: Asked, choice: impl Fn(Place) -> Choice) {
         let Some(version) = self.info.version else {
             return;
         };
@@ -164,6 +167,7 @@ impl Manager {
                 if let Some(version) = &mut self.info.version {
                     version.is_trial = false;
                 }
+                self.takeover_works();
                 self.tell_updates(UpdateOrder::Works);
             }
             Some(Asked::Works) => {
@@ -173,7 +177,7 @@ impl Manager {
             }
             Some(Asked::Part) => self.part_stored(is_done),
             Some(Asked::Next) => self.choice_stored(is_done),
-            None => {}
+            Some(Asked::Back) | None => {}
         }
     }
 }

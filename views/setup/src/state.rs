@@ -300,6 +300,10 @@ impl Setup {
         }
     }
 
+    pub fn loads_models(&self) -> bool {
+        self.library.is_loading()
+    }
+
     /// The program that keeps the models is gone, and with it the list.
     pub fn library_lost(&mut self) {
         self.library = Library::default();

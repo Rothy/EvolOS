@@ -283,6 +283,11 @@ pub enum FromManager {
     Store(StoreRequest),
     /// For the cell `updates`.
     Update(UpdateOrder),
+    /// For the chat: a new version waits until the person loses nothing. If the
+    /// chat itself is new, that is more.
+    MayReplace {
+        chat: bool,
+    },
 }
 
 /// How to find the files that EvolOS may write.
@@ -365,6 +370,8 @@ pub enum ToManager {
     Stored(bool),
     /// From the cell `updates`.
     Update(UpdateAnswer),
+    /// The answer to [`FromManager::MayReplace`], as soon as it is true.
+    Replace,
 }
 
 /// The cells for the drivers that a person keeps.

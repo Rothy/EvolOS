@@ -116,7 +116,7 @@ impl App {
         all.filter(|share| matches!(share, Share::Sent(_))).count()
     }
 
-    fn is_sending(&self) -> bool {
+    pub(crate) fn is_sending(&self) -> bool {
         self.sending() > 0
     }
 

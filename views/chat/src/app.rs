@@ -264,6 +264,8 @@ pub struct App {
     /// The cell with its details, while the cells are shown beside the chat.
     pub(crate) shown: Option<usize>,
     pub(crate) question: Option<Question>,
+    /// Cells of a new version wait to take over, the chat among them or not.
+    may_replace: Option<bool>,
     /// What the last command did, and whether it is a warning.
     pub(crate) hint: Option<(String, bool)>,
     /// The user sent the text in the field before the model was ready.
@@ -328,6 +330,7 @@ impl App {
             left: 100,
             chat: 0,
             first_ready: false,
+            may_replace: None,
             restored: false,
             history_open: false,
             asked: String::new(),
@@ -365,7 +368,26 @@ impl App {
         self.devices.set_shown(self.view == View::Devices);
         let of_devices = self.devices.take_effects();
         effects.extend(of_devices.into_iter().map(Effect::Devices));
+        if effects.is_empty()
+            && self
+                .may_replace
+                .is_some_and(|chat| self.loses_nothing(chat))
+        {
+            self.may_replace = None;
+            effects.push(Effect::Manager(ToManager::Replace));
+        }
         effects
+    }
+
+    /// If the network starts again, and with it perhaps this program.
+    fn loses_nothing(&self, chat: bool) -> bool {
+        let is_busy = self.is_answering()
+            || self.errand.is_asked
+            || self.sends_when_ready
+            || !self.ordered.is_empty()
+            || self.setup.loads_models()
+            || self.is_sending();
+        !is_busy && !(chat && self.is_used())
     }
 
     /// Has to come before `view`, with the steady clock.
@@ -495,6 +517,7 @@ impl App {
             FromManager::Hardware { text, last } => self.setup.hardware(&text, last),
             FromManager::Unused(device) => self.devices.unused(device),
             FromManager::AllUnused => self.devices_without_driver(),
+            FromManager::MayReplace { chat } => self.may_replace = Some(chat),
             _ => {}
         }
     }
@@ -521,15 +544,20 @@ impl App {
             .cells
             .iter()
             .any(|cell| cell.name == "chat" && cell.restarts > 0);
-        let is_used = !self.editor.letters().is_empty()
+        if !self.setup.is_finished && !was_restarted && !self.is_used() {
+            self.open_setup(Section::Keyboard);
+        }
+    }
+
+    /// The user is doing something here.
+    fn is_used(&self) -> bool {
+        !self.editor.letters().is_empty()
             || !self.messages.is_empty()
+            || !self.open.is_empty()
             || self.question.is_some()
             || self.shown.is_some()
             || self.builds
-            || self.view != View::Chat;
-        if !self.setup.is_finished && !was_restarted && !is_used {
-            self.open_setup(Section::Keyboard);
-        }
+            || self.view != View::Chat
     }
 
     pub(crate) fn open(&mut self, section: Section) {

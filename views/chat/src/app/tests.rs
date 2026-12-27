@@ -394,6 +394,43 @@ fn a_stick_that_cannot_save_is_named_once() {
 }
 
 /// What changes on the screen when the time is known.
+fn replaces(app: &mut App) -> bool {
+    app.take_effects();
+    app.take_effects()
+        .contains(&Effect::Manager(ToManager::Replace))
+}
+
+#[test]
+fn a_new_version_takes_over_when_nobody_loses_anything() {
+    let mut app = started();
+    assert!(!replaces(&mut app), "nobody asked");
+    app.manager(FromManager::MayReplace { chat: true });
+    write(&mut app, "hello");
+    assert!(!replaces(&mut app), "the text would be gone");
+    press(&mut app, keys::ENTER);
+    app.model(text(0, "Hi"));
+    assert!(!replaces(&mut app));
+    app.model(done(0, End::Finished, 90));
+    assert!(!replaces(&mut app), "the conversation would be gone");
+    app.manager(FromManager::MayReplace { chat: false });
+    let expected = Effect::Manager(ToManager::Replace);
+    assert!(app.take_effects().contains(&expected), "the chat stays");
+    assert!(!replaces(&mut app), "once is enough");
+}
+
+#[test]
+fn a_new_version_does_not_close_what_is_open() {
+    let mut app = started();
+    app.open(Section::Updates);
+    app.manager(FromManager::MayReplace { chat: true });
+    assert!(!replaces(&mut app));
+    press(&mut app, keys::ESCAPE);
+    let effects = app.take_effects();
+    let again = app.take_effects();
+    let expected = Effect::Manager(ToManager::Replace);
+    assert!(effects.iter().chain(&again).any(|one| *one == expected));
+}
+
 fn clock_area(app: &mut App) -> Rect {
     app.setup.clock = clock::Clock::default();
     app.view();

@@ -54,6 +54,17 @@ impl Updating {
         memory.duplicate(Rights::ALL)
     }
 
+    /// This version runs now.
+    pub fn takes(&mut self, list: List) {
+        self.running = Some(list);
+        self.offer = None;
+    }
+
+    /// Another program runs in place of this one.
+    pub fn changed(&mut self, name: &str) {
+        self.files.remove(name);
+    }
+
     /// A copy, because the other cell can still change it.
     fn received(&self, bytes: usize) -> Option<Vec<u8>> {
         let (_, window) = self.window.as_ref()?;
@@ -94,6 +105,9 @@ impl Manager {
         }
         if let Some(version) = self.updating.next.clone() {
             return UpdateState::NextStart { version };
+        }
+        if let Some(version) = self.replacing.waiting_version() {
+            return UpdateState::TakesOver { version };
         }
         let failed = self.info.failed.clone();
         failed.map_or(UpdateState::Unknown, |(_, version)| {
@@ -148,7 +162,9 @@ impl Manager {
     }
 
     fn begin_update(&mut self) {
-        let is_ready = self.updating.update.is_none() && self.updating.next.is_none();
+        let is_ready = self.updating.update.is_none()
+            && self.updating.next.is_none()
+            && !self.replacing.is_waiting();
         let place = self.info.version.filter(|place| !place.is_trial);
         let (Some((list, text)), Some(place), true) = (&self.updating.offer, place, is_ready)
         else {
@@ -163,6 +179,7 @@ impl Manager {
         if self.updating.update.is_none() {
             return self.update_failed(UpdateProblem::Unusable);
         }
+        self.replacing.forget();
         self.go_on_with_update();
     }
 
@@ -183,6 +200,7 @@ impl Manager {
                     }
                 }
                 Some(Step::Load { name, bytes }) => {
+                    update.is_live &= self.replacing.begin(&name, bytes as usize);
                     return self.tell_updates(UpdateOrder::Load { name, bytes });
                 }
                 Some(Step::Next) => return self.tell_updates(UpdateOrder::Next),
@@ -218,8 +236,14 @@ impl Manager {
             return;
         };
         let place = update.place;
+        let program = update.loading().map(|(name, at)| (String::from(name), at));
         match update.add(data) {
-            Added::Write(start) => self.store_part(place, start, data),
+            Added::Write(start) => {
+                if let Some((name, at)) = program {
+                    self.replacing.add(&name, at, data);
+                }
+                self.store_part(place, start, data);
+            }
             Added::Reload => {}
             Added::Wrong => self.update_failed(UpdateProblem::WrongFile),
         }
@@ -241,10 +265,13 @@ impl Manager {
             return self.update_failed(UpdateProblem::Stick);
         }
         if let Some(update) = self.updating.update.take() {
-            let version = update.list.version;
-            log!("version {version} starts the next time");
-            self.updating.next = Some(version);
-            self.tell_updates(UpdateOrder::Stored { takes_over: false });
+            let version = update.list.version.clone();
+            let takes_over = self.prepare_takeover(update);
+            if !takes_over {
+                log!("version {version} starts the next time");
+                self.updating.next = Some(version);
+            }
+            self.tell_updates(UpdateOrder::Stored { takes_over });
         }
     }
 

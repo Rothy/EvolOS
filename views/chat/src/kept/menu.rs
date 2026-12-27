@@ -1,11 +1,12 @@
-//! The menu with the views. A view looks like a cell, because it runs in one.
+//! The menu with the views. Those of the user go down from the top, and what
+//! belongs to EvolOS stays at the bottom.
 
 use super::{Kept, SETUP};
 use crate::{
     app::{Action, App},
     view::Scene,
 };
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use evolos_elements::{
     emoji,
     flow::{At, Flow},
@@ -22,42 +23,90 @@ use evolos_elements::{
 /// Three columns on a large screen.
 pub(crate) const MENU: i32 = 376;
 const LEAST_COLUMN: i32 = 100;
+const SIDE: i32 = 24;
 const DISC: i32 = 64;
 const PICTURE: Size = Size(30, 38);
 const LETTERS: Size = Size(24, 32);
-const GEAR: i32 = 30;
+const SIGN: i32 = 30;
+const ENTRY: i32 = DISC + 3 * NEAR + SMALL.1;
 const COLORS: [u32; 4] = [LIVING, AMBER, BLUE, PINK];
+
+/// What the menu shows as one round picture with a name.
+struct Entry<'a> {
+    action: Action,
+    name: &'a str,
+    color: u32,
+    picture: Picture<'a>,
+}
+
+enum Picture<'a> {
+    Icon(Icon),
+    Emoji(&'a str),
+    Letters(String),
+}
+
+const CHAT: Entry = Entry {
+    action: Action::OpenChat,
+    name: "Chat",
+    color: LIVING,
+    picture: Picture::Icon(Icon::Chat),
+};
+/// From the left. New ones come behind the others.
+const OF_EVOLOS: [Entry; 2] = [
+    Entry {
+        action: Action::OpenKept(SETUP),
+        name: "Setup",
+        color: EDGE,
+        picture: Picture::Icon(Icon::Gear),
+    },
+    Entry {
+        action: Action::OpenDevices,
+        name: "Devices",
+        color: EDGE,
+        picture: Picture::Icon(Icon::Chip),
+    },
+];
 
 impl App {
     pub(crate) fn draw_menu(&mut self, scene: &mut Scene, area: Rect) {
         scene.fill(area, 0, RAISED);
         scene.fill(Rect::new(area.right() - 1, area.y, 1, area.height), 0, LINE);
         scene.hit(area, Action::Nothing);
+        let width = area.width - 2 * SIDE;
+        let foot = height_of(OF_EVOLOS.len(), width) + 2 * GAP;
+        // On a tiny screen, all of it scrolls.
+        let has_foot = foot <= area.height / 2;
+        let foot = if has_foot { foot } else { 0 };
+        let above = Rect::new(area.x, area.y, area.width, area.height - foot);
         let mut scroll = core::mem::take(&mut self.menu_scroll);
-        scene.scroll(area, area.width - 48, &mut scroll, |scene, at| {
-            self.draw_views(scene, at)
+        scene.scroll(above, width, &mut scroll, |scene, at| {
+            let mut flow = Flow::new(at);
+            flow.add(|at| self.draw_views(scene, at));
+            if !has_foot {
+                flow.apart(|at| draw_entries(scene, at, &OF_EVOLOS));
+            }
+            flow.height()
         });
         self.menu_scroll = scroll;
+        if has_foot {
+            scene.fill(Rect::new(area.x, above.bottom(), above.width, 1), 0, LINE);
+            let at = At::new(area.x + SIDE, above.bottom() + GAP, width);
+            draw_entries(scene, at, &OF_EVOLOS);
+        }
     }
 
     fn draw_views(&self, scene: &mut Scene, at: At) -> i32 {
         let views = self.kept.sorted(self.setup.clock.on_the_wall());
+        let has_none = views.is_empty();
+        let own = views.into_iter().map(entry);
+        let entries: Vec<Entry> = core::iter::once(CHAT).chain(own).collect();
         let mut flow = Flow::new(at);
         flow.add(|at| {
             scene.text((at.x, at.y + 2), HEADING, Face::Bold, TEXT, "Views");
             HEADING.1 + 4
         });
-        flow.add(|at| {
-            let columns = (at.width / LEAST_COLUMN).max(1);
-            let (width, height) = (at.width / columns, DISC + 3 * NEAR + SMALL.1);
-            for (index, view) in views.iter().enumerate() {
-                let (row, column) = (index as i32 / columns, index as i32 % columns);
-                let place = (at.x + column * width, at.y + row * (height + GAP));
-                draw_view(scene, Rect::new(place.0, place.1, width, height), view);
-            }
-            (views.len() as i32 + columns - 1) / columns * (height + GAP) - GAP
-        });
-        if views.len() == 1 {
+        flow.add(|at| draw_entries(scene, at, &entries));
+        if has_none {
             flow.add(|at| {
                 let text = "Write what you need, such as \u{201c}a timer for tea\u{201d}. EvolOS \
                             builds it, and you find it here again.";
@@ -69,30 +118,61 @@ impl App {
     }
 }
 
-fn draw_view(scene: &mut Scene, area: Rect, view: &Kept) {
+fn entry(view: &Kept) -> Entry<'_> {
+    Entry {
+        action: Action::OpenKept(view.id),
+        name: &view.name,
+        color: color(view),
+        picture: match view.icon.is_empty() {
+            true => Picture::Letters(initials(&view.name)),
+            false => Picture::Emoji(&view.icon),
+        },
+    }
+}
+
+fn columns(width: i32) -> i32 {
+    (width / LEAST_COLUMN).max(1)
+}
+
+fn height_of(entries: usize, width: i32) -> i32 {
+    let rows = entries.div_ceil(columns(width) as usize) as i32;
+    rows * (ENTRY + GAP) - GAP
+}
+
+fn draw_entries(scene: &mut Scene, at: At, entries: &[Entry]) -> i32 {
+    let columns = columns(at.width);
+    let width = at.width / columns;
+    for (index, entry) in entries.iter().enumerate() {
+        let (row, column) = (index as i32 / columns, index as i32 % columns);
+        let place = (at.x + column * width, at.y + row * (ENTRY + GAP));
+        draw_entry(scene, Rect::new(place.0, place.1, width, ENTRY), entry);
+    }
+    height_of(entries.len(), at.width)
+}
+
+fn draw_entry(scene: &mut Scene, area: Rect, entry: &Entry) {
     let inner = area.grown(-2);
-    if scene.active(inner, CARD_RADIUS, Action::OpenKept(view.id)) {
+    if scene.active(inner, CARD_RADIUS, entry.action) {
         scene.fill(inner, CARD_RADIUS, RAISED_MORE);
     }
     let middle = area.x + area.width / 2;
     let disc = Rect::new(middle - DISC / 2, area.y + NEAR, DISC, DISC);
-    let color = color(view);
+    let color = entry.color;
     scene.fill(disc, DISC / 2, color | TINT);
     scene.outline(disc, DISC / 2, color, 2);
-    if view.id == SETUP {
-        let inset = (DISC - GEAR) / 2;
-        scene.draw(Shape::Icon {
-            icon: Icon::Gear,
-            rect: Rect::new(disc.x + inset, disc.y + inset, GEAR, GEAR),
-            color: TEXT,
-        });
-    } else if view.icon.is_empty() {
-        let letters = initials(&view.name);
-        draw_middle(scene, disc, LETTERS, Face::Bold, color, &letters);
-    } else {
-        draw_middle(scene, disc, PICTURE, Face::Regular, color, &view.icon);
+    match &entry.picture {
+        Picture::Icon(icon) => {
+            let inset = (DISC - SIGN) / 2;
+            scene.draw(Shape::Icon {
+                icon: *icon,
+                rect: Rect::new(disc.x + inset, disc.y + inset, SIGN, SIGN),
+                color: TEXT,
+            });
+        }
+        Picture::Emoji(emoji) => draw_middle(scene, disc, PICTURE, Face::Regular, color, emoji),
+        Picture::Letters(letters) => draw_middle(scene, disc, LETTERS, Face::Bold, color, letters),
     }
-    let name = scene.shortened(SMALL, Face::Regular, &view.name, area.width - 2 * NEAR);
+    let name = scene.shortened(SMALL, Face::Regular, entry.name, area.width - 2 * NEAR);
     let width = scene.fonts.width(SMALL.style(Face::Regular), &name) as i32;
     let place = (middle - width / 2, disc.bottom() + NEAR);
     scene.text(place, SMALL, Face::Regular, TEXT, &name);
@@ -115,9 +195,6 @@ fn draw_middle(scene: &mut Scene, disc: Rect, size: Size, face: Face, color: u32
 }
 
 fn color(view: &Kept) -> u32 {
-    if view.id == SETUP {
-        return EDGE;
-    }
     let mut letters = view.icon.chars();
     let own = letters
         .next()

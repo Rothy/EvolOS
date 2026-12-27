@@ -25,7 +25,7 @@ The [tool for the PC](../../embedded/cable) uses the same recognition, so it can
 
 **A look only reads.** It first asks whether EvolOS Embedded runs there, which restarts nothing. If not, it starts the chip in the program from the factory, reads chip, memory and firmware, and starts it normally again.
 
-**The old firmware is saved before anything is replaced.** [`embedded/recognize`](../../embedded/recognize) takes orders for pieces of 64 KB. The chip adds up each piece in its own memory, so a saved or written one counts only if both sides have the same. Nothing is loaded into the chip for it: the program from the factory is slower than the one that the tools of the manufacturer load, but there is nothing more to trust or to deliver. A chip that is locked or encrypted gets no orders.
+**The old firmware is read before anything is replaced.** The tool on a PC writes it to a file. EvolOS keeps it only in memory until it is switched off, because it can contain passwords and the stick has no safe place for them. A lasting backup is to become a part of the device management. [`embedded/recognize`](../../embedded/recognize) takes orders for pieces of 64 KB. The chip adds up each piece in its own memory, so a saved or written one counts only if both sides have the same. Nothing is loaded into the chip for it: the program from the factory is slower than the one that the tools of the manufacturer load, but there is nothing more to trust or to deliver. A chip that is locked or encrypted gets no orders.
 
 **One owner.** Only the cell `devices` gets serial ports. A port has a number that is never used again, so a late message cannot reach another device. If the cell or the driver starts again, all ports are closed and reported again.
 
@@ -55,10 +55,10 @@ Both boards got their old memory back and ran as before.
 
 - A chip from another maker is found as a port, but not named.
 - A board tells its chip and not what is soldered to it. Parts are found [once EvolOS Embedded runs](0031-parts-on-a-bus.md).
-- A saved memory can contain passwords of the user. It never leaves this EvolOS by itself.
+- A saved memory can contain passwords of the user. EvolOS never writes it to the stick.
 - What a device says about itself proves nothing. Names from it are shown, never obeyed.
 
 ## Open
 
-- Saving, installing and going back from EvolOS. The tool on a PC can do it. EvolOS still needs a place on the stick for saved memories and the firmware for each chip.
+- Saving, installing and going back from EvolOS. The tool on a PC can do it.
 - Chips from other makers, such as the RP2040.

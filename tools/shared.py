@@ -1,14 +1,16 @@
-"""Turns an issue that EvolOS wrote for somebody into files of the catalog.
+"""Turns an issue that EvolOS wrote for somebody into files of the repository.
 
 `python3 tools/shared.py FOLDER` reads the event of GitHub Actions and writes
 one file or folder, or nothing if the issue holds nothing that somebody may pass
-on. The folder has the same form as `views/catalog`:
+on. A view gets the same form as in `views/catalog`:
 
 - `views/NAME.json`: a view as one JSON object
 - `views/NAME/`: a view in parts, one file for each
 - `elements/NAME/`, `processes/NAME/`: parts without a view
 
-What is written is only data here. Whether EvolOS can show it is checked
+A driver gets the same form as in `drivers`: `usb/NAME/`.
+
+What is written is only data here. Whether EvolOS can use it is checked
 afterwards.
 """
 
@@ -16,20 +18,26 @@ import json
 import os
 import re
 import sys
+import tomllib
 import unicodedata
 from pathlib import Path
 
-CATALOG = Path(__file__).resolve().parents[1] / "views" / "catalog"
+from build import INTERPRETER, SERVICES
+
+ROOT = Path(__file__).resolve().parents[1]
+CATALOG = ROOT / "views" / "catalog"
+DRIVERS = ROOT / "drivers"
 
 # The sharing cell writes these.
 ONE_JSON = "<!-- evolos:view:1 -->"
 IN_PARTS = "<!-- evolos:view:2 -->"
+DRIVER = "<!-- evolos:driver:1 -->"
 HEAD = "\n\nBuilt with EvolOS and shared by the person who signed in.\n\n"
 CONSENT = (
     "I may pass this on and share it under the GPL 3 or later, as the "
     "[Developer Certificate of Origin](https://developercertificate.org) says."
 )
-BLOCK = re.compile(r"(`{3,})(json|js)\n(.*?)\n\1\n\n", re.DOTALL)
+BLOCK = re.compile(r"(`{3,})(json|js|toml|md)\n(.*?)\n\1\n\n", re.DOTALL)
 SECTION = re.compile(r"## (?:(View)|Element `([A-Za-z0-9_-]{1,40})`|(Processes)|(Abilities))\n\n")
 ABILITY = re.compile(r"- `([A-Za-z0-9_-]{1,40})`\n")
 
@@ -43,6 +51,31 @@ LONGEST_NAME = 32
 # Windows takes the last four for devices.
 FORBIDDEN_NAMES = ("", "none", "open", "con", "prn", "aux", "nul")
 DEVICE = re.compile("con|prn|aux|nul|com[0-9]|lpt[0-9]", re.IGNORECASE)
+
+# As sdk/driver-files writes them. A driver cannot ask for anything else.
+DRIVER_FILES = ("driver.toml", "program.js", "SOURCES.md", "REPORT.md")
+MANIFEST = re.compile(
+    r'name = "([a-z][a-z0-9-]{0,31})"\n'
+    r'memory_mib = 16\nrights = \["device"\]\nprovides = \[\]\n\n'
+    r'\[\[match\]\]\nbus = "usb"\nvendor = "([0-9a-f]{4})"\ndevice = "([0-9a-f]{4})"\n'
+    r'status = "(tested|untested)"'
+)
+SOURCES = re.compile(
+    r"# Sources\n\nA model wrote the program in the workshop of EvolOS from these documents:\n\n"
+    r"(?:- \S[^\n]*\n)+\n## How the device works\n\n\s*\S.*",
+    re.DOTALL,
+)
+REPORT = re.compile(
+    r"# Report\n\n- \*\*Device:\*\* `[^`\n]{1,64}`\n- \*\*Id:\*\* `([0-9a-f]{4}):([0-9a-f]{4})`\n"
+    r"- \*\*EvolOS:\*\* [0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\n- \*\*Result:\*\* (.+)"
+)
+RESULTS = {
+    "tested": "A person used this driver with this device and confirmed that it works.",
+    "untested": "Nobody has confirmed yet that it works.",
+}
+# In bytes.
+LONGEST_PROGRAM = 64 << 10
+LONGEST_SOURCES = 32 << 10
 
 LINE = 120
 
@@ -227,25 +260,85 @@ def contribution(body: str) -> tuple[str, str, dict[str, bytes] | bytes]:
     return "views", view["title"], entry_for(view)
 
 
+def driver_in(text: str) -> tuple[str, dict[str, str]]:
+    """The name of a driver, and its files."""
+    files = {}
+    at = 0
+    for path in DRIVER_FILES:
+        section = f"## `{path}`\n\n"
+        if not text.startswith(section, at):
+            raise Refused(f"{path} is not where it belongs")
+        files[path], at = block(text, at + len(section), path.rsplit(".")[-1])
+        check_letters(files[path])
+    if at != len(text):
+        raise Refused("there is something after the driver")
+    manifest = MANIFEST.fullmatch(files["driver.toml"])
+    if not manifest:
+        raise Refused("driver.toml says something else than EvolOS writes")
+    name, vendor, product, status = manifest.groups()
+    if not SOURCES.fullmatch(files["SOURCES.md"]):
+        raise Refused("the driver has no sources")
+    report = REPORT.fullmatch(files["REPORT.md"])
+    if not report or report.groups() != (vendor, product, RESULTS[status]):
+        raise Refused("the report is not about this driver")
+    if not files["program.js"].strip():
+        raise Refused("there is no program")
+    for path, longest in (("program.js", LONGEST_PROGRAM), ("SOURCES.md", LONGEST_SOURCES)):
+        if len(files[path].encode()) > longest:
+            raise Refused(f"{path} is too long")
+    return name, files
+
+
+def taken_by_drivers() -> set[str]:
+    files = list(DRIVERS.glob("*/*/driver.toml"))
+    names = {tomllib.loads(file.read_text(encoding="utf-8"))["name"] for file in files}
+    return names | {file.parent.name for file in files} | {*SERVICES, INTERPRETER}
+
+
+def driver_name(name: str, number: int, taken: set[str]) -> str:
+    name = name.rstrip("-")
+    if name not in taken and not DEVICE.fullmatch(name):
+        return name
+    ending = str(number)
+    while True:
+        longer = f"{name[: LONGEST_NAME - 1 - len(ending)].rstrip('-')}-{ending}"
+        if longer not in taken:
+            return longer
+        ending += "x"
+
+
+def driver_files(body: str, number: int) -> dict[str, bytes]:
+    wanted, files = driver_in(between(body, DRIVER))
+    name = driver_name(wanted, number, taken_by_drivers())
+    files["driver.toml"] = files["driver.toml"].replace(f'"{wanted}"', f'"{name}"', 1)
+    return {f"usb/{name}/{path}": f"{text}\n".encode() for path, text in files.items()}
+
+
+def catalog_files(body: str, number: int) -> dict[str, bytes]:
+    kind, title, content = contribution(body)
+    taken = {file.stem for file in (CATALOG / kind).glob("*")}
+    name = name_for(title, number, taken)
+    if isinstance(content, bytes):
+        return {f"{kind}/{name}.json": content}
+    return {f"{kind}/{name}/{path}": data for path, data in content.items()}
+
+
 def main() -> None:
     target = Path(sys.argv[1])
     event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8"))
     issue = event["issue"]
+    body = issue["body"] or ""
+    make = driver_files if body.startswith(DRIVER) else catalog_files
     try:
-        kind, title, content = contribution(issue["body"] or "")
+        files = make(body, issue["number"])
     except (Refused, UnicodeEncodeError) as problem:
         print(f"Refused: {problem}")
         return
-    taken = {file.stem for file in (CATALOG / kind).glob("*")}
-    name = name_for(title, issue["number"], taken)
-    if isinstance(content, bytes):
-        content = {f"{name}.json": content}
-        name = ""
-    for path, data in content.items():
-        file = target / kind / name / path
+    for path, data in files.items():
+        file = target / path
         file.parent.mkdir(parents=True, exist_ok=True)
         file.write_bytes(data)
-    print(f"Wrote {len(content)} files into {kind}")
+    print(f"Wrote {len(files)} files")
 
 
 if __name__ == "__main__":

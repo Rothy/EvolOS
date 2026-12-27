@@ -12,14 +12,19 @@ concurrency: shared-${{ github.event.issue.number }}
 
 jobs:
   check:
-    if: github.repository == 'Rothy/EvolOS' && startsWith(github.event.issue.body, '<!-- evolos:view:')
+    if: >-
+      github.repository == 'Rothy/EvolOS' &&
+      (startsWith(github.event.issue.body, '<!-- evolos:view:') ||
+      startsWith(github.event.issue.body, '<!-- evolos:driver:'))
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     permissions:
       contents: read
     outputs:
       commit: ${{ steps.source.outputs.commit }}
-      result: ${{ steps.view.outputs.result }}
+      result: ${{ steps.parts.outputs.result }}
+    env:
+      KIND: ${{ startsWith(github.event.issue.body, '<!-- evolos:driver:') && 'driver' || 'view' }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -28,19 +33,26 @@ jobs:
       - id: source
         run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - run: rustup toolchain install
-      - run: cargo build --locked --package evolos-catalog --example look --target x86_64-unknown-linux-gnu
-      - name: Take the parts out, try them and draw the view
-        id: view
+      - if: env.KIND == 'view'
+        run: cargo build --locked --package evolos-catalog --example look --target x86_64-unknown-linux-gnu
+      - if: env.KIND == 'driver'
+        run: cargo build --locked --package evolos-driver --example check --target x86_64-unknown-linux-gnu
+      # A driver is only read here. It never runs.
+      - name: Take the parts out and check them
+        id: parts
         run: |
           mkdir shared pictures
+          examples=target/x86_64-unknown-linux-gnu/debug/examples
           python3 tools/shared.py shared
           shopt -s nullglob
           entries=(shared/*/*)
           status=0
           if [ ${#entries[@]} -eq 0 ]; then
             status=2
+          elif [ "$KIND" = driver ]; then
+            "$examples/check" "${entries[@]}" || status=$?
           else
-            target/x86_64-unknown-linux-gnu/debug/examples/look pictures "${entries[@]}" || status=$?
+            "$examples/look" pictures "${entries[@]}" || status=$?
           fi
           case $status in
             0) echo "result=fine" >> "$GITHUB_OUTPUT" ;;
@@ -48,7 +60,7 @@ jobs:
             *) exit 1 ;;
           esac
       - uses: actions/upload-artifact@v7
-        if: steps.view.outputs.result == 'fine'
+        if: steps.parts.outputs.result == 'fine'
         with:
           name: shared
           path: shared
@@ -66,6 +78,8 @@ jobs:
       pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
+      KIND: ${{ startsWith(github.event.issue.body, '<!-- evolos:driver:') && 'driver' || 'view' }}
+      TARGET: ${{ startsWith(github.event.issue.body, '<!-- evolos:driver:') && 'drivers' || 'views/catalog' }}
       NUMBER: ${{ github.event.issue.number }}
       LOGIN: ${{ github.event.issue.user.login }}
       EMAIL: ${{ github.event.issue.user.id }}+${{ github.event.issue.user.login }}@users.noreply.github.com
@@ -88,17 +102,32 @@ jobs:
             exit 0
           fi
           entry=$(cd shared && echo */*)
-          mkdir -p "views/catalog/${entry%/*}"
-          cp -r "shared/$entry" "views/catalog/$entry"
-          git add "views/catalog/$entry"
-          printf '%s\n' "Add ${entry%.json} to the catalog" "" "Shared from EvolOS in issue $NUMBER." "" "Signed-off-by: $LOGIN <$EMAIL>" |
+          mkdir -p "$TARGET/${entry%/*}"
+          cp -r "shared/$entry" "$TARGET/$entry"
+          git add "$TARGET/$entry"
+          printf '%s\n' "Add ${entry%.json} to $TARGET" "" "Shared from EvolOS in issue $NUMBER." "" "Signed-off-by: $LOGIN <$EMAIL>" |
             git commit --quiet --author="$LOGIN <$EMAIL>" --file=-
           git push --quiet "$remote" "HEAD:refs/heads/shared/$NUMBER"
       - name: Open the pull request
         run: |
           there=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:shared/$NUMBER" --jq length)
           if [ "$there" != 0 ]; then exit 0; fi
-          cat > body.md << END
+          if [ "$KIND" = driver ]; then cat > body.md << END
+          @$LOGIN built this driver with EvolOS and shared it. Closes #$NUMBER.
+
+          EvolOS can read it, and it can only use the one device in \`driver.toml\`. This workflow did not run it. Before it goes to everybody, a maintainer checks:
+
+          - [ ] \`REPORT.md\` says that it works with a real device, or the pull request stays open until somebody tried it.
+          - [ ] The numbers in \`program.js\` are in the documents that \`SOURCES.md\` names. The important ones are in a second source too.
+          - [ ] No source is code of Linux or a document that nobody may use. A file of the person has its title and its author.
+          - [ ] It writes nothing to the device that stays there, above all no firmware.
+          - [ ] It contains no names or data of real people.
+          - [ ] EvolOS has no driver for this device yet.
+          - [ ] The checks have passed. They start with **Approve workflows to run**.
+
+          [The rules for drivers](https://github.com/$GITHUB_REPOSITORY/blob/main/drivers/README.md) say more. Merge it without squashing, so @$LOGIN stays the author.
+          END
+          else cat > body.md << END
           @$LOGIN built this with EvolOS and shared it. Closes #$NUMBER.
 
           EvolOS can use it. Before it goes to everybody, a maintainer checks:
@@ -112,6 +141,7 @@ jobs:
 
           [What makes a good entry](https://github.com/$GITHUB_REPOSITORY/blob/main/views/catalog/README.md) says more. Merge it without squashing, so @$LOGIN stays the author.
           END
+          fi
           gh api "repos/$GITHUB_REPOSITORY/pulls" --silent \
             -f title="Shared: $(cd shared && echo */* | sed 's/[.]json$//')" \
             -f head="shared/$NUMBER" -f base=main -F body=@body.md
@@ -129,4 +159,4 @@ jobs:
           NUMBER: ${{ github.event.issue.number }}
         run: |
           gh issue close "$NUMBER" --repo "$GITHUB_REPOSITORY" --reason "not planned" \
-            --comment "Thank you for sharing. This version of EvolOS cannot use it, so it does not go into the catalog. If you think that is a mistake, just answer here."
+            --comment "Thank you for sharing. This version of EvolOS cannot use it, so it does not become part of EvolOS. If you think that is a mistake, just answer here."

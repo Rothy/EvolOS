@@ -323,8 +323,8 @@ pub struct Controller {
     memory: Shared,
     /// What a disk sends or gets. Only one of them works at a time.
     disk_data: Shared,
-    /// The rings and the data of the device that is on loan.
-    lending: Shared,
+    /// Memory of loans that are over, for the next ones.
+    lending: Vec<Shared>,
     commands: Ring,
     events: Events,
     /// The command that was waited for, with its result and slot.
@@ -396,7 +396,6 @@ impl Controller {
         let list_pages = (scratchpads * 8).div_ceil(PAGE);
         let memory = Shared::new(dma, list + list_pages + scratchpads).map_err(|_| "no memory")?;
         let disk_data = Shared::new(dma, 2 * DISK_DATA / PAGE).map_err(|_| "no memory")?;
-        let lending = Shared::new(dma, lend::PAGES).map_err(|_| "no memory")?;
         // 6.4.1: The data of one entry must not cross a border of 64 KB.
         let border = disk_data.bus().next_multiple_of(DISK_DATA as u64);
         let disk_data = disk_data.at((border - disk_data.bus()) as usize);
@@ -428,7 +427,7 @@ impl Controller {
             fast_ports,
             memory,
             disk_data,
-            lending,
+            lending: Vec::new(),
             commands,
             events,
             pending: None,
@@ -2130,7 +2129,9 @@ impl Controller {
         self.broken.retain(|&(other, _)| other != slot);
         self.failed.retain(|&other| other != slot);
         self.changed_hubs.remove(&slot);
+        let mut memory = None;
         if let Some(mut device) = self.devices.remove(&slot) {
+            memory = device.loan.as_ref().map(|loan| loan.memory);
             // Then the device is still there, only its driver ends.
             if device.loan.is_none() {
                 driver.detach(&self.path(device.place.port));
@@ -2156,8 +2157,10 @@ impl Controller {
                 log!("{:?}: gone", device.place.port);
             }
         }
-        if let Err(fault) = self.command(driver, kind::DISABLE_SLOT, slot, 0, 0) {
-            log!("slot {slot} stays in use: {fault:?}");
+        match self.command(driver, kind::DISABLE_SLOT, slot, 0, 0) {
+            // Before that, the controller could still write to it.
+            Ok(_) => self.lending.extend(memory),
+            Err(fault) => log!("slot {slot} stays in use: {fault:?}"),
         }
     }
 

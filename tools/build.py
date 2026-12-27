@@ -16,6 +16,8 @@ SERVICES = ("manager", "display", "chat", "model", "picker", "network", "fetcher
 DRIVERS = tuple(
     tomllib.loads(file.read_text(encoding="utf-8"))["name"]
     for file in sorted((ROOT / "drivers").glob("*/*/driver.toml"))
+    # A driver that somebody shared is only a program and not a cell of its own.
+    if file.with_name("Cargo.toml").exists()
 )
 CELLS = SERVICES + DRIVERS
 # Runs drivers that are programs. It is the image of many cells and not a cell itself.

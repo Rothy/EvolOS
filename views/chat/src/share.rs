@@ -356,6 +356,7 @@ fn sentence(problem: SharingProblem) -> String {
         SharingProblem::Refused(status) => return format!("GitHub refused it with {status}"),
         SharingProblem::Unconfirmed => "GitHub did not confirm it",
         SharingProblem::TooLong => "it is longer than GitHub takes",
+        SharingProblem::Driver => "EvolOS cannot send this driver",
     }
     .into()
 }

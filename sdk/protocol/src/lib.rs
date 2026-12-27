@@ -69,8 +69,8 @@ pub use models::{
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
-    MAX_ISSUE, MAX_POST, MAX_SHARING, PostEvent, PostPlace, PostRequest, SIGN_IN_ADDRESS,
-    SharingEvent, SharingProblem, SharingRequest, SignIn,
+    DriverPart, MAX_ISSUE, MAX_POST, MAX_SHARING, PostEvent, PostPlace, PostRequest,
+    SIGN_IN_ADDRESS, SharingEvent, SharingProblem, SharingRequest, SignIn, TriedDevice,
 };
 pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use time::{
@@ -278,6 +278,8 @@ pub enum FromManager {
     Lend {
         place: Vec<u8>,
     },
+    /// Comes after the last [`FromManager::Unused`] of a report.
+    AllUnused,
 }
 
 /// How to find the files that EvolOS may write.
@@ -347,7 +349,19 @@ pub enum ToManager {
     },
     /// Ends the driver on trial.
     EndDriver,
+    /// Like [`ToManager::TryDriver`], for a driver that a person keeps. The number
+    /// chooses one of [`DRIVER_CELLS`].
+    RunDriver {
+        number: u8,
+        place: Vec<u8>,
+    },
+    StopDriver {
+        number: u8,
+    },
 }
+
+/// The cells for the drivers that a person keeps.
+pub const DRIVER_CELLS: [&str; 4] = ["driver 1", "driver 2", "driver 3", "driver 4"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screen {
@@ -838,6 +852,12 @@ mod tests {
             last: true,
         };
         assert!(link::encode(&view).len() <= MAX_MESSAGE);
+        let driver = SharingRequest::Driver {
+            id: u32::MAX,
+            part: DriverPart::Description("x".repeat(MAX_TEXT)),
+            last: true,
+        };
+        assert!(link::encode(&driver).len() <= MAX_MESSAGE);
         let get = FetchRequest::Get {
             id: u32::MAX,
             address: "x".repeat(MAX_TEXT),

@@ -488,15 +488,15 @@ mod tests {
         );
     }
 
-    /// The USB connection inside an ESP32-C3.
+    /// The USB connection inside an ESP32-C3, read from a board.
     const INSIDE: &[u8] = &[
-        9, 2, 98, 0, 3, 1, 0, 0xC0, 50, //
+        9, 2, 98, 0, 3, 1, 0, 0xC0, 250, //
         8, 11, 0, 2, 2, 2, 0, 0, // two interfaces belong together
         9, 4, 0, 0, 1, 2, 2, 0, 0, //
         5, 0x24, 0, 0x10, 1, //
         4, 0x24, 2, 2, //
         5, 0x24, 6, 0, 1, //
-        5, 0x24, 1, 0, 1, //
+        5, 0x24, 1, 3, 1, //
         7, 5, 0x82, 3, 64, 0, 1, //
         9, 4, 1, 0, 2, 10, 2, 0, 0, //
         7, 5, 0x01, 2, 64, 0, 1, //
@@ -505,6 +505,28 @@ mod tests {
         7, 5, 0x02, 2, 64, 0, 1, //
         7, 5, 0x83, 2, 64, 0, 1,
     ];
+
+    /// A CP210x, read from a board with an ESP32.
+    const BRIDGE: &[u8] = &[
+        9, 2, 32, 0, 1, 1, 0, 0x80, 50, //
+        9, 4, 0, 0, 2, 0xFF, 0, 0, 2, //
+        7, 5, 0x81, 2, 64, 0, 0, //
+        7, 5, 0x02, 2, 64, 0, 0,
+    ];
+
+    #[test]
+    fn a_bridge_on_a_board_is_found() {
+        let configuration = Configuration::read(BRIDGE).unwrap();
+        let [bridge] = configuration.interfaces[..] else {
+            panic!("{:?}", configuration.interfaces);
+        };
+        let Class::Serial { output, control } = bridge.class else {
+            panic!("{bridge:?}");
+        };
+        assert_eq!((configuration.value, bridge.number, control), (1, 0, None));
+        assert_eq!((bridge.input.number, output.number), (1, 2));
+        assert_eq!((bridge.input.max_packet, output.max_packet), (64, 64));
+    }
 
     #[test]
     fn serial_ports_are_found() {

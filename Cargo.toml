@@ -3,7 +3,11 @@ resolver = "3"
 members = [
     "abilities/time/*",
     "boot",
-    "drivers/*/*",
+    "drivers/disk/*",
+    "drivers/input/*",
+    "drivers/net/*",
+    # A driver that somebody shared is only a program and has no crate.
+    "drivers/usb/xhci",
     "elements",
     "embedded/*",
     "kernel",

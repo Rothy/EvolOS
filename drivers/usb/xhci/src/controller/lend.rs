@@ -1,7 +1,7 @@
-//! Lends one device to a driver on trial, which is a cell of its own.
+//! Lends devices to drivers that are programs, each in a cell of its own.
 
 use alloc::vec::Vec;
-use evolos_cell::{DeviceMemory, Shared, log};
+use evolos_cell::{DeviceMemory, Handle, Shared, log};
 use evolos_protocol::{MAX_ENDPOINTS, MAX_TRANSFER, ROUND, UsbEvent, UsbKind, UsbProblem};
 use evolos_usb::{
     descriptor::{Class, Open},
@@ -25,6 +25,8 @@ const _: () = assert!(MAX_ENDPOINTS * RING <= PAGE && MAX_TRANSFER <= PAGE);
 
 pub struct Loan {
     connection: u32,
+    /// The rings and the data.
+    pub memory: Shared,
     desk: Desk,
     pipes: Vec<Lent>,
 }
@@ -73,15 +75,21 @@ impl Loan {
 impl Controller {
     /// Gives the device at this place to the connection that waits for it.
     /// Returns `false` if there is no such device without a use here.
-    pub fn lend_device(&mut self, driver: &mut Links, place: &[u8]) -> bool {
+    pub fn lend_device(
+        &mut self,
+        driver: &mut Links,
+        dma: &Handle,
+        connection: u32,
+        place: &[u8],
+    ) -> bool {
         let mut ports = self.ignored.iter().copied();
         let Some(port) = ports.find(|&port| self.path(port) == place) else {
             return false;
         };
         for _ in 0..TRIES {
-            match self.try_to_lend(driver, port) {
+            match self.try_to_lend(driver, dma, connection, port) {
                 Ok(()) => {
-                    log!("{port:?}: on loan to a driver on trial");
+                    log!("{port:?}: on loan to a driver");
                     return true;
                 }
                 Err(fault) => log!("{port:?}: not on loan: {fault:?}"),
@@ -90,10 +98,27 @@ impl Controller {
         false
     }
 
-    fn try_to_lend(&mut self, driver: &mut Links, port: Port) -> Result<(), Fault> {
-        let slot = self.open_slot(driver, port)?;
+    fn try_to_lend(
+        &mut self,
+        driver: &mut Links,
+        dma: &Handle,
+        connection: u32,
+        port: Port,
+    ) -> Result<(), Fault> {
+        let memory = match self.lending.pop() {
+            Some(memory) => memory,
+            None => Shared::new(dma, PAGES).map_err(|_| Fault::NoRoom)?,
+        };
+        let slot = match self.open_slot(driver, port) {
+            Ok(slot) => slot,
+            Err(fault) => {
+                self.lending.push(memory);
+                return Err(fault);
+            }
+        };
         let loan = Loan {
-            connection: driver.trial_connection(),
+            connection,
+            memory,
             desk: Desk::new(Vec::new(), Vec::new()),
             pipes: Vec::new(),
         };
@@ -118,14 +143,15 @@ impl Controller {
         if !is_known || interfaces.any(|it| it.class == Class::Hub) {
             return Err(Fault::Nonsense);
         }
-        self.lending.clear(PAGE);
+        let memory = self.loan(slot).ok_or(Fault::Nonsense)?.memory;
+        memory.clear(PAGE);
         let ways: Vec<Way> = (0..)
             .zip(&configuration.endpoints)
             .map(|(number, open)| Way {
                 address: open.about().address,
                 is_interrupt: open.kind == UsbKind::Interrupt,
                 endpoint: open.endpoint,
-                ring: self.lending.at(number * RING),
+                ring: memory.at(number * RING),
             })
             .collect();
         self.configure(driver, slot, &ways)?;
@@ -139,50 +165,56 @@ impl Controller {
                     address: way.address,
                     ring: Ring::new(way.ring),
                 },
-                data: self.lending.page(page),
+                data: memory.page(page),
                 length: 0,
                 fault: None,
             })
             .collect();
-        let device = self.devices.get_mut(&slot).ok_or(Fault::Nonsense)?;
-        let loan = device.loan.as_mut().ok_or(Fault::Nonsense)?;
+        let loan = self.loan(slot).ok_or(Fault::Nonsense)?;
         loan.pipes = pipes;
         loan.desk = Desk::new(endpoints.clone(), configuration.firmware);
         driver.tell_driver(loan.connection, &UsbEvent::Device { endpoints });
         Ok(())
     }
 
-    pub fn has_loan(&self) -> bool {
-        self.lent_slot().is_some()
+    /// The connections of the drivers that have a device here.
+    pub fn loans(&self) -> impl Iterator<Item = u32> {
+        let loans = self.devices.values().filter_map(|it| it.loan.as_ref());
+        loans.map(|loan| loan.connection)
     }
 
-    fn lent_slot(&self) -> Option<u8> {
-        let mut devices = self.devices.iter();
-        devices.find_map(|(&slot, device)| device.loan.is_some().then_some(slot))
+    fn lent_slots(&self) -> Vec<u8> {
+        let lent = self.devices.iter().filter(|(_, it)| it.loan.is_some());
+        lent.map(|(&slot, _)| slot).collect()
     }
 
-    /// Takes the device back, whatever its driver is doing.
-    pub fn end_loan(&mut self, driver: &mut Links) {
-        if let Some(slot) = self.lent_slot() {
-            self.remove(driver, slot);
+    /// Takes the device at this place back, whatever its driver is doing.
+    pub fn end_loan(&mut self, driver: &mut Links, place: &[u8]) {
+        for slot in self.lent_slots() {
+            if self.path(self.devices[&slot].place.port) == place {
+                self.remove(driver, slot);
+            }
         }
     }
 
-    /// Does what the driver on trial asked for.
-    pub fn serve_loan(&mut self, driver: &mut Links) {
-        let Some(slot) = self.lent_slot() else {
-            return;
-        };
+    /// Does what the drivers asked for.
+    pub fn serve_loans(&mut self, driver: &mut Links) {
+        for slot in self.lent_slots() {
+            self.serve_loan(driver, slot);
+        }
+    }
+
+    fn serve_loan(&mut self, driver: &mut Links, slot: u8) {
         self.mend_loan(driver, slot);
         for _ in 0..ROUND {
             let Some(connection) = self.loan(slot).map(|loan| loan.connection) else {
                 return;
             };
-            if !driver.is_on_trial(connection) {
-                log!("the driver on trial is gone");
-                return self.end_loan(driver);
+            if !driver.has_driver(connection) {
+                log!("the driver of a device on loan is gone");
+                return self.remove(driver, slot);
             }
-            let Some(request) = driver.next_for_device() else {
+            let Some(request) = driver.next_for_device(connection) else {
                 return;
             };
             let endpoint = request.endpoint();
@@ -213,7 +245,7 @@ impl Controller {
         for (endpoint, code) in faults {
             if self.clear_halt(driver, slot, endpoint).is_err() {
                 log!("a device on loan does not recover");
-                return self.end_loan(driver);
+                return self.remove(driver, slot);
             }
             let Some(loan) = self.loan(slot) else {
                 return;

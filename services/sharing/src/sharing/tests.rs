@@ -1,5 +1,6 @@
 use super::*;
 use alloc::{string::ToString, vec};
+use evolos_protocol::TriedDevice;
 use serde_json::{Value, json};
 
 const CLIENT: &str = "Iv23 test";
@@ -8,6 +9,21 @@ const OFFLINE: SharingProblem = SharingProblem::Connection(FetchProblem::Offline
 
 fn seconds(count: u64) -> Duration {
     Duration::from_secs(count)
+}
+
+pub fn driver() -> SharedDriver {
+    SharedDriver {
+        device: TriedDevice {
+            vendor: 0x04b8,
+            product: 0x0202,
+            name: "Receipt Printer".into(),
+            works: true,
+        },
+        documents: "sys/dev/usb/a.c".into(),
+        description: "Byte 0 says whether there is paper.".into(),
+        guesses: "0x20".into(),
+        program: include_str!("../../../workshop/src/example.js").into(),
+    }
 }
 
 /// The chat and the fetcher around it.
@@ -75,6 +91,12 @@ impl World {
                 text: (*part).into(),
                 last: index + 1 == parts.len(),
             }));
+        }
+    }
+
+    fn share_driver(&mut self, id: u32, driver: &SharedDriver) {
+        for request in driver.requests(id) {
+            self.input(Input::Chat(request));
         }
     }
 
@@ -291,6 +313,53 @@ fn the_title_is_one_short_line() {
 }
 
 const MOST_TITLE_BYTES: usize = 200;
+
+#[test]
+fn a_driver_goes_the_same_way() {
+    let mut world = World::new();
+    world.sign_in();
+    world.share_driver(2, &driver());
+    world.share(3, VIEW);
+    let (place, key, text) = world.post();
+    assert_eq!((place, &*key), (PostPlace::Issues, "ghu_1"));
+    let issue_of_driver = Contribution::of_driver(&driver()).ok().unwrap().issue();
+    assert_eq!(text.as_bytes(), issue_of_driver);
+    world.answer(201, issue(20));
+    world.answer(201, issue(30));
+    assert_eq!(world.told(), [shared(2, 20), shared(3, 30)]);
+}
+
+#[test]
+fn half_a_driver_is_not_sent() {
+    let mut world = World::new();
+    world.sign_in();
+    let mut without_sources = driver();
+    without_sources.documents.clear();
+    world.share_driver(1, &without_sources);
+    assert_eq!(world.told(), [failed(1, SharingProblem::Driver)]);
+
+    let mut long = driver();
+    long.program = "x".repeat(200 << 10);
+    world.share_driver(2, &long);
+    assert_eq!(world.told(), [failed(2, SharingProblem::TooLong)]);
+
+    let text = String::from("function start() {}");
+    let part = DriverPart::Program(text.clone());
+    let driver_part = |id, last| {
+        let part = part.clone();
+        Input::Chat(SharingRequest::Driver { id, part, last })
+    };
+    world.input(driver_part(3, false));
+    world.input(driver_part(4, true));
+    let problem = SharingProblem::Driver;
+    assert_eq!(world.told(), [failed(3, problem), failed(4, problem)]);
+    world.input(driver_part(5, false));
+    let id = 5;
+    let last = true;
+    world.input(Input::Chat(SharingRequest::View { id, text, last }));
+    assert_eq!(world.told(), [failed(5, problem)]);
+    assert_eq!(world.posts, []);
+}
 
 #[test]
 fn only_a_few_views_wait() {
@@ -640,6 +709,10 @@ fn any_message_in_any_order_is_survived() {
                 last: !pick.is_multiple_of(5),
             }),
             6 if pick.is_multiple_of(5) => Input::Chat(SharingRequest::Stop),
+            6 => {
+                let mut parts = driver().requests(id);
+                Input::Chat(parts.swap_remove(pick / 98 % parts.len()))
+            }
             7 | 8 => Input::Fetcher(PostEvent::Answer {
                 id,
                 status: [0, 200, 201, 401, u16::MAX][pick % 5],

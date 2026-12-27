@@ -1471,10 +1471,14 @@ def play(name: str, scene: Callable, guest: Guest, folder: Path, *more: object) 
         guest.stop()
 
 
-def run() -> None:
+def run(*parts: str) -> None:
+    """Plays all scenes, or those with one of these parts in their name."""
+    scenes = [scene for scene in SCENES if not parts or any(part in scene[0] for part in parts)]
+    if not scenes:
+        sys.exit("No scene has such a name.")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         folder = Path(tmp)
-        for name, scene, chain, devices in SCENES:
+        for name, scene, chain, devices in scenes:
             model = None
             if chain:
                 model = folder / "chain.gguf"
@@ -1519,4 +1523,4 @@ def run() -> None:
 
 
 if __name__ == "__main__":
-    run()
+    run(*sys.argv[1:])

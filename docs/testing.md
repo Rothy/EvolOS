@@ -4,7 +4,8 @@ You do not need a second PC. EvolOS boots in QEMU, a virtual machine, from a vir
 
 | Level | When | How |
 |---|---|---|
-| All checks | After every change | `python tools/check.py` |
+| Affected tests | After every change | See [below](#which-tests-to-run) |
+| All checks | At milestones, and before a pull request | `python tools/check.py` |
 | Virtual machine by hand | When the screen or the input changes | `python tools/run.py` |
 | Real PC | After larger steps, and for firmware, USB or graphics changes | [USB stick guide](usb-stick.md) |
 
@@ -18,12 +19,30 @@ You do not need a second PC. EvolOS boots in QEMU, a virtual machine, from a vir
 
 The tools find QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other location, set the environment variable `QEMU` to the full path of `qemu-system-x86_64`.
 
+## Which tests to run
+
+All checks take about half an hour. So after a change, only run what it affects:
+
+- **The format:** `cargo fmt --all --check`
+- **Lints and tests** of the changed packages and of those that use them, on your PC. For the chat on Windows, for example:
+
+  ```text
+  cargo clippy --release -p evolos-chat --target x86_64-unknown-linux-musl -- -D warnings
+  cargo test --lib -p evolos-chat --target x86_64-pc-windows-gnu
+  ```
+
+- **The scenes in QEMU** that use what you changed, by a part of their name: `python tests/qemu/boot_test.py "builds a driver"`
+
+A milestone is a new version for the stick, a finished large package, or a change to the kernel, the boot loader or the protocol between the cells. All checks have to pass then. Each night, GitHub runs them for `main`, so a mistake in an unexpected place shows the next morning. It comes before new work.
+
+The real model takes an hour more. Test it with `python tools/check.py --model` if the model, its instructions or the list of actions change.
+
 ## What the checks do
 
-`tools/check.py` runs these steps and stops at the first error. GitHub runs the same script for every pull request, and each night for `main` if it has new commits. A maintainer can also start it by hand under *Actions*. A push alone starts nothing there, so run the script yourself first.
+`tools/check.py` runs these steps and stops at the first error. GitHub runs the same script for every pull request, and each night for `main` if it has new commits. A maintainer can also start it by hand under *Actions*. A push alone starts nothing there.
 
 1. **Format and lints** for the kernel, the cells and the firmware for microcontrollers.
-2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, NVMe commands, partitions, the network, the time, saving, keyboard layouts, text layout, the conversation, what a [microcontroller](../embedded/README.md) does and more. With `models/MODEL.GGU` in place, the real model has to answer too. The [cell for web pages](../views/page/README.md) has packages of its own and is checked apart from the rest. Its first build takes about ten minutes, and it is only built again when something in it changes. `blitz_test.py` checks that an update finds the right commit of its engine.
+2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, NVMe commands, partitions, the network, the time, saving, keyboard layouts, text layout, the conversation, what a [microcontroller](../embedded/README.md) does and more. With `--model`, the real model in `models/MODEL.GGU` has to answer too. The [cell for web pages](../views/page/README.md) has packages of its own and is checked apart from the rest. Its first build takes about ten minutes, and it is only built again when something in it changes. `blitz_test.py` checks that an update finds the right commit of its engine.
 3. **Sharing test:** `shared_test.py` gives [`shared.py`](../tools/shared.py) views as EvolOS shares them, and as strangers might write them. Only what has the right form may become an entry of the catalog, and EvolOS has to draw it. It does the same with drivers, which are only read and never run.
 4. **Stick test:** `files_test.py` checks what `run.py --keep` keeps, lets `storage` write models into a picture of a stick, cuts the power 40 times and checks with a reader of its own that no other file changed and no room is lost.
 5. **Isolation test** in QEMU: `probe_test.py` starts a cell that tries to break out in many ways, with one and with four cores. Only this cell may be harmed.

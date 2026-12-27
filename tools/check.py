@@ -1,5 +1,6 @@
-"""Runs every check a change has to pass. GitHub runs the same ones."""
+"""Runs all checks, as GitHub does. With --model, the real model has to answer too."""
 
+import argparse
 import subprocess
 import sys
 from pathlib import Path
@@ -29,6 +30,11 @@ def clippy(target: str, *arguments: str) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", action="store_true", help="also test the real model, which takes about an hour")
+    with_model = parser.parse_args().model
+    if with_model and not MODEL.exists():
+        sys.exit("There is no models/MODEL.GGU. Get one with: python tools/model.py")
     host = host_target()
     cargo("fmt", "--all", "--check")
     clippy(KERNEL_TARGET, "--release", *packages(("boot",)))
@@ -43,11 +49,9 @@ def main() -> None:
     cargo("test", "--locked", "--target", host, "--lib", "--test", "*", *packages(HOST))
     vendored = [part for name in VENDORED for part in ("--package", name)]
     cargo("test", "--locked", "--target", host, *vendored)
-    if MODEL.exists():
+    if with_model:
         # Each of these tests loads the whole model.
         cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored", "--test-threads=1")
-    else:
-        print("Without models/MODEL.GGU the real model is not tested.", flush=True)
     blitz.check()
     for script in SCRIPTS:
         subprocess.run([sys.executable, str(ROOT / "tests" / script)], check=True)

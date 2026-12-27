@@ -267,6 +267,8 @@ pub enum FromManager {
     Lend {
         place: Vec<u8>,
     },
+    /// Comes after the last [`FromManager::Unused`] of a report.
+    AllUnused,
 }
 
 /// How to find the files that EvolOS may write.
@@ -336,7 +338,19 @@ pub enum ToManager {
     },
     /// Ends the driver on trial.
     EndDriver,
+    /// Like [`ToManager::TryDriver`], for a driver that a person keeps. The number
+    /// chooses one of [`DRIVER_CELLS`].
+    RunDriver {
+        number: u8,
+        place: Vec<u8>,
+    },
+    StopDriver {
+        number: u8,
+    },
 }
+
+/// The cells for the drivers that a person keeps.
+pub const DRIVER_CELLS: [&str; 4] = ["driver 1", "driver 2", "driver 3", "driver 4"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screen {

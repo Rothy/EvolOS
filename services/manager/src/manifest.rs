@@ -3,7 +3,7 @@
 
 use crate::pci::Device;
 use evolos_cell::api::{MAX_WAIT, Priority};
-use evolos_protocol::Service;
+use evolos_protocol::{DRIVER_CELLS, Service};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grant {
@@ -300,19 +300,35 @@ const SERVICES: &[Manifest] = &[
         grants: &[],
         essential: false,
     },
-    // Runs in the interpreter, so there is no such file.
     Manifest {
         name: "trial",
-        file: "TRIAL.ELF",
+        file: INTERPRETER,
         priority: Priority::Driver,
         memory_limit: PROGRAM_MEMORY,
         grants: &[Grant::Loan],
         essential: false,
     },
+    kept_driver(0),
+    kept_driver(1),
+    kept_driver(2),
+    kept_driver(3),
 ];
 
+const fn kept_driver(number: usize) -> Manifest {
+    Manifest {
+        name: DRIVER_CELLS[number],
+        file: INTERPRETER,
+        priority: Priority::Driver,
+        memory_limit: PROGRAM_MEMORY,
+        grants: &[Grant::Loan],
+        essential: false,
+    }
+}
+
+/// The first cell for a driver that a person keeps.
+pub const KEPT: usize = SERVICES.len() - DRIVER_CELLS.len();
 /// The cell of a driver that a person tries.
-pub const TRIAL: usize = SERVICES.len() - 1;
+pub const TRIAL: usize = KEPT - 1;
 
 #[derive(Clone, Copy)]
 pub struct Connection {
@@ -653,10 +669,17 @@ mod tests {
         assert_eq!(around, ["chat", "fetcher", "storage", "trial"]);
 
         assert_eq!(CELLS[TRIAL].name, "trial");
-        assert_eq!(holders(Grant::Loan), ["trial"]);
-        assert_eq!(CELLS[TRIAL].grants, [Grant::Loan]);
         assert_eq!(neighbours("trial").collect::<Vec<_>>(), ["workshop"]);
-        assert!(program(TRIAL).is_none());
+        let kept = KEPT..KEPT + DRIVER_CELLS.len();
+        for (index, name) in kept.clone().zip(DRIVER_CELLS) {
+            assert_eq!(CELLS[index].name, name);
+            assert_eq!(neighbours(name).count(), 0);
+        }
+        assert_eq!(holders(Grant::Loan).len(), 1 + kept.len());
+        for index in kept.chain([TRIAL]) {
+            assert_eq!(CELLS[index].grants, [Grant::Loan]);
+            assert!(program(index).is_none());
+        }
         // The manager gives this one together with the device.
         assert!(CONNECTIONS.iter().all(|it| it.service != Service::Usb));
     }
@@ -740,8 +763,10 @@ mod tests {
             .filter(|cell| !cell.is_needed(false))
             .map(|cell| cell.name)
             .collect();
-        assert_eq!(unneeded, ["trial", "nvme", "e1000e", "virtnet", "usb"]);
-        let is_right = |cell: &Manifest| cell.is_needed(true) == (cell.name != "trial");
+        assert_eq!(unneeded[0], "trial");
+        assert_eq!(unneeded[1..5], DRIVER_CELLS);
+        assert_eq!(unneeded[5..], ["nvme", "e1000e", "virtnet", "usb"]);
+        let is_right = |cell: &Manifest| cell.is_needed(true) != cell.grants.contains(&Grant::Loan);
         assert!(CELLS.iter().all(is_right));
     }
 
@@ -790,7 +815,11 @@ mod tests {
         for cell in CELLS {
             // The stick has file names with up to eight characters.
             assert!(cell.name.len() <= MAX_NAME.min(8));
-            assert_eq!(cell.file, format!("{}.ELF", cell.name.to_uppercase()));
+            let file = match cell.grants {
+                [Grant::Loan] => INTERPRETER.into(),
+                _ => format!("{}.ELF", cell.name.to_uppercase()),
+            };
+            assert_eq!(cell.file, file);
         }
         for connection in CONNECTIONS {
             let [a, b] = connection.cells;

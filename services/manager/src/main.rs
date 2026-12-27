@@ -5,7 +5,7 @@
 
 extern crate alloc;
 
-mod trial;
+mod own_drivers;
 
 use alloc::{
     collections::{BTreeMap, btree_map::Entry},
@@ -35,6 +35,7 @@ use evolos_protocol::{
     VERSION, parts,
 };
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
+use own_drivers::is_own_driver;
 
 evolos_cell::main!(main, heap: 1 << 20);
 
@@ -161,7 +162,8 @@ struct Manager {
     network_cards: Vec<NetworkCard>,
     report: Hardware,
     cells: Vec<Cell>,
-    loan: Option<trial::Loan>,
+    /// The devices of the drivers that a model wrote, by the number of the cell.
+    loans: BTreeMap<usize, own_drivers::Loan>,
     /// What to do, at this time at the latest.
     switching_off: Option<(PowerAction, Duration)>,
 }
@@ -199,7 +201,7 @@ fn main() {
         resources: found.resources,
         network_cards: found.network_cards,
         report,
-        loan: None,
+        loans: BTreeMap::new(),
         switching_off: None,
         cells: CELLS
             .iter()
@@ -451,7 +453,7 @@ impl Manager {
         for device in unused {
             self.tell(index, FromManager::Unused(Some(device)))?;
         }
-        Ok(())
+        self.tell(index, FromManager::AllUnused)
     }
 
     /// Creates new channels to all neighbours that run.
@@ -566,8 +568,18 @@ impl Manager {
                 ToManager::ShutDown => self.switch_off(PowerAction::Shutdown),
                 ToManager::Restart => self.switch_off(PowerAction::Reboot),
                 ToManager::EndCell(target) => self.end_cell(target.into()),
-                ToManager::TryDriver { place } => self.try_driver(place, memory),
-                ToManager::EndDriver => self.end_trial(),
+                ToManager::TryDriver { place } => self.run_driver(TRIAL, place, memory),
+                ToManager::EndDriver => self.end_driver(TRIAL),
+                ToManager::RunDriver { number, place } => {
+                    if let Some(index) = own_drivers::kept(number) {
+                        self.run_driver(index, place, memory);
+                    }
+                }
+                ToManager::StopDriver { number } => {
+                    if let Some(index) = own_drivers::kept(number) {
+                        self.end_driver(index);
+                    }
+                }
                 ToManager::RunModel { id } => {
                     if let Some(next) = switch::wanted(&self.info.running_model, id) {
                         self.run_model(next);
@@ -589,7 +601,7 @@ impl Manager {
         if let Some(handle) = &cell.handle {
             cell.ended_by_request = true;
             let _ = handle.kill();
-        } else if cell.state != CellState::Restarting && target != TRIAL {
+        } else if cell.state != CellState::Restarting && !is_own_driver(target) {
             let asked = cell.requests.ended(now()).again;
             cell.due = Some(cell.due.map_or(asked, |due| due.min(asked)));
             self.set_state(target, CellState::Restarting);
@@ -659,9 +671,14 @@ impl Manager {
         cell.link = None;
         cell.needs_notice = false;
         self.report.forget(index, now());
-        if index == TRIAL {
-            cell.ended_by_request = false;
-            return self.trial_ended();
+        if is_own_driver(index) {
+            let is_fine = cell.ended_by_request || ending == ExitReason::Exited(0);
+            let state = if is_fine || index == TRIAL {
+                CellState::NotNeeded
+            } else {
+                CellState::Failed
+            };
+            return self.driver_ended(index, state);
         }
         if core::mem::take(&mut cell.ended_by_request) {
             cell.restarts += 1;

@@ -16,6 +16,9 @@ struct Driver {
     #[serde(skip)]
     program: Option<PathBuf>,
     name: String,
+    /// For the signed list of drivers, see `tools/drivers.py`.
+    version: Option<u32>,
+    interface: Option<u32>,
     memory_mib: u64,
     rights: Vec<Right>,
     provides: Vec<Provides>,
@@ -110,8 +113,7 @@ fn folders(path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// The driver `usb` lends the device to such a program, and nothing starts it by
-/// itself yet.
+/// People load such a program from the signed list, so it is no part of EvolOS.
 fn is_for_usb(driver: &Driver) -> bool {
     let ids = driver
         .r#match
@@ -126,6 +128,14 @@ fn is_for_usb(driver: &Driver) -> bool {
         && driver.rights == [Right::Device]
         && driver.r#match.len() == count;
     assert!(count == 0 || is_fine, "{} asks for too much", driver.name);
+    let numbers = [driver.version, driver.interface];
+    let is_listed = |number: &Option<u32>| number.is_some();
+    assert!(
+        count > 0 || !numbers.iter().any(is_listed),
+        "{} is part of EvolOS and has no version of its own",
+        driver.name
+    );
+    assert!(!numbers.contains(&Some(0)), "{} begins with 1", driver.name);
     count > 0
 }
 

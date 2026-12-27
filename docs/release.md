@@ -26,3 +26,20 @@ For maintainers. A PC takes a new version only with the signature of a key it kn
    Without `--draft`, nothing leaves your PC, and the signed files are in `target/publish`.
 3. Try the version on a real PC: copy the folders `EFI` and `EVOLOS` from the zip file onto a stick.
 4. Publish the draft on GitHub as the latest release. Only then other PCs find it.
+
+## Drivers
+
+Shared drivers are not part of a version. EvolOS loads them from a signed list when a person asks for it, see [ADR 0054](adr/0054-drivers-from-a-signed-list.md). Your key for versions signs the list too, but a signature counts only for one of both.
+
+1. Merge the drivers into [`drivers/usb`](../drivers/usb). A changed program needs a higher `version` in its `driver.toml`.
+2. Raise `number` under `[drivers]` in [`release.toml`](../release.toml) and commit it.
+3. Sign and upload the list and the programs:
+
+   ```
+   python tools/drivers.py "$HOME/.ssh/evolos-updates" --upload
+   ```
+
+   Without `--upload`, nothing leaves your PC, and the signed files are in `target/publish-drivers`.
+4. The first time, this makes a draft of the release `drivers`. Look at it and publish it as a pre-release, so that it never counts as the latest version of EvolOS. **From the second time on, everybody gets the new list at once.** Run the tool without `--upload` first and read the list that it shows. This release must stay changeable, so do not turn on immutable releases on GitHub.
+
+To take a driver back, remove its folder, raise the number and upload again. PCs that already have the driver keep it until the person removes it.

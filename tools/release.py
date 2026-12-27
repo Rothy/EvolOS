@@ -18,17 +18,17 @@ PURPOSE = "evolos-update"
 FOLDER = ROOT / "target" / "publish"
 
 
-def sign(file: Path, key: Path, keys: str) -> bytes:
+def sign(file: Path, key: Path, keys: str, purpose: str = PURPOSE) -> bytes:
     """Returns the list with its signature, after checking it like EvolOS does."""
     with tempfile.TemporaryDirectory() as folder:
-        text = Path(folder) / LIST_FILE
+        text = Path(folder) / file.name
         shutil.copyfile(file, text)
-        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", key, "-n", PURPOSE, text], check=True)
-        signature = text.with_name(f"{LIST_FILE}.sig")
+        subprocess.run(["ssh-keygen", "-q", "-Y", "sign", "-f", key, "-n", purpose, text], check=True)
+        signature = text.with_name(f"{text.name}.sig")
         trusted = Path(folder) / "trusted"
         lines = [line for line in keys.splitlines() if line.startswith("ssh-ed25519 ")]
         trusted.write_text("".join(f"maintainer {line}\n" for line in lines), encoding="utf-8")
-        verify = ["ssh-keygen", "-Y", "verify", "-f", trusted, "-I", "maintainer", "-n", PURPOSE, "-s", signature]
+        verify = ["ssh-keygen", "-Y", "verify", "-f", trusted, "-I", "maintainer", "-n", purpose, "-s", signature]
         with text.open("rb") as content:
             if subprocess.run(verify, stdin=content, capture_output=True).returncode:
                 sys.exit("EvolOS does not trust this key. Is its line in services/manager/update-keys.pub?")

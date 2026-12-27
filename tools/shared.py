@@ -67,7 +67,7 @@ SOURCES = re.compile(
 )
 REPORT = re.compile(
     r"# Report\n\n- \*\*Device:\*\* `[^`\n]{1,64}`\n- \*\*Id:\*\* `([0-9a-f]{4}):([0-9a-f]{4})`\n"
-    r"- \*\*EvolOS:\*\* [0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}\n- \*\*Result:\*\* (.+)"
+    r"- \*\*EvolOS:\*\* ([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})\n- \*\*Result:\*\* (.+)"
 )
 RESULTS = {
     "tested": "A person used this driver with this device and confirmed that it works.",
@@ -279,7 +279,7 @@ def driver_in(text: str) -> tuple[str, dict[str, str]]:
     if not SOURCES.fullmatch(files["SOURCES.md"]):
         raise Refused("the driver has no sources")
     report = REPORT.fullmatch(files["REPORT.md"])
-    if not report or report.groups() != (vendor, product, RESULTS[status]):
+    if not report or report.group(1, 2, 4) != (vendor, product, RESULTS[status]):
         raise Refused("the report is not about this driver")
     if not files["program.js"].strip():
         raise Refused("there is no program")

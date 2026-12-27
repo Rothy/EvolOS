@@ -67,7 +67,7 @@ impl Devices {
         (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         scene.fill(whole, 0, GROUND);
         match self.selected {
-            _ if !self.has_any() => draw_nothing(&mut scene, whole),
+            _ if !self.has_any() => draw_nothing(&mut scene, whole, self.unit_button()),
             _ if self.all.is_empty() => self.draw_only_plugged(&mut scene, whole),
             Some(_) => self.draw_page(&mut scene, whole),
             None => self.draw_overview(&mut scene, whole),
@@ -143,6 +143,8 @@ impl Devices {
             let text = "Paired devices appear here. You use them over your network, without the \
                         cable.";
             flow.add(|at| scene.note(at, text));
+            let outside = |at: At| At::new(at.x - INSET, at.y, at.width + INSET);
+            flow.add(|at| scene.buttons(outside(at), &[self.unit_button()]));
             flow.height()
         });
         self.list = scroll;
@@ -177,6 +179,7 @@ impl Devices {
         if !more.is_empty() {
             buttons.push(ask(Action::AskMore, &more, Icon::Tag));
         }
+        buttons.push(self.unit_button());
         scene.buttons(at, &buttons)
     }
 
@@ -543,6 +546,7 @@ impl Devices {
         match self.question {
             Some(Question::Folders) => return self.draw_folder_choice(scene),
             Some(Question::Tags) => return self.draw_tag_choice(scene),
+            Some(Question::Unit) => return self.draw_unit(scene),
             Some(Question::MoreTags) => return self.draw_more_tags(scene),
             Some(
                 question @ (Question::Name
@@ -683,12 +687,16 @@ fn draw_changed(scene: &mut Scene, at: At, functions: &[Function], is_new: bool)
     flow.height() + GAP
 }
 
-fn draw_nothing(scene: &mut Scene, whole: Rect) {
+fn draw_nothing(scene: &mut Scene, whole: Rect, unit: Button<Action>) {
     let width = 480.min(whole.width - 2 * MARGIN).max(1);
     let at = At::new((whole.width - width) / 2, whole.height * 3 / 10, width);
     let text = "Connect a microcontroller with EvolOS Embedded to this PC by USB. It appears here, \
                 and you can pair it.";
-    scene.empty(at, "No devices yet", text, &[]);
+    let unit = Button {
+        look: Look::Outlined,
+        ..unit
+    };
+    scene.empty(at, "No devices yet", text, &[unit]);
 }
 
 fn draw_close(scene: &mut Scene, whole: Rect) {

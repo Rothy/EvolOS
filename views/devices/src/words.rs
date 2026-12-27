@@ -195,7 +195,8 @@ pub(crate) const fn network(problem: NetworkProblem) -> &'static str {
         NetworkProblem::Password => "most likely the password is wrong",
         NetworkProblem::NoAddress => "it gave no address",
         NetworkProblem::NotSaved => "it could not be saved",
-        NetworkProblem::Other => "for an unknown reason",
+        NetworkProblem::Silent => "because the network did not answer in time",
+        NetworkProblem::Other | NetworkProblem::Reason(_) => "for an unknown reason",
     }
 }
 

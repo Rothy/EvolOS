@@ -3,6 +3,7 @@
 mod description;
 mod image;
 mod looked;
+mod neighbors;
 mod owners;
 mod rules;
 mod words;
@@ -10,6 +11,7 @@ mod words;
 pub use description::{description, listed};
 pub use image::firmware;
 pub use looked::looked;
+pub use neighbors::{events, permits, targets};
 pub use owners::{key, owners, publishers, rights};
 pub use rules::{rule, rules, status};
 pub use words::{about, network, part, picture, refusal, task};

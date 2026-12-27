@@ -228,6 +228,7 @@ impl Home {
                 other => panic!("{other:?}"),
             });
         assert!(matches!(all.next(), Some(DevicesEvent::Folders(_))));
+        assert_eq!(all.next(), Some(DevicesEvent::Unit(None)));
         let Some(DevicesEvent::Device(info)) = all.next() else {
             panic!("no device");
         };
@@ -838,7 +839,9 @@ fn a_damaged_list_is_not_replaced() {
         }
     }
     home.devices.load(&[]).unwrap();
-    assert!(home.devices.handle(Input::ChatConnected, home.now).len() == 1);
+    let shown = home.devices.handle(Input::ChatConnected, home.now);
+    let is_device = |one: &Output| matches!(one, Output::Chat(DevicesEvent::Device(_)));
+    assert!(shown.len() == 2 && !shown.iter().any(is_device));
 }
 
 /// Everything the storage is told now, as a list for each save.

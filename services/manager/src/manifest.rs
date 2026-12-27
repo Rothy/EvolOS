@@ -469,6 +469,10 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::DeviceConnections,
     },
     Connection {
+        cells: ["devices", "network"],
+        service: Service::UnitConnections,
+    },
+    Connection {
         cells: ["devices", "storage"],
         service: Service::DeviceList,
     },

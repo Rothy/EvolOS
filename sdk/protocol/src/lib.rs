@@ -24,6 +24,7 @@ mod settings;
 mod sharing;
 mod tags;
 mod time;
+mod units;
 mod usb;
 mod views;
 mod workshop;
@@ -73,6 +74,9 @@ pub use sharing::{
 pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
+};
+pub use units::{
+    Announcement, FIRST_ACCEPTED, UNIT_PORT, UnitConnectionEvent, UnitConnectionRequest,
 };
 pub use usb::{
     MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest,
@@ -192,6 +196,9 @@ pub enum Service {
     /// The workshop sends [`SourceRequest`], the storage answers with
     /// [`SourceEvent`].
     Source,
+    /// The cell `devices` sends [`UnitConnectionRequest`], the network answers
+    /// with [`UnitConnectionEvent`].
+    UnitConnections,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

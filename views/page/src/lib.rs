@@ -4,6 +4,7 @@
 mod fonts;
 mod page;
 mod reading;
+mod scripts;
 mod view;
 mod wishes;
 

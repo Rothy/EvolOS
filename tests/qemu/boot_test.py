@@ -29,6 +29,7 @@ from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fake_site import FakeSite  # noqa: E402
 from fat32 import read_saved, write_image  # noqa: E402
+from page_script import allow_scripts, find_scripts  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
 
@@ -1443,6 +1444,12 @@ SCENES = [
         lambda: FakeNetwork(internet=FakeSite, more=("-device", "usb-tablet")),
     ),
     (
+        "runs the scripts of a web page only if a person allows it, and stops them at a limit",
+        (allow_scripts, find_scripts),
+        None,
+        lambda: FakeNetwork(internet=FakeSite, more=("-device", "usb-tablet")),
+    ),
+    (
         "opens a ready-made view that the model fills in",
         open_ready_made,
         {"answer": READY_MADE, "knows_pairs": True},
@@ -1497,7 +1504,7 @@ def run(*parts: str) -> None:
                 (folder / "stick" / "EVOLOS" / "PS2.ELF").unlink()
             if scene is model_in_the_cloud:
                 shutil.copyfile(KEYS, keys)
-            if isinstance(scene, tuple) and open_page in scene:
+            if isinstance(scene, tuple) and {open_page, allow_scripts} & set(scene):
                 trust_test_sites(folder / "stick")
             document = folder / "stick" / "EVOLOS" / "SOURCE.TXT"
             document.unlink(missing_ok=True)

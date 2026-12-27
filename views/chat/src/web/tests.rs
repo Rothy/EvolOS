@@ -402,3 +402,96 @@ fn a_model_can_read_a_page_but_not_use_it() {
     let told = told(&caused(&mut app), 0);
     assert!(!told.iter().any(|it| matches!(it, ToView::Use { .. })));
 }
+
+/// Whether the page that the cell hears of last may run scripts.
+fn scripts(app: &mut App) -> Option<bool> {
+    let told = told(&caused(app), 0).into_iter().rev();
+    let mut opened = told.filter_map(|message| match message {
+        ToView::Open { scripts, .. } => Some(scripts),
+        _ => None,
+    });
+    opened.next()
+}
+
+fn are_scripts_kept(app: &App) -> bool {
+    let id = app.kept.called("example").expect("in the menu");
+    app.kept.get(id).unwrap().has_scripts
+}
+
+#[test]
+fn only_the_button_lets_a_page_run_scripts() {
+    let mut app = with_page();
+    assert!(!are_scripts_kept(&app));
+    caused(&mut app);
+    click(&mut app, Action::ToggleScripts);
+    assert!(are_scripts_kept(&app));
+    let effects = caused(&mut app);
+    let open = ToView::Open {
+        address: "https://example.com/".into(),
+        scripts: true,
+    };
+    assert!(told(&effects, 0).contains(&open), "it loads again");
+
+    let mut again = connected();
+    again.views_connected();
+    for effect in effects {
+        if let Effect::Views(ViewsRequest::Save { place, data, last }) = effect {
+            again.views(ViewsEvent::Content { place, data, last });
+        }
+    }
+    again.views(ViewsEvent::AllSent);
+    enter(&mut again, "open example");
+    assert_eq!(scripts(&mut again), Some(true), "after a restart");
+    again.view();
+    click(&mut again, Action::ToggleScripts);
+    assert_eq!(scripts(&mut again), Some(false));
+    assert!(!are_scripts_kept(&again));
+}
+
+#[test]
+fn another_site_does_not_get_the_scripts_of_the_page() {
+    let mut app = with_page();
+    click(&mut app, Action::ToggleScripts);
+    caused(&mut app);
+    app.view_event(0, link("https://example.com/b"));
+    assert_eq!(scripts(&mut app), Some(true), "the same site");
+    app.view_event(0, link("https://other.example/"));
+    click(&mut app, Action::Agree);
+    assert_eq!(scripts(&mut app), Some(false));
+    app.view();
+    click(&mut app, Action::ToggleScripts);
+    assert_eq!(scripts(&mut app), Some(true));
+    click(&mut app, Action::ToggleScripts);
+    assert_eq!(scripts(&mut app), Some(false));
+    assert!(are_scripts_kept(&app), "that was about the other site");
+    app.previous_page();
+    assert_eq!(scripts(&mut app), Some(true));
+}
+
+#[test]
+fn a_page_that_scripts_end_comes_back_without_them() {
+    let mut app = with_page();
+    click(&mut app, Action::ToggleScripts);
+    caused(&mut app);
+    app.view_event(0, FromView::Problem("Buy this!".into()));
+    assert!(app.shows_page(|page| page.runs_scripts() && !page.has_lost_scripts));
+
+    app.view_event(0, FromView::Engine("Blitz".into()));
+    app.view_lost(0);
+    let effects = caused(&mut app);
+    assert_eq!(opened(&effects), [0], "nobody has to press anything");
+    let open = ToView::Open {
+        address: "https://example.com/".into(),
+        scripts: false,
+    };
+    assert_eq!(told(&effects, 0)[0], open);
+    assert!(!are_scripts_kept(&app), "or it would stop each time");
+    assert!(app.shows_page(|page| page.has_lost_scripts));
+    app.view_event(0, FromView::Engine("Blitz".into()));
+    app.view_lost(0);
+    assert_eq!(
+        opened(&caused(&mut app)),
+        [0; 0],
+        "scripts are not the reason"
+    );
+}

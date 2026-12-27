@@ -110,6 +110,13 @@ impl Wishes {
     }
 }
 
+/// Files with another alphabet than UTF-8 are rare and old. Most use one byte
+/// for each letter.
+pub fn letters(data: Vec<u8>) -> String {
+    String::from_utf8(data)
+        .unwrap_or_else(|error| error.into_bytes().into_iter().map(char::from).collect())
+}
+
 fn content_of(url: &Url) -> Option<Vec<u8>> {
     let content = DataUrl::process(url.as_str()).ok()?.decode_to_vec().ok()?;
     Some(content.0)

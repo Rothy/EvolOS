@@ -183,7 +183,7 @@ impl App {
         if let Some(open) = self.open.last_mut().filter(|open| open.page.is_none()) {
             if open.content.is_over() {
                 self.focus = None;
-                open.content.restart("");
+                open.content.restart("", false);
                 open.content.begin();
             }
             return;
@@ -200,14 +200,54 @@ impl App {
         turn(page);
         let old = view.serial;
         if view.is_over() {
-            view.restart(&page.address);
+            view.restart(&page.address, page.runs_scripts());
         } else {
-            view.open(&page.address);
+            view.open(&page.address, page.runs_scripts());
         }
         let stopped = self.web.loaders.forget(|file| file.view == old);
         let stopped = stopped.into_iter();
         self.effects
             .extend(stopped.map(|(index, request)| Effect::Web(index, request)));
+    }
+
+    /// Only a person decides this, and only for the page on the screen.
+    pub(crate) fn toggle_scripts(&mut self) {
+        let is_on = !self.shows_page(Page::runs_scripts);
+        self.set_scripts(self.open.len().wrapping_sub(1), is_on);
+        self.open_again();
+    }
+
+    fn set_scripts(&mut self, index: usize, is_on: bool) {
+        let Some(open) = self.open.get_mut(index) else {
+            return;
+        };
+        if let Some(page) = &mut open.page {
+            page.set_scripts(is_on);
+            if let Origin::Kept(id) = open.origin {
+                self.kept.set_scripts(id, &page.address, is_on);
+                self.save_views();
+            }
+        }
+    }
+
+    /// Not every script can be stopped alone. If the cell ended with one, the
+    /// page comes back without them.
+    fn leave_scripts(&mut self) {
+        for index in 0..self.open.len() {
+            let open = &self.open[index];
+            // Without a word from the cell, the scripts did not even start.
+            let has_begun = !open.content.engine.is_empty();
+            let has_scripts = open.page.as_ref().is_some_and(Page::runs_scripts);
+            if !(open.content.is_over() && has_begun && has_scripts) {
+                continue;
+            }
+            self.set_scripts(index, false);
+            if let Some((page, view)) = self.open[index].page_in_cell() {
+                page.again();
+                page.has_lost_scripts = true;
+                view.restart(&page.address, false);
+            }
+        }
     }
 
     /// The page moved to a site that the person did not agree to before.
@@ -345,6 +385,7 @@ impl App {
 
     /// The network hears of a site before anything is loaded from it.
     pub(crate) fn load_for_pages(&mut self) {
+        self.leave_scripts();
         self.forget_new_pages();
         let mut sites: Vec<&String> = Vec::new();
         for page in self.open.iter().filter_map(|open| open.page.as_ref()) {

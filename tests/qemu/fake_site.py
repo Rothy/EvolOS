@@ -32,6 +32,22 @@ SOIL = """<!doctype html><html lang="en"><title>The soil</title>
 NEIGHBORS = """<!doctype html><html lang="en"><title>The neighbors</title>
 <body style="margin: 0; background: #b04030"><h1>The neighbors</h1></body></html>"""
 
+# Nearly empty until its script runs.
+SHOP = """<!doctype html><html lang="en"><title>The shop</title>
+<style>body { margin: 0; background: #e0c090 }
+p, div, button { display: block; box-sizing: border-box; margin: 0; height: 100px; width: 400px }
+</style><p>The shop needs JavaScript.</p><div id="news"></div>
+<button id="more">More</button><button id="loop">Count</button><button id="memory">Collect</button>
+<script src="/shop.js"></script></html>"""
+SHOP_SCRIPT = """const news = document.getElementById("news");
+const on = (id, act) => document.getElementById(id).addEventListener("click", act);
+document.body.style.background = "#30a040";
+fetch("/stock.json").then((it) => it.json()).then((it) => { news.style.background = it.color; });
+on("more", () => { news.style.background = "#b04030"; });
+on("loop", () => { while (true) {} });
+on("memory", () => { const all = []; while (true) all.push(new Uint8Array(1 << 24)); });
+"""
+
 
 def picture(color: bytes, size: int = 100) -> bytes:
     def part(kind: bytes, content: bytes) -> bytes:
@@ -49,6 +65,9 @@ FILES = {
     "www.example.com/style.css": ("text/css", STYLE.encode()),
     "example.com/picture.png": ("image/png", picture(BRICK)),
     "example.com/soil": ("text/html", SOIL.encode()),
+    "example.com/shop": ("text/html", SHOP.encode()),
+    "example.com/shop.js": ("text/javascript", SHOP_SCRIPT.encode()),
+    "example.com/stock.json": ("application/json", b'{"color": "#2060c0"}'),
     "example.org/": ("text/html", NEIGHBORS.encode()),
     "example.org/shared.png": ("image/png", picture(SAND)),
 }

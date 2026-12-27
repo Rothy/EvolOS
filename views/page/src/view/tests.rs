@@ -1,3 +1,5 @@
+mod scripts;
+
 use std::iter;
 
 use super::*;
@@ -33,9 +35,13 @@ impl Window {
     }
 
     fn open(&mut self, address: &str, page: &str) {
+        self.open_with(address, page, false);
+    }
+
+    fn open_with(&mut self, address: &str, page: &str, scripts: bool) {
         let says = self.say(ToView::Open {
             address: address.into(),
-            scripts: false,
+            scripts,
         });
         let [(id, _)] = loads(&says)[..] else {
             panic!("{says:?}");

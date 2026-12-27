@@ -39,6 +39,10 @@ pub(crate) struct Page {
     pub state: State,
     /// Servers that it wanted files from without having them.
     pub left_out: Vec<String>,
+    /// Sites whose pages may run scripts here.
+    scripts: Vec<String>,
+    /// Its cell ended with scripts in it, so they are off now.
+    pub has_lost_scripts: bool,
     before: Vec<String>,
     /// The number of the page itself among its files.
     main: Option<u32>,
@@ -61,6 +65,8 @@ impl Page {
             sites,
             state: State::Opening,
             left_out: Vec::new(),
+            scripts: Vec::new(),
+            has_lost_scripts: false,
             before: Vec::new(),
             main: None,
             is_loaded: false,
@@ -85,8 +91,22 @@ impl Page {
         }
     }
 
+    pub fn runs_scripts(&self) -> bool {
+        site(&self.address).is_some_and(|site| self.scripts.iter().any(|it| it == site))
+    }
+
+    /// Only for the site that it is on.
+    pub fn set_scripts(&mut self, is_on: bool) {
+        let site = String::from(self.site());
+        self.scripts.retain(|it| *it != site);
+        if is_on {
+            self.scripts.push(site);
+        }
+    }
+
     fn begin(&mut self) {
         self.state = State::Opening;
+        self.has_lost_scripts = false;
         self.left_out.clear();
         self.main = None;
         self.is_loaded = false;

@@ -2,14 +2,16 @@
 
 This cell shows one web page. Each page gets a cell of its own, without any rights. The cell only talks to the chat, which gives it files and input and gets a picture back. [ADR 0036](../../docs/adr/0036-web-pages-as-views.md) says why.
 
-The engine is [Blitz](https://github.com/DioxusLabs/blitz). It reads HTML and CSS and draws them. It does not run JavaScript.
+The engine is [Blitz](https://github.com/DioxusLabs/blitz). It reads HTML and CSS and draws them. If a person allows it for a page, its part `blitz-vibey-script` also runs JavaScript, with the engine [Boa](https://github.com/boa-dev/boa).
 
 We build from the branch `evolos` of [our fork](https://github.com/Rothy/blitz). It holds only what is also open as a pull request at Blitz, so that we can use it earlier. What only EvolOS needs stays in this folder.
 
 | File | Task |
 |---|---|
 | [`blitz.toml`](blitz.toml) | Repository, branch and commit of Blitz. The only place that names them |
-| [`src/page.rs`](src/page.rs) | The only file that uses Blitz |
+| [`src/page.rs`](src/page.rs) | Reads, arranges and draws the page with Blitz |
+| [`src/scripts.rs`](src/scripts.rs) | Runs the scripts of a page, brings their files and stops them at a limit |
+| [`clock`](clock) | The clock that scripts read. It takes the place of the package `web-time` |
 | [`src/view.rs`](src/view.rs) | Answers the chat with the messages in [`view.rs`](../../sdk/protocol/src/view.rs), which know nothing about Blitz |
 | [`src/wishes.rs`](src/wishes.rs) | What a page asks for: files and links |
 | [`src/reading.rs`](src/reading.rs) | Text and links for the AI |
@@ -41,7 +43,7 @@ The setting always names the commit, also for a tag, because a tag can move. The
 Blitz needs `std`, and cells have none. Rust has a `std` for a system called `zkvm`, with one thread and only ten functions of its own. [`cell-target.json`](cell-target.json) names that system, and `system.rs` supplies the functions. The kernel got nothing new.
 
 - Stable Rust only builds `std` with `RUSTC_BOOTSTRAP=1`. This can change with every version of Rust.
-- `Instant::now()` stops the cell. The time comes from outside.
+- `Instant::now()` stops the cell. The time comes from outside, also for scripts. They wait in no thread: `view.rs` wakes the page when a timer is due.
 - Stylo, which Blitz uses for styles, does not compile for this system. `blitz.py` fetches the version that Blitz names, compares its checksum and changes four lines. If they are not there, the build stops and says so.
 
 ## Size and speed
@@ -58,7 +60,8 @@ We use `s`. The boot program loads no file above 16 MiB.
 
 ## What pages cannot do yet
 
-- JavaScript, forms, logins, cookies, sound and video
+- Forms, logins, cookies, sound and video
+- Scripts have no `XMLHttpRequest`, no storage and no workers. They cannot change `document.title` or `location`, and scripts that a script adds do not run
 - Text inside an empty input, the text of a missing picture and `<picture>`
 - Distances to the left and right of parts within a line, and some lines that should wrap in a narrow window
 
@@ -70,6 +73,7 @@ If Blitz goes, all of this can go too:
 |---|---|
 | This folder with its own `Cargo.lock` | `views/page` |
 | Building and updating | `tools/blitz.py`, and the lines with `PAGE` and `blitz` in `tools/build.py` and `tools/check.py` |
+| The patch of `web-time` | `views/page/clock` and `Cargo.toml` there |
 | Fetched sources of Blitz and Stylo, results of the build, `dlltool.exe` on Windows | `target/page` |
 | Parts of the Rust toolchain: `rust-src`, and `llvm-tools` on Windows | `rustup component remove rust-src llvm-tools` |
 | Jobs at GitHub | `page` in `.github/workflows/checks.yml`, and `.github/workflows/blitz.yml` |

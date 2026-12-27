@@ -63,7 +63,7 @@ fn drawn(width: u32, height: u32, area: Area) -> FromView {
 }
 
 fn running() -> Hosted {
-    let mut view = Hosted::new(ViewKind::Page, "https://example.com/");
+    let mut view = Hosted::new(ViewKind::Page, "https://example.com/", false);
     view.start(1, Duration::ZERO);
     view.set_visible(true);
     view.view(Rect::new(10, 20, 40, 30));
@@ -189,7 +189,7 @@ fn a_view_has_short_words_in_one_line() {
         address: "https://example.com/".into(),
     };
     assert_eq!(view.event(load.clone()), Some(load));
-    view.open("https://example.com/b");
+    view.open("https://example.com/b", false);
     assert_eq!(view.title, "");
     assert_eq!(view.take_messages().len(), 1);
     assert_eq!(vec![view.is_over()], [false]);

@@ -82,7 +82,7 @@ pub(crate) struct Hosted {
 }
 
 impl Hosted {
-    pub fn new(kind: ViewKind, address: &str) -> Hosted {
+    pub fn new(kind: ViewKind, address: &str, scripts: bool) -> Hosted {
         let mut hosted = Hosted {
             kind,
             serial: 0,
@@ -109,13 +109,13 @@ impl Hosted {
             elements: Elements::default(),
             outbox: Vec::new(),
         };
-        hosted.open(address);
+        hosted.open(address, scripts);
         hosted
     }
 
     /// A view that EvolOS made. Its description comes later.
     pub fn made((title, icon): (String, String)) -> Hosted {
-        let mut hosted = Hosted::new(ViewKind::Made, "");
+        let mut hosted = Hosted::new(ViewKind::Made, "", false);
         hosted.name(&title, &icon);
         hosted
     }
@@ -127,15 +127,15 @@ impl Hosted {
     /// The next version of a made view goes on where the last one was.
     pub fn change(&mut self, (title, icon): (String, String)) {
         if self.is_over() {
-            self.restart("");
+            self.restart("", false);
         } else {
-            self.open("");
+            self.open("", false);
         }
         self.name(&title, &icon);
     }
 
     /// Shows this instead. The last picture stays until there is a new one.
-    pub fn open(&mut self, address: &str) {
+    pub fn open(&mut self, address: &str, scripts: bool) {
         if self.kind == ViewKind::Page {
             self.title.clear();
         }
@@ -144,13 +144,13 @@ impl Hosted {
         self.openings += 1;
         self.outbox.push(ToView::Open {
             address: address.into(),
-            scripts: false,
+            scripts,
         });
     }
 
     /// In a new cell.
-    pub fn restart(&mut self, address: &str) {
-        let last = core::mem::replace(self, Hosted::new(self.kind, address));
+    pub fn restart(&mut self, address: &str, scripts: bool) {
+        let last = core::mem::replace(self, Hosted::new(self.kind, address, scripts));
         if self.kind == ViewKind::Made {
             self.name(&last.title, &last.icon);
         }
@@ -324,7 +324,7 @@ impl Hosted {
     }
 
     fn set_started(&mut self, started: u64) {
-        if self.kind == ViewKind::Made && self.started != started {
+        if self.started != started {
             self.started = started;
             self.tell(ToView::Started(started));
         }

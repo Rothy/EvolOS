@@ -43,9 +43,16 @@ SHOP_SCRIPT = """const news = document.getElementById("news");
 const on = (id, act) => document.getElementById(id).addEventListener("click", act);
 document.body.style.background = "#30a040";
 fetch("/stock.json").then((it) => it.json()).then((it) => { news.style.background = it.color; });
-on("more", () => { news.style.background = "#b04030"; });
-on("loop", () => { while (true) {} });
-on("memory", () => { const all = []; while (true) all.push(new Uint8Array(1 << 24)); });
+on("more", () => {
+  let left = 3;
+  const timer = setInterval(() => {
+    if (--left) return;
+    clearInterval(timer);
+    news.style.background = "#b04030";
+  }, 50);
+});
+on("loop", () => { setTimeout(() => { while (true) {} }, 1); });
+on("memory", () => { let all = "all"; while (true) all += all; });
 """
 
 

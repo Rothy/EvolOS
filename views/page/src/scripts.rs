@@ -30,8 +30,13 @@ const MOST_VALUES: usize = 200_000;
 const MOST_REQUESTS: usize = 200;
 /// Scripts that start each other without a pause wait for the next picture then.
 const MOST_ROUNDS: usize = 8;
-/// How the engine names a limit that was reached. A script cannot catch it.
-const AT_LIMIT: &str = "RuntimeLimitError";
+/// How the engine names a limit that was reached, and memory that is not there.
+/// A script can catch only the last two.
+const AT_LIMIT: [&str; 3] = [
+    "RuntimeLimitError",
+    "while allocating data block",
+    "cannot allocate a buffer",
+];
 const PRELUDE: &str = include_str!("scripts/prelude.js");
 
 /// What has arrived, by address. `None` if it is not there.
@@ -225,7 +230,8 @@ impl Scripts {
 
     fn look_at_errors(&mut self) {
         let errors = self.document.take_js_errors();
-        if errors.iter().any(|error| error.contains(AT_LIMIT)) {
+        let is_limit = |error: &String| AT_LIMIT.iter().any(|it| error.contains(it));
+        if errors.iter().any(is_limit) {
             self.state = State::Stopped;
         }
     }

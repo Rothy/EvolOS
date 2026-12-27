@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 HEADER = 56
 AMBER = b"\xf2\xc1\x4e"
-JAVASCRIPT = (1690, 28)
+JAVASCRIPT = (1555, 28)
 NEWS = (100, 206)
 MORE = (100, 306)
 LOOP = (100, 406)
@@ -52,7 +52,7 @@ def allow_scripts(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert site.visits.count("example.com/stock.json") == 1
     guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
     person.click(*MORE)
-    person.wait("the click that the script takes", shows(BRICK))
+    person.wait("the timer that the click starts", shows(BRICK))
     person.look()
 
     person.click(*LOOP)

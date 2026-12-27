@@ -185,6 +185,7 @@ fn a_script_that_does_too_much_ends_and_the_page_stays() {
             "const f = () => { try { f(); } catch { f(); } }; f();",
         ),
         ("built-in recursion", "const f = () => [1].map(f); f();"),
+        ("memory", "new ArrayBuffer(2 ** 46);"),
         ("getter", "const o = { get a() { return this.a; } }; o.a;"),
         ("timer", "setTimeout(() => { while (true) {} }, 1);"),
         (

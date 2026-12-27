@@ -28,7 +28,7 @@ class FakeDevice(FakeServer):
         super().__init__(ADDRESS, PORT)
         self.is_on = True
         self.lock = threading.Lock()
-        self.numbers: dict[int, int] = {}
+        self.numbers: dict[Connection, int] = {}
         # How often somebody proved to be an owner.
         self.visits = 0
         self.cable: socket.socket | None = None
@@ -95,8 +95,8 @@ class FakeDevice(FakeServer):
         return super().receive(packet) if self.is_on else []
 
     def talk(self, connection: Connection, data: bytes) -> tuple[bytes, bool]:
-        is_new = id(connection) not in self.numbers
-        number = self.numbers.setdefault(id(connection), len(self.numbers))
+        is_new = connection not in self.numbers
+        number = self.numbers.setdefault(connection, len(self.numbers))
         answer = self._do(f"data {number} {data.hex()}")
         if answer == "close":
             return b"", True

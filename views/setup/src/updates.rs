@@ -23,6 +23,8 @@ pub struct Updates {
     pub(crate) mode: UpdateMode,
     /// `None` until their cell says something.
     pub(crate) state: Option<UpdateState>,
+    /// The number of the last list of drivers.
+    pub(crate) driver_list: u32,
 }
 
 /// What there is to say, and what to do about it.
@@ -169,6 +171,28 @@ impl Setup {
 
     pub fn updates(&mut self, state: UpdateState) {
         self.updates.state = Some(state);
+    }
+
+    /// An older list of drivers is not accepted any more.
+    pub fn last_driver_list(&self) -> u32 {
+        self.updates.driver_list
+    }
+
+    pub fn driver_list_checked(&mut self, number: u32) {
+        if number > self.updates.driver_list {
+            self.updates.driver_list = number;
+            self.effects.extend(self.settings.driver_list(number));
+        }
+    }
+
+    /// Whether this EvolOS trusts somebody who signs drivers.
+    pub fn may_get_drivers(&self) -> bool {
+        !matches!(self.updates.state, None | Some(UpdateState::NoKey))
+    }
+
+    /// Whether EvolOS looks for something new without being asked.
+    pub fn looks_by_itself(&self) -> bool {
+        self.updates.mode == UpdateMode::Automatic
     }
 
     pub(crate) fn ask_updates(&mut self, request: UpdateRequest) {
@@ -332,6 +356,42 @@ mod tests {
         });
         let modes = [UpdateMode::Manual, UpdateMode::Automatic].map(UpdateRequest::Mode);
         assert_eq!(after.take_effects(), modes.map(Effect::Updates));
+    }
+
+    #[test]
+    fn the_number_of_the_drivers_only_grows() {
+        let mut setup = Setup::default();
+        let value = |value: &str| SettingsEvent::Value {
+            name: "driver-list".into(),
+            value: value.into(),
+        };
+        setup.settings(value("7"));
+        setup.driver_list_checked(7);
+        setup.driver_list_checked(6);
+        assert_eq!(
+            (setup.last_driver_list(), setup.take_effects()),
+            (7, [].into())
+        );
+        setup.driver_list_checked(8);
+        let (name, number) = ("driver-list".into(), "8".into());
+        let save = SettingsRequest::Set {
+            name,
+            value: number,
+        };
+        assert_eq!(setup.take_effects(), [Effect::Settings(save)]);
+        setup.settings(value("3"));
+        assert_eq!(setup.last_driver_list(), 8);
+    }
+
+    #[test]
+    fn drivers_need_somebody_who_signs_them() {
+        let mut setup = Setup::default();
+        assert!(!setup.may_get_drivers());
+        for state in all("0.3.0") {
+            let has_key = state != UpdateState::NoKey;
+            setup.updates(state);
+            assert_eq!(setup.may_get_drivers(), has_key);
+        }
     }
 
     #[test]

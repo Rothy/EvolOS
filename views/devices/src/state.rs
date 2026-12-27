@@ -22,6 +22,7 @@ use crate::{
     drivers::{DriverState, KeptDriver},
     explain,
     folders::{Label, Word, Words},
+    listed::Listed,
     setup::{Choose, Draft},
     words::{cautions, in_order, kind_name},
 };
@@ -113,6 +114,10 @@ pub enum Action {
     Look(u32),
     /// Opens the dialog for pairing the device at this port.
     AskPair(u32),
+    /// Looks for a driver in the signed list. The program does it.
+    LookForDriver(usize),
+    /// Asks whether to load the driver that was found.
+    LoadDriver(usize),
     /// Opens the workshop for a USB device without a driver. The program does it.
     Build(usize),
     /// Starts the kept driver of such a device again. The program does it.
@@ -137,12 +142,13 @@ pub enum Action {
 }
 
 impl Action {
-    /// What the same switch does once it is in its other position.
+    /// What is at the same place once it has worked.
     pub(crate) fn turned(self) -> Option<Action> {
         Some(match self {
             Action::Switch(place, on) => Action::Switch(place, !on),
             Action::Allow(right, on) => Action::Allow(right, !on),
             Action::Choose(Choose::ActiveLow(on)) => Action::Choose(Choose::ActiveLow(!on)),
+            Action::LookForDriver(index) => Action::LoadDriver(index),
             Action::Choose(Choose::Safe(on)) => Action::Choose(Choose::Safe(!on)),
             _ => return None,
         })
@@ -174,6 +180,8 @@ pub(crate) enum Question {
     Pair(u32),
     /// The kept driver for these numbers.
     RemoveDriver(u16, u16),
+    /// The driver from the list for these numbers.
+    LoadDriver(u16, u16),
 }
 
 pub(crate) struct Device {
@@ -221,6 +229,7 @@ pub struct Devices {
     pub(crate) removed: Option<(u16, u16)>,
     pub(crate) shared: Option<(u16, u16)>,
     pub(crate) in_workshop: Option<UsbDevice>,
+    pub(crate) listed: Listed,
     /// Which device a port became by pairing, as long as it stays plugged in.
     pub(crate) paired: Vec<(u32, PublicKey)>,
     /// The device whose page is open.
@@ -280,6 +289,7 @@ impl Default for Devices {
             removed: None,
             shared: None,
             in_workshop: None,
+            listed: Listed::default(),
             paired: Vec::new(),
             selected: None,
             search: Editor::new(MAX_SEARCH),
@@ -689,6 +699,10 @@ impl Devices {
                 self.close_dialog();
                 return;
             }
+            Action::Agree if let Some(Question::LoadDriver(vendor, product)) = self.question => {
+                return self.agree_to_load(vendor, product);
+            }
+            Action::LoadDriver(index) => return self.ask_to_load(index),
             Action::ShareDriver(vendor, product) => {
                 self.shared = Some((vendor, product));
                 return;
@@ -757,6 +771,8 @@ impl Devices {
             | Action::AskNetwork
             | Action::Look(_)
             | Action::AskPair(_)
+            | Action::LookForDriver(_)
+            | Action::LoadDriver(_)
             | Action::Build(_)
             | Action::StartAgain(_)
             | Action::RemoveDriver(..)

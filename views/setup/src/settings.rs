@@ -15,6 +15,8 @@ const ZONE: &str = "zone";
 const SETUP: &str = "setup";
 const FINISHED: &str = "finished";
 const UPDATES: &str = "updates";
+/// The number of the last list of drivers.
+const DRIVERS: &str = "driver-list";
 /// With the place in the list behind it, beginning with 1.
 const MODEL: &str = "model.";
 const CLOUDS: [(Cloud, &str); 2] = [(Cloud::Mistral, "mistral"), (Cloud::Foundry, "foundry")];
@@ -29,6 +31,7 @@ pub enum Setting {
     Finished,
     Share(Part, Consent),
     Updates(UpdateMode),
+    DriverList(u32),
 }
 
 /// Remembers what was set since the start. That counts more than what was
@@ -76,6 +79,10 @@ impl Settings {
     pub fn updates(&mut self, mode: UpdateMode) -> Vec<Effect> {
         let word = MODES.iter().find(|one| one.0 == mode);
         self.set(UPDATES.into(), word.map_or("", |one| one.2).into())
+    }
+
+    pub fn driver_list(&mut self, number: u32) -> Vec<Effect> {
+        self.set(DRIVERS.into(), format!("{number}"))
     }
 
     /// The best one first.
@@ -132,6 +139,7 @@ impl Settings {
                 let mode = MODES.iter().find(|one| one.2 == value)?;
                 Some(Setting::Updates(mode.0))
             }
+            DRIVERS => value.parse().ok().map(Setting::DriverList),
             SETUP => (value == FINISHED).then_some(Setting::Finished),
             _ if name.starts_with(MODEL) => model(value).map(Setting::Model),
             _ => {
@@ -245,6 +253,8 @@ mod tests {
             saved.extend(lines(settings.updates(mode)));
             expected.push(Setting::Updates(mode));
         }
+        saved.extend(lines(settings.driver_list(u32::MAX)));
+        expected.push(Setting::DriverList(u32::MAX));
         saved.extend(lines(settings.finished()));
         expected.push(Setting::Finished);
         assert_eq!(saved.len(), expected.len() + 1, "one place is empty");
@@ -289,6 +299,8 @@ mod tests {
             ("setup", "started"),
             ("updates", "Automatic"),
             ("updates", ""),
+            ("driver-list", "new"),
+            ("driver-list", "4294967296"),
             ("share.view", "sometimes"),
             ("share.view", ""),
             ("share.", "always"),

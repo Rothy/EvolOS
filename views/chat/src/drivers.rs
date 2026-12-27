@@ -13,7 +13,7 @@ use crate::{
     share::Share,
 };
 
-const CANNOT_SAVE: &str =
+pub(crate) const CANNOT_SAVE: &str =
     "EvolOS cannot save anything now. Your driver lasts until you switch this PC off.";
 
 #[derive(Default)]
@@ -96,6 +96,7 @@ impl App {
         let kept = self.kept.drivers().iter();
         let kept = kept.map(|it| KeptDriver {
             device: it.driver.device.clone(),
+            publisher: it.origin.as_ref().map(|it| it.publisher.clone()),
             note: it.share.as_ref().and_then(Share::note),
             share: self.driver_button(it.ids()),
         });

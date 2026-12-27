@@ -4,7 +4,7 @@ mod driver;
 mod offer;
 mod page;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use alloc::{
     format,

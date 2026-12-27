@@ -13,7 +13,7 @@ use evolos_release::{
 /// somebody else would give the person a wrong name.
 const PUBLISHER: &str = "EvolOS";
 
-const _: () = assert!(MAX_PROGRAM as usize == MAX_SOURCE);
+const _: () = assert!(MAX_PROGRAM as usize <= MAX_SOURCE);
 
 #[derive(Default)]
 pub struct DriverOffer {
@@ -161,7 +161,7 @@ mod tests {
     }
 
     fn keys() -> Vec<PublicKey> {
-        PublicKey::read(KEY).into_iter().collect()
+        KEY.lines().filter_map(PublicKey::read).collect()
     }
 
     fn load(name: &str, version: u32) -> DriverWish {

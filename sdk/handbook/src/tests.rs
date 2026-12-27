@@ -65,6 +65,8 @@ fn questions_about_this_computer_find_their_topic() {
         ("Is my graphics card supported?", "hardware"),
         ("Can you build a driver for my scanner?", "build-a-driver"),
         ("Wie kann ich einen Treiber bauen?", "build-a-driver"),
+        ("How do I load a driver for my scanner?", "load-a-driver"),
+        ("Kann ich einen Treiber installieren?", "load-a-driver"),
         ("How do I install EvolOS on my hard disk?", "stick"),
         ("Can I remove the USB stick now?", "stick"),
         ("How do I turn off this computer?", "power"),

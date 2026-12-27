@@ -11,7 +11,7 @@ use core::cmp::Reverse;
 use evolos_protocol::{MAX_TEXT, Saving, ViewsEvent, ViewsRequest};
 use evolos_saved::{MAX_VIEW, MAX_VIEWS};
 
-pub(crate) use driver::{Ids, KeptDriver};
+pub(crate) use driver::{Ids, KeptDriver, Origin};
 pub(crate) use name::is_part_of_an_order;
 pub(crate) use record::one_line;
 
@@ -119,8 +119,8 @@ impl Views {
     }
 
     fn arrived(&mut self, place: u8, data: &[u8]) {
-        if let Some(driver) = driver::read(data) {
-            return self.driver_arrived(place, driver);
+        if let Some((driver, origin)) = driver::read(data) {
+            return self.driver_arrived(place, driver, origin);
         }
         let Some(mut new) = record::read(data) else {
             self.foreign.push(place);
@@ -285,7 +285,7 @@ impl Views {
                 continue;
             }
             self.drivers[index].is_saved = true;
-            let data = driver::write(&self.drivers[index].driver);
+            let data = driver::write(&self.drivers[index]);
             let place = self.drivers[index].place.or_else(|| self.free_place());
             let Some(place) = place.filter(|_| data.len() <= MAX_VIEW) else {
                 self.too_large = Some(self.drivers[index].driver.device.name.clone());

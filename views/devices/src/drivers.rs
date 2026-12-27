@@ -1,4 +1,4 @@
-//! The drivers that a person built and keeps. The program around the view runs
+//! The drivers that a person keeps. The program around the view runs
 //! them and says how they are.
 
 use alloc::{format, string::String, vec::Vec};
@@ -24,9 +24,11 @@ pub enum DriverState {
     Waiting,
 }
 
-/// A driver that a person built, that works, and that EvolOS keeps.
+/// A driver that a person built or loaded, and that EvolOS keeps.
 pub struct KeptDriver {
     pub device: TriedDevice,
+    /// `None` if the person built it.
+    pub publisher: Option<String>,
     /// How far it is on its way to everybody.
     pub note: Option<String>,
     /// The label of the button, if it can be shared now.
@@ -47,6 +49,10 @@ impl KeptDriver {
     }
 
     pub(crate) fn with_note(&self, text: String) -> String {
+        let text = match &self.publisher {
+            Some(publisher) => format!("{text} It comes from {}.", plain(publisher)),
+            None => text,
+        };
         match &self.note {
             Some(note) => format!("{text} {note}."),
             None => text,
@@ -118,7 +124,7 @@ impl Devices {
             return 0;
         }
         let mut flow = Flow::new(at);
-        flow.add(|at| scene.heading(at, 3, "Drivers you built"));
+        flow.add(|at| scene.heading(at, 3, "Your drivers"));
         for kept in self.kept_alone() {
             let device = &kept.device;
             let (title, ids) = title(&device.name, device.vendor, device.product);
@@ -130,15 +136,20 @@ impl Devices {
     }
 
     pub(crate) fn remove_driver_text(&self, vendor: u16, product: u16) -> (String, String) {
-        let name = self
-            .kept_driver(vendor, product)
-            .map(|it| it.device.name.as_str());
+        let kept = self.kept_driver(vendor, product);
+        let name = kept.map(|it| it.device.name.as_str());
         let (name, _) = title(name.unwrap_or_default(), vendor, product);
         (
             format!("Remove the driver for {name}?"),
-            "EvolOS ends it and deletes its program. You can build a new one at any \
-             time."
-                .into(),
+            match kept.is_some_and(|it| it.publisher.is_some()) {
+                true => {
+                    "EvolOS ends it and deletes its program. You can load it again from the list."
+                }
+                false => {
+                    "EvolOS ends it and deletes its program. You can build a new one at any time."
+                }
+            }
+            .into(),
         )
     }
 }

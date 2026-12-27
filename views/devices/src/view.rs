@@ -590,6 +590,9 @@ impl Devices {
             Some(Question::Units) => return self.draw_units(scene),
             Some(Question::Allow) => return self.draw_allow(scene),
             Some(Question::Meeting) => return self.draw_meeting(scene),
+            Some(Question::LoadDriver(vendor, product)) => {
+                return self.draw_load(scene, vendor, product);
+            }
             Some(Question::MoreTags) => return self.draw_more_tags(scene),
             Some(
                 question @ (Question::Name

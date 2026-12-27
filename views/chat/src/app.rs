@@ -32,6 +32,7 @@ use crate::{
     hosted::{Order, Places},
     kept::Views,
     line::Line,
+    listed::ListedDrivers,
     made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
@@ -243,6 +244,7 @@ pub struct App {
     pub(crate) devices: Devices,
     pub(crate) workshop: Workshop,
     pub(crate) drivers: Drivers,
+    pub(crate) listed: ListedDrivers,
     pub(crate) errand: Errand,
     /// Orders for devices without an answer yet.
     pub(crate) ordered: Vec<Ordered>,
@@ -338,6 +340,7 @@ impl App {
             devices: Devices::default(),
             workshop: Workshop::default(),
             drivers: Drivers::default(),
+            listed: ListedDrivers::default(),
             errand: Errand::default(),
             ordered: Vec::new(),
             orders: 0,
@@ -556,7 +559,11 @@ impl App {
             }
             FromManager::Hardware { text, last } => self.setup.hardware(&text, last),
             FromManager::Unused(device) => self.devices.unused(device),
-            FromManager::AllUnused => self.devices_without_driver(),
+            FromManager::AllUnused => {
+                self.devices_without_driver();
+                self.look_by_itself();
+            }
+            FromManager::Driver(news) => self.driver_news(news),
             FromManager::MayReplace { chat } => self.may_replace = Some(chat),
             _ => {}
         }
@@ -662,6 +669,9 @@ impl App {
         self.focus = None;
         self.hover = None;
         self.pressed = None;
+        if view == View::Devices {
+            self.look_by_itself();
+        }
     }
 
     /// Does what the user chose in Setup.
@@ -686,10 +696,14 @@ impl App {
                 }
             }
             DeviceChange::StartAgain(index) => self.start_driver_again(index),
+            DeviceChange::LookForDriver(_) => self.look_for_driver(),
             _ => self.devices.act(change),
         }
         if let Some(ids) = self.devices.take_removed() {
             self.remove_driver(ids);
+        }
+        if let Some(driver) = self.devices.take_agreed() {
+            self.load_driver(driver);
         }
         if let Some(ids) = self.devices.take_shared() {
             self.share_driver(ids);

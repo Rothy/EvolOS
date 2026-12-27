@@ -20,12 +20,12 @@ use evolos_cell::{
 use evolos_chat::app::{App, Effect, input::Moves};
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
-    Area, DevicesEvent, DevicesRequest, FetchEvent, FetchRequest, FromManager, InstallEvent,
-    KeysEvent, KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest,
-    ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service, SettingsEvent,
-    SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest, ToManager,
-    UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest, WindowEvent, WindowRequest,
-    WorkshopEvent, WorkshopRequest,
+    Area, DevicesEvent, DevicesRequest, DriverNews, FetchEvent, FetchRequest, FromManager,
+    InstallEvent, KeysEvent, KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent,
+    ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service,
+    SettingsEvent, SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest,
+    ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest, WindowEvent,
+    WindowRequest, WorkshopEvent, WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -255,6 +255,12 @@ impl Chat {
                     Service::Web => self.cells.web_connected(&mut self.app, channel),
                     _ => {}
                 },
+                (FromManager::Driver(DriverNews::Loaded { bytes }), Some(memory)) => {
+                    // The manager writes there again only for the next wish.
+                    let program = evolos_cell::text(&memory).unwrap_or_default();
+                    let program = program.get(..bytes as usize).unwrap_or_default();
+                    self.app.driver_loaded(program);
+                }
                 (message, _) => self.app.manager(message),
             }
         }
@@ -474,11 +480,11 @@ impl Chat {
                 return;
             };
             match updates.flush().and_then(|()| updates.receive()) {
-                Ok(Some((state, _))) => self.app.setup.updates(state),
+                Ok(Some((state, _))) => self.app.updates(state),
                 Ok(None) => return,
                 Err(_) => {
                     self.updates = None;
-                    self.app.setup.updates_lost();
+                    self.app.updates_lost();
                 }
             }
         }
@@ -559,7 +565,7 @@ impl Chat {
                     let sent = self.updates.as_mut().map(|updates| updates.send(&request));
                     if !matches!(sent, Some(Ok(()))) {
                         self.updates = None;
-                        self.app.setup.updates_lost();
+                        self.app.updates_lost();
                     }
                 }
                 Effect::Setup(Request::Install(disk)) => {

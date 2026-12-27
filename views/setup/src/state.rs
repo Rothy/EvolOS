@@ -354,6 +354,7 @@ impl Setup {
             Some(Setting::Finished) => self.is_finished = true,
             Some(Setting::Share(part, consent)) => self.consents.set(part, consent),
             Some(Setting::Updates(mode)) => self.set_update_mode(mode, false),
+            Some(Setting::DriverList(number)) => self.updates.driver_list = number,
             None => {}
         }
     }

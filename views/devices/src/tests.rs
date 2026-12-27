@@ -17,7 +17,7 @@ use crate::{
 
 const KEY: PublicKey = PublicKey([1; 32]);
 const OTHER: PublicKey = PublicKey([2; 32]);
-const SIZE: (i32, i32) = (1366, 768);
+pub(crate) const SIZE: (i32, i32) = (1366, 768);
 
 fn function(name: &str, harm: Harm) -> FunctionInfo {
     FunctionInfo {
@@ -77,7 +77,7 @@ fn view(rights: Rights) -> Devices {
     view
 }
 
-fn actions(view: &mut Devices, size: (i32, i32)) -> Vec<Action> {
+pub(crate) fn actions(view: &mut Devices, size: (i32, i32)) -> Vec<Action> {
     view.view(&mut Fonts::new(), size);
     view.stops.iter().map(|stop| stop.action).collect()
 }
@@ -521,6 +521,7 @@ fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
             name: "Reader".into(),
             works: true,
         },
+        publisher: None,
         note: None,
         share,
     };
@@ -1052,6 +1053,7 @@ fn a_kept_driver_can_be_shared_from_its_device() {
             name: "Reader".into(),
             ..TriedDevice::default()
         },
+        publisher: None,
         note: note.map(Into::into),
         share,
     };

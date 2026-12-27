@@ -64,7 +64,7 @@ pub(crate) fn build(app: &mut App, device: &UsbDevice, program: &str) {
     go_to(app, Step::Works, device);
 }
 
-fn runs(effects: &[Effect]) -> Vec<(u8, u8, &str)> {
+pub(crate) fn runs(effects: &[Effect]) -> Vec<(u8, u8, &str)> {
     let runs = effects.iter().filter_map(|effect| match effect {
         Effect::Run {
             number,
@@ -76,7 +76,7 @@ fn runs(effects: &[Effect]) -> Vec<(u8, u8, &str)> {
     runs.collect()
 }
 
-fn saved(effects: Vec<Effect>) -> Vec<(u8, Vec<u8>)> {
+pub(crate) fn saved(effects: Vec<Effect>) -> Vec<(u8, Vec<u8>)> {
     let saved = effects.into_iter().filter_map(|effect| match effect {
         Effect::Views(ViewsRequest::Save { place, data, last }) => {
             assert!(last);
@@ -87,7 +87,7 @@ fn saved(effects: Vec<Effect>) -> Vec<(u8, Vec<u8>)> {
     saved.collect()
 }
 
-fn stop(number: u8) -> Effect {
+pub(crate) fn stop(number: u8) -> Effect {
     Effect::Manager(ToManager::StopDriver { number })
 }
 

@@ -30,8 +30,8 @@ pub const DRIVERS_NAMESPACE: &str = "evolos-drivers";
 /// What programs can ask of EvolOS, see `drivers/README.md`. A driver that needs
 /// a higher one waits for a newer EvolOS.
 pub const INTERFACE: u32 = 1;
-/// The longest program.
-pub const MAX_PROGRAM: u32 = 64 << 10;
+/// The longest program. The stick keeps it like a view, which has 64 KiB.
+pub const MAX_PROGRAM: u32 = 60 << 10;
 
 const HEADER: &str = "EvolOS drivers 1";
 

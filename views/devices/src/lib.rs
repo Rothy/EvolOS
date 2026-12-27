@@ -12,6 +12,7 @@ mod board;
 mod drivers;
 mod folders;
 mod joining;
+mod listed;
 mod plugged;
 mod setup;
 mod state;
@@ -25,6 +26,7 @@ mod view;
 mod words;
 
 pub use drivers::{DriverState, KeptDriver};
+pub use listed::Search;
 pub use setup::{Choose, Sort};
 pub use state::{Action, Devices, Field, Known, Show};
 pub use words::explain;

@@ -1,4 +1,4 @@
-//! USB devices that EvolOS has no driver for, and the way to the workshop.
+//! USB devices that EvolOS has no driver for, and the ways to one.
 
 use alloc::{format, vec::Vec};
 use core::mem;
@@ -59,17 +59,22 @@ impl Devices {
         let is_there = |it: &UsbDevice| is_same(it, device);
         let is_begun = self.in_workshop.as_ref().is_some_and(is_there);
         let state = self.states.get(index).copied().flatten();
+        let kept = self.kept_driver(vendor, product);
+        let kept = kept.filter(|_| state.is_some());
+        let listed = self.listed.at_device(index, (vendor, product));
         let text = match state {
             Some(state) => state.text(),
+            None if let Some(text) = listed.text => text,
             None if is_begun => "You began a driver for it.",
             None => "EvolOS has no driver for it yet.",
         };
-        let label = match state {
+        let label = match kept {
             _ if is_begun => "Go on",
-            Some(_) => "Build again",
-            None => "Build a driver",
+            Some(kept) if kept.publisher.is_none() => "Build again",
+            _ => "Build a driver",
         };
         let mut buttons = Vec::new();
+        buttons.extend(listed.button.filter(|_| state.is_none()));
         if state.is_some_and(DriverState::can_start) {
             let start = Some(Action::StartAgain(index));
             buttons.push(Button::new(start, "Start again", Look::Outlined));
@@ -80,9 +85,7 @@ impl Devices {
             Look::Outlined,
         ));
         let mut text = format!("{ids}. {text}");
-        if state.is_some()
-            && let Some(kept) = self.kept_driver(vendor, product)
-        {
+        if let Some(kept) = kept {
             buttons.extend(kept.share_and_remove());
             text = kept.with_note(text);
         }

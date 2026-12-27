@@ -1,4 +1,4 @@
-//! The drivers that a person built and confirmed. The stick keeps them next to
+//! The drivers that a person built and confirmed, or loaded. The stick keeps them next to
 //! the views, each in a place of its own.
 
 use super::{Views, record::one_line};
@@ -13,8 +13,17 @@ const VERSION: &str = "evolos driver 1";
 /// The numbers of the manufacturer and of the product.
 pub(crate) type Ids = (u16, u16);
 
+/// Where a driver from the signed list comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Origin {
+    pub publisher: String,
+    pub version: u32,
+}
+
 pub(crate) struct KeptDriver {
     pub driver: SharedDriver,
+    /// `None` if the person built it.
+    pub(crate) origin: Option<Origin>,
     pub(super) place: Option<u8>,
     pub(super) is_saved: bool,
     /// How far this version is on its way to everybody.
@@ -37,6 +46,11 @@ impl Views {
         all.find(|it| it.ids() == ids).map(|it| &it.driver)
     }
 
+    pub(crate) fn is_listed(&self, ids: Ids) -> bool {
+        let mut all = self.drivers.iter();
+        all.any(|it| it.ids() == ids && it.origin.is_some())
+    }
+
     pub(crate) fn share_of(&self, ids: Ids) -> Option<&Share> {
         let mut all = self.drivers.iter();
         all.find(|it| it.ids() == ids)?.share.as_ref()
@@ -53,10 +67,19 @@ impl Views {
     }
 
     /// Takes the place of the last driver for this device.
-    pub fn keep_driver(&mut self, mut driver: SharedDriver) {
+    pub fn keep_driver(&mut self, driver: SharedDriver) {
+        self.keep_one(driver, None);
+    }
+
+    pub(crate) fn keep_listed_driver(&mut self, driver: SharedDriver, origin: Origin) {
+        self.keep_one(driver, Some(origin));
+    }
+
+    fn keep_one(&mut self, mut driver: SharedDriver, origin: Option<Origin>) {
         driver.device.name = one_line(&driver.device.name);
         let new = KeptDriver {
             driver,
+            origin,
             place: None,
             is_saved: false,
             share: None,
@@ -82,12 +105,18 @@ impl Views {
         self.drivers.retain(|it| it.ids() != ids);
     }
 
-    pub(super) fn driver_arrived(&mut self, place: u8, driver: SharedDriver) {
+    pub(super) fn driver_arrived(
+        &mut self,
+        place: u8,
+        driver: SharedDriver,
+        origin: Option<Origin>,
+    ) {
         if self.freed.contains(&place) {
             return;
         }
         let new = KeptDriver {
             driver,
+            origin,
             place: Some(place),
             is_saved: true,
             share: None,
@@ -101,11 +130,12 @@ impl Views {
     }
 }
 
-pub(super) fn write(driver: &SharedDriver) -> Vec<u8> {
+pub(super) fn write(kept: &KeptDriver) -> Vec<u8> {
+    let driver = &kept.driver;
     let device = &driver.device;
     let (documents, description) = (&driver.documents, &driver.description);
     let mut text = format!(
-        "{VERSION}\nname {}\nusb {:04x} {:04x}\nlengths {} {} {}\n\n",
+        "{VERSION}\nname {}\nusb {:04x} {:04x}\nlengths {} {} {}\n",
         device.name,
         device.vendor,
         device.product,
@@ -113,6 +143,10 @@ pub(super) fn write(driver: &SharedDriver) -> Vec<u8> {
         description.len(),
         driver.guesses.len(),
     );
+    if let Some(Origin { publisher, version }) = &kept.origin {
+        text += &format!("from {version} {}\n", one_line(publisher));
+    }
+    text += "\n";
     for part in [documents, description, &driver.guesses, &driver.program] {
         text += part;
     }
@@ -120,7 +154,7 @@ pub(super) fn write(driver: &SharedDriver) -> Vec<u8> {
 }
 
 /// Lines that this version does not know are left out.
-pub(super) fn read(data: &[u8]) -> Option<SharedDriver> {
+pub(super) fn read(data: &[u8]) -> Option<(SharedDriver, Option<Origin>)> {
     let text = core::str::from_utf8(data).ok()?;
     let (head, mut rest) = text.split_once("\n\n")?;
     let mut lines = head.lines();
@@ -132,6 +166,7 @@ pub(super) fn read(data: &[u8]) -> Option<SharedDriver> {
         ..TriedDevice::default()
     };
     let mut lengths = None;
+    let mut origin = None;
     for line in lines {
         let (key, value) = line.split_once(' ').unwrap_or((line, ""));
         let mut values = value.split(' ');
@@ -145,6 +180,13 @@ pub(super) fn read(data: &[u8]) -> Option<SharedDriver> {
                 let mut length = || values.next()?.parse::<usize>().ok();
                 lengths = Some([length()?, length()?, length()?]);
             }
+            "from" => {
+                let (version, publisher) = value.split_once(' ')?;
+                origin = Some(Origin {
+                    publisher: one_line(publisher),
+                    version: version.parse().ok()?,
+                });
+            }
             _ => {}
         }
     }
@@ -156,13 +198,14 @@ pub(super) fn read(data: &[u8]) -> Option<SharedDriver> {
     }
     let [documents, description, guesses] = parts;
     let is_whole = device.vendor != 0 && !rest.is_empty();
-    is_whole.then(|| SharedDriver {
+    let driver = SharedDriver {
         device,
         documents,
         description,
         guesses,
         program: rest.into(),
-    })
+    };
+    is_whole.then_some((driver, origin))
 }
 
 #[cfg(test)]
@@ -239,6 +282,29 @@ mod tests {
     }
 
     #[test]
+    fn a_driver_from_the_list_stays_one() {
+        let mut stick = vec![Vec::new(); MAX_VIEWS];
+        let mut views = from(&stick);
+        let origin = Origin {
+            publisher: "EvolOS".into(),
+            version: 2,
+        };
+        let program = "x".repeat(60 << 10);
+        let mut loaded = driver(1, &program);
+        (loaded.documents, loaded.description) = Default::default();
+        views.keep_listed_driver(loaded.clone(), origin.clone());
+        write_to(&mut stick, views.take_requests());
+        assert_eq!(views.take_too_large(), None);
+        let mut views = from(&stick);
+        assert_eq!(views.drivers()[0].driver, loaded);
+        assert_eq!(views.drivers()[0].origin, Some(origin));
+
+        views.keep_driver(driver(1, "own()"));
+        write_to(&mut stick, views.take_requests());
+        assert!(!from(&stick).is_listed((0x08E6, 1)));
+    }
+
+    #[test]
     fn a_storage_that_starts_again_brings_nothing_old_back() {
         let mut stick = vec![Vec::new(); MAX_VIEWS];
         let mut views = from(&stick);
@@ -289,8 +355,10 @@ mod tests {
 
     #[test]
     fn nothing_on_the_stick_can_do_harm() {
-        let good = write(&driver(1, "go()"));
-        assert_eq!(read(&good), Some(driver(1, "go()")));
+        let mut views = Views::default();
+        views.keep_driver(driver(1, "go()"));
+        let good = write(&views.drivers[0]);
+        assert_eq!(read(&good), Some((driver(1, "go()"), None)));
         for length in 0..good.len() - "o()".len() {
             assert_eq!(read(&good[..length]), None, "{length}");
         }
@@ -303,10 +371,11 @@ mod tests {
             "lengths 1 0 0\n\nügo()",
             "lengths 0 0 0\nusb 1ffff 1\n\ngo()",
             "lengths 0 0 0\nusb 0000 0001\n\ngo()",
+            "lengths 0 0 0\nfrom EvolOS\n\ngo()",
         ] {
             assert_eq!(read(format!("{head}{rest}").as_bytes()), None, "{rest}");
         }
         let newer = format!("{head}color red\nlengths 0 0 0\n\ngo()");
-        assert_eq!(read(newer.as_bytes()).unwrap().program, "go()");
+        assert_eq!(read(newer.as_bytes()).unwrap().0.program, "go()");
     }
 }

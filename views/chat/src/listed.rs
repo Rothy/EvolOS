@@ -200,7 +200,6 @@ mod tests {
         ViewsEvent,
     };
     use evolos_setup::{Action as SetupAction, Effect as Request};
-    use std::vec;
 
     const IDS: Ids = (0x08E6, 1);
 
@@ -396,7 +395,7 @@ mod tests {
         app.change_device(Change::LookForDriver(0));
         news(&mut app, DriverNews::Checked { number: 5 });
         assert!(shows(&mut app, "EvolOS found no driver for it yet."));
-        plug(&mut app, &vec![reader, device(3, 1)]);
+        plug(&mut app, &[reader, device(3, 1)]);
         assert!(!shows(&mut app, "EvolOS found no driver for it yet."));
     }
 }

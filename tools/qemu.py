@@ -20,12 +20,6 @@ FIRMWARE = [
 ]
 # What the kernel only reports, but no test may accept.
 FAULTS = ("PANIC", "does not start")
-# The firmware could not read the stick. EvolOS does not run yet.
-UNREAD = "BdsDxe: failed to load Boot"
-# It says so only after a minute. Usually, it needs a moment from one to the other.
-LOADS, LOADED = "BdsDxe: loading Boot", "BdsDxe: starting Boot"
-SECONDS_TO_LOAD = 15
-STARTS = 3
 # A stick answers at once, even if the disk of this PC is busy.
 DRIVE = "if=none,format=raw,cache=unsafe"
 # Without hardware acceleration, QEMU plays an AMD processor from before Zen.
@@ -81,6 +75,15 @@ def find_firmware() -> tuple[str, str | None]:
     sys.exit("UEFI firmware (OVMF/edk2) for QEMU not found.")
 
 
+def can_filter() -> bool:
+    """Whether `setpriv` can refuse system calls. Systems before it have a QEMU without the bug."""
+    setpriv = shutil.which("setpriv")
+    if not setpriv:
+        return False
+    options = subprocess.run([setpriv, "--help"], capture_output=True, text=True).stdout
+    return "--seccomp-filter" in options
+
+
 def command(
     image: Path,
     workdir: Path,
@@ -98,7 +101,7 @@ def command(
         shutil.copyfile(variables, vars_copy)
         flash += ["-drive", f"if=pflash,format=raw,file={vars_copy}"]
     start = []
-    if sys.platform == "linux":
+    if sys.platform == "linux" and can_filter():
         steps = workdir / "no-io-uring.bpf"
         steps.write_bytes(NO_IO_URING)
         start = ["setpriv", "--no-new-privs", "--seccomp-filter", str(steps)]
@@ -136,24 +139,15 @@ class Guest:
         keeps: bool = False,
     ):
         accelerator = os.environ.get("EVOLOS_ACCEL", "tcg")
-        self.command = lambda: [
-            *command(image, workdir, memory_mib, cores, (accelerator,), keeps),
-            *devices,
-        ]
-        self.starts = 0
-        self._start()
-
-    def _start(self) -> None:
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        self.starts += 1
         self.output = ""
         self.end_reason: str | None = None
-        self.loads_since: float | None = None
         self.process = subprocess.Popen(
             [
-                *self.command(),
+                *command(image, workdir, memory_mib, cores, (accelerator,), keeps),
+                *devices,
                 "-display", "none",
                 "-serial", "stdio",
                 # Without this the reason for the end can get lost.
@@ -164,12 +158,10 @@ class Guest:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
-        self.reader = threading.Thread(target=self._read, daemon=True)
-        self.reader.start()
+        threading.Thread(target=self._read, daemon=True).start()
         self.control = self._connect(port).makefile("rwb")
         self.answers: queue.Queue[dict] = queue.Queue()
-        self.listener = threading.Thread(target=self._listen, daemon=True)
-        self.listener.start()
+        threading.Thread(target=self._listen, daemon=True).start()
         self._execute("qmp_capabilities")
 
     def _connect(self, port: int) -> socket.socket:
@@ -222,14 +214,6 @@ class Guest:
             if not running:
                 time.sleep(0.3)
             self._check_faults()
-            if self.starts < STARTS and self._cannot_read_stick():
-                print("The firmware could not read the stick, so the PC starts again.", flush=True)
-                self.stop()
-                self.reader.join()
-                self.listener.join()
-                self._start()
-                deadline = time.monotonic() + timeout
-                continue
             position = self.output.find(needle, start)
             if position >= 0:
                 return position + len(needle)
@@ -238,14 +222,6 @@ class Guest:
             if time.monotonic() > deadline:
                 raise AssertionError(f"Timeout: {needle!r} not seen")
             time.sleep(0.05)
-
-    def _cannot_read_stick(self) -> bool:
-        if UNREAD in self.output:
-            return True
-        if LOADED in self.output or LOADS not in self.output:
-            return False
-        self.loads_since = self.loads_since or time.monotonic()
-        return time.monotonic() - self.loads_since > SECONDS_TO_LOAD
 
     def is_running(self) -> bool:
         return self.end_reason is None and self.process.poll() is None

@@ -22,7 +22,7 @@ People want to keep pages they use every day next to the views that a model buil
 
 **The list of allowed servers stays closed for everybody else.** The cell `web` runs the same program as `fetcher`, and only the chat can reach it. Only for this cell, `network` opens connections to sites that the chat named, on port 443 and never at an address in the home network. The `fetcher` that gets models and shares views keeps its fixed list.
 
-**Pages are only read.** Requests are HTTPS with GET, without cookies, forms, logins or a word about who asks. A page may load 200 files, 8 MiB each and 32 MiB together.
+**Pages are only read.** Requests are HTTPS with GET, without cookies, forms or logins. The server learns the address of the PC and that EvolOS asks. A page may load 200 files, 8 MiB each and 32 MiB together.
 
 **A page is kept like any other view.** With its first picture it gets a name, an icon and a place in the menu. The stick keeps the address and the sites the person agreed to, not the content. Every opening loads it again.
 

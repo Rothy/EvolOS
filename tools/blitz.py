@@ -221,9 +221,16 @@ def take_versions() -> None:
     manifest.write_text(text, encoding="utf-8", newline="\n")
 
 
+def newest(wanted: dict[str, str]) -> str:
+    found = git("ls-remote", wanted["repository"], f"refs/heads/{wanted['branch']}").split()
+    if not found:
+        sys.exit(f"{wanted['repository']} has no branch {wanted['branch']}.")
+    return found[0]
+
+
 def update(commit: str | None) -> None:
     before = setting()
-    commit = commit or git("ls-remote", before["repository"], "HEAD").split()[0]
+    commit = commit or newest(before)
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         sys.exit("Name the commit with all of its 40 characters.")
     if commit == before["commit"]:

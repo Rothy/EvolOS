@@ -4,9 +4,11 @@ This cell shows one web page. Each page gets a cell of its own, without any righ
 
 The engine is [Blitz](https://github.com/DioxusLabs/blitz). It reads HTML and CSS and draws them. It does not run JavaScript.
 
+We build from the branch `evolos` of [our fork](https://github.com/Rothy/blitz). It holds only what is also open as a pull request at Blitz, so that we can use it earlier. What only EvolOS needs stays in this folder.
+
 | File | Task |
 |---|---|
-| [`blitz.toml`](blitz.toml) | Repository and commit of Blitz. The only place that names them |
+| [`blitz.toml`](blitz.toml) | Repository, branch and commit of Blitz. The only place that names them |
 | [`src/page.rs`](src/page.rs) | The only file that uses Blitz |
 | [`src/view.rs`](src/view.rs) | Answers the chat with the messages in [`view.rs`](../../sdk/protocol/src/view.rs), which know nothing about Blitz |
 | [`src/wishes.rs`](src/wishes.rs) | What a page asks for: files and links |
@@ -26,11 +28,11 @@ python tools/blitz.py check    also checks and tests it
 ## Update Blitz
 
 ```text
-python tools/blitz.py update            takes the newest commit
+python tools/blitz.py update            takes the newest commit of the branch
 python tools/blitz.py update COMMIT     takes this one
 ```
 
-This changes `blitz.toml` and the versions of the packages, then builds and tests. If something fails, everything stays as it was. To use a fork, change the repository in `blitz.toml`.
+This changes `blitz.toml` and the versions of the packages, then builds and tests. If something fails, everything stays as it was. To go back to Blitz itself, change `blitz.toml` to `https://github.com/DioxusLabs/blitz.git` and `main`, then update.
 
 The commit is read from the sources that were really compiled. The running cell writes it into the log and tells it to the chat.
 

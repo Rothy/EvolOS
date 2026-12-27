@@ -5,6 +5,8 @@
 
 extern crate alloc;
 
+mod trial;
+
 use alloc::{
     collections::{BTreeMap, btree_map::Entry},
     format,
@@ -21,7 +23,7 @@ use evolos_manager::{
     boot_info::{BootInfo, screen_bytes},
     hardware::{About, Hardware},
     manifest::{
-        CELLS, CONNECTIONS, Driver, Grant, INTERPRETER, Match, PROGRAM_MEMORY, driver_for,
+        CELLS, CONNECTIONS, Driver, Grant, INTERPRETER, Match, PROGRAM_MEMORY, TRIAL, driver_for,
         neighbours, program,
     },
     pci::{self, Configuration},
@@ -159,6 +161,7 @@ struct Manager {
     network_cards: Vec<NetworkCard>,
     report: Hardware,
     cells: Vec<Cell>,
+    loan: Option<trial::Loan>,
     /// What to do, at this time at the latest.
     switching_off: Option<(PowerAction, Duration)>,
 }
@@ -196,6 +199,7 @@ fn main() {
         resources: found.resources,
         network_cards: found.network_cards,
         report,
+        loan: None,
         switching_off: None,
         cells: CELLS
             .iter()
@@ -409,8 +413,7 @@ impl Manager {
                 Some(seconds) => self.tell(index, FromManager::Date { seconds }),
                 None => Ok(()),
             },
-            Grant::Hardware => Ok(()),
-            Grant::Control => Ok(()),
+            Grant::Hardware | Grant::Control | Grant::Loan => Ok(()),
         }
     }
 
@@ -442,6 +445,11 @@ impl Manager {
                 last: parts.peek().is_none(),
             };
             self.tell(index, message)?;
+        }
+        self.tell(index, FromManager::Unused(None))?;
+        let unused: Vec<_> = self.report.unused().cloned().collect();
+        for device in unused {
+            self.tell(index, FromManager::Unused(Some(device)))?;
         }
         Ok(())
     }
@@ -513,8 +521,8 @@ impl Manager {
                 return;
             };
             let _ = link.flush();
-            let request = match link.receive() {
-                Ok(Some((request, _))) => request,
+            let (request, memory) = match link.receive() {
+                Ok(Some(received)) => received,
                 Ok(None) => return,
                 Err(_) => {
                     cell.link = None;
@@ -541,7 +549,7 @@ impl Manager {
             }
             match request {
                 ToManager::Attached(device) => self.report.attached(index, device, now()),
-                ToManager::Detached { place } => self.report.detached(index, place, now()),
+                ToManager::Detached { place } => self.device_gone(index, place),
                 ToManager::Problem(problem) => self.report.problem(index, &problem, now()),
                 ToManager::Disk {
                     number,
@@ -558,6 +566,8 @@ impl Manager {
                 ToManager::ShutDown => self.switch_off(PowerAction::Shutdown),
                 ToManager::Restart => self.switch_off(PowerAction::Reboot),
                 ToManager::EndCell(target) => self.end_cell(target.into()),
+                ToManager::TryDriver { place } => self.try_driver(place, memory),
+                ToManager::EndDriver => self.end_trial(),
                 ToManager::RunModel { id } => {
                     if let Some(next) = switch::wanted(&self.info.running_model, id) {
                         self.run_model(next);
@@ -579,7 +589,7 @@ impl Manager {
         if let Some(handle) = &cell.handle {
             cell.ended_by_request = true;
             let _ = handle.kill();
-        } else if cell.state != CellState::Restarting {
+        } else if cell.state != CellState::Restarting && target != TRIAL {
             let asked = cell.requests.ended(now()).again;
             cell.due = Some(cell.due.map_or(asked, |due| due.min(asked)));
             self.set_state(target, CellState::Restarting);
@@ -649,6 +659,10 @@ impl Manager {
         cell.link = None;
         cell.needs_notice = false;
         self.report.forget(index, now());
+        if index == TRIAL {
+            cell.ended_by_request = false;
+            return self.trial_ended();
+        }
         if core::mem::take(&mut cell.ended_by_request) {
             cell.restarts += 1;
             cell.due = Some(cell.requests.ended(now()).again);

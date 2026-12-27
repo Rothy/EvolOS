@@ -24,6 +24,8 @@ pub enum Grant {
     Overview,
     /// Asking the manager to end cells and to switch off.
     Control,
+    /// Driving the USB device that a person chose, once per program.
+    Loan,
 }
 
 impl Grant {
@@ -40,6 +42,7 @@ impl Grant {
             Grant::Date => "know the date",
             Grant::Overview => "see the list of cells",
             Grant::Control => "ask to end cells and to switch off",
+            Grant::Loan => "use the one USB device you chose",
         }
     }
 }
@@ -122,11 +125,12 @@ pub struct Manifest {
 impl Manifest {
     /// A driver without its device would only take the place of another one.
     pub fn is_needed(&self, has_device: bool) -> bool {
-        has_device
-            || !self.grants.iter().any(|grant| match grant {
-                Grant::Device(matches) => !matches.contains(&Match::Ps2),
-                _ => false,
-            })
+        self.grants.iter().all(|grant| match grant {
+            Grant::Device(matches) => has_device || matches.contains(&Match::Ps2),
+            // Only a person can start it.
+            Grant::Loan => false,
+            _ => true,
+        })
     }
 }
 
@@ -288,7 +292,27 @@ const SERVICES: &[Manifest] = &[
         grants: &[],
         essential: false,
     },
+    Manifest {
+        name: "workshop",
+        file: "WORKSHOP.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[],
+        essential: false,
+    },
+    // Runs in the interpreter, so there is no such file.
+    Manifest {
+        name: "trial",
+        file: "TRIAL.ELF",
+        priority: Priority::Driver,
+        memory_limit: PROGRAM_MEMORY,
+        grants: &[Grant::Loan],
+        essential: false,
+    },
 ];
+
+/// The cell of a driver that a person tries.
+pub const TRIAL: usize = SERVICES.len() - 1;
 
 #[derive(Clone, Copy)]
 pub struct Connection {
@@ -432,6 +456,22 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["devices", "storage"],
         service: Service::DeviceList,
     },
+    Connection {
+        cells: ["chat", "workshop"],
+        service: Service::Workshop,
+    },
+    Connection {
+        cells: ["workshop", "fetcher"],
+        service: Service::Files,
+    },
+    Connection {
+        cells: ["workshop", "storage"],
+        service: Service::Source,
+    },
+    Connection {
+        cells: ["trial", "workshop"],
+        service: Service::Trial,
+    },
 ];
 
 /// Names of the cells a cell can talk to.
@@ -531,7 +571,7 @@ mod tests {
             chat,
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
-                "sharing", "keys", "devices"
+                "sharing", "keys", "devices", "workshop"
             ]
         );
     }
@@ -542,7 +582,9 @@ mod tests {
         let around: [(&str, &[&str]); 2] = [
             (
                 "fetcher",
-                &["chat", "network", "clock", "library", "sharing", "keys"],
+                &[
+                    "chat", "network", "clock", "library", "sharing", "keys", "workshop",
+                ],
             ),
             ("clock", &["chat", "fetcher", "network"]),
         ];
@@ -604,13 +646,31 @@ mod tests {
     }
 
     #[test]
+    fn the_workshop_reaches_no_device_and_a_trial_nothing_else() {
+        let workshop = CELLS.iter().find(|cell| cell.name == "workshop").unwrap();
+        assert!(workshop.grants.is_empty() && !workshop.essential);
+        let around: Vec<_> = neighbours("workshop").collect();
+        assert_eq!(around, ["chat", "fetcher", "storage", "trial"]);
+
+        assert_eq!(CELLS[TRIAL].name, "trial");
+        assert_eq!(holders(Grant::Loan), ["trial"]);
+        assert_eq!(CELLS[TRIAL].grants, [Grant::Loan]);
+        assert_eq!(neighbours("trial").collect::<Vec<_>>(), ["workshop"]);
+        assert!(program(TRIAL).is_none());
+        // The manager gives this one together with the device.
+        assert!(CONNECTIONS.iter().all(|it| it.service != Service::Usb));
+    }
+
+    #[test]
     fn only_the_storage_writes_to_disks() {
         assert_eq!(holders(Grant::SavedFiles), ["storage"]);
         let storage = CELLS.iter().find(|cell| cell.name == "storage").unwrap();
         assert_eq!(storage.grants, [Grant::SavedFiles, Grant::Hardware]);
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
-            ["chat", "library", "keys", "model", "devices", "nvme", "usb"]
+            [
+                "chat", "library", "keys", "model", "devices", "workshop", "nvme", "usb"
+            ]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
         assert_eq!(
@@ -680,8 +740,9 @@ mod tests {
             .filter(|cell| !cell.is_needed(false))
             .map(|cell| cell.name)
             .collect();
-        assert_eq!(unneeded, ["nvme", "e1000e", "virtnet", "usb"]);
-        assert!(CELLS.iter().all(|cell| cell.is_needed(true)));
+        assert_eq!(unneeded, ["trial", "nvme", "e1000e", "virtnet", "usb"]);
+        let is_right = |cell: &Manifest| cell.is_needed(true) == (cell.name != "trial");
+        assert!(CELLS.iter().all(is_right));
     }
 
     #[test]

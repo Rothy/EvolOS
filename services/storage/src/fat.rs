@@ -172,6 +172,31 @@ pub fn find(disk: &mut impl Disk, start: u64, folders: &[&str], file: &str) -> O
     })
 }
 
+pub struct TooLarge;
+
+/// A whole file of the folder EVOLOS, `None` if there is none or if the disk
+/// fails.
+pub fn read_file(
+    disk: &mut impl Disk,
+    start: u64,
+    file: &str,
+    most: usize,
+) -> Option<Result<Vec<u8>, TooLarge>> {
+    let place = find(disk, start, &["EVOLOS"], file)?;
+    let bytes = place.bytes as usize;
+    if bytes > most {
+        return Some(Err(TooLarge));
+    }
+    let mut data = Vec::with_capacity(bytes);
+    let mut index = 0;
+    while let Some(block) = place.block(index) {
+        data.extend(disk.read(block)?);
+        index += 1;
+    }
+    data.truncate(bytes);
+    Some(Ok(data))
+}
+
 /// A file or folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -547,6 +572,10 @@ pub(crate) mod tests {
     /// As Windows writes EVOLOS/keys.kdbx.
     pub fn add_keys(stick: &mut Stick, content: &[u8]) {
         add_long(stick, "keys.kdbx", b"KEYS~1  KDB", content);
+    }
+
+    pub fn add_source(stick: &mut Stick, content: &[u8]) {
+        add_long(stick, "source.txt", b"SOURCE  TXT", content);
     }
 
     fn add_long(stick: &mut Stick, name: &str, short: &[u8; 11], content: &[u8]) {

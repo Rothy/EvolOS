@@ -75,6 +75,10 @@ impl App {
             }
             y - at.y
         });
+        // Only a program that a person approves starts this one.
+        if cell.name == "trial" && cell.state == CellState::NotNeeded {
+            return flow.height();
+        }
         flow.add(|at| {
             let label = match cell.state {
                 CellState::Failed | CellState::NotNeeded => "Start",
@@ -91,6 +95,7 @@ impl App {
 
 fn state_text(cell: &CellInfo) -> String {
     let state = match cell.state {
+        CellState::NotNeeded if cell.name == "trial" => "No driver on trial",
         CellState::Running => "Running",
         CellState::Restarting => "Starting again",
         CellState::Failed => "Failed",

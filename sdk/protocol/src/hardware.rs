@@ -30,6 +30,14 @@ pub struct UsbDevice {
     pub endpoints: Vec<UsbEndpoint>,
 }
 
+impl UsbDevice {
+    /// Whether a driver could be made for it. Hubs always have one.
+    pub fn needs_driver(&self) -> bool {
+        let is_hub = |class: &u32| class >> 16 == 0x09;
+        self.vendor != 0 && self.used_as.is_empty() && !self.classes.iter().any(is_hub)
+    }
+}
+
 /// The company behind the first number of a PCI device.
 pub fn maker(vendor: u16) -> Option<&'static str> {
     Some(match vendor {

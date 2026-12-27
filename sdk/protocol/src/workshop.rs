@@ -67,6 +67,8 @@ pub enum Paper {
     Log,
     /// What went wrong last, in whole sentences.
     Problem,
+    /// Numbers in the program that no document knows, with a comma between.
+    Guesses,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,6 +126,8 @@ pub enum TrialEvent {
     NoDevice,
     /// The program broke a rule or has a mistake.
     Failed(String),
+    /// The device was unplugged or never answered, whatever the program does.
+    Gone,
 }
 
 /// The workshop asks the storage for the file that the person added.

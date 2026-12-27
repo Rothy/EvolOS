@@ -30,6 +30,7 @@ struct Device {
     dma: Option<Handle>,
     memory: Vec<Shared>,
     usb: Option<Link<UsbRequest, UsbEvent>>,
+    is_gone: bool,
     /// Only of a driver on trial.
     workshop: Option<Link<TrialEvent, ()>>,
 }
@@ -96,7 +97,10 @@ impl Device {
         }
         match self.answer(ANSWER)? {
             Some(UsbEvent::Device { endpoints }) => Ok(Some(endpoints)),
-            _ => Err("The device does not answer.".into()),
+            _ => {
+                self.is_gone = true;
+                Err("The device does not answer.".into())
+            }
         }
     }
 
@@ -197,12 +201,16 @@ impl Outside for Device {
     }
 
     fn answer(&mut self, time: Duration) -> Result<Option<UsbEvent>, String> {
-        let gone = |_| String::from("The device is gone.");
+        let is_gone = &mut self.is_gone;
+        let mut gone = |_| {
+            *is_gone = true;
+            String::from("The device is gone.")
+        };
         let usb = self.usb.as_mut().ok_or("There is no device.")?;
         let end = now() + time;
         loop {
-            usb.flush().map_err(gone)?;
-            if let Some((event, _)) = usb.receive().map_err(gone)? {
+            usb.flush().map_err(&mut gone)?;
+            if let Some((event, _)) = usb.receive().map_err(&mut gone)? {
                 return Ok(Some(event));
             }
             let mut left = end.saturating_sub(now());
@@ -225,6 +233,7 @@ fn main() {
     let mut device = device.borrow_mut();
     match result {
         Ok(()) => device.tell(&TrialEvent::NoDevice),
+        Err(_) if device.is_gone => device.tell(&TrialEvent::Gone),
         Err(error) if device.workshop.is_some() => {
             let error = &error[..error.floor_char_boundary(MAX_TEXT)];
             device.tell(&TrialEvent::Failed(error.into()));

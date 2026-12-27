@@ -1,6 +1,6 @@
 //! What only the ESP32 has. The sources are in `SOURCES.md`.
 
-use esp_hal::{Async, rtc_cntl::SocResetReason, uart::Uart};
+use esp_hal::{Blocking, rtc_cntl::SocResetReason, uart::Uart};
 use evolos_device::{Start, Task};
 use evolos_embedded::PinUse;
 
@@ -10,7 +10,7 @@ pub const BOOTLOADER: &[u8] = include_bytes!("../../bootloader/esp32.bin");
 pub const BOOTLOADER_START: u32 = 0x1000;
 
 /// Another chip on the board makes USB out of it.
-pub type Cable = Uart<'static, Async>;
+pub type Cable = Uart<'static, Blocking>;
 
 macro_rules! cable {
     ($chip:ident) => {
@@ -18,7 +18,6 @@ macro_rules! cable {
             .expect("the usual speed is possible")
             .with_tx($chip.GPIO1)
             .with_rx($chip.GPIO3)
-            .into_async()
     };
 }
 pub(crate) use cable;

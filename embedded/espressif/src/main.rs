@@ -4,6 +4,7 @@
 #![no_main]
 
 mod board;
+mod cable;
 mod chip;
 mod connection;
 mod radio;
@@ -13,13 +14,15 @@ use core::cell::RefCell;
 use embassy_executor::Spawner;
 use embassy_futures::join::{join, join5};
 use embassy_net::{ConfigV6, DhcpConfig, Stack, StackResources};
-use embassy_time::{Duration, Timer, with_timeout};
+use embassy_time::{Duration, Timer};
 use esp_hal::{
+    interrupt::Priority,
     peripherals::TIMG0,
     rng::Rng,
     timer::timg::{MwdtStage, TimerGroup, Wdt},
 };
 use esp_radio::wifi::{ControllerConfig, Interface, WifiController};
+use esp_rtos::embassy::InterruptExecutor;
 use evolos_device::{
     Request,
     frame::{self, MAX_FRAME, Receiver},
@@ -28,7 +31,6 @@ use evolos_embedded::{Asker, Node};
 use static_cell::StaticCell;
 
 use board::Chip;
-use chip::Cable;
 
 esp_bootloader_esp_idf::esp_app_desc!();
 
@@ -39,8 +41,6 @@ const SIGN_OF_LIFE: Duration = Duration::from_secs(1);
 const RULES: Duration = Duration::from_millis(10);
 /// For the answer to whoever installs a firmware.
 const LAST_ANSWER: Duration = Duration::from_millis(500);
-/// A PC that does not listen must not stop the device.
-const SEND: Duration = Duration::from_millis(200);
 /// For the radio, besides the memory that starting the chip has left over.
 const RADIO_MEMORY: usize = 64 << 10;
 
@@ -49,6 +49,7 @@ async fn main(spawner: Spawner) -> ! {
     static NODE: StaticCell<RefCell<Node<Chip>>> = StaticCell::new();
     static RESOURCES: StaticCell<StackResources<{ connection::PLACES + 3 }>> = StaticCell::new();
     static FREE: StaticCell<connection::Free> = StaticCell::new();
+    static FIRST: StaticCell<InterruptExecutor<2>> = StaticCell::new();
 
     let chip = esp_hal::init(esp_hal::Config::default());
     let timers = TimerGroup::new(chip.TIMG0);
@@ -69,7 +70,9 @@ async fn main(spawner: Spawner) -> ! {
 
     esp_rtos::start(timers.timer0);
 
-    let usb = chip::cable!(chip);
+    // The libraries need the ones before it.
+    let first = FIRST.init_with(|| InterruptExecutor::new(chip.FROM_CPU_INTR2));
+    cable::start(first.start(Priority::Priority2), chip::cable!(chip));
 
     let radio = WifiController::new(chip.WIFI, ControllerConfig::default())
         .expect("nothing else uses the radio");
@@ -85,7 +88,7 @@ async fn main(spawner: Spawner) -> ! {
         spawner.spawn(serve(stack, node, free).expect("there is room for each place"));
     }
     join5(
-        answer(usb, node),
+        answer(node),
         radio::run(radio, stack, node),
         runner.run(),
         connection::call(stack, node),
@@ -106,29 +109,22 @@ async fn serve(
     connection::serve(stack, node, free).await;
 }
 
-async fn answer(mut usb: Cable, node: &RefCell<Node<Chip>>) -> ! {
+async fn answer(node: &RefCell<Node<Chip>>) -> ! {
     let mut receiver = Receiver::new();
     let mut data = [0; 64];
     let mut buffer = [0; MAX_FRAME];
     loop {
-        let count = usb.read_async(&mut data).await.unwrap_or(0);
+        let count = cable::read(&mut data).await;
         for &byte in &data[..count] {
             let Some(request) = receiver.push::<Request>(byte) else {
                 continue;
             };
             let reply = node.borrow_mut().answer(Asker::Cable, &request);
             if let Some(answer) = frame::write(request.number, &reply, &mut buffer) {
-                let _ = with_timeout(SEND, send(&mut usb, answer)).await;
+                cable::write(answer).await;
             }
         }
     }
-}
-
-async fn send(usb: &mut Cable, mut data: &[u8]) {
-    while let Ok(sent @ 1..) = usb.write_async(data).await {
-        data = &data[sent..];
-    }
-    let _ = usb.flush_async().await;
 }
 
 /// Lets the rules of the device switch its outputs.

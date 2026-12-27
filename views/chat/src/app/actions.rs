@@ -33,6 +33,7 @@ impl App {
                 if self.question.take() == Some(Question::SignIn) {
                     self.stop_sharing();
                 }
+                self.sharing.forget_driver();
                 self.focus = None;
             }
             Action::Starter(index) => {

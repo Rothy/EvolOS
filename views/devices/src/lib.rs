@@ -20,7 +20,7 @@ mod unused;
 mod view;
 mod words;
 
-pub use drivers::DriverState;
+pub use drivers::{DriverState, KeptDriver};
 pub use setup::{Choose, Sort};
 pub use state::{Action, Devices, Field, Known, Show};
 pub use words::explain;

@@ -1241,7 +1241,7 @@ def start_chosen_model(guest: Guest, person: Person, image: Path) -> None:
     lines = answer_next(person, 0, REMOTE_LIST)
 
     # EvolOS recommends the included model above the list, because it is stronger.
-    steps = ["tab"] * 6
+    steps = ["tab"] * 7
     person.use_model([*steps, "ret"], INCLUDED)
     lines = answer_next(person, lines, LIST)
     assert "model chosen-1.5\n" not in read_settings(image)

@@ -242,6 +242,7 @@ impl Devices {
             Some(Question::Name) => self.save_name(),
             Some(Question::Network) => self.save_network(),
             Some(Question::Unit) => self.save_unit(),
+            Some(Question::Allow) => self.allow_joining(),
             Some(Question::Function(place)) => self.save_function(place),
             Some(Question::Pair(port)) => self.save_pair(port),
             _ => return,
@@ -254,6 +255,10 @@ impl Devices {
         if matches!(self.question, Some(Question::Pair(_))) && self.draft.saving.is_some() {
             self.effects.push(DevicesRequest::StopPairing);
         }
+        if self.question == Some(Question::Meeting) && self.is_joining() {
+            self.effects.push(DevicesRequest::StopJoining);
+        }
+        self.joining = None;
         self.draft = Draft::default();
         self.question = None;
         self.focus = None;

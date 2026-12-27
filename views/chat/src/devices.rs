@@ -119,6 +119,18 @@ impl App {
         self.devices.has_any() && all.contains(&plain.as_str())
     }
 
+    /// Whether the user wants to join the unit of another EvolOS.
+    pub(crate) fn asks_to_join(&self, text: &str) -> bool {
+        let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();
+        ["join a unit", "join unit", "find units"].contains(&plain.as_str())
+    }
+
+    pub(crate) fn join_unit(&mut self) {
+        self.show(View::Devices);
+        self.devices.act(Change::Back);
+        self.devices.find_units();
+    }
+
     /// Whether the user wants to start a unit or see it.
     pub(crate) fn asks_for_unit(&self, text: &str) -> bool {
         let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();

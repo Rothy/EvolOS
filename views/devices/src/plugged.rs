@@ -166,6 +166,9 @@ fn not_paired(problem: &PairingProblem) -> String {
         PairingProblem::Busy => "The device is in use. Try again in a moment.".into(),
         PairingProblem::Name => "Another device has this name.".into(),
         PairingProblem::Full => "There is no room for another device.".into(),
+        PairingProblem::Passive => {
+            "This EvolOS keeps a copy for its unit. Pair the device on the active manager.".into()
+        }
     }
 }
 

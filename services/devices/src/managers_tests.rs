@@ -1,7 +1,12 @@
 //! Several EvolOS with the real encryption and a network in memory that can
 //! fail, and somebody in it who wants to do harm.
 
-use std::{cell::Cell, collections::BTreeMap, net::SocketAddr, time::Duration};
+use std::{
+    collections::BTreeMap,
+    net::SocketAddr,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
 
 use evolos_device::PublicKey;
 use evolos_protocol::{
@@ -39,13 +44,12 @@ struct Home {
     lies: Option<(usize, Lie)>,
 }
 
-/// Not random, but never the same twice, so a failure can be repeated.
+/// Not random, but not the same twice.
 fn random(bytes: &mut [u8]) -> bool {
-    thread_local!(static STATE: Cell<u64> = const { Cell::new(7) });
+    static COUNT: AtomicU64 = AtomicU64::new(7);
     for byte in bytes {
-        let state = STATE.get().wrapping_mul(6364136223846793005);
-        STATE.set(state.wrapping_add(1));
-        *byte = (state >> 33) as u8;
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        *byte = (count.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as u8;
     }
     true
 }

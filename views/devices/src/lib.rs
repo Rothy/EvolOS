@@ -11,6 +11,7 @@ extern crate alloc;
 mod board;
 mod drivers;
 mod folders;
+mod joining;
 mod plugged;
 mod setup;
 mod state;

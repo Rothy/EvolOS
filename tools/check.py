@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import blitz  # noqa: E402
 from build import CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MODEL, ROOT, find_cargo, host_target  # noqa: E402
 from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
@@ -47,6 +48,7 @@ def main() -> None:
         cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored", "--test-threads=1")
     else:
         print("Without models/MODEL.GGU the real model is not tested.", flush=True)
+    blitz.check()
     for script in SCRIPTS:
         subprocess.run([sys.executable, str(ROOT / "tests" / script)], check=True)
 

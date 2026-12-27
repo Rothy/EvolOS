@@ -1,0 +1,74 @@
+# Web pages
+
+This cell shows one web page. Each page gets a cell of its own, without any rights. The cell only talks to the chat, which gives it files and input and gets a picture back. [ADR 0036](../../docs/adr/0036-web-pages-as-views.md) says why.
+
+The engine is [Blitz](https://github.com/DioxusLabs/blitz). It reads HTML and CSS and draws them. It does not run JavaScript.
+
+| File | Task |
+|---|---|
+| [`blitz.toml`](blitz.toml) | Repository and commit of Blitz. The only place that names them |
+| [`src/page.rs`](src/page.rs) | The only file that uses Blitz |
+| [`src/view.rs`](src/view.rs) | Answers the chat with the messages in [`view.rs`](../../sdk/protocol/src/view.rs), which know nothing about Blitz |
+| [`src/wishes.rs`](src/wishes.rs) | What a page asks for: files and links |
+| [`src/reading.rs`](src/reading.rs) | Text and links for the AI |
+| [`src/system.rs`](src/system.rs) | What Rust's `std` needs from a cell |
+| [`tools/blitz.py`](../../tools/blitz.py) | Fetches, builds, checks and updates |
+
+## Build
+
+```text
+python tools/blitz.py          builds the cell
+python tools/blitz.py check    also checks and tests it
+```
+
+`tools/build.py` and `tools/check.py` call it by themselves. The first build takes about ten minutes, and an unchanged cell is not built again. It is a workspace of its own, so no other part of EvolOS gets a package from here.
+
+## Update Blitz
+
+```text
+python tools/blitz.py update            takes the newest commit
+python tools/blitz.py update COMMIT     takes this one
+```
+
+This changes `blitz.toml` and the versions of the packages, then builds and tests. If something fails, everything stays as it was. To use a fork, change the repository in `blitz.toml`.
+
+The commit is read from the sources that were really compiled. The running cell writes it into the log and tells it to the chat.
+
+## How it fits into a cell
+
+Blitz needs `std`, and cells have none. Rust has a `std` for a system called `zkvm`, with one thread and only ten functions of its own. [`cell-target.json`](cell-target.json) names that system, and `system.rs` supplies the functions. The kernel got nothing new.
+
+- Stable Rust only builds `std` with `RUSTC_BOOTSTRAP=1`. This can change with every version of Rust.
+- `Instant::now()` stops the cell. The time comes from outside.
+- Stylo, which Blitz uses for styles, does not compile for this system. `blitz.py` fetches the version that Blitz names, compares its checksum and changes four lines. If they are not there, the build stops and says so.
+
+## Size and speed
+
+`pages/simple.html` with 1920 x 1080 points, in QEMU with hardware acceleration on a Core i7-11850H:
+
+| Built for | Program | First picture | After scrolling |
+|---|---|---|---|
+| Speed, `3` | 13.9 MiB | 7.5 ms | 4 to 5 ms |
+| **Size, `s`** | **8.4 MiB** | **11 ms** | **5 to 6 ms** |
+| Smallest size, `z` | 7.2 MiB | 13 ms | 8 to 10 ms |
+
+We use `s`. The boot program loads no file above 16 MiB.
+
+## What pages cannot do yet
+
+- JavaScript, forms, logins, cookies, sound and video
+- Text inside an empty input, the text of a missing picture, `<picture>` and `srcset`
+- Distances to the left and right of parts within a line, and some lines that should wrap in a narrow window
+
+## Only for Blitz
+
+If Blitz goes, all of this can go too:
+
+| What | Where |
+|---|---|
+| This folder with its own `Cargo.lock` | `views/page` |
+| Building and updating | `tools/blitz.py`, and the lines with `PAGE` and `blitz` in `tools/build.py` and `tools/check.py` |
+| Fetched sources of Blitz and Stylo, results of the build, `dlltool.exe` on Windows | `target/page` |
+| Parts of the Rust toolchain: `rust-src`, and `llvm-tools` on Windows | `rustup component remove rust-src llvm-tools` |
+| Jobs at GitHub | `page` in `.github/workflows/checks.yml`, and `.github/workflows/blitz.yml` |
+| Two lines about licenses | `LICENSING.md` |

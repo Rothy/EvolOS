@@ -17,12 +17,11 @@ from versions import KERNEL, LIST_FILE, TEST_KEY, TEST_ROOT, write_list  # noqa:
 FOLDER, CHOICE = "SYSTEM", "CHOICE.DAT"
 PAGE, HEAD_BYTES = 4096, 20480
 SAVED = b"EvolOS saved 1\n\0"
-SIGNED_FOR = "evolos-update"
 
 
-def make_key() -> Path:
-    """Only the builds of these tests trust it. It stays on this PC."""
-    key = ROOT / "target" / "test-update-key"
+def make_key(name: str = "test-update-key") -> Path:
+    """Only the builds of these tests trust the first one. All stay on this PC."""
+    key = ROOT / "target" / name
     if not key.exists():
         key.parent.mkdir(exist_ok=True)
         make = ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "EvolOS test only", "-f", key]

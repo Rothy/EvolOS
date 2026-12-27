@@ -4,6 +4,7 @@ go wrong."""
 import shutil
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -11,15 +12,27 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import versions_on_stick as versions  # noqa: E402
+from boot_test import Person  # noqa: E402
 from build import build_system  # noqa: E402
+from fake_network import FakeNetwork  # noqa: E402
 from fat32 import write_image  # noqa: E402
 from qemu import Guest  # noqa: E402
+from release import sign  # noqa: E402
+from versions import LIST_FILE  # noqa: E402
 
 BOOT_TIMEOUT = 300
 # A new version has to run without a crash for half a minute.
 TRIAL_TIMEOUT = 120
 OLD, NEW = "0.2.0", "0.3.0"
 COPIED = "good copied\n"
+RELEASES = "/Rothy/EvolOS/releases"
+NEWEST_LIST = f"{RELEASES}/latest/download/{LIST_FILE}"
+REPLY_TIMEOUT = 60
+LOAD_TIMEOUT = 300
+# EvolOS looks by itself a minute after the start.
+FIRST_LOOK = 75
+# In the order of the section, behind the first Enter.
+OFF, MANUAL, AUTOMATIC, BUTTON = range(4)
 
 
 class Stick:
@@ -56,6 +69,73 @@ class Stick:
         guest.expect(f"EvolOS {OLD}", BOOT_TIMEOUT)
         guest.expect("start chat", BOOT_TIMEOUT)
         assert "on trial" not in guest.output
+
+
+class Owner(Person):
+    """Uses the section with the new versions."""
+
+    def begin(self, network: FakeNetwork) -> None:
+        self.guest.expect("[network] Online", BOOT_TIMEOUT)
+        self.finish_setup()
+        network.github.names.clear()
+        self.open_updates()
+
+    def open_updates(self) -> None:
+        self.look()
+        self.ask("updates")
+        self.look()
+
+    def choose(self, place: int, state: str = "") -> None:
+        """The focus is at the section, and goes back there with the button."""
+        log = len(self.guest.output)
+        for key in ("ret", *["tab"] * place):
+            self.press(key)
+        self.guest.key("ret")
+        if state:
+            self.expect(state, log)
+        self.look()
+
+    def expect(self, state: str, log: int = 0) -> None:
+        self.guest.expect(f"[updates] {state}", LOAD_TIMEOUT, log)
+
+
+def online(stick: Stick, scene: Callable[[Guest, Owner, FakeNetwork], None]) -> None:
+    network = FakeNetwork()
+    try:
+        stick.start(
+            lambda guest: scene(guest, Owner(guest, stick.folder), network), network.devices()
+        )
+    finally:
+        network.stop()
+
+
+def publish(network: FakeNetwork, stick: Stick, changes: dict[str, bytes], number: int = 2) -> None:
+    """Another version on GitHub, with other content in some files."""
+    before = {name: (stick.files / name).read_bytes() for name in changes}
+    for name, content in changes.items():
+        (stick.files / name).write_bytes(content)
+    text, files = versions.version(stick.files, number, NEW)
+    for name, content in before.items():
+        (stick.files / name).write_bytes(content)
+    released = {f"{RELEASES}/download/v{NEW}/{name}": data for name, data in files.items()}
+    network.github.files = released | {NEWEST_LIST: signed(stick, text)}
+
+
+def signed(stick: Stick, text: str, key_name: str = "test-update-key") -> bytes:
+    key = versions.make_key(key_name)
+    file = stick.folder / LIST_FILE
+    file.write_text(text, encoding="utf-8", newline="\n")
+    return sign(file, key, key.with_suffix(".pub").read_text(encoding="utf-8"))
+
+
+def same_but_new(stick: Stick, *names: str) -> dict[str, bytes]:
+    """Works like before, because nothing reads the end of a program."""
+    return {name: (stick.files / name).read_bytes() + b"new" for name in names}
+
+
+def loaded(network: FakeNetwork) -> set[str]:
+    paths = {request.split()[1].decode() for request in network.github.requests}
+    return {path.rsplit("/", 1)[1] for path in paths}
 
 
 def expect_restart(guest: Guest) -> None:
@@ -126,11 +206,150 @@ def a_changed_file_never_starts(stick: Stick) -> None:
     stick.start(same_start)
 
 
+def an_update_by_hand(stick: Stick) -> None:
+    changes = same_but_new(stick, "KEYS.ELF")
+
+    def cut(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
+        publish(network, stick, changes)
+        owner.begin(network)
+        assert not network.github.names, "nobody asked for it"
+        owner.choose(BUTTON, "Available")
+        assert loaded(network) == {LIST_FILE}
+        for key in ("ret", *["tab"] * BUTTON):
+            owner.press(key)
+        guest.key("ret")
+        deadline = time.monotonic() + REPLY_TIMEOUT
+        while "KEYS.ELF" not in loaded(network):
+            assert time.monotonic() < deadline, "it never asks for the file"
+            time.sleep(0.01)
+
+    online(stick, cut)
+
+    def again(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
+        stick.expect_old(guest)
+        publish(network, stick, changes)
+        guest.expect("[network] Online", BOOT_TIMEOUT)
+        owner.open_updates()
+        owner.choose(BUTTON, "Available")
+        owner.choose(BUTTON, "NextStart")
+        assert loaded(network) == {LIST_FILE, "KEYS.ELF"}, "only what is new"
+        assert "takes over" not in guest.output
+
+    online(stick, again)
+
+    def after(guest: Guest) -> None:
+        guest.expect(f"EvolOS {NEW}", BOOT_TIMEOUT)
+        guest.expect("this version works and stays", BOOT_TIMEOUT + TRIAL_TIMEOUT)
+
+    stick.start(after)
+    assert versions.chosen(stick.image) == "good a\n"
+
+
+def an_update_without_a_restart(stick: Stick) -> None:
+    def scene(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
+        publish(network, stick, same_but_new(stick, "CHAT.ELF", "CLOCK.ELF"))
+        owner.begin(network)
+        owner.choose(BUTTON, "Available")
+        owner.choose(BUTTON, "TakesOver")
+        assert "takes over" not in guest.output, "a person looks at Setup"
+        log = len(guest.output)
+        guest.key("esc")
+        guest.expect(f"version {NEW} takes over", REPLY_TIMEOUT, log)
+        for cell in ("chat", "clock"):
+            guest.expect(f"start {cell}\n", REPLY_TIMEOUT, log)
+        guest.expect("this version works and stays", TRIAL_TIMEOUT, log)
+        owner.expect("Newest", log)
+        assert "start display" not in guest.output[log:], "only these cells"
+        owner.check_typing()
+        owner.open_updates()
+
+    online(stick, scene)
+    assert versions.chosen(stick.image) == "good a\n"
+
+    def after(guest: Guest) -> None:
+        guest.expect(f"EvolOS {NEW}", BOOT_TIMEOUT)
+        guest.expect("start chat", BOOT_TIMEOUT)
+        assert "on trial" not in guest.output
+
+    stick.start(after)
+
+
+def a_broken_update_goes_back(stick: Stick) -> None:
+    """It comes by itself, because the owner wants it so."""
+
+    def scene(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
+        publish(network, stick, {"CLOCK.ELF": (stick.files / "CLOCK.ELF").read_bytes()[:4096]})
+        owner.begin(network)
+        owner.choose(AUTOMATIC)
+        guest.key("esc")
+        guest.expect(f"version {NEW} takes over", FIRST_LOOK + LOAD_TIMEOUT)
+        log = len(guest.output)
+        guest.expect("the one before it is back", TRIAL_TIMEOUT, log)
+        owner.expect("Failed(DidNotWork", log)
+        guest.expect("start clock\n", REPLY_TIMEOUT, guest.output.index("is back"))
+        owner.check_typing()
+        owner.open_updates()
+
+    online(stick, scene)
+    assert versions.chosen(stick.image) == f"{COPIED}begun a\n"
+
+    def after(guest: Guest) -> None:
+        stick.expect_old(guest)
+        guest.expect(f"version {NEW} did not work", BOOT_TIMEOUT)
+
+    stick.start(after)
+
+
+def nothing_false_gets_in(stick: Stick) -> None:
+    def scene(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
+        new = same_but_new(stick, "CLOCK.ELF")
+        publish(network, stick, new, number=1)
+        owner.begin(network)
+        owner.choose(BUTTON, "Newest")
+
+        publish(network, stick, new)
+        files = network.github.files
+        good = files[NEWEST_LIST]
+        text = good.decode().split("-----BEGIN")[0]
+        by_a_stranger = signed(stick, text, "test-strange-key")
+        for false in (by_a_stranger, good.replace(b"number 2", b"number 3")):
+            files[NEWEST_LIST] = false
+            owner.choose(BUTTON, "Failed(Signature)")
+
+        files[NEWEST_LIST] = good
+        clock = f"{RELEASES}/download/v{NEW}/CLOCK.ELF"
+        files[clock] = files[clock][:-1] + b"!"
+        owner.choose(BUTTON, "Available")
+        owner.choose(BUTTON, "Failed(WrongFile)")
+
+    online(stick, scene)
+    stick.start(stick.expect_old)
+
+
+def off_asks_nobody(stick: Stick) -> None:
+    def scene(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
+        publish(network, stick, same_but_new(stick, "CLOCK.ELF"))
+        owner.begin(network)
+        owner.choose(AUTOMATIC)
+        guest.key("esc")
+        owner.open_updates()
+        owner.choose(OFF)
+        time.sleep(FIRST_LOOK)
+        assert not network.github.names
+
+    online(stick, scene)
+
+
 SCENES: list[tuple[str, Callable[[Stick], None]]] = [
     ("a new version stays once it runs", a_new_version_stays),
     ("a power cut ends a trial, and the old version starts", a_power_cut_ends_a_trial),
     ("a version with a broken cell goes back to the old one", a_broken_version_goes_back),
     ("a version with a changed file never starts", a_changed_file_never_starts),
+    ("an update by hand goes on after a power cut, and starts with the PC", an_update_by_hand),
+    ("an update without a restart", an_update_without_a_restart),
+    ("a broken update goes back without a restart", a_broken_update_goes_back),
+    ("no false list and no false file gets in", nothing_false_gets_in),
+    ("off asks nobody", off_asks_nobody),
 ]
 
 

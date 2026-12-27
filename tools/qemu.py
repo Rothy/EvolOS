@@ -74,7 +74,7 @@ def find_firmware() -> tuple[str, str | None]:
 
 
 def command(
-    image: Path,
+    image: Path | None,
     workdir: Path,
     memory_mib: int,
     cores: int,
@@ -82,13 +82,17 @@ def command(
     keeps: bool = False,
 ) -> list[str]:
     """QEMU uses the first accelerator that works. Only a stick that keeps what
-    is written changes the image."""
+    is written changes the image. Without an image, no stick is plugged in."""
     code, variables = find_firmware()
     flash = ["-drive", f"if=pflash,format=raw,readonly=on,file={code}"]
     if variables:
         vars_copy = workdir / "vars.fd"
         shutil.copyfile(variables, vars_copy)
         flash += ["-drive", f"if=pflash,format=raw,file={vars_copy}"]
+    stick = [
+        "-drive", f"{DRIVE},id=stick,snapshot={'off' if keeps else 'on'},file={image}",
+        "-device", "usb-storage,id=plug,drive=stick,bootindex=0",
+    ]
     return [
         find_qemu(),
         "-machine", "q35",
@@ -97,9 +101,8 @@ def command(
         "-smp", str(cores),
         "-m", str(memory_mib),
         *flash,
-        "-drive", f"{DRIVE},id=stick,snapshot={'off' if keeps else 'on'},file={image}",
         "-device", "qemu-xhci,id=usb",
-        "-device", "usb-storage,id=plug,drive=stick,bootindex=0",
+        *(stick if image else []),
         # QEMU would add a card that leads into the network of this PC.
         "-nic", "none",
         "-no-reboot",
@@ -122,8 +125,12 @@ class Guest:
         keeps: bool = False,
     ):
         accelerator = os.environ.get("EVOLOS_ACCEL", "tcg")
+        self.has_stick = True
         self.command = lambda: [
-            *command(image, workdir, memory_mib, cores, (accelerator,), keeps),
+            *command(
+                image if self.has_stick else None,
+                workdir, memory_mib, cores, (accelerator,), keeps,
+            ),
             *devices,
         ]
         self.starts = 0
@@ -210,10 +217,7 @@ class Guest:
             self._check_faults()
             if self.starts < STARTS and self._cannot_read_stick():
                 print("The firmware could not read the stick, so the PC starts again.", flush=True)
-                self.stop()
-                self.reader.join()
-                self.listener.join()
-                self._start()
+                self._start_again()
                 deadline = time.monotonic() + timeout
                 continue
             position = self.output.find(needle, start)
@@ -224,6 +228,18 @@ class Guest:
             if time.monotonic() > deadline:
                 raise AssertionError(f"Timeout: {needle!r} not seen")
             time.sleep(0.05)
+
+    def _start_again(self) -> None:
+        self.stop()
+        self.reader.join()
+        self.listener.join()
+        self._start()
+
+    def cut_power(self, has_stick: bool) -> None:
+        """Then the PC starts with the stick or without it."""
+        self.has_stick = has_stick
+        self.starts = 0
+        self._start_again()
 
     def _cannot_read_stick(self) -> bool:
         if UNREAD in self.output:

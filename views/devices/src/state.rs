@@ -12,13 +12,14 @@ use evolos_elements::{
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Key,
-    MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UsbDevice, add_tag, keys, read_tags,
-    tags_text,
+    MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, TriedDevice, UsbDevice, add_tag, keys,
+    read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
 use crate::{
     board::{Shown, part_names},
+    drivers::DriverState,
     explain,
     folders::{Label, Word, Words},
     setup::{Choose, Draft},
@@ -98,6 +99,10 @@ pub enum Action {
     AskPair(u32),
     /// Opens the workshop for a USB device without a driver. The program does it.
     Build(usize),
+    /// Starts the kept driver of such a device again. The program does it.
+    StartAgain(usize),
+    /// Asks whether to remove the kept driver for these numbers.
+    RemoveDriver(u16, u16),
     Write(Field),
     Choose(Choose),
     /// Keeps what the open dialog says.
@@ -141,6 +146,8 @@ pub(crate) enum Question {
     Function(Option<usize>),
     /// The device at this port.
     Pair(u32),
+    /// The kept driver for these numbers.
+    RemoveDriver(u16, u16),
 }
 
 pub(crate) struct Device {
@@ -174,6 +181,13 @@ pub struct Devices {
     pub(crate) plugged: Vec<Plugged>,
     /// At USB as well, but without a driver.
     pub(crate) unused: Vec<UsbDevice>,
+    /// The next ones, until all are there.
+    pub(crate) arriving: Vec<UsbDevice>,
+    /// The devices that the person keeps a driver for.
+    pub(crate) kept: Vec<TriedDevice>,
+    /// Of the kept drivers, in the order of `unused`.
+    pub(crate) states: Vec<Option<DriverState>>,
+    pub(crate) removed: Option<(u16, u16)>,
     pub(crate) in_workshop: Option<UsbDevice>,
     /// Which device a port became by pairing, as long as it stays plugged in.
     pub(crate) paired: Vec<(u32, PublicKey)>,
@@ -224,6 +238,10 @@ impl Default for Devices {
             all: Vec::new(),
             plugged: Vec::new(),
             unused: Vec::new(),
+            arriving: Vec::new(),
+            kept: Vec::new(),
+            states: Vec::new(),
+            removed: None,
             in_workshop: None,
             paired: Vec::new(),
             selected: None,
@@ -622,6 +640,14 @@ impl Devices {
                 return;
             }
             Action::Agree if self.question == Some(Question::MoreTags) => return self.add_tags(),
+            Action::Agree if let Some(Question::RemoveDriver(vendor, product)) = self.question => {
+                self.removed = Some((vendor, product));
+                self.close_dialog();
+                return;
+            }
+            Action::RemoveDriver(vendor, product) => {
+                return self.ask(Question::RemoveDriver(vendor, product));
+            }
             Action::Cancel => {
                 self.close_dialog();
                 self.edits_tags = false;
@@ -664,6 +690,8 @@ impl Devices {
             | Action::Look(_)
             | Action::AskPair(_)
             | Action::Build(_)
+            | Action::StartAgain(_)
+            | Action::RemoveDriver(..)
             | Action::Details(_)
             | Action::AddFunction
             | Action::Choose(_)

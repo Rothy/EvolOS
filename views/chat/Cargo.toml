@@ -15,6 +15,7 @@ evolos-actions = { path = "../../sdk/actions" }
 evolos-catalog = { path = "../catalog" }
 evolos-cell = { path = "../../sdk/cell" }
 evolos-devices-view = { path = "../devices" }
+evolos-driver-files = { path = "../../sdk/driver-files" }
 evolos-elements = { path = "../../elements" }
 evolos-handbook = { path = "../../sdk/handbook" }
 evolos-made = { path = "../made" }

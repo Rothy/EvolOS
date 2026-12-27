@@ -47,7 +47,7 @@ It can use only what its `driver.toml` names. The rest is missing in its cell, a
 | `ports` | `read(port)` and `write(port, value)` with `"data"` or `"command"` | `device` and PS/2 |
 | `registers` | `read8(place)`, `write8(place, value)`, the same with `16` and `32` | `device` on PCI |
 | `memory` | `take(bytes)` returns an address for the device. `read8(address)`, `write8(address, value)`, the same with `16` and `32` | `device-memory` |
-| `usb` | `endpoints()`, `control(kind, request, value, index, data or length)`, `read(endpoint, length, milliseconds)` and `write(endpoint, bytes)` | a USB device, for now only in the [workshop](../docs/adr/0035-workshop-for-drivers.md) |
+| `usb` | `endpoints()`, `control(kind, request, value, index, data or length)`, `read(endpoint, length, milliseconds)` and `write(endpoint, bytes)` | a USB device, for now only for drivers from the [workshop](../docs/adr/0035-workshop-for-drivers.md) |
 | `input` | `devices(keyboard, mouse)`, `key(usage, pressed)`, `move(x, y)`, `position(x, y)`, `button(number, pressed)`, `wheel(steps)` | `input` in `provides` |
 
 With `usb`, a program reaches exactly one device, which no other part of EvolOS uses. `endpoints()` lists its endpoints with `address`, `kind`, `size` and `interface`. Bytes are lists of numbers. For a kind from 0x80 on, `control` takes a length and returns the bytes of the device. Otherwise it takes the bytes for the device and returns whether the device took them. `read` returns `null` if nothing came in time, and the next call goes on waiting for the same transfer.

@@ -49,9 +49,11 @@ impl App {
     }
 
     fn show_in_devices(&mut self) {
-        let is_used = self.workshop.step() != Step::Empty;
+        // A finished driver belongs to its device, no longer to the workshop.
+        let is_used = !matches!(self.workshop.step(), Step::Empty | Step::Works);
         let device = is_used.then(|| self.workshop.device().clone());
         self.devices.in_workshop(device);
+        self.start_drivers();
     }
 
     /// Asks the model as soon as it is free.
@@ -114,15 +116,21 @@ impl App {
     }
 
     pub(crate) fn effects_of_workshop(&mut self) -> Vec<Effect> {
-        for order in self.workshop.take_orders() {
+        let orders = self.workshop.take_orders();
+        let is_over = orders.contains(&Order::End);
+        for order in orders {
             let effect = match order {
                 Order::Tell(request) => Effect::Workshop(request),
                 Order::Start { device, program } => {
                     let place = self.devices.place_of(&device);
                     let place = place.unwrap_or(&device.place).to_vec();
+                    self.drivers.begin_trial(&place);
                     Effect::Try { place, program }
                 }
-                Order::End => Effect::Manager(ToManager::EndDriver),
+                Order::End => {
+                    self.drivers.trial = None;
+                    Effect::Manager(ToManager::EndDriver)
+                }
                 Order::StopModel if self.errand.is_asked => Effect::Model(ModelRequest::Stop),
                 Order::StopModel => {
                     self.forget_question();
@@ -130,6 +138,9 @@ impl App {
                 }
             };
             self.effects.push(effect);
+        }
+        if is_over {
+            self.start_drivers();
         }
         mem::take(&mut self.effects)
     }
@@ -143,8 +154,9 @@ impl App {
     pub fn change_workshop(&mut self, change: Change) {
         self.workshop.act(change);
         match change {
-            Change::Close => self.show(View::Devices),
+            Change::Close | Change::Done => self.show(View::Devices),
             Change::ChooseModel => self.open(Section::Model),
+            Change::Works => self.keep_driver(),
             _ => {}
         }
     }

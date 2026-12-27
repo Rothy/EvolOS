@@ -1563,6 +1563,7 @@ dependencies = [
  "evolos-cell",
  "evolos-device",
  "evolos-devices-view",
+ "evolos-driver-files",
  "evolos-elements",
  "evolos-handbook",
  "evolos-made",

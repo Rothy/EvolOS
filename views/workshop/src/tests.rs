@@ -154,7 +154,7 @@ fn every_step_has_its_decisions() {
             More,
             StartOver,
         ],
-        &[Stop, DoesNotWork],
+        &[Done, DoesNotWork, StartOver],
     ];
     for (step, expected) in STEPS.into_iter().zip(expected) {
         let mut found = actions(&mut at(step));

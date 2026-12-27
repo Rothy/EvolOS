@@ -28,6 +28,7 @@ use evolos_workshop_view::Workshop;
 
 use crate::{
     devices::Ordered,
+    drivers::Drivers,
     kept::Views,
     made::{Built, Open, Origin},
     share::Sharing,
@@ -155,6 +156,12 @@ pub enum Effect {
     Devices(DevicesRequest),
     Workshop(WorkshopRequest),
     /// The user agreed to try this driver with the USB device at this place.
+    /// Starts a driver that the person keeps, in the cell with this number.
+    Run {
+        number: u8,
+        place: Vec<u8>,
+        program: String,
+    },
     Try {
         place: Vec<u8>,
         program: String,
@@ -212,6 +219,7 @@ pub struct App {
     pub(crate) before_devices: View,
     pub(crate) devices: Devices,
     pub(crate) workshop: Workshop,
+    pub(crate) drivers: Drivers,
     pub(crate) errand: Errand,
     /// Orders for devices without an answer yet.
     pub(crate) ordered: Vec<Ordered>,
@@ -297,6 +305,7 @@ impl App {
             before_devices: View::default(),
             devices: Devices::default(),
             workshop: Workshop::default(),
+            drivers: Drivers::default(),
             errand: Errand::default(),
             ordered: Vec::new(),
             orders: 0,
@@ -469,6 +478,7 @@ impl App {
             FromManager::Computer(computer) => self.setup.computer = computer,
             FromManager::Cell { index, cell } => {
                 let index = usize::from(index);
+                self.driver_cell(&cell.name, cell.state);
                 if index < self.cells.len() {
                     self.cells[index] = cell;
                 } else if index == self.cells.len() {
@@ -477,6 +487,7 @@ impl App {
             }
             FromManager::Hardware { text, last } => self.setup.hardware(&text, last),
             FromManager::Unused(device) => self.devices.unused(device),
+            FromManager::AllUnused => self.devices_without_driver(),
             _ => {}
         }
     }
@@ -571,7 +582,11 @@ impl App {
                     self.open_workshop(device);
                 }
             }
+            DeviceChange::StartAgain(index) => self.start_driver_again(index),
             _ => self.devices.act(change),
+        }
+        if let Some(ids) = self.devices.take_removed() {
+            self.remove_driver(ids);
         }
     }
 

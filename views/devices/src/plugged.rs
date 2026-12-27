@@ -123,7 +123,7 @@ impl Devices {
 
     /// Whether there is anything to see: a paired device, or something at USB.
     pub fn has_any(&self) -> bool {
-        !self.is_empty() || self.has_usb()
+        !self.is_empty() || self.has_usb() || self.has_kept_alone()
     }
 
     pub(crate) fn has_usb(&self) -> bool {
@@ -175,7 +175,7 @@ impl Devices {
     pub(crate) fn draw_plugged(&self, scene: &mut Scene, at: At) -> i32 {
         let mut flow = Flow::new(at);
         if !self.has_usb() {
-            return 0;
+            return self.draw_kept(scene, at);
         }
         flow.add(|at| scene.heading(at, 3, "Connected by USB"));
         for one in &self.plugged {
@@ -184,6 +184,9 @@ impl Devices {
         }
         for index in 0..self.unused.len() {
             flow.near(|at| self.draw_unused(scene, at, index));
+        }
+        if self.has_kept_alone() {
+            flow.apart(|at| self.draw_kept(scene, at));
         }
         flow.height()
     }
@@ -219,7 +222,7 @@ fn draw_one(scene: &mut Scene, at: At, one: &Plugged, device: Option<&Device>) -
         }
         PluggedState::Looking | PluggedState::Unsupported(_) | PluggedState::OtherVersion => None,
     };
-    draw_card(scene, at, &title, &text, button)
+    draw_card(scene, at, &title, &text, button.as_slice())
 }
 
 pub(crate) fn draw_card(
@@ -227,12 +230,16 @@ pub(crate) fn draw_card(
     at: At,
     title: &str,
     text: &str,
-    button: Option<Button<Action>>,
+    buttons: &[Button<Action>],
 ) -> i32 {
     const PADDING: i32 = 12;
-    let width = button.as_ref().map_or(0, |button| scene.width_of(button));
     let inner = At::new(at.x + INSET, at.y + PADDING, at.width - 2 * INSET);
-    let words = At::new(inner.x, inner.y, inner.width - width - BESIDE);
+    let widths = buttons.iter().map(|button| scene.width_of(button) + BESIDE);
+    let width = widths.sum::<i32>() - BESIDE;
+    // Many buttons would leave no room for the words.
+    let are_below = buttons.len() > 1 && 2 * width > inner.width;
+    let beside = if are_below { 0 } else { width + BESIDE };
+    let words = At::new(inner.x, inner.y, inner.width - beside);
     // The height is known only after the text, and the card is below it.
     let draw = |scene: &mut Scene| {
         let title = scene.shortened(BODY, Face::Bold, title, words.width);
@@ -242,14 +249,17 @@ pub(crate) fn draw_card(
             ..words
         });
         flow.add(|at| scene.note(at, text));
+        if are_below {
+            flow.near(|at| scene.buttons(at, buttons));
+        }
         BODY.1 + NEAR / 2 + flow.height()
     };
     let height = scene.measure(draw).max(BUTTON) + 2 * PADDING;
     scene.fill(Rect::new(at.x, at.y, at.width, height), CARD_RADIUS, RAISED);
     draw(scene);
-    if let Some(button) = button {
+    if !are_below {
         let y = at.y + (height - BUTTON) / 2;
-        scene.buttons(At::new(inner.x + inner.width - width, y, width), &[button]);
+        scene.buttons(At::new(inner.x + inner.width - width, y, width), buttons);
     }
     height
 }

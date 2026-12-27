@@ -82,6 +82,7 @@ impl App {
                 self.setup.open_keys();
             }
             Action::CheckNetwork => self.run(Call::CheckNetwork, true),
+            Action::EndCell(index) if self.restart_driver(index) => {}
             Action::EndCell(index) => {
                 let request = ToManager::EndCell(index as u8);
                 self.effects.push(Effect::Manager(request));

@@ -554,11 +554,12 @@ impl Devices {
             }
             _ => {}
         }
-        let (Some(question), Some(device)) = (self.question, self.current()) else {
-            return;
-        };
-        let (title, text, yes): (String, String, _) = match question {
-            Question::Switch(place, on) => {
+        let (title, text, yes): (String, String, _) = match (self.question, self.current()) {
+            (Some(Question::RemoveDriver(vendor, product)), _) => {
+                let (title, text) = self.remove_driver_text(vendor, product);
+                (title, text, "Remove driver")
+            }
+            (Some(Question::Switch(place, on)), Some(device)) => {
                 let name = device.functions.get(place).map(|one| &one.function.name);
                 let name = name.map_or("", |name| name.as_str());
                 let state = if on { "on" } else { "off" };
@@ -568,7 +569,7 @@ impl Devices {
                     if on { "Turn on" } else { "Turn off" },
                 )
             }
-            Question::Remove => (
+            (Some(Question::Remove), Some(device)) => (
                 format!("Remove {}?", device.info.name),
                 "EvolOS forgets this device and cannot use it any more. The device still knows \
                  this EvolOS until you remove it there with a cable."

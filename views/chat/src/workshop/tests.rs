@@ -51,6 +51,7 @@ fn a_device_without_a_driver_leads_there_and_back() {
     let mut app = started();
     app.manager(FromManager::Unused(None));
     app.manager(FromManager::Unused(Some(device())));
+    app.manager(FromManager::AllUnused);
     write(&mut app, "show devices\n");
     app.change_device(DeviceChange::Build(7));
     assert_eq!(app.view, View::Devices);
@@ -169,6 +170,7 @@ fn a_program_gets_the_place_of_the_device() {
         ..device()
     };
     app.manager(FromManager::Unused(Some(elsewhere)));
+    app.manager(FromManager::AllUnused);
     app.change_workshop(Change::Try);
     assert_eq!(caused(&mut app), [try_it, attempt(5)]);
     go_to(&mut app, Step::Trying);

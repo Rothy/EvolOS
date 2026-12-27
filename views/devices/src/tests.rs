@@ -8,10 +8,10 @@ use evolos_elements::font::Fonts;
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent,
     DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PairingProblem, PairingStep,
-    PartInfo, Plugged, PluggedState, Said, UsbDevice, keys, read_tags, tags_text,
+    PartInfo, Plugged, PluggedState, Said, TriedDevice, UsbDevice, keys, read_tags, tags_text,
 };
 
-use crate::{Action, Choose, Devices, Field, Show, Sort, explain, state::Question};
+use crate::{Action, Choose, Devices, DriverState, Field, Show, Sort, explain, state::Question};
 
 const KEY: PublicKey = PublicKey([1; 32]);
 const OTHER: PublicKey = PublicKey([2; 32]);
@@ -488,10 +488,13 @@ fn a_device_without_a_driver_leads_to_the_workshop() {
     for old in [None, Some(device(1, 1)), None] {
         view.unused(old);
     }
+    view.all_arrived();
     assert!(!view.has_any());
     for new in [device(1, 1), device(2, 2), device(2, 3)] {
         view.unused(Some(new));
     }
+    assert!(!view.has_any(), "not all are there");
+    view.all_arrived();
     assert!(view.has_any());
     for size in [SIZE, (320, 200)] {
         let builds = [0, 1, 2].map(Action::Build);
@@ -505,6 +508,59 @@ fn a_device_without_a_driver_leads_to_the_workshop() {
     view.in_workshop(Some(device(1, 7)));
     view.act(Action::Build(0));
     assert_eq!(view.take_effects(), []);
+}
+
+#[test]
+fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
+    let kept = |product| TriedDevice {
+        vendor: 8,
+        product,
+        name: "Reader".into(),
+        works: true,
+    };
+    let device = |product| UsbDevice {
+        place: vec![1, 1],
+        vendor: 8,
+        product,
+        ..UsbDevice::default()
+    };
+    let mut view = Devices::default();
+    view.show_drivers(vec![kept(1)], vec![]);
+    assert!(view.has_any());
+    let remove = Action::RemoveDriver(8, 1);
+    for size in [SIZE, (320, 200)] {
+        assert!(actions(&mut view, size).starts_with(&[remove]));
+    }
+    view.unused(Some(device(1)));
+    view.unused(Some(device(2)));
+    view.all_arrived();
+    let builds = [Action::Build(0), Action::Build(1)];
+    for (state, first) in [
+        (DriverState::Running, vec![builds[0], remove, builds[1]]),
+        (DriverState::Waiting, vec![builds[0], remove, builds[1]]),
+        (
+            DriverState::Failed,
+            vec![Action::StartAgain(0), builds[0], remove, builds[1]],
+        ),
+    ] {
+        view.show_drivers(vec![kept(1)], vec![Some(state), None]);
+        for size in [SIZE, (320, 200)] {
+            assert!(actions(&mut view, size).starts_with(&first), "{state:?}");
+        }
+    }
+
+    view.act(remove);
+    let (title, _) = view.remove_driver_text(8, 1);
+    assert_eq!(title, "Remove the driver for Reader?");
+    view.act(Action::Cancel);
+    assert_eq!(view.take_removed(), None);
+    view.act(remove);
+    view.act(Action::Agree);
+    assert_eq!(view.take_removed(), Some((8, 1)));
+    assert_eq!((view.take_removed(), view.question), (None, None));
+    view.act(remove);
+    view.show_drivers(vec![], vec![]);
+    assert_eq!(view.question, None, "it is gone already");
 }
 
 #[test]

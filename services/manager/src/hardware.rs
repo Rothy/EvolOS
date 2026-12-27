@@ -67,7 +67,11 @@ impl Hardware {
     }
 
     pub fn detached(&mut self, cell: usize, place: &[u8], now: Duration) {
-        if self.usb.remove(&(cell, place.into())).is_some() {
+        if let Some(device) = self.usb.remove(&(cell, place.into())) {
+            if device.needs_driver() {
+                // It can be back before the next report, and needs its driver again.
+                self.text = None;
+            }
             self.changed(now);
         }
     }
@@ -520,6 +524,13 @@ mod tests {
         assert_eq!(hardware.unused().count(), MAX_UNUSED);
         hardware.detached(8, &[1, 2], Duration::ZERO);
         assert_eq!(hardware.owner(&[1, 2]), None);
+
+        hardware.attached(8, reader.clone(), LATER);
+        assert!(report(&mut hardware, LATER).is_some());
+        hardware.detached(8, &[1, 2], LATER);
+        hardware.attached(8, reader, LATER);
+        let again = report(&mut hardware, 2 * LATER);
+        assert!(again.is_some(), "it needs its driver again");
     }
 
     #[test]

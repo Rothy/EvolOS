@@ -1,5 +1,6 @@
 //! The views of the user, as the menu shows them and the stick keeps them.
 
+mod driver;
 pub(crate) mod menu;
 mod name;
 mod record;
@@ -8,6 +9,8 @@ use alloc::{format, string::String, vec, vec::Vec};
 use core::cmp::Reverse;
 use evolos_protocol::{MAX_TEXT, Saving, ViewsEvent, ViewsRequest};
 use evolos_saved::{MAX_VIEW, MAX_VIEWS};
+
+pub(crate) use driver::{Ids, KeptDriver};
 
 const DAY: u64 = 86_400_000;
 const DAYS: u64 = 30;
@@ -39,6 +42,9 @@ pub(crate) struct NewView {
 pub(crate) struct Views {
     views: Vec<Kept>,
     last_id: u32,
+    drivers: Vec<KeptDriver>,
+    /// Held a driver that the person removed.
+    freed: Vec<u8>,
     arriving: Vec<u8>,
     /// Hold something that a newer EvolOS wrote.
     foreign: Vec<u8>,
@@ -58,6 +64,8 @@ impl Default for Views {
         Self {
             views: vec![setup],
             last_id: SETUP,
+            drivers: Vec::new(),
+            freed: Vec::new(),
             arriving: Vec::new(),
             foreign: Vec::new(),
             can_save: false,
@@ -100,6 +108,9 @@ impl Views {
     }
 
     fn arrived(&mut self, place: u8, data: &[u8]) {
+        if let Some(driver) = driver::read(data) {
+            return self.driver_arrived(place, driver);
+        }
         let Some(mut new) = record::read(data) else {
             self.foreign.push(place);
             return;
@@ -183,7 +194,7 @@ impl Views {
             Some(view) => view.id,
             None => {
                 let id = self.next_id();
-                let place = if self.sorted(wall).len() + self.foreign.len() < MAX_VIEWS {
+                let place = if self.has_room() {
                     None
                 } else {
                     self.make_room(wall)
@@ -220,6 +231,11 @@ impl Views {
         names.find(|name| !is_taken(name)).unwrap_or_default()
     }
 
+    fn has_room(&self) -> bool {
+        let own = self.views.iter().filter(|view| view.id != SETUP);
+        own.count() + self.drivers.len() + self.foreign.len() < MAX_VIEWS
+    }
+
     /// Forgets the view that is used least.
     fn make_room(&mut self, wall: Option<u64>) -> Option<u8> {
         let least = self.sorted(wall).last()?.id;
@@ -233,39 +249,53 @@ impl Views {
         if !self.can_save {
             return requests;
         }
+        for place in core::mem::take(&mut self.freed) {
+            requests.extend(in_parts(place, &[]));
+        }
         for index in 0..self.views.len() {
             if self.views[index].is_saved {
                 continue;
             }
             self.views[index].is_saved = true;
             let data = record::write(&self.views[index]);
-            if data.len() > MAX_VIEW {
+            let place = self.views[index].place.or_else(|| self.free_place());
+            let Some(place) = place.filter(|_| data.len() <= MAX_VIEW) else {
                 self.too_large = Some(self.views[index].name.clone());
                 continue;
-            }
-            let place = self.views[index].place.or_else(|| self.free_place());
-            let Some(place) = place else { continue };
+            };
             self.views[index].place = Some(place);
-            let count = data.len().div_ceil(MAX_TEXT);
-            for (part, data) in data.chunks(MAX_TEXT).enumerate() {
-                requests.push(ViewsRequest::Save {
-                    place,
-                    data: data.into(),
-                    last: part + 1 == count,
-                });
+            requests.extend(in_parts(place, &data));
+        }
+        for index in 0..self.drivers.len() {
+            if self.drivers[index].is_saved {
+                continue;
             }
+            self.drivers[index].is_saved = true;
+            let data = driver::write(&self.drivers[index].driver);
+            let place = self.drivers[index].place.or_else(|| self.free_place());
+            let Some(place) = place.filter(|_| data.len() <= MAX_VIEW) else {
+                self.too_large = Some(self.drivers[index].driver.device.name.clone());
+                continue;
+            };
+            self.drivers[index].place = Some(place);
+            requests.extend(in_parts(place, &data));
         }
         requests
     }
 
     fn free_place(&self) -> Option<u8> {
         (0..MAX_VIEWS as u8).find(|place| {
-            let is_used = self.views.iter().any(|view| view.place == Some(*place));
-            !is_used && !self.foreign.contains(place)
+            let views = self.views.iter().map(|view| view.place);
+            let mut used = views.chain(self.drivers.iter().map(|driver| driver.place));
+            !used.any(|used| used == Some(*place)) && !self.foreign.contains(place)
         })
     }
 
-    /// The name of a view that the stick has no room for.
+    pub fn cannot_save(&self) -> bool {
+        self.cannot_save
+    }
+
+    /// The name of a view or a driver that the stick has no room for.
     pub fn take_too_large(&mut self) -> Option<String> {
         self.too_large.take()
     }
@@ -305,6 +335,20 @@ impl Kept {
         let recent = self.opened.iter().filter(|(day, _)| is_recent(*day, today));
         recent.fold(0, |sum, (_, times)| sum.saturating_add(*times))
     }
+}
+
+/// Nothing at all frees the place.
+fn in_parts(place: u8, data: &[u8]) -> Vec<ViewsRequest> {
+    let count = data.len().div_ceil(MAX_TEXT).max(1);
+    let parts = (0..count).map(|part| {
+        let rest = &data[part * MAX_TEXT..];
+        ViewsRequest::Save {
+            place,
+            data: rest[..rest.len().min(MAX_TEXT)].into(),
+            last: part + 1 == count,
+        }
+    });
+    parts.collect()
 }
 
 fn is_recent(day: u64, today: u64) -> bool {

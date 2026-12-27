@@ -6,6 +6,7 @@ extern crate alloc;
 
 pub mod app;
 mod devices;
+mod drivers;
 mod kept;
 mod made;
 mod share;

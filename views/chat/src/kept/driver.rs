@@ -1,0 +1,292 @@
+//! The drivers that a person built and confirmed. The stick keeps them next to
+//! the views, each in a place of its own.
+
+use super::{Views, record::one_line};
+use alloc::{format, string::String, vec::Vec};
+use evolos_driver_files::SharedDriver;
+use evolos_protocol::TriedDevice;
+
+/// Another version gets another number and is left alone.
+const VERSION: &str = "evolos driver 1";
+
+/// The numbers of the manufacturer and of the product.
+pub(crate) type Ids = (u16, u16);
+
+pub(crate) struct KeptDriver {
+    pub driver: SharedDriver,
+    pub(super) place: Option<u8>,
+    pub(super) is_saved: bool,
+}
+
+impl KeptDriver {
+    pub fn ids(&self) -> Ids {
+        (self.driver.device.vendor, self.driver.device.product)
+    }
+}
+
+impl Views {
+    pub fn drivers(&self) -> &[KeptDriver] {
+        &self.drivers
+    }
+
+    pub fn driver_for(&self, ids: Ids) -> Option<&SharedDriver> {
+        let mut all = self.drivers.iter();
+        all.find(|it| it.ids() == ids).map(|it| &it.driver)
+    }
+
+    /// Takes the place of the last driver for this device.
+    pub fn keep_driver(&mut self, mut driver: SharedDriver) {
+        driver.device.name = one_line(&driver.device.name);
+        let new = KeptDriver {
+            driver,
+            place: None,
+            is_saved: false,
+        };
+        match self.drivers.iter_mut().find(|it| it.ids() == new.ids()) {
+            Some(old) => {
+                let place = old.place;
+                *old = KeptDriver { place, ..new };
+            }
+            None => {
+                let place = match self.has_room() {
+                    true => None,
+                    false => self.make_room(None),
+                };
+                self.drivers.push(KeptDriver { place, ..new });
+            }
+        }
+    }
+
+    pub fn remove_driver(&mut self, ids: Ids) {
+        let of_it = self.drivers.iter().filter(|it| it.ids() == ids);
+        self.freed.extend(of_it.filter_map(|it| it.place));
+        self.drivers.retain(|it| it.ids() != ids);
+    }
+
+    pub(super) fn driver_arrived(&mut self, place: u8, driver: SharedDriver) {
+        if self.freed.contains(&place) {
+            return;
+        }
+        let new = KeptDriver {
+            driver,
+            place: Some(place),
+            is_saved: true,
+        };
+        let is_old = |it: &KeptDriver| it.place == new.place || it.ids() == new.ids();
+        match self.drivers.iter_mut().find(|it| is_old(it)) {
+            Some(old) if old.is_saved => *old = new,
+            Some(newer) => newer.place = new.place,
+            None => self.drivers.push(new),
+        }
+    }
+}
+
+pub(super) fn write(driver: &SharedDriver) -> Vec<u8> {
+    let device = &driver.device;
+    let (documents, description) = (&driver.documents, &driver.description);
+    let mut text = format!(
+        "{VERSION}\nname {}\nusb {:04x} {:04x}\nlengths {} {} {}\n\n",
+        device.name,
+        device.vendor,
+        device.product,
+        documents.len(),
+        description.len(),
+        driver.guesses.len(),
+    );
+    for part in [documents, description, &driver.guesses, &driver.program] {
+        text += part;
+    }
+    text.into_bytes()
+}
+
+/// Lines that this version does not know are left out.
+pub(super) fn read(data: &[u8]) -> Option<SharedDriver> {
+    let text = core::str::from_utf8(data).ok()?;
+    let (head, mut rest) = text.split_once("\n\n")?;
+    let mut lines = head.lines();
+    if lines.next()? != VERSION {
+        return None;
+    }
+    let mut device = TriedDevice {
+        works: true,
+        ..TriedDevice::default()
+    };
+    let mut lengths = None;
+    for line in lines {
+        let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+        let mut values = value.split(' ');
+        match key {
+            "name" => device.name = one_line(value),
+            "usb" => {
+                let mut id = || u16::from_str_radix(values.next()?, 16).ok();
+                (device.vendor, device.product) = (id()?, id()?);
+            }
+            "lengths" => {
+                let mut length = || values.next()?.parse::<usize>().ok();
+                lengths = Some([length()?, length()?, length()?]);
+            }
+            _ => {}
+        }
+    }
+    let mut parts = [const { String::new() }; 3];
+    for (part, length) in parts.iter_mut().zip(lengths?) {
+        let (this, others) = rest.split_at_checked(length)?;
+        *part = this.into();
+        rest = others;
+    }
+    let [documents, description, guesses] = parts;
+    let is_whole = device.vendor != 0 && !rest.is_empty();
+    is_whole.then(|| SharedDriver {
+        device,
+        documents,
+        description,
+        guesses,
+        program: rest.into(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use evolos_protocol::{ViewsEvent, ViewsRequest};
+    use evolos_saved::{MAX_VIEW, MAX_VIEWS};
+
+    fn driver(product: u16, program: &str) -> SharedDriver {
+        SharedDriver {
+            device: TriedDevice {
+                vendor: 0x08E6,
+                product,
+                name: "Reader ü".into(),
+                works: true,
+            },
+            documents: "sys/dev/a.c\n\nsys/dev/b.c".into(),
+            description: "How it wörks".into(),
+            guesses: String::new(),
+            program: program.into(),
+        }
+    }
+
+    /// The places that a stick would hold after these requests.
+    fn write_to(stick: &mut [Vec<u8>], requests: Vec<ViewsRequest>) {
+        let mut parts = Vec::new();
+        for ViewsRequest::Save { place, data, last } in requests {
+            parts.extend(data);
+            if last {
+                stick[usize::from(place)] = core::mem::take(&mut parts);
+            }
+        }
+    }
+
+    fn from(stick: &[Vec<u8>]) -> Views {
+        let mut views = Views::default();
+        views.connected();
+        for (place, data) in (0..).zip(stick) {
+            if !data.is_empty() {
+                let (data, last) = (data.clone(), true);
+                views.event(ViewsEvent::Content { place, data, last });
+            }
+        }
+        views.event(ViewsEvent::AllSent);
+        views
+    }
+
+    #[test]
+    fn a_driver_stays_until_it_is_removed() {
+        let mut stick = vec![Vec::new(); MAX_VIEWS];
+        let mut views = from(&stick);
+        views.keep_driver(driver(1, "first()"));
+        views.keep_driver(driver(2, "other()"));
+        write_to(&mut stick, views.take_requests());
+        let mut views = from(&stick);
+        assert!(views.foreign.is_empty());
+        assert_eq!(views.driver_for((0x08E6, 1)), Some(&driver(1, "first()")));
+        assert_eq!(views.driver_for((0x08E6, 3)), None);
+
+        views.keep_driver(driver(1, "second()"));
+        write_to(&mut stick, views.take_requests());
+        let mut views = from(&stick);
+        assert_eq!(views.driver_for((0x08E6, 1)), Some(&driver(1, "second()")));
+        assert_eq!(views.drivers().len(), 2);
+
+        views.remove_driver((0x08E6, 1));
+        let requests = views.take_requests();
+        assert_eq!(requests.len(), 1);
+        write_to(&mut stick, requests);
+        assert!(stick[0].is_empty());
+        let views = from(&stick);
+        assert_eq!(views.driver_for((0x08E6, 1)), None);
+        assert!(views.driver_for((0x08E6, 2)).is_some());
+    }
+
+    #[test]
+    fn a_storage_that_starts_again_brings_nothing_old_back() {
+        let mut stick = vec![Vec::new(); MAX_VIEWS];
+        let mut views = from(&stick);
+        views.keep_driver(driver(1, "first()"));
+        views.keep_driver(driver(2, "other()"));
+        write_to(&mut stick, views.take_requests());
+        views.connected();
+        views.keep_driver(driver(1, "second()"));
+        views.remove_driver((0x08E6, 2));
+        for place in [0, 1] {
+            let data = stick[usize::from(place)].clone();
+            let last = true;
+            views.event(ViewsEvent::Content { place, data, last });
+        }
+        views.event(ViewsEvent::AllSent);
+        assert_eq!(views.drivers().len(), 1);
+        write_to(&mut stick, views.take_requests());
+        let views = from(&stick);
+        assert_eq!(views.driver_for((0x08E6, 1)), Some(&driver(1, "second()")));
+        assert_eq!(views.drivers().len(), 1);
+    }
+
+    #[test]
+    fn a_driver_has_room_next_to_many_views() {
+        let mut stick = vec![Vec::new(); MAX_VIEWS];
+        let mut views = from(&stick);
+        for number in 0..MAX_VIEWS {
+            let name = format!("View {number}");
+            let new = super::super::NewView {
+                text: name.clone(),
+                name,
+                icon: String::new(),
+                entry: None,
+            };
+            views.keep(new, None, None);
+        }
+        views.keep_driver(driver(1, "go()"));
+        assert_eq!(views.sorted(None).len(), MAX_VIEWS - 1);
+        write_to(&mut stick, views.take_requests());
+        assert!(from(&stick).driver_for((0x08E6, 1)).is_some());
+        assert_eq!(views.take_too_large(), None);
+
+        views.keep_driver(driver(1, &"x".repeat(MAX_VIEW)));
+        assert_eq!(views.take_requests(), []);
+        assert_eq!(views.take_too_large().unwrap(), "Reader ü");
+        assert!(views.driver_for((0x08E6, 1)).is_some());
+    }
+
+    #[test]
+    fn nothing_on_the_stick_can_do_harm() {
+        let good = write(&driver(1, "go()"));
+        assert_eq!(read(&good), Some(driver(1, "go()")));
+        for length in 0..good.len() - "o()".len() {
+            assert_eq!(read(&good[..length]), None, "{length}");
+        }
+        let head = "evolos driver 1\nname A\nusb 08e6 0001\n";
+        for rest in [
+            "\ngo()",
+            "lengths 1 1\n\ngo()",
+            "lengths 1 1 99999999999999999999\n\ngo()",
+            "lengths 9 9 9\n\ngo()",
+            "lengths 1 0 0\n\nügo()",
+            "lengths 0 0 0\nusb 1ffff 1\n\ngo()",
+            "lengths 0 0 0\nusb 0000 0001\n\ngo()",
+        ] {
+            assert_eq!(read(format!("{head}{rest}").as_bytes()), None, "{rest}");
+        }
+        let newer = format!("{head}color red\nlengths 0 0 0\n\ngo()");
+        assert_eq!(read(newer.as_bytes()).unwrap().program, "go()");
+    }
+}

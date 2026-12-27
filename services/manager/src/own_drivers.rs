@@ -34,6 +34,10 @@ impl Manager {
         if self.switching_off.is_some() {
             return;
         }
+        if self.report.owner(&place).is_none() {
+            // Told in any case, because the chat waits for an answer.
+            return self.set_state(index, CellState::NotNeeded);
+        }
         if let Err(error) = self.start_driver(index, place, program) {
             log!("cannot start {}: {error:?}", CELLS[index].name);
             self.end_driver(index);

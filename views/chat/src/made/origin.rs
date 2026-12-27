@@ -33,6 +33,7 @@ impl App {
             self.hint = Some((CANNOT_SAVE.into(), true));
         }
         self.save_views();
+        self.start_drivers();
     }
 
     pub(crate) fn save_views(&mut self) {

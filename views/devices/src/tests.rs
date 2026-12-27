@@ -11,7 +11,9 @@ use evolos_protocol::{
     PartInfo, Plugged, PluggedState, Said, TriedDevice, UsbDevice, keys, read_tags, tags_text,
 };
 
-use crate::{Action, Choose, Devices, DriverState, Field, Show, Sort, explain, state::Question};
+use crate::{
+    Action, Choose, Devices, DriverState, Field, KeptDriver, Show, Sort, explain, state::Question,
+};
 
 const KEY: PublicKey = PublicKey([1; 32]);
 const OTHER: PublicKey = PublicKey([2; 32]);
@@ -512,11 +514,15 @@ fn a_device_without_a_driver_leads_to_the_workshop() {
 
 #[test]
 fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
-    let kept = |product| TriedDevice {
-        vendor: 8,
-        product,
-        name: "Reader".into(),
-        works: true,
+    let kept = |product, share| KeptDriver {
+        device: TriedDevice {
+            vendor: 8,
+            product,
+            name: "Reader".into(),
+            works: true,
+        },
+        note: None,
+        share,
     };
     let device = |product| UsbDevice {
         place: vec![1, 1],
@@ -525,7 +531,7 @@ fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
         ..UsbDevice::default()
     };
     let mut view = Devices::default();
-    view.show_drivers(vec![kept(1)], vec![]);
+    view.show_drivers(vec![kept(1, None)], vec![]);
     assert!(view.has_any());
     let remove = Action::RemoveDriver(8, 1);
     for size in [SIZE, (320, 200)] {
@@ -543,7 +549,7 @@ fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
             vec![Action::StartAgain(0), builds[0], remove, builds[1]],
         ),
     ] {
-        view.show_drivers(vec![kept(1)], vec![Some(state), None]);
+        view.show_drivers(vec![kept(1, None)], vec![Some(state), None]);
         for size in [SIZE, (320, 200)] {
             assert!(actions(&mut view, size).starts_with(&first), "{state:?}");
         }
@@ -1035,4 +1041,49 @@ fn the_dialogs_can_be_used_on_every_screen() {
             view.act(Action::Cancel);
         }
     }
+}
+
+#[test]
+fn a_kept_driver_can_be_shared_from_its_device() {
+    let kept = |note: Option<&str>, share| KeptDriver {
+        device: TriedDevice {
+            vendor: 8,
+            product: 1,
+            name: "Reader".into(),
+            ..TriedDevice::default()
+        },
+        note: note.map(Into::into),
+        share,
+    };
+    let share = Action::ShareDriver(8, 1);
+    let remove = Action::RemoveDriver(8, 1);
+    let mut view = Devices::default();
+    view.show_drivers(vec![kept(None, Some("Share"))], vec![]);
+    for size in [SIZE, (320, 200)] {
+        assert!(actions(&mut view, size).starts_with(&[share, remove]));
+    }
+    view.act(share);
+    assert_eq!(
+        (view.take_shared(), view.take_shared()),
+        (Some((8, 1)), None)
+    );
+    assert_eq!(view.question, None, "the program asks");
+    view.unused(Some(UsbDevice {
+        place: vec![1, 1],
+        vendor: 8,
+        product: 1,
+        ..UsbDevice::default()
+    }));
+    view.all_arrived();
+    view.show_drivers(
+        vec![kept(None, Some("Share"))],
+        vec![Some(DriverState::Running)],
+    );
+    let first = [Action::Build(0), share, remove];
+    assert!(actions(&mut view, SIZE).starts_with(&first));
+    view.show_drivers(
+        vec![kept(Some("Shared as number 7"), None)],
+        vec![Some(DriverState::Running)],
+    );
+    assert!(actions(&mut view, SIZE).starts_with(&[Action::Build(0), remove]));
 }

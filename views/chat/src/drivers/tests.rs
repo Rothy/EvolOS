@@ -6,7 +6,7 @@ use evolos_protocol::{
 };
 use std::{vec, vec::Vec};
 
-fn device(product: u16, port: u8) -> UsbDevice {
+pub(crate) fn device(product: u16, port: u8) -> UsbDevice {
     UsbDevice {
         place: vec![1, port],
         vendor: 0x08E6,
@@ -19,7 +19,7 @@ fn device(product: u16, port: u8) -> UsbDevice {
 /// The cells that come before those of the drivers.
 const OTHERS: u8 = 3;
 
-fn plug(app: &mut App, devices: &[UsbDevice]) {
+pub(crate) fn plug(app: &mut App, devices: &[UsbDevice]) {
     app.manager(FromManager::Unused(None));
     for device in devices {
         app.manager(FromManager::Unused(Some(device.clone())));
@@ -49,7 +49,7 @@ fn cell(app: &mut App, number: usize, state: CellState) {
 }
 
 /// The person builds this program for the device and says that it works.
-fn build(app: &mut App, device: &UsbDevice, program: &str) {
+pub(crate) fn build(app: &mut App, device: &UsbDevice, program: &str) {
     app.workshop(WorkshopEvent::Paper {
         paper: Paper::Program,
         text: program.into(),
@@ -92,7 +92,7 @@ fn stop(number: u8) -> Effect {
 }
 
 /// With an empty stick.
-fn ready() -> App {
+pub(crate) fn ready() -> App {
     let mut app = started();
     app.views_connected();
     app.views(ViewsEvent::AllSent);

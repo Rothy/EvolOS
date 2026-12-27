@@ -57,7 +57,7 @@ fn sent(app: &mut App) -> Vec<(u32, String)> {
     views
 }
 
-fn shows(app: &mut App, text: &str) -> bool {
+pub(super) fn shows(app: &mut App, text: &str) -> bool {
     let shown = app.view().into_iter().filter_map(|item| match item.shape {
         Shape::Text { text, .. } => Some(text),
         _ => None,

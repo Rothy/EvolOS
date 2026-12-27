@@ -24,13 +24,14 @@ use crate::{
     view::Scene,
 };
 
-const LIST: i32 = 560;
+pub(super) const LIST: i32 = 560;
 const CODE: i32 = 860;
 /// Where the text next to a checkbox begins.
 const BESIDE_MARK: i32 = 32;
 /// A checkbox has room above and below its line of text.
 const CLOSER: i32 = 8;
 const MOST_PICTURE: i32 = 140;
+pub(super) const PERSONAL: &str = "There may be an address or a phone number in it.";
 const LICENSE: &str = "By sharing, you say: I may pass this on and share it under the GPL 3 or \
                        later, as the Developer Certificate of Origin says \
                        (developercertificate.org).";
@@ -43,7 +44,7 @@ pub(crate) enum Page {
     Offers,
     /// The parts of one of several views.
     Offer(usize),
-    /// The text of a part.
+    /// The text of a part, or of a file of a driver.
     Part(usize, usize),
 }
 
@@ -54,6 +55,9 @@ impl App {
         let mut open = core::mem::take(&mut self.open);
         match (question, self.sharing.page) {
             (Question::SignIn, _) => self.draw_sign_in(scene, &mut scroll),
+            _ if let Some(driver) = &self.sharing.driver => {
+                self.draw_driver(scene, &mut scroll, driver);
+            }
             (_, Page::Part(offer, part)) => self.draw_part(scene, &mut scroll, offer, part),
             (_, page) => self.draw_offers(scene, &mut scroll, page, &mut open),
         }
@@ -99,16 +103,16 @@ impl App {
         };
         scene.dialog_with_foot(LIST, &title, scroll, body, |scene, at| {
             if page == Page::Offers {
-                self.draw_answers(scene, at)
+                let sent = "Only what is chosen and your name at GitHub are sent, never your chat.";
+                self.draw_answers(scene, at, sent)
             } else {
                 scene.buttons(at, &[back()])
             }
         });
     }
 
-    fn draw_answers(&self, scene: &mut Scene, at: At) -> i32 {
-        let mut sent =
-            "Only what is chosen and your name at GitHub are sent, never your chat.".to_string();
+    pub(super) fn draw_answers(&self, scene: &mut Scene, at: At, sent: &str) -> i32 {
+        let mut sent = sent.to_string();
         if self.sharing.sign_in != SignIn::In {
             sent.push_str(" You sign in there with a free account, on your phone.");
         }
@@ -139,17 +143,7 @@ impl App {
             Kind::Process => format!("Process {}", part.name),
             Kind::Ability => format!("Ability {}", part.name),
         };
-        let body = |scene: &mut Scene, at: At| {
-            let width = (at.width - 2 * INSET).max(1);
-            let page = plain(scene.fonts, &part.text, SMALL, Face::Mono, width);
-            let height = page.height + 2 * INSET;
-            scene.fill(Rect::new(at.x, at.y, at.width, height), RADIUS, GROUND);
-            scene.page(&page, (at.x + INSET, at.y + INSET), MUTED);
-            height
-        };
-        scene.dialog_with_foot(CODE, &title, scroll, body, |scene, at| {
-            scene.buttons(at, &[back()])
-        });
+        draw_text(scene, scroll, &title, &part.text);
     }
 
     fn draw_sign_in(&self, scene: &mut Scene, scroll: &mut Scroll) {
@@ -178,6 +172,21 @@ impl App {
             flow.height()
         });
     }
+}
+
+/// Every letter that others will see.
+pub(super) fn draw_text(scene: &mut Scene, scroll: &mut Scroll, title: &str, text: &str) {
+    let body = |scene: &mut Scene, at: At| {
+        let width = (at.width - 2 * INSET).max(1);
+        let page = plain(scene.fonts, text, SMALL, Face::Mono, width);
+        let height = page.height + 2 * INSET;
+        scene.fill(Rect::new(at.x, at.y, at.width, height), RADIUS, GROUND);
+        scene.page(&page, (at.x + INSET, at.y + INSET), MUTED);
+        height
+    };
+    scene.dialog_with_foot(CODE, title, scroll, body, |scene, at| {
+        scene.buttons(at, &[back()])
+    });
 }
 
 fn back() -> Button<'static, Action> {
@@ -283,8 +292,7 @@ fn draw_parts(
         };
         flow.near(|at| draw_about(scene, at, about));
         if part.looks_personal {
-            let text = "There may be an address or a phone number in it.";
-            flow.near(|at| draw_about(scene, at, text));
+            flow.near(|at| draw_about(scene, at, PERSONAL));
         }
         if let (Kind::Element, Some(open)) = (part.kind, &mut open) {
             flow.near(|at| {

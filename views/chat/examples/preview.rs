@@ -823,6 +823,7 @@ fn workshop(all: &mut Pictures) {
     }
     all.app.change_workshop(WorkshopChange::Close);
     all.save("drivers", USUAL);
+    share_driver(all, (device.vendor, device.product));
     // The next one takes the workshop, and the first crashes in its own cell.
     all.app.workshop(WorkshopEvent::State(WorkshopState {
         step: Step::Source,
@@ -854,6 +855,28 @@ fn workshop(all: &mut Pictures) {
     all.save("drivers-unplugged", USUAL);
     all.app.setup.act(Change::UseThisPc);
     all.app.change_device(DeviceChange::Close);
+}
+
+fn share_driver(all: &mut Pictures, (vendor, product): (u16, u16)) {
+    let before = all.app.setup.network.replace(network());
+    all.app.sharing_connected();
+    all.save("drivers-kept", USUAL);
+    all.app
+        .change_device(DeviceChange::ShareDriver(vendor, product));
+    for size in SIZES.into_iter().chain([TINY]) {
+        all.save(&format!("share-driver-{}", size.0), size);
+    }
+    all.app.act(Action::ShowPart(0, 2));
+    all.save("share-driver-sources", USUAL);
+    all.app.act(Action::BackToOffers);
+    all.app.act(Action::Share);
+    all.app.sharing(SharingEvent::State(SignIn::In));
+    let (id, number, by) = (1, 123, "ada".into());
+    all.app.sharing(SharingEvent::Shared { id, number, by });
+    all.save("drivers-shared", USUAL);
+    all.save("drivers-shared-small", SMALL);
+    all.app.sharing_lost();
+    all.app.setup.network = before;
 }
 
 /// A paired device, and the question before something is switched.

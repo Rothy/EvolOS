@@ -2,7 +2,7 @@
 //! gives them their cells.
 
 use alloc::vec::Vec;
-use evolos_devices_view::DriverState;
+use evolos_devices_view::{DriverState, KeptDriver};
 use evolos_driver_files::SharedDriver;
 use evolos_protocol::{CellState, DRIVER_CELLS, Paper, Step, ToManager, TriedDevice, UsbDevice};
 use evolos_workshop_view::Action as Change;
@@ -10,6 +10,7 @@ use evolos_workshop_view::Action as Change;
 use crate::{
     app::{App, Effect},
     kept::Ids,
+    share::Share,
 };
 
 const CANNOT_SAVE: &str =
@@ -79,7 +80,7 @@ impl App {
         self.show_drivers();
     }
 
-    fn show_drivers(&mut self) {
+    pub(crate) fn show_drivers(&mut self) {
         let state = |device: &UsbDevice| {
             self.kept.driver_for(ids(device))?;
             if self.drivers.trial.as_ref() == Some(&device.place) {
@@ -93,7 +94,12 @@ impl App {
         };
         let states = self.devices.all_unused().iter().map(state).collect();
         let kept = self.kept.drivers().iter();
-        let kept = kept.map(|it| it.driver.device.clone()).collect();
+        let kept = kept.map(|it| KeptDriver {
+            device: it.driver.device.clone(),
+            note: it.share.as_ref().and_then(Share::note),
+            share: self.driver_button(it.ids()),
+        });
+        let kept = kept.collect();
         self.devices.show_drivers(kept, states);
     }
 
@@ -126,6 +132,7 @@ impl App {
     /// The person said that the driver on trial works.
     pub(crate) fn keep_driver(&mut self) {
         let device = self.workshop.device();
+        let ids = ids(device);
         let paper = |paper| self.workshop.paper(paper).into();
         let driver = SharedDriver {
             device: TriedDevice {
@@ -145,6 +152,7 @@ impl App {
             self.hint = Some((CANNOT_SAVE.into(), true));
         }
         self.start_drivers();
+        self.offer_driver(ids);
     }
 
     pub(crate) fn remove_driver(&mut self, wanted: Ids) {
@@ -182,4 +190,4 @@ impl App {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

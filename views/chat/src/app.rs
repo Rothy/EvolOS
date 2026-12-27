@@ -632,6 +632,9 @@ impl App {
         if let Some(ids) = self.devices.take_removed() {
             self.remove_driver(ids);
         }
+        if let Some(ids) = self.devices.take_shared() {
+            self.share_driver(ids);
+        }
     }
 
     fn is_at_devices(&self) -> bool {

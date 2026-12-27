@@ -54,6 +54,7 @@ QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
 SHARE_QUESTION = (560, 362)
 PARTS_QUESTION = (560, 1040)
+DRIVER_QUESTION = (560, 613)
 SCREEN = (1920, 1080)
 BACK = (230, 28)
 EVOLOS = (78, 28)
@@ -754,9 +755,18 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert "The reader refuses the question." in correction
     choose(1, "Trying")
     kept = log
+    network.github.names.clear()
     choose(1, "Works")
     guest.expect("[storage] saved a view", REPLY_TIMEOUT, kept)
     assert "[workshop] Stuck" not in guest.output
+    person.wait("the question", lambda now: now.shows_question(DRIVER_QUESTION))
+    assert not network.github.names, "nobody agreed yet"
+    person.press("shift-tab")  # Enter alone says no.
+    guest.key("ret")
+    # Signing in comes first, and this GitHub cannot prove who it is.
+    guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
+    person.wait("the workshop", lambda now: not now.shows_question(DRIVER_QUESTION))
+    assert (network.github.names, network.github.requests) == (["github.com"], [])
     choose(2, "Stuck")  # It stopped working
     assert len(server.conversations) == 4, "no correction is left"
     choose(4, "Program")  # Allow one more.
@@ -774,6 +784,7 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
 def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     """It starts with its device, and stays while the person begins a new one."""
     log = guest.expect("[driver 1] The slot is empty.", BOOT_TIMEOUT)
+    guest.expect("[network] Online", BOOT_TIMEOUT)
     person.wait("the chat", lambda now: not now.shows_setup())
     before = person.look()
     person.ask("show devices")
@@ -787,6 +798,7 @@ def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.look()
     assert "saved a view" not in guest.output, "nothing new works yet"
 
+    person.press("tab")  # Share
     person.press("tab")
     person.press("ret")  # Remove
     person.look()

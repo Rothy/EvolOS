@@ -12,14 +12,14 @@ use evolos_elements::{
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Key,
-    MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, TriedDevice, UsbDevice, add_tag, keys,
-    read_tags, tags_text,
+    MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UsbDevice, add_tag, keys, read_tags,
+    tags_text,
 };
 use evolos_setup::keyboard;
 
 use crate::{
     board::{Shown, part_names},
-    drivers::DriverState,
+    drivers::{DriverState, KeptDriver},
     explain,
     folders::{Label, Word, Words},
     setup::{Choose, Draft},
@@ -103,6 +103,8 @@ pub enum Action {
     StartAgain(usize),
     /// Asks whether to remove the kept driver for these numbers.
     RemoveDriver(u16, u16),
+    /// Shares the kept driver for these numbers. The program does it.
+    ShareDriver(u16, u16),
     Write(Field),
     Choose(Choose),
     /// Keeps what the open dialog says.
@@ -184,10 +186,11 @@ pub struct Devices {
     /// The next ones, until all are there.
     pub(crate) arriving: Vec<UsbDevice>,
     /// The devices that the person keeps a driver for.
-    pub(crate) kept: Vec<TriedDevice>,
+    pub(crate) kept: Vec<KeptDriver>,
     /// Of the kept drivers, in the order of `unused`.
     pub(crate) states: Vec<Option<DriverState>>,
     pub(crate) removed: Option<(u16, u16)>,
+    pub(crate) shared: Option<(u16, u16)>,
     pub(crate) in_workshop: Option<UsbDevice>,
     /// Which device a port became by pairing, as long as it stays plugged in.
     pub(crate) paired: Vec<(u32, PublicKey)>,
@@ -242,6 +245,7 @@ impl Default for Devices {
             kept: Vec::new(),
             states: Vec::new(),
             removed: None,
+            shared: None,
             in_workshop: None,
             paired: Vec::new(),
             selected: None,
@@ -645,6 +649,10 @@ impl Devices {
                 self.close_dialog();
                 return;
             }
+            Action::ShareDriver(vendor, product) => {
+                self.shared = Some((vendor, product));
+                return;
+            }
             Action::RemoveDriver(vendor, product) => {
                 return self.ask(Question::RemoveDriver(vendor, product));
             }
@@ -692,6 +700,7 @@ impl Devices {
             | Action::Build(_)
             | Action::StartAgain(_)
             | Action::RemoveDriver(..)
+            | Action::ShareDriver(..)
             | Action::Details(_)
             | Action::AddFunction
             | Action::Choose(_)

@@ -1,5 +1,10 @@
 //! How much memory a view can need.
 
+#![allow(
+    clippy::missing_const_for_thread_local,
+    reason = "Clippy overlooks the const on Windows"
+)]
+
 use std::{
     alloc::{GlobalAlloc, Layout, System},
     cell::Cell,
@@ -12,10 +17,6 @@ use crate::{Made, Screen};
 struct Counting;
 
 // Other tests run at the same time.
-#[allow(
-    clippy::missing_const_for_thread_local,
-    reason = "Clippy overlooks the const on Windows"
-)]
 thread_local! {
     static NOW: Cell<usize> = const { Cell::new(0) };
     static PEAK: Cell<usize> = const { Cell::new(0) };

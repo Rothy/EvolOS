@@ -113,7 +113,11 @@ impl App {
                 };
                 self.setup.view(fonts, size, &known)
             }
-            View::Devices => self.devices.view(fonts, size),
+            View::Devices => {
+                // Sharing goes on while the list is open.
+                self.show_drivers();
+                self.devices.view(fonts, size)
+            }
             View::Workshop => {
                 self.name_strong_model();
                 self.workshop.view(fonts, size)

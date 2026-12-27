@@ -10,7 +10,7 @@ use evolos_protocol::UsbDevice;
 
 use crate::{
     Action, Devices,
-    drivers::{DriverState, remove, title},
+    drivers::{DriverState, title},
     plugged::draw_card,
 };
 
@@ -79,10 +79,14 @@ impl Devices {
             label,
             Look::Outlined,
         ));
-        if state.is_some() {
-            buttons.push(remove(vendor, product));
+        let mut text = format!("{ids}. {text}");
+        if state.is_some()
+            && let Some(kept) = self.kept_driver(vendor, product)
+        {
+            buttons.extend(kept.share_and_remove());
+            text = kept.with_note(text);
         }
-        draw_card(scene, at, &title, &format!("{ids}. {text}"), &buttons)
+        draw_card(scene, at, &title, &text, &buttons)
     }
 }
 

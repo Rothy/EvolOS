@@ -44,7 +44,7 @@ Every part has its own folder, so many people can work at the same time.
    python tools/check.py
    ```
 
-   It runs the same checks as GitHub. [Test EvolOS locally](docs/testing.md) explains them, what you need and when a real PC is needed.
+   It runs the same checks as GitHub. While you work, the [tests that your change affects](docs/testing.md#which-tests-to-run) are enough. [Test EvolOS locally](docs/testing.md) also explains what you need and when a real PC is needed.
 
 4. AI-generated code is welcome if you understand it, have tested it and say so in the pull request. Such a pull request is always opened by a person who answers for it. [Drivers](drivers/README.md#rules-for-drivers-written-with-an-ai) have extra rules.
 
@@ -52,7 +52,7 @@ Every part has its own folder, so many people can work at the same time.
 
 A view that EvolOS built for somebody can be shared without any of this. That person signs in at GitHub, confirms the sign-off below and is the author of the commit. A [workflow](.github/workflows/shared.yml) opens the pull request. The maintainer who merges it has checked it and answers for that.
 
-For a [driver](drivers/README.md#a-driver-shared-from-evolos), the workflow and the check are ready, but EvolOS does not offer it yet.
+The same is true for a [driver](drivers/README.md#a-driver-shared-from-evolos) that somebody built with EvolOS.
 
 ## License and sign-off
 

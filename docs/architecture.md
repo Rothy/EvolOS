@@ -84,7 +84,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - The model on this PC ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions. The description of a view may take 1500, because it does not stay in the conversation.
 - The USB driver starts a device, a hub or a whole controller again when it makes trouble. After six times in a row it ignores the device until you plug it in again.
 
-[`probe`](../tests/probe) is a cell that tries to break out. The [tests](testing.md) run it on every change.
+[`probe`](../tests/probe) is a cell that tries to break out. It is part of the [checks](testing.md).
 
 ## Known limits
 

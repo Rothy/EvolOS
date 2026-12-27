@@ -24,6 +24,8 @@ CELLS = SERVICES + DRIVERS
 INTERPRETER = "driver"
 # Shows web pages. `tools/blitz.py` builds it, because it has packages of its own.
 PAGE = "page"
+# Shows a view that EvolOS made. It is the image of one cell for each open view.
+MADE = "made"
 
 
 def find_cargo() -> str:
@@ -65,7 +67,7 @@ def compile_cell(program: str) -> Path:
 
 def build_system(folder: Path, model: Path | None = MODEL) -> None:
     """Fills a folder with everything a stick needs. It works without a model too."""
-    build_folder(folder, {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER, PAGE)})
+    build_folder(folder, {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER, PAGE, MADE)})
     (folder / "EVOLOS" / "MODEL.NRM").unlink(missing_ok=True)
     target = folder / "EVOLOS" / MODEL.name
     if model is None or not model.exists():

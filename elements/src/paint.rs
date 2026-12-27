@@ -1,6 +1,7 @@
 //! Shapes and how they become pixels.
 
 use alloc::{rc::Rc, string::String, vec, vec::Vec};
+use core::ops::DerefMut;
 use libm::{ceilf, fabsf, floorf, hypotf, roundf, sqrtf};
 
 use crate::{
@@ -205,10 +206,10 @@ pub fn damage(old: &[Item], new: &[Item]) -> Rect {
         .fold(Rect::default(), |area, item| area.union(item.visible))
 }
 
-pub struct Picture {
+pub struct Picture<P = Vec<u32>> {
     pub width: i32,
     pub height: i32,
-    pub pixels: Vec<u32>,
+    pub pixels: P,
 }
 
 impl Picture {
@@ -219,7 +220,9 @@ impl Picture {
             pixels: vec![0; (width * height) as usize],
         }
     }
+}
 
+impl<P: DerefMut<Target = [u32]>> Picture<P> {
     pub fn whole(&self) -> Rect {
         Rect::new(0, 0, self.width, self.height)
     }

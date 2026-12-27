@@ -132,8 +132,12 @@ impl View {
                 }
             }
             ToView::Read => self.tell_content(now),
+            ToView::Use { .. } => self.says.push_back(FromView::Used {
+                is_done: false,
+                text: "This page can only be read.".into(),
+            }),
             // Only programs in a page would ask for the time, and they are off.
-            ToView::Started(_) => {}
+            ToView::Started(_) | ToView::Begin | ToView::Parts { .. } | ToView::Value(_) => {}
         }
         if let Some(address) = self.wishes.take_chosen() {
             self.says.push_back(FromView::Open { address });

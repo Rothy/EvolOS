@@ -78,6 +78,24 @@ pub enum ToView {
     },
     /// Asks for the text and the links, for the AI.
     Read,
+    /// The person comes to the view, so the keys go there.
+    Begin,
+    /// Uses an element by the name it has in the text, as the person would. The
+    /// answer is [`FromView::Used`].
+    Use {
+        name: String,
+        /// The value is what came with [`ToView::Value`] since the last time.
+        has_value: bool,
+    },
+    /// Shows only these own elements, one below the other and each at most this
+    /// high, on this color. Without names, the whole view comes back.
+    Parts {
+        names: Vec<String>,
+        height: u32,
+        ground: u32,
+    },
+    /// Part of the value for the next [`ToView::Use`].
+    Value(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -116,6 +134,22 @@ pub enum FromView {
     },
     /// Text and links are complete.
     WasRead,
+    /// What came out of [`ToView::Use`], or why it did not work.
+    Used {
+        is_done: bool,
+        text: String,
+    },
+    /// Where one of the [`ToView::Parts`] is in the picture that comes next.
+    Part {
+        name: String,
+        y: u32,
+        height: u32,
+    },
+    /// Part of the description, with the values as they are now.
+    Values {
+        text: String,
+        is_last: bool,
+    },
 }
 
 #[cfg(test)]
@@ -140,6 +174,16 @@ mod tests {
                 id,
                 data: vec![0xFF; MAX_TEXT],
             },
+            ToView::Use {
+                name: "x".repeat(MAX_TEXT),
+                has_value: true,
+            },
+            ToView::Value("x".repeat(MAX_TEXT)),
+            ToView::Parts {
+                names: vec!["x".repeat(MAX_TEXT / 8); 8],
+                height: u32::MAX,
+                ground: u32::MAX,
+            },
         ];
         assert!(to.iter().all(|event| encode(event).len() <= MAX_MESSAGE));
         let from = [
@@ -148,6 +192,19 @@ mod tests {
                 address: text.clone(),
             },
             FromView::Text(text.clone()),
+            FromView::Used {
+                is_done: true,
+                text: text.clone(),
+            },
+            FromView::Part {
+                name: text.clone(),
+                y: u32::MAX,
+                height: u32::MAX,
+            },
+            FromView::Values {
+                text: text.clone(),
+                is_last: true,
+            },
             FromView::Link {
                 text: "x".repeat(MAX_LINK_TEXT),
                 address: text,

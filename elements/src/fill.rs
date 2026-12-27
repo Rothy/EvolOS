@@ -4,7 +4,7 @@
 //! is added up in whole numbers, and only from what a row really contains.
 
 use alloc::{vec, vec::Vec};
-use core::mem::swap;
+use core::{mem::swap, ops::DerefMut};
 use libm::{floorf, sqrtf};
 
 use crate::{
@@ -98,7 +98,7 @@ fn ramp(to: f32) -> f32 {
     }
 }
 
-impl Picture {
+impl<P: DerefMut<Target = [u32]>> Picture<P> {
     /// What lies inside of several parts with the same direction stays full.
     /// A part with the other direction is a hole.
     pub(crate) fn fill_outline(&mut self, clip: Rect, outline: &Outline, color: u32) {

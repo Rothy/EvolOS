@@ -217,6 +217,7 @@ impl Screen {
 
     /// The user does something elsewhere.
     pub fn leave(&mut self) {
+        self.begins = false;
         self.menu = None;
         self.focus = None;
         self.hover = None;

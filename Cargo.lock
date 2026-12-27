@@ -1664,6 +1664,7 @@ dependencies = [
 name = "evolos-elements"
 version = "0.2.0"
 dependencies = [
+ "evolos-protocol",
  "fontdue",
  "libm",
  "ttf-parser",
@@ -1780,6 +1781,7 @@ dependencies = [
 name = "evolos-made"
 version = "0.2.0"
 dependencies = [
+ "evolos-cell",
  "evolos-elements",
  "evolos-protocol",
  "evolos-script",

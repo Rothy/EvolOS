@@ -2,6 +2,7 @@
 
 use core::{
     fmt,
+    ops::DerefMut,
     sync::atomic::{AtomicU32, Ordering::Relaxed},
 };
 
@@ -54,7 +55,7 @@ impl fmt::Debug for Pixels {
     }
 }
 
-impl Picture {
+impl<P: DerefMut<Target = [u32]>> Picture<P> {
     pub(crate) fn draw_pixels(&mut self, clip: Rect, place: (i32, i32), pixels: &Pixels) {
         let clip = clip.intersection(Rect::new(place.0, place.1, pixels.width, pixels.height));
         for y in clip.y..clip.bottom() {

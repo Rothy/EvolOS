@@ -7,7 +7,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import blitz  # noqa: E402
-from build import CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MODEL, ROOT, find_cargo, host_target  # noqa: E402
+from build import CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MADE, MODEL, ROOT, find_cargo, host_target  # noqa: E402
 from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
 HOST = ("actions", "cell", "handbook", "protocol", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "workshop-view", "secure", "embedded", "parts", "recognize", "cable", "fake-device", INTERPRETER, *CELLS)
@@ -32,7 +32,7 @@ def main() -> None:
     host = host_target()
     cargo("fmt", "--all", "--check")
     clippy(KERNEL_TARGET, "--release", *packages(("boot",)))
-    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, "probe")))
+    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, MADE, "probe")))
     for chip in CHIPS:
         if has_compiler(chip):
             firmware(chip, "clippy", "--no-deps", "--", "-D", "warnings")

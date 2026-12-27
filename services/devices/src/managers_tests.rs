@@ -9,10 +9,11 @@ use std::{
 };
 
 use evolos_device::PublicKey;
+use evolos_fake_device::{FakeDevice, Place};
 use evolos_protocol::{
-    Announcement, ConnectionEvent, Contact, DeviceProblem, DevicesEvent, DevicesRequest,
-    FIRST_ACCEPTED, JoinProblem, Joining, ManagerInfo, UNIT_PORT, UnitConnectionEvent,
-    UnitConnectionRequest, UnitInfo,
+    Announcement, ConnectionEvent, Contact, DeviceConnectionRequest, DeviceProblem, DevicesEvent,
+    DevicesRequest, FIRST_ACCEPTED, JoinProblem, Joining, ManagerInfo, UNIT_PORT,
+    UnitConnectionEvent, UnitConnectionRequest, UnitInfo,
 };
 
 use crate::{
@@ -44,6 +45,11 @@ pub(crate) struct Home {
     pub lies: Option<(usize, Lie)>,
     /// The line breaks after so many more messages of this PC.
     pub breaks: Option<(usize, usize)>,
+    /// The managers do not reach each other, but the devices.
+    pub is_split: bool,
+    pub things: Vec<(FakeDevice, SocketAddr)>,
+    /// Of each PC to the devices, with the number of the line.
+    sockets: BTreeMap<(usize, u32), (usize, Place)>,
 }
 
 /// Not random, but not the same twice.
@@ -81,6 +87,9 @@ impl Home {
             sent: Vec::new(),
             lies: None,
             breaks: None,
+            is_split: false,
+            things: Vec::new(),
+            sockets: BTreeMap::new(),
         };
         for at in 0..count {
             home.start(at);
@@ -112,7 +121,52 @@ impl Home {
             match effect {
                 Effect::Chat(event) => self.pcs[at].events.push(event),
                 Effect::Units(request) => self.network(at, request),
-                Effect::Network(_) => panic!("no network for devices here"),
+                Effect::Network(request) => self.thing_network(at, request),
+            }
+        }
+    }
+
+    pub fn connect_things(&mut self, at: usize) {
+        let effects = self.pcs[at].center.network_connected(self.now);
+        self.follow(at, effects);
+    }
+
+    fn thing_network(&mut self, at: usize, request: DeviceConnectionRequest) {
+        let event = match request {
+            DeviceConnectionRequest::Open { id, to } => {
+                let Some(thing) = self.things.iter().position(|(_, place)| *place == to) else {
+                    return;
+                };
+                self.sockets.insert((at, id), (thing, Place::default()));
+                ConnectionEvent::Opened { id }
+            }
+            DeviceConnectionRequest::Send { id, data } => {
+                let Some((thing, place)) = self.sockets.get_mut(&(at, id)) else {
+                    return;
+                };
+                match self.things[*thing].0.arrived(place, &data) {
+                    Some(data) => ConnectionEvent::Data { id, data },
+                    None => {
+                        self.sockets.remove(&(at, id));
+                        ConnectionEvent::Closed { id }
+                    }
+                }
+            }
+            DeviceConnectionRequest::Close { id } => {
+                self.sockets.remove(&(at, id));
+                return;
+            }
+        };
+        let effects = self.pcs[at].center.network(event, self.now);
+        self.follow(at, effects);
+    }
+
+    /// Cuts everything between the managers.
+    pub fn split(&mut self) {
+        self.is_split = true;
+        for at in 0..self.pcs.len() {
+            for id in self.pcs[at].lines.keys().copied().collect::<Vec<u32>>() {
+                self.cut(at, id);
             }
         }
     }
@@ -146,6 +200,7 @@ impl Home {
                 for other in (0..self.pcs.len()).filter(|other| *other != at) {
                     if let Some(unit) = self.pcs[other].announced.clone()
                         && self.pcs[other].is_on
+                        && !self.is_split
                     {
                         let at_place = place(other);
                         self.tell(at, UnitConnectionEvent::Found { unit, at: at_place });
@@ -154,10 +209,11 @@ impl Home {
                 self.tell(at, UnitConnectionEvent::Searched);
             }
             UnitConnectionRequest::Open { id, to } => {
+                let is_split = self.is_split;
                 let other = (0..self.pcs.len()).find(|other| place(*other) == to);
                 let other = other.filter(|other| {
                     let other = &self.pcs[*other];
-                    other.is_on && other.announced.is_some()
+                    other.is_on && other.announced.is_some() && !is_split
                 });
                 let Some(other) = other else {
                     return self.line(at, ConnectionEvent::Closed { id });

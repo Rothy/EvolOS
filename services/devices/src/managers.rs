@@ -565,6 +565,10 @@ impl Managers {
             }
         }
         self.hand_over(devices, now);
+        if devices.take_challenge() {
+            self.looks_done = 0;
+            self.due = now;
+        }
         if self.has_network {
             self.announce(devices);
             self.share(devices);

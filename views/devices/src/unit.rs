@@ -15,9 +15,16 @@ use evolos_elements::{
     list::Entry,
     scene::{Button, Look, Scene as AnyScene},
 };
-use evolos_protocol::{Contact, DevicesRequest, MAX_MANAGERS, ManagerInfo, UnitInfo, unit_name};
+use evolos_protocol::{
+    Contact, DevicesRequest, MAX_MANAGERS, ManagerInfo, Standing, UnitInfo, unit_name,
+};
 
-use crate::{Action, Devices, Field, setup::field, state::Question, words::since};
+use crate::{
+    Action, Devices, Field,
+    setup::field,
+    state::{Device, Question},
+    words::since,
+};
 
 type Scene<'a> = AnyScene<'a, Action>;
 
@@ -163,7 +170,16 @@ impl Devices {
                 scene.buttons(at, &[allow.icon(Icon::Plus)])
             });
         }
-        flow.add(|at| scene.facts(at, &[("Devices", &count)]));
+        let is_fine = |device: &&Device| device.info.standing == Standing::Fine;
+        let fine = self.all.iter().filter(is_fine).count();
+        let ready = format!("{fine} of {count}");
+        let facts = [("Devices", count.as_str()), ("Know all managers", &ready)];
+        let shows = if is_passive || self.all.is_empty() {
+            1
+        } else {
+            2
+        };
+        flow.add(|at| scene.facts(at, &facts[..shows]));
         flow.height()
     }
 

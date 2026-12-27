@@ -296,3 +296,19 @@ fn a_manager_that_was_away_says_what_got_lost() {
     view.act(Action::AskUnit);
     assert_eq!(view.overruled, "", "once is enough");
 }
+
+#[test]
+fn a_device_says_whether_it_knows_the_unit() {
+    use crate::words::standing;
+    use evolos_protocol::Standing;
+
+    assert_eq!(standing(Standing::Unknown), None);
+    for (state, text) in [
+        (Standing::Fine, "Knows"),
+        (Standing::NeedsCable, "USB"),
+        (Standing::Other, "another"),
+        (Standing::NoRoom, "room"),
+    ] {
+        assert!(standing(state).unwrap().contains(text));
+    }
+}

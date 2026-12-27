@@ -1,10 +1,10 @@
 //! The list of all paired devices, and who gets which message.
 
-use alloc::{boxed::Box, string::String, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 #[cfg(test)]
 use evolos_device::Function;
-use evolos_device::{Functions, PublicKey, Reply, Request};
+use evolos_device::{Functions, MAX_STEP, PublicKey, Reply, Request};
 use evolos_protocol::{
     Contact, DeviceProblem, DevicesEvent, DevicesRequest, MAX_DEVICES, MAX_FOLDERS, ManagerInfo,
     Tag, UnitInfo,
@@ -14,7 +14,10 @@ use evolos_protocol::{Harm, Said};
 use evolos_secure::Identity;
 
 use crate::{
-    device::{Device, Outcome, Wish, is_name},
+    device::{
+        Device, Outcome, Wish, is_name,
+        leading::{Lead, short_name},
+    },
     saved::{SavedList, Unreadable},
     unit::{Unit, Version},
 };
@@ -98,6 +101,10 @@ pub struct Devices {
     watched: Option<PublicKey>,
     /// Another manager is about to take over, so nothing new begins here.
     is_paused: bool,
+    /// What the devices were told to know about the unit.
+    lead: Option<Rc<Lead>>,
+    /// A device obeys another manager.
+    is_challenged: bool,
 }
 
 /// Another manager took over in the meantime. These devices are only here.
@@ -205,14 +212,39 @@ impl Devices {
         // What was known about the others came from the old manager.
         self.seen.clear();
         self.shared = None;
-        self.ask_owners();
+        self.is_challenged = false;
     }
 
-    /// Asks the devices again whom they accept. The answers come later.
-    pub fn ask_owners(&mut self) {
-        let has_others = |unit: &Unit| unit.managers.len() > 1;
-        if !self.is_passive() && self.unit.as_ref().is_some_and(has_others) {
-            self.all.iter_mut().for_each(Device::ask_owners);
+    /// Whether a device obeys another manager since the last question.
+    pub fn take_challenge(&mut self) -> bool {
+        core::mem::take(&mut self.is_challenged)
+    }
+
+    /// What a device has to know about the unit, or about this EvolOS alone.
+    /// `None` without a key and on a passive manager.
+    pub fn lead_for_new(&self) -> Option<Lead> {
+        let me = self.me()?;
+        let Some(unit) = &self.unit else {
+            return Some(Lead::alone(me));
+        };
+        let managers = unit.managers.iter();
+        let managers = managers.map(|one| (one.key, short_name(&one.name)));
+        (unit.active == me).then(|| Lead {
+            me,
+            number: unit.version.number,
+            managers: managers.collect(),
+        })
+    }
+
+    /// Tells the devices about a change of the unit.
+    fn tell_lead(&mut self) {
+        // Also after a unit, because its other managers have to lose their rights.
+        let lead = self.lead_for_new();
+        if self.lead.as_deref() != lead.as_ref() {
+            self.lead = lead.map(Rc::new);
+            for device in &mut self.all {
+                device.lead(self.lead.clone());
+            }
         }
     }
 
@@ -433,7 +465,8 @@ impl Devices {
         if !self.is_free(name, key) {
             return Err(NotAdded::Name);
         }
-        let device = Device::new(key, name.into(), addresses);
+        let mut device = Device::new(key, name.into(), addresses);
+        device.lead(self.lead.clone());
         let events = device.show();
         self.all.push(device);
         Ok(events.into_iter().map(Output::Chat).collect())
@@ -452,8 +485,11 @@ impl Devices {
         if !self.is_free(name, key) {
             return Err(NotAdded::Name);
         }
+        let lead = self.lead.clone();
         Ok(self.with(key, |device| {
             device.name = name.into();
+            // The cable can have changed whom it obeys.
+            device.lead(lead);
             addresses
                 .iter()
                 .rev()
@@ -474,6 +510,7 @@ impl Devices {
     }
 
     pub fn handle(&mut self, input: Input, now: Duration) -> Vec<Output> {
+        self.tell_lead();
         match input {
             Input::ChatConnected => {
                 self.watch(None, now);
@@ -484,14 +521,7 @@ impl Devices {
             }
             Input::Chat(request) => self.request(request, now),
             Input::Connected { device, address } => {
-                let outputs = self.with(device, |device| device.connected(address, now));
-                let has_others = |unit: &Unit| unit.managers.len() > 1;
-                if self.unit.as_ref().is_some_and(has_others) {
-                    let mut all = self.all.iter_mut();
-                    let device = all.find(|one| one.key == device);
-                    device.into_iter().for_each(Device::ask_owners);
-                }
-                outputs
+                self.with(device, |device| device.connected(address, now))
             }
             Input::Reply {
                 device,
@@ -652,6 +682,13 @@ impl Devices {
             return Vec::new();
         };
         let outcome = step(device);
+        self.is_challenged |= outcome.is_challenged;
+        if let (Some(number), Some(unit)) = (outcome.number, &mut self.unit)
+            && !self.is_paused
+            && number.saturating_sub(unit.version.number) <= MAX_STEP
+        {
+            unit.version.number = unit.version.number.max(number);
+        }
         // The new state comes first, so an answer never contradicts the list.
         let mut events = if outcome.is_changed {
             device.show()

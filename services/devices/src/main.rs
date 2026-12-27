@@ -169,10 +169,10 @@ impl Cell {
     fn pair(&mut self, wanted: Wanted) {
         let id = wanted.id;
         let is_free = self.pairing.is_none() && self.ports.can_pair(wanted.port);
-        let problem = match self.center.own_key() {
+        let problem = match self.center.devices.lead_for_new() {
             _ if self.center.devices.is_fixed() => PairingProblem::Passive,
-            Some(me) if is_free => {
-                let (pairing, open) = Pairing::new(wanted, me, now());
+            Some(lead) if is_free => {
+                let (pairing, open) = Pairing::new(wanted, lead, now());
                 self.pairing = Some(pairing);
                 self.tell(Told {
                     driver: Vec::from([open]),

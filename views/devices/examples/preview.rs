@@ -59,6 +59,7 @@ fn device(view: &mut Devices, info: DeviceInfo, functions: Vec<FunctionInfo>) {
     let device = info.key;
     view.event(DevicesEvent::Device(DeviceInfo {
         functions: functions.len() as u8,
+        standing: evolos_protocol::Standing::Fine,
         ..info
     }));
     for (index, function) in functions.into_iter().enumerate() {
@@ -91,6 +92,7 @@ fn info(
         chip: contact.map_or("", |_| "ESP32-C3").into(),
         firmware: contact.map_or("", |_| "0.2.0").into(),
         functions: 0,
+        standing: evolos_protocol::Standing::Fine,
     }
 }
 

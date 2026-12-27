@@ -36,7 +36,7 @@ This is the answer to the open question. Devices trust the managers in the list,
 1. The unit starts with number 1. Every change makes it higher.
 2. A manager that becomes active visits each device and says its number.
 3. The device compares. A higher number from somebody in its list: it obeys this manager from now on and keeps the number, also without power. A lower one: it refuses and tells the higher number.
-4. A manager that hears a higher number than its own becomes passive at once.
+4. A manager that hears a higher number from another manager becomes passive at once. A device alone is not enough for that: otherwise one device that somebody took over could end every manager. It only makes the manager look for the other one.
 
 So a device needs nothing from the old manager, and one that was off during the change learns it with the next visit. If two passive managers take over at the same moment with the same number, the one with the higher key wins everywhere, because each device decides in the same way.
 
@@ -60,7 +60,7 @@ This is an old and proven idea: distributed databases call it a term with fencin
 
 **A device does not need a manager to work.** Its rules, and [what devices do together](0050-devices-talk-directly.md), go on during a change.
 
-**How a device keeps it,** proposed for `sdk/device` and read against the firmware on 2026-12-27, not built:
+**How a device keeps it,** from firmware 0.7 on:
 
 - The list of managers is one record with the owners: each owner has a mark if it is a manager, and beside them are the number, the counter and the manager that leads now. So nothing is kept twice, and nothing can be saved by half.
 - **A manager that is removed also stops being an owner, in the same step.** The number does not concern owners without the mark, so otherwise a lost stick could go on giving orders.
@@ -124,22 +124,23 @@ This is also how two computers with EvolOS get to know each other in general, se
 | 1 | Found a unit, give it a name, see it and end it. The list on the stick keeps the unit with its number | EvolOS |
 | 2 | The network accepts a connection, finds units and announces the own one | EvolOS |
 | 3 | Join with six digits, receive the state, show whether the passive one is ready | EvolOS |
-| 4 | A device keeps the list of managers and the number, and obeys the highest | [EvolOS Embedded](0029-evolos-embedded.md) and `sdk/device` |
+| 4 | A device keeps the list of managers and the number, and obeys the highest | EvolOS, [EvolOS Embedded](0029-evolos-embedded.md) and `sdk/device` |
 | 5 | Change the active manager, planned and in an emergency | EvolOS |
 | 6 | Three or more managers decide by themselves | EvolOS |
 
-**Steps 1 to 3 are built,** except for these parts:
+**Steps 1 to 5 are built,** except for these parts:
 
 - There is no way to enter an address. In a network that does not pass on multicast, a unit is not found.
 - A passive manager shows the devices, but not their state. It would have to ask the active one.
-
-**Step 5 is built between the managers.** The devices do not take part in it before step 4. Until then, they accept only managers that they learned over the cable, and nothing stops an old manager from giving orders to them until it has met the new one. The view says before a change how many devices accept the other manager, and what to do with the rest.
 
 How it works in the code:
 
 - [`services/network`](../../services/network/src/units.rs) opens TCP port 48631 only while it announces a unit, and UDP port 5353 only while it announces one or looks for one. A connection from an address outside the home is ended before anybody reads from it. At most six can come from others. A search believes only the address from which an answer really came, not the one inside it.
 - [`services/devices`](../../services/devices/src/managers.rs) does everything else. The passive manager calls the active one, says every ten seconds which version it has, and gets the whole list if that is not the newest.
 - The version has a third part besides the number and the counter: a stamp by chance. After a power cut, the active manager can have lost its last changes and counts the same numbers again. The stamp tells the two apart, and what the active one has counts.
+- When the active manager connects to a device, it asks for the list before anything else, says its number if somebody else leads there, and brings the list up to date. So every device learns a new or a removed manager with the next visit. While it is paired over USB, a device gets the list at once, also without a unit. A device of a unit that this EvolOS does not know stays in it.
+- If a device knows this EvolOS as its leader, but with a higher number, the unit goes on with that number.
+- A device with an older firmware is only asked for its owners. It can be used as before, but it obeys every owner.
 - For a planned change, the active one says which version it has. Only a passive one with exactly this version and a stick that works becomes active, and says so. Until then, the old one gives no new orders, but is still the active one after a restart.
 - Every active manager looks for its own unit when it starts, and once a minute. If it finds a higher number, it calls and takes the list from there, as a passive one does. The number that it finds proves nothing, only the key of a manager in its list does.
 - An active manager that becomes passive in this way names the devices that only it had.
@@ -148,7 +149,7 @@ How it works in the code:
 - A unit has at most four managers, as many as a device can know as its owners.
 - An older EvolOS refuses a list with a unit and leaves it as it is, because it would lose the unit when saving.
 
-`tests/qemu/boot_test.py "joins the unit"` starts two computers in one network and changes the active one in both ways. The tests of `services/devices` lose each message of a change once, and restart three managers at any moment. Two real PCs have not been tested.
+`tests/qemu/boot_test.py "joins the unit"` starts two computers in one network and changes the active one in both ways. The tests of `services/devices` lose each message of a change once, restart three managers at any moment, and check with the code of a real device that it never obeys two of them. Two real PCs with a real device have not been tested.
 
 ## Alternatives
 
@@ -162,7 +163,7 @@ How it works in the code:
 ## Consequences
 
 - A device knows at most four owners today, and has room for eight. An older EvolOS cannot read a longer list.
-- **The firmware needs two versions for this.** The first one only reads the new list, the second one writes it. Otherwise a device that goes back after a failed update would find no owner that it can read.
+- **Going back to an older firmware is safe.** The list lies behind the owners in the same record, where an older firmware sees nothing. If that one changes the owners, the device forgets the unit, and needs the cable once.
 - A device that was off when a manager joined does not know it. If the old active one breaks before it could tell the device, this device needs the cable. The display of what is ready shows it.
 - EvolOS accepts connections for the first time. The cell `network` allows it only on one port, only at home, and only for a cell that asks for it. Without a unit, no port is open.
 - A stick that is lost can take over the unit until it is removed from the list. That is no worse than today, where the stick holds the only key.

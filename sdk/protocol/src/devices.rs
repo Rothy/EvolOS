@@ -554,6 +554,24 @@ pub struct DeviceInfo {
     pub chip: String,
     pub firmware: String,
     pub functions: u8,
+    pub standing: Standing,
+}
+
+/// How a device stands to the unit of this EvolOS, as far as this is the active
+/// manager.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Standing {
+    /// Not asked yet, without a unit, or the firmware is too old for units.
+    #[default]
+    Unknown,
+    /// It obeys this EvolOS and knows all managers.
+    Fine,
+    /// It was paired before it knew managers.
+    NeedsCable,
+    /// It obeys another manager.
+    Other,
+    /// It has too many other owners for all managers.
+    NoRoom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

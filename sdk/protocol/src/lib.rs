@@ -44,7 +44,7 @@ pub use devices::{
     DeviceListEvent, DeviceListRequest, DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest,
     FIRST_RIGHTS, FunctionInfo, Harm, JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST,
     MAX_MANAGERS, MAX_SAID, MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep,
-    PartInfo, Plugged, PluggedState, Said, UnitInfo, unit_name,
+    PartInfo, Plugged, PluggedState, Said, Standing, UnitInfo, unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
@@ -988,6 +988,7 @@ mod tests {
             key: evolos_device::PublicKey([u8::MAX; 32]),
             kind: DeviceKind::Computer,
             offers: Offers { functions: true },
+            standing: Standing::Fine,
             name: "x".repeat(evolos_device::MAX_NAME),
             tags: vec![tag; MAX_TAGS],
             rights: evolos_device::Rights::ALL,

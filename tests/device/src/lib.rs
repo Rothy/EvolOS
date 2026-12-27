@@ -17,6 +17,7 @@ struct World {
     /// A cable that holds a pin at a level, whatever the chip does.
     forced: BTreeMap<u8, bool>,
     has_bus: bool,
+    firmware: &'static str,
     started: Instant,
 }
 
@@ -59,6 +60,7 @@ impl Default for FakeBoard {
                 pins: BTreeMap::new(),
                 forced: BTreeMap::new(),
                 has_bus: false,
+                firmware: "0.7.0",
                 started: Instant::now(),
             })),
             FakeBus::default(),
@@ -75,6 +77,11 @@ impl FakeBoard {
     /// Puts a part on the bus. The device notices it with [`Node::work`].
     pub fn plug(&self, address: u8) {
         self.1.0.borrow_mut().push(address);
+    }
+
+    /// As if an older firmware ran there.
+    pub fn set_firmware(&self, version: &'static str) {
+        self.0.borrow_mut().firmware = version;
     }
 
     pub fn pin(&self, pin: u8) -> Option<bool> {
@@ -118,7 +125,7 @@ impl Board for FakeBoard {
     fn facts(&self) -> Facts {
         Facts {
             chip: "Fake",
-            firmware: "0.1.0",
+            firmware: self.0.borrow().firmware,
             id: [1; 6],
             uptime_seconds: 1,
             free_memory: 1000,

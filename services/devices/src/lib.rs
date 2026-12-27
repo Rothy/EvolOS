@@ -13,6 +13,8 @@ mod center_tests;
 mod changing_tests;
 mod device;
 mod devices;
+#[cfg(test)]
+mod leading_tests;
 mod lines;
 mod list_file;
 mod managers;

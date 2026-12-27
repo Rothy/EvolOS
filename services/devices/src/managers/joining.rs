@@ -131,7 +131,6 @@ impl Managers {
         self.connected(id, other, devices);
         // The caller counts on a list, also if it is not the newest any more.
         devices.seen(other).has = None;
-        devices.ask_owners();
         self.joining(Joining::Joined);
     }
 

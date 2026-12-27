@@ -27,6 +27,7 @@ fn add(app: &mut App, key: PublicKey, name: &str, functions: &[(&str, Harm)]) {
         chip: "Fake".into(),
         firmware: "1".into(),
         functions: functions.len() as u8,
+        standing: evolos_protocol::Standing::Unknown,
     }));
     for (index, (name, harm)) in functions.iter().enumerate() {
         app.device(DevicesEvent::Function {

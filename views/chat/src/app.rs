@@ -12,7 +12,7 @@ use evolos_actions::Call;
 use evolos_protocol::{
     CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, LibraryEvent,
     ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager, ViewsRequest,
-    WorkshopRequest,
+    WebRequest, WorkshopRequest,
 };
 
 use evolos_devices_view::{Action as DeviceChange, Devices};
@@ -29,10 +29,12 @@ use evolos_workshop_view::Workshop;
 use crate::{
     devices::Ordered,
     drivers::Drivers,
+    hosted::{Order, Places},
     kept::Views,
     made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
+    web::Web,
     workshop::Errand,
 };
 
@@ -120,6 +122,15 @@ pub enum Action {
     ShowPart(usize, usize),
     BackToOffers,
     Share,
+    /// Loads from the servers that the question names.
+    Agree,
+    /// Opens the view again that failed or stopped.
+    OpenAgain,
+    /// Opens the page where the last address leads to.
+    FollowMove,
+    PreviousPage,
+    /// Opens the question about the servers that a page also uses.
+    AskForFiles,
 }
 
 /// What fills the screen.
@@ -144,6 +155,8 @@ pub enum Question {
     Share,
     /// Shows the code for GitHub.
     SignIn,
+    /// Whether to load a web page or more of its files.
+    Sites,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -167,6 +180,9 @@ pub enum Effect {
         program: String,
     },
     Crash,
+    Cells(Order),
+    /// For the connection with this number.
+    Web(usize, WebRequest),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -234,6 +250,8 @@ pub struct App {
     pub(crate) messages: Vec<Message>,
     /// The views that keep their values. What the user sees is at the end.
     pub(crate) open: Vec<Open>,
+    pub(crate) places: Places,
+    pub(crate) web: Web,
     pub(crate) kept: Views,
     pub(crate) shelf: Shelf,
     pub(crate) sharing: Sharing,
@@ -314,6 +332,8 @@ impl App {
             now: Duration::ZERO,
             messages: Vec::new(),
             open: Vec::new(),
+            places: Places::default(),
+            web: Web::default(),
             kept: Views::default(),
             shelf: Shelf::default(),
             sharing: Sharing::default(),
@@ -352,6 +372,8 @@ impl App {
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
+        self.load_for_pages();
+        self.orders_for_views();
         let mut effects = self.effects_of_workshop();
         let of_setup = self.setup.take_effects();
         if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {
@@ -379,6 +401,7 @@ impl App {
         let rests = [
             self.setup.clock.rest(),
             self.rest_of_views(),
+            self.rest_of_cells(),
             self.rest_of_building(),
             of_devices,
         ];
@@ -551,8 +574,8 @@ impl App {
         self.view = view;
         if let Some(open) = self.open.last_mut() {
             match view {
-                View::Made(_) => open.screen.open(),
-                _ => open.screen.leave(),
+                View::Made(_) => open.content.open(),
+                _ => open.content.leave(),
             }
         }
         self.shown = None;

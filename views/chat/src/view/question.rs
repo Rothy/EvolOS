@@ -1,6 +1,9 @@
 //! The card that asks before something happens.
 
-use alloc::{string::ToString, vec};
+use alloc::{
+    string::{String, ToString},
+    vec,
+};
 use evolos_actions::{Call, Layout};
 use evolos_elements::{
     font::Face,
@@ -12,7 +15,10 @@ use evolos_protocol::Addressing;
 use evolos_setup::network;
 
 use super::{Scene, draw_fact};
-use crate::app::{Action, App, Question};
+use crate::{
+    app::{Action, App, Question},
+    web::Asked,
+};
 
 impl App {
     pub(super) fn draw_question(&mut self, scene: &mut Scene, whole: Rect, question: Question) {
@@ -46,7 +52,22 @@ impl App {
             }
             _ => vec![],
         };
-        let height = if facts.is_empty() { 190 } else { 216 };
+        let (of_sites, about_sites) = match (question, &self.web.asked) {
+            (Question::Sites, Some(asked)) => asked.words(),
+            _ => (String::new(), String::new()),
+        };
+        let is_for_files = self.web.asked.as_ref().is_some_and(Asked::is_for_files);
+        let height = if question == Question::Sites {
+            let text = scene.measure(|scene| {
+                let place = (0, 0);
+                scene.paragraph(place, BODY, Face::Regular, MUTED, &about_sites, width - 48)
+            });
+            62 + text + 24 + BUTTON + 24
+        } else if facts.is_empty() {
+            190
+        } else {
+            216
+        };
         let card = Rect::new(
             (whole.width - width) / 2,
             (whole.height - height) / 2,
@@ -123,6 +144,11 @@ impl App {
                     ),
                 };
                 (title, text, vec![button, cancel])
+            }
+            Question::Sites => {
+                let label = if is_for_files { "Load them" } else { "Open" };
+                let agree = (Action::Agree, label, Look::Strong);
+                (&of_sites[..], &about_sites[..], vec![agree, cancel])
             }
             Question::Share | Question::SignIn => return,
         };

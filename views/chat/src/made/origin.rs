@@ -1,9 +1,11 @@
 //! Where an open view comes from, and how it gets into the menu.
 
-use super::{Built, open::MOST_OPEN};
+use super::{Built, Open, open::MOST_OPEN};
 use crate::{
     app::{App, Effect, View},
+    hosted::Hosted,
     kept::{NewView, SETUP},
+    web::{Page, State},
 };
 use alloc::{format, string::String};
 use evolos_elements::{
@@ -82,6 +84,7 @@ impl App {
         if self.view == View::Made(origin) {
             self.shown = None;
             self.focus = None;
+            self.open_from_start();
         } else {
             self.open_from(origin);
         }
@@ -96,16 +99,23 @@ impl App {
                 None => return,
             },
         };
-        self.count_opening(
-            origin,
-            open.screen.title().into(),
-            symbol(open.screen.icon()),
-        );
+        let (name, icon) = (open.content.title().into(), symbol(open.content.icon()));
+        self.count_opening(origin, name, icon);
         if self.open.len() == MOST_OPEN {
             self.open.remove(0);
         }
         self.open.push(open);
         self.show(View::Made(origin));
+        self.revive();
+    }
+
+    /// What failed or stopped gets another chance when somebody comes back.
+    fn revive(&mut self) {
+        let is_over = |open: &Open| open.hosted().is_some_and(Hosted::is_over);
+        let has_failed = |page: &Page| matches!(page.state, State::Failed(_));
+        if self.open.last().is_some_and(is_over) || self.shows_page(has_failed) {
+            self.open_again();
+        }
     }
 
     fn count_opening(&mut self, origin: Origin, name: String, icon: String) {
@@ -136,7 +146,7 @@ impl App {
 }
 
 /// The first symbol that EvolOS can draw.
-fn symbol(text: &str) -> String {
+pub(crate) fn symbol(text: &str) -> String {
     let is_symbol = |letter: char| {
         let mut bytes = [0; 4];
         let text = letter.encode_utf8(&mut bytes);

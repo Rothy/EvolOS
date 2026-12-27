@@ -1,6 +1,7 @@
 //! Views that are open: their time, their keys and what changes in them.
 
 use alloc::{
+    boxed::Box,
     format,
     string::{String, ToString},
 };
@@ -11,13 +12,17 @@ use evolos_elements::{
     font::Fonts,
 };
 use evolos_made::{Live, Made, Screen};
-use evolos_protocol::{Key, keys};
+use evolos_protocol::{Key, ViewKind, keys};
 use evolos_setup::keyboard;
 use evolos_view_parts::{Checked, Parts};
 use evolos_views::check;
 
-use super::{draft::is_in_parts, origin::Origin};
-use crate::app::{Action, App, View};
+use super::{Content, draft::is_in_parts, origin::Origin};
+use crate::{
+    app::{Action, App, View},
+    hosted::Hosted,
+    web::Page,
+};
 
 /// How many views keep their values.
 pub(super) const MOST_OPEN: usize = 4;
@@ -48,17 +53,51 @@ impl Ready {
 pub(crate) struct Open {
     pub(crate) origin: Origin,
     is_in_parts: bool,
-    pub screen: Screen,
+    pub content: Content,
+    /// Set if it is a web page.
+    pub page: Option<Page>,
     /// What should change in it.
     pub(super) change: Editor,
     pub(super) is_change_open: bool,
 }
 
 impl Open {
+    fn new(origin: Origin, is_in_parts: bool, content: Content) -> Open {
+        Open {
+            origin,
+            is_in_parts,
+            content,
+            page: None,
+            change: Editor::line(MAX_LETTERS),
+            is_change_open: false,
+        }
+    }
+
     /// What went wrong when it was used, and which view it is.
     pub(super) fn problem(&self) -> Option<(String, Origin)> {
-        let problem = self.is_in_parts.then(|| self.screen.problem())??;
-        Some((problem.to_string(), self.origin))
+        let problem = self.is_in_parts.then(|| self.content.problem())??;
+        Some((problem, self.origin))
+    }
+
+    pub(crate) fn hosted(&self) -> Option<&Hosted> {
+        match &self.content {
+            Content::Cell(view) => Some(view),
+            Content::Here(_) => None,
+        }
+    }
+
+    pub(crate) fn hosted_mut(&mut self) -> Option<&mut Hosted> {
+        match &mut self.content {
+            Content::Cell(view) => Some(view),
+            Content::Here(_) => None,
+        }
+    }
+
+    pub(crate) fn page_in_cell(&mut self) -> Option<(&mut Page, &mut Hosted)> {
+        match (&mut self.page, &mut self.content) {
+            (Some(page), Content::Cell(view)) => Some((page, view)),
+            _ => None,
+        }
     }
 }
 
@@ -68,6 +107,17 @@ impl App {
     }
 
     pub(super) fn load(&mut self, origin: Origin) -> Option<Open> {
+        if let Origin::Kept(id) = origin
+            && let Some(kept) = self.kept.get(id)
+            && let Some(address) = kept.address.clone()
+        {
+            let content = Content::Cell(Box::new(Hosted::new(ViewKind::Page, &address)));
+            let page = Page::new(address, kept.sites.clone());
+            return Some(Open {
+                page: Some(page),
+                ..Open::new(origin, false, content)
+            });
+        }
         let (now, seed) = (self.seconds(), self.seed());
         let ready = Ready::read(self.source(origin)?.0)?;
         // The next version goes on where the one before was.
@@ -86,19 +136,19 @@ impl App {
         let screen = match (ready, before) {
             (Ready::Parts(ready), Some(before)) => {
                 let mut open = self.open.remove(before);
-                open.screen.change(ready);
+                if let Content::Here(screen) = &mut open.content {
+                    screen.change(ready);
+                }
                 return Some(Open { origin, ..open });
             }
             (Ready::Json(view), _) => Screen::new(Made::new(view, now, seed)),
             (Ready::Parts(view), None) => Screen::parts(Live::new(view, now, seed)),
         };
-        Some(Open {
+        Some(Open::new(
             origin,
             is_in_parts,
-            screen,
-            change: Editor::line(MAX_LETTERS),
-            is_change_open: false,
-        })
+            Content::Here(Box::new(screen)),
+        ))
     }
 
     pub(crate) fn send_change(&mut self) {
@@ -120,7 +170,7 @@ impl App {
         }
         if let Some(open) = self.open.last_mut() {
             open.is_change_open = true;
-            open.screen.leave();
+            open.content.leave();
             self.focus = Some(Action::WriteChange);
         }
     }
@@ -170,7 +220,10 @@ impl App {
     pub(crate) fn tick_views(&mut self) {
         let now = self.seconds();
         for open in &mut self.open {
-            open.screen.tick(now);
+            match &mut open.content {
+                Content::Here(screen) => screen.tick(now),
+                Content::Cell(view) => view.tick(self.now),
+            }
         }
     }
 
@@ -183,11 +236,14 @@ impl App {
             .checked_sub(1)
             .filter(|_| self.is_on_screen());
         let rests = self.open.iter().enumerate().filter_map(|(index, open)| {
+            let Content::Here(screen) = &open.content else {
+                return None;
+            };
             if !open.is_in_parts {
                 let next = Duration::from_millis(SECOND - self.wall() % SECOND);
-                return open.screen.needs_time().then_some(next);
+                return screen.needs_time().then_some(next);
             }
-            let rest = open.screen.rest()?;
+            let rest = screen.rest()?;
             let rest = Duration::try_from_secs_f64(rest).unwrap_or(LONGEST_REST);
             let least = if shown == Some(index) {
                 PICTURE
@@ -206,15 +262,33 @@ impl App {
 
     pub(crate) fn on_screen<R>(
         &mut self,
-        act: impl FnOnce(&mut Screen, &mut Fonts) -> R,
+        act: impl FnOnce(&mut Content, &mut Fonts) -> R,
     ) -> Option<R> {
         let can_reach = self.is_on_screen();
         let open = self.open.last_mut().filter(|_| can_reach)?;
-        Some(act(&mut open.screen, &mut self.fonts))
+        if open.notice().is_some() {
+            return None;
+        }
+        Some(act(&mut open.content, &mut self.fonts))
+    }
+
+    /// The view in its own cell had no use for this key.
+    pub(crate) fn unused_key(&mut self, serial: u32, key: Key) {
+        let view = self.open.last().and_then(Open::hosted);
+        let is_last = view.is_some_and(|view| view.serial == serial);
+        if !is_last || !self.is_on_screen() || self.focus.is_some() {
+            return;
+        }
+        match key.usage {
+            keys::ESCAPE => self.escape(),
+            keys::TAB => self.move_focus_around(!key.shift),
+            keys::LEFT if key.alt => self.previous_page(),
+            _ => {}
+        }
     }
 
     pub(crate) fn key_on_screen(&mut self, key: Key) {
-        let edit = keyboard::edit(self.setup.layout, key);
+        let layout = self.setup.layout;
         let is_page = matches!(key.usage, keys::PAGE_UP | keys::PAGE_DOWN);
         if is_page && let Some(scroll) = self.scroll_of_menus() {
             scroll.page(key.usage == keys::PAGE_DOWN);
@@ -224,7 +298,7 @@ impl App {
             return self.move_focus_on_screen(!key.shift);
         }
         if (is_page || self.focus.is_none())
-            && self.on_screen(|screen, fonts| screen.key(fonts, key, edit)) == Some(true)
+            && self.on_screen(|view, fonts| view.key(fonts, key, layout)) == Some(true)
         {
             return;
         }
@@ -234,6 +308,7 @@ impl App {
             Some(Action::WriteChange) if is_enter => self.send_change(),
             Some(Action::WriteChange) => {
                 self.hint = None;
+                let edit = keyboard::edit(layout, key);
                 if let (Some(edit), Some(open)) = (edit, self.open.last_mut()) {
                     open.change.edit(&mut self.fonts, edit);
                 }
@@ -245,15 +320,20 @@ impl App {
 
     /// The focus goes through the view, then through what is around it.
     fn move_focus_on_screen(&mut self, forward: bool) {
-        let step = |screen: &mut Screen, _: &mut Fonts| screen.step(forward);
         let ends = [self.stops.first(), self.stops.last()];
         let is_at_end = ends[usize::from(forward)].map(|stop| stop.action) == self.focus;
         if self.focus.is_none() || is_at_end {
             self.focus = None;
-            if self.on_screen(step) == Some(true) {
+            if self.on_screen(|view, _| view.step(forward)) == Some(true) {
                 return;
             }
-            self.on_screen(|screen, _| screen.leave());
+        }
+        self.move_focus_around(forward);
+    }
+
+    fn move_focus_around(&mut self, forward: bool) {
+        if self.focus.is_none() {
+            self.on_screen(|view, _| view.leave());
         }
         let next: Option<Stop<Action>> = next_stop(&self.stops, self.focus, forward);
         if let Some(stop) = next {

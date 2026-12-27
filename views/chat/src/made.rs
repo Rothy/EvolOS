@@ -1,8 +1,10 @@
 //! Views that the model makes: the wish, and the time until they are complete.
 
 mod card;
+mod content;
 mod draft;
 mod frame;
+mod notice;
 mod open;
 mod origin;
 #[cfg(test)]
@@ -23,9 +25,11 @@ use crate::{
 };
 
 pub(crate) use card::draw_card;
+pub(crate) use content::Content;
 pub(crate) use draft::is_in_parts;
 pub(crate) use open::Open;
 pub use origin::Origin;
+pub(crate) use origin::symbol;
 
 use draft::Draft;
 
@@ -177,7 +181,7 @@ impl App {
         let (Some(open), Some((text, Some(_)))) = (open, self.source(origin)) else {
             return;
         };
-        let text = begin_with(text, &open.screen.values());
+        let text = begin_with(text, &open.content.values());
         match origin {
             Origin::Message(message) => self.messages[message].text = text,
             Origin::Kept(id) => self.kept.set_text(id, text),

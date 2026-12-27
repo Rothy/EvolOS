@@ -9,7 +9,7 @@ use evolos_elements::{
     scene::{Button, Look},
     style::{BODY, BUTTON, HEADING, LINE, MUTED, RAISED, SMALL, TEXT},
 };
-use evolos_protocol::{CellInfo, CellState, DRIVER_CELLS};
+use evolos_protocol::{CellInfo, CellState, DRIVER_CELLS, VIEW_CELLS};
 use evolos_setup::map::{draw_map, map_height, state_color};
 
 use super::{Scene, draw_fact};
@@ -73,14 +73,22 @@ impl App {
             for (label, value) in [("May", &cell.rights), ("Talks to", &cell.talks_to)] {
                 y += draw_fact(scene, (at.x, y), at.width, label, value);
             }
+            if let Some(view) = self.view_in(&cell.name) {
+                for (label, value) in [("Shows", &view.title), ("Drawn by", &view.engine)] {
+                    y += draw_fact(scene, (at.x, y), at.width, label, value);
+                }
+            }
             y - at.y
         });
-        // Only a program that a person approves starts this one.
-        if is_for_driver(cell) && cell.state == CellState::NotNeeded {
+        // Only a program that a person approves or an open view starts these.
+        let is_running = cell.state == CellState::Running;
+        let is_empty = is_for_driver(cell) && cell.state == CellState::NotNeeded;
+        if is_empty || is_for_view(cell) && !is_running {
             return flow.height();
         }
         flow.add(|at| {
             let label = match cell.state {
+                CellState::Running if is_for_view(cell) => "End",
                 CellState::Failed | CellState::NotNeeded => "Start",
                 _ => "Restart",
             };
@@ -98,9 +106,15 @@ fn is_for_driver(cell: &CellInfo) -> bool {
     cell.name == "trial" || DRIVER_CELLS.contains(&&*cell.name)
 }
 
+/// The chat gives it a view and starts it.
+fn is_for_view(cell: &CellInfo) -> bool {
+    VIEW_CELLS.contains(&&*cell.name)
+}
+
 fn state_text(cell: &CellInfo) -> String {
     let state = match cell.state {
         CellState::NotNeeded if is_for_driver(cell) => "No driver in it",
+        CellState::NotNeeded if is_for_view(cell) => "No view in it",
         CellState::Running => "Running",
         CellState::Restarting => "Starting again",
         CellState::Failed => "Failed",

@@ -21,6 +21,13 @@ const COUNTS: &str = r#"{"title":"Seconds","values":{"a":0},"content":[{"text":"
 const EVERY_ELEMENT: &str = include_str!("../../../made/examples/every-element.json");
 const WISH: &str = "i need a flibber";
 
+fn has_focus(app: &App) -> bool {
+    match &app.open.last().unwrap().content {
+        Content::Here(screen) => screen.has_focus(),
+        Content::Cell(_) => false,
+    }
+}
+
 fn texts(app: &mut App) -> Vec<String> {
     let shown = app.view().into_iter().filter_map(|item| match item.shape {
         Shape::Text { text, .. } => Some(text),
@@ -468,7 +475,6 @@ fn a_view_counts_seconds_with_and_without_a_known_time() {
 #[test]
 fn the_tab_key_reaches_everything_and_comes_back() {
     let mut app = with_view(EVERY_ELEMENT);
-    let has_focus = |app: &App| app.open.last().unwrap().screen.has_focus();
     assert!(has_focus(&app));
     let mut around = Vec::new();
     for _ in 0..100 {
@@ -545,7 +551,7 @@ fn the_field_for_a_change_covers_the_view() {
             app.view();
         }
     }
-    assert!(!app.open.last().unwrap().screen.has_focus());
+    assert!(!has_focus(&app));
     app.act(Action::OpenChange);
     app.window(WindowEvent::Wheel(-1000));
     assert!(shows(&mut app, "= 1"));

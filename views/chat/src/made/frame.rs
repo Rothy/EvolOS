@@ -1,7 +1,7 @@
 //! What is around an open view: the header with its news, and the field for
 //! changes.
 
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 use evolos_elements::{
     field::Field,
     flow::At,
@@ -15,10 +15,11 @@ use evolos_elements::{
     },
 };
 
-use super::{Offer, Origin, State, open::Open};
+use super::{Offer, Origin, State, notice, open::Open};
 use crate::{
     app::{Action, App},
     view::{HEADER, Scene},
+    web::State as PageState,
 };
 
 /// Below this width, the header has no room for the network and all names.
@@ -27,6 +28,15 @@ const ROOMY: i32 = 1000;
 const NARROW: i32 = 640;
 /// Width of the field for changes.
 const CHANGE: i32 = 560;
+
+/// What the header says, and the buttons at its right. They are only icons
+/// where there is little room.
+struct Head {
+    title: String,
+    line: String,
+    color: u32,
+    buttons: Vec<(Action, &'static str, Option<Icon>)>,
+}
 
 impl App {
     /// The open view with everything around it.
@@ -41,14 +51,19 @@ impl App {
             menus.map_or((0, whole.width), |(views, cells)| (views.right(), cells.x));
         let area = Rect::new(left, HEADER, right - left, (whole.height - HEADER).max(0));
         let open = self.open.last_mut().filter(|_| !is_covered);
-        let of_view = open.map(|open| open.screen.view(fonts, area));
+        let (of_view, notice) = open.map_or((Vec::new(), None), |open| {
+            (open.content.view(fonts, area), open.notice())
+        });
 
         let mut ground = self.scene(fonts, whole);
         ground.fill(whole, 0, GROUND);
         let mut items = ground.finish().items;
-        items.extend(of_view.into_iter().flatten());
+        items.extend(of_view.into_iter().filter(|_| notice.is_none()));
 
         let mut scene = self.scene(fonts, whole);
+        if let Some(notice) = &notice {
+            notice::draw(&mut scene, area, notice);
+        }
         self.draw_title(&mut scene, whole, origin);
         if let Some((views, cells)) = menus {
             self.draw_menu(&mut scene, views);
@@ -71,52 +86,97 @@ impl App {
         let state = self.draw_state(scene, whole, is_roomy);
         scene.fill(Rect::new(0, HEADER - 1, whole.width, 1), 0, LINE);
 
+        let Head {
+            title,
+            line,
+            color,
+            buttons,
+        } = self.head(origin);
         let label = if is_narrow { "" } else { "Back to chat" };
-        let back = Button::new(Some(Action::BackToChat), label, Look::Quiet).icon(Icon::Left);
+        // Not the same arrow twice.
+        let has_arrow = buttons.iter().any(|(.., icon)| *icon == Some(Icon::Left));
+        let icon = if is_narrow && has_arrow {
+            Icon::Chat
+        } else {
+            Icon::Left
+        };
+        let back = Button::new(Some(Action::BackToChat), label, Look::Quiet).icon(icon);
         let width = scene.width_of(&back);
         scene.buttons(At::new(left, y, width), &[back]);
         let left = left + width + BESIDE;
 
-        let is_open = self.open.last().is_some_and(|open| open.is_change_open);
-        let (label, icon) = if is_open {
-            ("Close", Icon::Close)
-        } else {
-            ("Change", Icon::Edit)
-        };
-        let change = |label| Button::new(Some(Action::OpenChange), label, Look::Outlined);
-        let change = if is_narrow {
-            change("").icon(icon)
-        } else {
-            change(label)
-        };
-        let news = self.news(origin);
-        let button = news.as_ref().and_then(|(.., button)| *button);
-        let button = button.map(|(action, label)| Button::new(Some(action), label, Look::Outlined));
         let mut right = state - NEAR;
-        for button in [button, Some(change)].into_iter().flatten().rev() {
+        for (action, label, icon) in buttons.into_iter().rev() {
+            let button = |label| Button::new(Some(action), label, Look::Outlined);
+            let button = match icon {
+                Some(icon) if is_narrow => button("").icon(icon),
+                _ => button(label),
+            };
             let width = scene.width_of(&button);
             right -= width;
             scene.buttons(At::new(right, y, width), &[button]);
             right -= BESIDE;
         }
 
-        let title = self.open.last().map_or("", |open| open.screen.title());
-        let is_ready_made = self
-            .source(origin)
-            .is_some_and(|(_, entry)| entry.is_some());
-        let origin = if is_ready_made {
-            "A ready-made view"
-        } else {
-            "A view you asked for"
-        };
-        let (line, color) = news.map_or((origin.into(), MUTED), |(text, color, _)| (text, color));
         let y = (HEADER - BODY.1 - SMALL.1) / 2;
         for (y, size, face, color, text) in [
-            (y, BODY, Face::Bold, TEXT, title),
+            (y, BODY, Face::Bold, TEXT, &title),
             (y + BODY.1, SMALL, Face::Regular, color, &line),
         ] {
             let text = scene.shortened(size, face, text, right - left);
             scene.text((left, y), size, face, color, &text);
+        }
+    }
+
+    fn head(&self, origin: Origin) -> Head {
+        let open = self.open.last();
+        let title: String = open.map_or("", |open| open.content.title()).into();
+        if let Some(page) = open.and_then(|open| open.page.as_ref()) {
+            let back = (Action::PreviousPage, "Previous page", Some(Icon::Left));
+            let more = (Action::AskForFiles, "Load missing files", Some(Icon::Down));
+            let has_more = page.state == PageState::There && !page.left_out.is_empty();
+            let more = has_more.then_some(more);
+            let line = if page.state == PageState::Opening {
+                format!("Opening {}", page.shown())
+            } else {
+                page.shown().into()
+            };
+            return Head {
+                title: if title.is_empty() {
+                    page.site().into()
+                } else {
+                    title
+                },
+                line,
+                color: MUTED,
+                buttons: page
+                    .can_go_back()
+                    .then_some(back)
+                    .into_iter()
+                    .chain(more)
+                    .collect(),
+            };
+        }
+        let change = if open.is_some_and(|open| open.is_change_open) {
+            (Action::OpenChange, "Close", Some(Icon::Close))
+        } else {
+            (Action::OpenChange, "Change", Some(Icon::Edit))
+        };
+        let news = self.news(origin);
+        let button = news.as_ref().and_then(|(.., button)| *button);
+        let button = button.map(|(action, label)| (action, label, None));
+        let source = self.source(origin);
+        let about = if source.is_some_and(|(_, entry)| entry.is_some()) {
+            "A ready-made view"
+        } else {
+            "A view you asked for"
+        };
+        let (line, color) = news.map_or((about.into(), MUTED), |(text, color, _)| (text, color));
+        Head {
+            title,
+            line,
+            color,
+            buttons: button.into_iter().chain([change]).collect(),
         }
     }
 

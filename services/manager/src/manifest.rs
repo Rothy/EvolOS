@@ -208,7 +208,8 @@ const SERVICES: &[Manifest] = &[
         name: "chat",
         file: "CHAT.ELF",
         priority: Priority::Interactive,
-        memory_limit: 64 * MIB,
+        // With a picture as large as the screen for each open view.
+        memory_limit: 200 * MIB,
         grants: &[Grant::Overview, Grant::Hardware, Grant::Control],
         essential: true,
     },

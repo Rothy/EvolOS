@@ -136,6 +136,8 @@ pub enum Action {
     PreviousPage,
     /// Opens the question about the servers that a page also uses.
     AskForFiles,
+    /// Lets the open page run its scripts, or no longer.
+    ToggleScripts,
 }
 
 /// What fills the screen.

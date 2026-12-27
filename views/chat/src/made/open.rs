@@ -47,11 +47,15 @@ impl App {
             && let Some(kept) = self.kept.get(id)
             && let Some(address) = kept.address.clone()
         {
+            let has_scripts = kept.has_scripts;
+            let content = Hosted::new(ViewKind::Page, &address, has_scripts);
+            let mut page = Page::new(address, kept.sites.clone());
+            page.set_scripts(has_scripts);
             return Some(Open {
                 origin,
                 is_in_parts: false,
-                content: Hosted::new(ViewKind::Page, &address),
-                page: Some(Page::new(address, kept.sites.clone())),
+                content,
+                page: Some(page),
             });
         }
         let ready = Ready::read(self.source(origin)?.0)?;

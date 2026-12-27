@@ -130,6 +130,7 @@ impl App {
             Action::FollowMove => self.follow_move(),
             Action::PreviousPage => self.previous_page(),
             Action::AskForFiles => self.ask_for_files(),
+            Action::ToggleScripts => self.toggle_scripts(),
         }
     }
 

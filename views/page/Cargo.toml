@@ -26,10 +26,12 @@ blitz-dom = { path = "../../target/page/blitz/packages/blitz-dom", default-featu
 blitz-html = { path = "../../target/page/blitz/packages/blitz-html", default-features = false }
 blitz-paint = { path = "../../target/page/blitz/packages/blitz-paint", default-features = false, features = ["scrollbars", "svg"] }
 blitz-traits = { path = "../../target/page/blitz/packages/blitz-traits", default-features = false }
+blitz-vibey-script = { path = "../../target/page/blitz/packages/blitz-vibey-script" }
 data-url = "0.3"
 evolos-protocol = { path = "../../sdk/protocol" }
 parley = { version = "0.14", default-features = false }
 peniko = "0.6.0"
+web-time = "1.1.0"
 
 [target.'cfg(target_os = "zkvm")'.dependencies]
 evolos-cell = { path = "../../sdk/cell" }
@@ -37,6 +39,8 @@ linked_list_allocator = { version = "0.10.6", default-features = false }
 
 [patch.crates-io]
 stylo = { path = "../../target/page/stylo" }
+# The original asks `std` for the time, and that stops the cell.
+web-time = { path = "clock" }
 
 [profile.release]
 # A third smaller than with 3, and still fast enough, see README.md.
@@ -45,3 +49,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# Or the tests with endless scripts take minutes.
+[profile.dev.package.boa_engine]
+opt-level = 2

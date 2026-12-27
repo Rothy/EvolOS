@@ -153,7 +153,7 @@ mod tests {
     }
 
     fn running() -> Hosted {
-        let mut view = Hosted::new(ViewKind::Made, "");
+        let mut view = Hosted::new(ViewKind::Made, "", false);
         view.start(1, Duration::ZERO);
         view.take_messages();
         view

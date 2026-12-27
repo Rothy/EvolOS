@@ -32,6 +32,8 @@ pub(crate) struct Kept {
     pub address: Option<String>,
     /// What the person agreed to for it.
     pub sites: Vec<String>,
+    /// Whether the person lets it run scripts.
+    pub has_scripts: bool,
     /// Had no picture yet and is not in the menu.
     is_new: bool,
     place: Option<u8>,

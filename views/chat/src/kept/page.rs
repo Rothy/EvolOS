@@ -1,7 +1,7 @@
 //! Web pages among the views.
 
 use super::{Kept, Views};
-use crate::web::is_on;
+use crate::web::{is_on, site};
 use alloc::{string::String, vec::Vec};
 
 impl Views {
@@ -61,6 +61,18 @@ impl Views {
                 page.sites.push(site.clone());
                 page.is_saved = false;
             }
+        }
+    }
+
+    /// Another site that the page leads to does not change it.
+    pub fn set_scripts(&mut self, id: u32, address: &str, is_on: bool) {
+        let Some(page) = self.views.iter_mut().find(|view| view.id == id) else {
+            return;
+        };
+        let own = page.address.as_deref().and_then(site);
+        if own.is_some() && own == site(address) && page.has_scripts != is_on {
+            page.has_scripts = is_on;
+            page.is_saved = false;
         }
     }
 

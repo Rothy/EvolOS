@@ -1,11 +1,15 @@
 //! Answers the program with the window and keeps the picture up to date.
 
-use std::{collections::VecDeque, iter, sync::Arc, time::Duration};
+use std::{collections::VecDeque, iter, mem, sync::Arc, time::Duration};
 
 use blitz_traits::net::Url;
 use evolos_protocol::{Area, FromView, Key, MAX_LINK_TEXT, MAX_TEXT, MAX_VIEW, ToView, keys};
 
-use crate::{ENGINE, page::Page, wishes::Wishes};
+use crate::{
+    ENGINE,
+    page::Page,
+    wishes::{Wishes, letters},
+};
 
 /// How often a page that moves is drawn.
 const MOVING: Duration = Duration::from_millis(33);
@@ -17,12 +21,15 @@ const KEPT: u32 = 64;
 /// Longer than any page.
 const FAR: f64 = 1e9;
 
+const AT_LIMIT: &str = "The scripts have reached a limit.";
+
 /// The page itself on its way.
 struct Opening {
     id: u32,
     address: String,
     data: Vec<u8>,
     is_whole: bool,
+    has_scripts: bool,
 }
 
 pub struct View {
@@ -41,6 +48,11 @@ pub struct View {
     pointer: Option<(f32, f32)>,
     is_pressed: bool,
     title: String,
+    /// When the time was 0, since 1970.
+    started: Duration,
+    /// Scripts ran the last time. They get a pause as long as between two pictures.
+    ran: Duration,
+    are_scripts_over: bool,
     says: VecDeque<FromView>,
 }
 
@@ -59,16 +71,12 @@ impl Default for View {
             pointer: None,
             is_pressed: false,
             title: String::new(),
+            started: Duration::ZERO,
+            ran: Duration::ZERO,
+            are_scripts_over: false,
             says: VecDeque::from([FromView::Engine(ENGINE.into())]),
         }
     }
-}
-
-/// Pages with another alphabet than UTF-8 are rare and old. Most use one byte
-/// for each letter.
-fn letters(data: Vec<u8>) -> String {
-    String::from_utf8(data)
-        .unwrap_or_else(|error| error.into_bytes().into_iter().map(char::from).collect())
 }
 
 /// Cuts a text at the borders of its letters.
@@ -92,8 +100,11 @@ impl View {
     }
 
     pub fn take(&mut self, event: ToView, now: Duration) {
+        // A script alone must not lead a person to another page.
+        self.wishes.take_chosen();
+        let is_from_person = matches!(event, ToView::Key { .. } | ToView::Pointer { .. });
         match event {
-            ToView::Open { address, .. } => self.open(address),
+            ToView::Open { address, scripts } => self.open(address, scripts),
             ToView::Size { width, height } => self.resize(width, height, now),
             ToView::Shown => self.is_busy = false,
             ToView::Visible(is_visible) => self.is_visible = is_visible,
@@ -140,10 +151,10 @@ impl View {
                 is_done: false,
                 text: "This page can only be read.".into(),
             }),
-            // Only programs in a page would ask for the time, and they are off.
-            ToView::Started(_) | ToView::Begin | ToView::Parts { .. } | ToView::Value(_) => {}
+            ToView::Started(started) => self.started = Duration::from_millis(started),
+            ToView::Begin | ToView::Parts { .. } | ToView::Value(_) => {}
         }
-        if let Some(address) = self.wishes.take_chosen() {
+        if let Some(address) = self.wishes.take_chosen().filter(|_| is_from_person) {
             self.says.push_back(FromView::Open { address });
         }
     }
@@ -152,7 +163,7 @@ impl View {
         self.opening.as_mut().filter(|opening| opening.id == id)
     }
 
-    fn open(&mut self, address: String) {
+    fn open(&mut self, address: String, has_scripts: bool) {
         self.page = None;
         self.wishes.forget();
         self.title.clear();
@@ -167,7 +178,9 @@ impl View {
             address,
             data: Vec::new(),
             is_whole: false,
+            has_scripts,
         });
+        self.are_scripts_over = false;
     }
 
     /// A page chooses its pictures by the size of the window, so it waits for it.
@@ -182,7 +195,8 @@ impl View {
             return;
         };
         let text = letters(opening.data);
-        let page = Page::new(&text, address, self.wishes.clone(), self.size, now);
+        let since = opening.has_scripts.then_some(self.started);
+        let page = Page::new(&text, address, self.wishes.clone(), self.size, now, since);
         self.page = Some(page);
         self.is_changed = true;
         self.is_whole = true;
@@ -247,9 +261,19 @@ impl View {
     }
 
     /// When the page wants to be drawn again without a new message.
-    pub fn rest(&self) -> Option<Duration> {
-        let is_moving = self.page.as_ref().is_some_and(Page::is_moving);
-        (is_moving && self.can_draw()).then_some(MOVING)
+    pub fn rest(&self, now: Duration) -> Option<Duration> {
+        let page = self.page.as_ref().filter(|_| self.can_draw())?;
+        let next = page.next_script();
+        let wait = next.map(|next| next.max(self.ran + MOVING).saturating_sub(now));
+        match page.is_moving() {
+            true => Some(wait.map_or(MOVING, |wait| wait.min(MOVING))),
+            false => wait,
+        }
+    }
+
+    fn is_script_due(&self, now: Duration) -> bool {
+        let next = self.page.as_ref().and_then(Page::next_script);
+        next.is_some_and(|next| next.max(self.ran + MOVING) <= now)
     }
 
     fn can_draw(&self) -> bool {
@@ -261,16 +285,21 @@ impl View {
         if !self.can_draw() || memory.len() < self.points() {
             return;
         }
+        let is_due = self.is_script_due(now);
         let Some(page) = &mut self.page else {
             return;
         };
-        self.is_changed |= self.wishes.take_changed() || page.is_moving();
+        self.is_changed |= is_due || self.wishes.take_changed() || page.is_moving();
         if !self.is_changed {
             return;
         }
         // The answer with missing styles is the next change.
         self.is_changed = false;
+        self.ran = now;
         page.arrange(now);
+        if page.has_stopped_scripts() && !mem::replace(&mut self.are_scripts_over, true) {
+            self.says.push_back(FromView::Problem(AT_LIMIT.into()));
+        }
         for (id, address) in self.wishes.take_wanted() {
             self.says.push_back(FromView::Load { id, address });
         }
@@ -323,11 +352,11 @@ impl View {
         if let Some(page) = &mut self.page {
             page.arrange(now);
             self.is_changed = true;
-            let content = page.content();
-            for piece in pieces(&content.text, MAX_TEXT) {
+            let (text, links) = page.content();
+            for piece in pieces(&text, MAX_TEXT) {
                 self.says.push_back(FromView::Text(piece.into()));
             }
-            for (text, address) in content.links {
+            for (text, address) in links {
                 let text = text[..text.floor_char_boundary(MAX_LINK_TEXT)].into();
                 if address.len() <= MAX_TEXT {
                     self.says.push_back(FromView::Link { text, address });

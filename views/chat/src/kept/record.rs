@@ -19,6 +19,9 @@ pub(super) fn write(view: &Kept) -> Vec<u8> {
     for site in &view.sites {
         text += &format!("site {site}\n");
     }
+    if view.has_scripts {
+        text += "scripts on\n";
+    }
     if !view.icon.is_empty() {
         text += &format!("icon {}\n", view.icon);
     }
@@ -57,6 +60,7 @@ pub(super) fn read(data: &[u8]) -> Option<Kept> {
             "entry" => view.entry = Some(one_line(value)),
             "address" if is_page => view.address = Some(value.into()),
             "site" if is_page && is_site(value) => view.sites.push(value.into()),
+            "scripts" if is_page => view.has_scripts = value == "on",
             "last" => view.last = value.parse().ok()?,
             "opened" => view.opened = value.split(' ').filter_map(day).collect(),
             _ => {}
@@ -100,6 +104,7 @@ mod tests {
             name: "Example".into(),
             address: Some("https://www.example.com/a?b".into()),
             sites: ["example.com".into(), "files.example".into()].into(),
+            has_scripts: true,
             is_saved: true,
             ..Kept::default()
         };
@@ -127,6 +132,7 @@ site 10.0.0.1",
         )
         .unwrap();
         assert_eq!(page.sites, ["a.example"]);
+        assert!(!page.has_scripts, "an older EvolOS says nothing about them");
         for lines in [
             "site a.example",
             "address https://a.example/",

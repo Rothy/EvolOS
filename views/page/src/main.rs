@@ -71,7 +71,7 @@ fn serve(program: &mut Program) -> Result<(), Error> {
         let limit = if program.is_behind() {
             Some(RETRY)
         } else {
-            view.rest()
+            view.rest(now())
         };
         match wait(&[program.handle()], limit) {
             Ok(_) | Err(Error::TimedOut) => {}

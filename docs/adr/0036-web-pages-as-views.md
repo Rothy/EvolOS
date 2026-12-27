@@ -18,15 +18,17 @@ People want to keep pages they use every day next to the views that a model buil
 
 **A page that crashes takes nothing with it.** Each open view has a cell of its own, at most four at a time. It has no rights and one channel, to the chat. If it crashes or does not answer for 20 seconds, only this view ends, and the chat offers to open it again. The chat keeps the header and Escape for itself, so there is always a way out.
 
-**The contract does not know the engine.** The messages in [`view.rs`](../../sdk/protocol/src/view.rs) carry an address, files, a size and input to the cell. Back come a picture in shared memory, a title, an icon, text with links, and wishes: "load this file", "open this link". The cell cannot do any of that by itself. Scripts can be allowed for each page, and today EvolOS allows them for none.
+**The contract does not know the engine.** The messages in [`view.rs`](../../sdk/protocol/src/view.rs) carry an address, files, a size and input to the cell. Back come a picture in shared memory, a title, an icon, text with links, and wishes: "load this file", "open this link". The cell cannot do any of that by itself.
 
-**JavaScript comes with Blitz, as the next package. It is not built yet.** Scripts are code of strangers. The proposal was to run them only in a cell of their page, with few rights and a switch for each page. On 2026-12-27 the user answered: "Ja das ist gut Deine Idee, mach das so" (yes, your idea is good, do it like that). So these rules hold:
+**A person can allow JavaScript, for each page.** Scripts are code of strangers. The proposal was to run them only in the cell of their page, with few rights and a switch for each page. On 2026-12-27 the user answered: "Ja das ist gut Deine Idee, mach das so" (yes, your idea is good, do it like that). So these rules hold:
 
-- The engine is the one that Blitz brings, in `blitz-vibey-script`. The cell gets no right for it.
-- Scripts are off. A person switches them on for one page, and EvolOS keeps the choice with that page.
-- An endless loop or too much memory ends the script and not the cell.
-- What a script requests follows the same rules as the page: HTTPS with GET, no address in the home network, no cookies.
-- The program stays below the 16 MiB that the boot program loads.
+- The engine is the one that Blitz brings, in `blitz-vibey-script`. The cell gets no right for it. A page without scripts does not start it.
+- Scripts are off. Only the button **JavaScript** above the page switches them on, no model and no page. EvolOS keeps the choice with the page and loads the page again. A page on another site does not get it, also if a link leads there.
+- What a script requests follows the same rules as the page: HTTPS with GET, only sites the person agreed to, no address in the home network, no cookies. Such requests count among the files of the page.
+- A script keeps nothing. It knows the page, the time and the size of its window, but not the chat, other views, the clipboard, or keys that the page does not get anyway.
+- A script alone cannot open another page. That takes a click or a key of the person.
+
+**A script that does too much ends, and the page stays.** After ten million passes of a loop or 400 calls within calls, all scripts of the page stop. The page stays readable, and the header says so. Timers run at most as often as the page is drawn, and never while nobody sees it. The engine cannot stop everything: many short loops one after the other, endless promises, a very expensive regular expression or memory without end last until the memory is used up or the cell has not answered for 20 seconds. Then the cell ends, and EvolOS switches the scripts of this page off, loads it again and says so.
 
 **Views that a model built run the same way.** They calculated and drew in the cell of the chat, so an error in our interpreter could end the conversation. Now the chat starts a cell for each of them, with the same messages. It hands over the description once, and nothing else can be loaded. The chat still tries a new view in parts before it opens it, with limits for steps and memory.
 
@@ -40,7 +42,7 @@ People want to keep pages they use every day next to the views that a model buil
 
 **A page is kept like any other view.** With its first picture it gets a name, an icon and a place in the menu. The stick keeps the address and the sites the person agreed to, not the content. Every opening loads it again.
 
-**The size decides how we build it.** With `s`, the program has 8.4 MiB and draws a first picture in 11 ms. Built for speed it has 13.9 MiB and needs 7.5 ms. The boot program loads no file above 16 MiB, and nobody sees the difference of 4 ms.
+**The size decides how we build it.** With `s`, the program has 13.4 MiB, 5 MiB of them for JavaScript. The boot program loads no file above 16 MiB, so a program built for speed would no longer fit: it had 13.9 MiB before JavaScript was in it, and saved only 4 ms for the first picture. The [numbers](../../views/page/README.md#size-and-speed) also show that a page without scripts is as fast as before and needs no more memory for its content.
 
 **Updates come as pull requests.** Every week a [workflow](../../.github/workflows/blitz.yml) takes the newest commit of the branch, builds it, runs all checks and starts EvolOS with it. Only then it opens a pull request, and a person merges. The running cell says from which commit it was built, in the log and in the overview of the cells, and a test compares that with `blitz.toml`.
 
@@ -53,6 +55,7 @@ People want to keep pages they use every day next to the views that a model buil
 - **One cell for all pages.** That saves memory, but one bad page would end the others and could read them.
 - **Opening the list of servers for the `fetcher`.** That saves a cell of 16 MiB. Then an error there could send a key or a shared view to any server.
 - **Blitz itself instead of a fork.** Improvements would wait until a release there. A fork with changes of our own would drift away, so ours may not have any.
+- **A second program for pages with scripts.** Pages without them would need 5 MiB less each. But EvolOS would build, test and keep two almost equal programs, and one is small and fast enough.
 - **Asking for each file.** Pages load dozens of them. Nobody would read the questions.
 
 ## Consequences
@@ -61,6 +64,6 @@ People want to keep pages they use every day next to the views that a model buil
 - Stable Rust builds `std` for a cell only with a switch that can change in any version.
 - A view that ended starts from the beginning. What was entered in it is gone.
 - What a model reads can be one second old.
-- Pages that need JavaScript stay empty or show a part until that package is built.
+- Pages that need JavaScript stay empty or show a part until a person allows it. The engine knows only a part of what browsers offer, so some stay empty even then.
 - Only servers that know TLS 1.3 can be reached.
 - Text and links of a page come from strangers. Whoever gives them to a model has to mark them as content.

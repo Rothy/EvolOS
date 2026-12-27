@@ -28,7 +28,7 @@ use evolos_workshop_view::Workshop;
 
 use crate::{
     devices::Ordered,
-    kept::{SETUP, Views},
+    kept::Views,
     made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
@@ -102,6 +102,9 @@ pub enum Action {
     AnswerInstead,
     /// Opens a view of the menu.
     OpenKept(u32),
+    /// The chat and the devices are in the menu too.
+    OpenChat,
+    OpenDevices,
     /// Opens the menu with the views, for the keyboard.
     ShowViews,
     /// Opens the question whether to share the view of this message.
@@ -512,10 +515,6 @@ impl App {
     }
 
     pub(crate) fn open(&mut self, section: Section) {
-        if self.view != View::Setup {
-            self.kept.opened(SETUP, self.setup.clock.on_the_wall());
-            self.save_views();
-        }
         self.open_setup(section);
     }
 

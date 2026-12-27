@@ -67,9 +67,13 @@ impl App {
                     self.act(Action::ToggleCells);
                 }
                 let views = self.kept.sorted(self.setup.clock.on_the_wall());
-                self.focus = views.first().map(|view| Action::OpenKept(view.id));
+                let first = views.first().map(|view| Action::OpenKept(view.id));
+                self.focus = first.or(Some(Action::OpenChat));
             }
             Action::OpenKept(id) => self.open_kept(id),
+            Action::OpenChat if self.view == View::Chat => self.act(Action::ClosePanel),
+            Action::OpenChat => self.leave_view(),
+            Action::OpenDevices => self.show_devices(""),
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
             Action::OpenModels => self.open(Section::Model),

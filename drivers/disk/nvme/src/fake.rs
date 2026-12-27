@@ -91,14 +91,15 @@ pub struct Fake {
     /// The queue and the code of each.
     pub commands: Rc<RefCell<Vec<(usize, u8)>>>,
     pub bad_block: Rc<Cell<Option<u64>>>,
-    /// What was written, by namespace and block.
-    written: Rc<RefCell<BTreeMap<(u32, u64), Vec<u8>>>>,
+    written: Rc<RefCell<Written>>,
     pub is_silent: Rc<Cell<bool>>,
     pub answers_wrong: Rc<Cell<bool>>,
     resets: Rc<Cell<usize>>,
     time: Rc<Cell<Duration>>,
 }
 
+/// By namespace and block.
+type Written = BTreeMap<(u32, u64), Vec<u8>>;
 type Pause = Box<dyn FnMut(Duration) -> Duration>;
 
 pub fn content(namespace: u32, block: u64) -> Vec<u8> {

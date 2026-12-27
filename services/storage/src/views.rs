@@ -287,6 +287,24 @@ mod tests {
     }
 
     #[test]
+    fn nothing_at_all_frees_a_place() {
+        let mut stick = stick();
+        let mut views = connected();
+        work_on(&mut views, &mut stick);
+        save(&mut views, 0, &[1; 10]);
+        save(&mut views, 1, &[2; 3000]);
+        work_on(&mut views, &mut stick);
+        views.request(ViewsRequest::Save {
+            place: 1,
+            data: vec![],
+            last: true,
+        });
+        assert_eq!(work_on(&mut views, &mut stick), (vec![], vec![DONE]));
+        let found = work_on(&mut connected(), &mut stick);
+        assert_eq!(found, (vec![(0, vec![1; 10])], vec![ALL_SENT]));
+    }
+
+    #[test]
     fn a_power_cut_at_any_moment_leaves_the_last_view() {
         let mut stick = stick();
         let mut views = connected();

@@ -523,6 +523,17 @@ impl Chat {
                         .expect("the manager is gone"),
                     Err(error) => log!("no memory for the driver: {error:?}"),
                 },
+                Effect::Run {
+                    number,
+                    place,
+                    program,
+                } => match copy(&program) {
+                    Ok(memory) => self
+                        .manager
+                        .give(&ToManager::RunDriver { number, place }, memory, PASSED_ON)
+                        .expect("the manager is gone"),
+                    Err(error) => log!("no memory for a driver: {error:?}"),
+                },
                 Effect::Crash => panic!("the user asked for a crash"),
             }
         }

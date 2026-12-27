@@ -138,8 +138,9 @@ impl Workshop {
                 other(Action::StartOver, "Begin again"),
             ]),
             Step::Works => Vec::from([
-                other(Action::Stop, "End the driver"),
-                quiet(Action::DoesNotWork, "It stopped working"),
+                strong(Action::Done, "Done"),
+                other(Action::DoesNotWork, "It stopped working"),
+                quiet(Action::StartOver, "Begin again"),
             ]),
         }
     }
@@ -168,8 +169,8 @@ impl Workshop {
         let step = self.state.step;
         if step == Step::Empty {
             flow.add(|at| scene.heading(at, 1, "The workshop is empty"));
-            let text = "Choose a device under Devices to build a driver for it. What the workshop \
-                        holds is gone when it or the PC starts again.";
+            let text = "Choose a device under Devices to build a driver for it. A driver that is \
+                        not finished is gone when the workshop or the PC starts again.";
             flow.add(|at| scene.body(at, text));
             return flow.height();
         }
@@ -219,7 +220,10 @@ impl Workshop {
                 let text = "Does the device do what it should? Only you can say that.";
                 flow.add(|at| scene.body(at, text));
                 let left = corrections_left(self.state.corrections);
-                let text = format!("If it does not work, a model corrects the program. {left}");
+                let text = format!(
+                    "If it works, EvolOS keeps the driver. If not, a model corrects the program. \
+                     {left}"
+                );
                 flow.near(|at| scene.note(at, &text));
                 self.draw_log(scene, &mut flow, "What it reports");
             }
@@ -229,8 +233,8 @@ impl Workshop {
                 self.draw_program(scene, &mut flow);
             }
             Step::Works => {
-                let text = "It runs until you end it, unplug the device or turn off the PC. \
-                            EvolOS does not keep the program yet.";
+                let text = "EvolOS keeps it on the stick and starts it with the device. Under \
+                            Devices you can build it again or remove it.";
                 flow.add(|at| scene.body(at, text));
                 self.draw_log(scene, &mut flow, "What it reports");
                 self.draw_program(scene, &mut flow);

@@ -7,7 +7,7 @@ use evolos_elements::{
     scene::Scene,
     style::{AMBER, EDGE, LINE, LIVING, MUTED, RAISED, RAISED_MORE, SMALL, TEXT},
 };
-use evolos_protocol::{CellInfo, CellState};
+use evolos_protocol::{CellInfo, CellState, DRIVER_CELLS};
 
 const CELL_ROW: i32 = 60;
 
@@ -28,7 +28,7 @@ fn neighbours<'a>(cells: &'a [CellInfo], cell: &'a CellInfo) -> impl Iterator<It
 /// Places the chat on the left and every other cell in a column by its
 /// distance from it, in parts of a thousand. Cells stay close to their
 /// neighbours, so that the lines rarely cross.
-fn places(cells: &[CellInfo]) -> Vec<(i32, i32)> {
+fn places(cells: &[CellInfo]) -> Vec<Option<(i32, i32)>> {
     let mut found: Vec<(usize, usize)> = cells
         .iter()
         .position(|cell| cell.name == "chat")
@@ -45,27 +45,29 @@ fn places(cells: &[CellInfo]) -> Vec<(i32, i32)> {
         done += 1;
     }
     let last = found.last().map_or(0, |&(_, column)| column + 1);
-    for index in 0..cells.len() {
-        if found.iter().all(|&(other, _)| other != index) {
+    for (index, cell) in cells.iter().enumerate() {
+        // A cell for a driver of the person is there only with a driver.
+        let is_empty = DRIVER_CELLS.contains(&&*cell.name) && cell.state == CellState::NotNeeded;
+        if !is_empty && found.iter().all(|&(other, _)| other != index) {
             found.push((index, last));
         }
     }
     let count = found.last().map_or(1, |&(_, column)| column + 1) as i32;
-    let mut places = vec![(0, 0); cells.len()];
+    let mut places = vec![None; cells.len()];
     for (order, &(index, column)) in found.iter().enumerate() {
         let same = |found: &[(usize, usize)]| found.iter().filter(|cell| cell.1 == column).count();
         let (row, rows) = (same(&found[..order]) as i32, same(&found) as i32);
-        places[index] = (
+        places[index] = Some((
             (column as i32 * 2 + 1) * 500 / count,
             (row * 2 + 1) * 500 / rows,
-        );
+        ));
     }
     places
 }
 
 /// Leaves every cell of the fullest column room for its name.
 pub fn map_height(cells: &[CellInfo]) -> i32 {
-    let places = places(cells);
+    let places: Vec<(i32, i32)> = places(cells).into_iter().flatten().collect();
     let rows = |column| places.iter().filter(|place| place.0 == column).count();
     let most = places.iter().map(|place| rows(place.0)).max();
     most.unwrap_or(0) as i32 * CELL_ROW
@@ -85,20 +87,24 @@ pub fn draw_map<A: Copy + PartialEq>(
 ) {
     let large = choice.is_some();
     let mut places = places(cells);
-    for (x, y) in &mut places {
+    for (x, y) in places.iter_mut().flatten() {
         *x = area.x + area.width * *x / 1000;
         *y = area.y + area.height * *y / 1000;
     }
-    let first = places.iter().map(|place| place.0).min();
+    let first = places.iter().flatten().map(|place| place.0).min();
     if let Some(first) = first.filter(|_| !large) {
         // The logo begins exactly where its area begins.
         let left = first - radius - area.x;
-        places.iter_mut().for_each(|place| place.0 -= left);
+        let places = places.iter_mut().flatten();
+        places.for_each(|place| place.0 -= left);
     }
     let runs = |cell: &CellInfo| cell.state == CellState::Running;
     let mut marked = vec![false; cells.len()];
     if let Some((selected, action)) = choice {
-        for (index, &(x, y)) in places.iter().enumerate() {
+        for (index, place) in places.iter().enumerate() {
+            let &Some((x, y)) = place else {
+                continue;
+            };
             let area = Rect::new(x - 44, y - radius - 8, 88, 2 * radius + 40);
             let hover = scene.active(area, 10, action(index));
             marked[index] = hover || selected == index;
@@ -109,15 +115,21 @@ pub fn draw_map<A: Copy + PartialEq>(
     }
     for (index, cell) in cells.iter().enumerate() {
         for other in neighbours(cells, cell).filter(|&other| other > index) {
+            let (Some(from), Some(to)) = (places[index], places[other]) else {
+                continue;
+            };
             if large || runs(cell) && runs(&cells[other]) {
                 let connected = runs(cell) && runs(&cells[other]);
                 let color = if connected { EDGE } else { LINE };
                 let width = if radius > 4 { 2 } else { 1 };
-                scene.line(places[index], places[other], width, color);
+                scene.line(from, to, width, color);
             }
         }
     }
-    for (index, (cell, &(x, y))) in cells.iter().zip(&places).enumerate() {
+    for (index, (cell, place)) in cells.iter().zip(&places).enumerate() {
+        let &Some((x, y)) = place else {
+            continue;
+        };
         let dot = Rect::new(x - radius, y - radius, 2 * radius, 2 * radius);
         if large {
             let name = scene.fonts.width(SMALL.style(Face::Regular), &cell.name) as i32;
@@ -166,7 +178,7 @@ mod tests {
             cell("network", "chat, card"),
             cell("card", "network"),
         ];
-        let places = places(&cells);
+        let places: Vec<(i32, i32)> = places(&cells).into_iter().flatten().collect();
         let columns: Vec<i32> = places.iter().map(|place| place.0).collect();
         assert_eq!(columns, [375, 625, 625, 125, 375, 875, 375, 625]);
         assert!(places[2].1 < places[7].1, "next to its neighbour");
@@ -175,5 +187,14 @@ mod tests {
         }
         assert_eq!(map_height(&cells), 3 * CELL_ROW);
         assert!(super::places(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_cell_without_a_driver_is_not_on_the_map() {
+        let mut cells = [cell("chat", "none"), cell("driver 1", "none")];
+        assert!(places(&cells).iter().all(Option::is_some));
+        cells[1].state = CellState::NotNeeded;
+        assert_eq!(places(&cells), [Some((500, 500)), None]);
+        assert_eq!(map_height(&cells), CELL_ROW);
     }
 }

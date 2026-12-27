@@ -1,0 +1,122 @@
+//! The drivers that a person built and keeps. The program around the view runs
+//! them and says how they are.
+
+use alloc::{format, string::String, vec::Vec};
+use evolos_elements::{
+    flow::{At, Flow},
+    scene::{Button, Look, Scene as AnyScene},
+};
+use evolos_protocol::{TriedDevice, UsbDevice};
+
+use crate::{Action, Devices, plugged::draw_card, state::Question, words::plain};
+
+type Scene<'a> = AnyScene<'a, Action>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriverState {
+    Starting,
+    Running,
+    /// The workshop tries a new version with the device.
+    OnTrial,
+    Ended,
+    Failed,
+    /// There is no cell left for it.
+    Waiting,
+}
+
+impl DriverState {
+    pub(crate) const fn text(self) -> &'static str {
+        match self {
+            DriverState::Starting => "Your driver starts.",
+            DriverState::Running => "Your driver runs.",
+            DriverState::OnTrial => "You are trying a new version of your driver.",
+            DriverState::Ended => "Your driver has ended.",
+            DriverState::Failed => "Your driver crashed.",
+            DriverState::Waiting => "Your driver waits, because others use all the cells for it.",
+        }
+    }
+
+    pub(crate) const fn can_start(self) -> bool {
+        matches!(self, DriverState::Ended | DriverState::Failed)
+    }
+}
+
+impl Devices {
+    /// All drivers that the person keeps, and for each device of
+    /// [`Devices::all_unused`] how its driver is.
+    pub fn show_drivers(&mut self, kept: Vec<TriedDevice>, states: Vec<Option<DriverState>>) {
+        self.kept = kept;
+        self.states = states;
+        if let Some(Question::RemoveDriver(vendor, product)) = self.question
+            && self.kept_driver(vendor, product).is_none()
+        {
+            self.close_dialog();
+        }
+    }
+
+    /// The driver that the person agreed to remove.
+    pub fn take_removed(&mut self) -> Option<(u16, u16)> {
+        self.removed.take()
+    }
+
+    fn kept_driver(&self, vendor: u16, product: u16) -> Option<&TriedDevice> {
+        let mut kept = self.kept.iter();
+        kept.find(|it| (it.vendor, it.product) == (vendor, product))
+    }
+
+    fn kept_alone(&self) -> impl Iterator<Item = &TriedDevice> {
+        let is_there = |kept: &TriedDevice| {
+            let ids = (kept.vendor, kept.product);
+            let mut unused = self.unused.iter();
+            unused.any(|it: &UsbDevice| (it.vendor, it.product) == ids)
+        };
+        self.kept.iter().filter(move |kept| !is_there(kept))
+    }
+
+    pub(crate) fn has_kept_alone(&self) -> bool {
+        self.kept_alone().next().is_some()
+    }
+
+    /// The drivers whose device is not connected.
+    pub(crate) fn draw_kept(&self, scene: &mut Scene, at: At) -> i32 {
+        if !self.has_kept_alone() {
+            return 0;
+        }
+        let mut flow = Flow::new(at);
+        flow.add(|at| scene.heading(at, 3, "Drivers you built"));
+        for kept in self.kept_alone() {
+            let (title, ids) = title(&kept.name, kept.vendor, kept.product);
+            let text = format!("{ids}. It starts when you plug in the device.");
+            let remove = remove(kept.vendor, kept.product);
+            flow.near(|at| draw_card(scene, at, &title, &text, &[remove]));
+        }
+        flow.height()
+    }
+
+    pub(crate) fn remove_driver_text(&self, vendor: u16, product: u16) -> (String, String) {
+        let name = self.kept_driver(vendor, product).map(|it| it.name.as_str());
+        let (name, _) = title(name.unwrap_or_default(), vendor, product);
+        (
+            format!("Remove the driver for {name}?"),
+            "EvolOS ends it and deletes the program from the stick. You can build a new one at any \
+             time."
+                .into(),
+        )
+    }
+}
+
+pub(crate) fn remove<'a>(vendor: u16, product: u16) -> Button<'a, Action> {
+    let action = Some(Action::RemoveDriver(vendor, product));
+    Button::new(action, "Remove", Look::Quiet)
+}
+
+/// A device can come without a name. The numbers are always there.
+pub(crate) fn title(name: &str, vendor: u16, product: u16) -> (String, String) {
+    let ids = format!("{vendor:04x}:{product:04x}");
+    let name = plain(name);
+    let title = match name.trim() {
+        "" => format!("USB device {ids}"),
+        name => name.into(),
+    };
+    (title, ids)
+}

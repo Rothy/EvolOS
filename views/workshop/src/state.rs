@@ -19,6 +19,8 @@ const LINE: i32 = 52;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Close,
+    /// Leaves a driver that works.
+    Done,
     /// Opens the setup, where the models are.
     ChooseModel,
     /// Takes the device that waits and forgets the old one.
@@ -105,10 +107,12 @@ impl Workshop {
     pub fn open(&mut self, device: UsbDevice) {
         self.leave_page();
         self.waiting = None;
-        if self.state.step == Step::Empty {
-            self.tell(WorkshopRequest::Begin(device));
-        } else if !self.is_about(&device) {
-            self.waiting = Some(device);
+        // EvolOS keeps a finished driver, so nothing gets lost.
+        let is_free = matches!(self.state.step, Step::Empty | Step::Works);
+        match self.is_about(&device) {
+            true => {}
+            false if is_free => self.tell(WorkshopRequest::Begin(device)),
+            false => self.waiting = Some(device),
         }
     }
 
@@ -176,7 +180,7 @@ impl Workshop {
         mem::take(&mut self.orders)
     }
 
-    pub(crate) fn paper(&self, paper: Paper) -> &str {
+    pub fn paper(&self, paper: Paper) -> &str {
         &self.papers[paper as usize]
     }
 
@@ -191,7 +195,7 @@ impl Workshop {
         self.pressed = None;
     }
 
-    /// The program itself sees to [`Action::Close`] and [`Action::ChooseModel`].
+    /// The program itself opens other views and keeps a driver that works.
     pub fn act(&mut self, action: Action) {
         let corrections = self.corrections;
         match action {
@@ -213,6 +217,7 @@ impl Workshop {
                 }
             }
             Action::Keep => self.waiting = None,
+            Action::Done => {}
             Action::StartOver => {
                 let device = self.state.device.clone();
                 self.tell(WorkshopRequest::Begin(device));

@@ -9,7 +9,7 @@ use evolos_elements::{
     scene::{Button, Look},
     style::{BODY, BUTTON, HEADING, LINE, MUTED, RAISED, SMALL, TEXT},
 };
-use evolos_protocol::{CellInfo, CellState};
+use evolos_protocol::{CellInfo, CellState, DRIVER_CELLS};
 use evolos_setup::map::{draw_map, map_height, state_color};
 
 use super::{Scene, draw_fact};
@@ -76,7 +76,7 @@ impl App {
             y - at.y
         });
         // Only a program that a person approves starts this one.
-        if cell.name == "trial" && cell.state == CellState::NotNeeded {
+        if is_for_driver(cell) && cell.state == CellState::NotNeeded {
             return flow.height();
         }
         flow.add(|at| {
@@ -93,9 +93,14 @@ impl App {
     }
 }
 
+/// Its program comes from the person.
+fn is_for_driver(cell: &CellInfo) -> bool {
+    cell.name == "trial" || DRIVER_CELLS.contains(&&*cell.name)
+}
+
 fn state_text(cell: &CellInfo) -> String {
     let state = match cell.state {
-        CellState::NotNeeded if cell.name == "trial" => "No driver on trial",
+        CellState::NotNeeded if is_for_driver(cell) => "No driver in it",
         CellState::Running => "Running",
         CellState::Restarting => "Starting again",
         CellState::Failed => "Failed",

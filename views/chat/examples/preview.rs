@@ -8,12 +8,12 @@ use evolos_device::{Function, Kind, PublicKey, Rights};
 use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
-    Address, CellInfo, CellState, Cloud, Computer, DeviceInfo, DeviceKind, DevicesEvent,
-    DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, Key, KeyFileFault, KeysEvent,
-    KeysState, LibraryEvent, LibraryProblem, ModelEvent, ModelOffer, ModelState, ModelsEvent,
-    NetworkCard, NetworkStage, NetworkState, Offers, Paper, RemoteModel, Said, Saving, Server,
-    SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent, TimeSource,
-    UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    Address, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceInfo, DeviceKind,
+    DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, Key, KeyFileFault,
+    KeysEvent, KeysState, LibraryEvent, LibraryProblem, ModelEvent, ModelOffer, ModelState,
+    ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper, RemoteModel, Said, Saving,
+    Server, SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent,
+    TimeSource, UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -723,7 +723,15 @@ fn workshop(all: &mut Pictures) {
         }],
         ..UsbDevice::default()
     };
+    let other = UsbDevice {
+        place: vec![1, 4],
+        product: 0x3437,
+        name: "Gemalto PC Twin Reader".into(),
+        ..device.clone()
+    };
     all.app.manager(FromManager::Unused(Some(device.clone())));
+    all.app.manager(FromManager::Unused(Some(other.clone())));
+    all.app.manager(FromManager::AllUnused);
     all.enter("show devices");
     all.save("workshop-devices", USUAL);
     all.app.change_device(DeviceChange::Build(0));
@@ -770,9 +778,42 @@ fn workshop(all: &mut Pictures) {
         all.save(&format!("workshop-{name}"), USUAL);
         all.save(&format!("workshop-{name}-small"), SMALL);
         all.save(&format!("workshop-{name}-tiny"), TINY);
+        if step == Step::Trying {
+            all.app.change_workshop(WorkshopChange::Works);
+        }
     }
-    all.app.setup.act(Change::UseThisPc);
     all.app.change_workshop(WorkshopChange::Close);
+    all.save("drivers", USUAL);
+    // The next one takes the workshop, and the first crashes in its own cell.
+    all.app.workshop(WorkshopEvent::State(WorkshopState {
+        step: Step::Source,
+        device: other,
+        ..WorkshopState::default()
+    }));
+    all.app.take_effects();
+    let index = 9;
+    all.app.manager(FromManager::Cell {
+        index,
+        cell: CellInfo {
+            name: DRIVER_CELLS[0].into(),
+            state: CellState::Failed,
+            restarts: 0,
+            rights: "use the one USB device that you chose".into(),
+            talks_to: "none".into(),
+        },
+    });
+    all.save("drivers-crashed", USUAL);
+    all.save("drivers-crashed-small", SMALL);
+    all.save("drivers-crashed-tiny", TINY);
+    let ids = (device.vendor, device.product);
+    all.app
+        .change_device(DeviceChange::RemoveDriver(ids.0, ids.1));
+    all.save("drivers-remove", USUAL);
+    all.app.change_device(DeviceChange::Cancel);
+    all.app.manager(FromManager::Unused(None));
+    all.app.manager(FromManager::AllUnused);
+    all.save("drivers-unplugged", USUAL);
+    all.app.setup.act(Change::UseThisPc);
     all.app.change_device(DeviceChange::Close);
 }
 

@@ -244,6 +244,8 @@ mod tests {
     const STARTED: i64 = (BUILT + 5_000) * 1000;
 
     std::thread_local! {
+        // Clippy overlooks the `const` where the source of `std` is installed.
+        #[allow(clippy::missing_const_for_thread_local)]
         static RANDOM: Cell<u64> = const { Cell::new(1) };
     }
 

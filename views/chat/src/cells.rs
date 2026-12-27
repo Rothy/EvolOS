@@ -205,7 +205,7 @@ impl Place {
         let Some((handle, memory)) = &self.memory else {
             return Err(Error::Closed);
         };
-        link.give(message, handle.duplicate(SHARED)?, SHARED)?;
+        link.give(message, handle.duplicate(PASSED_ON)?, SHARED)?;
         self.is_given = true;
         app.view_memory(place, memory);
         Ok(())

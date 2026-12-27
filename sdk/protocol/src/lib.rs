@@ -67,8 +67,8 @@ pub use models::{
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
-    MAX_ISSUE, MAX_POST, MAX_SHARING, PostEvent, PostPlace, PostRequest, SIGN_IN_ADDRESS,
-    SharingEvent, SharingProblem, SharingRequest, SignIn,
+    DriverPart, MAX_ISSUE, MAX_POST, MAX_SHARING, PostEvent, PostPlace, PostRequest,
+    SIGN_IN_ADDRESS, SharingEvent, SharingProblem, SharingRequest, SignIn, TriedDevice,
 };
 pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use time::{
@@ -827,6 +827,12 @@ mod tests {
             last: true,
         };
         assert!(link::encode(&view).len() <= MAX_MESSAGE);
+        let driver = SharingRequest::Driver {
+            id: u32::MAX,
+            part: DriverPart::Description("x".repeat(MAX_TEXT)),
+            last: true,
+        };
+        assert!(link::encode(&driver).len() <= MAX_MESSAGE);
         let get = FetchRequest::Get {
             id: u32::MAX,
             address: "x".repeat(MAX_TEXT),

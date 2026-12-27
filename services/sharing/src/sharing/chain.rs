@@ -121,6 +121,28 @@ impl GitHub {
 fn a_view_reaches_github() {
     let content = vec![json!({"text": "ä".repeat(400)}); 5];
     let view = json!({"title": "Dice", "content": content}).to_string();
+    let parts: Vec<&str> = evolos_protocol::parts(&view).collect();
+    assert!(parts.len() > 1);
+    let requests = (1..)
+        .zip(&parts)
+        .map(|(number, part)| SharingRequest::View {
+            id: 1,
+            text: (*part).into(),
+            last: number == parts.len(),
+        });
+    let issue: Value = serde_json::from_str(&issue_from(requests.collect())).unwrap();
+    assert!(issue["body"].as_str().unwrap().contains(&view));
+}
+
+#[test]
+fn a_driver_reaches_github() {
+    let driver = super::tests::driver();
+    let issue = Contribution::of_driver(&driver).ok().unwrap().issue();
+    assert_eq!(issue_from(driver.requests(1)).as_bytes(), issue);
+}
+
+/// What GitHub gets as an issue after a person signed in.
+fn issue_from(requests: Vec<SharingRequest>) -> String {
     let code = json!({
         "device_code": "3584d83",
         "user_code": "WDJB-MJHT",
@@ -149,15 +171,7 @@ fn a_view_reaches_github() {
     let mut fetcher = Poster::new(roots(), true, 1);
     let mut to_fetcher = VecDeque::from([ToFetcher::Date(DATE), ToFetcher::NetworkConnected]);
     let mut to_sharing = VecDeque::from([Input::ChatConnected, Input::FetcherConnected]);
-    let parts: Vec<&str> = evolos_protocol::parts(&view).collect();
-    assert!(parts.len() > 1);
-    for (index, part) in parts.iter().enumerate() {
-        to_sharing.push_back(Input::Chat(SharingRequest::View {
-            id: 1,
-            text: (*part).into(),
-            last: index + 1 == parts.len(),
-        }));
-    }
+    to_sharing.extend(requests.into_iter().map(Input::Chat));
 
     let mut now = Duration::from_secs(5);
     let mut chat = vec![];
@@ -219,6 +233,5 @@ fn a_view_reaches_github() {
         ),
     ];
     assert_eq!(seen, expected);
-    let issue: Value = serde_json::from_str(&github.requests[3].3).unwrap();
-    assert!(issue["body"].as_str().unwrap().contains(&view));
+    github.requests.swap_remove(3).3
 }

@@ -1644,6 +1644,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-driver-files"
+version = "0.2.0"
+dependencies = [
+ "evolos-protocol",
+ "evolos-views",
+]
+
+[[package]]
 name = "evolos-e1000e"
 version = "0.2.0"
 dependencies = [
@@ -1923,6 +1931,8 @@ name = "evolos-sharing"
 version = "0.2.0"
 dependencies = [
  "evolos-cell",
+ "evolos-driver",
+ "evolos-driver-files",
  "evolos-fetcher",
  "evolos-protocol",
  "evolos-view-parts",

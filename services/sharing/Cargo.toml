@@ -12,6 +12,8 @@ test = false
 
 [dependencies]
 evolos-cell = { path = "../../sdk/cell" }
+evolos-driver = { path = "../driver" }
+evolos-driver-files = { path = "../../sdk/driver-files" }
 evolos-view-parts = { path = "../../sdk/parts" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-views = { path = "../../sdk/views" }

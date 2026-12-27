@@ -1,11 +1,12 @@
-//! Signs a person in at GitHub and sends one view after another. Reaches
+//! Signs a person in at GitHub and sends one contribution after another. Reaches
 //! nothing itself.
 
 use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use core::time::Duration;
+use evolos_driver_files::SharedDriver;
 use evolos_protocol::{
-    FetchProblem, MAX_POST, MAX_SHARING, MAX_TEXT, PostEvent, PostPlace, PostRequest, SharingEvent,
-    SharingProblem, SharingRequest, SignIn,
+    DriverPart, FetchProblem, MAX_POST, MAX_SHARING, MAX_TEXT, PostEvent, PostPlace, PostRequest,
+    SharingEvent, SharingProblem, SharingRequest, SignIn,
 };
 
 use crate::{
@@ -62,8 +63,53 @@ enum Access {
 
 struct Arriving {
     id: u32,
-    text: String,
-    is_too_long: bool,
+    content: Content,
+    /// Why it cannot be sent, whatever still comes.
+    problem: Option<SharingProblem>,
+}
+
+enum Content {
+    View(String),
+    Driver(SharedDriver),
+}
+
+enum Part {
+    View(String),
+    Driver(DriverPart),
+}
+
+impl Content {
+    fn new(part: &Part) -> Content {
+        match part {
+            Part::View(_) => Content::View(String::new()),
+            Part::Driver(_) => Content::Driver(SharedDriver::default()),
+        }
+    }
+
+    fn problem(&self) -> SharingProblem {
+        match self {
+            Content::View(_) => SharingProblem::View,
+            Content::Driver(_) => SharingProblem::Driver,
+        }
+    }
+
+    fn add(&mut self, part: Part) -> Result<(), SharingProblem> {
+        match (self, part) {
+            (Content::View(text), Part::View(new)) if text.len() + new.len() <= LONGEST => {
+                *text += &new;
+                Ok(())
+            }
+            (Content::Driver(driver), Part::Driver(new)) => driver.add(new),
+            (content, _) => Err(content.problem()),
+        }
+    }
+
+    fn contribution(&self) -> Result<Contribution, SharingProblem> {
+        match self {
+            Content::View(text) => Contribution::new(text),
+            Content::Driver(driver) => Contribution::of_driver(driver),
+        }
+    }
 }
 
 /// What is on its way to GitHub, and the answer so far.
@@ -79,7 +125,7 @@ enum About {
     Code,
     Key,
     /// `None` if nobody waits for the answer any more.
-    View(Option<u32>),
+    Issue(Option<u32>),
 }
 
 impl Sharing {
@@ -102,10 +148,15 @@ impl Sharing {
             Input::ChatLost => {
                 self.stop();
                 if let Some(post) = &mut self.post {
-                    post.about = About::View(None);
+                    post.about = About::Issue(None);
                 }
             }
-            Input::Chat(SharingRequest::View { id, text, last }) => self.view(id, &text, last),
+            Input::Chat(SharingRequest::View { id, text, last }) => {
+                self.arrive(id, Part::View(text), last);
+            }
+            Input::Chat(SharingRequest::Driver { id, part, last }) => {
+                self.arrive(id, Part::Driver(part), last);
+            }
             Input::Chat(SharingRequest::Stop) => self.stop(),
             Input::FetcherConnected => self.has_fetcher = true,
             Input::FetcherLost => {
@@ -132,29 +183,30 @@ impl Sharing {
         }
     }
 
-    fn view(&mut self, id: u32, text: &str, last: bool) {
+    fn arrive(&mut self, id: u32, part: Part, last: bool) {
         if let Some(before) = self.arriving.take_if(|before| before.id != id) {
-            self.fail(before.id, SharingProblem::View);
+            self.fail(before.id, before.content.problem());
         }
-        let mut view = self.arriving.take().unwrap_or(Arriving {
+        let mut arriving = self.arriving.take().unwrap_or_else(|| Arriving {
             id,
-            text: String::new(),
-            is_too_long: false,
+            content: Content::new(&part),
+            problem: None,
         });
-        view.is_too_long |= view.text.len() + text.len() > LONGEST;
-        if view.is_too_long {
-            view.text = String::new();
-        } else {
-            view.text += text;
+        if arriving.problem.is_none() {
+            arriving.problem = arriving.content.add(part).err();
         }
         if !last {
-            self.arriving = Some(view);
+            self.arriving = Some(arriving);
             return;
         }
         if self.waiting.len() == MAX_SHARING {
-            return self.fail(id, SharingProblem::View);
+            return self.fail(id, arriving.content.problem());
         }
-        match Contribution::new(&view.text) {
+        let made = match arriving.problem {
+            Some(problem) => Err(problem),
+            None => arriving.content.contribution(),
+        };
+        match made {
             Ok(contribution) => self.waiting.push_back((id, contribution)),
             Err(problem) => self.fail(id, problem),
         }
@@ -206,7 +258,7 @@ impl Sharing {
         }
     }
 
-    /// There is no answer. A view is not sent again, because GitHub may have
+    /// There is no answer. An issue is not sent again, because GitHub may have
     /// it already.
     fn lost(&mut self, about: About, problem: FetchProblem, now: Duration) {
         let is_sent = problem == FetchProblem::Broken;
@@ -214,8 +266,8 @@ impl Sharing {
         match about {
             About::Code => self.fail_sign_in(problem),
             About::Key => self.ask_later(None, now),
-            About::View(id) if is_sent => self.end_view(id, SharingProblem::Unconfirmed),
-            About::View(id) => self.end_view(id, problem),
+            About::Issue(id) if is_sent => self.end_issue(id, SharingProblem::Unconfirmed),
+            About::Issue(id) => self.end_issue(id, problem),
         }
     }
 
@@ -243,7 +295,7 @@ impl Sharing {
                     Err(problem) => self.fail_sign_in(problem),
                 }
             }
-            About::View(id) => match answers::published(status, answer) {
+            About::Issue(id) => match answers::published(status, answer) {
                 Ok(published) => {
                     if let Some(id) = id {
                         self.outputs.push(Output::Chat(SharingEvent::Shared {
@@ -254,7 +306,7 @@ impl Sharing {
                     }
                 }
                 Err(problem) => {
-                    self.end_view(id, problem);
+                    self.end_issue(id, problem);
                     if problem == SharingProblem::SignedOut {
                         self.fail_sign_in(problem);
                     }
@@ -310,9 +362,9 @@ impl Sharing {
             }
             Access::In { key, .. } => {
                 let key = key.clone();
-                if let Some((id, view)) = self.waiting.pop_front() {
-                    let about = About::View(Some(id));
-                    self.send(about, PostPlace::Issues, key, view.issue());
+                if let Some((id, contribution)) = self.waiting.pop_front() {
+                    let about = About::Issue(Some(id));
+                    self.send(about, PostPlace::Issues, key, contribution.issue());
                 }
             }
         }
@@ -352,7 +404,7 @@ impl Sharing {
         }
     }
 
-    fn end_view(&mut self, id: Option<u32>, problem: SharingProblem) {
+    fn end_issue(&mut self, id: Option<u32>, problem: SharingProblem) {
         if let Some(id) = id {
             self.fail(id, problem);
         }

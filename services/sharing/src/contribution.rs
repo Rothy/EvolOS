@@ -1,4 +1,5 @@
-//! What everybody will see: an issue with a view or with parts of one.
+//! What everybody will see: an issue with a view, with parts of one or with a
+//! driver.
 
 use alloc::{
     format,
@@ -8,6 +9,8 @@ use alloc::{
 use evolos_protocol::{MAX_ISSUE, SharingProblem};
 use evolos_view_parts::Parts;
 use serde_json::{Value, json};
+
+mod driver;
 
 /// GitHub allows more, but nobody reads more.
 const MOST_TITLE: usize = 200;
@@ -43,11 +46,14 @@ impl Contribution {
         } else {
             in_parts(text)
         };
-        let made = made.ok_or(SharingProblem::View)?;
-        if made.body.chars().count() > MAX_ISSUE {
+        made.ok_or(SharingProblem::View)?.if_short()
+    }
+
+    fn if_short(self) -> Result<Contribution, SharingProblem> {
+        if self.body.chars().count() > MAX_ISSUE {
             return Err(SharingProblem::TooLong);
         }
-        Ok(made)
+        Ok(self)
     }
 
     pub fn issue(&self) -> Vec<u8> {
@@ -85,7 +91,8 @@ fn in_parts(text: &str) -> Option<Contribution> {
         titled("Processes", &names)
     };
 
-    let fence = fence(&parts);
+    let texts = parts.elements.iter().map(|(_, text)| &**text);
+    let fence = fence(texts.chain([&*parts.view, &*parts.processes]));
     let mut body = [IN_PARTS, HEAD].concat();
     if !parts.view.is_empty() {
         is_object(&parts.view).then_some(())?;
@@ -117,11 +124,9 @@ fn block(language: &str, text: &str, fence: &str) -> String {
     format!("{fence}{language}\n{text}\n{fence}\n\n")
 }
 
-/// Longer than anything like it in the parts, so none of them can end the block
+/// Longer than anything like it in the texts, so none of them can end the block
 /// that it stands in.
-fn fence(parts: &Parts) -> String {
-    let texts = parts.elements.iter().map(|(_, text)| &**text);
-    let texts = texts.chain([&*parts.view, &*parts.processes]);
+fn fence<'a>(texts: impl Iterator<Item = &'a str>) -> String {
     let runs = texts.flat_map(|text| text.split(|letter| letter != '`').map(str::len));
     "`".repeat(runs.max().unwrap_or(0).max(2) + 1)
 }

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::FetchProblem;
 
-/// Views that may be on their way at the same time. Even the longest ones fit
+/// Views and drivers that may be on their way at the same time. Even the longest ones fit
 /// into the queue to the sharing cell.
 pub const MAX_SHARING: usize = 3;
 
@@ -19,6 +19,36 @@ pub enum SharingRequest {
     /// Forgets everything that has not been sent yet and stops signing in. What
     /// GitHub gets at this moment still has an answer.
     Stop,
+    /// A driver for a USB device, over several messages. The sharing cell writes
+    /// the files from it, so nothing else about the PC can get into them.
+    Driver {
+        id: u32,
+        part: DriverPart,
+        last: bool,
+    },
+}
+
+/// Each text can come in several messages, one after another.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DriverPart {
+    Device(TriedDevice),
+    /// What the driver was made from, one document on each line.
+    Documents(String),
+    /// How the device works, with the source of every number.
+    Description(String),
+    /// Numbers in the program that no document has, with commas between them.
+    Guesses(String),
+    Program(String),
+}
+
+/// What others learn about a device. It has no serial number and no place.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TriedDevice {
+    pub vendor: u16,
+    pub product: u16,
+    pub name: String,
+    /// A person used the driver and said so. Nothing else counts as tested.
+    pub works: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,6 +99,8 @@ pub enum SharingProblem {
     Unconfirmed,
     /// It has more than [`MAX_ISSUE`] letters.
     TooLong,
+    /// The driver has no sources, EvolOS cannot run it, or too much waits already.
+    Driver,
 }
 
 /// GitHub takes no longer text in an issue, in letters.

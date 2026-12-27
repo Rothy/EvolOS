@@ -2,7 +2,7 @@
 
 python tools/blitz.py                  builds the cell
 python tools/blitz.py check            also checks and tests it
-python tools/blitz.py update [COMMIT]  takes the newest or a named commit, builds and tests
+python tools/blitz.py update [NAME]    takes the newest or a named commit or tag, builds and tests
 """
 
 import hashlib
@@ -221,18 +221,22 @@ def take_versions() -> None:
     manifest.write_text(text, encoding="utf-8", newline="\n")
 
 
-def newest(wanted: dict[str, str]) -> str:
-    found = git("ls-remote", wanted["repository"], f"refs/heads/{wanted['branch']}").split()
-    if not found:
-        sys.exit(f"{wanted['repository']} has no branch {wanted['branch']}.")
-    return found[0]
+def commit_of(repository: str, branch: str, name: str | None) -> str:
+    """The commit of a tag, or the newest one of the branch."""
+    if name and re.fullmatch(r"[0-9a-f]{40}", name):
+        return name
+    place = f"refs/tags/{name}" if name else f"refs/heads/{branch}"
+    # A tag with a message is an object of its own, and ^{} is its commit.
+    lines = git("ls-remote", repository, place, place + "^{}").splitlines()
+    found = {line.split()[1]: line.split()[0] for line in lines}
+    if place not in found:
+        sys.exit(f"{repository} has no {place}. A commit needs all of its 40 characters.")
+    return found.get(place + "^{}", found[place])
 
 
-def update(commit: str | None) -> None:
+def update(name: str | None) -> None:
     before = setting()
-    commit = commit or newest(before)
-    if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        sys.exit("Name the commit with all of its 40 characters.")
+    commit = commit_of(before["repository"], before["branch"], name)
     if commit == before["commit"]:
         print("Blitz is already at", commit)
         return
@@ -260,8 +264,8 @@ def main() -> None:
             print(f"{program} has {program.stat().st_size / 2**20:.1f} MiB")
         case ["check"]:
             check()
-        case ["update", *commit] if len(commit) < 2:
-            update(*commit or [None])
+        case ["update", *name] if len(name) < 2:
+            update(*name or [None])
         case _:
             sys.exit(__doc__)
 

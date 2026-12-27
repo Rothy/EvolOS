@@ -12,7 +12,7 @@ from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
 HOST = ("actions", "cell", "handbook", "protocol", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "workshop-view", "secure", "embedded", "parts", "recognize", "cable", "fake-device", INTERPRETER, *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
-SCRIPTS = ("shared_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py")
+SCRIPTS = ("blitz_test.py", "shared_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py")
 
 
 def packages(names: tuple[str, ...]) -> list[str]:

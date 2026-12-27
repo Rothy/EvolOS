@@ -1,8 +1,8 @@
 //! What a device says, in words for people.
 
 use evolos_device::{
-    About, Change, Functions, Kept, Kind, LastUpdate, Link, NetworkProblem, NetworkStatus, Part,
-    Problem, Refusal, Right, Start, Task, Value,
+    About, Change, Functions, Kept, Kind, LastUpdate, Link, MAX_RULES, NetworkProblem,
+    NetworkStatus, Part, Problem, Refusal, Right, Start, Task, Value,
 };
 
 pub fn about(about: &About) -> String {
@@ -145,6 +145,11 @@ pub fn refusal(refusal: &Refusal, sent: Option<&Functions>) -> String {
         Refusal::Bus => "This is a bus. The command parts shows what is connected to it.".into(),
         Refusal::NoBus => "The description of this device has no bus.".into(),
         Refusal::NoScreen => "The device has no screen, or it shows nothing yet.".into(),
+        Refusal::NoRule => "This output has no rule.".into(),
+        Refusal::NotAnInput => "A rule can only wait for an input.".into(),
+        Refusal::Time => crate::rules::times(),
+        Refusal::SameValues => "The values for on and off have to differ.".into(),
+        Refusal::TooManyRules => format!("The device has {MAX_RULES} rules already."),
         Refusal::NoSuchPart => "No part that works is at this address.".into(),
         Refusal::Access => {
             "A network needs a name, and a password of 8 to 63 characters or none.".into()

@@ -6,6 +6,7 @@ mod choice;
 mod kept;
 mod network;
 mod parts;
+mod rules;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -17,19 +18,20 @@ use embedded_hal::i2c::I2c;
 use evolos_device::{
     About, Access, Addresses, Caution, Function, Functions, Kept, Kind, Name, NetworkProblem,
     Owner, Owners, PART, Problem, PublicKey, Publisher, Publishers, Pull, Refusal, Reply, Request,
-    Right, Rights, Start, Task,
+    Right, Rights, Rules, Start, Task,
     frame::{Frame, refusal},
 };
 use evolos_parts::Parts;
 use evolos_secure::{Identity, Key, Random};
 use kept::Place;
 use network::Network;
+use rules::Outputs;
 use serde::{Serialize, de::DeserializeOwned};
 use update::Update;
 
 /// Whether a function may use a pin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Rule {
+pub enum PinUse {
     Free,
     /// Usable, but the user should know about its second task.
     Caution(Task),
@@ -56,7 +58,7 @@ pub struct Wires {
 /// A chip and the board around it.
 pub trait Board {
     type Bus: I2c;
-    fn rule(&self, pin: u8) -> Rule;
+    fn rule(&self, pin: u8) -> PinUse;
     /// Sets the level before the pin starts to drive, so nothing flickers.
     fn output(&mut self, pin: u8, high: bool);
     fn input(&mut self, pin: u8, pull: Pull);
@@ -69,6 +71,8 @@ pub trait Board {
     /// The level at the pin itself, also for an output.
     fn is_high(&self, pin: u8) -> bool;
     fn facts(&self) -> Facts;
+    /// Since the start. Never goes back.
+    fn milliseconds(&self) -> u64;
     /// Reads from one of the [`SLOTS`] that survive without power.
     fn load(&mut self, slot: usize, data: &mut [u8; MAX_KEPT]) -> bool;
     /// Replaces a slot. Returns whether it worked.
@@ -106,6 +110,7 @@ pub struct Node<B> {
     publishers: Publishers,
     update: Update,
     parts: Parts,
+    outputs: Outputs,
 }
 
 impl<B: Board> Node<B> {
@@ -140,8 +145,10 @@ impl<B: Board> Node<B> {
             publishers: publishers.unwrap_or_default(),
             update,
             parts: Parts::default(),
+            outputs: Outputs::default(),
         };
         node.apply();
+        node.load_rules();
         node
     }
 
@@ -188,6 +195,11 @@ impl<B: Board> Node<B> {
             Request::Search => self.search(),
             Request::Measure(address) => self.measured(*address),
             Request::Picture { start } => self.picture(*start),
+            Request::Status(name) => self.status(name),
+            Request::Rules => Ok(self.rules()),
+            Request::SetRule(rule) => self.set_rule(rule),
+            Request::RemoveRule(name) => self.remove_rule(name),
+            Request::Resume(name) => self.resume(name),
         };
         result.unwrap_or_else(Reply::Refused)
     }
@@ -202,8 +214,10 @@ impl<B: Board> Node<B> {
             | Request::Network
             | Request::Search
             | Request::Measure(_)
-            | Request::Picture { .. } => Some(Right::Observe),
-            Request::Switch { .. } => Some(Right::Control),
+            | Request::Picture { .. }
+            | Request::Status(_)
+            | Request::Rules => Some(Right::Observe),
+            Request::Switch { .. } | Request::Resume(_) => Some(Right::Control),
             Request::Describe(_)
             | Request::Join(_)
             | Request::Leave
@@ -212,7 +226,9 @@ impl<B: Board> Node<B> {
             | Request::Publishers
             | Request::Update(_)
             | Request::Part { .. }
-            | Request::Install => Some(Right::Develop),
+            | Request::Install
+            | Request::SetRule(_)
+            | Request::RemoveRule(_) => Some(Right::Develop),
             Request::AddOwner(_)
             | Request::RemoveOwner(_)
             | Request::Trust(_)
@@ -368,6 +384,7 @@ impl<B: Board> Node<B> {
         self.leave()?;
         self.keep_only(Place::Name, &Name::new())?;
         self.name = Name::new();
+        self.keep_only(Place::Rules, &Rules::new())?;
         self.keep_only(Place::Description, &Functions::new())?;
         self.describe(&Functions::new())?;
         self.kept = Kept::Nothing;
@@ -408,6 +425,8 @@ impl<B: Board> Node<B> {
 
     fn describe(&mut self, functions: &Functions) -> Result<Reply, Refusal> {
         let cautions = check(&self.board, functions)?;
+        // First, so that an old rule never switches something new.
+        self.keep_fitting_rules(functions)?;
         if !kept::save(&mut self.board, Place::Description, functions) {
             return Err(Refusal::NotSaved);
         }
@@ -426,14 +445,9 @@ impl<B: Board> Node<B> {
     }
 
     fn switch(&mut self, name: &Name, on: bool) -> Result<Reply, Refusal> {
-        let function = self.find(name)?;
-        let active_low = match function.kind {
-            Kind::Output { active_low, .. } => active_low,
-            Kind::Input { .. } => return Err(Refusal::NotAnOutput),
-            Kind::Bus { .. } => return Err(Refusal::Bus),
-        };
-        let pin = function.pin;
-        self.board.output(pin, on != active_low);
+        let index = self.output(name)?;
+        self.outputs.request(index, on);
+        self.run();
         self.find(name).and_then(|function| self.state(function))
     }
 
@@ -445,16 +459,21 @@ impl<B: Board> Node<B> {
     }
 
     fn state(&self, function: &Function) -> Result<Reply, Refusal> {
+        let on = self.is_on(function)?;
+        Ok(Reply::State { on })
+    }
+
+    /// Measured at the pin.
+    fn is_on(&self, function: &Function) -> Result<bool, Refusal> {
         let (Kind::Output { active_low, .. } | Kind::Input { active_low, .. }) = function.kind
         else {
             return Err(Refusal::Bus);
         };
-        Ok(Reply::State {
-            on: self.board.is_high(function.pin) != active_low,
-        })
+        Ok(self.board.is_high(function.pin) != active_low)
     }
 
     fn apply(&mut self) {
+        self.outputs.start(&self.functions);
         for function in &self.functions {
             match function.kind {
                 Kind::Output { active_low, safe } => {
@@ -500,9 +519,9 @@ fn check(board: &impl Board, functions: &Functions) -> Result<Cautions, Refusal>
                     return Some(Problem::PinTwice);
                 }
                 match board.rule(pin) {
-                    Rule::Missing => Some(Problem::NoSuchPin),
-                    Rule::Needed(task) => Some(Problem::PinNeeded(task)),
-                    Rule::Free | Rule::Caution(_) => None,
+                    PinUse::Missing => Some(Problem::NoSuchPin),
+                    PinUse::Needed(task) => Some(Problem::PinNeeded(task)),
+                    PinUse::Free | PinUse::Caution(_) => None,
                 }
             })
         };
@@ -513,7 +532,7 @@ fn check(board: &impl Board, functions: &Functions) -> Result<Cautions, Refusal>
             });
         }
         for pin in pins(function) {
-            if let Rule::Caution(task) = board.rule(pin) {
+            if let PinUse::Caution(task) = board.rule(pin) {
                 // There is room for every function. Only a bus could have two.
                 let _ = cautions.push(Caution {
                     name: function.name.clone(),

@@ -41,6 +41,7 @@ jobs:
     needs: update
     if: needs.update.outputs.changed
     permissions:
+      actions: read
       contents: read
     uses: ./.github/workflows/checks.yml
     with:

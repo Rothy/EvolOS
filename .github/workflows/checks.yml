@@ -1,8 +1,11 @@
 name: Checks
 
+# Not on every push: `tools/check.py` runs on the PC of whoever makes a change.
 on:
-  push:
   pull_request:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
   # Checks the changes that a job of the calling workflow uploaded.
   workflow_call:
     inputs:
@@ -14,9 +17,36 @@ permissions:
   contents: read
 
 jobs:
+  # A night without new commits has nothing to check.
+  changed:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      needed: ${{ steps.runs.outputs.needed }}
+    steps:
+      - id: runs
+        run: |
+          needed=true
+          if [ "$EVENT" = schedule ] && [ -z "$CHANGES" ]; then
+            earlier=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs" \
+              -f branch="$GITHUB_REF_NAME" -f head_sha="$GITHUB_SHA" -f status=completed \
+              --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and .event != \"pull_request\")] | length")
+            if [ "$earlier" -gt 0 ]; then needed=false; fi
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+        env:
+          # A called workflow has the event of the one that calls it.
+          EVENT: ${{ github.event_name }}
+          CHANGES: ${{ inputs.changes }}
+          GH_TOKEN: ${{ github.token }}
+
   # Building the engine for web pages takes minutes, so the result is kept until
   # something changes. blitz.py checks again whether it fits.
   page:
+    needs: changed
+    if: needs.changed.outputs.needed == 'true'
     runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
@@ -48,7 +78,7 @@ jobs:
   check:
     needs: page
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:

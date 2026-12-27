@@ -20,7 +20,7 @@ The tools find QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other l
 
 ## What the checks do
 
-`tools/check.py` runs these steps and stops at the first error. GitHub runs the same script for every push and pull request.
+`tools/check.py` runs these steps and stops at the first error. GitHub runs the same script for every pull request, and each night for `main` if it has new commits. A maintainer can also start it by hand under *Actions*. A push alone starts nothing there, so run the script yourself first.
 
 1. **Format and lints** for the kernel, the cells and the firmware for microcontrollers.
 2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, NVMe commands, partitions, the network, the time, saving, keyboard layouts, text layout, the conversation, what a [microcontroller](../embedded/README.md) does and more. With `models/MODEL.GGU` in place, the real model has to answer too. The [cell for web pages](../views/page/README.md) has packages of its own and is checked apart from the rest. Its first build takes about ten minutes, and it is only built again when something in it changes.

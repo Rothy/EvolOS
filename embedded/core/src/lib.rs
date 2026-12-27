@@ -4,6 +4,7 @@
 
 mod choice;
 mod kept;
+mod managers;
 mod neighbors;
 mod network;
 mod parts;
@@ -26,6 +27,7 @@ use evolos_device::{
 use evolos_parts::Parts;
 use evolos_secure::{Identity, Key, Random};
 use kept::Place;
+use managers::Lead;
 use neighbors::Neighbors;
 use network::Network;
 use rules::Outputs;
@@ -110,6 +112,7 @@ pub struct Node<B> {
     name: Name,
     identity: Option<Identity>,
     owners: Owners,
+    lead: Lead,
     publishers: Publishers,
     update: Update,
     parts: Parts,
@@ -135,7 +138,8 @@ impl<B: Board> Node<B> {
         let name = kept::load(&mut board, Place::Name).ok().flatten();
         let key = kept::load::<Option<Key>>(&mut board, Place::Key);
         // If the list is damaged, nobody is an owner.
-        let owners = kept::load(&mut board, Place::Owners).ok().flatten();
+        let owners = kept::load_with(&mut board, Place::Owners).ok().flatten();
+        let (owners, lead): (Owners, Lead) = owners.unwrap_or_default();
         let publishers = kept::load(&mut board, Place::Publishers).ok().flatten();
         let update = Update::start(&mut board);
         let mut node = Self {
@@ -145,7 +149,8 @@ impl<B: Board> Node<B> {
             network,
             name: name.unwrap_or_default(),
             identity: key.ok().flatten().flatten().map(Identity::from_private),
-            owners: owners.unwrap_or_default(),
+            owners,
+            lead,
             publishers: publishers.unwrap_or_default(),
             update,
             parts: Parts::default(),
@@ -213,6 +218,9 @@ impl<B: Board> Node<B> {
             Request::SetTarget(target) => self.set_target(target),
             Request::RemoveTarget(name) => self.remove_target(name),
             Request::Events(after) => Ok(self.events(*after)),
+            Request::Managers => Ok(self.managers()),
+            Request::SetManagers(managers) => self.set_managers(asker, managers),
+            Request::Lead(number) => self.lead(asker, *number),
         };
         result.unwrap_or_else(Reply::Refused)
     }
@@ -230,7 +238,8 @@ impl<B: Board> Node<B> {
             | Request::Picture { .. }
             | Request::Status(_)
             | Request::Rules
-            | Request::Events(_) => Some(Right::Observe),
+            | Request::Events(_)
+            | Request::Managers => Some(Right::Observe),
             Request::Switch { .. } | Request::Resume(_) => Some(Right::Control),
             Request::Describe(_)
             | Request::Join(_)
@@ -249,7 +258,11 @@ impl<B: Board> Node<B> {
             | Request::Targets
             | Request::SetTarget(_)
             | Request::RemoveTarget(_) => Some(Right::Develop),
-            Request::AddOwner(_)
+            // Being a manager is a right of its own.
+            Request::SetManagers(_) | Request::Lead(_) if self.is_manager(&key) => None,
+            Request::SetManagers(_)
+            | Request::Lead(_)
+            | Request::AddOwner(_)
             | Request::RemoveOwner(_)
             | Request::Trust(_)
             | Request::Distrust(_)
@@ -266,7 +279,7 @@ impl<B: Board> Node<B> {
         };
         match needed {
             Some(right) if !rights.has(right) => Err(Refusal::NotAllowed(right)),
-            _ => Ok(()),
+            _ => self.obeys(&key, request),
         }
     }
 
@@ -358,18 +371,18 @@ impl<B: Board> Node<B> {
                 .push(new.clone())
                 .map_err(|_| Refusal::TooManyOwners)?,
         }
-        self.keep_owners(owners)
+        self.change_owners(owners)
     }
 
     fn remove_owner(&mut self, key: &PublicKey) -> Result<Reply, Refusal> {
         let mut owners = self.owners.clone();
         owners.retain(|owner| owner.key != *key);
-        self.keep_owners(owners)
+        self.change_owners(owners)
     }
 
-    fn keep_owners(&mut self, owners: Owners) -> Result<Reply, Refusal> {
-        self.keep_only(Place::Owners, &owners)?;
-        self.owners = owners;
+    fn change_owners(&mut self, owners: Owners) -> Result<Reply, Refusal> {
+        let lead = self.lead.among(&owners);
+        self.keep_owners(owners, lead)?;
         Ok(self.listed())
     }
 
@@ -404,7 +417,7 @@ impl<B: Board> Node<B> {
     /// The owners go first: if the power is cut in between, nobody has access to
     /// what is left.
     fn forget(&mut self) -> Result<Reply, Refusal> {
-        self.keep_owners(Owners::new())?;
+        self.keep_owners(Owners::new(), Lead::default())?;
         self.forget_neighbors()?;
         self.update.forget();
         self.keep_publishers(Publishers::new())?;

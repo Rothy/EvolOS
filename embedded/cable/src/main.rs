@@ -16,13 +16,13 @@ use std::{
 };
 
 use evolos_cable::{
-    about, description, events, firmware, key, listed, looked, network, owners, part, permits,
-    picture, publishers, refusal, rights, rule, rules, status, targets, task,
+    about, description, events, firmware, key, list, listed, looked, managers, network, owners,
+    part, permits, picture, publishers, refusal, rights, rule, rules, status, targets, task,
 };
 use evolos_device::{
-    Access, Change, Functions, Kind, LastUpdate, Link, Name, NetworkStatus, Offer, Owner, PART,
-    Password, Permit, PublicKey, Publisher, Refusal, Reply, Request, Rights, Rule, Target, VERSION,
-    Values,
+    Access, Change, Functions, Kind, LastUpdate, Link, Managers, Name, NetworkStatus, Offer, Owner,
+    PART, Password, Permit, PublicKey, Publisher, Refusal, Reply, Request, Rights, Rule, Target,
+    VERSION, Values,
     frame::{self, Frame, MAX_FRAME, Receiver},
 };
 use evolos_recognize::{Adapter, Look, adapter};
@@ -63,6 +63,8 @@ cable [--port PORT | --device NAME] COMMAND
   permits             which other devices may use something here
   forbid KEY FUNCTION allow it no longer
   events              what the outputs did last
+  managers            which EvolOS manage the device together, and which one leads
+  lead NUMBER         lead from now on, if this PC is one of them
   parts               what is on the bus, and what it measures
   screen              what the device shows on its screen
   wifi                how the device is connected
@@ -81,6 +83,10 @@ Only over the cable:
   owners add NAME KEY RIGHTS
                       add an owner, for example with observe,control
   owners remove KEY   remove an owner
+  managers set NAME ...
+                      these owners manage the device together. The first one
+                      leads. Whoever is left out loses all access
+  managers end        no longer, and only the leader stays an owner
   publishers add NAME KEY
                       take firmware that somebody else signs
   publishers remove KEY
@@ -197,6 +203,22 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
             rights: rights(words)?,
         }),
         ["owners", "remove", text] => Request::RemoveOwner(key(text)?),
+        ["managers"] => Request::Managers,
+        ["managers", "set", all @ ..] if !all.is_empty() => {
+            let mut device = open()?;
+            let Reply::Owners { owners, .. } = device.ask(&Request::Owners)? else {
+                return Err("The device did not tell its owners.".into());
+            };
+            let request = Request::SetManagers(list(&owners, all)?);
+            let reply = device.ask(&request)?;
+            return answer(&request, &reply);
+        }
+        ["managers", "end"] => Request::SetManagers(Managers::default()),
+        ["lead", number] => Request::Lead(
+            number
+                .parse()
+                .map_err(|_| "The number of a leader is a whole number.")?,
+        ),
         ["forget"] => Request::Forget,
         ["read" | "watch", name] => Request::Read { name: named(name)? },
         _ => return Err(HELP.into()),
@@ -336,6 +358,7 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
         Reply::Permits(list) => permits(list),
         Reply::Targets(list) => targets(list),
         Reply::Events(list) => events(list),
+        Reply::Managers(list) => managers(list),
         Reply::Network(status) => network(status),
         Reply::Renamed => "Saved.".into(),
         Reply::Owners { key, owners: list } => owners(key.as_ref(), list),

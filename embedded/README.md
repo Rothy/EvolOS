@@ -176,6 +176,7 @@ pair Kitchen
 
 - `pair` names the device and exchanges the public keys. The PC keeps its private key and the address of the device in the folder `evolos-cable` of your user settings. If the router gives the device another address, the PC finds it by its [fixed one](#wi-fi). If it does not, for example from Linux, pair again.
 - `owners` shows the key of the device and who may use it. `owners add` gives somebody else access, with only the rights you choose: `observe`, `control` or `develop`.
+- `managers` shows which EvolOS manage the device together, see [ADR 0051](../docs/adr/0051-units.md). Only the leader gives orders, the others may read. `managers set NAME ...` makes owners to managers, the first one leads. `managers end` ends it. Both need the cable, and with them it is always the way out. Whoever is left out of a new list loses all access.
 - `forget` makes the device forget everything, also its own key. Do this before you give it away.
 - **Whoever holds the device and a cable can take it over** and read what it has stored.
 

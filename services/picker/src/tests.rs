@@ -1,6 +1,9 @@
 use crate::{
     Input, Output, Picker,
-    picker::{FIRST_WORD_LIMIT, LONGEST_ANSWER, LONGEST_PARTS, LONGEST_VIEW, PAUSE},
+    picker::{
+        FIRST_WORD_LIMIT, LONGEST_ANSWER, LONGEST_PARTS, LONGEST_VIEW, PAUSE,
+        alone::{LONGEST_ALONE, LONGEST_ALONE_ANSWER},
+    },
 };
 use core::{net::SocketAddrV4, time::Duration};
 use evolos_protocol::{
@@ -1821,4 +1824,84 @@ fn a_question_that_is_too_long_stays_here() {
     world.say(0, "Hi");
     assert!(world.cloud.is_empty());
     assert!(!world.local().is_empty());
+}
+
+/// Asks in two parts, as a long question comes.
+fn ask_alone(world: &mut World, text: &str) {
+    let chat = 0;
+    let (first, rest) = text.split_at(text.len() / 2);
+    for (text, last) in [(first, false), (rest, true)] {
+        let text = text.into();
+        world.give(Input::Chat(ModelRequest::Ask { chat, text, last }));
+    }
+}
+
+#[test]
+fn a_question_that_stands_alone_leaves_no_trace() {
+    let mut world = World::with(&[big()]);
+    world.say(0, "My name is Ada.");
+    world.answer(HOME, "Hello Ada.");
+    world.chat();
+
+    ask_alone(&mut world, "Which files describe this reader?");
+    let question = world.answer(HOME, "sys/dev/usb/reader.c");
+    let alone = [("user", "Which files describe this reader?")];
+    assert_eq!(messages(&question), alone);
+    let events = world.chat();
+    assert_eq!(text(&events), "sys/dev/usb/reader.c");
+    assert_eq!(ends(&events), [End::Finished]);
+
+    world.say(0, "What is my name?");
+    let question = world.answer(HOME, "Ada.").to_string();
+    assert!(question.contains("Hello Ada.") && !question.contains("reader"));
+    world.chat();
+    world.give(Input::ChatConnected);
+    let told = format!("{:?}", world.chat());
+    assert!(told.contains("Hello Ada.") && !told.contains("reader"));
+}
+
+#[test]
+fn only_strong_models_answer_what_stands_alone() {
+    let mut world = World::new();
+    ask_alone(&mut world, "How does it work?");
+    assert_eq!(ends(&world.chat()), [End::Unable]);
+    assert_eq!(world.local(), []);
+
+    let tiny = model(HOME, "gemma3:4b");
+    let mut world = World::with(&[tiny.clone(), small()]);
+    ask_alone(&mut world, "How does it work?");
+    let (id, to) = world.opened();
+    assert_eq!(to, server(OTHER));
+    assert_eq!(world.chat(), [ModelEvent::By(Some(small()))]);
+    // Nobody is left, and the model on this PC would only guess.
+    world.network(ConnectionEvent::Offline { id });
+    assert_eq!(ends(&world.chat()), [End::Unable]);
+    assert_eq!(world.local(), []);
+
+    let mut world = World::with(&[big()]);
+    ask_alone(&mut world, "How does it work?");
+    world.opened();
+    world.give(Input::Chat(ModelRequest::Stop));
+    assert_eq!(ends(&world.chat()), [End::Stopped]);
+}
+
+#[test]
+fn what_stands_alone_has_limits_too() {
+    let mut world = World::with(&[big()]);
+    ask_alone(&mut world, &"a".repeat(LONGEST_ALONE + 1));
+    assert_eq!(ends(&world.chat()), [End::Unable]);
+
+    // Nothing of it is left for the next one.
+    ask_alone(&mut world, &"b".repeat(LONGEST_ALONE));
+    let (id, _) = world.opened();
+    let question = body(&world.accept(id));
+    assert_eq!(messages(&question)[0].1.len(), LONGEST_ALONE);
+    world.data(id, HEAD);
+    let piece = "c".repeat(1 << 10);
+    for _ in 0..=LONGEST_ALONE_ANSWER >> 10 {
+        world.data(id, &word(&piece));
+    }
+    let events = world.chat();
+    assert_eq!(ends(&events), [End::TooLong]);
+    assert_eq!(text(&events).len(), LONGEST_ALONE_ANSWER);
 }

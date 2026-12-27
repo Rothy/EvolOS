@@ -60,6 +60,10 @@ Your contribution is licensed under the terms in [LICENSING.md](LICENSING.md). Y
 
 Sign off each commit with `git commit -s`. This confirms the [Developer Certificate of Origin](https://developercertificate.org/): you have the right to submit the work under this license. The name and email address in your commits are public. GitHub offers a private `noreply` address in your email settings.
 
+## New versions
+
+A maintainer signs each version on their own PC. [Publish a version](docs/release.md) says how.
+
 ## Security
 
 Please report vulnerabilities privately. [SECURITY.md](SECURITY.md) says how.

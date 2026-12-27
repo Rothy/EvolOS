@@ -1001,7 +1001,16 @@ def find_report(data: bytes) -> int:
 
 
 def find_saved(data: bytes) -> int:
-    return next(blocks(data, SAVED))
+    """The programs that write it contain the same words, but without a checksum behind them."""
+    return next(at for at in blocks(data, SAVED) if is_copy(data, at))
+
+
+def is_copy(data: bytes, at: int) -> bool:
+    size, checksum = struct.unpack_from("<II", data, at + 40)
+    if size > SAVED_BYTES:
+        return False
+    content = data[at + 48 : at + 48 + size]
+    return zlib.crc32(data[at : at + 44] + content) == checksum
 
 
 def blocks(data: bytes, start: bytes) -> Iterator[int]:

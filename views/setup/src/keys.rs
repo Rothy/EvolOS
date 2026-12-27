@@ -69,7 +69,7 @@ pub fn explain(fault: KeyFileFault) -> (&'static str, &'static str) {
     match fault {
         KeyFileFault::Damaged => (
             "The file with your keys is damaged",
-            "Copy keys.kdbx to the stick again.",
+            "Copy keys.kdbx into the folder EVOLOS again.",
         ),
         KeyFileFault::Unsupported => (
             "keys.kdbx has another format",

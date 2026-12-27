@@ -14,6 +14,8 @@ from build import find_cargo, host_target  # noqa: E402
 from fake_server import Connection, FakeServer  # noqa: E402
 
 ADDRESS = "192.168.76.40"
+# Made from the number of its card, as a real device does it.
+ADDRESS_6 = "fe80::5055:ff:fe00:40"
 PORT = 48630
 LIGHT_PIN = 8
 LIGHT = "garden light"
@@ -26,7 +28,7 @@ class FakeDevice(FakeServer):
         super().__init__(ADDRESS, PORT)
         self.is_on = True
         self.lock = threading.Lock()
-        self.numbers: dict[int, int] = {}
+        self.numbers: dict[Connection, int] = {}
         # How often somebody proved to be an owner.
         self.visits = 0
         self.cable: socket.socket | None = None
@@ -55,7 +57,7 @@ class FakeDevice(FakeServer):
 
     def _plug(self) -> tuple[str, ...]:
         """Puts the device on a cable too. Returns what QEMU needs for it."""
-        assert self._do(f"wifi {ADDRESS}") == "done"
+        assert self._do(f"wifi {ADDRESS} {ADDRESS_6}") == "done"
         self.cable = socket.create_server(("127.0.0.1", 0))
         port = self.cable.getsockname()[1]
         threading.Thread(target=self._serve_cable, daemon=True).start()
@@ -79,6 +81,13 @@ class FakeDevice(FakeServer):
     def light_is_on(self) -> bool:
         return self._do(f"pin {LIGHT_PIN}") == "high"
 
+    def pack(self, version: str) -> bytes:
+        """A new firmware, whose publisher the device trusts from now on."""
+        return bytes.fromhex(self._do(f"pack {version}"))
+
+    def firmware(self) -> str:
+        return self._do("firmware")
+
     def is_used(self, pin: int) -> bool:
         return self._do(f"pin {pin}") != "free"
 
@@ -86,8 +95,8 @@ class FakeDevice(FakeServer):
         return super().receive(packet) if self.is_on else []
 
     def talk(self, connection: Connection, data: bytes) -> tuple[bytes, bool]:
-        is_new = id(connection) not in self.numbers
-        number = self.numbers.setdefault(id(connection), len(self.numbers))
+        is_new = connection not in self.numbers
+        number = self.numbers.setdefault(connection, len(self.numbers))
         answer = self._do(f"data {number} {data.hex()}")
         if answer == "close":
             return b"", True

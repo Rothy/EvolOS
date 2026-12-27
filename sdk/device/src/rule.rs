@@ -69,13 +69,21 @@ pub enum By {
     /// Somebody switched it. A rule waits until [`crate::Request::Resume`].
     Request,
     Rule,
+    /// Another device switched it. The last wish counts, theirs or of a person.
+    Neighbor,
 }
 
-/// The output is in its safe state because of this.
+/// Why an output does not do what is desired. For one of this device, it is in
+/// its safe state then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stopped {
     /// [`Rule::longest`] is over. It ends when the safe state is desired.
     Longest,
     /// The value for the rule is missing. It ends when the value is back.
     NoValue,
+    /// The device with this output does not answer. What it reported before may
+    /// be old.
+    NoAnswer,
+    /// The device with this output does not allow it.
+    Refused,
 }

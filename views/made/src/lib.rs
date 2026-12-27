@@ -9,6 +9,7 @@ mod board;
 mod calculate;
 mod draw;
 mod entries;
+mod guest;
 mod hand;
 mod live;
 mod screen;
@@ -28,6 +29,7 @@ use evolos_views::description::{
 };
 
 use calculate::{Evaluator, Steps};
+pub use guest::{ENGINE, Guest, Ready, is_in_parts};
 pub use live::Live;
 pub use screen::Screen;
 use state::{Place, State};

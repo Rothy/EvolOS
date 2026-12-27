@@ -114,14 +114,19 @@ pub fn network(status: &NetworkStatus) -> String {
     format!("Wi-Fi: {link}\nSaved network: {kept}{change}")
 }
 
-fn why(problem: NetworkProblem) -> &'static str {
-    match problem {
+fn why(problem: NetworkProblem) -> String {
+    let text = match problem {
         NetworkProblem::NotFound => "the network was not found (only 2.4 GHz is possible)",
         NetworkProblem::Password => "the password is probably wrong",
         NetworkProblem::NoAddress => "the network assigned no address",
         NetworkProblem::NotSaved => "the device could not save it",
+        NetworkProblem::Silent => "the network did not answer in time",
+        NetworkProblem::Reason(number) => {
+            return format!("the connection failed with reason {number} of the Wi-Fi standard");
+        }
         NetworkProblem::Other => "the connection failed",
-    }
+    };
+    text.into()
 }
 
 pub fn task(task: Task) -> &'static str {
@@ -145,6 +150,16 @@ pub fn refusal(refusal: &Refusal, sent: Option<&Functions>) -> String {
         Refusal::Bus => "This is a bus. The command parts shows what is connected to it.".into(),
         Refusal::NoBus => "The description of this device has no bus.".into(),
         Refusal::NoScreen => "The device has no screen, or it shows nothing yet.".into(),
+        Refusal::NotLeading { number } => {
+            format!("Another manager leads this device, with the number {number}.")
+        }
+        Refusal::ManagerList => {
+            "This list of managers is not newer, does not fit together, or may not be changed by this PC."
+                .into()
+        }
+        Refusal::NotHere => "This output belongs to another device.".into(),
+        Refusal::TooManyPermits => "The device has four permits already.".into(),
+        Refusal::TooManyTargets => "The device uses three other devices already.".into(),
         Refusal::NoRule => "This output has no rule.".into(),
         Refusal::NotAnInput => "A rule can only wait for an input.".into(),
         Refusal::Time => crate::rules::times(),

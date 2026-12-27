@@ -87,10 +87,19 @@ impl Lines {
 
     /// The network cell is gone and has taken all lines with it.
     pub fn network_lost(&mut self, now: Duration) -> Vec<Step> {
+        self.end_all(false, now)
+    }
+
+    /// The devices belong to another manager now.
+    pub fn stop(&mut self, now: Duration) -> Vec<Step> {
+        self.end_all(true, now)
+    }
+
+    fn end_all(&mut self, close: bool, now: Duration) -> Vec<Step> {
         let ids: Vec<u32> = self.all.iter().map(|line| line.id).collect();
         let mut steps = Vec::new();
         for id in ids {
-            self.end(id, false, now, &mut steps);
+            self.end(id, close, now, &mut steps);
         }
         self.visits.iter_mut().for_each(|visit| visit.due = now);
         steps
@@ -404,10 +413,14 @@ impl Lines {
 }
 
 /// Where to look for the device this time. Each failure leads to the next of
-/// its addresses. The network cannot reach one of IPv6 yet.
+/// its addresses. The network reaches those inside the own one.
 fn place(devices: &Devices, visit: &Visit) -> Option<SocketAddr> {
     let all = devices.addresses(visit.device).iter();
-    let usable: Vec<SocketAddr> = all.copied().filter(SocketAddr::is_ipv4).collect();
+    let is_usable = |address: &SocketAddr| match address {
+        SocketAddr::V4(_) => true,
+        SocketAddr::V6(six) => six.ip().is_unicast_link_local(),
+    };
+    let usable: Vec<SocketAddr> = all.copied().filter(is_usable).collect();
     let count = usable.len().max(1);
     usable.get(visit.failures as usize % count).copied()
 }

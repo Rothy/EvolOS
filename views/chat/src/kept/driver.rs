@@ -2,6 +2,7 @@
 //! the views, each in a place of its own.
 
 use super::{Views, record::one_line};
+use crate::share::Share;
 use alloc::{format, string::String, vec::Vec};
 use evolos_driver_files::SharedDriver;
 use evolos_protocol::TriedDevice;
@@ -16,6 +17,8 @@ pub(crate) struct KeptDriver {
     pub driver: SharedDriver,
     pub(super) place: Option<u8>,
     pub(super) is_saved: bool,
+    /// How far this version is on its way to everybody.
+    pub(crate) share: Option<Share>,
 }
 
 impl KeptDriver {
@@ -34,6 +37,21 @@ impl Views {
         all.find(|it| it.ids() == ids).map(|it| &it.driver)
     }
 
+    pub(crate) fn share_of(&self, ids: Ids) -> Option<&Share> {
+        let mut all = self.drivers.iter();
+        all.find(|it| it.ids() == ids)?.share.as_ref()
+    }
+
+    pub(crate) fn set_share(&mut self, ids: Ids, share: Share) {
+        if let Some(kept) = self.drivers.iter_mut().find(|it| it.ids() == ids) {
+            kept.share = Some(share);
+        }
+    }
+
+    pub(crate) fn driver_shares(&mut self) -> impl Iterator<Item = &mut Share> {
+        self.drivers.iter_mut().filter_map(|it| it.share.as_mut())
+    }
+
     /// Takes the place of the last driver for this device.
     pub fn keep_driver(&mut self, mut driver: SharedDriver) {
         driver.device.name = one_line(&driver.device.name);
@@ -41,6 +59,7 @@ impl Views {
             driver,
             place: None,
             is_saved: false,
+            share: None,
         };
         match self.drivers.iter_mut().find(|it| it.ids() == new.ids()) {
             Some(old) => {
@@ -71,6 +90,7 @@ impl Views {
             driver,
             place: Some(place),
             is_saved: true,
+            share: None,
         };
         let is_old = |it: &KeptDriver| it.place == new.place || it.ids() == new.ids();
         match self.drivers.iter_mut().find(|it| is_old(it)) {

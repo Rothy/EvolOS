@@ -58,6 +58,16 @@ impl App {
     }
 
     pub fn view(&mut self) -> Vec<Item> {
+        let items = self.draw();
+        #[cfg(test)]
+        let items = self.with_guests(items);
+        items
+    }
+
+    pub(crate) fn draw(&mut self) -> Vec<Item> {
+        for open in &mut self.open {
+            open.content.begin_drawing();
+        }
         let whole = Rect::new(0, 0, self.size.0, self.size.1);
         let mut fonts = core::mem::take(&mut self.fonts);
         let places = self.places();
@@ -103,7 +113,11 @@ impl App {
                 };
                 self.setup.view(fonts, size, &known)
             }
-            View::Devices => self.devices.view(fonts, size),
+            View::Devices => {
+                // Sharing goes on while the list is open.
+                self.show_drivers();
+                self.devices.view(fonts, size)
+            }
             View::Workshop => {
                 self.name_strong_model();
                 self.workshop.view(fonts, size)

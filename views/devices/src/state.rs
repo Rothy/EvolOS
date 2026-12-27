@@ -11,16 +11,16 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{
-    DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Key,
-    MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, TriedDevice, UsbDevice, add_tag, keys,
-    read_tags, tags_text,
+    Changing, DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo,
+    Harm, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UnitInfo, Updates,
+    UsbDevice, add_tag, keys, read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
 use crate::{
     board::{Shown, part_names},
-    drivers::DriverState,
-    explain,
+    drivers::{DriverState, KeptDriver},
+    explain, firmware,
     folders::{Label, Word, Words},
     setup::{Choose, Draft},
     words::{cautions, in_order, kind_name},
@@ -45,6 +45,8 @@ pub enum Field {
     Password,
     Pin,
     Clock,
+    /// The name of the unit, or of another EvolOS in it.
+    Unit,
 }
 
 /// Which devices the list shows.
@@ -91,6 +93,26 @@ pub enum Action {
     Details(usize),
     /// Opens the dialog for one more function.
     AddFunction,
+    /// Opens the unit, or the dialog that starts one.
+    AskUnit,
+    EndUnit,
+    /// Looks for units that this EvolOS can join.
+    FindUnits,
+    /// Joins one of the units that were found.
+    Join(usize),
+    /// Opens the dialog that lets another EvolOS join.
+    AskAllow,
+    /// Both screens show the same digits.
+    SameDigits,
+    /// Asks whether to remove another EvolOS from the unit.
+    AskRemoveManager(PublicKey),
+    LeaveUnit,
+    /// Opens what the active manager can do with this one.
+    AskManager(PublicKey),
+    /// Asks whether this EvolOS should become the active manager.
+    AskTakeOver,
+    /// The manager in the open dialog becomes the active one.
+    ChangeActive,
     AskName,
     AskNetwork,
     /// Finds out what is at this USB port. Can restart it.
@@ -103,6 +125,8 @@ pub enum Action {
     StartAgain(usize),
     /// Asks whether to remove the kept driver for these numbers.
     RemoveDriver(u16, u16),
+    /// Shares the kept driver for these numbers. The program does it.
+    ShareDriver(u16, u16),
     Write(Field),
     Choose(Choose),
     /// Keeps what the open dialog says.
@@ -110,6 +134,10 @@ pub enum Action {
     /// Takes the open function away from the device.
     RemoveFunction,
     Allow(Right, bool),
+    /// What happens with new firmware for the open device.
+    Updates(Updates),
+    /// Installs the newest firmware on the open device.
+    Install,
     /// Takes the functions that the device has now.
     Accept,
     /// Opens the question whether to remove the device.
@@ -142,6 +170,20 @@ pub(crate) enum Question {
     Remove,
     Name,
     Network,
+    Unit,
+    /// Which unit to join.
+    Units,
+    /// The name for an EvolOS that may join.
+    Allow,
+    /// How far joining is, on either side.
+    Meeting,
+    RemoveManager(PublicKey),
+    /// A passive one, on the active manager.
+    Manager(PublicKey),
+    /// Whether this passive manager becomes the active one.
+    TakeOver,
+    /// How far that is.
+    Changing,
     /// One of the device, or a new one.
     Function(Option<usize>),
     /// The device at this port.
@@ -178,16 +220,25 @@ pub struct Known<'a> {
 
 pub struct Devices {
     pub(crate) all: Vec<Device>,
+    pub(crate) unit: Option<UnitInfo>,
+    /// Units in the network, with their numbers.
+    pub(crate) units: Vec<([u8; 16], String)>,
+    pub(crate) finds_units: bool,
+    pub(crate) joining: Option<Joining>,
+    pub(crate) changing: Changing,
+    /// Says that another manager took over. Empty if there is nothing to say.
+    pub(crate) overruled: String,
     pub(crate) plugged: Vec<Plugged>,
     /// At USB as well, but without a driver.
     pub(crate) unused: Vec<UsbDevice>,
     /// The next ones, until all are there.
     pub(crate) arriving: Vec<UsbDevice>,
     /// The devices that the person keeps a driver for.
-    pub(crate) kept: Vec<TriedDevice>,
+    pub(crate) kept: Vec<KeptDriver>,
     /// Of the kept drivers, in the order of `unused`.
     pub(crate) states: Vec<Option<DriverState>>,
     pub(crate) removed: Option<(u16, u16)>,
+    pub(crate) shared: Option<(u16, u16)>,
     pub(crate) in_workshop: Option<UsbDevice>,
     /// Which device a port became by pairing, as long as it stays plugged in.
     pub(crate) paired: Vec<(u32, PublicKey)>,
@@ -236,12 +287,19 @@ impl Default for Devices {
     fn default() -> Self {
         Devices {
             all: Vec::new(),
+            unit: None,
+            units: Vec::new(),
+            finds_units: false,
+            joining: None,
+            changing: Changing::Waiting,
+            overruled: String::new(),
             plugged: Vec::new(),
             unused: Vec::new(),
             arriving: Vec::new(),
             kept: Vec::new(),
             states: Vec::new(),
             removed: None,
+            shared: None,
             in_workshop: None,
             paired: Vec::new(),
             selected: None,
@@ -289,6 +347,9 @@ impl Devices {
     /// The service is gone. A new one sends its list again.
     pub fn lost(&mut self) {
         self.all.clear();
+        self.unit = None;
+        self.units.clear();
+        self.finds_units = false;
         self.plugged.clear();
         self.paired.clear();
         self.waiting.clear();
@@ -331,6 +392,12 @@ impl Devices {
                 self.watched = None;
                 self.show_folders(&groups);
             }
+            DevicesEvent::Unit(unit) => self.show_unit(unit),
+            DevicesEvent::UnitFound { id, name } => self.units.push((id, name)),
+            DevicesEvent::UnitsSearched => self.finds_units = false,
+            DevicesEvent::Joining(joining) => self.show_joining(joining),
+            DevicesEvent::Changing(changing) => self.show_changing(changing),
+            DevicesEvent::Overruled { lost, more } => self.show_overruled(&lost, more),
             DevicesEvent::Device(info) => self.show(info),
             DevicesEvent::Function {
                 device,
@@ -493,7 +560,9 @@ impl Devices {
     pub(crate) fn found(&self) -> Vec<&Device> {
         let mut found: Vec<&Device> = self.searched().collect();
         found.retain(|device| device.fits(self.shows));
-        found.sort_by_cached_key(|device| (device.changed.is_none(), in_order(&device.info.name)));
+        found.sort_by_cached_key(|device| {
+            (!device.fits(Show::NeedsYou), in_order(&device.info.name))
+        });
         found
     }
 
@@ -518,7 +587,7 @@ impl Device {
     fn fits(&self, show: Show) -> bool {
         match show {
             Show::All => true,
-            Show::NeedsYou => self.changed.is_some(),
+            Show::NeedsYou => self.changed.is_some() || firmware::needs_you(&self.info.update),
             Show::Connected => self.info.is_connected,
             Show::NotReached => !self.info.is_connected,
         }
@@ -598,6 +667,8 @@ impl Devices {
                 self.list = Scroll::default();
                 return;
             }
+            Action::Updates(updates) => return self.choose_updates(updates),
+            Action::Install => return self.install(),
             Action::Kind(kind) => {
                 self.kind = kind;
                 self.list = Scroll::default();
@@ -645,6 +716,10 @@ impl Devices {
                 self.close_dialog();
                 return;
             }
+            Action::ShareDriver(vendor, product) => {
+                self.shared = Some((vendor, product));
+                return;
+            }
             Action::RemoveDriver(vendor, product) => {
                 return self.ask(Question::RemoveDriver(vendor, product));
             }
@@ -658,6 +733,21 @@ impl Devices {
                 return;
             }
             Action::AskPair(port) => return self.ask_pair(port),
+            Action::AskUnit => return self.ask_unit(),
+            Action::EndUnit => return self.end_unit(),
+            Action::FindUnits => return self.find_units(),
+            Action::Join(place) => return self.join(place),
+            Action::AskAllow => return self.ask_allow(),
+            Action::SameDigits => return self.same_digits(),
+            Action::AskRemoveManager(key) => return self.ask(Question::RemoveManager(key)),
+            Action::LeaveUnit => return self.leave_unit(),
+            Action::AskManager(key) => return self.ask(Question::Manager(key)),
+            Action::AskTakeOver => return self.ask_take_over(),
+            Action::ChangeActive => return self.change_active(),
+            Action::Agree if let Some(Question::RemoveManager(key)) = self.question => {
+                self.effects.push(DevicesRequest::RemoveManager(key));
+                return self.ask_unit();
+            }
             Action::AskName => return self.ask_name(),
             Action::AskNetwork => return self.ask_network(),
             Action::Details(place) => return self.ask_function(Some(place)),
@@ -685,6 +775,19 @@ impl Devices {
             | Action::AskTags
             | Action::Tag(_)
             | Action::AskMore
+            | Action::Updates(_)
+            | Action::Install
+            | Action::AskUnit
+            | Action::EndUnit
+            | Action::FindUnits
+            | Action::Join(_)
+            | Action::AskAllow
+            | Action::SameDigits
+            | Action::AskRemoveManager(_)
+            | Action::LeaveUnit
+            | Action::AskManager(_)
+            | Action::AskTakeOver
+            | Action::ChangeActive
             | Action::AskName
             | Action::AskNetwork
             | Action::Look(_)
@@ -692,6 +795,7 @@ impl Devices {
             | Action::Build(_)
             | Action::StartAgain(_)
             | Action::RemoveDriver(..)
+            | Action::ShareDriver(..)
             | Action::Details(_)
             | Action::AddFunction
             | Action::Choose(_)
@@ -916,6 +1020,7 @@ impl Devices {
             Field::Password => &mut self.draft.password,
             Field::Pin => &mut self.draft.pin,
             Field::Clock => &mut self.draft.clock,
+            Field::Unit => &mut self.draft.unit,
             Field::Tags => &mut self.tags,
         }
     }

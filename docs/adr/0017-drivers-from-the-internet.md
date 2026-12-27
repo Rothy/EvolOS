@@ -1,6 +1,6 @@
 # ADR 0017: Drivers from the internet, trusted by signature
 
-- **Status:** Proposed. The first step, encrypted connections, is approved and built
+- **Status:** Accepted on 2026-12-27. Encrypted connections and the signed list are built, fetched drivers are not
 - **Date:** 2026-12-24
 
 ## Context
@@ -19,7 +19,7 @@ A driver is no ordinary program. It controls a device, and most devices can read
 
 **The person in front of the PC decides whom to trust.** EvolOS shows who signed a driver, asks before it trusts somebody new, and forgets them when told to. No publisher can speak for another one.
 
-**The project is one publisher among them, and no single person can sign for it.** EvolOS comes with the keys of its maintainers, and the list of the project counts only with the signatures of two out of three. Two of them can also replace a lost or stolen key. Until there are three maintainers, each of them publishes under their own name.
+**The project is one publisher among them, and no single person can sign for it.** EvolOS comes with the keys of its maintainers, and the list of the project counts only with the signatures of two out of three. Two of them can also replace a lost or stolen key. Until there are three maintainers, each of them publishes under their own name. The maintainer decided on 2026-12-27 to sign alone until then, on their own PC. [ADR 0049](0049-updates.md) uses this for EvolOS itself.
 
 **The signature decides, not the place.** A file from anywhere is good if it fits a signed list. So a mirror, a store of somebody else or an own server can follow without a new way of trust.
 

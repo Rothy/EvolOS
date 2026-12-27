@@ -1,0 +1,848 @@
+//! Several EvolOS with the real encryption and a network in memory that can
+//! fail, and somebody in it who wants to do harm.
+
+use std::{
+    collections::BTreeMap,
+    net::SocketAddr,
+    sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
+};
+
+use evolos_device::PublicKey;
+use evolos_fake_device::{FakeDevice, Place};
+use evolos_protocol::{
+    Announcement, ConnectionEvent, Contact, DeviceConnectionRequest, DeviceListRequest,
+    DeviceProblem, DevicesEvent, DevicesRequest, FIRST_ACCEPTED, JoinProblem, Joining, ManagerInfo,
+    UNIT_PORT, UnitConnectionEvent, UnitConnectionRequest, UnitInfo,
+};
+
+use crate::{
+    Center, Effect,
+    talk::{PART, WINDOW},
+    tests::{address, output},
+};
+
+const STEP: Duration = Duration::from_millis(250);
+
+pub(crate) struct Pc {
+    pub center: Center,
+    pub is_on: bool,
+    announced: Option<Announcement>,
+    /// Numbers of its lines, and who has the other end with which number.
+    pub lines: BTreeMap<u32, (usize, u32)>,
+    accepted: u32,
+    pub events: Vec<DevicesEvent>,
+}
+
+pub(crate) type Lie = fn(&mut Vec<u8>);
+
+pub(crate) struct Home {
+    pub pcs: Vec<Pc>,
+    pub now: Duration,
+    /// Everything that was sent, to look for secrets.
+    sent: Vec<Vec<u8>>,
+    /// Changes what is sent from this PC.
+    pub lies: Option<(usize, Lie)>,
+    /// The line breaks after so many more messages of this PC.
+    pub breaks: Option<(usize, usize)>,
+    /// The managers do not reach each other, but the devices.
+    pub is_split: bool,
+    pub things: Vec<(FakeDevice, SocketAddr)>,
+    /// Firmware on the stick of every PC, by the kind of chip.
+    pub files: BTreeMap<String, Vec<u8>>,
+    /// Of each PC to the devices, with the number of the line.
+    sockets: BTreeMap<(usize, u32), (usize, Place)>,
+}
+
+/// Not random, but not the same twice.
+fn random(bytes: &mut [u8]) -> bool {
+    static COUNT: AtomicU64 = AtomicU64::new(7);
+    for byte in bytes {
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        *byte = (count.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as u8;
+    }
+    true
+}
+
+fn place(pc: usize) -> SocketAddr {
+    address(&format!("[fe80::{}]:{UNIT_PORT}", pc + 1))
+}
+
+fn pc(list: &[u8]) -> Pc {
+    let mut center = Center::new(random);
+    assert_eq!(center.loaded(list, true), Ok(true));
+    Pc {
+        center,
+        is_on: true,
+        announced: None,
+        lines: BTreeMap::new(),
+        accepted: FIRST_ACCEPTED,
+        events: Vec::new(),
+    }
+}
+
+impl Home {
+    fn new(count: usize) -> Home {
+        let mut home = Home {
+            pcs: (0..count).map(|_| pc(&[])).collect(),
+            now: Duration::ZERO,
+            sent: Vec::new(),
+            lies: None,
+            breaks: None,
+            is_split: false,
+            things: Vec::new(),
+            files: BTreeMap::new(),
+            sockets: BTreeMap::new(),
+        };
+        for at in 0..count {
+            home.start(at);
+        }
+        home
+    }
+
+    /// The first PC has a unit with these devices.
+    pub fn with_unit(count: usize, devices: usize) -> Home {
+        let mut home = Home::new(count);
+        for at in 0..devices {
+            let key = device(at);
+            let places = [address(&format!("192.168.1.{}:48630", 10 + at % 200))];
+            let name = format!("Lamp {at}");
+            home.pcs[0].center.devices.add(key, &name, &places).unwrap();
+        }
+        home.ask(0, DevicesRequest::StartUnit("Our home".into()));
+        home.pass(1);
+        home
+    }
+
+    fn start(&mut self, at: usize) {
+        let effects = self.pcs[at].center.units_connected(self.now);
+        self.follow(at, effects);
+    }
+
+    fn follow(&mut self, at: usize, effects: Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::Chat(event) => self.pcs[at].events.push(event),
+                Effect::Units(request) => self.network(at, request),
+                Effect::Network(request) => self.thing_network(at, request),
+            }
+        }
+    }
+
+    pub fn connect_things(&mut self, at: usize) {
+        let effects = self.pcs[at].center.network_connected(self.now);
+        self.follow(at, effects);
+    }
+
+    fn thing_network(&mut self, at: usize, request: DeviceConnectionRequest) {
+        let event = match request {
+            DeviceConnectionRequest::Open { id, to } => {
+                let Some(thing) = self.things.iter().position(|(_, place)| *place == to) else {
+                    return;
+                };
+                self.sockets.insert((at, id), (thing, Place::default()));
+                ConnectionEvent::Opened { id }
+            }
+            DeviceConnectionRequest::Send { id, data } => {
+                let Some((thing, place)) = self.sockets.get_mut(&(at, id)) else {
+                    return;
+                };
+                let thing = *thing;
+                match self.things[thing].0.arrived(place, &data) {
+                    Some(data) => {
+                        self.restart_thing(at, thing, id, data);
+                        return;
+                    }
+                    None => {
+                        self.sockets.remove(&(at, id));
+                        ConnectionEvent::Closed { id }
+                    }
+                }
+            }
+            DeviceConnectionRequest::Close { id } => {
+                self.sockets.remove(&(at, id));
+                return;
+            }
+        };
+        let effects = self.pcs[at].center.network(event, self.now);
+        self.follow(at, effects);
+    }
+
+    /// Hands on the answer of a device, which can start again after it.
+    fn restart_thing(&mut self, at: usize, thing: usize, id: u32, data: Vec<u8>) {
+        let has_restarted = self.things[thing].0.start_if_wanted();
+        let mut events = vec![(at, ConnectionEvent::Data { id, data })];
+        if has_restarted {
+            let gone = self.sockets.extract_if(.., |_, (of, _)| *of == thing);
+            events.extend(gone.map(|((at, id), _)| (at, ConnectionEvent::Closed { id })));
+        }
+        for (at, event) in events {
+            let effects = self.pcs[at].center.network(event, self.now);
+            self.follow(at, effects);
+        }
+    }
+
+    /// Answers what the storage would.
+    fn read_files(&mut self, at: usize) {
+        while let Some(request) = self.pcs[at].center.next_save() {
+            let DeviceListRequest::Firmware { chip, start } = request else {
+                continue;
+            };
+            let file = self.files.get(&chip).map_or(&[][..], Vec::as_slice);
+            let rest = file.get(start as usize..).unwrap_or_default();
+            let data = &rest[..rest.len().min(512)];
+            let length = file.len() as u32;
+            let center = &mut self.pcs[at].center;
+            center.firmware(&chip, start, length, data);
+        }
+    }
+
+    /// Cuts everything between the managers.
+    pub fn split(&mut self) {
+        self.is_split = true;
+        for at in 0..self.pcs.len() {
+            for id in self.pcs[at].lines.keys().copied().collect::<Vec<u32>>() {
+                self.cut(at, id);
+            }
+        }
+    }
+
+    pub fn ask(&mut self, at: usize, request: DevicesRequest) {
+        let effects = self.pcs[at].center.chat(request, self.now);
+        self.follow(at, effects);
+    }
+
+    fn tell(&mut self, at: usize, event: UnitConnectionEvent) {
+        let effects = self.pcs[at].center.units(event, self.now);
+        self.follow(at, effects);
+    }
+
+    fn line(&mut self, at: usize, event: ConnectionEvent) {
+        self.tell(at, UnitConnectionEvent::Connection(event));
+    }
+
+    fn network(&mut self, at: usize, request: UnitConnectionRequest) {
+        match request {
+            UnitConnectionRequest::Announce(unit) => {
+                if unit.is_none() {
+                    let lines: Vec<u32> = self.pcs[at].lines.keys().copied().collect();
+                    for id in lines.into_iter().filter(|id| *id >= FIRST_ACCEPTED) {
+                        self.cut(at, id);
+                    }
+                }
+                self.pcs[at].announced = unit;
+            }
+            UnitConnectionRequest::Find => {
+                for other in (0..self.pcs.len()).filter(|other| *other != at) {
+                    if let Some(unit) = self.pcs[other].announced.clone()
+                        && self.pcs[other].is_on
+                        && !self.is_split
+                    {
+                        let at_place = place(other);
+                        self.tell(at, UnitConnectionEvent::Found { unit, at: at_place });
+                    }
+                }
+                self.tell(at, UnitConnectionEvent::Searched);
+            }
+            UnitConnectionRequest::Open { id, to } => {
+                let is_split = self.is_split;
+                let other = (0..self.pcs.len()).find(|other| place(*other) == to);
+                let other = other.filter(|other| {
+                    let other = &self.pcs[*other];
+                    other.is_on && other.announced.is_some() && !is_split
+                });
+                let Some(other) = other else {
+                    return self.line(at, ConnectionEvent::Closed { id });
+                };
+                let there = self.pcs[other].accepted;
+                self.pcs[other].accepted += 1;
+                self.pcs[at].lines.insert(id, (other, there));
+                self.pcs[other].lines.insert(there, (at, id));
+                self.line(other, ConnectionEvent::Opened { id: there });
+                self.line(at, ConnectionEvent::Opened { id });
+            }
+            UnitConnectionRequest::Send { id, mut data } => {
+                assert!(data.len() <= evolos_protocol::MAX_TEXT);
+                if let Some((who, lie)) = self.lies
+                    && who == at
+                {
+                    lie(&mut data);
+                }
+                if let Some((who, count)) = &mut self.breaks
+                    && *who == at
+                {
+                    if *count == 0 {
+                        self.breaks = None;
+                        return self.cut(at, id);
+                    }
+                    *count -= 1;
+                }
+                self.sent.push(data.clone());
+                if let Some(&(other, there)) = self.pcs[at].lines.get(&id) {
+                    // Networks cut messages wherever they like.
+                    let half = data.split_off(data.len() / 2);
+                    for data in [data, half] {
+                        self.line(other, ConnectionEvent::Data { id: there, data });
+                    }
+                }
+            }
+            UnitConnectionRequest::Close { id } => {
+                if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
+                    self.pcs[other].lines.remove(&there);
+                    self.line(other, ConnectionEvent::Closed { id: there });
+                }
+            }
+        }
+    }
+
+    /// The network ends a line for both.
+    pub fn cut(&mut self, at: usize, id: u32) {
+        if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
+            self.pcs[other].lines.remove(&there);
+            self.line(other, ConnectionEvent::Closed { id: there });
+            self.line(at, ConnectionEvent::Closed { id });
+        }
+    }
+
+    pub fn pass(&mut self, seconds: u64) {
+        let end = self.now + Duration::from_secs(seconds);
+        while self.now < end {
+            self.now += STEP;
+            for at in 0..self.pcs.len() {
+                if self.pcs[at].is_on {
+                    let effects = self.pcs[at].center.go_on(self.now);
+                    self.follow(at, effects);
+                    self.read_files(at);
+                }
+            }
+        }
+    }
+
+    pub fn switch_off(&mut self, at: usize) {
+        for id in self.pcs[at].lines.keys().copied().collect::<Vec<u32>>() {
+            if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
+                self.pcs[other].lines.remove(&there);
+                self.line(other, ConnectionEvent::Closed { id: there });
+            }
+        }
+        self.pcs[at].is_on = false;
+    }
+
+    /// With what is on its stick.
+    pub fn switch_on(&mut self, at: usize) {
+        let list = self.pcs[at].center.devices.save();
+        self.pcs[at] = pc(&list);
+        self.start(at);
+    }
+
+    fn joining(&mut self, at: usize) -> Vec<Joining> {
+        let events = self.pcs[at]
+            .events
+            .extract_if(.., |event| matches!(event, DevicesEvent::Joining(_)));
+        let joining = events.map(|event| match event {
+            DevicesEvent::Joining(joining) => joining,
+            _ => unreachable!(),
+        });
+        joining.collect()
+    }
+
+    fn unit(&mut self, at: usize) -> Option<UnitInfo> {
+        match self.pcs[at].center.devices.show_unit() {
+            DevicesEvent::Unit(unit) => unit,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    pub fn manager(&mut self, at: usize, who: usize) -> Option<ManagerInfo> {
+        let key = self.pcs[who].center.own_key().unwrap();
+        let unit = self.unit(at)?;
+        unit.managers.into_iter().find(|one| one.key == key)
+    }
+
+    fn id(&self) -> [u8; 16] {
+        self.pcs[0].announced.as_ref().expect("a unit").id
+    }
+
+    /// Finds the unit and calls it. Returns the digits on both screens.
+    fn meet(&mut self, who: usize, name: &str) -> (u32, u32) {
+        self.ask(0, DevicesRequest::AllowJoin(name.into()));
+        assert_eq!(self.joining(0), [Joining::Allowed]);
+        self.ask(who, DevicesRequest::FindUnits);
+        let id = self.id();
+        self.ask(who, DevicesRequest::JoinUnit(id));
+        let (there, here) = (self.joining(0), self.joining(who));
+        let [Joining::Connecting, Joining::Digits(there)] = there[..] else {
+            panic!("{there:?}");
+        };
+        let [Joining::Connecting, Joining::Digits(here)] = here[..] else {
+            panic!("{here:?}");
+        };
+        (there, here)
+    }
+
+    pub fn join(&mut self, who: usize, name: &str) {
+        let (there, here) = self.meet(who, name);
+        assert_eq!(there, here);
+        self.ask(0, DevicesRequest::SameDigits);
+        self.ask(who, DevicesRequest::SameDigits);
+        self.pass(1);
+        assert_eq!(self.joining(0).last(), Some(&Joining::Joined));
+        assert_eq!(self.joining(who).last(), Some(&Joining::Joined));
+    }
+
+    pub fn names(&self, at: usize) -> Vec<(PublicKey, String)> {
+        self.pcs[at].center.devices.names()
+    }
+
+    fn assert_same(&self, who: usize) {
+        assert_eq!(self.names(0), self.names(who));
+        let version = |at: usize| self.pcs[at].center.devices.unit().cloned();
+        assert!(version(0).is_some());
+        assert_eq!(version(0), version(who));
+    }
+}
+
+pub(crate) fn device(at: usize) -> PublicKey {
+    let mut key = [9; 32];
+    key[..8].copy_from_slice(&(at as u64 + 1).to_be_bytes());
+    PublicKey(key)
+}
+
+#[test]
+fn another_evolos_finds_the_unit_and_gets_everything() {
+    let mut home = Home::with_unit(2, 3);
+    home.ask(1, DevicesRequest::FindUnits);
+    let id = home.id();
+    let found = DevicesEvent::UnitFound {
+        id,
+        name: "Our home".into(),
+    };
+    let last = &home.pcs[1].events[home.pcs[1].events.len() - 2..];
+    assert_eq!(last, [found, DevicesEvent::UnitsSearched]);
+
+    home.join(1, "Kitchen");
+    home.assert_same(1);
+    let kitchen = home.manager(0, 1).unwrap();
+    assert_eq!(kitchen.name, "Kitchen");
+    assert!(!kitchen.is_active && !kitchen.is_me && kitchen.has_all);
+    assert_eq!(kitchen.contact, Contact::Connected);
+    assert!(home.unit(1).unwrap().is_passive());
+    assert!(!home.unit(0).unwrap().is_passive());
+    let first = home.manager(1, 0).unwrap();
+    assert!(first.is_active && first.contact == Contact::Connected);
+    // The chat there knows all of it.
+    let events = &home.pcs[1].events;
+    let shown = events.iter().filter(
+        |event| matches!(event, DevicesEvent::Device(info) if info.name.starts_with("Lamp")),
+    );
+    assert!(shown.count() >= 3);
+}
+
+#[test]
+fn every_change_arrives_at_the_passive_managers() {
+    let mut home = Home::with_unit(3, 2);
+    home.join(1, "Kitchen");
+    home.join(2, "Office");
+    home.assert_same(1);
+    home.assert_same(2);
+    let (device, name) = (device(0), "Desk".into());
+    home.ask(0, DevicesRequest::Rename { device, name });
+    home.ask(0, DevicesRequest::RenameUnit("House".into()));
+    let folders = DevicesRequest::Folders(["room".into()].into());
+    home.ask(0, folders);
+    home.pass(1);
+    for who in [1, 2] {
+        home.assert_same(who);
+        assert_eq!(home.unit(who).unwrap().name, "House");
+        assert!(home.manager(0, who).unwrap().has_all);
+        let folders = DevicesEvent::Folders(["room".into()].into());
+        assert!(home.pcs[who].events.contains(&folders));
+    }
+    home.ask(0, DevicesRequest::Remove { device });
+    home.pass(1);
+    assert_eq!(home.names(1).len(), 1);
+    assert!(home.pcs[1].events.contains(&DevicesEvent::Removed(device)));
+}
+
+/// More than the network cell keeps for one line, so it goes in steps.
+#[test]
+fn a_long_list_arrives_as_a_whole() {
+    let mut home = Home::with_unit(2, 500);
+    let about = "A lamp at the end of the long table";
+    let functions = [output("light", 8), output("second", 9)];
+    for at in 0..500 {
+        let devices = &mut home.pcs[0].center.devices;
+        devices.know(device(at), &functions, about);
+    }
+    let size = home.pcs[0].center.devices.save().len();
+    assert!(size > 3 * WINDOW * PART / 2, "{size}");
+    home.join(1, "Kitchen");
+    home.assert_same(1);
+    assert_eq!(home.names(1).len(), 500);
+    let saved = |at: usize| home.pcs[at].center.devices.save().len();
+    assert_eq!(saved(0), saved(1));
+}
+
+#[test]
+fn a_passive_manager_changes_nothing() {
+    let mut home = Home::with_unit(2, 1);
+    home.join(1, "Kitchen");
+    let before = home.pcs[1].center.devices.save();
+    let device = device(0);
+    for request in [
+        DevicesRequest::Remove { device },
+        DevicesRequest::Rename {
+            device,
+            name: "Other".into(),
+        },
+        DevicesRequest::EndUnit,
+        DevicesRequest::RenameUnit("Mine".into()),
+        DevicesRequest::StartUnit("Mine".into()),
+        DevicesRequest::AllowJoin("Friend".into()),
+        DevicesRequest::RemoveManager(home.pcs[0].center.own_key().unwrap()),
+        DevicesRequest::Folders(["room".into()].into()),
+    ] {
+        home.ask(1, request);
+    }
+    let function = "light".into();
+    home.ask(
+        1,
+        DevicesRequest::Read {
+            id: 5,
+            device,
+            function,
+        },
+    );
+    let problem = DeviceProblem::Passive;
+    let failed = DevicesEvent::Failed { id: 5, problem };
+    assert!(home.pcs[1].events.contains(&failed));
+    home.pass(20);
+    assert_eq!(home.pcs[1].center.devices.save(), before);
+    assert_eq!(home.pcs[1].announced, None, "nobody can call it");
+}
+
+#[test]
+fn both_find_each_other_again_after_a_restart() {
+    let mut home = Home::with_unit(2, 2);
+    home.join(1, "Kitchen");
+    for who in [0, 1] {
+        home.switch_off(who);
+        let (device, name) = (device(1), format!("Lamp after {who}"));
+        let contact = home.manager(1 - who, who).unwrap().contact;
+        assert!(matches!(contact, Contact::Lost(_)));
+        home.pass(120);
+        if who == 1 {
+            home.ask(0, DevicesRequest::Rename { device, name });
+        }
+        home.switch_on(who);
+        home.pass(40);
+        home.assert_same(1);
+        assert!(home.manager(0, 1).unwrap().has_all);
+        assert_eq!(home.manager(1, 0).unwrap().contact, Contact::Connected);
+    }
+    assert!(home.names(1)[1].1.contains("after 1"));
+}
+
+/// The active one lost its last changes and counts the same numbers again.
+#[test]
+fn an_active_manager_that_forgot_something_is_still_right() {
+    let mut home = Home::with_unit(2, 1);
+    home.join(1, "Kitchen");
+    let old = home.pcs[0].center.devices.save();
+    let device = device(0);
+    let rename = |name: &str| DevicesRequest::Rename {
+        device,
+        name: name.into(),
+    };
+    home.ask(0, rename("Lost"));
+    home.pass(1);
+    assert_eq!(home.names(1)[0].1, "Lost");
+    home.switch_off(0);
+    home.pcs[0] = pc(&old);
+    home.start(0);
+    home.ask(0, rename("Kept"));
+    home.pass(40);
+    assert_eq!(home.names(1)[0].1, "Kept");
+    home.assert_same(1);
+}
+
+#[test]
+fn nobody_joins_without_permission_and_it_counts_once() {
+    let mut home = Home::with_unit(3, 1);
+    let id = home.id();
+    let refused = [
+        Joining::Connecting,
+        Joining::Failed(JoinProblem::NotAllowed),
+    ];
+    home.ask(1, DevicesRequest::FindUnits);
+    home.ask(1, DevicesRequest::JoinUnit(id));
+    assert_eq!(home.joining(1), refused);
+    assert_eq!(home.joining(0), []);
+
+    // Somebody else is faster, but has other digits, so the person says no.
+    home.meet(2, "Kitchen");
+    home.ask(1, DevicesRequest::FindUnits);
+    home.ask(1, DevicesRequest::JoinUnit(id));
+    assert_eq!(home.joining(1), refused);
+    home.ask(0, DevicesRequest::StopJoining);
+    assert_eq!(
+        home.joining(2),
+        [Joining::Failed(JoinProblem::Stopped)],
+        "also after it says that the digits are the same"
+    );
+    home.ask(2, DevicesRequest::JoinUnit(id));
+    assert_eq!(home.joining(2), refused);
+    home.pass(1);
+    assert_eq!(home.unit(0).unwrap().managers.len(), 1);
+    assert_eq!(home.names(1), []);
+    assert_eq!(home.names(2), []);
+}
+
+#[test]
+fn both_people_have_to_agree() {
+    // Only on the new one: nothing arrives there.
+    let mut home = Home::with_unit(2, 1);
+    home.meet(1, "Kitchen");
+    home.ask(1, DevicesRequest::SameDigits);
+    assert_eq!(home.joining(1), [Joining::OtherScreen]);
+    home.pass(5);
+    assert_eq!(home.unit(1), None);
+    assert_eq!(home.unit(0).unwrap().managers.len(), 1);
+    home.pass(200);
+    assert_eq!(
+        home.joining(0),
+        [Joining::Failed(JoinProblem::TimedOut)],
+        "nobody waits forever"
+    );
+    assert!(matches!(home.joining(1)[..], [Joining::Failed(_)]));
+
+    // Only on the active one.
+    home.meet(1, "Kitchen");
+    home.ask(0, DevicesRequest::SameDigits);
+    assert_eq!(home.joining(0), [Joining::OtherScreen]);
+    home.pass(5);
+    assert_eq!(home.unit(1), None);
+    assert_eq!(home.unit(0).unwrap().managers.len(), 1);
+    home.ask(1, DevicesRequest::StopJoining);
+    assert_eq!(home.joining(0), [Joining::Failed(JoinProblem::Stopped)]);
+}
+
+#[test]
+fn a_permission_ends_by_itself_and_can_be_taken_back() {
+    let mut home = Home::with_unit(2, 0);
+    let id = home.id();
+    home.ask(1, DevicesRequest::FindUnits);
+    home.ask(0, DevicesRequest::AllowJoin("Kitchen".into()));
+    home.ask(0, DevicesRequest::StopJoining);
+    home.ask(1, DevicesRequest::JoinUnit(id));
+    let not_allowed = Joining::Failed(JoinProblem::NotAllowed);
+    assert_eq!(home.joining(1).last(), Some(&not_allowed));
+    home.ask(0, DevicesRequest::AllowJoin("Kitchen".into()));
+    home.pass(301);
+    let timed_out = Joining::Failed(JoinProblem::TimedOut);
+    assert_eq!(home.joining(0).last(), Some(&timed_out));
+    home.ask(1, DevicesRequest::JoinUnit(id));
+    assert_eq!(home.joining(1).last(), Some(&not_allowed));
+}
+
+#[test]
+fn an_evolos_with_devices_or_a_unit_keeps_them() {
+    let mut home = Home::with_unit(2, 1);
+    let id = home.id();
+    let key = device(77);
+    home.pcs[1].center.devices.add(key, "Own", &[]).unwrap();
+    home.ask(1, DevicesRequest::FindUnits);
+    home.ask(1, DevicesRequest::JoinUnit(id));
+    let not_empty = [Joining::Failed(JoinProblem::NotEmpty)];
+    assert_eq!(home.joining(1), not_empty);
+    home.ask(1, DevicesRequest::Remove { device: key });
+    home.ask(1, DevicesRequest::StartUnit("Mine".into()));
+    home.ask(1, DevicesRequest::JoinUnit(id));
+    assert_eq!(home.joining(1), not_empty);
+    assert_eq!(home.unit(1).unwrap().name, "Mine");
+}
+
+#[test]
+fn whoever_leaves_or_is_removed_gets_nothing_more() {
+    let mut home = Home::with_unit(3, 1);
+    home.join(1, "Kitchen");
+    home.join(2, "Office");
+    home.ask(1, DevicesRequest::LeaveUnit);
+    home.pass(1);
+    assert_eq!(home.unit(1), None);
+    assert_eq!(home.names(1), []);
+    assert_eq!(home.unit(0).unwrap().managers.len(), 2);
+    let key = home.pcs[1].center.own_key();
+    assert!(key.is_some(), "its own key stays");
+
+    let office = home.pcs[2].center.own_key().unwrap();
+    home.ask(0, DevicesRequest::RemoveManager(office));
+    home.pass(1);
+    assert_eq!(home.unit(0).unwrap().managers.len(), 1);
+    let name = "Later".into();
+    let device = device(0);
+    home.ask(0, DevicesRequest::Rename { device, name });
+    home.pass(60);
+    assert_eq!(home.names(2)[0].1, "Lamp 0", "only the old copy");
+    assert_eq!(home.manager(2, 0).unwrap().contact, Contact::Refused);
+    // Both can join again.
+    home.join(1, "Kitchen");
+    home.ask(2, DevicesRequest::LeaveUnit);
+    home.join(2, "Office");
+    home.assert_same(1);
+    home.assert_same(2);
+    // The active one cannot be removed.
+    let active = home.pcs[0].center.own_key().unwrap();
+    home.ask(0, DevicesRequest::RemoveManager(active));
+    assert_eq!(home.unit(0).unwrap().managers.len(), 3);
+}
+
+#[test]
+fn a_unit_has_at_most_four_managers() {
+    let mut home = Home::with_unit(5, 0);
+    for (who, name) in [(1, "One"), (2, "Two"), (3, "Three")] {
+        home.join(who, name);
+    }
+    home.ask(0, DevicesRequest::AllowJoin("Four".into()));
+    assert_eq!(home.joining(0), [Joining::Failed(JoinProblem::Full)]);
+    home.ask(0, DevicesRequest::AllowJoin("two\nlines".into()));
+    let key = home.pcs[3].center.own_key().unwrap();
+    home.ask(0, DevicesRequest::RemoveManager(key));
+    home.joining(0);
+    home.ask(0, DevicesRequest::AllowJoin("two\nlines".into()));
+    assert_eq!(home.joining(0), [Joining::Failed(JoinProblem::Name)]);
+}
+
+#[test]
+fn ending_the_unit_ends_the_lines() {
+    let mut home = Home::with_unit(2, 1);
+    home.join(1, "Kitchen");
+    home.ask(0, DevicesRequest::EndUnit);
+    home.pass(1);
+    assert_eq!(home.pcs[0].announced, None);
+    assert!(home.pcs[0].lines.is_empty());
+    assert_eq!(home.names(0).len(), 1, "the devices stay");
+    let contact = home.manager(1, 0).unwrap().contact;
+    assert!(matches!(contact, Contact::Lost(_)));
+}
+
+#[test]
+fn no_secret_leaves_the_active_manager() {
+    let mut home = Home::with_unit(2, 1);
+    home.join(1, "Kitchen");
+    let secret = home.pcs[0].center.devices.private_key().unwrap();
+    let is_in = |data: &[u8], part: &[u8]| data.windows(part.len()).any(|one| one == part);
+    assert!(home.sent.len() > 5);
+    for data in &home.sent {
+        assert!(!is_in(data, &secret));
+        assert!(!is_in(data, b"Lamp") && !is_in(data, b"Kitchen"));
+    }
+    // Not even encrypted: the copy does not have it.
+    let copy = home.pcs[1].center.devices.save();
+    assert!(!is_in(&copy, &secret));
+    assert_ne!(home.pcs[1].center.own_key(), home.pcs[0].center.own_key());
+}
+
+#[test]
+fn whoever_changes_messages_ends_the_line_and_nothing_else() {
+    let mut home = Home::with_unit(2, 1);
+    home.lies = Some((0, |data| {
+        let last = data.len() - 1;
+        data[last] ^= 1;
+    }));
+    let id = home.id();
+    home.ask(0, DevicesRequest::AllowJoin("Kitchen".into()));
+    home.ask(1, DevicesRequest::FindUnits);
+    home.ask(1, DevicesRequest::JoinUnit(id));
+    let nonsense = Joining::Failed(JoinProblem::Nonsense);
+    assert_eq!(home.joining(1).last(), Some(&nonsense));
+    assert_eq!(home.unit(1), None);
+    home.lies = None;
+    home.joining(0);
+    home.join(1, "Kitchen");
+    home.lies = Some((0, |data| data[0] = 0xFF));
+    let (device, name) = (device(0), "New".into());
+    home.ask(0, DevicesRequest::Rename { device, name });
+    home.pass(5);
+    assert_eq!(home.names(1)[0].1, "Lamp 0");
+    home.lies = None;
+    home.pass(40);
+    home.assert_same(1);
+}
+
+/// Another EvolOS says that it is this unit, with the same number.
+#[test]
+fn a_false_unit_gets_nobody() {
+    let mut home = Home::with_unit(3, 1);
+    home.join(1, "Kitchen");
+    let real = home.pcs[0].announced.clone().unwrap();
+    home.switch_off(0);
+    home.ask(2, DevicesRequest::StartUnit("Our home".into()));
+    home.pass(1);
+    home.pcs[2].announced = Some(real);
+    let before = home.pcs[1].center.devices.save();
+    home.pass(100);
+    assert_eq!(home.pcs[1].center.devices.save(), before);
+    assert!(home.manager(1, 0).unwrap().contact != Contact::Connected);
+    home.pcs[0].is_on = true;
+    home.switch_on(0);
+    home.pass(150);
+    assert_eq!(home.manager(1, 0).unwrap().contact, Contact::Connected);
+}
+
+#[test]
+fn a_stranger_who_sends_anything_does_no_harm() {
+    let mut home = Home::with_unit(2, 1);
+    let before = home.pcs[0].center.devices.save();
+    home.ask(0, DevicesRequest::AllowJoin("Kitchen".into()));
+    let messages: [&[u8]; 6] = [
+        &[0, 0],
+        &[0, 1, 9],
+        &[0, 1, 1],
+        &[0, 3, 2, 0, 0],
+        &[0xFF, 0xFF, 1],
+        &[0; 700],
+    ];
+    for (id, data) in (FIRST_ACCEPTED + 100..).zip(messages) {
+        home.line(0, ConnectionEvent::Opened { id });
+        let data = data.into();
+        home.line(0, ConnectionEvent::Data { id, data });
+    }
+    // These say nothing at all, and there are many of them.
+    for id in FIRST_ACCEPTED + 200..FIRST_ACCEPTED + 300 {
+        home.line(0, ConnectionEvent::Opened { id });
+    }
+    home.pass(30);
+    home.joining(0);
+    assert_eq!(home.pcs[0].center.devices.save(), before);
+    home.join(1, "Kitchen");
+}
+
+#[test]
+fn without_a_network_a_search_ends_at_once() {
+    let mut home = Home::new(1);
+    let effects = home.pcs[0].center.units_lost(home.now);
+    home.follow(0, effects);
+    home.ask(0, DevicesRequest::FindUnits);
+    assert_eq!(home.pcs[0].events, [DevicesEvent::UnitsSearched]);
+}
+
+#[test]
+fn whoever_never_gets_the_list_asks_less_and_less_often() {
+    let mut home = Home::with_unit(2, 20);
+    home.join(1, "Kitchen");
+    home.lies = Some((0, |data| {
+        if data.len() > 300 {
+            data[250] ^= 1;
+        }
+    }));
+    let (device, name) = (device(0), "New".into());
+    home.ask(0, DevicesRequest::Rename { device, name });
+    let before = home.pcs[0].accepted;
+    home.pass(300);
+    let count = home.pcs[0].accepted - before;
+    assert!((5..=15).contains(&count), "{count}");
+    home.lies = None;
+    home.pass(60);
+    home.assert_same(1);
+}

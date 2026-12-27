@@ -1,0 +1,106 @@
+name: Blitz
+
+# Moves the engine for web pages to the newest commit of the branch that
+# views/page/blitz.toml names. A person merges it.
+on:
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency: blitz
+
+jobs:
+  update:
+    if: github.repository == 'Rothy/EvolOS' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.changes.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install
+      - run: python3 tools/blitz.py update
+      - id: changes
+        run: |
+          git diff -- views/page > blitz.patch
+          if [ -s blitz.patch ]; then echo "changed=yes" >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/upload-artifact@v7
+        if: steps.changes.outputs.changed
+        with:
+          name: blitz
+          path: blitz.patch
+
+  # Starts EvolOS too, and compares the running engine with the setting.
+  check:
+    needs: update
+    if: needs.update.outputs.changed
+    permissions:
+      actions: read
+      contents: read
+    uses: ./.github/workflows/checks.yml
+    with:
+      changes: blitz
+
+  # Only this job may write, and it runs no code of the repository or of Blitz.
+  propose:
+    needs: check
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GIT_AUTHOR_NAME: github-actions[bot]
+      GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+      GIT_COMMITTER_NAME: github-actions[bot]
+      GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: blitz
+      # The code of Blitz ran beside the patch, so only the expected lines count.
+      - name: Take the update
+        run: |
+          setting() { grep "^$1 = " views/page/blitz.toml | cut -d'"' -f2; }
+          before=$(setting commit)
+          git apply --include=views/page/blitz.toml --include=views/page/Cargo.toml --include=views/page/Cargo.lock blitz.patch
+          after=$(setting commit)
+          if ! [[ $after =~ ^[0-9a-f]{40}$ ]]; then exit 1; fi
+          git show HEAD:views/page/blitz.toml | sed "s/$before/$after/" | cmp - views/page/blitz.toml
+          echo "BEFORE=$before" >> "$GITHUB_ENV"
+          echo "AFTER=$after" >> "$GITHUB_ENV"
+          echo "SOURCE=$(setting repository | sed 's/[.]git$//')" >> "$GITHUB_ENV"
+      - name: Open the pull request
+        run: |
+          branch="blitz/${AFTER:0:12}"
+          remote="https://x-access-token:$GH_TOKEN@github.com/$GITHUB_REPOSITORY.git"
+          if git ls-remote --exit-code "$remote" "refs/heads/$branch" > /dev/null; then
+            echo "The branch is there already."
+          else
+            git add views/page
+            git commit --quiet --signoff -m "Move Blitz to ${AFTER:0:12}"
+            git push --quiet "$remote" "HEAD:refs/heads/$branch"
+          fi
+          there=$(gh api "repos/$GITHUB_REPOSITORY/pulls?state=all&head=$GITHUB_REPOSITORY_OWNER:$branch" --jq length)
+          if [ "$there" != 0 ]; then exit 0; fi
+          cat > body.md << END
+          [What is new in Blitz]($SOURCE/compare/$BEFORE...$AFTER)
+
+          It was built and passed all checks. EvolOS showed a page with exactly this commit. Before it goes to everybody, a maintainer looks at:
+
+          - [ ] The changes of Blitz and the new packages in \`Cargo.lock\`.
+          - [ ] The checks of this pull request. They start with **Approve workflows to run**.
+          END
+          gh api "repos/$GITHUB_REPOSITORY/pulls" --silent \
+            -f title="Move Blitz to ${AFTER:0:12}" \
+            -f head="$branch" -f base=main -F body=@body.md

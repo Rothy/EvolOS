@@ -62,7 +62,7 @@ With `usb`, a program reaches exactly one device, which no other part of EvolOS 
 
 A driver from the [workshop](../docs/adr/0035-workshop-for-drivers.md) can become a pull request in the name of the person who built it ([ADR 0038](../docs/adr/0038-shared-drivers.md)). Its folder in `usb` has only `driver.toml`, `program.js`, `SOURCES.md` and `REPORT.md`. A [workflow](../.github/workflows/shared.yml) checks these files without running the program. The rules above apply to it as well, and the maintainer who merges it answers for them.
 
-**Not yet:** EvolOS does not ask whether you want to share a driver. The manager does not know drivers for a single USB device either, so the build stops at such a folder.
+**Not yet:** A driver for a single USB device comes with EvolOS after its pull request, but it does not start by itself yet.
 
 ## `driver.toml`
 

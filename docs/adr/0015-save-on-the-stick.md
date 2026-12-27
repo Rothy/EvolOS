@@ -26,7 +26,7 @@ EvolOS should remember the chosen models, the keyboard layout and the address af
 ## Alternatives
 
 - **A complete driver for FAT32** could create and extend files, but a mistake would hit the user's own files. It can come when users save documents.
-- **A partition of its own** would be cleaner, but a stick that is only copied has none. It fits the installation on a disk.
+- **A partition of its own** would be cleaner, but a stick that is only copied has none. After an [installation](0047-install-on-a-disk.md), EvolOS has one.
 - **Variables of the firmware** need no driver. They wear out a chip on the mainboard and can stop some PCs from starting.
 
 ## Consequences
@@ -34,5 +34,5 @@ EvolOS should remember the chosen models, the keyboard layout and the address af
 - The settings stay readable on the stick, also on another PC. Passwords and keys must not go there before there is a safe place for them.
 - A saved server is used after a restart without asking again, because the user agreed to it before.
 - Only sticks with FAT32 and blocks of 512 bytes can be written. If the firmware cannot write to the stick, EvolOS runs on and forgets the settings when it is switched off.
-- The storage cell can write to every USB disk. The kernel cannot limit it to one file, so its code is small and the rules about the id and the files are tested.
+- The storage cell can write to every USB disk, and to the disk from which EvolOS started. The kernel cannot limit it to one file, so its code is small and the rules about the id and the files are tested.
 - Conversations are not saved. They need the data service of the [plan](../plan.md#46-data-storage-and-device-cache) with encryption.

@@ -7,10 +7,14 @@ use core::{
     time::Duration,
 };
 use evolos_device::PORT as DEVICE_PORT;
-use evolos_protocol::{ConnectionEvent, MAX_TEXT};
+use evolos_protocol::{ConnectionEvent, FIRST_ACCEPTED, MAX_TEXT};
 use smoltcp::{iface::Interface, iface::SocketHandle, socket::tcp};
 
 pub const MOST: usize = 8;
+/// Of those, so many can come from others. The rest is for the own ones.
+const MOST_ACCEPTED: usize = 6;
+/// How many others can connect in the same moment.
+const LISTENERS: usize = 2;
 const SEND: usize = 32 << 10;
 /// Most that may wait for a slow server.
 const MOST_WAITING: usize = 128 << 10;
@@ -40,17 +44,24 @@ impl Allowed {
     }
 }
 
-/// Whether a device with EvolOS can be there. An address of IPv6 cannot be
-/// reached yet.
-pub fn place_of_device(to: SocketAddr) -> Option<SocketAddrV4> {
-    match to {
-        SocketAddr::V4(to) if to.ip().is_private() && to.port() == DEVICE_PORT => Some(to),
-        _ => None,
-    }
+/// Whether a device with EvolOS can be there.
+pub fn is_place_of_device(to: SocketAddr) -> bool {
+    is_place(to, DEVICE_PORT)
+}
+
+/// Whether this is at home and at this port. With IPv6, only addresses that are
+/// valid inside the own network count.
+pub fn is_place(to: SocketAddr, port: u16) -> bool {
+    let is_home = match to {
+        SocketAddr::V4(to) => to.ip().is_private(),
+        SocketAddr::V6(to) => to.ip().is_unicast_link_local(),
+    };
+    is_home && to.port() == port
 }
 
 struct Connection {
     id: u32,
+    to: SocketAddr,
     socket: SocketHandle,
     since: Duration,
     is_open: bool,
@@ -63,6 +74,10 @@ pub struct Connections {
     /// How long a server may take to answer.
     connect_limit: Duration,
     all: Vec<Connection>,
+    /// The port that others can connect to.
+    port: Option<u16>,
+    listeners: Vec<SocketHandle>,
+    next_accepted: u32,
     events: VecDeque<ConnectionEvent>,
 }
 
@@ -72,6 +87,9 @@ impl Connections {
             receive,
             connect_limit,
             all: Vec::new(),
+            port: None,
+            listeners: Vec::new(),
+            next_accepted: FIRST_ACCEPTED,
             events: VecDeque::new(),
         }
     }
@@ -79,29 +97,91 @@ impl Connections {
     pub fn open(
         &mut self,
         id: u32,
-        to: SocketAddrV4,
+        to: SocketAddr,
         interface: &mut Interface,
         sockets: &mut Sockets,
         now: Duration,
     ) {
         let is_known = self.all.iter().any(|connection| connection.id == id);
-        if is_known || self.all.len() >= MOST {
+        if is_known || id >= FIRST_ACCEPTED || self.all.len() >= MOST {
             return self.refuse(id);
         }
         let Some(socket) = sockets.connect(interface, to, (self.receive, SEND)) else {
             return self.refuse(id);
         };
-        let settings = sockets.get(socket);
-        settings.set_keep_alive(Some(KEEP_ALIVE));
-        settings.set_timeout(Some(TIMEOUT));
-        settings.set_nagle_enabled(false);
+        set_up(sockets.get(socket));
         self.all.push(Connection {
             id,
+            to,
             socket,
             since: now,
             is_open: false,
             waiting: VecDeque::new(),
         });
+    }
+
+    /// From now on, others at home can connect.
+    pub fn listen(&mut self, port: u16, sockets: &mut Sockets) {
+        self.port = Some(port);
+        self.fill(sockets);
+    }
+
+    /// Also ends what others opened.
+    pub fn stop_listening(&mut self, sockets: &mut Sockets) {
+        self.port = None;
+        self.listeners.drain(..).for_each(|one| sockets.end(one));
+        self.close_some(sockets, |one| one.id >= FIRST_ACCEPTED);
+    }
+
+    fn fill(&mut self, sockets: &mut Sockets) {
+        while let Some(port) = self.port
+            && self.listeners.len() < LISTENERS
+        {
+            let Some(socket) = sockets.wait(port, (self.receive, SEND)) else {
+                return;
+            };
+            set_up(sockets.get(socket));
+            self.listeners.push(socket);
+        }
+    }
+
+    /// Takes whoever connected. Others are not let in from outside the home.
+    fn accept(&mut self, sockets: &mut Sockets, now: Duration) {
+        let mut arrived = Vec::new();
+        self.listeners.retain(|&socket| {
+            let stream = sockets.get(socket);
+            let from = stream.remote_endpoint().map(|from| from.addr.into());
+            match stream.state() {
+                tcp::State::Listen | tcp::State::SynReceived => true,
+                _ => {
+                    arrived.push((socket, from));
+                    false
+                }
+            }
+        });
+        for (socket, from) in arrived {
+            let accepted = |one: &&Connection| one.id >= FIRST_ACCEPTED;
+            let has_room = self.all.iter().filter(accepted).count() < MOST_ACCEPTED;
+            let is_open = sockets.get(socket).may_recv();
+            let to = from.map(|ip| SocketAddr::new(ip, 0));
+            let to = to.filter(|to| is_place(*to, 0) && has_room && is_open);
+            let Some(to) = to.filter(|_| self.all.len() < MOST) else {
+                sockets.end(socket);
+                continue;
+            };
+            let id = self.next_accepted;
+            self.next_accepted = id.checked_add(1).unwrap_or(FIRST_ACCEPTED);
+            self.all.push(Connection {
+                id,
+                to,
+                socket,
+                since: now,
+                is_open: true,
+                waiting: VecDeque::new(),
+            });
+            self.events.push_back(ConnectionEvent::Opened { id });
+        }
+        self.fill(sockets);
     }
 
     pub fn refuse(&mut self, id: u32) {
@@ -134,7 +214,16 @@ impl Connections {
     }
 
     pub fn close_all(&mut self, sockets: &mut Sockets) {
-        for Connection { id, socket, .. } in self.all.drain(..) {
+        self.close_some(sockets, |_| true);
+    }
+
+    /// The own address of IPv4 changed. What uses IPv6 goes on.
+    pub fn close_ipv4(&mut self, sockets: &mut Sockets) {
+        self.close_some(sockets, |one| one.to.is_ipv4());
+    }
+
+    fn close_some(&mut self, sockets: &mut Sockets, ends: impl Fn(&Connection) -> bool) {
+        for Connection { id, socket, .. } in self.all.extract_if(.., |one| ends(one)) {
             sockets.end(socket);
             self.events.push_back(ConnectionEvent::Closed { id });
         }
@@ -145,6 +234,7 @@ impl Connections {
     }
 
     pub fn poll(&mut self, sockets: &mut Sockets, now: Duration) {
+        self.accept(sockets, now);
         let events = &mut self.events;
         let connect_limit = self.connect_limit;
         self.all.retain_mut(|connection| {
@@ -213,6 +303,12 @@ impl Connections {
     }
 }
 
+fn set_up(socket: &mut tcp::Socket) {
+    socket.set_keep_alive(Some(KEEP_ALIVE));
+    socket.set_timeout(Some(TIMEOUT));
+    socket.set_nagle_enabled(false);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,11 +321,15 @@ mod tests {
             ("192.168.1.40:443", false),
             ("203.0.113.7:48630", false),
             ("127.0.0.1:48630", false),
-            ("[fe80::1]:48630", false),
+            ("[fe80::1]:48630", true),
+            ("[fe80::1]:443", false),
+            ("[2001:db8::7]:48630", false),
+            ("[ff02::1]:48630", false),
+            ("[::1]:48630", false),
             ("[::ffff:192.168.1.40]:48630", false),
         ] {
-            let place = place_of_device(place.parse().unwrap());
-            assert_eq!(place.is_some(), is_fine, "{place:?}");
+            let place = place.parse().unwrap();
+            assert_eq!(is_place_of_device(place), is_fine, "{place}");
         }
     }
 

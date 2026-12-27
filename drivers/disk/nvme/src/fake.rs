@@ -7,11 +7,12 @@ use crate::{
 };
 use core::{
     cell::{Cell, RefCell},
+    ops::Range,
     time::Duration,
 };
 use evolos_cell::{DeviceMemory, Memory, Word, fake::Ram};
 use evolos_protocol::BLOCK;
-use std::{boxed::Box, rc::Rc};
+use std::{boxed::Box, collections::BTreeMap, rc::Rc};
 
 #[derive(Clone)]
 pub struct Namespace {
@@ -90,12 +91,15 @@ pub struct Fake {
     /// The queue and the code of each.
     pub commands: Rc<RefCell<Vec<(usize, u8)>>>,
     pub bad_block: Rc<Cell<Option<u64>>>,
+    written: Rc<RefCell<Written>>,
     pub is_silent: Rc<Cell<bool>>,
     pub answers_wrong: Rc<Cell<bool>>,
     resets: Rc<Cell<usize>>,
     time: Rc<Cell<Duration>>,
 }
 
+/// By namespace and block.
+type Written = BTreeMap<(u32, u64), Vec<u8>>;
 type Pause = Box<dyn FnMut(Duration) -> Duration>;
 
 pub fn content(namespace: u32, block: u64) -> Vec<u8> {
@@ -126,6 +130,7 @@ impl Fake {
             pairs: Rc::default(),
             commands: Rc::default(),
             bad_block: Rc::default(),
+            written: Rc::default(),
             is_silent: Rc::default(),
             answers_wrong: Rc::default(),
             resets: Rc::default(),
@@ -259,6 +264,8 @@ impl Fake {
                 assert!(pair.commands.is_none() && pair.answers.take().is_some());
             }
             (1, 0x02) => return self.read_blocks(words, &self.page(address)),
+            (1, 0x01) => return self.write_blocks(words, &self.page(address)),
+            (1, 0x00) => assert_eq!((address, &words[10..13]), (0, &[0; 3][..])),
             other => panic!("not a command of this driver: {other:?}"),
         }
         0
@@ -277,19 +284,44 @@ impl Fake {
         put(516, &(self.behavior.namespaces.len() as u32).to_le_bytes());
     }
 
-    fn read_blocks(&self, words: &[u32], page: &Ram) -> u32 {
+    /// The blocks that a command is about, in units of [`BLOCK`].
+    fn row(&self, words: &[u32]) -> Option<Range<u64>> {
         let namespace = &self.behavior.namespaces[words[1] as usize - 1];
         let start = u64::from(words[11]) << 32 | u64::from(words[10]);
-        assert!(start < namespace.blocks && words[12] == 0);
-        if self.bad_block.get() == Some(start) {
-            return 0x281;
-        }
+        let end = start + u64::from(words[12]) + 1;
+        assert!(end <= namespace.blocks);
         let per_read = 1 << (namespace.shift - 9);
-        for index in 0..per_read {
-            let content = content(words[1], start * per_read + index);
+        assert!((end - start) * per_read * BLOCK as u64 <= 4096);
+        let is_bad = self
+            .bad_block
+            .get()
+            .is_some_and(|bad| (start..end).contains(&bad));
+        (!is_bad).then_some(start * per_read..end * per_read)
+    }
+
+    fn read_blocks(&self, words: &[u32], page: &Ram) -> u32 {
+        let Some(row) = self.row(words) else {
+            return 0x281;
+        };
+        let written = self.written.borrow();
+        for (index, block) in row.enumerate() {
+            let known = written.get(&(words[1], block)).cloned();
+            let content = known.unwrap_or_else(|| content(words[1], block));
             for (place, byte) in content.into_iter().enumerate() {
-                page.write(index as usize * BLOCK + place, byte);
+                page.write(index * BLOCK + place, byte);
             }
+        }
+        0
+    }
+
+    fn write_blocks(&self, words: &[u32], page: &Ram) -> u32 {
+        let Some(row) = self.row(words) else {
+            return 0x280;
+        };
+        for (index, block) in row.enumerate() {
+            let places = (0..BLOCK).map(|place| page.read(index * BLOCK + place));
+            let mut written = self.written.borrow_mut();
+            written.insert((words[1], block), places.collect());
         }
         0
     }

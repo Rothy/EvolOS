@@ -3,17 +3,18 @@
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use evolos_actions::{Layout, RemoteComputer};
 use evolos_protocol::{
-    Address, Addressing, Cloud, MAX_CHOSEN, RemoteModel, Server, SettingsRequest,
+    Address, Addressing, Cloud, MAX_CHOSEN, RemoteModel, Server, SettingsRequest, UpdateMode,
 };
 use evolos_zones::{Zone, find};
 
-use crate::{Consent, Effect, Part};
+use crate::{Consent, Effect, Part, updates::MODES};
 
 const KEYBOARD: &str = "keyboard";
 const ADDRESS: &str = "address";
 const ZONE: &str = "zone";
 const SETUP: &str = "setup";
 const FINISHED: &str = "finished";
+const UPDATES: &str = "updates";
 /// With the place in the list behind it, beginning with 1.
 const MODEL: &str = "model.";
 const CLOUDS: [(Cloud, &str); 2] = [(Cloud::Mistral, "mistral"), (Cloud::Foundry, "foundry")];
@@ -27,6 +28,7 @@ pub enum Setting {
     /// Setup was finished once.
     Finished,
     Share(Part, Consent),
+    Updates(UpdateMode),
 }
 
 /// Remembers what was set since the start. That counts more than what was
@@ -69,6 +71,11 @@ impl Settings {
 
     pub fn share(&mut self, part: Part, consent: Consent) -> Vec<Effect> {
         self.set(part.setting().into(), consent.value().into())
+    }
+
+    pub fn updates(&mut self, mode: UpdateMode) -> Vec<Effect> {
+        let word = MODES.iter().find(|one| one.0 == mode);
+        self.set(UPDATES.into(), word.map_or("", |one| one.2).into())
     }
 
     /// The best one first.
@@ -121,6 +128,10 @@ impl Settings {
                 .filter(Addressing::is_usable)
                 .map(Setting::Address),
             ZONE => find(value).map(Setting::Zone),
+            UPDATES => {
+                let mode = MODES.iter().find(|one| one.2 == value)?;
+                Some(Setting::Updates(mode.0))
+            }
             SETUP => (value == FINISHED).then_some(Setting::Finished),
             _ if name.starts_with(MODEL) => model(value).map(Setting::Model),
             _ => {
@@ -230,6 +241,10 @@ mod tests {
                 expected.push(Setting::Share(part, consent));
             }
         }
+        for (mode, ..) in MODES {
+            saved.extend(lines(settings.updates(mode)));
+            expected.push(Setting::Updates(mode));
+        }
         saved.extend(lines(settings.finished()));
         expected.push(Setting::Finished);
         assert_eq!(saved.len(), expected.len() + 1, "one place is empty");
@@ -272,6 +287,8 @@ mod tests {
             ("zone", "Berlin"),
             ("zone", ""),
             ("setup", "started"),
+            ("updates", "Automatic"),
+            ("updates", ""),
             ("share.view", "sometimes"),
             ("share.view", ""),
             ("share.", "always"),

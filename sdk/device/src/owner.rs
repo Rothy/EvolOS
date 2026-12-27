@@ -54,6 +54,13 @@ impl Rights {
         develop: true,
     };
 
+    /// Whether somebody with these rights has all of the others too.
+    pub fn include(self, others: Self) -> bool {
+        let all = [Right::Observe, Right::Control, Right::Develop];
+        all.into_iter()
+            .all(|right| self.has(right) || !others.has(right))
+    }
+
     pub fn has(self, right: Right) -> bool {
         match right {
             Right::Observe => self.observe,

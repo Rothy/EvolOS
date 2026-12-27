@@ -5,25 +5,30 @@ import os
 import socket
 import struct
 import threading
+import time
 
 import fake_time
 from fake_device import ADDRESS as DEVICE
+from fake_device import ADDRESS_6 as DEVICE_6
 from fake_device import FakeDevice
 from fake_github import FakeGitHub
 from fake_models import ADDRESS as SERVER
 from fake_models import ModelServer
-from frames import ACK, RST, SYN, TCP, UDP, ipv4, packed, tcp, udp
+from frames import ACK, ICMP_6, RST, SYN, TCP, UDP, ipv4, ipv6, packed, tcp, udp
 
 ROUTER = "192.168.76.1"
 ASSIGNED = "192.168.76.15"
 NETMASK = "255.255.255.0"
 ANSWER = "203.0.113.5"  # Reserved for documentation.
 
-ARP, IPV4 = 0x0806, 0x0800
+ARP, IPV4, IPV6 = 0x0806, 0x0800, 0x86DD
+ASKS_NEIGHBOR, IS_NEIGHBOR = 135, 136
 DNS_PORT, DHCP_SERVER, DHCP_CLIENT = 53, 67, 68
 DISCOVER, OFFER, REQUEST, CONFIRM = 1, 2, 3, 5
 MAC = b"\x52\x55\x00\x00\x00\x01"
 BROADCAST = b"\xff" * 6
+# How often it looks for packets that got lost.
+LOOK_AGAIN = 0.2
 
 
 class FakeNetwork:
@@ -36,6 +41,8 @@ class FakeNetwork:
         clock: str | None = None,
         has_random: bool = True,
         more: tuple[str, ...] = (),
+        internet: type[FakeGitHub] = FakeGitHub,
+        neighbor: "FakeNetwork | None" = None,
     ):
         self.card = card
         self.assigns = assigns
@@ -49,14 +56,28 @@ class FakeNetwork:
         self.has_random = has_random
         # Devices that have nothing to do with the network.
         self.more = more
-        self.github = FakeGitHub(ANSWER)
+        # The guest there is in the same network and has other addresses.
+        self.neighbor = neighbor
+        self.assigned = ASSIGNED
+        self.guest_mac = "52:54:00:12:34:56"
+        if neighbor:
+            neighbor.neighbor = self
+            neighbor.assigned = "192.168.76.16"
+            neighbor.guest_mac = "52:54:00:12:34:57"
+        # What the guest sent to its neighbor.
+        self.passed: list[bytes] = []
+        self.github = internet(ANSWER)
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
         self.senders: set[str] = set()
         self.targets: set[tuple[str, int]] = set()
         self.guest = b""
+        # The device answers only after it asked everybody where the guest is.
+        self.guest_is_known = False
+        self.held = b""
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.socket.bind(("127.0.0.1", 0))
+        self.socket.settimeout(LOOK_AGAIN)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -69,7 +90,7 @@ class FakeNetwork:
         remote = "remote." + address.format("remote", own)
         return (
             "-netdev", f"dgram,id=net,{local},{remote}",
-            "-device", f"{self.card},netdev=net",
+            "-device", f"{self.card},netdev=net,mac={self.guest_mac}",
             *(self.device.usb if self.device else ()),
             *(("-rtc", f"base={self.clock}") if self.clock else ()),
             *self.more,
@@ -78,6 +99,9 @@ class FakeNetwork:
 
     def stop(self) -> None:
         self.socket.close()
+        for server in (self.github, *self.others.values()):
+            if server.sent_again:
+                print(f"{server.address}: {server.sent_again} of {server.sent} packets sent again")
         if self.device:
             self.device.stop()
 
@@ -98,16 +122,37 @@ class FakeNetwork:
             for size in (20, 21, 28, 60):
                 self._send(header + struct.pack("!H", IPV4) + packet[:size])
 
+    def _send_again(self) -> None:
+        servers = [(other.mac, other) for other in self.others.values() if other.is_on]
+        if self.has_internet:
+            servers.append((MAC, self.github))
+        for mac, server in servers:
+            for packet in server.late():
+                self._send(self.guest + mac + struct.pack("!H", IPV4) + packet)
+
     def _serve(self) -> None:
+        looked = time.monotonic()
         while True:
             try:
+                if time.monotonic() - looked > LOOK_AGAIN:
+                    looked = time.monotonic()
+                    self._send_again()
                 frame = self.socket.recv(65536)
+            except TimeoutError:
+                continue
             except ConnectionResetError:
                 continue  # Windows reports this while QEMU does not listen yet.
             except OSError:
                 return
             self.guest = frame[6:12]
+            if self.neighbor and frame[:6] != MAC:
+                self.passed.append(frame)
+                self.neighbor._send(frame)
             kind = int.from_bytes(frame[12:14])
+            if kind == IPV6:
+                if self.device and self.device.is_on:
+                    self._ipv6(frame[14:])
+                continue
             head = struct.pack("!H", kind)
             other = next((one for one in self.others.values() if one.mac == frame[:6]), None)
             if other and kind == IPV4:
@@ -127,6 +172,33 @@ class FakeNetwork:
         asker = packet[8:18]
         return [packet[:6] + b"\x00\x02" + macs[wanted] + wanted + asker]
 
+    def _ipv6(self, packet: bytes) -> None:
+        """Only the device has it."""
+        own, mac = ipaddress.IPv6Address(DEVICE_6).packed, self.device.mac
+        size, protocol = struct.unpack("!HB", packet[4:7])
+        guest, target, content = packet[8:24], packet[24:40], packet[40 : 40 + size]
+
+        def send(to: bytes, mac_of_to: bytes, protocol: int, payload: bytes) -> None:
+            head = mac_of_to + mac + struct.pack("!H", IPV6)
+            self._send(head + ipv6(protocol, own, to, payload))
+
+        if protocol == ICMP_6 and content[0] == ASKS_NEIGHBOR and content[8:24] == own:
+            answer = struct.pack("!BBHI", IS_NEIGHBOR, 0, 0, 0x60000000) + own + b"\x02\x01" + mac
+            send(guest, self.guest, ICMP_6, answer)
+        elif protocol == ICMP_6 and content[0] == IS_NEIGHBOR and self.held:
+            held, self.held, self.guest_is_known = self.held, b"", True
+            self._ipv6(held)
+        elif protocol == TCP and target == own and not self.guest_is_known:
+            self.held = packet
+            group = ipaddress.IPv6Address("ff02::1:ff00:0").packed[:13] + guest[13:]
+            question = struct.pack("!BBHI", ASKS_NEIGHBOR, 0, 0, 0) + guest + b"\x01\x01" + mac
+            send(group, b"\x33\x33" + group[12:], ICMP_6, question)
+        elif protocol == TCP and target == own:
+            self.targets.add((DEVICE_6, int.from_bytes(content[2:4])))
+            # The server only knows IPv4. The rest of the message is the same.
+            for answer in self.device.receive(ipv4(TCP, bytes(4), packed(DEVICE), content)):
+                send(guest, self.guest, TCP, answer[20:])
+
     def _note(self, packet: bytes) -> tuple[int, int]:
         ports = struct.unpack("!HH", packet[20:24])
         self.senders.add(str(ipaddress.IPv4Address(packet[12:16])))
@@ -144,8 +216,8 @@ class FakeNetwork:
             answer = udp(DNS_PORT, ports[0], self._dns(content[8:]))
             return [ipv4(UDP, target, source, answer)]
         if packet[9] == UDP and ports[1] == fake_time.PORT and self.has_internet:
-            time = fake_time.answer(str(ipaddress.IPv4Address(target)), content[8:])
-            return [ipv4(UDP, target, source, udp(*ports[::-1], time))] if time else []
+            now = fake_time.answer(str(ipaddress.IPv4Address(target)), content[8:])
+            return [ipv4(UDP, target, source, udp(*ports[::-1], now))] if now else []
         if packet[9] == TCP and target == packed(ROUTER) and content[13] == SYN:
             numbers = (0, int.from_bytes(content[4:8]) + 1)
             refusal = tcp(target, source, ports[::-1], numbers, RST | ACK)
@@ -158,7 +230,7 @@ class FakeNetwork:
         options = question[240:]
         kind = options[options.index(b"\x35\x01") + 2]
         reply = {DISCOVER: OFFER, REQUEST: CONFIRM}[kind]
-        head = b"\x02" + question[1:16] + packed(ASSIGNED) + packed(ROUTER) + question[24:240]
+        head = b"\x02" + question[1:16] + packed(self.assigned) + packed(ROUTER) + question[24:240]
         values = [
             (53, bytes([reply])),
             (54, packed(ROUTER)),

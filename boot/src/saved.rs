@@ -1,5 +1,5 @@
 //! Creates the files in which EvolOS saves, because only the firmware can do
-//! that without a risk for the other files on the stick. Later they are only
+//! that without a risk for the other files beside them. Later they are only
 //! overwritten.
 
 use alloc::{format, string::String, vec, vec::Vec};
@@ -9,11 +9,11 @@ use evolos_saved::{
     chosen, fill_report, model_name, unfinished_report,
 };
 use uefi::{
-    CStr16, CString16,
+    CString16,
     boot::{self, OpenProtocolAttributes, OpenProtocolParams},
     prelude::*,
     proto::{
-        device_path::{DevicePath, DevicePathNodeEnum},
+        device_path::{DevicePath, DevicePathNodeEnum, media::PartitionSignature},
         loaded_image::LoadedImage,
         media::file::{Directory, File, FileAttribute, FileInfo, FileMode, RegularFile},
         rng::Rng,
@@ -24,23 +24,23 @@ use uefi::{
 use crate::console::println;
 
 /// Returns the line about them for the boot information. Without the settings
-/// the stick cannot be recognized, but the lines about this PC still help.
+/// the disk cannot be recognized, but the lines about this PC still help.
 pub fn prepare(about: &str) -> Result<String, &'static str> {
-    let mut folder =
-        crate::open_folder(FileMode::ReadWrite).ok_or("the stick is write-protected")?;
+    let mut folder = crate::open_folder(FileMode::ReadWrite)
+        .ok_or("where it started from is write-protected")?;
     let mode = FileMode::CreateReadWrite;
     let mut folder = folder
         .open(cstr16!("SAVED"), mode, FileAttribute::DIRECTORY)
         .ok()
         .and_then(|folder| folder.into_directory())
-        .ok_or("the stick takes no new folder")?;
+        .ok_or("there is no room for a new folder")?;
     // Otherwise it could be the one of another PC.
     if write_report(&mut folder, about).is_none() {
         println!("the hardware report cannot be saved");
     }
     let id = match newest(&mut folder, SETTINGS) {
         Some(record) => record.id,
-        None => create(&mut folder, SETTINGS, random()).ok_or("the stick takes no new file")?,
+        None => create(&mut folder, SETTINGS, random()).ok_or("there is no room for a new file")?,
     };
     // It stays as it is, because it can hold views of the user.
     if size(&mut folder, VIEWS) != Some(VIEWS_BYTES as u64)
@@ -54,8 +54,10 @@ pub fn prepare(about: &str) -> Result<String, &'static str> {
         println!("paired devices cannot be saved");
     }
     let id = u128::from_be_bytes(id);
-    let start = partition_start().unwrap_or(0);
-    Ok(format!("saved {id:032x} {start}\n"))
+    let (start, inside) = partition().unwrap_or_default();
+    let inside = inside.map(|id| format!(" {:032x}", u128::from_be_bytes(id)));
+    let inside = inside.unwrap_or_default();
+    Ok(format!("saved {id:032x} {start}{inside}\n"))
 }
 
 /// The model the user chose, and its file if it is complete.
@@ -66,29 +68,29 @@ pub fn chosen_model() -> Option<(String, Option<(ModelFile, RegularFile)>)> {
         .into_directory()?;
     let (id, model) = chosen(&newest(&mut folder, SETTINGS)?.content)?;
     let model = model.and_then(|model| {
-        let name = CString16::try_from(&*model_name(model.slot)).ok()?;
-        let mut file = open(&mut folder, &name, FileMode::Read)?;
+        let mut file = open(&mut folder, &model_name(model.slot), FileMode::Read)?;
         let bytes = file.get_boxed_info::<FileInfo>().ok()?.file_size();
         (bytes == u64::from(model.bytes)).then_some((model, file))
     });
     Some((id, model))
 }
 
-const REPORT: &CStr16 = cstr16!("HARDWARE.TXT");
-const VIEWS: &CStr16 = cstr16!("VIEWS.DAT");
+const REPORT: &str = "HARDWARE.TXT";
+const VIEWS: &str = "VIEWS.DAT";
 
-fn open(folder: &mut Directory, name: &CStr16, mode: FileMode) -> Option<RegularFile> {
-    let file = folder.open(name, mode, FileAttribute::empty()).ok()?;
+pub fn open(folder: &mut Directory, name: &str, mode: FileMode) -> Option<RegularFile> {
+    let name = CString16::try_from(name).ok()?;
+    let file = folder.open(&name, mode, FileAttribute::empty()).ok()?;
     file.into_regular_file()
 }
 
-fn size(folder: &mut Directory, name: &CStr16) -> Option<u64> {
+pub fn size(folder: &mut Directory, name: &str) -> Option<u64> {
     let mut file = open(folder, name, FileMode::Read)?;
     Some(file.get_boxed_info::<FileInfo>().ok()?.file_size())
 }
 
 /// `None` if there is no file with so many bytes.
-fn read(folder: &mut Directory, name: &CStr16, bytes: usize) -> Option<Vec<u8>> {
+pub fn read(folder: &mut Directory, name: &str, bytes: usize) -> Option<Vec<u8>> {
     if size(folder, name)? != bytes as u64 {
         return None;
     }
@@ -105,7 +107,7 @@ fn read(folder: &mut Directory, name: &CStr16, bytes: usize) -> Option<Vec<u8>> 
 }
 
 /// Replaces a file that cannot be used.
-fn write(folder: &mut Directory, name: &CStr16, data: &[u8]) -> Option<()> {
+fn write(folder: &mut Directory, name: &str, data: &[u8]) -> Option<()> {
     if let Some(broken) = open(folder, name, FileMode::ReadWrite) {
         broken.delete().ok()?;
     }
@@ -126,20 +128,16 @@ fn write_report(folder: &mut Directory, about: &str) -> Option<()> {
 
 /// `None` if there is no file that can be used.
 fn newest(folder: &mut Directory, layout: Layout) -> Option<Record> {
-    let name = CString16::try_from(layout.name).ok()?;
-    let data = read(folder, &name, layout.bytes())?;
+    let data = read(folder, layout.name, layout.bytes())?;
     let halves = data.chunks(layout.half);
     let records = halves.filter_map(|half| Record::read(half, layout.most));
     records.max_by_key(|record| record.counter)
 }
 
-/// Whether the file belongs to this stick. Looks only at its size and the start
+/// Whether the file belongs to this disk. Looks only at its size and the start
 /// of both halves, because reading everything would slow down each start.
 fn is_complete(folder: &mut Directory, layout: Layout, id: &Id) -> bool {
-    let Ok(name) = CString16::try_from(layout.name) else {
-        return false;
-    };
-    let Some(mut file) = open(folder, &name, FileMode::Read) else {
+    let Some(mut file) = open(folder, layout.name, FileMode::Read) else {
         return false;
     };
     let size = file.get_boxed_info::<FileInfo>();
@@ -163,12 +161,11 @@ fn create(folder: &mut Directory, layout: Layout, id: Id) -> Option<Id> {
     };
     let mut data = record.write(layout.most)?;
     data.resize(layout.bytes(), 0);
-    let name = CString16::try_from(layout.name).ok()?;
-    write(folder, &name, &data)?;
+    write(folder, layout.name, &data)?;
     Some(newest(folder, layout)?.id)
 }
 
-/// The clock alone is enough to tell a few sticks apart.
+/// The clock alone is enough to tell a few disks apart.
 fn random() -> Id {
     let mut id = [0; 16];
     if let Ok(handle) = boot::get_handle_for_protocol::<Rng>()
@@ -189,8 +186,9 @@ fn random() -> Id {
     (u128::from_le_bytes(id) ^ mixed).to_le_bytes()
 }
 
-/// First block of the partition this program comes from.
-fn partition_start() -> Option<u64> {
+/// First block of the partition this program comes from, and its random number
+/// if it is on an NVMe disk. Nothing else inside the PC is opened later.
+fn partition() -> Option<(u64, Option<[u8; 16]>)> {
     let image = boot::open_protocol_exclusive::<LoadedImage>(boot::image_handle()).ok()?;
     let device = OpenProtocolParams {
         handle: image.device()?,
@@ -201,8 +199,19 @@ fn partition_start() -> Option<u64> {
     let path = unsafe {
         boot::open_protocol::<DevicePath>(device, OpenProtocolAttributes::GetProtocol).ok()?
     };
+    let mut is_nvme = false;
     path.node_iter().find_map(|node| match node.as_enum() {
-        Ok(DevicePathNodeEnum::MediaHardDrive(drive)) => Some(drive.partition_start()),
+        Ok(DevicePathNodeEnum::MessagingNvmeNamespace(_)) => {
+            is_nvme = true;
+            None
+        }
+        Ok(DevicePathNodeEnum::MediaHardDrive(drive)) => {
+            let id = match drive.partition_signature() {
+                PartitionSignature::Guid(id) if is_nvme => Some(id.to_bytes()),
+                _ => None,
+            };
+            Some((drive.partition_start(), id))
+        }
         _ => None,
     })
 }

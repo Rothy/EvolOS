@@ -18,9 +18,8 @@ use evolos_protocol::{
 
 use crate::{
     Action, Consent, Field, Known, OwnModel, Part, Section, Setup,
-    disks::{self, Verdict},
     hardware::{self, MISSING, THIS_PC},
-    keys, library, memory,
+    install, keys, library, memory,
     models::{self, Standing},
     network::{self, Mood},
     size,
@@ -35,7 +34,7 @@ fn outlined(action: Option<Action>, label: &str) -> Button<'_, Action> {
 }
 
 const USE: &str = "Use this model";
-const REMOVE: &str = "Remove from the stick";
+const REMOVE: &str = "Remove this model";
 
 /// How an entry with a key has to look.
 const ENTRY: [(&str, &str); 3] = [
@@ -71,6 +70,7 @@ impl Setup {
             Section::Hardware => self.draw_hardware(scene, &mut flow),
             Section::Sharing => self.draw_sharing(scene, &mut flow),
             Section::Place => self.draw_place(scene, &mut flow),
+            Section::Updates => self.draw_updates(scene, &mut flow),
             Section::Power => draw_power(scene, &mut flow),
         }
         flow.height()
@@ -188,10 +188,6 @@ impl Setup {
                     share it under the license of EvolOS, GPL 3 or later.";
         flow.near(|at| scene.note(at, text));
         for part in Part::ALL {
-            if part == Part::Driver {
-                let text = "EvolOS does not build drivers yet. This counts as soon as it does.";
-                flow.add(|at| scene.note(at, text));
-            }
             let choices = Consent::ALL
                 .map(|consent| Choice::new(consent.name(), Some(Action::Share(part, consent))));
             let chosen = self.consents.of(part);
@@ -306,7 +302,7 @@ impl Setup {
             ModelState::Offered => None,
             ModelState::Loading { .. } => Some((Tone::Info, "Loading")),
             ModelState::Checking => Some((Tone::Info, "Checking")),
-            ModelState::OnStick => Some((Tone::Plain, "On the stick")),
+            ModelState::OnStick => Some((Tone::Plain, "Loaded")),
             ModelState::Next => Some((Tone::Info, "Starting")),
             ModelState::Running => Some((Tone::Success, "Running")),
             ModelState::Failed(_) => Some((Tone::Danger, "Failed")),
@@ -401,7 +397,7 @@ impl Setup {
             let room = self.library.room().map_or(String::new(), size);
             let needs = size(offer.bytes);
             return Some(format!(
-                "It needs {needs} on the stick, but only {room} are free."
+                "It needs {needs} of room, but only {room} are free."
             ));
         }
         let text = "Connect this PC to the internet to load it.";
@@ -460,12 +456,11 @@ impl Setup {
         }
         match self.keys.state {
             KeysState::Unknown => {
-                flow.add(|at| scene.note(at, "Looking for your keys on the stick."));
+                flow.add(|at| scene.note(at, "Looking for your keys."));
             }
             KeysState::NoFile => {
                 let text = "Make a database named keys.kdbx with KeePassXC on another PC and \
-                            save it on the stick, in the folder EVOLOS. Add an entry for each \
-                            provider:";
+                            save it in the folder EVOLOS. Add an entry for each provider:";
                 flow.add(|at| scene.body(at, text));
                 flow.add(|at| scene.facts(at, &ENTRY));
             }
@@ -619,9 +614,9 @@ impl Setup {
         };
         flow.add(|at| scene.body(at, text));
         let text = if self.is_hardware_saved {
-            format!("The stick has this list too, in {}.", hardware::FILE)
+            format!("This list is saved in {}.", hardware::FILE)
         } else {
-            "This list is not on the stick yet.".into()
+            "This list is not saved yet.".into()
         };
         flow.near(|at| scene.note(at, &text));
         for (heading, lines) in hardware::sections(report) {
@@ -645,63 +640,26 @@ impl Setup {
         }
     }
 
-    fn draw_place(&self, scene: &mut Scene, flow: &mut Flow) {
-        let text = "EvolOS runs from the stick and changes nothing on the disks of this PC. It \
-                    cannot be installed on a disk yet.";
-        flow.add(|at| scene.body(at, text));
-        if self.disks.is_empty() {
-            flow.add(|at| scene.note(at, "No disk was found so far."));
-            return;
-        }
-        flow.apart(|at| scene.heading(at, 3, "Disks of this PC"));
-        let text = "Later, only an empty disk is suitable, so that nothing gets lost.";
-        flow.near(|at| scene.note(at, text));
-        let rows: Vec<(String, String)> = self
-            .disks
-            .iter()
-            .map(|disk| {
-                let bytes = if disk.bytes == 0 {
-                    String::new()
-                } else {
-                    size(disk.bytes)
-                };
-                (bytes, disks::reason(disk))
-            })
-            .collect();
-        let entries: Vec<Entry<Action>> = self
-            .disks
-            .iter()
-            .zip(&rows)
-            .map(|(disk, (bytes, reason))| Entry {
-                title: &disk.name,
-                detail: reason,
-                trailing: bytes,
-                badge: match disks::verdict(disk) {
-                    Verdict::Start => Some((Tone::Info, "In use")),
-                    Verdict::Suitable => Some((Tone::Success, "Suitable")),
-                    _ => Some((Tone::Plain, "Not suitable")),
-                },
-                ..Entry::default()
-            })
-            .collect();
-        flow.near(|at| scene.list(at, &entries));
-    }
-
     /// Lies above everything else.
     pub(crate) fn draw_question(&mut self, scene: &mut Scene) {
-        let (title, text, button) = match &self.question {
+        let (title, text, button, look) = match &self.question {
             None => return,
             Some(Question::Load(id)) => {
                 let Some(offer) = self.library.get(id) else {
                     return;
                 };
                 let text = format!(
-                    "{} are loaded from {} and stay on the stick. You can go on working and \
-                     stop at any time.",
+                    "{} are loaded from {} and stay after a restart. You can go on working \
+                     and stop at any time.",
                     size(offer.bytes),
                     offer.source
                 );
-                (format!("Load {}?", offer.name), text, load(offer))
+                (
+                    format!("Load {}?", offer.name),
+                    text,
+                    load(offer),
+                    Look::Strong,
+                )
             }
             Some(Question::UseModel(index)) => {
                 let Some(model) = self.models.get(*index) else {
@@ -719,14 +677,19 @@ impl Setup {
                         )
                     }
                 };
-                (format!("Use {}?", model.name), text, "Use it".into())
+                let title = format!("Use {}?", model.name);
+                (title, text, "Use it".into(), Look::Strong)
+            }
+            Some(Question::Install(disk)) => {
+                let (title, text) = self.install_question(disk);
+                (title, text, install::AGREE.into(), Look::Danger)
             }
         };
         let mut scroll = take(&mut self.dialog);
         scene.dialog(&title, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
             flow.add(|at| scene.body(at, &text));
-            let agree = Button::new(Some(Action::Agree), &button, Look::Strong);
+            let agree = Button::new(Some(Action::Agree), &button, look);
             let buttons = [agree, outlined(Some(Action::Cancel), "Cancel")];
             flow.add(|at| scene.buttons(at, &buttons));
             flow.height()

@@ -9,24 +9,31 @@ mod check;
 mod connections;
 mod frames;
 mod internet;
+mod mdns;
 #[cfg(test)]
 mod router;
 mod search;
+mod sites;
 mod sockets;
 mod times;
+mod units;
+#[cfg(test)]
+mod units_tests;
 
 pub use connections::Allowed;
 pub use internet::is_known;
+pub use sites::Sites;
 
 use alloc::{string::String, vec, vec::Vec};
 use check::Check;
-use connections::{Connections, place_of_device};
+use connections::{Connections, is_place, is_place_of_device};
 use core::{
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4},
     time::Duration,
 };
 use evolos_protocol::{
-    Address, Addressing, ConnectionEvent, NetworkCard, NetworkStage, NetworkState, TimeServerEvent,
+    Address, Addressing, Announcement, ConnectionEvent, NetworkCard, NetworkStage, NetworkState,
+    TimeServerEvent, UNIT_PORT, UnitConnectionEvent,
 };
 use frames::Frames;
 use internet::Internet;
@@ -35,10 +42,11 @@ use smoltcp::{
     iface::{Config, Interface, SocketHandle},
     socket::{dhcpv4, dns},
     time::Instant,
-    wire::{EthernetAddress, IpCidr, Ipv4Cidr},
+    wire::{EthernetAddress, IpCidr, Ipv4Cidr, Ipv6Cidr},
 };
 use sockets::Sockets;
 use times::Times;
+use units::{Places, Units};
 
 /// How long the network may take to assign an address before the user should
 /// look into it.
@@ -59,11 +67,21 @@ pub enum Side {
     Home,
     /// Devices with EvolOS, also at home.
     Devices,
+    /// Other managers of the unit, also at home.
+    Units,
     Internet,
+    /// Servers of web pages.
+    Sites,
 }
 
 impl Side {
-    pub const ALL: [Side; 3] = [Side::Home, Side::Devices, Side::Internet];
+    pub const ALL: [Side; 5] = [
+        Side::Home,
+        Side::Devices,
+        Side::Units,
+        Side::Internet,
+        Side::Sites,
+    ];
 }
 
 pub struct Network {
@@ -74,7 +92,9 @@ pub struct Network {
     check: Check,
     home: Connections,
     devices: Connections,
+    units: Units,
     internet: Internet,
+    sites: Internet,
     times: Times,
     search: Option<Search>,
     hardware_address: [u8; 6],
@@ -112,6 +132,13 @@ impl Lease {
             names: names.filter(|_| usable(None, names)),
         })
     }
+}
+
+/// The address of IPv6 that is valid only inside the own network. It is made
+/// from the number of the card, see RFC 4291, 2.5.1 and 2.5.6. It needs no router.
+fn link_local([a, b, c, d, e, f]: [u8; 6]) -> Ipv6Addr {
+    let host = [a ^ 2, b, c, 0xFF, 0xFE, d, e, f];
+    Ipv6Addr::from_bits(0xFE80 << 112 | u128::from(u64::from_be_bytes(host)))
 }
 
 pub(crate) fn instant(now: Duration) -> Instant {
@@ -189,7 +216,9 @@ impl Network {
             check,
             home: Connections::new(RECEIVE, CONNECT_LIMIT),
             devices: Connections::new(RECEIVE, CONNECT_LIMIT),
+            units: Units::new(),
             internet: Internet::new(names),
+            sites: Internet::new(names),
             times: Times::new(names),
             search: None,
             hardware_address,
@@ -206,6 +235,9 @@ impl Network {
     pub fn set_cable(&mut self, cable: bool, now: Duration) {
         if cable != self.cable {
             self.cable = cable;
+            self.devices.close_all(&mut self.sockets);
+            self.units.connections.close_all(&mut self.sockets);
+            self.units.stop_search();
             self.restart(now);
         }
     }
@@ -245,16 +277,23 @@ impl Network {
     }
 
     fn apply(&mut self, lease: Option<Lease>, now: Duration) {
-        for side in Side::ALL {
-            self.disconnect(side);
-        }
+        self.disconnect(Side::Home);
+        self.disconnect(Side::Internet);
+        self.disconnect(Side::Sites);
+        self.devices.close_ipv4(&mut self.sockets);
+        self.units.connections.close_ipv4(&mut self.sockets);
+        self.units.moved(now);
         self.forget_time();
         self.lease = lease;
+        let own = Ipv6Cidr::new(link_local(self.hardware_address), 64);
         self.interface.update_ip_addrs(|addresses| {
             addresses.clear();
+            addresses
+                .push(IpCidr::Ipv6(own))
+                .expect("two addresses fit");
             if let Some(Lease { address, .. }) = lease {
                 let cidr = IpCidr::Ipv4(Ipv4Cidr::new(address.ip, address.prefix));
-                addresses.push(cidr).expect("one address fits");
+                addresses.push(cidr).expect("two addresses fit");
             }
         });
         let routes = self.interface.routes_mut();
@@ -297,45 +336,96 @@ impl Network {
             return self.home.refuse(id);
         }
         self.home
+            .open(id, to.into(), &mut self.interface, &mut self.sockets, now);
+    }
+
+    /// Opens a connection to a device with EvolOS. With IPv6, it needs nobody
+    /// who assigns addresses.
+    pub fn open_device(&mut self, id: u32, to: SocketAddr, now: Duration) {
+        if !self.cable || to.is_ipv4() && self.lease.is_none() {
+            return self.devices.tell(ConnectionEvent::Offline { id });
+        }
+        if !is_place_of_device(to) {
+            return self.devices.refuse(id);
+        }
+        self.devices
             .open(id, to, &mut self.interface, &mut self.sockets, now);
     }
 
-    /// Opens a connection to a device with EvolOS.
-    pub fn open_device(&mut self, id: u32, to: SocketAddr, now: Duration) {
-        if self.lease.is_none() {
-            return self.devices.tell(ConnectionEvent::Offline { id });
+    fn places(&self) -> Places {
+        Places {
+            six: link_local(self.hardware_address),
+            four: self.lease.map(|lease| lease.address.ip),
         }
-        let Some(to) = place_of_device(to) else {
-            return self.devices.refuse(id);
-        };
-        self.devices
-            .open(id, to, &mut self.interface, &mut self.sockets, now);
+    }
+
+    /// Tells the home network about this unit and lets others connect to it,
+    /// until there is none any more.
+    pub fn announce(&mut self, unit: Option<Announcement>, now: Duration) {
+        let places = self.places();
+        self.units.announce(unit, places, &mut self.sockets, now);
+    }
+
+    /// Looks for units.
+    pub fn find_units(&mut self, now: Duration) {
+        self.units.find(now);
+        if !self.cable {
+            self.units.stop_search();
+        }
+    }
+
+    /// Opens a connection to another manager.
+    pub fn open_unit(&mut self, id: u32, to: SocketAddr, now: Duration) {
+        let connections = &mut self.units.connections;
+        if !self.cable || to.is_ipv4() && self.lease.is_none() {
+            return connections.tell(ConnectionEvent::Offline { id });
+        }
+        if !is_place(to, UNIT_PORT) {
+            return connections.refuse(id);
+        }
+        connections.open(id, to, &mut self.interface, &mut self.sockets, now);
+    }
+
+    pub fn take_unit_events(&mut self, most: usize) -> Vec<UnitConnectionEvent> {
+        self.units.take_events(&mut self.sockets, most)
     }
 
     /// Opens an encrypted connection to a server in the internet, if EvolOS
     /// knows it.
     pub fn open_internet(&mut self, id: u32, server: &str, now: Duration) {
-        let Some(lease) = self.lease else {
-            let offline = ConnectionEvent::Offline { id };
-            return self.internet.connections.tell(offline);
-        };
-        let Some(names) = lease.names else {
-            return self.internet.connections.refuse(id);
-        };
+        self.open_name(Side::Internet, id, server, is_known(server), now);
+    }
+
+    /// The same for a server of a web page, if a person agreed to it.
+    pub fn open_site(&mut self, id: u32, server: &str, sites: &Sites, now: Duration) {
+        self.open_name(Side::Sites, id, server, sites.contains(server), now);
+    }
+
+    fn open_name(&mut self, side: Side, id: u32, server: &str, is_allowed: bool, now: Duration) {
         let Network {
             internet,
+            sites,
             interface,
             sockets,
             ..
         } = self;
-        internet.open(id, server, names, interface, sockets, now);
+        let way = if side == Side::Sites { sites } else { internet };
+        let Some(lease) = self.lease else {
+            return way.connections.tell(ConnectionEvent::Offline { id });
+        };
+        match lease.names.filter(|_| is_allowed) {
+            Some(names) => way.open(id, server, names, interface, sockets, now),
+            None => way.connections.refuse(id),
+        }
     }
 
     pub fn send(&mut self, side: Side, id: u32, data: Vec<u8>) {
         let connections = match side {
             Side::Home => &mut self.home,
             Side::Devices => &mut self.devices,
+            Side::Units => &mut self.units.connections,
             Side::Internet => &mut self.internet.connections,
+            Side::Sites => &mut self.sites.connections,
         };
         connections.send(id, data, &mut self.sockets);
     }
@@ -344,7 +434,9 @@ impl Network {
         match side {
             Side::Home => self.home.close(id, &mut self.sockets),
             Side::Devices => self.devices.close(id, &mut self.sockets),
+            Side::Units => self.units.connections.close(id, &mut self.sockets),
             Side::Internet => self.internet.close(id, &mut self.sockets),
+            Side::Sites => self.sites.close(id, &mut self.sockets),
         }
     }
 
@@ -356,16 +448,25 @@ impl Network {
                 self.home.close_all(&mut self.sockets);
             }
             Side::Devices => self.devices.close_all(&mut self.sockets),
+            Side::Units => {
+                self.announce(None, Duration::ZERO);
+                self.units.stop_search();
+                self.units.connections.close_all(&mut self.sockets);
+            }
             Side::Internet => self.internet.close_all(&mut self.sockets),
+            Side::Sites => self.sites.close_all(&mut self.sockets),
         }
     }
 
-    /// What happened to the connections, at most this many messages.
+    /// What happened to the connections, at most this many messages. For
+    /// [`Side::Units`], there is [`Network::take_unit_events`].
     pub fn take_events(&mut self, side: Side, most: usize) -> Vec<ConnectionEvent> {
         let connections = match side {
             Side::Home => &mut self.home,
             Side::Devices => &mut self.devices,
+            Side::Units => return Vec::new(),
             Side::Internet => &mut self.internet.connections,
+            Side::Sites => &mut self.sites.connections,
         };
         connections.take_events(&mut self.sockets, most)
     }
@@ -418,15 +519,25 @@ impl Network {
         if self.addressing == Addressing::Automatic {
             self.read_lease(now);
         }
-        let Some(lease) = self.lease else {
-            return;
-        };
+        self.devices.poll(&mut self.sockets, now);
+        let places = self.places();
+        self.units
+            .poll(places, &mut self.interface, &mut self.sockets, now);
+        if let Some(lease) = self.lease {
+            self.use_lease(&lease, now);
+        }
+        // Sends what was just asked for.
+        self.exchange(now);
+    }
+
+    /// Everything that needs an address of IPv4.
+    fn use_lease(&mut self, lease: &Lease, now: Duration) {
         if self.next_check.is_some_and(|time| time <= now) {
             self.next_check = None;
             self.check.start(now);
         }
         let result = self.check.poll(
-            &lease,
+            lease,
             &mut self.interface,
             &mut self.sockets.set,
             &mut self.frames,
@@ -454,12 +565,10 @@ impl Network {
             }
         }
         self.home.poll(&mut self.sockets, now);
-        self.devices.poll(&mut self.sockets, now);
-        self.internet
-            .poll(&mut self.interface, &mut self.sockets, now);
+        for way in [&mut self.internet, &mut self.sites] {
+            way.poll(&mut self.interface, &mut self.sockets, now);
+        }
         self.times.poll(&mut self.sockets, now);
-        // Sends what was just asked for.
-        self.exchange(now);
     }
 
     fn exchange(&mut self, now: Duration) {
@@ -498,7 +607,10 @@ impl Network {
             || self.search.is_some()
             || self.home.is_connecting()
             || self.devices.is_connecting()
-            || self.internet.is_connecting();
+            || self.units.is_searching()
+            || self.units.connections.is_connecting()
+            || self.internet.is_connecting()
+            || self.sites.is_connecting();
         let limit = if is_busy { BUSY } else { IDLE };
         self.interface
             .poll_delay(instant(now), &self.sockets.set)
@@ -761,6 +873,89 @@ mod tests {
         assert_eq!(home.state().address, None);
     }
 
+    fn device_events(home: &mut Home, seconds: u64) -> Vec<ConnectionEvent> {
+        let mut events = Vec::new();
+        for _ in 0..seconds * 20 {
+            home.pass(STEP);
+            events.extend(home.network.take_events(Side::Devices, 4));
+        }
+        events
+    }
+
+    const DEVICE: SocketAddr =
+        SocketAddr::new(core::net::IpAddr::V6(Router::DEVICE), evolos_device::PORT);
+
+    #[test]
+    fn the_own_address_comes_from_the_card() {
+        assert_eq!(
+            link_local(OWN),
+            "fe80::5054:ff:fe12:3456".parse::<Ipv6Addr>().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_device_needs_no_router_that_assigns_addresses() {
+        let mut home = Home::new(Router {
+            assigns: false,
+            ..Router::default()
+        });
+        home.network.open_device(1, DEVICE, home.now);
+        let opened = [ConnectionEvent::Opened { id: 1 }];
+        assert_eq!(device_events(&mut home, 1), opened);
+        assert_eq!(home.state().address, None);
+
+        // It is not lost when an address comes and changes.
+        home.router.assigns = true;
+        assert_eq!(home.seconds(20), NetworkStage::Online);
+        let settings = fixed([192, 168, 1, 77], None, None);
+        home.network.set(settings, home.now);
+        assert_eq!(device_events(&mut home, 5), []);
+
+        home.network.set_cable(false, home.now);
+        let closed = [ConnectionEvent::Closed { id: 1 }];
+        assert_eq!(device_events(&mut home, 1), closed);
+        home.network.open_device(2, DEVICE, home.now);
+        let offline = [ConnectionEvent::Offline { id: 2 }];
+        assert_eq!(device_events(&mut home, 1), offline);
+    }
+
+    #[test]
+    fn a_connection_with_ipv4_ends_with_its_address() {
+        let mut home = Home::new(Router::default());
+        home.seconds(10);
+        let device = SocketAddr::new(Router::ADDRESS.into(), evolos_device::PORT);
+        home.network.open_device(1, device, home.now);
+        let opened = [ConnectionEvent::Opened { id: 1 }];
+        assert_eq!(device_events(&mut home, 1), opened);
+        let settings = fixed([192, 168, 1, 77], None, None);
+        home.network.set(settings, home.now);
+        let closed = [ConnectionEvent::Closed { id: 1 }];
+        assert_eq!(device_events(&mut home, 1), closed);
+    }
+
+    #[test]
+    fn others_find_this_pc_with_ipv6() {
+        // The question goes to a group of addresses, as from every device that
+        // has not talked to this PC yet.
+        let mut home = Home::new(Router::default());
+        home.seconds(1);
+        let own = SocketAddr::new(link_local(OWN).into(), 1);
+        let Router {
+            sockets,
+            interface,
+            device,
+            ..
+        } = &mut home.router;
+        let socket = sockets.get_mut::<tcp::Socket>(*device);
+        socket.abort();
+        socket.connect(interface.context(), own, 50000).unwrap();
+        home.seconds(1);
+        // Refused, so the question got an answer.
+        let device = home.router.device;
+        let socket = home.router.sockets.get_mut::<tcp::Socket>(device);
+        assert_ne!(socket.state(), tcp::State::SynSent);
+    }
+
     /// Waits for messages about connections, as a cell does.
     fn events(home: &mut Home, seconds: u64) -> Vec<ConnectionEvent> {
         let mut events = Vec::new();
@@ -891,13 +1086,16 @@ mod tests {
     fn devices_have_connections_of_their_own() {
         let (mut home, _) = connected();
         let before = home.router.connections;
-        for (id, place) in [(1, "192.168.1.30:11434"), (2, "[fe80::1]:48630")] {
+        home.router.has_device = false;
+        for (id, place) in [
+            (1, "192.168.1.30:11434"),
+            (2, "[2001:db8::7]:48630"),
+            // The router is no device and refuses.
+            (3, "192.168.1.1:48630"),
+        ] {
             let place = place.parse().unwrap();
             home.network.open_device(id, place, home.now);
         }
-        // The router is no device and refuses.
-        home.network
-            .open_device(3, "192.168.1.1:48630".parse().unwrap(), home.now);
         home.seconds(1);
         let closed = [1, 2, 3].map(|id| ConnectionEvent::Closed { id });
         assert_eq!(home.network.take_events(Side::Devices, 9), closed);
@@ -931,6 +1129,34 @@ mod tests {
         home.router.is_on = false;
         let closed = [ConnectionEvent::Closed { id: 1 }];
         assert_eq!(events(&mut home, 60), closed);
+    }
+
+    #[test]
+    fn a_page_only_comes_from_a_site_a_person_agreed_to() {
+        let mut home = Home::new(Router::default());
+        home.seconds(10);
+        let mut sites = Sites::default();
+        sites.add("example.com".into());
+        for (id, server, name_leads_to, is_reached) in [
+            (1, "example.org", INTERNET, false),
+            (2, "github.com", INTERNET, false),
+            (3, "img.example.com", *MODELS.ip(), false),
+            (4, "img.example.com", INTERNET, true),
+        ] {
+            home.router.answer = name_leads_to;
+            home.network.open_site(id, server, &sites, home.now);
+            home.seconds(2);
+            let expected = match is_reached {
+                true => ConnectionEvent::Opened { id },
+                false => ConnectionEvent::Closed { id },
+            };
+            assert_eq!(home.network.take_events(Side::Sites, 9), [expected]);
+        }
+        assert_eq!(home.network.take_events(Side::Internet, 9), []);
+        home.network.open_internet(5, "example.com", home.now);
+        let closed = [ConnectionEvent::Closed { id: 5 }];
+        let events = home.network.take_events(Side::Internet, 9);
+        assert_eq!(events, closed, "nobody else may use the site");
     }
 
     fn internet_events(home: &mut Home, seconds: u64) -> Vec<ConnectionEvent> {
@@ -1032,7 +1258,9 @@ mod tests {
         let socket = home.router.sockets.get_mut::<udp::Socket>(socket);
         let mut questions = Vec::new();
         while let Ok((packet, from)) = socket.recv() {
-            let IpAddress::Ipv4(server) = from.local_address.unwrap();
+            let IpAddress::Ipv4(server) = from.local_address.unwrap() else {
+                panic!("nobody asks with IPv6");
+            };
             questions.push((server, from.endpoint, packet.to_vec()));
         }
         questions

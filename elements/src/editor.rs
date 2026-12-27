@@ -2,6 +2,7 @@
 
 use alloc::{string::String, vec::Vec};
 use core::ops::Range;
+use evolos_protocol::{Key, keys};
 
 use crate::{
     font::{Face, Fonts, wrap},
@@ -23,6 +24,24 @@ pub enum Edit {
     End,
     Up,
     Down,
+}
+
+impl Edit {
+    /// `letter` is what the key writes on the keyboard of the user.
+    pub fn of(key: Key, letter: Option<char>) -> Option<Edit> {
+        let word = key.control;
+        Some(match key.usage {
+            keys::BACKSPACE => Edit::Backspace { word },
+            keys::DELETE => Edit::Delete { word },
+            keys::LEFT => Edit::Left { word },
+            keys::RIGHT => Edit::Right { word },
+            keys::UP => Edit::Up,
+            keys::DOWN => Edit::Down,
+            keys::HOME => Edit::Home,
+            keys::END => Edit::End,
+            _ => Edit::Insert(letter?),
+        })
+    }
 }
 
 /// A text with a cursor. It remembers where it was drawn, for the pointer and

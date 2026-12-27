@@ -6,7 +6,13 @@ license = "GPL-3.0-or-later"
 publish = false
 description = "Runs and draws a view that a language model described"
 
+[[bin]]
+name = "made"
+path = "src/main.rs"
+test = false
+
 [dependencies]
+evolos-cell = { path = "../../sdk/cell" }
 evolos-elements = { path = "../../elements" }
 evolos-view-parts = { path = "../../sdk/parts" }
 evolos-protocol = { path = "../../sdk/protocol" }

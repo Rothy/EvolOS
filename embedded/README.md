@@ -2,7 +2,7 @@
 
 A small firmware of our own for microcontrollers. What is connected to a device is data, so the same firmware switches a lamp here and reads a door there. Why it is built this way: [ADR 0029](../docs/adr/0029-evolos-embedded.md).
 
-**Today:** It finds [sensors and screens](#parts-on-a-bus) by itself. It runs on the ESP32-C3 and the ESP32. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. It runs [rules](#rules) by itself. It takes [signed updates](#updates) and goes back to the old firmware if a new one fails. EvolOS [pairs a device over USB and reaches it over the network](../docs/testing.md#manage-a-device).
+**Today:** It finds [sensors and screens](#parts-on-a-bus) by itself. It runs on the ESP32-C3 and the ESP32. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. It runs [rules](#rules) by itself and [uses other devices](#devices-that-use-each-other) directly. It takes [signed updates](#updates) and goes back to the old firmware if a new one fails. EvolOS [pairs a device over USB and reaches it over the network](../docs/testing.md#manage-a-device).
 
 | Folder | Content |
 |---|---|
@@ -132,14 +132,34 @@ The first one lets a light blink. The second one switches it on for 30 seconds w
 
 Times are not exact enough for pulses below a tenth of a second. A rule is no protection for people or against fire: use a fuse, a thermal switch or whatever the device needs. Why it works this way: [ADR 0046](../docs/adr/0046-desired-and-reported.md).
 
+## Devices that use each other
+
+A button on one device can switch a lamp on another one, without EvolOS and without your PC in between. Pair both devices first, and connect them to the same network. Then:
+
+```text
+--device Button connect lamp Kitchen light
+--device Button rule lamp pressed button 30
+```
+
+The first line introduces them: the device "Button" may switch the output `light` of "Kitchen", and calls it `lamp`. The second one is a normal [rule](#rules).
+
+- `state lamp` says what the button wants and what the lamp really does, or that it does not answer.
+- `events` shows the last twelve changes of a device, also those from while you were away.
+- **The other device may use this one function and nothing else.** `permits` lists who may, and `forbid` ends it. `targets` and `disconnect` are for the other side.
+- The last wish counts, whether it comes from a person or a device.
+- If the button fails, the lamp keeps its state. Give its output a `longest` time if that matters.
+
+Why it works this way: [ADR 0050](../docs/adr/0050-devices-talk-directly.md).
+
 ## Wi-Fi
 
-The network belongs to the device and never to the firmware, so it can be changed at any time without installing anything. The [messages](../sdk/device/src/network.rs) are the same for everybody who may change it: the cable today, later EvolOS from far away or a screen on the device.
+The network belongs to the device and never to the firmware, so it can be changed at any time without installing anything. The [messages](../sdk/device/src/network.rs) are the same for everybody who may change it: the cable, a paired PC over the network, and EvolOS while pairing. A screen on the device can follow.
 
-- **A new network is only tried at first.** The device keeps it when it got an address there. After three failures, it goes back to the one it knew and says why. A wrong password therefore locks nobody out.
+- **A new network is only tried at first.** The device keeps it when it could connect. An address of IPv4 is not needed, but the device waits 15 seconds for one. After three failures, it goes back to the one it knew and says why. A wrong password therefore locks nobody out.
 - The tool asks for the password. It is not shown, and no answer of the device contains it.
 - **On the device, the password is not encrypted.** Whoever holds the board can read it. For trying things out, a guest network is a good choice. `wifi leave` overwrites it.
 - The device has two addresses: one with IPv4 from the router, and one with IPv6 that never changes, but is valid only inside the own network. It has no IPv6 address for the internet.
+- **Some small boards cannot sign in with full transmit power.** If the sign-in expires (reason 2), the device tries again with less, down to 8.5 dBm. What works stays until the next start.
 - Only 2.4 GHz, and networks with WPA2 or without a password. No networks that allow only WPA3.
 - Never write the name or password of a real network into a file of this repository.
 
@@ -156,6 +176,7 @@ pair Kitchen
 
 - `pair` names the device and exchanges the public keys. The PC keeps its private key and the address of the device in the folder `evolos-cable` of your user settings. If the router gives the device another address, the PC finds it by its [fixed one](#wi-fi). If it does not, for example from Linux, pair again.
 - `owners` shows the key of the device and who may use it. `owners add` gives somebody else access, with only the rights you choose: `observe`, `control` or `develop`.
+- `managers` shows which EvolOS manage the device together, see [ADR 0051](../docs/adr/0051-units.md). Only the leader gives orders, the others may read. `managers set NAME ...` makes owners to managers, the first one leads. `managers end` ends it. Both need the cable, and with them it is always the way out. Whoever is left out of a new list loses all access.
 - `forget` makes the device forget everything, also its own key. Do this before you give it away.
 - **Whoever holds the device and a cable can take it over** and read what it has stored.
 
@@ -174,7 +195,15 @@ cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- --device Kitchen upd
 - **A device takes only firmware from publishers it trusts.** Pairing adds your PC. `publishers add` and `publishers remove` change the list, only over the cable.
 - A board that was installed before 2026-12-26 needs `tools/embedded.py` over the cable once more, because it still has another [bootloader](espressif/bootloader). It keeps its settings.
 
-How it works: [ADR 0028](../docs/adr/0028-updates-for-devices.md).
+EvolOS can install it too, on request or by itself. Sign the firmware for it, start EvolOS with this stick and open the page of the device:
+
+```text
+cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- pack firmware.bin F:\EVOLOS
+```
+
+The device has to trust this PC. One that you paired with this tool does. One that EvolOS paired needs `publishers add` over the cable, with the key that `pack` shows.
+
+How it works: [ADR 0028](../docs/adr/0028-updates-for-devices.md) and [ADR 0055](../docs/adr/0055-firmware-from-evolos.md).
 
 ## What you can rely on
 
@@ -188,7 +217,7 @@ How it works: [ADR 0028](../docs/adr/0028-updates-for-devices.md).
 
 | Board | Chip | Tested | Result |
 |---|---|---|---|
-| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. On one of them, pairing, switching over the network, also with only the IPv6 address, refusing what an owner may not do, and restarting while paired. Recorded and changed messages had no effect, and many wrong connections at once did not stop it, but [kept its owner out](../docs/adr/0030-pairing.md#consequences) meanwhile. [Good and broken updates](../docs/adr/0028-updates-for-devices.md#measured), over the cable and over Wi-Fi. On 2026-12-27, a [rule](#rules) that lets the light blink, also after a restart, changing it over the cable, the longest time, and the person before the rule, all read at the pin. Over two seconds, the times differed by up to a tenth of a second, including the way over the cable. Not tried: a rule with the button or a sensor on a real board, a network without a password, and days of running with Wi-Fi |
-| ESP32-Azure IoT Kit | ESP32, revision 1.0, 4 MB | 2026-12-26, over USB | Installing, describing, switching both lights and reading back, pairing, a good update and one that crashes. Finding and using all six parts on its bus, coming back after a restart, and wrong or held wires, which do not stop it. At rest, the acceleration was 1.0 g. Two sensors agreed on the temperature within half a degree. They sit next to the chip, so they can say more than the temperature of the room. Light, pressure, rotation and magnetism were not compared with another device. A person saw the values on the screen. Joining a home network, pairing, and reading and switching over the network. Not tried yet: updates over Wi-Fi, a person pressing the button, and connecting a part while it runs |
+| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. On one of them, pairing, switching over the network, also with only the IPv6 address, refusing what an owner may not do, and restarting while paired. Recorded and changed messages had no effect, and many wrong connections at once did not stop it, but [kept its owner out](../docs/adr/0030-pairing.md#consequences) meanwhile. [Good and broken updates](../docs/adr/0028-updates-for-devices.md#measured), over the cable and over Wi-Fi. On 2026-12-27, a [rule](#rules) that lets the light blink, also after a restart, changing it over the cable, the longest time, and the person before the rule, all read at the pin. Over two seconds, the times differed by up to a tenth of a second, including the way over the cable. One of them [switched the light of the other](#devices-that-use-each-other) directly over Wi-Fi, with a rule. It joined a network where it could not sign in before (reason 2), with a firmware that also tries less transmit power. Whether that was the cause was not measured. A person pressed the button of one, and the light of the other went on. Two [managers](#pairing) of which only the leader was obeyed, changing the leader over Wi-Fi, and an older firmware that still found its owners. An update over the cable broke off a few times and worked when repeated. Not tried: a rule with a sensor on a real board, a network without a password, and days of running with Wi-Fi |
+| ESP32-Azure IoT Kit | ESP32, revision 1.0, 4 MB | 2026-12-26, over USB | Installing, describing, switching both lights and reading back, pairing, a good update and one that crashes. Finding and using all six parts on its bus, coming back after a restart, and wrong or held wires, which do not stop it. At rest, the acceleration was 1.0 g. Two sensors agreed on the temperature within half a degree. They sit next to the chip, so they can say more than the temperature of the room. Light, pressure, rotation and magnetism were not compared with another device. A person saw the values on the screen. Joining a home network, pairing, and reading and switching over the network. On 2026-12-27, an update over Wi-Fi, going back after a firmware that crashed at the start, and an ESP32-C3 that switched one of its lights directly. An update over the cable broke off each time while the board was in a Wi-Fi network, so use Wi-Fi for that. Not tried yet: a person pressing the button, and connecting a part while it runs |
 
 The checks need no board. They cannot show whether a real one works, so please report yours.

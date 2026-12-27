@@ -7,12 +7,14 @@ import sys
 import tomllib
 from pathlib import Path
 
+from versions import KERNEL, LIST_FILE, build_environment, gets_updates, write_list
+
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
 MODEL = ROOT / "models" / "MODEL.GGU"
 KERNEL_TARGET = "x86_64-unknown-uefi"
 CELL_TARGET = "x86_64-unknown-linux-musl"
-SERVICES = ("manager", "display", "chat", "model", "picker", "network", "fetcher", "storage", "clock", "library", "sharing", "keys", "devices", "workshop")
+SERVICES = ("manager", "display", "chat", "model", "picker", "network", "fetcher", "storage", "clock", "library", "sharing", "keys", "devices", "workshop", "updates", "install")
 DRIVERS = tuple(
     tomllib.loads(file.read_text(encoding="utf-8"))["name"]
     for file in sorted((ROOT / "drivers").glob("*/*/driver.toml"))
@@ -22,6 +24,10 @@ DRIVERS = tuple(
 CELLS = SERVICES + DRIVERS
 # Runs drivers that are programs. It is the image of many cells and not a cell itself.
 INTERPRETER = "driver"
+# Shows web pages. `tools/blitz.py` builds it, because it has packages of its own.
+PAGE = "page"
+# Shows a view that EvolOS made. It is the image of one cell for each open view.
+MADE = "made"
 
 
 def find_cargo() -> str:
@@ -41,21 +47,41 @@ def host_target() -> str:
     return next(line.removeprefix("host: ") for line in version.splitlines() if line.startswith("host: "))
 
 
-def compile_package(package: str, target: str) -> Path:
+def compile_package(
+    package: str,
+    target: str,
+    folder: Path = ROOT / "target",
+    *more: str,
+    for_test: dict[str, str] | None = None,
+) -> Path:
     subprocess.run(
         [
             find_cargo(), "build", "--release", "--locked", "--package", package,
-            "--target", target, "--target-dir", str(ROOT / "target"),
+            "--target", target, "--target-dir", str(folder), *more,
         ],
         cwd=ROOT,
+        env=build_environment(for_test),
         check=True,
     )
-    return ROOT / "target" / target / "release"
+    return folder / target / "release"
 
 
-def build_system(folder: Path, model: Path | None = MODEL) -> None:
+def compile_cell(program: str, for_test: dict[str, str] | None = None) -> Path:
+    if program != PAGE:
+        return compile_package(f"evolos-{program}", CELL_TARGET, for_test=for_test) / program
+    import blitz
+
+    return blitz.build()
+
+
+def build_system(folder: Path, model: Path | None = MODEL, for_test: dict[str, str] | None = None) -> None:
     """Fills a folder with everything a stick needs. It works without a model too."""
-    build_folder(folder, {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER)})
+    cells = {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER, PAGE, MADE)}
+    build_folder(folder, cells, for_test)
+    if gets_updates(build_environment(for_test)):
+        write_list(folder / "EVOLOS", [KERNEL, *cells])
+    else:
+        (folder / "EVOLOS" / LIST_FILE).unlink(missing_ok=True)
     (folder / "EVOLOS" / "MODEL.NRM").unlink(missing_ok=True)
     target = folder / "EVOLOS" / MODEL.name
     if model is None or not model.exists():
@@ -64,16 +90,16 @@ def build_system(folder: Path, model: Path | None = MODEL) -> None:
         shutil.copy2(model, target)
 
 
-def build_folder(folder: Path, cells: dict[str, str]) -> None:
+def build_folder(folder: Path, cells: dict[str, str], for_test: dict[str, str] | None = None) -> None:
     """Fills a folder with the kernel and with cells, named by their file name."""
-    efi = folder / "EFI" / "BOOT" / "BOOTX64.EFI"
-    efi.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(compile_package("evolos-boot", KERNEL_TARGET) / "evolos-boot.efi", efi)
+    first = folder / "EFI" / "BOOT" / "BOOTX64.EFI"
+    first.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(compile_package("evolos-start", KERNEL_TARGET) / "evolos-start.efi", first)
     modules = folder / "EVOLOS"
     modules.mkdir(exist_ok=True)
+    shutil.copyfile(compile_package("evolos-boot", KERNEL_TARGET) / "evolos-boot.efi", modules / KERNEL)
     for file_name, program in cells.items():
-        output = compile_package(f"evolos-{program}", CELL_TARGET)
-        shutil.copyfile(output / program, modules / file_name)
+        shutil.copyfile(compile_cell(program, for_test), modules / file_name)
 
 
 if __name__ == "__main__":

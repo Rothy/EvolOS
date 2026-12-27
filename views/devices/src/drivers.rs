@@ -24,6 +24,36 @@ pub enum DriverState {
     Waiting,
 }
 
+/// A driver that a person built, that works, and that EvolOS keeps.
+pub struct KeptDriver {
+    pub device: TriedDevice,
+    /// How far it is on its way to everybody.
+    pub note: Option<String>,
+    /// The label of the button, if it can be shared now.
+    pub share: Option<&'static str>,
+}
+
+impl KeptDriver {
+    /// What a person can do with it besides building it again.
+    pub(crate) fn share_and_remove<'a>(&self) -> impl Iterator<Item = Button<'a, Action>> {
+        let (vendor, product) = (self.device.vendor, self.device.product);
+        let share = Some(Action::ShareDriver(vendor, product));
+        let share = self
+            .share
+            .map(|label| Button::new(share, label, Look::Quiet));
+        let remove = Some(Action::RemoveDriver(vendor, product));
+        let remove = Button::new(remove, "Remove", Look::Quiet);
+        share.into_iter().chain([remove])
+    }
+
+    pub(crate) fn with_note(&self, text: String) -> String {
+        match &self.note {
+            Some(note) => format!("{text} {note}."),
+            None => text,
+        }
+    }
+}
+
 impl DriverState {
     pub(crate) const fn text(self) -> &'static str {
         match self {
@@ -44,7 +74,7 @@ impl DriverState {
 impl Devices {
     /// All drivers that the person keeps, and for each device of
     /// [`Devices::all_unused`] how its driver is.
-    pub fn show_drivers(&mut self, kept: Vec<TriedDevice>, states: Vec<Option<DriverState>>) {
+    pub fn show_drivers(&mut self, kept: Vec<KeptDriver>, states: Vec<Option<DriverState>>) {
         self.kept = kept;
         self.states = states;
         if let Some(Question::RemoveDriver(vendor, product)) = self.question
@@ -59,14 +89,19 @@ impl Devices {
         self.removed.take()
     }
 
-    fn kept_driver(&self, vendor: u16, product: u16) -> Option<&TriedDevice> {
-        let mut kept = self.kept.iter();
-        kept.find(|it| (it.vendor, it.product) == (vendor, product))
+    /// The driver that the person wants to share. The program asks what is needed.
+    pub fn take_shared(&mut self) -> Option<(u16, u16)> {
+        self.shared.take()
     }
 
-    fn kept_alone(&self) -> impl Iterator<Item = &TriedDevice> {
-        let is_there = |kept: &TriedDevice| {
-            let ids = (kept.vendor, kept.product);
+    pub(crate) fn kept_driver(&self, vendor: u16, product: u16) -> Option<&KeptDriver> {
+        let mut kept = self.kept.iter();
+        kept.find(|it| (it.device.vendor, it.device.product) == (vendor, product))
+    }
+
+    fn kept_alone(&self) -> impl Iterator<Item = &KeptDriver> {
+        let is_there = |kept: &KeptDriver| {
+            let ids = (kept.device.vendor, kept.device.product);
             let mut unused = self.unused.iter();
             unused.any(|it: &UsbDevice| (it.vendor, it.product) == ids)
         };
@@ -85,29 +120,27 @@ impl Devices {
         let mut flow = Flow::new(at);
         flow.add(|at| scene.heading(at, 3, "Drivers you built"));
         for kept in self.kept_alone() {
-            let (title, ids) = title(&kept.name, kept.vendor, kept.product);
+            let device = &kept.device;
+            let (title, ids) = title(&device.name, device.vendor, device.product);
             let text = format!("{ids}. It starts when you plug in the device.");
-            let remove = remove(kept.vendor, kept.product);
-            flow.near(|at| draw_card(scene, at, &title, &text, &[remove]));
+            let buttons: Vec<_> = kept.share_and_remove().collect();
+            flow.near(|at| draw_card(scene, at, &title, &kept.with_note(text), &buttons));
         }
         flow.height()
     }
 
     pub(crate) fn remove_driver_text(&self, vendor: u16, product: u16) -> (String, String) {
-        let name = self.kept_driver(vendor, product).map(|it| it.name.as_str());
+        let name = self
+            .kept_driver(vendor, product)
+            .map(|it| it.device.name.as_str());
         let (name, _) = title(name.unwrap_or_default(), vendor, product);
         (
             format!("Remove the driver for {name}?"),
-            "EvolOS ends it and deletes the program from the stick. You can build a new one at any \
+            "EvolOS ends it and deletes its program. You can build a new one at any \
              time."
                 .into(),
         )
     }
-}
-
-pub(crate) fn remove<'a>(vendor: u16, product: u16) -> Button<'a, Action> {
-    let action = Some(Action::RemoveDriver(vendor, product));
-    Button::new(action, "Remove", Look::Quiet)
 }
 
 /// A device can come without a name. The numbers are always there.

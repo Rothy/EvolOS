@@ -4,23 +4,26 @@
 mod hidden;
 mod known;
 mod memory;
+mod pack;
 mod port;
 mod remote;
 
 use std::{
     io::{ErrorKind, Read, Write},
+    net::IpAddr,
     process::ExitCode,
     thread::sleep,
     time::{Duration, Instant},
 };
 
 use evolos_cable::{
-    about, description, firmware, key, listed, looked, network, owners, part, picture, publishers,
-    refusal, rights, rule, rules, status, task,
+    about, description, events, key, list, listed, looked, managers, network, owners, part,
+    permits, picture, publishers, refusal, rights, rule, rules, status, targets, task,
 };
 use evolos_device::{
-    Access, Change, Functions, LastUpdate, Link, Name, NetworkStatus, Offer, Owner, PART, Password,
-    PublicKey, Publisher, Refusal, Reply, Request, Rights, Rule, VERSION, Values,
+    Access, Change, Functions, Kind, LastUpdate, Link, Managers, Name, NetworkStatus, Owner, PART,
+    Password, Permit, PublicKey, Publisher, Refusal, Reply, Request, Rights, Rule, Target, VERSION,
+    Values,
     frame::{self, Frame, MAX_FRAME, Receiver},
 };
 use evolos_recognize::{Adapter, Look, adapter};
@@ -53,6 +56,16 @@ cable [--port PORT | --device NAME] COMMAND
   rule OUTPUT stop|start|remove
                       keep the rule without running it, run it, remove it
   resume OUTPUT       give an output that you switched back to its rule
+  connect OUTPUT DEVICE FUNCTION
+                      let the rules of this device use a function of another
+                      one, under the name OUTPUT. Both have to be paired
+  disconnect OUTPUT   use it no longer
+  targets             which functions of other devices this one uses
+  permits             which other devices may use something here
+  forbid KEY FUNCTION allow it no longer
+  events              what the outputs did last
+  managers            which EvolOS manage the device together, and which one leads
+  lead NUMBER         lead from now on, if this PC is one of them
   parts               what is on the bus, and what it measures
   screen              what the device shows on its screen
   wifi                how the device is connected
@@ -61,6 +74,8 @@ cable [--port PORT | --device NAME] COMMAND
   name NAME           give the device a name
   owners              the key of the device, and who may use it
   update FILE         sign a firmware, send it and see whether it works
+  pack FILE FOLDER    sign a firmware and write it into this folder, for EvolOS.
+                      It looks for it in the folder EVOLOS on its stick
   publishers          whose firmware the device takes
 
 Only over the cable:
@@ -71,6 +86,10 @@ Only over the cable:
   owners add NAME KEY RIGHTS
                       add an owner, for example with observe,control
   owners remove KEY   remove an owner
+  managers set NAME ...
+                      these owners manage the device together. The first one
+                      leads. Whoever is left out loses all access
+  managers end        no longer, and only the leader stays an owner
   publishers add NAME KEY
                       take firmware that somebody else signs
   publishers remove KEY
@@ -159,10 +178,22 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
         }
         ["rule", name, words @ ..] => Request::SetRule(rule(named(name)?, words)?),
         ["resume", name] => Request::Resume(named(name)?),
+        ["connect", output, other, function] => {
+            return open()?.connect(&named(output)?, other, &named(function)?);
+        }
+        ["disconnect", output] => Request::RemoveTarget(named(output)?),
+        ["targets"] => Request::Targets,
+        ["permits"] => Request::Permits,
+        ["forbid", text, function] => Request::Forbid(Permit {
+            key: key(text)?,
+            function: named(function)?,
+        }),
+        ["events"] => Request::Events(0),
         ["parts"] => return open()?.parts(),
         ["screen"] => return open()?.screen(),
         ["pair", name] => return open()?.pair(&named(name)?),
         ["update", file] => return update(&open, file),
+        ["pack", file, folder] => return pack::pack(file, folder),
         ["publishers"] => Request::Publishers,
         ["publishers", "add", name, text] => Request::Trust(Publisher {
             key: key(text)?,
@@ -176,6 +207,22 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
             rights: rights(words)?,
         }),
         ["owners", "remove", text] => Request::RemoveOwner(key(text)?),
+        ["managers"] => Request::Managers,
+        ["managers", "set", all @ ..] if !all.is_empty() => {
+            let mut device = open()?;
+            let Reply::Owners { owners, .. } = device.ask(&Request::Owners)? else {
+                return Err("The device did not tell its owners.".into());
+            };
+            let request = Request::SetManagers(list(&owners, all)?);
+            let reply = device.ask(&request)?;
+            return answer(&request, &reply);
+        }
+        ["managers", "end"] => Request::SetManagers(Managers::default()),
+        ["lead", number] => Request::Lead(
+            number
+                .parse()
+                .map_err(|_| "The number of a leader is a whole number.")?,
+        ),
         ["forget"] => Request::Forget,
         ["read" | "watch", name] => Request::Read { name: named(name)? },
         _ => return Err(HELP.into()),
@@ -204,19 +251,11 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
 /// Sends a firmware, and waits until the device runs it or went back.
 fn update(open: &dyn Fn() -> Result<Device, String>, file: &str) -> Result<String, String> {
     let content = std::fs::read(file).map_err(|error| format!("{file}: {error}"))?;
-    let firmware = firmware(&content)?;
-    let publisher = known::publisher()?;
-    let mark = publisher.sign(&firmware.signed_bytes());
-    let mut signature = [[0; 32]; 2];
-    signature[0].copy_from_slice(&mark[..32]);
-    signature[1].copy_from_slice(&mark[32..]);
+    let offer = pack::offer(&content)?;
+    let firmware = offer.firmware.clone();
     let mut device = open()?;
     let start = Instant::now();
-    let mut request = Request::Update(Offer {
-        firmware: firmware.clone(),
-        publisher: PublicKey(publisher.public()),
-        signature,
-    });
+    let mut request = Request::Update(offer);
     let mut shown = None;
     loop {
         match device.ask(&request)? {
@@ -312,6 +351,10 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
         },
         Reply::Status(both) => status(both),
         Reply::Rules(list) => rules(list),
+        Reply::Permits(list) => permits(list),
+        Reply::Targets(list) => targets(list),
+        Reply::Events(list) => events(list),
+        Reply::Managers(list) => managers(list),
         Reply::Network(status) => network(status),
         Reply::Renamed => "Saved.".into(),
         Reply::Owners { key, owners: list } => owners(key.as_ref(), list),
@@ -500,6 +543,52 @@ impl Device {
             return Ok("No known part answers on the bus.".into());
         }
         Ok(lines.join("\n"))
+    }
+
+    /// Introduces two devices. The other one has to agree first.
+    fn connect(&mut self, output: &Name, other: &str, function: &Name) -> Result<String, String> {
+        let known = known::device(other)?;
+        let me = match self.ask(&Request::Owners)? {
+            Reply::Owners { key: Some(key), .. } => key,
+            Reply::Owners { key: None, .. } => return Err("The device has no key yet.".into()),
+            reply => return answer(&Request::Owners, &reply),
+        };
+        let mut there = Self::new(Way::Network(Remote::open(other)?));
+        let functions = match there.ask(&Request::Functions)? {
+            Reply::Functions(functions) => functions,
+            reply => return answer(&Request::Functions, &reply),
+        };
+        let mut all = functions.iter();
+        let safe = all
+            .find(|it| it.name.eq_ignore_ascii_case(function))
+            .and_then(|it| match it.kind {
+                Kind::Output { safe, .. } => Some(safe),
+                _ => None,
+            })
+            .ok_or_else(|| format!("\"{other}\" has no output \"{function}\"."))?;
+        let permit = Request::Permit(Permit {
+            key: me,
+            function: function.clone(),
+        });
+        let reply = there.ask(&permit)?;
+        answer(&permit, &reply)?;
+        let mut places = known.addresses.iter();
+        let request = Request::SetTarget(Target {
+            name: output.clone(),
+            key: known.key,
+            ipv6: places.clone().find_map(|place| match place {
+                IpAddr::V6(place) => Some(*place),
+                IpAddr::V4(_) => None,
+            }),
+            ipv4: places.find_map(|place| match place {
+                IpAddr::V4(place) => Some(*place),
+                IpAddr::V6(_) => None,
+            }),
+            function: function.clone(),
+            safe,
+        });
+        let reply = self.ask(&request)?;
+        answer(&request, &reply)
     }
 
     fn let_rule_run(&mut self, output: &Name, runs: bool) -> Result<String, String> {

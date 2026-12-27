@@ -70,7 +70,7 @@ impl Copies {
 
 /// Splits blocks of a file into pieces that lie in a row on the disk. Each is
 /// a place behind `first` and a count.
-fn pieces(place: &Place, first: usize, count: usize) -> Vec<(usize, usize)> {
+pub fn pieces(place: &Place, first: usize, count: usize) -> Vec<(usize, usize)> {
     let mut pieces: Vec<(usize, usize)> = Vec::new();
     for index in 0..count {
         let block = |index: usize| place.block(first + index);

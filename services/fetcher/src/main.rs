@@ -1,6 +1,7 @@
 //! Fetches files from the internet for other cells, sends something to GitHub
-//! for one of them, and asks models on the internet for another one. It reads what strangers send, so it holds no rights
-//! except to know the date.
+//! for one of them, and asks models on the internet for another one. A second cell
+//! with this program only fetches the files of web pages. It reads what strangers
+//! send, so it holds no rights except to know the date.
 #![no_std]
 #![no_main]
 
@@ -9,12 +10,15 @@ extern crate alloc;
 use alloc::{boxed::Box, vec::Vec};
 use core::{convert::Infallible, time::Duration};
 use evolos_cell::{Handle, api::Error, log, now, wait};
-use evolos_fetcher::{File, Input, Job, Output, Post, Worker};
+use evolos_fetcher::{File, Input, Job, Output, Post, WebFile, Worker};
 use evolos_protocol::{
     CloudPlace, ConnectionEvent, FromManager, InternetRequest, Link, MANAGER, PostPlace, ROUND,
     Service, TimeEvent, TimeRequest, TimeSource, ToManager, VERSION,
 };
-use rustls::RootCertStore;
+use rustls::{
+    RootCertStore,
+    pki_types::{CertificateDer, pem::PemObject},
+};
 use serde::{Serialize, de::DeserializeOwned};
 
 evolos_cell::main!(main, heap: 8 << 20);
@@ -153,6 +157,21 @@ fn main() {
     }
 }
 
+/// Builds for tests also trust `tests/certificates/root.pem`, to load something
+/// from pretended servers. `tools/release.py` refuses to publish those.
+fn roots() -> RootCertStore {
+    let mut roots = RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    if let Some(test) = option_env!("EVOLOS_TEST_ROOT") {
+        log!("this build trusts a server that is only for tests");
+        let test = CertificateDer::from_pem_slice(test.as_bytes());
+        let added = roots.add(test.expect("a certificate for tests"));
+        added.expect("a root for tests");
+    }
+    roots
+}
+
 impl Cell {
     fn serve_manager(&mut self) {
         for _ in 0..ROUND {
@@ -172,7 +191,8 @@ impl Cell {
                         Service::Files => self.add::<File>(channel),
                         Service::Posts => self.add::<Post<PostPlace>>(channel),
                         Service::CloudPosts => self.add::<Post<CloudPlace>>(channel),
-                        Service::Internet => {
+                        Service::Web => self.add::<WebFile>(channel),
+                        Service::Internet | Service::Sites => {
                             self.network = Some(Link::new(channel));
                             self.is_network_lost = false;
                             self.tell_all(&Input::NetworkConnected);
@@ -196,11 +216,8 @@ impl Cell {
             self.forget_lost();
         }
         self.series = self.series.wrapping_add(1);
-        let roots = RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
         self.programs.push(Box::new(Program::<J> {
-            worker: Worker::new(roots, self.has_random, self.series),
+            worker: Worker::new(roots(), self.has_random, self.series),
             link: Link::new(channel),
             is_lost: false,
         }));

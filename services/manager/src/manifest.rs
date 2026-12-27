@@ -3,7 +3,7 @@
 
 use crate::pci::Device;
 use evolos_cell::api::{MAX_WAIT, Priority};
-use evolos_protocol::{DRIVER_CELLS, Service};
+use evolos_protocol::{DRIVER_CELLS, Service, VIEW_CELLS, ViewKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grant {
@@ -26,6 +26,10 @@ pub enum Grant {
     Control,
     /// Driving the USB device that a person chose, once per program.
     Loan,
+    /// Handing over the files of a new version, which the manager checks.
+    Updates,
+    /// Writing to the disk that a person chose, once per start.
+    Install,
 }
 
 impl Grant {
@@ -37,12 +41,14 @@ impl Grant {
             Grant::Dma => "device memory (can reach all memory, no IOMMU yet)",
             Grant::ModelFile => "read the model file",
             Grant::NetworkCards => "see the list of network cards",
-            Grant::SavedFiles => "save on the stick (can reach all disks)",
+            Grant::SavedFiles => "save where EvolOS runs from (can write to USB disks)",
             Grant::Hardware => "see the list of devices",
             Grant::Date => "know the date",
             Grant::Overview => "see the list of cells",
             Grant::Control => "ask to end cells and to switch off",
             Grant::Loan => "use the one USB device you chose",
+            Grant::Updates => "hand over new versions of EvolOS",
+            Grant::Install => "erase and write the one disk you chose",
         }
     }
 }
@@ -123,14 +129,29 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// A driver without its device would only take the place of another one.
+    /// A driver without its device would only take the place of another one, and
+    /// a view only runs once somebody opens it.
     pub fn is_needed(&self, has_device: bool) -> bool {
+        if VIEW_CELLS.contains(&self.name) {
+            return false;
+        }
         self.grants.iter().all(|grant| match grant {
             Grant::Device(matches) => has_device || matches.contains(&Match::Ps2),
-            // Only a person can start it.
-            Grant::Loan => false,
+            Grant::Loan | Grant::Install => false,
             _ => true,
         })
+    }
+
+    /// Only a person can start it, each time again.
+    pub fn is_for_a_person(&self) -> bool {
+        let mut grants = self.grants.iter();
+        grants.any(|grant| matches!(grant, Grant::Loan | Grant::Install))
+    }
+
+    /// Whether a crash says something about the version of EvolOS. A web page or
+    /// a driver that a model wrote can fail in any version.
+    pub fn speaks_for_the_version(&self) -> bool {
+        !self.is_for_a_person() && !VIEW_CELLS.contains(&self.name)
     }
 }
 
@@ -204,7 +225,8 @@ const SERVICES: &[Manifest] = &[
         name: "chat",
         file: "CHAT.ELF",
         priority: Priority::Interactive,
-        memory_limit: 64 * MIB,
+        // With a picture as large as the screen for each open view.
+        memory_limit: 200 * MIB,
         grants: &[Grant::Overview, Grant::Hardware, Grant::Control],
         essential: true,
     },
@@ -301,6 +323,36 @@ const SERVICES: &[Manifest] = &[
         essential: false,
     },
     Manifest {
+        name: "updates",
+        file: "UPDATES.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[Grant::Updates],
+        essential: false,
+    },
+    // It reads what servers of any site send, so it shares no cell with what
+    // EvolOS fetches for itself.
+    Manifest {
+        name: "web",
+        file: "FETCHER.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[Grant::Date],
+        essential: false,
+    },
+    view(0),
+    view(1),
+    view(2),
+    view(3),
+    Manifest {
+        name: "install",
+        file: "INSTALL.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 32 * MIB,
+        grants: &[Grant::Install],
+        essential: false,
+    },
+    Manifest {
         name: "trial",
         file: INTERPRETER,
         priority: Priority::Driver,
@@ -313,6 +365,32 @@ const SERVICES: &[Manifest] = &[
     kept_driver(2),
     kept_driver(3),
 ];
+
+/// Shows web pages.
+const PAGE: &str = "PAGE.ELF";
+/// Shows views that EvolOS made.
+const MADE: &str = "MADE.ELF";
+
+/// What runs in the cell of a view, and how much memory it may take.
+pub const fn program_of_view(kind: ViewKind) -> (&'static str, u64) {
+    match kind {
+        ViewKind::Page => (PAGE, 256 * MIB),
+        ViewKind::Made => (MADE, 48 * MIB),
+    }
+}
+
+/// The program and its memory depend on the view.
+const fn view(place: usize) -> Manifest {
+    let (file, memory_limit) = program_of_view(ViewKind::Made);
+    Manifest {
+        name: VIEW_CELLS[place],
+        file,
+        priority: Priority::Interactive,
+        memory_limit,
+        grants: &[],
+        essential: false,
+    }
+}
 
 const fn kept_driver(number: usize) -> Manifest {
     Manifest {
@@ -329,6 +407,13 @@ const fn kept_driver(number: usize) -> Manifest {
 pub const KEPT: usize = SERVICES.len() - DRIVER_CELLS.len();
 /// The cell of a driver that a person tries.
 pub const TRIAL: usize = KEPT - 1;
+/// Installs EvolOS on a disk.
+pub const INSTALLER: usize = TRIAL - 1;
+/// The first cell for a view.
+pub const VIEWS: usize = INSTALLER - VIEW_CELLS.len();
+pub const STORAGE: usize = 7;
+/// The driver of the disks inside the PC.
+pub const INNER_DISKS: usize = SERVICES.len();
 
 #[derive(Clone, Copy)]
 pub struct Connection {
@@ -365,6 +450,11 @@ const PROVIDED: usize = {
         driver += 1;
     }
     count
+};
+
+const FOR_PAGES: Connection = Connection {
+    cells: ["chat", "web"],
+    service: Service::Web,
 };
 
 const BETWEEN_SERVICES: &[Connection] = &[
@@ -469,6 +559,10 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::DeviceConnections,
     },
     Connection {
+        cells: ["devices", "network"],
+        service: Service::UnitConnections,
+    },
+    Connection {
         cells: ["devices", "storage"],
         service: Service::DeviceList,
     },
@@ -485,13 +579,43 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Source,
     },
     Connection {
+        cells: ["chat", "updates"],
+        service: Service::Updates,
+    },
+    Connection {
+        cells: ["updates", "fetcher"],
+        service: Service::Files,
+    },
+    // One for each file at a time.
+    FOR_PAGES,
+    FOR_PAGES,
+    FOR_PAGES,
+    FOR_PAGES,
+    Connection {
+        cells: ["web", "network"],
+        service: Service::Sites,
+    },
+    Connection {
+        cells: ["web", "clock"],
+        service: Service::Time,
+    },
+    Connection {
+        cells: ["install", "chat"],
+        service: Service::Install,
+    },
+    Connection {
+        cells: ["install", "storage"],
+        service: Service::StartDisk,
+    },
+    Connection {
         cells: ["trial", "workshop"],
         service: Service::Trial,
     },
 ];
 
-/// Names of the cells a cell can talk to.
+/// Names of the cells a cell can talk to. The channel of a view comes from the chat.
 pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
+    let chat = VIEW_CELLS.contains(&name).then_some("chat");
     let is_first = |(index, connection): &(usize, &Connection)| {
         let mut before = CONNECTIONS[..*index].iter();
         !before.any(|other| other.cells == connection.cells)
@@ -507,12 +631,13 @@ pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
             None
         }
     })
+    .chain(chat)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evolos_cell::api::MAX_NAME;
+    use evolos_cell::api::{MAX_NAME, MAX_OBJECTS};
     use std::collections::HashSet;
 
     fn holders_of(is_meant: impl Fn(&Grant) -> bool) -> Vec<&'static str> {
@@ -544,6 +669,17 @@ mod tests {
 
     fn name_of_driver(device: Device) -> Option<&'static str> {
         driver_for(&device).map(|(index, _)| CELLS[index].name)
+    }
+
+    /// The manager creates both ends of each channel.
+    #[test]
+    fn all_cells_can_run_at_once() {
+        let objects = 3 * CELLS.len() + 2 * CONNECTIONS.len();
+        let for_devices_and_changes = MAX_OBJECTS / 4;
+        assert!(
+            objects + for_devices_and_changes <= MAX_OBJECTS,
+            "{objects}"
+        );
     }
 
     #[test]
@@ -587,22 +723,23 @@ mod tests {
             chat,
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
-                "sharing", "keys", "devices", "workshop"
+                "sharing", "keys", "devices", "workshop", "updates", "web", "install"
             ]
         );
     }
 
     #[test]
     fn the_fetcher_and_the_clock_only_know_the_date() {
-        assert_eq!(holders(Grant::Date), ["fetcher", "clock"]);
-        let around: [(&str, &[&str]); 2] = [
+        assert_eq!(holders(Grant::Date), ["fetcher", "clock", "web"]);
+        let around: [(&str, &[&str]); 3] = [
             (
                 "fetcher",
                 &[
-                    "chat", "network", "clock", "library", "sharing", "keys", "workshop",
+                    "chat", "network", "clock", "library", "sharing", "keys", "workshop", "updates",
                 ],
             ),
-            ("clock", &["chat", "fetcher", "network"]),
+            ("clock", &["chat", "fetcher", "network", "web"]),
+            ("web", &["chat", "network", "clock"]),
         ];
         for (name, all) in around {
             let cell = CELLS.iter().find(|cell| cell.name == name).unwrap();
@@ -610,6 +747,16 @@ mod tests {
             assert!(!cell.essential);
             assert_eq!(neighbours(name).collect::<Vec<_>>(), all);
         }
+    }
+
+    #[test]
+    fn updates_only_hands_files_to_the_manager() {
+        assert_eq!(holders(Grant::Updates), ["updates"]);
+        let updates = CELLS.iter().find(|cell| cell.name == "updates").unwrap();
+        assert_eq!(updates.grants, [Grant::Updates]);
+        assert!(!updates.essential);
+        let around: Vec<_> = neighbours("updates").collect();
+        assert_eq!(around, ["chat", "fetcher"]);
     }
 
     #[test]
@@ -685,6 +832,28 @@ mod tests {
     }
 
     #[test]
+    fn a_view_has_nothing_but_the_way_to_the_chat() {
+        for (index, name) in (VIEWS..INSTALLER).zip(VIEW_CELLS) {
+            let cell = &CELLS[index];
+            assert_eq!(cell.name, name);
+            assert!(cell.grants.is_empty() && !cell.essential);
+            assert_eq!(neighbours(name).collect::<Vec<_>>(), ["chat"]);
+            assert!(program(index).is_none());
+        }
+        // The chat opens this one, and the manager passes it on.
+        assert!(CONNECTIONS.iter().all(|it| it.service != Service::View));
+    }
+
+    #[test]
+    fn what_a_person_opens_says_nothing_about_a_version() {
+        let cells = CELLS.iter().filter(|cell| !cell.speaks_for_the_version());
+        let mut silent: Vec<_> = VIEW_CELLS.into();
+        silent.extend(["install", "trial"]);
+        silent.extend(DRIVER_CELLS);
+        assert_eq!(cells.map(|cell| cell.name).collect::<Vec<_>>(), silent);
+    }
+
+    #[test]
     fn only_the_storage_writes_to_disks() {
         assert_eq!(holders(Grant::SavedFiles), ["storage"]);
         let storage = CELLS.iter().find(|cell| cell.name == "storage").unwrap();
@@ -692,7 +861,7 @@ mod tests {
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
             [
-                "chat", "library", "keys", "model", "devices", "workshop", "nvme", "usb"
+                "chat", "library", "keys", "model", "devices", "workshop", "install", "nvme", "usb"
             ]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
@@ -702,6 +871,25 @@ mod tests {
         );
         let mut disks = CONNECTIONS.iter();
         assert!(disks.all(|it| it.service != Service::Blocks || it.cells[1] == "storage"));
+        assert_eq!(CELLS[STORAGE].name, "storage");
+    }
+
+    #[test]
+    fn the_installer_gets_only_the_disk_that_a_person_chose() {
+        let installer = &CELLS[INSTALLER];
+        assert_eq!(installer.name, "install");
+        assert_eq!(installer.grants, [Grant::Install]);
+        assert_eq!(holders(Grant::Install), ["install"]);
+        assert!(!installer.essential && program(INSTALLER).is_none());
+        assert_eq!(
+            neighbours("install").collect::<Vec<_>>(),
+            ["chat", "storage"]
+        );
+        // The manager gives it the disk.
+        let mut around = CONNECTIONS.iter().filter(|it| it.cells[0] == "install");
+        assert!(around.all(|it| [Service::Install, Service::StartDisk].contains(&it.service)));
+        let inner = Grant::Device(&[Match::PciClass(0x01_0802)]);
+        assert!(CELLS[INNER_DISKS].grants.contains(&inner));
     }
 
     #[test]
@@ -711,7 +899,7 @@ mod tests {
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
             [
-                "chat", "picker", "fetcher", "clock", "devices", "e1000e", "virtnet"
+                "chat", "picker", "fetcher", "clock", "devices", "web", "e1000e", "virtnet"
             ]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
@@ -763,10 +951,13 @@ mod tests {
             .filter(|cell| !cell.is_needed(false))
             .map(|cell| cell.name)
             .collect();
-        assert_eq!(unneeded[0], "trial");
-        assert_eq!(unneeded[1..5], DRIVER_CELLS);
-        assert_eq!(unneeded[5..], ["nvme", "e1000e", "virtnet", "usb"]);
-        let is_right = |cell: &Manifest| cell.is_needed(true) != cell.grants.contains(&Grant::Loan);
+        assert_eq!(unneeded[..4], VIEW_CELLS);
+        assert_eq!(unneeded[4..6], ["install", "trial"]);
+        assert_eq!(unneeded[6..10], DRIVER_CELLS);
+        assert_eq!(unneeded[10..], ["nvme", "e1000e", "virtnet", "usb"]);
+        let waits_for_a_person =
+            |cell: &Manifest| cell.is_for_a_person() || VIEW_CELLS.contains(&cell.name);
+        let is_right = |cell: &Manifest| cell.is_needed(true) != waits_for_a_person(cell);
         assert!(CELLS.iter().all(is_right));
     }
 
@@ -817,6 +1008,8 @@ mod tests {
             assert!(cell.name.len() <= MAX_NAME.min(8));
             let file = match cell.grants {
                 [Grant::Loan] => INTERPRETER.into(),
+                _ if VIEW_CELLS.contains(&cell.name) => MADE.into(),
+                _ if cell.name == "web" => "FETCHER.ELF".into(),
                 _ => format!("{}.ELF", cell.name.to_uppercase()),
             };
             assert_eq!(cell.file, file);

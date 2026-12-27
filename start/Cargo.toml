@@ -1,0 +1,11 @@
+[package]
+name = "evolos-start"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Chooses which version of EvolOS starts"
+
+[dependencies]
+evolos-release = { path = "../sdk/release" }
+uefi = { version = "0.42", features = ["alloc", "global_allocator"] }

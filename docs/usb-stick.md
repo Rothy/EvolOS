@@ -1,6 +1,6 @@
 # Start EvolOS from a USB stick
 
-Version 0.2 starts into a chat with a language model that runs on your PC. Nothing is written to the disks in your PC. EvolOS keeps your settings and the models you load on the stick, and the conversation ends when you switch off.
+Version 0.2 starts into a chat with a language model that runs on your PC. Nothing is written to the disks in your PC unless you [install EvolOS](#install-evolos-on-a-disk) on one. EvolOS keeps your settings and the models you load on the stick, and the conversation ends when you switch off.
 
 ## What you need
 
@@ -26,11 +26,12 @@ The stick must then contain these paths, among others:
 
 ```text
 EFI\BOOT\BOOTX64.EFI
+EVOLOS\KERNEL.EFI
 EVOLOS\MANAGER.ELF
 EVOLOS\MODEL.GGU
 ```
 
-You do not need a tool such as Rufus. At the first start, EvolOS adds the folder `EVOLOS\SAVED` for your settings, views and models. For a new version, copy both folders again and they stay. Always eject the stick in Windows, because EvolOS stores no models on a stick that was pulled out while in use. If the power fails while a model is loading, some room on the stick can stay lost, and a file system check in Windows or another system gives it back. If the stick still has the older `EVOLOS\MODEL.NRM`, delete it, because it is no longer needed.
+You do not need a tool such as Rufus. At the first start, EvolOS adds the folder `EVOLOS\SAVED` for your settings, views and models. For a new version, copy both folders again and they stay. A build with a key for updates also loads new versions itself, see [ADR 0049](adr/0049-updates.md). Always eject the stick in Windows, because EvolOS stores no models on a stick that was pulled out while in use. If the power fails while a model is loading, some room on the stick can stay lost, and a file system check in Windows or another system gives it back. If the stick still has the older `EVOLOS\MODEL.NRM`, delete it, because it is no longer needed.
 
 ## Start the PC from it
 
@@ -70,6 +71,18 @@ EVOLOS\SAVED\HARDWARE.TXT
 ```
 
 Attach this file to an issue, and it helps us choose the next drivers. It contains no serial numbers and no names you gave.
+
+## Install EvolOS on a disk
+
+EvolOS can also start from an NVMe disk inside your PC. **This erases the whole disk with everything on it, also Windows.** It has only been tested with virtual disks so far, so use a PC without files that you need.
+
+1. If you want to use models in the cloud, put `keys.kdbx` on the stick first. EvolOS cannot copy it to the disk later.
+2. Open Setup and select **Runs from**, or type `install evolos`. The list shows every disk with its size and what is on it.
+3. Select **Install** next to the disk. It needs at least 32 GB. Setup says why if a disk does not fit.
+4. Read the question. **Erase and install** starts, and Enter alone cancels.
+5. When Setup says that EvolOS is installed, take out the stick and restart. If something else starts, choose the disk in the boot menu. Secure Boot has to stay off.
+
+Settings, views, drivers and models are copied and from then on saved on the disk. The stick stays as it is and still starts EvolOS. If the power fails during the installation, start from the stick and install again.
 
 ## If it does not work
 

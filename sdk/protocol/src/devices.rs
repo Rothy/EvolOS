@@ -31,11 +31,91 @@ pub enum DeviceListEvent {
         last: bool,
     },
     Saving(Saving),
+    /// A part of the signed firmware for this kind of chip. `length` is the one of
+    /// the whole file, and 0 if there is none.
+    Firmware {
+        chip: String,
+        start: u32,
+        length: u32,
+        data: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeviceListRequest {
-    Save { data: Vec<u8>, last: bool },
+    Save {
+        data: Vec<u8>,
+        last: bool,
+    },
+    /// Wants the file of a chip from this byte on, at most a block of it. One at
+    /// a time.
+    Firmware {
+        chip: String,
+        start: u32,
+    },
+}
+
+/// What EvolOS does with new firmware for a device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Updates {
+    /// It neither offers nor sends any.
+    Never,
+    /// A person starts each update.
+    #[default]
+    Manual,
+    Automatic,
+}
+
+/// What there is to say about new firmware for a device.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Update {
+    /// None is newer than what it has, as far as EvolOS knows.
+    #[default]
+    Nothing,
+    /// With [`Updates::Automatic`], it says what the update waits for.
+    Ready {
+        version: String,
+        waits: Option<UpdateWait>,
+    },
+    /// Its turn comes after another device.
+    Queued {
+        version: String,
+    },
+    Sending {
+        version: String,
+        percent: u8,
+    },
+    /// It starts with the new firmware now.
+    Starting {
+        version: String,
+    },
+    /// It did not come back in time.
+    Away {
+        version: String,
+    },
+    /// The new firmware did not work there, so the device has its old one again.
+    WentBack {
+        version: String,
+    },
+    /// It was not installed.
+    Failed {
+        version: String,
+        problem: DeviceProblem,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpdateWait {
+    /// Until a person lets EvolOS change the device.
+    Allowed,
+    /// Until the device can be reached.
+    Reached,
+    /// Until nothing is switched on there.
+    SwitchedOff,
+    /// Until the same firmware has worked on another device for a while.
+    Proven,
+    /// For a person, because this firmware did not work on another device.
+    Person,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -160,6 +240,45 @@ pub enum DevicesRequest {
     },
     /// Ends the pairing that runs, wherever it is.
     StopPairing,
+    /// Makes a unit with this name out of this EvolOS and all its devices, see
+    /// docs/adr/0051-units.md. Does nothing if there is one.
+    StartUnit(String),
+    RenameUnit(String),
+    /// Only for the active manager. The devices stay with this EvolOS.
+    EndUnit,
+    /// Looks for units in the home network.
+    FindUnits,
+    /// Wants to become a passive manager of a unit that was found. Only an
+    /// EvolOS without devices and without a unit can.
+    JoinUnit([u8; 16]),
+    /// Only for the active manager: lets one other EvolOS try to join, which
+    /// gets this name in the unit.
+    AllowJoin(String),
+    /// Both screens show the same digits. Only a person can know that.
+    SameDigits,
+    /// Ends joining, on either side.
+    StopJoining,
+    /// Only for the active manager: this one no longer belongs to the unit.
+    RemoveManager(PublicKey),
+    /// Only for a passive manager. Its copy of the list goes.
+    LeaveUnit,
+    /// This manager becomes the active one, and the active one passive. Works on
+    /// both of them, while they are connected.
+    ChangeActive(PublicKey),
+    /// Only for a passive manager: it becomes the active one without asking,
+    /// because the active one is gone.
+    TakeOver,
+    /// What EvolOS does with new firmware for this device.
+    Updates {
+        device: PublicKey,
+        updates: Updates,
+    },
+    /// Installs the newest firmware. [`DevicesEvent::Done`] means that this is on
+    /// its way. [`DeviceInfo::update`] says how far it is.
+    Update {
+        id: u32,
+        device: PublicKey,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +314,8 @@ pub enum PairingProblem {
     Name,
     /// There is no room for another device.
     Full,
+    /// Only the active manager of the unit does this.
+    Passive,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,6 +403,147 @@ pub enum DevicesEvent {
         id: u32,
         problem: PairingProblem,
     },
+    /// The unit to which this EvolOS belongs. Sent right after the first
+    /// [`DevicesEvent::Folders`], after every wish about it and with every
+    /// change.
+    Unit(Option<UnitInfo>),
+    /// Anybody at home can claim to be this unit.
+    UnitFound {
+        id: [u8; 16],
+        name: String,
+    },
+    UnitsSearched,
+    Joining(Joining),
+    /// How far a [`DevicesRequest::ChangeActive`] or a
+    /// [`DevicesRequest::TakeOver`] is.
+    Changing(Changing),
+    /// This EvolOS was the active manager, and has met one that took over in the
+    /// meantime. Its list counts now.
+    Overruled {
+        /// Devices that only the list here had. At most [`MAX_LOST`].
+        lost: Vec<String>,
+        /// How many more there were.
+        more: u16,
+    },
+}
+
+/// Names in one [`DevicesEvent::Overruled`].
+pub const MAX_LOST: usize = 8;
+
+/// Several EvolOS that manage the same devices.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnitInfo {
+    pub name: String,
+    /// All of them, also this EvolOS.
+    pub managers: Vec<ManagerInfo>,
+}
+
+impl UnitInfo {
+    /// Whether this EvolOS only keeps a copy for the active manager.
+    pub fn is_passive(&self) -> bool {
+        self.managers.iter().any(|one| one.is_me && !one.is_active)
+    }
+}
+
+/// An EvolOS in a unit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManagerInfo {
+    pub key: PublicKey,
+    /// Empty for the one that started the unit.
+    pub name: String,
+    pub is_active: bool,
+    pub is_me: bool,
+    pub contact: Contact,
+    /// It has the newest list, as far as this EvolOS knows.
+    pub has_all: bool,
+    /// Its stick does not take the list, so a restart loses it.
+    pub cannot_save: bool,
+    /// How many devices of the list accept it. `None` if nobody has asked them.
+    pub known: Option<u16>,
+}
+
+/// Between this EvolOS and another manager.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Contact {
+    /// Not since EvolOS started.
+    #[default]
+    None,
+    Connected,
+    /// It ended at this time, on the steady clock of all cells.
+    Lost(Duration),
+    /// The active manager does not know this EvolOS any more.
+    Refused,
+}
+
+/// How far a change of the active manager is, where a person asked for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Changing {
+    Waiting,
+    Done,
+    Failed(ChangeProblem),
+}
+
+/// Nothing was changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChangeProblem {
+    /// The two managers are not connected.
+    NotConnected,
+    /// The passive one does not have the whole list yet.
+    NotReady,
+    /// The stick of the passive one does not take the list.
+    CannotSave,
+    /// The other side did not finish it in time.
+    NoAnswer,
+    /// The active manager is there, so it has to agree.
+    StillThere,
+}
+
+/// How far joining a unit is, on either side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Joining {
+    /// One other EvolOS may try now.
+    Allowed,
+    Connecting,
+    /// Below a million. A person compares them on both screens.
+    Digits(u32),
+    /// The person agreed here, but not on the other screen yet.
+    OtherScreen,
+    Joined,
+    Failed(JoinProblem),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JoinProblem {
+    /// Nobody answered at the address of the unit.
+    Unreachable,
+    /// Nobody allowed it on the active manager, or its one try is used up.
+    NotAllowed,
+    /// The other side ended it.
+    Stopped,
+    TimedOut,
+    /// The other side is not what it claimed to be, or speaks another version.
+    Nonsense,
+    /// This EvolOS has devices or a unit of its own.
+    NotEmpty,
+    /// No secure random numbers, or the list on the stick cannot be used.
+    NoKey,
+    /// The unit has all the managers it can have.
+    Full,
+    /// This cannot be the name of an EvolOS.
+    Name,
+}
+
+/// As many as a device can know.
+pub const MAX_MANAGERS: usize = 4;
+
+/// Bytes in the name of a unit.
+pub const MAX_UNIT_NAME: usize = 40;
+
+/// The name of a unit as it is kept, `None` if it cannot be one.
+pub fn unit_name(text: &str) -> Option<String> {
+    let name = text.trim();
+    let is_fine = !name.is_empty() && name.len() <= MAX_UNIT_NAME;
+    (is_fine && !name.contains(char::is_control)).then(|| name.into())
 }
 
 /// What a device says about itself.
@@ -383,6 +645,26 @@ pub struct DeviceInfo {
     pub chip: String,
     pub firmware: String,
     pub functions: u8,
+    pub standing: Standing,
+    pub updates: Updates,
+    pub update: Update,
+}
+
+/// How a device stands to the unit of this EvolOS, as far as this is the active
+/// manager.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Standing {
+    /// Not asked yet, without a unit, or the firmware is too old for units.
+    #[default]
+    Unknown,
+    /// It obeys this EvolOS and knows all managers.
+    Fine,
+    /// It was paired before it knew managers.
+    NeedsCable,
+    /// It obeys another manager.
+    Other,
+    /// It has too many other owners for all managers.
+    NoRoom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -416,4 +698,12 @@ pub enum DeviceProblem {
     Refused(Refusal),
     /// The answer of the device makes no sense.
     Nonsense,
+    /// Only the active manager of the unit does this.
+    Passive,
+    /// There is no newer firmware for this device.
+    NoUpdate,
+    /// A person said that this device gets no new firmware.
+    NeverUpdates,
+    /// The file with the firmware cannot be read.
+    BadFile,
 }

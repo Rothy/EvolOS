@@ -8,7 +8,9 @@ import os
 import shutil
 import struct
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+from typing import BinaryIO
 
 SECTOR = 512
 CLUSTER_SECTORS = 8
@@ -16,8 +18,8 @@ CLUSTER = SECTOR * CLUSTER_SECTORS
 RESERVED = 32
 PARTITION_START = 2048
 MIN_CLUSTERS = 66000
-# 64 MB for what EvolOS saves, also behind a large model.
-FREE_CLUSTERS = 16384
+# 192 MB for what EvolOS saves and for its next versions, also behind a large model.
+FREE_CLUSTERS = 49152
 END_OF_CHAIN = 0x0FFFFFFF
 # Where EvolOS keeps what it saves.
 SYSTEM, SAVED = "EVOLOS", "SAVED"
@@ -151,52 +153,71 @@ def write_image(folder: Path, target: Path, saved: Path | None = None) -> None:
         os.fsync(out.fileno())
 
 
+class Volume:
+    """Reads an image of `write_image`, also after EvolOS ran on it."""
+
+    def __init__(self, file: BinaryIO):
+        self.file = file
+        base = PARTITION_START * SECTOR
+        file.seek(base)
+        boot = file.read(SECTOR)
+        fat_sectors, self.root = struct.unpack_from("<I4xI", boot, 36)
+        file.seek(base + RESERVED * SECTOR)
+        self.fat = file.read(fat_sectors * SECTOR)
+        self.data_start = base + (RESERVED + 2 * fat_sectors) * SECTOR
+
+    def places(self, cluster: int) -> Iterator[int]:
+        """Where the clusters of a file are in the image."""
+        for _ in range(len(self.fat) // 4):
+            if not 2 <= cluster < 0x0FFFFFF8:
+                return
+            yield self.data_start + (cluster - 2) * CLUSTER
+            cluster = struct.unpack_from("<I", self.fat, cluster * 4)[0] & 0x0FFFFFFF
+
+    def clusters(self, cluster: int) -> Iterator[bytes]:
+        for place in self.places(cluster):
+            self.file.seek(place)
+            yield self.file.read(CLUSTER)
+
+    def entries(self, cluster: int) -> Iterator[tuple[bytes, int, int, int]]:
+        listing = b"".join(self.clusters(cluster))
+        for place in range(0, len(listing), 32):
+            name, attributes = listing[place : place + 11], listing[place + 11]
+            if name[:1] == b"\0":
+                return
+            # Deleted, a part of a long name, or the folder itself.
+            if name[:1] in b"\xe5." or attributes & 0x08:
+                continue
+            high, low, size = struct.unpack_from("<H4xHI", listing, place + 20)
+            yield name, attributes, high << 16 | low, size
+
+    def find(self, *path: str) -> tuple[int, int] | None:
+        """The first cluster and the size."""
+        found = self.root, 0
+        for wanted in path:
+            entries = self.entries(found[0])
+            found = next((entry[2:] for entry in entries if entry[0] == short_name(wanted)), None)
+            if found is None:
+                return None
+        return found
+
+
 def read_saved(image: Path, target: Path) -> bool:
     """Copies the files in EVOLOS/SAVED out of an image of `write_image`. The
     folder `target` is replaced, unless the image has none."""
     with image.open("rb") as file:
-        base = PARTITION_START * SECTOR
-        file.seek(base)
-        boot = file.read(SECTOR)
-        fat_sectors, root = struct.unpack_from("<I", boot, 36)[0], struct.unpack_from("<I", boot, 44)[0]
-        file.seek(base + RESERVED * SECTOR)
-        fat = file.read(fat_sectors * SECTOR)
-        data_start = base + (RESERVED + 2 * fat_sectors) * SECTOR
-
-        def clusters(cluster: int):
-            for _ in range(len(fat) // 4):
-                if not 2 <= cluster < 0x0FFFFFF8:
-                    return
-                file.seek(data_start + (cluster - 2) * CLUSTER)
-                yield file.read(CLUSTER)
-                cluster = struct.unpack_from("<I", fat, cluster * 4)[0] & 0x0FFFFFFF
-
-        def entries(cluster: int):
-            listing = b"".join(clusters(cluster))
-            for place in range(0, len(listing), 32):
-                name, attributes = listing[place : place + 11], listing[place + 11]
-                if name[:1] == b"\0":
-                    return
-                # Deleted, a part of a long name, or the folder itself.
-                if name[:1] in b"\xe5." or attributes & 0x08:
-                    continue
-                high, low, size = struct.unpack_from("<H4xHI", listing, place + 20)
-                yield name, attributes, high << 16 | low, size
-
-        folder = root
-        for wanted in (SYSTEM, SAVED):
-            found = [cluster for name, _, cluster, _ in entries(folder) if name == short_name(wanted)]
-            if not found:
-                return False
-            folder = found[0]
-        files = [entry for entry in entries(folder) if not entry[1] & 0x10]
+        volume = Volume(file)
+        folder = volume.find(SYSTEM, SAVED)
+        if folder is None:
+            return False
+        files = [entry for entry in volume.entries(folder[0]) if not entry[1] & 0x10]
         new = target.with_name(target.name + ".new")
         shutil.rmtree(new, ignore_errors=True)
         new.mkdir(parents=True)
         for name, _, cluster, size in files:
             stem, extension = name[:8].decode("ascii").strip(), name[8:].decode("ascii").strip()
             with (new / f"{stem}.{extension}".rstrip(".")).open("wb") as out:
-                for part in clusters(cluster):
+                for part in volume.clusters(cluster):
                     out.write(part)
                 out.truncate(size)
     shutil.rmtree(target, ignore_errors=True)

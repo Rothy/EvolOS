@@ -301,7 +301,7 @@ fn only_a_server_that_proves_its_name_is_asked() {
     assert_eq!(shipped.failed(), Some(FetchProblem::Identity));
 
     let mut other = World::new(&[MOVED]);
-    other.get(1, "https://example.com/");
+    other.get(1, "https://other.example/");
     assert_eq!(other.failed(), Some(FetchProblem::Identity));
     assert!(other.requests.is_empty());
 }

@@ -1,0 +1,656 @@
+//! The other managers of the unit: how one joins, and how the passive ones get
+//! a copy of everything. Why it is built this way: docs/adr/0051-units.md
+//!
+//! Passive managers call the active one and stay connected. Only the network
+//! cell carries the bytes, and all of them are encrypted.
+
+mod copies;
+mod joining;
+mod leading;
+
+use alloc::{boxed::Box, string::String, vec::Vec};
+use core::{net::SocketAddr, time::Duration};
+use evolos_device::PublicKey;
+use evolos_protocol::{
+    Announcement, ConnectionEvent, Contact, DevicesEvent, DevicesRequest, FIRST_ACCEPTED,
+    JoinProblem, Joining, MAX_LOST, UnitConnectionEvent, UnitConnectionRequest, unit_name,
+};
+use evolos_secure::{Call, FIRST, Identity, Meeting, Met, Random, SECOND, Step, accept};
+
+use crate::{
+    devices::{Devices, Output, Overruled},
+    talk::{Arrived, Arriving, Leaving, Secured, Talk, frame, take_frame},
+    unit::Version,
+};
+use leading::{Callee, Handover};
+
+/// Until the other side has answered.
+const GREETING: Duration = Duration::from_secs(8);
+/// How long two people may compare the digits.
+const COMPARING: Duration = Duration::from_secs(180);
+/// How long another EvolOS may use its one try.
+const PERMISSION: Duration = Duration::from_secs(300);
+/// How often a passive manager says what it has.
+const PULSE: Duration = Duration::from_secs(10);
+/// Without a word, the other side is gone.
+const SILENCE: Duration = Duration::from_secs(25);
+/// Before a passive manager looks for the active one again. It doubles.
+const FIRST_PAUSE: Duration = Duration::from_secs(1);
+const LAST_PAUSE: Duration = Duration::from_secs(32);
+/// More would not fit into the network cell.
+const MOST_LINES: usize = 8;
+
+/// The first byte of a connection says what the caller wants.
+const TO_MEET: u8 = 1;
+const TO_VISIT: u8 = 2;
+
+pub enum Act {
+    Network(UnitConnectionRequest),
+    Chat(DevicesEvent),
+    /// The list is another one now.
+    List(Vec<Output>),
+}
+
+struct Line {
+    id: u32,
+    since: Duration,
+    /// When the other side said something last.
+    heard: Duration,
+    received: Vec<u8>,
+    state: State,
+}
+
+enum State {
+    /// Somebody called and has said nothing yet.
+    Called,
+    /// This side calls. Without a manager to visit, it wants to join.
+    Opening(Option<Callee>),
+    Meeting {
+        meeting: Box<Meeting>,
+        /// The other side has said something.
+        is_answered: bool,
+    },
+    /// Two people look at the digits.
+    Comparing {
+        secured: Secured,
+        /// The person here has agreed.
+        here: bool,
+        there: bool,
+    },
+    Calling(Box<Call>, Callee),
+    Open(Box<Open>),
+    /// Over. Only its line has to go.
+    Done,
+}
+
+struct Open {
+    secured: Secured,
+    /// This side waits for the list.
+    joins: bool,
+    arriving: Option<Arriving>,
+    leaving: Option<Leaving>,
+    pulse: Duration,
+}
+
+/// The one try that a person allowed.
+struct Permission {
+    name: String,
+    until: Duration,
+}
+
+/// The unit that a person wants to join.
+struct Wanted {
+    unit: [u8; 16],
+    /// Where it was not tried yet.
+    places: Vec<SocketAddr>,
+}
+
+pub struct Managers {
+    random: Random,
+    has_network: bool,
+    announced: Option<Announcement>,
+    lines: Vec<Line>,
+    next: u32,
+    permission: Option<Permission>,
+    /// The name for the one that is being compared.
+    newcomer: String,
+    wanted: Option<Wanted>,
+    handover: Option<Handover>,
+    /// A person here wants this EvolOS to become the active manager. Until then,
+    /// the active one has to answer.
+    asked: Option<Duration>,
+    /// Since when the network searches.
+    searching: bool,
+    /// A person wants to see what is found.
+    is_asked: bool,
+    found: Vec<(Announcement, SocketAddr)>,
+    /// When to look for the active manager.
+    due: Duration,
+    /// Since the list here was the newest one.
+    failures: u32,
+    /// How often the active manager looked for another one that took over.
+    looks_done: u32,
+    told: Option<DevicesEvent>,
+    /// The stick here does not take the list.
+    pub cannot_save: bool,
+    acts: Vec<Act>,
+}
+
+impl Managers {
+    pub fn new(random: Random) -> Self {
+        Managers {
+            random,
+            has_network: false,
+            announced: None,
+            lines: Vec::new(),
+            next: 0,
+            permission: None,
+            newcomer: String::new(),
+            wanted: None,
+            handover: None,
+            asked: None,
+            searching: false,
+            is_asked: false,
+            found: Vec::new(),
+            due: Duration::ZERO,
+            failures: 0,
+            looks_done: 0,
+            told: None,
+            cannot_save: false,
+            acts: Vec::new(),
+        }
+    }
+
+    pub fn network_connected(&mut self, devices: &mut Devices, now: Duration) -> Vec<Act> {
+        let acts = self.network_lost(devices, now);
+        self.has_network = true;
+        acts
+    }
+
+    /// The network cell is gone and has taken all lines with it.
+    pub fn network_lost(&mut self, devices: &mut Devices, now: Duration) -> Vec<Act> {
+        self.has_network = false;
+        self.announced = None;
+        for at in (0..self.lines.len()).rev() {
+            self.lost(at, devices, now);
+        }
+        self.searched();
+        self.due = now;
+        self.looks_done = 0;
+        self.acts()
+    }
+
+    /// The chat is new. What it does not know about, nobody finishes.
+    pub fn chat_connected(&mut self) -> Vec<Act> {
+        self.is_asked = false;
+        self.stop_joining();
+        self.acts()
+    }
+
+    fn acts(&mut self) -> Vec<Act> {
+        core::mem::take(&mut self.acts)
+    }
+
+    fn network(&mut self, request: UnitConnectionRequest) {
+        self.acts.push(Act::Network(request));
+    }
+
+    fn joining(&mut self, joining: Joining) {
+        let event = DevicesEvent::Joining(joining);
+        self.acts.push(Act::Chat(event));
+    }
+
+    fn failed(&mut self, problem: JoinProblem) {
+        self.joining(Joining::Failed(problem));
+    }
+}
+
+/// What a person wants.
+impl Managers {
+    pub fn request(
+        &mut self,
+        request: DevicesRequest,
+        devices: &mut Devices,
+        me: Option<&Identity>,
+        now: Duration,
+    ) -> Vec<Act> {
+        match request {
+            DevicesRequest::FindUnits => {
+                self.is_asked = true;
+                self.found.clear();
+                if self.has_network {
+                    self.find();
+                } else {
+                    self.searched();
+                }
+            }
+            DevicesRequest::JoinUnit(unit) => self.join(unit, devices, me, now),
+            DevicesRequest::AllowJoin(name) => self.allow(&name, devices, me, now),
+            DevicesRequest::SameDigits => self.same_digits(devices, now),
+            DevicesRequest::StopJoining => self.stop_joining(),
+            DevicesRequest::RemoveManager(key) => {
+                if let Some(unit) = devices.own_unit() {
+                    unit.remove(key);
+                    self.end_with(key);
+                }
+            }
+            DevicesRequest::LeaveUnit if devices.is_passive() => {
+                self.say_goodbye(now);
+                self.acts.push(Act::List(devices.leave(now)));
+            }
+            DevicesRequest::ChangeActive(key) => self.change_active(key, devices, now),
+            DevicesRequest::TakeOver => self.take_over(devices, now),
+            _ => {}
+        }
+        self.acts()
+    }
+
+    fn find(&mut self) {
+        if !self.searching {
+            self.searching = true;
+            self.network(UnitConnectionRequest::Find);
+        }
+    }
+
+    fn open(&mut self, to: SocketAddr, callee: Option<Callee>, now: Duration) {
+        self.next = (self.next + 1) % FIRST_ACCEPTED;
+        let id = self.next;
+        self.add(id, State::Opening(callee), now);
+        self.network(UnitConnectionRequest::Open { id, to });
+    }
+
+    fn add(&mut self, id: u32, state: State, now: Duration) {
+        self.lines.push(Line {
+            id,
+            since: now,
+            heard: now,
+            received: Vec::new(),
+            state,
+        });
+    }
+
+    /// The active manager ends the lines, so that the last word arrives.
+    fn say_goodbye(&mut self, now: Duration) {
+        let mut messages = Vec::new();
+        for line in &mut self.lines {
+            if let State::Open(open) = &mut line.state {
+                messages.push((line.id, open.secured.write(&Talk::Leave)));
+            }
+            line.state = State::Done;
+            line.since = now;
+        }
+        for (id, message) in messages {
+            self.send(id, [message]);
+        }
+    }
+
+    fn close(&mut self, id: u32) {
+        self.lines.retain(|line| line.id != id);
+        self.network(UnitConnectionRequest::Close { id });
+    }
+
+    fn send(&mut self, id: u32, data: impl IntoIterator<Item = Vec<u8>>) {
+        for data in data {
+            self.network(UnitConnectionRequest::Send { id, data });
+        }
+    }
+}
+
+/// What others do.
+impl Managers {
+    pub fn event(
+        &mut self,
+        event: UnitConnectionEvent,
+        devices: &mut Devices,
+        me: &Identity,
+        now: Duration,
+    ) -> Vec<Act> {
+        match event {
+            UnitConnectionEvent::Found { unit, at } => self.found(unit, at, devices),
+            UnitConnectionEvent::Searched => {
+                self.searched();
+                self.visit(devices, now);
+            }
+            UnitConnectionEvent::Connection(ConnectionEvent::Opened { id }) => {
+                self.opened(id, devices, me, now);
+            }
+            UnitConnectionEvent::Connection(ConnectionEvent::Data { id, data }) => {
+                if let Some(line) = self.lines.iter_mut().find(|line| line.id == id) {
+                    line.received.extend(data);
+                    line.heard = now;
+                }
+                while self.read(id, devices, me, now) {}
+            }
+            UnitConnectionEvent::Connection(
+                ConnectionEvent::Closed { id } | ConnectionEvent::Offline { id },
+            ) => {
+                if let Some(at) = self.lines.iter().position(|line| line.id == id) {
+                    self.lost(at, devices, now);
+                }
+            }
+            UnitConnectionEvent::Connection(_) => {}
+        }
+        self.acts()
+    }
+
+    fn found(&mut self, unit: Announcement, at: SocketAddr, devices: &Devices) {
+        if !self.searching || unit_name(&unit.name).as_ref() != Some(&unit.name) {
+            return;
+        }
+        let is_known = self.found.iter().any(|(one, _)| one.id == unit.id);
+        let is_own = devices.unit().is_some_and(|own| own.id == unit.id);
+        if self.is_asked && !is_known && !is_own {
+            self.acts.push(Act::Chat(DevicesEvent::UnitFound {
+                id: unit.id,
+                name: unit.name.clone(),
+            }));
+        }
+        self.found.push((unit, at));
+    }
+
+    fn searched(&mut self) {
+        self.searching = false;
+        if core::mem::take(&mut self.is_asked) {
+            self.acts.push(Act::Chat(DevicesEvent::UnitsSearched));
+        }
+    }
+
+    fn pause(&self) -> Duration {
+        let pause = FIRST_PAUSE * (1 << self.failures.min(5));
+        pause.min(LAST_PAUSE)
+    }
+
+    fn opened(&mut self, id: u32, devices: &Devices, me: &Identity, now: Duration) {
+        if id >= FIRST_ACCEPTED {
+            if self.lines.len() < MOST_LINES && !devices.is_passive() && devices.unit().is_some() {
+                self.add(id, State::Called, now);
+            } else {
+                self.network(UnitConnectionRequest::Close { id });
+            }
+            return;
+        }
+        let Some(line) = self.lines.iter_mut().find(|line| line.id == id) else {
+            return;
+        };
+        let State::Opening(callee) = line.state else {
+            return;
+        };
+        let started = match callee {
+            None => Meeting::call(me, self.random).map(|(meeting, first)| {
+                line.state = State::Meeting {
+                    meeting: meeting.into(),
+                    is_answered: false,
+                };
+                [&[TO_MEET], &first[..]].concat()
+            }),
+            Some(callee) => Call::new(me, &callee.key.0, self.random).map(|(call, first)| {
+                line.state = State::Calling(call.into(), callee);
+                [&[TO_VISIT], &first[..]].concat()
+            }),
+        };
+        match started {
+            Ok(first) => self.send(id, [frame(&first)]),
+            Err(_) => self.close(id),
+        }
+    }
+
+    /// Reads the next message, if all of it is there.
+    fn read(&mut self, id: u32, devices: &mut Devices, me: &Identity, now: Duration) -> bool {
+        let Some(at) = self.lines.iter().position(|line| line.id == id) else {
+            return false;
+        };
+        let line = &mut self.lines[at];
+        let message = match take_frame(&mut line.received) {
+            Ok(Some(message)) => message,
+            Ok(None) => return false,
+            Err(_) => {
+                self.break_off(at, devices, now);
+                return false;
+            }
+        };
+        let is_fine = match core::mem::replace(&mut line.state, State::Done) {
+            State::Called => self.called(id, &message, devices, me, now),
+            State::Meeting { meeting, .. } => self.meet(id, *meeting, &message, now),
+            State::Comparing {
+                secured,
+                here,
+                there,
+            } => self.compared(id, (secured, here, there), &message, devices, now),
+            State::Calling(call, callee) => {
+                self.answered(id, *call, callee.key, &message, devices, now)
+            }
+            State::Open(open) => self.talk(id, open, &message, devices, now),
+            // It talks although it is not its turn.
+            State::Opening(_) | State::Done => false,
+        };
+        if !is_fine && let Some(at) = self.lines.iter().position(|line| line.id == id) {
+            self.break_off(at, devices, now);
+        }
+        is_fine
+    }
+
+    fn set(&mut self, id: u32, state: State) {
+        if let Some(line) = self.lines.iter_mut().find(|line| line.id == id) {
+            line.state = state;
+        }
+    }
+
+    /// The first message of a caller.
+    fn called(
+        &mut self,
+        id: u32,
+        message: &[u8],
+        devices: &mut Devices,
+        me: &Identity,
+        now: Duration,
+    ) -> bool {
+        match message.split_first() {
+            Some((&TO_MEET, first)) => {
+                // Counts as the one try, whatever comes of it.
+                let Some(permission) = self.permission.take() else {
+                    return false;
+                };
+                self.newcomer = permission.name;
+                let Ok(meeting) = Meeting::answer(me, self.random) else {
+                    return false;
+                };
+                self.joining(Joining::Connecting);
+                self.meet(id, meeting, first, now)
+            }
+            Some((&TO_VISIT, first)) => {
+                let Ok(first) = <&[u8; FIRST]>::try_from(first) else {
+                    return false;
+                };
+                let Some(unit) = devices.own_unit() else {
+                    return false;
+                };
+                let is_other = |key: &[u8; 32]| key != me.public() && unit.knows(PublicKey(*key));
+                let Ok((connection, other, answer)) = accept(me, first, self.random, is_other)
+                else {
+                    return false;
+                };
+                let other = PublicKey(other);
+                self.send(id, [frame(&answer)]);
+                let secured = Secured::new(connection, other);
+                self.set(id, State::Open(Open::new(secured, false, now).into()));
+                self.connected(id, other, devices);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The active manager proves who it is.
+    fn answered(
+        &mut self,
+        id: u32,
+        call: Call,
+        active: PublicKey,
+        message: &[u8],
+        devices: &mut Devices,
+        now: Duration,
+    ) -> bool {
+        let second = <&[u8; SECOND]>::try_from(message).ok();
+        let Some(Ok(connection)) = second.map(|second| call.answered(second)) else {
+            return false;
+        };
+        let mut secured = Secured::new(connection, active);
+        let have = self.have(devices);
+        self.send(id, [secured.write(&have)]);
+        self.set(id, State::Open(Open::new(secured, false, now).into()));
+        self.connected(id, active, devices);
+        true
+    }
+
+    /// This side ends a line, because the other one talks nonsense or is silent.
+    fn break_off(&mut self, at: usize, devices: &mut Devices, now: Duration) {
+        let id = self.lines[at].id;
+        self.network(UnitConnectionRequest::Close { id });
+        self.ended(at, JoinProblem::Nonsense, devices, now);
+    }
+
+    /// The other side ended a line, or the network did.
+    fn lost(&mut self, at: usize, devices: &mut Devices, now: Duration) {
+        self.ended(at, JoinProblem::Stopped, devices, now);
+    }
+
+    fn ended(&mut self, at: usize, why: JoinProblem, devices: &mut Devices, now: Duration) {
+        let line = self.lines.remove(at);
+        let is_called = line.id >= FIRST_ACCEPTED;
+        let fail = |this: &mut Self, problem| {
+            this.wanted = None;
+            this.failed(problem);
+        };
+        match line.state {
+            State::Opening(None) => self.try_next(now),
+            State::Meeting { is_answered, .. } => {
+                let is_refused = !is_called && !is_answered && why == JoinProblem::Stopped;
+                let problem = if is_refused {
+                    JoinProblem::NotAllowed
+                } else {
+                    why
+                };
+                fail(self, problem);
+            }
+            State::Comparing { .. } => fail(self, why),
+            State::Open(open) if open.joins => fail(self, why),
+            State::Open(open) => {
+                devices.seen(open.secured.other).contact = Contact::Lost(now);
+                self.due = now + self.pause();
+            }
+            State::Calling(_, one) if one.is_expected && why == JoinProblem::Stopped => {
+                devices.seen(one.key).contact = Contact::Refused;
+            }
+            _ => {}
+        }
+    }
+}
+
+/// What time brings.
+impl Managers {
+    pub fn go_on(&mut self, devices: &mut Devices, now: Duration) -> Vec<Act> {
+        if self.permission.take_if(|one| now >= one.until).is_some() {
+            self.failed(JoinProblem::TimedOut);
+        }
+        for at in (0..self.lines.len()).rev() {
+            if now >= self.lines[at].ends() {
+                let is_comparing = matches!(self.lines[at].state, State::Comparing { .. });
+                let id = self.lines[at].id;
+                self.network(UnitConnectionRequest::Close { id });
+                let why = match is_comparing {
+                    true => JoinProblem::TimedOut,
+                    false => JoinProblem::Unreachable,
+                };
+                self.ended(at, why, devices, now);
+            }
+        }
+        self.hand_over(devices, now);
+        if devices.take_challenge() {
+            self.looks_done = 0;
+            self.due = now;
+        }
+        if self.has_network {
+            self.announce(devices);
+            self.share(devices);
+            self.pulse(devices, now);
+            if self.looks(devices) && now >= self.due {
+                self.found.clear();
+                self.find();
+            }
+        }
+        let unit = devices.show_unit();
+        if self.told.as_ref() != Some(&unit) {
+            let is_first = self.told.replace(unit.clone()).is_none();
+            self.acts.extend((!is_first).then_some(Act::Chat(unit)));
+        }
+        self.acts()
+    }
+
+    /// Only the active manager can be found and called.
+    fn announce(&mut self, devices: &mut Devices) {
+        let unit = devices.own_unit().map(|unit| Announcement {
+            id: unit.id,
+            name: unit.name.clone(),
+            number: unit.version.number,
+        });
+        if self.announced == unit {
+            return;
+        }
+        if unit.is_none() {
+            // The network ends their lines.
+            self.permission = None;
+            self.lines.retain(|line| line.id < FIRST_ACCEPTED);
+        }
+        self.announced = unit.clone();
+        self.network(UnitConnectionRequest::Announce(unit));
+    }
+
+    /// When [`Managers::go_on`] has something to do at the latest.
+    pub fn deadline(&self, devices: &Devices, now: Duration) -> Option<Duration> {
+        let lines = self.lines.iter().map(|line| match &line.state {
+            State::Open(open) if line.id < FIRST_ACCEPTED && open.arriving.is_none() => {
+                open.pulse.min(line.ends())
+            }
+            _ => line.ends(),
+        });
+        let looks = self.looks(devices);
+        let permission = self.permission.as_ref().map(|one| one.until);
+        let all = lines
+            .chain(permission)
+            .chain(self.asked)
+            .chain(self.handover.as_ref().map(Handover::until))
+            .chain(looks.then_some(self.due.max(now)));
+        all.min()
+    }
+}
+
+impl Line {
+    /// The manager on the other side, if it has proved that.
+    fn other(&self) -> Option<PublicKey> {
+        match &self.state {
+            State::Open(open) => Some(open.secured.other),
+            _ => None,
+        }
+    }
+
+    /// When this side stops waiting.
+    fn ends(&self) -> Duration {
+        match self.state {
+            State::Comparing { .. } => self.since + COMPARING,
+            State::Open(_) => self.heard + SILENCE,
+            _ => self.since + GREETING,
+        }
+    }
+}
+
+impl Open {
+    fn new(secured: Secured, joins: bool, now: Duration) -> Open {
+        Open {
+            secured,
+            joins,
+            arriving: None,
+            leaving: None,
+            pulse: now + PULSE,
+        }
+    }
+}

@@ -3,7 +3,7 @@
 import ipaddress
 import struct
 
-TCP, UDP = 6, 17
+TCP, UDP, ICMP_6 = 6, 17, 58
 FIN, SYN, RST, ACK = 0x01, 0x02, 0x04, 0x10
 
 
@@ -41,3 +41,13 @@ def tcp(
     segment = struct.pack("!HHIIBBHHH", *ports, *numbers, 5 << 4, flags, 0xFFFF, 0, 0) + data
     pseudo = source + target + struct.pack("!HH", TCP, len(segment))
     return segment[:16] + struct.pack("!H", checksum(pseudo + segment)) + segment[18:]
+
+
+def ipv6(protocol: int, source: bytes, target: bytes, payload: bytes) -> bytes:
+    """Also fills in the checksum of the payload."""
+    at = {TCP: 16, ICMP_6: 2}[protocol]
+    payload = payload[:at] + b"\0\0" + payload[at + 2 :]
+    pseudo = source + target + struct.pack("!II", len(payload), protocol)
+    payload = payload[:at] + struct.pack("!H", checksum(pseudo + payload)) + payload[at + 2 :]
+    # Neighbors only believe a message that no router passed on.
+    return struct.pack("!IHBB", 6 << 28, len(payload), protocol, 255) + source + target + payload

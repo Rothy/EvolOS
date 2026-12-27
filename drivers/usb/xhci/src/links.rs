@@ -80,6 +80,7 @@ impl Links {
                             blocks,
                             name,
                             read_only: false,
+                            inside: None,
                         });
                     }
                 }
@@ -149,6 +150,7 @@ impl Links {
             blocks,
             name,
             read_only: false,
+            inside: None,
         });
         disk
     }

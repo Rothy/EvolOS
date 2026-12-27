@@ -57,8 +57,21 @@ fn questions_about_this_computer_find_their_topic() {
         ("How do I set a static IP?", "network"),
         ("How do I pair a device?", "devices"),
         ("Wie kann ich ein Gerät koppeln?", "devices"),
+        ("How do I start a unit?", "units"),
+        ("What is an active manager?", "units"),
+        ("How can a second EvolOS join my unit?", "join-a-unit"),
+        (
+            "How can this PC take over my devices?",
+            "change-the-manager",
+        ),
+        ("The active manager is broken", "change-the-manager"),
         ("How do I change a pin of my device?", "device-page"),
         ("Wie kann ich mein Gerät umbenennen?", "device-page"),
+        (
+            "How do I install new firmware on my device?",
+            "device-firmware",
+        ),
+        ("Bekommt mein Gerät neue Firmware?", "device-firmware"),
         ("Is my graphics card supported?", "hardware"),
         ("Can you build a driver for my scanner?", "build-a-driver"),
         ("Wie kann ich einen Treiber bauen?", "build-a-driver"),
@@ -73,7 +86,9 @@ fn questions_about_this_computer_find_their_topic() {
         ("Wie kann ich das Tool teilen?", "sharing"),
         ("Can you delete my files?", "ai-rights"),
         ("Can I install apps?", "programs"),
-        ("Is there a browser?", "programs"),
+        ("Is there a browser?", "web"),
+        ("How do I open a website?", "web"),
+        ("Wie öffne ich eine Webseite?", "web"),
         ("What happens if a cell crashes?", "cells"),
         ("How do I start a new chat?", "chat"),
         ("How do I update EvolOS?", "update"),
@@ -117,6 +132,8 @@ fn questions_about_the_world_find_nothing() {
         "This PC is so loud",
         "How do I share a pizza among five people?",
         "Should I buy shares?",
+        "What is the unit of electric power?",
+        "Convert this to metric units",
     ] {
         let names = names(question);
         assert!(names.is_empty(), "{question} finds {names:?}");

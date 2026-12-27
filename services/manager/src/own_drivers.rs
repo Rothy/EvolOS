@@ -3,18 +3,13 @@
 
 use alloc::vec::Vec;
 use evolos_cell::{Handle, Spawn, api::Error, api::Rights, log, now};
-use evolos_manager::manifest::{CELLS, Grant, KEPT, TRIAL};
+use evolos_manager::manifest::{CELLS, KEPT, TRIAL};
 use evolos_protocol::{CellState, DRIVER_CELLS, FromManager, Link, MAX_SOURCE, Service, VERSION};
 
 use crate::{ENDPOINT, Manager};
 
 /// The device on loan: the cell of its controller and its place there.
 pub type Loan = (usize, Vec<u8>);
-
-/// Such a cell starts only with a program that a person approved.
-pub fn is_own_driver(index: usize) -> bool {
-    CELLS[index].grants.contains(&Grant::Loan)
-}
 
 /// The cell that the chat means by this number.
 pub fn kept(number: u8) -> Option<usize> {

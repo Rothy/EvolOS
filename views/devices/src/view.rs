@@ -20,10 +20,10 @@ use evolos_elements::{
         MUTED, NEAR, RADIUS, RAISED, ROW, ROW_WITH_DETAIL, SMALL, TEXT,
     },
 };
-use evolos_protocol::{DeviceKind, MAX_FOLDERS, tags_text};
+use evolos_protocol::{DeviceKind, MAX_FOLDERS, Standing, tags_text};
 
 use crate::{
-    Action, Devices, Field, Show, board,
+    Action, Devices, Field, Show, board, firmware,
     folders::Folder,
     state::{Device, Question},
     words::{self, kind_name, right_name, right_text, since, version, wiring},
@@ -67,7 +67,7 @@ impl Devices {
         (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         scene.fill(whole, 0, GROUND);
         match self.selected {
-            _ if !self.has_any() => draw_nothing(&mut scene, whole),
+            _ if !self.has_any() => draw_nothing(&mut scene, whole, self.unit_button()),
             _ if self.all.is_empty() => self.draw_only_plugged(&mut scene, whole),
             Some(_) => self.draw_page(&mut scene, whole),
             None => self.draw_overview(&mut scene, whole),
@@ -103,12 +103,17 @@ impl Devices {
         for ((show, _), label) in SHOWS.iter().zip(&labels) {
             shows.push(Choice::new(label, Some(Action::Show(*show))));
         }
+        // A passive manager talks to no device, so there is nothing to choose.
+        let is_passive = self.is_passive();
         let shown = SHOWS.iter().position(|(show, _)| *show == self.shows);
         let kinds = KINDS.map(|(kind, name)| Choice::new(name, Some(Action::Kind(kind))));
         let kind = KINDS.iter().position(|(kind, _)| *kind == self.kind);
         head.add(|at| {
-            let mut row = Row::new(at, if is_wide { &[3, 2] } else { &[1] });
-            row.add(|at| scene.segments(at, "", &shows, shown));
+            let is_double = is_wide && !is_passive;
+            let mut row = Row::new(at, if is_double { &[3, 2] } else { &[1] });
+            if !is_passive {
+                row.add(|at| scene.segments(at, "", &shows, shown));
+            }
             row.add(|at| scene.segments(at, "", &kinds, kind));
             row.height()
         });
@@ -143,6 +148,8 @@ impl Devices {
             let text = "Paired devices appear here. You use them over your network, without the \
                         cable.";
             flow.add(|at| scene.note(at, text));
+            let outside = |at: At| At::new(at.x - INSET, at.y, at.width + INSET);
+            flow.add(|at| scene.buttons(outside(at), &[self.unit_button()]));
             flow.height()
         });
         self.list = scroll;
@@ -166,7 +173,11 @@ impl Devices {
             .map(|&one| self.words.text(one))
             .collect();
         let ask = |action, label, icon| Button::new(Some(action), label, Look::Quiet).icon(icon);
-        let mut buttons = Vec::from([ask(Action::AskFolders, folders.as_str(), Icon::Folder)]);
+        let is_passive = self.is_passive();
+        let mut buttons = Vec::new();
+        if !is_passive {
+            buttons.push(ask(Action::AskFolders, folders.as_str(), Icon::Folder));
+        }
         if !self.tags().is_empty() {
             buttons.push(ask(Action::AskTags, "Filter by tag", Icon::Search));
         }
@@ -174,9 +185,10 @@ impl Devices {
             let button = Button::new(Some(Action::Tag(label)), text, Look::Outlined);
             buttons.push(button.icon(Icon::Close));
         }
-        if !more.is_empty() {
+        if !more.is_empty() && !is_passive {
             buttons.push(ask(Action::AskMore, &more, Icon::Tag));
         }
+        buttons.push(self.unit_button());
         scene.buttons(at, &buttons)
     }
 
@@ -255,7 +267,7 @@ impl Devices {
 
     fn draw_row(&self, scene: &mut Scene, row: Rect, device: &Device, columns: &[(i32, i32)]) {
         let info = &device.info;
-        let (state, color) = state(device);
+        let (state, color) = self.state(device);
         let line = if columns.len() > 1 {
             row.height
         } else {
@@ -265,7 +277,8 @@ impl Devices {
         let dot = Rect::new(row.x + INSET, middle - DOT / 2, DOT, DOT);
         scene.fill(dot, DOT / 2, color);
         // Of a device that is away, a person wants to know since when.
-        let is_away = device.changed.is_none() && !info.is_connected;
+        let is_updating = firmware::state(&info.update).is_some();
+        let is_away = device.changed.is_none() && !info.is_connected && !is_updating;
         let state = match info.last_contact {
             Some(_) if is_away && !info.is_refused => {
                 let ago = since(info.last_contact, self.now).to_lowercase();
@@ -313,7 +326,7 @@ impl Devices {
             let mut flow = Flow::new(at);
             flow.add(|at| scene.heading(at, 1, &info.name));
             flow.near(|at| {
-                let (text, color) = state(device);
+                let (text, color) = self.state(device);
                 scene.fill(
                     Rect::new(at.x, at.y + (BODY.1 - DOT) / 2, DOT, DOT),
                     DOT / 2,
@@ -322,6 +335,10 @@ impl Devices {
                 let shift = DOT + BESIDE;
                 scene.body(At::new(at.x + shift, at.y, at.width - shift), text)
             });
+            if self.is_passive() {
+                self.draw_copy(scene, &mut flow, device);
+                return flow.height() + MARGIN;
+            }
             if let Some(problem) = &device.problem {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", problem));
             }
@@ -346,6 +363,9 @@ impl Devices {
                 row.add(|at| draw_rights(scene, at, device));
                 row.height()
             });
+            if info.kind == DeviceKind::Embedded {
+                flow.apart(|at| firmware::draw(scene, at, device));
+            }
             flow.apart(|at| {
                 let remove = Button::new(Some(Action::Remove), "Remove device", Look::Outlined);
                 scene.buttons(at, &[remove.icon(Icon::Trash)])
@@ -354,6 +374,34 @@ impl Devices {
         });
         self.tags = tags;
         height
+    }
+
+    /// The page on a passive manager, which changes nothing.
+    fn draw_copy(&self, scene: &mut Scene, flow: &mut Flow, device: &Device) {
+        let text = "This EvolOS keeps a copy for its unit. Use and change the device on the \
+                    active manager.";
+        flow.add(|at| scene.alert(at, Tone::Info, "", text));
+        let mut facts = Vec::from([("Type", String::from(kind_name(device.info.kind)))]);
+        let tags = tags_text(&device.info.tags);
+        if !tags.is_empty() {
+            facts.push(("Tags", tags));
+        }
+        facts.push(("New firmware", firmware::name(device.info.updates).into()));
+        for one in &device.functions {
+            facts.push((one.function.name.as_str(), wiring(&one.function)));
+        }
+        let facts: Vec<(&str, &str)> = facts
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        flow.add(|at| scene.facts(at, &facts));
+    }
+
+    fn state(&self, device: &Device) -> (&'static str, u32) {
+        if self.is_passive() {
+            return ("With the active manager", EDGE);
+        }
+        state(device)
     }
 
     fn draw_facts(&self, scene: &mut Scene, at: At, device: &Device) -> i32 {
@@ -370,6 +418,9 @@ impl Devices {
             ("Last contact", since(info.last_contact, self.now)),
             ("Address", address.unwrap_or_else(|| "Not known".into())),
         ]);
+        if let Some(text) = words::standing(info.standing).filter(|_| self.unit.is_some()) {
+            facts.push(("Unit", text.into()));
+        }
         if let Some(details) = &device.details {
             facts.extend(
                 details
@@ -543,6 +594,13 @@ impl Devices {
         match self.question {
             Some(Question::Folders) => return self.draw_folder_choice(scene),
             Some(Question::Tags) => return self.draw_tag_choice(scene),
+            Some(Question::Unit) => return self.draw_unit(scene),
+            Some(Question::Units) => return self.draw_units(scene),
+            Some(Question::Allow) => return self.draw_allow(scene),
+            Some(Question::Meeting) => return self.draw_meeting(scene),
+            Some(Question::Manager(key)) => return self.draw_manager(scene, key),
+            Some(Question::TakeOver) => return self.draw_take_over(scene),
+            Some(Question::Changing) => return self.draw_changing(scene),
             Some(Question::MoreTags) => return self.draw_more_tags(scene),
             Some(
                 question @ (Question::Name
@@ -555,6 +613,10 @@ impl Devices {
             _ => {}
         }
         let (title, text, yes): (String, String, _) = match (self.question, self.current()) {
+            (Some(Question::RemoveManager(key)), _) => {
+                let (title, text) = self.remove_manager_text(key);
+                (title, text, "Remove")
+            }
             (Some(Question::RemoveDriver(vendor, product)), _) => {
                 let (title, text) = self.remove_driver_text(vendor, product);
                 (title, text, "Remove driver")
@@ -617,6 +679,10 @@ fn state(device: &Device) -> (&'static str, u32) {
         let is_new = device.functions.is_empty();
         let text = ["Has other functions now", "Has new functions"][usize::from(is_new)];
         (text, AMBER)
+    } else if device.info.is_connected && device.info.standing == Standing::Other {
+        ("Obeys another EvolOS", AMBER)
+    } else if let Some(state) = firmware::state(&device.info.update) {
+        state
     } else if device.info.is_connected {
         ("Connected", LIVING)
     } else if device.info.is_refused {
@@ -683,12 +749,16 @@ fn draw_changed(scene: &mut Scene, at: At, functions: &[Function], is_new: bool)
     flow.height() + GAP
 }
 
-fn draw_nothing(scene: &mut Scene, whole: Rect) {
+fn draw_nothing(scene: &mut Scene, whole: Rect, unit: Button<Action>) {
     let width = 480.min(whole.width - 2 * MARGIN).max(1);
     let at = At::new((whole.width - width) / 2, whole.height * 3 / 10, width);
     let text = "Connect a microcontroller with EvolOS Embedded to this PC by USB. It appears here, \
                 and you can pair it.";
-    scene.empty(at, "No devices yet", text, &[]);
+    let unit = Button {
+        look: Look::Outlined,
+        ..unit
+    };
+    scene.empty(at, "No devices yet", text, &[unit]);
 }
 
 fn draw_close(scene: &mut Scene, whole: Rect) {

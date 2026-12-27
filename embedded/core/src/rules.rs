@@ -21,17 +21,19 @@ const QUIET: u64 = 50;
 
 #[derive(Default)]
 pub struct Outputs {
-    rules: Rules,
+    pub rules: Rules,
     /// In the order of the functions. Also has a place for what is no output.
     all: Vec<Output, MAX_FUNCTIONS>,
 }
 
-struct Output {
-    safe: bool,
-    desired: Desired,
-    stopped: Option<Stopped>,
-    /// What the pin was told last.
-    driven: bool,
+pub struct Output {
+    pub safe: bool,
+    pub desired: Desired,
+    pub stopped: Option<Stopped>,
+    /// The last one that became an event.
+    noted: Desired,
+    /// What the pin or the other device should do.
+    pub driven: bool,
     /// Since when something else than the safe state is desired.
     away: Option<u64>,
     /// When the rule began, or the input was pressed.
@@ -42,10 +44,14 @@ struct Output {
 }
 
 impl Output {
-    fn new(safe: bool) -> Self {
+    pub fn new(safe: bool) -> Self {
         Self {
             safe,
             desired: Desired {
+                on: safe,
+                by: By::Start,
+            },
+            noted: Desired {
                 on: safe,
                 by: By::Start,
             },
@@ -55,6 +61,11 @@ impl Output {
             began: None,
             quiet: None,
         }
+    }
+
+    /// A rule waits while somebody else decides.
+    fn is_held(&self) -> bool {
+        matches!(self.desired.by, By::Request | By::Neighbor)
     }
 
     /// What the rule wants now. `None` if it cannot know.
@@ -71,7 +82,7 @@ impl Output {
                 if !input {
                     self.quiet.get_or_insert(now);
                 } else if self.quiet.take().is_some_and(|since| now - since >= QUIET)
-                    && self.desired.by != By::Request
+                    && !self.is_held()
                 {
                     self.began.get_or_insert(now);
                 }
@@ -89,11 +100,11 @@ impl Output {
     }
 
     /// Whether the output has to be on now.
-    fn step(&mut self, rule: Option<&Rule>, now: u64, input: bool, value: Option<i32>) -> bool {
+    pub fn step(&mut self, rule: Option<&Rule>, now: u64, input: bool, value: Option<i32>) -> bool {
         let mut missing = false;
         if let Some(rule) = rule.filter(|rule| rule.runs) {
             let wanted = self.wanted(&rule.when, now, input, value);
-            if self.desired.by != By::Request {
+            if !self.is_held() {
                 missing = wanted.is_none();
                 self.desired = Desired {
                     on: wanted.unwrap_or(self.safe),
@@ -132,18 +143,18 @@ impl Outputs {
         self.all = outputs.collect();
     }
 
-    pub fn request(&mut self, index: usize, on: bool) {
-        self.all[index].desired = Desired {
-            on,
-            by: By::Request,
-        };
+    pub fn request(&mut self, index: usize, on: bool, by: By) {
+        self.all[index].desired = Desired { on, by };
+    }
+
+    pub fn rule(&self, output: &str) -> Option<&Rule> {
+        of(&self.rules, output)
     }
 }
 
 fn of<'a>(rules: &'a Rules, output: &str) -> Option<&'a Rule> {
-    rules
-        .iter()
-        .find(|rule| rule.output.eq_ignore_ascii_case(output))
+    let mut rules = rules.iter();
+    rules.find(|rule| rule.output.eq_ignore_ascii_case(output))
 }
 
 fn value(parts: &Parts, when: &When) -> Option<i32> {
@@ -165,22 +176,47 @@ impl<B: Board> Node<B> {
             let Kind::Output { active_low, .. } = function.kind else {
                 continue;
             };
+            let (input, value) = self.asked_by(self.outputs.rule(&function.name));
             let rule = of(&self.outputs.rules, &function.name);
-            let input = match rule.map(|rule| &rule.when) {
-                Some(When::Pressed { input, .. }) => {
-                    let input = self.find(input).and_then(|input| self.is_on(input));
-                    input == Ok(true)
-                }
-                _ => false,
-            };
-            let value = rule.and_then(|rule| value(&self.parts, &rule.when));
             let output = &mut self.outputs.all[index];
             let on = output.step(rule, now, input, value);
-            if output.driven != on {
+            let is_new = output.driven != on;
+            if is_new {
                 output.driven = on;
                 self.board.output(function.pin, on != active_low);
             }
+            // Blinking would leave no room for anything else.
+            let repeats = matches!(
+                rule,
+                Some(Rule {
+                    when: When::Repeat { .. },
+                    ..
+                })
+            ) && output.desired.by == By::Rule;
+            if (is_new || output.desired != output.noted) && !repeats {
+                output.noted = output.desired;
+                let desired = output.desired;
+                let reported = self.board.is_high(function.pin) != active_low;
+                self.neighbors
+                    .note(now, &function.name, desired, Some(reported));
+            }
         }
+        self.run_targets(now);
+    }
+
+    /// The input and the value that a rule waits for.
+    pub(crate) fn asked_by(&self, rule: Option<&Rule>) -> (bool, Option<i32>) {
+        let Some(rule) = rule else {
+            return (false, None);
+        };
+        let input = match &rule.when {
+            When::Pressed { input, .. } => {
+                let input = self.find(input).and_then(|input| self.is_on(input));
+                input == Ok(true)
+            }
+            _ => false,
+        };
+        (input, value(&self.parts, &rule.when))
     }
 
     /// Damaged rules switch nothing.
@@ -196,6 +232,9 @@ impl<B: Board> Node<B> {
     }
 
     pub(crate) fn status(&self, name: &Name) -> Result<Reply, Refusal> {
+        if let Some(status) = self.target_status(name) {
+            return Ok(Reply::Status(status));
+        }
         let function = self.find(name)?;
         let reported = self.is_on(function)?;
         let output = self.output(name).ok().map(|index| &self.outputs.all[index]);
@@ -217,7 +256,7 @@ impl<B: Board> Node<B> {
     }
 
     pub(crate) fn remove_rule(&mut self, output: &Name) -> Result<Reply, Refusal> {
-        of(&self.outputs.rules, output).ok_or(Refusal::NoRule)?;
+        self.outputs.rule(output).ok_or(Refusal::NoRule)?;
         let mut rules = self.outputs.rules.clone();
         rules.retain(|rule| !rule.output.eq_ignore_ascii_case(output));
         self.keep_rules(rules, output)
@@ -225,9 +264,12 @@ impl<B: Board> Node<B> {
 
     /// The output begins again in its safe state.
     fn keep_rules(&mut self, rules: Rules, output: &Name) -> Result<Reply, Refusal> {
-        let index = self.output(output)?;
         self.keep_only(Place::Rules, &rules)?;
         self.outputs.rules = rules;
+        self.start_target(output);
+        let Ok(index) = self.output(output) else {
+            return Ok(self.rules());
+        };
         let function = &self.functions[index];
         if let Kind::Output { active_low, safe } = function.kind {
             self.board.output(function.pin, safe != active_low);
@@ -238,7 +280,7 @@ impl<B: Board> Node<B> {
 
     pub(crate) fn resume(&mut self, name: &Name) -> Result<Reply, Refusal> {
         let index = self.output(name)?;
-        of(&self.outputs.rules, name).ok_or(Refusal::NoRule)?;
+        self.outputs.rule(name).ok_or(Refusal::NoRule)?;
         let output = &mut self.outputs.all[index];
         output.desired = Desired {
             on: output.safe,
@@ -254,7 +296,7 @@ impl<B: Board> Node<B> {
         let same = |name: &Name| self.find(name).is_ok_and(|old| new.contains(old));
         let mut rules = self.outputs.rules.clone();
         rules.retain(|rule| {
-            same(&rule.output)
+            (self.is_target(&rule.output) || same(&rule.output))
                 && match &rule.when {
                     When::Pressed { input, .. } => same(input),
                     When::Repeat { .. } | When::Measured { .. } => true,
@@ -269,6 +311,9 @@ impl<B: Board> Node<B> {
 
     /// The place of an output in the description.
     pub(crate) fn output(&self, name: &Name) -> Result<usize, Refusal> {
+        if self.is_target(name) {
+            return Err(Refusal::NotHere);
+        }
         let function = self.find(name)?;
         match function.kind {
             Kind::Output { .. } => {}
@@ -284,7 +329,9 @@ impl<B: Board> Node<B> {
 
     /// A part does not have to be there yet. Until then, the output is safe.
     fn check_rule(&self, rule: &Rule) -> Result<(), Refusal> {
-        self.output(&rule.output)?;
+        if !self.is_target(&rule.output) {
+            self.output(&rule.output)?;
+        }
         let times = match &rule.when {
             When::Repeat { on, off } => [Some(*on), Some(*off)],
             When::Pressed { input, time } => {

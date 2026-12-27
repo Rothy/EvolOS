@@ -9,11 +9,12 @@ use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
     Address, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceInfo, DeviceKind,
-    DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, Key, KeyFileFault,
-    KeysEvent, KeysState, LibraryEvent, LibraryProblem, ModelEvent, ModelOffer, ModelState,
-    ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper, RemoteModel, Said, Saving,
-    Server, SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent,
-    TimeSource, UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, InnerDisk,
+    InstallEvent, Key, KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem,
+    ModelEvent, ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState,
+    Offers, Paper, RemoteModel, Said, Saving, Server, SettingsEvent, SharingEvent, SharingProblem,
+    SignIn, Speed, Step, TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint,
+    UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -211,6 +212,38 @@ fn offers() -> [ModelOffer; 4] {
     ]
 }
 
+fn updates(all: &mut Pictures) {
+    let version = || "0.3.0".into();
+    let loading = |is_waiting| UpdateState::Loading {
+        version: version(),
+        done: 5_000_000,
+        bytes: 12_400_000,
+        is_waiting,
+    };
+    let available = UpdateState::Available {
+        version: version(),
+        bytes: 12_400_000,
+    };
+    let problem = UpdateProblem::DidNotWork { version: version() };
+    for (state, name, size) in [
+        (UpdateState::NoKey, "updates-no-key", OLD),
+        (UpdateState::Newest, "updates-newest", WIDE),
+        (available, "updates-available", USUAL),
+        (loading(false), "updates-loading", OLD),
+        (loading(true), "updates-waiting", SMALL),
+        (
+            UpdateState::NextStart { version: version() },
+            "updates-ready",
+            USUAL,
+        ),
+        (UpdateState::Failed(problem), "updates-failed", OLD),
+        (UpdateState::Unknown, "updates", OLD),
+    ] {
+        all.app.setup.updates(state);
+        all.section(Section::Updates, name, size);
+    }
+}
+
 fn disks() -> [DiskInfo; 5] {
     let disk = |number, name: &str, bytes, content| DiskInfo {
         number,
@@ -219,6 +252,7 @@ fn disks() -> [DiskInfo; 5] {
         content,
         about: String::new(),
         is_start: number == 1,
+        inside: (number != 1).then_some(InnerDisk { number, block: 512 }),
     };
     use DiskContent::{Data, Empty, Unknown, Windows};
     [
@@ -487,6 +521,7 @@ fn devices(all: &mut Pictures) {
 
     all.section(Section::Sharing, "sharing", OLD);
     all.save("sharing-small", SMALL);
+    updates(all);
     all.section(Section::Hardware, "hardware", WIDE);
     all.app.settings(SettingsEvent::ReportSaved(true));
     all.save("hardware-saved", OLD);
@@ -497,6 +532,18 @@ fn devices(all: &mut Pictures) {
     all.save("place", WIDE);
     all.save("place-old", OLD);
     all.save("place-small", SMALL);
+    all.app.change(Change::Install(2));
+    all.save("install-question", OLD);
+    all.save("install-question-small", SMALL);
+    all.save("install-question-tiny", TINY);
+    all.app.change(Change::Agree);
+    all.app.settings(SettingsEvent::DiskGone { number: 2 });
+    let percent = 42;
+    all.app.installer(InstallEvent::Progress { percent });
+    all.save("installing", OLD);
+    all.app.installer(InstallEvent::Done);
+    all.save("installed", OLD);
+    all.save("installed-small", SMALL);
 }
 
 fn views(all: &mut Pictures) {
@@ -713,7 +760,7 @@ fn chat(all: &mut Pictures) {
     parts(all);
     menus(all);
     line(all);
-    let reason = "MODEL.GGU is not on the stick".into();
+    let reason = "MODEL.GGU is missing".into();
     all.app.model(ModelEvent::Unavailable(reason));
     all.save("no-model", USUAL);
 }
@@ -823,6 +870,7 @@ fn workshop(all: &mut Pictures) {
     }
     all.app.change_workshop(WorkshopChange::Close);
     all.save("drivers", USUAL);
+    share_driver(all, (device.vendor, device.product));
     // The next one takes the workshop, and the first crashes in its own cell.
     all.app.workshop(WorkshopEvent::State(WorkshopState {
         step: Step::Source,
@@ -856,6 +904,28 @@ fn workshop(all: &mut Pictures) {
     all.app.change_device(DeviceChange::Close);
 }
 
+fn share_driver(all: &mut Pictures, (vendor, product): (u16, u16)) {
+    let before = all.app.setup.network.replace(network());
+    all.app.sharing_connected();
+    all.save("drivers-kept", USUAL);
+    all.app
+        .change_device(DeviceChange::ShareDriver(vendor, product));
+    for size in SIZES.into_iter().chain([TINY]) {
+        all.save(&format!("share-driver-{}", size.0), size);
+    }
+    all.app.act(Action::ShowPart(0, 2));
+    all.save("share-driver-sources", USUAL);
+    all.app.act(Action::BackToOffers);
+    all.app.act(Action::Share);
+    all.app.sharing(SharingEvent::State(SignIn::In));
+    let (id, number, by) = (1, 123, "ada".into());
+    all.app.sharing(SharingEvent::Shared { id, number, by });
+    all.save("drivers-shared", USUAL);
+    all.save("drivers-shared-small", SMALL);
+    all.app.sharing_lost();
+    all.app.setup.network = before;
+}
+
 /// A paired device, and the question before something is switched.
 fn own_devices(all: &mut Pictures) {
     let device = PublicKey([1; 32]);
@@ -873,6 +943,9 @@ fn own_devices(all: &mut Pictures) {
         chip: "ESP32-C3".into(),
         firmware: "0.2.0".into(),
         functions: 1,
+        standing: evolos_protocol::Standing::Unknown,
+        updates: evolos_protocol::Updates::Manual,
+        update: evolos_protocol::Update::Nothing,
     }));
     all.app.device(DevicesEvent::Function {
         device,

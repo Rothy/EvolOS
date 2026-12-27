@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests" / "fat32")]
 
 import fake_time  # noqa: E402
 from build import CELLS as ALL_CELLS  # noqa: E402
@@ -23,12 +23,18 @@ from fake_disks import SECRET, FakeDisks  # noqa: E402
 import fake_driver  # noqa: E402
 from fake_models import ADDRESS as SERVER  # noqa: E402
 from fake_device import ADDRESS as DEVICE  # noqa: E402
+from fake_device import ADDRESS_6 as DEVICE_6  # noqa: E402
 from fake_device import LIGHT, FakeDevice  # noqa: E402
 from fake_device import PORT as DEVICE_PORT  # noqa: E402
 from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
+from fake_site import FakeSite  # noqa: E402
 from fat32 import read_saved, write_image  # noqa: E402
+from files_test import Volume  # noqa: E402
+from large_disks import LargeDisks  # noqa: E402
+from page_script import allow_scripts, find_scripts  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
+from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
 
 BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
@@ -48,10 +54,13 @@ PANEL = 420
 BIG = 150
 # What the clock may use in the corner at the bottom right.
 CLOCK = 120
+# In the middle of the dialog that asks for them.
+DIGITS = (740, 440, 1180, 560)
 QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
 SHARE_QUESTION = (560, 362)
 PARTS_QUESTION = (560, 1040)
+DRIVER_QUESTION = (560, 613)
 SCREEN = (1920, 1080)
 BACK = (230, 28)
 EVOLOS = (78, 28)
@@ -77,6 +86,12 @@ SAVED = b"EvolOS saved 1\n"
 SAVED_BYTES = 1 << 20
 CHOICE = "setup finished\nmodel chosen-1.5\nstorage.file.1 chosen-1.5 {size} {memory}\n"
 CHOSEN = "chosen.gguf"
+# From the page that "install evolos" opens.
+TO_THE_SECOND_DISK = ["tab", "tab", "tab", "tab", "ret"]
+WITH_AN_ID = {"/EVOLOS     /SAVED      /SETTINGSDAT", "/EVOLOS     /SAVED      /DEVICES DAT"}
+HARDWARE = "/EVOLOS     /SAVED      /HARDWARETXT"
+# For the chip of the fake device.
+NEW_FIRMWARE = "FAKE.EFW"
 INCLUDED = "the model that came with EvolOS"
 # The included model has to fit, or a person cannot choose it.
 MEMORY_TO_CHOOSE = 2560
@@ -108,8 +123,9 @@ ENDLESS = ["Again", " and again,", " and on,"]
 
 # In the order of the panel. The manager does not show itself.
 CELLS = [name for name in ALL_CELLS if name != "manager"]
-# This one runs in the interpreter.
-CELLS.insert(CELLS.index("workshop") + 1, "trial")
+# These have no program of their own. The cells of views are only there while one is open.
+at = CELLS.index("install")
+CELLS[at : at + 1] = ["web", "install", "trial"]
 # The driver of each network card that QEMU can emulate.
 DRIVERS = {"virtio-net-pci": "virtnet", "e1000e": "e1000e"}
 
@@ -187,6 +203,10 @@ class Picture:
         """The header is bright, and there is no field for a message."""
         has_field = self.color(self.width // 2, self.height - COMPOSER + 8) == RAISED
         return self.color(3, HEADER - 1) == LINE and not has_field
+
+    def shows_drawn_view(self) -> bool:
+        """Its cell needs a moment for the first picture."""
+        return self.shows_view() and self.answer_lines() > 0
 
     def shows_column(self) -> bool:
         """The conversation is beside the view."""
@@ -368,7 +388,7 @@ class Person:
 
 
 def without_model(guest: Guest, person: Person) -> None:
-    guest.expect("MODEL.GGU is not on the stick", BOOT_TIMEOUT)
+    guest.expect("MODEL.GGU is missing", BOOT_TIMEOUT)
     person.finish_setup()
     person.wait("a warning", Picture.has_warning)
     person.check_typing()
@@ -471,7 +491,7 @@ def build_view(person: Person) -> None:
     person.wait("that nothing is ready", lambda now: now.answer_lines() > 0)
     assert not person.look().shows_view()
     person.use_card(4)  # "Build it anyway"
-    person.wait("the view", Picture.shows_view)
+    person.wait("the view", Picture.shows_drawn_view)
 
 
 def make_view(guest: Guest, person: Person) -> None:
@@ -508,7 +528,7 @@ def find_view(guest: Guest, person: Person, image: Path) -> None:
     person.wait("the views and the cells", Picture.shows_menu)
     person.look()
     person.click(*FIRST_VIEW)
-    begin = person.wait("the view", Picture.shows_view)
+    begin = person.wait("the view", Picture.shows_drawn_view)
     guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
 
     guest.key("esc")
@@ -516,6 +536,14 @@ def find_view(guest: Guest, person: Person, image: Path) -> None:
     person.look()
     person.ask("first words")
     person.wait("the same view", lambda now: now.shows_view() and now.big_line() == begin.big_line())
+
+    # The focus is on its only button.
+    person.press("ret")
+    assert person.look().big_line() != begin.big_line()
+    end_view(guest, person)
+    person.wait("the view from its beginning", lambda now: now.big_line() == begin.big_line())
+    person.press("ret")
+    assert person.look().big_line() != begin.big_line()
 
 
 def share_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -537,7 +565,7 @@ def share_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
 
     # EvolOS asks once for each view.
     person.use_card(4)  # "Open"
-    person.wait("the view", Picture.shows_view)
+    person.wait("the view", Picture.shows_drawn_view)
     guest.key("esc")
     person.wait("the chat", lambda now: not now.shows_view())
     assert not person.look().shows_question(SHARE_QUESTION)
@@ -547,7 +575,7 @@ def open_ready_made(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     person.finish_setup()
     person.ask("I need a checklist")
-    person.wait("the view", Picture.shows_view)
+    person.wait("the view", Picture.shows_drawn_view)
     assert person.look().answer_lines() >= len(TASKS)
 
 
@@ -620,7 +648,7 @@ def ask_in_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
     press = '{"name": "use_view", "arguments": {"steps": [{"element": "Next"}]}}'
     server.first = [[view], [press], [view.replace("one", "three")]]
     person.ask("I need a flibber")
-    alone = person.wait("the view", Picture.shows_view)
+    alone = person.wait("the view", Picture.shows_drawn_view)
 
     def ask(text: str) -> str:
         """Writes in the line, and returns what the model got."""
@@ -656,7 +684,8 @@ def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
     processes = cards[cards.index("=== processes") :]
     server.first = [in_pieces(broken), in_pieces(processes)]
     person.ask("I need a solitaire")
-    person.wait("the view", Picture.shows_view)
+    person.wait("the table", lambda now: now.color(1000, 900) != now.color(3, 900))
+    assert person.look().shows_view()
     (first, second) = server.conversations
     assert first[-1] == ("user", "I need a solitaire")
     assert second[-2][0] == "assistant" and "function takeCard(" in second[-2][1], second[-2]
@@ -738,9 +767,18 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert "The reader refuses the question." in correction
     choose(1, "Trying")
     kept = log
+    network.github.names.clear()
     choose(1, "Works")
     guest.expect("[storage] saved a view", REPLY_TIMEOUT, kept)
     assert "[workshop] Stuck" not in guest.output
+    person.wait("the question", lambda now: now.shows_question(DRIVER_QUESTION))
+    assert not network.github.names, "nobody agreed yet"
+    person.press("shift-tab")  # Enter alone says no.
+    guest.key("ret")
+    # Signing in comes first, and this GitHub cannot prove who it is.
+    guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
+    person.wait("the workshop", lambda now: not now.shows_question(DRIVER_QUESTION))
+    assert (network.github.names, network.github.requests) == (["github.com"], [])
     choose(2, "Stuck")  # It stopped working
     assert len(server.conversations) == 4, "no correction is left"
     choose(4, "Program")  # Allow one more.
@@ -758,6 +796,7 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
 def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     """It starts with its device, and stays while the person begins a new one."""
     log = guest.expect("[driver 1] The slot is empty.", BOOT_TIMEOUT)
+    guest.expect("[network] Online", BOOT_TIMEOUT)
     person.wait("the chat", lambda now: not now.shows_setup())
     before = person.look()
     person.ask("show devices")
@@ -771,6 +810,7 @@ def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.look()
     assert "saved a view" not in guest.output, "nothing new works yet"
 
+    person.press("tab")  # Share
     person.press("tab")
     person.press("ret")  # Remove
     person.look()
@@ -962,6 +1002,83 @@ def read_disks(guest: Guest, person: Person, disks: FakeDisks) -> None:
     disks.check_unchanged()
 
 
+def ask_to_install(person: Person) -> None:
+    """The question is about the second disk."""
+    person.look()
+    person.ask("install evolos")
+    person.wait("EvolOS Setup", Picture.shows_setup)
+    person.look()
+    for key in TO_THE_SECOND_DISK:
+        person.press(key)
+    person.look()
+
+
+def agree_to_install(guest: Guest, person: Person) -> int:
+    log = len(guest.output)
+    ask_to_install(person)
+    person.press("shift-tab")
+    person.press("ret")
+    return guest.expect("a person chose QEMU NVMe Ctrl for EvolOS", REPLY_TIMEOUT, log)
+
+
+def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
+    stick = person.shot.with_name("stick.img")
+    person.finish_setup()
+    person.look()
+    log = len(guest.output)
+    person.ask("switch keyboard to german")
+    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
+    ask_to_install(person)
+    person.press("ret")
+    person.look()
+    guest.stop()
+    assert disks.is_unchanged(0) and disks.is_unchanged(1), "nobody agreed"
+    assert "a person chose" not in guest.output
+
+    guest.cut_power(has_stick=True)
+    guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    wait_without_setup(person)
+    agree_to_install(guest, person)
+    disks.wait_for_writes(1)
+    guest.stop()
+    assert "installation: " not in guest.output, "the power went too late"
+    assert disks.is_unchanged(0)
+    assert disks.is_empty(1), "half an installation would start"
+
+    guest.cut_power(has_stick=True)
+    guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    wait_without_setup(person)
+    log = agree_to_install(guest, person)
+    guest.expect("[install] installation: Ok(())", BOOT_TIMEOUT, log)
+    person.look()
+    guest.stop()
+    assert disks.is_unchanged(0)
+    copy = person.shot.with_name("copy.img")
+    disks.copy_system(1, copy)
+    original, installed = Volume(stick).files()[0], Volume(copy).files()[0]
+    assert original.keys() == installed.keys()
+    different = {name for name in original if original[name] != installed[name]}
+    assert WITH_AN_ID <= different <= WITH_AN_ID | {HARDWARE}, different
+    for name in WITH_AN_ID:
+        (old_ids, old), (new_ids, new) = saved_records(original[name]), saved_records(installed[name])
+        assert old == new and len(new_ids) == 1 and not old_ids & new_ids, name
+    # EvolOS can write it anew meanwhile.
+    assert installed[HARDWARE].startswith(REPORT)
+    assert "keyboard german" in read_settings(copy).splitlines()
+
+    before = stick.read_bytes()
+    guest.cut_power(has_stick=False)
+    log = guest.expect("is open for what you save", BOOT_TIMEOUT)
+    log = guest.expect("[storage] found 2 settings", REPLY_TIMEOUT, log)
+    switch_to_us(person)
+    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
+    guest.stop()
+    disks.copy_system(1, copy)
+    assert "keyboard us" in read_settings(copy).splitlines()
+    assert stick.read_bytes() == before
+    assert disks.is_unchanged(0)
+
+
 def read_report(stick: Path) -> str:
     data = stick.read_bytes()
     return data[find_report(data) :][:REPORT_BYTES].decode()
@@ -973,7 +1090,16 @@ def find_report(data: bytes) -> int:
 
 
 def find_saved(data: bytes) -> int:
-    return next(blocks(data, SAVED))
+    """The programs that write it contain the same words, but without a checksum behind them."""
+    return next(at for at in blocks(data, SAVED) if is_copy(data, at))
+
+
+def is_copy(data: bytes, at: int) -> bool:
+    size, checksum = struct.unpack_from("<II", data, at + 40)
+    if size > SAVED_BYTES:
+        return False
+    content = data[at + 48 : at + 48 + size]
+    return zlib.crc32(data[at : at + 44] + content) == checksum
 
 
 def blocks(data: bytes, start: bytes) -> Iterator[int]:
@@ -1073,6 +1199,17 @@ def read_settings(image: Path) -> str:
     return data[newest + 48 :][:size].decode()
 
 
+def saved_records(data: bytes) -> tuple[set[bytes], list[tuple[int, bytes]]]:
+    """The ids, and the number and content of each."""
+    ids, found = set(), []
+    for at in blocks(data, SAVED):
+        ids.add(data[at + 16 : at + 32])
+        counter, size = struct.unpack_from("<QI", data, at + 32)
+        found.append((counter, data[at + 48 :][:size]))
+    assert found
+    return ids, found
+
+
 def choose_model(folder: Path, model: Path) -> None:
     folder.mkdir()
     shutil.copyfile(model, folder / "MODEL1.GGU")
@@ -1106,7 +1243,7 @@ def start_chosen_model(guest: Guest, person: Person, image: Path) -> None:
     lines = answer_next(person, 0, REMOTE_LIST)
 
     # EvolOS recommends the included model above the list, because it is stronger.
-    steps = ["tab"] * 6
+    steps = ["tab"] * 7
     person.use_model([*steps, "ret"], INCLUDED)
     lines = answer_next(person, lines, LIST)
     assert "model chosen-1.5\n" not in read_settings(image)
@@ -1149,6 +1286,17 @@ def with_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
 
 
 def use_device(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    start_paired(guest, person, network, switch_light)
+
+
+def install_firmware(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """The signed file lies on the stick, and a person installs it."""
+    file = person.shot.parent / "stick" / "EVOLOS" / NEW_FIRMWARE
+    file.write_bytes(network.device.pack("0.8.0"))
+    start_paired(guest, person, network, update_device)
+
+
+def start_paired(guest: Guest, person: Person, network: FakeNetwork, then: Callable) -> None:
     """Pairs like tools/pair.py: with the files of a stick that was used once."""
     guest.expect("[devices] found 0 devices", BOOT_TIMEOUT)
     person.finish_setup()
@@ -1164,7 +1312,7 @@ def use_device(guest: Guest, person: Person, network: FakeNetwork) -> None:
     write_image(folder / "stick", image, saved)
     guest = Guest(image, folder, devices=network.devices(), keeps=True)
     try:
-        switch_light(guest, Person(guest, folder), device, own)
+        then(guest, Person(guest, folder), device, own)
     except Exception:
         print(guest.output[-6000:])
         if guest.is_running():
@@ -1179,6 +1327,40 @@ def pair(saved: Path, *arguments: str) -> str:
     command = [*cargo, "--package", "evolos-devices", "--example", "pair", "--"]
     file = str(saved / "DEVICES.DAT")
     return subprocess.run([*command, file, *arguments], cwd=ROOT, check=True, capture_output=True, encoding="utf-8").stdout.strip()
+
+
+def update_device(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
+    guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    device.own(own, "observe,control,develop")
+    person.wait("a visit", lambda _: device.visits > 0)
+    before = person.look()
+    person.ask("update balcony")
+    person.wait("the page of the device", lambda now: now != before)
+    person.look()
+    for _ in ["All devices", "Use these functions"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    # Without the right to change the setup, nothing can be installed.
+    for _ in ["All devices", "Tags", "parts", LIGHT, "Observe", "Control", "Change the setup"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    assert device.firmware() == "0.7.0", "nobody agreed yet"
+    for _ in ["Change the name", "Change the Wi-Fi", "Never", "When I say so", "By itself", "Install"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    person.wait("the new firmware", lambda _: device.firmware() == "0.8.0")
+    before, visits = person.look(), device.visits
+    person.wait("a visit after the restart", lambda _: device.visits > visits)
+    person.wait("the new version on the page", lambda now: now != before)
+    person.look()
+    # Back to the list, and to the chat.
+    for _ in range(2):
+        person.press("esc")
+    person.shut_down()
 
 
 def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
@@ -1247,12 +1429,130 @@ def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.press("ret")
     guest.expect("[devices] paired a device", REPLY_TIMEOUT, log)
     person.wait("a visit over the network", lambda _: network.device.visits > 0)
+    assert (DEVICE_6, DEVICE_PORT) in network.targets, "it uses IPv6"
+    assert (DEVICE, DEVICE_PORT) not in network.targets, "and needs no IPv4"
     person.look()
     person.guest.key("esc")
+    person.look()
+    person.guest.key("esc")
+    person.look()
+    person.ask("start a unit")
+    person.look()
+    log = len(guest.output)
+    person.type("home")
+    person.press("ret")
+    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT, log)
     person.look()
     person.guest.key("esc")
     person.look()
     person.shut_down()
+
+
+def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """Two computers find each other, two people compare the digits, and the second
+    one keeps a copy, also after a restart."""
+    folder = person.shot.parent / "second"
+    folder.mkdir()
+    image = folder / "stick.img"
+    write_image(person.shot.parent / "stick", image)
+    second = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
+    try:
+        other = Person(second, folder)
+        both = (person, other)
+        for one in both:
+            one.finish_setup()
+            one.guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT)
+            one.guest.expect("[network] Online", REPLY_TIMEOUT)
+            one.look()
+        person.ask("start a unit")
+        person.look()
+        person.type("home")
+        person.press("ret")
+        guest.expect("[network] others can connect: true", REPLY_TIMEOUT)
+        person.look()
+        person.press("tab")
+        person.press("ret")  # The unit
+        person.look()
+        person.press("shift-tab")
+        person.press("ret")  # Let another EvolOS join
+        person.look()
+        person.type("kitchen")
+        person.press("ret")
+        guest.expect("[devices] joining: Allowed", REPLY_TIMEOUT)
+
+        other.ask("join a unit")
+        found = second.expect("[devices] found a unit", REPLY_TIMEOUT)
+        second.expect("[devices] searched for units", REPLY_TIMEOUT, found)
+        other.look()
+        other.press("shift-tab")
+        other.press("ret")
+        for one in both:
+            one.guest.expect("two people compare digits", REPLY_TIMEOUT)
+        shown = [one.look().part(*DIGITS) for one in both]
+        assert shown[0] == shown[1], "the same digits"
+        assert TEXT in shown[0], "there are digits"
+        for one in both:
+            one.press("tab")
+            one.guest.key("ret")
+        for one in both:
+            one.guest.expect("[devices] joining: Joined", REPLY_TIMEOUT)
+        guest.expect("other managers: 1, connected: 1, up to date: 1", REPLY_TIMEOUT)
+        for _ in ["the dialog", "the list"]:
+            other.look()
+            second.key("esc")
+        other.look()
+        other.shut_down()
+        assert b"kitchen" in image.read_bytes(), "the copy is on its stick"
+    finally:
+        second.stop()
+
+    log = guest.expect("other managers: 1, connected: 0", REPLY_TIMEOUT)
+    second = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
+    try:
+        second.expect("connected: 1, up to date: 1", BOOT_TIMEOUT)
+        guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
+        assert "others can connect" not in second.output, "nobody can call a passive one"
+        other = Person(second, folder)
+        other.look()
+        log, there = len(guest.output), len(second.output)
+        take_over(other)
+        second.expect("others can connect: true", REPLY_TIMEOUT, there)
+        second.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, there)
+        second.expect("[storage] saved the list of devices", REPLY_TIMEOUT, there)
+        guest.expect("changing the active manager: Done", REPLY_TIMEOUT, log)
+        guest.expect("others can connect: false", REPLY_TIMEOUT, log)
+        log = guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
+    finally:
+        second.stop()
+
+    # The new active manager loses its power, and the first one takes over again.
+    log = guest.expect("other managers: 1, connected: 0", REPLY_TIMEOUT, log)
+    for _ in ["the dialog", "the list"]:
+        person.look()
+        guest.key("esc")
+    person.look()
+    take_over(person)
+    second = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
+    try:
+        second.expect("another manager has taken over", BOOT_TIMEOUT)
+        second.expect("connected: 1, up to date: 1", REPLY_TIMEOUT)
+        guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
+        Person(second, folder).look()
+    finally:
+        second.stop()
+    sent = b"".join(network.passed + network.neighbor.passed)
+    assert b"home" in sent, "the name of the unit is known to all"
+    assert b"kitchen" not in sent, "everything else is encrypted"
+
+
+def take_over(person: Person) -> None:
+    """The EvolOS in front of the person becomes the active manager."""
+    log = len(person.guest.output)
+    person.ask("take over the devices")
+    person.look()
+    person.press("tab")
+    person.guest.key("ret")
+    person.guest.expect("changing the active manager: Done", REPLY_TIMEOUT, log)
 
 
 def connect_fan(person: Person, device: FakeDevice) -> None:
@@ -1351,10 +1651,22 @@ SCENES = [
         lambda: FakeNetwork(device=FakeDevice()),
     ),
     (
+        "installs new firmware from the stick on a device after a person starts it",
+        install_firmware,
+        None,
+        lambda: FakeNetwork(device=FakeDevice()),
+    ),
+    (
         "pairs a device over USB, and then uses it over the network",
         pair_over_usb,
         None,
-        lambda: FakeNetwork(device=FakeDevice(has_cable=True)),
+        lambda: FakeNetwork("e1000e", device=FakeDevice(has_cable=True)),
+    ),
+    (
+        "joins the unit of another computer, keeps a copy of its list, and takes over",
+        join_a_unit,
+        None,
+        lambda: FakeNetwork(neighbor=FakeNetwork("e1000e")),
     ),
     (
         "changes the model while the chat goes on, or says why it cannot",
@@ -1372,6 +1684,12 @@ SCENES = [
         read_disks,
         None,
         FakeDisks,
+    ),
+    (
+        "installs itself only on the disk that a person chose, and starts from there",
+        install,
+        None,
+        LargeDisks,
     ),
     (
         "answers, and goes on after crashes of the USB driver and the chat",
@@ -1409,6 +1727,18 @@ SCENES = [
         FakeNetwork,
     ),
     (
+        "opens a web page after a person agrees, keeps it, and survives its end",
+        (open_page, find_page),
+        None,
+        lambda: FakeNetwork(internet=FakeSite, more=("-device", "usb-tablet")),
+    ),
+    (
+        "runs the scripts of a web page only if a person allows it, and stops them at a limit",
+        (allow_scripts, find_scripts),
+        None,
+        lambda: FakeNetwork(internet=FakeSite, more=("-device", "usb-tablet")),
+    ),
+    (
         "opens a ready-made view that the model fills in",
         open_ready_made,
         {"answer": READY_MADE, "knows_pairs": True},
@@ -1437,10 +1767,14 @@ def play(name: str, scene: Callable, guest: Guest, folder: Path, *more: object) 
         guest.stop()
 
 
-def run() -> None:
+def run(*parts: str) -> None:
+    """Plays all scenes, or those with one of these parts in their name."""
+    scenes = [scene for scene in SCENES if not parts or any(part in scene[0] for part in parts)]
+    if not scenes:
+        sys.exit("No scene has such a name.")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         folder = Path(tmp)
-        for name, scene, chain, devices in SCENES:
+        for name, scene, chain, devices in scenes:
             model = None
             if chain:
                 model = folder / "chain.gguf"
@@ -1457,8 +1791,11 @@ def run() -> None:
             keys.unlink(missing_ok=True)
             if scene is driver_as_program:
                 (folder / "stick" / "EVOLOS" / "PS2.ELF").unlink()
-            if scene is model_in_the_cloud:
+            if scene in (model_in_the_cloud, install):
                 shutil.copyfile(KEYS, keys)
+            if isinstance(scene, tuple) and {open_page, allow_scripts} & set(scene):
+                trust_test_sites(folder / "stick")
+            (folder / "stick" / "EVOLOS" / NEW_FIRMWARE).unlink(missing_ok=True)
             document = folder / "stick" / "EVOLOS" / "SOURCE.TXT"
             document.unlink(missing_ok=True)
             if isinstance(scene, tuple) and build_driver in scene:
@@ -1483,4 +1820,4 @@ def run() -> None:
 
 
 if __name__ == "__main__":
-    run()
+    run(*sys.argv[1:])

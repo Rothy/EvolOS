@@ -139,12 +139,14 @@ fn play(path: &str, seed: u32, writes_left: u32) {
     pc.storage.files(Some(SavedFiles {
         id: ID,
         start: START,
+        partition: None,
     }));
     pc.storage.disk(BlockEvent::Disk {
         disk: 1,
         blocks,
         name: "picture".into(),
         read_only: false,
+        inside: None,
     });
     pc.storage.work(&mut pc.picture, pc.now);
     pc.settle();

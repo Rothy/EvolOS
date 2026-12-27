@@ -3,8 +3,9 @@ use crate::wish::tests::{online, time};
 use evolos_actions::RemoteComputer;
 use evolos_elements::paint::{Item, damage};
 use evolos_protocol::{
-    Addressing, Cloud, Key, KeysEvent, KeysRequest, KeysState, ModelEvent, ModelsEvent,
-    ModelsRequest, NetworkRequest, RemoteModel, Saving, SettingsRequest, WindowEvent, keys,
+    Addressing, Cloud, InstallProblem, Key, KeysEvent, KeysRequest, KeysState, ModelEvent,
+    ModelsEvent, ModelsRequest, NetworkRequest, RemoteModel, Saving, SettingsRequest, WindowEvent,
+    keys,
 };
 use evolos_setup::{clock, network};
 use std::vec;
@@ -394,6 +395,43 @@ fn a_stick_that_cannot_save_is_named_once() {
 }
 
 /// What changes on the screen when the time is known.
+fn replaces(app: &mut App) -> bool {
+    app.take_effects();
+    app.take_effects()
+        .contains(&Effect::Manager(ToManager::Replace))
+}
+
+#[test]
+fn a_new_version_takes_over_when_nobody_loses_anything() {
+    let mut app = started();
+    assert!(!replaces(&mut app), "nobody asked");
+    app.manager(FromManager::MayReplace { chat: true });
+    write(&mut app, "hello");
+    assert!(!replaces(&mut app), "the text would be gone");
+    press(&mut app, keys::ENTER);
+    app.model(text(0, "Hi"));
+    assert!(!replaces(&mut app));
+    app.model(done(0, End::Finished, 90));
+    assert!(!replaces(&mut app), "the conversation would be gone");
+    app.manager(FromManager::MayReplace { chat: false });
+    let expected = Effect::Manager(ToManager::Replace);
+    assert!(app.take_effects().contains(&expected), "the chat stays");
+    assert!(!replaces(&mut app), "once is enough");
+}
+
+#[test]
+fn a_new_version_does_not_close_what_is_open() {
+    let mut app = started();
+    app.open(Section::Updates);
+    app.manager(FromManager::MayReplace { chat: true });
+    assert!(!replaces(&mut app));
+    press(&mut app, keys::ESCAPE);
+    let effects = app.take_effects();
+    let again = app.take_effects();
+    let expected = Effect::Manager(ToManager::Replace);
+    assert!(effects.iter().chain(&again).any(|one| *one == expected));
+}
+
 fn clock_area(app: &mut App) -> Rect {
     app.setup.clock = clock::Clock::default();
     app.view();
@@ -501,6 +539,48 @@ fn any_screen_and_any_message_is_fine() {
                 app.view = View::Setup;
                 app.view();
             }
+        }
+    }
+}
+
+#[test]
+fn installing_begins_in_setup_and_its_end_is_told_everywhere() {
+    let mut app = App::new();
+    write(
+        &mut app,
+        "install evolos
+",
+    );
+    assert!(app.view == View::Setup);
+    assert_eq!(caused(&mut app), [], "only the page opens");
+    assert!(!app.setup.is_installing());
+
+    let ended = FromManager::Cell {
+        index: 0,
+        cell: CellInfo {
+            name: INSTALLER.into(),
+            state: CellState::Failed,
+            restarts: 0,
+            rights: String::new(),
+            talks_to: String::new(),
+        },
+    };
+    for (view, is_told) in [(View::Setup, false), (View::Chat, true)] {
+        for (is_done, end) in [(true, 0), (false, 1), (false, 2), (false, 3)] {
+            app.setup.install_connected();
+            app.installer(InstallEvent::Progress { percent: 50 });
+            app.view = view;
+            app.hint = None;
+            match end {
+                0 => app.installer(InstallEvent::Done),
+                1 => app.installer(InstallEvent::Failed(InstallProblem::Disk)),
+                2 => app.installer_lost(),
+                _ => app.manager(ended.clone()),
+            }
+            app.installer_lost();
+            assert_eq!(app.setup.is_installed(), is_done);
+            let is_error = app.hint.as_ref().map(|hint| hint.1);
+            assert_eq!(is_error, is_told.then_some(!is_done));
         }
     }
 }

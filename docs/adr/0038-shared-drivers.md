@@ -36,5 +36,6 @@ The [workshop](0035-workshop-for-drivers.md) ends with a program that works with
 
 - "Tested" is the word of a person who signed for it. No machine can check it.
 - EvolOS does not know the title and the author of a document that a person brought. `SOURCES.md` says that they are missing, and the maintainer has to ask.
-- The [manager](../../services/manager/build.rs) does not know `bus = "usb"` with a vendor and a device yet, and the build stops at such a folder. This has to change before the first shared driver is merged.
-- The chat does not ask the person yet. Until it does, no driver leaves EvolOS.
+- EvolOS asks right after the person said that it works, because the device and the document are still at hand then. Under Devices, a button does the same later. Only a driver that EvolOS keeps can be shared from there, so all of them are confirmed.
+- The question lists the four files and opens each one. With "Always", nothing is asked, unless a file looks like it has something personal in it.
+- The build accepts a merged driver, but does not start it by itself. That comes with the signed lists.

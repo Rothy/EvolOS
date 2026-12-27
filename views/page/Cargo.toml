@@ -1,0 +1,55 @@
+[package]
+name = "evolos-page"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Shows one web page in a cell of its own"
+
+# A workspace of its own, so no other part of EvolOS gets a package from here.
+# `tools/blitz.py` fetches what lies in `target/page` and builds the program.
+[workspace]
+
+[features]
+# The program only builds for the target in `cell-target.json`.
+cell = []
+
+[[bin]]
+name = "page"
+path = "src/main.rs"
+required-features = ["cell"]
+
+[dependencies]
+anyrender = "0.16.0"
+anyrender_vello_cpu = { version = "0.20.0", default-features = false }
+blitz-dom = { path = "../../target/page/blitz/packages/blitz-dom", default-features = false, features = ["floats", "svg", "woff"] }
+blitz-html = { path = "../../target/page/blitz/packages/blitz-html", default-features = false }
+blitz-paint = { path = "../../target/page/blitz/packages/blitz-paint", default-features = false, features = ["scrollbars", "svg"] }
+blitz-traits = { path = "../../target/page/blitz/packages/blitz-traits", default-features = false }
+blitz-vibey-script = { path = "../../target/page/blitz/packages/blitz-vibey-script" }
+data-url = "0.3"
+evolos-protocol = { path = "../../sdk/protocol" }
+parley = { version = "0.14", default-features = false }
+peniko = "0.6.0"
+web-time = "1.1.0"
+
+[target.'cfg(target_os = "zkvm")'.dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+linked_list_allocator = { version = "0.10.6", default-features = false }
+
+[patch.crates-io]
+stylo = { path = "../../target/page/stylo" }
+# The original asks `std` for the time, and that stops the cell.
+web-time = { path = "clock" }
+
+[profile.release]
+# A third smaller than with 3, and still fast enough, see README.md.
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Or the tests with endless scripts take minutes.
+[profile.dev.package.boa_engine]
+opt-level = 2

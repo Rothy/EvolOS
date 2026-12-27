@@ -27,6 +27,9 @@ fn add(app: &mut App, key: PublicKey, name: &str, functions: &[(&str, Harm)]) {
         chip: "Fake".into(),
         firmware: "1".into(),
         functions: functions.len() as u8,
+        standing: evolos_protocol::Standing::Unknown,
+        updates: evolos_protocol::Updates::Manual,
+        update: evolos_protocol::Update::Nothing,
     }));
     for (index, (name, harm)) in functions.iter().enumerate() {
         app.device(DevicesEvent::Function {
@@ -297,4 +300,54 @@ fn the_list_opens_by_an_order_and_leads_back() {
     app.show_devices("");
     app.change_device(Change::Close);
     assert_eq!(app.view, View::Chat);
+}
+
+#[test]
+fn a_sentence_starts_a_unit() {
+    for text in ["Start a unit", "start a new unit.", "show my unit"] {
+        let mut app = started();
+        enter(&mut app, text);
+        assert_eq!(app.view, View::Devices, "{text}");
+    }
+    assert!(!started().asks_for_unit("start a unit test"));
+}
+
+#[test]
+fn a_sentence_looks_for_units_to_join() {
+    for text in ["Join a unit", "find units."] {
+        let mut app = started();
+        enter(&mut app, text);
+        assert_eq!(app.view, View::Devices, "{text}");
+        assert_eq!(app.devices.take_effects(), [DevicesRequest::FindUnits]);
+    }
+}
+
+#[test]
+fn a_sentence_asks_to_take_over() {
+    for text in ["Take over the devices", "take over the unit."] {
+        let mut app = started();
+        enter(&mut app, text);
+        assert_eq!(app.view, View::Devices, "{text}");
+        assert_eq!(app.devices.take_effects(), [], "only a person can agree");
+    }
+}
+
+#[test]
+fn a_sentence_opens_the_page_for_new_firmware() {
+    let app = at_home();
+    let name = app.devices.functions().next().unwrap().device_name;
+    let texts = [
+        format!("Update {name}"),
+        format!("install firmware on {name}"),
+    ];
+    for text in texts {
+        let mut app = at_home();
+        enter(&mut app, &text);
+        assert_eq!(app.view, View::Devices, "{text}");
+        app.devices.set_shown(true);
+        let effects = app.devices.take_effects();
+        let is_only_open = matches!(effects[..], [DevicesRequest::Watch(Some(_))]);
+        assert!(is_only_open, "a person has to agree: {effects:?}");
+    }
+    assert!(!app.asks_to_update("update my text"));
 }

@@ -1,4 +1,4 @@
-//! Connections to the few servers in the internet that EvolOS uses.
+//! Connections to servers in the internet, and the few that EvolOS uses itself.
 
 use crate::{
     connections::{Connections, MOST},
@@ -57,7 +57,8 @@ impl Internet {
         }
     }
 
-    /// Asks for the address of the server first.
+    /// Asks for the address of the server first. Whether it is allowed is known
+    /// before.
     pub fn open(
         &mut self,
         id: u32,
@@ -68,7 +69,7 @@ impl Internet {
         now: Duration,
     ) {
         let is_asked = self.questions.iter().any(|question| question.id == id);
-        if !is_known(server) || is_asked || self.questions.len() >= MOST {
+        if is_asked || self.questions.len() >= MOST {
             return self.connections.refuse(id);
         }
         let socket = sockets.set.get_mut::<dns::Socket>(self.names);
@@ -120,7 +121,8 @@ impl Internet {
             match address {
                 Some(address) => {
                     let to = SocketAddrV4::new(address, PORT);
-                    self.connections.open(id, to, interface, sockets, now);
+                    self.connections
+                        .open(id, to.into(), interface, sockets, now);
                 }
                 None => self.connections.refuse(id),
             }
@@ -156,7 +158,11 @@ pub fn public_address(
         Err(dns::GetQueryResultError::Failed) => None,
         Ok(addresses) => addresses
             .iter()
-            .map(|&IpAddress::Ipv4(address)| address)
+            .filter_map(|address| match address {
+                IpAddress::Ipv4(address) => Some(*address),
+                // It was not asked for.
+                IpAddress::Ipv6(_) => None,
+            })
             .find(|&address| is_public(address)),
     })
 }

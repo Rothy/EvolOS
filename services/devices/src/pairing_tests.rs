@@ -10,6 +10,7 @@ use evolos_protocol::{MAX_SERIAL, PairingProblem, PairingStep, SerialEvent, Seri
 
 use crate::{
     Center, Effect,
+    device::leading::Lead,
     pairing::{Paired, Pairing, Progress, Wanted},
     tests::output,
 };
@@ -98,7 +99,7 @@ fn pair(
     me: PublicKey,
 ) -> (Result<Paired, PairingProblem>, Vec<PairingStep>) {
     let mut now = Duration::from_secs(50);
-    let (mut pairing, open) = Pairing::new(wanted, me, now);
+    let (mut pairing, open) = Pairing::new(wanted, Lead::alone(me), now);
     let mut requests = vec![open];
     let mut steps = Vec::new();
     let mut take = |progress: Progress, requests: &mut Vec<_>| {
@@ -141,7 +142,8 @@ fn a_device_gets_its_wifi_its_owner_and_its_name() {
     let (result, steps) = pair(&mut cable, wanted(access("a long password")), ME);
     let paired = result.unwrap();
     assert_eq!(paired.key, cable.device.key());
-    assert_eq!(paired.addresses, ["192.168.1.40:48630".parse().unwrap()]);
+    let places = ["[fe80::1]:48630", "192.168.1.40:48630"].map(|place| place.parse().unwrap());
+    assert_eq!(paired.addresses, places);
     assert_eq!(
         steps,
         [

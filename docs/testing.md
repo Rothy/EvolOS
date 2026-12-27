@@ -4,7 +4,8 @@ You do not need a second PC. EvolOS boots in QEMU, a virtual machine, from a vir
 
 | Level | When | How |
 |---|---|---|
-| All checks | After every change | `python tools/check.py` |
+| Affected tests | After every change | See [below](#which-tests-to-run) |
+| All checks | At milestones, and before a pull request | `python tools/check.py` |
 | Virtual machine by hand | When the screen or the input changes | `python tools/run.py` |
 | Real PC | After larger steps, and for firmware, USB or graphics changes | [USB stick guide](usb-stick.md) |
 
@@ -12,23 +13,44 @@ You do not need a second PC. EvolOS boots in QEMU, a virtual machine, from a vir
 
 - [Rust](https://rustup.rs). It fetches the version and targets in [`rust-toolchain.toml`](../rust-toolchain.toml) by itself.
 - Python 3.11 or newer
+- Git. The build fetches the engine for web pages with it.
 - QEMU with UEFI firmware. The Windows version already includes it. On Debian and Ubuntu, install `qemu-system-x86` and `ovmf`.
 - For answers: the language model, once, with `python tools/model.py`. The checks do not need it. [Tested models](../services/model/README.md#tested-models) lists others and how to test one.
 
 The tools find QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other location, set the environment variable `QEMU` to the full path of `qemu-system-x86_64`.
 
+## Which tests to run
+
+All checks take about half an hour. So after a change, only run what it affects:
+
+- **The format:** `cargo fmt --all --check`
+- **Lints and tests** of the changed packages and of those that use them, on your PC. For the chat on Windows, for example:
+
+  ```text
+  cargo clippy --release -p evolos-chat --target x86_64-unknown-linux-musl -- -D warnings
+  cargo test --lib -p evolos-chat --target x86_64-pc-windows-gnu
+  ```
+
+- **The scenes in QEMU** that use what you changed, by a part of their name: `python tests/qemu/boot_test.py "builds a driver"`
+
+A milestone is a new version for the stick, a finished large package, or a change to the kernel, the boot loader or the protocol between the cells. All checks have to pass then. Each night, GitHub runs them for `main`, so a mistake in an unexpected place shows the next morning. It comes before new work.
+
+The real model takes an hour more. Test it with `python tools/check.py --model` if the model, its instructions or the list of actions change.
+
 ## What the checks do
 
-`tools/check.py` runs these steps and stops at the first error. GitHub runs the same script for every push and pull request.
+`tools/check.py` runs these steps and stops at the first error. GitHub runs the same script for every pull request, and each night for `main` if it has new commits. A maintainer can also start it by hand under *Actions*. A push alone starts nothing there.
 
 1. **Format and lints** for the kernel, the cells and the firmware for microcontrollers.
-2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, NVMe commands, partitions, the network, the time, saving, keyboard layouts, text layout, the conversation, what a [microcontroller](../embedded/README.md) does and more. With `models/MODEL.GGU` in place, the real model has to answer too.
+2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, NVMe commands, partitions, the network, the time, saving, keyboard layouts, text layout, the conversation, what a [microcontroller](../embedded/README.md) does and more. With `--model`, the real model in `models/MODEL.GGU` has to answer too. The [cell for web pages](../views/page/README.md) has packages of its own and is checked apart from the rest. Its first build takes about ten minutes, and it is only built again when something in it changes. `blitz_test.py` checks that an update finds the right commit of its engine.
 3. **Sharing test:** `shared_test.py` gives [`shared.py`](../tools/shared.py) views as EvolOS shares them, and as strangers might write them. Only what has the right form may become an entry of the catalog, and EvolOS has to draw it. It does the same with drivers, which are only read and never run.
-4. **Stick test:** `files_test.py` checks what `run.py --keep` keeps, lets `storage` write models into a picture of a stick, cuts the power 40 times and checks with a reader of its own that no other file changed and no room is lost.
-5. **Isolation test** in QEMU: `probe_test.py` starts a cell that tries to break out in many ways, with one and with four cores. Only this cell may be harmed.
-6. **Boot test** in QEMU: `boot_test.py` uses EvolOS like a person, with a keyboard, a mouse and a look at the picture on the screen. It chats, crashes cells while they work and switches off. It also uses a view that the model builds, leaves it and finds it again as it was, also in the menu after a restart, and opens a ready-made one that the model fills in. It pairs with a [device](../tests/qemu/fake_device.py) that runs the code of a real one, and switches it only after a person agrees, and connects something new to one of its pins on its page. It plugs in a second one over USB, pairs it and reaches it over the network. A stronger model builds a card game with a mistake, corrects it, and a card is dragged with the mouse. It also [writes a driver](../tests/qemu/fake_driver.py) for a card reader, first with a mistake, and nothing runs before a person agrees. For the network, it plays a [router](../tests/qemu/fake_network.py) that sometimes assigns no address, loses the internet or sends broken frames, a [false GitHub](../tests/qemu/fake_github.py) whose certificate EvolOS has to refuse, [time servers](../tests/qemu/fake_time.py) that do not all tell the truth, and a [computer with a stronger model](../tests/qemu/fake_models.py) that breaks off or disappears. It opens a file of keys, and a false Mistral must get neither the key nor the question. For the settings, it cuts the power, damages the newest copy and pulls out the stick. It starts with a chosen model, changes to another one and back while the conversation goes on, and uses the included one if the chosen one is missing, too large or damaged. One PC starts with a clock that is years behind, and one with a processor without random numbers, where EvolOS must not open an encrypted connection. It also reads the list of the hardware from the stick. With two [NVMe disks](../tests/qemu/fake_disks.py), it checks that EvolOS describes them and that not one byte on them changes. No test reaches your real network.
+4. **Release test:** `release_test.py` signs a small version with a key that it makes for this test only. A key that EvolOS does not know, and a build for tests, must not become a release.
+5. **Stick test:** `files_test.py` checks what `run.py --keep` keeps, lets `storage` write models into a picture of a stick, cuts the power 40 times and checks with a reader of its own that no other file changed and no room is lost.
+6. **Isolation test** in QEMU: `probe_test.py` starts a cell that tries to break out in many ways, with one and with four cores. Only this cell may be harmed.
+7. **Boot test** in QEMU: `boot_test.py` uses EvolOS like a person, with a keyboard, a mouse and a look at the picture on the screen. It chats, crashes cells while they work and switches off. It also uses a view that the model builds, leaves it and finds it again as it was, also in the menu after a restart. It ends the cell of a view and opens it again, and opens a ready-made one that the model fills in. It pairs with a [device](../tests/qemu/fake_device.py) that runs the code of a real one, and switches it only after a person agrees, and connects something new to one of its pins on its page. It plugs in a second one over USB, pairs it and reaches it over the network. A stronger model builds a card game with a mistake, corrects it, and a card is dragged with the mouse. It also [writes a driver](../tests/qemu/fake_driver.py) for a card reader, first with a mistake, and nothing runs before a person agrees. For the network, it plays a [router](../tests/qemu/fake_network.py) that sometimes assigns no address, loses the internet or sends broken frames, a [false GitHub](../tests/qemu/fake_github.py) whose certificate EvolOS has to refuse, [time servers](../tests/qemu/fake_time.py) that do not all tell the truth, and a [computer with a stronger model](../tests/qemu/fake_models.py) that breaks off or disappears. It opens [web pages](../tests/qemu/fake_site.py) and contacts no site before a person agrees, ends the cell of a page while EvolOS goes on, finds the page again after a restart, and compares the commit of Blitz in the running cell with the setting. It allows the scripts of another page, stops an endless loop, ends the cell with a script that wants all memory, and gets the page back without scripts. It opens a file of keys, and a false Mistral must get neither the key nor the question. For the settings, it cuts the power, damages the newest copy and pulls out the stick. It starts with a chosen model, changes to another one and back while the conversation goes on, and uses the included one if the chosen one is missing, too large or damaged. One PC starts with a clock that is years behind, and one with a processor without random numbers, where EvolOS must not open an encrypted connection. It also reads the list of the hardware from the stick. With two [NVMe disks](../tests/qemu/fake_disks.py), it checks that EvolOS describes them and that not one byte on them changes. It also [installs](../tests/qemu/large_disks.py) EvolOS on one of two large ones, after a no and a power cut in the middle. Then it starts from there without the stick, with the same settings, and the other disk stays as it was. No test reaches your real network.
+8. **Update test** in QEMU: `update_test.py` puts a new version onto a virtual stick, cuts the power during its trial, breaks one of its cells and changes one of its files. The old version has to start again each time. It also loads versions from the false GitHub by hand and by itself, with a restart and without one, and with a power cut in between. A false signature, an older version and a changed file must not get in, and with updates turned off nobody is asked. An EvolOS that was installed from such a stick has to start the same version from the disk, and to update itself there. Its builds trust a key that is made on your PC for these tests only.
 
-The boot test builds a tiny model whose answers are known in advance. If it fails, the last picture is in `target/boot-test-failed.png`. Sometimes the firmware of QEMU cannot read the stick on a busy PC, before EvolOS runs. The test then says so and starts the PC again, at most twice.
+The boot test builds a tiny model whose answers are known in advance. If it fails, the last picture is in `target/boot-test-failed.png`.
 
 QEMU is much faster with hardware acceleration. To use it in the tests, set the environment variable `EVOLOS_ACCEL` to `whpx` on Windows (needs the Windows feature *Windows Hypervisor Platform*) or to `kvm` on Linux.
 
@@ -42,7 +64,7 @@ Each start begins with a new stick. With `python tools/run.py --keep`, settings 
 
 EvolOS manages a microcontroller with [EvolOS Embedded](../embedded/README.md) that is in your home network. On a real PC:
 
-1. Install the firmware from a development PC, see [EvolOS Embedded](../embedded/README.md#try-it). EvolOS cannot install it yet.
+1. Install the firmware from a development PC, see [EvolOS Embedded](../embedded/README.md#try-it). EvolOS cannot install the first one yet.
 2. Start EvolOS, connect the PC to the home network by cable and plug in the device over USB.
 3. Write `show devices`. The device stands under **Connected by USB**. If EvolOS does not know what it is, select **Find out**.
 4. Select **Pair**. Enter a name, and the name and password of your Wi-Fi. Leave the Wi-Fi empty if the device already knows it.

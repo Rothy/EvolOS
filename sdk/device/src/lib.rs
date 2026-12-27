@@ -1,16 +1,24 @@
 //! What EvolOS and a microcontroller with EvolOS Embedded say to each other.
 //!
-//! The device only answers, it never starts to talk. [`frame`] describes how a
+//! A device never calls EvolOS, it only answers. It calls other devices with the
+//! same messages if EvolOS introduced them. [`frame`] describes how a
 //! message travels over a cable or an encrypted connection. Nothing here needs a heap, so it fits on small chips.
 #![cfg_attr(not(test), no_std)]
 
 pub mod frame;
+mod manager;
+mod neighbor;
 mod network;
 mod owner;
+pub mod package;
 mod part;
 mod rule;
 mod update;
 
+pub use manager::{MAX_STEP, Managers};
+pub use neighbor::{
+    Event, Events, MAX_EVENTS, MAX_PERMITS, MAX_TARGETS, Permit, Permits, Target, Targets,
+};
 pub use network::{
     Access, Addresses, Change, Link, NetworkName, NetworkProblem, NetworkStatus, Password,
 };
@@ -132,6 +140,28 @@ pub enum Request {
     RemoveRule(Name),
     /// Gives an output that somebody switched back to its rule.
     Resume(Name),
+    /// Which other devices may do what here.
+    Permits,
+    Permit(Permit),
+    Forbid(Permit),
+    /// Which outputs of other devices this one uses.
+    Targets,
+    /// Also replaces the one with this name.
+    SetTarget(Target),
+    /// Also removes its rule. The other device keeps its state.
+    RemoveTarget(Name),
+    /// What happened after the event with this number, 0 for everything. All of
+    /// it comes too if the number is not known, because the device started again.
+    Events(u32),
+    /// Which EvolOS manage the device together, and which one leads.
+    Managers,
+    /// Replaces the list. Whoever is no longer in it loses all access. Over the
+    /// network only from the leader, with the same number and a higher counter,
+    /// and it can give nobody more rights than it has. An empty list ends the
+    /// unit, only over the cable.
+    SetManagers(Managers),
+    /// The manager who asks wants to lead with this number.
+    Lead(u32),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -164,6 +194,11 @@ pub enum Reply {
     Picture(Picture),
     Status(Status),
     Rules(Rules),
+    Permits(Permits),
+    Targets(Targets),
+    /// The oldest first.
+    Events(Events),
+    Managers(Managers),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,6 +317,18 @@ pub enum Refusal {
     /// The values for on and off are the same.
     SameValues,
     TooManyRules,
+    TooManyPermits,
+    TooManyTargets,
+    /// This function belongs to another device.
+    NotHere,
+    /// Another manager leads, with this number. The own one was lower, or more
+    /// than [`MAX_STEP`] higher.
+    NotLeading {
+        number: u32,
+    },
+    /// The list of managers is not newer or does not fit together, or whoever
+    /// asks may not change it like this.
+    ManagerList,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

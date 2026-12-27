@@ -9,7 +9,7 @@ use nr_model::{
 };
 use nr_token::{Tokenizer, build::BuildError};
 
-pub const DAMAGED: &str = "the model file is damaged, please copy it to the stick again";
+pub const DAMAGED: &str = "the model file is damaged, please copy it again";
 const UNSUPPORTED: &str = "EvolOS cannot run this kind of model yet";
 
 /// Why a file cannot be used, in one short sentence.

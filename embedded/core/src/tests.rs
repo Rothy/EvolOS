@@ -12,6 +12,8 @@ use super::{
     *,
 };
 
+mod managers;
+mod neighbors;
 mod rules;
 
 const ROOM: usize = 8 * PART;
@@ -665,6 +667,24 @@ fn owners(node: &mut Node<Fake>) -> (Option<PublicKey>, Vec<Owner>) {
 }
 
 /// Every request, with the right it needs. `Err` means only over the cable.
+fn permitted() -> evolos_device::Permit {
+    evolos_device::Permit {
+        key: owner("other", Rights::ALL).key,
+        function: name("light"),
+    }
+}
+
+fn far_light() -> evolos_device::Target {
+    evolos_device::Target {
+        name: name("far light"),
+        key: owner("other", Rights::ALL).key,
+        ipv6: None,
+        ipv4: None,
+        function: name("light"),
+        safe: false,
+    }
+}
+
 fn blinking() -> evolos_device::Rule {
     evolos_device::Rule {
         output: name("light"),
@@ -686,6 +706,22 @@ fn requests() -> Vec<(Request, Result<Option<Right>, ()>)> {
         (Request::Picture { start: 0 }, Ok(Some(Right::Observe))),
         (Request::Status(light()), Ok(Some(Right::Observe))),
         (Request::Rules, Ok(Some(Right::Observe))),
+        (Request::Events(0), Ok(Some(Right::Observe))),
+        (Request::Managers, Ok(Some(Right::Observe))),
+        (
+            Request::SetManagers(evolos_device::Managers::default()),
+            Err(()),
+        ),
+        (Request::Lead(1), Err(())),
+        (Request::Permits, Ok(Some(Right::Develop))),
+        (Request::Permit(permitted()), Ok(Some(Right::Develop))),
+        (Request::Forbid(permitted()), Ok(Some(Right::Develop))),
+        (Request::Targets, Ok(Some(Right::Develop))),
+        (Request::SetTarget(far_light()), Ok(Some(Right::Develop))),
+        (
+            Request::RemoveTarget(name("far light")),
+            Ok(Some(Right::Develop)),
+        ),
         (Request::SetRule(blinking()), Ok(Some(Right::Develop))),
         (Request::Resume(light()), Ok(Some(Right::Control))),
         (

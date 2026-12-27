@@ -65,7 +65,8 @@ This is how everything should work here: each task starts with no rights and get
 | Screen, and a USB driver for keyboard and mouse, each in its own cell | Works on a real PC, even when plugged in while running |
 | Network that finds its address, checks the internet connection and says what is wrong | Works on a real PC, faults tested in QEMU |
 | Driver for [25 Intel network cards](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |
-| Driver for NVMe disks: shows size and partitions, only reads | Works on a real PC with a Samsung disk (`144d:a804`) |
+| Driver for NVMe disks: shows size and partitions | Works on a real PC with a Samsung disk (`144d:a804`) |
+| [Installing on an NVMe disk](docs/usb-stick.md#install-evolos-on-a-disk) after a clear yes, and starting without the stick | Works in the tests, not tried on a real PC yet |
 | Settings that stay on the stick, even after a power cut | Works on a real PC, power cuts tested in QEMU |
 | List of your hardware and its drivers, in the chat and as a file on the stick | Works on a real PC |
 | Stronger AI models in the home network, such as Ollama: found, approved by you, and the PC carries on without them | Found from a real PC, answers tested in QEMU, also with a real Ollama |
@@ -76,7 +77,7 @@ This is how everything should work here: each task starts with no rights and get
 | Ask the AI to change the keyboard layout or the address, restart or switch off | Switches off a real PC, the others tested in QEMU |
 | A crashed cell starts again while the others go on | Works in QEMU |
 | Encrypted connection to GitHub, the first step to drivers from the internet | Works in QEMU with the real GitHub |
-| Microcontrollers with [EvolOS Embedded](embedded/README.md): [paired over USB](docs/testing.md#manage-a-device), then used over the home network | Works in QEMU, also with a real ESP32-C3 |
+| Microcontrollers with [EvolOS Embedded](embedded/README.md): [paired over USB](docs/testing.md#manage-a-device), then used over the home network | Works in QEMU, also with a real ESP32-C3 and ESP32 |
 | A strong AI model writes a driver for a USB device, and you [approve each step](docs/adr/0035-workshop-for-drivers.md). What works [stays with its device](docs/adr/0037-drivers-that-stay.md) | Works in QEMU with prepared answers, ready to try with a real model and device |
 | Driver for PS/2 keyboards | Works in QEMU |
 
@@ -99,7 +100,7 @@ python tools/run.py
 
 The first command downloads the language model once (about 1.1 GB). The second builds EvolOS and opens it in a window. Open **EvolOS** at the top left and crash a cell to see what happens.
 
-[Test EvolOS locally](docs/testing.md) explains more. To use a real USB stick, follow the [guide](docs/usb-stick.md). EvolOS does not write to the disks in your PC. The build uses a target with Linux in its name, but only for the file format. There is no Linux in EvolOS.
+[Test EvolOS locally](docs/testing.md) explains more. To use a real USB stick, follow the [guide](docs/usb-stick.md). EvolOS does not write to the disks in your PC unless you install it there. The build uses a target with Linux in its name, but only for the file format. There is no Linux in EvolOS.
 
 ## Free, and staying free
 

@@ -10,8 +10,10 @@ mod post;
 #[cfg(test)]
 mod tests;
 mod tls;
+mod web;
 mod worker;
 
 pub use fetcher::{Fetcher, File};
 pub use post::{Post, Poster};
+pub use web::WebFile;
 pub use worker::{Input, Job, Output, Worker};

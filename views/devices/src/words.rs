@@ -9,7 +9,7 @@ use evolos_device::{
     Caution, Change, Function, Kind, Link, NetworkProblem, NetworkStatus, Problem, Pull, Refusal,
     Right, Start, Task, Value,
 };
-use evolos_protocol::{DeviceInfo, DeviceKind, DeviceProblem};
+use evolos_protocol::{DeviceInfo, DeviceKind, DeviceProblem, Standing};
 
 /// Why something did not happen, and what helps.
 pub fn explain(problem: &DeviceProblem) -> String {
@@ -31,6 +31,9 @@ pub fn explain(problem: &DeviceProblem) -> String {
         DeviceProblem::Unconfirmed => "The device got the order but did not answer, so its state \
                                        is not known."
             .into(),
+        DeviceProblem::Passive => {
+            "This EvolOS keeps a copy for its unit. Do this on the active manager.".into()
+        }
         DeviceProblem::Busy => "The device has too much to do. Try again in a moment.".into(),
         DeviceProblem::TooMany => "A device cannot have so many functions.".into(),
         DeviceProblem::Refused(Refusal::NotAllowed(right)) => format!(
@@ -54,6 +57,26 @@ pub fn explain(problem: &DeviceProblem) -> String {
             "The device could not save this. Nothing was changed.".into()
         }
         DeviceProblem::Refused(Refusal::Description { problem, .. }) => wrong(*problem),
+        DeviceProblem::Refused(Refusal::NotLeading { .. }) => {
+            "The device obeys another EvolOS now. Nothing was changed.".into()
+        }
+        DeviceProblem::Refused(Refusal::Signature) => {
+            "The device does not trust whoever signed this firmware. Only its cable can change that."
+                .into()
+        }
+        DeviceProblem::Refused(Refusal::Length) => {
+            "The device has no room for this firmware.".into()
+        }
+        DeviceProblem::Refused(Refusal::Bootloader) => {
+            "The device could not go back if the new firmware failed. Install EvolOS Embedded once \
+             more over the cable."
+                .into()
+        }
+        DeviceProblem::NoUpdate => "There is no newer firmware for this device.".into(),
+        DeviceProblem::NeverUpdates => {
+            "This device never gets new firmware. You can change that on its page.".into()
+        }
+        DeviceProblem::BadFile => "The file on the stick is damaged or changed.".into(),
         DeviceProblem::Refused(_) => "The device refused this. Nothing was changed.".into(),
         DeviceProblem::Nonsense => {
             "The device answered something that makes no sense, so its state is not known.".into()
@@ -106,7 +129,9 @@ pub(crate) const fn right_text(right: Right) -> &'static str {
     match right {
         Right::Observe => "See the state of this device.",
         Right::Control => "Use what it offers, by a button or an order in the chat.",
-        Right::Develop => "Change how it is set up, such as its name, network and connections.",
+        Right::Develop => {
+            "Change how it is set up, such as its name, network, connections and firmware."
+        }
     }
 }
 
@@ -195,7 +220,8 @@ pub(crate) const fn network(problem: NetworkProblem) -> &'static str {
         NetworkProblem::Password => "most likely the password is wrong",
         NetworkProblem::NoAddress => "it gave no address",
         NetworkProblem::NotSaved => "it could not be saved",
-        NetworkProblem::Other => "for an unknown reason",
+        NetworkProblem::Silent => "because the network did not answer in time",
+        NetworkProblem::Other | NetworkProblem::Reason(_) => "for an unknown reason",
     }
 }
 
@@ -262,4 +288,15 @@ pub(crate) fn in_order(name: &str) -> String {
         rest = after;
     }
     key + rest
+}
+
+/// How a device stands to the unit, `None` if there is nothing to say.
+pub const fn standing(standing: Standing) -> Option<&'static str> {
+    match standing {
+        Standing::Unknown => None,
+        Standing::Fine => Some("Knows all managers"),
+        Standing::NeedsCable => Some("Pair it once more by USB, so that other managers can use it"),
+        Standing::Other => Some("Obeys another EvolOS"),
+        Standing::NoRoom => Some("Has no room for all managers"),
+    }
 }

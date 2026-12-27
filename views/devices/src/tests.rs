@@ -11,7 +11,9 @@ use evolos_protocol::{
     PartInfo, Plugged, PluggedState, Said, TriedDevice, UsbDevice, keys, read_tags, tags_text,
 };
 
-use crate::{Action, Choose, Devices, DriverState, Field, Show, Sort, explain, state::Question};
+use crate::{
+    Action, Choose, Devices, DriverState, Field, KeptDriver, Show, Sort, explain, state::Question,
+};
 
 const KEY: PublicKey = PublicKey([1; 32]);
 const OTHER: PublicKey = PublicKey([2; 32]);
@@ -50,6 +52,9 @@ fn add(view: &mut Devices, key: PublicKey, rights: Rights, functions: &[Function
         chip: "Fake".into(),
         firmware: "1".into(),
         functions: functions.len() as u8,
+        standing: evolos_protocol::Standing::Unknown,
+        updates: evolos_protocol::Updates::Manual,
+        update: evolos_protocol::Update::Nothing,
     }));
     for (index, function) in functions.iter().enumerate() {
         view.event(DevicesEvent::Function {
@@ -512,11 +517,15 @@ fn a_device_without_a_driver_leads_to_the_workshop() {
 
 #[test]
 fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
-    let kept = |product| TriedDevice {
-        vendor: 8,
-        product,
-        name: "Reader".into(),
-        works: true,
+    let kept = |product, share| KeptDriver {
+        device: TriedDevice {
+            vendor: 8,
+            product,
+            name: "Reader".into(),
+            works: true,
+        },
+        note: None,
+        share,
     };
     let device = |product| UsbDevice {
         place: vec![1, 1],
@@ -525,7 +534,7 @@ fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
         ..UsbDevice::default()
     };
     let mut view = Devices::default();
-    view.show_drivers(vec![kept(1)], vec![]);
+    view.show_drivers(vec![kept(1, None)], vec![]);
     assert!(view.has_any());
     let remove = Action::RemoveDriver(8, 1);
     for size in [SIZE, (320, 200)] {
@@ -543,7 +552,7 @@ fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
             vec![Action::StartAgain(0), builds[0], remove, builds[1]],
         ),
     ] {
-        view.show_drivers(vec![kept(1)], vec![Some(state), None]);
+        view.show_drivers(vec![kept(1, None)], vec![Some(state), None]);
         for size in [SIZE, (320, 200)] {
             assert!(actions(&mut view, size).starts_with(&first), "{state:?}");
         }
@@ -663,7 +672,7 @@ fn a_removed_device_leaves_nothing_open() {
     view.event(DevicesEvent::Removed(KEY));
     assert_eq!(view.selected, None, "back in the list");
     view.event(DevicesEvent::Removed(OTHER));
-    assert_eq!(actions(&mut view, SIZE), [Action::Close]);
+    assert_eq!(actions(&mut view, SIZE), [Action::AskUnit, Action::Close]);
     for action in [Action::Switch(0, true), Action::Agree, Action::Save] {
         view.act(action);
     }
@@ -760,6 +769,9 @@ fn many(count: u16) -> Devices {
             chip: "Fake".into(),
             firmware: if index < 7 { "0.1.0" } else { "0.2.0" }.into(),
             functions: 0,
+            standing: evolos_protocol::Standing::Unknown,
+            updates: evolos_protocol::Updates::Manual,
+            update: evolos_protocol::Update::Nothing,
         }));
     }
     view
@@ -1035,4 +1047,82 @@ fn the_dialogs_can_be_used_on_every_screen() {
             view.act(Action::Cancel);
         }
     }
+}
+
+#[test]
+fn a_kept_driver_can_be_shared_from_its_device() {
+    let kept = |note: Option<&str>, share| KeptDriver {
+        device: TriedDevice {
+            vendor: 8,
+            product: 1,
+            name: "Reader".into(),
+            ..TriedDevice::default()
+        },
+        note: note.map(Into::into),
+        share,
+    };
+    let share = Action::ShareDriver(8, 1);
+    let remove = Action::RemoveDriver(8, 1);
+    let mut view = Devices::default();
+    view.show_drivers(vec![kept(None, Some("Share"))], vec![]);
+    for size in [SIZE, (320, 200)] {
+        assert!(actions(&mut view, size).starts_with(&[share, remove]));
+    }
+    view.act(share);
+    assert_eq!(
+        (view.take_shared(), view.take_shared()),
+        (Some((8, 1)), None)
+    );
+    assert_eq!(view.question, None, "the program asks");
+    view.unused(Some(UsbDevice {
+        place: vec![1, 1],
+        vendor: 8,
+        product: 1,
+        ..UsbDevice::default()
+    }));
+    view.all_arrived();
+    view.show_drivers(
+        vec![kept(None, Some("Share"))],
+        vec![Some(DriverState::Running)],
+    );
+    let first = [Action::Build(0), share, remove];
+    assert!(actions(&mut view, SIZE).starts_with(&first));
+    view.show_drivers(
+        vec![kept(Some("Shared as number 7"), None)],
+        vec![Some(DriverState::Running)],
+    );
+    assert!(actions(&mut view, SIZE).starts_with(&[Action::Build(0), remove]));
+}
+
+/// Only the active manager uses and changes devices.
+#[test]
+fn a_passive_manager_only_shows() {
+    use evolos_protocol::{Contact, ManagerInfo, UnitInfo};
+
+    let mut view = view(Rights::ALL);
+    let manager = |number: u8| ManagerInfo {
+        key: PublicKey([number; 32]),
+        name: String::new(),
+        is_active: number == 1,
+        is_me: number == 2,
+        contact: Contact::None,
+        has_all: true,
+        cannot_save: false,
+        known: None,
+    };
+    view.event(DevicesEvent::Unit(Some(UnitInfo {
+        name: "Home".into(),
+        managers: [manager(1), manager(2)].into(),
+    })));
+    for size in [(1366, 2000), (640, 2000)] {
+        let page = actions(&mut view, size);
+        for action in &page {
+            let is_harmless = matches!(action, Action::Back | Action::Close);
+            assert!(is_harmless, "{action:?}");
+        }
+    }
+    view.act(Action::Back);
+    let list = actions(&mut view, (1366, 768));
+    assert!(list.iter().any(|action| matches!(action, Action::Open(_))));
+    assert!(!list.contains(&Action::AskFolders) && !list.contains(&Action::AskMore));
 }

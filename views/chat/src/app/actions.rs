@@ -3,6 +3,7 @@
 use super::{Action, App, Effect, Question, STARTERS, View};
 use crate::{
     share::Page,
+    web,
     wish::{self, sentence},
 };
 use alloc::{
@@ -33,6 +34,8 @@ impl App {
                 if self.question.take() == Some(Question::SignIn) {
                     self.stop_sharing();
                 }
+                self.web.asked = None;
+                self.sharing.forget_driver();
                 self.focus = None;
             }
             Action::Starter(index) => {
@@ -122,6 +125,12 @@ impl App {
             Action::ShowPart(offer, part) => self.show_page(Page::Part(offer, part)),
             Action::BackToOffers => _ = self.leave_page(),
             Action::Share => self.share(),
+            Action::Agree => self.agree(),
+            Action::OpenAgain => self.open_again(),
+            Action::FollowMove => self.follow_move(),
+            Action::PreviousPage => self.previous_page(),
+            Action::AskForFiles => self.ask_for_files(),
+            Action::ToggleScripts => self.toggle_scripts(),
         }
     }
 
@@ -194,6 +203,19 @@ impl App {
                 self.editor.clear();
                 self.ask_view(text.trim().to_string(), None, false);
             }
+        } else if self.asks_for_unit(&text) {
+            self.editor.clear();
+            self.show_unit();
+        } else if self.asks_to_join(&text) {
+            self.editor.clear();
+            self.join_unit();
+        } else if self.asks_to_lead(&text) {
+            self.editor.clear();
+            self.lead_unit();
+        } else if self.asks_to_update(&text) {
+            // The page has the button, so nothing is installed by mistake.
+            self.editor.clear();
+            self.show_devices(&text);
         } else if self.asks_for_devices(&text) {
             self.editor.clear();
             self.show_devices("");
@@ -218,6 +240,8 @@ impl App {
         } else if let Some(view) = self.kept.named(&text) {
             self.editor.clear();
             self.open_kept(view);
+        } else if let Some(address) = web::typed(&text) {
+            self.open_address(address);
         } else if wish::asks_for_time(&text) {
             self.editor.clear();
             let time = self.setup.clock.sentence();
@@ -309,6 +333,8 @@ fn command(text: &str) -> Option<Action> {
         "network" | "show network" => Some(Action::Open(Section::Network)),
         "models" | "show models" => Some(Action::Open(Section::Model)),
         "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
+        "updates" | "show updates" | "check for updates" => Some(Action::Open(Section::Updates)),
+        "install evolos" | "disks" | "show disks" => Some(Action::Open(Section::Place)),
         "check network" | "check internet" => Some(Action::CheckNetwork),
         other => wanted_layout(other).map(|layout| Action::Run(Call::SetKeyboard(layout))),
     }
@@ -494,6 +520,7 @@ mod tests {
             ("Hardware", Section::Hardware),
             ("Show models", Section::Model),
             ("Sharing", Section::Sharing),
+            ("Check for updates", Section::Updates),
             ("Set the time zone to USA", Section::Zone),
         ] {
             let mut app = started();

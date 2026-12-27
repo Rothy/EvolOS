@@ -10,9 +10,9 @@ use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_actions::Call;
 use evolos_protocol::{
-    CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, LibraryEvent,
-    ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager, ViewsRequest,
-    WorkshopRequest,
+    CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, InstallEvent,
+    LibraryEvent, ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager,
+    ViewsRequest, WebRequest, WorkshopRequest,
 };
 
 use evolos_devices_view::{Action as DeviceChange, Devices};
@@ -29,11 +29,13 @@ use evolos_workshop_view::Workshop;
 use crate::{
     devices::Ordered,
     drivers::Drivers,
+    hosted::{Order, Places},
     kept::Views,
     line::Line,
     made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
+    web::Web,
     workshop::Errand,
 };
 
@@ -46,8 +48,11 @@ pub const STARTERS: [&str; 3] = [
 /// More would not fit into the memory of the model anyway.
 const MAX_LETTERS: usize = 6000;
 
+/// The cell that installs EvolOS on a disk.
+const INSTALLER: &str = "install";
+
 const CANNOT_SAVE: &str =
-    "The stick does not take changes. Your settings last until you switch this PC off.";
+    "EvolOS cannot save anything now. Your settings last until you switch this PC off.";
 
 /// Below this share of free room, in percent, the user should know.
 const LITTLE_ROOM: u8 = 20;
@@ -122,6 +127,17 @@ pub enum Action {
     ShowPart(usize, usize),
     BackToOffers,
     Share,
+    /// Loads from the servers that the question names.
+    Agree,
+    /// Opens the view again that failed or stopped.
+    OpenAgain,
+    /// Opens the page where the last address leads to.
+    FollowMove,
+    PreviousPage,
+    /// Opens the question about the servers that a page also uses.
+    AskForFiles,
+    /// Lets the open page run its scripts, or no longer.
+    ToggleScripts,
 }
 
 /// What fills the screen.
@@ -146,6 +162,8 @@ pub enum Question {
     Share,
     /// Shows the code for GitHub.
     SignIn,
+    /// Whether to load a web page or more of its files.
+    Sites,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -169,6 +187,9 @@ pub enum Effect {
         program: String,
     },
     Crash,
+    Cells(Order),
+    /// For the connection with this number.
+    Web(usize, WebRequest),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -236,6 +257,10 @@ pub struct App {
     pub(crate) messages: Vec<Message>,
     /// The views that keep their values. What the user sees is at the end.
     pub(crate) open: Vec<Open>,
+    pub(crate) places: Places,
+    #[cfg(test)]
+    pub(crate) guests: crate::hosted::guests::Guests,
+    pub(crate) web: Web,
     pub(crate) kept: Views,
     pub(crate) shelf: Shelf,
     pub(crate) sharing: Sharing,
@@ -258,12 +283,16 @@ pub struct App {
     pub(crate) asked: String,
     /// What the model does not know yet: the last order and what came of it.
     pub(crate) did: Option<String>,
+    /// What a model is doing in an open view.
+    pub(crate) steps: Option<crate::line::Steps>,
     /// The user wants an answer to it and no tool.
     in_words: bool,
 
     /// The cell with its details, while the cells are shown beside the chat.
     pub(crate) shown: Option<usize>,
     pub(crate) question: Option<Question>,
+    /// Cells of a new version wait to take over, the chat among them or not.
+    may_replace: Option<bool>,
     /// What the last command did, and whether it is a warning.
     pub(crate) hint: Option<(String, bool)>,
     /// The user sent the text in the field before the model was ready.
@@ -317,6 +346,10 @@ impl App {
             now: Duration::ZERO,
             messages: Vec::new(),
             open: Vec::new(),
+            places: Places::default(),
+            #[cfg(test)]
+            guests: Default::default(),
+            web: Web::default(),
             kept: Views::default(),
             shelf: Shelf::default(),
             sharing: Sharing::default(),
@@ -328,10 +361,12 @@ impl App {
             left: 100,
             chat: 0,
             first_ready: false,
+            may_replace: None,
             restored: false,
             history_open: false,
             asked: String::new(),
             did: None,
+            steps: None,
             in_words: false,
             shown: None,
             question: None,
@@ -356,6 +391,10 @@ impl App {
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
+        self.load_for_pages();
+        self.orders_for_views();
+        #[cfg(test)]
+        self.run_guests();
         let mut effects = self.effects_of_workshop();
         let of_setup = self.setup.take_effects();
         if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {
@@ -365,7 +404,26 @@ impl App {
         self.devices.set_shown(self.view == View::Devices);
         let of_devices = self.devices.take_effects();
         effects.extend(of_devices.into_iter().map(Effect::Devices));
+        if effects.is_empty()
+            && self
+                .may_replace
+                .is_some_and(|chat| self.loses_nothing(chat))
+        {
+            self.may_replace = None;
+            effects.push(Effect::Manager(ToManager::Replace));
+        }
         effects
+    }
+
+    /// If the network starts again, and with it perhaps this program.
+    fn loses_nothing(&self, chat: bool) -> bool {
+        let is_busy = self.is_answering()
+            || self.errand.is_asked
+            || self.sends_when_ready
+            || !self.ordered.is_empty()
+            || self.setup.loads_models()
+            || self.is_sending();
+        !is_busy && !(chat && self.is_used())
     }
 
     /// Has to come before `view`, with the steady clock.
@@ -382,7 +440,8 @@ impl App {
         let of_devices = (self.view == View::Devices).then_some(Duration::from_secs(30));
         let rests = [
             self.setup.clock.rest(),
-            self.rest_of_views(),
+            self.rest_of_cells(),
+            self.rest_of_steps(),
             self.rest_of_building(),
             of_devices,
         ];
@@ -486,6 +545,9 @@ impl App {
             FromManager::Cell { index, cell } => {
                 let index = usize::from(index);
                 self.driver_cell(&cell.name, cell.state);
+                if cell.name == INSTALLER {
+                    self.installation(|setup| setup.installer(cell.state));
+                }
                 if index < self.cells.len() {
                     self.cells[index] = cell;
                 } else if index == self.cells.len() {
@@ -495,6 +557,7 @@ impl App {
             FromManager::Hardware { text, last } => self.setup.hardware(&text, last),
             FromManager::Unused(device) => self.devices.unused(device),
             FromManager::AllUnused => self.devices_without_driver(),
+            FromManager::MayReplace { chat } => self.may_replace = Some(chat),
             _ => {}
         }
     }
@@ -512,6 +575,29 @@ impl App {
         }
     }
 
+    pub fn installer(&mut self, event: InstallEvent) {
+        self.installation(|setup| setup.install_event(event));
+    }
+
+    pub fn installer_lost(&mut self) {
+        self.installation(Setup::install_lost);
+    }
+
+    /// Setup says it by itself, if it is open.
+    fn installation(&mut self, change: impl FnOnce(&mut Setup)) {
+        let was_installing = self.setup.is_installing();
+        change(&mut self.setup);
+        if was_installing && !self.setup.is_installing() && self.view != View::Setup {
+            let is_installed = self.setup.is_installed();
+            let text = if is_installed {
+                "EvolOS is installed. Take out the stick, then restart."
+            } else {
+                "EvolOS is not installed. Setup says why."
+            };
+            self.hint = Some((text.into(), !is_installed));
+        }
+    }
+
     /// Opens Setup at the first start, unless the user already does something.
     fn welcome(&mut self) {
         if core::mem::replace(&mut self.was_welcomed, true) {
@@ -521,15 +607,20 @@ impl App {
             .cells
             .iter()
             .any(|cell| cell.name == "chat" && cell.restarts > 0);
-        let is_used = !self.editor.letters().is_empty()
+        if !self.setup.is_finished && !was_restarted && !self.is_used() {
+            self.open_setup(Section::Keyboard);
+        }
+    }
+
+    /// The user is doing something here.
+    fn is_used(&self) -> bool {
+        !self.editor.letters().is_empty()
             || !self.messages.is_empty()
+            || !self.open.is_empty()
             || self.question.is_some()
             || self.shown.is_some()
             || self.builds
-            || self.view != View::Chat;
-        if !self.setup.is_finished && !was_restarted && !is_used {
-            self.open_setup(Section::Keyboard);
-        }
+            || self.view != View::Chat
     }
 
     pub(crate) fn open(&mut self, section: Section) {
@@ -563,8 +654,8 @@ impl App {
         self.settle_line();
         if let Some(open) = self.open.last_mut() {
             match view {
-                View::Made(_) => open.screen.open(),
-                _ => open.screen.leave(),
+                View::Made(_) => open.content.begin(),
+                _ => open.content.leave(),
             }
         }
         self.shown = None;
@@ -599,6 +690,9 @@ impl App {
         }
         if let Some(ids) = self.devices.take_removed() {
             self.remove_driver(ids);
+        }
+        if let Some(ids) = self.devices.take_shared() {
+            self.share_driver(ids);
         }
     }
 

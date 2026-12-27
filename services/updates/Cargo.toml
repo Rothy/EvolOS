@@ -1,0 +1,17 @@
+[package]
+name = "evolos-updates"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "updates"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-release = { path = "../../sdk/release" }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }

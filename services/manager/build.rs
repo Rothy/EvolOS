@@ -60,6 +60,10 @@ enum Device {
     Platform {
         id: String,
     },
+    Usb {
+        vendor: String,
+        device: String,
+    },
 }
 
 #[derive(Deserialize)]
@@ -89,7 +93,9 @@ fn main() {
         let mut driver: Driver =
             toml::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
         driver.program = Some(file.with_file_name("program.js")).filter(|file| file.exists());
-        write_driver(&mut code, &driver);
+        if !is_for_usb(&driver) {
+            write_driver(&mut code, &driver);
+        }
     }
     code.push_str("];\n");
     let target = Path::new(&env::var("OUT_DIR").unwrap()).join("drivers.rs");
@@ -102,6 +108,30 @@ fn folders(path: &Path) -> Vec<PathBuf> {
         .map(|entry| entry.unwrap().path())
         .filter(|path| path.is_dir())
         .collect()
+}
+
+/// The driver `usb` lends the device to such a program, and nothing starts it by
+/// itself yet.
+fn is_for_usb(driver: &Driver) -> bool {
+    let ids = driver
+        .r#match
+        .iter()
+        .filter_map(|entry| match &entry.device {
+            Device::Usb { vendor, device } => Some((hex(vendor, 4), hex(device, 4))),
+            _ => None,
+        });
+    let count = ids.count();
+    let is_fine = driver.program.is_some()
+        && driver.provides.is_empty()
+        && driver.rights == [Right::Device]
+        && driver.r#match.len() == count;
+    assert!(count == 0 || is_fine, "{} asks for too much", driver.name);
+    count > 0
+}
+
+fn hex(text: &str, digits: usize) -> u32 {
+    assert_eq!(text.len(), digits, "{text} needs {digits} digits");
+    u32::from_str_radix(text, 16).unwrap_or_else(|_| panic!("{text} is not hexadecimal"))
 }
 
 fn write_driver(code: &mut String, driver: &Driver) {
@@ -144,10 +174,6 @@ fn write_driver(code: &mut String, driver: &Driver) {
 }
 
 fn describe(entry: &Match) -> String {
-    let hex = |text: &str, digits| {
-        assert_eq!(text.len(), digits, "{text} needs {digits} digits");
-        u32::from_str_radix(text, 16).unwrap_or_else(|_| panic!("{text} is not hexadecimal"))
-    };
     match &entry.device {
         Device::Pci {
             class: Some(class),
@@ -166,6 +192,7 @@ fn describe(entry: &Match) -> String {
         Device::Pci { .. } => panic!("a match needs either a class or a vendor and a device"),
         Device::Virtio { id } => format!("Match::Virtio({id}), "),
         Device::Platform { id } if id == "ps2" => "Match::Ps2, ".into(),
+        Device::Usb { .. } => panic!("a driver for USB has only such devices"),
         Device::Platform { id } => panic!("{id} is no known device"),
     }
 }

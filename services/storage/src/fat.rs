@@ -3,6 +3,7 @@
 
 use alloc::vec::Vec;
 use evolos_protocol::{BLOCK, MANY_BLOCKS};
+use evolos_release::PLACE_BYTES;
 
 /// One disk.
 pub trait Disk {
@@ -42,8 +43,8 @@ pub trait Disk {
 /// Blocks in one step, so that other work never waits long.
 pub const MANY: usize = MANY_BLOCKS;
 
-/// A folder is not longer than this, even with the smallest clusters.
-const MAX_CLUSTERS: usize = 4096;
+/// Room for a whole version with clusters of 1 KB. A folder is never longer.
+const MAX_CLUSTERS: usize = PLACE_BYTES >> 10;
 pub const FIRST_CLUSTER: u32 = 2;
 /// The upper four bits have no meaning.
 pub const CLUSTER_BITS: u32 = 0x0FFF_FFFF;
@@ -51,18 +52,19 @@ pub const LAST_CLUSTER: u32 = 0x0FFF_FFF8;
 /// Volumes with fewer have smaller entries in their table.
 const FEWEST_CLUSTERS: u32 = 65_525;
 
-const ENTRY: usize = 32;
-const IS_VOLUME: u8 = 0x08;
-const IS_FOLDER: u8 = 0x10;
+/// Bytes of an entry in a folder.
+pub const ENTRY: usize = 32;
+pub const IS_VOLUME: u8 = 0x08;
+pub const IS_FOLDER: u8 = 0x10;
 /// Marks a part of a long name, which stands before its entry.
-const IS_LONG_NAME: u8 = 0x0F;
+pub const IS_LONG_NAME: u8 = 0x0F;
 /// The number of a part that is the first and the last one.
 const ONLY_PART: u8 = 0x41;
 /// Where the letters of such a part are.
 const LETTERS: [core::ops::Range<usize>; 3] = [1..11, 14..26, 28..32];
 /// Changed since the last backup.
 const IS_NEW: u8 = 0x20;
-const WAS_REMOVED: u8 = 0xE5;
+pub const WAS_REMOVED: u8 = 0xE5;
 /// January 1, 1980. EvolOS may not know the date.
 const FIRST_DAY: u16 = 1 << 5 | 1;
 
@@ -99,7 +101,8 @@ pub struct Shape {
     pub blocks_per_cluster: u64,
     /// The first has the number [`FIRST_CLUSTER`].
     pub clusters: u32,
-    top: u32,
+    /// Where its top folder begins.
+    pub top: u32,
 }
 
 /// The clusters of a file, one after the other.
@@ -399,7 +402,7 @@ impl<D: Disk> Volume<'_, D> {
 }
 
 /// "A.TXT" as folders store it.
-fn short_name(name: &str) -> Option<[u8; 11]> {
+pub fn short_name(name: &str) -> Option<[u8; 11]> {
     let (stem, ending) = name.split_once('.').unwrap_or((name, ""));
     let mut short = [b' '; 11];
     short[..8]
@@ -432,12 +435,12 @@ fn checksum(entry: &[u8; ENTRY]) -> u8 {
     })
 }
 
-pub(crate) fn word(data: &[u8], place: usize) -> Option<u16> {
+pub fn word(data: &[u8], place: usize) -> Option<u16> {
     let bytes = data.get(place..place + 2)?;
     Some(u16::from_le_bytes(bytes.try_into().ok()?))
 }
 
-pub(crate) fn long(data: &[u8], place: usize) -> Option<u32> {
+pub fn long(data: &[u8], place: usize) -> Option<u32> {
     let bytes = data.get(place..place + 4)?;
     Some(u32::from_le_bytes(bytes.try_into().ok()?))
 }
@@ -449,7 +452,7 @@ pub(crate) mod tests {
 
     pub const START: u64 = 2048;
     const RESERVED: u64 = 32;
-    const TABLE_BLOCKS: u64 = 520;
+    const TABLE_BLOCKS: u64 = 1040;
     const DATA: u64 = START + RESERVED + 2 * TABLE_BLOCKS;
     const PER_CLUSTER: u64 = 2;
 
@@ -545,6 +548,31 @@ pub(crate) mod tests {
         }
     }
 
+    /// Another folder in EVOLOS with empty files, by name, cluster and size.
+    pub fn add_folder(
+        stick: &mut Stick,
+        name: &[u8; 11],
+        cluster: u32,
+        files: &[(&[u8; 11], u32, usize)],
+    ) {
+        stick.entry(block_of(3), 2, name, IS_FOLDER, (cluster, 0));
+        stick.link(cluster, LAST_CLUSTER);
+        for (index, (name, first, bytes)) in files.iter().enumerate() {
+            stick.entry(
+                block_of(cluster),
+                index,
+                name,
+                0x20,
+                (*first, *bytes as u32),
+            );
+            let count = bytes.div_ceil(PER_CLUSTER as usize * BLOCK) as u32;
+            for index in *first..first + count - 1 {
+                stick.link(index, index + 1);
+            }
+            stick.link(first + count - 1, LAST_CLUSTER);
+        }
+    }
+
     pub const KEYS: &[u8] = &[7; 1500];
 
     /// The part of a long name that Windows puts before the short one.
@@ -576,6 +604,11 @@ pub(crate) mod tests {
 
     pub fn add_source(stick: &mut Stick, content: &[u8]) {
         add_long(stick, "source.txt", b"SOURCE  TXT", content);
+    }
+
+    /// As a person copies EVOLOS/ESP32C3.EFW to the stick.
+    pub fn add_firmware(stick: &mut Stick, content: &[u8]) {
+        add_long(stick, "esp32c3.efw", b"ESP32C3 EFW", content);
     }
 
     fn add_long(stick: &mut Stick, name: &str, short: &[u8; 11], content: &[u8]) {
@@ -610,7 +643,7 @@ pub(crate) mod tests {
         stick.put(START, 13, &[PER_CLUSTER as u8]);
         stick.put(START, 14, &(RESERVED as u16).to_le_bytes());
         stick.put(START, 16, &[2]);
-        let blocks = DATA - START + 66_000 * PER_CLUSTER + 1;
+        let blocks = DATA - START + 130_000 * PER_CLUSTER + 1;
         let blocks = blocks.max(DATA - START + 80_000);
         stick.put(START, 32, &(blocks as u32).to_le_bytes());
         stick.put(START, 36, &(TABLE_BLOCKS as u32).to_le_bytes());

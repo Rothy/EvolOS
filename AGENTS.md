@@ -10,7 +10,7 @@ Build and test commands, sign-off and pull request rules are in [CONTRIBUTING.md
 2. Read [docs/architecture.md](docs/architecture.md) for what exists and [docs/adr/](docs/adr/) for why. Follow the phases in the plan, except where a decision changes their order.
 3. Work incrementally and test-driven, with clear commit and PR boundaries.
 4. Add build, boot and negative tests for each milestone. Record test output and known limits.
-5. Run `python tools/check.py` yourself after every change. If the screen or keyboard input changes, also check a screenshot from QEMU. Ask for a test on a real PC only for what QEMU cannot show, and never report real hardware as tested without a report from a person.
+5. After every change, run the tests that it affects. Run all checks with `python tools/check.py` at milestones. [docs/testing.md](docs/testing.md#which-tests-to-run) says which tests those are and what a milestone is. Say what you did not run. If the screen or keyboard input changes, also check a screenshot from QEMU. Ask for a test on a real PC only for what QEMU cannot show, and never report real hardware as tested without a report from a person.
 6. Never weaken a test to get a green result. Prefer independent verification.
 7. Document architecture decisions in `docs/adr/`. Mark open questions as issues or ADRs instead of silently treating them as decided.
 8. Put new parts where [CONTRIBUTING.md](CONTRIBUTING.md#where-things-go) says, read the guide in that folder first, and follow its [rules for files](CONTRIBUTING.md#files). Search for an existing driver, ability, element or view, then combine or improve it. Build new only if nothing fits.

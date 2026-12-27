@@ -6,8 +6,10 @@
 //! own KEY RIGHTS           what `cable owners add` does
 //! data CONNECTION BYTES    bytes from the network
 //! cable BYTES              bytes from USB
-//! wifi ADDRESS             gives the device this address in any Wi-Fi it joins
+//! wifi ADDRESS...          gives the device these in any Wi-Fi it joins
 //! pin NUMBER               what the board does with a pin
+//! pack VERSION             a new firmware, whose publisher it trusts from now on
+//! firmware                 the version that runs
 //! ```
 
 use std::{
@@ -17,8 +19,8 @@ use std::{
 };
 
 use evolos_cable::{key, rights};
-use evolos_device::{Function, Kind, Owner, Request};
-use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, Place, SCREEN};
+use evolos_device::{Function, Kind, Owner, Publisher, Request};
+use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, Place, SCREEN, firmware_file, publisher};
 
 const LIGHT: u8 = 8;
 
@@ -39,18 +41,18 @@ fn main() {
     let mut device = FakeDevice::new(&[light, bus]);
     device.board.plug(LIGHT_SENSOR);
     device.board.plug(SCREEN);
-    let mut address: Option<IpAddr> = None;
+    let mut addresses: Vec<IpAddr> = Vec::new();
     let mut joined = device.node.network().0;
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
     for line in stdin().lock().lines().map_while(Result::ok) {
         device.node.work();
         device.node.run();
+        if device.start_if_wanted() {
+            places.clear();
+        }
         let (turn, access) = device.node.network();
-        if turn != joined
-            && access.is_some()
-            && let Some(address) = address
-        {
-            let addresses = [address].into_iter().collect();
+        if turn != joined && access.is_some() && !addresses.is_empty() {
+            let addresses = addresses.iter().copied().collect();
             device.node.network_connected(&addresses, -50);
             joined = turn;
         }
@@ -68,19 +70,17 @@ fn main() {
             ["data", connection, bytes] => {
                 let place = places.entry(connection.into()).or_default();
                 match device.arrived(place, &read_hex(bytes)) {
-                    Some(answer) => answer.iter().map(|byte| format!("{byte:02x}")).collect(),
+                    Some(answer) => write_hex(&answer),
                     None => {
                         places.remove(connection);
                         "close".into()
                     }
                 }
             }
-            ["cable", bytes] => {
-                let answer = device.arrived_by_cable(&read_hex(bytes));
-                answer.iter().map(|byte| format!("{byte:02x}")).collect()
-            }
-            ["wifi", place] => {
-                address = Some(place.parse().expect("an address"));
+            ["cable", bytes] => write_hex(&device.arrived_by_cable(&read_hex(bytes))),
+            ["wifi", ref places @ ..] => {
+                let places = places.iter().map(|place| place.parse());
+                addresses = places.collect::<Result<_, _>>().expect("addresses");
                 "done".into()
             }
             ["pin", number] => match device.board.pin(number.parse().expect("a pin")) {
@@ -88,10 +88,22 @@ fn main() {
                 Some(false) => "low".into(),
                 None => "free".into(),
             },
+            ["pack", version] => {
+                device.over_cable(Request::Trust(Publisher {
+                    key: publisher(1),
+                    name: "somebody".try_into().expect("a short name"),
+                }));
+                write_hex(&firmware_file(version, 1))
+            }
+            ["firmware"] => device.board.firmware().into(),
             _ => panic!("unknown line: {line}"),
         };
         println!("{answer}");
     }
+}
+
+fn write_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn read_hex(text: &str) -> Vec<u8> {

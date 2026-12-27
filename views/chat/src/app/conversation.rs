@@ -398,7 +398,7 @@ impl App {
         self.scroll.follows = true;
     }
 
-    pub(super) fn new_chat(&mut self) {
+    pub(crate) fn new_chat(&mut self) {
         self.sends_when_ready = false;
         self.messages.clear();
         self.open.clear();
@@ -413,6 +413,7 @@ impl App {
         }
         self.question = None;
         self.did = None;
+        self.steps = None;
         self.line.told = None;
         self.focus = None;
         self.scroll.follows = true;

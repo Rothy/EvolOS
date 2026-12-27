@@ -9,18 +9,32 @@ extern crate alloc;
 mod center;
 #[cfg(test)]
 mod center_tests;
+#[cfg(test)]
+mod changing_tests;
 mod device;
 mod devices;
+#[cfg(test)]
+mod leading_tests;
 mod lines;
 mod list_file;
+mod managers;
+#[cfg(test)]
+mod managers_tests;
 mod pairing;
 #[cfg(test)]
 mod pairing_tests;
 mod plugged;
 mod saved;
 mod stick;
+mod talk;
 #[cfg(test)]
 mod tests;
+mod unit;
+#[cfg(test)]
+mod unit_tests;
+mod updating;
+#[cfg(test)]
+mod updating_tests;
 
 pub use center::{Center, Effect};
 pub use devices::{Devices, Input, NotAdded, Output};

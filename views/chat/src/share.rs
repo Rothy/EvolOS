@@ -1,5 +1,6 @@
-//! Giving away the views that the model built, if the user wants that.
+//! Giving away the views and drivers that the model built, if the user wants that.
 
+mod driver;
 mod offer;
 mod page;
 #[cfg(test)]
@@ -10,6 +11,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
+use driver::DriverOffer;
 use evolos_elements::flow::Scroll;
 use evolos_protocol::{
     FetchProblem, MAX_SHARING, SharingEvent, SharingProblem, SharingRequest, SignIn, parts,
@@ -25,7 +27,7 @@ use crate::{
     made::is_in_parts,
 };
 
-/// How far a view is on its way to everybody.
+/// How far a view or a driver is on its way to everybody.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Share {
     /// The model built it, and the user was not asked yet.
@@ -48,12 +50,21 @@ pub(crate) struct Sharing {
     is_there: bool,
     sign_in: SignIn,
     offers: Vec<Offer>,
+    /// In the question instead of views.
+    driver: Option<DriverOffer>,
     page: Page,
     /// Where the user was before this page.
     before: Vec<(Page, Scroll)>,
     pub scroll: Scroll,
     /// Sent so far.
     count: u32,
+}
+
+impl Sharing {
+    /// The person said no, so nothing of it stays in the question.
+    pub(crate) fn forget_driver(&mut self) {
+        self.driver = None;
+    }
 }
 
 impl App {
@@ -85,10 +96,12 @@ impl App {
     }
 
     /// The code can come at any time, because the sign-in can end while EvolOS
-    /// shares without asking. It waits until the user is in the chat.
+    /// shares without asking. It waits while the user is in the setup or in a view
+    /// of the model.
     pub(crate) fn open_sign_in(&mut self) {
         let has_code = matches!(self.sharing.sign_in, SignIn::Code(_));
-        if has_code && self.is_sending() && self.question.is_none() && self.view == View::Chat {
+        let is_away = matches!(self.view, View::Setup | View::Made(_));
+        if has_code && self.is_sending() && self.question.is_none() && !is_away {
             self.sharing.scroll = Scroll::default();
             self.question = Some(Question::SignIn);
             self.focus = Some(Action::Cancel);
@@ -97,28 +110,31 @@ impl App {
 
     fn sending(&self) -> usize {
         let views = self.messages.iter().filter_map(|it| it.view.as_ref());
-        views
-            .filter(|view| matches!(view.share, Some(Share::Sent(_))))
-            .count()
+        let views = views.filter_map(|view| view.share.as_ref());
+        let drivers = self.kept.drivers().iter();
+        let all = views.chain(drivers.filter_map(|it| it.share.as_ref()));
+        all.filter(|share| matches!(share, Share::Sent(_))).count()
     }
 
-    fn is_sending(&self) -> bool {
+    pub(crate) fn is_sending(&self) -> bool {
         self.sending() > 0
+    }
+
+    fn all_shares(&mut self) -> impl Iterator<Item = &mut Share> {
+        let views = self.messages.iter_mut().filter_map(|it| it.view.as_mut());
+        let views = views.filter_map(|view| view.share.as_mut());
+        views.chain(self.kept.driver_shares())
     }
 
     fn sent(&mut self, id: u32, result: &Share) {
         let ways = [Share::Sent(id), Share::Stopped(id)];
-        let views = self.messages.iter_mut().filter_map(|it| it.view.as_mut());
-        for share in views.filter_map(|view| view.share.as_mut()) {
-            if ways.contains(share) {
-                *share = result.clone();
-            }
+        for share in self.all_shares().filter(|share| ways.contains(share)) {
+            *share = result.clone();
         }
     }
 
     fn end_sending(&mut self, result: impl Fn(u32) -> Share) {
-        let views = self.messages.iter_mut().filter_map(|it| it.view.as_mut());
-        for share in views.filter_map(|view| view.share.as_mut()) {
+        for share in self.all_shares() {
             if let Share::Sent(id) = *share {
                 *share = result(id);
             }
@@ -220,10 +236,14 @@ impl App {
     }
 
     fn ask_to_share(&mut self, offers: Vec<Offer>) {
-        if offers.is_empty() {
-            return;
+        if !offers.is_empty() {
+            self.ask_to_share_these(offers, None);
         }
+    }
+
+    fn ask_to_share_these(&mut self, offers: Vec<Offer>, driver: Option<DriverOffer>) {
         self.sharing.offers = offers;
+        self.sharing.driver = driver;
         self.sharing.page = Page::default();
         self.sharing.before.clear();
         self.sharing.scroll = Scroll::default();
@@ -236,6 +256,9 @@ impl App {
     }
 
     fn can_give_away(&self) -> bool {
+        if self.sharing.driver.is_some() {
+            return true;
+        }
         let mut offers = self.sharing.offers.iter();
         offers.any(|offer| !offer.sent().is_empty()) && !self.is_too_long()
     }
@@ -249,15 +272,22 @@ impl App {
         for offer in offers.iter().filter(|offer| !offer.sent().is_empty()) {
             self.give_away(offer);
         }
+        if let Some(driver) = self.sharing.driver.take() {
+            self.give_driver_away(&driver);
+        }
         self.sharing.scroll = Scroll::default();
         self.question = Some(Question::SignIn);
         self.focus = Some(Action::Cancel);
         self.close_sign_in();
     }
 
-    fn give_away(&mut self, offer: &Offer) {
+    fn next_contribution(&mut self) -> u32 {
         self.sharing.count = self.sharing.count.wrapping_add(1);
-        let id = self.sharing.count;
+        self.sharing.count
+    }
+
+    fn give_away(&mut self, offer: &Offer) {
+        let id = self.next_contribution();
         let text = offer.text();
         let mut rest = parts(&text).peekable();
         while let Some(part) = rest.next() {
@@ -321,7 +351,7 @@ impl App {
 }
 
 impl Share {
-    /// For the card of the view.
+    /// For the card of the view or of the device.
     pub fn note(&self) -> Option<String> {
         match self {
             Share::New | Share::Asked | Share::Stopped(_) => None,

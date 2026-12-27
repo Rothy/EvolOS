@@ -4,6 +4,8 @@
 
 extern crate alloc;
 
+mod lending;
+
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{
@@ -14,10 +16,12 @@ use evolos_cell::{
 use evolos_protocol::{
     BLOCK, BlockEvent, BlockRequest, DeviceListEvent, DeviceListRequest, FromManager, KeyFileEvent,
     Link, MANAGER, MANY_BLOCKS, ModelFileEvent, ModelFileRequest, ModelFilesEvent,
-    ModelFilesRequest, ROUND, Service, SettingsEvent, SettingsRequest, SourceEvent, SourceRequest,
-    TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
+    ModelFilesRequest, PIECE, ROUND, Service, SettingsEvent, SettingsRequest, SourceEvent,
+    SourceRequest, StoreRequest, TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
 };
-use evolos_storage::{Answer, Disks, Storage, fat::Disk, numbers::Numbers};
+use evolos_storage::{Answer, Disks, Job, Storage, fat::Disk, numbers::Numbers};
+
+use lending::Lending;
 
 evolos_cell::main!(main, heap: 32 << 20);
 
@@ -69,6 +73,7 @@ struct Served {
     views: Views,
     devices: Devices,
     model: Model,
+    installer: Option<Lending>,
 }
 
 /// Carries the parts of a model to the cell that runs it, which can only read.
@@ -85,6 +90,7 @@ fn main() {
     let mut blocks = Blocks::default();
     let mut storage = Storage::default();
     let mut report = TextJoin::default();
+    let mut version_window = None;
     loop {
         for _ in 0..ROUND {
             let Some((message, handle)) = manager.receive().expect("the manager is gone") else {
@@ -93,6 +99,15 @@ fn main() {
             match (message, handle) {
                 (FromManager::SavedFiles(files), _) => storage.files(files),
                 (FromManager::RunningModel(model), _) => storage.running_model(model),
+                (FromManager::Store(StoreRequest::Window), Some(memory)) => {
+                    version_window = Registers::map_to_read(&memory).ok();
+                }
+                (FromManager::Store(request), _) => {
+                    match version_window.and_then(|window| job(request, window)) {
+                        Some(job) => storage.store(job),
+                        None => drop(manager.send(&ToManager::Stored(false))),
+                    }
+                }
                 (FromManager::Hardware { text, last }, _) => {
                     if let Some(text) = report.add(&text, last) {
                         storage.report(text);
@@ -129,6 +144,9 @@ fn main() {
                     Service::DeviceList => {
                         served.devices = Some(Link::new(channel));
                         storage.devices_connected();
+                    }
+                    Service::StartDisk => {
+                        served.installer = Lending::new(channel, storage.start_disk()).ok();
                     }
                     Service::Blocks => blocks.add(Link::new(channel)),
                     _ => {}
@@ -175,6 +193,8 @@ fn main() {
                 log!("the model does not get its file: {error:?}");
             }
         }
+        let installer = &mut served.installer;
+        installer.take_if(|installer| installer.serve(&mut blocks).is_err());
         for found in storage.take_found() {
             let _ = manager.send(&found);
         }
@@ -183,6 +203,32 @@ fn main() {
             log!("{note}");
         }
         sleep(&manager, &served, &blocks, &storage);
+    }
+}
+
+fn job(request: StoreRequest, window: Registers) -> Option<Job> {
+    match request {
+        StoreRequest::Window => None,
+        StoreRequest::Part {
+            place,
+            start,
+            bytes,
+        } => {
+            let bytes = usize::try_from(bytes)
+                .ok()
+                .filter(|bytes| *bytes <= PIECE)?;
+            let words = (0..bytes).step_by(8);
+            let mut data: Vec<u8> = words
+                .flat_map(|place| window.read::<u64>(place).to_le_bytes())
+                .collect();
+            data.truncate(bytes);
+            Some(Job::Part {
+                place: place.into(),
+                start: usize::try_from(start).ok()?,
+                data,
+            })
+        }
+        StoreRequest::Choose { base, choice } => Some(Job::Choose { base, choice }),
     }
 }
 
@@ -274,6 +320,7 @@ fn sleep(
         views,
         devices,
         model,
+        installer,
     } = served;
     let mut handles = Vec::from([manager.handle()]);
     handles.extend(user.as_ref().map(Link::handle));
@@ -282,6 +329,7 @@ fn sleep(
     handles.extend(views.as_ref().map(Link::handle));
     handles.extend(devices.as_ref().map(Link::handle));
     handles.extend(model.as_ref().map(Link::handle));
+    handles.extend(installer.as_ref().map(Lending::handle));
     // Its requests wait in the channel until there is time for them.
     let listens = storage.takes_model_requests() && !is_behind(library);
     let library_handle = library.as_ref().filter(|_| listens).map(Link::handle);
@@ -300,6 +348,7 @@ fn sleep(
         || views.as_ref().is_some_and(Link::is_behind)
         || devices.as_ref().is_some_and(Link::is_behind)
         || model.as_ref().is_some_and(Link::is_behind)
+        || installer.as_ref().is_some_and(Lending::is_behind)
     {
         limit = Some(limit.map_or(RETRY, |limit| limit.min(RETRY)));
     }
@@ -336,7 +385,7 @@ fn hand_out(
             link.give(&ModelFileEvent::File { bytes }, memory, Rights::READ)
         }
         Answer::Part(data) => {
-            window.fill(&data);
+            fill(&window.place, &data);
             link.send(&ModelFileEvent::Part(data.len() as u32))
         }
         Answer::Failed(problem) => link.send(&ModelFileEvent::Failed(problem)),
@@ -349,15 +398,15 @@ impl Window {
         let place = Registers::map(&memory)?;
         Ok(Window { memory, place })
     }
+}
 
-    fn fill(&self, data: &[u8]) {
-        let (words, rest) = data.as_chunks();
-        for (index, word) in words.iter().enumerate() {
-            self.place.write(index * 8, u64::from_le_bytes(*word));
-        }
-        for (index, byte) in rest.iter().enumerate() {
-            self.place.write(words.len() * 8 + index, *byte);
-        }
+fn fill(place: &Registers, data: &[u8]) {
+    let (words, rest) = data.as_chunks();
+    for (index, word) in words.iter().enumerate() {
+        place.write(index * 8, u64::from_le_bytes(*word));
+    }
+    for (index, byte) in rest.iter().enumerate() {
+        place.write(words.len() * 8 + index, *byte);
     }
 }
 

@@ -1,0 +1,4 @@
+# The version of EvolOS that is being built. `number` only grows, and a stick
+# takes no version whose number is not higher than its own.
+number = 1
+version = "0.2.0"

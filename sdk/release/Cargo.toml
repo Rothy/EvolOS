@@ -1,0 +1,16 @@
+[package]
+name = "evolos-release"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Signed lists of files, and where a version of EvolOS lies on the stick"
+
+[features]
+# Checking who signed a list. The programs that start EvolOS do not need it.
+signatures = ["dep:evolos-secure"]
+
+[dependencies]
+evolos-saved = { path = "../saved" }
+evolos-secure = { path = "../secure", optional = true }
+sha2 = { version = "0.11.3", default-features = false }

@@ -360,6 +360,7 @@ impl App {
         }
         self.asked.clone_from(&text);
         self.tell(text);
+        self.show_conversation();
     }
 
     /// What the model should know about the next message.

@@ -143,6 +143,9 @@ impl App {
         }
         self.asked.clear();
         self.tell(wish);
+        if of.is_none() {
+            self.show_conversation();
+        }
         let since = self.now;
         if let Some(answer) = self.messages.last_mut() {
             let offers = offers.into_iter().flat_map(|offers| offers.views);
@@ -391,11 +394,7 @@ impl App {
         let waits = match self.view {
             View::Chat => true,
             View::Setup | View::Devices | View::Workshop => false,
-            View::Made(origin) => {
-                let current = self.open.last();
-                view.of == Some(origin)
-                    && current.is_none_or(|open| !open.is_change_open || open.change.is_blank())
-            }
+            View::Made(origin) => view.of == Some(origin),
         };
         if waits && self.editor.is_blank() && self.question.is_none() && self.shown.is_none() {
             self.open_view(self.messages.len() - 1);

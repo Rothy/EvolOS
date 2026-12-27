@@ -523,7 +523,7 @@ fn views(all: &mut Pictures) {
     all.app.act(Action::OpenChange);
     all.type_text("More room at the top");
     all.save("view-change", USUAL);
-    all.app.act(Action::Change);
+    all.app.act(Action::Send);
     all.write(begin);
     all.save("view-changing", USUAL);
     all.end(End::Stopped);
@@ -541,6 +541,44 @@ fn views(all: &mut Pictures) {
     all.save("view-ready-made", USUAL);
     all.app.act(Action::BackToChat);
     all.save("view-ready-made-card", USUAL);
+    all.forget();
+}
+
+/// The line to the model below the views.
+fn line(all: &mut Pictures) {
+    all.app.act(Action::Build);
+    all.enter("Everything on one page");
+    all.answer(VIEW);
+    for (name, action) in [
+        ("made", None),
+        ("setup", Some(Action::Open(Section::Hardware))),
+        ("devices", Some(Action::OpenDevices)),
+    ] {
+        if let Some(action) = action {
+            all.app.act(action);
+        }
+        for size in SIZES.into_iter().chain([TINY]) {
+            all.save(&format!("line-{name}-{}", size.0), size);
+        }
+        all.app.act(Action::Write);
+        all.type_text("What is this about");
+        all.save(&format!("line-{name}-typed"), USUAL);
+        all.app.act(Action::Send);
+        all.answer(ANSWER);
+        for size in SIZES.into_iter().chain([TINY]) {
+            all.save(&format!("line-{name}-open-{}", size.0), size);
+        }
+        all.app.act(Action::ToggleLine);
+    }
+    all.app.act(Action::OpenView(1));
+    all.app.act(Action::ToggleFull);
+    all.save("line-full", USUAL);
+    all.app.act(Action::ToggleFull);
+    all.app.act(Action::ToggleCells);
+    all.save("line-menus", USUAL);
+    all.app.act(Action::ToggleLine);
+    all.save("line-menus-open", USUAL);
+    all.app.act(Action::ToggleCells);
     all.forget();
 }
 
@@ -674,6 +712,7 @@ fn chat(all: &mut Pictures) {
     sharing(all);
     parts(all);
     menus(all);
+    line(all);
     let reason = "MODEL.GGU is not on the stick".into();
     all.app.model(ModelEvent::Unavailable(reason));
     all.save("no-model", USUAL);

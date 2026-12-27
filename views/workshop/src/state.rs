@@ -3,7 +3,7 @@
 use alloc::{string::String, vec::Vec};
 use core::mem;
 use evolos_elements::{
-    flow::{Scroll, Stop, next_stop},
+    flow::{Scroll, Stop, is_at_end, next_stop},
     layout::Page,
     paint::Rect,
     scene::hit_at,
@@ -291,7 +291,19 @@ impl Workshop {
         None
     }
 
-    fn move_focus(&mut self, forward: bool) {
+    /// Whether the Tab key would leave the view. A dialog keeps it.
+    pub fn is_at_end(&self, forward: bool) -> bool {
+        self.waiting.is_none() && is_at_end(&self.stops, self.focus, forward)
+    }
+
+    /// Something around the view has the focus now.
+    pub fn leave_focus(&mut self) {
+        if self.waiting.is_none() {
+            self.focus = None;
+        }
+    }
+
+    pub fn move_focus(&mut self, forward: bool) {
         if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
             self.focus = Some(stop.action);
             if stop.clip == self.scroll.area {

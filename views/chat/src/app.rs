@@ -30,6 +30,7 @@ use crate::{
     devices::Ordered,
     drivers::Drivers,
     kept::Views,
+    line::Line,
     made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
@@ -92,13 +93,14 @@ pub enum Action {
     /// The model builds the last view by itself instead of choosing one.
     BuildAnyway,
     BackToChat,
-    /// Opens the field for what should change, or closes it.
+    /// The next message says what should change in the open view, or no longer.
     OpenChange,
     /// The model corrects what went wrong in the open view.
     RepairView,
-    /// Sends what should change in the open view.
-    Change,
-    WriteChange,
+    /// Opens the conversation at the open view, or closes it.
+    ToggleLine,
+    /// Gives the open view the whole screen, or no longer.
+    ToggleFull,
     /// Sends the last wish for a view as an ordinary question.
     AnswerInstead,
     /// Opens a view of the menu.
@@ -155,13 +157,13 @@ pub enum Effect {
     Views(ViewsRequest),
     Devices(DevicesRequest),
     Workshop(WorkshopRequest),
-    /// The user agreed to try this driver with the USB device at this place.
     /// Starts a driver that the person keeps, in the cell with this number.
     Run {
         number: u8,
         place: Vec<u8>,
         program: String,
     },
+    /// The user agreed to try this driver with the USB device at this place.
     Try {
         place: Vec<u8>,
         program: String,
@@ -237,6 +239,7 @@ pub struct App {
     pub(crate) kept: Views,
     pub(crate) shelf: Shelf,
     pub(crate) sharing: Sharing,
+    pub(crate) line: Line,
     pub(crate) editor: Editor,
     /// The next message is a wish for a view.
     pub(crate) builds: bool,
@@ -264,8 +267,8 @@ pub struct App {
     /// What the last command did, and whether it is a warning.
     pub(crate) hint: Option<(String, bool)>,
     /// The user sent the text in the field before the model was ready.
-    sends_when_ready: bool,
-    /// `None` is the text field.
+    pub(crate) sends_when_ready: bool,
+    /// `None` is the text field of the chat, or the inside of another view.
     pub(crate) focus: Option<Action>,
     pub(crate) hover: Option<Action>,
     pub(crate) pressed: Option<Action>,
@@ -317,6 +320,7 @@ impl App {
             kept: Views::default(),
             shelf: Shelf::default(),
             sharing: Sharing::default(),
+            line: Line::default(),
             editor: Editor::new(MAX_LETTERS),
             builds: false,
             model: Model::Away,
@@ -548,7 +552,12 @@ impl App {
                 _ => View::Chat,
             };
         }
+        if self.line.changes && core::mem::take(&mut self.sends_when_ready) {
+            // Elsewhere, the text would become a question.
+            self.hint = None;
+        }
         self.view = view;
+        self.settle_line();
         if let Some(open) = self.open.last_mut() {
             match view {
                 View::Made(_) => open.screen.open(),

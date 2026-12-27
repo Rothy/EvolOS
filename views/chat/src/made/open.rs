@@ -5,11 +5,7 @@ use alloc::{
     string::{String, ToString},
 };
 use core::time::Duration;
-use evolos_elements::{
-    editor::Editor,
-    flow::{Stop, next_stop},
-    font::Fonts,
-};
+use evolos_elements::font::Fonts;
 use evolos_made::{Live, Made, Screen};
 use evolos_protocol::{Key, keys};
 use evolos_setup::keyboard;
@@ -17,11 +13,10 @@ use evolos_view_parts::{Checked, Parts};
 use evolos_views::check;
 
 use super::{draft::is_in_parts, origin::Origin};
-use crate::app::{Action, App, View};
+use crate::app::{App, View};
 
 /// How many views keep their values.
 pub(super) const MOST_OPEN: usize = 4;
-const MAX_LETTERS: usize = 2000;
 const SECOND: u64 = 1000;
 /// Between two pictures of something that moves.
 const PICTURE: Duration = Duration::from_millis(16);
@@ -49,9 +44,6 @@ pub(crate) struct Open {
     pub(crate) origin: Origin,
     is_in_parts: bool,
     pub screen: Screen,
-    /// What should change in it.
-    pub(super) change: Editor,
-    pub(super) is_change_open: bool,
 }
 
 impl Open {
@@ -96,44 +88,7 @@ impl App {
             origin,
             is_in_parts,
             screen,
-            change: Editor::line(MAX_LETTERS),
-            is_change_open: false,
         })
-    }
-
-    pub(crate) fn send_change(&mut self) {
-        let can_ask = self.can_ask();
-        if let Some(open) = self.open.last_mut()
-            && can_ask
-            && !open.change.is_blank()
-        {
-            let (text, of) = (open.change.text().trim().to_string(), open.origin);
-            open.change.clear();
-            self.close_change();
-            self.ask_view(text, Some(of), false);
-        }
-    }
-
-    pub(crate) fn toggle_change(&mut self) {
-        if self.close_change() {
-            return;
-        }
-        if let Some(open) = self.open.last_mut() {
-            open.is_change_open = true;
-            open.screen.leave();
-            self.focus = Some(Action::WriteChange);
-        }
-    }
-
-    /// Returns whether it was open. What is written there stays.
-    pub(crate) fn close_change(&mut self) -> bool {
-        let is_shown = matches!(self.view, View::Made(_));
-        let open = self.open.last_mut().filter(|_| is_shown);
-        let was_open = open.is_some_and(|open| core::mem::take(&mut open.is_change_open));
-        if was_open {
-            self.focus = None;
-        }
-        was_open
     }
 
     /// The model corrects what went wrong when the view was used.
@@ -143,13 +98,6 @@ impl App {
         {
             self.focus = None;
             self.ask_view(format!("Repair this: {problem}"), Some(of), false);
-        }
-    }
-
-    pub(crate) fn write_change(&mut self) {
-        self.focus = Some(Action::WriteChange);
-        if let Some(open) = self.open.last_mut() {
-            open.change.point(&mut self.fonts, self.pointer);
         }
     }
 
@@ -213,52 +161,21 @@ impl App {
         Some(act(&mut open.screen, &mut self.fonts))
     }
 
+    /// The keys while the focus is inside of the view.
     pub(crate) fn key_on_screen(&mut self, key: Key) {
-        let edit = keyboard::edit(self.setup.layout, key);
-        let is_page = matches!(key.usage, keys::PAGE_UP | keys::PAGE_DOWN);
-        if is_page && let Some(scroll) = self.scroll_of_menus() {
-            scroll.page(key.usage == keys::PAGE_DOWN);
-            return;
-        }
-        if key.usage == keys::TAB {
-            return self.move_focus_on_screen(!key.shift);
-        }
-        if (is_page || self.focus.is_none())
-            && self.on_screen(|screen, fonts| screen.key(fonts, key, edit)) == Some(true)
-        {
-            return;
-        }
-        let is_enter = matches!(key.usage, keys::ENTER | keys::KEYPAD_ENTER);
-        match self.focus {
-            _ if key.usage == keys::ESCAPE => self.escape(),
-            Some(Action::WriteChange) if is_enter => self.send_change(),
-            Some(Action::WriteChange) => {
-                self.hint = None;
-                if let (Some(edit), Some(open)) = (edit, self.open.last_mut()) {
-                    open.change.edit(&mut self.fonts, edit);
+        match key.usage {
+            keys::TAB => return self.move_focus_around(!key.shift),
+            keys::PAGE_UP | keys::PAGE_DOWN => {
+                if let Some(scroll) = self.scroll_of_menus() {
+                    return scroll.page(key.usage == keys::PAGE_DOWN);
                 }
             }
-            Some(action) if is_enter || key.usage == keys::SPACE => self.act(action),
             _ => {}
         }
-    }
-
-    /// The focus goes through the view, then through what is around it.
-    fn move_focus_on_screen(&mut self, forward: bool) {
-        let step = |screen: &mut Screen, _: &mut Fonts| screen.step(forward);
-        let ends = [self.stops.first(), self.stops.last()];
-        let is_at_end = ends[usize::from(forward)].map(|stop| stop.action) == self.focus;
-        if self.focus.is_none() || is_at_end {
-            self.focus = None;
-            if self.on_screen(step) == Some(true) {
-                return;
-            }
-            self.on_screen(|screen, _| screen.leave());
-        }
-        let next: Option<Stop<Action>> = next_stop(&self.stops, self.focus, forward);
-        if let Some(stop) = next {
-            self.focus = Some(stop.action);
-            self.show_in_menus(&stop);
+        let edit = keyboard::edit(self.setup.layout, key);
+        let is_used = self.on_screen(|screen, fonts| screen.key(fonts, key, edit));
+        if is_used != Some(true) && key.usage == keys::ESCAPE {
+            self.escape();
         }
     }
 }

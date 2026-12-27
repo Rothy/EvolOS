@@ -8,6 +8,7 @@ pub mod app;
 mod devices;
 mod drivers;
 mod kept;
+mod line;
 mod made;
 mod share;
 mod shelf;

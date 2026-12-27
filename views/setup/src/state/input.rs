@@ -6,7 +6,7 @@ use crate::{Action, Field, Section, keyboard};
 use evolos_actions::{Call, RemoteComputer};
 use evolos_elements::{
     editor::{Edit, Editor},
-    flow::{Stop, next_stop},
+    flow::{Stop, is_at_end, next_stop},
     font::Fonts,
 };
 use evolos_protocol::{Key, keys};
@@ -162,7 +162,19 @@ impl Setup {
         }
     }
 
-    fn move_focus(&mut self, forward: bool) {
+    /// Whether the Tab key would leave the view. A dialog keeps it.
+    pub fn is_at_end(&self, forward: bool) -> bool {
+        self.question.is_none() && is_at_end(&self.stops, self.focus, forward)
+    }
+
+    /// Something around the view has the focus now.
+    pub fn leave_focus(&mut self) {
+        if self.question.is_none() {
+            self.focus = None;
+        }
+    }
+
+    pub fn move_focus(&mut self, forward: bool) {
         if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
             self.focus = Some(stop.action);
             self.show(&stop);

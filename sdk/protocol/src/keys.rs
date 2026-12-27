@@ -11,6 +11,7 @@ pub const TAB: u8 = 0x2B;
 pub const SPACE: u8 = 0x2C;
 pub const CAPS_LOCK: u8 = 0x39;
 pub const F1: u8 = 0x3A;
+pub const F11: u8 = 0x44;
 pub const HOME: u8 = 0x4A;
 pub const PAGE_UP: u8 = 0x4B;
 pub const DELETE: u8 = 0x4C;

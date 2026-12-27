@@ -159,6 +159,7 @@ The network belongs to the device and never to the firmware, so it can be change
 - The tool asks for the password. It is not shown, and no answer of the device contains it.
 - **On the device, the password is not encrypted.** Whoever holds the board can read it. For trying things out, a guest network is a good choice. `wifi leave` overwrites it.
 - The device has two addresses: one with IPv4 from the router, and one with IPv6 that never changes, but is valid only inside the own network. It has no IPv6 address for the internet.
+- **Some small boards cannot sign in with full transmit power.** If the sign-in expires (reason 2), the device tries again with less, down to 8.5 dBm. What works stays until the next start.
 - Only 2.4 GHz, and networks with WPA2 or without a password. No networks that allow only WPA3.
 - Never write the name or password of a real network into a file of this repository.
 

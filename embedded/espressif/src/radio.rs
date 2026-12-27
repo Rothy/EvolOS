@@ -23,12 +23,19 @@ const DISCONNECT: Duration = Duration::from_secs(3);
 const PAUSE: Duration = Duration::from_secs(3);
 const LOOK: Duration = Duration::from_millis(200);
 const MEASURE: Duration = Duration::from_secs(2);
+/// The strongest transmit power that is allowed, in steps of 0.25 dBm: 20, 15
+/// and 8.5 dBm. Some boards cannot sign in with full power, see `SOURCES.md`.
+const POWERS: [i8; 3] = [80, 60, 34];
+/// The access point did not answer in time, before any password was checked.
+const SIGN_IN_EXPIRED: NetworkProblem = NetworkProblem::Reason(2);
 
 pub async fn run(mut radio: WifiController<'_>, stack: Stack<'_>, node: &RefCell<Node<Chip>>) -> ! {
+    // What worked stays until the next start.
+    let mut power = 0;
     loop {
         let (turn, access) = node.borrow().network();
         if let Some(access) = access {
-            let stay = stay(&mut radio, stack, node, &access);
+            let stay = stay(&mut radio, stack, node, &access, &mut power);
             // Another wish ends whatever is going on.
             if let Either::First(problem) = select(stay, changed(node, turn)).await {
                 node.borrow_mut().network_failed(problem);
@@ -75,6 +82,7 @@ async fn stay(
     stack: Stack<'_>,
     node: &RefCell<Node<Chip>>,
     access: &Access,
+    power: &mut usize,
 ) -> NetworkProblem {
     let Ok(config) = config(access) else {
         return NetworkProblem::Other;
@@ -82,10 +90,23 @@ async fn stay(
     if radio.set_config(&config).is_err() {
         return NetworkProblem::Other;
     }
-    match with_timeout(CONNECT, radio.connect_async()).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(error)) => return problem(&error),
-        Err(_) => return NetworkProblem::Silent,
+    loop {
+        if radio.set_max_tx_power(POWERS[*power]).is_err() {
+            return NetworkProblem::Other;
+        }
+        let problem = match with_timeout(CONNECT, radio.connect_async()).await {
+            Ok(Ok(_)) => break,
+            Ok(Err(error)) => problem(&error),
+            Err(_) => return NetworkProblem::Silent,
+        };
+        if problem != SIGN_IN_EXPIRED {
+            return problem;
+        }
+        *power = (*power + 1) % POWERS.len();
+        if *power == 0 {
+            return problem;
+        }
+        let _ = with_timeout(DISCONNECT, radio.disconnect_async()).await;
     }
     let mut last_address = Instant::now();
     while radio.is_connected() {
@@ -134,7 +155,7 @@ fn problem(error: &ConnectionError) -> NetworkProblem {
         FourWayHandshakeTimeout | HandshakeTimeout | AuthenticationFailed | MicFailure => {
             NetworkProblem::Password
         }
-        AuthenticationExpired => NetworkProblem::Reason(2),
+        AuthenticationExpired => SIGN_IN_EXPIRED,
         AuthenticationLeave => NetworkProblem::Reason(3),
         DisassociatedDueToInactivity => NetworkProblem::Reason(4),
         AssociationTooMany => NetworkProblem::Reason(5),

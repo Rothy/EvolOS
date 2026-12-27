@@ -10,7 +10,7 @@ ADR 0033 says which steps lead from a device to its driver, and which cell may d
 
 ## Decision
 
-**The USB cell lends one device.** Only a device that nothing in EvolOS uses can be lent, and only one at a time. The port is reset before each try, so a driver never starts with what the last one left behind. The driver sees the endpoints of its device and has no way to name another one.
+**The USB cell lends one device.** Only a device that nothing in EvolOS uses can be lent, and each one to a single driver. The port is reset before each try, so a driver never starts with what the last one left behind. The driver sees the endpoints of its device and has no way to name another one.
 
 **The locks are in the USB cell and not in the interpreter,** which ADR 0033 had planned. The interpreter runs the program of a model, so what it checks counts less than what the owner of the hardware checks. Standard requests can only read, and the interface for new firmware is closed. Nobody can judge the requests that a manufacturer made up. The page says so before the person agrees.
 
@@ -24,7 +24,7 @@ ADR 0033 says which steps lead from a device to its driver, and which cell may d
 
 **The person who reads the description is the second source.** The rules for drivers want a check against one. EvolOS has no second document by itself, so the page asks the person to compare the numbers.
 
-**The driver runs until the person ends it, unplugs the device or switches off.** Closing the page during a try ends it as well, because then nobody watches.
+**During a try, somebody watches.** Closing the page ends the driver. When the person says that it works, [EvolOS keeps it](0037-drivers-that-stay.md).
 
 ## Alternatives
 
@@ -35,6 +35,5 @@ ADR 0033 says which steps lead from a device to its driver, and which cell may d
 ## Consequences
 
 - The search covers the drivers that came with this EvolOS. A catalog of drivers by others comes with sharing and signed lists.
-- A driver is lost when the PC is switched off. Keeping it also needs the signed lists.
 - Devices that need another setting of an interface, or endpoints for sound and video, do not work yet.
 - The test uses the card reader of QEMU and answers that we wrote. How well a real model builds a driver, and for which devices, only use can show.

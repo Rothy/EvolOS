@@ -111,9 +111,8 @@ ENDLESS = ["Again", " and again,", " and on,"]
 
 # In the order of the panel. The manager does not show itself.
 CELLS = [name for name in ALL_CELLS if name != "manager"]
-# These have no program of their own.
-SHARED = ["web", "view 1", "view 2", "view 3", "view 4", "trial"]
-CELLS[CELLS.index("workshop") + 1 : 0] = SHARED
+# These have no program of their own. The cells of views are only there while one is open.
+CELLS[CELLS.index("workshop") + 1 : 0] = ["web", "trial"]
 # The driver of each network card that QEMU can emulate.
 DRIVERS = {"virtio-net-pci": "virtnet", "e1000e": "e1000e"}
 

@@ -12,6 +12,7 @@ use super::{
     *,
 };
 
+mod managers;
 mod neighbors;
 mod rules;
 
@@ -706,6 +707,12 @@ fn requests() -> Vec<(Request, Result<Option<Right>, ()>)> {
         (Request::Status(light()), Ok(Some(Right::Observe))),
         (Request::Rules, Ok(Some(Right::Observe))),
         (Request::Events(0), Ok(Some(Right::Observe))),
+        (Request::Managers, Ok(Some(Right::Observe))),
+        (
+            Request::SetManagers(evolos_device::Managers::default()),
+            Err(()),
+        ),
+        (Request::Lead(1), Err(())),
         (Request::Permits, Ok(Some(Right::Develop))),
         (Request::Permit(permitted()), Ok(Some(Right::Develop))),
         (Request::Forbid(permitted()), Ok(Some(Right::Develop))),

@@ -52,6 +52,7 @@ fn add(view: &mut Devices, key: PublicKey, rights: Rights, functions: &[Function
         chip: "Fake".into(),
         firmware: "1".into(),
         functions: functions.len() as u8,
+        standing: evolos_protocol::Standing::Unknown,
     }));
     for (index, function) in functions.iter().enumerate() {
         view.event(DevicesEvent::Function {
@@ -767,6 +768,7 @@ fn many(count: u16) -> Devices {
             chip: "Fake".into(),
             firmware: if index < 7 { "0.1.0" } else { "0.2.0" }.into(),
             functions: 0,
+            standing: evolos_protocol::Standing::Unknown,
         }));
     }
     view
@@ -1104,6 +1106,7 @@ fn a_passive_manager_only_shows() {
         contact: Contact::None,
         has_all: true,
         cannot_save: false,
+        known: None,
     };
     view.event(DevicesEvent::Unit(Some(UnitInfo {
         name: "Home".into(),

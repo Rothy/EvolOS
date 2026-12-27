@@ -258,6 +258,9 @@ impl Devices {
         if self.question == Some(Question::Meeting) && self.is_joining() {
             self.effects.push(DevicesRequest::StopJoining);
         }
+        if self.question == Some(Question::Unit) {
+            self.overruled.clear();
+        }
         self.joining = None;
         self.draft = Draft::default();
         self.question = None;

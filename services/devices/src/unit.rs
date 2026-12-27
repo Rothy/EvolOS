@@ -104,6 +104,23 @@ impl Unit {
             })
     }
 
+    /// Of two lists, the one with the higher rank counts. If two managers took
+    /// over with the same number, the key decides, and it does so everywhere.
+    pub fn rank(&self) -> (u32, [u8; 32]) {
+        (self.version.number, self.active.0)
+    }
+
+    /// This one is the active manager from now on. `stamp` is by chance, because
+    /// another manager can take over with the same number.
+    pub fn lead(&mut self, active: PublicKey, number: u32, stamp: u32) {
+        self.active = active;
+        self.version = Version {
+            number,
+            counter: 0,
+            stamp,
+        };
+    }
+
     pub fn knows(&self, key: PublicKey) -> bool {
         self.managers.iter().any(|one| one.key == key)
     }

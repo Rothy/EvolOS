@@ -1,10 +1,10 @@
 //! The list of all paired devices, and who gets which message.
 
-use alloc::{boxed::Box, string::String, vec::Vec};
+use alloc::{boxed::Box, rc::Rc, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 #[cfg(test)]
 use evolos_device::Function;
-use evolos_device::{Functions, PublicKey, Reply, Request};
+use evolos_device::{Functions, MAX_STEP, PublicKey, Reply, Request};
 use evolos_protocol::{
     Contact, DeviceProblem, DevicesEvent, DevicesRequest, MAX_DEVICES, MAX_FOLDERS, ManagerInfo,
     Tag, UnitInfo,
@@ -14,7 +14,10 @@ use evolos_protocol::{Harm, Said};
 use evolos_secure::Identity;
 
 use crate::{
-    device::{Device, Outcome, Wish, is_name},
+    device::{
+        Device, Outcome, Wish, is_name,
+        leading::{Lead, short_name},
+    },
     saved::{SavedList, Unreadable},
     unit::{Unit, Version},
 };
@@ -76,6 +79,8 @@ pub struct Seen {
     pub contact: Contact,
     pub has: Option<Version>,
     pub cannot_save: bool,
+    /// How many devices accept it, as the active manager says.
+    pub known: Option<u16>,
 }
 
 #[derive(Default)]
@@ -94,7 +99,16 @@ pub struct Devices {
     seen: Vec<Seen>,
     /// Its page is open.
     watched: Option<PublicKey>,
+    /// Another manager is about to take over, so nothing new begins here.
+    is_paused: bool,
+    /// What the devices were told to know about the unit.
+    lead: Option<Rc<Lead>>,
+    /// A device obeys another manager.
+    is_challenged: bool,
 }
+
+/// Another manager took over in the meantime. These devices are only here.
+pub struct Overruled(pub Vec<String>);
 
 impl Devices {
     /// Takes the list from the stick in place of this one. It stays as it is if
@@ -133,13 +147,16 @@ impl Devices {
         from: PublicKey,
         unit_id: [u8; 16],
         now: Duration,
-    ) -> Result<Vec<Output>, Unreadable> {
+    ) -> Result<(Vec<Output>, Option<Overruled>), Unreadable> {
         let (saved, unit) = SavedList::read(data)?;
         let unit = unit.ok_or(Unreadable)?;
-        let oldest = self.unit.as_ref().map_or(0, |unit| unit.version.number);
+        let was_active = self.own_unit().is_some();
         let is_right = unit.id == unit_id
             && unit.active == from
-            && unit.version.number >= oldest
+            && self
+                .unit
+                .as_ref()
+                .is_none_or(|own| unit.rank() >= own.rank())
             && self.me().is_some_and(|me| me != from && unit.knows(me));
         if !is_right {
             return Err(Unreadable);
@@ -152,11 +169,91 @@ impl Devices {
         };
         let old = core::mem::replace(self, new);
         let is_gone = |key: &PublicKey| self.keys().all(|one| one != *key);
-        let gone: Vec<PublicKey> = old.keys().filter(is_gone).collect();
+        let (gone, names): (Vec<PublicKey>, Vec<String>) = old
+            .names()
+            .into_iter()
+            .filter(|(key, _)| is_gone(key))
+            .unzip();
+        let overruled = was_active.then_some(Overruled(names));
         let gone = gone.into_iter().map(DevicesEvent::Removed);
         let mut outputs: Vec<Output> = gone.map(Output::Chat).collect();
         outputs.extend(self.handle(Input::ChatConnected, now));
-        Ok(outputs)
+        Ok((outputs, overruled))
+    }
+
+    /// Before another manager takes over, nothing new begins, but what a person
+    /// asked for already is finished.
+    pub fn pause(&mut self, is_paused: bool) {
+        self.is_paused = is_paused;
+    }
+
+    /// The list belongs to another manager, or will in a moment.
+    pub fn is_fixed(&self) -> bool {
+        self.is_paused || self.is_passive()
+    }
+
+    /// Somebody waits for a device.
+    pub fn has_orders(&self) -> bool {
+        self.all.iter().any(Device::has_orders)
+    }
+
+    /// Whether this EvolOS may talk to the devices now. They belong to the
+    /// active manager only.
+    pub fn may_visit(&self) -> bool {
+        !self.is_passive() && (!self.is_paused || self.has_orders())
+    }
+
+    /// Changes who is active. Everything else in the list stays.
+    pub fn lead(&mut self, active: PublicKey, number: u32, stamp: u32) {
+        self.is_paused = false;
+        if let Some(unit) = &mut self.unit {
+            unit.lead(active, number, stamp);
+        }
+        // What was known about the others came from the old manager.
+        self.seen.clear();
+        self.shared = None;
+        self.is_challenged = false;
+    }
+
+    /// Whether a device obeys another manager since the last question.
+    pub fn take_challenge(&mut self) -> bool {
+        core::mem::take(&mut self.is_challenged)
+    }
+
+    /// What a device has to know about the unit, or about this EvolOS alone.
+    /// `None` without a key and on a passive manager.
+    pub fn lead_for_new(&self) -> Option<Lead> {
+        let me = self.me()?;
+        let Some(unit) = &self.unit else {
+            return Some(Lead::alone(me));
+        };
+        let managers = unit.managers.iter();
+        let managers = managers.map(|one| (one.key, short_name(&one.name)));
+        (unit.active == me).then(|| Lead {
+            me,
+            number: unit.version.number,
+            managers: managers.collect(),
+        })
+    }
+
+    /// Tells the devices about a change of the unit.
+    fn tell_lead(&mut self) {
+        // Also after a unit, because its other managers have to lose their rights.
+        let lead = self.lead_for_new();
+        if self.lead.as_deref() != lead.as_ref() {
+            self.lead = lead.map(Rc::new);
+            for device in &mut self.all {
+                device.lead(self.lead.clone());
+            }
+        }
+    }
+
+    /// How many devices accept this manager. `None` if none has said it yet.
+    pub fn known(&self, key: PublicKey) -> Option<u16> {
+        let owners = self.all.iter().filter_map(|device| device.owners.as_ref());
+        let mut owners = owners.peekable();
+        owners.peek()?;
+        Some(owners.filter(|all| all.contains(&key)).count() as u16)
     }
 
     /// The copy goes, but the key of this EvolOS stays.
@@ -201,6 +298,7 @@ impl Devices {
                 contact: Contact::None,
                 has: None,
                 cannot_save: false,
+                known: None,
             });
             self.seen.len() - 1
         });
@@ -312,7 +410,13 @@ impl Devices {
                 let is_me = Some(one.key) == me;
                 let is_active = one.key == unit.active;
                 let has = seen.and_then(|seen| seen.has);
+                let known = if self.is_passive() {
+                    seen.and_then(|seen| seen.known)
+                } else {
+                    self.known(one.key)
+                };
                 ManagerInfo {
+                    known,
                     key: one.key,
                     name: one.name.clone(),
                     is_active,
@@ -361,7 +465,8 @@ impl Devices {
         if !self.is_free(name, key) {
             return Err(NotAdded::Name);
         }
-        let device = Device::new(key, name.into(), addresses);
+        let mut device = Device::new(key, name.into(), addresses);
+        device.lead(self.lead.clone());
         let events = device.show();
         self.all.push(device);
         Ok(events.into_iter().map(Output::Chat).collect())
@@ -380,8 +485,11 @@ impl Devices {
         if !self.is_free(name, key) {
             return Err(NotAdded::Name);
         }
+        let lead = self.lead.clone();
         Ok(self.with(key, |device| {
             device.name = name.into();
+            // The cable can have changed whom it obeys.
+            device.lead(lead);
             addresses
                 .iter()
                 .rev()
@@ -402,6 +510,7 @@ impl Devices {
     }
 
     pub fn handle(&mut self, input: Input, now: Duration) -> Vec<Output> {
+        self.tell_lead();
         match input {
             Input::ChatConnected => {
                 self.watch(None, now);
@@ -434,7 +543,7 @@ impl Devices {
     }
 
     fn request(&mut self, request: DevicesRequest, now: Duration) -> Vec<Output> {
-        if self.is_passive() {
+        if self.is_fixed() {
             return match request {
                 DevicesRequest::Read { id, .. }
                 | DevicesRequest::Switch { id, .. }
@@ -459,7 +568,9 @@ impl Devices {
             | DevicesRequest::SameDigits
             | DevicesRequest::StopJoining
             | DevicesRequest::RemoveManager(_)
-            | DevicesRequest::LeaveUnit => Vec::new(),
+            | DevicesRequest::LeaveUnit
+            | DevicesRequest::ChangeActive(_)
+            | DevicesRequest::TakeOver => Vec::new(),
             DevicesRequest::RenameUnit(name) => {
                 if let Some(unit) = &mut self.unit {
                     unit.rename(&name);
@@ -571,6 +682,13 @@ impl Devices {
             return Vec::new();
         };
         let outcome = step(device);
+        self.is_challenged |= outcome.is_challenged;
+        if let (Some(number), Some(unit)) = (outcome.number, &mut self.unit)
+            && !self.is_paused
+            && number.saturating_sub(unit.version.number) <= MAX_STEP
+        {
+            unit.version.number = unit.version.number.max(number);
+        }
         // The new state comes first, so an answer never contradicts the list.
         let mut events = if outcome.is_changed {
             device.show()

@@ -145,9 +145,9 @@ pub fn checksum(data: &[u8]) -> u32 {
 mod tests {
     use super::*;
     use crate::{
-        By, Event, Function, Functions, Kind, MAX_EVENTS, MAX_FUNCTIONS, MAX_NAME, MAX_PARTS,
-        MAX_RULES, MAX_TARGETS, MAX_VALUES, Name, PICTURE_PART, Part, Picture, PublicKey, Pull,
-        Rule, TIMES, Target, Value, When,
+        By, Event, Function, Functions, Kind, MAX_EVENTS, MAX_FUNCTIONS, MAX_NAME, MAX_OWNERS,
+        MAX_PARTS, MAX_RULES, MAX_TARGETS, MAX_VALUES, Managers, Name, Owner, PICTURE_PART, Part,
+        Picture, PublicKey, Pull, Rights, Rule, TIMES, Target, Value, When,
     };
 
     fn push_all<T: DeserializeOwned>(receiver: &mut Receiver, data: &[u8]) -> Vec<Frame<T>> {
@@ -251,7 +251,18 @@ mod tests {
             by: By::Neighbor,
             reported: Some(true),
         };
+        let owner = Owner {
+            key: PublicKey([0xFF; 32]),
+            name: rule.output.clone(),
+            rights: Rights::ALL,
+        };
         for reply in [
+            Reply::Managers(Managers {
+                number: u32::MAX,
+                counter: u32::MAX,
+                all: core::iter::repeat_n(owner, MAX_OWNERS).collect(),
+                leader: Some(PublicKey([0xFF; 32])),
+            }),
             Reply::Found(core::iter::repeat_n(part, MAX_PARTS).collect()),
             Reply::Measured(core::iter::repeat_n(value, MAX_VALUES).collect()),
             Reply::Rules(core::iter::repeat_n(rule, MAX_RULES).collect()),

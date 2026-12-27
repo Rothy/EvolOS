@@ -6,20 +6,23 @@
 
 mod copies;
 mod joining;
+mod leading;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 use evolos_device::PublicKey;
 use evolos_protocol::{
     Announcement, ConnectionEvent, Contact, DevicesEvent, DevicesRequest, FIRST_ACCEPTED,
-    JoinProblem, Joining, UnitConnectionEvent, UnitConnectionRequest, unit_name,
+    JoinProblem, Joining, MAX_LOST, UnitConnectionEvent, UnitConnectionRequest, unit_name,
 };
 use evolos_secure::{Call, FIRST, Identity, Meeting, Met, Random, SECOND, Step, accept};
 
 use crate::{
-    devices::{Devices, Output},
+    devices::{Devices, Output, Overruled},
     talk::{Arrived, Arriving, Leaving, Secured, Talk, frame, take_frame},
+    unit::Version,
 };
+use leading::{Callee, Handover};
 
 /// Until the other side has answered.
 const GREETING: Duration = Duration::from_secs(8);
@@ -60,10 +63,8 @@ struct Line {
 enum State {
     /// Somebody called and has said nothing yet.
     Called,
-    /// This side calls, to join or to visit the active manager.
-    Opening {
-        joins: bool,
-    },
+    /// This side calls. Without a manager to visit, it wants to join.
+    Opening(Option<Callee>),
     Meeting {
         meeting: Box<Meeting>,
         /// The other side has said something.
@@ -76,7 +77,7 @@ enum State {
         here: bool,
         there: bool,
     },
-    Calling(Box<Call>, PublicKey),
+    Calling(Box<Call>, Callee),
     Open(Box<Open>),
     /// Over. Only its line has to go.
     Done,
@@ -114,6 +115,10 @@ pub struct Managers {
     /// The name for the one that is being compared.
     newcomer: String,
     wanted: Option<Wanted>,
+    handover: Option<Handover>,
+    /// A person here wants this EvolOS to become the active manager. Until then,
+    /// the active one has to answer.
+    asked: Option<Duration>,
     /// Since when the network searches.
     searching: bool,
     /// A person wants to see what is found.
@@ -123,6 +128,8 @@ pub struct Managers {
     due: Duration,
     /// Since the list here was the newest one.
     failures: u32,
+    /// How often the active manager looked for another one that took over.
+    looks_done: u32,
     told: Option<DevicesEvent>,
     /// The stick here does not take the list.
     pub cannot_save: bool,
@@ -140,11 +147,14 @@ impl Managers {
             permission: None,
             newcomer: String::new(),
             wanted: None,
+            handover: None,
+            asked: None,
             searching: false,
             is_asked: false,
             found: Vec::new(),
             due: Duration::ZERO,
             failures: 0,
+            looks_done: 0,
             told: None,
             cannot_save: false,
             acts: Vec::new(),
@@ -166,6 +176,7 @@ impl Managers {
         }
         self.searched();
         self.due = now;
+        self.looks_done = 0;
         self.acts()
     }
 
@@ -227,6 +238,8 @@ impl Managers {
                 self.say_goodbye(now);
                 self.acts.push(Act::List(devices.leave(now)));
             }
+            DevicesRequest::ChangeActive(key) => self.change_active(key, devices, now),
+            DevicesRequest::TakeOver => self.take_over(devices, now),
             _ => {}
         }
         self.acts()
@@ -239,10 +252,10 @@ impl Managers {
         }
     }
 
-    fn open(&mut self, to: SocketAddr, joins: bool, now: Duration) {
+    fn open(&mut self, to: SocketAddr, callee: Option<Callee>, now: Duration) {
         self.next = (self.next + 1) % FIRST_ACCEPTED;
         let id = self.next;
-        self.add(id, State::Opening { joins }, now);
+        self.add(id, State::Opening(callee), now);
         self.network(UnitConnectionRequest::Open { id, to });
     }
 
@@ -342,23 +355,6 @@ impl Managers {
         }
     }
 
-    /// A passive manager calls the active one, wherever it was found.
-    fn visit(&mut self, devices: &Devices, now: Duration) {
-        if !devices.is_passive() || self.lines.iter().any(|line| line.id < FIRST_ACCEPTED) {
-            return;
-        }
-        let places = devices.unit().map(|unit| self.places(unit.id));
-        let places = places.unwrap_or_default();
-        self.failures += 1;
-        self.due = now + self.pause();
-        // Each failure leads to the next one.
-        let count = places.len().max(1);
-        let at = (count - self.failures as usize % count) % count;
-        if let Some(to) = places.get(at) {
-            self.open(*to, false, now);
-        }
-    }
-
     fn pause(&self) -> Duration {
         let pause = FIRST_PAUSE * (1 << self.failures.min(5));
         pause.min(LAST_PAUSE)
@@ -376,26 +372,21 @@ impl Managers {
         let Some(line) = self.lines.iter_mut().find(|line| line.id == id) else {
             return;
         };
-        let State::Opening { joins } = line.state else {
+        let State::Opening(callee) = line.state else {
             return;
         };
-        let started = if joins {
-            let meeting = Meeting::call(me, self.random);
-            meeting.map(|(meeting, first)| {
+        let started = match callee {
+            None => Meeting::call(me, self.random).map(|(meeting, first)| {
                 line.state = State::Meeting {
                     meeting: meeting.into(),
                     is_answered: false,
                 };
                 [&[TO_MEET], &first[..]].concat()
-            })
-        } else {
-            let Some(active) = devices.unit().map(|unit| unit.active) else {
-                return;
-            };
-            Call::new(me, &active.0, self.random).map(|(call, first)| {
-                line.state = State::Calling(call.into(), active);
+            }),
+            Some(callee) => Call::new(me, &callee.key.0, self.random).map(|(call, first)| {
+                line.state = State::Calling(call.into(), callee);
                 [&[TO_VISIT], &first[..]].concat()
-            })
+            }),
         };
         match started {
             Ok(first) => self.send(id, [frame(&first)]),
@@ -425,12 +416,12 @@ impl Managers {
                 here,
                 there,
             } => self.compared(id, (secured, here, there), &message, devices, now),
-            State::Calling(call, active) => {
-                self.answered(id, *call, active, &message, devices, now)
+            State::Calling(call, callee) => {
+                self.answered(id, *call, callee.key, &message, devices, now)
             }
             State::Open(open) => self.talk(id, open, &message, devices, now),
             // It talks although it is not its turn.
-            State::Opening { .. } | State::Done => false,
+            State::Opening(_) | State::Done => false,
         };
         if !is_fine && let Some(at) = self.lines.iter().position(|line| line.id == id) {
             self.break_off(at, devices, now);
@@ -531,7 +522,7 @@ impl Managers {
             this.failed(problem);
         };
         match line.state {
-            State::Opening { joins: true } => self.try_next(now),
+            State::Opening(None) => self.try_next(now),
             State::Meeting { is_answered, .. } => {
                 let is_refused = !is_called && !is_answered && why == JoinProblem::Stopped;
                 let problem = if is_refused {
@@ -547,8 +538,8 @@ impl Managers {
                 devices.seen(open.secured.other).contact = Contact::Lost(now);
                 self.due = now + self.pause();
             }
-            State::Calling(_, active) if why == JoinProblem::Stopped => {
-                devices.seen(active).contact = Contact::Refused;
+            State::Calling(_, one) if one.is_expected && why == JoinProblem::Stopped => {
+                devices.seen(one.key).contact = Contact::Refused;
             }
             _ => {}
         }
@@ -573,12 +564,16 @@ impl Managers {
                 self.ended(at, why, devices, now);
             }
         }
+        self.hand_over(devices, now);
+        if devices.take_challenge() {
+            self.looks_done = 0;
+            self.due = now;
+        }
         if self.has_network {
             self.announce(devices);
             self.share(devices);
             self.pulse(devices, now);
-            let has_line = self.lines.iter().any(|line| line.id < FIRST_ACCEPTED);
-            if devices.is_passive() && !has_line && !self.searching && now >= self.due {
+            if self.looks(devices) && now >= self.due {
                 self.found.clear();
                 self.find();
             }
@@ -618,11 +613,12 @@ impl Managers {
             }
             _ => line.ends(),
         });
-        let has_line = self.lines.iter().any(|line| line.id < FIRST_ACCEPTED);
-        let looks = self.has_network && devices.is_passive() && !has_line && !self.searching;
+        let looks = self.looks(devices);
         let permission = self.permission.as_ref().map(|one| one.until);
         let all = lines
             .chain(permission)
+            .chain(self.asked)
+            .chain(self.handover.as_ref().map(Handover::until))
             .chain(looks.then_some(self.due.max(now)));
         all.min()
     }

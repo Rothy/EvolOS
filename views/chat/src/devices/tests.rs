@@ -27,6 +27,7 @@ fn add(app: &mut App, key: PublicKey, name: &str, functions: &[(&str, Harm)]) {
         chip: "Fake".into(),
         firmware: "1".into(),
         functions: functions.len() as u8,
+        standing: evolos_protocol::Standing::Unknown,
     }));
     for (index, (name, harm)) in functions.iter().enumerate() {
         app.device(DevicesEvent::Function {
@@ -316,5 +317,15 @@ fn a_sentence_looks_for_units_to_join() {
         enter(&mut app, text);
         assert_eq!(app.view, View::Devices, "{text}");
         assert_eq!(app.devices.take_effects(), [DevicesRequest::FindUnits]);
+    }
+}
+
+#[test]
+fn a_sentence_asks_to_take_over() {
+    for text in ["Take over the devices", "take over the unit."] {
+        let mut app = started();
+        enter(&mut app, text);
+        assert_eq!(app.view, View::Devices, "{text}");
+        assert_eq!(app.devices.take_effects(), [], "only a person can agree");
     }
 }

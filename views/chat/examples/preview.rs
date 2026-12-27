@@ -943,6 +943,7 @@ fn own_devices(all: &mut Pictures) {
         chip: "ESP32-C3".into(),
         firmware: "0.2.0".into(),
         functions: 1,
+        standing: evolos_protocol::Standing::Unknown,
     }));
     all.app.device(DevicesEvent::Function {
         device,

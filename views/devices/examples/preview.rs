@@ -18,9 +18,9 @@ use evolos_elements::{
 };
 use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, SCREEN};
 use evolos_protocol::{
-    Contact, DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest,
-    FunctionInfo, Harm, JoinProblem, Joining, ManagerInfo, Offers, PartInfo, Plugged, PluggedState,
-    Said, UnitInfo, read_tags,
+    ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem,
+    DevicesEvent, DevicesRequest, FunctionInfo, Harm, JoinProblem, Joining, ManagerInfo, Offers,
+    PartInfo, Plugged, PluggedState, Said, UnitInfo, read_tags,
 };
 
 const NOW: Duration = Duration::from_secs(4000);
@@ -59,6 +59,7 @@ fn device(view: &mut Devices, info: DeviceInfo, functions: Vec<FunctionInfo>) {
     let device = info.key;
     view.event(DevicesEvent::Device(DeviceInfo {
         functions: functions.len() as u8,
+        standing: evolos_protocol::Standing::Fine,
         ..info
     }));
     for (index, function) in functions.into_iter().enumerate() {
@@ -91,6 +92,7 @@ fn info(
         chip: contact.map_or("", |_| "ESP32-C3").into(),
         firmware: contact.map_or("", |_| "0.2.0").into(),
         functions: 0,
+        standing: evolos_protocol::Standing::Fine,
     }
 }
 
@@ -326,6 +328,7 @@ fn unit(is_passive: bool) -> DevicesEvent {
         contact,
         has_all: true,
         cannot_save: false,
+        known: Some(4 - u16::from(number)),
     };
     let managers = Vec::from([
         manager(1, "", Contact::Connected),
@@ -364,9 +367,29 @@ fn save_joining(folder: &Path) {
     save(&mut view, folder, "37-passive-list", usual);
     view.act(Action::AskUnit);
     save(&mut view, folder, "38-passive-unit", usual);
+    view.act(Action::AskTakeOver);
+    save(&mut view, folder, "40-take-over", usual);
+    let mut gone = unit(true);
+    if let DevicesEvent::Unit(Some(unit)) = &mut gone {
+        unit.managers[0].contact = Contact::Lost(Duration::from_secs(60));
+    }
+    view.event(gone);
+    save(&mut view, folder, "41-take-over-alone", usual);
+    view.act(Action::ChangeActive);
+    save(&mut view, folder, "42-changing", usual);
+    let failed = Changing::Failed(ChangeProblem::NoAnswer);
+    view.event(DevicesEvent::Changing(failed));
+    save(&mut view, folder, "43-not-changed", usual);
+    let lost = ["Garage", "Shed"].map(String::from).into();
+    view.event(DevicesEvent::Overruled { lost, more: 0 });
+    save(&mut view, folder, "44-overruled", usual);
     view.act(Action::Cancel);
     view.act(Action::Open(PublicKey([1; 32])));
     save(&mut view, folder, "39-passive-device", usual);
+    let mut view = home();
+    view.event(unit(false));
+    view.act(Action::AskManager(PublicKey([2; 32])));
+    save(&mut view, folder, "45-manager", usual);
 }
 
 fn save_unit(folder: &Path) {

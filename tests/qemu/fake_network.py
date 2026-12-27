@@ -5,6 +5,7 @@ import os
 import socket
 import struct
 import threading
+import time
 
 import fake_time
 from fake_device import ADDRESS as DEVICE
@@ -26,6 +27,8 @@ DNS_PORT, DHCP_SERVER, DHCP_CLIENT = 53, 67, 68
 DISCOVER, OFFER, REQUEST, CONFIRM = 1, 2, 3, 5
 MAC = b"\x52\x55\x00\x00\x00\x01"
 BROADCAST = b"\xff" * 6
+# How often it looks for packets that got lost.
+LOOK_AGAIN = 0.2
 
 
 class FakeNetwork:
@@ -74,6 +77,7 @@ class FakeNetwork:
         self.held = b""
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.socket.bind(("127.0.0.1", 0))
+        self.socket.settimeout(LOOK_AGAIN)
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -95,6 +99,9 @@ class FakeNetwork:
 
     def stop(self) -> None:
         self.socket.close()
+        for server in (self.github, *self.others.values()):
+            if server.sent_again:
+                print(f"{server.address}: {server.sent_again} of {server.sent} packets sent again")
         if self.device:
             self.device.stop()
 
@@ -115,10 +122,24 @@ class FakeNetwork:
             for size in (20, 21, 28, 60):
                 self._send(header + struct.pack("!H", IPV4) + packet[:size])
 
+    def _send_again(self) -> None:
+        servers = [(other.mac, other) for other in self.others.values() if other.is_on]
+        if self.has_internet:
+            servers.append((MAC, self.github))
+        for mac, server in servers:
+            for packet in server.late():
+                self._send(self.guest + mac + struct.pack("!H", IPV4) + packet)
+
     def _serve(self) -> None:
+        looked = time.monotonic()
         while True:
             try:
+                if time.monotonic() - looked > LOOK_AGAIN:
+                    looked = time.monotonic()
+                    self._send_again()
                 frame = self.socket.recv(65536)
+            except TimeoutError:
+                continue
             except ConnectionResetError:
                 continue  # Windows reports this while QEMU does not listen yet.
             except OSError:
@@ -195,8 +216,8 @@ class FakeNetwork:
             answer = udp(DNS_PORT, ports[0], self._dns(content[8:]))
             return [ipv4(UDP, target, source, answer)]
         if packet[9] == UDP and ports[1] == fake_time.PORT and self.has_internet:
-            time = fake_time.answer(str(ipaddress.IPv4Address(target)), content[8:])
-            return [ipv4(UDP, target, source, udp(*ports[::-1], time))] if time else []
+            now = fake_time.answer(str(ipaddress.IPv4Address(target)), content[8:])
+            return [ipv4(UDP, target, source, udp(*ports[::-1], now))] if now else []
         if packet[9] == TCP and target == packed(ROUTER) and content[13] == SYN:
             numbers = (0, int.from_bytes(content[4:8]) + 1)
             refusal = tcp(target, source, ports[::-1], numbers, RST | ACK)

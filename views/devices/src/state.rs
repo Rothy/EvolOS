@@ -11,9 +11,9 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{
-    DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm,
-    Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UnitInfo, UsbDevice, add_tag,
-    keys, read_tags, tags_text,
+    Changing, DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo,
+    Harm, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UnitInfo, UsbDevice,
+    add_tag, keys, read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
@@ -108,6 +108,12 @@ pub enum Action {
     /// Asks whether to remove another EvolOS from the unit.
     AskRemoveManager(PublicKey),
     LeaveUnit,
+    /// Opens what the active manager can do with this one.
+    AskManager(PublicKey),
+    /// Asks whether this EvolOS should become the active manager.
+    AskTakeOver,
+    /// The manager in the open dialog becomes the active one.
+    ChangeActive,
     AskName,
     AskNetwork,
     /// Finds out what is at this USB port. Can restart it.
@@ -174,6 +180,12 @@ pub(crate) enum Question {
     /// How far joining is, on either side.
     Meeting,
     RemoveManager(PublicKey),
+    /// A passive one, on the active manager.
+    Manager(PublicKey),
+    /// Whether this passive manager becomes the active one.
+    TakeOver,
+    /// How far that is.
+    Changing,
     /// One of the device, or a new one.
     Function(Option<usize>),
     /// The device at this port.
@@ -217,6 +229,9 @@ pub struct Devices {
     pub(crate) units: Vec<([u8; 16], String)>,
     pub(crate) finds_units: bool,
     pub(crate) joining: Option<Joining>,
+    pub(crate) changing: Changing,
+    /// Says that another manager took over. Empty if there is nothing to say.
+    pub(crate) overruled: String,
     pub(crate) plugged: Vec<Plugged>,
     /// At USB as well, but without a driver.
     pub(crate) unused: Vec<UsbDevice>,
@@ -281,6 +296,8 @@ impl Default for Devices {
             units: Vec::new(),
             finds_units: false,
             joining: None,
+            changing: Changing::Waiting,
+            overruled: String::new(),
             plugged: Vec::new(),
             unused: Vec::new(),
             arriving: Vec::new(),
@@ -385,6 +402,8 @@ impl Devices {
             DevicesEvent::UnitFound { id, name } => self.units.push((id, name)),
             DevicesEvent::UnitsSearched => self.finds_units = false,
             DevicesEvent::Joining(joining) => self.show_joining(joining),
+            DevicesEvent::Changing(changing) => self.show_changing(changing),
+            DevicesEvent::Overruled { lost, more } => self.show_overruled(&lost, more),
             DevicesEvent::Device(info) => self.show(info),
             DevicesEvent::Function {
                 device,
@@ -728,6 +747,9 @@ impl Devices {
             Action::SameDigits => return self.same_digits(),
             Action::AskRemoveManager(key) => return self.ask(Question::RemoveManager(key)),
             Action::LeaveUnit => return self.leave_unit(),
+            Action::AskManager(key) => return self.ask(Question::Manager(key)),
+            Action::AskTakeOver => return self.ask_take_over(),
+            Action::ChangeActive => return self.change_active(),
             Action::Agree if let Some(Question::RemoveManager(key)) = self.question => {
                 self.effects.push(DevicesRequest::RemoveManager(key));
                 return self.ask_unit();
@@ -767,6 +789,9 @@ impl Devices {
             | Action::SameDigits
             | Action::AskRemoveManager(_)
             | Action::LeaveUnit
+            | Action::AskManager(_)
+            | Action::AskTakeOver
+            | Action::ChangeActive
             | Action::AskName
             | Action::AskNetwork
             | Action::Look(_)

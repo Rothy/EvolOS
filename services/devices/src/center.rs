@@ -92,6 +92,9 @@ impl Center {
 
     /// Takes a device into the list after pairing. The visits begin at once.
     pub fn paired(&mut self, name: &str, paired: &Paired) -> Result<Vec<Effect>, PairingProblem> {
+        if self.devices.is_fixed() {
+            return Err(PairingProblem::Passive);
+        }
         let result = self.devices.paired(paired.key, name, &paired.addresses);
         let outputs = result.map_err(|problem| match problem {
             NotAdded::Full => PairingProblem::Full,
@@ -178,7 +181,9 @@ impl Center {
             | DevicesRequest::SameDigits
             | DevicesRequest::StopJoining
             | DevicesRequest::RemoveManager(_)
-            | DevicesRequest::LeaveUnit => {
+            | DevicesRequest::LeaveUnit
+            | DevicesRequest::ChangeActive(_)
+            | DevicesRequest::TakeOver => {
                 let me = self.me.as_ref();
                 let acts = self.managers.request(request, &mut self.devices, me, now);
                 self.act(acts)
@@ -201,6 +206,9 @@ impl Center {
         if self.visits() {
             let steps = self.lines.go_on(&self.devices, now);
             effects.extend(self.follow(steps, now));
+        } else if self.has_network {
+            let steps = self.lines.stop(now);
+            effects.extend(self.follow(steps, now));
         }
         if core::mem::take(&mut self.may_share) {
             let random = self.random;
@@ -213,6 +221,10 @@ impl Center {
             self.on_stick.changed();
         }
         let acts = self.managers.go_on(&mut self.devices, now);
+        // Somebody else can be the active manager now.
+        if !acts.is_empty() {
+            self.changed();
+        }
         effects.extend(self.act(acts));
         effects
     }
@@ -229,7 +241,7 @@ impl Center {
 
     /// Devices obey only the active manager.
     fn visits(&self) -> bool {
-        self.has_network && self.me.is_some() && !self.devices.is_passive()
+        self.has_network && self.me.is_some() && self.devices.may_visit()
     }
 
     /// One step leads to the next, until something has to happen outside.

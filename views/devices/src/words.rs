@@ -9,7 +9,7 @@ use evolos_device::{
     Caution, Change, Function, Kind, Link, NetworkProblem, NetworkStatus, Problem, Pull, Refusal,
     Right, Start, Task, Value,
 };
-use evolos_protocol::{DeviceInfo, DeviceKind, DeviceProblem};
+use evolos_protocol::{DeviceInfo, DeviceKind, DeviceProblem, Standing};
 
 /// Why something did not happen, and what helps.
 pub fn explain(problem: &DeviceProblem) -> String {
@@ -57,6 +57,9 @@ pub fn explain(problem: &DeviceProblem) -> String {
             "The device could not save this. Nothing was changed.".into()
         }
         DeviceProblem::Refused(Refusal::Description { problem, .. }) => wrong(*problem),
+        DeviceProblem::Refused(Refusal::NotLeading { .. }) => {
+            "The device obeys another EvolOS now. Nothing was changed.".into()
+        }
         DeviceProblem::Refused(_) => "The device refused this. Nothing was changed.".into(),
         DeviceProblem::Nonsense => {
             "The device answered something that makes no sense, so its state is not known.".into()
@@ -266,4 +269,15 @@ pub(crate) fn in_order(name: &str) -> String {
         rest = after;
     }
     key + rest
+}
+
+/// How a device stands to the unit, `None` if there is nothing to say.
+pub const fn standing(standing: Standing) -> Option<&'static str> {
+    match standing {
+        Standing::Unknown => None,
+        Standing::Fine => Some("Knows all managers"),
+        Standing::NeedsCable => Some("Pair it once more by USB, so that other managers can use it"),
+        Standing::Other => Some("Obeys another EvolOS"),
+        Standing::NoRoom => Some("Has no room for all managers"),
+    }
 }

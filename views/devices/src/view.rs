@@ -20,7 +20,7 @@ use evolos_elements::{
         MUTED, NEAR, RADIUS, RAISED, ROW, ROW_WITH_DETAIL, SMALL, TEXT,
     },
 };
-use evolos_protocol::{DeviceKind, MAX_FOLDERS, tags_text};
+use evolos_protocol::{DeviceKind, MAX_FOLDERS, Standing, tags_text};
 
 use crate::{
     Action, Devices, Field, Show, board,
@@ -413,6 +413,9 @@ impl Devices {
             ("Last contact", since(info.last_contact, self.now)),
             ("Address", address.unwrap_or_else(|| "Not known".into())),
         ]);
+        if let Some(text) = words::standing(info.standing).filter(|_| self.unit.is_some()) {
+            facts.push(("Unit", text.into()));
+        }
         if let Some(details) = &device.details {
             facts.extend(
                 details
@@ -593,6 +596,9 @@ impl Devices {
             Some(Question::LoadDriver(vendor, product)) => {
                 return self.draw_load(scene, vendor, product);
             }
+            Some(Question::Manager(key)) => return self.draw_manager(scene, key),
+            Some(Question::TakeOver) => return self.draw_take_over(scene),
+            Some(Question::Changing) => return self.draw_changing(scene),
             Some(Question::MoreTags) => return self.draw_more_tags(scene),
             Some(
                 question @ (Question::Name
@@ -671,6 +677,8 @@ fn state(device: &Device) -> (&'static str, u32) {
         let is_new = device.functions.is_empty();
         let text = ["Has other functions now", "Has new functions"][usize::from(is_new)];
         (text, AMBER)
+    } else if device.info.is_connected && device.info.standing == Standing::Other {
+        ("Obeys another EvolOS", AMBER)
     } else if device.info.is_connected {
         ("Connected", LIVING)
     } else if device.info.is_refused {

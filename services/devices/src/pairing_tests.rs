@@ -10,6 +10,7 @@ use evolos_protocol::{MAX_SERIAL, PairingProblem, PairingStep, SerialEvent, Seri
 
 use crate::{
     Center, Effect,
+    device::leading::Lead,
     pairing::{Paired, Pairing, Progress, Wanted},
     tests::output,
 };
@@ -98,7 +99,7 @@ fn pair(
     me: PublicKey,
 ) -> (Result<Paired, PairingProblem>, Vec<PairingStep>) {
     let mut now = Duration::from_secs(50);
-    let (mut pairing, open) = Pairing::new(wanted, me, now);
+    let (mut pairing, open) = Pairing::new(wanted, Lead::alone(me), now);
     let mut requests = vec![open];
     let mut steps = Vec::new();
     let mut take = |progress: Progress, requests: &mut Vec<_>| {

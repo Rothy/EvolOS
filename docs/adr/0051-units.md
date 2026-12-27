@@ -42,6 +42,15 @@ So a device needs nothing from the old manager, and one that was off during the 
 
 This is an old and proven idea: distributed databases call it a term with fencing, for example [Raft](https://raft.github.io/raft.pdf).
 
+**What this means on a device,** after a look at the firmware:
+
+- The number counts only for managers, which have a mark in the list of owners. A development PC or a phone is an owner without this mark, and the number does not concern it. The cable always works.
+- A lower number blocks orders, not reading. So a passive manager can check for itself whether a device is there.
+- The device compares the number for each order, not only at the start of a connection. Otherwise an old manager could go on for as long as its connection lives.
+- The list of managers has a version, made of the number and a counter. So a late message never brings back a manager that was removed.
+- The list and the number are saved together, because a power cut could leave one without the other.
+- The number may grow by at most 1000 at a time. Otherwise a stolen key could take the highest one that exists, and nobody would get past it. The way out is always the cable.
+
 **Devices do not report to two managers.** They tell their state to whoever visits them, and keep their [last changes](0046-desired-and-reported.md) until then. The passive managers hear everything from the active one. After a change, the new one visits all devices, and this is more reliable than an old copy.
 
 **A device does not need a manager to work.** Its rules, and [what devices do together](https://github.com/Rothy/EvolOS/issues/39), go on during a change.
@@ -116,13 +125,22 @@ This is also how two computers with EvolOS get to know each other in general, se
 
 ## Consequences
 
-- A device knows at most four owners today. So a unit has at most four managers, until there is more room in the devices.
+- A device knows at most four owners today, and has room for eight. An older EvolOS cannot read a longer list.
+- **The firmware needs two versions for this.** The first one only reads the new list, the second one writes it. Otherwise a device that goes back after a failed update would find no owner that it can read.
 - A device that was off when a manager joined does not know it. If the old active one breaks before it could tell the device, this device needs the cable. The display of what is ready shows it.
 - EvolOS accepts connections for the first time. The cell `network` allows it only on one port, only at home, and only for a cell that asks for it. Without a unit, no port is open.
 - A stick that is lost can take over the unit until it is removed from the list. That is no worse than today, where the stick holds the only key.
 - EvolOS has to run for months to be a good manager. It cannot yet.
 
 ## Open
+
+For the maintainer to decide, because they give new power over the network:
+
+- **May the active manager add and remove managers on a device without the cable?** Today only the cable can. Proposed: yes, with a right of its own, "manage", which is given over the cable, and nobody can give more than they have.
+- **May a new manager install firmware?** Devices keep a separate list of whose firmware they trust. Proposed: joining does not include this, and the view shows it as missing.
+- Devices that were paired without the right to develop cannot be introduced to a manager or get rules. They need the cable once more.
+
+And also:
 
 - Whether a device can belong to two units, for example a heater of the house and of a flat
 - How a unit in the cloud or over several places works, see [the roadmap](https://github.com/Rothy/EvolOS/issues/57)

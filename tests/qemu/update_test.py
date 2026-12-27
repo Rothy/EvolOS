@@ -14,7 +14,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests")]
 import drivers  # noqa: E402
 import fake_driver  # noqa: E402
 import versions_on_stick as versions  # noqa: E402
-from boot_test import Person, agree_to_install  # noqa: E402
+from boot_test import FAILED, Person, agree_to_install  # noqa: E402
 from build import build_system  # noqa: E402
 from drivers_test import make_driver  # noqa: E402
 from fake_network import FakeNetwork  # noqa: E402
@@ -56,6 +56,8 @@ class Stick:
             scene(guest)
         except Exception:
             print(guest.output[-6000:])
+            if guest.is_running():
+                guest.screenshot(FAILED)
             raise
         finally:
             guest.stop()
@@ -499,6 +501,8 @@ def no_false_driver_gets_in(stick: Stick) -> None:
         text, files = listed_reader(stick, 2)
         network.github.files = files | {DRIVER_LIST: signed(stick, text, purpose=drivers.PURPOSE)}
         guest.expect("[network] Online", BOOT_TIMEOUT)
+        # Before the reader is found, "show devices" means the parts of this PC.
+        guest.expect("[storage] saved the hardware report", BOOT_TIMEOUT)
         owner.wait("the chat", lambda now: not now.shows_setup())
         owner.open_devices()
         owner.press_for("ret", text="no driver from the list: Older")

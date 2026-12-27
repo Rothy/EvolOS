@@ -48,8 +48,11 @@ impl Managers {
                 open.leaving.take_if(|list| list.is_sent());
                 let seen = devices.seen(other);
                 (seen.has, seen.cannot_save) = (version, cannot_save);
-                let newest = open.secured.write(&Talk::Newest);
-                self.send(id, [newest]);
+                // Otherwise the list follows.
+                if version == devices.shared().map(|(newest, _)| newest) {
+                    let newest = open.secured.write(&Talk::Newest);
+                    self.send(id, [newest]);
+                }
                 true
             }
             Some(Talk::More) if is_active => {
@@ -66,7 +69,10 @@ impl Managers {
                 }
                 false
             }
-            Some(Talk::Newest) if !is_active => true,
+            Some(Talk::Newest) if !is_active => {
+                self.failures = 0;
+                true
+            }
             Some(Talk::List(size)) if !is_active => {
                 open.arriving = Arriving::new(size);
                 open.arriving.is_some()
@@ -115,7 +121,6 @@ impl Managers {
         self.send(id, [have]);
         if core::mem::take(&mut open.joins) {
             self.wanted = None;
-            self.failures = 0;
             self.connected(id, other, devices);
             self.joining(Joining::Joined);
         }

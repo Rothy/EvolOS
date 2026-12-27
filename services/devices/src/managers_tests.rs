@@ -721,3 +721,23 @@ fn without_a_network_a_search_ends_at_once() {
     home.ask(0, DevicesRequest::FindUnits);
     assert_eq!(home.pcs[0].events, [DevicesEvent::UnitsSearched]);
 }
+
+#[test]
+fn whoever_never_gets_the_list_asks_less_and_less_often() {
+    let mut home = Home::with_unit(2, 20);
+    home.join(1, "Kitchen");
+    home.lies = Some((0, |data| {
+        if data.len() > 300 {
+            data[250] ^= 1;
+        }
+    }));
+    let (device, name) = (device(0), "New".into());
+    home.ask(0, DevicesRequest::Rename { device, name });
+    let before = home.pcs[0].accepted;
+    home.pass(300);
+    let count = home.pcs[0].accepted - before;
+    assert!((5..=15).contains(&count), "{count}");
+    home.lies = None;
+    home.pass(60);
+    home.assert_same(1);
+}

@@ -121,6 +121,7 @@ pub struct Managers {
     found: Vec<(Announcement, SocketAddr)>,
     /// When to look for the active manager.
     due: Duration,
+    /// Since the list here was the newest one.
     failures: u32,
     told: Option<DevicesEvent>,
     /// The stick here does not take the list.
@@ -349,14 +350,18 @@ impl Managers {
         let places = devices.unit().map(|unit| self.places(unit.id));
         let places = places.unwrap_or_default();
         self.failures += 1;
-        let pause = FIRST_PAUSE * (1 << self.failures.min(5));
-        self.due = now + pause.min(LAST_PAUSE);
+        self.due = now + self.pause();
         // Each failure leads to the next one.
         let count = places.len().max(1);
         let at = (count - self.failures as usize % count) % count;
         if let Some(to) = places.get(at) {
             self.open(*to, false, now);
         }
+    }
+
+    fn pause(&self) -> Duration {
+        let pause = FIRST_PAUSE * (1 << self.failures.min(5));
+        pause.min(LAST_PAUSE)
     }
 
     fn opened(&mut self, id: u32, devices: &Devices, me: &Identity, now: Duration) {
@@ -503,7 +508,6 @@ impl Managers {
         self.send(id, [secured.write(&have)]);
         self.set(id, State::Open(Open::new(secured, false, now).into()));
         self.connected(id, active, devices);
-        self.failures = 0;
         true
     }
 
@@ -541,7 +545,7 @@ impl Managers {
             State::Open(open) if open.joins => fail(self, why),
             State::Open(open) => {
                 devices.seen(open.secured.other).contact = Contact::Lost(now);
-                self.due = now + FIRST_PAUSE;
+                self.due = now + self.pause();
             }
             State::Calling(_, active) if why == JoinProblem::Stopped => {
                 devices.seen(active).contact = Contact::Refused;

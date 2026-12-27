@@ -1,8 +1,8 @@
 //! The network: talks to the driver of the card, tells the chat how far the way
 //! into the internet works, connects the picker with models the user chose, the
-//! devices cell with devices at home, the fetcher and the clock with a few
-//! servers in the internet, and the cell for web pages with the sites a person
-//! agreed to.
+//! devices cell with devices and other managers at home, the fetcher and the
+//! clock with a few servers in the internet, and the cell for web pages with the
+//! sites a person agreed to.
 #![no_std]
 #![no_main]
 
@@ -13,10 +13,10 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, random, wait};
 use evolos_network::{Allowed, Network, Side, Sites, card_in_use, is_known, without_driver};
 use evolos_protocol::{
-    Addressing, ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, FrameEvent, FrameJoin,
-    FrameRequest, FromManager, InternetRequest, Link, MANAGER, NetworkCard, NetworkRequest,
-    NetworkState, ROUND, Service, TimeServerEvent, TimeServerRequest, ToManager, VERSION,
-    split_frame,
+    Addressing, Announcement, ConnectionEvent, ConnectionRequest, DeviceConnectionRequest,
+    FrameEvent, FrameJoin, FrameRequest, FromManager, InternetRequest, Link, MANAGER, NetworkCard,
+    NetworkRequest, NetworkState, ROUND, Service, TimeServerEvent, TimeServerRequest, ToManager,
+    UnitConnectionEvent, UnitConnectionRequest, VERSION, split_frame,
 };
 
 use serde::{Serialize, de::DeserializeOwned};
@@ -45,6 +45,9 @@ struct Cell {
     view: Option<View>,
     picker: Option<Link<ConnectionEvent, ConnectionRequest>>,
     devices: Option<Link<ConnectionEvent, DeviceConnectionRequest>>,
+    units: Option<Link<UnitConnectionEvent, UnitConnectionRequest>>,
+    /// Outlives a driver that has to start again.
+    announced: Option<Announcement>,
     fetcher: Option<Link<ConnectionEvent, InternetRequest>>,
     web: Option<Link<ConnectionEvent, InternetRequest>>,
     clock: Option<Link<TimeServerEvent, TimeServerRequest>>,
@@ -67,6 +70,8 @@ fn main() {
         view: None,
         picker: None,
         devices: None,
+        units: None,
+        announced: None,
         fetcher: None,
         web: None,
         clock: None,
@@ -100,6 +105,10 @@ fn main() {
         if cell.serve_devices().is_err() {
             cell.devices = None;
             cell.forget(Side::Devices);
+        }
+        if cell.serve_units().is_err() {
+            cell.units = None;
+            cell.forget_units();
         }
         let for_fetcher = read(&mut cell.fetcher);
         if for_fetcher
@@ -161,6 +170,10 @@ impl Cell {
                             self.forget(Side::Devices);
                             self.devices = Some(Link::new(channel));
                         }
+                        Service::UnitConnections => {
+                            self.forget_units();
+                            self.units = Some(Link::new(channel));
+                        }
                         Service::Internet => {
                             self.forget(Side::Internet);
                             self.fetcher = Some(Link::new(channel));
@@ -191,11 +204,15 @@ impl Cell {
             match link.receive()? {
                 None => break,
                 Some((FrameEvent::State { address, cable }, _)) => {
-                    let addressing = self.addressing;
+                    let (addressing, announced) = (self.addressing, &self.announced);
                     self.problem = None;
-                    self.network
-                        .get_or_insert_with(|| Network::new(address, addressing, random(), time))
-                        .set_cable(cable, time);
+                    let start = || {
+                        let mut network = Network::new(address, addressing, random(), time);
+                        network.announce(announced.clone(), time);
+                        network
+                    };
+                    let network = self.network.get_or_insert_with(start);
+                    network.set_cable(cable, time);
                 }
                 Some((FrameEvent::Frame(part), _)) => {
                     if let (Some(frame), Some(network)) = (join.add(part), &mut self.network) {
@@ -248,6 +265,15 @@ impl Cell {
         }
     }
 
+    /// Without a cell that knows the unit, no port is open.
+    fn forget_units(&mut self) {
+        self.announced = None;
+        if let Some(network) = &mut self.network {
+            network.disconnect(Side::Units);
+            network.take_unit_events(usize::MAX);
+        }
+    }
+
     fn forget_time(&mut self) {
         if let Some(network) = &mut self.network {
             network.forget_time();
@@ -274,6 +300,7 @@ impl Cell {
             &mut self.fetcher,
             network.take_events(Side::Internet, usize::MAX),
         );
+        tell(&mut self.units, network.take_unit_events(usize::MAX));
         tell(&mut self.web, network.take_events(Side::Sites, usize::MAX));
     }
 
@@ -342,6 +369,53 @@ impl Cell {
         network.poll(now());
         while !link.is_behind() {
             let events = network.take_events(Side::Devices, ROUND);
+            if events.is_empty() {
+                break;
+            }
+            for event in events {
+                link.send(&event)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn serve_units(&mut self) -> Result<(), Error> {
+        let requests = read(&mut self.units)?;
+        let Some(link) = &mut self.units else {
+            return Ok(());
+        };
+        for request in requests {
+            if let UnitConnectionRequest::Announce(unit) = &request {
+                self.announced = unit.clone();
+            }
+            let Some(network) = &mut self.network else {
+                match request {
+                    UnitConnectionRequest::Open { id, .. } => {
+                        let offline = ConnectionEvent::Offline { id };
+                        link.send(&UnitConnectionEvent::Connection(offline))?;
+                    }
+                    UnitConnectionRequest::Find => link.send(&UnitConnectionEvent::Searched)?,
+                    _ => {}
+                }
+                continue;
+            };
+            match request {
+                UnitConnectionRequest::Announce(unit) => {
+                    log!("others can connect: {}", unit.is_some());
+                    network.announce(unit, now());
+                }
+                UnitConnectionRequest::Find => network.find_units(now()),
+                UnitConnectionRequest::Open { id, to } => network.open_unit(id, to, now()),
+                UnitConnectionRequest::Send { id, data } => network.send(Side::Units, id, data),
+                UnitConnectionRequest::Close { id } => network.close(Side::Units, id),
+            }
+        }
+        let Some(network) = &mut self.network else {
+            return Ok(());
+        };
+        network.poll(now());
+        while !link.is_behind() {
+            let events = network.take_unit_events(ROUND);
             if events.is_empty() {
                 break;
             }
@@ -520,6 +594,12 @@ impl Cell {
                 limit = limit.min(RETRY);
             }
         }
+        if let Some(units) = &self.units {
+            handles.push(units.handle());
+            if units.is_behind() {
+                limit = limit.min(RETRY);
+            }
+        }
         if let Some(fetcher) = &self.fetcher {
             handles.push(fetcher.handle());
             if fetcher.is_behind() {
@@ -560,10 +640,7 @@ fn read<S: Serialize, R: DeserializeOwned>(link: &mut Option<Link<S, R>>) -> Res
     Ok(requests)
 }
 
-fn tell<R: DeserializeOwned>(
-    link: &mut Option<Link<ConnectionEvent, R>>,
-    events: Vec<ConnectionEvent>,
-) {
+fn tell<S: Serialize, R: DeserializeOwned>(link: &mut Option<Link<S, R>>, events: Vec<S>) {
     let is_lost = link
         .as_mut()
         .is_some_and(|link| events.iter().any(|event| link.send(event).is_err()));

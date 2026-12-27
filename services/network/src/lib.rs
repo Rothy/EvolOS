@@ -9,12 +9,16 @@ mod check;
 mod connections;
 mod frames;
 mod internet;
+mod mdns;
 #[cfg(test)]
 mod router;
 mod search;
 mod sites;
 mod sockets;
 mod times;
+mod units;
+#[cfg(test)]
+mod units_tests;
 
 pub use connections::Allowed;
 pub use internet::is_known;
@@ -22,13 +26,14 @@ pub use sites::Sites;
 
 use alloc::{string::String, vec, vec::Vec};
 use check::Check;
-use connections::{Connections, is_place_of_device};
+use connections::{Connections, is_place, is_place_of_device};
 use core::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4},
     time::Duration,
 };
 use evolos_protocol::{
-    Address, Addressing, ConnectionEvent, NetworkCard, NetworkStage, NetworkState, TimeServerEvent,
+    Address, Addressing, Announcement, ConnectionEvent, NetworkCard, NetworkStage, NetworkState,
+    TimeServerEvent, UNIT_PORT, UnitConnectionEvent,
 };
 use frames::Frames;
 use internet::Internet;
@@ -41,6 +46,7 @@ use smoltcp::{
 };
 use sockets::Sockets;
 use times::Times;
+use units::{Places, Units};
 
 /// How long the network may take to assign an address before the user should
 /// look into it.
@@ -61,13 +67,21 @@ pub enum Side {
     Home,
     /// Devices with EvolOS, also at home.
     Devices,
+    /// Other managers of the unit, also at home.
+    Units,
     Internet,
     /// Servers of web pages.
     Sites,
 }
 
 impl Side {
-    pub const ALL: [Side; 4] = [Side::Home, Side::Devices, Side::Internet, Side::Sites];
+    pub const ALL: [Side; 5] = [
+        Side::Home,
+        Side::Devices,
+        Side::Units,
+        Side::Internet,
+        Side::Sites,
+    ];
 }
 
 pub struct Network {
@@ -78,6 +92,7 @@ pub struct Network {
     check: Check,
     home: Connections,
     devices: Connections,
+    units: Units,
     internet: Internet,
     sites: Internet,
     times: Times,
@@ -201,6 +216,7 @@ impl Network {
             check,
             home: Connections::new(RECEIVE, CONNECT_LIMIT),
             devices: Connections::new(RECEIVE, CONNECT_LIMIT),
+            units: Units::new(),
             internet: Internet::new(names),
             sites: Internet::new(names),
             times: Times::new(names),
@@ -219,7 +235,9 @@ impl Network {
     pub fn set_cable(&mut self, cable: bool, now: Duration) {
         if cable != self.cable {
             self.cable = cable;
-            self.disconnect(Side::Devices);
+            self.devices.close_all(&mut self.sockets);
+            self.units.connections.close_all(&mut self.sockets);
+            self.units.stop_search();
             self.restart(now);
         }
     }
@@ -263,6 +281,8 @@ impl Network {
         self.disconnect(Side::Internet);
         self.disconnect(Side::Sites);
         self.devices.close_ipv4(&mut self.sockets);
+        self.units.connections.close_ipv4(&mut self.sockets);
+        self.units.moved(now);
         self.forget_time();
         self.lease = lease;
         let own = Ipv6Cidr::new(link_local(self.hardware_address), 64);
@@ -332,6 +352,44 @@ impl Network {
             .open(id, to, &mut self.interface, &mut self.sockets, now);
     }
 
+    fn places(&self) -> Places {
+        Places {
+            six: link_local(self.hardware_address),
+            four: self.lease.map(|lease| lease.address.ip),
+        }
+    }
+
+    /// Tells the home network about this unit and lets others connect to it,
+    /// until there is none any more.
+    pub fn announce(&mut self, unit: Option<Announcement>, now: Duration) {
+        let places = self.places();
+        self.units.announce(unit, places, &mut self.sockets, now);
+    }
+
+    /// Looks for units.
+    pub fn find_units(&mut self, now: Duration) {
+        self.units.find(now);
+        if !self.cable {
+            self.units.stop_search();
+        }
+    }
+
+    /// Opens a connection to another manager.
+    pub fn open_unit(&mut self, id: u32, to: SocketAddr, now: Duration) {
+        let connections = &mut self.units.connections;
+        if !self.cable || to.is_ipv4() && self.lease.is_none() {
+            return connections.tell(ConnectionEvent::Offline { id });
+        }
+        if !is_place(to, UNIT_PORT) {
+            return connections.refuse(id);
+        }
+        connections.open(id, to, &mut self.interface, &mut self.sockets, now);
+    }
+
+    pub fn take_unit_events(&mut self, most: usize) -> Vec<UnitConnectionEvent> {
+        self.units.take_events(&mut self.sockets, most)
+    }
+
     /// Opens an encrypted connection to a server in the internet, if EvolOS
     /// knows it.
     pub fn open_internet(&mut self, id: u32, server: &str, now: Duration) {
@@ -365,6 +423,7 @@ impl Network {
         let connections = match side {
             Side::Home => &mut self.home,
             Side::Devices => &mut self.devices,
+            Side::Units => &mut self.units.connections,
             Side::Internet => &mut self.internet.connections,
             Side::Sites => &mut self.sites.connections,
         };
@@ -375,6 +434,7 @@ impl Network {
         match side {
             Side::Home => self.home.close(id, &mut self.sockets),
             Side::Devices => self.devices.close(id, &mut self.sockets),
+            Side::Units => self.units.connections.close(id, &mut self.sockets),
             Side::Internet => self.internet.close(id, &mut self.sockets),
             Side::Sites => self.sites.close(id, &mut self.sockets),
         }
@@ -388,16 +448,23 @@ impl Network {
                 self.home.close_all(&mut self.sockets);
             }
             Side::Devices => self.devices.close_all(&mut self.sockets),
+            Side::Units => {
+                self.announce(None, Duration::ZERO);
+                self.units.stop_search();
+                self.units.connections.close_all(&mut self.sockets);
+            }
             Side::Internet => self.internet.close_all(&mut self.sockets),
             Side::Sites => self.sites.close_all(&mut self.sockets),
         }
     }
 
-    /// What happened to the connections, at most this many messages.
+    /// What happened to the connections, at most this many messages. For
+    /// [`Side::Units`], there is [`Network::take_unit_events`].
     pub fn take_events(&mut self, side: Side, most: usize) -> Vec<ConnectionEvent> {
         let connections = match side {
             Side::Home => &mut self.home,
             Side::Devices => &mut self.devices,
+            Side::Units => return Vec::new(),
             Side::Internet => &mut self.internet.connections,
             Side::Sites => &mut self.sites.connections,
         };
@@ -453,6 +520,9 @@ impl Network {
             self.read_lease(now);
         }
         self.devices.poll(&mut self.sockets, now);
+        let places = self.places();
+        self.units
+            .poll(places, &mut self.interface, &mut self.sockets, now);
         if let Some(lease) = self.lease {
             self.use_lease(&lease, now);
         }
@@ -537,6 +607,8 @@ impl Network {
             || self.search.is_some()
             || self.home.is_connecting()
             || self.devices.is_connecting()
+            || self.units.is_searching()
+            || self.units.connections.is_connecting()
             || self.internet.is_connecting()
             || self.sites.is_connecting();
         let limit = if is_busy { BUSY } else { IDLE };

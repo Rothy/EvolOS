@@ -31,6 +31,9 @@ pub fn explain(problem: &DeviceProblem) -> String {
         DeviceProblem::Unconfirmed => "The device got the order but did not answer, so its state \
                                        is not known."
             .into(),
+        DeviceProblem::Passive => {
+            "This EvolOS keeps a copy for its unit. Do this on the active manager.".into()
+        }
         DeviceProblem::Busy => "The device has too much to do. Try again in a moment.".into(),
         DeviceProblem::TooMany => "A device cannot have so many functions.".into(),
         DeviceProblem::Refused(Refusal::NotAllowed(right)) => format!(

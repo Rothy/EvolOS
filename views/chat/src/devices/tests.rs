@@ -308,3 +308,13 @@ fn a_sentence_starts_a_unit() {
     }
     assert!(!started().asks_for_unit("start a unit test"));
 }
+
+#[test]
+fn a_sentence_looks_for_units_to_join() {
+    for text in ["Join a unit", "find units."] {
+        let mut app = started();
+        enter(&mut app, text);
+        assert_eq!(app.view, View::Devices, "{text}");
+        assert_eq!(app.devices.take_effects(), [DevicesRequest::FindUnits]);
+    }
+}

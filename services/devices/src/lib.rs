@@ -13,12 +13,16 @@ mod device;
 mod devices;
 mod lines;
 mod list_file;
+mod managers;
+#[cfg(test)]
+mod managers_tests;
 mod pairing;
 #[cfg(test)]
 mod pairing_tests;
 mod plugged;
 mod saved;
 mod stick;
+mod talk;
 #[cfg(test)]
 mod tests;
 mod unit;

@@ -39,6 +39,7 @@ class FakeNetwork:
         has_random: bool = True,
         more: tuple[str, ...] = (),
         internet: type[FakeGitHub] = FakeGitHub,
+        neighbor: "FakeNetwork | None" = None,
     ):
         self.card = card
         self.assigns = assigns
@@ -52,6 +53,16 @@ class FakeNetwork:
         self.has_random = has_random
         # Devices that have nothing to do with the network.
         self.more = more
+        # The guest there is in the same network and has other addresses.
+        self.neighbor = neighbor
+        self.assigned = ASSIGNED
+        self.guest_mac = "52:54:00:12:34:56"
+        if neighbor:
+            neighbor.neighbor = self
+            neighbor.assigned = "192.168.76.16"
+            neighbor.guest_mac = "52:54:00:12:34:57"
+        # What the guest sent to its neighbor.
+        self.passed: list[bytes] = []
         self.github = internet(ANSWER)
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
@@ -75,7 +86,7 @@ class FakeNetwork:
         remote = "remote." + address.format("remote", own)
         return (
             "-netdev", f"dgram,id=net,{local},{remote}",
-            "-device", f"{self.card},netdev=net",
+            "-device", f"{self.card},netdev=net,mac={self.guest_mac}",
             *(self.device.usb if self.device else ()),
             *(("-rtc", f"base={self.clock}") if self.clock else ()),
             *self.more,
@@ -113,6 +124,9 @@ class FakeNetwork:
             except OSError:
                 return
             self.guest = frame[6:12]
+            if self.neighbor and frame[:6] != MAC:
+                self.passed.append(frame)
+                self.neighbor._send(frame)
             kind = int.from_bytes(frame[12:14])
             if kind == IPV6:
                 if self.device and self.device.is_on:
@@ -195,7 +209,7 @@ class FakeNetwork:
         options = question[240:]
         kind = options[options.index(b"\x35\x01") + 2]
         reply = {DISCOVER: OFFER, REQUEST: CONFIRM}[kind]
-        head = b"\x02" + question[1:16] + packed(ASSIGNED) + packed(ROUTER) + question[24:240]
+        head = b"\x02" + question[1:16] + packed(self.assigned) + packed(ROUTER) + question[24:240]
         values = [
             (53, bytes([reply])),
             (54, packed(ROUTER)),

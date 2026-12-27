@@ -5,15 +5,18 @@ use alloc::{string::String, vec::Vec};
 use core::net::SocketAddr;
 use evolos_device::{Function, PublicKey, Rights};
 use evolos_protocol::{Said, Tag};
+use evolos_secure::Identity;
 use serde::{Deserialize, Serialize};
 
-use crate::unit::Unit;
+use crate::unit::{FirstUnit, Unit};
 
 /// Changes when an older EvolOS could not read the list any more.
 const VERSION: u8 = 1;
+/// Has a unit with one manager behind the list. Only read.
+const WITH_FIRST_UNIT: u8 = 2;
 /// Has a unit behind the list. An older EvolOS must not change such a list,
 /// because it would lose the unit, so it does not understand it.
-const WITH_UNIT: u8 = 2;
+const WITH_UNIT: u8 = 3;
 
 #[derive(Serialize, Deserialize)]
 pub struct SavedDevice {
@@ -66,14 +69,28 @@ impl SavedList {
                 Ok((list, [])) => Ok((list, None)),
                 _ => Err(Unreadable),
             },
-            Some((&WITH_UNIT, data)) => {
+            Some((version @ (&WITH_UNIT | &WITH_FIRST_UNIT), data)) => {
                 let (list, unit) = postcard::take_from_bytes(data).map_err(|_| Unreadable)?;
-                match postcard::take_from_bytes::<Unit>(unit) {
-                    Ok((unit, [])) if unit.is_valid() => Ok((list, Some(unit))),
-                    _ => Err(Unreadable),
+                let list: SavedList = list;
+                let unit = if *version == WITH_UNIT {
+                    whole::<Unit>(unit)?
+                } else {
+                    let me = Identity::from_private(list.private_key.ok_or(Unreadable)?);
+                    whole::<FirstUnit>(unit)?.into_unit(PublicKey(*me.public()))
+                };
+                if !unit.is_valid() {
+                    return Err(Unreadable);
                 }
+                Ok((list, Some(unit)))
             }
             Some(_) => Err(Unreadable),
         }
+    }
+}
+
+fn whole<'a, T: Deserialize<'a>>(data: &'a [u8]) -> Result<T, Unreadable> {
+    match postcard::take_from_bytes(data) {
+        Ok((value, [])) => Ok(value),
+        _ => Err(Unreadable),
     }
 }

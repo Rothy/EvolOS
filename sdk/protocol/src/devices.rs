@@ -164,8 +164,24 @@ pub enum DevicesRequest {
     /// docs/adr/0051-units.md. Does nothing if there is one.
     StartUnit(String),
     RenameUnit(String),
-    /// The devices stay with this EvolOS.
+    /// Only for the active manager. The devices stay with this EvolOS.
     EndUnit,
+    /// Looks for units in the home network.
+    FindUnits,
+    /// Wants to become a passive manager of a unit that was found. Only an
+    /// EvolOS without devices and without a unit can.
+    JoinUnit([u8; 16]),
+    /// Only for the active manager: lets one other EvolOS try to join, which
+    /// gets this name in the unit.
+    AllowJoin(String),
+    /// Both screens show the same digits. Only a person can know that.
+    SameDigits,
+    /// Ends joining, on either side.
+    StopJoining,
+    /// Only for the active manager: this one no longer belongs to the unit.
+    RemoveManager(PublicKey),
+    /// Only for a passive manager. Its copy of the list goes.
+    LeaveUnit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -201,6 +217,8 @@ pub enum PairingProblem {
     Name,
     /// There is no room for another device.
     Full,
+    /// Only the active manager of the unit does this.
+    Passive,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -289,15 +307,98 @@ pub enum DevicesEvent {
         problem: PairingProblem,
     },
     /// The unit to which this EvolOS belongs. Sent right after the first
-    /// [`DevicesEvent::Folders`] and after every wish about it.
+    /// [`DevicesEvent::Folders`], after every wish about it and with every
+    /// change.
     Unit(Option<UnitInfo>),
+    /// Anybody at home can claim to be this unit.
+    UnitFound {
+        id: [u8; 16],
+        name: String,
+    },
+    UnitsSearched,
+    Joining(Joining),
 }
 
 /// Several EvolOS that manage the same devices.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnitInfo {
     pub name: String,
+    /// All of them, also this EvolOS.
+    pub managers: Vec<ManagerInfo>,
 }
+
+impl UnitInfo {
+    /// Whether this EvolOS only keeps a copy for the active manager.
+    pub fn is_passive(&self) -> bool {
+        self.managers.iter().any(|one| one.is_me && !one.is_active)
+    }
+}
+
+/// An EvolOS in a unit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ManagerInfo {
+    pub key: PublicKey,
+    /// Empty for the one that started the unit.
+    pub name: String,
+    pub is_active: bool,
+    pub is_me: bool,
+    pub contact: Contact,
+    /// It has the newest list, as far as this EvolOS knows.
+    pub has_all: bool,
+    /// Its stick does not take the list, so a restart loses it.
+    pub cannot_save: bool,
+}
+
+/// Between this EvolOS and another manager.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Contact {
+    /// Not since EvolOS started.
+    #[default]
+    None,
+    Connected,
+    /// It ended at this time, on the steady clock of all cells.
+    Lost(Duration),
+    /// The active manager does not know this EvolOS any more.
+    Refused,
+}
+
+/// How far joining a unit is, on either side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Joining {
+    /// One other EvolOS may try now.
+    Allowed,
+    Connecting,
+    /// Below a million. A person compares them on both screens.
+    Digits(u32),
+    /// The person agreed here, but not on the other screen yet.
+    OtherScreen,
+    Joined,
+    Failed(JoinProblem),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JoinProblem {
+    /// Nobody answered at the address of the unit.
+    Unreachable,
+    /// Nobody allowed it on the active manager, or its one try is used up.
+    NotAllowed,
+    /// The other side ended it.
+    Stopped,
+    TimedOut,
+    /// The other side is not what it claimed to be, or speaks another version.
+    Nonsense,
+    /// This EvolOS has devices or a unit of its own.
+    NotEmpty,
+    /// No secure random numbers, or the list on the stick cannot be used.
+    NoKey,
+    /// The unit has all the managers it can have.
+    Full,
+    /// This cannot be the name of an EvolOS.
+    Name,
+}
+
+/// As many as a device can know.
+pub const MAX_MANAGERS: usize = 4;
 
 /// Bytes in the name of a unit.
 pub const MAX_UNIT_NAME: usize = 40;
@@ -441,4 +542,6 @@ pub enum DeviceProblem {
     Refused(Refusal),
     /// The answer of the device makes no sense.
     Nonsense,
+    /// Only the active manager of the unit does this.
+    Passive,
 }

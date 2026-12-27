@@ -103,6 +103,8 @@ impl Home {
         let mut effects = std::collections::VecDeque::from(effects);
         while let Some(effect) = effects.pop_front() {
             match effect {
+                // Without a unit, there is nothing to say about one.
+                Effect::Units(request) => panic!("{request:?}"),
                 Effect::Chat(event) => self.events.push(event),
                 Effect::Network(request) => {
                     for event in self.network(request) {

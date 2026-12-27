@@ -26,7 +26,7 @@ Everything else is at most three short ideas under "could". They never stop a pu
 1. Read [CONTRIBUTING.md](../../CONTRIBUTING.md), [AGENTS.md](../../AGENTS.md) and the guide in the folder that the change belongs to. For a view, this is [views/catalog/README.md](../../views/catalog/README.md).
 2. Go through the checklist in the pull request, point by point.
 3. Read the whole change. Is it correct? Look for states that nobody can leave, wrong results, missing limits and text that does not fit.
-4. Does the repository have something like it already?
+4. Does the repository have something like it already? Does another view have the same element or process? Name both, so that we notice when a shared one is worth it. This alone never stops a pull request.
 5. Does the change stay inside its folder? Anything else needs a reason.
 6. Sources, licenses, brands and data of real people.
 7. The state of the checks on GitHub. Checks that did not run have not passed.

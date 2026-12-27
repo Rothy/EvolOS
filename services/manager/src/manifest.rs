@@ -555,8 +555,9 @@ const BETWEEN_SERVICES: &[Connection] = &[
     },
 ];
 
-/// Names of the cells a cell can talk to.
+/// Names of the cells a cell can talk to. The channel of a view comes from the chat.
 pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
+    let chat = VIEW_CELLS.contains(&name).then_some("chat");
     let is_first = |(index, connection): &(usize, &Connection)| {
         let mut before = CONNECTIONS[..*index].iter();
         !before.any(|other| other.cells == connection.cells)
@@ -572,6 +573,7 @@ pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
             None
         }
     })
+    .chain(chat)
 }
 
 #[cfg(test)]
@@ -756,7 +758,7 @@ mod tests {
             let cell = &CELLS[index];
             assert_eq!(cell.name, name);
             assert!(cell.grants.is_empty() && !cell.essential);
-            assert_eq!(neighbours(name).count(), 0);
+            assert_eq!(neighbours(name).collect::<Vec<_>>(), ["chat"]);
             assert!(program(index).is_none());
         }
         // The chat opens this one, and the manager passes it on.

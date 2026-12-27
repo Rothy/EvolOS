@@ -9,11 +9,12 @@ use core::{
 use evolos_cell::{Handle, Registers, wait};
 use evolos_protocol::{
     BLOCK, BlockEvent, BlockRequest, FromManager, InputDriver, Link, MANY_BLOCKS, SerialEvent,
-    SerialRequest, Service, ToManager, UsbDevice, VERSION,
+    SerialRequest, Service, ToManager, UsbDevice, UsbEvent, UsbRequest, VERSION,
 };
 
 type Storage = Link<BlockEvent, BlockRequest>;
 type Ports = Link<SerialEvent, SerialRequest>;
+type Trial = Link<UsbEvent, UsbRequest>;
 
 #[derive(Default)]
 pub struct Links {
@@ -31,6 +32,12 @@ pub struct Links {
     /// Vendor, product and name of each serial port.
     found: BTreeMap<u32, (u16, u16, String)>,
     last_port: u32,
+    /// The driver that has a device on loan.
+    trial: Option<Trial>,
+    /// Like `connection`, for that driver.
+    trial_connection: u32,
+    /// The place of the device that it waits for.
+    wanted: Option<Vec<u8>>,
     /// What the manager knows, by place.
     attached: BTreeMap<Vec<u8>, UsbDevice>,
 }
@@ -91,6 +98,11 @@ impl Links {
                         });
                     }
                 }
+                (FromManager::Lend { place }, Some(channel)) => {
+                    self.trial = Some(Link::new(channel));
+                    self.trial_connection += 1;
+                    self.wanted = Some(place);
+                }
                 other => return Some(other),
             }
         }
@@ -104,12 +116,16 @@ impl Links {
         if self.ports.as_mut().is_some_and(|it| it.flush().is_err()) {
             self.ports = None;
         }
+        if self.trial.as_mut().is_some_and(|it| it.flush().is_err()) {
+            self.trial = None;
+        }
     }
 
     pub fn wait(&self, limit: Duration) {
         let mut handles = Vec::from([self.input.handle()]);
         handles.extend(self.storage.as_ref().map(Link::handle));
         handles.extend(self.ports.as_ref().map(Link::handle));
+        handles.extend(self.trial.as_ref().map(Link::handle));
         let _ = wait(&handles, Some(limit));
     }
 
@@ -192,6 +208,49 @@ impl Links {
             Ok(message) => message.map(|(request, _)| (self.ports_connection, request)),
             Err(_) => {
                 self.ports = None;
+                None
+            }
+        }
+    }
+
+    /// Which device a new driver on trial wants, only once.
+    pub fn next_loan(&mut self) -> Option<Vec<u8>> {
+        self.wanted.take()
+    }
+
+    pub fn trial_connection(&self) -> u32 {
+        self.trial_connection
+    }
+
+    pub fn is_on_trial(&self, connection: u32) -> bool {
+        self.trial.is_some() && connection == self.trial_connection
+    }
+
+    /// Its driver notices that the device is gone. A new one keeps waiting.
+    pub fn end_trial(&mut self) {
+        if self.wanted.is_none() {
+            self.trial = None;
+        }
+    }
+
+    pub fn tell_driver(&mut self, connection: u32, event: &UsbEvent) {
+        if connection == self.trial_connection
+            && self
+                .trial
+                .as_mut()
+                .is_some_and(|it| it.send(event).is_err())
+        {
+            self.trial = None;
+        }
+    }
+
+    /// The next request of the driver on trial, if it reads the answers.
+    pub fn next_for_device(&mut self) -> Option<UsbRequest> {
+        let trial = self.trial.as_mut().filter(|it| !it.is_behind())?;
+        match trial.receive() {
+            Ok(message) => message.map(|(request, _)| request),
+            Err(_) => {
+                self.trial = None;
                 None
             }
         }

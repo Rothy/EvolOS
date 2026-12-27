@@ -12,7 +12,8 @@ use evolos_elements::{
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Key,
-    MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, add_tag, keys, read_tags, tags_text,
+    MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UsbDevice, add_tag, keys, read_tags,
+    tags_text,
 };
 use evolos_setup::keyboard;
 
@@ -95,6 +96,8 @@ pub enum Action {
     Look(u32),
     /// Opens the dialog for pairing the device at this port.
     AskPair(u32),
+    /// Opens the workshop for a USB device without a driver. The program does it.
+    Build(usize),
     Write(Field),
     Choose(Choose),
     /// Keeps what the open dialog says.
@@ -169,6 +172,9 @@ pub struct Known<'a> {
 pub struct Devices {
     pub(crate) all: Vec<Device>,
     pub(crate) plugged: Vec<Plugged>,
+    /// At USB as well, but without a driver.
+    pub(crate) unused: Vec<UsbDevice>,
+    pub(crate) in_workshop: Option<UsbDevice>,
     /// Which device a port became by pairing, as long as it stays plugged in.
     pub(crate) paired: Vec<(u32, PublicKey)>,
     /// The device whose page is open.
@@ -217,6 +223,8 @@ impl Default for Devices {
         Devices {
             all: Vec::new(),
             plugged: Vec::new(),
+            unused: Vec::new(),
+            in_workshop: None,
             paired: Vec::new(),
             selected: None,
             search: Editor::new(MAX_SEARCH),
@@ -655,6 +663,7 @@ impl Devices {
             | Action::AskNetwork
             | Action::Look(_)
             | Action::AskPair(_)
+            | Action::Build(_)
             | Action::Details(_)
             | Action::AddFunction
             | Action::Choose(_)

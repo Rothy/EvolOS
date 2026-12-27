@@ -25,6 +25,8 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 
     chat, picker, storage, fetcher ---- keys
     chat, storage, network, usb ------- devices
+    chat, storage, fetcher, driver ---- workshop
+    usb -- driver, only during a try
   ------------------------------------------------
                      kernel         separates the cells, passes messages
 ```
@@ -36,7 +38,8 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`manager`](../services/manager) | Starts the other cells, connects them, starts them again when they crash and lists the hardware | All that the kernel can give |
 | [`display`](../services/display) | Draws the window and the mouse pointer, turns input into keys and clicks | Screen |
 | [`ps2`](../drivers/input/ps2) | Driver for old keyboards and most built-in ones | Keyboard ports |
-| [`driver`](../services/driver) | Runs a [driver that is a program](../drivers/README.md#a-driver-as-a-program), one cell for each. Today that is only `ps2`, and only if its own file is missing on the stick | Those of the driver |
+| [`driver`](../services/driver) | Runs a [driver that is a program](../drivers/README.md#a-driver-as-a-program), one cell for each. Today that is `ps2`, if its own file is missing on the stick, and `trial` for the driver that a person tries in the workshop | Those of the driver. `trial` has none and gets one USB device on loan |
+| [`workshop`](../services/workshop) | Leads a person from a USB device without a driver to a program for it: holds the document, the description, the program and the log of each try. A model gets its questions through the chat. See [ADR 0035](adr/0035-workshop-for-drivers.md) | None |
 | [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks, disks and serial ports | USB controllers, device memory |
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It only reads | NVMe controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
@@ -49,7 +52,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`keys`](../services/keys) | Opens the user's file of keys with the passphrase and sends questions together with the right key to a model in the cloud. Tells nobody a key | None |
 | [`devices`](../services/devices) | Keeps the list of paired devices and checks what may be done with them. It keeps the key of this EvolOS and talks to the devices, encrypted, through `network`. See [ADR 0027](adr/0027-device-management.md). It also finds out [what is plugged in over USB](adr/0032-devices-over-usb.md) and [pairs it](adr/0030-pairing.md) | None |
 | [`storage`](../services/storage) | Keeps the settings, the views, the list of paired devices, loaded models and the list of the hardware on the stick from which EvolOS started, gives `keys` the locked file of keys, and finds the partitions of all disks | All disks, but NVMe only for reading |
-| [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [menu of the views](adr/0034-views-that-stay.md), [EvolOS Setup](../views/setup), the [list of devices](../views/devices) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
+| [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [menu of the views](adr/0034-views-that-stay.md), [EvolOS Setup](../views/setup), the [list of devices](../views/devices), the [workshop for drivers](../views/workshop) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
 | [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC, in the home network or in the cloud | None |
 | [`model`](../services/model) | Runs the language model on the processor | Read the model file |
 
@@ -87,11 +90,12 @@ A cell is a program with its own memory. It reaches everything else through **ha
 EvolOS is a prototype. Please do not protect real data with it.
 
 - **Drivers for USB, disks and network:** Devices write into memory on their own. EvolOS does not use the IOMMU yet, so such a driver could reach all memory if it was taken over.
-- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models at home go only to private addresses and are not encrypted, those to the cloud always are. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, asks [four time servers](../abilities/time/README.md#time-servers) for the time, and reaches GitHub when the user checks the network. For the first wish for a view, it also fetches the newest [catalog](../views/catalog/README.md) from there, without telling the wish. The library asks GitHub for a newer list and Hugging Face for a model only on request. If the user shares a view, EvolOS signs in at `github.com` and sends the view to `api.github.com`. If the user chose a model in the cloud, the conversation goes to its provider. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
+- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models at home go only to private addresses and are not encrypted, those to the cloud always are. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, asks [four time servers](../abilities/time/README.md#time-servers) for the time, and reaches GitHub when the user checks the network. For the first wish for a view, it also fetches the newest [catalog](../views/catalog/README.md) from there, without telling the wish. The library asks GitHub for a newer list and Hugging Face for a model only on request. The workshop for drivers loads source code of FreeBSD from there after the user agreed to the names of the files. If the user shares a view, EvolOS signs in at `github.com` and sends the view to `api.github.com`. If the user chose a model in the cloud, the conversation goes to its provider. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.
 - **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt. Serial ports work with the USB standard for them and with the chips CP210x, FTDI and CH340. So far, the driver was tried only with an FTDI chip that QEMU emulates.
+- **Drivers from the workshop** run until the PC is switched off, one at a time, and are not saved. EvolOS cannot judge requests that a manufacturer made up, so a wrong program can damage its device. The workshop was tried only with a card reader that QEMU emulates and with answers that we wrote.
 - **The list of the hardware** knows devices on PCI and USB. Others, such as many touchpads, are missing.
 - **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). There, it loads no models and no newer catalog from the internet, uses none in the cloud, and shares nothing. The chat with the included model works without them.
 - **Models on the stick:** At most eight. The stick has to be FAT32 and must not have been pulled out while something was written. A loading that is interrupted starts from the beginning after a restart. The start compares only the size of a model, not its content.

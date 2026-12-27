@@ -46,13 +46,16 @@ It can use only what its `driver.toml` names. The rest is missing in its cell, a
 | `ports` | `read(port)` and `write(port, value)` with `"data"` or `"command"` | `device` and PS/2 |
 | `registers` | `read8(place)`, `write8(place, value)`, the same with `16` and `32` | `device` on PCI |
 | `memory` | `take(bytes)` returns an address for the device. `read8(address)`, `write8(address, value)`, the same with `16` and `32` | `device-memory` |
+| `usb` | `endpoints()`, `control(kind, request, value, index, data or length)`, `read(endpoint, length, milliseconds)` and `write(endpoint, bytes)` | a USB device, for now only in the [workshop](../docs/adr/0035-workshop-for-drivers.md) |
 | `input` | `devices(keyboard, mouse)`, `key(usage, pressed)`, `move(x, y)`, `position(x, y)`, `button(number, pressed)`, `wheel(steps)` | `input` in `provides` |
 
-**Limits:** `start()` has 10 seconds and 5 million steps, `round()` 1 second, 200,000 steps and 128 messages. A program is at most 64 KiB long and can take 1 MiB of memory for its device. If it breaks a rule or a limit, its cell ends, the log names the function and the line, and the manager starts it again after a pause. A program cannot catch this with `try`.
+With `usb`, a program reaches exactly one device, which no other part of EvolOS uses. `endpoints()` lists its endpoints with `address`, `kind`, `size` and `interface`. Bytes are lists of numbers. For a kind from 0x80 on, `control` takes a length and returns the bytes of the device. Otherwise it takes the bytes for the device and returns whether the device took them. `read` returns `null` if nothing came in time, and the next call goes on waiting for the same transfer.
 
-**Not yet:** Programs for devices on PCI, which `registers` and `memory` are for. They could make their device overwrite any memory, so the build refuses them until EvolOS uses the IOMMU. The services `frames` and `blocks` are missing as well.
+**Limits:** `start()` has 10 seconds and 5 million steps, `round()` 1 second, 200,000 steps and 128 messages. A transfer with `usb` has up to 4096 bytes, or 512 bytes for a request to the device. A program is at most 64 KiB long and can take 1 MiB of memory for its device. If it breaks a rule or a limit, its cell ends, the log names the function and the line, and the manager starts it again after a pause. A program cannot catch this with `try`.
 
-**Locked:** For PS/2, the cell knows all commands of the controller and lets only those for keyboard and mouse through. It cannot know which registers of another device, or which commands to a keyboard or mouse, change something for good. There, only the rules above and the person who reads the program protect the hardware.
+**Not yet:** Programs for devices on PCI, which `registers` and `memory` are for. They could make their device overwrite any memory, so the build refuses them until EvolOS uses the IOMMU. The services `frames` and `blocks` are missing as well. Of a USB device, only the first setting of each interface can be used, and only endpoints of the kinds bulk and interrupt.
+
+**Locked:** For PS/2, the cell knows all commands of the controller and lets only those for keyboard and mouse through. For USB, the cell of the controller lets standard requests only read, and it lets nothing through to the interface for new firmware (class FE, subclass 01). It cannot know which registers of another device, which requests that a manufacturer invented, or which commands to a keyboard or mouse, change something for good. There, only the rules above and the person who reads the program protect the hardware.
 
 ## `driver.toml`
 

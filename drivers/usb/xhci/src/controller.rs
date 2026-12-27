@@ -1,6 +1,8 @@
 //! Driver for one xHCI controller. Numbers in comments are chapters of the
 //! xHCI specification 1.2.
 
+mod lend;
+
 use alloc::{
     collections::{BTreeMap, VecDeque},
     format,
@@ -14,7 +16,7 @@ use evolos_protocol::{
     UsbDevice,
 };
 use evolos_usb::{
-    descriptor::{self, Class, Configuration, Endpoint, Identity, Interface},
+    descriptor::{self, Class, Configuration, Endpoint, Identity, Interface, Open},
     hid,
     recovery::{Troubles, translator_buffers},
     serial::{self, Order},
@@ -25,6 +27,7 @@ use crate::{
     links::Links,
     ring::{Block, Events, PAGE, Ring},
 };
+use lend::Loan;
 
 const MAX_SLOTS: usize = 32;
 const MAX_INTERFACES: usize = 4;
@@ -186,6 +189,9 @@ struct Device {
     interfaces: Vec<Active>,
     disk: Option<Disk>,
     ports: Vec<Serial>,
+    /// Then it has no other use here, and its port stays in the list of those
+    /// that are ignored.
+    loan: Option<Loan>,
     hub_ports: u8,
     /// Failures in a row while asking a hub.
     hub_failures: u32,
@@ -254,9 +260,19 @@ impl Pipe {
     }
 }
 
+/// An endpoint for the controller to open.
+struct Way {
+    address: u8,
+    is_interrupt: bool,
+    endpoint: Endpoint,
+    ring: Shared,
+}
+
 /// What the driver waits for.
 struct Transfer {
     blocks: [u64; 3],
+    /// Bytes missing from an answer that was shorter than allowed.
+    missing: u32,
     /// How it ended, and how many bytes are missing.
     result: Option<(u8, u32)>,
 }
@@ -307,6 +323,8 @@ pub struct Controller {
     memory: Shared,
     /// What a disk sends or gets. Only one of them works at a time.
     disk_data: Shared,
+    /// The rings and the data of the device that is on loan.
+    lending: Shared,
     commands: Ring,
     events: Events,
     /// The command that was waited for, with its result and slot.
@@ -378,6 +396,7 @@ impl Controller {
         let list_pages = (scratchpads * 8).div_ceil(PAGE);
         let memory = Shared::new(dma, list + list_pages + scratchpads).map_err(|_| "no memory")?;
         let disk_data = Shared::new(dma, 2 * DISK_DATA / PAGE).map_err(|_| "no memory")?;
+        let lending = Shared::new(dma, lend::PAGES).map_err(|_| "no memory")?;
         // 6.4.1: The data of one entry must not cross a border of 64 KB.
         let border = disk_data.bus().next_multiple_of(DISK_DATA as u64);
         let disk_data = disk_data.at((border - disk_data.bus()) as usize);
@@ -409,6 +428,7 @@ impl Controller {
             fast_ports,
             memory,
             disk_data,
+            lending,
             commands,
             events,
             pending: None,
@@ -515,7 +535,12 @@ impl Controller {
                     if let Some(transfer) = &mut self.transfer
                         && transfer.blocks.contains(&event.parameter)
                     {
-                        transfer.result = Some((code, event.status & 0xFF_FFFF));
+                        let missing = event.status & 0xFF_FFFF;
+                        if code == SHORT && event.parameter != transfer.blocks[2] {
+                            transfer.missing = missing;
+                        } else {
+                            transfer.result = Some((code, missing));
+                        }
                     } else if endpoint != 1 {
                         self.report(driver, slot, endpoint, code, event);
                     }
@@ -537,6 +562,9 @@ impl Controller {
         let Some(device) = self.devices.get_mut(&slot) else {
             return;
         };
+        if let Some(loan) = &mut device.loan {
+            return loan.report(driver, endpoint, code, event);
+        }
         if let Some(port) = device.ports.iter_mut().find(|port| port.has(endpoint)) {
             let is_input = port.input.index() == endpoint;
             let is_fine = if is_input {
@@ -654,23 +682,25 @@ impl Controller {
 
     /// Sends a request to a device. Received data is in the buffer of the slot.
     fn control(&mut self, driver: &mut Links, slot: u8, request: Request) -> Result<(), Fault> {
-        self.control_with(driver, slot, request, &[])
+        self.control_with(driver, slot, request, &[]).map(|_| ())
     }
 
     fn order(&mut self, driver: &mut Links, slot: u8, order: &Order) -> Result<(), Fault> {
         let length = order.data.len() as u16;
         let request = request(order.kind, order.request, order.value, order.index, length);
         self.control_with(driver, slot, request, &order.data)
+            .map(|_| ())
     }
 
-    /// The data is for requests to the device and as long as they say.
+    /// The data is for requests to the device and as long as they say. Returns
+    /// how many bytes went in or out.
     fn control_with(
         &mut self,
         driver: &mut Links,
         slot: u8,
         request: Request,
         data: &[u8],
-    ) -> Result<(), Fault> {
+    ) -> Result<u16, Fault> {
         const INWARD: u32 = 1 << 16;
         const DATA_INSIDE: u32 = 1 << 6;
         let buffer = self.slot_page(slot, BUFFER);
@@ -694,13 +724,18 @@ impl Controller {
         let mut blocks = [first; 3];
         if has_data {
             let length = request.length.into();
-            let direction = if is_answer { INWARD } else { 0 };
+            let direction = if is_answer {
+                INWARD | REPORT_WHEN_SHORT
+            } else {
+                0
+            };
             blocks[1] = ring.push(Block::new(kind::DATA, buffer.bus(), length, direction));
         }
         let direction = if has_data && is_answer { 0 } else { INWARD };
         blocks[2] = ring.push(Block::new(kind::STATUS, 0, 0, direction | REPORT_WHEN_DONE));
         self.transfer = Some(Transfer {
             blocks,
+            missing: 0,
             result: None,
         });
         self.ring_doorbell(slot, 1);
@@ -715,9 +750,12 @@ impl Controller {
             }
             sleep(Duration::from_millis(1));
         };
-        self.transfer = None;
+        let transfer = self.transfer.take();
         let fault = match code {
-            Some(DONE | SHORT) => return Ok(()),
+            Some(DONE | SHORT) => {
+                let missing = transfer.map_or(0, |it| it.missing);
+                return Ok(request.length.saturating_sub(missing as u16));
+            }
             Some(STALLED) => Fault::Refused,
             Some(code) => Fault::Code(code),
             None => Fault::TimedOut,
@@ -1019,6 +1057,9 @@ impl Controller {
         let Some(port) = self.devices.get(&slot).map(|device| device.place.port) else {
             return;
         };
+        if self.devices[&slot].loan.is_some() {
+            return self.remove(driver, slot);
+        }
         log!("{port:?}: does not recover");
         let known = driver.attached(&self.path(port)).cloned();
         self.remove(driver, slot);
@@ -1157,7 +1198,8 @@ impl Controller {
         }
     }
 
-    fn add(&mut self, driver: &mut Links, port: Port) -> Result<(), Fault> {
+    /// Resets the device at a port and makes room for it.
+    fn open_slot(&mut self, driver: &mut Links, port: Port) -> Result<u8, Fault> {
         let speed = self.reset_port(driver, port)?;
         let place = self.place(port, speed)?;
         let slot = self.command(driver, kind::ENABLE_SLOT, 0, 0, 0)?;
@@ -1176,10 +1218,16 @@ impl Controller {
                 interfaces: Vec::new(),
                 disk: None,
                 ports: Vec::new(),
+                loan: None,
                 hub_ports: 0,
                 hub_failures: 0,
             },
         );
+        Ok(slot)
+    }
+
+    fn add(&mut self, driver: &mut Links, port: Port) -> Result<(), Fault> {
+        let slot = self.open_slot(driver, port)?;
         let name = match self.set_up(driver, slot) {
             Ok(name) => name,
             Err(fault) => {
@@ -1196,6 +1244,7 @@ impl Controller {
         {
             Some(device) => {
                 about.used_as = device.description().into();
+                about.endpoints.clear();
                 for port in &mut device.ports {
                     port.number = Some(driver.add_port(&about));
                 }
@@ -1227,15 +1276,14 @@ impl Controller {
         descriptor::text(&copy(&self.slot_page(slot, BUFFER), LONGEST.into()))
     }
 
-    /// Leaves the device without interfaces if it is of no use here. Returns
-    /// where its name is, or zero.
-    fn set_up(&mut self, driver: &mut Links, slot: u8) -> Result<u8, Fault> {
+    /// Gives the device an address and asks what it is.
+    fn identify(
+        &mut self,
+        driver: &mut Links,
+        slot: u8,
+    ) -> Result<(Identity, Configuration), Fault> {
         const DEVICE: u16 = 1 << 8;
         const CONFIGURATION: u16 = 2 << 8;
-        const REPORT: u16 = 0x22 << 8;
-        const SET_IDLE: u8 = 10;
-        const SET_PROTOCOL: u8 = 11;
-        const REPORT_PROTOCOL: u16 = 1;
 
         let speed = self.devices[&slot].speed;
         let first_guess = match speed {
@@ -1260,7 +1308,6 @@ impl Controller {
         self.control(driver, slot, get)?;
         let identity = Identity::read(&copy(&buffer, Identity::LENGTH.into()));
         let identity = identity.ok_or(Fault::Nonsense)?;
-        (self.about.vendor, self.about.product) = (identity.vendor, identity.product);
 
         let get = |length| request(0x80, GET_DESCRIPTOR, CONFIGURATION, 0, length);
         self.control(driver, slot, get(9))?;
@@ -1268,6 +1315,22 @@ impl Controller {
         self.control(driver, slot, get(length))?;
         let configuration =
             Configuration::read(&copy(&buffer, length.into())).ok_or(Fault::Nonsense)?;
+        Ok((identity, configuration))
+    }
+
+    /// Leaves the device without interfaces if it is of no use here. Returns
+    /// where its name is, or zero.
+    fn set_up(&mut self, driver: &mut Links, slot: u8) -> Result<u8, Fault> {
+        const REPORT: u16 = 0x22 << 8;
+        const SET_IDLE: u8 = 10;
+        const SET_PROTOCOL: u8 = 11;
+        const REPORT_PROTOCOL: u16 = 1;
+
+        let (identity, configuration) = self.identify(driver, slot)?;
+        let speed = self.devices[&slot].speed;
+        let buffer = self.slot_page(slot, BUFFER);
+        (self.about.vendor, self.about.product) = (identity.vendor, identity.product);
+        self.about.endpoints = configuration.endpoints.iter().map(Open::about).collect();
         self.about.classes = configuration.classes;
         if self.about.classes.is_empty() {
             self.about.classes.push(identity.class);
@@ -1551,41 +1614,61 @@ impl Controller {
         slot: u8,
         interfaces: &[Interface],
     ) -> Result<(), Fault> {
-        const BULK_OUT: u32 = 2;
-        const BULK_IN: u32 = 6;
-        const INTERRUPT_IN: u32 = 7;
+        let mut ways = Vec::new();
+        for (number, interface) in interfaces.iter().enumerate() {
+            let page = self.slot_page(slot, REPORTS + number);
+            let from = interface.input;
+            let mut input = Way {
+                address: from.number | TO_THE_PC,
+                is_interrupt: true,
+                endpoint: from,
+                ring: page,
+            };
+            if let Class::Storage { output } | Class::Serial { output, .. } = interface.class {
+                input.is_interrupt = false;
+                input.ring = page.at(DISK_INPUT);
+                ways.push(Way {
+                    address: output.number,
+                    is_interrupt: false,
+                    endpoint: output,
+                    ring: page.at(DISK_OUTPUT),
+                });
+            }
+            ways.push(input);
+        }
+        self.configure(driver, slot, &ways)
+    }
+
+    fn configure(&mut self, driver: &mut Links, slot: u8, ways: &[Way]) -> Result<(), Fault> {
+        const BULK: u32 = 2;
+        const INTERRUPT: u32 = 3;
+        const TO_THE_PC: u32 = 4;
         const TRIES: u32 = 3;
         let speed = self.devices[&slot].speed;
         let input = self.start_input(slot);
         let mut added = 1u32;
         let mut last = 1;
-        let mut open = |address: u8, kind: u32, info: Endpoint, ring: Shared| {
-            let index = endpoint_index(address);
+        for way in ways {
+            let index = endpoint_index(way.address);
             added |= 1 << index;
             last = last.max(index);
-            let endpoint = input.at((index as usize + 1) * self.context_bytes);
+            let place = input.at((index as usize + 1) * self.context_bytes);
+            let info = way.endpoint;
             let (max_packet, burst) = (u32::from(info.max_packet), u32::from(info.burst));
-            let (interval, expected) = if kind == INTERRUPT_IN {
+            let (mut kind, interval, expected) = if way.is_interrupt {
                 let expected = (max_packet * (burst + 1)).min(0xFFFF);
-                (interval(speed, info.interval), expected << 16 | expected)
+                let interval = interval(speed, info.interval);
+                (INTERRUPT, interval, expected << 16 | expected)
             } else {
-                (0, storage::BLOCK as u32)
+                (BULK, 0, storage::BLOCK as u32)
             };
-            endpoint.write(0, interval << 16);
-            endpoint.write(4, max_packet << 16 | burst << 8 | kind << 3 | TRIES << 1);
-            endpoint.write(8, Ring::new(ring).position());
-            endpoint.write(16, expected);
-        };
-        for (number, interface) in interfaces.iter().enumerate() {
-            let page = self.slot_page(slot, REPORTS + number);
-            let from = interface.input;
-            let address = from.number | TO_THE_PC;
-            if let Class::Storage { output } | Class::Serial { output, .. } = interface.class {
-                open(address, BULK_IN, from, page.at(DISK_INPUT));
-                open(output.number, BULK_OUT, output, page.at(DISK_OUTPUT));
-            } else {
-                open(address, INTERRUPT_IN, from, page);
+            if way.address >> 7 != 0 {
+                kind |= TO_THE_PC;
             }
+            place.write(0, interval << 16);
+            place.write(4, max_packet << 16 | burst << 8 | kind << 3 | TRIES << 1);
+            place.write(8, Ring::new(way.ring).position());
+            place.write(16, expected);
         }
         input.write(4, added);
         let context = input.at(self.context_bytes);
@@ -1820,6 +1903,7 @@ impl Controller {
         let (address, endpoint) = (pipe.address, pipe.index());
         self.transfer = Some(Transfer {
             blocks: [block; 3],
+            missing: 0,
             result: None,
         });
         self.ring_doorbell(slot, endpoint);
@@ -2047,7 +2131,10 @@ impl Controller {
         self.failed.retain(|&other| other != slot);
         self.changed_hubs.remove(&slot);
         if let Some(mut device) = self.devices.remove(&slot) {
-            driver.detach(&self.path(device.place.port));
+            // Then the device is still there, only its driver ends.
+            if device.loan.is_none() {
+                driver.detach(&self.path(device.place.port));
+            }
             for input in device
                 .interfaces
                 .iter_mut()
@@ -2181,6 +2268,7 @@ impl Device {
             .flat_map(|disk| [&disk.input, &disk.output]);
         let ports = self.ports.iter();
         let pipes = pipes.chain(ports.flat_map(|port| [&port.input, &port.output]));
+        let pipes = pipes.chain(self.loan.iter().flat_map(Loan::pipes));
         let interfaces = self.interfaces.iter();
         pipes
             .map(|pipe| (pipe.index(), &pipe.ring))

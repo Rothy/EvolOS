@@ -10,7 +10,7 @@ use alloc::{
 };
 use core::time::Duration;
 use evolos_protocol::{
-    Computer, MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, UsbDevice, maker,
+    Computer, MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_ENDPOINTS, MAX_PLACE, UsbDevice, maker,
 };
 use evolos_saved::{REPORT_BYTES, REPORT_HEADER};
 
@@ -20,6 +20,8 @@ use crate::pci::Device;
 const DELAY: Duration = Duration::from_secs(3);
 /// More than anybody plugs in.
 const MAX_USB: usize = 64;
+/// USB devices without a driver that are told one by one.
+const MAX_UNUSED: usize = 16;
 const MAX_DISKS: usize = 32;
 const MAX_PROBLEMS: usize = 8;
 const CUT: &str = "More devices: not shown\n";
@@ -56,6 +58,7 @@ impl Hardware {
             return;
         }
         device.classes.truncate(MAX_CLASSES);
+        device.endpoints.truncate(MAX_ENDPOINTS);
         for text in [&mut device.name, &mut device.used_as] {
             *text = clean(text, MAX_DEVICE_NAME);
         }
@@ -63,10 +66,23 @@ impl Hardware {
         self.changed(now);
     }
 
-    pub fn detached(&mut self, cell: usize, place: Vec<u8>, now: Duration) {
-        if self.usb.remove(&(cell, place)).is_some() {
+    pub fn detached(&mut self, cell: usize, place: &[u8], now: Duration) {
+        if self.usb.remove(&(cell, place.into())).is_some() {
             self.changed(now);
         }
+    }
+
+    /// USB devices that wait for a driver.
+    pub fn unused(&self) -> impl Iterator<Item = &UsbDevice> {
+        let all = self.usb.values().filter(|device| device.needs_driver());
+        all.take(MAX_UNUSED)
+    }
+
+    /// The cell whose controller has such a device at this place.
+    pub fn owner(&self, place: &[u8]) -> Option<usize> {
+        let mut all = self.usb.iter();
+        all.find(|((_, known), device)| known == place && device.needs_driver())
+            .map(|((cell, _), _)| *cell)
     }
 
     pub fn disk(&mut self, cell: usize, number: u32, name: &str, about: &str, now: Duration) {
@@ -347,6 +363,7 @@ mod tests {
             classes: vec![class],
             name: name.into(),
             used_as: used_as.into(),
+            endpoints: vec![],
         }
     }
 
@@ -465,15 +482,44 @@ mod tests {
         let with_stick = report(&mut hardware, 2 * LATER).unwrap();
         assert_eq!(with_stick.matches("Stick").count(), 1);
 
-        hardware.detached(8, vec![1, 1], 2 * LATER);
+        hardware.detached(8, &[1, 1], 2 * LATER);
         hardware.attached(8, stick.clone(), 2 * LATER);
         assert_eq!(report(&mut hardware, 3 * LATER), None, "it came back");
-        hardware.detached(8, vec![1, 2], 3 * LATER);
-        hardware.detached(7, vec![1, 1], 3 * LATER);
+        hardware.detached(8, &[1, 2], 3 * LATER);
+        hardware.detached(7, &[1, 1], 3 * LATER);
         hardware.forget(7, 3 * LATER);
         assert_eq!(hardware.due(), None, "not known");
         hardware.forget(8, 3 * LATER);
         assert_eq!(report(&mut hardware, 4 * LATER), Some(empty));
+    }
+
+    #[test]
+    fn devices_that_wait_for_a_driver_are_listed() {
+        let mut hardware = Hardware::new(vec![], Duration::ZERO);
+        let reader = usb(&[1, 2], 0x0B_0000, "Reader", "");
+        let silent = UsbDevice {
+            vendor: 0,
+            ..usb(&[1, 5], 0, "", "")
+        };
+        for device in [
+            usb(&[1, 1], 0x03_0101, "Keyboard", "keyboard"),
+            reader.clone(),
+            usb(&[1, 3], 0x09_0000, "Hub", ""),
+            silent,
+        ] {
+            hardware.attached(8, device, Duration::ZERO);
+        }
+        assert_eq!(hardware.unused().collect::<Vec<_>>(), [&reader]);
+        assert_eq!(hardware.owner(&[1, 2]), Some(8));
+        for place in [&[1, 1][..], &[1, 3], &[1, 5], &[1, 2, 1], &[]] {
+            assert_eq!(hardware.owner(place), None, "{place:?}");
+        }
+        for port in 10..60 {
+            hardware.attached(8, usb(&[1, port], 0xFF_0000, "", ""), Duration::ZERO);
+        }
+        assert_eq!(hardware.unused().count(), MAX_UNUSED);
+        hardware.detached(8, &[1, 2], Duration::ZERO);
+        assert_eq!(hardware.owner(&[1, 2]), None);
     }
 
     #[test]

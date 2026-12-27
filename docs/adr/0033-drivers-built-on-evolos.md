@@ -35,7 +35,7 @@ The model, the internet and sharing stay with the cells that have them today. Al
 5. **Confirm.** Only a person can say that the device works.
 6. **Share.** The question from ADR 0024 follows. The program, `driver.toml`, `SOURCES.md` and the report of the test become a pull request in the name of the person.
 
-**Writing to permanent memory, firmware, voltages or clocks stays locked** in the interpreter where it can know them, and forbidden by the rules everywhere else.
+**Writing to permanent memory, firmware, voltages or clocks stays locked** in the interpreter where it can know them, and forbidden by the rules everywhere else. For USB, [the cell of the controller](0035-workshop-for-drivers.md) locks them.
 
 **A driver of somebody else needs a signed list,** as ADR 0017 says. A merged driver is in the list of a publisher, and the person in front of the PC agrees to it. A driver that was built on this PC only needs the approval of its person.
 

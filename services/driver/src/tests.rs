@@ -1,14 +1,15 @@
 use super::*;
-use alloc::{format, vec};
-use evolos_protocol::InputEvent;
+use alloc::{collections::VecDeque, format, vec};
 
 mod ps2;
+mod usb;
 
 const ALL: Rights = Rights {
     ports: true,
     registers: Some(4096),
     memory: true,
     input: true,
+    usb: Some(Vec::new()),
 };
 
 /// Remembers what a program did.
@@ -20,6 +21,9 @@ struct Fake {
     registers: Vec<(usize, u8, u32)>,
     blocks: Vec<Vec<u8>>,
     events: Vec<InputEvent>,
+    asked: Vec<UsbRequest>,
+    answers: VecDeque<UsbEvent>,
+    is_gone: bool,
 }
 
 impl Outside for Fake {
@@ -71,6 +75,21 @@ impl Outside for Fake {
 
     fn send(&mut self, event: InputEvent) {
         self.events.push(event);
+    }
+
+    fn ask(&mut self, request: UsbRequest) {
+        self.asked.push(request);
+    }
+
+    fn answer(&mut self, time: Duration) -> Result<Option<UsbEvent>, String> {
+        if self.is_gone {
+            return Err("The device is gone.".into());
+        }
+        let answer = self.answers.pop_front();
+        if answer.is_none() {
+            self.time += time;
+        }
+        Ok(answer)
     }
 }
 
@@ -149,8 +168,9 @@ fn a_right_that_is_missing_is_refused_before_the_start() {
         ("registers", "registers.read32(0)"),
         ("memory", "memory.take(1)"),
         ("input", "input.wheel(1)"),
+        ("usb", "usb.read(0x81, 8, 0)"),
     ] {
-        let (result, fake) = start(&format!("log.write('a');\n{call};"), none);
+        let (result, fake) = start(&format!("log.write('a');\n{call};"), none.clone());
         let expected = format!("start, line 1: This driver has no right to use {ability}.");
         assert_eq!(result.unwrap_err(), expected);
         assert!(fake.borrow().log.is_empty());

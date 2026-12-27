@@ -1,7 +1,9 @@
 //! Holds the conversation and hands each question to the best model there is.
 
+pub(crate) mod alone;
 mod views;
 
+use alone::Alone;
 use views::Draft;
 
 use crate::{
@@ -21,7 +23,7 @@ use core::{mem, net::SocketAddrV4, time::Duration};
 use evolos_protocol::{
     CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, Format, MAX_CHOSEN,
     MAX_POST, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, PostEvent,
-    RemoteModel, Server, Speed, parts,
+    RemoteModel, SMALL_MODEL, Server, Speed, billions, parts,
 };
 use evolos_views::{Offers, about_open_view};
 
@@ -32,9 +34,6 @@ pub const LONGEST_ANSWER: usize = 32 << 10;
 pub const LONGEST_VIEW: usize = 16 << 10;
 /// The same in parts. The checker allows less, but a model can correct that.
 pub const LONGEST_PARTS: usize = 96 << 10;
-/// Billions of parameters up to which a model chooses among ready-made views
-/// instead of building one.
-const SMALL: f32 = 14.0;
 /// The model on this PC reads slowly, so it gets less of what it missed.
 const LONGEST_RECAP: usize = 3000;
 const LONGEST_RECAP_MESSAGE: usize = 1000;
@@ -91,6 +90,8 @@ struct Pause {
 
 /// A question that waits for its answer.
 struct Turn {
+    /// The question if it does not belong to the conversation.
+    alone: Option<Alone>,
     facts: String,
     /// The view that the wish changes, or nothing.
     open: String,
@@ -108,7 +109,7 @@ struct Turn {
 impl Turn {
     /// What the model with this name chooses from, unless it builds the view.
     fn offers_for(&self, name: &str, is_here: bool) -> Option<&Offers> {
-        let is_small = billions(name).map_or(is_here, |size| size <= SMALL);
+        let is_small = billions(name).map_or(is_here, |size| size <= SMALL_MODEL);
         self.offers.as_ref().filter(|_| is_small)
     }
 }
@@ -129,17 +130,6 @@ struct Remote {
     /// if it is valid.
     view: String,
     has_thought: bool,
-}
-
-/// The size of a model, if its name says it, as in "gemma3:4b".
-fn billions(name: &str) -> Option<f32> {
-    let name = name.to_ascii_lowercase();
-    let parts = name.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '.');
-    let sizes = parts.filter_map(|part| {
-        let size = part.strip_suffix('b')?;
-        size.strip_prefix('e').unwrap_or(size).parse::<f32>().ok()
-    });
-    sizes.reduce(f32::max)
 }
 
 pub struct Picker {
@@ -178,6 +168,7 @@ pub struct Picker {
     /// find a mistake in it.
     tried: Option<Turn>,
     repair: String,
+    alone: alone::Draft,
     lookups: Lookups,
     ids: u32,
     told_by: Option<RemoteModel>,
@@ -212,6 +203,7 @@ impl Default for Picker {
             turn: None,
             tried: None,
             repair: String::new(),
+            alone: alone::Draft::default(),
             lookups: Lookups::default(),
             ids: 0,
             told_by: None,
@@ -368,6 +360,7 @@ impl Picker {
         self.wants_words = false;
         self.tried = None;
         self.repair.clear();
+        self.alone = alone::Draft::default();
     }
 
     fn tell_history(&mut self) {
@@ -435,6 +428,11 @@ impl Picker {
                     self.form.push_str(&text);
                 }
             }
+            ModelRequest::Ask { chat, text, last } => {
+                if chat == self.chat {
+                    self.add_alone(&text, last);
+                }
+            }
             ModelRequest::Stop => match self.remote() {
                 Some(_) => self.finish_remote(End::Stopped),
                 // Its answer says when it is over.
@@ -493,6 +491,7 @@ impl Picker {
         self.tried = None;
         self.repair.clear();
         self.turn = Some(Turn {
+            alone: None,
             facts: mem::take(&mut self.facts),
             open: mem::take(&mut self.open),
             is_view,
@@ -518,13 +517,19 @@ impl Picker {
                 None => break None,
             }
         };
-        if let Some(answer) = self.messages.last_mut() {
-            answer.by.clone_from(&next);
-        }
         self.tell_by(next.clone());
         let Some(turn) = &self.turn else {
             return;
         };
+        if turn.alone.is_some() {
+            return match next {
+                Some(model) => self.ask_remote(model, None),
+                None => self.finish(End::Unable, Speed::default()),
+            };
+        }
+        if let Some(answer) = self.messages.last_mut() {
+            answer.by.clone_from(&next);
+        }
         let (is_view, is_in_parts) = (turn.is_view, is_in_parts(&turn.open));
         match next {
             Some(model) if is_view => {
@@ -580,8 +585,11 @@ impl Picker {
             attempt: attempt.as_ref(),
             offers,
         };
-        let mut json = question.write(LONGEST_CONTEXT);
-        if json.len() > MAX_POST {
+        let mut json = match &turn.alone {
+            Some(alone) => alone.write(&model.name),
+            None => question.write(LONGEST_CONTEXT),
+        };
+        if json.len() > MAX_POST && turn.alone.is_none() {
             json = question.write(0);
         }
         self.ids += 1;
@@ -715,13 +723,15 @@ impl Picker {
 
     fn finish(&mut self, end: End, speed: Speed) {
         let turn = self.turn.take();
-        self.tried = turn.filter(|turn| end == End::Finished && turn.draft.is_some());
-        if let Some(answer) = self.messages.last_mut() {
-            answer.end = end;
-            answer.summarize();
+        if turn.as_ref().is_none_or(|turn| turn.alone.is_none()) {
+            self.tried = turn.filter(|turn| end == End::Finished && turn.draft.is_some());
+            if let Some(answer) = self.messages.last_mut() {
+                answer.end = end;
+                answer.summarize();
+            }
+            let forgotten = shorten(&mut self.messages);
+            self.known_here = self.known_here.saturating_sub(forgotten);
         }
-        let forgotten = shorten(&mut self.messages);
-        self.known_here = self.known_here.saturating_sub(forgotten);
         let status = self.status();
         let left = match &status {
             Some(ModelEvent::Ready { left, .. }) => {
@@ -1057,6 +1067,13 @@ impl Picker {
 
     /// Returns whether everything fitted into the answer.
     fn write(&mut self, text: &str) -> bool {
+        if let Some(alone) = self.turn.as_mut().and_then(|turn| turn.alone.as_mut()) {
+            let fits = alone.add(text.len());
+            if fits {
+                self.tell_text(text);
+            }
+            return fits;
+        }
         let Some(answer) = self.messages.last_mut() else {
             return false;
         };

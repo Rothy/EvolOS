@@ -12,3 +12,4 @@ mod share;
 mod shelf;
 mod view;
 pub mod wish;
+mod workshop;

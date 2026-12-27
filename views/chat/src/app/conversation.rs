@@ -26,7 +26,7 @@ impl App {
     }
 
     pub(crate) fn can_ask(&self) -> bool {
-        self.model == Model::Ready && !self.is_full()
+        self.model == Model::Ready && !self.is_full() && !self.errand.is_asked
     }
 
     pub fn can_send(&self) -> bool {
@@ -34,10 +34,11 @@ impl App {
     }
 
     pub(super) fn is_model_coming(&self) -> bool {
-        matches!(
-            self.model,
-            Model::Away | Model::Loading(_) | Model::Clearing
-        )
+        self.errand.is_asked
+            || matches!(
+                self.model,
+                Model::Away | Model::Loading(_) | Model::Clearing
+            )
     }
 
     pub fn model_connected(&mut self) {
@@ -57,6 +58,7 @@ impl App {
         if self.is_answering() {
             self.end_answer(End::Interrupted, Speed::default());
         }
+        self.end_errand(End::Interrupted);
     }
 
     pub fn model(&mut self, event: ModelEvent) {
@@ -71,6 +73,7 @@ impl App {
                 if core::mem::take(&mut self.sends_when_ready) {
                     self.hint = None;
                 }
+                self.go_on_errand();
             }
             ModelEvent::By(writer) => {
                 self.setup.models.writer = writer;
@@ -97,6 +100,9 @@ impl App {
                 }
             }
             ModelEvent::Text { chat, text } => {
+                if chat == self.chat && self.give_to_workshop(&text) {
+                    return;
+                }
                 if chat == self.chat && self.is_answering() {
                     self.model = Model::Writing;
                     if let Some(message) = self.messages.last_mut() {
@@ -124,6 +130,11 @@ impl App {
                 left,
                 speed,
             } => {
+                if chat == self.chat && self.end_errand(end) {
+                    self.send_waiting();
+                    self.go_on_errand();
+                    return;
+                }
                 if chat == self.chat && self.is_answering() {
                     // A question may still fit where a view does not.
                     let is_view = self.messages.last().is_some_and(|last| last.view.is_some());
@@ -144,6 +155,7 @@ impl App {
                         self.open_new_view();
                         self.choose_again();
                     }
+                    self.go_on_errand();
                 }
             }
         }
@@ -275,11 +287,16 @@ impl App {
             self.left = left;
             if !self.is_answering() {
                 self.model = Model::Ready;
-                if core::mem::take(&mut self.sends_when_ready) {
-                    self.hint = None;
-                    self.act(Action::Send);
-                }
+                self.send_waiting();
+                self.go_on_errand();
             }
+        }
+    }
+
+    fn send_waiting(&mut self) {
+        if core::mem::take(&mut self.sends_when_ready) {
+            self.hint = None;
+            self.act(Action::Send);
         }
     }
 
@@ -290,6 +307,7 @@ impl App {
     }
 
     fn clear_model(&mut self) {
+        self.end_errand(End::Interrupted);
         self.chat = self.chat.wrapping_add(1);
         self.left = 100;
         self.model = Model::Clearing;

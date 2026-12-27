@@ -67,7 +67,7 @@ impl Devices {
         (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         scene.fill(whole, 0, GROUND);
         match self.selected {
-            _ if self.all.is_empty() && self.plugged.is_empty() => draw_nothing(&mut scene, whole),
+            _ if !self.has_any() => draw_nothing(&mut scene, whole),
             _ if self.all.is_empty() => self.draw_only_plugged(&mut scene, whole),
             Some(_) => self.draw_page(&mut scene, whole),
             None => self.draw_overview(&mut scene, whole),

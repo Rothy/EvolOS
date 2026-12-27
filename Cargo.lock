@@ -1571,6 +1571,7 @@ dependencies = [
  "evolos-setup",
  "evolos-view-parts",
  "evolos-views",
+ "evolos-workshop-view",
  "evolos-zones",
  "libm",
 ]
@@ -1970,6 +1971,24 @@ name = "evolos-virtnet"
 version = "0.2.0"
 dependencies = [
  "evolos-cell",
+ "evolos-protocol",
+]
+
+[[package]]
+name = "evolos-workshop"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-driver",
+ "evolos-protocol",
+ "serde",
+]
+
+[[package]]
+name = "evolos-workshop-view"
+version = "0.1.0"
+dependencies = [
+ "evolos-elements",
  "evolos-protocol",
 ]
 

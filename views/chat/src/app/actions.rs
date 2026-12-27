@@ -1,6 +1,6 @@
 //! What the user or the model wants to happen.
 
-use super::{Action, App, Effect, Model, Question, STARTERS, View};
+use super::{Action, App, Effect, Question, STARTERS, View};
 use crate::{
     share::Page,
     wish::{self, sentence},
@@ -37,7 +37,7 @@ impl App {
             }
             Action::Starter(index) => {
                 self.focus = None;
-                if self.model == Model::Ready {
+                if self.can_ask() {
                     self.ask(STARTERS[index].to_string(), false);
                 } else {
                     self.editor.clear();

@@ -83,6 +83,14 @@ impl App {
                 hits: Vec::new(),
                 stops: Vec::new(),
             },
+            View::Workshop => {
+                self.name_strong_model();
+                Drawn {
+                    items: self.workshop.view(&mut fonts, self.size),
+                    hits: Vec::new(),
+                    stops: Vec::new(),
+                }
+            }
             View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
         };
         if let Some(question) = self.question {

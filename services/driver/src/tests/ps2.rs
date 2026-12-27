@@ -10,6 +10,7 @@ const RIGHTS: Rights = Rights {
     registers: None,
     memory: false,
     input: true,
+    usb: None,
 };
 
 /// A controller with a keyboard and a mouse.
@@ -127,6 +128,12 @@ impl Outside for Controller {
 
     fn send(&mut self, event: InputEvent) {
         self.events.push(event);
+    }
+
+    fn ask(&mut self, _: UsbRequest) {}
+
+    fn answer(&mut self, _: Duration) -> Result<Option<UsbEvent>, String> {
+        Ok(None)
     }
 }
 

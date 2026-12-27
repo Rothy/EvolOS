@@ -1,7 +1,7 @@
 //! The desktop. It has no access to hardware, only channels to the display,
 //! the picker of models, the network, the fetcher, the storage, the clock, the
-//! library of models, the sharing cell, the keys cell, the devices cell
-//! and the manager.
+//! library of models, the sharing cell, the keys cell, the devices cell, the
+//! workshop and the manager.
 #![no_std]
 #![no_main]
 
@@ -9,7 +9,11 @@ extern crate alloc;
 
 use alloc::vec::Vec;
 use core::time::Duration;
-use evolos_cell::{Handle, api::Error, log, now, wait};
+use evolos_cell::{
+    Handle,
+    api::{Error, Rights},
+    log, now, wait,
+};
 use evolos_chat::app::{App, Effect, input::Moves};
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
@@ -17,7 +21,7 @@ use evolos_protocol::{
     KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest,
     ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service, SettingsEvent,
     SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest, ToManager, VERSION,
-    ViewsEvent, ViewsRequest, WindowEvent, WindowRequest,
+    ViewsEvent, ViewsRequest, WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -34,6 +38,7 @@ type Sharing = Link<SharingRequest, SharingEvent>;
 type Keys = Link<KeysRequest, KeysEvent>;
 type Views = Link<ViewsRequest, ViewsEvent>;
 type Devices = Link<DevicesRequest, DevicesEvent>;
+type Workshop = Link<WorkshopRequest, WorkshopEvent>;
 
 struct Window {
     link: Link<WindowRequest, WindowEvent>,
@@ -60,6 +65,7 @@ struct Chat {
     keys: Option<Keys>,
     views: Option<Views>,
     devices: Option<Devices>,
+    workshop: Option<Workshop>,
 }
 
 fn main() {
@@ -79,6 +85,7 @@ fn main() {
         keys: None,
         views: None,
         devices: None,
+        workshop: None,
     };
     loop {
         // Events count from now on, not from before the sleep.
@@ -96,6 +103,7 @@ fn main() {
         chat.serve_keys();
         chat.serve_views();
         chat.serve_devices();
+        chat.serve_workshop();
         chat.apply_effects();
         chat.app.tick(now());
         chat.draw();
@@ -118,6 +126,7 @@ impl Chat {
         handles.extend(self.keys.as_ref().map(Link::handle));
         handles.extend(self.views.as_ref().map(Link::handle));
         handles.extend(self.devices.as_ref().map(Link::handle));
+        handles.extend(self.workshop.as_ref().map(Link::handle));
         let behind = self.manager.is_behind()
             || self.model.as_ref().is_some_and(Link::is_behind)
             || self.models.as_ref().is_some_and(Link::is_behind)
@@ -129,7 +138,8 @@ impl Chat {
             || self.sharing.as_ref().is_some_and(Link::is_behind)
             || self.keys.as_ref().is_some_and(Link::is_behind)
             || self.views.as_ref().is_some_and(Link::is_behind)
-            || self.devices.as_ref().is_some_and(Link::is_behind);
+            || self.devices.as_ref().is_some_and(Link::is_behind)
+            || self.workshop.as_ref().is_some_and(Link::is_behind);
         let limit = if behind {
             Some(Duration::from_millis(10))
         } else {
@@ -204,6 +214,10 @@ impl Chat {
                     Service::Devices => {
                         self.devices = Some(Link::new(channel));
                         self.app.devices_lost();
+                    }
+                    Service::Workshop => {
+                        self.workshop = Some(Link::new(channel));
+                        self.app.workshop_lost();
                     }
                     _ => {}
                 },
@@ -404,6 +418,22 @@ impl Chat {
         }
     }
 
+    fn serve_workshop(&mut self) {
+        for _ in 0..ROUND {
+            let Some(workshop) = &mut self.workshop else {
+                return;
+            };
+            match workshop.flush().and_then(|()| workshop.receive()) {
+                Ok(Some((event, _))) => self.app.workshop(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.workshop = None;
+                    self.app.workshop_lost();
+                }
+            }
+        }
+    }
+
     fn apply_effects(&mut self) {
         for effect in self.app.take_effects() {
             match effect {
@@ -476,6 +506,23 @@ impl Chat {
                         self.app.devices_lost();
                     }
                 }
+                Effect::Workshop(request) => {
+                    let sent = self
+                        .workshop
+                        .as_mut()
+                        .map(|workshop| workshop.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.workshop = None;
+                        self.app.workshop_lost();
+                    }
+                }
+                Effect::Try { place, program } => match copy(&program) {
+                    Ok(memory) => self
+                        .manager
+                        .give(&ToManager::TryDriver { place }, memory, PASSED_ON)
+                        .expect("the manager is gone"),
+                    Err(error) => log!("no memory for the driver: {error:?}"),
+                },
                 Effect::Crash => panic!("the user asked for a crash"),
             }
         }
@@ -496,6 +543,18 @@ impl Chat {
         }
         window.items = items;
     }
+}
+
+/// The manager gives the program to the cell of the driver.
+const PASSED_ON: Rights = Rights::READ.union(Rights::TRANSFER);
+
+/// The text in memory that can be given to a cell.
+fn copy(text: &str) -> Result<Handle, Error> {
+    let memory = Handle::memory(text.len() as u64)?;
+    let place = memory.map(true)?;
+    // SAFETY: New memory with room for the text. Nobody else has it yet.
+    unsafe { place.copy_from_nonoverlapping(text.as_ptr(), text.len()) }
+    Ok(memory)
 }
 
 impl Window {

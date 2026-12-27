@@ -83,8 +83,19 @@ fn main() {
                 controller.serve_port(&mut driver, connection, place, request);
             }
         }
+        if let Some(place) = driver.next_loan() {
+            for controller in &mut controllers {
+                controller.end_loan(&mut driver);
+            }
+            let mut all = controllers.iter_mut();
+            all.any(|it| it.lend_device(&mut driver, &place));
+        }
         for controller in &mut controllers {
             controller.check_serial(&mut driver);
+            controller.serve_loan(&mut driver);
+        }
+        if !controllers.iter().any(Controller::has_loan) {
+            driver.end_trial();
         }
         let has = |kind: fn(&hid::Device) -> bool| {
             controllers.iter().flat_map(Controller::inputs).any(kind)

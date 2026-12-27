@@ -6,7 +6,7 @@ use evolos_protocol::{KEY_FILE, KeyFileEvent, MAX_KEY_FILE, MAX_TEXT};
 
 use crate::{
     Attempt, Watched,
-    fat::{Disk, find},
+    fat::{Disk, TooLarge, read_file},
 };
 
 #[derive(Default)]
@@ -49,7 +49,7 @@ impl KeyFile {
             disk,
             has_failed: false,
         };
-        let content = read(&mut disk, start);
+        let content = read_file(&mut disk, start, KEY_FILE, MAX_KEY_FILE);
         if disk.has_failed {
             self.attempt = attempt.next(now);
             if self.attempt.is_some() {
@@ -87,22 +87,4 @@ impl KeyFile {
             self.events.push(KeyFileEvent::Missing);
         }
     }
-}
-
-struct TooLarge;
-
-fn read(disk: &mut impl Disk, start: u64) -> Option<Result<Vec<u8>, TooLarge>> {
-    let place = find(disk, start, &["EVOLOS"], KEY_FILE)?;
-    let bytes = place.bytes as usize;
-    if bytes > MAX_KEY_FILE {
-        return Some(Err(TooLarge));
-    }
-    let mut data = Vec::with_capacity(bytes);
-    let mut index = 0;
-    while let Some(block) = place.block(index) {
-        data.extend(disk.read(block)?);
-        index += 1;
-    }
-    data.truncate(bytes);
-    Some(Ok(data))
 }

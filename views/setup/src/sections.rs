@@ -187,10 +187,6 @@ impl Setup {
                     share it under the license of EvolOS, GPL 3 or later.";
         flow.near(|at| scene.note(at, text));
         for part in Part::ALL {
-            if part == Part::Driver {
-                let text = "EvolOS does not build drivers yet. This counts as soon as it does.";
-                flow.add(|at| scene.note(at, text));
-            }
             let choices = Consent::ALL
                 .map(|consent| Choice::new(consent.name(), Some(Action::Share(part, consent))));
             let chosen = self.consents.of(part);

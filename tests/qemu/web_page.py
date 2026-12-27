@@ -23,7 +23,8 @@ SOIL = (100, 380)
 NEIGHBORS = (100, 480)
 PREVIOUS = (1550, 28)
 MISSING = (1530, 28)
-VIEW_1 = (1710, 946)
+SERVICES = 1710
+RUNNING = b"\x6f\xd3\xb5"
 END = (1552, 1042)
 AGAIN = (776, 580)
 FIRST_VIEW = (187, 166)
@@ -45,13 +46,21 @@ def shows(color: bytes):
     return lambda now: color in now.pixels
 
 
+def last_service(now: Picture) -> tuple[int, int]:
+    """The cells of open views stand below all other services."""
+    rows = [y for y in range(now.height) if now.color(SERVICES, y) == RUNNING]
+    return SERVICES, rows[-1] - 4
+
+
 def end_view(guest: Guest, person: Person) -> None:
     """Ends the cell of the open view and opens the view again."""
     log = len(guest.output)
     before = person.look()
     person.click(*EVOLOS)
     person.wait("the cells", lambda now: now.shows_menu())
-    person.click(*VIEW_1)
+    person.move(SERVICES, 500)
+    guest.wheel_down(20)
+    person.click(*last_service(person.look()))
     guest.wheel_down(20)
     person.look()
     person.click(*END)

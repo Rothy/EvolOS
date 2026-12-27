@@ -109,7 +109,7 @@ function newGame() {
   selected = null;
   won = false;
   history = [];
-  message = 'Viel Spaß! Ziehe Karten oder wähle erst die Quelle und dann das Ziel.';
+  message = 'Have fun! Drag cards, or choose a card and then where it goes.';
 }
 
 // Checks that a tableau card and all cards below it form a movable sequence.
@@ -189,7 +189,7 @@ function attemptMove(source, dest) {
   moves++;
   selected = null;
   won = foundationCount() === 52;
-  message = won ? 'Gewonnen! Alle 52 Karten liegen im Ziel.' : describeCard(cards[0]) + ' gelegt.';
+  message = won ? 'You won! All 52 cards are on the foundations.' : 'Moved: ' + describeCard(cards[0]) + '.';
   return true;
 }
 
@@ -203,16 +203,16 @@ function drawStock() {
     waste.push(card);
     history.push({type: 'draw'});
     moves++;
-    message = 'Aufgedeckt: ' + describeCard(card) + '.';
+    message = 'Drawn: ' + describeCard(card) + '.';
   } else if (waste.length) {
     history.push({type: 'recycle'});
     stock = waste.slice().reverse();
     waste = [];
     for (const card of stock) card.up = false;
     moves++;
-    message = 'Die Ablage wurde als neuer Vorrat bereitgelegt.';
+    message = 'The waste is the new stock.';
   } else {
-    message = 'Vorrat und Ablage sind leer.';
+    message = 'The stock and the waste are empty.';
   }
 }
 
@@ -220,7 +220,7 @@ function drawStock() {
 function undo() {
   const record = history.pop();
   if (!record) {
-    message = 'Es gibt noch keinen Zug zum Rückgängigmachen.';
+    message = 'There is no move to undo.';
     return;
   }
   if (record.type === 'draw') {
@@ -257,13 +257,13 @@ function undo() {
   moves = Math.max(0, moves - 1);
   won = false;
   selected = null;
-  message = 'Letzten Zug rückgängig gemacht.';
+  message = 'The last move is undone.';
 }
 
 // Clears the current click-selection.
 function clearSelection() {
   selected = null;
-  message = 'Auswahl aufgehoben.';
+  message = 'Nothing is selected.';
 }
 
 // Reports whether a card belongs to the currently selected moving stack.
@@ -279,9 +279,9 @@ function clickColumn(col) {
   if (selected) {
     if (attemptMove(selected, {kind: 'tableau', col: col})) return;
     selected = null;
-    message = 'Dieser Zug ist nicht möglich.';
+    message = 'This move is not possible.';
   } else {
-    message = 'Zuerst eine freie Karte oder einen Kartenstapel auswählen.';
+    message = 'First choose a free card or a run of cards.';
   }
 }
 
@@ -297,10 +297,10 @@ function clickTableau(col, at) {
   const card = tableau[col][at];
   if (card && card.up && validSequence(col, at)) {
     selected = {kind: 'tableau', col: col, at: at};
-    message = describeCard(card) + ' ausgewählt.';
+    message = 'Selected: ' + describeCard(card) + '.';
   } else {
     selected = null;
-    message = 'Diese Karte ist nicht frei.';
+    message = 'This card is not free.';
   }
 }
 
@@ -312,10 +312,10 @@ function clickWaste() {
   }
   if (waste.length) {
     selected = {kind: 'waste'};
-    message = describeCard(waste[waste.length - 1]) + ' ausgewählt.';
+    message = 'Selected: ' + describeCard(waste[waste.length - 1]) + '.';
   } else {
     selected = null;
-    message = 'Die Ablage ist leer.';
+    message = 'The waste is empty.';
   }
 }
 
@@ -331,29 +331,29 @@ function clickFoundation(f) {
   const pile = foundations[f];
   if (pile.length) {
     selected = {kind: 'foundation', f: f};
-    message = describeCard(pile[pile.length - 1]) + ' ausgewählt.';
+    message = 'Selected: ' + describeCard(pile[pile.length - 1]) + '.';
   } else {
     selected = null;
-    message = 'Dieses Zielfeld beginnt mit einem Ass der passenden Farbe.';
+    message = 'This foundation starts with the ace of its suit.';
   }
 }
 
-// Handles a drop anywhere in a tableau column.
+// Handles a drop anywhere in a tableau column. If the move is not possible, nothing may change, so that the next place gets its chance.
 function dropTableau(dropped, col) {
   if (!dropped) return;
-  if (!attemptMove(dropped, {kind: 'tableau', col: col})) message = 'Dieser Zug ist nicht möglich.';
+  attemptMove(dropped, {kind: 'tableau', col: col});
 }
 
-// Handles a drop on a foundation.
+// Handles a drop on a foundation, in the same way.
 function dropFoundation(dropped, f) {
   if (!dropped) return;
-  if (!attemptMove(dropped, {kind: 'foundation', f: f})) message = 'Dieser Zug ist nicht möglich.';
+  attemptMove(dropped, {kind: 'foundation', f: f});
 }
 
 // Finds and selects a useful legal move without changing the cards.
 function hint() {
   if (won) {
-    message = 'Die Runde ist bereits gewonnen.';
+    message = 'You have already won this round.';
     return;
   }
   selected = null;
@@ -370,7 +370,7 @@ function hint() {
     const card = cards[0];
     if (canMove(source, {kind: 'foundation', f: card.suit})) {
       selected = source;
-      message = 'Tipp: ' + describeCard(card) + ' auf das passende Zielfeld legen.';
+      message = 'Hint: put ' + describeCard(card) + ' on its foundation.';
       return;
     }
   }
@@ -395,12 +395,12 @@ function hint() {
   }
   if (best) {
     selected = best.source;
-    message = 'Tipp: ' + describeCard(best.card) + ' in Spalte ' + (best.dest.col + 1) + ' legen.';
+    message = 'Hint: put ' + describeCard(best.card) + ' on column ' + (best.dest.col + 1) + '.';
   } else if (stock.length) {
-    message = 'Tipp: Ziehe mit der Leertaste eine neue Vorratskarte.';
+    message = 'Hint: draw a card with the space bar.';
   } else if (waste.length) {
-    message = 'Tipp: Klicke den leeren Vorrat an, um die Ablage wiederzuverwenden.';
+    message = 'Hint: click the empty stock to use the waste again.';
   } else {
-    message = 'Kein Zug gefunden. Mache einen Zug rückgängig oder beginne neu.';
+    message = 'No move found. Undo a move or start a new game.';
   }
 }

@@ -25,16 +25,16 @@
     {
       "row": [
         {"heading": "Solitaire"},
-        {"text": "{moves} Züge"},
-        {"text": "{foundationCount()} / 52 im Ziel"},
-        {"button": "Neues Spiel", "do": "newGame()", "look": "main"},
-        {"button": "Rückgängig", "do": "undo()"},
-        {"button": "Tipp", "do": "hint()"}
+        {"text": "Moves: {moves}"},
+        {"text": "On the foundations: {foundationCount()} of 52"},
+        {"button": "New game", "do": "newGame()", "look": "main"},
+        {"button": "Undo", "do": "undo()"},
+        {"button": "Hint", "do": "hint()"}
       ]
     },
     {
       "if": "won",
-      "alert": "Geschafft! Alle 52 Karten liegen im Ziel. Starte mit „Neues Spiel“ eine neue Runde.",
+      "alert": "You won! All 52 cards are on the foundations. Start again with \"New game\".",
       "look": "good"
     },
     {"if": "!won", "text": "{message}"},
@@ -42,7 +42,7 @@
       "board": [1200, 760],
       "background": "#175443",
       "content": [
-        {"text": "Vorrat: {stock.length}", "at": [100, 24], "size": 18, "bold": true, "fill": "#d8e6df"},
+        {"text": "Stock: {stock.length}", "at": [100, 24], "size": 18, "bold": true, "fill": "#d8e6df"},
         {
           "rect": [100, 48, 112, 156],
           "round": 10,
@@ -68,7 +68,7 @@
           "align": "center",
           "fill": "#6f9b8d"
         },
-        {"text": "Ablage: {waste.length}", "at": [248, 24], "size": 18, "bold": true, "fill": "#d8e6df"},
+        {"text": "Waste: {waste.length}", "at": [248, 24], "size": 18, "bold": true, "fill": "#d8e6df"},
         {
           "rect": [248, 48, 112, 156],
           "round": 10,
@@ -100,7 +100,7 @@
           "index": "f",
           "content": [
             {
-              "text": "{suitSymbol(f)}  Ziel",
+              "text": "Foundation {suitSymbol(f)}",
               "at": ["colX(f + 3) + 56", 24],
               "size": 18,
               "align": "center",
@@ -154,7 +154,7 @@
               "press": "clickColumn(t)",
               "drop": "dropTableau(dropped, t)"
             },
-            {"text": "Spalte {t + 1}", "at": ["colX(t) + 56", 238], "size": 18, "align": "center", "fill": "#a7c8bc"},
+            {"text": "Column {t + 1}", "at": ["colX(t) + 56", 238], "size": 18, "align": "center", "fill": "#a7c8bc"},
             {
               "if": "pile.length === 0",
               "rect": ["colX(t)", 270, 112, 156],
@@ -195,7 +195,7 @@
       ]
     },
     {
-      "note": "Klondike mit Einfachziehen · Karten ziehen oder Quelle und Ziel anklicken · Leere Spalten nur mit Königen · Leertaste: ziehen · U: zurück · H: Tipp · N: neu · Esc: Auswahl aufheben"
+      "note": "Klondike, one card at a time · Drag cards or click a card and its place · Only kings go on empty columns · Space: draw · U: undo · H: hint · N: new game · Esc: select nothing"
     }
   ]
 }

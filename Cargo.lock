@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "evolos-espressif"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "embassy-executor",
  "embassy-futures",
@@ -1699,6 +1699,7 @@ dependencies = [
  "evolos-device",
  "evolos-embedded",
  "evolos-secure",
+ "serde",
 ]
 
 [[package]]

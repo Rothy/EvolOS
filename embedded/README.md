@@ -132,11 +132,30 @@ The first one lets a light blink. The second one switches it on for 30 seconds w
 
 Times are not exact enough for pulses below a tenth of a second. A rule is no protection for people or against fire: use a fuse, a thermal switch or whatever the device needs. Why it works this way: [ADR 0046](../docs/adr/0046-desired-and-reported.md).
 
+## Devices that use each other
+
+A button on one device can switch a lamp on another one, without EvolOS and without your PC in between. Pair both devices first, and connect them to the same network. Then:
+
+```text
+--device Button connect lamp Kitchen light
+--device Button rule lamp pressed button 30
+```
+
+The first line introduces them: the device "Button" may switch the output `light` of "Kitchen", and calls it `lamp`. The second one is a normal [rule](#rules).
+
+- `state lamp` says what the button wants and what the lamp really does, or that it does not answer.
+- `events` shows the last twelve changes of a device, also those from while you were away.
+- **The other device may use this one function and nothing else.** `permits` lists who may, and `forbid` ends it. `targets` and `disconnect` are for the other side.
+- The last wish counts, whether it comes from a person or a device.
+- If the button fails, the lamp keeps its state. Give its output a `longest` time if that matters.
+
+Why it works this way: [ADR 0050](../docs/adr/0050-devices-talk-directly.md).
+
 ## Wi-Fi
 
 The network belongs to the device and never to the firmware, so it can be changed at any time without installing anything. The [messages](../sdk/device/src/network.rs) are the same for everybody who may change it: the cable today, later EvolOS from far away or a screen on the device.
 
-- **A new network is only tried at first.** The device keeps it when it got an address there. After three failures, it goes back to the one it knew and says why. A wrong password therefore locks nobody out.
+- **A new network is only tried at first.** The device keeps it when it could connect. An address of IPv4 is not needed, but the device waits 15 seconds for one. After three failures, it goes back to the one it knew and says why. A wrong password therefore locks nobody out.
 - The tool asks for the password. It is not shown, and no answer of the device contains it.
 - **On the device, the password is not encrypted.** Whoever holds the board can read it. For trying things out, a guest network is a good choice. `wifi leave` overwrites it.
 - The device has two addresses: one with IPv4 from the router, and one with IPv6 that never changes, but is valid only inside the own network. It has no IPv6 address for the internet.

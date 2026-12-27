@@ -16,6 +16,7 @@ use evolos_embedded::Node;
 use crate::board::Chip;
 
 const CONNECT: Duration = Duration::from_secs(15);
+/// How long the network may take to assign an address of IPv4.
 const ADDRESS: Duration = Duration::from_secs(15);
 const DISCONNECT: Duration = Duration::from_secs(3);
 /// Between two attempts.
@@ -84,20 +85,22 @@ async fn stay(
     match with_timeout(CONNECT, radio.connect_async()).await {
         Ok(Ok(_)) => {}
         Ok(Err(error)) => return problem(&error),
-        Err(_) => return NetworkProblem::Other,
+        Err(_) => return NetworkProblem::Silent,
     }
     let mut last_address = Instant::now();
     while radio.is_connected() {
-        if let Some(config) = stack.config_v4() {
+        let assigned = stack.config_v4().map(|config| config.address.address());
+        if assigned.is_some() {
             last_address = Instant::now();
-            let address = config.address.address().into();
-            let own = own_address().address.address().into();
-            let addresses = [address, own].into_iter().collect();
+        }
+        // Its own address is always there. Nobody has to assign one.
+        if assigned.is_some() || last_address.elapsed() > ADDRESS {
+            let own = own_address().address.address();
+            let addresses = [Some(own.into()), assigned.map(Into::into)];
+            let addresses = addresses.into_iter().flatten().collect();
             let signal = radio.rssi().unwrap_or(0).clamp(-128, 0) as i8;
             node.borrow_mut().network_connected(&addresses, signal);
             select(Timer::after(MEASURE), radio.wait_for_disconnect_async()).await;
-        } else if last_address.elapsed() > ADDRESS {
-            return NetworkProblem::NoAddress;
         } else {
             Timer::after(LOOK).await;
         }
@@ -131,6 +134,14 @@ fn problem(error: &ConnectionError) -> NetworkProblem {
         FourWayHandshakeTimeout | HandshakeTimeout | AuthenticationFailed | MicFailure => {
             NetworkProblem::Password
         }
+        AuthenticationExpired => NetworkProblem::Reason(2),
+        AuthenticationLeave => NetworkProblem::Reason(3),
+        DisassociatedDueToInactivity => NetworkProblem::Reason(4),
+        AssociationTooMany => NetworkProblem::Reason(5),
+        AssociationLeave => NetworkProblem::Reason(8),
+        BeaconTimeout => NetworkProblem::Reason(200),
+        AssociationFailed => NetworkProblem::Reason(203),
+        ConnectionFailed => NetworkProblem::Reason(205),
         _ => NetworkProblem::Other,
     }
 }

@@ -141,12 +141,15 @@ pub fn status(status: &Status) -> String {
         By::Start => "the safe state after the start",
         By::Request => "somebody switched it",
         By::Rule => "its rule",
+        By::Neighbor => "another device wants it",
     };
     let why = match status.stopped {
         Some(Stopped::Longest) => {
             "\nStopped: it was on or off for its longest time. Switch it back to go on."
         }
         Some(Stopped::NoValue) => "\nStopped: the value for its rule is missing.",
+        Some(Stopped::NoAnswer) => "\nThe other device does not answer. This is what it said last.",
+        Some(Stopped::Refused) => "\nThe other device does not allow it.",
         None if desired.on != status.reported => {
             "\nThe pin does not follow. Something connected may hold it."
         }

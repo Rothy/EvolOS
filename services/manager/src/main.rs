@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod grants;
 mod inner_disks;
+mod listed_drivers;
 mod own_drivers;
 mod replacing;
 mod updating;
@@ -42,6 +43,7 @@ use evolos_protocol::{
 };
 use evolos_release::LIST_FILE;
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
+use listed_drivers::ListedDrivers;
 use replacing::Replacing;
 use updating::Updating;
 use versions::Versions;
@@ -180,6 +182,7 @@ struct Manager {
     switching_off: Option<(PowerAction, Duration)>,
     versions: Versions,
     updating: Updating,
+    listed: ListedDrivers,
     replacing: Replacing,
     /// For the installer, as soon as nobody writes a version any more.
     chosen_disk: Option<ChosenDisk>,
@@ -212,6 +215,7 @@ fn main() {
     let mut manager = Manager {
         versions: Versions::new(&info, &list),
         updating: Updating::new(&list),
+        listed: ListedDrivers::default(),
         replacing: Replacing::default(),
         spawner: Handle::given(first::SPAWNER),
         hardware,
@@ -508,6 +512,7 @@ impl Manager {
                     }
                 }
                 ToManager::Replace => self.take_over(),
+                ToManager::Driver(wish) => self.driver_wish(wish),
                 ToManager::ShutDown => self.switch_off(PowerAction::Shutdown),
                 ToManager::Restart => self.switch_off(PowerAction::Reboot),
                 ToManager::EndCell(target) => self.end_cell(target.into()),
@@ -622,6 +627,9 @@ impl Manager {
         cell.needs_notice = false;
         self.report.forget(index, now());
         self.end_views_of(index);
+        if CELLS[index].grants.contains(&Grant::Updates) {
+            self.driver_lost();
+        }
         if is_view(index) {
             return self.view_ended(index, ending);
         }

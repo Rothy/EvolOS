@@ -9,6 +9,10 @@ use evolos_protocol::{
 };
 use evolos_release::{LIST_FILE, MAX_LIST};
 
+mod driver;
+
+use driver::{Load, Wanted};
+
 const RELEASES: &str = "https://github.com/Rothy/EvolOS/releases";
 /// The PC has enough to do right after the start.
 const FIRST_LOOK: Duration = Duration::from_secs(60);
@@ -83,6 +87,7 @@ enum Job {
     /// The manager decides what comes next.
     Install,
     File(File),
+    Driver(Load),
 }
 
 #[derive(Default)]
@@ -97,6 +102,8 @@ pub struct Updates {
     /// Bytes of its files that the manager has.
     loaded: u64,
     job: Option<Job>,
+    /// For a driver, as soon as nothing else is loaded.
+    wanted: Option<Wanted>,
     /// A person waits for the answer.
     is_by_hand: bool,
     has_fetcher: bool,
@@ -125,6 +132,7 @@ impl Updates {
         {
             self.fetch(now);
         }
+        self.begin_with_driver();
         if self.next_look.is_some_and(|look| look <= now) {
             self.next_look = Some(now + LOOK_AGAIN);
             self.look(false, now);
@@ -228,7 +236,7 @@ impl Updates {
 
     /// Nothing of it stays, but what is ready stays ready.
     fn stop(&mut self) {
-        let Some(job) = self.job.take() else {
+        let Some(job) = self.take_version_job() else {
             return;
         };
         if matches!(job, Job::List { .. } | Job::File(_)) {
@@ -238,6 +246,10 @@ impl Updates {
             self.outputs.push(Output::Manager(UpdateAnswer::Stop));
         }
         self.state = UpdateState::Unknown;
+    }
+
+    fn take_version_job(&mut self) -> Option<Job> {
+        self.job.take_if(|job| !matches!(job, Job::Driver(_)))
     }
 
     fn ask(&mut self, request: FetchRequest) {
@@ -320,12 +332,17 @@ impl Updates {
                 }
                 self.failed(problem, now);
             }
+            UpdateOrder::Drivers => self.want_driver(Wanted::List),
+            UpdateOrder::Driver { file, bytes } => {
+                self.want_driver(Wanted::Program { file, bytes });
+            }
+            UpdateOrder::DriverTaken => self.driver_taken(),
         }
     }
 
     /// Returns the name of the version.
     fn end_job(&mut self) -> Option<String> {
-        self.job = None;
+        self.take_version_job();
         self.new.as_ref().map(|new| new.version.clone())
     }
 
@@ -355,7 +372,7 @@ impl Updates {
     }
 
     fn failed(&mut self, problem: UpdateProblem, now: Duration) {
-        self.job = None;
+        self.take_version_job();
         let is_about_the_way = matches!(
             problem,
             UpdateProblem::Offline | UpdateProblem::Unreachable | UpdateProblem::Clock
@@ -405,6 +422,7 @@ impl Updates {
         | FetchEvent::Done { id: from }
         | FetchEvent::Failed { id: from, .. }) = event;
         match &mut self.job {
+            Some(Job::Driver(_)) => self.driver_fetched(event),
             Some(Job::List { id, bytes }) if *id == from => match event {
                 FetchEvent::Data { data, .. } if *bytes + data.len() <= MAX_LIST => {
                     let start = *bytes;
@@ -498,6 +516,7 @@ impl Updates {
                     self.show_progress();
                 }
             }
+            Some(Job::Driver(_)) => self.driver_not_fetched(problem),
             Some(Job::Check | Job::Install) | None => {}
         }
     }

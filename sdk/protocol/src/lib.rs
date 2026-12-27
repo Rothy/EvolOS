@@ -11,6 +11,7 @@ mod cloud;
 mod devices;
 mod disks;
 mod driver;
+mod driver_list;
 mod frames;
 mod hardware;
 mod install;
@@ -53,6 +54,7 @@ pub use devices::{
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
+pub use driver_list::{DriverNews, DriverProblem, DriverWish, ListedDriver};
 pub use frames::{FrameJoin, split_frame};
 pub use hardware::{
     MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, TextJoin, UsbDevice, maker,
@@ -317,6 +319,8 @@ pub enum FromManager {
     MayReplace {
         chat: bool,
     },
+    /// For the chat.
+    Driver(DriverNews),
 }
 
 /// How to find the files that EvolOS may write.
@@ -416,6 +420,7 @@ pub enum ToManager {
     Update(UpdateAnswer),
     /// The answer to [`FromManager::MayReplace`], as soon as it is true.
     Replace,
+    Driver(DriverWish),
 }
 
 /// The cells for the drivers that a person keeps.

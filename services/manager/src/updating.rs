@@ -74,7 +74,7 @@ impl Updating {
     }
 
     /// A copy, because the other cell can still change it.
-    fn received(&self, bytes: usize) -> Option<Vec<u8>> {
+    pub fn received(&self, bytes: usize) -> Option<Vec<u8>> {
         let (_, window) = self.window.as_ref()?;
         let data = (0..bytes).map(|place| window.read(place));
         (bytes <= window.bytes()).then(|| data.collect())
@@ -88,7 +88,8 @@ impl Manager {
             self.updating.update = None;
         }
         let state = self.update_state();
-        let is_possible = !matches!(state, UpdateState::NoKey | UpdateState::NoRoom);
+        // A driver from the list needs no room for a second version.
+        let is_possible = state != UpdateState::NoKey;
         let failed = self.info.failed.as_ref().map(|(number, _)| *number);
         let running = RunningVersion { state, failed };
         let message = FromManager::Update(UpdateOrder::Running(running));
@@ -140,6 +141,7 @@ impl Manager {
                     self.updating.update = None;
                 }
             }
+            UpdateAnswer::Fetched(result) => self.driver_fetched(result),
         }
     }
 

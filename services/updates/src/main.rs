@@ -1,5 +1,5 @@
-//! Loads new versions of EvolOS. It can neither write to the stick nor start
-//! anything: the manager checks each piece and passes it on.
+//! Loads new versions of EvolOS and drivers. It can neither write to the stick
+//! nor start anything: the manager checks each piece and passes it on.
 #![no_std]
 #![no_main]
 

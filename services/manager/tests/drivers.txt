@@ -1,0 +1,23 @@
+EvolOS drivers 1
+number 5
+publisher EvolOS
+driver reader
+version 2
+interface 1
+usb 08e6:4433
+rights device
+tested 0.1.0
+file 4 e4a62ff8f51ba28e61fb4f9802d1913dbc2fe5dfd0c731ec94fe181a751ac51c
+driver lamp
+version 2
+interface 2
+usb 08e6:0001
+rights device
+untested
+file 4 e4a62ff8f51ba28e61fb4f9802d1913dbc2fe5dfd0c731ec94fe181a751ac51c
+-----BEGIN SSH SIGNATURE-----
+U1NIU0lHAAAAAQAAADMAAAALc3NoLWVkMjU1MTkAAAAgPsZf9ummIf7zD7Ox6aZTWjun77
+ah0y4BsqibIHAlFI4AAAAOZXZvbG9zLWRyaXZlcnMAAAAAAAAABnNoYTUxMgAAAFMAAAAL
+c3NoLWVkMjU1MTkAAABAqtt35Ci44kJL3x1pT+rq4KPOZ1bPE0QKLBP4E5Igsi1sbD53+M
+fwLom3khqVpYgco/VR3sUf15tRc7ufFQzZDA==
+-----END SSH SIGNATURE-----

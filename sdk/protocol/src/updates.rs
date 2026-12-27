@@ -4,6 +4,8 @@
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
+use crate::DriverProblem;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UpdateMode {
     /// Asks nobody.
@@ -89,7 +91,7 @@ pub enum UpdateProblem {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UpdateOrder {
     /// Comes at the start with memory of [`PIECE`](crate::PIECE) bytes that both
-    /// sides can write, unless updates are not possible.
+    /// sides can write, unless nobody may sign anything for this build.
     Running(RunningVersion),
     /// The answer to [`UpdateAnswer::List`]. `None` if it is not newer.
     Checked(Option<NewVersion>),
@@ -111,6 +113,15 @@ pub enum UpdateOrder {
     /// The version that runs is there to stay.
     Works,
     Failed(UpdateProblem),
+    /// Load the list of drivers. The answer is [`UpdateAnswer::Fetched`].
+    Drivers,
+    /// Load this program from beside the list, with the same answer.
+    Driver {
+        file: String,
+        bytes: u32,
+    },
+    /// The memory with the answer is free again.
+    DriverTaken,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,4 +152,7 @@ pub enum UpdateAnswer {
     Piece { bytes: u32 },
     /// Forget it.
     Stop,
+    /// The memory begins with so many bytes of what the manager wanted for a
+    /// driver, and keeps them until [`UpdateOrder::DriverTaken`].
+    Fetched(Result<u32, DriverProblem>),
 }

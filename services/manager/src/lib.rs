@@ -4,6 +4,7 @@
 extern crate alloc;
 
 pub mod boot_info;
+pub mod driver_offer;
 pub mod hardware;
 pub mod manifest;
 pub mod offer;

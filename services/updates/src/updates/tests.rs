@@ -1,11 +1,11 @@
 use super::*;
 use alloc::vec;
 
-const START: Duration = Duration::from_secs(5);
+pub(super) const START: Duration = Duration::from_secs(5);
 const LIST_ADDRESS: &str = "https://github.com/Rothy/EvolOS/releases/latest/download/EVOLOS.LST";
 const CLOCK_ADDRESS: &str = "https://github.com/Rothy/EvolOS/releases/download/v0.3.0/CLOCK.ELF";
 
-fn updates(mode: UpdateMode) -> Updates {
+pub(super) fn updates(mode: UpdateMode) -> Updates {
     let mut updates = Updates::default();
     updates.handle(Input::ChatConnected, START);
     updates.handle(Input::FetcherConnected, START);
@@ -25,15 +25,15 @@ impl Updates {
     }
 }
 
-fn order(updates: &mut Updates, order: UpdateOrder) -> Vec<Output> {
+pub(super) fn order(updates: &mut Updates, order: UpdateOrder) -> Vec<Output> {
     updates.handle(Input::Manager(order), START)
 }
 
-fn event(updates: &mut Updates, event: FetchEvent) -> Vec<Output> {
+pub(super) fn event(updates: &mut Updates, event: FetchEvent) -> Vec<Output> {
     updates.handle(Input::Fetcher(event), START)
 }
 
-fn get(id: u32, address: &str) -> Output {
+pub(super) fn get(id: u32, address: &str) -> Output {
     let address = address.into();
     Output::Fetcher(FetchRequest::Get { id, address })
 }
@@ -69,7 +69,7 @@ fn load_clock(updates: &mut Updates) -> Vec<Output> {
 }
 
 /// A person found a new version and wants it. The first file is on its way.
-fn at_the_first_file() -> Updates {
+pub(super) fn at_the_first_file() -> Updates {
     let mut updates = updates(UpdateMode::Manual);
     updates.request_now(UpdateRequest::Check);
     event(&mut updates, FetchEvent::Done { id: 1 });
@@ -90,7 +90,7 @@ fn at_the_first_file() -> Updates {
 }
 
 /// Sends so many bytes and returns what the last ones caused.
-fn data(updates: &mut Updates, id: u32, bytes: usize) -> Vec<Output> {
+pub(super) fn data(updates: &mut Updates, id: u32, bytes: usize) -> Vec<Output> {
     let mut last = Vec::new();
     for part in vec![3; bytes].chunks(800) {
         assert!(!updates.is_full());

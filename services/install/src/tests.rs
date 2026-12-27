@@ -91,6 +91,17 @@ impl Disk for Fake {
         self.unsure.clear();
         Some(())
     }
+
+    fn read_many(&mut self, block: u64, count: usize) -> Option<Vec<u8>> {
+        assert!((1..=MANY).contains(&count), "a disk refuses {count} blocks");
+        self.read_each(block, count)
+    }
+
+    fn write_many(&mut self, block: u64, data: &[u8]) -> Option<()> {
+        let count = data.len() / BLOCK;
+        assert!((1..=MANY).contains(&count), "a disk refuses {count} blocks");
+        self.write_each(block, data)
+    }
 }
 
 /// A stick whose files are in pieces.
@@ -371,6 +382,16 @@ fn a_power_cut_never_leaves_half_a_system() {
         }
     }
     assert!(complete > 0);
+}
+
+/// Two clusters are one step there, so only one of both ends with a full step.
+#[test]
+fn it_does_not_matter_where_the_last_step_ends() {
+    for model in [32 << 10, 64 << 10] {
+        let mut to = Fake::new((40 << 30) / BLOCK as u64);
+        run(&mut stick_with(model), &mut to).unwrap();
+        assert!(could_start(&to), "{model}");
+    }
 }
 
 #[test]

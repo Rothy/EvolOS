@@ -223,7 +223,9 @@ impl<D: Disk, P: FnMut(u8)> Writer<'_, D, P> {
 
     /// Reads everything again.
     fn finish(mut self) -> Result<(), InstallProblem> {
-        self.write(self.waiting.len())?;
+        if !self.waiting.is_empty() {
+            self.write(self.waiting.len())?;
+        }
         self.compare().ok_or(InstallProblem::Disk)
     }
 

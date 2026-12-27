@@ -4,7 +4,7 @@
 use alloc::{string::String, vec::Vec};
 use core::net::SocketAddr;
 use evolos_device::{Function, PublicKey, Rights};
-use evolos_protocol::{Said, Tag};
+use evolos_protocol::{Said, Tag, Updates};
 use evolos_secure::Identity;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,8 @@ const WITH_FIRST_UNIT: u8 = 2;
 /// Has a unit behind the list. An older EvolOS must not change such a list,
 /// because it would lose the unit, so it does not understand it.
 const WITH_UNIT: u8 = 3;
+/// Has a unit or none, and then what a person decided about updates.
+const WITH_UPDATES: u8 = 4;
 
 #[derive(Serialize, Deserialize)]
 pub struct SavedDevice {
@@ -35,6 +37,20 @@ pub struct SavedList {
     pub private_key: Option<[u8; 32]>,
     pub folders: Vec<String>,
     pub devices: Vec<SavedDevice>,
+    /// Behind the unit, and only if there is something in it.
+    #[serde(skip)]
+    pub updates: SavedUpdates,
+}
+
+/// About new firmware for the devices.
+#[derive(Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedUpdates {
+    /// Only what is not usual.
+    pub chosen: Vec<(PublicKey, Updates)>,
+    /// Versions that did not work, with their chip.
+    pub bad: Vec<(String, String)>,
+    /// The device that starts with this version now.
+    pub trying: Option<(PublicKey, String)>,
 }
 
 /// The stick has a list that this EvolOS does not understand. It must stay as
@@ -45,10 +61,18 @@ pub struct Unreadable;
 impl SavedList {
     pub fn write(&self, unit: Option<&Unit>) -> Vec<u8> {
         const FINE: &str = "a list can always be written";
-        let version = if unit.is_some() { WITH_UNIT } else { VERSION };
+        let has_updates = self.updates != SavedUpdates::default();
+        let version = match unit {
+            _ if has_updates => WITH_UPDATES,
+            Some(_) => WITH_UNIT,
+            None => VERSION,
+        };
         let mut data = Vec::from([version]);
         data.extend(postcard::to_allocvec(self).expect(FINE));
-        if let Some(unit) = unit {
+        if has_updates {
+            let more = (unit, &self.updates);
+            data.extend(postcard::to_allocvec(&more).expect(FINE));
+        } else if let Some(unit) = unit {
             data.extend(postcard::to_allocvec(unit).expect(FINE));
         }
         data
@@ -62,6 +86,7 @@ impl SavedList {
                     private_key: None,
                     folders: Vec::new(),
                     devices: Vec::new(),
+                    updates: SavedUpdates::default(),
                 };
                 Ok((list, None))
             }
@@ -82,6 +107,16 @@ impl SavedList {
                     return Err(Unreadable);
                 }
                 Ok((list, Some(unit)))
+            }
+            Some((&WITH_UPDATES, data)) => {
+                let (list, more) = postcard::take_from_bytes(data).map_err(|_| Unreadable)?;
+                let mut list: SavedList = list;
+                let (unit, updates) = whole::<(Option<Unit>, SavedUpdates)>(more)?;
+                if unit.as_ref().is_some_and(|unit| !unit.is_valid()) {
+                    return Err(Unreadable);
+                }
+                list.updates = updates;
+                Ok((list, unit))
             }
             Some(_) => Err(Unreadable),
         }

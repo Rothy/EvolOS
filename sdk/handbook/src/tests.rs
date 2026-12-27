@@ -67,6 +67,11 @@ fn questions_about_this_computer_find_their_topic() {
         ("The active manager is broken", "change-the-manager"),
         ("How do I change a pin of my device?", "device-page"),
         ("Wie kann ich mein Gerät umbenennen?", "device-page"),
+        (
+            "How do I install new firmware on my device?",
+            "device-firmware",
+        ),
+        ("Bekommt mein Gerät neue Firmware?", "device-firmware"),
         ("Is my graphics card supported?", "hardware"),
         ("Can you build a driver for my scanner?", "build-a-driver"),
         ("Wie kann ich einen Treiber bauen?", "build-a-driver"),

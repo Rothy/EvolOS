@@ -1612,6 +1612,7 @@ dependencies = [
  "getrandom 0.4.4",
  "postcard",
  "serde",
+ "sha2",
 ]
 
 [[package]]
@@ -1713,6 +1714,7 @@ dependencies = [
  "evolos-embedded",
  "evolos-secure",
  "getrandom 0.4.4",
+ "sha2",
 ]
 
 [[package]]
@@ -1951,6 +1953,7 @@ name = "evolos-storage"
 version = "0.2.0"
 dependencies = [
  "evolos-cell",
+ "evolos-device",
  "evolos-protocol",
  "evolos-saved",
 ]

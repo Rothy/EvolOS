@@ -578,6 +578,11 @@ pub(crate) mod tests {
         add_long(stick, "source.txt", b"SOURCE  TXT", content);
     }
 
+    /// As a person copies EVOLOS/ESP32C3.EFW to the stick.
+    pub fn add_firmware(stick: &mut Stick, content: &[u8]) {
+        add_long(stick, "esp32c3.efw", b"ESP32C3 EFW", content);
+    }
+
     fn add_long(stick: &mut Stick, name: &str, short: &[u8; 11], content: &[u8]) {
         const CLUSTER: u32 = 20_000;
         let long = long_name(name, short);

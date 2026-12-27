@@ -53,6 +53,8 @@ fn add(view: &mut Devices, key: PublicKey, rights: Rights, functions: &[Function
         firmware: "1".into(),
         functions: functions.len() as u8,
         standing: evolos_protocol::Standing::Unknown,
+        updates: evolos_protocol::Updates::Manual,
+        update: evolos_protocol::Update::Nothing,
     }));
     for (index, function) in functions.iter().enumerate() {
         view.event(DevicesEvent::Function {
@@ -768,6 +770,8 @@ fn many(count: u16) -> Devices {
             firmware: if index < 7 { "0.1.0" } else { "0.2.0" }.into(),
             functions: 0,
             standing: evolos_protocol::Standing::Unknown,
+            updates: evolos_protocol::Updates::Manual,
+            update: evolos_protocol::Update::Nothing,
         }));
     }
     view

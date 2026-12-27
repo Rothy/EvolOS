@@ -10,6 +10,7 @@ mod manager;
 mod neighbor;
 mod network;
 mod owner;
+pub mod package;
 mod part;
 mod rule;
 mod update;

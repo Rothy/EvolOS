@@ -32,6 +32,9 @@ mod tests;
 mod unit;
 #[cfg(test)]
 mod unit_tests;
+mod updating;
+#[cfg(test)]
+mod updating_tests;
 
 pub use center::{Center, Effect};
 pub use devices::{Devices, Input, NotAdded, Output};

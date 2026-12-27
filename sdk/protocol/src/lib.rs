@@ -44,7 +44,8 @@ pub use devices::{
     DeviceListEvent, DeviceListRequest, DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest,
     FIRST_RIGHTS, FunctionInfo, Harm, JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST,
     MAX_MANAGERS, MAX_SAID, MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep,
-    PartInfo, Plugged, PluggedState, Said, Standing, UnitInfo, unit_name,
+    PartInfo, Plugged, PluggedState, Said, Standing, UnitInfo, Update, UpdateWait, Updates,
+    unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
@@ -999,6 +1000,11 @@ mod tests {
             chip: "x".repeat(evolos_device::MAX_NAME),
             firmware: "x".repeat(evolos_device::MAX_NAME),
             functions: u8::MAX,
+            updates: Updates::Automatic,
+            update: Update::Failed {
+                version: "x".repeat(16),
+                problem: DeviceProblem::Unconfirmed,
+            },
         });
         assert!(link::encode(&device).len() <= MAX_MESSAGE);
         let network = evolos_device::NetworkName::try_from("x".repeat(32).as_str()).unwrap();

@@ -61,7 +61,7 @@ Each start begins with a new stick. With `python tools/run.py --keep`, settings 
 
 EvolOS manages a microcontroller with [EvolOS Embedded](../embedded/README.md) that is in your home network. On a real PC:
 
-1. Install the firmware from a development PC, see [EvolOS Embedded](../embedded/README.md#try-it). EvolOS cannot install it yet.
+1. Install the firmware from a development PC, see [EvolOS Embedded](../embedded/README.md#try-it). EvolOS cannot install the first one yet.
 2. Start EvolOS, connect the PC to the home network by cable and plug in the device over USB.
 3. Write `show devices`. The device stands under **Connected by USB**. If EvolOS does not know what it is, select **Find out**.
 4. Select **Pair**. Enter a name, and the name and password of your Wi-Fi. Leave the Wi-Fi empty if the device already knows it.

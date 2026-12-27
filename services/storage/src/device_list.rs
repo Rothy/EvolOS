@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 use core::time::Duration;
-use evolos_protocol::{DeviceListEvent, DeviceListRequest, MAX_TEXT, Saving};
+use evolos_protocol::{DeviceListEvent, MAX_TEXT, Saving};
 use evolos_saved::{DEVICES, Id};
 
 use crate::{Attempt, Watched, fat::Disk, file::SavedFile};
@@ -71,8 +71,8 @@ impl DeviceList {
         self.saving.take().map(DeviceListEvent::Saving)
     }
 
-    pub fn request(&mut self, request: DeviceListRequest) {
-        let DeviceListRequest::Save { data, last } = request;
+    /// Takes a part of a new list.
+    pub fn save(&mut self, data: Vec<u8>, last: bool) {
         self.parts.extend(data);
         if self.parts.len() > DEVICES.most {
             // Only a cell that has gone mad sends so much.
@@ -181,10 +181,7 @@ mod tests {
         let count = content.len().div_ceil(MAX_TEXT).max(1);
         for index in 0..count {
             let part = content.chunks(MAX_TEXT).nth(index).unwrap_or_default();
-            list.request(DeviceListRequest::Save {
-                data: part.into(),
-                last: index + 1 == count,
-            });
+            list.save(part.into(), index + 1 == count);
         }
     }
 
@@ -200,6 +197,7 @@ mod tests {
                     }
                 }
                 DeviceListEvent::Saving(state) => saving.push(state),
+                DeviceListEvent::Firmware { .. } => panic!("no list"),
             }
         }
         (whole, saving)

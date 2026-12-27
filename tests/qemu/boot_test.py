@@ -81,6 +81,8 @@ SAVED = b"EvolOS saved 1\n"
 SAVED_BYTES = 1 << 20
 CHOICE = "setup finished\nmodel chosen-1.5\nstorage.file.1 chosen-1.5 {size} {memory}\n"
 CHOSEN = "chosen.gguf"
+# For the chip of the fake device.
+NEW_FIRMWARE = "FAKE.EFW"
 INCLUDED = "the model that came with EvolOS"
 # The included model has to fit, or a person cannot choose it.
 MEMORY_TO_CHOOSE = 2560
@@ -1164,6 +1166,17 @@ def with_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
 
 
 def use_device(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    start_paired(guest, person, network, switch_light)
+
+
+def install_firmware(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """The signed file lies on the stick, and a person installs it."""
+    file = person.shot.parent / "stick" / "EVOLOS" / NEW_FIRMWARE
+    file.write_bytes(network.device.pack("0.8.0"))
+    start_paired(guest, person, network, update_device)
+
+
+def start_paired(guest: Guest, person: Person, network: FakeNetwork, then: Callable) -> None:
     """Pairs like tools/pair.py: with the files of a stick that was used once."""
     guest.expect("[devices] found 0 devices", BOOT_TIMEOUT)
     person.finish_setup()
@@ -1179,7 +1192,7 @@ def use_device(guest: Guest, person: Person, network: FakeNetwork) -> None:
     write_image(folder / "stick", image, saved)
     guest = Guest(image, folder, devices=network.devices(), keeps=True)
     try:
-        switch_light(guest, Person(guest, folder), device, own)
+        then(guest, Person(guest, folder), device, own)
     except Exception:
         print(guest.output[-6000:])
         if guest.is_running():
@@ -1194,6 +1207,40 @@ def pair(saved: Path, *arguments: str) -> str:
     command = [*cargo, "--package", "evolos-devices", "--example", "pair", "--"]
     file = str(saved / "DEVICES.DAT")
     return subprocess.run([*command, file, *arguments], cwd=ROOT, check=True, capture_output=True, encoding="utf-8").stdout.strip()
+
+
+def update_device(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
+    guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    device.own(own, "observe,control,develop")
+    person.wait("a visit", lambda _: device.visits > 0)
+    before = person.look()
+    person.ask("update balcony")
+    person.wait("the page of the device", lambda now: now != before)
+    person.look()
+    for _ in ["All devices", "Use these functions"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    # Without the right to change the setup, nothing can be installed.
+    for _ in ["All devices", "Tags", "parts", LIGHT, "Observe", "Control", "Change the setup"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    assert device.firmware() == "0.7.0", "nobody agreed yet"
+    for _ in ["Change the name", "Change the Wi-Fi", "Never", "When I say so", "By itself", "Install"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    person.wait("the new firmware", lambda _: device.firmware() == "0.8.0")
+    before, visits = person.look(), device.visits
+    person.wait("a visit after the restart", lambda _: device.visits > visits)
+    person.wait("the new version on the page", lambda now: now != before)
+    person.look()
+    # Back to the list, and to the chat.
+    for _ in range(2):
+        person.press("esc")
+    person.shut_down()
 
 
 def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
@@ -1484,6 +1531,12 @@ SCENES = [
         lambda: FakeNetwork(device=FakeDevice()),
     ),
     (
+        "installs new firmware from the stick on a device after a person starts it",
+        install_firmware,
+        None,
+        lambda: FakeNetwork(device=FakeDevice()),
+    ),
+    (
         "pairs a device over USB, and then uses it over the network",
         pair_over_usb,
         None,
@@ -1602,6 +1655,7 @@ def run(*parts: str) -> None:
                 (folder / "stick" / "EVOLOS" / "PS2.ELF").unlink()
             if scene is model_in_the_cloud:
                 shutil.copyfile(KEYS, keys)
+            (folder / "stick" / "EVOLOS" / NEW_FIRMWARE).unlink(missing_ok=True)
             document = folder / "stick" / "EVOLOS" / "SOURCE.TXT"
             document.unlink(missing_ok=True)
             if isinstance(scene, tuple) and build_driver in scene:

@@ -9,6 +9,7 @@ mod content;
 mod device_list;
 pub mod fat;
 mod file;
+mod firmware;
 mod keys;
 mod model_reader;
 mod models;
@@ -36,6 +37,7 @@ use evolos_saved::{CHOICE, ModelFile, SETTINGS};
 use device_list::DeviceList;
 use fat::Disk;
 use file::SavedFile;
+use firmware::FirmwareFiles;
 use keys::KeyFile;
 pub use model_reader::Answer;
 use model_reader::ModelReader;
@@ -142,6 +144,7 @@ pub struct Storage {
     source_file: SourceFile,
     views: Views,
     device_list: DeviceList,
+    firmware: FirmwareFiles,
     /// Set before the stick was read, so they count more.
     early: BTreeSet<String>,
     was_read: bool,
@@ -294,6 +297,8 @@ impl Storage {
                 let disk = disks.disk(open.disk, open.blocks);
                 let line = self.device_list.work(disk, files.start, &files.id, now);
                 self.notes.extend(line.map(String::from));
+                let disk = disks.disk(open.disk, open.blocks);
+                self.firmware.work(disk, files.start, now);
             }
         }
         let no_more = self.was_read || self.files == Some(None) || now >= limit;
@@ -302,6 +307,7 @@ impl Storage {
             self.source_file.no_stick();
             self.views.no_stick();
             self.device_list.no_stick();
+            self.firmware.no_stick();
         }
         if no_more && !self.is_all_sent {
             self.is_all_sent = true;
@@ -399,15 +405,20 @@ impl Storage {
 
     pub fn devices_connected(&mut self) {
         self.device_list.user_connected();
+        self.firmware.forget();
     }
 
     pub fn device_list_request(&mut self, request: DeviceListRequest) {
-        self.device_list.request(request);
+        match request {
+            DeviceListRequest::Save { data, last } => self.device_list.save(data, last),
+            DeviceListRequest::Firmware { chip, start } => self.firmware.request(chip, start),
+        }
     }
 
     /// For the cell `devices`, one after the other.
     pub fn next_device_list_event(&mut self) -> Option<DeviceListEvent> {
-        self.device_list.next_event()
+        let event = self.device_list.next_event();
+        event.or_else(|| self.firmware.take_event())
     }
 
     pub fn library_connected(&mut self) {
@@ -512,6 +523,7 @@ impl Storage {
             self.source_file.is_wanted().then_some(Duration::ZERO),
             self.views.due(),
             self.device_list.due(),
+            self.firmware.due(),
             self.model_reader.due(),
         ];
         let files = files.into_iter().flatten().filter(|_| self.open.is_some());
@@ -575,6 +587,7 @@ impl Storage {
         self.key_file.read_again();
         self.views.stick_is_new();
         self.device_list.stick_opened();
+        self.firmware.forget();
         self.report_is_new();
     }
 

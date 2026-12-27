@@ -897,6 +897,8 @@ fn own_devices(all: &mut Pictures) {
         firmware: "0.2.0".into(),
         functions: 1,
         standing: evolos_protocol::Standing::Unknown,
+        updates: evolos_protocol::Updates::Manual,
+        update: evolos_protocol::Update::Nothing,
     }));
     all.app.device(DevicesEvent::Function {
         device,

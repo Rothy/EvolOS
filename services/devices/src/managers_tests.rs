@@ -11,9 +11,9 @@ use std::{
 use evolos_device::PublicKey;
 use evolos_fake_device::{FakeDevice, Place};
 use evolos_protocol::{
-    Announcement, ConnectionEvent, Contact, DeviceConnectionRequest, DeviceProblem, DevicesEvent,
-    DevicesRequest, FIRST_ACCEPTED, JoinProblem, Joining, ManagerInfo, UNIT_PORT,
-    UnitConnectionEvent, UnitConnectionRequest, UnitInfo,
+    Announcement, ConnectionEvent, Contact, DeviceConnectionRequest, DeviceListRequest,
+    DeviceProblem, DevicesEvent, DevicesRequest, FIRST_ACCEPTED, JoinProblem, Joining, ManagerInfo,
+    UNIT_PORT, UnitConnectionEvent, UnitConnectionRequest, UnitInfo,
 };
 
 use crate::{
@@ -48,6 +48,8 @@ pub(crate) struct Home {
     /// The managers do not reach each other, but the devices.
     pub is_split: bool,
     pub things: Vec<(FakeDevice, SocketAddr)>,
+    /// Firmware on the stick of every PC, by the kind of chip.
+    pub files: BTreeMap<String, Vec<u8>>,
     /// Of each PC to the devices, with the number of the line.
     sockets: BTreeMap<(usize, u32), (usize, Place)>,
 }
@@ -89,6 +91,7 @@ impl Home {
             breaks: None,
             is_split: false,
             things: Vec::new(),
+            files: BTreeMap::new(),
             sockets: BTreeMap::new(),
         };
         for at in 0..count {
@@ -144,8 +147,12 @@ impl Home {
                 let Some((thing, place)) = self.sockets.get_mut(&(at, id)) else {
                     return;
                 };
-                match self.things[*thing].0.arrived(place, &data) {
-                    Some(data) => ConnectionEvent::Data { id, data },
+                let thing = *thing;
+                match self.things[thing].0.arrived(place, &data) {
+                    Some(data) => {
+                        self.restart_thing(at, thing, id, data);
+                        return;
+                    }
                     None => {
                         self.sockets.remove(&(at, id));
                         ConnectionEvent::Closed { id }
@@ -159,6 +166,35 @@ impl Home {
         };
         let effects = self.pcs[at].center.network(event, self.now);
         self.follow(at, effects);
+    }
+
+    /// Hands on the answer of a device, which can start again after it.
+    fn restart_thing(&mut self, at: usize, thing: usize, id: u32, data: Vec<u8>) {
+        let has_restarted = self.things[thing].0.start_if_wanted();
+        let mut events = vec![(at, ConnectionEvent::Data { id, data })];
+        if has_restarted {
+            let gone = self.sockets.extract_if(.., |_, (of, _)| *of == thing);
+            events.extend(gone.map(|((at, id), _)| (at, ConnectionEvent::Closed { id })));
+        }
+        for (at, event) in events {
+            let effects = self.pcs[at].center.network(event, self.now);
+            self.follow(at, effects);
+        }
+    }
+
+    /// Answers what the storage would.
+    fn read_files(&mut self, at: usize) {
+        while let Some(request) = self.pcs[at].center.next_save() {
+            let DeviceListRequest::Firmware { chip, start } = request else {
+                continue;
+            };
+            let file = self.files.get(&chip).map_or(&[][..], Vec::as_slice);
+            let rest = file.get(start as usize..).unwrap_or_default();
+            let data = &rest[..rest.len().min(512)];
+            let length = file.len() as u32;
+            let center = &mut self.pcs[at].center;
+            center.firmware(&chip, start, length, data);
+        }
     }
 
     /// Cuts everything between the managers.
@@ -276,6 +312,7 @@ impl Home {
                 if self.pcs[at].is_on {
                     let effects = self.pcs[at].center.go_on(self.now);
                     self.follow(at, effects);
+                    self.read_files(at);
                 }
             }
         }

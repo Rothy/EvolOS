@@ -9,6 +9,7 @@ drivers/<function>/<driver or chip family>/
   src/
   program.js      the same driver as a program, if there is one
   SOURCES.md      the documents the driver was written from
+  REPORT.md       what a person saw who tried it, if it was shared from EvolOS
 ```
 
 Functions are `disk`, `input`, `net` and `usb` today. Others such as `graphics` and `audio` start with their first driver. Vendor and device ids are data and not folders, see [ADR 0005](../docs/adr/0005-folders-by-function.md).
@@ -16,7 +17,7 @@ Functions are `disk`, `input`, `net` and `usb` today. Others such as `graphics` 
 ## Add a driver
 
 1. Look for a driver of the same chip family or class. Another id there is better than another driver.
-2. Create the folder with a [`driver.toml`](#drivertoml). The build, the checks and the manager find the driver by this file.
+2. Create the folder with a [`driver.toml`](#drivertoml). The build, the checks and the manager find the driver by this file. In `usb`, a driver in Rust also needs its line in the [`Cargo.toml`](../Cargo.toml) of EvolOS, because folders there can be without a crate.
 3. Keep everything that needs no hardware in the library, so that it can be tested on any PC. [`net/virtio`](net/virtio) is a small example.
 4. Test in QEMU if it can emulate the device, then on a real PC.
 
@@ -57,6 +58,12 @@ With `usb`, a program reaches exactly one device, which no other part of EvolOS 
 
 **Locked:** For PS/2, the cell knows all commands of the controller and lets only those for keyboard and mouse through. For USB, the cell of the controller lets standard requests only read, and it lets nothing through to the interface for new firmware (class FE, subclass 01). It cannot know which registers of another device, which requests that a manufacturer invented, or which commands to a keyboard or mouse, change something for good. There, only the rules above and the person who reads the program protect the hardware.
 
+## A driver shared from EvolOS
+
+A driver from the [workshop](../docs/adr/0035-workshop-for-drivers.md) can become a pull request in the name of the person who built it ([ADR 0038](../docs/adr/0038-shared-drivers.md)). Its folder in `usb` has only `driver.toml`, `program.js`, `SOURCES.md` and `REPORT.md`. A [workflow](../.github/workflows/shared.yml) checks these files without running the program. The rules above apply to it as well, and the maintainer who merges it answers for them.
+
+**Not yet:** EvolOS does not ask whether you want to share a driver. The manager does not know drivers for a single USB device either, so the build stops at such a folder.
+
 ## `driver.toml`
 
 ```toml
@@ -71,4 +78,4 @@ class = "0c0330"                        # or vendor and device
 status = "tested"                       # tested, reported or untested
 ```
 
-`bus` is `pci`, `virtio` with an `id`, or `platform` for fixed devices such as PS/2. If several drivers match a device, the most exact match wins. If two are equally exact, the check fails. New buses and services need a change in the [manager](../services/manager/build.rs).
+`bus` is `pci`, `virtio` with an `id`, or `platform` for fixed devices such as PS/2. Shared drivers have `usb` with `vendor` and `device`. If several drivers match a device, the most exact match wins. If two are equally exact, the check fails. New buses and services need a change in the [manager](../services/manager/build.rs).

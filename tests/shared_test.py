@@ -7,13 +7,29 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 from build import find_cargo, host_target  # noqa: E402
-from shared import CATALOG, CONSENT, HEAD, IN_PARTS, LONGEST_ENTRY, LONGEST_PARTS, ONE_JSON, name_for  # noqa: E402
+from shared import (  # noqa: E402
+    CATALOG,
+    CONSENT,
+    DRIVER,
+    HEAD,
+    IN_PARTS,
+    LONGEST_ENTRY,
+    LONGEST_PARTS,
+    LONGEST_PROGRAM,
+    LONGEST_SOURCES,
+    ONE_JSON,
+    RESULTS,
+    driver_name,
+    name_for,
+    taken_by_drivers,
+)
 
 WORK = ROOT / "target" / "shared-test"
 NAME = re.compile("[a-z-]{1,32}")
@@ -43,15 +59,20 @@ def in_parts(*sections: str) -> str:
 
 
 def check_same_text() -> None:
-    """EvolOS writes the text around a view in Rust, and `shared.py` reads it."""
-    source = ROOT / "services" / "sharing" / "src" / "contribution.rs"
-    written = re.sub(r"\\\n\s*", "", source.read_text(encoding="utf-8"))
-    for text in (ONE_JSON, IN_PARTS, HEAD, CONSENT):
-        assert f'"{text}"' in written, text
+    """EvolOS writes the text around the parts in Rust, and `shared.py` reads it."""
+    sharing = ROOT / "services" / "sharing" / "src"
+    for source, texts in (
+        (sharing / "contribution.rs", (ONE_JSON, IN_PARTS, HEAD, CONSENT)),
+        (sharing / "contribution" / "driver.rs", (DRIVER,)),
+        (ROOT / "sdk" / "driver-files" / "src" / "lib.rs", RESULTS.values()),
+    ):
+        written = re.sub(r"\\\n\s*", "", source.read_text(encoding="utf-8"))
+        for text in texts:
+            assert f'"{text}"' in written, text
 
 
 def run(text: str | None, number: int = 107) -> dict[str, bytes]:
-    """The files that an issue becomes, under their paths in the catalog."""
+    """The files that an issue becomes, under their paths in the catalog or in `drivers`."""
     folder = WORK / "shared"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
@@ -186,6 +207,93 @@ def check_from_evolos() -> None:
     assert answer.stdout.strip() == f"{name}: fine", answer.stdout
 
 
+PROGRAM = ROOT / "services" / "workshop" / "src" / "example.js"
+
+
+def driver_from_evolos(*words: str) -> str:
+    script = [*cargo_example("evolos-sharing", "driver"), str(PROGRAM), *words]
+    issue = json.loads(subprocess.run(script, cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout)
+    assert issue["title"] == "Driver: Receipt Printer (04b8:0202)"
+    return issue["body"]
+
+
+def check_drivers() -> None:
+    """What the sharing cell writes for a driver becomes its folder, and EvolOS can run it."""
+    check = cargo_example("evolos-driver", "check")
+    text = driver_from_evolos()
+    folder = "usb/receipt-printer"
+    files = run(text.replace("\n", "\r\n"))
+    names = ["REPORT.md", "SOURCES.md", "driver.toml", "program.js"]
+    assert sorted(files) == [f"{folder}/{name}" for name in names], list(files)
+    assert files[f"{folder}/program.js"].decode() == PROGRAM.read_text(encoding="utf-8")
+    assert tomllib.loads(files[f"{folder}/driver.toml"].decode()) == {
+        "name": "receipt-printer",
+        "memory_mib": 16,
+        "rights": ["device"],
+        "provides": [],
+        "match": [{"bus": "usb", "vendor": "04b8", "device": "0202", "status": "tested"}],
+    }
+    answer = subprocess.run([*check, str(WORK / "shared" / folder)], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    assert (answer.returncode, answer.stdout.strip()) == (0, "receipt-printer: fine"), answer.stdout
+
+    untested = run(driver_from_evolos("untested"))
+    assert b'status = "untested"' in untested[f"{folder}/driver.toml"]
+    assert RESULTS["untested"].encode() in untested[f"{folder}/REPORT.md"]
+
+    renamed = run(text.replace('"receipt-printer"', '"nvme"'))
+    assert b'name = "nvme-107"\n' in renamed["usb/nvme-107/driver.toml"]
+    assert "usb/com1-107/program.js" in run(text.replace('"receipt-printer"', '"com1"'))
+    assert {"nvme", "ps2", "storage", "driver"} <= taken_by_drivers()
+    assert driver_name("a" * 32, 107, {"a" * 32}) == "a" * 28 + "-107"
+    assert driver_name("a-", 107, {"a", "a-107"}) == "a-107x"
+
+    for wrong in ('files.read("a")', "x(\n::error::y"):
+        [path, *_] = run(text.replace("time.wait(500)", wrong))
+        entry = (WORK / "shared" / path).parent
+        answer = subprocess.run([*check, str(entry)], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+        assert answer.returncode == 2, "the workflow refuses it because of this"
+        assert len(answer.stdout.splitlines()) == 1, answer.stdout
+
+
+def check_refused_drivers() -> None:
+    good = driver_from_evolos()
+    start, end = good.index("## `SOURCES.md`"), good.index("## `REPORT.md`")
+    documents = good.index("- [`sys/dev"), good.index("\n## How the device works")
+    works = good.index("Bit 5 of"), good.index("## `REPORT.md`")
+    changed = [
+        good[:start] + good[end:],
+        good[: documents[0]] + good[documents[1] :],
+        good[: works[0]] + "````\n\n" + good[works[1] :],
+        good[: documents[0]] + "- a\n" * 5000 + "````\n\n" + good[works[1] :],
+        good.replace("\n- `SOURCE.TXT`", "\nHello\n- `SOURCE.TXT`"),
+        good.replace("const FROM_INTERFACE", "x" * LONGEST_PROGRAM),
+        good.replace("Bit 5 of", "x" * LONGEST_SOURCES),
+        good.replace(CONSENT, ""),
+        good.replace(CONSENT, f"## `build.rs`\n\n````js\nx\n````\n\n{CONSENT}"),
+        good.replace(DRIVER, "<!-- evolos:driver:2 -->"),
+        good.replace(DRIVER, IN_PARTS),
+        good + "And more",
+    ]
+    for old, *new in (
+        ('"receipt-printer"', '"../x"', '"a/b"', '"A"', '""', '"-a"', '"a b"', '"' + "a" * 33 + '"', '"a"\nx = "b"'),
+        ("`program.js`", "`../program.js`", "`program.rs`", "`Program.js`"),
+        ('["device"]', '["device", "files"]', "[]"),
+        ("provides = []", 'provides = ["disk"]'),
+        ("memory_mib = 16", "memory_mib = 4096"),
+        ('bus = "usb"', 'bus = "pci"'),
+        ('vendor = "04b8"', 'vendor = "04B8"', 'vendor = "04b9"', 'vendor = "*"'),
+        ('status = "tested"', 'status = "untested"', 'status = "fine"'),
+        (RESULTS["tested"], RESULTS["untested"], "It works.", f"{RESULTS['tested']}\n- **PC:** `x`"),
+        ("`Receipt Printer`", "``", f"`{'x' * 65}`"),
+        ("// Printers", "// \u202ePrinters", "// \x07Printers", "// \ue000Printers"),
+        ("Bit 5", "Bit\u200b 5", "````\n\n## `x`\n\n````md\nBit 5"),
+    ):
+        assert good.count(old) == 1, old
+        changed += [good.replace(old, one) for one in new]
+    for text in changed:
+        assert run(text) == {}, text[:3000]
+
+
 def cargo_example(package: str, name: str) -> list[str]:
     command = [find_cargo(), "run", "--quiet", "--locked", "--package", package, "--example", name]
     return [*command, "--target", host_target(), "--"]
@@ -220,8 +328,10 @@ def main() -> None:
     check_refused_parts()
     check_from_evolos()
     check_drawing()
+    check_drivers()
+    check_refused_drivers()
     shutil.rmtree(WORK)
-    print("OK: only what looks like a view from EvolOS goes into the catalog.")
+    print("OK: only what looks like a view or a driver from EvolOS becomes files.")
 
 
 if __name__ == "__main__":

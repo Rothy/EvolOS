@@ -284,6 +284,7 @@ fn a_problem_is_named_and_can_be_tried_again() {
         (SharingProblem::Refused(410), "410"),
         (SharingProblem::Unconfirmed, "did not confirm"),
         (SharingProblem::TooLong, "longer than GitHub takes"),
+        (SharingProblem::Driver, "this driver"),
     ] {
         let mut app = connected();
         build(&mut app, VIEW);

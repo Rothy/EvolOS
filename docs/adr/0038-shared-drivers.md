@@ -1,0 +1,40 @@
+# ADR 0038: A driver is shared like a view, as four files
+
+- **Status:** Accepted
+- **Date:** 2026-12-27
+- **Builds on:** [ADR 0024](0024-sharing.md), [ADR 0033](0033-drivers-built-on-evolos.md), [ADR 0035](0035-workshop-for-drivers.md)
+
+## Context
+
+The [workshop](0035-workshop-for-drivers.md) ends with a program that works with one device on one PC. Others with the same device should not have to build it again. [ADR 0024](0024-sharing.md) has a way for views, from a button to a pull request in the name of the person. A driver differs in two points. It needs its sources, and it can harm hardware.
+
+## Decision
+
+**A driver takes the way of the views.** `sharing` writes an issue in the name of the person, and the same workflow makes a pull request of it. The issue starts with a marker of its own, `<!-- evolos:driver:1 -->`. Nothing new holds a key, and no new place on the internet is needed.
+
+**It is always the same four files:** `driver.toml`, `program.js`, `SOURCES.md` and `REPORT.md`. The chat gives `sharing` what the workshop found out, and not finished files. One small library, [`driver-files`](../../sdk/driver-files), writes them. The chat uses it to show the files before anything is sent, so both are the same letter by letter.
+
+**The report names the device and not the PC.** It has the ids and the name of the device, the version of EvolOS and what the person said. A serial number, the name of the PC, an address or the log have no field in the message.
+
+**Only a person makes a driver "tested".** The status comes from the button "Works" and from nothing else. Without it, `driver.toml` says `untested` and the report says so too. The workflow refuses a driver whose two files disagree.
+
+**Nothing is changed or cut silently.** A program with letters that nobody can see is refused, because without them it would be another program than the one the person tried. In all other texts, these letters are taken out before the person sees them. A file that is too large is refused as a whole.
+
+**The workflow reads the driver and never runs it.** `driver.toml` must be exactly what EvolOS writes, so a driver cannot ask for another right or another device. The interpreter reads the program, and it may use only `time`, `log` and `usb`. Sources must be there. What the issue says never becomes part of a command.
+
+**The folder is `drivers/usb/NAME`,** and the name comes from the device. If the name is taken, the number of the issue is added. The folder has no crate, because there is nothing to compile.
+
+**A maintainer decides, and GitHub has no key to sign with.** The pull request brings a list of what to check, first the report, the numbers and the license of the sources. How a merged driver reaches other PCs is up to the [signed lists](0017-drivers-from-the-internet.md).
+
+## Alternatives
+
+- **Sending finished files from the chat.** The message would be simpler, but `sharing` would have to believe that they fit together.
+- **Running the driver in the workflow.** There is no device, so it would show nothing, and it would run the program of a stranger.
+- **Refusing drivers that nobody confirmed.** Somebody else may have the device and the patience. The pull request says that it stays open until a person has tried it.
+
+## Consequences
+
+- "Tested" is the word of a person who signed for it. No machine can check it.
+- EvolOS does not know the title and the author of a document that a person brought. `SOURCES.md` says that they are missing, and the maintainer has to ask.
+- The [manager](../../services/manager/build.rs) does not know `bus = "usb"` with a vendor and a device yet, and the build stops at such a folder. This has to change before the first shared driver is merged.
+- The chat does not ask the person yet. Until it does, no driver leaves EvolOS.

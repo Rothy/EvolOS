@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-25
-- **Changed by:** [ADR 0026](0026-views-in-parts.md)
+- **Changed by:** [ADR 0026](0026-views-in-parts.md), [ADR 0038](0038-shared-drivers.md)
 
 ## Context
 

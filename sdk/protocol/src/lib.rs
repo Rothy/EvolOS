@@ -81,7 +81,7 @@ pub use usb::{
 };
 pub use view::{FromView, MAX_LINK_TEXT, MAX_VIEW, MOST_VIEWS, ToView, ViewKind};
 pub use views::{ViewsEvent, ViewsRequest};
-pub use web::{MAX_KIND, WebEvent, WebRequest};
+pub use web::{MAX_KIND, WebEvent, WebRequest, is_in_site, is_site};
 pub use workshop::{
     MAX_CORRECTIONS, MAX_SOURCE, Paper, SOURCE_FILE, SourceEvent, SourceRequest, Step, TrialEvent,
     WorkshopEvent, WorkshopRequest, WorkshopState,
@@ -744,7 +744,7 @@ pub struct Address {
     pub prefix: u8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NetworkRequest {
     /// Tries again whether the internet can be reached.
     Check,
@@ -754,6 +754,11 @@ pub enum NetworkRequest {
     Search,
     /// The user named this server, so other cells may connect to it.
     Allow(SocketAddrV4),
+    /// The person agreed to load pages from this site, see [`is_site`]. Only the
+    /// cell for web pages may connect to it.
+    AllowSite(String),
+    /// No page is open any more.
+    ForgetSites,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

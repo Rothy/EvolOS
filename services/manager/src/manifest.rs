@@ -304,6 +304,16 @@ const SERVICES: &[Manifest] = &[
         grants: &[],
         essential: false,
     },
+    // It reads what servers of any site send, so it shares no cell with what
+    // EvolOS fetches for itself.
+    Manifest {
+        name: "web",
+        file: "FETCHER.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[Grant::Date],
+        essential: false,
+    },
     view(0),
     view(1),
     view(2),
@@ -401,6 +411,11 @@ const PROVIDED: usize = {
         driver += 1;
     }
     count
+};
+
+const FOR_PAGES: Connection = Connection {
+    cells: ["chat", "web"],
+    service: Service::Web,
 };
 
 const BETWEEN_SERVICES: &[Connection] = &[
@@ -520,6 +535,19 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["workshop", "storage"],
         service: Service::Source,
     },
+    // One for each file at a time.
+    FOR_PAGES,
+    FOR_PAGES,
+    FOR_PAGES,
+    FOR_PAGES,
+    Connection {
+        cells: ["web", "network"],
+        service: Service::Sites,
+    },
+    Connection {
+        cells: ["web", "clock"],
+        service: Service::Time,
+    },
     Connection {
         cells: ["trial", "workshop"],
         service: Service::Trial,
@@ -623,22 +651,23 @@ mod tests {
             chat,
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
-                "sharing", "keys", "devices", "workshop"
+                "sharing", "keys", "devices", "workshop", "web"
             ]
         );
     }
 
     #[test]
     fn the_fetcher_and_the_clock_only_know_the_date() {
-        assert_eq!(holders(Grant::Date), ["fetcher", "clock"]);
-        let around: [(&str, &[&str]); 2] = [
+        assert_eq!(holders(Grant::Date), ["fetcher", "clock", "web"]);
+        let around: [(&str, &[&str]); 3] = [
             (
                 "fetcher",
                 &[
                     "chat", "network", "clock", "library", "sharing", "keys", "workshop",
                 ],
             ),
-            ("clock", &["chat", "fetcher", "network"]),
+            ("clock", &["chat", "fetcher", "network", "web"]),
+            ("web", &["chat", "network", "clock"]),
         ];
         for (name, all) in around {
             let cell = CELLS.iter().find(|cell| cell.name == name).unwrap();
@@ -760,7 +789,7 @@ mod tests {
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
             [
-                "chat", "picker", "fetcher", "clock", "devices", "e1000e", "virtnet"
+                "chat", "picker", "fetcher", "clock", "devices", "web", "e1000e", "virtnet"
             ]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
@@ -870,6 +899,7 @@ mod tests {
             let file = match cell.grants {
                 [Grant::Loan] => INTERPRETER.into(),
                 _ if VIEW_CELLS.contains(&cell.name) => MADE.into(),
+                _ if cell.name == "web" => "FETCHER.ELF".into(),
                 _ => format!("{}.ELF", cell.name.to_uppercase()),
             };
             assert_eq!(cell.file, file);

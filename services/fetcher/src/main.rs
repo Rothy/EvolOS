@@ -1,6 +1,7 @@
 //! Fetches files from the internet for other cells, sends something to GitHub
-//! for one of them, and asks models on the internet for another one. It reads what strangers send, so it holds no rights
-//! except to know the date.
+//! for one of them, and asks models on the internet for another one. A second cell
+//! with this program only fetches the files of web pages. It reads what strangers
+//! send, so it holds no rights except to know the date.
 #![no_std]
 #![no_main]
 
@@ -9,7 +10,7 @@ extern crate alloc;
 use alloc::{boxed::Box, vec::Vec};
 use core::{convert::Infallible, time::Duration};
 use evolos_cell::{Handle, api::Error, log, now, wait};
-use evolos_fetcher::{File, Input, Job, Output, Post, Worker};
+use evolos_fetcher::{File, Input, Job, Output, Post, WebFile, Worker};
 use evolos_protocol::{
     CloudPlace, ConnectionEvent, FromManager, InternetRequest, Link, MANAGER, PostPlace, ROUND,
     Service, TimeEvent, TimeRequest, TimeSource, ToManager, VERSION,
@@ -172,7 +173,8 @@ impl Cell {
                         Service::Files => self.add::<File>(channel),
                         Service::Posts => self.add::<Post<PostPlace>>(channel),
                         Service::CloudPosts => self.add::<Post<CloudPlace>>(channel),
-                        Service::Internet => {
+                        Service::Web => self.add::<WebFile>(channel),
+                        Service::Internet | Service::Sites => {
                             self.network = Some(Link::new(channel));
                             self.is_network_lost = false;
                             self.tell_all(&Input::NetworkConnected);

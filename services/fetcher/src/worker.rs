@@ -1,5 +1,5 @@
 //! Does one job at a time over an encrypted connection. What the job is, the
-//! modules `fetcher` and `post` say.
+//! modules `fetcher`, `post` and `web` say.
 
 use crate::tls::{self, Tls};
 use alloc::{string::String, vec::Vec};
@@ -74,6 +74,11 @@ pub trait Job: Sized {
         data: Vec<u8>,
         now: Duration,
     ) -> Result<(), FetchProblem>;
+
+    /// The server ends the answer, although the job is not done.
+    fn ended(_worker: &mut Worker<Self>) -> Result<(), FetchProblem> {
+        Err(FetchProblem::Broken)
+    }
 }
 
 pub struct Worker<J: Job> {
@@ -306,7 +311,7 @@ impl<J: Job> Worker<J> {
         J::answered(self, received, now)?;
         // After a move there is a new connection that has not begun yet.
         if has_ended && self.is_secured() {
-            return Err(FetchProblem::Broken);
+            return J::ended(self);
         }
         Ok(())
     }

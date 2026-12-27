@@ -12,11 +12,13 @@ mod internet;
 #[cfg(test)]
 mod router;
 mod search;
+mod sites;
 mod sockets;
 mod times;
 
 pub use connections::Allowed;
 pub use internet::is_known;
+pub use sites::Sites;
 
 use alloc::{string::String, vec, vec::Vec};
 use check::Check;
@@ -60,10 +62,12 @@ pub enum Side {
     /// Devices with EvolOS, also at home.
     Devices,
     Internet,
+    /// Servers of web pages.
+    Sites,
 }
 
 impl Side {
-    pub const ALL: [Side; 3] = [Side::Home, Side::Devices, Side::Internet];
+    pub const ALL: [Side; 4] = [Side::Home, Side::Devices, Side::Internet, Side::Sites];
 }
 
 pub struct Network {
@@ -75,6 +79,7 @@ pub struct Network {
     home: Connections,
     devices: Connections,
     internet: Internet,
+    sites: Internet,
     times: Times,
     search: Option<Search>,
     hardware_address: [u8; 6],
@@ -190,6 +195,7 @@ impl Network {
             home: Connections::new(RECEIVE, CONNECT_LIMIT),
             devices: Connections::new(RECEIVE, CONNECT_LIMIT),
             internet: Internet::new(names),
+            sites: Internet::new(names),
             times: Times::new(names),
             search: None,
             hardware_address,
@@ -315,20 +321,30 @@ impl Network {
     /// Opens an encrypted connection to a server in the internet, if EvolOS
     /// knows it.
     pub fn open_internet(&mut self, id: u32, server: &str, now: Duration) {
-        let Some(lease) = self.lease else {
-            let offline = ConnectionEvent::Offline { id };
-            return self.internet.connections.tell(offline);
-        };
-        let Some(names) = lease.names else {
-            return self.internet.connections.refuse(id);
-        };
+        self.open_name(Side::Internet, id, server, is_known(server), now);
+    }
+
+    /// The same for a server of a web page, if a person agreed to it.
+    pub fn open_site(&mut self, id: u32, server: &str, sites: &Sites, now: Duration) {
+        self.open_name(Side::Sites, id, server, sites.contains(server), now);
+    }
+
+    fn open_name(&mut self, side: Side, id: u32, server: &str, is_allowed: bool, now: Duration) {
         let Network {
             internet,
+            sites,
             interface,
             sockets,
             ..
         } = self;
-        internet.open(id, server, names, interface, sockets, now);
+        let way = if side == Side::Sites { sites } else { internet };
+        let Some(lease) = self.lease else {
+            return way.connections.tell(ConnectionEvent::Offline { id });
+        };
+        match lease.names.filter(|_| is_allowed) {
+            Some(names) => way.open(id, server, names, interface, sockets, now),
+            None => way.connections.refuse(id),
+        }
     }
 
     pub fn send(&mut self, side: Side, id: u32, data: Vec<u8>) {
@@ -336,6 +352,7 @@ impl Network {
             Side::Home => &mut self.home,
             Side::Devices => &mut self.devices,
             Side::Internet => &mut self.internet.connections,
+            Side::Sites => &mut self.sites.connections,
         };
         connections.send(id, data, &mut self.sockets);
     }
@@ -345,6 +362,7 @@ impl Network {
             Side::Home => self.home.close(id, &mut self.sockets),
             Side::Devices => self.devices.close(id, &mut self.sockets),
             Side::Internet => self.internet.close(id, &mut self.sockets),
+            Side::Sites => self.sites.close(id, &mut self.sockets),
         }
     }
 
@@ -357,6 +375,7 @@ impl Network {
             }
             Side::Devices => self.devices.close_all(&mut self.sockets),
             Side::Internet => self.internet.close_all(&mut self.sockets),
+            Side::Sites => self.sites.close_all(&mut self.sockets),
         }
     }
 
@@ -366,6 +385,7 @@ impl Network {
             Side::Home => &mut self.home,
             Side::Devices => &mut self.devices,
             Side::Internet => &mut self.internet.connections,
+            Side::Sites => &mut self.sites.connections,
         };
         connections.take_events(&mut self.sockets, most)
     }
@@ -455,8 +475,9 @@ impl Network {
         }
         self.home.poll(&mut self.sockets, now);
         self.devices.poll(&mut self.sockets, now);
-        self.internet
-            .poll(&mut self.interface, &mut self.sockets, now);
+        for way in [&mut self.internet, &mut self.sites] {
+            way.poll(&mut self.interface, &mut self.sockets, now);
+        }
         self.times.poll(&mut self.sockets, now);
         // Sends what was just asked for.
         self.exchange(now);
@@ -498,7 +519,8 @@ impl Network {
             || self.search.is_some()
             || self.home.is_connecting()
             || self.devices.is_connecting()
-            || self.internet.is_connecting();
+            || self.internet.is_connecting()
+            || self.sites.is_connecting();
         let limit = if is_busy { BUSY } else { IDLE };
         self.interface
             .poll_delay(instant(now), &self.sockets.set)
@@ -931,6 +953,34 @@ mod tests {
         home.router.is_on = false;
         let closed = [ConnectionEvent::Closed { id: 1 }];
         assert_eq!(events(&mut home, 60), closed);
+    }
+
+    #[test]
+    fn a_page_only_comes_from_a_site_a_person_agreed_to() {
+        let mut home = Home::new(Router::default());
+        home.seconds(10);
+        let mut sites = Sites::default();
+        sites.add("example.com".into());
+        for (id, server, name_leads_to, is_reached) in [
+            (1, "example.org", INTERNET, false),
+            (2, "github.com", INTERNET, false),
+            (3, "img.example.com", *MODELS.ip(), false),
+            (4, "img.example.com", INTERNET, true),
+        ] {
+            home.router.answer = name_leads_to;
+            home.network.open_site(id, server, &sites, home.now);
+            home.seconds(2);
+            let expected = match is_reached {
+                true => ConnectionEvent::Opened { id },
+                false => ConnectionEvent::Closed { id },
+            };
+            assert_eq!(home.network.take_events(Side::Sites, 9), [expected]);
+        }
+        assert_eq!(home.network.take_events(Side::Internet, 9), []);
+        home.network.open_internet(5, "example.com", home.now);
+        let closed = [ConnectionEvent::Closed { id: 5 }];
+        let events = home.network.take_events(Side::Internet, 9);
+        assert_eq!(events, closed, "nobody else may use the site");
     }
 
     fn internet_events(home: &mut Home, seconds: u64) -> Vec<ConnectionEvent> {

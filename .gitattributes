@@ -1,2 +1,4 @@
 # These are read into programs as they are.
 sdk/parts/**/*.txt text eol=lf
+sdk/release/tests/*.txt text eol=lf
+services/manager/tests/*.txt text eol=lf

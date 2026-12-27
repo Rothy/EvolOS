@@ -1794,6 +1794,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
+ "evolos-release",
  "evolos-saved",
  "serde",
  "toml",
@@ -1892,6 +1893,15 @@ version = "0.1.0"
 dependencies = [
  "evolos-device",
  "md-5",
+]
+
+[[package]]
+name = "evolos-release"
+version = "0.1.0"
+dependencies = [
+ "evolos-saved",
+ "evolos-secure",
+ "sha2",
 ]
 
 [[package]]

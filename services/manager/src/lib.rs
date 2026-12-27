@@ -6,6 +6,7 @@ extern crate alloc;
 pub mod boot_info;
 pub mod hardware;
 pub mod manifest;
+pub mod offer;
 pub mod pci;
 pub mod policy;
 pub mod switch;

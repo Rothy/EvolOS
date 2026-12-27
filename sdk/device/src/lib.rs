@@ -8,6 +8,7 @@ pub mod frame;
 mod network;
 mod owner;
 mod part;
+mod rule;
 mod update;
 
 pub use network::{
@@ -15,6 +16,7 @@ pub use network::{
 };
 pub use owner::{MAX_OWNERS, Owner, Owners, PublicKey, Right, Rights};
 pub use part::{Found, MAX_PARTS, MAX_VALUES, PICTURE_PART, Part, Picture, Value, Values};
+pub use rule::{By, Desired, MAX_RULES, Rule, Rules, Status, Stopped, TIMES, When};
 pub use update::{Firmware, LastUpdate, MAX_PUBLISHERS, Offer, PART, Publisher, Publishers};
 
 use heapless::{String, Vec};
@@ -73,7 +75,7 @@ pub enum Request {
     About,
     Functions,
     /// Replaces the whole description and keeps it. All outputs go to their
-    /// safe state.
+    /// safe state. Rules for something that changed are removed.
     Describe(Functions),
     Switch {
         name: Name,
@@ -120,6 +122,16 @@ pub enum Request {
     Picture {
         start: u16,
     },
+    /// What an output should do, and what it does.
+    Status(Name),
+    Rules,
+    /// Also replaces the rule that the output has. The output goes to its safe
+    /// state first.
+    SetRule(Rule),
+    /// Removes the rule of this output, which goes to its safe state.
+    RemoveRule(Name),
+    /// Gives an output that somebody switched back to its rule.
+    Resume(Name),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,6 +162,8 @@ pub enum Reply {
     /// Empty if the part has not measured anything yet, or never does.
     Measured(Values),
     Picture(Picture),
+    Status(Status),
+    Rules(Rules),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -223,7 +237,8 @@ pub enum Refusal {
         problem: Problem,
     },
     /// The memory of the device did not take it, and nothing was changed. After
-    /// [`Request::Forget`], a part can be forgotten already.
+    /// [`Request::Forget`], a part can be forgotten already, and after
+    /// [`Request::Describe`], rules for something that would have changed.
     NotSaved,
     /// No network has such a name or password.
     Access,
@@ -258,6 +273,15 @@ pub enum Refusal {
     NoSuchPart,
     /// There is no screen, or it shows nothing yet.
     NoScreen,
+    /// This output has no rule.
+    NoRule,
+    /// A rule waits for something that is no input.
+    NotAnInput,
+    /// A time in a rule is not in [`TIMES`].
+    Time,
+    /// The values for on and off are the same.
+    SameValues,
+    TooManyRules,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

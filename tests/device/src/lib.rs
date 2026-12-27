@@ -1,14 +1,14 @@
 //! The code of a real device on a board that exists only in memory. The tests
 //! use it, so they never agree with a wrong copy of its rules.
 
-use std::{cell::RefCell, collections::BTreeMap, rc::Rc};
+use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Instant};
 
 use embedded_hal::i2c::{ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation};
 use evolos_device::{
     Function, Functions, PART, PublicKey, Pull, Reply, Request, Start, VERSION,
     frame::{self, Frame, MAX_FRAME, MAX_PACKED, Receiver},
 };
-use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, Rule, SLOTS, Wires};
+use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, PinUse, SLOTS, Wires};
 use evolos_secure::{Connection, EXTRA, FIRST, accept};
 
 struct World {
@@ -17,6 +17,7 @@ struct World {
     /// A cable that holds a pin at a level, whatever the chip does.
     forced: BTreeMap<u8, bool>,
     has_bus: bool,
+    started: Instant,
 }
 
 #[derive(Clone)]
@@ -58,6 +59,7 @@ impl Default for FakeBoard {
                 pins: BTreeMap::new(),
                 forced: BTreeMap::new(),
                 has_bus: false,
+                started: Instant::now(),
             })),
             FakeBus::default(),
         )
@@ -91,8 +93,8 @@ impl Board for FakeBoard {
         self.0.borrow().has_bus.then_some(&mut self.1)
     }
 
-    fn rule(&self, _: u8) -> Rule {
-        Rule::Free
+    fn rule(&self, _: u8) -> PinUse {
+        PinUse::Free
     }
 
     fn output(&mut self, pin: u8, high: bool) {
@@ -122,6 +124,10 @@ impl Board for FakeBoard {
             free_memory: 1000,
             start: Start::Power,
         }
+    }
+
+    fn milliseconds(&self) -> u64 {
+        self.0.borrow().started.elapsed().as_millis() as u64
     }
 
     fn load(&mut self, slot: usize, data: &mut [u8; MAX_KEPT]) -> bool {

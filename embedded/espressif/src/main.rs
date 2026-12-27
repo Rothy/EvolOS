@@ -34,6 +34,8 @@ esp_bootloader_esp_idf::esp_app_desc!();
 /// After this time without a sign of life, the chip starts again.
 const HANG: esp_hal::time::Duration = esp_hal::time::Duration::from_secs(5);
 const SIGN_OF_LIFE: Duration = Duration::from_secs(1);
+/// Short enough for a button.
+const RULES: Duration = Duration::from_millis(10);
 /// For the answer to whoever installs a firmware.
 const LAST_ANSWER: Duration = Duration::from_millis(500);
 /// A PC that does not listen must not stop the device.
@@ -81,7 +83,7 @@ async fn main(_spawner: Spawner) -> ! {
             connection::serve(stack, &node),
             connection::serve(stack, &node),
         ),
-        live(watchdog, &node),
+        join(live(watchdog, &node), rules(&node)),
     )
     .await
     .0
@@ -110,6 +112,14 @@ async fn send(usb: &mut Cable, mut data: &[u8]) {
         data = &data[sent..];
     }
     let _ = usb.flush_async().await;
+}
+
+/// Lets the rules of the device switch its outputs.
+async fn rules(node: &RefCell<Node<Chip>>) -> ! {
+    loop {
+        node.borrow_mut().run();
+        Timer::after(RULES).await;
+    }
 }
 
 /// Stops as soon as one of the other parts no longer lets anybody else work.

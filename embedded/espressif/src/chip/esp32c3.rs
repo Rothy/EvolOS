@@ -2,7 +2,7 @@
 
 use esp_hal::{Async, rtc_cntl::SocResetReason, usb::usb_serial_jtag::UsbSerialJtag};
 use evolos_device::{Start, Task};
-use evolos_embedded::Rule;
+use evolos_embedded::PinUse;
 
 pub const NAME: &str = "ESP32-C3";
 pub const PINS: usize = 22;
@@ -26,14 +26,14 @@ macro_rules! cable {
 }
 pub(crate) use cable;
 
-pub fn rule(pin: u8) -> Rule {
+pub fn rule(pin: u8) -> PinUse {
     match pin {
-        0 | 1 | 3..=7 | 10 => Rule::Free,
-        2 | 8 | 9 => Rule::Caution(Task::Start),
-        20 | 21 => Rule::Caution(Task::StartMessages),
-        11..=17 => Rule::Needed(Task::Flash),
-        18 | 19 => Rule::Needed(Task::Usb),
-        _ => Rule::Missing,
+        0 | 1 | 3..=7 | 10 => PinUse::Free,
+        2 | 8 | 9 => PinUse::Caution(Task::Start),
+        20 | 21 => PinUse::Caution(Task::StartMessages),
+        11..=17 => PinUse::Needed(Task::Flash),
+        18 | 19 => PinUse::Needed(Task::Usb),
+        _ => PinUse::Missing,
     }
 }
 

@@ -44,6 +44,7 @@ fn main() {
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
     for line in stdin().lock().lines().map_while(Result::ok) {
         device.node.work();
+        device.node.run();
         let (turn, access) = device.node.network();
         if turn != joined
             && access.is_some()

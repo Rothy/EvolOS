@@ -447,7 +447,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 5. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
 6. Views: they [stay in a menu](adr/0034-views-that-stay.md), and next they keep what a person typed into them. Also more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, a cell for each view [in parts](adr/0026-views-in-parts.md), and more abilities for them than the time.
 7. Hardware reports for version 0.2 from more PCs.
-8. [EvolOS Embedded](adr/0029-evolos-embedded.md): the [first firmware](../embedded/README.md) works over a cable, joins a Wi-Fi network and answers its owners there. It takes [signed updates](adr/0028-updates-for-devices.md) and goes back if one fails. It [finds sensors and a screen](adr/0031-parts-on-a-bus.md) on its bus. EvolOS [recognizes](adr/0032-devices-over-usb.md) a chip over USB, but does not show it yet. Next are installing from a website, then managing and updating it from EvolOS.
+8. [EvolOS Embedded](adr/0029-evolos-embedded.md): the [first firmware](../embedded/README.md) works over a cable, joins a Wi-Fi network and answers its owners there. It takes [signed updates](adr/0028-updates-for-devices.md) and goes back if one fails. It [finds sensors and a screen](adr/0031-parts-on-a-bus.md) on its bus, and [runs rules](adr/0046-desired-and-reported.md) by itself. EvolOS [recognizes](adr/0032-devices-over-usb.md) a chip over USB, but does not show it yet. Next are installing from a website, then managing and updating it from EvolOS.
 
 ## 11. Repository structure
 

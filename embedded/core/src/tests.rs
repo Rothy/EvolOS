@@ -12,6 +12,8 @@ use super::{
     *,
 };
 
+mod rules;
+
 const ROOM: usize = 8 * PART;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,12 +35,15 @@ struct World {
     running: usize,
     can_go_back: bool,
     uptime: u32,
+    milliseconds: u64,
+    /// Times 20 °C. Without it, no part answers.
+    warm: Option<u8>,
     start: Start,
     wires: Option<Wires>,
 }
 
 /// A bus with an HTS221 and a BH1750.
-struct FakeBus;
+struct FakeBus(Rc<RefCell<World>>);
 
 impl ErrorType for FakeBus {
     type Error = ErrorKind;
@@ -46,7 +51,8 @@ impl ErrorType for FakeBus {
 
 impl I2c for FakeBus {
     fn transaction(&mut self, address: u8, steps: &mut [Operation<'_>]) -> Result<(), ErrorKind> {
-        if !matches!(address, 0x23 | 0x3C | 0x5F) {
+        let warm = self.0.borrow().warm;
+        if !matches!(address, 0x23 | 0x3C | 0x5F) || warm.is_none() {
             return Err(ErrorKind::NoAcknowledge(NoAcknowledgeSource::Address));
         }
         let mut register = 0;
@@ -63,7 +69,7 @@ impl I2c for FakeBus {
                             0x33 => 160,
                             0x3A | 0x3E => 1,
                             // Measured: 1 for the temperature.
-                            0x2A => 1,
+                            0x2A => warm.unwrap_or(0),
                             _ => 0,
                         };
                     }
@@ -88,10 +94,12 @@ impl Fake {
             running: 0,
             can_go_back: true,
             uptime: 3,
+            milliseconds: 0,
+            warm: Some(1),
             start: Start::Power,
             wires: None,
         }));
-        Self(world, FakeBus)
+        Self(world.clone(), FakeBus(world))
     }
 
     fn pin(&self, pin: u8) -> Option<Pin> {
@@ -105,6 +113,7 @@ impl Fake {
         world.wires = None;
         world.power = None;
         world.uptime = 3;
+        world.milliseconds = 0;
         world.running = boot(&mut world.choices);
         drop(world);
         Node::start(self.clone())
@@ -113,7 +122,7 @@ impl Fake {
 
 impl Clone for Fake {
     fn clone(&self) -> Self {
-        Self(self.0.clone(), FakeBus)
+        Self(self.0.clone(), FakeBus(self.0.clone()))
     }
 }
 
@@ -128,12 +137,12 @@ impl Board for Fake {
         self.0.borrow().wires.map(|_| &mut self.1)
     }
 
-    fn rule(&self, pin: u8) -> Rule {
+    fn rule(&self, pin: u8) -> PinUse {
         match pin {
-            9 => Rule::Caution(Task::Start),
-            12 => Rule::Needed(Task::Flash),
-            0..=21 => Rule::Free,
-            _ => Rule::Missing,
+            9 => PinUse::Caution(Task::Start),
+            12 => PinUse::Needed(Task::Flash),
+            0..=21 => PinUse::Free,
+            _ => PinUse::Missing,
         }
     }
 
@@ -171,6 +180,10 @@ impl Board for Fake {
             free_memory: 4,
             start: self.0.borrow().start,
         }
+    }
+
+    fn milliseconds(&self) -> u64 {
+        self.0.borrow().milliseconds
     }
 
     fn load(&mut self, slot: usize, data: &mut [u8; MAX_KEPT]) -> bool {
@@ -652,6 +665,15 @@ fn owners(node: &mut Node<Fake>) -> (Option<PublicKey>, Vec<Owner>) {
 }
 
 /// Every request, with the right it needs. `Err` means only over the cable.
+fn blinking() -> evolos_device::Rule {
+    evolos_device::Rule {
+        output: name("light"),
+        runs: true,
+        when: evolos_device::When::Repeat { on: 100, off: 100 },
+        longest: None,
+    }
+}
+
 fn requests() -> Vec<(Request, Result<Option<Right>, ()>)> {
     let light = || name("light");
     vec![
@@ -662,6 +684,10 @@ fn requests() -> Vec<(Request, Result<Option<Right>, ()>)> {
         (Request::Search, Ok(Some(Right::Observe))),
         (Request::Measure(0x5F), Ok(Some(Right::Observe))),
         (Request::Picture { start: 0 }, Ok(Some(Right::Observe))),
+        (Request::Status(light()), Ok(Some(Right::Observe))),
+        (Request::Rules, Ok(Some(Right::Observe))),
+        (Request::SetRule(blinking()), Ok(Some(Right::Develop))),
+        (Request::Resume(light()), Ok(Some(Right::Control))),
         (
             Request::Switch {
                 name: light(),
@@ -675,6 +701,7 @@ fn requests() -> Vec<(Request, Result<Option<Right>, ()>)> {
         ),
         (Request::Join(access("new")), Ok(Some(Right::Develop))),
         (Request::Leave, Ok(Some(Right::Develop))),
+        (Request::RemoveRule(light()), Ok(Some(Right::Develop))),
         (Request::Rename(name("lamp")), Ok(Some(Right::Develop))),
         (Request::Owners, Ok(Some(Right::Develop))),
         (Request::AddOwner(owner("new", Rights::ALL)), Err(())),
@@ -731,6 +758,7 @@ fn an_owner_may_do_only_what_the_rights_say() {
             &mut node,
             &[output("light", 3, false, false), bus("parts", 5, 6)],
         );
+        ask(&mut node, Request::SetRule(blinking()));
         node.work();
         node.work();
         let owner = owner("PC", rights);

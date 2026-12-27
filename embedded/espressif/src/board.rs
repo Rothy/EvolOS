@@ -14,7 +14,7 @@ use esp_hal::{
     time::{Duration, Instant, Rate},
 };
 use evolos_device::{PART, Pull, Start};
-use evolos_embedded::{Board, Entry, Facts, MAX_KEPT, Rule, Wires};
+use evolos_embedded::{Board, Entry, Facts, MAX_KEPT, PinUse, Wires};
 
 use crate::chip::{self, BOOTLOADER, BOOTLOADER_START, PINS};
 
@@ -48,7 +48,7 @@ impl Chip {
     }
 
     fn may_use(&self, pin: u8) -> bool {
-        matches!(self.rule(pin), Rule::Free | Rule::Caution(_))
+        matches!(self.rule(pin), PinUse::Free | PinUse::Caution(_))
     }
 
     fn pin(&mut self, pin: u8) -> Option<&mut Flex<'static>> {
@@ -137,7 +137,7 @@ fn slot_start(slot: usize) -> u32 {
 impl Board for Chip {
     type Bus = I2c<'static, Blocking>;
 
-    fn rule(&self, pin: u8) -> Rule {
+    fn rule(&self, pin: u8) -> PinUse {
         chip::rule(pin)
     }
 
@@ -218,6 +218,10 @@ impl Board for Chip {
             free_memory: esp_alloc::HEAP.free() as u32,
             start: reset_reason(Cpu::ProCpu).map_or(Start::Other, chip::start),
         }
+    }
+
+    fn milliseconds(&self) -> u64 {
+        Instant::now().duration_since_epoch().as_millis()
     }
 
     fn load(&mut self, slot: usize, data: &mut [u8; MAX_KEPT]) -> bool {

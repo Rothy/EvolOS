@@ -145,8 +145,8 @@ pub fn checksum(data: &[u8]) -> u32 {
 mod tests {
     use super::*;
     use crate::{
-        Function, Functions, Kind, MAX_FUNCTIONS, MAX_NAME, MAX_PARTS, MAX_VALUES, Name,
-        PICTURE_PART, Part, Picture, Pull, Value,
+        Function, Functions, Kind, MAX_FUNCTIONS, MAX_NAME, MAX_PARTS, MAX_RULES, MAX_VALUES, Name,
+        PICTURE_PART, Part, Picture, Pull, Rule, TIMES, Value, When,
     };
 
     fn push_all<T: DeserializeOwned>(receiver: &mut Receiver, data: &[u8]) -> Vec<Frame<T>> {
@@ -224,9 +224,20 @@ mod tests {
             unit: "x".repeat(8).as_str().try_into().unwrap(),
             thousandths: i32::MIN,
         };
+        let name = Name::try_from("x".repeat(MAX_NAME).as_str()).unwrap();
+        let rule = Rule {
+            output: name.clone(),
+            runs: true,
+            when: When::Pressed {
+                input: name,
+                time: *TIMES.end(),
+            },
+            longest: Some(*TIMES.end()),
+        };
         for reply in [
             Reply::Found(core::iter::repeat_n(part, MAX_PARTS).collect()),
             Reply::Measured(core::iter::repeat_n(value, MAX_VALUES).collect()),
+            Reply::Rules(core::iter::repeat_n(rule, MAX_RULES).collect()),
             Reply::Picture(Picture {
                 address: 0xFF,
                 width: u16::MAX,

@@ -2,7 +2,7 @@
 
 A small firmware of our own for microcontrollers. What is connected to a device is data, so the same firmware switches a lamp here and reads a door there. Why it is built this way: [ADR 0029](../docs/adr/0029-evolos-embedded.md).
 
-**Today:** It finds [sensors and screens](#parts-on-a-bus) by itself. It runs on the ESP32-C3 and the ESP32. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. It takes [signed updates](#updates) and goes back to the old firmware if a new one fails. EvolOS [pairs a device over USB and reaches it over the network](../docs/testing.md#manage-a-device).
+**Today:** It finds [sensors and screens](#parts-on-a-bus) by itself. It runs on the ESP32-C3 and the ESP32. Over a USB cable, a development PC describes what is connected, switches outputs, reads inputs and asks for chip, version, free memory and the reason of the last start. The device also joins a Wi-Fi network. Once it is paired with the PC, all of this works over the network too, encrypted. It runs [rules](#rules) by itself. It takes [signed updates](#updates) and goes back to the old firmware if a new one fails. EvolOS [pairs a device over USB and reaches it over the network](../docs/testing.md#manage-a-device).
 
 | Folder | Content |
 |---|---|
@@ -107,6 +107,31 @@ SSD1306 (address 0x3C, probably): works
 
 Why it works this way: [ADR 0031](../docs/adr/0031-parts-on-a-bus.md).
 
+## Rules
+
+A device does its work alone, also while your PC and EvolOS are off:
+
+```text
+rule light repeat 1 1
+rule light pressed button 30
+rule fan measured 0x5F temperature 26 24 longest 3600
+rules
+state fan
+```
+
+The first one lets a light blink. The second one switches it on for 30 seconds when somebody presses the button. The third one cools: on at 26 °C, off at 24 °C, and never for more than an hour at a time. If the first number is the lower one, it is the other way round, for example for a heater. All times are in seconds.
+
+- **A new rule needs no new firmware.** The device keeps it and goes on with it after a restart.
+- **An output has one rule.** A new one replaces it, so two rules never work against each other. A device keeps up to eight.
+- **If the value is missing, the output goes to its safe state,** for example because somebody pulled out the sensor.
+- **`longest` holds for everybody,** also for a person who switches the output, and also while the rule is stopped. It ends when the output is switched back.
+- **A person comes before the rule.** After `switch`, the rule waits until `resume`, or until the device starts again.
+- `state` says what is desired, by whom, what the pin really does, and why both differ.
+- `rule light stop` keeps a rule without running it, `start` runs it again, `remove` deletes it.
+- A rule goes when its output or input gets another description. So it never switches something new that has an old name.
+
+Times are not exact enough for pulses below a tenth of a second. A rule is no protection for people or against fire: use a fuse, a thermal switch or whatever the device needs. Why it works this way: [ADR 0046](../docs/adr/0046-desired-and-reported.md).
+
 ## Wi-Fi
 
 The network belongs to the device and never to the firmware, so it can be changed at any time without installing anything. The [messages](../sdk/device/src/network.rs) are the same for everybody who may change it: the cable today, later EvolOS from far away or a screen on the device.
@@ -163,7 +188,7 @@ How it works: [ADR 0028](../docs/adr/0028-updates-for-devices.md).
 
 | Board | Chip | Tested | Result |
 |---|---|---|---|
-| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. On one of them, pairing, switching over the network, also with only the IPv6 address, refusing what an owner may not do, and restarting while paired. Recorded and changed messages had no effect, and many wrong connections at once did not stop it, but [kept its owner out](../docs/adr/0030-pairing.md#consequences) meanwhile. [Good and broken updates](../docs/adr/0028-updates-for-devices.md#measured), over the cable and over Wi-Fi. Not tried: a network without a password, and days of running with Wi-Fi |
+| ESP32-C3 Super Mini, two of them | ESP32-C3, revision 0.4, 4 MB | 2026-12-26, over USB | Installing, describing, switching and reading back, restart, a crash and a hang on purpose. Both do different things with the same firmware. A person saw the LED and pressed the button. Joining a home network with WPA2, answering a ping, coming back after a restart, and going back after a wrong password. The first ping after connecting was lost each time. On one of them, pairing, switching over the network, also with only the IPv6 address, refusing what an owner may not do, and restarting while paired. Recorded and changed messages had no effect, and many wrong connections at once did not stop it, but [kept its owner out](../docs/adr/0030-pairing.md#consequences) meanwhile. [Good and broken updates](../docs/adr/0028-updates-for-devices.md#measured), over the cable and over Wi-Fi. On 2026-12-27, a [rule](#rules) that lets the light blink, also after a restart, changing it over the cable, the longest time, and the person before the rule, all read at the pin. Over two seconds, the times differed by up to a tenth of a second, including the way over the cable. Not tried: a rule with the button or a sensor on a real board, a network without a password, and days of running with Wi-Fi |
 | ESP32-Azure IoT Kit | ESP32, revision 1.0, 4 MB | 2026-12-26, over USB | Installing, describing, switching both lights and reading back, pairing, a good update and one that crashes. Finding and using all six parts on its bus, coming back after a restart, and wrong or held wires, which do not stop it. At rest, the acceleration was 1.0 g. Two sensors agreed on the temperature within half a degree. They sit next to the chip, so they can say more than the temperature of the room. Light, pressure, rotation and magnetism were not compared with another device. A person saw the values on the screen. Joining a home network, pairing, and reading and switching over the network. Not tried yet: updates over Wi-Fi, a person pressing the button, and connecting a part while it runs |
 
 The checks need no board. They cannot show whether a real one works, so please report yours.

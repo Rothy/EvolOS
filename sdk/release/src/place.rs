@@ -9,8 +9,9 @@ use crate::{File, List, MAX_LIST};
 /// In the folder EVOLOS of the stick.
 pub const FOLDER: &str = "SYSTEM";
 pub const PLACE_FILES: [&str; 2] = ["A.EVO", "B.EVO"];
-/// The programs are half of it today.
-pub const PLACE_BYTES: usize = 32 << 20;
+/// The places on a stick never grow, so `tools/versions.py` keeps room for
+/// later versions.
+pub const PLACE_BYTES: usize = 64 << 20;
 pub const KERNEL: &str = "KERNEL.EFI";
 pub const MANAGER: &str = "MANAGER.ELF";
 

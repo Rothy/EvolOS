@@ -22,6 +22,8 @@ def addresses(text: str) -> list[str]:
     """Reads the answer of `cable wifi`."""
     found = re.search(r'^Wi-Fi: connected to ".*" as (.+), signal -?\d+ dBm$', text, re.MULTILINE)
     places = found[1].split(" and ") if found else []
+    # The one of IPv6 first, because it never changes.
+    places.sort(key=lambda place: ":" not in place)
     return [f"[{place}]:{PORT}" if ":" in place else f"{place}:{PORT}" for place in places]
 
 

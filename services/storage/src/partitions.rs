@@ -59,6 +59,8 @@ pub struct Partition {
     pub is_active: bool,
     pub start: u64,
     pub blocks: u64,
+    /// The random number that a GPT gives it.
+    pub id: [u8; 16],
 }
 
 pub enum Table {
@@ -203,6 +205,7 @@ fn gpt_entry(entry: &[u8], scale: u64, blocks: u64) -> Option<Partition> {
         (0x0657_FD6D, 0xA4AB, 0x43C4, 0x84E5_0933_C84B_4F4F) => Kind::LinuxSwap,
         _ => Kind::Other,
     };
+    let id = *entry.get(16..)?.first_chunk()?;
     let (first, last) = (longer(entry, 32)?, longer(entry, 40)?);
     let end = last.checked_add(1)?.checked_mul(scale)?;
     let start = first.checked_mul(scale)?;
@@ -211,6 +214,7 @@ fn gpt_entry(entry: &[u8], scale: u64, blocks: u64) -> Option<Partition> {
         is_active: false,
         start,
         blocks: end - start,
+        id,
     })
 }
 
@@ -243,6 +247,7 @@ fn mbr(first: &[u8], blocks: u64) -> Option<Vec<Partition>> {
             is_active: entry[0] != 0,
             start,
             blocks: count,
+            id: [0; 16],
         });
     }
     (!partitions.is_empty()).then_some(partitions)

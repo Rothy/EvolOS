@@ -36,8 +36,8 @@ fn main() -> Status {
     }
     start(choice.good, false);
     start(Place::Copied, false);
-    println!("EvolOS cannot start, because its files on the stick are broken.");
-    println!("Please copy EvolOS onto the stick again.");
+    println!("EvolOS cannot start, because its files are broken.");
+    println!("Please copy EvolOS onto a stick on another PC and start from there.");
     boot::stall(PAUSE);
     Status::LOAD_ERROR
 }

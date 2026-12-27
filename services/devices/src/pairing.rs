@@ -264,7 +264,7 @@ impl Pairing {
             // Still in the old one.
             (Change::Trying(_), _) => self.wait(now),
             (_, Link::Connected { addresses, .. }) if !addresses.is_empty() => {
-                self.paired.addresses = usable(addresses);
+                self.paired.addresses = places(addresses);
                 self.begin(Stage::Key, now);
             }
             (_, Link::Off) => self.fail(PairingProblem::NoNetwork, progress),
@@ -286,15 +286,15 @@ impl Pairing {
     }
 }
 
-/// An address that is valid only on one link needs its network card, which
-/// nobody knows here. The IPv4 addresses come first.
-fn usable(addresses: &Addresses) -> Vec<SocketAddr> {
+/// Where to reach a device that says these addresses. The one of IPv6 inside
+/// the own network comes first, because no router has to assign it.
+pub fn places(addresses: &Addresses) -> Vec<SocketAddr> {
     let mut all: Vec<IpAddr> = addresses.iter().copied().collect();
-    all.retain(|address| match address {
-        IpAddr::V4(_) => true,
-        IpAddr::V6(six) => !six.is_unicast_link_local(),
-    });
-    all.sort_by_key(IpAddr::is_ipv6);
+    let is_own = |address: &IpAddr| match address {
+        IpAddr::V4(_) => false,
+        IpAddr::V6(six) => six.is_unicast_link_local(),
+    };
+    all.sort_by_key(|address| (!is_own(address), address.is_ipv6()));
     let places = all.into_iter();
     places.map(|address| (address, PORT).into()).collect()
 }

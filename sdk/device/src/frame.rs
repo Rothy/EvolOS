@@ -145,8 +145,9 @@ pub fn checksum(data: &[u8]) -> u32 {
 mod tests {
     use super::*;
     use crate::{
-        Function, Functions, Kind, MAX_FUNCTIONS, MAX_NAME, MAX_PARTS, MAX_RULES, MAX_VALUES, Name,
-        PICTURE_PART, Part, Picture, Pull, Rule, TIMES, Value, When,
+        By, Event, Function, Functions, Kind, MAX_EVENTS, MAX_FUNCTIONS, MAX_NAME, MAX_PARTS,
+        MAX_RULES, MAX_TARGETS, MAX_VALUES, Name, PICTURE_PART, Part, Picture, PublicKey, Pull,
+        Rule, TIMES, Target, Value, When,
     };
 
     fn push_all<T: DeserializeOwned>(receiver: &mut Receiver, data: &[u8]) -> Vec<Frame<T>> {
@@ -234,10 +235,28 @@ mod tests {
             },
             longest: Some(*TIMES.end()),
         };
+        let target = Target {
+            name: rule.output.clone(),
+            key: PublicKey([0xFF; 32]),
+            ipv6: Some(core::net::Ipv6Addr::LOCALHOST),
+            ipv4: Some(core::net::Ipv4Addr::BROADCAST),
+            function: rule.output.clone(),
+            safe: true,
+        };
+        let event = Event {
+            number: u32::MAX,
+            time: u32::MAX,
+            output: rule.output.clone(),
+            desired: true,
+            by: By::Neighbor,
+            reported: Some(true),
+        };
         for reply in [
             Reply::Found(core::iter::repeat_n(part, MAX_PARTS).collect()),
             Reply::Measured(core::iter::repeat_n(value, MAX_VALUES).collect()),
             Reply::Rules(core::iter::repeat_n(rule, MAX_RULES).collect()),
+            Reply::Targets(core::iter::repeat_n(target, MAX_TARGETS).collect()),
+            Reply::Events(core::iter::repeat_n(event, MAX_EVENTS).collect()),
             Reply::Picture(Picture {
                 address: 0xFF,
                 width: u16::MAX,

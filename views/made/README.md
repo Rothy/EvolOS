@@ -1,6 +1,8 @@
 # Views that a model built
 
-This crate shows a view that a model built, and does what the view says. It is not a cell. The [chat](../chat) uses it and gives it a place on the screen.
+This cell shows a view that a model built, and does what the view says. Each open view has one of its own, without rights. The [chat](../chat) starts it, gives it the description, a size and the input, and shows the picture that comes back. If it crashes or hangs, only this view ends: [ADR 0036](../../docs/adr/0036-web-pages-as-views.md).
+
+The chat also uses the crate itself, to check and try a view before anybody sees it.
 
 There are two formats. The small model on this PC describes a view in the data of [`sdk/views`](../../sdk/views), and strong models build [views in parts](../../sdk/parts) with programs of their own. A `Screen` shows both.
 
@@ -12,6 +14,7 @@ let items = screen.view(&mut fonts, area);
 
 | Part | What it does |
 |---|---|
+| [`Guest`](src/guest.rs) | Answers the messages of the chat in the cell: what it shows, in a picture and in words, and what it did |
 | [`Made`](src/lib.rs) | Holds the values of a described view. Takes an `Event`, and `tree` says what is to be seen now |
 | [`Live`](src/live.rs) | The same for a view in parts. It runs the programs in a `Machine` of [`sdk/script`](../../sdk/script) |
 | [`board.rs`](src/board.rs), [`hand.rs`](src/hand.rs) | What stands on a board, and what the user drags on it |
@@ -48,14 +51,14 @@ So that its keys work at once, a view in parts begins without a focus, unless it
 
 - A view reaches nothing but its own values. It has no files, no network and no rights.
 - Nothing is drawn or can be clicked outside of `area`, in any size.
-- Each event and each look at the view has a limit of steps, so a view cannot stop the chat.
+- Each event and each look at the view has a limit of steps, so a view stays usable while it calculates.
 - The drawing of a view has a limit too, by the pixels and edges it covers. What exceeds it is left out, and the view says so.
 - In a described view, a calculation without a result shows `-` instead of a number, and the view goes on.
 - Time passes only while a view needs it. `needs_time` says so.
 
 ## Limits
 
-- The values are gone when the view is closed. Saving them does not exist yet.
+- The values are gone when the view is closed or its cell ends. Saving them does not exist yet.
 - A timer counts whole seconds. It goes on while something else is open, but not after the view is closed.
 - In a view in parts, an event may take 5 million steps, drawing 1 million, and all values together 6 MiB.
 - After an event that failed, variables that only a function still holds keep their new values.

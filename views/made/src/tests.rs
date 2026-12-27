@@ -1,3 +1,5 @@
+mod memory;
+
 use super::*;
 use evolos_views::{Guide, Rules, check};
 

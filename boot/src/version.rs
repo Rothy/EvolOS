@@ -182,21 +182,21 @@ fn make_room() -> Result<(), &'static str> {
     if open_versions(FileMode::Read).is_some_and(|mut folder| missing(&mut folder).is_empty()) {
         return Ok(());
     }
-    let mut parent = open_folder(FileMode::ReadWrite).ok_or("the stick is write-protected")?;
+    let mut parent = open_folder(FileMode::ReadWrite).ok_or("the disk is write-protected")?;
     let volume = parent.get_boxed_info::<FileSystemInfo>();
     let name = CString16::try_from(FOLDER).map_err(|_| "the folder has no valid name")?;
     let mut folder = parent
         .open(&name, FileMode::CreateReadWrite, FileAttribute::DIRECTORY)
         .ok()
         .and_then(|folder| folder.into_directory())
-        .ok_or("the stick takes no new folder")?;
+        .ok_or("the disk takes no new folder")?;
     let missing = missing(&mut folder);
     let bytes: usize = missing.iter().map(|(_, bytes)| bytes).sum();
     if volume.is_ok_and(|volume| volume.free_space() < bytes as u64 + SPARE) {
-        return Err("the stick is too full");
+        return Err("the disk is too full");
     }
     for (name, bytes) in missing {
-        create(&mut folder, name, bytes).ok_or("the stick takes no new file")?;
+        create(&mut folder, name, bytes).ok_or("the disk takes no new file")?;
     }
     Ok(())
 }

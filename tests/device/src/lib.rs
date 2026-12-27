@@ -242,7 +242,7 @@ impl FakeDevice {
             let Some(first) = place.received.first_chunk::<FIRST>() else {
                 return Some(answers);
             };
-            let knows = |key: &_| self.node.rights(&PublicKey(*key)).is_some();
+            let knows = |key: &_| self.node.knows(&PublicKey(*key));
             let identity = self.node.identity()?;
             let (connection, key, second) = accept(identity, first, random, knows).ok()?;
             place.received.drain(..FIRST);
@@ -263,7 +263,7 @@ impl FakeDevice {
                 frame::unpack(connection.read(message, &mut plain).ok()?)?;
             place.received.drain(..2 + length);
             // Somebody can be removed while still connected.
-            self.node.rights(key)?;
+            self.node.knows(key).then_some(())?;
             let reply = self.node.answer(Asker::Owner(*key), &request);
             if request.content.as_ref().is_some_and(self.is_silent) {
                 continue;

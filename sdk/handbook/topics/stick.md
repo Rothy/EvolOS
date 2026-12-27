@@ -4,4 +4,4 @@
 >
 > Covers: Place
 
-EvolOS runs from the USB stick and changes nothing on the disks of this PC. What was on the PC, such as Windows, stays, and it starts again without the stick. Leave the stick plugged in while EvolOS runs. EvolOS cannot be installed on a disk yet. Setup, behind the gear at the top right, shows the disks of this PC.
+EvolOS starts from the USB stick and changes nothing on the disks of this PC until you install it. To install it, write `install evolos` and select **Install** next to an NVMe disk of at least 32 GB. That erases the whole disk, with Windows and all files, so EvolOS asks first. Settings, views and models are copied. Then take out the stick and restart. If another system starts, choose the disk in the boot menu of the PC. Without installing, leave the stick plugged in.

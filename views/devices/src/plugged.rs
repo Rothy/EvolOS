@@ -123,7 +123,7 @@ impl Devices {
 
     /// Whether there is anything to see: a paired device, or something at USB.
     pub fn has_any(&self) -> bool {
-        !self.is_empty() || self.has_usb() || self.has_kept_alone()
+        self.unit.is_some() || !self.is_empty() || self.has_usb() || self.has_kept_alone()
     }
 
     pub(crate) fn has_usb(&self) -> bool {
@@ -159,8 +159,8 @@ fn not_paired(problem: &PairingProblem) -> String {
         }
         PairingProblem::Nonsense => "The device answered something that makes no sense.".into(),
         PairingProblem::NoKey => {
-            "This EvolOS has no key. The PC offers no secure random numbers, or the list of \
-             devices on the stick cannot be read."
+            "This EvolOS has no key. The PC offers no secure random numbers, or the saved \
+             list of devices cannot be read."
                 .into()
         }
         PairingProblem::Busy => "The device is in use. Try again in a moment.".into(),

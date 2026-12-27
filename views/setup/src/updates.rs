@@ -77,12 +77,12 @@ fn news(state: &UpdateState) -> Option<News> {
         UpdateState::NoKey => (
             Tone::Info,
             "This build gets no updates".into(),
-            "Nobody signs new versions for it. Copy them onto the stick on another PC.",
+            "Nobody signs new versions for it. Copy them onto a stick on another PC.",
         ),
         UpdateState::NoRoom => (
             Tone::Info,
-            "The stick has no room for updates".into(),
-            "EvolOS needs 64 MB for them. Make room on another PC and start again.",
+            "There is no room for updates".into(),
+            "EvolOS needs 128 MB for them. Make room and start again.",
         ),
         UpdateState::Checking => (Tone::Info, "Looking for a new version".into(), ""),
         UpdateState::Newest => (Tone::Success, "You have the newest version".into(), ""),
@@ -93,12 +93,12 @@ fn news(state: &UpdateState) -> Option<News> {
         ),
         UpdateState::NextStart { version } => (
             Tone::Success,
-            format!("EvolOS {version} is on the stick"),
+            format!("EvolOS {version} is ready"),
             "It starts with the next restart.",
         ),
         UpdateState::TakesOver { version } => (
             Tone::Success,
-            format!("EvolOS {version} is on the stick"),
+            format!("EvolOS {version} is ready"),
             "It takes over without a restart once Setup is closed, the chat is empty and nothing loads.",
         ),
         UpdateState::OnTrial { version } => (
@@ -131,14 +131,14 @@ fn why(problem: &UpdateProblem) -> (String, &'static str) {
         ),
         UpdateProblem::Unusable => (
             "This EvolOS cannot install the new version",
-            "Copy it onto the stick on another PC.",
+            "Copy it onto a stick on another PC and start from there.",
         ),
         UpdateProblem::WrongFile => (
             "A file arrived damaged",
             "Your version stays as it is. Try again.",
         ),
         UpdateProblem::Stick => (
-            "The stick does not take the new version",
+            "The new version could not be saved",
             "Your version stays as it is.",
         ),
         UpdateProblem::DidNotWork { version } => {
@@ -207,7 +207,7 @@ impl Setup {
         let (action, label) = match &updates.state {
             Some(UpdateState::Available { version, bytes }) => {
                 install = format!("Install {version}, {}", amount(*bytes));
-                (Action::Install, install.as_str())
+                (Action::InstallUpdate, install.as_str())
             }
             Some(UpdateState::Loading {
                 version,
@@ -340,7 +340,7 @@ mod tests {
         screen.click(Action::FindUpdate);
         screen.setup.updates(available());
         assert!(!screen.is_shown(Action::FindUpdate));
-        screen.click(Action::Install);
+        screen.click(Action::InstallUpdate);
         screen.setup.updates(UpdateState::Loading {
             version: "0.3.0".into(),
             done: 1,

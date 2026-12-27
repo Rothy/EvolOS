@@ -8,7 +8,7 @@ use evolos_manager::{
     manifest::{CELLS, Grant},
     policy::Policy,
     trial::Trial,
-    update::Update,
+    update::{Update, needs_a_quiet_chat},
 };
 use evolos_protocol::{CellState, FromManager, UpdateOrder, UpdateProblem};
 use evolos_release::{Choice, List, Place};
@@ -18,7 +18,6 @@ use crate::{Manager, versions::Asked};
 /// This cell never gives such memory back, so later versions wait for the next
 /// start.
 const MOST_BYTES: usize = 32 << 20;
-const CHAT: &str = "CHAT.ELF";
 
 struct Program {
     memory: Handle,
@@ -110,12 +109,16 @@ impl Manager {
             place: update.place,
             programs: programs.map(|(name, it)| (name, it.memory)).collect(),
         });
+        self.ask_the_chat();
+        true
+    }
+
+    pub fn ask_the_chat(&mut self) {
         for (index, manifest) in CELLS.iter().enumerate() {
             if manifest.grants.contains(&Grant::Control) {
                 let _ = self.ask_to_replace(index);
             }
         }
-        true
     }
 
     /// Only the chat knows what the person is doing.
@@ -123,12 +126,13 @@ impl Manager {
         let Some(new) = &self.replacing.waiting else {
             return Ok(());
         };
-        let chat = new.programs.contains_key(CHAT);
+        let chat = new.programs.keys().any(|name| needs_a_quiet_chat(name));
         self.tell(index, FromManager::MayReplace { chat })
     }
 
     pub fn take_over(&mut self) {
-        if self.versions.is_busy() || self.switching_off.is_some() {
+        // The chat hears the question again after an installation.
+        if self.versions.is_busy() || self.switching_off.is_some() || self.is_installing() {
             return;
         }
         let Some(mut new) = self.replacing.waiting.take() else {
@@ -186,7 +190,8 @@ impl Manager {
                 let computer = self.info.computer.clone();
                 let _ = self.tell(index, FromManager::Computer(computer));
             }
-            if other.programs.contains_key(manifest.file) {
+            // What a person opened goes on with its old program.
+            if manifest.speaks_for_the_version() && other.programs.contains_key(manifest.file) {
                 // How often the other one crashed says nothing about this one.
                 self.cells[index].crashes = Policy::CRASHES;
                 if self.cells[index].state == CellState::Restarting {

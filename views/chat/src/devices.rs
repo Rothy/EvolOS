@@ -119,6 +119,24 @@ impl App {
         self.devices.has_any() && all.contains(&plain.as_str())
     }
 
+    /// Whether the user wants to start a unit or see it.
+    pub(crate) fn asks_for_unit(&self, text: &str) -> bool {
+        let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();
+        let all = [
+            "start a unit",
+            "start a new unit",
+            "show unit",
+            "show my unit",
+        ];
+        all.contains(&plain.as_str())
+    }
+
+    pub(crate) fn show_unit(&mut self) {
+        self.show(View::Devices);
+        self.devices.act(Change::Back);
+        self.devices.ask_unit();
+    }
+
     /// An order that needs no model, such as "Turn on the garden light".
     pub(crate) fn device_order(&self, text: &str) -> Option<Result<Call, String>> {
         let named = self.named(text);

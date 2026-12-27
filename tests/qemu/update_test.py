@@ -12,10 +12,11 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import versions_on_stick as versions  # noqa: E402
-from boot_test import Person  # noqa: E402
+from boot_test import Person, agree_to_install  # noqa: E402
 from build import build_system  # noqa: E402
 from fake_network import FakeNetwork  # noqa: E402
 from fat32 import write_image  # noqa: E402
+from large_disks import LargeDisks  # noqa: E402
 from qemu import Guest  # noqa: E402
 from release import sign  # noqa: E402
 from versions import LIST_FILE  # noqa: E402
@@ -23,7 +24,7 @@ from versions import LIST_FILE  # noqa: E402
 BOOT_TIMEOUT = 300
 # A new version has to run without a crash for half a minute.
 TRIAL_TIMEOUT = 120
-OLD, NEW = "0.2.0", "0.3.0"
+OLD, NEW, NEWEST = "0.2.0", "0.3.0", "0.4.0"
 COPIED = "good copied\n"
 RELEASES = "/Rothy/EvolOS/releases"
 NEWEST_LIST = f"{RELEASES}/latest/download/{LIST_FILE}"
@@ -109,15 +110,17 @@ def online(stick: Stick, scene: Callable[[Guest, Owner, FakeNetwork], None]) -> 
         network.stop()
 
 
-def publish(network: FakeNetwork, stick: Stick, changes: dict[str, bytes], number: int = 2) -> None:
+def publish(
+    network: FakeNetwork, stick: Stick, changes: dict[str, bytes], number: int = 2, name: str = NEW
+) -> None:
     """Another version on GitHub, with other content in some files."""
-    before = {name: (stick.files / name).read_bytes() for name in changes}
-    for name, content in changes.items():
-        (stick.files / name).write_bytes(content)
-    text, files = versions.version(stick.files, number, NEW)
-    for name, content in before.items():
-        (stick.files / name).write_bytes(content)
-    released = {f"{RELEASES}/download/v{NEW}/{name}": data for name, data in files.items()}
+    before = {file: (stick.files / file).read_bytes() for file in changes}
+    for file, content in changes.items():
+        (stick.files / file).write_bytes(content)
+    text, files = versions.version(stick.files, number, name)
+    for file, content in before.items():
+        (stick.files / file).write_bytes(content)
+    released = {f"{RELEASES}/download/v{name}/{file}": data for file, data in files.items()}
     network.github.files = released | {NEWEST_LIST: signed(stick, text)}
 
 
@@ -340,6 +343,48 @@ def off_asks_nobody(stick: Stick) -> None:
     online(stick, scene)
 
 
+def an_installed_evolos_updates_itself(stick: Stick) -> None:
+    """The disk takes over all versions of the stick, and starts the same one."""
+    stick.make_room()
+    stick.put()
+    versions.choose(stick.image, "good a\n")
+    network, disks = FakeNetwork(), LargeDisks()
+    devices = (*network.devices(), *disks.devices())
+
+    def scene(guest: Guest) -> None:
+        owner = Owner(guest, stick.folder)
+        guest.expect(f"EvolOS {NEW}", BOOT_TIMEOUT)
+        owner.begin(network)
+        guest.key("esc")
+        log = agree_to_install(guest, owner)
+        guest.expect("[install] installation: Ok(())", LOAD_TIMEOUT, log)
+        before = versions.read_from(stick.image, versions.FOLDER, "B.EVO")
+
+        guest.cut_power(has_stick=False)
+        guest.expect(f"EvolOS {NEW}", BOOT_TIMEOUT)
+        publish(network, stick, same_but_new(stick, "CLOCK.ELF"), 3, NEWEST)
+        guest.expect("is open for what you save", BOOT_TIMEOUT)
+        guest.expect("[network] Online", BOOT_TIMEOUT)
+        owner.open_updates()
+        owner.choose(BUTTON, "Available")
+        log = len(guest.output)
+        owner.choose(BUTTON, "TakesOver")
+        guest.expect(f"version {NEWEST} takes over", REPLY_TIMEOUT, log)
+        guest.expect("this version works and stays", TRIAL_TIMEOUT, log)
+
+        guest.cut_power(has_stick=False)
+        guest.expect(f"EvolOS {NEWEST}", BOOT_TIMEOUT)
+        guest.expect("start chat", BOOT_TIMEOUT)
+        assert "on trial" not in guest.output
+        assert versions.read_from(stick.image, versions.FOLDER, "B.EVO") == before
+
+    try:
+        stick.start(scene, devices)
+    finally:
+        network.stop()
+        disks.stop()
+
+
 SCENES: list[tuple[str, Callable[[Stick], None]]] = [
     ("a new version stays once it runs", a_new_version_stays),
     ("a power cut ends a trial, and the old version starts", a_power_cut_ends_a_trial),
@@ -350,6 +395,7 @@ SCENES: list[tuple[str, Callable[[Stick], None]]] = [
     ("a broken update goes back without a restart", a_broken_update_goes_back),
     ("no false list and no false file gets in", nothing_false_gets_in),
     ("off asks nobody", off_asks_nobody),
+    ("an installed EvolOS starts the right version and updates itself", an_installed_evolos_updates_itself),
 ]
 
 

@@ -10,7 +10,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
 import release  # noqa: E402
-from versions import KERNEL, LIST_FILE, TEST_KEY, write_list  # noqa: E402
+from versions import (  # noqa: E402
+    KERNEL, LIST_FILE, PAGE, ROOM_TO_GROW, TEST_KEY, check_room, place_bytes, write_list,
+)
 
 FILES = {KERNEL: b"kernel", "MANAGER.ELF": b"manager", "CLOCK.ELF": b"clock"}
 
@@ -62,6 +64,19 @@ def a_key_that_evolos_does_not_know_is_refused(folder: Path) -> None:
     assert "does not trust" in ends(release.sign, text, key, public)
 
 
+def a_version_fits_into_its_place(folder: Path) -> None:
+    most = place_bytes() - ROOM_TO_GROW
+    pages = most // PAGE - 5
+    check_room([PAGE] * pages)
+    assert "never grow" in ends(check_room, [PAGE] * (pages - 1) + [PAGE + 1])
+    make_version(folder / "large")
+    with (folder / "large" / "EVOLOS" / "CLOCK.ELF").open("wb") as file:
+        file.truncate(most)
+    before = (folder / "large" / "EVOLOS" / LIST_FILE).read_bytes()
+    assert "never grow" in ends(write_list, folder / "large" / "EVOLOS", list(FILES), 8, "0.8.0")
+    assert (folder / "large" / "EVOLOS" / LIST_FILE).read_bytes() == before
+
+
 def nothing_begins_with_test_keys_or_changes() -> None:
     public = "ssh-ed25519 AAAA maintainer"
     assert TEST_KEY in ends(release.check_beginning, {TEST_KEY: public}, public, "")
@@ -74,5 +89,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         a_release_has_all_files(Path(tmp))
         a_key_that_evolos_does_not_know_is_refused(Path(tmp))
+        a_version_fits_into_its_place(Path(tmp))
     nothing_begins_with_test_keys_or_changes()
     print("OK: a version is signed, and nobody else can do it.")

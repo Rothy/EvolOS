@@ -5,6 +5,7 @@ import os
 import queue
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -19,17 +20,18 @@ FIRMWARE = [
 ]
 # What the kernel only reports, but no test may accept.
 FAULTS = ("PANIC", "does not start")
-# On a busy PC, the firmware sometimes cannot read the stick. EvolOS does not run yet.
-UNREAD = "BdsDxe: failed to load Boot"
-# It says so only after a minute. Usually, it needs a moment from one to the other.
-LOADS, LOADED = "BdsDxe: loading Boot", "BdsDxe: starting Boot"
-SECONDS_TO_LOAD = 15
-STARTS = 3
 # A stick answers at once, even if the disk of this PC is busy.
 DRIVE = "if=none,format=raw,cache=unsafe"
 # Without hardware acceleration, QEMU plays an AMD processor from before Zen.
 # EvolOS does not trust the random numbers of those, so this makes it a Zen.
 EMULATED = "max,family=23"
+# From 10.2 on, QEMU sleeps through finished reads if it waits with io_uring, so
+# the firmware cannot read the stick: https://gitlab.com/qemu-project/qemu/-/issues/4581
+# This filter for system calls refuses io_uring_setup (425) with EPERM. QEMU then uses epoll.
+NO_IO_URING = b"".join(
+    struct.pack("=HBBI", *step)
+    for step in ((0x20, 0, 0, 0), (0x15, 0, 1, 425), (0x06, 0, 0, 0x50001), (0x06, 0, 0, 0x7FFF0000))
+)
 KEYS = {
     " ": "spc",
     "\n": "ret",
@@ -73,8 +75,17 @@ def find_firmware() -> tuple[str, str | None]:
     sys.exit("UEFI firmware (OVMF/edk2) for QEMU not found.")
 
 
+def can_filter() -> bool:
+    """Whether `setpriv` can refuse system calls. Systems before it have a QEMU without the bug."""
+    setpriv = shutil.which("setpriv")
+    if not setpriv:
+        return False
+    options = subprocess.run([setpriv, "--help"], capture_output=True, text=True).stdout
+    return "--seccomp-filter" in options
+
+
 def command(
-    image: Path,
+    image: Path | None,
     workdir: Path,
     memory_mib: int,
     cores: int,
@@ -82,14 +93,24 @@ def command(
     keeps: bool = False,
 ) -> list[str]:
     """QEMU uses the first accelerator that works. Only a stick that keeps what
-    is written changes the image."""
+    is written changes the image. Without an image, no stick is plugged in."""
     code, variables = find_firmware()
     flash = ["-drive", f"if=pflash,format=raw,readonly=on,file={code}"]
     if variables:
         vars_copy = workdir / "vars.fd"
         shutil.copyfile(variables, vars_copy)
         flash += ["-drive", f"if=pflash,format=raw,file={vars_copy}"]
+    stick = [
+        "-drive", f"{DRIVE},id=stick,snapshot={'off' if keeps else 'on'},file={image}",
+        "-device", "usb-storage,id=plug,drive=stick,bootindex=0",
+    ]
+    start = []
+    if sys.platform == "linux" and can_filter():
+        steps = workdir / "no-io-uring.bpf"
+        steps.write_bytes(NO_IO_URING)
+        start = ["setpriv", "--no-new-privs", "--seccomp-filter", str(steps)]
     return [
+        *start,
         find_qemu(),
         "-machine", "q35",
         *(part for name in accelerators for part in ("-accel", name)),
@@ -97,9 +118,8 @@ def command(
         "-smp", str(cores),
         "-m", str(memory_mib),
         *flash,
-        "-drive", f"{DRIVE},id=stick,snapshot={'off' if keeps else 'on'},file={image}",
         "-device", "qemu-xhci,id=usb",
-        "-device", "usb-storage,id=plug,drive=stick,bootindex=0",
+        *(stick if image else []),
         # QEMU would add a card that leads into the network of this PC.
         "-nic", "none",
         "-no-reboot",
@@ -122,21 +142,22 @@ class Guest:
         keeps: bool = False,
     ):
         accelerator = os.environ.get("EVOLOS_ACCEL", "tcg")
+        self.has_stick = True
         self.command = lambda: [
-            *command(image, workdir, memory_mib, cores, (accelerator,), keeps),
+            *command(
+                image if self.has_stick else None,
+                workdir, memory_mib, cores, (accelerator,), keeps,
+            ),
             *devices,
         ]
-        self.starts = 0
         self._start()
 
     def _start(self) -> None:
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        self.starts += 1
         self.output = ""
         self.end_reason: str | None = None
-        self.loads_since: float | None = None
         self.process = subprocess.Popen(
             [
                 *self.command(),
@@ -208,14 +229,6 @@ class Guest:
             if not running:
                 time.sleep(0.3)
             self._check_faults()
-            if self.starts < STARTS and self._cannot_read_stick():
-                print("The firmware could not read the stick, so the PC starts again.", flush=True)
-                self.stop()
-                self.reader.join()
-                self.listener.join()
-                self._start()
-                deadline = time.monotonic() + timeout
-                continue
             position = self.output.find(needle, start)
             if position >= 0:
                 return position + len(needle)
@@ -225,13 +238,13 @@ class Guest:
                 raise AssertionError(f"Timeout: {needle!r} not seen")
             time.sleep(0.05)
 
-    def _cannot_read_stick(self) -> bool:
-        if UNREAD in self.output:
-            return True
-        if LOADED in self.output or LOADS not in self.output:
-            return False
-        self.loads_since = self.loads_since or time.monotonic()
-        return time.monotonic() - self.loads_since > SECONDS_TO_LOAD
+    def cut_power(self, has_stick: bool) -> None:
+        """Then the PC starts with the stick or without it."""
+        self.stop()
+        self.reader.join()
+        self.listener.join()
+        self.has_stick = has_stick
+        self._start()
 
     def is_running(self) -> bool:
         return self.end_reason is None and self.process.poll() is None
@@ -278,6 +291,12 @@ class Guest:
         button = {"type": "btn", "data": {"button": "left", "down": is_down}}
         self._execute("input-send-event", events=[button])
         time.sleep(0.03)
+
+    def wheel_down(self, steps: int) -> None:
+        for is_down in (True, False) * steps:
+            button = {"type": "btn", "data": {"button": "wheel-down", "down": is_down}}
+            self._execute("input-send-event", events=[button])
+            time.sleep(0.03)
 
     def type(self, text: str) -> None:
         for letter in text:

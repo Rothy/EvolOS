@@ -4,7 +4,7 @@
 
 extern crate alloc;
 
-mod clusters;
+pub mod clusters;
 mod content;
 mod device_list;
 pub mod fat;
@@ -13,9 +13,10 @@ mod keys;
 mod model_reader;
 mod models;
 pub mod numbers;
-mod partitions;
+pub mod partitions;
 mod report;
 mod source;
+mod start_disk;
 mod versions;
 mod views;
 
@@ -27,10 +28,11 @@ use alloc::{
 };
 use core::time::Duration;
 use evolos_protocol::{
-    BLOCK, BlockEvent, DeviceListEvent, DeviceListRequest, DiskContent, DiskInfo, KeyFileEvent,
-    MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE, ModelFileRequest, ModelFilesEvent,
-    ModelFilesRequest, RunningModel, SavedFiles, Saving, SettingsEvent, SettingsRequest,
-    SourceEvent, SourceRequest, ToManager, ViewsEvent, ViewsRequest, is_offer_id,
+    BLOCK, BlockEvent, ChosenDisk, DeviceListEvent, DeviceListRequest, DiskContent, DiskInfo,
+    InnerDisk, KeyFileEvent, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE,
+    ModelFileRequest, ModelFilesEvent, ModelFilesRequest, RunningModel, SavedFiles, Saving,
+    SettingsEvent, SettingsRequest, SourceEvent, SourceRequest, ToManager, ViewsEvent,
+    ViewsRequest, is_offer_id,
 };
 use evolos_saved::{CHOICE, ModelFile, SETTINGS};
 
@@ -40,8 +42,11 @@ use file::SavedFile;
 use keys::KeyFile;
 pub use model_reader::Answer;
 use model_reader::ModelReader;
+/// The setting for a model that is not complete yet.
+pub use models::NOTE as UNFINISHED_MODEL;
 use models::{Home, Models, NOTE, Settings, is_own};
 use source::SourceFile;
+use start_disk::StartDisk;
 pub use versions::Job;
 use versions::Versions;
 use views::Views;
@@ -91,6 +96,8 @@ struct Waiting {
     disk: u32,
     blocks: u64,
     attempt: Attempt,
+    read_only: bool,
+    inside: Option<InnerDisk>,
 }
 
 struct OpenFile {
@@ -133,6 +140,7 @@ pub struct Storage {
     known: BTreeMap<u32, DiskInfo>,
     /// The disk with the files of this start.
     start: Option<u32>,
+    start_disk: StartDisk,
     /// For the manager.
     found: Vec<ToManager>,
     open: Option<OpenFile>,
@@ -176,6 +184,13 @@ impl Storage {
     pub fn take_found(&mut self) -> Vec<ToManager> {
         let answer = self.versions.take_answer().map(ToManager::Stored);
         self.found.extend(answer);
+        // A disk that nobody looked at yet could be a copy.
+        if let Some(Some(files)) = &self.files
+            && self.unknown.is_empty()
+        {
+            let chosen = self.start_disk.next(files);
+            self.found.extend(chosen.map(ToManager::OpenStart));
+        }
         core::mem::take(&mut self.found)
     }
 
@@ -216,11 +231,14 @@ impl Storage {
                 blocks,
                 name,
                 read_only,
+                inside,
             } if self.unknown.len() + self.known.len() < MAX_DISKS => {
                 let waiting = Waiting {
                     disk,
                     blocks,
                     attempt: Attempt::default(),
+                    read_only,
+                    inside,
                 };
                 let name = name.chars().take(MAX_DEVICE_NAME).collect();
                 self.unknown.push((name, waiting));
@@ -236,6 +254,7 @@ impl Storage {
                     self.device_list.stick_gone();
                 }
                 self.start.take_if(|start| *start == disk);
+                self.start_disk.remove(disk);
                 if self.known.remove(&disk).is_some() {
                     self.events.push(SettingsEvent::DiskGone { number: disk });
                 }
@@ -349,6 +368,7 @@ impl Storage {
         let Waiting { disk, blocks, .. } = waiting;
         let mut device = disks.disk(disk, blocks);
         let layout = partitions::read(&mut device, blocks);
+        let bytes = blocks.saturating_mul(BLOCK as u64);
         let content = layout
             .as_ref()
             .and_then(|layout| content::judge(&mut device, blocks, layout));
@@ -358,6 +378,16 @@ impl Storage {
         {
             self.unknown.push((name, Waiting { attempt, ..waiting }));
             return;
+        }
+        if let Some(inside) = waiting.inside.filter(|_| waiting.read_only)
+            && let Some(layout) = &layout
+        {
+            let chosen = ChosenDisk {
+                number: inside.number,
+                bytes,
+                name: name.clone(),
+            };
+            self.start_disk.add(disk, chosen, &layout.partitions);
         }
         let about = match layout {
             Some(layout) => partitions::describe(&layout, blocks),
@@ -372,10 +402,11 @@ impl Storage {
         let info = DiskInfo {
             number: disk,
             name,
-            bytes: blocks.saturating_mul(BLOCK as u64),
+            bytes,
             content: content.unwrap_or(DiskContent::Unknown),
             about,
             is_start: self.start == Some(disk),
+            inside: waiting.inside,
         };
         self.events.push(SettingsEvent::Disk(info.clone()));
         self.known.insert(disk, info);
@@ -423,6 +454,11 @@ impl Storage {
     /// For the cell `devices`, one after the other.
     pub fn next_device_list_event(&mut self) -> Option<DeviceListEvent> {
         self.device_list.next_event()
+    }
+
+    /// Its number and its blocks, `None` until its files are open.
+    pub fn start_disk(&self) -> Option<(u32, u64)> {
+        self.open.as_ref().map(|open| (open.disk, open.blocks))
     }
 
     pub fn library_connected(&mut self) {
@@ -540,6 +576,7 @@ impl Storage {
             disk,
             blocks,
             attempt,
+            ..
         } = waiting;
         let mut watched = Watched {
             disk: disks.disk(disk, blocks),
@@ -711,7 +748,7 @@ mod tests {
     use crate::{
         fat::tests::{KEYS, START, Stick, add_keys, add_source},
         file::tests::{ID, new_stick},
-        partitions::tests::with_mbr,
+        partitions::tests::{EFI, with_gpt, with_mbr},
         report::tests::{add_file, content as report_on},
     };
     use alloc::vec;
@@ -734,6 +771,7 @@ mod tests {
     const FILES: SavedFiles = SavedFiles {
         id: ID,
         start: START,
+        partition: None,
     };
     const LATER: Duration = Duration::from_secs(1);
 
@@ -757,6 +795,7 @@ mod tests {
             blocks: 1 << 30,
             name: "stick".into(),
             read_only: false,
+            inside: None,
         }
     }
 
@@ -1122,6 +1161,7 @@ mod tests {
             blocks: 1 << 30,
             name: "copy".into(),
             read_only: true,
+            inside: None,
         });
         work_on(&mut storage, &mut shelf);
         assert_eq!(events(&mut storage), [ALL_SENT]);
@@ -1275,6 +1315,85 @@ mod tests {
     }
 
     #[test]
+    fn only_the_disk_inside_that_evolos_started_from_is_opened() {
+        let entries = [(EFI, START, START + 9)];
+        let inner = |disk, read_only| BlockEvent::Disk {
+            disk,
+            blocks: 1 << 30,
+            name: "inner".into(),
+            read_only,
+            inside: Some(InnerDisk {
+                number: disk + 10,
+                block: 512,
+            }),
+        };
+        let wants_to_open = |partition, disks: &[u32]| {
+            let copies = disks.iter().map(|&disk| (disk, with_gpt(1, 128, &entries)));
+            let mut shelf = Shelf(copies.collect());
+            let mut storage = Storage::default();
+            storage.files(Some(SavedFiles { partition, ..FILES }));
+            disks
+                .iter()
+                .for_each(|&disk| storage.disk(inner(disk, true)));
+            assert!(storage.take_found().is_empty());
+            work_on(&mut storage, &mut shelf);
+            let mut found = storage.take_found();
+            found.retain(|message| matches!(message, ToManager::OpenStart(_)));
+            assert!(shelf.0.values().all(|disk| disk.writes == 0));
+            found
+        };
+        let expected = ToManager::OpenStart(ChosenDisk {
+            number: 11,
+            bytes: 512 << 30,
+            name: "inner".into(),
+        });
+        assert_eq!(wants_to_open(Some([0xAB; 16]), &[1]), [expected]);
+        assert_eq!(wants_to_open(Some([0xAB; 16]), &[1, 2]), [], "a copy");
+        assert_eq!(wants_to_open(Some([0xAC; 16]), &[1]), []);
+        assert_eq!(wants_to_open(None, &[1]), [], "started from a stick");
+
+        // After the manager opened it, it is like a stick.
+        let mut shelf = Shelf([(3, new_stick())].into());
+        let mut storage = opened(&mut shelf, 3);
+        storage.disk(BlockEvent::Gone { disk: 3 });
+        shelf.0.insert(4, new_stick());
+        storage.disk(inner(4, false));
+        storage.request(set("a", "1"), Duration::ZERO);
+        work_on(&mut storage, &mut shelf);
+        assert_eq!(shelf.0[&4].writes, 1);
+    }
+
+    #[test]
+    fn a_new_version_goes_only_to_the_disk_that_evolos_started_from() {
+        use crate::versions::tests::{part, with_places};
+        let foreign = with_places(fat::tests::stick(SETTINGS.bytes() as u32));
+        let started = with_places(new_stick());
+        let mut shelf = Shelf([(1, foreign.clone()), (2, started), (3, foreign)].into());
+        let mut storage = Storage::default();
+        storage.files(Some(SavedFiles {
+            partition: Some([0xAB; 16]),
+            ..FILES
+        }));
+        storage.disk(plugged(1));
+        storage.disk(BlockEvent::Disk {
+            disk: 2,
+            blocks: 1 << 30,
+            name: "inner".into(),
+            read_only: false,
+            inside: Some(InnerDisk {
+                number: 12,
+                block: 512,
+            }),
+        });
+        storage.disk(plugged(3));
+        work_on(&mut storage, &mut shelf);
+        storage.store(part(0, &[1; 5000]));
+        work_on(&mut storage, &mut shelf);
+        let writes = [1, 2, 3].map(|disk| shelf.0[&disk].writes);
+        assert!(writes[1] > 0 && writes[0] + writes[2] == 0, "{writes:?}");
+    }
+
+    #[test]
     fn the_manager_hears_what_is_on_the_disks() {
         let mut shelf = Shelf([(1, new_stick()), (2, with_mbr(&[(0x83, 1, 9)]))].into());
         let mut storage = started(&mut shelf, 1);
@@ -1316,6 +1435,7 @@ mod tests {
                 content,
                 about: about.into(),
                 is_start,
+                inside: None,
             })
         };
         let linux = info(2, DiskContent::Linux, "550 GB, MBR, Linux 1 MB", false);

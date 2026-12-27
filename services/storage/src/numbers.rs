@@ -22,6 +22,7 @@ impl Numbers {
                 blocks,
                 name,
                 read_only,
+                inside,
             } => {
                 if self.disks.len() == MAX_DISKS || self.own(driver, disk).is_some() {
                     return None;
@@ -34,6 +35,7 @@ impl Numbers {
                     blocks,
                     name,
                     read_only,
+                    inside,
                 })
             }
             BlockEvent::Gone { disk } => {
@@ -73,6 +75,7 @@ mod tests {
             blocks: 5,
             name: "a".into(),
             read_only: true,
+            inside: None,
         }
     }
 

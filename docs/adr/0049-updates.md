@@ -28,16 +28,20 @@ The boot loader creates both files once with the help of the firmware, and only 
 
 **A tiny first program chooses.** `BOOTX64.EFI` was the boot loader with the kernel. Now it is a program of its own that does one thing: it reads `CHOICE.DAT`, starts the version named there and goes to the next one if that fails. The kernel is `KERNEL.EFI`, a file like the others. The first program is never updated, because nothing could catch its mistakes.
 
-**A new version starts on trial, once.** The first program writes down that the trial begins before it starts the version. Whatever happens then, the next start takes the old version. The new one stays when the screen, the chat, the storage and every other cell this PC needs have run for half a minute without a crash. If a cell gives up, or if that does not happen within five minutes, the manager restarts the PC. A cell that already failed in the old version may fail in the new one too. If the kernel stops with an error during the trial, it restarts by itself. A kernel that hangs completely needs a person who switches the PC off and on.
+**A new version starts on trial, once.** The first program writes down that the trial begins before it starts the version. Whatever happens then, the next start takes the old version. The new one stays when the screen, the chat, the storage and every other cell this PC needs have run for half a minute without a crash. Cells that a person opens say nothing about the version: web pages, made views, the installer, and drivers they try or built. If another cell gives up, or if that does not happen within five minutes, the manager restarts the PC. A cell that already failed in the old version may fail in the new one too. If the kernel stops with an error during the trial, it restarts by itself. A kernel that hangs completely needs a person who switches the PC off and on.
 
 **Copied files win.** `CHOICE.DAT` remembers for which version in `EVOLOS` it was written. Whoever copies another one onto the stick gets exactly that one. Whoever deletes the folder `EVOLOS\SYSTEM` goes back to the copied version.
+
+**An installed EvolOS updates itself the same way.** The [installer](0047-install-on-a-disk.md) copies all three places and `CHOICE.DAT` as they are, so the disk starts the version that ran from the stick. After that, "the stick" in this document means the disk EvolOS started from. While an installation runs, no version is written and no cell is replaced. An installation waits until the last part is written and a trial is over, and a download goes on after it.
 
 **Without a restart, if every changed file is a cell that can be replaced.** The running system is always one whole version, never a mix. So one file that has to wait makes all of them wait. The messages between the cells have to be the same too. A cell that does not come up brings all the old ones back.
 
 | Replaced while EvolOS runs | Why it can |
 |---|---|
-| `clock`, `library`, `updates`, `picker`, `fetcher`, `network` and the drivers of network cards | They keep nothing that is not on the stick or comes back by itself. While a model is loading, they wait for it |
-| `chat` | Only while nobody uses it: no conversation, nothing typed, no view and no settings open |
+| `clock`, `library`, `updates`, `picker`, `network` and the drivers of network cards | They keep nothing that is not on the stick or comes back by itself. While a model is loading, they wait for it |
+| `install` | It runs only during an installation, and nothing is replaced then |
+| `chat`, and the programs for web pages and made views | Only while nobody uses the chat: no conversation, nothing typed, no page, no view and no settings open |
+| `web` | It is the same program as `fetcher`, so both wait until no page is open |
 
 | Waits for the next start | Why |
 |---|---|
@@ -65,7 +69,8 @@ If a replaced cell fails, all old programs come back, and EvolOS writes down tha
 ## Consequences
 
 - Most versions so far change the chat, the kernel or the messages. So many updates will need a restart at first. That gets better as the cells change more independently.
-- The two places take 64 MB. A stick without that room works as before and gets no updates.
+- The two places take 128 MB. A stick without that room works as before and gets no updates.
+- A place holds 64 MB and never grows. The programs take less than half of it. `tools/build.py` refuses a version above 48 MB, so nobody publishes one that the sticks cannot take.
 - A stick from before this version has the old first program. It needs the new files copied by hand once.
 - A power cut during the trial also counts as a failed trial. The person can try the same version again.
 - Whoever can write on the stick can also change EvolOS on it. The signature protects the way to the PC, not the stick itself. Only Secure Boot could change that.

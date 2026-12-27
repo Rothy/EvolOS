@@ -1,29 +1,39 @@
 //! How much memory a view can need.
 
+#![allow(
+    clippy::missing_const_for_thread_local,
+    reason = "Clippy overlooks the const on Windows"
+)]
+
 use std::{
     alloc::{GlobalAlloc, Layout, System},
-    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+    cell::Cell,
 };
 
 use evolos_elements::{font::Fonts, paint::Rect};
-use evolos_made::{Made, Screen};
+
+use crate::{Made, Screen};
 
 struct Counting;
 
-static NOW: AtomicUsize = AtomicUsize::new(0);
-static PEAK: AtomicUsize = AtomicUsize::new(0);
+// Other tests run at the same time.
+thread_local! {
+    static NOW: Cell<usize> = const { Cell::new(0) };
+    static PEAK: Cell<usize> = const { Cell::new(0) };
+}
 
 // SAFETY: Everything goes to the allocator of the system.
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        let now = NOW.fetch_add(layout.size(), Relaxed) + layout.size();
-        PEAK.fetch_max(now, Relaxed);
+        let now = NOW.get().wrapping_add(layout.size());
+        NOW.set(now);
+        PEAK.set(PEAK.get().max(now));
         // SAFETY: The caller keeps the rules of `alloc`.
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn dealloc(&self, place: *mut u8, layout: Layout) {
-        NOW.fetch_sub(layout.size(), Relaxed);
+        NOW.set(NOW.get().wrapping_sub(layout.size()));
         // SAFETY: The caller keeps the rules of `dealloc`.
         unsafe { System.dealloc(place, layout) }
     }
@@ -32,10 +42,9 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static HEAP: Counting = Counting;
 
-/// So many views keep their values in the chat, which has 48 MiB for
-/// everything.
-const OPEN: usize = 4;
-const MOST: usize = 24 << 20;
+/// A cell has 40 MiB for its view, the pictures and the letters. The chat tries
+/// a new view in parts beside the conversation.
+const MOST: usize = 8 << 20;
 
 /// A long text, and as many rows as a view can begin with. More follow.
 fn view(row: &str, new: &str, content: &str) -> String {
@@ -70,26 +79,20 @@ fn pairs(count: usize, name: &str, value: &str) -> String {
 /// From the description to the picture, also while rows are added.
 fn needed(text: &str) -> usize {
     let mut fonts = Fonts::new();
-    let before = NOW.load(Relaxed);
-    PEAK.store(before, Relaxed);
-    let mut screens = Vec::new();
-    for _ in 0..OPEN {
-        let view = evolos_views::check(text).unwrap_or_else(|refused| panic!("{refused:?}"));
-        screens.push(Screen::new(Made::new(view, 0.0, 1)));
-        for second in 1..13 {
-            for screen in &mut screens {
-                screen.tick(f64::from(second));
-            }
-            let screen = screens.last_mut().unwrap();
-            screen.view(&mut fonts, Rect::new(0, 0, 1024, 700));
-            screen.step(true);
-        }
+    let before = NOW.get();
+    PEAK.set(before);
+    let view = evolos_views::check(text).unwrap_or_else(|refused| panic!("{refused:?}"));
+    let mut screen = Screen::new(Made::new(view, 0.0, 1));
+    for second in 1..13 {
+        screen.tick(f64::from(second));
+        screen.view(&mut fonts, Rect::new(0, 0, 1024, 700));
+        screen.step(true);
     }
-    PEAK.load(Relaxed) - before
+    PEAK.get() - before
 }
 
 #[test]
-fn the_largest_views_leave_enough_for_the_chat() {
+fn the_largest_views_fit_into_their_cells() {
     let options: Vec<_> = (0..30).map(|option| format!(r#""{option}""#)).collect();
     let choice = |look| {
         let options = options.join(",");

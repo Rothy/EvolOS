@@ -334,8 +334,6 @@ fn disks_come_and_go() {
     }
     assert_eq!(screen.setup.disks.len(), 1);
     screen.open(Section::Place);
-    let first = screen.setup.inside.clone();
-    assert!(first.is_empty(), "a disk offers nothing to click yet");
     screen.setup.settings_connected();
     assert!(
         screen.setup.disks.is_empty(),

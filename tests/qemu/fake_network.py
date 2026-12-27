@@ -8,18 +8,20 @@ import threading
 
 import fake_time
 from fake_device import ADDRESS as DEVICE
+from fake_device import ADDRESS_6 as DEVICE_6
 from fake_device import FakeDevice
 from fake_github import FakeGitHub
 from fake_models import ADDRESS as SERVER
 from fake_models import ModelServer
-from frames import ACK, RST, SYN, TCP, UDP, ipv4, packed, tcp, udp
+from frames import ACK, ICMP_6, RST, SYN, TCP, UDP, ipv4, ipv6, packed, tcp, udp
 
 ROUTER = "192.168.76.1"
 ASSIGNED = "192.168.76.15"
 NETMASK = "255.255.255.0"
 ANSWER = "203.0.113.5"  # Reserved for documentation.
 
-ARP, IPV4 = 0x0806, 0x0800
+ARP, IPV4, IPV6 = 0x0806, 0x0800, 0x86DD
+ASKS_NEIGHBOR, IS_NEIGHBOR = 135, 136
 DNS_PORT, DHCP_SERVER, DHCP_CLIENT = 53, 67, 68
 DISCOVER, OFFER, REQUEST, CONFIRM = 1, 2, 3, 5
 MAC = b"\x52\x55\x00\x00\x00\x01"
@@ -36,6 +38,7 @@ class FakeNetwork:
         clock: str | None = None,
         has_random: bool = True,
         more: tuple[str, ...] = (),
+        internet: type[FakeGitHub] = FakeGitHub,
     ):
         self.card = card
         self.assigns = assigns
@@ -49,12 +52,15 @@ class FakeNetwork:
         self.has_random = has_random
         # Devices that have nothing to do with the network.
         self.more = more
-        self.github = FakeGitHub(ANSWER)
+        self.github = internet(ANSWER)
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
         self.senders: set[str] = set()
         self.targets: set[tuple[str, int]] = set()
         self.guest = b""
+        # The device answers only after it asked everybody where the guest is.
+        self.guest_is_known = False
+        self.held = b""
         self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.socket.bind(("127.0.0.1", 0))
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
@@ -108,6 +114,10 @@ class FakeNetwork:
                 return
             self.guest = frame[6:12]
             kind = int.from_bytes(frame[12:14])
+            if kind == IPV6:
+                if self.device and self.device.is_on:
+                    self._ipv6(frame[14:])
+                continue
             head = struct.pack("!H", kind)
             other = next((one for one in self.others.values() if one.mac == frame[:6]), None)
             if other and kind == IPV4:
@@ -126,6 +136,33 @@ class FakeNetwork:
             return []
         asker = packet[8:18]
         return [packet[:6] + b"\x00\x02" + macs[wanted] + wanted + asker]
+
+    def _ipv6(self, packet: bytes) -> None:
+        """Only the device has it."""
+        own, mac = ipaddress.IPv6Address(DEVICE_6).packed, self.device.mac
+        size, protocol = struct.unpack("!HB", packet[4:7])
+        guest, target, content = packet[8:24], packet[24:40], packet[40 : 40 + size]
+
+        def send(to: bytes, mac_of_to: bytes, protocol: int, payload: bytes) -> None:
+            head = mac_of_to + mac + struct.pack("!H", IPV6)
+            self._send(head + ipv6(protocol, own, to, payload))
+
+        if protocol == ICMP_6 and content[0] == ASKS_NEIGHBOR and content[8:24] == own:
+            answer = struct.pack("!BBHI", IS_NEIGHBOR, 0, 0, 0x60000000) + own + b"\x02\x01" + mac
+            send(guest, self.guest, ICMP_6, answer)
+        elif protocol == ICMP_6 and content[0] == IS_NEIGHBOR and self.held:
+            held, self.held, self.guest_is_known = self.held, b"", True
+            self._ipv6(held)
+        elif protocol == TCP and target == own and not self.guest_is_known:
+            self.held = packet
+            group = ipaddress.IPv6Address("ff02::1:ff00:0").packed[:13] + guest[13:]
+            question = struct.pack("!BBHI", ASKS_NEIGHBOR, 0, 0, 0) + guest + b"\x01\x01" + mac
+            send(group, b"\x33\x33" + group[12:], ICMP_6, question)
+        elif protocol == TCP and target == own:
+            self.targets.add((DEVICE_6, int.from_bytes(content[2:4])))
+            # The server only knows IPv4. The rest of the message is the same.
+            for answer in self.device.receive(ipv4(TCP, bytes(4), packed(DEVICE), content)):
+                send(guest, self.guest, TCP, answer[20:])
 
     def _note(self, packet: bytes) -> tuple[int, int]:
         ports = struct.unpack("!HH", packet[20:24])

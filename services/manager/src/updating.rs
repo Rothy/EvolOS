@@ -34,6 +34,14 @@ pub struct Updating {
     next: Option<String>,
     /// Files of the running version that are mapped.
     files: BTreeMap<String, &'static [u8]>,
+    paused: Option<Paused>,
+}
+
+/// What comes next after an installation.
+enum Paused {
+    Step,
+    /// So many bytes wait in the window.
+    Piece(usize),
 }
 
 impl Updating {
@@ -171,7 +179,9 @@ impl Manager {
             return;
         };
         let cells = CELLS.iter().zip(&self.cells);
-        let failed = cells.filter(|(_, cell)| cell.state == CellState::Failed);
+        let failed = cells.filter(|(manifest, cell)| {
+            manifest.speaks_for_the_version() && cell.state == CellState::Failed
+        });
         let text = with_failures(text, failed.map(|(manifest, _)| manifest.name));
         let free = Choice::works(place.place).free();
         let running = self.updating.running.as_ref();
@@ -183,7 +193,20 @@ impl Manager {
         self.go_on_with_update();
     }
 
+    /// The installer copied the versions, so they may change again.
+    pub fn resume_update(&mut self) {
+        match self.updating.paused.take() {
+            Some(Paused::Step) => self.go_on_with_update(),
+            Some(Paused::Piece(bytes)) => self.add_piece(bytes),
+            None => {}
+        }
+    }
+
     fn go_on_with_update(&mut self) {
+        if self.is_installing() {
+            self.updating.paused = Some(Paused::Step);
+            return;
+        }
         while !self.versions.is_busy() && self.switching_off.is_none() {
             let Some(update) = &mut self.updating.update else {
                 return;
@@ -223,6 +246,10 @@ impl Manager {
     fn add_piece(&mut self, bytes: usize) {
         let update = self.updating.update.as_ref();
         if self.versions.is_busy() || update.and_then(Update::loading).is_none() {
+            return;
+        }
+        if self.is_installing() {
+            self.updating.paused = Some(Paused::Piece(bytes));
             return;
         }
         match self.updating.received(bytes) {

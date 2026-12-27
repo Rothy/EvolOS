@@ -7,7 +7,7 @@ use evolos_elements::{
     scene::Scene,
     style::{AMBER, EDGE, LINE, LIVING, MUTED, RAISED, RAISED_MORE, SMALL, TEXT},
 };
-use evolos_protocol::{CellInfo, CellState, DRIVER_CELLS};
+use evolos_protocol::{CellInfo, CellState, DRIVER_CELLS, VIEW_CELLS};
 
 const CELL_ROW: i32 = 60;
 
@@ -19,10 +19,17 @@ pub fn state_color(state: CellState) -> u32 {
     }
 }
 
+/// Only a view names the chat, because its channel comes and goes.
 fn neighbours<'a>(cells: &'a [CellInfo], cell: &'a CellInfo) -> impl Iterator<Item = usize> + 'a {
-    cell.talks_to
-        .split(", ")
-        .filter_map(|name| cells.iter().position(|cell| cell.name == name))
+    let talks_to = |a: &CellInfo, b: &str| a.talks_to.split(", ").any(|name| name == b);
+    let named = cell.talks_to.split(", ");
+    let named = named.filter_map(|name| cells.iter().position(|cell| cell.name == name));
+    let others = cells.iter().enumerate();
+    named.chain(
+        others
+            .filter(move |(_, other)| talks_to(other, &cell.name) && !talks_to(cell, &other.name))
+            .map(|(index, _)| index),
+    )
 }
 
 /// Places the chat on the left and every other cell in a column by its
@@ -36,9 +43,15 @@ fn places(cells: &[CellInfo]) -> Vec<Option<(i32, i32)>> {
         .into_iter()
         .collect();
     let mut done = 0;
+    // These cells are there only with a driver of the person or an open view.
+    let is_empty = |cell: &CellInfo| {
+        let comes_and_goes =
+            DRIVER_CELLS.contains(&&*cell.name) || VIEW_CELLS.contains(&&*cell.name);
+        comes_and_goes && cell.state == CellState::NotNeeded
+    };
     while let Some(&(index, column)) = found.get(done) {
         for next in neighbours(cells, &cells[index]) {
-            if found.iter().all(|&(other, _)| other != next) {
+            if !is_empty(&cells[next]) && found.iter().all(|&(other, _)| other != next) {
                 found.push((next, column + 1));
             }
         }
@@ -46,9 +59,7 @@ fn places(cells: &[CellInfo]) -> Vec<Option<(i32, i32)>> {
     }
     let last = found.last().map_or(0, |&(_, column)| column + 1);
     for (index, cell) in cells.iter().enumerate() {
-        // A cell for a driver of the person is there only with a driver.
-        let is_empty = DRIVER_CELLS.contains(&&*cell.name) && cell.state == CellState::NotNeeded;
-        if !is_empty && found.iter().all(|&(other, _)| other != index) {
+        if !is_empty(cell) && found.iter().all(|&(other, _)| other != index) {
             found.push((index, last));
         }
     }
@@ -196,5 +207,13 @@ mod tests {
         cells[1].state = CellState::NotNeeded;
         assert_eq!(places(&cells), [Some((500, 500)), None]);
         assert_eq!(map_height(&cells), CELL_ROW);
+    }
+
+    #[test]
+    fn an_open_view_is_beside_the_chat() {
+        let mut cells = [cell("view 1", "chat"), cell("chat", "none")];
+        assert_eq!(places(&cells), [Some((750, 500)), Some((250, 500))]);
+        cells[0].state = CellState::NotNeeded;
+        assert_eq!(places(&cells), [None, Some((500, 500))]);
     }
 }

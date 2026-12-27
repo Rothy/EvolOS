@@ -14,6 +14,8 @@ from build import find_cargo, host_target  # noqa: E402
 from fake_server import Connection, FakeServer  # noqa: E402
 
 ADDRESS = "192.168.76.40"
+# Made from the number of its card, as a real device does it.
+ADDRESS_6 = "fe80::5055:ff:fe00:40"
 PORT = 48630
 LIGHT_PIN = 8
 LIGHT = "garden light"
@@ -55,7 +57,7 @@ class FakeDevice(FakeServer):
 
     def _plug(self) -> tuple[str, ...]:
         """Puts the device on a cable too. Returns what QEMU needs for it."""
-        assert self._do(f"wifi {ADDRESS}") == "done"
+        assert self._do(f"wifi {ADDRESS} {ADDRESS_6}") == "done"
         self.cable = socket.create_server(("127.0.0.1", 0))
         port = self.cable.getsockname()[1]
         threading.Thread(target=self._serve_cable, daemon=True).start()

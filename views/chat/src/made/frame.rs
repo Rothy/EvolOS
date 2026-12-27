@@ -1,7 +1,7 @@
 //! What is around an open view: the header with its news, the menus and the
 //! line to the model.
 
-use alloc::{format, string::String};
+use alloc::{format, string::String, vec::Vec};
 use evolos_elements::{
     flow::At,
     font::{Face, Fonts},
@@ -11,16 +11,25 @@ use evolos_elements::{
     style::{AMBER, BESIDE, BODY, BUTTON, GROUND, LINE, MUTED, NEAR, SMALL, TEXT},
 };
 
-use super::{Offer, Origin, State, open::Open};
+use super::{Offer, Origin, State, notice, open::Open};
 use crate::{
     app::{Action, App},
     view::{HEADER, Scene},
+    web::State as PageState,
 };
 
 /// Below this width, the header has no room for the network and all names.
 const ROOMY: i32 = 1000;
 /// Below this one, its own buttons are only icons.
 const NARROW: i32 = 640;
+
+/// What the header says, and the buttons at its right.
+struct Head {
+    title: String,
+    line: String,
+    color: u32,
+    buttons: Vec<Button<'static, Action>>,
+}
 
 impl App {
     /// The open view with everything around it.
@@ -33,14 +42,19 @@ impl App {
         let (menus, is_covered) = (self.menus(whole), self.is_covered());
         let places = self.places();
         let open = self.open.last_mut().filter(|_| !is_covered);
-        let of_view = open.map(|open| open.screen.view(fonts, places.view));
+        let (of_view, notice) = open.map_or((Vec::new(), None), |open| {
+            (open.content.view(places.view), open.notice())
+        });
 
         let mut ground = self.scene(fonts, whole);
         ground.fill(whole, 0, GROUND);
         let mut items = ground.finish().items;
-        items.extend(of_view.into_iter().flatten());
+        items.extend(of_view.into_iter().filter(|_| notice.is_none()));
 
         let mut scene = self.scene(fonts, whole);
+        if let Some(notice) = &notice {
+            notice::draw(&mut scene, places.view, notice);
+        }
         self.draw_line(&mut scene, &places);
         if self.has_header() {
             self.draw_title(&mut scene, whole, origin);
@@ -66,49 +80,97 @@ impl App {
         let state = self.draw_state(scene, whole, is_roomy);
         scene.fill(Rect::new(0, HEADER - 1, whole.width, 1), 0, LINE);
 
+        let Head {
+            title,
+            line,
+            color,
+            buttons,
+        } = self.head(origin, whole.width);
         let label = if is_narrow { "" } else { "Back to chat" };
-        let back = Button::new(Some(Action::BackToChat), label, Look::Quiet).icon(Icon::Left);
+        // Not the same arrow twice.
+        let has_arrow = buttons.iter().any(|button| button.icon == Some(Icon::Left));
+        let icon = if is_narrow && has_arrow {
+            Icon::Chat
+        } else {
+            Icon::Left
+        };
+        let back = Button::new(Some(Action::BackToChat), label, Look::Quiet).icon(icon);
         let width = scene.width_of(&back);
         scene.buttons(At::new(left, y, width), &[back]);
         let left = left + width + BESIDE;
 
-        let own = |action, label, icon, is_on| {
-            let look = if is_on { Look::Filled } else { Look::Quiet };
-            Button::new(Some(action), label, look).icon(icon)
-        };
-        let label = if is_narrow { "" } else { "Change" };
-        let change = own(Action::OpenChange, label, Icon::Edit, self.line.changes);
-        let label = if is_roomy { "Full screen" } else { "" };
-        let full = own(Action::ToggleFull, label, Icon::Corners, self.line.is_full);
-        let news = self.news(origin);
-        let button = news.as_ref().and_then(|(.., button)| *button);
-        let button = button.map(|(action, label)| Button::new(Some(action), label, Look::Outlined));
         let mut right = state - NEAR;
-        let buttons = [button, Some(change), Some(full)];
-        for button in buttons.into_iter().flatten().rev() {
+        for button in buttons.into_iter().rev() {
             let width = scene.width_of(&button);
             right -= width;
             scene.buttons(At::new(right, y, width), &[button]);
             right -= BESIDE;
         }
 
-        let title = self.open.last().map_or("", |open| open.screen.title());
-        let is_ready_made = self
-            .source(origin)
-            .is_some_and(|(_, entry)| entry.is_some());
-        let origin = if is_ready_made {
-            "A ready-made view"
-        } else {
-            "A view you asked for"
-        };
-        let (line, color) = news.map_or((origin.into(), MUTED), |(text, color, _)| (text, color));
         let y = (HEADER - BODY.1 - SMALL.1) / 2;
         for (y, size, face, color, text) in [
-            (y, BODY, Face::Bold, TEXT, title),
+            (y, BODY, Face::Bold, TEXT, &title),
             (y + BODY.1, SMALL, Face::Regular, color, &line),
         ] {
             let text = scene.shortened(size, face, text, right - left);
             scene.text((left, y), size, face, color, &text);
+        }
+    }
+
+    fn head(&self, origin: Origin, width: i32) -> Head {
+        let own = |action, label, icon, is_on| {
+            let look = if is_on { Look::Filled } else { Look::Quiet };
+            Button::new(Some(action), label, look).icon(icon)
+        };
+        let short = |label| if width < NARROW { "" } else { label };
+        let label = if width >= ROOMY { "Full screen" } else { "" };
+        let full = own(Action::ToggleFull, label, Icon::Corners, self.line.is_full);
+        let open = self.open.last();
+        let title = open.map_or(String::new(), |open| open.content.title.clone());
+        if let Some(page) = open.and_then(|open| open.page.as_ref()) {
+            let label = short("Previous page");
+            let back = own(Action::PreviousPage, label, Icon::Left, false);
+            let label = short("Load missing files");
+            let more = own(Action::AskForFiles, label, Icon::Down, false);
+            let has_more = page.state == PageState::There && !page.left_out.is_empty();
+            let buttons = [
+                page.can_go_back().then_some(back),
+                has_more.then_some(more),
+                Some(full),
+            ];
+            let line = if page.state == PageState::Opening {
+                format!("Opening {}", page.shown())
+            } else {
+                page.shown().into()
+            };
+            return Head {
+                title: if title.is_empty() {
+                    page.site().into()
+                } else {
+                    title
+                },
+                line,
+                color: MUTED,
+                buttons: buttons.into_iter().flatten().collect(),
+            };
+        }
+        let label = short("Change");
+        let change = own(Action::OpenChange, label, Icon::Edit, self.line.changes);
+        let news = self.news(origin);
+        let button = news.as_ref().and_then(|(.., button)| *button);
+        let button = button.map(|(action, label)| Button::new(Some(action), label, Look::Outlined));
+        let source = self.source(origin);
+        let about = if source.is_some_and(|(_, entry)| entry.is_some()) {
+            "A ready-made view"
+        } else {
+            "A view you asked for"
+        };
+        let (line, color) = news.map_or((about.into(), MUTED), |(text, color, _)| (text, color));
+        Head {
+            title,
+            line,
+            color,
+            buttons: button.into_iter().chain([change, full]).collect(),
         }
     }
 

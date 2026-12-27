@@ -176,8 +176,13 @@ impl Setup {
             }
             Action::Update(mode) => self.set_update_mode(mode, true),
             Action::FindUpdate => self.ask_updates(UpdateRequest::Check),
-            Action::Install => self.ask_updates(UpdateRequest::Install),
+            Action::InstallUpdate => self.ask_updates(UpdateRequest::Install),
             Action::StopUpdate => self.ask_updates(UpdateRequest::Stop),
+            Action::Install(number) => {
+                if let Some(disk) = self.installable(number) {
+                    self.ask(Question::Install(disk.clone()));
+                }
+            }
             Action::Next(place) => {
                 if let Some(id) = id(place) {
                     self.ask_library(LibraryRequest::Use { id });
@@ -220,6 +225,7 @@ impl Setup {
                         self.ask_library(LibraryRequest::Get { id });
                     }
                     Some(Question::UseModel(index)) => self.use_model(index),
+                    Some(Question::Install(disk)) => self.install(disk),
                     None => {}
                 }
             }

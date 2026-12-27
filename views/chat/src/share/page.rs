@@ -296,8 +296,8 @@ fn draw_parts(
         }
         if let (Kind::Element, Some(open)) = (part.kind, &mut open) {
             flow.near(|at| {
-                let screen = &mut open.screen;
-                let height = screen.draw_element(&part.name, scene, beside(at), MOST_PICTURE);
+                let view = &mut open.content;
+                let height = view.draw_element(&part.name, scene, beside(at), MOST_PICTURE);
                 height.unwrap_or(0)
             });
         }

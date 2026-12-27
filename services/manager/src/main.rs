@@ -5,13 +5,16 @@
 
 extern crate alloc;
 
+mod grants;
+mod inner_disks;
 mod own_drivers;
 mod replacing;
 mod updating;
 mod versions;
+mod views;
 
 use alloc::{
-    collections::{BTreeMap, btree_map::Entry},
+    collections::BTreeMap,
     format,
     string::{String, ToString},
     vec::Vec,
@@ -23,26 +26,26 @@ use evolos_cell::{
     log, now, text, wait,
 };
 use evolos_manager::{
-    boot_info::{BootInfo, screen_bytes},
+    boot_info::BootInfo,
     hardware::{About, Hardware},
     manifest::{
-        CELLS, CONNECTIONS, Driver, Grant, INTERPRETER, Match, PROGRAM_MEMORY, TRIAL, driver_for,
-        neighbours, program,
+        CELLS, CONNECTIONS, Driver, Grant, INSTALLER, INTERPRETER, Match, PROGRAM_MEMORY, TRIAL,
+        driver_for, neighbours, program,
     },
     pci::{self, Configuration},
     policy::Policy,
     switch,
 };
 use evolos_protocol::{
-    CellInfo, CellState, FromManager, Link, MAX_CARDS, NetworkCard, ROUND, RunningModel, ToManager,
-    VERSION, parts,
+    CellInfo, CellState, ChosenDisk, FromManager, Link, MAX_CARDS, NetworkCard, ROUND,
+    RunningModel, ToManager, VERSION, parts,
 };
 use evolos_release::LIST_FILE;
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
-use own_drivers::is_own_driver;
 use replacing::Replacing;
 use updating::Updating;
 use versions::Versions;
+use views::is_view;
 
 evolos_cell::main!(main, heap: 1 << 20);
 
@@ -171,11 +174,15 @@ struct Manager {
     cells: Vec<Cell>,
     /// The devices of the drivers that a model wrote, by the number of the cell.
     loans: BTreeMap<usize, own_drivers::Loan>,
+    /// Name and size of the disk inside the PC that EvolOS started from.
+    start_disk: Option<(String, u64)>,
     /// What to do, at this time at the latest.
     switching_off: Option<(PowerAction, Duration)>,
     versions: Versions,
     updating: Updating,
     replacing: Replacing,
+    /// For the installer, as soon as nobody writes a version any more.
+    chosen_disk: Option<ChosenDisk>,
 }
 
 fn main() {
@@ -217,6 +224,8 @@ fn main() {
         network_cards: found.network_cards,
         report,
         loans: BTreeMap::new(),
+        start_disk: None,
+        chosen_disk: None,
         switching_off: None,
         cells: CELLS
             .iter()
@@ -235,6 +244,9 @@ fn main() {
     };
     loop {
         manager.start_due_cells();
+        // Before it sleeps: nothing else may tell it that a cell runs again.
+        manager.work_on_versions();
+        manager.install_if_ready();
         manager.switch_off_if_ready();
         manager.sleep();
         for index in 0..CELLS.len() {
@@ -242,7 +254,6 @@ fn main() {
             manager.check_ending(index);
         }
         manager.update_report();
-        manager.work_on_versions();
     }
 }
 
@@ -343,104 +354,6 @@ impl Manager {
         }
         let driver = program(index)?;
         Some((self.modules.get(INTERPRETER)?, Some(driver)))
-    }
-
-    fn give_program(&mut self, index: usize, driver: &Driver) -> Result<(), Error> {
-        let memory = match self.programs.entry(index) {
-            Entry::Occupied(known) => known.into_mut(),
-            Entry::Vacant(place) => place.insert(copy(driver.program.unwrap_or_default())?),
-        };
-        let memory = memory.duplicate(Rights::ALL)?;
-        let provides = driver.provides.to_vec();
-        self.give(
-            index,
-            FromManager::Program { provides },
-            memory,
-            Rights::READ,
-        )
-    }
-
-    fn grant(&mut self, index: usize, grant: Grant) -> Result<(), Error> {
-        match grant {
-            Grant::Screen => {
-                let Some((address, screen)) = self.info.screen else {
-                    log!("this PC has no usable screen");
-                    return Err(Error::BadArgument);
-                };
-                let memory = self
-                    .hardware
-                    .device_memory(address, screen_bytes(screen), true)?;
-                self.give(index, FromManager::Screen(screen), memory, ENDPOINT)
-            }
-            Grant::Device(matches) => {
-                if matches.contains(&Match::Ps2) {
-                    // The ports between them belong to other devices.
-                    let data = self.hardware.ports(0x60, 1)?;
-                    self.give(index, FromManager::KeyboardData, data, ENDPOINT)?;
-                    let command = self.hardware.ports(0x64, 1)?;
-                    self.give(index, FromManager::KeyboardCommand, command, ENDPOINT)?;
-                }
-                for resource in self.resources.clone() {
-                    let pci::Registers { address, bytes } = resource.registers;
-                    if resource.cell != index {
-                        continue;
-                    }
-                    match self.hardware.device_memory(address, bytes, false) {
-                        Ok(registers) => {
-                            self.give(index, resource.message, registers, ENDPOINT)?;
-                        }
-                        Err(error) => log!("no access to a device: {error:?}"),
-                    }
-                }
-                Ok(())
-            }
-            Grant::Dma => {
-                let authority = self.dma.duplicate(Rights::ALL)?;
-                self.give(index, FromManager::Dma, authority, Rights::MANAGE)
-            }
-            Grant::ModelFile => {
-                let cores = self.info.computer.cores;
-                let mut files = [CHOSEN_MODULE].iter().chain(&INCLUDED_MODELS);
-                if let Some(file) = files.find_map(|name| self.modules.get(*name)) {
-                    let file = file.duplicate(Rights::ALL)?;
-                    let bytes = file.size()?;
-                    let message = FromManager::ModelFile { bytes, cores };
-                    self.give(index, message, file, Rights::READ)
-                } else if self.info.running_model.id.is_some() {
-                    self.tell(index, FromManager::ModelOnStick { cores })
-                } else {
-                    let mut missing = self.info.missing.iter();
-                    let reason = missing
-                        .find(|(name, _)| INCLUDED_MODELS.contains(&name.as_str()))
-                        .map_or(
-                            format!("{} is not on the stick", INCLUDED_MODELS[0]),
-                            |(name, reason)| format!("{name} {reason}"),
-                        );
-                    self.tell(index, FromManager::NoModelFile(reason))
-                }
-            }
-            Grant::NetworkCards => {
-                self.tell(index, FromManager::NetworkCards(self.network_cards.clone()))
-            }
-            Grant::SavedFiles => {
-                self.tell(index, FromManager::SavedFiles(self.info.saved_files))?;
-                let running = self.info.running_model.clone();
-                self.tell(index, FromManager::RunningModel(running))?;
-                self.give_window(index)
-            }
-            Grant::Overview => {
-                self.tell(index, FromManager::Computer(self.info.computer.clone()))?;
-                (0..CELLS.len())
-                    .try_for_each(|other| self.tell(index, cell_message(other, &self.cells)))?;
-                self.ask_to_replace(index)
-            }
-            Grant::Date => match self.info.date {
-                Some(seconds) => self.tell(index, FromManager::Date { seconds }),
-                None => Ok(()),
-            },
-            Grant::Updates => self.introduce_updates(index),
-            Grant::Hardware | Grant::Control | Grant::Loan => Ok(()),
-        }
     }
 
     fn update_report(&mut self) {
@@ -565,6 +478,7 @@ impl Manager {
                 }
                 ToManager::Disk { .. }
                 | ToManager::DiskGone { .. }
+                | ToManager::OpenStart(_)
                 | ToManager::RunModel { .. }
                 | ToManager::Stored(_) => grants.contains(&Grant::SavedFiles),
                 ToManager::ModelFailed(_) => grants.contains(&Grant::ModelFile),
@@ -609,6 +523,10 @@ impl Manager {
                         self.end_driver(index);
                     }
                 }
+                ToManager::OpenView { place, kind } => self.open_view(place, kind, memory),
+                ToManager::CloseView { place } => self.close_view(place),
+                ToManager::Install(chosen) => self.install(chosen),
+                ToManager::OpenStart(chosen) => self.open_start(chosen),
                 ToManager::RunModel { id } => {
                     if let Some(next) = switch::wanted(&self.info.running_model, id) {
                         self.run_model(next);
@@ -630,7 +548,10 @@ impl Manager {
         if let Some(handle) = &cell.handle {
             cell.ended_by_request = true;
             let _ = handle.kill();
-        } else if cell.state != CellState::Restarting && !is_own_driver(target) {
+        } else if cell.state != CellState::Restarting
+            && !CELLS[target].is_for_a_person()
+            && !is_view(target)
+        {
             let asked = cell.requests.ended(now()).again;
             cell.due = Some(cell.due.map_or(asked, |due| due.min(asked)));
             self.set_state(target, CellState::Restarting);
@@ -700,14 +621,23 @@ impl Manager {
         cell.link = None;
         cell.needs_notice = false;
         self.report.forget(index, now());
-        if is_own_driver(index) {
+        self.end_views_of(index);
+        if is_view(index) {
+            return self.view_ended(index, ending);
+        }
+        let cell = &mut self.cells[index];
+        if CELLS[index].is_for_a_person() {
             let is_fine = cell.ended_by_request || ending == ExitReason::Exited(0);
             let state = if is_fine || index == TRIAL {
                 CellState::NotNeeded
             } else {
                 CellState::Failed
             };
-            return self.driver_ended(index, state);
+            self.driver_ended(index, state);
+            if index == INSTALLER {
+                self.go_on_after_installation();
+            }
+            return;
         }
         if core::mem::take(&mut cell.ended_by_request) {
             cell.restarts += 1;
@@ -746,15 +676,6 @@ impl Manager {
             }
         }
     }
-}
-
-/// The text in memory that can be given to a cell.
-fn copy(text: &str) -> Result<Handle, Error> {
-    let memory = Handle::memory(text.len() as u64)?;
-    let place = memory.map(true)?;
-    // SAFETY: New memory with room for the text. Nobody else has it yet.
-    unsafe { place.copy_from_nonoverlapping(text.as_ptr(), text.len()) }
-    Ok(memory)
 }
 
 fn cell_message(index: usize, cells: &[Cell]) -> FromManager {

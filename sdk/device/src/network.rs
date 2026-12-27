@@ -70,4 +70,9 @@ pub enum NetworkProblem {
     NoAddress,
     NotSaved,
     Other,
+    /// The network did not answer in time.
+    Silent,
+    /// Another reason, with its number in the standard for Wi-Fi (IEEE 802.11).
+    /// From 200 on, the maker of the chip counts.
+    Reason(u8),
 }

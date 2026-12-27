@@ -1,6 +1,7 @@
 //! Shapes and how they become pixels.
 
 use alloc::{rc::Rc, string::String, vec, vec::Vec};
+use core::ops::DerefMut;
 use libm::{ceilf, fabsf, floorf, hypotf, roundf, sqrtf};
 
 use crate::{
@@ -8,6 +9,7 @@ use crate::{
     font::{Fonts, Style},
     icon::{GRID, Icon},
     outline::Outline,
+    pixels::Pixels,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -125,6 +127,11 @@ pub enum Shape {
         blur: i32,
         color: u32,
     },
+    /// Covers everything below it.
+    Picture {
+        place: (i32, i32),
+        pixels: Pixels,
+    },
 }
 
 impl Shape {
@@ -144,6 +151,10 @@ impl Shape {
             } => text_area(*x, *baseline, *style, fonts.width(*style, text)),
             Shape::Path { outline, line, .. } => outline.area(line.map_or(0.0, |line| line.1)),
             Shape::Shadow { rect, blur, .. } => rect.grown((*blur).max(0)),
+            Shape::Picture { place, pixels } => {
+                let (width, height) = pixels.size();
+                Rect::new(place.0, place.1, width, height)
+            }
         }
     }
 
@@ -159,6 +170,7 @@ impl Shape {
                 *fill = fill.map(|color| faded(color, opacity));
                 *line = line.map(|(color, width)| (faded(color, opacity), width));
             }
+            Shape::Picture { .. } => {}
         }
         self
     }
@@ -194,10 +206,10 @@ pub fn damage(old: &[Item], new: &[Item]) -> Rect {
         .fold(Rect::default(), |area, item| area.union(item.visible))
 }
 
-pub struct Picture {
+pub struct Picture<P = Vec<u32>> {
     pub width: i32,
     pub height: i32,
-    pub pixels: Vec<u32>,
+    pub pixels: P,
 }
 
 impl Picture {
@@ -208,7 +220,9 @@ impl Picture {
             pixels: vec![0; (width * height) as usize],
         }
     }
+}
 
+impl<P: DerefMut<Target = [u32]>> Picture<P> {
     pub fn whole(&self) -> Rect {
         Rect::new(0, 0, self.width, self.height)
     }
@@ -260,6 +274,7 @@ impl Picture {
                     blur,
                     color,
                 } => self.draw_shadow(clip, rect, radius, blur, color),
+                Shape::Picture { place, pixels } => self.draw_pixels(clip, *place, pixels),
             }
         }
     }
@@ -277,7 +292,7 @@ impl Picture {
         }
     }
 
-    fn row(&mut self, y: i32, from: i32, to: i32) -> &mut [u32] {
+    pub(crate) fn row(&mut self, y: i32, from: i32, to: i32) -> &mut [u32] {
         let start = (y * self.width) as usize;
         &mut self.pixels[start + from as usize..start + to as usize]
     }

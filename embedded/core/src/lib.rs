@@ -4,6 +4,7 @@
 
 mod choice;
 mod kept;
+mod neighbors;
 mod network;
 mod parts;
 mod rules;
@@ -13,10 +14,11 @@ mod update;
 
 pub use choice::Entry;
 pub use kept::{MAX_KEPT, SLOTS};
+pub use neighbors::Order;
 
 use embedded_hal::i2c::I2c;
 use evolos_device::{
-    About, Access, Addresses, Caution, Function, Functions, Kept, Kind, Name, NetworkProblem,
+    About, Access, Addresses, By, Caution, Function, Functions, Kept, Kind, Name, NetworkProblem,
     Owner, Owners, PART, Problem, PublicKey, Publisher, Publishers, Pull, Refusal, Reply, Request,
     Right, Rights, Rules, Start, Task,
     frame::{Frame, refusal},
@@ -24,6 +26,7 @@ use evolos_device::{
 use evolos_parts::Parts;
 use evolos_secure::{Identity, Key, Random};
 use kept::Place;
+use neighbors::Neighbors;
 use network::Network;
 use rules::Outputs;
 use serde::{Serialize, de::DeserializeOwned};
@@ -111,6 +114,7 @@ pub struct Node<B> {
     update: Update,
     parts: Parts,
     outputs: Outputs,
+    neighbors: Neighbors,
 }
 
 impl<B: Board> Node<B> {
@@ -146,8 +150,10 @@ impl<B: Board> Node<B> {
             update,
             parts: Parts::default(),
             outputs: Outputs::default(),
+            neighbors: Neighbors::default(),
         };
         node.apply();
+        node.load_neighbors();
         node.load_rules();
         node
     }
@@ -164,7 +170,7 @@ impl<B: Board> Node<B> {
             Request::About => Ok(Reply::About(self.about())),
             Request::Functions => Ok(Reply::Functions(self.functions.clone())),
             Request::Describe(functions) => self.describe(functions),
-            Request::Switch { name, on } => self.switch(name, *on),
+            Request::Switch { name, on } => self.switch(name, *on, asker),
             Request::Read { name } => self.find(name).and_then(|function| self.state(function)),
             Request::Network => Ok(Reply::Network(self.network.status())),
             Request::Join(access) if self.network.join(access) => {
@@ -200,6 +206,13 @@ impl<B: Board> Node<B> {
             Request::SetRule(rule) => self.set_rule(rule),
             Request::RemoveRule(name) => self.remove_rule(name),
             Request::Resume(name) => self.resume(name),
+            Request::Permits => Ok(self.permits()),
+            Request::Permit(permit) => self.permit(permit),
+            Request::Forbid(permit) => self.forbid(permit),
+            Request::Targets => Ok(self.targets()),
+            Request::SetTarget(target) => self.set_target(target),
+            Request::RemoveTarget(name) => self.remove_target(name),
+            Request::Events(after) => Ok(self.events(*after)),
         };
         result.unwrap_or_else(Reply::Refused)
     }
@@ -216,7 +229,8 @@ impl<B: Board> Node<B> {
             | Request::Measure(_)
             | Request::Picture { .. }
             | Request::Status(_)
-            | Request::Rules => Some(Right::Observe),
+            | Request::Rules
+            | Request::Events(_) => Some(Right::Observe),
             Request::Switch { .. } | Request::Resume(_) => Some(Right::Control),
             Request::Describe(_)
             | Request::Join(_)
@@ -228,7 +242,13 @@ impl<B: Board> Node<B> {
             | Request::Part { .. }
             | Request::Install
             | Request::SetRule(_)
-            | Request::RemoveRule(_) => Some(Right::Develop),
+            | Request::RemoveRule(_)
+            | Request::Permits
+            | Request::Permit(_)
+            | Request::Forbid(_)
+            | Request::Targets
+            | Request::SetTarget(_)
+            | Request::RemoveTarget(_) => Some(Right::Develop),
             Request::AddOwner(_)
             | Request::RemoveOwner(_)
             | Request::Trust(_)
@@ -237,6 +257,9 @@ impl<B: Board> Node<B> {
                 return Err(Refusal::OnlyCable);
             }
         };
+        if self.is_permitted(&key, request) {
+            return Ok(());
+        }
         // Somebody can be removed while still connected.
         let Some(rights) = self.rights(&key) else {
             return Err(Refusal::NotAllowed(needed.unwrap_or(Right::Observe)));
@@ -251,6 +274,12 @@ impl<B: Board> Node<B> {
     /// old one. Ask regularly.
     pub fn wants_restart(&mut self) -> bool {
         self.update.wants_restart(&mut self.board)
+    }
+
+    /// Whether somebody with this key may connect at all: an owner, or a device
+    /// that may use something here.
+    pub fn knows(&self, key: &PublicKey) -> bool {
+        self.rights(key).is_some() || self.is_neighbor(key)
     }
 
     /// `None` for everybody who is no owner.
@@ -376,6 +405,7 @@ impl<B: Board> Node<B> {
     /// what is left.
     fn forget(&mut self) -> Result<Reply, Refusal> {
         self.keep_owners(Owners::new())?;
+        self.forget_neighbors()?;
         self.update.forget();
         self.keep_publishers(Publishers::new())?;
         // Whoever had the device before could have read its key.
@@ -425,8 +455,10 @@ impl<B: Board> Node<B> {
 
     fn describe(&mut self, functions: &Functions) -> Result<Reply, Refusal> {
         let cautions = check(&self.board, functions)?;
+        self.check_targets(functions)?;
         // First, so that an old rule never switches something new.
         self.keep_fitting_rules(functions)?;
+        self.keep_fitting_permits(functions)?;
         if !kept::save(&mut self.board, Place::Description, functions) {
             return Err(Refusal::NotSaved);
         }
@@ -444,9 +476,13 @@ impl<B: Board> Node<B> {
         Ok(Reply::Described(cautions))
     }
 
-    fn switch(&mut self, name: &Name, on: bool) -> Result<Reply, Refusal> {
+    fn switch(&mut self, name: &Name, on: bool, asker: Asker) -> Result<Reply, Refusal> {
+        let by = match asker {
+            Asker::Owner(key) if self.rights(&key).is_none() => By::Neighbor,
+            _ => By::Request,
+        };
         let index = self.output(name)?;
-        self.outputs.request(index, on);
+        self.outputs.request(index, on, by);
         self.run();
         self.find(name).and_then(|function| self.state(function))
     }

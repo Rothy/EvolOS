@@ -13,6 +13,7 @@ mod disks;
 mod driver;
 mod frames;
 mod hardware;
+mod install;
 mod internet;
 pub mod keys;
 mod library;
@@ -27,14 +28,16 @@ mod time;
 mod updates;
 mod usb;
 mod versions;
+mod view;
 mod views;
+mod web;
 mod workshop;
 
 use alloc::{string::String, vec::Vec};
 use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
-pub use blocks::{BLOCK, BlockEvent, BlockRequest, MANY_BLOCKS};
+pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
 pub use cloud::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeyFileEvent, KeyFileFault, KeysEvent,
     KeysRequest, KeysState, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE, MISTRAL_SERVER,
@@ -43,8 +46,8 @@ pub use cloud::{
 pub use devices::{
     Board, DeviceDetails, DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest,
     DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm,
-    MAX_DEVICES, MAX_FOLDERS, MAX_SAID, Offers, PairingProblem, PairingStep, PartInfo, Plugged,
-    PluggedState, Said,
+    MAX_DEVICES, MAX_FOLDERS, MAX_SAID, MAX_UNIT_NAME, Offers, PairingProblem, PairingStep,
+    PartInfo, Plugged, PluggedState, Said, UnitInfo, unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
@@ -52,6 +55,7 @@ pub use frames::{FrameJoin, split_frame};
 pub use hardware::{
     MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, TextJoin, UsbDevice, maker,
 };
+pub use install::{InstallEvent, InstallProblem};
 pub use internet::{FetchEvent, FetchProblem, FetchRequest, InternetRequest};
 pub use library::{
     LibraryEvent, LibraryProblem, LibraryRequest, MAX_OFFER_ABOUT, MAX_OFFER_ID, MAX_OFFER_TEXT,
@@ -84,13 +88,15 @@ pub use usb::{
     MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest,
 };
 pub use versions::{PIECE, StoreRequest};
+pub use view::{FromView, MAX_LINK_TEXT, MAX_VIEW, MOST_VIEWS, ToView, ViewKind};
 pub use views::{ViewsEvent, ViewsRequest};
+pub use web::{MAX_KIND, WebEvent, WebRequest, is_in_site, is_site};
 pub use workshop::{
     MAX_CORRECTIONS, MAX_SOURCE, Paper, SOURCE_FILE, SourceEvent, SourceRequest, Step, TrialEvent,
     WorkshopEvent, WorkshopRequest, WorkshopState,
 };
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.
@@ -199,6 +205,18 @@ pub enum Service {
     /// The workshop sends [`SourceRequest`], the storage answers with
     /// [`SourceEvent`].
     Source,
+    /// The program sends [`ToView`], the view answers with [`FromView`].
+    View,
+    /// The program sends [`WebRequest`], the cell `web` answers with
+    /// [`WebEvent`].
+    Web,
+    /// Like [`Service::Internet`], but only for the sites that a person allowed.
+    Sites,
+    /// The installer sends [`InstallEvent`] to the program and expects nothing.
+    Install,
+    /// The installer sends [`BlockRequest`], the storage answers with
+    /// [`BlockEvent`]. It is only for reading what EvolOS started from.
+    StartDisk,
     /// The program sends [`UpdateRequest`], the cell `updates` answers with
     /// [`UpdateState`].
     Updates,
@@ -279,6 +297,9 @@ pub enum FromManager {
     },
     /// Comes after the last [`FromManager::Unused`] of a report.
     AllUnused,
+    /// Comes with a channel for [`Service::Blocks`]. Whoever has the other end
+    /// may write to this one disk. It is gone for everybody else until then.
+    OpenDisk(ChosenDisk),
     /// For the storage.
     Store(StoreRequest),
     /// For the cell `updates`.
@@ -297,6 +318,8 @@ pub struct SavedFiles {
     pub id: [u8; 16],
     /// First block of the partition with the files.
     pub start: u64,
+    /// The random number of the partition, if the disk has a GPT.
+    pub partition: Option<[u8; 16]>,
 }
 
 /// The structures of a VirtIO device that a driver needs.
@@ -366,6 +389,19 @@ pub enum ToManager {
     StopDriver {
         number: u8,
     },
+    /// Comes with one end of a channel for [`Service::View`]. The view starts in a
+    /// new cell at this place, one of [`VIEW_CELLS`]. It replaces the last one.
+    OpenView {
+        place: u8,
+        kind: ViewKind,
+    },
+    CloseView {
+        place: u8,
+    },
+    /// A person chose this disk and agreed that everything on it is erased.
+    Install(ChosenDisk),
+    /// EvolOS started from this disk inside the PC and wants to save there.
+    OpenStart(ChosenDisk),
     /// Whether the last [`FromManager::Store`] is done.
     Stored(bool),
     /// From the cell `updates`.
@@ -376,6 +412,8 @@ pub enum ToManager {
 
 /// The cells for the drivers that a person keeps.
 pub const DRIVER_CELLS: [&str; 4] = ["driver 1", "driver 2", "driver 3", "driver 4"];
+/// The cells for open views.
+pub const VIEW_CELLS: [&str; MOST_VIEWS] = ["view 1", "view 2", "view 3", "view 4"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screen {
@@ -747,7 +785,7 @@ pub struct Address {
     pub prefix: u8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NetworkRequest {
     /// Tries again whether the internet can be reached.
     Check,
@@ -757,6 +795,11 @@ pub enum NetworkRequest {
     Search,
     /// The user named this server, so other cells may connect to it.
     Allow(SocketAddrV4),
+    /// The person agreed to load pages from this site, see [`is_site`]. Only the
+    /// cell for web pages may connect to it.
+    AllowSite(String),
+    /// No page is open any more.
+    ForgetSites,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1082,8 +1125,18 @@ mod tests {
             content: DiskContent::Empty,
             about: "€".repeat(MAX_ABOUT),
             is_start: true,
+            inside: Some(InnerDisk {
+                number: u32::MAX,
+                block: u32::MAX,
+            }),
         });
         assert!(link::encode(&disk).len() <= MAX_MESSAGE);
+        let chosen = FromManager::OpenDisk(ChosenDisk {
+            number: u32::MAX,
+            bytes: u64::MAX,
+            name: "€".repeat(MAX_DEVICE_NAME),
+        });
+        assert!(link::encode(&chosen).len() <= MAX_MESSAGE);
     }
 
     #[test]

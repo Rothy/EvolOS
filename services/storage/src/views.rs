@@ -205,6 +205,7 @@ mod tests {
     const FILES: SavedFiles = SavedFiles {
         id: ID,
         start: START,
+        partition: None,
     };
     const ALL_SENT: ViewsEvent = ViewsEvent::AllSent;
     const DONE: ViewsEvent = ViewsEvent::Saving(Saving::Done);

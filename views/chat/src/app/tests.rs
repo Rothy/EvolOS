@@ -3,8 +3,9 @@ use crate::wish::tests::{online, time};
 use evolos_actions::RemoteComputer;
 use evolos_elements::paint::{Item, damage};
 use evolos_protocol::{
-    Addressing, Cloud, Key, KeysEvent, KeysRequest, KeysState, ModelEvent, ModelsEvent,
-    ModelsRequest, NetworkRequest, RemoteModel, Saving, SettingsRequest, WindowEvent, keys,
+    Addressing, Cloud, InstallProblem, Key, KeysEvent, KeysRequest, KeysState, ModelEvent,
+    ModelsEvent, ModelsRequest, NetworkRequest, RemoteModel, Saving, SettingsRequest, WindowEvent,
+    keys,
 };
 use evolos_setup::{clock, network};
 use std::vec;
@@ -538,6 +539,48 @@ fn any_screen_and_any_message_is_fine() {
                 app.view = View::Setup;
                 app.view();
             }
+        }
+    }
+}
+
+#[test]
+fn installing_begins_in_setup_and_its_end_is_told_everywhere() {
+    let mut app = App::new();
+    write(
+        &mut app,
+        "install evolos
+",
+    );
+    assert!(app.view == View::Setup);
+    assert_eq!(caused(&mut app), [], "only the page opens");
+    assert!(!app.setup.is_installing());
+
+    let ended = FromManager::Cell {
+        index: 0,
+        cell: CellInfo {
+            name: INSTALLER.into(),
+            state: CellState::Failed,
+            restarts: 0,
+            rights: String::new(),
+            talks_to: String::new(),
+        },
+    };
+    for (view, is_told) in [(View::Setup, false), (View::Chat, true)] {
+        for (is_done, end) in [(true, 0), (false, 1), (false, 2), (false, 3)] {
+            app.setup.install_connected();
+            app.installer(InstallEvent::Progress { percent: 50 });
+            app.view = view;
+            app.hint = None;
+            match end {
+                0 => app.installer(InstallEvent::Done),
+                1 => app.installer(InstallEvent::Failed(InstallProblem::Disk)),
+                2 => app.installer_lost(),
+                _ => app.manager(ended.clone()),
+            }
+            app.installer_lost();
+            assert_eq!(app.setup.is_installed(), is_done);
+            let is_error = app.hint.as_ref().map(|hint| hint.1);
+            assert_eq!(is_error, is_told.then_some(!is_done));
         }
     }
 }

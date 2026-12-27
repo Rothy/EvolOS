@@ -6,6 +6,12 @@ on:
   schedule:
     - cron: "17 1 * * *"
   workflow_dispatch:
+  # Checks the changes that a job of the calling workflow uploaded.
+  workflow_call:
+    inputs:
+      changes:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -23,7 +29,7 @@ jobs:
       - id: runs
         run: |
           needed=true
-          if [ "$EVENT" = schedule ]; then
+          if [ "$EVENT" = schedule ] && [ -z "$CHANGES" ]; then
             earlier=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs" \
               -f branch="$GITHUB_REF_NAME" -f head_sha="$GITHUB_SHA" -f status=completed \
               --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and .event != \"pull_request\")] | length")
@@ -31,18 +37,63 @@ jobs:
           fi
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
         env:
+          # A called workflow has the event of the one that calls it.
           EVENT: ${{ github.event_name }}
+          CHANGES: ${{ inputs.changes }}
           GH_TOKEN: ${{ github.token }}
 
-  check:
+  # Building the engine for web pages takes minutes, so the result is kept until
+  # something changes. blitz.py checks again whether it fits.
+  page:
     needs: changed
     if: needs.changed.outputs.needed == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: inputs.changes
+        with:
+          name: ${{ inputs.changes }}
+          path: changes
+      - if: inputs.changes
+        run: git apply changes/*.patch
+      - uses: actions/cache@v6
+        with:
+          path: |
+            target/page/page.elf
+            target/page/page.json
+          key: page-${{ hashFiles('views/page/**', 'tools/blitz.py', 'rust-toolchain.toml', 'Cargo.toml', 'kernel-api/**', 'sdk/cell/**', 'sdk/device/**', 'sdk/protocol/**') }}
+      - run: rustup toolchain install
+      - run: python3 tools/blitz.py check
+      - uses: actions/upload-artifact@v7
+        with:
+          name: page
+          path: |
+            target/page/page.elf
+            target/page/page.json
+
+  check:
+    needs: page
     runs-on: ubuntu-26.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: inputs.changes
+        with:
+          name: ${{ inputs.changes }}
+          path: changes
+      - if: inputs.changes
+        run: git apply changes/*.patch
+      - uses: actions/download-artifact@v8
+        with:
+          name: page
+          path: target/page
       - name: Set up Rust and QEMU
         run: |
           rustup toolchain install

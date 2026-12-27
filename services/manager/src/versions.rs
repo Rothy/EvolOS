@@ -15,7 +15,7 @@ use evolos_manager::{
 use evolos_protocol::{FromManager, PIECE, StoreRequest, UpdateOrder};
 use evolos_release::{Choice, Place};
 
-use crate::{Manager, own_drivers::is_own_driver};
+use crate::Manager;
 
 /// What the storage works on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,10 +99,10 @@ impl Manager {
         let Some(trial) = &mut self.versions.trial else {
             return;
         };
-        let cells = CELLS.iter().zip(&self.cells).enumerate();
+        let cells = CELLS.iter().zip(&self.cells);
         let cells = cells
-            .filter(|(index, _)| !is_own_driver(*index))
-            .map(|(_, (manifest, cell))| (manifest.name, cell.state));
+            .filter(|(manifest, _)| manifest.speaks_for_the_version())
+            .map(|(manifest, cell)| (manifest.name, cell.state));
         match trial.look(cells, now()) {
             Some(Verdict::Works) => self.choose(Asked::Works, Choice::works),
             Some(Verdict::Fails) if self.go_back() => {}

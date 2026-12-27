@@ -37,18 +37,7 @@ const KEYPAD: Row = (0x54, "/*-+\n1234567890", "/*-+\n1234567890", "");
 
 /// What a key does in a text field.
 pub fn edit(layout: Layout, key: Key) -> Option<Edit> {
-    let word = key.control;
-    Some(match key.usage {
-        keys::BACKSPACE => Edit::Backspace { word },
-        keys::DELETE => Edit::Delete { word },
-        keys::LEFT => Edit::Left { word },
-        keys::RIGHT => Edit::Right { word },
-        keys::UP => Edit::Up,
-        keys::DOWN => Edit::Down,
-        keys::HOME => Edit::Home,
-        keys::END => Edit::End,
-        _ => Edit::Insert(letter(layout, key)?),
-    })
+    Edit::of(key, letter(layout, key))
 }
 
 pub fn letter(layout: Layout, key: Key) -> Option<char> {

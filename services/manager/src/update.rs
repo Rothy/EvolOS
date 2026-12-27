@@ -8,17 +8,26 @@ use evolos_release::{Growing, List, Place, Shape, head};
 
 /// Files of cells that keep nothing that anybody would miss. The chat is asked
 /// first. See `docs/adr/0049-updates.md`.
-const REPLACED: [&str; 9] = [
+const REPLACED: [&str; 12] = [
     "CHAT.ELF",
     "CLOCK.ELF",
     "E1000E.ELF",
     "FETCHER.ELF",
+    "INSTALL.ELF",
     "LIBRARY.ELF",
+    "MADE.ELF",
     "NETWORK.ELF",
+    "PAGE.ELF",
     "PICKER.ELF",
     "UPDATES.ELF",
     "VIRTNET.ELF",
 ];
+
+/// Whether the chat has to be unused: a page or a view is open in it, or a page
+/// loads its files through the cell `web`.
+pub fn needs_a_quiet_chat(file: &str) -> bool {
+    ["CHAT.ELF", "FETCHER.ELF", "MADE.ELF", "PAGE.ELF"].contains(&file)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -172,8 +181,8 @@ impl Update {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manifest::{CELLS, INTERPRETER};
-    use evolos_protocol::Service;
+    use crate::manifest::{CELLS, INTERPRETER, program_of_view};
+    use evolos_protocol::{Service, ViewKind};
     use evolos_release::{File, KERNEL, MANAGER, read_head, sum};
 
     const LARGE: usize = PIECE + 5000;
@@ -301,9 +310,10 @@ mod tests {
 
     #[test]
     fn only_cells_without_anything_to_lose_are_replaced() {
+        let views = [ViewKind::Page, ViewKind::Made].map(|kind| program_of_view(kind).0);
         for file in REPLACED {
-            let cell = CELLS.iter().find(|cell| cell.file == file);
-            assert!(cell.is_some(), "{file}");
+            let is_cell = CELLS.iter().any(|cell| cell.file == file);
+            assert!(is_cell || views.contains(&file), "{file}");
         }
         let waiting = [
             "DISPLAY.ELF",
@@ -328,5 +338,15 @@ mod tests {
             let cell = CELLS.iter().find(|cell| cell.name == card.cells[0]);
             assert!(REPLACED.contains(&cell.unwrap().file));
         }
+    }
+
+    #[test]
+    fn an_open_view_keeps_the_programs_it_needs() {
+        let views = [ViewKind::Page, ViewKind::Made].map(|kind| program_of_view(kind).0);
+        let web = CELLS.iter().find(|cell| cell.name == "web").unwrap();
+        for file in [views[0], views[1], web.file, "CHAT.ELF"] {
+            assert!(needs_a_quiet_chat(file), "{file}");
+        }
+        assert!(!needs_a_quiet_chat("CLOCK.ELF"));
     }
 }

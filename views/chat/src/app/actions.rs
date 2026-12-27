@@ -3,6 +3,7 @@
 use super::{Action, App, Effect, Question, STARTERS, View};
 use crate::{
     share::Page,
+    web,
     wish::{self, sentence},
 };
 use alloc::{
@@ -33,6 +34,7 @@ impl App {
                 if self.question.take() == Some(Question::SignIn) {
                     self.stop_sharing();
                 }
+                self.web.asked = None;
                 self.sharing.forget_driver();
                 self.focus = None;
             }
@@ -123,6 +125,11 @@ impl App {
             Action::ShowPart(offer, part) => self.show_page(Page::Part(offer, part)),
             Action::BackToOffers => _ = self.leave_page(),
             Action::Share => self.share(),
+            Action::Agree => self.agree(),
+            Action::OpenAgain => self.open_again(),
+            Action::FollowMove => self.follow_move(),
+            Action::PreviousPage => self.previous_page(),
+            Action::AskForFiles => self.ask_for_files(),
         }
     }
 
@@ -195,6 +202,9 @@ impl App {
                 self.editor.clear();
                 self.ask_view(text.trim().to_string(), None, false);
             }
+        } else if self.asks_for_unit(&text) {
+            self.editor.clear();
+            self.show_unit();
         } else if self.asks_for_devices(&text) {
             self.editor.clear();
             self.show_devices("");
@@ -219,6 +229,8 @@ impl App {
         } else if let Some(view) = self.kept.named(&text) {
             self.editor.clear();
             self.open_kept(view);
+        } else if let Some(address) = web::typed(&text) {
+            self.open_address(address);
         } else if wish::asks_for_time(&text) {
             self.editor.clear();
             let time = self.setup.clock.sentence();
@@ -311,6 +323,7 @@ fn command(text: &str) -> Option<Action> {
         "models" | "show models" => Some(Action::Open(Section::Model)),
         "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
         "updates" | "show updates" | "check for updates" => Some(Action::Open(Section::Updates)),
+        "install evolos" | "disks" | "show disks" => Some(Action::Open(Section::Place)),
         "check network" | "check internet" => Some(Action::CheckNetwork),
         other => wanted_layout(other).map(|layout| Action::Run(Call::SetKeyboard(layout))),
     }

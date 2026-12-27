@@ -21,9 +21,12 @@ smoltcp = { version = "0.14.0", default-features = false, features = [
     # A search meets every device of a home network.
     "iface-neighbor-cache-count-256",
     "medium-ethernet",
+    # Tells switches which questions of neighbors to pass on.
+    "multicast",
     "proto-dhcpv4",
     "proto-dns",
     "proto-ipv4",
+    "proto-ipv6",
     "socket-dhcpv4",
     "socket-dns",
     "socket-tcp",

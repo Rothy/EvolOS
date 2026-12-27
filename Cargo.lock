@@ -1665,6 +1665,7 @@ dependencies = [
 name = "evolos-elements"
 version = "0.2.0"
 dependencies = [
+ "evolos-protocol",
  "fontdue",
  "libm",
  "ttf-parser",
@@ -1686,7 +1687,7 @@ dependencies = [
 
 [[package]]
 name = "evolos-espressif"
-version = "0.5.0"
+version = "0.6.3"
 dependencies = [
  "embassy-executor",
  "embassy-futures",
@@ -1700,6 +1701,7 @@ dependencies = [
  "evolos-device",
  "evolos-embedded",
  "evolos-secure",
+ "serde",
 ]
 
 [[package]]
@@ -1732,6 +1734,16 @@ name = "evolos-handbook"
 version = "0.2.0"
 dependencies = [
  "evolos-search",
+]
+
+[[package]]
+name = "evolos-install"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "evolos-saved",
+ "evolos-storage",
 ]
 
 [[package]]
@@ -1781,6 +1793,7 @@ dependencies = [
 name = "evolos-made"
 version = "0.2.0"
 dependencies = [
+ "evolos-cell",
  "evolos-elements",
  "evolos-protocol",
  "evolos-script",

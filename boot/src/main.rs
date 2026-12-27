@@ -1,6 +1,6 @@
 //! Boot loader and kernel in one file. While the firmware is still there, it
-//! loads everything from the stick. Then it takes over the PC and starts the
-//! first cell.
+//! loads everything from the disk it is on. Then it takes over the PC and starts
+//! the first cell.
 #![no_std]
 #![no_main]
 
@@ -247,7 +247,7 @@ fn module(name: &str, content: &[u8]) -> Module {
 /// Returns what could be loaded, for the rest its name with the reason, and
 /// the lines about the model. `None` if the version is broken.
 fn load_modules(version: &Version) -> Option<(Vec<Module>, Vec<String>, String)> {
-    let mut folder = open_folder(FileMode::Read).expect("folder EVOLOS not found on the stick");
+    let mut folder = open_folder(FileMode::Read).expect("folder EVOLOS not found");
     let mut files: Vec<Box<FileInfo>> = Vec::new();
     while let Ok(Some(file)) = folder.read_entry_boxed() {
         if file.is_regular_file() && file.file_size() > 0 {
@@ -756,7 +756,7 @@ fn start_first_cell(kernel: &mut Kernel<X86>, modules: Vec<Module>, info: Module
     let program = modules
         .iter()
         .find(|module| module.name == FIRST_CELL)
-        .unwrap_or_else(|| panic!("{FIRST_CELL} is missing on the stick"));
+        .unwrap_or_else(|| panic!("{FIRST_CELL} is missing"));
     let program = memory(program);
     const { assert!(first::MODULES == first::BOOT_INFO + 1) }
     let module = |module: &Module| match module.passing() {

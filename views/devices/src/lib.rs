@@ -16,6 +16,9 @@ mod setup;
 mod state;
 #[cfg(test)]
 mod tests;
+mod unit;
+#[cfg(test)]
+mod unit_tests;
 mod unused;
 mod view;
 mod words;

@@ -24,6 +24,7 @@ use crate::{
     Action, Consents, Effect, Field, Section,
     clock::Clock,
     disks,
+    install::Installation,
     keys::Keys,
     library::Library,
     models::Models,
@@ -46,6 +47,8 @@ pub(crate) enum Question {
     Load(String),
     /// Whether a chat may go to the computer or the provider of this model.
     UseModel(usize),
+    /// Whether to erase this disk and install EvolOS there.
+    Install(DiskInfo),
 }
 
 pub struct Setup {
@@ -66,13 +69,14 @@ pub struct Setup {
     pub(crate) keys: Keys,
     pub(crate) library: Library,
     pub(crate) disks: Vec<DiskInfo>,
+    pub(crate) installation: Installation,
     pub clock: Clock,
     pub(crate) settings: Settings,
     pub consents: Consents,
     pub(crate) updates: Updates,
     /// The user was done with Setup, now or before an earlier start.
     pub is_finished: bool,
-    /// The stick does not take what was chosen.
+    /// What was chosen is not saved.
     pub cannot_save: bool,
 
     pub(crate) section: Section,
@@ -136,6 +140,7 @@ impl Default for Setup {
             keys: Keys::default(),
             library: Library::default(),
             disks: Vec::new(),
+            installation: Installation::default(),
             clock: Clock::default(),
             settings: Settings::default(),
             consents: Consents::default(),
@@ -316,6 +321,7 @@ impl Setup {
     pub fn settings_connected(&mut self) {
         self.is_hardware_saved = false;
         self.disks.clear();
+        self.check_install_question();
         self.effects.extend(self.settings.connected());
     }
 
@@ -330,9 +336,13 @@ impl Setup {
                 self.is_hardware_saved = is_saved;
                 return;
             }
-            SettingsEvent::Disk(disk) => return disks::found(&mut self.disks, disk),
+            SettingsEvent::Disk(disk) => {
+                disks::found(&mut self.disks, disk);
+                return self.check_install_question();
+            }
             SettingsEvent::DiskGone { number } => {
-                return self.disks.retain(|disk| disk.number != number);
+                self.disks.retain(|disk| disk.number != number);
+                return self.check_install_question();
             }
             SettingsEvent::AllSent => return,
         };

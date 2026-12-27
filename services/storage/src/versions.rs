@@ -156,7 +156,7 @@ fn read(disk: &mut impl Disk, file: &Place) -> Option<Vec<u8>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         PAUSE, TRIES,
@@ -168,16 +168,19 @@ mod tests {
 
     /// With an empty place A and no file for the other one.
     fn stick() -> Stick {
-        let mut stick = new_stick();
+        with_places(new_stick())
+    }
+
+    pub fn with_places(mut stick: Stick) -> Stick {
         let files: [(&[u8; 11], u32, usize); 2] = [
-            (b"A       EVO", 21_000, PLACE_BYTES),
+            (b"A       EVO", 30_000, PLACE_BYTES),
             (b"CHOICE  DAT", 150, CHOICE.bytes()),
         ];
         add_folder(&mut stick, b"SYSTEM     ", 140, &files);
         stick
     }
 
-    fn part(start: usize, data: &[u8]) -> Job {
+    pub fn part(start: usize, data: &[u8]) -> Job {
         Job::Part {
             place: 0,
             start,

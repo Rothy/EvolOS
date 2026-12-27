@@ -7,12 +7,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from build import CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MODEL, ROOT, find_cargo, host_target  # noqa: E402
+import blitz  # noqa: E402
+from build import CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MADE, MODEL, ROOT, find_cargo, host_target  # noqa: E402
 from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
 HOST = ("actions", "cell", "handbook", "protocol", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "workshop-view", "secure", "embedded", "parts", "recognize", "cable", "fake-device", INTERPRETER, *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
-SCRIPTS = ("shared_test.py", "release_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py", "qemu/update_test.py")
+SCRIPTS = ("blitz_test.py", "shared_test.py", "release_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py", "qemu/update_test.py")
 
 
 def packages(names: tuple[str, ...]) -> list[str]:
@@ -39,7 +40,7 @@ def main() -> None:
     # Together, they would share the features of their libraries.
     for program in ("start", "boot"):
         clippy(KERNEL_TARGET, "--release", *packages((program,)))
-    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, "probe")))
+    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, MADE, "probe")))
     for chip in CHIPS:
         if has_compiler(chip):
             firmware(chip, "clippy", "--no-deps", "--", "-D", "warnings")
@@ -53,6 +54,7 @@ def main() -> None:
     if with_model:
         # Each of these tests loads the whole model.
         cargo("test", "--locked", "--release", "--target", host, "--lib", *packages(("model",)), "--", "--ignored", "--test-threads=1")
+    blitz.check()
     for script in SCRIPTS:
         subprocess.run([sys.executable, str(ROOT / "tests" / script)], check=True)
 

@@ -6,7 +6,10 @@ use evolos_protocol::{DiskContent, DiskInfo};
 use crate::size;
 
 /// Leaves room for EvolOS and several language models of up to 4 GB each.
-const LEAST: u64 = 32_000_000_000;
+pub const LEAST: u64 = 32_000_000_000;
+
+/// Bytes of the blocks that EvolOS can write.
+const BLOCK: u32 = 512;
 
 /// More than any PC has, and a limit for a storage that makes them up.
 const MOST: usize = 32;
@@ -15,35 +18,37 @@ const MOST: usize = 32;
 pub enum Verdict {
     /// EvolOS started from it.
     Start,
-    /// It is known to be empty and it is large enough.
-    Suitable,
+    /// It is not inside the PC, or its driver cannot write.
+    Outside,
+    /// Its blocks have another size.
+    Blocks,
     TooSmall,
-    /// Installing would erase what is there.
-    HasData,
-    Unknown,
+    /// EvolOS can be installed there, and that erases it.
+    Ready,
 }
 
 pub fn verdict(disk: &DiskInfo) -> Verdict {
-    match disk.content {
+    match disk.inside {
         _ if disk.is_start => Verdict::Start,
-        DiskContent::Unknown => Verdict::Unknown,
-        DiskContent::Windows | DiskContent::Linux | DiskContent::Data => Verdict::HasData,
-        DiskContent::Empty if disk.bytes < LEAST => Verdict::TooSmall,
-        DiskContent::Empty => Verdict::Suitable,
+        None => Verdict::Outside,
+        Some(inside) if inside.block != BLOCK => Verdict::Blocks,
+        Some(_) if disk.bytes < LEAST => Verdict::TooSmall,
+        Some(_) => Verdict::Ready,
     }
 }
 
 /// Why, in one sentence.
 pub fn reason(disk: &DiskInfo) -> String {
-    let holds = |what: &str| format!("Holds {what}. Installing would erase it.");
     match (verdict(disk), disk.content) {
         (Verdict::Start, _) => "EvolOS started from here.".into(),
-        (Verdict::Suitable, _) => "Empty and large enough.".into(),
-        (Verdict::TooSmall, _) => format!("Empty, but smaller than {}.", size(LEAST)),
-        (Verdict::HasData, DiskContent::Windows) => holds("Windows"),
-        (Verdict::HasData, DiskContent::Linux) => holds("Linux"),
-        (Verdict::HasData, _) => holds("data"),
-        (Verdict::Unknown, _) => "EvolOS cannot read it, so it may hold something.".into(),
+        (Verdict::Outside, _) => "This is not an NVMe disk inside the PC.".into(),
+        (Verdict::Blocks, _) => "EvolOS cannot write to a disk of this kind yet.".into(),
+        (Verdict::TooSmall, _) => format!("It is smaller than {}.", size(LEAST)),
+        (Verdict::Ready, DiskContent::Windows) => "Windows is on it.".into(),
+        (Verdict::Ready, DiskContent::Linux) => "Linux is on it.".into(),
+        (Verdict::Ready, DiskContent::Data) => "There are files on it.".into(),
+        (Verdict::Ready, DiskContent::Empty) => "It is empty.".into(),
+        (Verdict::Ready, DiskContent::Unknown) => "EvolOS cannot read what is on it.".into(),
     }
 }
 
@@ -59,6 +64,7 @@ pub fn found(disks: &mut Vec<DiskInfo>, disk: DiskInfo) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use evolos_protocol::InnerDisk;
 
     pub fn disk(number: u32, bytes: u64, content: DiskContent) -> DiskInfo {
         DiskInfo {
@@ -68,32 +74,33 @@ pub(crate) mod tests {
             content,
             about: "2 partitions".into(),
             is_start: false,
+            inside: Some(InnerDisk { number, block: 512 }),
         }
     }
 
     #[test]
-    fn only_an_empty_disk_is_suitable() {
-        const LARGE: u64 = 500_000_000_000;
+    fn only_a_large_disk_inside_the_pc_is_ready() {
         use DiskContent::*;
-        for (content, expected) in [
-            (Unknown, Verdict::Unknown),
-            (Windows, Verdict::HasData),
-            (Linux, Verdict::HasData),
-            (Data, Verdict::HasData),
-            (Empty, Verdict::Suitable),
-        ] {
-            let mut disk = disk(1, LARGE, content);
-            assert_eq!(verdict(&disk), expected);
-            assert!(!reason(&disk).is_empty());
-            disk.bytes = u64::MAX;
-            assert_eq!(verdict(&disk), expected);
-            disk.bytes = LEAST - 1;
-            assert_ne!(verdict(&disk), Verdict::Suitable);
-            (disk.bytes, disk.is_start) = (LARGE, true);
-            assert_eq!(verdict(&disk), Verdict::Start);
+        for content in [Unknown, Windows, Linux, Data, Empty] {
+            for (bytes, expected) in [
+                (0, Verdict::TooSmall),
+                (LEAST - 1, Verdict::TooSmall),
+                (LEAST, Verdict::Ready),
+                (u64::MAX, Verdict::Ready),
+            ] {
+                let mut disk = disk(1, bytes, content);
+                assert_eq!(verdict(&disk), expected);
+                assert!(!reason(&disk).is_empty());
+                for block in [0, 520, 4096, u32::MAX] {
+                    disk.inside = Some(InnerDisk { number: 1, block });
+                    assert_eq!(verdict(&disk), Verdict::Blocks);
+                }
+                disk.inside = None;
+                assert_eq!(verdict(&disk), Verdict::Outside);
+                disk.is_start = true;
+                assert_eq!(verdict(&disk), Verdict::Start);
+            }
         }
-        assert_eq!(verdict(&disk(1, LEAST, Empty)), Verdict::Suitable);
-        assert_eq!(verdict(&disk(1, 0, Empty)), Verdict::TooSmall);
     }
 
     #[test]

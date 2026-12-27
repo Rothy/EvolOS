@@ -160,6 +160,12 @@ pub enum DevicesRequest {
     },
     /// Ends the pairing that runs, wherever it is.
     StopPairing,
+    /// Makes a unit with this name out of this EvolOS and all its devices, see
+    /// docs/adr/0051-units.md. Does nothing if there is one.
+    StartUnit(String),
+    RenameUnit(String),
+    /// The devices stay with this EvolOS.
+    EndUnit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -282,6 +288,25 @@ pub enum DevicesEvent {
         id: u32,
         problem: PairingProblem,
     },
+    /// The unit to which this EvolOS belongs. Sent right after the first
+    /// [`DevicesEvent::Folders`] and after every wish about it.
+    Unit(Option<UnitInfo>),
+}
+
+/// Several EvolOS that manage the same devices.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnitInfo {
+    pub name: String,
+}
+
+/// Bytes in the name of a unit.
+pub const MAX_UNIT_NAME: usize = 40;
+
+/// The name of a unit as it is kept, `None` if it cannot be one.
+pub fn unit_name(text: &str) -> Option<String> {
+    let name = text.trim();
+    let is_fine = !name.is_empty() && name.len() <= MAX_UNIT_NAME;
+    (is_fine && !name.contains(char::is_control)).then(|| name.into())
 }
 
 /// What a device says about itself.

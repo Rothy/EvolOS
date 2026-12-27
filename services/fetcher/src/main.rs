@@ -14,7 +14,10 @@ use evolos_protocol::{
     CloudPlace, ConnectionEvent, FromManager, InternetRequest, Link, MANAGER, PostPlace, ROUND,
     Service, TimeEvent, TimeRequest, TimeSource, ToManager, VERSION,
 };
-use rustls::RootCertStore;
+use rustls::{
+    RootCertStore,
+    pki_types::{CertificateDer, pem::PemObject},
+};
 use serde::{Serialize, de::DeserializeOwned};
 
 evolos_cell::main!(main, heap: 8 << 20);
@@ -153,6 +156,21 @@ fn main() {
     }
 }
 
+/// Builds for tests also trust `tests/certificates/root.pem`, to load something
+/// from a pretended GitHub. `tools/release.py` refuses to publish those.
+fn roots() -> RootCertStore {
+    let mut roots = RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    if let Some(test) = option_env!("EVOLOS_TEST_ROOT") {
+        log!("this build trusts a server that is only for tests");
+        let test = CertificateDer::from_pem_slice(test.as_bytes());
+        let added = roots.add(test.expect("a certificate for tests"));
+        added.expect("a root for tests");
+    }
+    roots
+}
+
 impl Cell {
     fn serve_manager(&mut self) {
         for _ in 0..ROUND {
@@ -196,11 +214,8 @@ impl Cell {
             self.forget_lost();
         }
         self.series = self.series.wrapping_add(1);
-        let roots = RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
         self.programs.push(Box::new(Program::<J> {
-            worker: Worker::new(roots, self.has_random, self.series),
+            worker: Worker::new(roots(), self.has_random, self.series),
             link: Link::new(channel),
             is_lost: false,
         }));

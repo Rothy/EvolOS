@@ -26,6 +26,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
     chat, picker, storage, fetcher ---- keys
     chat, storage, network, usb ------- devices
     chat, storage, fetcher, driver ---- workshop
+    chat, fetcher, manager ------------ updates
     usb -- driver, only during a try
   ------------------------------------------------
                      kernel         separates the cells, passes messages
@@ -41,6 +42,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`ps2`](../drivers/input/ps2) | Driver for old keyboards and most built-in ones | Keyboard ports |
 | [`driver`](../services/driver) | Runs a [driver that is a program](../drivers/README.md#a-driver-as-a-program), one cell for each. Today that is `ps2`, if its own file is missing on the stick, `trial` for the driver that a person tries in the workshop, and `driver 1` to `driver 4` for those that [they keep](adr/0037-drivers-that-stay.md) | Those of the driver. The last five have none and get one USB device on loan |
 | [`workshop`](../services/workshop) | Leads a person from a USB device without a driver to a program for it: holds the document, the description, the program and the log of each try. A model gets its questions through the chat. See [ADR 0035](adr/0035-workshop-for-drivers.md) | None |
+| [`updates`](../services/updates) | Asks GitHub for a new version of EvolOS and loads the files that changed. It decides nothing: the manager checks the signature and every file. See [ADR 0049](adr/0049-updates.md) | Hand over new versions |
 | [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks, disks and serial ports | USB controllers, device memory |
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It only reads | NVMe controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
@@ -92,7 +94,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 EvolOS is a prototype. Please do not protect real data with it.
 
 - **Drivers for USB, disks and network:** Devices write into memory on their own. EvolOS does not use the IOMMU yet, so such a driver could reach all memory if it was taken over.
-- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models at home go only to private addresses and are not encrypted, those to the cloud always are. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, asks [four time servers](../abilities/time/README.md#time-servers) for the time, and reaches GitHub when the user checks the network. For the first wish for a view, it also fetches the newest [catalog](../views/catalog/README.md) from there, without telling the wish. The library asks GitHub for a newer list and Hugging Face for a model only on request. The workshop for drivers loads source code of FreeBSD from there after the user agreed to the names of the files. If the user shares a view, EvolOS signs in at `github.com` and sends the view to `api.github.com`. If the user chose a model in the cloud, the conversation goes to its provider. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
+- **Network:** Cable only, with IPv4. There are drivers for Intel cards and for virtual machines. Connections to models at home go only to private addresses and are not encrypted, those to the cloud always are. In the internet, EvolOS opens a connection to `example.com` to see whether the way is free, without sending anything, asks [four time servers](../abilities/time/README.md#time-servers) for the time, and reaches GitHub when the user checks the network. For the first wish for a view, it also fetches the newest [catalog](../views/catalog/README.md) from there, without telling the wish. The library asks GitHub for a newer list and Hugging Face for a model only on request. For a new version of EvolOS, it asks GitHub when the user wants it, once a day if they chose automatic updates, and never if they turned updates off. The workshop for drivers loads source code of FreeBSD from there after the user agreed to the names of the files. If the user shares a view, EvolOS signs in at `github.com` and sends the view to `api.github.com`. If the user chose a model in the cloud, the conversation goes to its provider. [ADR 0008](adr/0008-network-explains-itself.md) explains the choices.
 - **Taking rights back** is only possible by ending the cell.
 - **Processor flaws** such as Spectre are not handled, apart from separate page tables for each cell. Addresses are not random.
 - **Memory:** A cell cannot give back a mapping, and it can hold 256 in its life. Page tables do not count against its limit. Memory for devices stays reserved after a crash of a driver.

@@ -16,7 +16,7 @@ mod signature;
 pub use choice::{
     CHOICE, Choice, Place, Trial, base, options, read_choice, read_options, write_choice,
 };
-pub use list::{File, LIST_FILE, List, MAX_FILE_BYTES, MAX_FILES, MAX_LIST, Sum, sum};
+pub use list::{File, Growing, LIST_FILE, List, MAX_FILE_BYTES, MAX_FILES, MAX_LIST, Sum, sum};
 pub use place::{FOLDER, KERNEL, MANAGER, PLACE_BYTES, PLACE_FILES, Shape, head, read_head};
 #[cfg(feature = "signatures")]
 pub use signature::{NAMESPACE, PublicKey, Refusal, open};

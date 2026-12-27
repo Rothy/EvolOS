@@ -11,3 +11,4 @@ pub mod pci;
 pub mod policy;
 pub mod switch;
 pub mod trial;
+pub mod update;

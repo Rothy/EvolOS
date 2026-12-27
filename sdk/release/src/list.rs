@@ -31,6 +31,20 @@ pub fn sum(data: &[u8]) -> Sum {
     Sha256::digest(data).into()
 }
 
+/// The [`sum`] of data that comes in pieces.
+#[derive(Clone, Default)]
+pub struct Growing(Sha256);
+
+impl Growing {
+    pub fn add(&mut self, data: &[u8]) {
+        self.0.update(data);
+    }
+
+    pub fn end(self) -> Sum {
+        self.0.finalize().into()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct List {
     /// Only grows.
@@ -193,6 +207,16 @@ pub mod tests {
         assert!(!clock.fits(b"tock"));
         assert!(!clock.fits(b"ticks"));
         assert!(list.file("CLOCK").is_none());
+    }
+
+    #[test]
+    fn pieces_have_the_sum_of_the_whole() {
+        let mut growing = Growing::default();
+        for piece in [&b"ti"[..], b"", b"ck"] {
+            growing.add(piece);
+        }
+        assert_eq!(growing.end(), sum(b"tick"));
+        assert_eq!(Growing::default().end(), sum(b""));
     }
 
     #[test]

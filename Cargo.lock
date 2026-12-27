@@ -1974,6 +1974,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-updates"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "evolos-release",
+ "serde",
+]
+
+[[package]]
 name = "evolos-usb"
 version = "0.2.0"
 dependencies = [

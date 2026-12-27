@@ -5,14 +5,14 @@ use core::time::Duration;
 use evolos_cell::{
     Handle, Registers,
     api::{Error, PowerAction, Rights},
-    log, now, text,
+    log, now,
 };
 use evolos_manager::{
     boot_info::BootInfo,
     manifest::{CELLS, Grant},
     trial::{Trial, Verdict},
 };
-use evolos_protocol::{FromManager, PIECE, StoreRequest};
+use evolos_protocol::{FromManager, PIECE, StoreRequest, UpdateOrder};
 use evolos_release::{Choice, Place};
 
 use crate::{Manager, own_drivers::is_own_driver};
@@ -22,6 +22,10 @@ use crate::{Manager, own_drivers::is_own_driver};
 enum Asked {
     /// The version on trial works.
     Works,
+    /// A part of a new version.
+    Part,
+    /// The new version starts the next time.
+    Next,
 }
 
 pub struct Versions {
@@ -32,8 +36,7 @@ pub struct Versions {
 }
 
 impl Versions {
-    pub fn new(info: &BootInfo, list: Option<&Handle>) -> Versions {
-        let list = list.and_then(|list| text(list).ok()).unwrap_or_default();
+    pub fn new(info: &BootInfo, list: &str) -> Versions {
         let is_trial = info.version.is_some_and(|version| version.is_trial);
         if is_trial {
             log!("this version is on trial");
@@ -42,10 +45,20 @@ impl Versions {
             log!("version {name} did not work");
         }
         Versions {
-            trial: is_trial.then(|| Trial::new(&list, now())),
+            trial: is_trial.then(|| Trial::new(list, now())),
             asked: None,
             window: None,
         }
+    }
+
+    /// Another request has to wait.
+    pub fn is_busy(&self) -> bool {
+        self.asked.is_some()
+    }
+
+    /// Whether the new version may already be the next one.
+    pub fn is_choosing(&self) -> bool {
+        self.asked == Some(Asked::Next)
     }
 
     pub fn due(&self) -> Option<Duration> {
@@ -78,7 +91,7 @@ impl Manager {
     }
 
     pub fn work_on_versions(&mut self) {
-        if self.versions.asked.is_some() || self.switching_off.is_some() {
+        if self.versions.is_busy() || self.switching_off.is_some() {
             return;
         }
         let Some(trial) = &mut self.versions.trial else {
@@ -110,6 +123,29 @@ impl Manager {
         self.store(asked, request);
     }
 
+    /// The new version starts once, and the running one stays the good one.
+    pub fn choose_new(&mut self, place: Place) {
+        self.choose(Asked::Next, |running| {
+            Choice::works(running).with_trial(place)
+        });
+    }
+
+    /// At most as much as fits into the memory for it.
+    pub fn store_part(&mut self, place: Place, start: usize, data: &[u8]) {
+        let (Some(place), Ok((_, window))) = (place.file(), self.versions.window()) else {
+            return self.part_stored(false);
+        };
+        for (place, byte) in data.iter().enumerate() {
+            window.write(place, *byte);
+        }
+        let request = StoreRequest::Part {
+            place: place as u8,
+            start: start as u32,
+            bytes: data.len() as u32,
+        };
+        self.store(Asked::Part, request);
+    }
+
     fn store(&mut self, asked: Asked, request: StoreRequest) {
         self.versions.asked = Some(asked);
         let mut cells = CELLS.iter();
@@ -128,12 +164,15 @@ impl Manager {
                 if let Some(version) = &mut self.info.version {
                     version.is_trial = false;
                 }
+                self.tell_updates(UpdateOrder::Works);
             }
             Some(Asked::Works) => {
                 if let Some(trial) = &mut self.versions.trial {
                     trial.try_again(now());
                 }
             }
+            Some(Asked::Part) => self.part_stored(is_done),
+            Some(Asked::Next) => self.choice_stored(is_done),
             None => {}
         }
     }

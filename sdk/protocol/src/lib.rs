@@ -24,6 +24,7 @@ mod settings;
 mod sharing;
 mod tags;
 mod time;
+mod updates;
 mod usb;
 mod versions;
 mod views;
@@ -74,6 +75,10 @@ pub use sharing::{
 pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
+};
+pub use updates::{
+    NewVersion, RunningVersion, UpdateAnswer, UpdateMode, UpdateOrder, UpdateProblem,
+    UpdateRequest, UpdateState,
 };
 pub use usb::{
     MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest,
@@ -194,6 +199,9 @@ pub enum Service {
     /// The workshop sends [`SourceRequest`], the storage answers with
     /// [`SourceEvent`].
     Source,
+    /// The program sends [`UpdateRequest`], the cell `updates` answers with
+    /// [`UpdateState`].
+    Updates,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -273,6 +281,8 @@ pub enum FromManager {
     AllUnused,
     /// For the storage.
     Store(StoreRequest),
+    /// For the cell `updates`.
+    Update(UpdateOrder),
 }
 
 /// How to find the files that EvolOS may write.
@@ -353,6 +363,8 @@ pub enum ToManager {
     },
     /// Whether the last [`FromManager::Store`] is done.
     Stored(bool),
+    /// From the cell `updates`.
+    Update(UpdateAnswer),
 }
 
 /// The cells for the drivers that a person keeps.

@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod own_drivers;
+mod updating;
 mod versions;
 
 use alloc::{
@@ -38,6 +39,7 @@ use evolos_protocol::{
 use evolos_release::LIST_FILE;
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
 use own_drivers::is_own_driver;
+use updating::Updating;
 use versions::Versions;
 
 evolos_cell::main!(main, heap: 1 << 20);
@@ -170,6 +172,7 @@ struct Manager {
     /// What to do, at this time at the latest.
     switching_off: Option<(PowerAction, Duration)>,
     versions: Versions,
+    updating: Updating,
 }
 
 fn main() {
@@ -194,8 +197,11 @@ fn main() {
         report.problem(CELLS.len(), &problem, now());
     }
 
+    let list = modules.get(LIST_FILE).and_then(|list| text(list).ok());
+    let list = list.unwrap_or_default();
     let mut manager = Manager {
-        versions: Versions::new(&info, modules.get(LIST_FILE)),
+        versions: Versions::new(&info, &list),
+        updating: Updating::new(&list),
         spawner: Handle::given(first::SPAWNER),
         hardware,
         dma: Handle::given(first::DMA),
@@ -427,6 +433,7 @@ impl Manager {
                 Some(seconds) => self.tell(index, FromManager::Date { seconds }),
                 None => Ok(()),
             },
+            Grant::Updates => self.introduce_updates(index),
             Grant::Hardware | Grant::Control | Grant::Loan => Ok(()),
         }
     }
@@ -556,6 +563,7 @@ impl Manager {
                 | ToManager::RunModel { .. }
                 | ToManager::Stored(_) => grants.contains(&Grant::SavedFiles),
                 ToManager::ModelFailed(_) => grants.contains(&Grant::ModelFile),
+                ToManager::Update(_) => grants.contains(&Grant::Updates),
                 _ => grants.contains(&Grant::Control),
             };
             if !is_allowed {
@@ -572,6 +580,7 @@ impl Manager {
                     about,
                 } => self.report.disk(index, number, &name, &about, now()),
                 ToManager::Stored(is_done) => self.stored(is_done),
+                ToManager::Update(answer) => self.update_answer(answer),
                 ToManager::DiskGone { number } => self.report.disk_gone(index, number, now()),
                 ToManager::NeedsNotice => {
                     self.cells[index].needs_notice = true;

@@ -33,7 +33,8 @@ def make_key() -> Path:
 def for_test() -> dict[str, str]:
     """What the build needs to trust the updates and the server of the tests."""
     public = make_key().with_suffix(".pub").read_text(encoding="utf-8").strip()
-    return {TEST_KEY: public, TEST_ROOT: str(ROOT / "tests" / "certificates" / "root.pem")}
+    root = (ROOT / "tests" / "certificates" / "root.pem").read_text(encoding="utf-8")
+    return {TEST_KEY: public, TEST_ROOT: root}
 
 
 def names_in(folder: Path) -> list[str]:

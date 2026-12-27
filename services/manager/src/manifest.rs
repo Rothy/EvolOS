@@ -26,6 +26,8 @@ pub enum Grant {
     Control,
     /// Driving the USB device that a person chose, once per program.
     Loan,
+    /// Handing over the files of a new version, which the manager checks.
+    Updates,
 }
 
 impl Grant {
@@ -43,6 +45,7 @@ impl Grant {
             Grant::Overview => "see the list of cells",
             Grant::Control => "ask to end cells and to switch off",
             Grant::Loan => "use the one USB device you chose",
+            Grant::Updates => "hand over new versions of EvolOS",
         }
     }
 }
@@ -301,6 +304,14 @@ const SERVICES: &[Manifest] = &[
         essential: false,
     },
     Manifest {
+        name: "updates",
+        file: "UPDATES.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[Grant::Updates],
+        essential: false,
+    },
+    Manifest {
         name: "trial",
         file: INTERPRETER,
         priority: Priority::Driver,
@@ -488,6 +499,14 @@ const BETWEEN_SERVICES: &[Connection] = &[
         cells: ["trial", "workshop"],
         service: Service::Trial,
     },
+    Connection {
+        cells: ["chat", "updates"],
+        service: Service::Updates,
+    },
+    Connection {
+        cells: ["updates", "fetcher"],
+        service: Service::Files,
+    },
 ];
 
 /// Names of the cells a cell can talk to.
@@ -587,7 +606,7 @@ mod tests {
             chat,
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
-                "sharing", "keys", "devices", "workshop"
+                "sharing", "keys", "devices", "workshop", "updates"
             ]
         );
     }
@@ -599,7 +618,7 @@ mod tests {
             (
                 "fetcher",
                 &[
-                    "chat", "network", "clock", "library", "sharing", "keys", "workshop",
+                    "chat", "network", "clock", "library", "sharing", "keys", "workshop", "updates",
                 ],
             ),
             ("clock", &["chat", "fetcher", "network"]),
@@ -610,6 +629,16 @@ mod tests {
             assert!(!cell.essential);
             assert_eq!(neighbours(name).collect::<Vec<_>>(), all);
         }
+    }
+
+    #[test]
+    fn updates_only_hands_files_to_the_manager() {
+        assert_eq!(holders(Grant::Updates), ["updates"]);
+        let updates = CELLS.iter().find(|cell| cell.name == "updates").unwrap();
+        assert_eq!(updates.grants, [Grant::Updates]);
+        assert!(!updates.essential);
+        let around: Vec<_> = neighbours("updates").collect();
+        assert_eq!(around, ["chat", "fetcher"]);
     }
 
     #[test]

@@ -633,6 +633,8 @@ fn menus(all: &mut Pictures) {
     all.enter("Weather");
     all.app.act(Action::ShowViews);
     all.save("menus-view", USUAL);
+    all.app.act(Action::OpenDevices);
+    all.save("menus-devices", USUAL);
     all.app.act(Action::BackToChat);
 }
 

@@ -56,11 +56,7 @@ fn what_is_used_most_comes_first() {
     let often = views.keep(new("Often"), None, Some(TODAY - 29 * DAY));
     views.opened(often, Some(TODAY - DAY));
     views.keep(new("Today"), None, Some(TODAY));
-    let sorted = ["Often", "Today", "Old", "EvolOS Setup"];
-    assert_eq!(names(&views, TODAY), sorted);
-    views.opened(SETUP, Some(TODAY + 1));
-    let sorted = ["Often", "EvolOS Setup", "Today", "Old"];
-    assert_eq!(names(&views, TODAY), sorted);
+    assert_eq!(names(&views, TODAY), ["Often", "Today", "Old"]);
     views.opened(old, None);
     assert_eq!(names(&views, TODAY)[1], "Old", "without a clock it is now");
     assert_eq!(views.get(old).unwrap().opened, [(20_811, 1)]);
@@ -73,7 +69,7 @@ fn a_view_comes_back_after_a_restart() {
     let mut long = new("Long");
     long.text = "x".repeat(3 * MAX_TEXT);
     views.keep(long, None, Some(TODAY));
-    views.opened(SETUP, Some(TODAY + 1));
+    views.keep(new("Short"), None, Some(TODAY + 1));
     let requests = views.take_requests();
     assert!(requests.len() > 4);
     assert_eq!(places(&requests), [0, 1]);
@@ -85,7 +81,7 @@ fn a_view_comes_back_after_a_restart() {
         assert!(!again.event(event));
     }
     again.event(ViewsEvent::AllSent);
-    assert_eq!(names(&again, TODAY), ["EvolOS Setup", "Long"]);
+    assert_eq!(names(&again, TODAY), ["Short", "Long"]);
     assert_eq!(again.take_requests(), []);
     let long = again.called("long").unwrap();
     assert_eq!(again.get(long).unwrap().text.len(), 3 * MAX_TEXT);
@@ -95,7 +91,6 @@ fn a_view_comes_back_after_a_restart() {
 fn what_was_opened_before_the_stick_was_there_is_saved_later() {
     let mut views = Views::default();
     views.keep(new("Early"), None, Some(TODAY));
-    views.opened(SETUP, Some(TODAY));
     assert_eq!(views.take_requests(), []);
     views.connected();
     let setup = "evolos view 1\nname EvolOS Setup\nlast 5\nopened 20810:2\n\n";
@@ -103,8 +98,18 @@ fn what_was_opened_before_the_stick_was_there_is_saved_later() {
     views.event(content(0, b"evolos view 9\nshape round\n\n"));
     assert_eq!(views.take_requests(), [], "a place may still be taken");
     views.event(ViewsEvent::AllSent);
-    assert_eq!(names(&views, TODAY), ["EvolOS Setup", "Early"]);
-    assert_eq!(places(&views.take_requests()), [3, 1]);
+    assert_eq!(names(&views, TODAY), ["Early"]);
+    assert_eq!(places(&views.take_requests()), [1]);
+    for number in 1..MAX_VIEWS - 1 {
+        views.keep(new(&format!("V{number}")), None, Some(TODAY));
+    }
+    let requests = views.take_requests();
+    assert!(
+        places(&requests).contains(&3),
+        "Setup needs no place any more"
+    );
+    assert!(!places(&requests).contains(&0));
+    assert_eq!(names(&views, TODAY).len(), MAX_VIEWS - 1);
 }
 
 #[test]
@@ -130,7 +135,7 @@ fn a_restarted_storage_changes_nothing() {
     let other = "evolos view 1\nname Other\nlast 5\nopened\n\n{}";
     views.event(content(0, other.as_bytes()));
     assert_eq!(views.get(id), None);
-    assert_eq!(names(&views, TODAY), ["Other", "EvolOS Setup"]);
+    assert_eq!(names(&views, TODAY), ["Other"]);
 }
 
 #[test]
@@ -142,7 +147,7 @@ fn a_new_version_takes_the_place_of_the_old_one() {
     better.text = "better".into();
     assert_eq!(views.keep(better, Some(first), Some(TODAY)), first);
     assert_eq!(places(&views.take_requests()), [0]);
-    assert_eq!(names(&views, TODAY), ["solitaire", "EvolOS Setup"]);
+    assert_eq!(names(&views, TODAY), ["solitaire"]);
 
     let mut other = new("Solitaire");
     other.text = "other".into();
@@ -162,13 +167,14 @@ fn a_new_version_takes_the_place_of_the_old_one() {
 #[test]
 fn the_least_used_makes_room() {
     let mut views = connected();
-    for number in 1..MAX_VIEWS {
+    for number in 0..MAX_VIEWS {
         views.keep(new(&format!("V{number}")), None, Some(TODAY));
     }
     let second = views.named("v2").unwrap();
     let first = views.named("v1").unwrap();
     views.opened(first, Some(TODAY));
-    views.opened(SETUP, Some(TODAY - 9 * DAY));
+    let zero = views.named("v0").unwrap();
+    views.opened(zero, Some(TODAY - 9 * DAY));
     let before = views.take_requests();
     assert_eq!(places(&before).len(), MAX_VIEWS);
     views.opened(second, Some(TODAY - 8 * DAY));
@@ -177,7 +183,7 @@ fn the_least_used_makes_room() {
     views.keep(new("One more"), None, Some(TODAY));
     assert_eq!(views.sorted(None).len(), MAX_VIEWS);
     assert_eq!(views.get(third), None);
-    assert!(views.get(SETUP).is_some() && views.get(second).is_some());
+    assert!(views.get(zero).is_some() && views.get(second).is_some());
     let requests = views.take_requests();
     assert_eq!(
         places(&requests).len(),

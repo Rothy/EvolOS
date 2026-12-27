@@ -4,4 +4,4 @@
 >
 > Covers: open_view
 
-Every tool that EvolOS made for you is a view, and EvolOS keeps it on the stick. Select **EvolOS** at the top left or write `show views` to see all of them. To open one, select its icon or write its name, such as `Setup`. The AI knows the names and opens a view too.
+Every tool that EvolOS made for you is a view, and EvolOS keeps it on the stick. Select **EvolOS** at the top left or write `show views` to see all of them below the chat. **Setup** and **Devices** are at the bottom. To open a view, select its icon or write its name, such as `Setup`. The AI can open it too.

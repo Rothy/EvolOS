@@ -20,7 +20,7 @@ FIRMWARE = [
 ]
 # What the kernel only reports, but no test may accept.
 FAULTS = ("PANIC", "does not start")
-# On a busy PC, the firmware sometimes cannot read the stick. EvolOS does not run yet.
+# The firmware could not read the stick. EvolOS does not run yet.
 UNREAD = "BdsDxe: failed to load Boot"
 # It says so only after a minute. Usually, it needs a moment from one to the other.
 LOADS, LOADED = "BdsDxe: loading Boot", "BdsDxe: starting Boot"

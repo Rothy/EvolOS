@@ -14,7 +14,7 @@ use crate::{
 };
 
 const CANNOT_SAVE: &str =
-    "The stick does not take changes. Your driver lasts until you switch this PC off.";
+    "EvolOS cannot save anything now. Your driver lasts until you switch this PC off.";
 
 #[derive(Default)]
 pub(crate) struct Drivers {

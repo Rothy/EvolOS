@@ -12,7 +12,7 @@ use evolos_elements::{
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Key,
-    MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UsbDevice, add_tag, keys, read_tags,
+    MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UnitInfo, UsbDevice, add_tag, keys, read_tags,
     tags_text,
 };
 use evolos_setup::keyboard;
@@ -45,6 +45,8 @@ pub enum Field {
     Password,
     Pin,
     Clock,
+    /// The name of the unit.
+    Unit,
 }
 
 /// Which devices the list shows.
@@ -91,6 +93,9 @@ pub enum Action {
     Details(usize),
     /// Opens the dialog for one more function.
     AddFunction,
+    /// Opens the unit, or the dialog that starts one.
+    AskUnit,
+    EndUnit,
     AskName,
     AskNetwork,
     /// Finds out what is at this USB port. Can restart it.
@@ -144,6 +149,7 @@ pub(crate) enum Question {
     Remove,
     Name,
     Network,
+    Unit,
     /// One of the device, or a new one.
     Function(Option<usize>),
     /// The device at this port.
@@ -180,6 +186,7 @@ pub struct Known<'a> {
 
 pub struct Devices {
     pub(crate) all: Vec<Device>,
+    pub(crate) unit: Option<UnitInfo>,
     pub(crate) plugged: Vec<Plugged>,
     /// At USB as well, but without a driver.
     pub(crate) unused: Vec<UsbDevice>,
@@ -239,6 +246,7 @@ impl Default for Devices {
     fn default() -> Self {
         Devices {
             all: Vec::new(),
+            unit: None,
             plugged: Vec::new(),
             unused: Vec::new(),
             arriving: Vec::new(),
@@ -293,6 +301,7 @@ impl Devices {
     /// The service is gone. A new one sends its list again.
     pub fn lost(&mut self) {
         self.all.clear();
+        self.unit = None;
         self.plugged.clear();
         self.paired.clear();
         self.waiting.clear();
@@ -335,6 +344,7 @@ impl Devices {
                 self.watched = None;
                 self.show_folders(&groups);
             }
+            DevicesEvent::Unit(unit) => self.show_unit(unit),
             DevicesEvent::Device(info) => self.show(info),
             DevicesEvent::Function {
                 device,
@@ -666,6 +676,8 @@ impl Devices {
                 return;
             }
             Action::AskPair(port) => return self.ask_pair(port),
+            Action::AskUnit => return self.ask_unit(),
+            Action::EndUnit => return self.end_unit(),
             Action::AskName => return self.ask_name(),
             Action::AskNetwork => return self.ask_network(),
             Action::Details(place) => return self.ask_function(Some(place)),
@@ -693,6 +705,8 @@ impl Devices {
             | Action::AskTags
             | Action::Tag(_)
             | Action::AskMore
+            | Action::AskUnit
+            | Action::EndUnit
             | Action::AskName
             | Action::AskNetwork
             | Action::Look(_)
@@ -925,6 +939,7 @@ impl Devices {
             Field::Password => &mut self.draft.password,
             Field::Pin => &mut self.draft.pin,
             Field::Clock => &mut self.draft.clock,
+            Field::Unit => &mut self.draft.unit,
             Field::Tags => &mut self.tags,
         }
     }

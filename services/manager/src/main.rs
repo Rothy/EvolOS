@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+mod inner_disks;
 mod own_drivers;
 mod views;
 
@@ -36,7 +37,6 @@ use evolos_protocol::{
     VERSION, parts,
 };
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
-use own_drivers::is_own_driver;
 use views::is_view;
 
 evolos_cell::main!(main, heap: 1 << 20);
@@ -166,6 +166,8 @@ struct Manager {
     cells: Vec<Cell>,
     /// The devices of the drivers that a model wrote, by the number of the cell.
     loans: BTreeMap<usize, own_drivers::Loan>,
+    /// Name and size of the disk inside the PC that EvolOS started from.
+    start_disk: Option<(String, u64)>,
     /// What to do, at this time at the latest.
     switching_off: Option<(PowerAction, Duration)>,
 }
@@ -204,6 +206,7 @@ fn main() {
         network_cards: found.network_cards,
         report,
         loans: BTreeMap::new(),
+        start_disk: None,
         switching_off: None,
         cells: CELLS
             .iter()
@@ -394,7 +397,7 @@ impl Manager {
                     let reason = missing
                         .find(|(name, _)| INCLUDED_MODELS.contains(&name.as_str()))
                         .map_or(
-                            format!("{} is not on the stick", INCLUDED_MODELS[0]),
+                            format!("{} is missing", INCLUDED_MODELS[0]),
                             |(name, reason)| format!("{name} {reason}"),
                         );
                     self.tell(index, FromManager::NoModelFile(reason))
@@ -403,7 +406,7 @@ impl Manager {
             Grant::NetworkCards => {
                 self.tell(index, FromManager::NetworkCards(self.network_cards.clone()))
             }
-            Grant::SavedFiles => {
+            Grant::SavedFiles | Grant::Install => {
                 self.tell(index, FromManager::SavedFiles(self.info.saved_files))?;
                 let running = self.info.running_model.clone();
                 self.tell(index, FromManager::RunningModel(running))
@@ -543,6 +546,7 @@ impl Manager {
                 }
                 ToManager::Disk { .. }
                 | ToManager::DiskGone { .. }
+                | ToManager::OpenStart(_)
                 | ToManager::RunModel { .. } => grants.contains(&Grant::SavedFiles),
                 ToManager::ModelFailed(_) => grants.contains(&Grant::ModelFile),
                 _ => grants.contains(&Grant::Control),
@@ -584,6 +588,8 @@ impl Manager {
                 }
                 ToManager::OpenView { place, kind } => self.open_view(place, kind, memory),
                 ToManager::CloseView { place } => self.close_view(place),
+                ToManager::Install(chosen) => self.install(chosen),
+                ToManager::OpenStart(chosen) => self.open_start(chosen),
                 ToManager::RunModel { id } => {
                     if let Some(next) = switch::wanted(&self.info.running_model, id) {
                         self.run_model(next);
@@ -605,7 +611,9 @@ impl Manager {
         if let Some(handle) = &cell.handle {
             cell.ended_by_request = true;
             let _ = handle.kill();
-        } else if cell.state != CellState::Restarting && !is_own_driver(target) && !is_view(target)
+        } else if cell.state != CellState::Restarting
+            && !CELLS[target].is_for_a_person()
+            && !is_view(target)
         {
             let asked = cell.requests.ended(now()).again;
             cell.due = Some(cell.due.map_or(asked, |due| due.min(asked)));
@@ -681,7 +689,7 @@ impl Manager {
             return self.view_ended(index, ending);
         }
         let cell = &mut self.cells[index];
-        if is_own_driver(index) {
+        if CELLS[index].is_for_a_person() {
             let is_fine = cell.ended_by_request || ending == ExitReason::Exited(0);
             let state = if is_fine || index == TRIAL {
                 CellState::NotNeeded

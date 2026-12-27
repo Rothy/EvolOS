@@ -669,7 +669,7 @@ fn a_removed_device_leaves_nothing_open() {
     view.event(DevicesEvent::Removed(KEY));
     assert_eq!(view.selected, None, "back in the list");
     view.event(DevicesEvent::Removed(OTHER));
-    assert_eq!(actions(&mut view, SIZE), [Action::Close]);
+    assert_eq!(actions(&mut view, SIZE), [Action::AskUnit, Action::Close]);
     for action in [Action::Switch(0, true), Action::Agree, Action::Save] {
         view.act(action);
     }

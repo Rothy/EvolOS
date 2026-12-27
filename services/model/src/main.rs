@@ -156,7 +156,7 @@ fn fetch(server: &mut Server) -> Result<&'static [u8], Refusal> {
         let Some((event, handle)) = server.answer() else {
             let limit = end.saturating_sub(now());
             if limit.is_zero() {
-                return Err(unreadable("the stick does not hand out the model"));
+                return Err(unreadable("nobody hands out the model"));
             }
             server.wait_for_file(limit);
             continue;
@@ -195,7 +195,7 @@ fn fetch(server: &mut Server) -> Result<&'static [u8], Refusal> {
             ModelFileEvent::Failed(problem) => {
                 return Err(Refusal {
                     problem: Some(problem),
-                    reason: "the model cannot be read from the stick".into(),
+                    reason: "the model cannot be read".into(),
                 });
             }
         }

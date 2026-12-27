@@ -203,6 +203,9 @@ impl App {
                 self.editor.clear();
                 self.ask_view(text.trim().to_string(), None, false);
             }
+        } else if self.asks_for_unit(&text) {
+            self.editor.clear();
+            self.show_unit();
         } else if self.asks_for_devices(&text) {
             self.editor.clear();
             self.show_devices("");
@@ -320,6 +323,7 @@ fn command(text: &str) -> Option<Action> {
         "network" | "show network" => Some(Action::Open(Section::Network)),
         "models" | "show models" => Some(Action::Open(Section::Model)),
         "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
+        "install evolos" | "disks" | "show disks" => Some(Action::Open(Section::Place)),
         "check network" | "check internet" => Some(Action::CheckNetwork),
         other => wanted_layout(other).map(|layout| Action::Run(Call::SetKeyboard(layout))),
     }

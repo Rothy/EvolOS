@@ -15,16 +15,17 @@ DISK_ID = bytes(range(16))
 SECRET = "Family"
 
 
-def gpt_image(block: int, partitions: list[tuple[str, int, int]]) -> bytes:
-    """Takes the type, start and size of each partition in bytes."""
+def gpt(block: int, size: int, partitions: list[tuple[str, int, int]]) -> tuple[bytes, bytes]:
+    """Takes the type, start and size of each partition in bytes. Returns the
+    start and the end of a disk of this size."""
     table = b"".join(
         uuid.UUID(kind).bytes_le
         + DISK_ID
-        + struct.pack("<QQQ", start // block, (start + size) // block - 1, 0)
+        + struct.pack("<QQQ", start // block, (start + length) // block - 1, 0)
         + SECRET.encode("utf-16-le").ljust(72, b"\0")
-        for kind, start, size in partitions
+        for kind, start, length in partitions
     ).ljust(ENTRIES * 128, b"\0")
-    last = BYTES // block - 1
+    last = size // block - 1
     backup_table = last - len(table) // block
 
     def header(here: int, other: int, table_at: int) -> bytes:
@@ -44,6 +45,11 @@ def gpt_image(block: int, partitions: list[tuple[str, int, int]]) -> bytes:
     start = bytes(protective) + header(1, last, 2) + table
     # Without the backup the firmware writes one itself.
     end = table + header(last, 1, backup_table)
+    return start, end
+
+
+def gpt_image(block: int, partitions: list[tuple[str, int, int]]) -> bytes:
+    start, end = gpt(block, BYTES, partitions)
     return start.ljust(BYTES - len(end), b"\0") + end
 
 

@@ -11,7 +11,7 @@ mod radio;
 use core::cell::RefCell;
 
 use embassy_executor::Spawner;
-use embassy_futures::join::{join, join5};
+use embassy_futures::join::{join, join3, join5};
 use embassy_net::{ConfigV6, DhcpConfig, StackResources};
 use embassy_time::{Duration, Timer, with_timeout};
 use esp_hal::{
@@ -70,7 +70,7 @@ async fn main(_spawner: Spawner) -> ! {
         .expect("nothing else uses the radio");
     let random = Rng::new();
     let seed = u64::from(random.random()) << 32 | u64::from(random.random());
-    let mut resources = StackResources::<4>::new();
+    let mut resources = StackResources::<5>::new();
     let mut config = embassy_net::Config::dhcpv4(DhcpConfig::default());
     config.ipv6 = ConfigV6::Static(radio::own_address());
     let (stack, mut runner) = embassy_net::new(Interface::station(), config, &mut resources, seed);
@@ -79,9 +79,10 @@ async fn main(_spawner: Spawner) -> ! {
         answer(usb, &node),
         radio::run(radio, stack, &node),
         runner.run(),
-        join(
+        join3(
             connection::serve(stack, &node),
             connection::serve(stack, &node),
+            connection::call(stack, &node),
         ),
         join(live(watchdog, &node), rules(&node)),
     )

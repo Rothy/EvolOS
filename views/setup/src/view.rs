@@ -21,7 +21,7 @@ use crate::{Action, Section, Setup, hardware, map::draw_map, network};
 
 pub(crate) const TITLE_TEXT: &str = "EvolOS Setup";
 const CANNOT_SAVE: &str =
-    "The stick does not take changes. What you choose here lasts until you switch this PC off.";
+    "EvolOS cannot save anything now. What you choose here lasts until you switch this PC off.";
 
 /// From this width on, the open section stands beside the others.
 const WIDE: i32 = 900;
@@ -345,7 +345,7 @@ impl Setup {
                 Some(count) => format!("{count} without a driver"),
             },
             Section::Sharing => self.consents.summary().into(),
-            Section::Place => "The stick".into(),
+            Section::Place => self.place().into(),
             Section::Power => String::new(),
         }
     }

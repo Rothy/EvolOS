@@ -298,3 +298,13 @@ fn the_list_opens_by_an_order_and_leads_back() {
     app.change_device(Change::Close);
     assert_eq!(app.view, View::Chat);
 }
+
+#[test]
+fn a_sentence_starts_a_unit() {
+    for text in ["Start a unit", "start a new unit.", "show my unit"] {
+        let mut app = started();
+        enter(&mut app, text);
+        assert_eq!(app.view, View::Devices, "{text}");
+    }
+    assert!(!started().asks_for_unit("start a unit test"));
+}

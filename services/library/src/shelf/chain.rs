@@ -223,12 +223,14 @@ impl Pc {
         storage.files(Some(SavedFiles {
             id: ID,
             start: START,
+            partition: None,
         }));
         storage.disk(BlockEvent::Disk {
             disk: 1,
             blocks: BLOCKS,
             name: "stick".into(),
             read_only: false,
+            inside: None,
         });
         let connected = [
             Input::ChatConnected,

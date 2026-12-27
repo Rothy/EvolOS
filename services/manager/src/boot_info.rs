@@ -80,14 +80,18 @@ fn screen(value: &str) -> Option<(u64, Screen)> {
 }
 
 fn saved_files(value: &str) -> Option<SavedFiles> {
-    let (id, start) = value.split_once(' ')?;
-    let id = u128::from_str_radix(id, 16)
-        .ok()
-        .filter(|_| id.len() == 32)?;
+    let mut words = value.split(' ');
     Some(SavedFiles {
-        id: id.to_be_bytes(),
-        start: start.parse().ok()?,
+        id: random_number(words.next()?)?,
+        start: words.next()?.parse().ok()?,
+        partition: words.next().and_then(random_number),
     })
+}
+
+fn random_number(text: &str) -> Option<[u8; 16]> {
+    let number = u128::from_str_radix(text, 16).ok();
+    let number = number.filter(|_| text.len() == 32)?;
+    Some(number.to_be_bytes())
 }
 
 fn start_problem(value: &str) -> Option<(String, StartProblem)> {
@@ -176,13 +180,20 @@ mod tests {
     #[test]
     fn the_place_of_the_saved_files_is_understood() {
         let read = |line: &str| BootInfo::read(line).saved_files;
-        assert_eq!(
-            read("saved 0102030405060708090a0b0c0d0e0f10 2048"),
+        let expected = |partition| {
             Some(SavedFiles {
                 id: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
                 start: 2048,
+                partition,
             })
-        );
+        };
+        let line = "saved 0102030405060708090a0b0c0d0e0f10 2048";
+        assert_eq!(read(line), expected(None));
+        let with_partition = format!("{line} 000000000000000000000000000000ff");
+        let mut partition = [0; 16];
+        partition[15] = 0xFF;
+        assert_eq!(read(&with_partition), expected(Some(partition)));
+        assert_eq!(read(&format!("{line} ff")), expected(None));
         for broken in [
             "",
             "saved 12 2048",

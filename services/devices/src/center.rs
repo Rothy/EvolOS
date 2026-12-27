@@ -115,6 +115,11 @@ impl Center {
 
     pub fn chat(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
         self.on_stick.changed();
+        if let DevicesRequest::StartUnit(name) = &request {
+            let mut id = [0; 16];
+            let id = (self.random)(&mut id).then_some(id);
+            return Vec::from([Effect::Chat(self.devices.start_unit(name, id))]);
+        }
         self.follow(Vec::from([Step::Device(Input::Chat(request))]), now)
     }
 

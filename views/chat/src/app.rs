@@ -10,9 +10,9 @@ use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_actions::Call;
 use evolos_protocol::{
-    CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, LibraryEvent,
-    ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager, ViewsRequest,
-    WebRequest, WorkshopRequest,
+    CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, InstallEvent,
+    LibraryEvent, ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager,
+    ViewsRequest, WebRequest, WorkshopRequest,
 };
 
 use evolos_devices_view::{Action as DeviceChange, Devices};
@@ -48,8 +48,11 @@ pub const STARTERS: [&str; 3] = [
 /// More would not fit into the memory of the model anyway.
 const MAX_LETTERS: usize = 6000;
 
+/// The cell that installs EvolOS on a disk.
+const INSTALLER: &str = "install";
+
 const CANNOT_SAVE: &str =
-    "The stick does not take changes. Your settings last until you switch this PC off.";
+    "EvolOS cannot save anything now. Your settings last until you switch this PC off.";
 
 /// Below this share of free room, in percent, the user should know.
 const LITTLE_ROOM: u8 = 20;
@@ -520,6 +523,9 @@ impl App {
             FromManager::Cell { index, cell } => {
                 let index = usize::from(index);
                 self.driver_cell(&cell.name, cell.state);
+                if cell.name == INSTALLER {
+                    self.installation(|setup| setup.installer(cell.state));
+                }
                 if index < self.cells.len() {
                     self.cells[index] = cell;
                 } else if index == self.cells.len() {
@@ -543,6 +549,29 @@ impl App {
         // Setup says it by itself.
         if could_save && self.setup.cannot_save && self.view != View::Setup {
             self.hint = Some((CANNOT_SAVE.into(), true));
+        }
+    }
+
+    pub fn installer(&mut self, event: InstallEvent) {
+        self.installation(|setup| setup.install_event(event));
+    }
+
+    pub fn installer_lost(&mut self) {
+        self.installation(Setup::install_lost);
+    }
+
+    /// Setup says it by itself, if it is open.
+    fn installation(&mut self, change: impl FnOnce(&mut Setup)) {
+        let was_installing = self.setup.is_installing();
+        change(&mut self.setup);
+        if was_installing && !self.setup.is_installing() && self.view != View::Setup {
+            let is_installed = self.setup.is_installed();
+            let text = if is_installed {
+                "EvolOS is installed. Take out the stick, then restart."
+            } else {
+                "EvolOS is not installed. Setup says why."
+            };
+            self.hint = Some((text.into(), !is_installed));
         }
     }
 

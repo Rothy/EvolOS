@@ -51,18 +51,19 @@ pub const LAST_CLUSTER: u32 = 0x0FFF_FFF8;
 /// Volumes with fewer have smaller entries in their table.
 const FEWEST_CLUSTERS: u32 = 65_525;
 
-const ENTRY: usize = 32;
-const IS_VOLUME: u8 = 0x08;
-const IS_FOLDER: u8 = 0x10;
+/// Bytes of an entry in a folder.
+pub const ENTRY: usize = 32;
+pub const IS_VOLUME: u8 = 0x08;
+pub const IS_FOLDER: u8 = 0x10;
 /// Marks a part of a long name, which stands before its entry.
-const IS_LONG_NAME: u8 = 0x0F;
+pub const IS_LONG_NAME: u8 = 0x0F;
 /// The number of a part that is the first and the last one.
 const ONLY_PART: u8 = 0x41;
 /// Where the letters of such a part are.
 const LETTERS: [core::ops::Range<usize>; 3] = [1..11, 14..26, 28..32];
 /// Changed since the last backup.
 const IS_NEW: u8 = 0x20;
-const WAS_REMOVED: u8 = 0xE5;
+pub const WAS_REMOVED: u8 = 0xE5;
 /// January 1, 1980. EvolOS may not know the date.
 const FIRST_DAY: u16 = 1 << 5 | 1;
 
@@ -99,7 +100,8 @@ pub struct Shape {
     pub blocks_per_cluster: u64,
     /// The first has the number [`FIRST_CLUSTER`].
     pub clusters: u32,
-    top: u32,
+    /// Where its top folder begins.
+    pub top: u32,
 }
 
 /// The clusters of a file, one after the other.
@@ -399,7 +401,7 @@ impl<D: Disk> Volume<'_, D> {
 }
 
 /// "A.TXT" as folders store it.
-fn short_name(name: &str) -> Option<[u8; 11]> {
+pub fn short_name(name: &str) -> Option<[u8; 11]> {
     let (stem, ending) = name.split_once('.').unwrap_or((name, ""));
     let mut short = [b' '; 11];
     short[..8]
@@ -432,12 +434,12 @@ fn checksum(entry: &[u8; ENTRY]) -> u8 {
     })
 }
 
-pub(crate) fn word(data: &[u8], place: usize) -> Option<u16> {
+pub fn word(data: &[u8], place: usize) -> Option<u16> {
     let bytes = data.get(place..place + 2)?;
     Some(u16::from_le_bytes(bytes.try_into().ok()?))
 }
 
-pub(crate) fn long(data: &[u8], place: usize) -> Option<u32> {
+pub fn long(data: &[u8], place: usize) -> Option<u32> {
     let bytes = data.get(place..place + 4)?;
     Some(u32::from_le_bytes(bytes.try_into().ok()?))
 }

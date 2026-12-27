@@ -13,7 +13,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools"))
+sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests" / "fat32")]
 
 import fake_time  # noqa: E402
 from build import CELLS as ALL_CELLS  # noqa: E402
@@ -30,6 +30,8 @@ from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fake_site import FakeSite  # noqa: E402
 from fat32 import read_saved, write_image  # noqa: E402
+from files_test import Volume  # noqa: E402
+from large_disks import LargeDisks  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
@@ -82,6 +84,10 @@ SAVED = b"EvolOS saved 1\n"
 SAVED_BYTES = 1 << 20
 CHOICE = "setup finished\nmodel chosen-1.5\nstorage.file.1 chosen-1.5 {size} {memory}\n"
 CHOSEN = "chosen.gguf"
+# From the page that "install evolos" opens.
+TO_THE_SECOND_DISK = ["tab", "tab", "tab", "ret"]
+WITH_AN_ID = {"/EVOLOS     /SAVED      /SETTINGSDAT", "/EVOLOS     /SAVED      /DEVICES DAT"}
+HARDWARE = "/EVOLOS     /SAVED      /HARDWARETXT"
 INCLUDED = "the model that came with EvolOS"
 # The included model has to fit, or a person cannot choose it.
 MEMORY_TO_CHOOSE = 2560
@@ -114,7 +120,8 @@ ENDLESS = ["Again", " and again,", " and on,"]
 # In the order of the panel. The manager does not show itself.
 CELLS = [name for name in ALL_CELLS if name != "manager"]
 # These have no program of their own. The cells of views are only there while one is open.
-CELLS[CELLS.index("workshop") + 1 : 0] = ["web", "trial"]
+at = CELLS.index("install")
+CELLS[at : at + 1] = ["web", "install", "trial"]
 # The driver of each network card that QEMU can emulate.
 DRIVERS = {"virtio-net-pci": "virtnet", "e1000e": "e1000e"}
 
@@ -377,7 +384,7 @@ class Person:
 
 
 def without_model(guest: Guest, person: Person) -> None:
-    guest.expect("MODEL.GGU is not on the stick", BOOT_TIMEOUT)
+    guest.expect("MODEL.GGU is missing", BOOT_TIMEOUT)
     person.finish_setup()
     person.wait("a warning", Picture.has_warning)
     person.check_typing()
@@ -991,6 +998,83 @@ def read_disks(guest: Guest, person: Person, disks: FakeDisks) -> None:
     disks.check_unchanged()
 
 
+def ask_to_install(person: Person) -> None:
+    """The question is about the second disk."""
+    person.look()
+    person.ask("install evolos")
+    person.wait("EvolOS Setup", Picture.shows_setup)
+    person.look()
+    for key in TO_THE_SECOND_DISK:
+        person.press(key)
+    person.look()
+
+
+def agree_to_install(guest: Guest, person: Person) -> int:
+    log = len(guest.output)
+    ask_to_install(person)
+    person.press("shift-tab")
+    person.press("ret")
+    return guest.expect("a person chose QEMU NVMe Ctrl for EvolOS", REPLY_TIMEOUT, log)
+
+
+def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
+    stick = person.shot.with_name("stick.img")
+    person.finish_setup()
+    person.look()
+    log = len(guest.output)
+    person.ask("switch keyboard to german")
+    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
+    ask_to_install(person)
+    person.press("ret")
+    person.look()
+    guest.stop()
+    assert disks.is_unchanged(0) and disks.is_unchanged(1), "nobody agreed"
+    assert "a person chose" not in guest.output
+
+    guest.cut_power(has_stick=True)
+    guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    wait_without_setup(person)
+    agree_to_install(guest, person)
+    disks.wait_for_writes(1)
+    guest.stop()
+    assert "installation: " not in guest.output, "the power went too late"
+    assert disks.is_unchanged(0)
+    assert disks.is_empty(1), "half an installation would start"
+
+    guest.cut_power(has_stick=True)
+    guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    wait_without_setup(person)
+    log = agree_to_install(guest, person)
+    guest.expect("[install] installation: Ok(())", BOOT_TIMEOUT, log)
+    person.look()
+    guest.stop()
+    assert disks.is_unchanged(0)
+    copy = person.shot.with_name("copy.img")
+    disks.copy_system(1, copy)
+    original, installed = Volume(stick).files()[0], Volume(copy).files()[0]
+    assert original.keys() == installed.keys()
+    different = {name for name in original if original[name] != installed[name]}
+    assert WITH_AN_ID <= different <= WITH_AN_ID | {HARDWARE}, different
+    for name in WITH_AN_ID:
+        (old_ids, old), (new_ids, new) = saved_records(original[name]), saved_records(installed[name])
+        assert old == new and len(new_ids) == 1 and not old_ids & new_ids, name
+    # EvolOS can write it anew meanwhile.
+    assert installed[HARDWARE].startswith(REPORT)
+    assert "keyboard german" in read_settings(copy).splitlines()
+
+    before = stick.read_bytes()
+    guest.cut_power(has_stick=False)
+    log = guest.expect("is open for what you save", BOOT_TIMEOUT)
+    log = guest.expect("[storage] found 2 settings", REPLY_TIMEOUT, log)
+    switch_to_us(person)
+    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
+    guest.stop()
+    disks.copy_system(1, copy)
+    assert "keyboard us" in read_settings(copy).splitlines()
+    assert stick.read_bytes() == before
+    assert disks.is_unchanged(0)
+
+
 def read_report(stick: Path) -> str:
     data = stick.read_bytes()
     return data[find_report(data) :][:REPORT_BYTES].decode()
@@ -1002,7 +1086,16 @@ def find_report(data: bytes) -> int:
 
 
 def find_saved(data: bytes) -> int:
-    return next(blocks(data, SAVED))
+    """The programs that write it contain the same words, but without a checksum behind them."""
+    return next(at for at in blocks(data, SAVED) if is_copy(data, at))
+
+
+def is_copy(data: bytes, at: int) -> bool:
+    size, checksum = struct.unpack_from("<II", data, at + 40)
+    if size > SAVED_BYTES:
+        return False
+    content = data[at + 48 : at + 48 + size]
+    return zlib.crc32(data[at : at + 44] + content) == checksum
 
 
 def blocks(data: bytes, start: bytes) -> Iterator[int]:
@@ -1100,6 +1193,17 @@ def read_settings(image: Path) -> str:
     newest = max(blocks(data, SAVED), key=lambda at: struct.unpack_from("<Q", data, at + 32))
     size = struct.unpack_from("<I", data, newest + 40)[0]
     return data[newest + 48 :][:size].decode()
+
+
+def saved_records(data: bytes) -> tuple[set[bytes], list[tuple[int, bytes]]]:
+    """The ids, and the number and content of each."""
+    ids, found = set(), []
+    for at in blocks(data, SAVED):
+        ids.add(data[at + 16 : at + 32])
+        counter, size = struct.unpack_from("<QI", data, at + 32)
+        found.append((counter, data[at + 48 :][:size]))
+    assert found
+    return ids, found
 
 
 def choose_model(folder: Path, model: Path) -> None:
@@ -1283,6 +1387,15 @@ def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.look()
     person.guest.key("esc")
     person.look()
+    person.ask("start a unit")
+    person.look()
+    log = len(guest.output)
+    person.type("home")
+    person.press("ret")
+    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT, log)
+    person.look()
+    person.guest.key("esc")
+    person.look()
     person.shut_down()
 
 
@@ -1405,6 +1518,12 @@ SCENES = [
         FakeDisks,
     ),
     (
+        "installs itself only on the disk that a person chose, and starts from there",
+        install,
+        None,
+        LargeDisks,
+    ),
+    (
         "answers, and goes on after crashes of the USB driver and the chat",
         talking,
         {"answer": LIST},
@@ -1504,7 +1623,7 @@ def run(*parts: str) -> None:
             keys.unlink(missing_ok=True)
             if scene is driver_as_program:
                 (folder / "stick" / "EVOLOS" / "PS2.ELF").unlink()
-            if scene is model_in_the_cloud:
+            if scene in (model_in_the_cloud, install):
                 shutil.copyfile(KEYS, keys)
             if isinstance(scene, tuple) and {open_page, allow_scripts} & set(scene):
                 trust_test_sites(folder / "stick")

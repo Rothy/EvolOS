@@ -20,12 +20,14 @@ The driver was written from the specifications and compared with FreeBSD. No cod
 | `identify` in `controller.rs` | Base, 5.2.14 | FreeBSD `struct nvme_controller_data` |
 | `disk` in `controller.rs` | NVM, Identify Namespace | FreeBSD `struct nvme_namespace_data` |
 | `set_up` in `controller.rs` | Base, 5.2.30.1.5 and the commands that create queues | FreeBSD `nvme_ctrlr_cmd.c` |
-| `read` in `controller.rs` | NVM, Read command | FreeBSD `nvme_ns_rw_cmd` |
+| `read` and `read_row` in `controller.rs` | NVM, 3.3.4 | FreeBSD `nvme_ns_rw_cmd` |
+| `write_row` in `controller.rs` | NVM, 3.3.6 | FreeBSD `nvme_ns_write_cmd` |
+| `flush` in `controller.rs` | Base, 7.2 | FreeBSD `nvme_ns_flush_cmd` |
 | `announce_power_off` and `wait_for_rest` in `controller.rs` | Base, 3.6.1 | FreeBSD `nvme_ctrlr_shutdown`, `enum nvme_admin_opcode` |
 
 ## Commands it sends
 
-Identify, Set Features for the number of queues, Create I/O Completion Queue, Create I/O Submission Queue and Read. Before the power goes, it also sends Delete I/O Submission Queue and Delete I/O Completion Queue, which only remove the two queues in the memory of the PC. A test makes sure that there are no others. Why it cannot write: [ADR 0016](../../../docs/adr/0016-read-disks-before-writing.md).
+Identify, Set Features for the number of queues, Create I/O Completion Queue, Create I/O Submission Queue and Read. Before the power goes, it also sends Delete I/O Submission Queue and Delete I/O Completion Queue, which only remove the two queues in the memory of the PC. Only to a disk that the manager opened, it also sends Write and Flush. Tests make sure that there are no others and that no other disk gets these two. When a disk is opened: [ADR 0047](../../../docs/adr/0047-install-on-a-disk.md).
 
 ## Numbers in an error message
 

@@ -1,6 +1,6 @@
 # ADR 0016: Read disks long before writing to them
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0047](0047-install-on-a-disk.md) adds writing to one disk after a confirmation
 - **Date:** 2026-12-24
 
 ## Context
@@ -9,9 +9,9 @@ EvolOS should be able to live on the disk of a PC one day. The first step is a d
 
 ## Decision
 
-**The driver has no command to write.** It is not switched off, it does not exist in the code. A wish to write is answered with an error before anything reaches the disk. A test compares all commands with a fixed list, and the boot test compares two whole disks before and after.
+**The driver only reads.** A wish to write is answered with an error before anything reaches the disk. A test compares all commands with a fixed list, and the boot test compares two whole disks before and after. The first version had no command to write at all.
 
-**Writing comes with the installation,** in a step of its own, and only after a person has confirmed the disk at the PC.
+**Writing comes with the installation,** and only after a person has confirmed the disk at the PC. [ADR 0047](0047-install-on-a-disk.md) decides how.
 
 **The storage cell describes the disks.** It reads the partition table, GPT or MBR, and the list of the hardware shows size and kinds of partitions. So the driver knows no partitions, and every disk driver gets this for free.
 
@@ -33,7 +33,6 @@ EvolOS should be able to live on the disk of a PC one day. The first step is a d
 
 ## Consequences
 
-- The installation needs new code in the driver, and with it a new decision.
-- The storage cell can now read every disk. It still writes only to the file with the right id on the stick, see [ADR 0015](0015-save-on-the-stick.md).
+- The storage cell can now read every disk. It still writes only to files with the right id where EvolOS started, see [ADR 0015](0015-save-on-the-stick.md).
 - Disks with blocks larger than 4096 bytes or with extra bytes for each block are not read. The list only says that there are some.
 - If the firmware is set to RAID, it can hide an NVMe disk behind another device. Then the list does not show it as a disk.

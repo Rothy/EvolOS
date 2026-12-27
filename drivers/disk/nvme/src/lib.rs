@@ -1,5 +1,5 @@
-//! Driver logic for NVMe disks, without the hardware. It only reads: there is
-//! no command that writes. `SOURCES.md` names the source of every constant.
+//! Driver logic for NVMe disks, without the hardware. It writes only to a disk
+//! that the manager opened. `SOURCES.md` names the source of every constant.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;

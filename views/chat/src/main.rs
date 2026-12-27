@@ -1,8 +1,8 @@
 //! The desktop. It has no access to hardware, only channels to the display,
 //! the picker of models, the network, the fetcher, the storage, the clock, the
 //! library of models, the sharing cell, the keys cell, the devices cell, the
-//! workshop, the manager, the loaders of web pages and the cells of the open
-//! views.
+//! workshop, the installer, the manager, the loaders of web pages and the cells
+//! of the open views.
 #![no_std]
 #![no_main]
 
@@ -20,8 +20,8 @@ use evolos_cell::{
 use evolos_chat::app::{App, Effect, input::Moves};
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
-    Area, DevicesEvent, DevicesRequest, FetchEvent, FetchRequest, FromManager, KeysEvent,
-    KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest,
+    Area, DevicesEvent, DevicesRequest, FetchEvent, FetchRequest, FromManager, InstallEvent,
+    KeysEvent, KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest,
     ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service, SettingsEvent,
     SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest, ToManager, VERSION,
     ViewsEvent, ViewsRequest, WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
@@ -44,6 +44,7 @@ type Keys = Link<KeysRequest, KeysEvent>;
 type Views = Link<ViewsRequest, ViewsEvent>;
 type Devices = Link<DevicesRequest, DevicesEvent>;
 type Workshop = Link<WorkshopRequest, WorkshopEvent>;
+type Installer = Link<(), InstallEvent>;
 
 struct Window {
     link: Link<WindowRequest, WindowEvent>,
@@ -71,6 +72,7 @@ struct Chat {
     views: Option<Views>,
     devices: Option<Devices>,
     workshop: Option<Workshop>,
+    installer: Option<Installer>,
     cells: Cells,
 }
 
@@ -92,6 +94,7 @@ fn main() {
         views: None,
         devices: None,
         workshop: None,
+        installer: None,
         cells: Cells::default(),
     };
     loop {
@@ -111,6 +114,7 @@ fn main() {
         chat.serve_views();
         chat.serve_devices();
         chat.serve_workshop();
+        chat.serve_installer();
         chat.cells.serve(&mut chat.app);
         chat.apply_effects();
         chat.app.tick(now());
@@ -137,6 +141,7 @@ impl Chat {
         handles.extend(self.views.as_ref().map(Link::handle));
         handles.extend(self.devices.as_ref().map(Link::handle));
         handles.extend(self.workshop.as_ref().map(Link::handle));
+        handles.extend(self.installer.as_ref().map(Link::handle));
         handles.extend(self.cells.handles(&self.app));
         let behind = self.manager.is_behind()
             || self.model.as_ref().is_some_and(Link::is_behind)
@@ -151,6 +156,7 @@ impl Chat {
             || self.views.as_ref().is_some_and(Link::is_behind)
             || self.devices.as_ref().is_some_and(Link::is_behind)
             || self.workshop.as_ref().is_some_and(Link::is_behind)
+            || self.installer.as_ref().is_some_and(Link::is_behind)
             || self.cells.is_behind();
         let limit = if behind {
             Some(Duration::from_millis(10))
@@ -230,6 +236,10 @@ impl Chat {
                     Service::Workshop => {
                         self.workshop = Some(Link::new(channel));
                         self.app.workshop_lost();
+                    }
+                    Service::Install => {
+                        self.installer = Some(Link::new(channel));
+                        self.app.setup.install_connected();
                     }
                     Service::Web => self.cells.web_connected(&mut self.app, channel),
                     _ => {}
@@ -447,6 +457,22 @@ impl Chat {
         }
     }
 
+    fn serve_installer(&mut self) {
+        for _ in 0..ROUND {
+            let Some(installer) = &mut self.installer else {
+                return;
+            };
+            match installer.receive() {
+                Ok(Some((event, _))) => self.app.installer(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.installer = None;
+                    self.app.installer_lost();
+                }
+            }
+        }
+    }
+
     fn apply_effects(&mut self) {
         for effect in self.app.take_effects() {
             match effect {
@@ -501,6 +527,10 @@ impl Chat {
                         self.keys = None;
                         self.app.setup.keys_lost();
                     }
+                }
+                Effect::Setup(Request::Install(disk)) => {
+                    let install = ToManager::Install(disk);
+                    self.manager.send(&install).expect("the manager is gone");
                 }
                 Effect::Sharing(request) => {
                     let sent = self.sharing.as_mut().map(|sharing| sharing.send(&request));

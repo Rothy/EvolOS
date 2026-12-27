@@ -1,4 +1,4 @@
-//! Starts a controller and reads from its disks.
+//! Starts a controller, reads from its disks and writes to the opened ones.
 
 use crate::{
     queue::{Command, MOST_ENTRIES, Queue},
@@ -28,13 +28,17 @@ const DELETE_ANSWERS: u8 = 0x04;
 const CREATE_ANSWERS: u8 = 0x05;
 const IDENTIFY: u8 = 0x06;
 const SET_FEATURES: u8 = 0x09;
-/// For the queue that reads, where the numbers mean something else.
+/// For the queue of the disks, where the numbers mean something else.
+const FLUSH: u8 = 0x00;
+const WRITE: u8 = 0x01;
 const READ: u8 = 0x02;
 
 const THE_NAMESPACE: u32 = 0;
 const THE_CONTROLLER: u32 = 1;
 const NUMBER_OF_QUEUES: u32 = 7;
 const IN_ONE_PIECE: u32 = 1;
+/// Blocks that fit into the page for data.
+pub const AT_ONCE: usize = 4096 / BLOCK;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Fault {
@@ -58,6 +62,30 @@ pub struct Disk {
     per_read: u64,
 }
 
+impl Disk {
+    /// Bytes of the blocks that the disk itself uses.
+    pub fn own_block(&self) -> u32 {
+        self.per_read as u32 * BLOCK as u32
+    }
+}
+
+/// A disk that a person agreed to change. Nothing else can be written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenDisk(Disk);
+
+impl OpenDisk {
+    /// `None` if a write of [`BLOCK`] bytes would also change its neighbours.
+    pub fn new(disk: Disk) -> Option<OpenDisk> {
+        (disk.per_read == 1).then_some(OpenDisk(disk))
+    }
+
+    /// Whether all these blocks are on the disk and fit into the page for data.
+    fn has(&self, block: u64, count: usize) -> bool {
+        let end = block.checked_add(count as u64);
+        (1..=AT_ONCE).contains(&count) && end.is_some_and(|end| end <= self.0.blocks)
+    }
+}
+
 /// What a controller says about itself.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct About {
@@ -71,7 +99,7 @@ pub struct About {
 pub struct Controller<R, M, P> {
     registers: R,
     admin: Queue<M>,
-    reading: Queue<M>,
+    disks: Queue<M>,
     data: M,
     pause: P,
 }
@@ -110,7 +138,7 @@ impl<R: Memory, M: DeviceMemory, P: FnMut(Duration) -> Duration> Controller<R, M
         let mut controller = Controller {
             registers,
             admin: Queue::new(0, stride, entries, commands, answers),
-            reading: Queue::new(1, stride, entries, more_commands, more_answers),
+            disks: Queue::new(1, stride, entries, more_commands, more_answers),
             data,
             pause,
         };
@@ -171,9 +199,9 @@ impl<R: Memory, M: DeviceMemory, P: FnMut(Duration) -> Duration> Controller<R, M
         // Both counts are one less than meant.
         self.manage(SET_FEATURES, 0, [NUMBER_OF_QUEUES, 0, 0])?;
         let queue = (entries - 1) << 16 | 1;
-        let answers = self.reading.answers();
+        let answers = self.disks.answers();
         self.manage(CREATE_ANSWERS, answers, [queue, IN_ONE_PIECE, 0])?;
-        let commands = self.reading.commands();
+        let commands = self.disks.commands();
         self.manage(
             CREATE_COMMANDS,
             commands,
@@ -288,9 +316,9 @@ impl<R: Memory, M: DeviceMemory, P: FnMut(Duration) -> Duration> Controller<R, M
         })
     }
 
-    fn run(&mut self, reads: bool, command: &Command) -> Result<(), Fault> {
-        let queue = if reads {
-            &mut self.reading
+    fn run(&mut self, is_for_disk: bool, command: &Command) -> Result<(), Fault> {
+        let queue = if is_for_disk {
+            &mut self.disks
         } else {
             &mut self.admin
         };
@@ -335,6 +363,57 @@ impl<R: Memory, M: DeviceMemory, P: FnMut(Duration) -> Duration> Controller<R, M
         };
         self.run(true, &command)?;
         Ok(self.data((block % disk.per_read) as usize * BLOCK, BLOCK))
+    }
+
+    /// Reads up to [`AT_ONCE`] blocks in a row.
+    pub fn read_row(
+        &mut self,
+        disk: &OpenDisk,
+        block: u64,
+        count: usize,
+    ) -> Result<Vec<u8>, Fault> {
+        assert!(disk.has(block, count));
+        self.run_row(READ, disk, block, count)?;
+        Ok(self.data(0, count * BLOCK))
+    }
+
+    /// Writes up to [`AT_ONCE`] blocks in a row. The disk may keep them in its
+    /// own memory until the next flush.
+    pub fn write_row(&mut self, disk: &OpenDisk, block: u64, data: &[u8]) -> Result<(), Fault> {
+        let (rows, rest) = data.as_chunks::<BLOCK>();
+        assert!(rest.is_empty() && disk.has(block, rows.len()));
+        let (words, _) = data.as_chunks();
+        for (index, word) in words.iter().enumerate() {
+            self.data.write(index * 8, u64::from_le_bytes(*word));
+        }
+        self.run_row(WRITE, disk, block, rows.len())
+    }
+
+    /// Afterwards, everything written so far survives a loss of power.
+    pub fn flush(&mut self, disk: &OpenDisk) -> Result<(), Fault> {
+        let command = Command {
+            code: FLUSH,
+            namespace: disk.0.namespace,
+            data: 0,
+            words: [0; 3],
+        };
+        self.run(true, &command)
+    }
+
+    fn run_row(
+        &mut self,
+        code: u8,
+        disk: &OpenDisk,
+        block: u64,
+        count: usize,
+    ) -> Result<(), Fault> {
+        let command = Command {
+            code,
+            namespace: disk.0.namespace,
+            data: self.data.bus(),
+            words: [block as u32, (block >> 32) as u32, count as u32 - 1],
+        };
+        self.run(true, &command)
     }
 
     fn data(&self, start: usize, bytes: usize) -> Vec<u8> {
@@ -412,6 +491,64 @@ mod tests {
         assert!(controller.wait_for_rest(&mut None));
         let expected = [(0, DELETE_COMMANDS), (0, DELETE_ANSWERS)];
         assert_eq!(*fake.commands.borrow(), expected);
+    }
+
+    #[test]
+    fn only_an_opened_disk_gets_two_more_commands() {
+        let two = Behavior {
+            namespaces: vec![Namespace::default(); 2],
+            ..Behavior::default()
+        };
+        let fake = Fake::new(two);
+        let (mut controller, about) = fake.start().unwrap();
+        fake.commands.borrow_mut().clear();
+        let disk = OpenDisk::new(about.disks[1].clone()).unwrap();
+        let data: Vec<u8> = (0..AT_ONCE * BLOCK).map(|byte| (byte / 3) as u8).collect();
+        controller.write_row(&disk, 992, &data).unwrap();
+        controller.write_row(&disk, 5, &data[..BLOCK]).unwrap();
+        controller.flush(&disk).unwrap();
+        let expected = [(1, WRITE), (1, WRITE), (1, FLUSH)];
+        assert_eq!(*fake.commands.borrow(), expected);
+
+        assert_eq!(controller.read_row(&disk, 992, AT_ONCE), Ok(data.clone()));
+        assert_eq!(controller.read(&disk.0, 5), Ok(data[..BLOCK].to_vec()));
+        for block in [0, 4, 6, 991] {
+            assert_eq!(controller.read(&disk.0, block), Ok(content(2, block)));
+        }
+        for block in [5, 992, 999] {
+            let other = controller.read(&about.disks[0], block);
+            assert_eq!(other, Ok(content(1, block)));
+        }
+    }
+
+    #[test]
+    fn a_disk_with_larger_blocks_cannot_be_opened() {
+        for shift in 10..=12 {
+            let namespace = Namespace {
+                shift,
+                ..Namespace::default()
+            };
+            let fake = Fake::new(Behavior {
+                namespaces: vec![namespace],
+                ..Behavior::default()
+            });
+            let (_, about) = fake.start().unwrap();
+            assert_eq!(about.disks[0].own_block(), 1 << shift);
+            assert_eq!(OpenDisk::new(about.disks[0].clone()), None);
+        }
+    }
+
+    #[test]
+    fn nothing_outside_of_an_opened_disk_is_reached() {
+        let fake = Fake::new(Behavior::default());
+        let (_, about) = fake.start().unwrap();
+        let disk = OpenDisk::new(about.disks[0].clone()).unwrap();
+        for (block, count) in [(0, 1), (999, 1), (992, 8)] {
+            assert!(disk.has(block, count), "{block} {count}");
+        }
+        for (block, count) in [(0, 0), (0, 9), (1000, 1), (993, 8), (u64::MAX, 1)] {
+            assert!(!disk.has(block, count), "{block} {count}");
+        }
     }
 
     #[test]

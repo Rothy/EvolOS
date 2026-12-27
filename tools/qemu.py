@@ -85,7 +85,7 @@ def can_filter() -> bool:
 
 
 def command(
-    image: Path,
+    image: Path | None,
     workdir: Path,
     memory_mib: int,
     cores: int,
@@ -93,13 +93,17 @@ def command(
     keeps: bool = False,
 ) -> list[str]:
     """QEMU uses the first accelerator that works. Only a stick that keeps what
-    is written changes the image."""
+    is written changes the image. Without an image, no stick is plugged in."""
     code, variables = find_firmware()
     flash = ["-drive", f"if=pflash,format=raw,readonly=on,file={code}"]
     if variables:
         vars_copy = workdir / "vars.fd"
         shutil.copyfile(variables, vars_copy)
         flash += ["-drive", f"if=pflash,format=raw,file={vars_copy}"]
+    stick = [
+        "-drive", f"{DRIVE},id=stick,snapshot={'off' if keeps else 'on'},file={image}",
+        "-device", "usb-storage,id=plug,drive=stick,bootindex=0",
+    ]
     start = []
     if sys.platform == "linux" and can_filter():
         steps = workdir / "no-io-uring.bpf"
@@ -114,9 +118,8 @@ def command(
         "-smp", str(cores),
         "-m", str(memory_mib),
         *flash,
-        "-drive", f"{DRIVE},id=stick,snapshot={'off' if keeps else 'on'},file={image}",
         "-device", "qemu-xhci,id=usb",
-        "-device", "usb-storage,id=plug,drive=stick,bootindex=0",
+        *(stick if image else []),
         # QEMU would add a card that leads into the network of this PC.
         "-nic", "none",
         "-no-reboot",
@@ -139,6 +142,17 @@ class Guest:
         keeps: bool = False,
     ):
         accelerator = os.environ.get("EVOLOS_ACCEL", "tcg")
+        self.has_stick = True
+        self.command = lambda: [
+            *command(
+                image if self.has_stick else None,
+                workdir, memory_mib, cores, (accelerator,), keeps,
+            ),
+            *devices,
+        ]
+        self._start()
+
+    def _start(self) -> None:
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
@@ -146,8 +160,7 @@ class Guest:
         self.end_reason: str | None = None
         self.process = subprocess.Popen(
             [
-                *command(image, workdir, memory_mib, cores, (accelerator,), keeps),
-                *devices,
+                *self.command(),
                 "-display", "none",
                 "-serial", "stdio",
                 # Without this the reason for the end can get lost.
@@ -158,10 +171,12 @@ class Guest:
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
         )
-        threading.Thread(target=self._read, daemon=True).start()
+        self.reader = threading.Thread(target=self._read, daemon=True)
+        self.reader.start()
         self.control = self._connect(port).makefile("rwb")
         self.answers: queue.Queue[dict] = queue.Queue()
-        threading.Thread(target=self._listen, daemon=True).start()
+        self.listener = threading.Thread(target=self._listen, daemon=True)
+        self.listener.start()
         self._execute("qmp_capabilities")
 
     def _connect(self, port: int) -> socket.socket:
@@ -222,6 +237,14 @@ class Guest:
             if time.monotonic() > deadline:
                 raise AssertionError(f"Timeout: {needle!r} not seen")
             time.sleep(0.05)
+
+    def cut_power(self, has_stick: bool) -> None:
+        """Then the PC starts with the stick or without it."""
+        self.stop()
+        self.reader.join()
+        self.listener.join()
+        self.has_stick = has_stick
+        self._start()
 
     def is_running(self) -> bool:
         return self.end_reason is None and self.process.poll() is None

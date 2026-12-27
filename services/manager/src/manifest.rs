@@ -608,7 +608,7 @@ pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evolos_cell::api::MAX_NAME;
+    use evolos_cell::api::{MAX_NAME, MAX_OBJECTS};
     use std::collections::HashSet;
 
     fn holders_of(is_meant: impl Fn(&Grant) -> bool) -> Vec<&'static str> {
@@ -640,6 +640,17 @@ mod tests {
 
     fn name_of_driver(device: Device) -> Option<&'static str> {
         driver_for(&device).map(|(index, _)| CELLS[index].name)
+    }
+
+    /// The manager creates both ends of each channel.
+    #[test]
+    fn all_cells_can_run_at_once() {
+        let objects = 3 * CELLS.len() + 2 * CONNECTIONS.len();
+        let for_devices_and_changes = MAX_OBJECTS / 4;
+        assert!(
+            objects + for_devices_and_changes <= MAX_OBJECTS,
+            "{objects}"
+        );
     }
 
     #[test]

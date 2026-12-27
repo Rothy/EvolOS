@@ -169,10 +169,10 @@ impl Cell {
     fn pair(&mut self, wanted: Wanted) {
         let id = wanted.id;
         let is_free = self.pairing.is_none() && self.ports.can_pair(wanted.port);
-        let problem = match self.center.own_key() {
-            _ if self.center.devices.is_passive() => PairingProblem::Passive,
-            Some(me) if is_free => {
-                let (pairing, open) = Pairing::new(wanted, me, now());
+        let problem = match self.center.devices.lead_for_new() {
+            _ if self.center.devices.is_fixed() => PairingProblem::Passive,
+            Some(lead) if is_free => {
+                let (pairing, open) = Pairing::new(wanted, lead, now());
                 self.pairing = Some(pairing);
                 self.tell(Told {
                     driver: Vec::from([open]),
@@ -503,6 +503,8 @@ fn note(event: &DevicesEvent) {
         // The digits are for people only.
         DevicesEvent::Joining(Joining::Digits(_)) => log!("joining: two people compare digits"),
         DevicesEvent::Joining(joining) => log!("joining: {joining:?}"),
+        DevicesEvent::Changing(changing) => log!("changing the active manager: {changing:?}"),
+        DevicesEvent::Overruled { .. } => log!("another manager has taken over"),
         _ => {}
     }
 }

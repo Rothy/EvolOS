@@ -8,9 +8,10 @@ use core::{
     time::Duration,
 };
 
+use crate::device::leading::{Lead, knows_managers};
 use evolos_device::{
-    Access, Addresses, Change, Link, NetworkStatus, Owner, PORT, PublicKey, Refusal, Reply,
-    Request, Rights,
+    Access, Addresses, Change, Link, Managers, NetworkStatus, Owner, PORT, PublicKey, Refusal,
+    Reply, Request, Rights,
     frame::{self, MAX_FRAME, Receiver},
 };
 use evolos_protocol::{MAX_SERIAL, PairingProblem, PairingStep, SerialEvent, SerialRequest};
@@ -55,13 +56,20 @@ enum Stage {
     /// Until it has a key.
     Key,
     Own,
+    /// Whom it obeys.
+    Managers,
+    Lead,
     Name,
     Over,
 }
 
 pub struct Pairing {
     pub wanted: Wanted,
-    me: PublicKey,
+    lead: Lead,
+    /// The device knows managers.
+    knows_managers: bool,
+    /// Those that it has.
+    managers: Managers,
     stage: Stage,
     receiver: Receiver,
     number: u16,
@@ -83,14 +91,16 @@ pub struct Progress {
 
 impl Pairing {
     /// Send what comes back to the driver.
-    pub fn new(wanted: Wanted, me: PublicKey, now: Duration) -> (Self, SerialRequest) {
+    pub fn new(wanted: Wanted, lead: Lead, now: Duration) -> (Self, SerialRequest) {
         let open = SerialRequest::Open {
             port: wanted.port,
             speed: SPEED,
         };
         let pairing = Pairing {
             wanted,
-            me,
+            lead,
+            knows_managers: false,
+            managers: Managers::default(),
             stage: Stage::Opening,
             receiver: Receiver::new(),
             number: 0,
@@ -212,23 +222,28 @@ impl Pairing {
             Stage::Network => Request::Network,
             Stage::Key => Request::Owners,
             Stage::Own => Request::AddOwner(Owner {
-                key: self.me,
+                key: self.lead.me,
                 name: OWNER.try_into().ok()?,
                 rights: Rights::ALL,
             }),
+            Stage::Managers => Request::Managers,
+            Stage::Lead => Request::SetManagers(self.lead.first_list(&self.managers)?),
             Stage::Name => Request::Rename(self.wanted.name.as_str().try_into().ok()?),
         })
     }
 
     fn answered(&mut self, reply: Reply, now: Duration, progress: &mut Progress) {
         match (self.stage, reply) {
+            // It can be used without this, and its page says what is missing.
+            (Stage::Managers | Stage::Lead, Reply::Refused(_)) => self.begin(Stage::Name, now),
             (_, Reply::Refused(Refusal::OtherVersion | Refusal::NotUnderstood)) => {
                 self.fail(PairingProblem::OtherVersion, progress);
             }
             (_, Reply::Refused(refusal)) => {
                 self.fail(PairingProblem::Refused(refusal), progress);
             }
-            (Stage::Hello, Reply::About(_)) => {
+            (Stage::Hello, Reply::About(about)) => {
+                self.knows_managers = knows_managers(&about.firmware);
                 let joins = self.wanted.access.is_some();
                 self.begin(if joins { Stage::Join } else { Stage::Network }, now);
             }
@@ -241,12 +256,23 @@ impl Pairing {
             // It makes its key only once it has secure random numbers.
             (Stage::Key, Reply::Owners { key: None, .. }) => self.wait(now),
             (Stage::Own, Reply::Owners { owners, .. }) => {
-                if owners.iter().any(|owner| owner.key == self.me) {
-                    self.begin(Stage::Name, now);
+                if owners.iter().any(|owner| owner.key == self.lead.me) {
+                    let next = if self.knows_managers {
+                        Stage::Managers
+                    } else {
+                        Stage::Name
+                    };
+                    self.begin(next, now);
                 } else {
                     self.fail(PairingProblem::Nonsense, progress);
                 }
             }
+            (Stage::Managers, Reply::Managers(managers)) => {
+                let is_right = self.lead.first_list(&managers).is_none();
+                self.managers = managers;
+                self.begin(if is_right { Stage::Name } else { Stage::Lead }, now);
+            }
+            (Stage::Lead, Reply::Managers(_)) => self.begin(Stage::Name, now),
             (Stage::Name, Reply::Renamed) => {
                 progress.driver.push(self.stop());
                 progress.result = Some(Ok(self.paired.clone()));

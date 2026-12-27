@@ -1,17 +1,20 @@
 //! One paired device: what it said, and what a person said about it.
 
-use alloc::{boxed::Box, collections::VecDeque, string::String, vec::Vec};
+pub mod leading;
+
+use alloc::{boxed::Box, collections::VecDeque, rc::Rc, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 use evolos_device::{
-    About, Function, Functions, Kind, Link, MAX_NAME, NetworkStatus, PICTURE_PART, Picture,
-    PublicKey, Refusal, Reply, Request, Right, Rights,
+    About, Function, Functions, Kind, Link, MAX_NAME, Managers, NetworkStatus, PICTURE_PART,
+    Picture, PublicKey, Refusal, Reply, Request, Right, Rights,
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent, FIRST_RIGHTS,
-    FunctionInfo, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Tag, add_tag,
+    FunctionInfo, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Standing, Tag, add_tag,
 };
 
 use crate::{pairing::places, saved::SavedDevice};
+use leading::Lead;
 
 /// Where to look for a device, the best place first: the one that worked last,
 /// or a new one of IPv6.
@@ -47,6 +50,13 @@ pub enum Wish {
     Measure(u8),
     /// What its screen shows, from this byte.
     Picture(u16),
+    /// Whom it accepts.
+    Owners,
+    /// Whom it obeys.
+    Managers,
+    /// This EvolOS is the active manager, with this number.
+    Lead(u32),
+    SetManagers(Box<Managers>),
     Setup(DeviceSetup),
 }
 
@@ -57,6 +67,10 @@ impl Wish {
             self,
             Wish::About
                 | Wish::Network
+                | Wish::Owners
+                | Wish::Managers
+                | Wish::Lead(_)
+                | Wish::SetManagers(_)
                 | Wish::Search
                 | Wish::Measure(_)
                 | Wish::Picture(_)
@@ -133,6 +147,14 @@ pub struct Device {
     number: u16,
     about: Option<About>,
     network: Option<NetworkStatus>,
+    /// Whom it accepts. `None` if it has not said it, or is too old for that.
+    pub owners: Option<Vec<PublicKey>>,
+    lead: Option<Rc<Lead>>,
+    /// The device has to hear of the lead.
+    claims: bool,
+    standing: Standing,
+    /// It has said its version since it is connected.
+    knows_firmware: bool,
     parts: Vec<PartInfo>,
     picture: Option<Shown>,
     /// The next picture, until all of it is there.
@@ -147,6 +169,10 @@ pub struct Outcome {
     pub send: Option<(u16, Request)>,
     /// What the list shows is different now.
     pub is_changed: bool,
+    /// The device knows this EvolOS with this higher number.
+    pub number: Option<u32>,
+    /// The device obeys another manager.
+    pub is_challenged: bool,
 }
 
 impl Outcome {
@@ -177,6 +203,11 @@ impl Device {
             number: 0,
             about: None,
             network: None,
+            owners: None,
+            lead: None,
+            claims: false,
+            standing: Standing::Unknown,
+            knows_firmware: false,
             parts: Vec::new(),
             picture: None,
             coming: None,
@@ -286,6 +317,7 @@ impl Device {
             chip: self.chip.clone(),
             firmware: self.firmware.clone(),
             functions: self.known.len() as u8,
+            standing: self.standing,
         })]);
         events.extend(
             self.known
@@ -321,6 +353,8 @@ impl Device {
         };
         (self.is_connected, self.has_line) = (true, true);
         self.is_refused = false;
+        self.knows_firmware = false;
+        self.claims = self.lead.is_some();
         self.reached_at(address);
         self.last_contact = Some(now);
         outcome.is_changed = true;
@@ -383,6 +417,11 @@ impl Device {
 
     pub fn is_busy(&self) -> bool {
         !self.jobs.is_empty()
+    }
+
+    /// Whether a person or a model waits for it.
+    pub fn has_orders(&self) -> bool {
+        self.jobs.iter().any(|job| job.id.is_some())
     }
 
     /// Nobody sees any more what happens to the pins.
@@ -550,7 +589,12 @@ impl Device {
                 .ok_or(DeviceProblem::Missing(right))
         };
         match wish {
-            Wish::About | Wish::Look => return Ok(()),
+            Wish::About
+            | Wish::Look
+            | Wish::Owners
+            | Wish::Managers
+            | Wish::Lead(_)
+            | Wish::SetManagers(_) => return Ok(()),
             Wish::Read(_) => needs(Right::Observe)?,
             Wish::Network | Wish::Search | Wish::Measure(_) | Wish::Picture(_) => {
                 return needs(Right::Observe);
@@ -598,6 +642,7 @@ impl Device {
     /// Sends the next request if none is on its way.
     fn go_on(&mut self, outcome: &mut Outcome, now: Duration) {
         while self.sent.is_none() {
+            self.claim(now);
             let Some(job) = self.jobs.front() else {
                 return;
             };
@@ -712,6 +757,11 @@ impl Device {
     }
 
     fn answered(&mut self, job: Job, reply: Reply, now: Duration, outcome: &mut Outcome) {
+        self.knows_firmware |= job.wish == Wish::About;
+        if matches!(reply, Reply::Refused(Refusal::NotLeading { .. })) && job.id.is_some() {
+            // Somebody else took over since the last question.
+            self.claims = self.lead.is_some();
+        }
         match (job.wish, reply) {
             (Wish::About, Reply::About(about)) => {
                 self.chip = printable(&about.chip);
@@ -781,6 +831,17 @@ impl Device {
                     .extend(job.id.map(|id| DevicesEvent::Done { id }));
                 self.refresh(now);
             }
+            (Wish::Owners, Reply::Owners { owners, .. }) => {
+                self.owners = Some(owners.iter().map(|owner| owner.key).collect());
+            }
+            (
+                wish @ (Wish::Managers | Wish::Lead(_) | Wish::SetManagers(_)),
+                Reply::Managers(managers),
+            ) => self.managed(&wish, managers, now, outcome),
+            (
+                wish @ (Wish::Managers | Wish::Lead(_) | Wish::SetManagers(_)),
+                Reply::Refused(refusal),
+            ) => self.not_managed(&wish, refusal, now, outcome),
             (Wish::Picture(start), Reply::Picture(part)) => self.drawn(start, part, now),
             // No screen, or an older firmware.
             (Wish::Picture(_), Reply::Refused(_)) => self.show_picture(None),
@@ -988,6 +1049,10 @@ fn request(wish: &Wish) -> Request {
         },
         Wish::Describe(functions) => Request::Describe((**functions).clone()),
         Wish::Network => Request::Network,
+        Wish::Owners => Request::Owners,
+        Wish::Managers => Request::Managers,
+        Wish::Lead(number) => Request::Lead(*number),
+        Wish::SetManagers(managers) => Request::SetManagers((**managers).clone()),
         Wish::Search => Request::Search,
         Wish::Measure(address) => Request::Measure(*address),
         Wish::Picture(start) => Request::Picture { start: *start },

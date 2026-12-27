@@ -87,10 +87,19 @@ impl Lines {
 
     /// The network cell is gone and has taken all lines with it.
     pub fn network_lost(&mut self, now: Duration) -> Vec<Step> {
+        self.end_all(false, now)
+    }
+
+    /// The devices belong to another manager now.
+    pub fn stop(&mut self, now: Duration) -> Vec<Step> {
+        self.end_all(true, now)
+    }
+
+    fn end_all(&mut self, close: bool, now: Duration) -> Vec<Step> {
         let ids: Vec<u32> = self.all.iter().map(|line| line.id).collect();
         let mut steps = Vec::new();
         for id in ids {
-            self.end(id, false, now, &mut steps);
+            self.end(id, close, now, &mut steps);
         }
         self.visits.iter_mut().for_each(|visit| visit.due = now);
         steps

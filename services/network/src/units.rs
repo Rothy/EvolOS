@@ -140,7 +140,7 @@ impl Units {
     ) {
         self.connections.poll(sockets, now);
         self.open_or_close(interface, sockets);
-        self.hear(sockets, now);
+        self.hear(places, sockets, now);
         if let Some(search) = &mut self.search {
             let is_due = |time: &Duration| now >= search.since + *time;
             if QUESTIONS.get(search.asked).is_some_and(is_due) {
@@ -182,7 +182,7 @@ impl Units {
         }
     }
 
-    fn hear(&mut self, sockets: &mut Sockets, now: Duration) {
+    fn hear(&mut self, places: Places, sockets: &mut Sockets, now: Duration) {
         let Some(socket) = self.socket else {
             return;
         };
@@ -194,19 +194,20 @@ impl Units {
             // Only where the packet really came from. An address inside it
             // could lead anywhere.
             let at = SocketAddr::new(IpAddr::from(addr), UNIT_PORT);
-            if !is_place(at, UNIT_PORT) {
+            // Some networks send back what was said here.
+            let is_own = at.ip() == places.six || places.four.is_some_and(|four| at.ip() == four);
+            if is_own || !is_place(at, UNIT_PORT) {
                 continue;
             }
             match (mdns::read(packet), &mut self.own, &mut self.search) {
                 (Some(Packet::Question), Some(own), _) if own.due.is_none() => {
                     own.due = Some(own.told.map_or(now, |told| now.max(told + PAUSE)));
                 }
-                (Some(Packet::Units(units)), own, Some(search)) => {
-                    let own = own.as_ref().map(|own| own.unit.id);
+                (Some(Packet::Units(units)), _, Some(search)) => {
                     for unit in units {
                         let is_new = !search.found.iter().any(|old| *old == (unit.clone(), at));
                         let has_room = search.found.len() < MOST_FOUND;
-                        if is_new && has_room && own != Some(unit.id) {
+                        if is_new && has_room {
                             search.found.push((unit.clone(), at));
                             self.events
                                 .push_back(UnitConnectionEvent::Found { unit, at });

@@ -150,6 +150,13 @@ pub fn refusal(refusal: &Refusal, sent: Option<&Functions>) -> String {
         Refusal::Bus => "This is a bus. The command parts shows what is connected to it.".into(),
         Refusal::NoBus => "The description of this device has no bus.".into(),
         Refusal::NoScreen => "The device has no screen, or it shows nothing yet.".into(),
+        Refusal::NotLeading { number } => {
+            format!("Another manager leads this device, with the number {number}.")
+        }
+        Refusal::ManagerList => {
+            "This list of managers is not newer, does not fit together, or may not be changed by this PC."
+                .into()
+        }
         Refusal::NotHere => "This output belongs to another device.".into(),
         Refusal::TooManyPermits => "The device has four permits already.".into(),
         Refusal::TooManyTargets => "The device uses three other devices already.".into(),

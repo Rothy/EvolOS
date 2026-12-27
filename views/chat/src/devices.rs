@@ -131,6 +131,18 @@ impl App {
         self.devices.find_units();
     }
 
+    /// Whether the user wants this EvolOS to become the active manager.
+    pub(crate) fn asks_to_lead(&self, text: &str) -> bool {
+        let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();
+        ["take over the devices", "take over the unit"].contains(&plain.as_str())
+    }
+
+    pub(crate) fn lead_unit(&mut self) {
+        self.show(View::Devices);
+        self.devices.act(Change::Back);
+        self.devices.ask_take_over();
+    }
+
     /// Whether the user wants to start a unit or see it.
     pub(crate) fn asks_for_unit(&self, text: &str) -> bool {
         let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();

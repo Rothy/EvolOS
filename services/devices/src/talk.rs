@@ -2,7 +2,7 @@
 
 use alloc::{vec, vec::Vec};
 use evolos_device::PublicKey;
-use evolos_protocol::MAX_TEXT;
+use evolos_protocol::{ChangeProblem, MAX_TEXT};
 use evolos_saved::DEVICES;
 use evolos_secure::{Connection, EXTRA};
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,17 @@ pub enum Talk {
     More,
     /// The passive manager leaves the unit.
     Leave,
+    /// So many devices accept the passive manager.
+    Known(Option<u16>),
+    /// A person at the passive manager wants it to become the active one.
+    AskLead,
+    /// That is not possible now.
+    NotNow(ChangeProblem),
+    /// The passive manager is the active one from now on, if it has exactly this
+    /// list.
+    Lead(Version),
+    /// It is, and this is its number.
+    Leads(u32),
 }
 
 /// Two bytes with the length come first.

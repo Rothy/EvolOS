@@ -209,6 +209,9 @@ impl App {
         } else if self.asks_to_join(&text) {
             self.editor.clear();
             self.join_unit();
+        } else if self.asks_to_lead(&text) {
+            self.editor.clear();
+            self.lead_unit();
         } else if self.asks_for_devices(&text) {
             self.editor.clear();
             self.show_devices("");

@@ -182,6 +182,12 @@ pub enum DevicesRequest {
     RemoveManager(PublicKey),
     /// Only for a passive manager. Its copy of the list goes.
     LeaveUnit,
+    /// This manager becomes the active one, and the active one passive. Works on
+    /// both of them, while they are connected.
+    ChangeActive(PublicKey),
+    /// Only for a passive manager: it becomes the active one without asking,
+    /// because the active one is gone.
+    TakeOver,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,7 +323,21 @@ pub enum DevicesEvent {
     },
     UnitsSearched,
     Joining(Joining),
+    /// How far a [`DevicesRequest::ChangeActive`] or a
+    /// [`DevicesRequest::TakeOver`] is.
+    Changing(Changing),
+    /// This EvolOS was the active manager, and has met one that took over in the
+    /// meantime. Its list counts now.
+    Overruled {
+        /// Devices that only the list here had. At most [`MAX_LOST`].
+        lost: Vec<String>,
+        /// How many more there were.
+        more: u16,
+    },
 }
+
+/// Names in one [`DevicesEvent::Overruled`].
+pub const MAX_LOST: usize = 8;
 
 /// Several EvolOS that manage the same devices.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -347,6 +367,8 @@ pub struct ManagerInfo {
     pub has_all: bool,
     /// Its stick does not take the list, so a restart loses it.
     pub cannot_save: bool,
+    /// How many devices of the list accept it. `None` if nobody has asked them.
+    pub known: Option<u16>,
 }
 
 /// Between this EvolOS and another manager.
@@ -360,6 +382,29 @@ pub enum Contact {
     Lost(Duration),
     /// The active manager does not know this EvolOS any more.
     Refused,
+}
+
+/// How far a change of the active manager is, where a person asked for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Changing {
+    Waiting,
+    Done,
+    Failed(ChangeProblem),
+}
+
+/// Nothing was changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChangeProblem {
+    /// The two managers are not connected.
+    NotConnected,
+    /// The passive one does not have the whole list yet.
+    NotReady,
+    /// The stick of the passive one does not take the list.
+    CannotSave,
+    /// The other side did not finish it in time.
+    NoAnswer,
+    /// The active manager is there, so it has to agree.
+    StillThere,
 }
 
 /// How far joining a unit is, on either side.
@@ -509,6 +554,24 @@ pub struct DeviceInfo {
     pub chip: String,
     pub firmware: String,
     pub functions: u8,
+    pub standing: Standing,
+}
+
+/// How a device stands to the unit of this EvolOS, as far as this is the active
+/// manager.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Standing {
+    /// Not asked yet, without a unit, or the firmware is too old for units.
+    #[default]
+    Unknown,
+    /// It obeys this EvolOS and knows all managers.
+    Fine,
+    /// It was paired before it knew managers.
+    NeedsCable,
+    /// It obeys another manager.
+    Other,
+    /// It has too many other owners for all managers.
+    NoRoom,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -191,14 +191,14 @@ impl App {
     /// The page keys move the menu with the focus, or the cells.
     pub(crate) fn scroll_of_menus(&mut self) -> Option<&mut Scroll> {
         self.shown?;
-        let is_in_views = matches!(self.focus, Some(Action::OpenKept(_)));
+        let is_in_views = self.focus.is_some_and(is_in_menu);
         let scrolls = [&mut self.menu_scroll, &mut self.panel_scroll];
         let scroll = scrolls.into_iter().nth(usize::from(!is_in_views))?;
         (scroll.limit > 0).then_some(scroll)
     }
 
     pub(crate) fn show_in_menus(&mut self, stop: &Stop<Action>) {
-        if matches!(stop.action, Action::OpenKept(_)) {
+        if is_in_menu(stop.action) {
             self.menu_scroll.show(stop);
         } else {
             self.panel_scroll.show(stop);
@@ -264,6 +264,13 @@ impl App {
     pub fn write(&mut self, letter: char) {
         self.editor.insert(letter);
     }
+}
+
+fn is_in_menu(action: Action) -> bool {
+    matches!(
+        action,
+        Action::OpenKept(_) | Action::OpenChat | Action::OpenDevices
+    )
 }
 
 #[cfg(test)]

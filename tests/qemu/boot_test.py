@@ -52,8 +52,8 @@ PARTS_QUESTION = (560, 1040)
 SCREEN = (1920, 1080)
 BACK = (230, 28)
 EVOLOS = (78, 28)
-# Behind the click on EvolOS.
-FIRST_VIEW = (78, 166)
+# Behind the click on EvolOS, next to the chat.
+FIRST_VIEW = (187, 166)
 # On the table of the card game.
 STOCK = (548, 215)
 WASTE = (700, 270)

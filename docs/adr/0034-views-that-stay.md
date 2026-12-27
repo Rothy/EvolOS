@@ -12,7 +12,9 @@ A view belonged to the message that built it. A new chat or a restart ended it, 
 
 **A view is kept when it is opened for the first time.** From then on it is on the stick and in a menu on the left, next to the cells on the right. **EvolOS** at the top left opens both. Each view is an icon with its name, because an icon is found faster than a line in a list, also with a finger. A view without an icon shows its first letters.
 
-**The order is by use.** What was opened most often in the last 30 days comes first. With the same number, the last one opened wins. The interface does not explain this.
+**The user's views go down from the top, and what belongs to EvolOS stays at the bottom.** The chat is always first, because it is where a person begins. Then come the views of the user. EvolOS Setup is at the bottom left with the devices next to it, and later pages for administration join them there. These places never move, so a person finds them without looking.
+
+**The order of the user's views is by use.** What was opened most often in the last 30 days comes first. With the same number, the last one opened wins. The interface does not explain this.
 
 **The name is enough.** Whoever writes `Amazon` opens the view with this name, without a model. A part of the name is enough if only one view has it. A longer question goes to the model, which has the action `open_view`. It hears the names only with a question that can be about views, so they do not go to a model on another computer with every message. Opening needs no card, because it changes nothing.
 

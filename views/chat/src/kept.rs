@@ -106,14 +106,7 @@ impl Views {
         };
         new.place = Some(place);
         if new.text.is_empty() {
-            let setup = &mut self.views[0];
-            if setup.place.is_none() {
-                // It may have been opened before the stick was there.
-                setup.last = setup.last.max(new.last);
-                setup.opened.append(&mut new.opened);
-                setup.opened.sort_unstable();
-                setup.place = Some(place);
-            }
+            // An older EvolOS counted here how often Setup was opened.
             return;
         }
         let known = self.views.iter_mut().find(|view| view.place == Some(place));
@@ -146,10 +139,11 @@ impl Views {
         wall.unwrap_or(last.unwrap_or(0) + 1)
     }
 
-    /// The most used of the last days first.
+    /// The views of the user, the most used of the last days first.
     pub fn sorted(&self, wall: Option<u64>) -> Vec<&Kept> {
         let today = self.time(wall) / DAY;
-        let mut views: Vec<&Kept> = self.views.iter().collect();
+        let own = self.views.iter().filter(|view| view.id != SETUP);
+        let mut views: Vec<&Kept> = own.collect();
         views.sort_by_key(|view| Reverse((view.uses(today), view.last, view.id)));
         views
     }
@@ -189,7 +183,7 @@ impl Views {
             Some(view) => view.id,
             None => {
                 let id = self.next_id();
-                let place = if self.views.len() + self.foreign.len() < MAX_VIEWS {
+                let place = if self.sorted(wall).len() + self.foreign.len() < MAX_VIEWS {
                     None
                 } else {
                     self.make_room(wall)
@@ -228,8 +222,7 @@ impl Views {
 
     /// Forgets the view that is used least.
     fn make_room(&mut self, wall: Option<u64>) -> Option<u8> {
-        let least = self.sorted(wall).into_iter().rev();
-        let least = least.map(|view| view.id).find(|id| *id != SETUP)?;
+        let least = self.sorted(wall).last()?.id;
         let index = self.views.iter().position(|view| view.id == least)?;
         self.views.remove(index).place
     }
@@ -302,7 +295,7 @@ impl Views {
         if !name::is_about(question, &self.names()) {
             return Vec::new();
         }
-        let views = self.sorted(wall).into_iter();
+        let views = self.sorted(wall).into_iter().chain(self.get(SETUP));
         views.map(|view| &view.name[..]).collect()
     }
 }

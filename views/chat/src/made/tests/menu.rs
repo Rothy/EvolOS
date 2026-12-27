@@ -39,7 +39,7 @@ fn both_menus_open_and_close_together() {
         app.window(WindowEvent::Surface { width, height });
         click(&mut app, Action::ToggleCells);
         assert!(shows(&mut app, "Views") && shows(&mut app, "Cells"));
-        assert!(shows(&mut app, "Thing") && shows(&mut app, "EvolOS Setup"));
+        assert!(shows(&mut app, "Thing") && shows(&mut app, "Setup"));
         press(&mut app, keys::ESCAPE);
         assert!(!shows(&mut app, "Views") && !shows(&mut app, "Cells"));
     }
@@ -50,7 +50,7 @@ fn a_new_view_is_in_the_menu_and_opens_from_there() {
     let mut app = started();
     build(&mut app, "Amazon");
     build(&mut app, "Weather");
-    assert_eq!(menu(&mut app), ["Weather", "Amazon", "EvolOS Setup"]);
+    assert_eq!(menu(&mut app), ["Weather", "Amazon"]);
     app.act(Action::ForgetChat);
     let (amazon, weather) = (id(&app, "amazon"), id(&app, "weather"));
     click(&mut app, Action::ToggleCells);
@@ -113,5 +113,58 @@ fn openings_reach_the_stick_when_it_is_there() {
     app.views(ViewsEvent::AllSent);
     assert_eq!(saved(app.take_effects()), 1);
     app.act(Action::OpenKept(SETUP));
-    assert_eq!(saved(app.take_effects()), 1);
+    assert_eq!(saved(app.take_effects()), 0, "its place is fixed");
+}
+
+/// Where the menu shows this.
+fn place(app: &App, action: Action) -> evolos_elements::paint::Rect {
+    let mut hits = app.hits.iter();
+    hits.find(|(_, hit)| *hit == action).expect("in the menu").0
+}
+
+#[test]
+fn the_chat_is_first_and_what_belongs_to_evolos_is_at_the_bottom() {
+    for (width, height) in [(1920, 1080), (1366, 768), (800, 600)] {
+        let mut app = started();
+        app.window(WindowEvent::Surface { width, height });
+        for name in ["Amazon", "Weather", "Notes", "Maps", "Mail", "News"] {
+            build(&mut app, name);
+        }
+        click(&mut app, Action::ToggleCells);
+        app.view();
+        let newest = app.kept.sorted(app.setup.clock.on_the_wall())[0].id;
+        let chat = place(&app, Action::OpenChat);
+        let first = place(&app, Action::OpenKept(newest));
+        assert!(chat.y == first.y && chat.x < first.x);
+        let setup = place(&app, Action::OpenKept(SETUP));
+        let devices = place(&app, Action::OpenDevices);
+        assert!(setup.x == chat.x && setup.y == devices.y && devices.x > setup.x);
+        assert!(height as i32 - setup.bottom() < 30);
+
+        app.window(WindowEvent::Pointer {
+            x: chat.x as u32,
+            y: chat.y as u32,
+            pressed: false,
+        });
+        app.window(WindowEvent::Wheel(-9));
+        app.view();
+        assert_eq!(place(&app, Action::OpenKept(SETUP)), setup, "it stays");
+    }
+}
+
+#[test]
+fn the_menu_leads_to_the_chat_and_to_the_devices() {
+    let mut app = with_view(VIEW);
+    assert!(matches!(app.view, View::Made(_)));
+    click(&mut app, Action::ToggleCells);
+    click(&mut app, Action::OpenDevices);
+    assert_eq!(app.view, View::Devices);
+    press(&mut app, keys::ESCAPE);
+    assert!(matches!(app.view, View::Made(_)));
+    click(&mut app, Action::ToggleCells);
+    click(&mut app, Action::OpenChat);
+    assert_eq!(app.view, View::Chat);
+    click(&mut app, Action::ToggleCells);
+    click(&mut app, Action::OpenChat);
+    assert!(app.view == View::Chat && !shows(&mut app, "Cells"));
 }

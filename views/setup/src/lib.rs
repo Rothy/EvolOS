@@ -7,6 +7,7 @@ extern crate alloc;
 pub mod clock;
 mod disks;
 pub mod hardware;
+mod install;
 pub mod keyboard;
 mod keys;
 mod library;
@@ -26,8 +27,8 @@ pub use view::{Known, OwnModel, layout_name};
 use alloc::{format, string::String};
 use evolos_actions::Call;
 use evolos_protocol::{
-    FetchRequest, KeysRequest, LibraryRequest, ModelsRequest, NetworkRequest, SettingsRequest,
-    TimeRequest,
+    ChosenDisk, FetchRequest, KeysRequest, LibraryRequest, ModelsRequest, NetworkRequest,
+    SettingsRequest, TimeRequest,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +104,8 @@ pub enum Action {
     Unlock,
     CheckNetwork,
     Share(Part, Consent),
+    /// Opens the question whether to erase the disk with this number.
+    Install(u32),
     /// Does what the open question asks.
     Agree,
     Cancel,
@@ -117,6 +120,8 @@ pub enum Effect {
     Library(LibraryRequest),
     Time(TimeRequest),
     Keys(KeysRequest),
+    /// A person agreed to erase this disk.
+    Install(ChosenDisk),
 }
 
 /// As on the packaging of disks, such as "2.5 GB".

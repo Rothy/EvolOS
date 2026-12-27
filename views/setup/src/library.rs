@@ -124,22 +124,22 @@ pub fn explain(problem: LibraryProblem, offer: &ModelOffer) -> (&'static str, St
             format!("{source} sent something else than the list names. EvolOS did not keep it."),
         ),
         LibraryProblem::NoRoom => (
-            "The stick is full",
+            "There is not enough room",
             format!(
-                "This model needs {}. Remove another one or use a larger stick.",
+                "This model needs {}. Remove another one to make room.",
                 size(*bytes)
             ),
         ),
         LibraryProblem::Stick => (
-            "The stick does not take the model",
-            "It may be write protected or damaged. Restart this PC, then try again.".into(),
+            "The model cannot be saved",
+            "The stick or the disk may be write protected or damaged. Restart this PC, then try again.".into(),
         ),
         LibraryProblem::Memory => (
             "It did not fit into the memory",
             "The model that came with EvolOS answers instead.".into(),
         ),
         LibraryProblem::Damaged => (
-            "The stick does not give it back",
+            "The saved model cannot be read",
             "The model that came with EvolOS answers instead. Remove this one, then load it again."
                 .into(),
         ),

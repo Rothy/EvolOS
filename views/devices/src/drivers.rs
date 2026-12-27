@@ -136,7 +136,7 @@ impl Devices {
         let (name, _) = title(name.unwrap_or_default(), vendor, product);
         (
             format!("Remove the driver for {name}?"),
-            "EvolOS ends it and deletes the program from the stick. You can build a new one at any \
+            "EvolOS ends it and deletes its program. You can build a new one at any \
              time."
                 .into(),
         )

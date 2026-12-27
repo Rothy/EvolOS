@@ -233,7 +233,7 @@ impl Workshop {
                 self.draw_program(scene, &mut flow);
             }
             Step::Works => {
-                let text = "EvolOS keeps it on the stick and starts it with the device. Under \
+                let text = "EvolOS keeps it and starts it with the device. Under \
                             Devices you can build it again or remove it.";
                 flow.add(|at| scene.body(at, text));
                 self.draw_log(scene, &mut flow, "What it reports");
@@ -274,7 +274,7 @@ impl Workshop {
         self.draw_cost(scene, flow, 1, 0);
         let text = format!(
             "Your own document has to be plain text of 64 KiB at most. Save it as {SOURCE_FILE} \
-             in the folder EVOLOS on the stick."
+             in the folder EVOLOS."
         );
         flow.add(|at| scene.note(at, &text));
     }

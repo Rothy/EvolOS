@@ -369,7 +369,7 @@ class Person:
 
 
 def without_model(guest: Guest, person: Person) -> None:
-    guest.expect("MODEL.GGU is not on the stick", BOOT_TIMEOUT)
+    guest.expect("MODEL.GGU is missing", BOOT_TIMEOUT)
     person.finish_setup()
     person.wait("a warning", Picture.has_warning)
     person.check_typing()

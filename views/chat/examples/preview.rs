@@ -9,12 +9,12 @@ use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
     Address, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceInfo, DeviceKind,
-    DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, InnerDisk, Key,
-    KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem, ModelEvent, ModelOffer,
-    ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper, RemoteModel,
-    Said, Saving, Server, SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step,
-    TimeEvent, TimeSource, UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent,
-    WorkshopState, keys,
+    DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, InnerDisk,
+    InstallEvent, Key, KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem,
+    ModelEvent, ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState,
+    Offers, Paper, RemoteModel, Said, Saving, Server, SettingsEvent, SharingEvent, SharingProblem,
+    SignIn, Speed, Step, TimeEvent, TimeSource, UsbDevice, UsbEndpoint, UsbKind, WindowEvent,
+    WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -499,6 +499,18 @@ fn devices(all: &mut Pictures) {
     all.save("place", WIDE);
     all.save("place-old", OLD);
     all.save("place-small", SMALL);
+    all.app.change(Change::Install(2));
+    all.save("install-question", OLD);
+    all.save("install-question-small", SMALL);
+    all.save("install-question-tiny", TINY);
+    all.app.change(Change::Agree);
+    all.app.settings(SettingsEvent::DiskGone { number: 2 });
+    let percent = 42;
+    all.app.installer(InstallEvent::Progress { percent });
+    all.save("installing", OLD);
+    all.app.installer(InstallEvent::Done);
+    all.save("installed", OLD);
+    all.save("installed-small", SMALL);
 }
 
 fn views(all: &mut Pictures) {
@@ -715,7 +727,7 @@ fn chat(all: &mut Pictures) {
     parts(all);
     menus(all);
     line(all);
-    let reason = "MODEL.GGU is not on the stick".into();
+    let reason = "MODEL.GGU is missing".into();
     all.app.model(ModelEvent::Unavailable(reason));
     all.save("no-model", USUAL);
 }

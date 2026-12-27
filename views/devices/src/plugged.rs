@@ -159,8 +159,8 @@ fn not_paired(problem: &PairingProblem) -> String {
         }
         PairingProblem::Nonsense => "The device answered something that makes no sense.".into(),
         PairingProblem::NoKey => {
-            "This EvolOS has no key. The PC offers no secure random numbers, or the list of \
-             devices on the stick cannot be read."
+            "This EvolOS has no key. The PC offers no secure random numbers, or the saved \
+             list of devices cannot be read."
                 .into()
         }
         PairingProblem::Busy => "The device is in use. Try again in a moment.".into(),

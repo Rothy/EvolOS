@@ -310,6 +310,7 @@ fn command(text: &str) -> Option<Action> {
         "network" | "show network" => Some(Action::Open(Section::Network)),
         "models" | "show models" => Some(Action::Open(Section::Model)),
         "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
+        "install evolos" | "disks" | "show disks" => Some(Action::Open(Section::Place)),
         "check network" | "check internet" => Some(Action::CheckNetwork),
         other => wanted_layout(other).map(|layout| Action::Run(Call::SetKeyboard(layout))),
     }

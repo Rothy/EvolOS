@@ -13,7 +13,7 @@ use evolos_elements::{
 use evolos_protocol::ViewsEvent;
 
 const CANNOT_SAVE: &str =
-    "The stick does not take changes. Your views last until you switch this PC off.";
+    "EvolOS cannot save anything now. Your views last until you switch this PC off.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Origin {
@@ -41,7 +41,7 @@ impl App {
         self.effects.extend(requests.into_iter().map(Effect::Views));
         if let Some(name) = self.kept.take_too_large() {
             let text = format!(
-                "The stick has no room for \u{201c}{name}\u{201d}. It lasts until you switch \
+                "There is no room to save \u{201c}{name}\u{201d}. It lasts until you switch \
                  this PC off."
             );
             self.hint = Some((text, true));

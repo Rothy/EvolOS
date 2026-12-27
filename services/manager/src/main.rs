@@ -395,7 +395,7 @@ impl Manager {
                     let reason = missing
                         .find(|(name, _)| INCLUDED_MODELS.contains(&name.as_str()))
                         .map_or(
-                            format!("{} is not on the stick", INCLUDED_MODELS[0]),
+                            format!("{} is missing", INCLUDED_MODELS[0]),
                             |(name, reason)| format!("{name} {reason}"),
                         );
                     self.tell(index, FromManager::NoModelFile(reason))

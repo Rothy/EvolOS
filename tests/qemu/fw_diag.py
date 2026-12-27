@@ -64,7 +64,7 @@ def hang(image, tmp, starts):
     """Says what QEMU's threads wait for while a read hangs."""
     seen = 0
     for _ in range(starts):
-        args = qemu.command(image, tmp, 512, 4, ("kvm",)) + ["-display", "none", "-serial", "stdio", "-monitor", "none"]
+        args = before(qemu.command(image, tmp, 512, 4, ("kvm",))) + ["-display", "none", "-serial", "stdio", "-monitor", "none"]
         process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         text = []
         def read():
@@ -80,6 +80,11 @@ def hang(image, tmp, starts):
             for _ in range(12):
                 print("MAIN", shell(f"sudo cat /proc/{pid}/task/{pid}/syscall | cut -c1-60; sudo cat /proc/{pid}/task/{pid}/stack | head -4 | tr '\n' ' '; grep ctxt /proc/{pid}/task/{pid}/status | tr '\n' ' '").replace("\n", " | "), flush=True)
                 time.sleep(0.1)
+            for item in os.listdir(f"/proc/{pid}/fdinfo"):
+                info = shell(f"sudo cat /proc/{pid}/fdinfo/{item}")
+                if "eventfd-count" in info and "eventfd-count:                0" not in info:
+                    print("WAKEUP not collected", item, info.replace("
+", " "), flush=True)
             for tid in sorted(os.listdir(f"/proc/{pid}/task")):
                 print("THREAD", shell(f"cat /proc/{pid}/task/{tid}/comm; sudo cat /proc/{pid}/task/{tid}/syscall | cut -c1-40; sudo head -2 /proc/{pid}/task/{tid}/stack").replace("\n", " | "), flush=True)
             for item in shell(f"ls /proc/{pid}/fdinfo").split():
@@ -89,24 +94,15 @@ def hang(image, tmp, starts):
         if seen == 3: return
 
 
-def uring(allowed):
-    shell(f"sudo sysctl -w kernel.io_uring_disabled={0 if allowed else 2}")
-
-
-def one_core(args):
-    args = list(args); args[args.index("-smp") + 1] = "1"; return args
+def before(args):
+    return args[args.index(qemu.find_qemu()):]
 
 
 def steps(image, tmp):
-    same = lambda a: a
-    print("io_uring_disabled was", shell("cat /proc/sys/kernel/io_uring_disabled"))
-    print(shell("apt-cache policy qemu-system-x86 qemu-system-x86-hwe; apt-cache search qemu | grep hwe"), flush=True)
-    intel = "GenuineIntel" in Path("/proc/cpuinfo").read_text()
-    for turn in range(5 if intel else 1):
-        rate(f"{turn} unchanged", image, tmp, same, 40, 5.0)
-        uring(False); rate(f"{turn} without io_uring", image, tmp, same, 40, 5.0); uring(True)
-        rate(f"{turn} one core", image, tmp, one_core, 40, 5.0)
-    if intel: hang(image, tmp, 80)
+    for turn in range(6):
+        rate(f"{turn} before", image, tmp, before, 40, 5.0)
+        rate(f"{turn} after", image, tmp, lambda args: args, 40, 5.0)
+    hang(image, tmp, 80)
 
 
 main()

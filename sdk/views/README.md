@@ -5,6 +5,7 @@ A language model builds a view by describing it in JSON. This crate knows the fo
 ```json
 {
   "title": "Example",
+  "icon": "🧮",
   "values": {"x": 1, "on": false, "rows": [{"name": "a", "size": 2}]},
   "computed": {"total": "sum(rows, item.size) * x"},
   "content": [
@@ -21,6 +22,7 @@ A language model builds a view by describing it in JSON. This crate knows the fo
 | Part | What it holds |
 |---|---|
 | `title` | The name of the view |
+| `icon` | One symbol for the menu with the views. Without it, the menu shows the first letters of the name. Small models are not asked for it |
 | `plan` | How the view works, in the words of the model. Nobody sees it, but small models calculate better after writing it. The checker does not need it |
 | `blocks` | The elements that do the work of the view, chosen by the model before it writes values. Small models pick from a list better than they program, and the `Guide` holds them to their choice. The checker does not need it |
 | `values` | What the view remembers, with start values: numbers, texts, yes or no, and lists. The first row of a list names its fields. If the first row is blank, the list starts empty |

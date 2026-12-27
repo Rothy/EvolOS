@@ -2,7 +2,7 @@
 
 mod actions;
 mod conversation;
-mod input;
+pub mod input;
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -11,7 +11,7 @@ use core::time::Duration;
 use evolos_actions::Call;
 use evolos_protocol::{
     CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, LibraryEvent,
-    ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager,
+    ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager, ViewsRequest,
 };
 
 use evolos_devices_view::{Action as DeviceChange, Devices};
@@ -26,7 +26,8 @@ use evolos_setup::{Action as Change, Effect as Request, Section, Setup};
 
 use crate::{
     devices::Ordered,
-    made::{Built, Open},
+    kept::{SETUP, Views},
+    made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
 };
@@ -87,17 +88,30 @@ pub enum Action {
     /// The model builds the last view by itself instead of choosing one.
     BuildAnyway,
     BackToChat,
+    /// Opens the field for what should change, or closes it.
+    OpenChange,
+    /// The model corrects what went wrong in the open view.
+    RepairView,
     /// Sends what should change in the open view.
     Change,
     WriteChange,
     /// Sends the last wish for a view as an ordinary question.
     AnswerInstead,
+    /// Opens a view of the menu.
+    OpenKept(u32),
+    /// Opens the menu with the views, for the keyboard.
+    ShowViews,
     /// Opens the question whether to share the view of this message.
     ShareView(usize),
     /// Takes one of several views into the question, or out of it.
     ChooseOffer(usize),
-    /// Shows every letter that is sent, or hides it.
-    ShowSent,
+    /// Shows what one of several views consists of.
+    ShowOffer(usize),
+    /// Takes a part of a view, or leaves it out.
+    ChoosePart(usize, usize),
+    /// Shows every letter of a part.
+    ShowPart(usize, usize),
+    BackToOffers,
     Share,
 }
 
@@ -108,8 +122,7 @@ pub enum View {
     Chat,
     Setup,
     Devices,
-    /// The view of this message.
-    Made(usize),
+    Made(Origin),
 }
 
 /// Asked on a card above everything else.
@@ -131,6 +144,7 @@ pub enum Effect {
     Setup(Request),
     Manager(ToManager),
     Sharing(SharingRequest),
+    Views(ViewsRequest),
     Devices(DevicesRequest),
     Crash,
 }
@@ -197,6 +211,7 @@ pub struct App {
     pub(crate) messages: Vec<Message>,
     /// The views that keep their values. What the user sees is at the end.
     pub(crate) open: Vec<Open>,
+    pub(crate) kept: Views,
     pub(crate) shelf: Shelf,
     pub(crate) sharing: Sharing,
     pub(crate) editor: Editor,
@@ -225,17 +240,25 @@ pub struct App {
     pub(crate) question: Option<Question>,
     /// What the last command did, and whether it is a warning.
     pub(crate) hint: Option<(String, bool)>,
+    /// The user sent the text in the field before the model was ready.
+    sends_when_ready: bool,
     /// `None` is the text field.
     pub(crate) focus: Option<Action>,
     pub(crate) hover: Option<Action>,
     pub(crate) pressed: Option<Action>,
     pub(crate) pointer: (i32, i32),
     button: bool,
+    /// The button went down in the open view, which hears of the pointer until it
+    /// is up again.
+    is_in_view: bool,
     pub(crate) hits: Vec<(Rect, Action)>,
     pub(crate) stops: Vec<Stop<Action>>,
 
     pub(crate) scroll: Scroll,
+    /// Of the cells at the right.
     pub(crate) panel_scroll: Scroll,
+    /// Of the views at the left.
+    pub(crate) menu_scroll: Scroll,
 
     pub(crate) effects: Vec<Effect>,
 }
@@ -265,6 +288,7 @@ impl App {
             now: Duration::ZERO,
             messages: Vec::new(),
             open: Vec::new(),
+            kept: Views::default(),
             shelf: Shelf::default(),
             sharing: Sharing::default(),
             editor: Editor::new(MAX_LETTERS),
@@ -282,11 +306,13 @@ impl App {
             shown: None,
             question: None,
             hint: None,
+            sends_when_ready: false,
             focus: None,
             hover: None,
             pressed: None,
             pointer: (-1, -1),
             button: false,
+            is_in_view: false,
             hits: Vec::new(),
             stops: Vec::new(),
             scroll: Scroll {
@@ -294,6 +320,7 @@ impl App {
                 ..Scroll::default()
             },
             panel_scroll: Scroll::default(),
+            menu_scroll: Scroll::default(),
             effects: Vec::new(),
         }
     }
@@ -323,7 +350,12 @@ impl App {
     pub fn rest(&self) -> Option<Duration> {
         // The list says how long ago a device was there.
         let of_devices = (self.view == View::Devices).then_some(Duration::from_secs(30));
-        let rests = [self.setup.clock.rest(), self.rest_of_views(), of_devices];
+        let rests = [
+            self.setup.clock.rest(),
+            self.rest_of_views(),
+            self.rest_of_building(),
+            of_devices,
+        ];
         rests.into_iter().flatten().min()
     }
 
@@ -346,8 +378,6 @@ impl App {
             let name = &cell.name;
             let text = "Open the cells at the top left to start it.";
             (format!("The {name} cell has failed. {text}"), true)
-        } else if let Some(text) = self.replacement().filter(|_| !self.messages.is_empty()) {
-            (text, true)
         } else if let Model::Unavailable(reason) = &self.model {
             (format!("There is no model: {reason}."), true)
         } else if self.is_full() {
@@ -387,15 +417,6 @@ impl App {
         }
     }
 
-    /// What to say if the model was refused and another one takes over.
-    pub(crate) fn replacement(&self) -> Option<String> {
-        let is_refused = matches!(self.model, Model::Unavailable(_));
-        let (refused, next) = self.setup.successor().filter(|_| is_refused)?;
-        Some(format!(
-            "{refused} does not run on this PC, so {next} answers after a restart."
-        ))
-    }
-
     pub fn fetcher_connected(&mut self) {
         self.setup.fetcher_connected();
         self.shelf.fetcher_connected();
@@ -422,13 +443,6 @@ impl App {
 
     pub fn library(&mut self, event: LibraryEvent) {
         self.setup.library(event);
-        self.replace_refused();
-    }
-
-    fn replace_refused(&mut self) {
-        if matches!(self.model, Model::Unavailable(_)) {
-            self.setup.own_model_refused();
-        }
     }
 
     pub fn manager(&mut self, message: FromManager) {
@@ -476,11 +490,19 @@ impl App {
             || self.builds
             || self.view != View::Chat;
         if !self.setup.is_finished && !was_restarted && !is_used {
-            self.open(Section::Keyboard);
+            self.open_setup(Section::Keyboard);
         }
     }
 
     pub(crate) fn open(&mut self, section: Section) {
+        if self.view != View::Setup {
+            self.kept.opened(SETUP, self.setup.clock.on_the_wall());
+            self.save_views();
+        }
+        self.open_setup(section);
+    }
+
+    fn open_setup(&mut self, section: Section) {
         // Setup keeps its place if it shows this already.
         if self.view != View::Setup || self.setup.section() != section {
             self.setup.open(section);

@@ -1,0 +1,11 @@
+[package]
+name = "evolos-view-parts"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "The format of a view in parts that a strong language model writes, and its checker"
+
+[dependencies]
+evolos-script = { path = "../script" }
+evolos-views = { path = "../views" }

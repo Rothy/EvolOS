@@ -10,6 +10,7 @@
   },
   "view": {
     "title": "Area and volume",
+    "icon": "🔷",
     "values": {"shape": "Rectangle", "a": 4, "b": 3, "c": 2, "unit": "m"},
     "computed": {
       "pi": "3.141592653589793",

@@ -48,6 +48,45 @@ fn a_question_gets_an_answer() {
 }
 
 #[test]
+fn a_question_waits_until_the_model_is_ready() {
+    let mut app = started();
+    app.model_connected();
+    app.model(ModelEvent::Loading(40));
+    write(
+        &mut app, "hello
+",
+    );
+    assert_eq!(app.take_effects(), []);
+    assert!(app.hint.is_some());
+    app.model(ready(0));
+    assert_eq!(app.take_effects(), [say(0, "hello")]);
+    assert!(app.hint.is_none() && app.editor.is_blank());
+
+    app.model_connected();
+    write(
+        &mut app, "why
+",
+    );
+    app.model(ModelEvent::Unavailable("too old".into()));
+    assert!(app.hint.is_none(), "it would hide the reason");
+    app.editor.clear();
+
+    app.model_connected();
+    app.model(ModelEvent::Loading(40));
+    write(
+        &mut app, "never
+",
+    );
+    write(&mut app, "mind");
+    app.model(ready(0));
+    let clear = Effect::Model(ModelRequest::NewChat { chat: 1 });
+    assert_eq!(app.take_effects(), [clear]);
+    app.model(ready(1));
+    assert_eq!(app.take_effects(), [], "the text was changed after Enter");
+    assert_eq!(app.editor.text(), "nevermind");
+}
+
+#[test]
 fn long_questions_arrive_complete() {
     let mut app = started();
     let long = "ä".repeat(1000);
@@ -314,6 +353,41 @@ fn the_model_starts_a_tool() {
     app.model(done(0, End::Finished, 90));
     let last = app.messages.last().unwrap();
     assert_eq!((&*last.text, app.question), (wish::UNUSABLE, None));
+}
+
+#[test]
+fn the_model_opens_a_view() {
+    let open = |name: &str| {
+        format!(
+            r#"<tool_call>{{"name": "open_view", "arguments": {{"name": "{name}"}}}}</tool_call>"#
+        )
+    };
+    let mut app = started();
+    let ask = "Where can I change things? Open that for me";
+    exchange(&mut app, ask, &open("Setup"), End::Finished);
+    assert_eq!((app.view, app.question), (View::Setup, None));
+    assert_eq!(app.messages[1].text, "Here is EvolOS Setup.");
+    let mut app = started();
+    exchange(&mut app, ask, &open("Paint"), End::Finished);
+    assert_eq!((app.view, app.question), (View::Chat, None));
+    assert_eq!(app.messages[1].text, wish::NO_VIEW);
+}
+
+#[test]
+fn the_model_hears_of_the_views_only_when_they_matter() {
+    let facts = |question: &str| {
+        let mut app = started();
+        app.model(ready(0));
+        app.take_effects();
+        app.ask(question.into(), false);
+        let is_about = |effect: &Effect| match effect {
+            Effect::Model(ModelRequest::Facts { text, .. }) => text.contains("\"EvolOS Setup\""),
+            _ => false,
+        };
+        app.take_effects().iter().any(is_about)
+    };
+    assert!(facts("Which views are there?"));
+    assert!(!facts("How far is the moon?"));
 }
 
 #[test]

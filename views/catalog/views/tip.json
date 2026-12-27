@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Split the bill",
+    "icon": "🍽",
     "values": {"bill": 50, "percent": 10, "people": 2},
     "computed": {"tip": "bill * percent / 100", "total": "bill + tip"},
     "content": [

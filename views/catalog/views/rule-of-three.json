@@ -11,6 +11,7 @@
   },
   "view": {
     "title": "Rule of three",
+    "icon": "📐",
     "values": {"first": 3, "result": 4.5, "wanted": 5, "thing": "apples", "unit": "euros", "kind": "More gives more"},
     "computed": {"answer": "kind == 'More gives more' ? result / first * wanted : first * result / wanted"},
     "content": [

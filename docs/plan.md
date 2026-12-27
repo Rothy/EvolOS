@@ -213,7 +213,7 @@ Why the blocks are cut this way, and which of them get a cell, is in [ADR 0006](
 |---|---|---|
 | Kernel, drivers and system services | Rust; assembly only where the hardware requires it | Exists |
 | Abilities, servers and apps | Free choice, as long as the language compiles to WebAssembly and fulfills the contract, e.g. Rust, C/C++, Go, C# or AssemblyScript | Planned |
-| Views | No code, only a description | Exists for views that [a model builds](adr/0020-views-by-the-model.md). The chat and Setup are still programs |
+| Views | A description. A strong model adds processes in a part of JavaScript, which EvolOS runs in its own interpreter | Exists for views that a model builds, [as one description](adr/0020-views-by-the-model.md) or [in parts](adr/0026-views-in-parts.md). The chat and Setup are still programs |
 | Build and test scripts on the development machine | Python | Exists |
 
 - **Rust is the default for the AI builder:** The compiler finds many errors early. This replaces neither tests nor review and approval.
@@ -231,7 +231,7 @@ The **default store is only an entry point for discovery**. Users can replace it
 - `ability`: a single ability within a subject; refers to a contract.
 - `element`: one way to show something, for all views.
 - `contract`: versioned contract with interface, required rights and conformance tests.
-- `view`: shareable view; only refers to elements and abilities and brings neither its own code nor its own rights.
+- `view`: shareable view; refers to elements and abilities, and may bring processes that only calculate. It never brings its own rights.
 - `server`: permanently running server service with protocols, ports, data needs and resource limits.
 - `app`: standalone native or WebAssembly application for exceptions such as games.
 - `mcp`: MCP servers, tools, configurations and capability requirements.
@@ -442,11 +442,12 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 
 1. A first ability with a contract and its own cell, to try out the central idea. It describes itself like the [actions](adr/0013-one-list-of-actions.md) that the model can already ask for.
 2. Reports from real PCs for the driver of [Intel network cards](../drivers/net/e1000e/driver.toml), then drivers for more devices, chosen by the [lists of hardware](usb-stick.md#see-your-hardware) that people send.
-3. [Drivers from the internet](adr/0017-drivers-from-the-internet.md), so that a new one does not mean writing the stick again. Encrypted connections to GitHub work, the signed lists are next.
-4. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
-5. Views: more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, and views that use abilities.
-6. Hardware reports for version 0.2 from more PCs.
-7. [EvolOS Embedded](adr/0029-evolos-embedded.md): the [first firmware](../embedded/README.md) works over a cable, joins a Wi-Fi network and answers its owners there. It takes [signed updates](adr/0028-updates-for-devices.md) and goes back if one fails. It [finds sensors and a screen](adr/0031-parts-on-a-bus.md) on its bus. EvolOS [recognizes](adr/0032-devices-over-usb.md) a chip over USB, but does not show it yet. Next are installing from a website, then managing and updating it from EvolOS.
+3. [Drivers that EvolOS builds itself](adr/0033-drivers-built-on-evolos.md). A [driver can be a program](../drivers/README.md#a-driver-as-a-program), and the one for PS/2 works in QEMU. The workshop is next, where a model writes such a program and a person tries it.
+4. [Drivers from the internet](adr/0017-drivers-from-the-internet.md), so that a new one does not mean writing the stick again. Encrypted connections to GitHub work, the signed lists are next.
+5. Installation on a disk as an option, never without a clear yes. EvolOS already [reads NVMe disks](adr/0016-read-disks-before-writing.md), writing to them is the next part. It should also make the start faster than from a USB stick.
+6. Views: they [stay in a menu](adr/0034-views-that-stay.md), and next they keep what a person typed into them. Also more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, a cell for each view [in parts](adr/0026-views-in-parts.md), and more abilities for them than the time.
+7. Hardware reports for version 0.2 from more PCs.
+8. [EvolOS Embedded](adr/0029-evolos-embedded.md): the [first firmware](../embedded/README.md) works over a cable, joins a Wi-Fi network and answers its owners there. It takes [signed updates](adr/0028-updates-for-devices.md) and goes back if one fails. It [finds sensors and a screen](adr/0031-parts-on-a-bus.md) on its bus. EvolOS [recognizes](adr/0032-devices-over-usb.md) a chip over USB, but does not show it yet. Next are installing from a website, then managing and updating it from EvolOS.
 
 ## 11. Repository structure
 

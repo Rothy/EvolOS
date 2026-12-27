@@ -34,7 +34,7 @@ fn outlined(action: Option<Action>, label: &str) -> Button<'_, Action> {
     Button::new(action, label, Look::Outlined)
 }
 
-const NEXT: &str = "Use after the next start";
+const USE: &str = "Use this model";
 const REMOVE: &str = "Remove from the stick";
 
 /// How an entry with a key has to look.
@@ -188,16 +188,15 @@ impl Setup {
                     share it under the license of EvolOS, GPL 3 or later.";
         flow.near(|at| scene.note(at, text));
         for part in Part::ALL {
+            if part == Part::Driver {
+                let text = "EvolOS does not build drivers yet. This counts as soon as it does.";
+                flow.add(|at| scene.note(at, text));
+            }
             let choices = Consent::ALL
                 .map(|consent| Choice::new(consent.name(), Some(Action::Share(part, consent))));
             let chosen = self.consents.of(part);
             let selected = Consent::ALL.iter().position(|&consent| consent == chosen);
             flow.add(|at| scene.segments(at, part.name(), &choices, selected));
-            if part == Part::View {
-                let text = "EvolOS builds views today. What you choose below counts as soon as \
-                            it builds more.";
-                flow.near(|at| scene.note(at, text));
-            }
         }
     }
 
@@ -247,20 +246,9 @@ impl Setup {
             flow.near(|at| scene.buttons(at, &[stop]));
         }
         if let Some(next) = self.library.next() {
-            let title = format!("{} is ready", next.name);
-            let text = "It answers you after the next start.";
-            flow.add(|at| scene.alert(at, Tone::Success, &title, text));
-            let restart = outlined(Some(Action::Run(Call::Restart)), "Restart now");
-            flow.near(|at| scene.buttons(at, &[restart]));
-        } else if known.model == OwnModel::Missing
-            && let Some(broken) = self.library.running()
-            && let Some((place, included)) = self.library.included()
-        {
-            let title = format!("{} does not run on this PC", broken.name);
-            let text = format!("{} came with EvolOS and can answer again.", included.name);
-            flow.add(|at| scene.alert(at, Tone::Danger, &title, &text));
-            let back = outlined(Some(Action::Next(place)), NEXT);
-            flow.near(|at| scene.buttons(at, &[back]));
+            let title = format!("{} is starting", next.name);
+            let text = "It answers you in a moment.";
+            flow.add(|at| scene.alert(at, Tone::Info, &title, text));
         } else if let Some((offer, label)) = self.recommendation() {
             let title = format!("Recommended for this PC: {}", offer.name);
             let has = memory(self.computer.memory_mib);
@@ -304,7 +292,7 @@ impl Setup {
         match offer.state {
             _ if self.library.is_loading() => None,
             ModelState::Offered if self.library.has_room(offer) => Some((offer, load(offer))),
-            ModelState::OnStick => Some((offer, NEXT.into())),
+            ModelState::OnStick => Some((offer, USE.into())),
             _ => None,
         }
     }
@@ -319,7 +307,7 @@ impl Setup {
             ModelState::Loading { .. } => Some((Tone::Info, "Loading")),
             ModelState::Checking => Some((Tone::Info, "Checking")),
             ModelState::OnStick => Some((Tone::Plain, "On the stick")),
-            ModelState::Next => Some((Tone::Info, "After the next start")),
+            ModelState::Next => Some((Tone::Info, "Starting")),
             ModelState::Running => Some((Tone::Success, "Running")),
             ModelState::Failed(_) => Some((Tone::Danger, "Failed")),
             ModelState::Outdated { .. } => Some((Tone::Warning, "Outdated")),
@@ -385,13 +373,10 @@ impl Setup {
                     why_not = Some(format!("{too_large}."));
                 }
                 let next = fits.then_some(Action::Next(place));
-                buttons.push(outlined(next, NEXT));
+                buttons.push(outlined(next, USE));
                 if !offer.is_included {
                     buttons.push(outlined(Some(Action::Remove(place)), REMOVE));
                 }
-            }
-            ModelState::Running if self.library.next().is_some() => {
-                buttons.push(outlined(Some(Action::Next(place)), "Keep using this one"));
             }
             _ => {}
         }

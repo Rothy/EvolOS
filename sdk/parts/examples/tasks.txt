@@ -1,0 +1,100 @@
+=== view
+{"title":"Aufgabenboard","values":{"draft":"","priority":"Mittel","target":"Offen","nextId":6,"selected":null,"columns":[{"id":"todo","name":"Offen","color":"#64748b","tint":"#f8fafc"},{"id":"progress","name":"In Arbeit","color":"#d97706","tint":"#fffbeb"},{"id":"done","name":"Erledigt","color":"#159a72","tint":"#f0fdf7"}],"tasks":{"todo":[{"id":1,"title":"Angebot für Kunde Müller fertigstellen","priority":"Hoch"},{"id":2,"title":"Wochenplanung vorbereiten","priority":"Mittel"},{"id":3,"title":"Rechnungen prüfen","priority":"Niedrig"}],"progress":[{"id":4,"title":"Website-Texte überarbeiten","priority":"Mittel"}],"done":[{"id":5,"title":"Teammeeting vorbereiten","priority":"Niedrig"}]}},"keys":{"enter":"addTask()","escape":"resetInput()"},"content":[{"heading":"Aufgabenboard"},{"text":"Aufgaben anlegen und per Ziehen & Ablegen verschieben. Auf einer Karte ablegen fügt davor ein; auf der Spalte ans Ende."},{"row":[{"input":"draft","label":"Neue Aufgabe","lines":1},{"choice":"priority","label":"Priorität","options":["Niedrig","Mittel","Hoch"],"look":"menu"},{"choice":"target","label":"Spalte","options":["Offen","In Arbeit","Erledigt"],"look":"menu"},{"button":"Hinzufügen","do":"addTask()","look":"main"}]},{"note":"Enter fügt die Aufgabe hinzu · Esc leert das Eingabefeld und hebt die Auswahl auf.","if":"selected === null"},{"row":[{"badge":"{selectedTitle()}"},{"button":"← Nach links","do":"moveSelected(-1)"},{"button":"Nach rechts →","do":"moveSelected(1)"},{"button":"Löschen","do":"deleteSelected()","look":"danger"},{"button":"Auswahl aufheben","do":"clearSelection()"}],"if":"selected !== null"},{"board":[1200,720],"background":"#eaf0f6","content":[{"each":"columns","as":"item","index":"c","content":[{"rect":["30 + c * 390",16,360,688],"round":18,"fill":"item.tint","stroke":"#d5e0ea","thick":1,"drop":"moveTask(dropped, item.id, tasks[item.id].length)"},{"circle":["54 + c * 390",54,7],"fill":"item.color"},{"text":"{item.name}","at":["74 + c * 390",54],"size":22,"bold":true,"fill":"#1e293b"},{"rect":["326 + c * 390",39,44,30],"round":15,"fill":"#e2e8f0"},{"text":"{tasks[item.id].length}","at":["348 + c * 390",54],"size":14,"align":"center","bold":true,"fill":"#475569"},{"line":["46 + c * 390",82,"374 + c * 390",82],"stroke":"#dbe4ec","thick":1},{"text":"Karten hier ablegen","at":["210 + c * 390",370],"size":16,"align":"center","fill":"#94a3b8","if":"tasks[item.id].length === 0","drop":"moveTask(dropped, item.id, 0)"},{"each":"tasks[item.id]","as":"task","index":"i","content":[{"element":"taskCard","with":{"title":"clip(task.title, 31)","priority":"task.priority","color":"priorityColor(task.priority)","active":"selected !== null && selected.id === task.id"},"at":["46 + c * 390","94 + i * 100"],"key":"task.id","drag":"{from: item.id, id: task.id}","press":"selectTask(item.id, task.id)","drop":"moveTask(dropped, item.id, i)"}]}]}]}]}]}
+=== element taskCard
+{"takes":["title","priority","color","active"],"size":[328,88],"content":[{"rect":[0,0,328,88],"round":14,"fill":"{active ? '#fff7ed' : '#ffffff'}","stroke":"{active ? '#f59e0b' : '#d8e1ea'}","thick":"{active ? 3 : 1}","shadow":true},{"rect":[0,0,6,88],"round":3,"fill":"color"},{"text":"{title}","at":[20,27],"size":17,"bold":true,"fill":"#172033"},{"circle":[24,61,4],"fill":"color"},{"text":"{priority}","at":[36,61],"size":13,"bold":true,"fill":"#526175"},{"text":"⠿","at":[302,59],"size":22,"align":"center","fill":"#94a3b8"}]}
+=== processes
+// Fügt die eingegebene Aufgabe in der gewählten Spalte hinzu.
+function addTask() {
+  const title = draft.trim();
+  if (!title) return;
+  const column = columns.find(c => c.name === target) || columns[0];
+  const id = nextId;
+  nextId++;
+  tasks[column.id].push({id: id, title: title, priority: priority});
+  draft = "";
+  selected = {from: column.id, id: id};
+}
+
+// Markiert eine Karte für die Schaltflächen über dem Board.
+function selectTask(columnId, id) {
+  selected = {from: columnId, id: id};
+}
+
+// Verschiebt eine Karte vor den Zielindex oder ans Spaltenende.
+function moveTask(what, toColumn, toIndex) {
+  if (!what || !tasks[what.from] || !tasks[toColumn]) return;
+  const source = tasks[what.from];
+  const targetList = tasks[toColumn];
+  const oldIndex = source.findIndex(task => task.id === what.id);
+  if (oldIndex < 0) return;
+  let insertAt = toIndex;
+  if (what.from === toColumn && oldIndex < toIndex) insertAt--;
+  if (what.from === toColumn && insertAt === oldIndex) {
+    selected = {from: toColumn, id: what.id};
+    return;
+  }
+  const card = source.splice(oldIndex, 1)[0];
+  insertAt = Math.max(0, Math.min(insertAt, targetList.length));
+  targetList.splice(insertAt, 0, card);
+  selected = {from: toColumn, id: what.id};
+}
+
+// Entfernt eine Karte aus ihrer Spalte.
+function removeTask(columnId, id) {
+  const list = tasks[columnId];
+  if (!list) return;
+  const index = list.findIndex(task => task.id === id);
+  if (index >= 0) list.splice(index, 1);
+  if (selected && selected.id === id) selected = null;
+}
+
+// Löscht die aktuell ausgewählte Karte.
+function deleteSelected() {
+  if (selected) removeTask(selected.from, selected.id);
+}
+
+// Verschiebt die Auswahl in die benachbarte Spalte.
+function moveSelected(direction) {
+  const task = selectedTask();
+  if (!task || !selected) return;
+  const columnIndex = columns.findIndex(column => column.id === selected.from);
+  const nextColumn = columns[columnIndex + direction];
+  if (!nextColumn) return;
+  const index = tasks[selected.from].findIndex(entry => entry.id === task.id);
+  moveTask({from: selected.from, id: task.id}, nextColumn.id, Math.min(index, tasks[nextColumn.id].length));
+}
+
+// Sucht die aktuell ausgewählte Aufgabe.
+function selectedTask() {
+  if (!selected || !tasks[selected.from]) return null;
+  return tasks[selected.from].find(task => task.id === selected.id) || null;
+}
+
+// Gibt den Titel der Auswahl für die Anzeige zurück.
+function selectedTitle() {
+  const task = selectedTask();
+  return task ? "Ausgewählt: " + clip(task.title, 42) : "";
+}
+
+// Kürzt lange Kartentitel mit Auslassungspunkten.
+function clip(text, length) {
+  return text.length > length ? text.slice(0, length - 1) + "…" : text;
+}
+
+// Liefert die Farbe zur jeweiligen Priorität.
+function priorityColor(value) {
+  if (value === "Hoch") return "#e25555";
+  if (value === "Mittel") return "#d99a22";
+  return "#3b82f6";
+}
+
+// Hebt die Auswahl auf.
+function clearSelection() {
+  selected = null;
+}
+
+// Leert das Eingabefeld und hebt die Auswahl auf.
+function resetInput() {
+  draft = "";
+  selected = null;
+}

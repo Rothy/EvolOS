@@ -29,9 +29,9 @@ pub use form::Form;
 pub use guide::Guide;
 pub use instructions::{INSTRUCTIONS, about_open_view};
 pub use offers::{Choice, NOTHING, Offers};
-pub use ready::{Filled, Ready, begin_with};
+pub use ready::{Filled, Ready, begin_with, check_about};
 pub use schema::schema;
-pub use share::{Shareable, shareable};
+pub use share::{Shareable, looks_personal, shareable, visible};
 pub use tidy::tidy;
 
 /// What a model has to follow while it writes.

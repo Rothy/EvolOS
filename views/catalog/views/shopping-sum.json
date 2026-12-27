@@ -7,6 +7,7 @@
   },
   "view": {
     "title": "Shopping total",
+    "icon": "🛒",
     "values": {
       "budget": 50,
       "items": [{"name": "Bread", "price": 3.2, "pieces": 1}, {"name": "Milk", "price": 1.19, "pieces": 2}, {"name": "Cheese", "price": 4.5, "pieces": 1}]

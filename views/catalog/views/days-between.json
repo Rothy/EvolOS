@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Days between two dates",
+    "icon": "📆",
     "values": {"from": "", "to": "2030-01-01", "both": false},
     "computed": {
       "one": "trim(from) == '' ? days(now) : days(from)",

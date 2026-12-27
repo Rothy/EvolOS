@@ -9,6 +9,7 @@
   },
   "view": {
     "title": "Length",
+    "icon": "📏",
     "values": {
       "amount": 10, "inches": 0, "from": "inches", "to": "cm",
       "units": [

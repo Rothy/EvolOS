@@ -1,7 +1,10 @@
 //! What the user or the model wants to happen.
 
 use super::{Action, App, Effect, Model, Question, STARTERS, View};
-use crate::wish::{self, sentence};
+use crate::{
+    share::Page,
+    wish::{self, sentence},
+};
 use alloc::{
     format,
     string::{String, ToString},
@@ -51,6 +54,7 @@ impl App {
                 let chat = self.cells.iter().position(|cell| cell.name == "chat");
                 let cell = chat.unwrap_or(0);
                 self.panel_scroll = Scroll::default();
+                self.menu_scroll = Scroll::default();
                 self.shown = Some(cell);
                 self.focus = Some(Action::SelectCell(cell));
             }
@@ -58,6 +62,14 @@ impl App {
                 self.shown = None;
                 self.focus = None;
             }
+            Action::ShowViews => {
+                if self.shown.is_none() {
+                    self.act(Action::ToggleCells);
+                }
+                let views = self.kept.sorted(self.setup.clock.on_the_wall());
+                self.focus = views.first().map(|view| Action::OpenKept(view.id));
+            }
+            Action::OpenKept(id) => self.open_kept(id),
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
             Action::OpenModels => self.open(Section::Model),
@@ -83,6 +95,8 @@ impl App {
             Action::TryAgain => self.try_again(false),
             Action::BuildAnyway => self.try_again(true),
             Action::BackToChat => self.leave_view(),
+            Action::OpenChange => self.toggle_change(),
+            Action::RepairView => self.repair_view(),
             Action::Change => self.send_change(),
             Action::WriteChange => self.write_change(),
             Action::AnswerInstead => {
@@ -91,7 +105,10 @@ impl App {
             }
             Action::ShareView(message) => self.share_view(message),
             Action::ChooseOffer(index) => self.choose_offer(index),
-            Action::ShowSent => self.show_sent(),
+            Action::ShowOffer(index) => self.show_page(Page::Offer(index)),
+            Action::ChoosePart(offer, part) => self.choose_part(offer, part),
+            Action::ShowPart(offer, part) => self.show_page(Page::Part(offer, part)),
+            Action::BackToOffers => _ = self.leave_page(),
             Action::Share => self.share(),
         }
     }
@@ -132,6 +149,8 @@ impl App {
             Call::OpenSettings => self.open(Section::Keyboard),
             Call::ShowHardware => self.open(Section::Hardware),
             Call::MakeTool => self.make_tool(),
+            // Only an answer has the name, and it is opened there.
+            Call::OpenView => {}
             Call::ShowDevices => {
                 let asked = self.asked.clone();
                 self.show_devices(&asked);
@@ -176,6 +195,9 @@ impl App {
             if let Action::Run(call @ Call::SetKeyboard(_)) = action {
                 self.hint = Some((sentence(call, true), false));
             }
+        } else if let Some(view) = self.kept.named(&text) {
+            self.editor.clear();
+            self.open_kept(view);
         } else if wish::asks_for_time(&text) {
             self.editor.clear();
             let time = self.setup.clock.sentence();
@@ -217,6 +239,9 @@ impl App {
                     self.hint = Some((format!("{hint}{}", models::EXAMPLE), true));
                 }
             }
+        } else if let Some(view) = self.kept.meant(&text) {
+            self.editor.clear();
+            self.open_kept(view);
         } else if self.can_send() {
             self.editor.clear();
             let text = text.trim().to_string();
@@ -225,6 +250,11 @@ impl App {
             } else {
                 self.ask(text, false);
             }
+        }
+        if !self.editor.is_blank() && self.hint.is_none() && self.is_model_coming() {
+            self.sends_when_ready = true;
+            let hint = "EvolOS sends your message as soon as the model is ready.";
+            self.hint = Some((hint.into(), false));
         }
     }
 }
@@ -240,6 +270,12 @@ fn command(text: &str) -> Option<Action> {
         "shut down" | "shutdown" | "power off" | "restart" | "reboot" => Some(Action::Power),
         "new chat" => Some(Action::NewChat),
         "cells" | "show cells" => Some(Action::ToggleCells),
+        "views"
+        | "my views"
+        | "show views"
+        | "show my views"
+        | "which views do i have"
+        | "what views do i have" => Some(Action::ShowViews),
         "settings" | "open settings" | "show settings" | "setup" | "open setup" | "show setup" => {
             Some(Action::Run(Call::OpenSettings))
         }

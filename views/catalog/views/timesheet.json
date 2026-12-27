@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Hours of the week",
+    "icon": "💼",
     "values": {
       "target": 40,
       "shifts": [

@@ -1,10 +1,10 @@
 use crate::{
     Input, Output, Picker,
-    picker::{FIRST_WORD_LIMIT, LONGEST_ANSWER, LONGEST_VIEW, PAUSE},
+    picker::{FIRST_WORD_LIMIT, LONGEST_ANSWER, LONGEST_PARTS, LONGEST_VIEW, PAUSE},
 };
 use core::{net::SocketAddrV4, time::Duration};
 use evolos_protocol::{
-    Cloud, CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, FetchProblem,
+    Cloud, CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, FetchProblem, Format,
     MAX_POST, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, PostEvent,
     RemoteModel, Server, Speed,
 };
@@ -203,6 +203,13 @@ impl World {
         self.cloud(PostEvent::Data { id, data });
     }
 
+    /// This model at home cannot write in parts, so it gets a schema next.
+    fn cannot_write_parts(&mut self, on: &str) {
+        self.answer(on, "I cannot do that.");
+        let events = self.chat();
+        assert_eq!(events.last(), Some(&begins(Format::Json)));
+    }
+
     /// The same on this PC.
     fn answer_here(&mut self, chat: u32, text: &str) {
         self.give(Input::Local(said(chat, text)));
@@ -258,6 +265,10 @@ fn said(chat: u32, text: &str) -> ModelEvent {
         chat,
         text: text.into(),
     }
+}
+
+fn begins(format: Format) -> ModelEvent {
+    ModelEvent::Begins { chat: 0, format }
 }
 
 fn done(chat: u32, end: End, left: u8) -> ModelEvent {
@@ -567,7 +578,7 @@ fn an_endless_history_does_not_fill_the_memory() {
         _ => 0,
     };
     let told: usize = world.chat().iter().map(length).sum();
-    assert!(told > 0 && told <= 4 * LONGEST_ANSWER, "{told}");
+    assert!(told > 0 && told <= 6 * LONGEST_ANSWER, "{told}");
 }
 
 #[test]
@@ -1026,6 +1037,7 @@ fn another_computer_makes_a_view() {
     world.network.clear();
     world.give(Input::Chat(facts(0, "It is noon. ")));
     wish(&mut world, "One, please");
+    world.cannot_write_parts(HOME);
     let (id, _) = world.opened();
     let question = world.accept(id);
     let question = body(&question);
@@ -1063,6 +1075,7 @@ fn a_server_that_knows_no_schemas_is_asked_without() {
     for refusal in refusals {
         let mut world = World::with(&[big(), small()]);
         wish(&mut world, "Hi");
+        world.cannot_write_parts(HOME);
         let (id, _) = world.opened();
         world.accept(id);
         for part in refusal {
@@ -1076,7 +1089,9 @@ fn a_server_that_knows_no_schemas_is_asked_without() {
         for part in &refusal[1..] {
             world.data(id, part);
         }
-        assert_eq!(world.chat(), [ModelEvent::By(Some(small()))]);
+        let next = [ModelEvent::By(Some(small())), begins(Format::Parts)];
+        assert_eq!(world.chat(), next);
+        world.cannot_write_parts(OTHER);
         world.answer(OTHER, &format!("```json\n{VIEW}\n```"));
         assert_eq!(ends(&world.chat()), [End::Finished]);
     }
@@ -1087,6 +1102,7 @@ fn a_mistake_can_be_corrected_once() {
     let wrong = VIEW.replace("{a}", "{b}");
     let mut world = World::with(&[big(), small()]);
     wish(&mut world, "Hi");
+    world.cannot_write_parts(HOME);
     world.answer(HOME, &wrong);
     let (id, _) = world.opened();
     let question = body(&world.accept(id));
@@ -1100,12 +1116,16 @@ fn a_mistake_can_be_corrected_once() {
 
     let mut world = World::with(&[big(), small()]);
     wish(&mut world, "Hi");
+    world.cannot_write_parts(HOME);
     world.answer(HOME, &wrong);
     world.answer(HOME, &wrong);
-    assert_eq!(world.chat(), [ModelEvent::By(Some(small()))]);
+    let next = [ModelEvent::By(Some(small())), begins(Format::Parts)];
+    assert_eq!(world.chat(), next);
+    world.cannot_write_parts(OTHER);
     world.answer(OTHER, &wrong);
     world.answer(OTHER, "I cannot do that.");
-    assert_eq!(world.chat(), [ModelEvent::By(None)]);
+    let next = [ModelEvent::By(None), begins(Format::Json)];
+    assert_eq!(world.chat(), next);
     assert_eq!(
         world.local(),
         [ModelRequest::View { chat: 0 }, say(0, "Hi")]
@@ -1130,12 +1150,14 @@ fn half_a_view_is_never_shown() {
     for (number, fail) in failures.into_iter().enumerate() {
         let mut world = World::with(&[big(), small()]);
         wish(&mut world, "Hi");
+        world.cannot_write_parts(HOME);
         let (id, _) = world.opened();
         world.accept(id);
         world.data(id, HEAD);
         world.data(id, &word(&VIEW[..30]));
         fail(&mut world, id);
-        assert_eq!(world.chat(), [ModelEvent::By(Some(small()))], "{number}");
+        let next = [ModelEvent::By(Some(small())), begins(Format::Parts)];
+        assert_eq!(world.chat(), next, "{number}");
         let (id, to) = world.opened();
         assert_eq!(to, server(OTHER));
         world.give(Input::Chat(ModelRequest::Stop));
@@ -1243,6 +1265,7 @@ fn small_models_choose_and_large_ones_build() {
     ] {
         let mut world = World::with(&[model(HOME, name)]);
         wish_with(&mut world, OFFERS);
+        world.cannot_write_parts(HOME);
         let answer = if chooses { CHOICE } else { VIEW };
         let question = world.answer(HOME, answer);
         let (_, system) = messages(&question)[0];
@@ -1258,6 +1281,7 @@ fn small_models_choose_and_large_ones_build() {
 fn a_choice_that_does_not_exist_is_corrected() {
     let mut world = World::with(&[model(HOME, "small:4b")]);
     wish_with(&mut world, OFFERS);
+    world.cannot_write_parts(HOME);
     world.answer(HOME, r#"{"view":"cake"}"#);
     let question = world.answer(HOME, CHOICE);
     let (_, correction) = messages(&question)[3];
@@ -1275,11 +1299,14 @@ fn a_choice_needs_no_facts_and_is_remembered_in_words() {
     let mut world = World::with(&[model(HOME, "small:4b")]);
     world.give(Input::Chat(facts(0, "The open view")));
     wish_with(&mut world, OFFERS);
+    world.cannot_write_parts(HOME);
     let question = world.answer(HOME, CHOICE);
     assert!(!question.to_string().contains("The open view"));
     wish_with(&mut world, &OFFERS.replace("tip", "open"));
+    world.cannot_write_parts(HOME);
     world.answer(HOME, CHANGE);
     wish_with(&mut world, OFFERS);
+    world.cannot_write_parts(HOME);
     world.answer(HOME, evolos_views::NOTHING);
     world.say(0, "Thanks");
     let question = world.answer(HOME, "Sure");
@@ -1322,15 +1349,204 @@ fn without_offers_nobody_has_to_choose() {
         world.choose(models);
         world.chat();
         wish_with(&mut world, NO_OFFERS);
+        if !models.is_empty() {
+            world.answer(HOME, "I cannot do that.");
+            world.network.clear();
+        }
         assert!(world.local().is_empty() && world.network.is_empty());
         let events = world.chat();
-        assert_eq!(text(&events), evolos_views::NOTHING);
+        assert!(text(&events).ends_with(evolos_views::NOTHING));
         assert_eq!(ends(&events), [End::Finished]);
     }
     let mut world = World::with(&[big()]);
     wish_with(&mut world, NO_OFFERS);
+    world.cannot_write_parts(HOME);
     world.answer(HOME, VIEW);
     assert_eq!(text(&world.chat()), VIEW);
+}
+
+const PARTS: &str = "=== view\n{\"title\":\"Cards\",\"content\":[{\"element\":\"card\"}]}\n\
+                     === element card\n{\"size\":[1,2],\"content\":[]}\n\
+                     === processes\n// Mixes.\nfunction mix() {}\n";
+
+fn open(world: &mut World, text: &str) {
+    for part in evolos_protocol::parts(text) {
+        let text = part.into();
+        world.give(Input::Chat(ModelRequest::Open { chat: 0, text }));
+    }
+}
+
+fn repair(world: &mut World, text: &str) {
+    let (first, second) = text.split_at(3);
+    for (text, last) in [(first, false), (second, true)] {
+        let text = text.into();
+        world.give(Input::Chat(ModelRequest::Repair {
+            chat: 0,
+            text,
+            last,
+        }));
+    }
+}
+
+fn cloud_ends(world: &mut World, id: u32) {
+    let data = b"data: [DONE]\n\n".to_vec();
+    world.cloud(PostEvent::Data { id, data });
+}
+
+#[test]
+fn other_computers_build_views_in_parts() {
+    for name in ["big", "small:4b"] {
+        let mut world = World::with(&[model(HOME, name)]);
+        world.give(Input::Chat(facts(0, "It is noon. ")));
+        wish_with(&mut world, OFFERS);
+        assert_eq!(world.chat(), [begins(Format::Parts)]);
+        let (id, _) = world.opened();
+        let question = body(&world.accept(id));
+        assert!(question.get("response_format").is_none(), "{name}");
+        let expected = [
+            ("system", evolos_view_parts::INSTRUCTIONS),
+            ("user", "It is noon. Split it"),
+        ];
+        assert_eq!(messages(&question), expected);
+        world.data(id, HEAD);
+        world.data(id, &word(&PARTS[..30]));
+        assert_eq!(world.chat(), [said(0, &PARTS[..30])], "seen at once");
+        world.data(id, &(word(&PARTS[30..]) + "data: [DONE]\n\n"));
+        let events = world.chat();
+        assert_eq!(text(&events), PARTS[30..]);
+        assert_eq!(ends(&events), [End::Finished]);
+        world.network.clear();
+        world.say(0, "Thanks");
+        let question = world.answer(HOME, "Sure");
+        let summary = ("assistant", "I built the view \"Cards\".");
+        assert_eq!(messages(&question)[2], summary);
+    }
+}
+
+#[test]
+fn a_change_goes_into_the_open_view() {
+    let mut world = with_cloud();
+    open(&mut world, PARTS);
+    wish(&mut world, "Mix them");
+    let (id, question) = world.asked();
+    let asked = messages(&question)[1].1.to_owned();
+    assert!(asked.contains("function mix()") && asked.ends_with("Mix them"));
+    world.cloud_writes(id, "=== processes\n// Turns.\nfunction turn() {}\n");
+    cloud_ends(&mut world, id);
+    world.chat();
+    world.cloud.clear();
+    repair(&mut world, "turn is wrong");
+    let (_, question) = world.asked();
+    let said = messages(&question);
+    assert!(said[2].1.contains("=== element card") && said[2].1.contains("turn()"));
+    assert!(!said[2].1.contains("mix()"), "the change takes its place");
+
+    let mut world = with_cloud();
+    open(&mut world, VIEW);
+    wish(&mut world, "Larger");
+    let (_, question) = world.asked();
+    let asked = messages(&question)[1].1.to_owned();
+    assert!(asked.contains(VIEW) && asked.contains("older format"));
+}
+
+#[test]
+fn a_model_corrects_its_parts_twice() {
+    let mut world = with_cloud();
+    wish(&mut world, "Cards");
+    let (id, _) = world.asked();
+    world.cloud_writes(id, PARTS);
+    cloud_ends(&mut world, id);
+    assert_eq!(ends(&world.chat()), [End::Finished]);
+    for _ in 0..2 {
+        world.cloud.clear();
+        repair(&mut world, "In card: no size");
+        assert_eq!(world.chat(), [begins(Format::Repair)]);
+        let (id, question) = world.asked();
+        let said = messages(&question);
+        assert_eq!(said[1], ("user", "Cards"));
+        assert!(said[2].0 == "assistant" && said[2].1.contains("function mix()"));
+        assert_eq!(said[3], ("user", "In card: no size"));
+        world.cloud_writes(id, "=== element card\n{\"size\":[3,4]}\n");
+        cloud_ends(&mut world, id);
+        assert_eq!(ends(&world.chat()), [End::Finished]);
+    }
+    world.cloud.clear();
+    repair(&mut world, "In card: no size");
+    assert!(world.cloud.is_empty());
+    assert_eq!(ends(&world.chat()), [End::Unable]);
+    repair(&mut world, "Again");
+    assert_eq!(ends(&world.chat()), [End::Unable], "nobody waits forever");
+}
+
+#[test]
+fn a_model_at_home_gets_a_schema_if_corrections_do_not_help() {
+    let mut world = World::with(&[big()]);
+    wish(&mut world, "Cards");
+    world.answer(HOME, PARTS);
+    for _ in 0..2 {
+        world.network.clear();
+        repair(&mut world, "Wrong");
+        world.answer(HOME, PARTS);
+    }
+    world.chat();
+    world.network.clear();
+    repair(&mut world, "Wrong");
+    assert_eq!(world.chat(), [begins(Format::Json)]);
+    let question = world.answer(HOME, VIEW);
+    assert!(question["response_format"].is_object());
+    assert_eq!(messages(&question).len(), 2, "it begins anew");
+    let events = world.chat();
+    assert_eq!(
+        (text(&events).as_str(), ends(&events)),
+        (VIEW, vec![End::Finished])
+    );
+
+    // It could not change a view in parts that way.
+    world.network.clear();
+    open(&mut world, PARTS);
+    wish(&mut world, "Larger");
+    world.answer(HOME, "I cannot do that.");
+    assert_eq!(ends(&world.chat()), [End::Unable]);
+}
+
+#[test]
+fn the_model_on_this_pc_takes_over_in_the_old_format() {
+    let mut world = with_cloud();
+    open(&mut world, VIEW);
+    wish(&mut world, "Larger");
+    let (id, _) = world.asked();
+    world.cloud_writes(id, PARTS);
+    world.chat();
+    world.cloud(PostEvent::Failed {
+        id,
+        problem: FetchProblem::Unreachable,
+    });
+    let expected = [ModelEvent::By(None), begins(Format::Json)];
+    assert_eq!(world.chat(), expected);
+    let about = evolos_views::about_open_view(VIEW);
+    let view = ModelRequest::View { chat: 0 };
+    assert_eq!(world.local(), [view, facts(0, &about), say(0, "Larger")]);
+    world.answer_here(0, VIEW);
+    assert_eq!(text(&world.chat()), VIEW);
+
+    let mut world = World::new();
+    open(&mut world, PARTS);
+    wish(&mut world, "Larger");
+    assert!(world.local().is_empty(), "it cannot read parts");
+    assert_eq!(ends(&world.chat()), [End::Unable]);
+}
+
+#[test]
+fn an_answer_in_parts_without_end_is_cut() {
+    let mut world = with_cloud();
+    wish(&mut world, "Cards");
+    let (id, _) = world.asked();
+    world.cloud_writes(id, PARTS);
+    for _ in 0..=LONGEST_PARTS / 1000 {
+        let data = word(&"x".repeat(1000)).into();
+        world.cloud(PostEvent::Data { id, data });
+    }
+    assert_eq!(ends(&world.chat()), [End::TooLong]);
 }
 
 #[test]
@@ -1347,7 +1563,7 @@ fn any_message_at_any_time_is_fine() {
             let chat = next(2);
             let id = next(12);
             let answer = |event| Input::Cloud(CloudEvent::Answer(event));
-            let input = match next(37) {
+            let input = match next(40) {
                 0 => Input::ChatConnected,
                 1 => Input::ChatLost,
                 2 | 3 => {
@@ -1397,6 +1613,22 @@ fn any_message_at_any_time_is_fine() {
                 }),
                 34 => answer(PostEvent::Answer { id, status: 401 }),
                 35 => answer(PostEvent::Done { id }),
+                36 => Input::Chat(ModelRequest::Open {
+                    chat,
+                    text: ["x", PARTS, VIEW][next(3) as usize].into(),
+                }),
+                37 => {
+                    asked += 1;
+                    Input::Chat(ModelRequest::Repair {
+                        chat,
+                        text: "x".into(),
+                        last: next(2) == 0,
+                    })
+                }
+                38 => Input::Network(ConnectionEvent::Data {
+                    id,
+                    data: format!("{HEAD}{}data: [DONE]\n\n", word(PARTS)).into(),
+                }),
                 _ => {
                     world.now += Duration::from_secs(next(100).into());
                     Input::Nothing
@@ -1542,7 +1774,10 @@ fn a_model_on_the_internet_may_think_for_a_while() {
     let thought = r#"data: {"choices":[{"delta":{"content":[{"type":"thinking"}]}}]}"#;
     let data = format!("{thought}\n\n").into_bytes();
     world.cloud(PostEvent::Data { id, data });
-    assert_eq!(world.chat(), []);
+    assert_eq!(world.chat(), [ModelEvent::Thinking { chat: 0 }]);
+    let data = format!("{thought}\n\n").into_bytes();
+    world.cloud(PostEvent::Data { id, data });
+    assert_eq!(world.chat(), [], "once is enough");
     world.wait(FIRST_WORD_LIMIT - Duration::from_secs(1));
     world.cloud_writes(id, "Hello");
     assert_eq!(text(&world.chat()), "Hello");
@@ -1555,19 +1790,20 @@ fn a_model_on_the_internet_makes_a_view() {
     let mut world = with_cloud();
     wish(&mut world, "A list");
     let (id, question) = world.asked();
-    assert!(question["response_format"].is_object());
-    world.cloud(PostEvent::Answer { id, status: 422 });
-    let (id, question) = world.asked();
     assert!(question.get("response_format").is_none());
-    world.cloud_writes(id, "{}");
-    world.cloud(PostEvent::Data {
-        id,
-        data: b"data: [DONE]\n\n".to_vec(),
-    });
-    let (_, question) = world.asked();
-    let messages = question["messages"].as_array().unwrap();
-    assert_eq!(messages.len(), 4, "it may correct its mistake");
-    assert_eq!(text(&world.chat()), "");
+    // The chat says what is wrong, as it can open views.
+    world.cloud_writes(id, "I cannot do that.");
+    cloud_ends(&mut world, id);
+    assert_eq!(ends(&world.chat()), [End::Finished]);
+    world.cloud.clear();
+    repair(&mut world, "There are no parts");
+    let (id, question) = world.asked();
+    let said = messages(&question);
+    assert_eq!(said[2], ("assistant", "I cannot do that."));
+    world.chat();
+    world.cloud(PostEvent::Answer { id, status: 422 });
+    let next = [ModelEvent::By(None), begins(Format::Json)];
+    assert_eq!(world.chat(), next);
 }
 
 #[test]

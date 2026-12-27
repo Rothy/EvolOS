@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Mental arithmetic",
+    "icon": "➗",
     "values": {"kind": "Times", "top": 10, "only": 0, "typed": "", "right": 0, "helped": 0, "shown": false, "one": 0.65, "two": 0.75, "mix": 0},
     "computed": {
       "sign": "kind == 'Plus' || kind == 'Mixed' && mix == 0 ? '+' : kind == 'Minus' || kind == 'Mixed' && mix == 1 ? '-' : kind == 'Times' || kind == 'Mixed' && mix == 2 ? '×' : '÷'",

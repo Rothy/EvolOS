@@ -10,6 +10,7 @@
   },
   "view": {
     "title": "Calories a day",
+    "icon": "🔥",
     "values": {"sex": "Woman", "age": 35, "height": 170, "weight": 70, "activity": "Light"},
     "computed": {
       "rest": "10 * weight + 6.25 * height - 5 * age + (sex == 'Man' ? 5 : -161)",

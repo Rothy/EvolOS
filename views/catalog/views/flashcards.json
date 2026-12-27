@@ -7,6 +7,7 @@
   },
   "view": {
     "title": "Spanish flashcards",
+    "icon": "🧠",
     "values": {
       "cards": [
         {"front": "hola", "back": "hello"},

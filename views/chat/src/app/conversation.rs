@@ -3,14 +3,17 @@
 #[cfg(test)]
 mod tests;
 
-use super::{App, Author, Effect, Message, Model, View};
+use super::{Action, App, Author, Effect, Message, Model, View};
 use crate::{
     devices::Ordered,
     made::Built,
     wish::{self, sentence},
 };
-use alloc::string::{String, ToString};
-use evolos_actions::{Answer, Call, may_be_call};
+use alloc::{
+    format,
+    string::{String, ToString},
+};
+use evolos_actions::{Answer, Call, may_be_call, view_name};
 use evolos_protocol::{End, ModelEvent, ModelRequest, Speed, parts};
 
 impl App {
@@ -28,6 +31,13 @@ impl App {
 
     pub fn can_send(&self) -> bool {
         self.can_ask() && !self.editor.is_blank()
+    }
+
+    pub(super) fn is_model_coming(&self) -> bool {
+        matches!(
+            self.model,
+            Model::Away | Model::Loading(_) | Model::Clearing
+        )
     }
 
     pub fn model_connected(&mut self) {
@@ -58,7 +68,9 @@ impl App {
             ModelEvent::Unavailable(reason) => {
                 self.interrupt();
                 self.model = Model::Unavailable(reason);
-                self.replace_refused();
+                if core::mem::take(&mut self.sends_when_ready) {
+                    self.hint = None;
+                }
             }
             ModelEvent::By(writer) => {
                 self.setup.models.writer = writer;
@@ -96,6 +108,16 @@ impl App {
                     }
                 }
             }
+            ModelEvent::Begins { chat, format } => {
+                if chat == self.chat && self.is_answering() {
+                    self.begin_view(format);
+                }
+            }
+            ModelEvent::Thinking { chat } => {
+                if chat == self.chat && self.is_answering() {
+                    self.thinks_about_view();
+                }
+            }
             ModelEvent::Done {
                 chat,
                 end,
@@ -110,6 +132,9 @@ impl App {
                     } else {
                         left
                     };
+                    if end == End::Finished && self.corrects_view() {
+                        return;
+                    }
                     self.end_answer(end, speed);
                     self.model = Model::Ready;
                     self.read_answer(end);
@@ -152,10 +177,14 @@ impl App {
             Answer::Call(call) if self.question.is_none() => Some(call),
             _ => None,
         };
+        let view = view_name(&message.text);
         let has_room = self.left > 0;
         let call = call.filter(|call| !self.in_words && (*call != Call::MakeTool || has_room));
         let call = call.ok_or_else(|| wish::UNUSABLE.into());
         let call = call.and_then(|call| self.with_device(call, &self.asked));
+        if call == Ok(Call::OpenView) {
+            return self.open_called(&view.unwrap_or_default());
+        }
         let is_named = match &call {
             // The small model is wrong too often to switch something by itself.
             Ok(Call::SwitchDevice(function, _)) => {
@@ -177,6 +206,20 @@ impl App {
         }
     }
 
+    /// Opens the view that a model named.
+    fn open_called(&mut self, name: &str) {
+        let view = self.kept.called(name);
+        let name = view.and_then(|id| self.kept.get(id));
+        let text = name.map(|view| format!("Here is {}.", view.name));
+        self.did = text.as_ref().map(|text| wish::did(&self.asked, text));
+        if let Some(message) = self.messages.last_mut() {
+            message.text = text.unwrap_or(wish::NO_VIEW.into());
+        }
+        if let Some(view) = view {
+            self.open_kept(view);
+        }
+    }
+
     fn history(&mut self, user: bool, text: &str, end: Option<End>, is_view: bool) {
         if !self.first_ready || self.knows_messages() && !self.restored {
             return;
@@ -195,6 +238,9 @@ impl App {
             }
             if let Some(view) = &mut message.view {
                 view.read(&message.text);
+                if end.is_some() {
+                    view.recall(&message.text);
+                }
             } else if !user
                 && end.is_some()
                 && let Answer::Call(call) = evolos_actions::read(&message.text)
@@ -229,6 +275,10 @@ impl App {
             self.left = left;
             if !self.is_answering() {
                 self.model = Model::Ready;
+                if core::mem::take(&mut self.sends_when_ready) {
+                    self.hint = None;
+                    self.act(Action::Send);
+                }
             }
         }
     }
@@ -280,6 +330,13 @@ impl App {
         if !in_words && let Some(facts) = self.device_facts(&text) {
             before += &facts;
         }
+        if !in_words {
+            let wall = self.setup.clock.on_the_wall();
+            let names = self.kept.names_for(&text, wall);
+            if !names.is_empty() {
+                before += &wish::about_views(&names);
+            }
+        }
         if let Some(context) = wish::context(&text, &self.setup, Some(&before), in_words) {
             self.tell_facts(&context);
         }
@@ -317,6 +374,7 @@ impl App {
     }
 
     pub(super) fn new_chat(&mut self) {
+        self.sends_when_ready = false;
         self.messages.clear();
         self.open.clear();
         self.builds = false;

@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Interval training",
+    "icon": "🏋",
     "values": {"work": 40, "rest": 20, "rounds": 8, "left": 0, "round": 1, "resting": false},
     "content": [
       {"timer": "left", "mode": "phases", "label": "Round {round} of {rounds}", "phases": {"Exercise": "round >= rounds && left == 1 ? 0 : work", "Rest": "round >= rounds ? 0 : rest"}, "do": "if (left == 0) { round = 1; resting = false } else if (work == rest ? resting : left == work) { round = round + 1; resting = false } else { resting = true }"},

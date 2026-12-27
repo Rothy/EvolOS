@@ -1,10 +1,11 @@
 //! The files on the stick in which EvolOS keeps what it saves. The boot part
 //! creates them with the firmware, and the storage service writes them.
 //!
-//! A [`Layout`] describes a file with two halves, and each holds a whole
+//! Everything but the report is kept twice, and each copy is a whole
 //! [`Record`]. A new one replaces the older one, so a power cut leaves at least
-//! one that is complete. The halves are far apart, because the memory of a
-//! stick is erased in large pieces.
+//! one that is complete. The first copies are in one half of a file and the
+//! second ones in the other, because the memory of a stick is erased in large
+//! pieces.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
@@ -13,7 +14,9 @@ mod models;
 
 use alloc::{format, string::String, vec::Vec};
 
-pub use models::{CHOICE, CHOSEN_MODULE, MAX_MODELS, ModelFile, chosen, model_name};
+pub use models::{
+    CHOICE, CHOSEN_MODULE, INCLUDED_MODELS, MAX_MODELS, ModelFile, chosen, model_name,
+};
 
 /// In the folder EVOLOS of the stick.
 pub const FOLDER: &str = "SAVED";
@@ -53,6 +56,14 @@ pub const REPORT_BYTES: usize = 32 << 10;
 pub const REPORT_HEADER: &str = "EvolOS hardware report 1\n";
 
 pub const BLOCK: usize = 512;
+
+/// The views of the user. Zeros mean that a place is free.
+pub const VIEWS: &str = "VIEWS.DAT";
+pub const MAX_VIEWS: usize = 32;
+/// Room for one copy of one view.
+pub const VIEW: usize = 64 << 10;
+pub const VIEWS_BYTES: usize = 2 * MAX_VIEWS * VIEW;
+pub const MAX_VIEW: usize = VIEW - HEAD;
 
 /// Drawn at random for each stick, so that no other one is written by mistake.
 pub type Id = [u8; 16];
@@ -183,10 +194,15 @@ mod tests {
         for length in [0, 1, BLOCK - HEAD, BLOCK - HEAD + 1, MOST] {
             let data = record(length).write(MOST).unwrap();
             assert!(data.len().is_multiple_of(BLOCK) && data.len() <= SETTINGS.half);
-            assert_eq!(blocks(&data[..BLOCK], MOST), Some(data.len() / BLOCK));
+            assert_eq!(blocks(&data[..BLOCK], length), Some(data.len() / BLOCK));
+            assert_eq!(
+                blocks(&data[..BLOCK], length.saturating_sub(1)).is_none(),
+                length > 0
+            );
             assert_eq!(Record::read(&data, MOST), Some(record(length)));
         }
         assert_eq!(record(MOST + 1).write(MOST), None);
+        assert_eq!(record(MAX_VIEW).write(MAX_VIEW).unwrap().len(), VIEW);
     }
 
     #[test]

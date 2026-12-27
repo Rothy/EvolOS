@@ -11,6 +11,20 @@ use crate::devices::{quoted, state};
 /// What the chat shows if the answer was a call that cannot be used.
 pub const UNUSABLE: &str = "That did not work. Please say it in other words.";
 
+/// What the chat shows if a model wants to open a view that is not there.
+pub const NO_VIEW: &str = "You have no view with this name yet. Write \"I need\" and what it \
+    should do, and EvolOS builds it.";
+
+/// What a model learns with a question about the views.
+pub fn about_views(names: &[&str]) -> String {
+    let names: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+    let names = names.join(", ");
+    format!(
+        "I have these views: {names}. If I want to see or use one of them, answer with nothing but \
+         {{\"name\": \"open_view\", \"arguments\": {{\"name\": \"<name of the view>\"}}}}\n"
+    )
+}
+
 /// What a model learns later, because it does not remember its calls.
 pub fn did(asked: &str, answer: &str) -> String {
     format!("Just before, I wrote \"{asked}\" and you answered: {answer}\n")
@@ -37,7 +51,7 @@ pub fn context(question: &str, setup: &Setup, did: Option<&str>, in_words: bool)
     (!text.is_empty()).then(|| text + "My question: ")
 }
 
-fn words(text: &str) -> Vec<String> {
+pub(crate) fn words(text: &str) -> Vec<String> {
     let words = text.split(|letter: char| !letter.is_alphanumeric() && letter != '\'');
     words
         .filter(|word| !word.is_empty())
@@ -135,6 +149,7 @@ pub fn sentence(call: Call, is_named: bool) -> String {
         Call::OpenSettings => "Here are the settings.".into(),
         Call::ShowHardware => "Here is the hardware of this PC.".into(),
         Call::MakeTool => "A small tool for this.".into(),
+        Call::OpenView => "Here is the view.".into(),
         Call::ShowDevices => "Here are your devices.".into(),
         Call::ReadDevice(function) => format!("Measuring {}.", quoted(&function)),
         Call::SwitchDevice(function, on) if is_named => {

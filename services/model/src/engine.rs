@@ -466,6 +466,14 @@ mod tests {
 
     #[test]
     #[ignore = "needs the real model"]
+    fn the_real_model_has_room_for_all_actions() {
+        let model = real_model();
+        println!("{} of {ORDERS} tokens", model.actions.len());
+        assert!(model.marks.is_some());
+    }
+
+    #[test]
+    #[ignore = "needs the real model"]
     fn the_real_model_answers_and_remembers() {
         let mut session = real_session();
         let first = ask(&mut session, "What is the capital of France?");
@@ -833,6 +841,48 @@ mod tests {
 
     #[test]
     #[ignore = "needs the real model"]
+    fn the_real_model_opens_views() {
+        use evolos_actions::view_name;
+        use evolos_chat::wish;
+        const VIEWS: [&str; 4] = ["Solitaire", "Amazon prices", "Tea timer", "EvolOS Setup"];
+        let mut session = real_session();
+        let views = wish::about_views(&VIEWS);
+        let mut right = 0;
+        let questions = [
+            ("I would like to play solitaire again", Some("Solitaire")),
+            (
+                "Let me look at the prices from Amazon",
+                Some("Amazon prices"),
+            ),
+            ("Bring the tea timer back", Some("Tea timer")),
+            ("Ich will wieder Solitaire spielen", Some("Solitaire")),
+            ("Go to the view with the prices", Some("Amazon prices")),
+            ("Which views do I have?", None),
+            ("Who founded Amazon?", None),
+            ("How long does green tea take?", None),
+        ];
+        for (question, view) in questions {
+            forget(&mut session);
+            let answer = ask_with(
+                &mut session,
+                question,
+                &Setup::default(),
+                Some(&views),
+                false,
+            );
+            let is_right = view_name(&answer).as_deref() == view;
+            right += usize::from(is_right);
+            println!(
+                "{} {question} => {answer}",
+                if is_right { "     " } else { "WRONG" }
+            );
+        }
+        println!("{right} of {}", questions.len());
+        assert!(right + 1 >= questions.len());
+    }
+
+    #[test]
+    #[ignore = "needs the real model"]
     fn the_real_model_goes_on_after_a_call() {
         use evolos_actions::{Answer, Call, Layout};
         use evolos_chat::wish;
@@ -863,7 +913,7 @@ mod tests {
         assert_eq!(say("I want to count my push-ups", true).0, Answer::Words);
     }
 
-    fn real_session() -> Session<LanguageModel<'static>> {
+    fn real_model() -> LanguageModel<'static> {
         // All tests share the file, because it is large.
         static BLOB: LazyLock<&[u8]> = LazyLock::new(|| {
             let file = concat!(env!("CARGO_MANIFEST_DIR"), "/../../models/MODEL.GGU");
@@ -873,7 +923,11 @@ mod tests {
         let memory = memory(vec![0; LanguageModel::memory_needed(model, 2048)]);
         let mut model = LanguageModel::new(model, 2048, memory, 1, |_| {}).unwrap();
         model.sampler.temperature = 0.0;
-        let mut session = Session::new(model, || Duration::ZERO);
+        model
+    }
+
+    fn real_session() -> Session<LanguageModel<'static>> {
+        let mut session = Session::new(real_model(), || Duration::ZERO);
         while session.prepare() {}
         session
     }

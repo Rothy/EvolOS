@@ -1,36 +1,39 @@
 //! Arranges the elements of the chat.
 
+mod cells;
+mod question;
+
 use alloc::{
     format,
     string::{String, ToString},
     vec,
     vec::Vec,
 };
-use evolos_actions::{Call, Layout};
-use evolos_protocol::{Addressing, CellInfo, CellState, End, RemoteModel, Server, Speed};
+use evolos_protocol::{End, RemoteModel, Server, Speed};
 
 use evolos_elements::{
     content::Align,
-    flow::{At, Flow},
+    flow::At,
     font::{Face, Fonts, is_visible},
     icon::Icon,
     layout::{Size, plain, rich},
     paint::{Item, Rect},
     scene::{Button, Drawn, Look, Scene as AnyScene},
     style::{
-        AMBER, BODY, BUTTON, EDGE, GAP, GROUND, HEADING, LINE, LIVING, MARGIN, MUTED, NEAR,
-        ON_PINK, PINK, RAISED, RAISED_MORE, SMALL, TEXT, TITLE, VEIL,
+        AMBER, BODY, BUTTON, EDGE, GAP, GROUND, LINE, LIVING, MARGIN, MUTED, NEAR, ON_PINK, PINK,
+        RAISED, RAISED_MORE, SMALL, TEXT, TITLE,
     },
 };
 use evolos_setup::{
     Known, OwnModel, Section, clock,
-    map::{draw_map, map_height, state_color},
+    map::draw_map,
     models::described,
     network::{self, Mood},
 };
 
 use crate::{
-    app::{Action, App, Author, Message, Model, Question, STARTERS, View},
+    app::{Action, App, Author, Message, Model, STARTERS, View},
+    kept::menu::MENU,
     made::draw_card,
 };
 
@@ -49,9 +52,9 @@ const LEAST_CLOCK: i32 = 88;
 const LEAST_WORDS: i32 = 480;
 
 impl App {
-    /// On a narrow screen, the panel hides the chat.
+    /// On a narrow screen, the menus hide what is behind them.
     pub(crate) fn is_covered(&self) -> bool {
-        self.shown.is_some() && self.size.0 < PANEL + 480
+        self.shown.is_some() && self.size.0 < MENU + PANEL + 480
     }
 
     pub fn view(&mut self) -> Vec<Item> {
@@ -80,7 +83,7 @@ impl App {
                 hits: Vec::new(),
                 stops: Vec::new(),
             },
-            View::Made(message) => self.draw_made(&mut fonts, whole, message),
+            View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
         };
         if let Some(question) = self.question {
             let mut scene = self.scene(&mut fonts, whole);
@@ -102,26 +105,29 @@ impl App {
         scene
     }
 
-    pub(crate) fn panel_area(&self, whole: Rect) -> Option<Rect> {
-        let wide = if self.is_covered() {
-            whole.width
+    /// The one with the views at the left, and the one with the cells.
+    pub(crate) fn menus(&self, whole: Rect) -> Option<(Rect, Rect)> {
+        self.shown?;
+        let (views, cells) = if self.is_covered() {
+            let cells = PANEL.min(whole.width * 11 / 20);
+            (whole.width - cells, cells)
         } else {
-            PANEL
+            (MENU, PANEL)
         };
-        let area = Rect::new(whole.width - wide, HEADER, wide, whole.height - HEADER);
-        self.shown.map(|_| area)
+        let menu = |x, width| Rect::new(x, HEADER, width, whole.height - HEADER);
+        Some((menu(0, views), menu(whole.width - cells, cells)))
     }
 
     fn draw_chat(&mut self, scene: &mut Scene, whole: Rect) {
         scene.fill(whole, 0, GROUND);
-        let panel = self.panel_area(whole);
-        let free = panel.map_or(whole.width, |panel| {
-            if panel.x == 0 { whole.width } else { panel.x }
-        });
-        let width = COLUMN.min(free - 2 * MARGIN).max(1);
+        let menus = self.menus(whole);
+        let beside = menus.filter(|_| !self.is_covered());
+        let (left, free) =
+            beside.map_or((0, whole.width), |(views, cells)| (views.right(), cells.x));
+        let width = COLUMN.min(free - left - 2 * MARGIN).max(1);
         let x = ((whole.width - width) / 2)
             .min(free - MARGIN - width)
-            .max(0);
+            .max(left);
 
         let room = free - MARGIN - (x + width + GAP + NEAR);
         let has_room = room >= LEAST_CLOCK;
@@ -139,12 +145,13 @@ impl App {
         }
         let composer = Rect::new(x, bottom, width, whole.height - bottom);
         self.draw_composer(scene, composer, !has_room && !self.is_covered());
-        if let Some(panel) = panel {
+        if let Some((views, cells)) = menus {
             if self.is_covered() {
                 scene.hits.retain(|(area, _)| area.y < HEADER);
                 scene.stops.retain(|stop| stop.area.y < HEADER);
             }
-            self.draw_panel(scene, panel);
+            self.draw_menu(scene, views);
+            self.draw_panel(scene, cells);
         }
     }
 
@@ -296,10 +303,6 @@ impl App {
         };
         let cloud_title;
         let mut title = "Your chat stays on this PC";
-        let replacement = self.replacement();
-        let restart = (Action::Run(Call::Restart), "Restart now");
-        let choose = (Action::OpenModels, "Choose a model");
-        let first = replacement.as_ref().map_or(choose, |_| restart);
         let locked = self.setup.locked_model().map(described);
         let text = if let Some(writer) = &self.setup.models.writer {
             title = match self.setup.models.clouds() {
@@ -326,8 +329,6 @@ impl App {
                 "You are talking to {name}. It runs in a cell of its own and reaches neither \
                  the network nor your files nor the hardware."
             )
-        } else if let Some(text) = replacement {
-            text
         } else {
             "EvolOS also runs without a language model. Choose one in EvolOS Setup, for example \
              from another computer in your network."
@@ -339,7 +340,7 @@ impl App {
                 .map(|(index, text)| (Action::Starter(index), *text))
                 .collect()
         } else {
-            vec![first]
+            vec![(Action::OpenModels, "Choose a model")]
         };
         if locked.is_some() {
             starters.insert(0, (Action::OpenKeys, "Open your keys"));
@@ -569,209 +570,6 @@ impl App {
         let color = if warning { AMBER } else { MUTED };
         scene.text(place, SMALL, Face::Regular, color, &status);
     }
-
-    pub(crate) fn draw_panel(&mut self, scene: &mut Scene, area: Rect) {
-        scene.fill(area, 0, RAISED);
-        scene.fill(Rect::new(area.x, area.y, 1, area.height), 0, LINE);
-        scene.hit(area, Action::Nothing);
-        let mut scroll = core::mem::take(&mut self.panel_scroll);
-        scene.scroll(area, area.width - 48, &mut scroll, |scene, at| {
-            self.draw_cells(scene, at)
-        });
-        self.panel_scroll = scroll;
-    }
-
-    fn draw_cells(&self, scene: &mut Scene, at: At) -> i32 {
-        let mut flow = Flow::new(at);
-        flow.add(|at| {
-            scene.text((at.x, at.y + 2), HEADING, Face::Bold, TEXT, "Cells");
-            let place = At::new(at.x + at.width - BUTTON + 8, at.y, BUTTON);
-            let close = Button::new(Some(Action::ClosePanel), "", Look::Quiet).icon(Icon::Close);
-            scene.buttons(place, &[close])
-        });
-        flow.near(|at| {
-            let text = "Every part of EvolOS runs in a cell of its own and reaches only what it \
-                        is connected to. If one crashes, the others go on and it starts again.";
-            let place = (at.x, at.y);
-            scene.paragraph(place, SMALL, Face::Regular, MUTED, text, at.width)
-        });
-        let selected = self.shown.unwrap_or(usize::MAX);
-        flow.add(|at| {
-            let map = Rect::new(at.x, at.y, at.width.min(420), map_height(&self.cells));
-            draw_map(
-                scene,
-                &self.cells,
-                map,
-                9,
-                Some((selected, Action::SelectCell)),
-            );
-            map.height
-        });
-        let Some(cell) = self.cells.get(selected) else {
-            return flow.height();
-        };
-        flow.add(|at| {
-            scene.fill(Rect::new(at.x, at.y, at.width, 1), 0, LINE);
-            1
-        });
-        flow.add(|at| {
-            scene.text((at.x, at.y), BODY, Face::Bold, TEXT, &cell.name);
-            let state = state_text(cell);
-            let width = scene.fonts.width(SMALL.style(Face::Regular), &state) as i32;
-            let place = (at.x + at.width - width, at.y + 3);
-            scene.text(place, SMALL, Face::Regular, state_color(cell.state), &state);
-            BODY.1
-        });
-        flow.near(|at| {
-            let mut y = at.y;
-            for (label, value) in [("May", &cell.rights), ("Talks to", &cell.talks_to)] {
-                y += draw_fact(scene, (at.x, y), at.width, label, value);
-            }
-            y - at.y
-        });
-        flow.add(|at| {
-            let label = match cell.state {
-                CellState::Failed | CellState::NotNeeded => "Start",
-                _ => "Restart",
-            };
-            let restart = Button::new(Some(Action::EndCell(selected)), label, Look::Outlined);
-            let crash = Button::new(Some(Action::Crash), "Crash it", Look::Outlined);
-            let count = if cell.name == "chat" { 2 } else { 1 };
-            scene.buttons(at, &[restart, crash][..count])
-        });
-        flow.height()
-    }
-
-    fn draw_question(&mut self, scene: &mut Scene, whole: Rect, question: Question) {
-        if matches!(question, Question::Share | Question::SignIn) {
-            return self.draw_sharing(scene, question);
-        }
-        scene.fill(whole, 0, VEIL);
-        let width = 440.min(whole.width - 2 * MARGIN).max(1);
-        let facts = match question {
-            Question::Call(Call::SetAddress(Addressing::Fixed {
-                address,
-                router,
-                names,
-            })) => {
-                let text =
-                    |ip: Option<core::net::Ipv4Addr>| ip.map_or("none".into(), |ip| ip.to_string());
-                vec![
-                    ("Address", network::address(address)),
-                    ("Router", text(router)),
-                    ("Names", text(names)),
-                ]
-            }
-            Question::Call(Call::SwitchDevice(function, _)) => {
-                let mut facts = vec![("Name", function.name.as_str().to_string())];
-                if let Some(known) = self.known(&function) {
-                    facts.push(("Device", known.device_name.into()));
-                    let about = known.said.about.as_str();
-                    facts.extend((!about.is_empty()).then(|| ("Connected", about.into())));
-                }
-                facts
-            }
-            _ => vec![],
-        };
-        let height = if facts.is_empty() { 190 } else { 216 };
-        let card = Rect::new(
-            (whole.width - width) / 2,
-            (whole.height - height) / 2,
-            width,
-            height,
-        );
-        scene.fill(card, 16, RAISED);
-        scene.outline(card, 16, LINE, 1);
-        let left = card.x + 24;
-        let cancel = (Action::Cancel, "Cancel", Look::Outlined);
-        let forgets = "The conversation is not saved.";
-        let restart = (Action::Run(Call::Restart), "Restart");
-        let shut_down = (Action::Run(Call::ShutDown), "Shut down", Look::Strong);
-        let (title, text, buttons) = match question {
-            Question::Power => (
-                "Shut down or restart?",
-                forgets,
-                vec![shut_down, (restart.0, restart.1, Look::Outlined), cancel],
-            ),
-            Question::NewChat => (
-                "Start a new chat?",
-                forgets,
-                vec![(Action::ForgetChat, "New chat", Look::Strong), cancel],
-            ),
-            Question::Call(call) => {
-                let use_it = (Action::Run(call), "Use it", Look::Strong);
-                let (title, text, button) = match call {
-                    Call::Restart => (
-                        "Restart this PC?",
-                        forgets,
-                        (restart.0, restart.1, Look::Strong),
-                    ),
-                    Call::ShutDown => ("Shut down this PC?", forgets, shut_down),
-                    Call::SetTimeZone(zone) => (
-                        "Use this time zone?",
-                        zone.map_or("", |zone| zone.name),
-                        use_it,
-                    ),
-                    Call::SetAddress(Addressing::Automatic) => (
-                        "Use an automatic address?",
-                        "Your network then assigns it.",
-                        use_it,
-                    ),
-                    Call::SetAddress(_) => ("Use this address?", "", use_it),
-                    Call::FindModels(_) => (
-                        "Look for models?",
-                        "This PC then asks the computers in your network which models they have.",
-                        (Action::Run(call), "Look", Look::Strong),
-                    ),
-                    Call::CheckNetwork => ("Check the network?", "", use_it),
-                    Call::MakeTool => ("Make a tool?", "", use_it),
-                    Call::OpenSettings => ("Open the settings?", "", use_it),
-                    Call::ShowHardware => ("Show the hardware?", "", use_it),
-                    Call::ShowDevices => ("Show your devices?", "", use_it),
-                    Call::ReadDevice(_) => ("Measure this?", "", use_it),
-                    Call::SwitchDevice(_, true) => (
-                        "Switch this on?",
-                        "",
-                        (Action::Run(call), "Switch on", Look::Strong),
-                    ),
-                    Call::SwitchDevice(_, false) => (
-                        "Switch this off?",
-                        "",
-                        (Action::Run(call), "Switch off", Look::Strong),
-                    ),
-                    Call::SetKeyboard(layout) => (
-                        "Switch the keyboard?",
-                        match layout {
-                            Layout::Us => "The layout becomes US.",
-                            Layout::German => "The layout becomes German.",
-                        },
-                        use_it,
-                    ),
-                };
-                (title, text, vec![button, cancel])
-            }
-            Question::Share | Question::SignIn => return,
-        };
-        let place = (left, card.y + 20);
-        scene.text(place, HEADING, Face::Bold, TEXT, title);
-        let mut y = card.y + 62;
-        for (name, value) in facts {
-            y += draw_fact(scene, (left, y), width - 48, name, &value);
-        }
-        scene.paragraph(
-            (left, card.y + 62),
-            BODY,
-            Face::Regular,
-            MUTED,
-            text,
-            width - 48,
-        );
-        let y = card.bottom() - 24 - BUTTON;
-        let mut x = left;
-        for (action, label, look) in buttons {
-            x += scene.button((x, y), action, label, look) + 10;
-        }
-    }
 }
 
 /// A name with a value beside it. Returns the height.
@@ -827,6 +625,7 @@ fn footnote(
         End::Stopped => parts.push("Stopped".to_string()),
         End::Interrupted => parts.push("Interrupted. Ask again to continue".to_string()),
         End::Full => parts.push("Ended here, because the chat is full".to_string()),
+        End::Unable => parts.push("No model could answer this".to_string()),
     }
     parts.extend(words_per_second(speed));
     (!parts.is_empty()).then(|| parts.join(". "))
@@ -841,20 +640,6 @@ fn words_per_second(speed: Speed) -> Option<String> {
     }
     let tenths = u64::from(speed.tokens) * 10_000 / u64::from(speed.milliseconds);
     Some(format!("{}.{} tokens per second", tenths / 10, tenths % 10))
-}
-
-fn state_text(cell: &CellInfo) -> String {
-    let state = match cell.state {
-        CellState::Running => "Running",
-        CellState::Restarting => "Starting again",
-        CellState::Failed => "Failed",
-        CellState::NotNeeded => "Not needed on this PC",
-    };
-    match cell.restarts {
-        0 => state.into(),
-        1 => format!("{state}, restarted once"),
-        count => format!("{state}, restarted {count} times"),
-    }
 }
 
 fn own_model<'a>(model: &Model, name: &'a str) -> OwnModel<'a> {

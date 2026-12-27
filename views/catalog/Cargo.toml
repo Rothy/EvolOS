@@ -7,6 +7,7 @@ publish = false
 description = "Ready-made views, and the search for one that fits a wish"
 
 [dependencies]
+evolos-view-parts = { path = "../../sdk/parts" }
 evolos-search = { path = "../../sdk/search" }
 evolos-views = { path = "../../sdk/views" }
 libm = "0.2.16"
@@ -16,3 +17,6 @@ serde_json = { version = "1.0", default-features = false, features = ["alloc", "
 [dev-dependencies]
 evolos-elements = { path = "../../elements" }
 evolos-made = { path = "../made" }
+
+[build-dependencies]
+serde_json = "1.0"

@@ -1,10 +1,52 @@
 //! What mouse and keyboard mean.
 
 use super::{Action, App, View};
-use evolos_elements::{editor::Edit, flow::next_stop, font::Fonts};
+use evolos_elements::{
+    editor::Edit,
+    flow::{Scroll, Stop, next_stop},
+    font::Fonts,
+    scene::hit_at,
+};
 use evolos_made::Screen;
 use evolos_protocol::{Key, WindowEvent, keys};
 use evolos_setup::keyboard;
+
+const NOWHERE: (i32, i32) = (-1, -1);
+
+/// Joins movements of the pointer, so that only the last place of many has to
+/// be drawn. Never loses where a button went down or up.
+#[derive(Default)]
+pub struct Moves {
+    waiting: Option<WindowEvent>,
+    /// The state of the button in the last event that was let through.
+    was_pressed: bool,
+}
+
+impl Moves {
+    /// Returns what has to happen before this event.
+    #[must_use]
+    pub fn add(&mut self, event: WindowEvent) -> Option<WindowEvent> {
+        if let Some(WindowEvent::Pointer { pressed: old, .. }) = self.waiting
+            && let WindowEvent::Pointer { pressed: new, .. } = event
+            && old == self.was_pressed
+            && new == old
+        {
+            self.waiting = Some(event);
+            return None;
+        }
+        let before = self.take();
+        self.waiting = Some(event);
+        before
+    }
+
+    pub fn take(&mut self) -> Option<WindowEvent> {
+        let event = self.waiting.take();
+        if let Some(WindowEvent::Pointer { pressed, .. }) = event {
+            self.was_pressed = pressed;
+        }
+        event
+    }
+}
 
 impl App {
     pub fn window(&mut self, event: WindowEvent) {
@@ -19,10 +61,11 @@ impl App {
                 self.sharing.scroll.wheel(steps);
             }
             WindowEvent::Wheel(steps) => {
-                let in_panel =
-                    self.shown.is_some() && self.panel_scroll.area.contains(self.pointer);
+                let is_in =
+                    |scroll: &Scroll| self.shown.is_some() && scroll.area.contains(self.pointer);
                 match self.view {
-                    _ if in_panel => self.panel_scroll.wheel(steps),
+                    _ if is_in(&self.panel_scroll) => self.panel_scroll.wheel(steps),
+                    _ if is_in(&self.menu_scroll) => self.menu_scroll.wheel(steps),
                     View::Made(_) => _ = self.on_screen(|screen, _| screen.wheel(steps)),
                     _ => self.scroll.wheel(steps),
                 }
@@ -48,18 +91,22 @@ impl App {
             }
             return;
         }
+        let above = hit_at(&self.hits, place);
+        if button && !self.button {
+            self.is_in_view = above.is_none();
+        }
+        let is_held = (button || self.button) && self.is_in_view;
+        let in_view = if above.is_none() || is_held {
+            place
+        } else {
+            NOWHERE
+        };
         let is_on_screen =
-            |screen: &mut Screen, fonts: &mut Fonts| screen.point(fonts, place, button);
+            |screen: &mut Screen, fonts: &mut Fonts| screen.point(fonts, in_view, button);
         if self.on_screen(is_on_screen) == Some(true) {
             self.focus = None;
         }
-        let hit = self
-            .hits
-            .iter()
-            .rev()
-            .find(|(area, _)| area.contains(place))
-            .map(|&(_, action)| action)
-            .filter(|&action| action != Action::Nothing);
+        let hit = above.filter(|&action| action != Action::Nothing);
         self.hover = hit;
         if button && !self.button {
             self.pressed = hit;
@@ -108,8 +155,8 @@ impl App {
             keys::PAGE_UP | keys::PAGE_DOWN => {
                 let scroll = if self.question.is_some() {
                     &mut self.sharing.scroll
-                } else if self.shown.is_some() && self.panel_scroll.limit > 0 {
-                    &mut self.panel_scroll
+                } else if let Some(scroll) = self.scroll_of_menus() {
+                    scroll
                 } else {
                     &mut self.scroll
                 };
@@ -127,12 +174,32 @@ impl App {
         }
     }
 
+    /// The page keys move the menu with the focus, or the cells.
+    pub(crate) fn scroll_of_menus(&mut self) -> Option<&mut Scroll> {
+        self.shown?;
+        let is_in_views = matches!(self.focus, Some(Action::OpenKept(_)));
+        let scrolls = [&mut self.menu_scroll, &mut self.panel_scroll];
+        let scroll = scrolls.into_iter().nth(usize::from(!is_in_views))?;
+        (scroll.limit > 0).then_some(scroll)
+    }
+
+    pub(crate) fn show_in_menus(&mut self, stop: &Stop<Action>) {
+        if matches!(stop.action, Action::OpenKept(_)) {
+            self.menu_scroll.show(stop);
+        } else {
+            self.panel_scroll.show(stop);
+        }
+    }
+
     pub(crate) fn escape(&mut self) {
+        if self.question == Some(super::Question::Share) && self.leave_page() {
+            return;
+        }
         if self.question.is_some() {
             self.act(Action::Cancel);
         } else if self.shown.is_some() {
             self.act(Action::ClosePanel);
-        } else if self.focus.is_some() {
+        } else if self.close_change() || self.focus.is_some() {
             self.focus = None;
         } else if matches!(self.view, View::Made(_)) {
             self.act(Action::BackToChat);
@@ -158,7 +225,7 @@ impl App {
             if self.question.is_some() {
                 self.sharing.scroll.show(&stop);
             } else {
-                self.panel_scroll.show(&stop);
+                self.show_in_menus(&stop);
                 self.scroll.show(&stop);
             }
         }
@@ -166,6 +233,7 @@ impl App {
 
     fn edit(&mut self, key: Key) {
         self.hint = None;
+        self.sends_when_ready = false;
         const N: u8 = keys::A + 13;
         let shortcut = key.control && !key.alt && !key.alt_graph;
         let edit = match key.usage {
@@ -192,7 +260,43 @@ mod tests {
     use evolos_actions::Call;
     use evolos_protocol::ToManager;
     use evolos_setup::Section;
-    use std::vec;
+    use std::{vec, vec::Vec};
+
+    #[test]
+    fn movements_are_joined_but_no_click_is_lost() {
+        let at = |x, pressed| WindowEvent::Pointer { x, y: 0, pressed };
+        let key = WindowEvent::Key(Key::default());
+        let (up, down) = (false, true);
+        let events = [
+            at(1, up),
+            at(2, up),
+            at(3, down),
+            at(4, down),
+            at(5, down),
+            key,
+            at(6, down),
+            at(7, up),
+            at(8, up),
+            at(9, up),
+        ];
+        let mut moves = Moves::default();
+        let mut left: Vec<_> = events
+            .iter()
+            .filter_map(|&event| moves.add(event))
+            .collect();
+        left.extend(moves.take());
+        let expected = [
+            at(2, up),
+            at(3, down),
+            at(5, down),
+            key,
+            at(6, down),
+            at(7, up),
+            at(9, up),
+        ];
+        assert_eq!(left, expected);
+        assert_eq!(moves.take(), None);
+    }
 
     #[test]
     fn everything_works_without_a_mouse() {

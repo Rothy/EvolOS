@@ -28,7 +28,7 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(60);
 /// With so many new bytes, the tries begin again.
 const PROGRESS: u32 = 1 << 20;
 const RUNS_OLD: &str = "There is a newer file of this model. To load it, use another model \
-    first and restart, because this file is in use.";
+    first, because this file is in use.";
 
 pub enum Input {
     ChatConnected,

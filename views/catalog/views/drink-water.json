@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Drink water",
+    "icon": "💧",
     "values": {"goal": 2000, "glass": 250, "glasses": 0},
     "computed": {"drunk": "glass * glasses", "left": "max(0, goal - drunk)"},
     "content": [

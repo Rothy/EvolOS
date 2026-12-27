@@ -6,7 +6,7 @@
 extern crate alloc;
 
 use alloc::{
-    collections::BTreeMap,
+    collections::{BTreeMap, btree_map::Entry},
     format,
     string::{String, ToString},
     vec::Vec,
@@ -20,15 +20,19 @@ use evolos_cell::{
 use evolos_manager::{
     boot_info::{BootInfo, screen_bytes},
     hardware::{About, Hardware},
-    manifest::{CELLS, CONNECTIONS, Grant, MODEL_FILES, Match, driver_for, neighbours},
+    manifest::{
+        CELLS, CONNECTIONS, Driver, Grant, INTERPRETER, Match, PROGRAM_MEMORY, driver_for,
+        neighbours, program,
+    },
     pci::{self, Configuration},
     policy::Policy,
+    switch,
 };
 use evolos_protocol::{
-    CellInfo, CellState, FromManager, Link, MAX_CARDS, NetworkCard, ROUND, ToManager, VERSION,
-    parts,
+    CellInfo, CellState, FromManager, Link, MAX_CARDS, NetworkCard, ROUND, RunningModel, ToManager,
+    VERSION, parts,
 };
-use evolos_saved::CHOSEN_MODULE;
+use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
 
 evolos_cell::main!(main, heap: 1 << 20);
 
@@ -149,6 +153,8 @@ struct Manager {
     power: Handle,
     info: BootInfo,
     modules: BTreeMap<String, Handle>,
+    /// The texts of drivers, by the number of the cell.
+    programs: BTreeMap<usize, Handle>,
     resources: Vec<Resource>,
     network_cards: Vec<NetworkCard>,
     report: Hardware,
@@ -186,6 +192,7 @@ fn main() {
         power: Handle::given(first::POWER),
         info,
         modules,
+        programs: BTreeMap::new(),
         resources: found.resources,
         network_cards: found.network_cards,
         report,
@@ -278,13 +285,13 @@ impl Manager {
 
     fn start(&mut self, index: usize) -> Result<(), Error> {
         let manifest = &CELLS[index];
-        let image = self.modules.get(manifest.file).ok_or(Error::BadArgument)?;
+        let (image, program) = self.image(index).ok_or(Error::BadArgument)?;
         let (own, other) = Handle::channel()?;
         let handle = self.spawner.spawn(Spawn {
             name: manifest.name,
             image,
             priority: manifest.priority,
-            memory_limit: manifest.memory_limit,
+            memory_limit: program.map_or(manifest.memory_limit, |_| PROGRAM_MEMORY),
             handles: [other].into(),
         })?;
         self.cells[index].handle = Some(handle);
@@ -292,12 +299,38 @@ impl Manager {
         for &grant in manifest.grants {
             self.grant(index, grant)?;
         }
+        if let Some(driver) = program {
+            self.give_program(index, driver)?;
+        }
         self.connect(index)?;
         if manifest.grants.contains(&Grant::Hardware) {
-            // Last, because no handle fits behind a long report.
             self.tell_report(index)?;
         }
         Ok(())
+    }
+
+    /// What runs in a cell, and the driver if it is a program.
+    fn image(&self, index: usize) -> Option<(&Handle, Option<&'static Driver>)> {
+        if let Some(own) = self.modules.get(CELLS[index].file) {
+            return Some((own, None));
+        }
+        let driver = program(index)?;
+        Some((self.modules.get(INTERPRETER)?, Some(driver)))
+    }
+
+    fn give_program(&mut self, index: usize, driver: &Driver) -> Result<(), Error> {
+        let memory = match self.programs.entry(index) {
+            Entry::Occupied(known) => known.into_mut(),
+            Entry::Vacant(place) => place.insert(copy(driver.program.unwrap_or_default())?),
+        };
+        let memory = memory.duplicate(Rights::ALL)?;
+        let provides = driver.provides.to_vec();
+        self.give(
+            index,
+            FromManager::Program { provides },
+            memory,
+            Rights::READ,
+        )
     }
 
     fn grant(&mut self, index: usize, grant: Grant) -> Result<(), Error> {
@@ -339,25 +372,24 @@ impl Manager {
                 self.give(index, FromManager::Dma, authority, Rights::MANAGE)
             }
             Grant::ModelFile => {
-                let mut files = [CHOSEN_MODULE].iter().chain(&MODEL_FILES);
-                match files.find_map(|name| self.modules.get(*name)) {
-                    Some(file) => {
-                        let file = file.duplicate(Rights::ALL)?;
-                        let bytes = file.size()?;
-                        let cores = self.info.computer.cores;
-                        let message = FromManager::ModelFile { bytes, cores };
-                        self.give(index, message, file, Rights::READ)
-                    }
-                    None => {
-                        let mut missing = self.info.missing.iter();
-                        let reason = missing
-                            .find(|(name, _)| MODEL_FILES.contains(&name.as_str()))
-                            .map_or(
-                                format!("{} is not on the stick", MODEL_FILES[0]),
-                                |(name, reason)| format!("{name} {reason}"),
-                            );
-                        self.tell(index, FromManager::NoModelFile(reason))
-                    }
+                let cores = self.info.computer.cores;
+                let mut files = [CHOSEN_MODULE].iter().chain(&INCLUDED_MODELS);
+                if let Some(file) = files.find_map(|name| self.modules.get(*name)) {
+                    let file = file.duplicate(Rights::ALL)?;
+                    let bytes = file.size()?;
+                    let message = FromManager::ModelFile { bytes, cores };
+                    self.give(index, message, file, Rights::READ)
+                } else if self.info.running_model.id.is_some() {
+                    self.tell(index, FromManager::ModelOnStick { cores })
+                } else {
+                    let mut missing = self.info.missing.iter();
+                    let reason = missing
+                        .find(|(name, _)| INCLUDED_MODELS.contains(&name.as_str()))
+                        .map_or(
+                            format!("{} is not on the stick", INCLUDED_MODELS[0]),
+                            |(name, reason)| format!("{name} {reason}"),
+                        );
+                    self.tell(index, FromManager::NoModelFile(reason))
                 }
             }
             Grant::NetworkCards => {
@@ -497,9 +529,10 @@ impl Manager {
                 | ToManager::NeedsNotice => {
                     grants.iter().any(|grant| matches!(grant, Grant::Device(_)))
                 }
-                ToManager::Disk { .. } | ToManager::DiskGone { .. } => {
-                    grants.contains(&Grant::SavedFiles)
-                }
+                ToManager::Disk { .. }
+                | ToManager::DiskGone { .. }
+                | ToManager::RunModel { .. } => grants.contains(&Grant::SavedFiles),
+                ToManager::ModelFailed(_) => grants.contains(&Grant::ModelFile),
                 _ => grants.contains(&Grant::Control),
             };
             if !is_allowed {
@@ -524,20 +557,58 @@ impl Manager {
                 }
                 ToManager::ShutDown => self.switch_off(PowerAction::Shutdown),
                 ToManager::Restart => self.switch_off(PowerAction::Reboot),
-                ToManager::EndCell(target) => {
-                    let target = usize::from(target);
-                    let Some(cell) = self.cells.get_mut(target) else {
-                        continue;
-                    };
-                    if let Some(handle) = &cell.handle {
-                        cell.ended_by_request = true;
-                        let _ = handle.kill();
-                    } else if cell.state != CellState::Restarting {
-                        let asked = cell.requests.ended(now()).again;
-                        cell.due = Some(cell.due.map_or(asked, |due| due.min(asked)));
-                        self.set_state(target, CellState::Restarting);
+                ToManager::EndCell(target) => self.end_cell(target.into()),
+                ToManager::RunModel { id } => {
+                    if let Some(next) = switch::wanted(&self.info.running_model, id) {
+                        self.run_model(next);
                     }
                 }
+                ToManager::ModelFailed(problem) => {
+                    if let Some(next) = switch::instead(&self.info.running_model, problem) {
+                        self.run_model(next);
+                    }
+                }
+            }
+        }
+    }
+
+    fn end_cell(&mut self, target: usize) {
+        let Some(cell) = self.cells.get_mut(target) else {
+            return;
+        };
+        if let Some(handle) = &cell.handle {
+            cell.ended_by_request = true;
+            let _ = handle.kill();
+        } else if cell.state != CellState::Restarting {
+            let asked = cell.requests.ended(now()).again;
+            cell.due = Some(cell.due.map_or(asked, |due| due.min(asked)));
+            self.set_state(target, CellState::Restarting);
+        }
+    }
+
+    /// The cell with the model starts again and reads the other file from the
+    /// stick. All others go on.
+    fn run_model(&mut self, model: RunningModel) {
+        match model.id.as_deref() {
+            None | Some("") => log!("the model that came with EvolOS takes over"),
+            Some(id) => log!("{id} takes over"),
+        }
+        self.info.running_model = model.clone();
+        // The memory of a file that the boot loader read has to be free first.
+        for name in [CHOSEN_MODULE].iter().chain(&INCLUDED_MODELS) {
+            self.modules.remove(*name);
+        }
+        for (index, manifest) in CELLS.iter().enumerate() {
+            if manifest.grants.contains(&Grant::SavedFiles) {
+                let _ = self.tell(index, FromManager::RunningModel(model.clone()));
+            }
+            if manifest.grants.contains(&Grant::ModelFile) {
+                // How often the last model crashed says nothing about this one.
+                self.cells[index].crashes = Policy::CRASHES;
+                if self.cells[index].state == CellState::Restarting {
+                    self.cells[index].due = Some(now());
+                }
+                self.end_cell(index);
             }
         }
     }
@@ -591,8 +662,8 @@ impl Manager {
 
     fn crashed(&mut self, index: usize) {
         let manifest = &CELLS[index];
+        let known = self.image(index).is_some();
         let cell = &mut self.cells[index];
-        let known = self.modules.contains_key(manifest.file);
         let next = cell.crashes.ended(now());
         if manifest.essential && (next.too_often || !known) {
             panic!("the cell {} does not work", manifest.name);
@@ -615,6 +686,15 @@ impl Manager {
             }
         }
     }
+}
+
+/// The text in memory that can be given to a cell.
+fn copy(text: &str) -> Result<Handle, Error> {
+    let memory = Handle::memory(text.len() as u64)?;
+    let place = memory.map(true)?;
+    // SAFETY: New memory with room for the text. Nobody else has it yet.
+    unsafe { place.copy_from_nonoverlapping(text.as_ptr(), text.len()) }
+    Ok(memory)
 }
 
 fn cell_message(index: usize, cells: &[Cell]) -> FromManager {

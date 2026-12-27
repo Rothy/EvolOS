@@ -7,6 +7,7 @@
   },
   "view": {
     "title": "Quiz",
+    "icon": "❓",
     "values": {
       "at": 0,
       "typed": "",

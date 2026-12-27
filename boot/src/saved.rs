@@ -5,8 +5,8 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use core::arch::x86_64::_rdtsc;
 use evolos_saved::{
-    BLOCK, DEVICES, Id, Layout, ModelFile, REPORT_BYTES, Record, SETTINGS, belongs_to, chosen,
-    fill_report, model_name, unfinished_report,
+    BLOCK, DEVICES, Id, Layout, ModelFile, REPORT_BYTES, Record, SETTINGS, VIEWS_BYTES, belongs_to,
+    chosen, fill_report, model_name, unfinished_report,
 };
 use uefi::{
     CStr16, CString16,
@@ -42,6 +42,12 @@ pub fn prepare(about: &str) -> Result<String, &'static str> {
         Some(record) => record.id,
         None => create(&mut folder, SETTINGS, random()).ok_or("the stick takes no new file")?,
     };
+    // It stays as it is, because it can hold views of the user.
+    if size(&mut folder, VIEWS) != Some(VIEWS_BYTES as u64)
+        && write(&mut folder, VIEWS, &vec![0; VIEWS_BYTES]).is_none()
+    {
+        println!("the views cannot be saved");
+    }
     // Without this file, EvolOS works but forgets the paired devices.
     let is_there = is_complete(&mut folder, DEVICES, &id);
     if !is_there && create(&mut folder, DEVICES, id).is_none() {
@@ -69,19 +75,25 @@ pub fn chosen_model() -> Option<(String, Option<(ModelFile, RegularFile)>)> {
 }
 
 const REPORT: &CStr16 = cstr16!("HARDWARE.TXT");
+const VIEWS: &CStr16 = cstr16!("VIEWS.DAT");
 
 fn open(folder: &mut Directory, name: &CStr16, mode: FileMode) -> Option<RegularFile> {
     let file = folder.open(name, mode, FileAttribute::empty()).ok()?;
     file.into_regular_file()
 }
 
-/// `None` if there is no file of this size.
-fn read(folder: &mut Directory, name: &CStr16, size: usize) -> Option<Vec<u8>> {
+fn size(folder: &mut Directory, name: &CStr16) -> Option<u64> {
     let mut file = open(folder, name, FileMode::Read)?;
-    if file.get_boxed_info::<FileInfo>().ok()?.file_size() != size as u64 {
+    Some(file.get_boxed_info::<FileInfo>().ok()?.file_size())
+}
+
+/// `None` if there is no file with so many bytes.
+fn read(folder: &mut Directory, name: &CStr16, bytes: usize) -> Option<Vec<u8>> {
+    if size(folder, name)? != bytes as u64 {
         return None;
     }
-    let mut data = vec![0; size];
+    let mut file = open(folder, name, FileMode::Read)?;
+    let mut data = vec![0; bytes];
     let mut done = 0;
     while done < data.len() {
         match file.read(&mut data[done..]) {

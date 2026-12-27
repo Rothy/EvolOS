@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Weight",
+    "icon": "⚖",
     "values": {
       "amount": 10, "from": "pounds", "to": "kg",
       "units": [

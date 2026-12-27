@@ -1,0 +1,24 @@
+3 | true | false | true | true | false | Set{2, 3, 4}
+2
+3
+4
+2
+4
+[4, 8] | 2 | [2, 4] | [2, 4] | 4 | 0
+0 | 2 | 2 | 2
+1 | undefined | true | true | 3 | true | Map{"b" => 2, "c" => 3}
+"b" | 20
+"c" | 3
+"b" | 20
+"c" | 3
+["b", "c"] | [20, 3] | [["b", 20], ["c", 3]] | [["b", 20], ["c", 3]] | Map{"x" => 1}
+"one" | "two" | undefined | "number" | "text" | 0 | 5 | 6
+333 | 27777778 | 10000 | undefined
+0 | undefined
+2 | 3 | Set{1, 2}
+Map{1 => [1, 3], 0 => [2]}
+"object" | true | false | true | "[object Set]" | "[object Map]" | "{}" | "{\"map\":{}}"
+7 | 9
+25 | ["0,0", "1,0", "0,1", "2,0", "1,1"]
+Set{1, 2, 4, 8, 16, 32}
+Map{"a" => Set{1}}

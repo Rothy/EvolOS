@@ -106,15 +106,9 @@ impl Page {
         let mut faces = Vec::new();
         let mut letters = Vec::new();
         for &(face, text) in spans {
-            for letter in text.chars() {
-                let mut own = [0; 4];
-                let text = fonts
-                    .replacement(face, letter)
-                    .unwrap_or_else(|| letter.encode_utf8(&mut own));
-                for letter in text.chars() {
-                    faces.push(face);
-                    letters.push((letter, fonts.glyph(size.style(face), letter).advance));
-                }
+            for letter in fonts.shown(face, text).chars() {
+                faces.push(face);
+                letters.push((letter, fonts.glyph(size.style(face), letter).advance));
             }
         }
         for line in wrap(&letters, (right - left) as f32) {
@@ -169,15 +163,16 @@ mod tests {
     }
 
     #[test]
-    fn symbols_without_a_picture_become_text() {
+    fn only_symbols_without_a_picture_become_text() {
         let mut fonts = Fonts::new();
         let mut shown = |text| {
             let page = plain(&mut fonts, text, BODY, Face::Mono, 500);
             let texts: Vec<&str> = page.pieces.iter().map(|piece| &*piece.text).collect();
             texts.concat()
         };
-        assert_eq!(shown("✅ a\u{200B}b\t😀\r"), "[yes] ab    ");
-        assert_eq!(shown("❌⚠️"), "[no][!]");
+        assert_eq!(shown("✅ a\u{200B}b\t🧿\r"), "✅ ab    ");
+        assert_eq!(shown("❌⚠️├─ 👍🏽"), "❌⚠├─ 👍");
+        assert_eq!(shown("➡️ a‑b"), "→ a-b");
         assert_eq!(shown("ä €"), "ä €");
     }
 

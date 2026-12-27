@@ -1,8 +1,13 @@
 //! An open view on the screen, and what the user does with it.
 
-use alloc::{collections::BTreeMap, vec::Vec};
+mod layout;
+mod play;
+mod source;
+
+use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use evolos_elements::{
     editor::{Edit, Editor},
+    flow::At,
     flow::{Scroll, Stop},
     font::Fonts,
     paint::{Item, Rect},
@@ -10,24 +15,27 @@ use evolos_elements::{
     select::Menu,
 };
 use evolos_protocol::{Key, keys};
+use evolos_view_parts::{Checked, Problem};
 use evolos_views::description::Value;
 
 use crate::{
-    ButtonLook, Event, Id, Made, Node, Shown,
-    draw::{Action, Drawing, choices, limits},
+    ButtonLook, Event, Id, Live, Made, Node, Shown,
+    board::{Board, draw_use},
+    draw::{Action, choices, limits},
     entries,
+    hand::Hand,
     tree::walk,
 };
+pub use play::Placed;
+use source::Source;
 
-/// The widest useful column of elements.
-const COLUMN: i32 = 760;
 /// The view itself allows less.
 const MOST_LETTERS: usize = 10_000;
 
 /// Keeps what the elements need between two pictures. Everything stays inside
 /// of the area that `view` gets.
 pub struct Screen {
-    made: Made,
+    source: Source,
     /// One for each field that can be seen.
     fields: BTreeMap<Id, Editor>,
     menu: Option<(Id, Menu)>,
@@ -40,12 +48,45 @@ pub struct Screen {
     is_down: bool,
     hits: Vec<(Rect, Action)>,
     stops: Vec<Stop<Action>>,
+    boards: Vec<Placed>,
+    hand: Hand,
+    /// The last place that a board heard of.
+    told: (i32, i32),
+    layout: layout::Last,
+    now: f64,
 }
+
+/// What draws the elements of a screen. Borrows only a part of it.
+macro_rules! drawing {
+    ($screen:ident, $layout:expr, $boards:ident) => {
+        crate::draw::Drawing {
+            fields: &mut $screen.fields,
+            menu: &mut $screen.menu,
+            is_in_card: false,
+            places: crate::draw::Places::default(),
+            is_in_row: false,
+            card_height: 0,
+            most_height: $layout.most_height,
+            hand: &$screen.hand,
+            boards: &mut $boards,
+        }
+    };
+}
+use drawing;
 
 impl Screen {
     pub fn new(made: Made) -> Self {
+        Screen::of(Source::Made(made))
+    }
+
+    /// Opens a view in parts.
+    pub fn parts(live: Live) -> Self {
+        Screen::of(Source::Live(Box::new(live)))
+    }
+
+    fn of(source: Source) -> Self {
         Screen {
-            made,
+            source,
             fields: BTreeMap::new(),
             menu: None,
             scroll: Scroll::default(),
@@ -56,24 +97,115 @@ impl Screen {
             is_down: false,
             hits: Vec::new(),
             stops: Vec::new(),
+            boards: Vec::new(),
+            hand: Hand::default(),
+            told: (0, 0),
+            layout: layout::Last::default(),
+            now: 0.0,
         }
     }
 
-    pub fn title(&self) -> &str {
-        self.made.title()
+    /// Replaces a view in parts by a changed one, which keeps the values that
+    /// still fit. Anything else becomes the new view.
+    pub fn change(&mut self, view: Checked) {
+        let empty = Source::Live(Box::new(Live::new(view.clone(), self.now, 0)));
+        if let Source::Live(live) = core::mem::replace(&mut self.source, empty) {
+            self.source = Source::Live(Box::new(live.changed(view)));
+        }
+        self.hand.stop();
+        self.menu = None;
+        self.pressed = None;
     }
 
+    /// What went wrong in the programs of the view when it was used last. The
+    /// view goes on with the values from before.
+    pub fn problem(&self) -> Option<&Problem> {
+        self.source.live().and_then(Live::problem)
+    }
+
+    /// Seconds until the view wants to hear of the time again. `Some(0.0)`
+    /// while something moves, then every picture needs a new one.
+    pub fn rest(&self) -> Option<f64> {
+        if self.hand.is_gliding() {
+            return Some(0.0);
+        }
+        match &self.source {
+            Source::Made(made) if made.needs_time() => {
+                Some(1.0 - (self.now - libm::floor(self.now)))
+            }
+            Source::Made(_) => None,
+            Source::Live(live) => live.rest(),
+        }
+    }
+
+    /// The values of a view in parts as JSON, for a model that changes it.
+    pub fn values_as_json(&self) -> String {
+        self.source.live().map(Live::values).unwrap_or_default()
+    }
+
+    pub fn title(&self) -> &str {
+        match &self.source {
+            Source::Made(made) => made.title(),
+            Source::Live(live) => live.title(),
+        }
+    }
+
+    pub fn icon(&self) -> &str {
+        match &self.source {
+            Source::Made(made) => made.icon(),
+            Source::Live(live) => live.icon(),
+        }
+    }
+
+    /// Draws an own element alone, as it stands in the view right now, and at
+    /// most as large. If it is there more than once, the one with the most to
+    /// see. Returns its height, or nothing if it is not on the screen.
+    pub fn draw_element<A: Copy + PartialEq>(
+        &mut self,
+        name: &str,
+        scene: &mut Scene<A>,
+        at: At,
+        most_height: i32,
+    ) -> Option<i32> {
+        let element = self.source.live()?.element(name)?;
+        let nodes = self.source.tree();
+        let mut best: Option<(usize, Rc<Board>, usize)> = None;
+        walk(&nodes, &mut |node| {
+            let Shown::Board(board) = &node.what else {
+                return;
+            };
+            for (place, one) in board.uses.iter().enumerate() {
+                let visible = board.visible(one);
+                if one.element == element && best.as_ref().is_none_or(|best| visible > best.0) {
+                    best = Some((visible, Rc::clone(board), place));
+                }
+            }
+        });
+        let (_, board, place) = best?;
+        let height = draw_use(scene, &board, &board.uses[place], at, most_height);
+        Some(height)
+    }
+
+    /// The values of a view that is no view in parts.
     pub fn values(&self) -> Vec<Value> {
-        self.made.values()
+        match &self.source {
+            Source::Made(made) => made.values(),
+            Source::Live(_) => Vec::new(),
+        }
     }
 
     pub fn needs_time(&self) -> bool {
-        self.made.needs_time()
+        self.rest().is_some()
     }
 
-    /// Seconds since 1970, in the time of the user.
+    /// Seconds since 1970, in the time of the user, with fractions. Belongs
+    /// before every event, and whenever `rest` is over.
     pub fn tick(&mut self, now: f64) {
-        self.made.handle(Event::Time(now));
+        if now.is_finite() {
+            self.now = now;
+        }
+        self.source.handle(Event::Time(now));
+        self.hand.tick(now);
     }
 
     /// The user comes back to it.
@@ -88,6 +220,7 @@ impl Screen {
         self.focus = None;
         self.hover = None;
         self.pressed = None;
+        self.hand.stop();
     }
 
     pub fn has_focus(&self) -> bool {
@@ -96,23 +229,31 @@ impl Screen {
 
     /// Draws everything inside of the area.
     pub fn view(&mut self, fonts: &mut Fonts, area: Rect) -> Vec<Item> {
-        let nodes = self.made.tree();
+        let nodes = self.source.tree();
+        self.hand.follow(&nodes);
         self.refresh_fields(&nodes);
-        let items = self.draw(fonts, area, &nodes);
         let focus = self.focus;
+        let place = focus.and_then(|focus| self.stop_of(focus));
+        let items = self.draw(fonts, area, &nodes);
         if core::mem::take(&mut self.begins)
             && let Some(first) = self.stops.first()
             && first.area.bottom() <= area.bottom()
+            && self.is_good_start(first.action)
         {
             self.focus = Some(first.action);
         }
-        let is_there = |action| self.stops.iter().any(|stop| stop.action == action);
         self.focus = self.focus.and_then(|focus| match focus {
-            _ if is_there(focus) => Some(focus),
+            _ if self.stop_of(focus).is_some() => Some(focus),
             // At the end of the range, the button is gone.
             Action::More(id) | Action::Less(id) => {
                 let others = [Action::Write(id), Action::Less(id), Action::More(id)];
-                others.into_iter().find(|&other| is_there(other))
+                let mut others = others.into_iter();
+                others.find(|&other| self.stop_of(other).is_some())
+            }
+            // The next one lies where this one was.
+            Action::Thing(_) => {
+                let last = self.stops.len().checked_sub(1)?;
+                Some(self.stops[place?.min(last)].action)
             }
             _ => None,
         });
@@ -123,22 +264,28 @@ impl Screen {
         }
     }
 
-    fn draw(&mut self, fonts: &mut Fonts, area: Rect, nodes: &[Node]) -> Vec<Item> {
+    fn stop_of(&self, action: Action) -> Option<usize> {
+        self.stops.iter().position(|stop| stop.action == action)
+    }
+
+    /// The keys of a view in parts work best without a focus.
+    fn is_good_start(&self, first: Action) -> bool {
+        self.source.live().is_none() || matches!(first, Action::Write(_))
+    }
+
+    fn draw(&mut self, fonts: &mut Fonts, area: Rect, nodes: &Rc<Vec<Node>>) -> Vec<Item> {
+        let layout = self.layout(fonts, area, nodes);
         let mut scene = Scene::new(fonts, area);
         (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         // New rows at the end must not move what the user looks at.
         self.scroll.follows = false;
-        let mut drawing = Drawing {
-            fields: &mut self.fields,
-            menu: &mut self.menu,
-            is_in_card: false,
-            reserved: 0,
-        };
-        scene.scroll(area, COLUMN, &mut self.scroll, |scene, at| {
-            drawing.flow(scene, at, nodes)
+        let mut boards = Vec::new();
+        let mut drawing = drawing!(self, layout, boards);
+        scene.scroll(area, layout.column, &mut self.scroll, |scene, at| {
+            drawing.all(scene, at, nodes, layout)
         });
         let drawn = scene.finish();
-        (self.hits, self.stops) = (drawn.hits, drawn.stops);
+        (self.hits, self.stops, self.boards) = (drawn.hits, drawn.stops, boards);
         let stops = &self.stops;
         let is_there = |id| stops.iter().any(|stop| stop.action == Action::Open(id));
         self.menu.take_if(|(id, _)| !is_there(*id));
@@ -179,18 +326,24 @@ impl Screen {
 
     /// Returns whether the user began something here.
     pub fn point(&mut self, fonts: &mut Fonts, place: (i32, i32), button: bool) -> bool {
-        let mut hits = self.hits.iter().rev();
-        let hit = hits.find(|(area, _)| area.contains(place));
-        let hit = hit.map(|&(_, action)| action);
+        let hit = self.hit_at(place);
         self.hover = hit;
         let was_down = core::mem::replace(&mut self.is_down, button);
         if button && !was_down {
             self.pressed = hit;
+            self.focus = self
+                .focus
+                .filter(|focus| !matches!(focus, Action::Thing(_)));
+            self.grasp(place);
+        } else if button {
+            self.pull(place);
         }
         if button && let Some(Action::Slide(id)) = self.pressed {
             self.slide_to(id, place.0);
         }
-        if !button
+        if !button && was_down && self.let_go(place) {
+            self.pressed = None;
+        } else if !button
             && was_down
             && let Some(action) = self.pressed.take()
             && hit == Some(action)
@@ -219,14 +372,21 @@ impl Screen {
         if self.menu.is_some() {
             return self.key_in_menu(key, edit);
         }
+        if let Some(is_used) = self.key_with_held(key) {
+            return is_used;
+        }
         match (key.usage, self.focus) {
             (keys::TAB, _) => return self.step(!key.shift),
             (keys::PAGE_UP | keys::PAGE_DOWN, _) => {
                 self.scroll.page(key.usage == keys::PAGE_DOWN);
             }
-            (usage, Some(Action::Write(id))) => return self.key_in_field(fonts, usage, id, edit),
+            (_, Some(Action::Write(id))) => return self.key_in_field(fonts, key, id, edit),
+            (keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE, Some(Action::Thing(id))) => {
+                self.use_thing(id, key.usage != keys::SPACE);
+            }
             (keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE, Some(action)) => self.act(action),
             (_, Some(Action::Slide(id))) if edit.is_some() => self.slide_by(id, edit),
+            _ if self.key_of_view(key, edit) => {}
             (usage @ (keys::UP | keys::DOWN | keys::LEFT | keys::RIGHT), Some(_)) => {
                 self.step(matches!(usage, keys::DOWN | keys::RIGHT));
             }
@@ -265,13 +425,15 @@ impl Screen {
         true
     }
 
-    fn key_in_field(&mut self, fonts: &mut Fonts, usage: u8, id: Id, edit: Option<Edit>) -> bool {
+    fn key_in_field(&mut self, fonts: &mut Fonts, key: Key, id: Id, edit: Option<Edit>) -> bool {
+        let usage = key.usage;
         let shown = self.find(id);
         let is_number = matches!(shown, Some(Shown::Number { .. }));
         let is_long = matches!(shown, Some(Shown::Input { lines, .. }) if lines > 1);
         let is_enter = matches!(usage, keys::ENTER | keys::KEYPAD_ENTER);
         let edit = match edit {
             _ if is_enter && is_long => Edit::Insert('\n'),
+            _ if (is_enter || usage == keys::ESCAPE) && self.key_of_view(key, None) => return true,
             _ if is_enter => {
                 if let Some(button) = self.main_button_after(id) {
                     self.act(Action::Press(button));
@@ -296,7 +458,7 @@ impl Screen {
             editor.edit(fonts, edit);
             let text = editor.text();
             if text != before {
-                self.made.handle(Event::Edit(id, text));
+                self.source.handle(Event::Edit(id, text));
             }
         }
         true
@@ -305,17 +467,17 @@ impl Screen {
     fn act(&mut self, action: Action) {
         match action {
             Action::Press(id) => {
-                self.made.handle(Event::Press(id));
+                self.source.handle(Event::Press(id));
                 if matches!(id.part, entries::ADD | entries::CORRECT) {
                     let button = self.focus.map(|_| action);
                     self.focus = self.first_field(id).map(Action::Write).or(button);
                 }
             }
-            Action::More(id) => self.made.handle(Event::More(id)),
-            Action::Less(id) => self.made.handle(Event::Less(id)),
+            Action::More(id) => self.source.handle(Event::More(id)),
+            Action::Less(id) => self.source.handle(Event::Less(id)),
             Action::Choose(id, option) => {
                 self.menu = None;
-                self.made.handle(Event::Choose(id, option));
+                self.source.handle(Event::Choose(id, option));
             }
             Action::Open(_) if self.menu.is_some() => self.menu = None,
             Action::Open(id) => {
@@ -324,7 +486,8 @@ impl Screen {
                 }
             }
             Action::Write(_) => self.focus = Some(action),
-            Action::Slide(_) => {}
+            Action::Thing(id) => self.source.handle(Event::Press(id)),
+            Action::Slide(_) | Action::Board(_) => {}
         }
     }
 
@@ -353,14 +516,15 @@ impl Screen {
     }
 
     fn slide_to(&mut self, id: Id, x: i32) {
-        let mut stops = self.stops.iter();
-        let stop = stops.find(|stop| stop.action == Action::Slide(id));
+        let stop = self
+            .stop_of(Action::Slide(id))
+            .map(|stop| self.stops[stop].area);
         if let Some(Shown::Slider { value, range, .. }) = self.find(id)
             && let Some(stop) = stop
         {
-            let new = limits(&range).at(stop.area, x);
+            let new = limits(&range).at(stop, x);
             if new != value {
-                self.made.handle(Event::Slide(id, new));
+                self.source.handle(Event::Slide(id, new));
             }
         }
     }
@@ -371,13 +535,13 @@ impl Screen {
         {
             let new = limits(&range).edit(value, edit);
             if new != value {
-                self.made.handle(Event::Slide(id, new));
+                self.source.handle(Event::Slide(id, new));
             }
         }
     }
 
-    fn find(&self, id: Id) -> Option<Shown> {
-        let nodes = self.made.tree();
+    fn find(&mut self, id: Id) -> Option<Shown> {
+        let nodes = self.source.tree();
         let mut found = None;
         walk(&nodes, &mut |node| {
             if node.id == id {
@@ -388,8 +552,8 @@ impl Screen {
     }
 
     /// The first field of a row that is written.
-    fn first_field(&self, of: Id) -> Option<Id> {
-        let nodes = self.made.tree();
+    fn first_field(&mut self, of: Id) -> Option<Id> {
+        let nodes = self.source.tree();
         let mut first = None;
         walk(&nodes, &mut |node| {
             let is_field = matches!(node.what, Shown::Input { .. } | Shown::Number { .. });
@@ -401,8 +565,8 @@ impl Screen {
     }
 
     /// The Enter key in a field presses the next button, if it is the main one.
-    fn main_button_after(&self, id: Id) -> Option<Id> {
-        let nodes = self.made.tree();
+    fn main_button_after(&mut self, id: Id) -> Option<Id> {
+        let nodes = self.source.tree();
         let (mut is_after, mut button) = (false, None);
         walk(&nodes, &mut |node| {
             is_after |= node.id == id;

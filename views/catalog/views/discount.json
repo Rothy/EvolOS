@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Discount",
+    "icon": "🏷",
     "values": {"price": 80, "percent": 20, "extra": 0},
     "computed": {"pay": "price * (1 - percent / 100) * (1 - extra / 100)", "saved": "price - pay"},
     "content": [

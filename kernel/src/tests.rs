@@ -677,6 +677,32 @@ fn memory_counts_against_the_limit_and_comes_back() {
 }
 
 #[test]
+fn a_loaded_file_makes_room_with_its_last_handle() {
+    const FILE: u64 = 0x80_0000;
+    let mut fake = Fake::default();
+    let extent = Extent {
+        address: FILE,
+        bytes: 3 * PAGE,
+    };
+    fake.frames.push(extent);
+    let mut kernel = Kernel::new(fake, 1);
+    kernel.cpu_online(0);
+    let program = Memory::fixed(PROGRAM, PAGE, Caching::Normal);
+    let file = Memory::loaded(FILE, 2 * PAGE + 5);
+    kernel.start("first", program, PAGE, vec![file]).unwrap();
+    kernel.go(0).unwrap();
+    let before = kernel.quick(0, Call::MemoryCreate, &[1]).unwrap();
+    let file = before - 1;
+    let size = kernel.quick(0, Call::MemorySize, &[file]);
+    assert_eq!(size, Ok(2 * PAGE + 5));
+    let copy = kernel.quick(0, Call::Duplicate, &[file, Rights::ALL.0.into()]);
+    kernel.quick(0, Call::Close, &[file]).unwrap();
+    assert!(kernel.machine.frames.contains(&extent));
+    kernel.quick(0, Call::Close, &[copy.unwrap()]).unwrap();
+    assert!(!kernel.machine.frames.contains(&extent));
+}
+
+#[test]
 fn a_cell_cannot_fill_the_kernel_with_objects() {
     let mut kernel = system(1);
     let (left, _) = kernel.channel(0);

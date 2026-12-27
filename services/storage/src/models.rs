@@ -28,7 +28,7 @@ use crate::{
 /// Settings with these names belong to the storage.
 const OWN: &str = "storage.";
 pub const NOTE: &str = "storage.writing";
-const FOLDERS: &[&str] = &["EVOLOS", FOLDER];
+pub const FOLDERS: &[&str] = &["EVOLOS", FOLDER];
 const STEP: usize = MANY * BLOCK;
 /// After so many bytes the library hears how far it is.
 const NEWS: u32 = 1 << 20;
@@ -71,7 +71,7 @@ impl<D: Disk> Home<'_, D> {
             .collect()
     }
 
-    fn file(&self, id: &str) -> Option<ModelFile> {
+    pub fn file(&self, id: &str) -> Option<ModelFile> {
         self.files().into_iter().find(|file| file.id == id)
     }
 
@@ -166,6 +166,8 @@ pub struct Models {
     shape: Option<Shape>,
     attempt: Attempt,
     running: Option<RunningModel>,
+    /// Should run instead.
+    wanted: Option<String>,
     /// What the library heard last.
     files: Option<Vec<StickModel>>,
     choice: Option<String>,
@@ -190,6 +192,16 @@ impl Models {
     pub fn running(&mut self, running: RunningModel) {
         self.tell(ModelFilesEvent::Running(running.clone()));
         self.running = Some(running);
+    }
+
+    /// `None` if no model runs.
+    pub fn running_id(&self) -> Option<&str> {
+        self.running.as_ref()?.id.as_deref()
+    }
+
+    /// The model that was chosen and does not run yet.
+    pub fn take_wanted(&mut self) -> Option<String> {
+        self.wanted.take()
     }
 
     /// A new library knows nothing of the file that the old one was loading.
@@ -357,6 +369,8 @@ impl Models {
                         })
                         .is_some();
                 if is_done {
+                    let is_running = self.running_id() == Some(&id);
+                    self.wanted = (!is_running).then(|| id.clone());
                     self.tell_choice(id);
                 } else {
                     self.fail(id, false);
@@ -468,9 +482,7 @@ impl Models {
     }
 
     fn leave<D: Disk>(&mut self, home: &mut Home<'_, D>, id: &str) -> Option<()> {
-        let running = self.running.as_ref().and_then(|model| model.id.as_deref());
-        let is_running = running == Some(id);
-        if is_running || !matches!(self.stage, Stage::Idle(_)) {
+        if self.running_id() == Some(id) || !matches!(self.stage, Stage::Idle(_)) {
             return None;
         }
         let shape = self.shape?;
@@ -738,4 +750,4 @@ fn count(shape: &Shape, bytes: u32) -> u32 {
 }
 
 #[cfg(test)]
-mod tests;
+pub mod tests;

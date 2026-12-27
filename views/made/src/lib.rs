@@ -5,15 +5,19 @@
 
 extern crate alloc;
 
+mod board;
 mod calculate;
 mod draw;
 mod entries;
+mod hand;
+mod live;
 mod screen;
 mod single;
 mod slides;
 mod state;
 #[cfg(test)]
 mod tests;
+mod time;
 mod timer;
 mod tree;
 
@@ -24,6 +28,7 @@ use evolos_views::description::{
 };
 
 use calculate::{Evaluator, Steps};
+pub use live::Live;
 pub use screen::Screen;
 use state::{Place, State};
 use timer::Clock;
@@ -124,6 +129,10 @@ impl Made {
 
     pub fn title(&self) -> &str {
         &self.view.title
+    }
+
+    pub fn icon(&self) -> &str {
+        &self.view.icon
     }
 
     /// What the user made out of the values of the description.

@@ -58,6 +58,22 @@ let Drawn { items, hits, stops } = scene.finish();
 | `divider` | Separates parts when a gap is not enough |
 | `icon` | A simple drawing from [`Icon`](src/icon.rs) |
 
+## Draw freely
+
+A board, a card or a chart of your own needs no element. `scene.draw` takes a `Shape`, cuts it to the visible part and draws it above what came before.
+
+| Shape | What it is |
+|---|---|
+| `Path` | An [`Outline`](src/outline.rs) with a color inside, a line on its edge or both |
+| `Shadow` | What a box throws on the ground. Draw it before the box |
+| `Box`, `Line`, `Text`, `Icon` | What the elements are made of |
+
+- An `Outline` is a box with round corners, a circle, an ellipse, a line, a polygon or the data of an SVG path. `scaled` and `moved` change it, `contains` tells whether a point is inside.
+- `Fonts::line` places text to the left, in the middle or to the right of a point. With `Fonts::below_middle`, the point is the middle of the letters.
+- The highest byte of a color is its transparency. `faded` makes a whole shape weaker.
+- Text and shadows are on whole pixels. Move things that belong together by whole pixels, or they shake against each other.
+- `scene.hit` makes an area usable, and `hit_at` finds the uppermost one at a point.
+
 ## Keyboard and mouse
 
 - `hits` are the areas that can be used now, in order. If several contain the pointer, the last one counts.
@@ -74,4 +90,8 @@ let Drawn { items, hits, stops } = scene.finish();
 5. Use `active` or `button` for whatever can be used, so that the focus and the pointer look the same everywhere.
 6. Add it to the table in [`tests.rs`](src/tests.rs), which checks these rules, and to the [gallery](examples/gallery.rs). Look at the pictures, also enlarged.
 
-The font has no Greek, Cyrillic or Vietnamese letters yet. They appear as boxes.
+## Letters and symbols
+
+Text can contain about 1,500 symbols and emojis: cards, chess, dice, arrows, stars, math, lines for boxes and more. They have one color. Where the color says what is meant, as with 🔴 and 💚, [`emoji.rs`](src/emoji.rs) knows it. All others take the color of the text. [`symbols.py`](assets/symbols.py) lists them, says where they come from and builds `Symbols.ttf`. Only the letters that are needed are read from it. Emojis that are not in it take no place, `font::missing` names them, and skin tones are ignored.
+
+Greek letters exist without accents, for formulas. There are no Cyrillic or Vietnamese letters yet. They appear as boxes.

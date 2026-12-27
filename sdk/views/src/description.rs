@@ -5,6 +5,8 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 #[derive(Clone, Debug, PartialEq)]
 pub struct Description {
     pub title: String,
+    /// What a model or a person wrote, so it can be anything.
+    pub icon: String,
     pub values: Vec<Value>,
     pub computed: Vec<Computed>,
     /// The order in which computed values can be calculated.

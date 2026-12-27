@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Volume",
+    "icon": "🧪",
     "values": {
       "amount": 1, "from": "US gallons", "to": "liters",
       "units": [

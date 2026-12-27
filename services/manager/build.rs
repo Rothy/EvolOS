@@ -2,11 +2,19 @@
 //! `drivers/README.md`.
 
 use serde::Deserialize;
-use std::{env, fmt::Write, fs, path::Path};
+use std::{
+    env,
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Driver {
+    /// The file `program.js` in the same folder.
+    #[serde(skip)]
+    program: Option<PathBuf>,
     name: String,
     memory_mib: u64,
     rights: Vec<Right>,
@@ -78,8 +86,9 @@ fn main() {
     for file in files {
         let text =
             fs::read_to_string(&file).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
-        let driver: Driver =
+        let mut driver: Driver =
             toml::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+        driver.program = Some(file.with_file_name("program.js")).filter(|file| file.exists());
         write_driver(&mut code, &driver);
     }
     code.push_str("];\n");
@@ -87,7 +96,7 @@ fn main() {
     fs::write(target, code).unwrap();
 }
 
-fn folders(path: &Path) -> Vec<std::path::PathBuf> {
+fn folders(path: &Path) -> Vec<PathBuf> {
     fs::read_dir(path)
         .unwrap()
         .map(|entry| entry.unwrap().path())
@@ -114,11 +123,21 @@ fn write_driver(code: &mut String, driver: &Driver) {
         .iter()
         .map(|it| format!("Service::{it:?}, "));
     let services: String = services.collect();
+    let is_fixed = |entry: &Match| matches!(entry.device, Device::Platform { .. });
+    // Until the IOMMU works, a device on PCI could be told to change any memory.
+    assert!(
+        driver.program.is_none() || driver.r#match.iter().all(is_fixed),
+        "{name} cannot be a program yet"
+    );
+    let program = match &driver.program {
+        Some(file) => format!("Some(include_str!({file:?}))"),
+        None => "None".into(),
+    };
     writeln!(
         code,
         "Driver {{ cell: Manifest {{ name: {name:?}, file: {file:?}, \
          priority: Priority::Driver, memory_limit: {} * MIB, grants: &[{grants}], \
-         essential: false }}, provides: &[{services}] }},",
+         essential: false }}, provides: &[{services}], program: {program} }},",
         driver.memory_mib
     )
     .unwrap();

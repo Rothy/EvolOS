@@ -1,0 +1,149 @@
+//! The card that asks before something happens.
+
+use alloc::{string::ToString, vec};
+use evolos_actions::{Call, Layout};
+use evolos_elements::{
+    font::Face,
+    paint::Rect,
+    scene::Look,
+    style::{BODY, BUTTON, HEADING, LINE, MARGIN, MUTED, RAISED, TEXT, VEIL},
+};
+use evolos_protocol::Addressing;
+use evolos_setup::network;
+
+use super::{Scene, draw_fact};
+use crate::app::{Action, App, Question};
+
+impl App {
+    pub(super) fn draw_question(&mut self, scene: &mut Scene, whole: Rect, question: Question) {
+        if matches!(question, Question::Share | Question::SignIn) {
+            return self.draw_sharing(scene, question);
+        }
+        scene.fill(whole, 0, VEIL);
+        let width = 440.min(whole.width - 2 * MARGIN).max(1);
+        let facts = match question {
+            Question::Call(Call::SetAddress(Addressing::Fixed {
+                address,
+                router,
+                names,
+            })) => {
+                let text =
+                    |ip: Option<core::net::Ipv4Addr>| ip.map_or("none".into(), |ip| ip.to_string());
+                vec![
+                    ("Address", network::address(address)),
+                    ("Router", text(router)),
+                    ("Names", text(names)),
+                ]
+            }
+            Question::Call(Call::SwitchDevice(function, _)) => {
+                let mut facts = vec![("Name", function.name.as_str().to_string())];
+                if let Some(known) = self.known(&function) {
+                    facts.push(("Device", known.device_name.into()));
+                    let about = known.said.about.as_str();
+                    facts.extend((!about.is_empty()).then(|| ("Connected", about.into())));
+                }
+                facts
+            }
+            _ => vec![],
+        };
+        let height = if facts.is_empty() { 190 } else { 216 };
+        let card = Rect::new(
+            (whole.width - width) / 2,
+            (whole.height - height) / 2,
+            width,
+            height,
+        );
+        scene.fill(card, 16, RAISED);
+        scene.outline(card, 16, LINE, 1);
+        let left = card.x + 24;
+        let cancel = (Action::Cancel, "Cancel", Look::Outlined);
+        let forgets = "The conversation is not saved.";
+        let restart = (Action::Run(Call::Restart), "Restart");
+        let shut_down = (Action::Run(Call::ShutDown), "Shut down", Look::Strong);
+        let (title, text, buttons) = match question {
+            Question::Power => (
+                "Shut down or restart?",
+                forgets,
+                vec![shut_down, (restart.0, restart.1, Look::Outlined), cancel],
+            ),
+            Question::NewChat => (
+                "Start a new chat?",
+                forgets,
+                vec![(Action::ForgetChat, "New chat", Look::Strong), cancel],
+            ),
+            Question::Call(call) => {
+                let use_it = (Action::Run(call), "Use it", Look::Strong);
+                let (title, text, button) = match call {
+                    Call::Restart => (
+                        "Restart this PC?",
+                        forgets,
+                        (restart.0, restart.1, Look::Strong),
+                    ),
+                    Call::ShutDown => ("Shut down this PC?", forgets, shut_down),
+                    Call::SetTimeZone(zone) => (
+                        "Use this time zone?",
+                        zone.map_or("", |zone| zone.name),
+                        use_it,
+                    ),
+                    Call::SetAddress(Addressing::Automatic) => (
+                        "Use an automatic address?",
+                        "Your network then assigns it.",
+                        use_it,
+                    ),
+                    Call::SetAddress(_) => ("Use this address?", "", use_it),
+                    Call::FindModels(_) => (
+                        "Look for models?",
+                        "This PC then asks the computers in your network which models they have.",
+                        (Action::Run(call), "Look", Look::Strong),
+                    ),
+                    Call::CheckNetwork => ("Check the network?", "", use_it),
+                    Call::MakeTool => ("Make a tool?", "", use_it),
+                    Call::OpenView => ("Open this view?", "", use_it),
+                    Call::OpenSettings => ("Open the settings?", "", use_it),
+                    Call::ShowHardware => ("Show the hardware?", "", use_it),
+                    Call::ShowDevices => ("Show your devices?", "", use_it),
+                    Call::ReadDevice(_) => ("Measure this?", "", use_it),
+                    Call::SwitchDevice(_, true) => (
+                        "Switch this on?",
+                        "",
+                        (Action::Run(call), "Switch on", Look::Strong),
+                    ),
+                    Call::SwitchDevice(_, false) => (
+                        "Switch this off?",
+                        "",
+                        (Action::Run(call), "Switch off", Look::Strong),
+                    ),
+                    Call::SetKeyboard(layout) => (
+                        "Switch the keyboard?",
+                        match layout {
+                            Layout::Us => "The layout becomes US.",
+                            Layout::German => "The layout becomes German.",
+                        },
+                        use_it,
+                    ),
+                };
+                (title, text, vec![button, cancel])
+            }
+            Question::Share | Question::SignIn => return,
+        };
+        let place = (left, card.y + 20);
+        scene.text(place, HEADING, Face::Bold, TEXT, title);
+        let mut y = card.y + 62;
+        for (name, value) in facts {
+            y += draw_fact(scene, (left, y), width - 48, name, &value);
+        }
+        scene.paragraph(
+            (left, card.y + 62),
+            BODY,
+            Face::Regular,
+            MUTED,
+            text,
+            width - 48,
+        );
+        let y = card.bottom() - 24 - BUTTON;
+        let mut x = left;
+        for (action, label, look) in buttons {
+            x += scene.button((x, y), action, label, look) + 10;
+        }
+    }
+}

@@ -12,6 +12,7 @@ test = false
 
 [dependencies]
 evolos-cell = { path = "../../sdk/cell" }
+evolos-view-parts = { path = "../../sdk/parts" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-views = { path = "../../sdk/views" }
 serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }

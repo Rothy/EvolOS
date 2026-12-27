@@ -262,7 +262,7 @@ fn only_views_are_sent() {
 fn no_line_of_a_view_ends_its_block() {
     let breaks = VIEW.replace(", ", ",\r\n ");
     for view in [VIEW, &breaks] {
-        let issue = Contribution::new(view.into()).unwrap().issue();
+        let issue = Contribution::new(view).ok().unwrap().issue();
         let issue: Value = serde_json::from_slice(&issue).unwrap();
         let body = issue["body"].as_str().unwrap();
         let (_, rest) = body.split_once("```json\n").unwrap();
@@ -273,14 +273,14 @@ fn no_line_of_a_view_ends_its_block() {
         assert_eq!(found, view.lines().collect::<Vec<_>>());
     }
     let raw = "{\"title\": \"A\", \"content\": [{\"text\": \"\n```\n\"}]}";
-    assert!(Contribution::new(raw.into()).is_none(), "no JSON");
+    assert!(Contribution::new(raw).is_err(), "no JSON");
 }
 
 #[test]
 fn the_title_is_one_short_line() {
     let title = |text: &str| {
         let view = json!({"title": text, "content": [{"text": "x"}]});
-        let issue = Contribution::new(view.to_string())?.issue();
+        let issue = Contribution::new(&view.to_string()).ok()?.issue();
         let issue: Value = serde_json::from_slice(&issue).unwrap();
         Some(issue["title"].as_str().unwrap().to_string())
     };

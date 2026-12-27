@@ -1,0 +1,607 @@
+=== view
+{
+  "title": "Klondike Solitaire",
+  "values": {
+    "stock": [],
+    "waste": [],
+    "foundations": [[], [], [], []],
+    "tableau": [[], [], [], [], [], [], []],
+    "moves": 0,
+    "score": 0,
+    "elapsed": 0,
+    "startedAt": 0,
+    "running": false,
+    "won": false,
+    "message": "",
+    "selected": null,
+    "drawMode": "1 Karte",
+    "undoStack": []
+  },
+  "start": "newGame()",
+  "every": [
+    {"seconds": 1, "if": "running && !won", "do": "tick()"}
+  ],
+  "keys": {
+    "space": "drawCard()",
+    "enter": "autoFoundation()",
+    "escape": "clearSelection()",
+    "u": "undo()",
+    "n": "newGame()",
+    "h": "hint()"
+  },
+  "content": [
+    {"row": [
+      {"button": "Neues Spiel", "do": "newGame()", "look": "main"},
+      {"button": "Rückgängig", "do": "undo()"},
+      {"button": "Ins Fundament", "do": "autoFoundation()"},
+      {"button": "Hinweis", "do": "hint()"},
+      {"choice": "drawMode", "label": "Aufdeckmodus", "options": ["1 Karte", "3 Karten"], "look": "menu", "do": "drawModeChanged()"}
+    ]},
+    {"row": [
+      {"badge": "Züge: {moves}"},
+      {"badge": "Punkte: {score}"},
+      {"badge": "Zeit: {clock()}"},
+      {"badge": "Fundamente: {foundationCount()}/52"}
+    ]},
+    {"progress": "foundationCount()", "max": 52},
+    {"alert": "{message}", "look": "info", "if": "!won"},
+    {"alert": "{message}", "look": "good", "if": "won"},
+    {"board": [1200, 860], "background": "#0b5b46", "content": [
+      {"text": "TALON", "at": [85, 20], "size": 14, "align": "center", "bold": true, "fill": "#d7e8df"},
+      {"text": "ABLAG", "at": [235, 20], "size": 14, "align": "center", "bold": true, "fill": "#d7e8df"},
+
+      {"group": [
+        {"rect": [0, 0, 110, 154], "round": 10, "fill": "#0a4c3c", "stroke": "#7fa89b", "thick": 2},
+        {"text": "{stock.length ? '' : (waste.length ? '↻' : '·')}", "at": [55, 77], "size": 42, "align": "center", "fill": "#d8b45a"}
+      ], "at": [30, 45], "press": "drawCard()"},
+      {"rect": [38, 53, 110, 154], "round": 10, "fill": "#173f5f", "stroke": "#0c273d", "thick": 2, "if": "stock.length > 1", "press": "drawCard()"},
+      {"group": [
+        {"element": "card", "with": {
+          "label": "rankLabel(stock[stock.length - 1])",
+          "symbol": "suitSymbol(stock[stock.length - 1])",
+          "color": "suitColor(stock[stock.length - 1])",
+          "up": "false"
+        }}
+      ], "at": [30, 45], "if": "stock.length > 0", "key": "stock-top", "press": "drawCard()"},
+      {"text": "{stock.length} Karten", "at": [85, 218], "size": 14, "align": "center", "fill": "#d7e8df"},
+
+      {"group": [
+        {"rect": [0, 0, 110, 154], "round": 10, "fill": "#0a4c3c", "stroke": "#7fa89b", "thick": 2},
+        {"text": "leer", "at": [55, 77], "size": 18, "align": "center", "fill": "#9fc4b6", "if": "waste.length === 0"}
+      ], "at": [180, 45]},
+      {"each": "waste", "as": "card", "index": "i", "content": [
+        {"group": [
+          {"rect": [-4, -4, 118, 162], "round": 13, "fill": "#f7c948", "stroke": "#ffd75e", "thick": 3, "opacity": 0.25, "if": "lit('waste', 0, i)"},
+          {"element": "card", "with": {
+            "label": "rankLabel(card)",
+            "symbol": "suitSymbol(card)",
+            "color": "suitColor(card)",
+            "up": "true"
+          }}
+        ], "at": ["wasteX(i)", 45], "if": "i >= Math.max(0, waste.length - 3)", "key": "card.id", "press": "pressCard('waste', 0, i)", "drag": "draggable('waste', 0, i)"}
+      ]},
+      {"text": "{waste.length} abgelegt", "at": [235, 218], "size": 14, "align": "center", "fill": "#d7e8df"},
+
+      {"each": "[0, 1, 2, 3]", "as": "f", "content": [
+        {"text": "{foundationSymbol(f)} FUNDAMENT", "at": ["600 + f * 150 + 55", 20], "size": 13, "align": "center", "bold": true, "fill": "#d7e8df"},
+        {"group": [
+          {"rect": [0, 0, 110, 154], "round": 10, "fill": "#0a4c3c", "stroke": "{lit('foundation', f, -1) ? '#ffd75e' : '#7fa89b'}\", \"thick\": \"{lit('foundation', f, -1) ? 4 : 2}"},
+          {"text": "{foundationSymbol(f)}", "at": [55, 82], "size": 48, "align": "center", "fill": "#b7d4c8", "opacity": 0.55},
+          {"text": "A", "at": [15, 25], "size": 18, "bold": true, "fill": "#b7d4c8", "opacity": 0.65}
+        ], "at": ["600 + f * 150", 45], "press": "pressEmpty('foundation', f)", "drop": "dropOnFoundation(dropped, f, -1)"},
+        {"each": "foundations[f]", "as": "card", "index": "i", "content": [
+          {"group": [
+            {"rect": [-4, -4, 118, 162], "round": 13, "fill": "#f7c948", "stroke": "#ffd75e", "thick": 3, "opacity": 0.25, "if": "lit('foundation', f, i)"},
+            {"element": "card", "with": {
+              "label": "rankLabel(card)",
+              "symbol": "suitSymbol(card)",
+              "color": "suitColor(card)",
+              "up": "true"
+            }}
+          ], "at": ["600 + f * 150", 45], "key": "card.id", "press": "pressCard('foundation', f, i)", "drag": "draggable('foundation', f, i)", "drop": "dropOnFoundation(dropped, f, i)"}
+        ]}
+      ]},
+
+      {"each": "tableau", "as": "pile", "index": "t", "content": [
+        {"group": [
+          {"rect": [0, 0, 110, 154], "round": 10, "fill": "#0a4c3c", "stroke": "{lit('tableau', t, -1) ? '#ffd75e' : '#7fa89b'}\", \"thick\": \"{lit('tableau', t, -1) ? 4 : 2}"},
+          {"text": "K", "at": [55, 77], "size": 42, "align": "center", "bold": true, "fill": "#a9c9bc", "opacity": 0.5, "if": "pile.length === 0"}
+        ], "at": ["30 + t * 165", 240], "press": "pressEmpty('tableau', t)", "drop": "dropOnTableau(dropped, t, -1)"},
+        {"each": "pile", "as": "card", "index": "i", "content": [
+          {"group": [
+            {"rect": [-4, -4, 118, 162], "round": 13, "fill": "#f7c948", "stroke": "#ffd75e", "thick": 3, "opacity": 0.25, "if": "lit('tableau', t, i)"},
+            {"element": "card", "with": {
+              "label": "rankLabel(card)",
+              "symbol": "suitSymbol(card)",
+              "color": "suitColor(card)",
+              "up": "card.up"
+            }}
+          ], "at": ["30 + t * 165", "cardY(t, i)"], "key": "card.id", "press": "pressCard('tableau', t, i)", "drag": "draggable('tableau', t, i)", "with rest": true, "drop": "dropOnTableau(dropped, t, i)"}
+        ]}
+      ]}
+    ]},
+    {"note": "Steuerung: Karten ziehen und ablegen oder erst die Quelle und dann das Ziel anklicken. Abwechselnd rote und schwarze Karten absteigend stapeln; leere Spalten nur mit Königen. Leertaste = Talon, Enter = ins Fundament, H = Hinweis, U = zurück, N = neues Spiel, Esc = Auswahl aufheben."}
+  ]
+}
+=== element card
+{
+  "takes": ["label", "symbol", "color", "up"],
+  "size": [110, 154],
+  "content": [
+    {"rect": [0, 0, 110, 154], "round": 10, "fill": "{up ? '#fffdf8' : '#173f5f'}\", \"stroke\": \"{up ? '#d6d9dc' : '#0c273d'}\", \"thick\": 2, \"shadow\": true},
+    {"rect": [7, 7, 96, 140], "round": 7, "fill": "#245f8e", "stroke": "#8bb8d8", "thick": 1, "if": "!up"},
+    {"text": "E", "at": [55, 70], "size": 46, "align": "center", "bold": true, "fill": "#d7ecf7", "opacity": 0.9, "if": "!up"},
+    {"text": "KLONDIKE", "at": [55, 112], "size": 11, "align": "center", "bold": true, "fill": "#d7ecf7", "opacity": 0.75, "if": "!up"},
+    {"rect": [5, 5, 100, 144], "round": 7, "fill": "#fffdf8", "stroke": "#eee7da", "thick": 1, "if": "up"},
+    {"text": "{label}", "at": [14, 25], "size": 24, "bold": true, "fill": "{color}", "if": "up"},
+    {"text": "{symbol}", "at": [16, 53], "size": 25, "align": "center", "fill": "{color}", "if": "up"},
+    {"text": "{symbol}", "at": [58, 91], "size": 60, "align": "center", "fill": "{color}", "if": "up"},
+    {"text": "{label}", "at": [96, 132], "size": 20, "align": "right", "bold": true, "fill": "{color}", "if": "up"}
+  ]
+}
+=== processes
+const SUITS = ["♠", "♥", "♦", "♣"];
+const RANKS = ["", "A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "B", "D", "K"];
+
+// Liefert die deutsche Kurzbezeichnung des Kartenwerts.
+function rankLabel(card) {
+  return RANKS[card.rank];
+}
+
+// Liefert das Symbol der Kartenfarbe.
+function suitSymbol(card) {
+  return SUITS[card.suit];
+}
+
+// Prüft, ob eine Karte rot ist.
+function isRedCard(card) {
+  return card.suit === 1 || card.suit === 2;
+}
+
+// Liefert die Textfarbe einer Karte.
+function suitColor(card) {
+  return isRedCard(card) ? "#c9373c" : "#17242d";
+}
+
+// Liefert das Symbol eines Fundamentplatzes.
+function foundationSymbol(f) {
+  return SUITS[f];
+}
+
+// Zählt alle Karten auf den vier Fundamenten.
+function foundationCount() {
+  let count = 0;
+  for (const pile of foundations) count += pile.length;
+  return count;
+}
+
+// Formatiert die Spielzeit als Minuten und Sekunden.
+function clock() {
+  const minutes = Math.floor(elapsed / 60);
+  const seconds = elapsed % 60;
+  return String(minutes).padStart(2, "0") + ":" + String(seconds).padStart(2, "0");
+}
+
+// Liefert die Anzahl der pro Zug aufzudeckenden Talonkarten.
+function drawCount() {
+  return drawMode === "3 Karten" ? 3 : 1;
+}
+
+// Berechnet die vertikale Position einer Tableau-Karte.
+function cardY(t, i) {
+  const pile = tableau[t];
+  let downCount = 0;
+  let upCount = 0;
+  for (let j = 0; j < pile.length - 1; j++) {
+    if (pile[j].up) upCount++;
+    else downCount++;
+  }
+  const downGap = 20;
+  const upGap = 36;
+  const needed = downCount * downGap + upCount * upGap;
+  const scale = needed > 440 ? 440 / needed : 1;
+  let y = 240;
+  for (let j = 0; j < i; j++) {
+    y += (pile[j].up ? upGap : downGap) * scale;
+  }
+  return y;
+}
+
+// Berechnet die horizontale Position einer Karte in der Ablag.
+function wasteX(i) {
+  return 180 + (i - Math.max(0, waste.length - 3)) * 26;
+}
+
+// Mischt ein neues Kartenspiel und teilt die sieben Spalten aus.
+function newGame() {
+  const deck = [];
+  for (let suit = 0; suit < 4; suit++) {
+    for (let rank = 1; rank <= 13; rank++) {
+      deck.push({id: suit * 13 + rank, suit: suit, rank: rank, up: false});
+    }
+  }
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const temporary = deck[i];
+    deck[i] = deck[j];
+    deck[j] = temporary;
+  }
+  stock = deck;
+  waste = [];
+  foundations = [[], [], [], []];
+  tableau = [[], [], [], [], [], [], []];
+  for (let t = 0; t < 7; t++) {
+    for (let j = 0; j <= t; j++) {
+      const card = stock.pop();
+      card.up = j === t;
+      tableau[t].push(card);
+    }
+  }
+  moves = 0;
+  score = 0;
+  elapsed = 0;
+  startedAt = time.now().stamp;
+  running = true;
+  won = false;
+  selected = null;
+  undoStack = [];
+  message = "Viel Erfolg! Ziehe Karten mit der Maus oder wähle sie per Klick aus.";
+}
+
+// Aktualisiert die angezeigte Spielzeit.
+function tick() {
+  elapsed = Math.max(0, Math.floor(time.now().stamp - startedAt));
+}
+
+// Speichert den aktuellen Spielstand für einen Rückgängig-Zug.
+function saveHistory() {
+  undoStack.push(JSON.stringify({
+    stock: stock,
+    waste: waste,
+    foundations: foundations,
+    tableau: tableau,
+    moves: moves,
+    score: score,
+    won: won
+  }));
+  if (undoStack.length > 400) undoStack.shift();
+}
+
+// Stellt den letzten gespeicherten Spielstand wieder her.
+function undo() {
+  if (!undoStack.length) {
+    message = "Es gibt noch keinen Zug zum Rücknehmen.";
+    return;
+  }
+  const state = JSON.parse(undoStack.pop());
+  stock = state.stock;
+  waste = state.waste;
+  foundations = state.foundations;
+  tableau = state.tableau;
+  moves = state.moves;
+  score = state.score;
+  won = state.won;
+  running = !won;
+  selected = null;
+  message = "LETZTER ZUG ZURÜCKGENOMMEN.";
+}
+
+// Liefert die Karte einer Quellenangabe oder null.
+function getCard(ref) {
+  if (!ref) return null;
+  let cards = null;
+  if (ref.zone === "waste") cards = waste;
+  else if (ref.zone === "foundation") cards = foundations[ref.pile];
+  else if (ref.zone === "tableau") cards = tableau[ref.pile];
+  if (!cards || ref.index < 0 || ref.index >= cards.length) return null;
+  return cards[ref.index];
+}
+
+// Vergleicht zwei Quellenangaben.
+function sameRef(a, b) {
+  return a && b && a.zone === b.zone && a.pile === b.pile && a.index === b.index;
+}
+
+// Prüft, ob die angegebene Karte oder der Stapel beweglich ist.
+function isMovable(ref) {
+  const card = getCard(ref);
+  if (!card) return false;
+  if (ref.zone === "tableau") return card.up;
+  if (ref.zone === "waste") return ref.index === waste.length - 1;
+  if (ref.zone === "foundation") return ref.index === foundations[ref.pile].length - 1;
+  return false;
+}
+
+// Prüft eine Bewegung, ohne den Spielstand zu verändern.
+function canMove(ref, destZone, destPile) {
+  const card = getCard(ref);
+  if (!card || !isMovable(ref)) return false;
+  if (destZone !== "tableau" && destZone !== "foundation") return false;
+  if (ref.zone === destZone && ref.pile === destPile) return false;
+
+  if (destZone === "foundation") {
+    if (ref.zone === "tableau" && ref.index !== tableau[ref.pile].length - 1) return false;
+    return card.suit === destPile && card.rank === foundations[destPile].length + 1;
+  }
+
+  if (ref.zone === "tableau") {
+    const source = tableau[ref.pile];
+    for (let i = ref.index; i < source.length; i++) {
+      if (!source[i].up) return false;
+      if (i > ref.index) {
+        const previous = source[i - 1];
+        const current = source[i];
+        if (previous.rank !== current.rank + 1) return false;
+        if (isRedCard(previous) === isRedCard(current)) return false;
+      }
+    }
+  }
+
+  const target = tableau[destPile];
+  if (!target.length) return card.rank === 13;
+  const top = target[target.length - 1];
+  return top.up && top.rank === card.rank + 1 && isRedCard(top) !== isRedCard(card);
+}
+
+// Erzeugt einen Drag-Wert, wenn die Karte bewegt werden darf.
+function draggable(zone, pile, index) {
+  if (won) return null;
+  const ref = {zone: zone, pile: pile, index: index};
+  return isMovable(ref) ? ref : null;
+}
+
+// Markiert ausgewählte Karten und zulässige Ziele golden.
+function lit(zone, pile, index) {
+  const ref = {zone: zone, pile: pile, index: index};
+  if (selected && sameRef(selected, ref)) return true;
+  if (!selected || (zone !== "tableau" && zone !== "foundation")) return false;
+  const cards = zone === "tableau" ? tableau[pile] : foundations[pile];
+  return index === cards.length - 1 && canMove(selected, zone, pile);
+}
+
+// Prüft den Gewinn und beendet bei 52 Fundamentkarten die Zeit.
+function checkWin() {
+  if (foundationCount() !== 52) return false;
+  won = true;
+  running = false;
+  selected = null;
+  message = "Geschafft! " + moves + " Züge, " + score + " Punkte und " + clock() + " Spielzeit.";
+  return true;
+}
+
+// Führt eine zulässige Bewegung aus und vergibt die Punkte.
+function moveCards(ref, destZone, destPile) {
+  if (!canMove(ref, destZone, destPile)) return false;
+  saveHistory();
+
+  let moving = [];
+  let sourcePile = -1;
+  if (ref.zone === "tableau") {
+    sourcePile = ref.pile;
+    moving = tableau[ref.pile].splice(ref.index);
+  } else if (ref.zone === "waste") {
+    moving = [waste.pop()];
+  } else {
+    moving = [foundations[ref.pile].pop()];
+  }
+
+  for (const card of moving) card.up = true;
+  if (destZone === "tableau") tableau[destPile].push(...moving);
+  else foundations[destPile].push(moving[0]);
+
+  if (destZone === "foundation") score += 10;
+  else {
+    if (ref.zone === "waste") score += 5;
+    if (ref.zone === "foundation") score = Math.max(0, score - 15);
+  }
+
+  if (sourcePile >= 0 && tableau[sourcePile].length) {
+    const top = tableau[sourcePile][tableau[sourcePile].length - 1];
+    if (!top.up) {
+      top.up = true;
+      score += 5;
+    }
+  }
+
+  moves++;
+  selected = null;
+  if (!checkWin()) {
+    if (destZone === "foundation") {
+      message = rankLabel(moving[0]) + suitSymbol(moving[0]) + " liegt jetzt im Fundament.";
+    } else {
+      message = "Karte(n) nach Spalte " + (destPile + 1) + " verschoben.";
+    }
+  }
+  return true;
+}
+
+// Deckt Talonkarten auf oder dreht die Ablag als neuen Talon um.
+function drawCard() {
+  if (won) return;
+  selected = null;
+
+  if (stock.length) {
+    saveHistory();
+    const count = Math.min(drawCount(), stock.length);
+    for (let i = 0; i < count; i++) {
+      const card = stock.pop();
+      card.up = true;
+      waste.push(card);
+    }
+    moves++;
+    message = count + (count === 1 ? " Karte aufgedeckt." : " Karten aufgedeckt.");
+    return;
+  }
+
+  if (waste.length) {
+    saveHistory();
+    stock = waste.reverse();
+    waste = [];
+    for (const card of stock) card.up = false;
+    moves++;
+    if (drawCount() === 1) score = Math.max(0, score - 20);
+    message = "Die Ablag wurde als neuer Talon umgedreht.";
+    return;
+  }
+
+  message = "Talon und Ablag sind leer.";
+}
+
+// Deckt die oberste verdeckte Karte einer Tableau-Spalte auf.
+function flipTop(pile) {
+  const cards = tableau[pile];
+  if (!cards.length || cards[cards.length - 1].up) return;
+  saveHistory();
+  cards[cards.length - 1].up = true;
+  score += 5;
+  moves++;
+  selected = null;
+  message = "Karte aufgedeckt: +5 Punkte.";
+}
+
+// Verarbeitet einen Klick auf eine Karte oder einen Stapel.
+function pressCard(zone, pile, index) {
+  if (won) return;
+  const ref = {zone: zone, pile: pile, index: index};
+
+  if (selected && sameRef(selected, ref)) {
+    selected = null;
+    message = "Auswahl aufgehoben.";
+    return;
+  }
+
+  if (selected && (zone === "tableau" || zone === "foundation")) {
+    const cards = zone === "tableau" ? tableau[pile] : foundations[pile];
+    if (index === cards.length - 1 && canMove(selected, zone, pile)) {
+      moveCards(selected, zone, pile);
+      return;
+    }
+  }
+
+  if (zone === "waste" && index !== waste.length - 1) return;
+
+  if (isMovable(ref)) {
+    selected = ref;
+    const card = getCard(ref);
+    message = rankLabel(card) + suitSymbol(card) + " ausgewählt – jetzt ein goldenes Ziel wählen.";
+    return;
+  }
+
+  if (zone === "tableau" && index === tableau[pile].length - 1 && !getCard(ref).up) {
+    flipTop(pile);
+    return;
+  }
+
+  selected = null;
+  message = "Diese Karte kann nicht gezogen werden.";
+}
+
+// Verarbeitet einen Klick auf einen leeren Stapelplatz.
+function pressEmpty(zone, pile) {
+  if (won) return;
+  if (selected) {
+    if (canMove(selected, zone, pile)) moveCards(selected, zone, pile);
+    else message = "Das passt hier nicht hin. Die Auswahl bleibt aktiv.";
+  } else {
+    message = "Wähle zuerst eine Karte oder einen Stapel aus.";
+  }
+}
+
+// Legt einen gezogenen Stapel auf einer Tableau-Karte oder Spalte ab.
+function dropOnTableau(what, pile, index) {
+  if (won || !what) return;
+  if (index !== tableau[pile].length - 1) return;
+  moveCards(what, "tableau", pile);
+}
+
+// Legt eine gezogene Karte auf einem Fundament ab.
+function dropOnFoundation(what, pile, index) {
+  if (won || !what) return;
+  if (index !== foundations[pile].length - 1) return;
+  moveCards(what, "foundation", pile);
+}
+
+// Bewegt eine passende obere Karte automatisch ins Fundament.
+function autoFoundation() {
+  if (won) return;
+  if (selected) {
+    const selectedCard = getCard(selected);
+    if (selectedCard && canMove(selected, "foundation", selectedCard.suit)) {
+      moveCards(selected, "foundation", selectedCard.suit);
+      return;
+    }
+  }
+
+  const candidates = [];
+  if (waste.length) candidates.push({zone: "waste", pile: 0, index: waste.length - 1});
+  for (let t = 0; t < 7; t++) {
+    if (tableau[t].length) {
+      candidates.push({zone: "tableau", pile: t, index: tableau[t].length - 1});
+    }
+  }
+
+  for (const ref of candidates) {
+    const card = getCard(ref);
+    if (canMove(ref, "foundation", card.suit)) {
+      moveCards(ref, "foundation", card.suit);
+      return;
+    }
+  }
+  message = "Momentan passt keine obere Karte ins Fundament.";
+}
+
+// Sucht einen zulässigen Zug und markiert Quelle und Ziel.
+function hint() {
+  if (won) return;
+  selected = null;
+  const sources = [];
+
+  if (waste.length) sources.push({zone: "waste", pile: 0, index: waste.length - 1});
+  for (let t = 0; t < 7; t++) {
+    for (let i = 0; i < tableau[t].length; i++) {
+      if (tableau[t][i].up) sources.push({zone: "tableau", pile: t, index: i});
+    }
+  }
+  for (let f = 0; f < 4; f++) {
+    if (foundations[f].length) {
+      sources.push({zone: "foundation", pile: f, index: foundations[f].length - 1});
+    }
+  }
+
+  for (const ref of sources) {
+    const card = getCard(ref);
+    if (canMove(ref, "foundation", card.suit)) {
+      selected = ref;
+      message = "Hinweis: " + rankLabel(card) + suitSymbol(card) + " kann aufs Fundament.";
+      return;
+    }
+  }
+
+  for (const ref of sources) {
+    for (let t = 0; t < 7; t++) {
+      if (canMove(ref, "tableau", t)) {
+        selected = ref;
+        message = "Hinweis: Die markierte Quelle passt in Spalte " + (t + 1) + ".";
+        return;
+      }
+    }
+  }
+
+  if (stock.length || waste.length) message = "Kein Karten zug gefunden – ziehe eine neue Talonkarte.";
+  else message = "Kein Zug gefunden. Versuche „Rückgängig“ oder ein neues Spiel.";
+}
+
+// Hebt die aktuelle Klick-Auswahl auf.
+function clearSelection() {
+  if (!selected) return;
+  selected = null;
+  message = "Auswahl aufgehoben.";
+}
+
+// Übernimmt eine Änderung des Aufdeckmodus.
+function drawModeChanged() {
+  selected = null;
+  message = "Aufdeckmodus: " + drawMode + ".";
+}
+=== abilities
+["time"]

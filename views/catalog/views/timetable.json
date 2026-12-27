@@ -7,6 +7,7 @@
   },
   "view": {
     "title": "Timetable",
+    "icon": "🏫",
     "values": {
       "lessons": [
         {"lesson": "1", "monday": "Maths", "tuesday": "English", "wednesday": "Music", "thursday": "Maths", "friday": "Sport"},

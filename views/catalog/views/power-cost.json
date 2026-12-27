@@ -9,6 +9,7 @@
   },
   "view": {
     "title": "Electricity cost",
+    "icon": "⚡",
     "values": {"watts": 100, "hours": 4, "days": 365, "price": 0.35},
     "computed": {"daily": "watts * hours / 1000", "yearly": "daily * days"},
     "content": [

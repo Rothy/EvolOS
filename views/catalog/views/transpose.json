@@ -7,6 +7,7 @@
   },
   "view": {
     "title": "Transpose chords",
+    "icon": "🎸",
     "values": {
       "from": "Eb",
       "to": "D",

@@ -11,7 +11,7 @@ use evolos_protocol::{BlockEvent, SavedFiles, SettingsRequest, StartProblem};
 use evolos_saved::{Id, Record, SETTINGS};
 
 const ID: Id = *b"0123456789abcdef";
-const FILES: SavedFiles = SavedFiles {
+pub const FILES: SavedFiles = SavedFiles {
     id: ID,
     start: START,
 };
@@ -19,11 +19,11 @@ const CLUSTERS: u32 = 66_000;
 const RESERVED: u64 = 32;
 const TABLE_BLOCKS: u64 = (CLUSTERS as u64 + 2).div_ceil(128);
 const DATA: u64 = START + RESERVED + 2 * TABLE_BLOCKS;
-const BLOCKS: u64 = DATA + CLUSTERS as u64;
+pub const BLOCKS: u64 = DATA + CLUSTERS as u64;
 const ENTRY: usize = 32;
 const LONG: Duration = Duration::from_secs(3600);
 
-struct One(Stick);
+pub struct One(pub Stick);
 
 impl Disks for One {
     type Disk<'a> = &'a mut Stick;
@@ -33,7 +33,7 @@ impl Disks for One {
     }
 }
 
-fn put(stick: &mut Stick, block: u64, place: usize, bytes: &[u8]) {
+pub fn put(stick: &mut Stick, block: u64, place: usize, bytes: &[u8]) {
     let data = stick.blocks.entry(block).or_insert(vec![0; BLOCK]);
     data[place..place + bytes.len()].copy_from_slice(bytes);
 }
@@ -42,7 +42,7 @@ fn get(stick: &Stick, block: u64) -> Vec<u8> {
     stick.blocks.get(&block).cloned().unwrap_or(vec![0; BLOCK])
 }
 
-fn link(stick: &mut Stick, cluster: u32, next: u32) {
+pub fn link(stick: &mut Stick, cluster: u32, next: u32) {
     for table in [0, TABLE_BLOCKS] {
         let block = START + RESERVED + table + u64::from(cluster / 128);
         put(
@@ -67,12 +67,12 @@ fn table(stick: &Stick, copy: u64) -> Vec<u32> {
     entries
 }
 
-fn block_of(cluster: u32) -> u64 {
+pub fn block_of(cluster: u32) -> u64 {
     DATA + u64::from(cluster) - 2
 }
 
 /// Puts a file or a folder into these clusters.
-fn add(stick: &mut Stick, folder: u32, index: usize, name: &[u8; 11], bytes: u32, at: &[u32]) {
+pub fn add(stick: &mut Stick, folder: u32, index: usize, name: &[u8; 11], bytes: u32, at: &[u32]) {
     let mut entry = [0; ENTRY];
     entry[..11].copy_from_slice(name);
     entry[11] = if bytes == 0 { 0x10 } else { 0x20 };
@@ -87,7 +87,7 @@ fn add(stick: &mut Stick, folder: u32, index: usize, name: &[u8; 11], bytes: u32
 
 /// One FAT32 partition with the files of EvolOS and a large one of the user,
 /// which leaves only these clusters free.
-fn volume(free: impl Fn(u32) -> bool) -> Stick {
+pub fn volume(free: impl Fn(u32) -> bool) -> Stick {
     let mut stick = Stick::default();
     let mut partition = [0; 16];
     partition[4] = 0x0C;
@@ -160,7 +160,7 @@ fn in_pieces(cluster: u32) -> bool {
 }
 const FREE: u32 = 2 + 1 + 30 + 10 + 20 + 133;
 
-fn in_one_piece(cluster: u32) -> bool {
+pub fn in_one_piece(cluster: u32) -> bool {
     cluster >= 5000
 }
 
@@ -232,15 +232,15 @@ fn models(stick: &Stick) -> Vec<Vec<u8>> {
     files.map(|file| file.content).collect()
 }
 
-struct Pc {
-    storage: Storage,
-    disks: One,
-    time: Duration,
+pub struct Pc {
+    pub storage: Storage,
+    pub disks: One,
+    pub time: Duration,
     heard: Vec<ModelFilesEvent>,
 }
 
 impl Pc {
-    fn new(stick: Stick) -> Pc {
+    pub fn new(stick: Stick) -> Pc {
         let mut pc = Pc {
             storage: Storage::default(),
             disks: One(stick),
@@ -254,7 +254,7 @@ impl Pc {
         pc
     }
 
-    fn plug(&mut self) {
+    pub fn plug(&mut self) {
         self.storage.disk(BlockEvent::Disk {
             disk: 1,
             blocks: BLOCKS,
@@ -293,7 +293,7 @@ impl Pc {
     }
 
     /// Returns whether it was kept.
-    fn load(&mut self, id: &str, content: &[u8]) -> bool {
+    pub fn load(&mut self, id: &str, content: &[u8]) -> bool {
         self.heard.clear();
         self.ask(create(id, content.len() as u32));
         for part in content.chunks(MAX_TEXT) {
@@ -316,7 +316,7 @@ impl Pc {
         self.ask(ModelFilesRequest::Remove { id: id.into() });
     }
 
-    fn choose(&mut self, id: &str) {
+    pub fn choose(&mut self, id: &str) {
         self.ask(ModelFilesRequest::Use { id: id.into() });
     }
 
@@ -349,7 +349,7 @@ fn failed(id: &str, no_room: bool) -> ModelFilesEvent {
     }
 }
 
-fn content(bytes: usize, seed: u8) -> Vec<u8> {
+pub fn content(bytes: usize, seed: u8) -> Vec<u8> {
     let numbers = 0..bytes;
     numbers
         .map(|index| (index * 7 + index / 251) as u8 ^ seed)

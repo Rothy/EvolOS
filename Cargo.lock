@@ -1539,6 +1539,7 @@ dependencies = [
  "evolos-elements",
  "evolos-made",
  "evolos-search",
+ "evolos-view-parts",
  "evolos-views",
  "libm",
  "serde",
@@ -1566,7 +1567,9 @@ dependencies = [
  "evolos-handbook",
  "evolos-made",
  "evolos-protocol",
+ "evolos-saved",
  "evolos-setup",
+ "evolos-view-parts",
  "evolos-views",
  "evolos-zones",
  "libm",
@@ -1630,6 +1633,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-driver"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "evolos-ps2",
+ "evolos-script",
+]
+
+[[package]]
 name = "evolos-e1000e"
 version = "0.2.0"
 dependencies = [
@@ -1643,6 +1656,7 @@ version = "0.2.0"
 dependencies = [
  "fontdue",
  "libm",
+ "ttf-parser",
 ]
 
 [[package]]
@@ -1758,6 +1772,8 @@ version = "0.2.0"
 dependencies = [
  "evolos-elements",
  "evolos-protocol",
+ "evolos-script",
+ "evolos-view-parts",
  "evolos-views",
  "libm",
 ]
@@ -1828,6 +1844,7 @@ dependencies = [
  "evolos-actions",
  "evolos-cell",
  "evolos-protocol",
+ "evolos-view-parts",
  "evolos-views",
  "serde",
  "serde_json",
@@ -1838,6 +1855,7 @@ name = "evolos-probe"
 version = "0.2.0"
 dependencies = [
  "evolos-cell",
+ "evolos-protocol",
 ]
 
 [[package]]
@@ -1871,6 +1889,13 @@ name = "evolos-saved"
 version = "0.2.0"
 
 [[package]]
+name = "evolos-script"
+version = "0.1.0"
+dependencies = [
+ "libm",
+]
+
+[[package]]
 name = "evolos-search"
 version = "0.2.0"
 
@@ -1899,6 +1924,7 @@ dependencies = [
  "evolos-cell",
  "evolos-fetcher",
  "evolos-protocol",
+ "evolos-view-parts",
  "evolos-views",
  "rustls",
  "rustls-rustcrypto",
@@ -1921,6 +1947,14 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
+]
+
+[[package]]
+name = "evolos-view-parts"
+version = "0.1.0"
+dependencies = [
+ "evolos-script",
+ "evolos-views",
 ]
 
 [[package]]

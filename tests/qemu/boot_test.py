@@ -33,21 +33,33 @@ BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
 # Seconds without a change. Two pictures can be the same while a new one is drawn.
 REST = 0.5
+SOLITAIRE = ROOT / "sdk" / "parts" / "examples" / "solitaire.txt"
 KEYS = ROOT / "tests" / "keys" / "chacha-argon2id.kdbx"
 FAILED = ROOT / "target" / "boot-test-failed.png"
 
 HEADER = 56
 COLUMN = 760
 COMPOSER = 86
-# Below a view, where a person asks for a change.
-FOOTER = 56
 # What the first line of the view below needs.
 BIG = 150
 # What the clock may use in the corner at the bottom right.
 CLOCK = 120
 QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
-SHARE_QUESTION = (440, 335)
+SHARE_QUESTION = (560, 362)
+PARTS_QUESTION = (560, 1040)
+SCREEN = (1920, 1080)
+BACK = (230, 28)
+EVOLOS = (78, 28)
+# Behind the click on EvolOS.
+FIRST_VIEW = (78, 166)
+# On the table of the card game.
+STOCK = (548, 215)
+WASTE = (700, 270)
+FREE = (1000, 900)
+NOT_NOW = (827, 1021)
+# The buttons of an element and of a process.
+SHOW_PARTS = ((1185, 291), (1185, 605))
 CLOUD_QUESTION = (440, 190)
 # Colors in elements/src/style.rs.
 TEXT = b"\xe9\xf1\xec"
@@ -61,6 +73,9 @@ SAVED = b"EvolOS saved 1\n"
 SAVED_BYTES = 1 << 20
 CHOICE = "setup finished\nmodel chosen-1.5\nstorage.file.1 chosen-1.5 {size} {memory}\n"
 CHOSEN = "chosen.gguf"
+INCLUDED = "the model that came with EvolOS"
+# The included model has to fit, or a person cannot choose it.
+MEMORY_TO_CHOOSE = 2560
 REPORT = b"EvolOS hardware report 1\n"
 REPORT_BYTES = 32 << 10
 
@@ -158,12 +173,29 @@ class Picture:
     def shows_panel(self) -> bool:
         return self.color(self.width - 3, self.height - 3) == RAISED and not self.shows_setup()
 
+    def shows_menu(self) -> bool:
+        """The views are on the left, and the cells on the right."""
+        return self.color(3, self.height - 3) == RAISED and self.shows_panel()
+
     def shows_view(self) -> bool:
-        """Only the line above the footer is as wide as the screen."""
-        return self.color(3, self.height - FOOTER) == LINE
+        """The header is bright, and there is no field for a message."""
+        has_field = self.color(self.width // 2, self.height - COMPOSER + 8) == RAISED
+        return self.color(3, HEADER - 1) == LINE and not has_field
 
     def big_line(self) -> bytes:
         return self.part(self.left, HEADER, self.left + COLUMN, HEADER + BIG)
+
+    def waste(self) -> bytes:
+        """Where a card from the stock arrives."""
+        return self.part(650, 120, 790, 310)
+
+    def free(self) -> bytes:
+        """Where no card lies."""
+        return self.part(850, 780, 1150, 1000)
+
+    def parts(self) -> bytes:
+        """The list of what can be shared, without the buttons at its right."""
+        return self.part(700, 100, 1130, 700)
 
     def answer_lines(self) -> int:
         return self.lines(TEXT, HEADER, self.height - COMPOSER)
@@ -215,10 +247,33 @@ class Person:
         self.press("ret")
         self.wait("the chat", lambda now: not now.shows_setup())
 
+    def move(self, x: int, y: int) -> None:
+        self.guest.point(x / SCREEN[0], y / SCREEN[1])
+
+    def click(self, x: int, y: int) -> None:
+        self.move(x, y)
+        self.guest.hold(True)
+        self.guest.hold(False)
+
     def close_setup(self) -> None:
         self.wait("EvolOS Setup", Picture.shows_setup)
         self.guest.key("esc")
         self.wait("the chat", lambda now: not now.shows_setup())
+
+    def use_model(self, keys: list[str], name: str) -> None:
+        """Presses the keys from the section of the models on."""
+        log = len(self.guest.output)
+        lines = self.look().answer_lines()
+        self.ask("find models")
+        self.wait("EvolOS Setup", Picture.shows_setup)
+        self.look()
+        for key in keys:
+            self.press(key)
+        self.guest.expect(f"{name} takes over", REPLY_TIMEOUT, log)
+        self.guest.expect("model ready", BOOT_TIMEOUT, log)
+        self.look()
+        self.close_setup()
+        assert self.look().answer_lines() == lines, "the conversation stays"
 
     def type(self, text: str) -> None:
         for letter in text:
@@ -314,6 +369,28 @@ def without_model(guest: Guest, person: Person) -> None:
     person.shut_down()
 
 
+def driver_as_program(guest: Guest, person: Person) -> None:
+    """The stick has no PS2.ELF, so the program in the same folder has to do."""
+    prepared = "[ps2] keyboard true, mouse true"
+    guest.expect(prepared, BOOT_TIMEOUT)
+    person.finish_setup()
+    person.wait("a warning", Picture.has_warning)
+    person.check_typing()
+    person.switch_keyboard()
+    before = person.look()
+    guest.do("mouse_move 60 40")
+    person.wait("the mouse pointer", lambda now: now != before)
+
+    before = person.look()
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("ps2")
+    guest.expect(prepared, REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.wait("the chat after a restart of the driver", lambda now: now == before)
+    person.shut_down()
+
+
 def talking(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect(": keyboard", BOOT_TIMEOUT)
@@ -404,6 +481,33 @@ def make_view(guest: Guest, person: Person) -> None:
     person.wait("the view as it was", lambda now: now.big_line() == changed.big_line())
 
 
+def keep_view(guest: Guest, person: Person, image: Path) -> None:
+    guest.expect("[storage] found 0 views", BOOT_TIMEOUT)
+    guest.expect("model ready", BOOT_TIMEOUT)
+    person.finish_setup()
+    build_view(person)
+    guest.expect("[storage] saved a view", REPLY_TIMEOUT)
+
+
+def find_view(guest: Guest, person: Person, image: Path) -> None:
+    guest.expect("[storage] found 1 views", BOOT_TIMEOUT)
+    log = guest.expect("model ready", BOOT_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    person.look()
+    person.click(*EVOLOS)
+    person.wait("the views and the cells", Picture.shows_menu)
+    person.look()
+    person.click(*FIRST_VIEW)
+    begin = person.wait("the view", Picture.shows_view)
+    guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
+
+    guest.key("esc")
+    person.wait("the chat", lambda now: not now.shows_view())
+    person.look()
+    person.ask("first words")
+    person.wait("the same view", lambda now: now.shows_view() and now.big_line() == begin.big_line())
+
+
 def share_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect("[network] Online", BOOT_TIMEOUT)
@@ -437,8 +541,7 @@ def open_ready_made(guest: Guest, person: Person) -> None:
     assert person.look().answer_lines() >= len(TASKS)
 
 
-def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
-    server = network.server
+def choose_strong_model(guest: Guest, person: Person, server: ModelServer) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect("[network] Online", BOOT_TIMEOUT)
     person.finish_setup()
@@ -459,6 +562,10 @@ def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.close_setup()
     person.wait("the name of the model", lambda now: now.header() != before.header())
 
+
+def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    server = network.server
+    choose_strong_model(guest, person, server)
     person.ask("Hello")
     lines = len(REMOTE_LIST)
     person.wait("the answer of the server", lambda now: now.answer_lines() == lines)
@@ -494,6 +601,54 @@ def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert {ip for ip, _ in network.targets} == {
         "255.255.255.255", ROUTER, ANSWER, SERVER, *fake_time.SERVERS.values()
     }
+
+
+def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    server = network.server
+    choose_strong_model(guest, person, server)
+    cards = SOLITAIRE.read_text(encoding="utf-8")
+    broken = cards.replace("function drawCard(", "function takeCard(")
+    assert broken != cards
+    processes = cards[cards.index("=== processes") :]
+    server.first = [in_pieces(broken), in_pieces(processes)]
+    person.ask("I need a solitaire")
+    person.wait("the view", Picture.shows_view)
+    (first, second) = server.conversations
+    assert first[-1] == ("user", "I need a solitaire")
+    assert second[-2][0] == "assistant" and "function takeCard(" in second[-2][1], second[-2]
+    assert "`drawCard`" in second[-1][1], second[-1]
+
+    person.move(*FREE)
+    empty = person.look()
+    person.click(*STOCK)
+    person.move(*FREE)
+    drawn = person.look()
+    assert drawn.waste() != empty.waste()
+    person.move(*WASTE)
+    guest.hold(True)
+    for step in range(1, 11):
+        person.move(*(start + (end - start) * step // 10 for start, end in zip(WASTE, FREE)))
+    dragged = person.look()
+    assert dragged.waste() != drawn.waste() and dragged.free() != drawn.free()
+    guest.hold(False)  # No card may lie there.
+    person.wait("the card in its old place", lambda now: now.waste() == drawn.waste())
+
+    network.github.names.clear()
+    person.click(*BACK)
+    person.wait("the parts", lambda now: now.shows_question(PARTS_QUESTION))
+    page = person.look()
+    for show in SHOW_PARTS:
+        person.click(*show)
+        assert person.look().parts() != page.parts()
+        person.press("ret")  # "Back"
+        person.wait("the page as before", lambda now: now.parts() == page.parts())
+    person.click(*NOT_NOW)
+    person.wait("the chat", lambda now: not now.shows_question(PARTS_QUESTION))
+    assert not network.github.names
+
+
+def in_pieces(text: str) -> list[str]:
+    return [text[at : at + 400] for at in range(0, len(text), 400)]
 
 
 def model_in_the_cloud(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -789,27 +944,48 @@ def change_choice(image: Path, counter: int, size: int, memory: int) -> None:
 
 def answer_as(guest: Guest, person: Person, log: int, answer: list[str]) -> None:
     guest.expect("model ready", BOOT_TIMEOUT, log)
+    answer_next(person, 0, answer)
+
+
+def answer_next(person: Person, lines: int, answer: list[str]) -> int:
+    """Returns the lines of all answers so far."""
     person.ask("Hello")
-    person.wait("the answer", lambda now: now.answer_lines() >= len(answer))
-    assert person.look().answer_lines() == len(answer)
-    guest.stop()
+    lines += len(answer)
+    person.wait("the answer", lambda now: now.answer_lines() >= lines)
+    assert person.look().answer_lines() == lines
+    return lines
 
 
 def start_chosen_model(guest: Guest, person: Person, image: Path) -> None:
     log = guest.expect("load chosen-1.5, ", BOOT_TIMEOUT)
-    answer_as(guest, person, log, REMOTE_LIST)
+    guest.expect("model ready", BOOT_TIMEOUT, log)
+    lines = answer_next(person, 0, REMOTE_LIST)
+
+    # EvolOS recommends the included model above the list, because it is stronger.
+    steps = ["tab"] * 6
+    person.use_model([*steps, "ret"], INCLUDED)
+    lines = answer_next(person, lines, LIST)
+    assert "model chosen-1.5\n" not in read_settings(image)
+    person.use_model([*steps, "ret", "tab", "ret"], "chosen-1.5")
+    answer_next(person, lines, REMOTE_LIST)
+    assert "model chosen-1.5\n" in read_settings(image)
+    starts = [guest.output.count(f"start {name}\n") for name in ("chat", "model")]
+    assert starts == [1, 3], starts
+    guest.stop()
     change_choice(image, counter=1 << 8, size=image.with_name(CHOSEN).stat().st_size, memory=1 << 20)
 
 
 def without_enough_memory(guest: Guest, person: Person, image: Path) -> None:
     log = guest.expect("chosen-1.5 cannot run: memory", BOOT_TIMEOUT)
     answer_as(guest, person, log, LIST)
+    guest.stop()
     change_choice(image, counter=1 << 16, size=1, memory=1)
 
 
 def without_chosen_file(guest: Guest, person: Person, image: Path) -> None:
     log = guest.expect("chosen-1.5 cannot run: missing", BOOT_TIMEOUT)
     answer_as(guest, person, log, LIST)
+    guest.stop()
     chosen = image.with_name(CHOSEN).read_bytes()
     change_choice(image, counter=1 << 24, size=len(chosen), memory=1)
     at = image.read_bytes().index(chosen)
@@ -819,22 +995,13 @@ def without_chosen_file(guest: Guest, person: Person, image: Path) -> None:
 
 
 def with_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
-    guest.expect("load chosen-1.5, ", BOOT_TIMEOUT)
-    person.wait("a warning", Picture.has_warning)
-    deadline = time.monotonic() + REPLY_TIMEOUT
-    while "model chosen-1.5\n" in (settings := read_settings(image)):
-        assert time.monotonic() < deadline, settings
-        time.sleep(0.5)
+    log = guest.expect("load chosen-1.5, ", BOOT_TIMEOUT)
+    log = guest.expect(f"{INCLUDED} takes over", BOOT_TIMEOUT, log)
+    answer_as(guest, person, log, LIST)
+    settings = read_settings(image)
+    assert "model chosen-1.5\n" in settings, "the next start tries it again"
     assert "storage.file.1 chosen-1.5 " in settings, "the file stays"
-    assert "model ready" not in guest.output
-    person.look()
     guest.stop()
-
-
-def after_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
-    answer_as(guest, person, 0, LIST)
-    assert "chosen-1.5" not in guest.output
-
 
 
 def use_device(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -966,6 +1133,7 @@ def connect_fan(person: Person, device: FakeDevice) -> None:
 # Several parts use the same stick one after another, and it keeps what they write.
 SCENES = [
     ("starts, types and shuts down without a model", without_model, None, ()),
+    ("does the same with a driver that is a program", driver_as_program, None, ()),
     (
         "finds the way into the internet again after every fault",
         into_the_internet,
@@ -1003,6 +1171,12 @@ SCENES = [
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST)),
     ),
     (
+        "plays a card game that a stronger model builds, corrects and shares in parts",
+        play_cards,
+        {"answer": LIST},
+        lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=("-device", "usb-tablet")),
+    ),
+    (
         "opens the keys with a passphrase, and shows them to nobody but the real provider",
         model_in_the_cloud,
         {"answer": LIST},
@@ -1027,13 +1201,12 @@ SCENES = [
         lambda: FakeNetwork(device=FakeDevice(has_cable=True)),
     ),
     (
-        "starts with the model a person chose, or says why it cannot",
+        "changes the model while the chat goes on, or says why it cannot",
         (
             start_chosen_model,
             without_enough_memory,
             without_chosen_file,
             with_a_damaged_file,
-            after_a_damaged_file,
         ),
         {"answer": LIST},
         (),
@@ -1066,6 +1239,12 @@ SCENES = [
         make_view,
         {"answer": VIEW, "knows_pairs": True},
         (),
+    ),
+    (
+        "keeps a view through a power cut, and opens it from the menu and by its name",
+        (keep_view, find_view),
+        {"answer": VIEW, "knows_pairs": True},
+        ("-device", "usb-tablet"),
     ),
     (
         "shares a view only after a person agrees, and only with the real GitHub",
@@ -1113,18 +1292,23 @@ def run() -> None:
             build_system(folder / "stick", model)
             saved = folder / "stick" / "EVOLOS" / "SAVED"
             shutil.rmtree(saved, ignore_errors=True)
+            memory = 1024
             if isinstance(scene, tuple) and start_chosen_model in scene:
+                memory = MEMORY_TO_CHOOSE
                 write_gguf(folder / CHOSEN, REMOTE_LIST)
                 choose_model(saved, folder / CHOSEN)
             keys = folder / "stick" / "EVOLOS" / "keys.kdbx"
             keys.unlink(missing_ok=True)
+            if scene is driver_as_program:
+                (folder / "stick" / "EVOLOS" / "PS2.ELF").unlink()
             if scene is model_in_the_cloud:
                 shutil.copyfile(KEYS, keys)
             image = folder / "stick.img"
             write_image(folder / "stick", image)
             if isinstance(scene, tuple):
                 for part in scene:
-                    play(name, part, Guest(image, folder, devices=devices, keeps=True), folder, image)
+                    guest = Guest(image, folder, memory, devices=devices, keeps=True)
+                    play(name, part, guest, folder, image)
             elif callable(devices):
                 around = devices()
                 try:

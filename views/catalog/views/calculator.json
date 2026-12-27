@@ -3,6 +3,7 @@
   "words": ["calculator", "plus", "minus", "multiply", "divide", "sum", "Taschenrechner", "rechnen", "addieren", "dividieren", "multiplizieren", "Rechner"],
   "view": {
     "title": "Calculator",
+    "icon": "🧮",
     "values": {
       "shown": "0", "before": 0, "sign": "", "fresh": true, "done": false,
       "keys": [

@@ -6,6 +6,7 @@
   },
   "view": {
     "title": "Notes",
+    "icon": "📝",
     "values": {"draft": "", "search": "", "notes": [{"text": "", "when": ""}]},
     "computed": {"found": "count(notes, contains(lower(item.text + ' ' + item.when), lower(trim(search))))"},
     "content": [

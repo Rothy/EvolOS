@@ -134,6 +134,20 @@ pub struct Driver {
     pub cell: Manifest,
     /// Decides which services the driver is connected to.
     pub provides: &'static [Service],
+    /// The same driver as a program. It runs if the file of the cell is not on
+    /// the stick.
+    pub program: Option<&'static str>,
+}
+
+/// Runs the programs, each in a cell of its own.
+pub const INTERPRETER: &str = "DRIVER.ELF";
+/// For the values of a program and for the interpreter itself.
+pub const PROGRAM_MEMORY: u64 = 16 * MIB;
+
+/// The driver of this cell, if it can run as a program.
+pub fn program(cell: usize) -> Option<&'static Driver> {
+    let driver = DRIVERS.get(cell.checked_sub(SERVICES.len())?);
+    driver.filter(|driver| driver.program.is_some())
 }
 
 impl Driver {
@@ -194,7 +208,8 @@ const SERVICES: &[Manifest] = &[
         name: "model",
         file: "MODEL.ELF",
         priority: Priority::Batch,
-        memory_limit: 1024 * MIB,
+        // The largest file on the stick, and the conversation.
+        memory_limit: 5 * 1024 * MIB,
         grants: &[Grant::ModelFile],
         essential: false,
     },
@@ -398,6 +413,14 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::CloudPosts,
     },
     Connection {
+        cells: ["model", "storage"],
+        service: Service::ModelFile,
+    },
+    Connection {
+        cells: ["chat", "storage"],
+        service: Service::Views,
+    },
+    Connection {
         cells: ["chat", "devices"],
         service: Service::Devices,
     },
@@ -410,9 +433,6 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::DeviceList,
     },
 ];
-
-/// The first one on the stick is used. Older sticks have the second one.
-pub const MODEL_FILES: [&str; 2] = ["MODEL.GGU", "MODEL.NRM"];
 
 /// Names of the cells a cell can talk to.
 pub fn neighbours(name: &str) -> impl Iterator<Item = &'static str> {
@@ -484,11 +504,18 @@ mod tests {
     }
 
     #[test]
-    fn the_model_only_reads_its_file_and_talks_to_the_picker() {
+    fn the_model_only_reads_its_file_and_answers_the_picker() {
         assert_eq!(holders(Grant::ModelFile), ["model"]);
         let model = CELLS.iter().find(|cell| cell.name == "model").unwrap();
         assert_eq!(model.grants, [Grant::ModelFile]);
-        assert_eq!(neighbours("model").collect::<Vec<_>>(), ["picker"]);
+        assert_eq!(
+            neighbours("model").collect::<Vec<_>>(),
+            ["picker", "storage"]
+        );
+        let between = |it: &&Connection| it.cells == ["model", "storage"];
+        let mut all = CONNECTIONS.iter().filter(between);
+        assert_eq!(all.next().unwrap().service, Service::ModelFile);
+        assert!(all.next().is_none());
     }
 
     #[test]
@@ -583,7 +610,7 @@ mod tests {
         assert_eq!(storage.grants, [Grant::SavedFiles, Grant::Hardware]);
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
-            ["chat", "library", "keys", "devices", "nvme", "usb"]
+            ["chat", "library", "keys", "model", "devices", "nvme", "usb"]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
         assert_eq!(
@@ -605,6 +632,16 @@ mod tests {
             ]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
+    }
+
+    #[test]
+    fn a_program_drives_nothing_that_reaches_all_memory() {
+        let cells = (0..CELLS.len()).filter(|cell| program(*cell).is_some());
+        let names: Vec<&str> = cells.map(|cell| CELLS[cell].name).collect();
+        assert_eq!(names, ["ps2"]);
+        for driver in DRIVERS.iter().filter(|driver| driver.program.is_some()) {
+            assert!(!driver.cell.grants.contains(&Grant::Dma));
+        }
     }
 
     #[test]

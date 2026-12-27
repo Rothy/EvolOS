@@ -1,13 +1,90 @@
-//! Reads and writes a file with two copies of its content, so that a power cut at any
-//! moment leaves one complete copy.
+//! Reads and writes what is kept twice, so that a power cut at any moment
+//! leaves one complete copy.
 
 use alloc::vec::Vec;
 use evolos_saved::{BLOCK, FOLDER, Id, Layout, Record, blocks};
 
 use crate::fat::{self, Disk, MANY, Place};
 
+/// Where two copies of the same are in a file.
+#[derive(Clone, Copy)]
+pub struct Copies {
+    /// First block of each.
+    pub first: [usize; 2],
+    /// Most bytes that one can hold.
+    pub most: usize,
+}
+
+impl From<Layout> for Copies {
+    fn from(layout: Layout) -> Self {
+        Copies {
+            first: [0, layout.half / BLOCK],
+            most: layout.most,
+        }
+    }
+}
+
+impl Copies {
+    /// Also returns which one it is.
+    pub fn newest(
+        self,
+        disk: &mut impl Disk,
+        place: &Place,
+        is_good: impl Fn(&Record) -> bool,
+    ) -> Option<(usize, Record)> {
+        let copies = [0, 1].map(|half| self.read(disk, place, half));
+        let copies = copies.into_iter().enumerate();
+        copies
+            .filter_map(|(half, copy)| Some((half, copy.filter(&is_good)?)))
+            .max_by_key(|(_, copy)| copy.counter)
+    }
+
+    fn read(self, disk: &mut impl Disk, place: &Place, half: usize) -> Option<Record> {
+        let first = self.first[half];
+        let mut data = disk.read(place.block(first)?)?;
+        let count = blocks(&data, self.most)?;
+        data.reserve_exact((count - 1) * BLOCK);
+        for (index, count) in pieces(place, first + 1, count - 1) {
+            data.extend(disk.read_many(place.block(first + 1 + index)?, count)?);
+        }
+        Record::read(&data, self.most)
+    }
+
+    /// Checks the result.
+    pub fn write(
+        self,
+        disk: &mut impl Disk,
+        place: &Place,
+        half: usize,
+        record: &Record,
+    ) -> Option<()> {
+        let (data, first) = (record.write(self.most)?, self.first[half]);
+        for (index, count) in pieces(place, first, data.len() / BLOCK) {
+            let part = &data[index * BLOCK..(index + count) * BLOCK];
+            disk.write_many(place.block(first + index)?, part)?;
+        }
+        disk.flush()?;
+        (self.read(disk, place, half)? == *record).then_some(())
+    }
+}
+
+/// Splits blocks of a file into pieces that lie in a row on the disk. Each is
+/// a place behind `first` and a count.
+fn pieces(place: &Place, first: usize, count: usize) -> Vec<(usize, usize)> {
+    let mut pieces: Vec<(usize, usize)> = Vec::new();
+    for index in 0..count {
+        let block = |index: usize| place.block(first + index);
+        let follows = index > 0 && block(index) == block(index - 1).map(|before| before + 1);
+        match pieces.last_mut() {
+            Some((_, count)) if follows && *count < MANY => *count += 1,
+            _ => pieces.push((index, 1)),
+        }
+    }
+    pieces
+}
+
 pub struct SavedFile {
-    layout: Layout,
+    copies: Copies,
     place: Place,
     /// Which half holds the newest copy.
     half: usize,
@@ -21,14 +98,10 @@ impl SavedFile {
         if place.bytes as usize != layout.bytes() {
             return None;
         }
-        let copies =
-            [0, 1].map(|half| read(disk, &place, layout, half).filter(|copy| copy.id == *id));
-        let copies = copies.into_iter().enumerate();
-        let (half, newest) = copies
-            .filter_map(|(half, copy)| Some((half, copy?)))
-            .max_by_key(|(_, copy)| copy.counter)?;
+        let copies = Copies::from(layout);
+        let (half, newest) = copies.newest(disk, &place, |copy| copy.id == *id)?;
         Some(SavedFile {
-            layout,
+            copies,
             place,
             half,
             newest,
@@ -47,52 +120,11 @@ impl SavedFile {
             counter: self.newest.counter.checked_add(1)?,
             content,
         };
-        let (data, first) = (
-            record.write(self.layout.most)?,
-            first_block(self.layout, half),
-        );
-        for (index, count) in pieces(&self.place, first, data.len() / BLOCK) {
-            let part = &data[index * BLOCK..(index + count) * BLOCK];
-            disk.write_many(self.place.block(first + index)?, part)?;
-        }
-        disk.flush()?;
-        if read(disk, &self.place, self.layout, half)? != record {
-            return None;
-        }
+        self.copies.write(disk, &self.place, half, &record)?;
         self.half = half;
         self.newest = record;
         Some(())
     }
-}
-
-fn first_block(layout: Layout, half: usize) -> usize {
-    half * layout.half / BLOCK
-}
-
-/// Splits blocks of a file into pieces that lie in a row on the disk. Each is
-/// a place behind `first` and a count.
-fn pieces(place: &Place, first: usize, count: usize) -> Vec<(usize, usize)> {
-    let mut pieces: Vec<(usize, usize)> = Vec::new();
-    for index in 0..count {
-        let block = |index: usize| place.block(first + index);
-        let follows = index > 0 && block(index) == block(index - 1).map(|before| before + 1);
-        match pieces.last_mut() {
-            Some((_, count)) if follows && *count < MANY => *count += 1,
-            _ => pieces.push((index, 1)),
-        }
-    }
-    pieces
-}
-
-fn read(disk: &mut impl Disk, place: &Place, layout: Layout, half: usize) -> Option<Record> {
-    let first = first_block(layout, half);
-    let mut data = disk.read(place.block(first)?)?;
-    let count = blocks(&data, layout.most)?;
-    data.reserve_exact((count - 1) * BLOCK);
-    for (index, count) in pieces(place, first + 1, count - 1) {
-        data.extend(disk.read_many(place.block(first + 1 + index)?, count)?);
-    }
-    Record::read(&data, layout.most)
 }
 
 #[cfg(test)]

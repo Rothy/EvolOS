@@ -15,7 +15,7 @@ use crate::{
         AlertLook, ButtonLook, ChoiceLook, Computed, Description, Element, Entry, Expression,
         Field, Icon, List, Range, Single, Start, Statement, Text, Value, What,
     },
-    format::{self, ELEMENTS, Holds, Kind, PARTS, Property, is_picture, most},
+    format::{self, ELEMENTS, Holds, ICON, Kind, PARTS, Property, is_picture, most},
     json::Json,
 };
 
@@ -68,8 +68,15 @@ pub(crate) fn read(text: &str) -> Checked<Json> {
     let (Some(start), Some(end)) = (start, end) else {
         return refused(INCOMPLETE, "the answer has to be one JSON object");
     };
-    match serde_json::from_str(text.get(start..=end).unwrap_or_default()) {
-        Ok(json) => Ok(without_pictures(json)),
+    match serde_json::from_str::<Json>(text.get(start..=end).unwrap_or_default()) {
+        Ok(json) => {
+            let icon = json.get(ICON).cloned();
+            let mut json = without_pictures(json);
+            if let (Some(icon), Some(place)) = (icon, json.get_mut(ICON)) {
+                *place = icon;
+            }
+            Ok(json)
+        }
         Err(error) => refused(INCOMPLETE, format!("the JSON is wrong: {error}")),
     }
 }
@@ -104,7 +111,7 @@ fn without_pictures(json: Json) -> Json {
 
 fn description(parts: &[(String, Json)]) -> Checked<Description> {
     for (at, (name, _)) in parts.iter().enumerate() {
-        if !PARTS.iter().any(|part| part.name == name) {
+        if name != ICON && !PARTS.iter().any(|part| part.name == name) {
             let known: Vec<&str> = PARTS.iter().map(|part| part.name).collect();
             let known = known.join("\", \"");
             return refused(
@@ -125,6 +132,10 @@ fn description(parts: &[(String, Json)]) -> Checked<Description> {
     let title = match part("title") {
         Some(Json::Text(title)) if !title.trim().is_empty() => title.trim().to_owned(),
         _ => return refused(MISTAKE, "\"title\" has to be a text"),
+    };
+    let icon = match part(ICON) {
+        Some(Json::Text(icon)) => icon.trim().to_owned(),
+        _ => String::new(),
     };
     let Some(Json::Array(content)) = part("content") else {
         return refused(MISTAKE, "\"content\" has to be a list of elements");
@@ -166,6 +177,7 @@ fn description(parts: &[(String, Json)]) -> Checked<Description> {
     Ok(Description {
         needs_time: checker.names.uses_time.get() || !every_second.is_empty(),
         title,
+        icon,
         values,
         computed,
         order,

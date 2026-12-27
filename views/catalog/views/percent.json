@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Percent",
+    "icon": "💯",
     "values": {"kind": "Percent of", "first": 15, "second": 80},
     "computed": {
       "result": "kind == 'Percent of' ? second * first / 100 : kind == 'What percent' ? first / second * 100 : (second - first) / abs(first) * 100"

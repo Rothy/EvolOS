@@ -197,6 +197,9 @@ impl<E: Engine> Session<E> {
                     self.facts.push_str(&text);
                 }
             }
+            // Models on other computers write in parts, and the picker tells
+            // this one about the open view.
+            ModelRequest::Open { .. } | ModelRequest::Repair { .. } => {}
             ModelRequest::Form { chat, text } => {
                 if chat == self.chat
                     && !self.is_busy()

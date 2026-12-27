@@ -9,6 +9,7 @@
   },
   "view": {
     "title": "Savings",
+    "icon": "📈",
     "values": {
       "start": 1000, "monthly": 100, "rate": 3, "years": 10,
       "steps": [{"year": 1}, {"year": 2}, {"year": 5}, {"year": 10}, {"year": 15}, {"year": 20}, {"year": 30}, {"year": 40}]

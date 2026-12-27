@@ -16,6 +16,9 @@ pub const PARTS: [Part; 7] = [
     Part::new("every second", false),
 ];
 
+/// One symbol for the menu. The catalog has it, small models are not asked.
+pub const ICON: &str = "icon";
+
 pub struct Part {
     pub name: &'static str,
     pub required: bool,

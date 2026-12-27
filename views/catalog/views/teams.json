@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Random teams",
+    "icon": "👥",
     "values": {
       "teams": 2,
       "next": 0,

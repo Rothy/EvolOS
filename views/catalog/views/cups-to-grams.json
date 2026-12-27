@@ -8,6 +8,7 @@
   },
   "view": {
     "title": "Cups to grams",
+    "icon": "🧁",
     "values": {
       "amount": 1, "measure": "cups", "food": "Flour",
       "foods": [

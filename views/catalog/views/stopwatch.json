@@ -6,6 +6,7 @@
   },
   "view": {
     "title": "Stopwatch",
+    "icon": "⏱",
     "values": {"passed": 0},
     "content": [
       {"timer": "passed", "mode": "up", "label": "Time passed", "laps": true}

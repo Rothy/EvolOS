@@ -10,6 +10,7 @@
   },
   "view": {
     "title": "When do I arrive?",
+    "icon": "🚗",
     "values": {"distance": 250, "speed": 100, "pause": 15, "hour": 18, "minute": 0},
     "computed": {"way": "distance / speed * 3600 + pause * 60"},
     "content": [

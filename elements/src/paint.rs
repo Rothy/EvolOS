@@ -1,11 +1,13 @@
 //! Shapes and how they become pixels.
 
-use alloc::{string::String, vec, vec::Vec};
-use libm::{ceilf, fabsf, floorf, hypotf, roundf};
+use alloc::{rc::Rc, string::String, vec, vec::Vec};
+use libm::{ceilf, fabsf, floorf, hypotf, roundf, sqrtf};
 
 use crate::{
+    emoji,
     font::{Fonts, Style},
     icon::{GRID, Icon},
+    outline::Outline,
 };
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -27,11 +29,11 @@ impl Rect {
     }
 
     pub fn right(self) -> i32 {
-        self.x + self.width
+        self.x.saturating_add(self.width)
     }
 
     pub fn bottom(self) -> i32 {
-        self.y + self.height
+        self.y.saturating_add(self.height)
     }
 
     pub fn is_empty(self) -> bool {
@@ -43,11 +45,12 @@ impl Rect {
     }
 
     pub fn grown(self, by: i32) -> Self {
+        let twice = by.saturating_mul(2);
         Rect::new(
-            self.x - by,
-            self.y - by,
-            self.width + 2 * by,
-            self.height + 2 * by,
+            self.x.saturating_sub(by),
+            self.y.saturating_sub(by),
+            self.width.saturating_add(twice),
+            self.height.saturating_add(twice),
         )
     }
 
@@ -57,8 +60,8 @@ impl Rect {
         Rect {
             x,
             y,
-            width: (self.right().min(other.right()) - x).max(0),
-            height: (self.bottom().min(other.bottom()) - y).max(0),
+            width: self.right().min(other.right()).saturating_sub(x).max(0),
+            height: self.bottom().min(other.bottom()).saturating_sub(y).max(0),
         }
     }
 
@@ -74,8 +77,8 @@ impl Rect {
         Rect {
             x,
             y,
-            width: self.right().max(other.right()) - x,
-            height: self.bottom().max(other.bottom()) - y,
+            width: self.right().max(other.right()).saturating_sub(x),
+            height: self.bottom().max(other.bottom()).saturating_sub(y),
         }
     }
 }
@@ -108,6 +111,64 @@ pub enum Shape {
         rect: Rect,
         color: u32,
     },
+    /// The line lies on the edge, half inside and half outside.
+    Path {
+        outline: Rc<Outline>,
+        fill: Option<u32>,
+        /// Its color and its width.
+        line: Option<(u32, f32)>,
+    },
+    /// What a thing with this place and these corners throws on the ground.
+    Shadow {
+        rect: Rect,
+        radius: i32,
+        blur: i32,
+        color: u32,
+    },
+}
+
+impl Shape {
+    /// The pixels it can change.
+    pub fn area(&self, fonts: &mut Fonts) -> Rect {
+        match self {
+            Shape::Box { rect, .. } | Shape::Icon { rect, .. } => *rect,
+            &Shape::Line {
+                from, to, width, ..
+            } => line_area(from, to, width),
+            Shape::Text {
+                x,
+                baseline,
+                style,
+                text,
+                ..
+            } => text_area(*x, *baseline, *style, fonts.width(*style, text)),
+            Shape::Path { outline, line, .. } => outline.area(line.map_or(0.0, |line| line.1)),
+            Shape::Shadow { rect, blur, .. } => rect.grown((*blur).max(0)),
+        }
+    }
+
+    /// With 0, nothing of it is left. With 1, it stays as it is.
+    pub fn faded(mut self, opacity: f32) -> Self {
+        match &mut self {
+            Shape::Box { color, .. }
+            | Shape::Line { color, .. }
+            | Shape::Text { color, .. }
+            | Shape::Icon { color, .. }
+            | Shape::Shadow { color, .. } => *color = faded(*color, opacity),
+            Shape::Path { fill, line, .. } => {
+                *fill = fill.map(|color| faded(color, opacity));
+                *line = line.map(|(color, width)| (faded(color, opacity), width));
+            }
+        }
+        self
+    }
+}
+
+/// A color with less of it. Its own transparency counts too.
+pub fn faded(color: u32, opacity: f32) -> u32 {
+    let opaque = (255 - (color >> 24)) as f32;
+    let left = roundf(opaque * opacity.clamp(0.0, 1.0)) as u32;
+    (255 - left) << 24 | color & 0xFF_FFFF
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -181,7 +242,38 @@ impl Picture {
                     text,
                 } => self.draw_text(clip, (*x, *baseline), *style, *color, text, fonts),
                 &Shape::Icon { icon, rect, color } => self.draw_icon(clip, rect, icon, color),
+                Shape::Path {
+                    outline,
+                    fill,
+                    line,
+                } => {
+                    if let Some(color) = *fill {
+                        self.fill_outline(clip, outline, color);
+                    }
+                    if let Some((color, width)) = *line {
+                        self.draw_outline(clip, outline, color, width);
+                    }
+                }
+                &Shape::Shadow {
+                    rect,
+                    radius,
+                    blur,
+                    color,
+                } => self.draw_shadow(clip, rect, radius, blur, color),
             }
+        }
+    }
+
+    /// Colors a part of a row that is covered equally, from 0 to 255.
+    pub(crate) fn span(&mut self, y: i32, from: i32, to: i32, color: u32, coverage: u32) {
+        if coverage == 0 || from >= to {
+            return;
+        }
+        let row = self.row(y, from, to);
+        if coverage == 255 && color >> 24 == 0 {
+            row.fill(color);
+        } else {
+            mix_row(row, color, coverage);
         }
     }
 
@@ -194,23 +286,38 @@ impl Picture {
         let clip = clip.intersection(rect);
         let half = (rect.width as f32 / 2.0, rect.height as f32 / 2.0);
         let radius = (radius as f32).min(half.0).min(half.1);
-        let edge = ceilf(radius) as i32;
+        // As far as here, all pixels are alike: full, or free inside of a border.
+        let alike = radius - border.unwrap_or(0) as f32 - 0.5;
         for y in clip.y..clip.bottom() {
-            let straight = y >= rect.y + edge && y < rect.bottom() - edge;
-            if border.is_none() && straight {
-                let row = self.row(y, clip.x, clip.right());
-                if color >> 24 == 0 {
-                    row.fill(color);
-                } else {
-                    row.iter_mut()
-                        .for_each(|pixel| *pixel = mix(*pixel, color, 255));
-                }
-                continue;
-            }
             let down = fabsf((y - rect.y) as f32 + 0.5 - half.1) - half.1 + radius;
-            for x in clip.x..clip.right() {
+            // The columns that are at most so far from the middle of the corners.
+            let columns = |limit: f32, spare: f32| {
+                let across = if down > limit {
+                    return (clip.right(), clip.right());
+                } else if limit > 0.0 && down > 0.0 {
+                    sqrtf(limit * limit - down * down)
+                } else {
+                    limit
+                };
+                let reach = half.0 - radius + across + spare;
+                let middle = rect.x as f32 + half.0 - 0.5;
+                let from = (ceilf(middle - reach) as i32).clamp(clip.x, clip.right());
+                let to = (floorf(middle + reach) as i32).saturating_add(1);
+                (from, to.clamp(from, clip.right()))
+            };
+            let (left, right) = columns(radius + 0.5, 0.01);
+            let (from, to) = columns(alike, -0.01);
+            let (from, to) = (from.clamp(left, right), to.clamp(left, right));
+            if border.is_none() {
+                self.span(y, from, to, color, 255);
+            }
+            for x in (left..from).chain(to..right) {
                 let across = fabsf((x - rect.x) as f32 + 0.5 - half.0) - half.0 + radius;
-                let outside = hypotf(across.max(0.0), down.max(0.0)) + across.max(down).min(0.0);
+                let outside = if across > 0.0 && down > 0.0 {
+                    hypotf(across, down)
+                } else {
+                    across.max(down)
+                };
                 let distance = outside - radius;
                 let mut coverage = (0.5 - distance).clamp(0.0, 1.0);
                 if let Some(width) = border {
@@ -246,7 +353,10 @@ impl Picture {
         fonts: &mut Fonts,
     ) {
         let mut position = x as f32;
-        for letter in text.chars() {
+        let mut letters = text.chars().peekable();
+        while let Some(letter) = letters.next() {
+            let own = emoji::color(letter, letters.peek().copied());
+            let color = own.map_or(color, |own| own | color & 0xFF00_0000);
             let glyph = fonts.glyph(style, letter);
             let place = Rect::new(
                 roundf(position) as i32 + glyph.left,
@@ -308,12 +418,22 @@ pub fn text_area(x: i32, baseline: i32, style: Style, width: f32) -> Rect {
 }
 
 pub(crate) fn mix(below: u32, above: u32, coverage: u32) -> u32 {
+    let mut pixel = [below];
+    mix_row(&mut pixel, above, coverage);
+    pixel[0]
+}
+
+fn mix_row(row: &mut [u32], above: u32, coverage: u32) {
     let coverage = coverage * (255 - (above >> 24)) / 255;
-    let channel = |shift: u32| {
-        let (below, above) = (below >> shift & 0xFF, above >> shift & 0xFF);
-        ((below * (255 - coverage) + above * coverage + 127) / 255) << shift
-    };
-    channel(16) | channel(8) | channel(0)
+    let rest = 255 - coverage;
+    // Two channels at once. The shifts divide by 255 without any difference.
+    let red_blue = (above & 0xFF_00FF) * coverage + 0x7F_007F;
+    let green = (above >> 8 & 0xFF) * coverage + 0x7F;
+    let divided = |sum: u32| (sum + 0x1_0001 + (sum >> 8 & 0xFF_00FF)) >> 8 & 0xFF_00FF;
+    for pixel in row {
+        *pixel = divided((*pixel & 0xFF_00FF) * rest + red_blue)
+            | divided((*pixel >> 8 & 0xFF) * rest + green) << 8;
+    }
 }
 
 #[cfg(test)]
@@ -334,6 +454,42 @@ mod tests {
         }
     }
 
+    /// How a box looks if every pixel is calculated alone.
+    fn slow_box(picture: &mut Picture, rect: Rect, radius: i32, color: u32, border: Option<i32>) {
+        let half = (rect.width as f32 / 2.0, rect.height as f32 / 2.0);
+        let radius = (radius as f32).min(half.0).min(half.1);
+        for y in rect.y..rect.bottom() {
+            for x in rect.x..rect.right() {
+                let across = fabsf((x - rect.x) as f32 + 0.5 - half.0) - half.0 + radius;
+                let down = fabsf((y - rect.y) as f32 + 0.5 - half.1) - half.1 + radius;
+                let outside = hypotf(across.max(0.0), down.max(0.0)) + across.max(down).min(0.0);
+                let distance = outside - radius;
+                let mut coverage = (0.5 - distance).clamp(0.0, 1.0);
+                if let Some(width) = border {
+                    coverage -= (0.5 - distance - width as f32).clamp(0.0, 1.0);
+                }
+                picture.blend(x, y, color, coverage);
+            }
+        }
+    }
+
+    #[test]
+    fn the_middle_of_a_box_is_only_faster() {
+        for (width, height) in [(1, 1), (1, 9), (9, 1), (2, 5), (12, 7), (31, 30)] {
+            for radius in [0, 1, 3, 8, 40] {
+                for border in [None, Some(1), Some(2), Some(6)] {
+                    let rect = Rect::new(2, 3, width, height);
+                    let mut fast = Picture::new(40, 40);
+                    let mut slow = Picture::new(40, 40);
+                    let color = 0x40_FF_C0_20;
+                    fast.draw_box(fast.whole(), rect, radius, color, border);
+                    slow_box(&mut slow, rect, radius, color, border);
+                    assert!(fast.pixels == slow.pixels, "{rect:?} {radius} {border:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn only_differences_are_damage() {
         let old = [filled(0, 1), filled(20, 1), filled(40, 1)];
@@ -343,6 +499,34 @@ mod tests {
         let removed = [filled(0, 1), filled(40, 1)];
         assert_eq!(damage(&old, &removed), Rect::new(20, 0, 10, 10));
         assert_eq!(damage(&[], &old), Rect::new(0, 0, 50, 10));
+    }
+
+    #[test]
+    fn colors_are_mixed_exactly() {
+        for coverage in 0..=255 {
+            for below in 0..=255 {
+                for above in (0..=255).step_by(5).chain([1, 254]) {
+                    let one = (below * (255 - coverage) + above * coverage + 127) / 255;
+                    let all = mix(below * 0x1_0101, above * 0x1_0101, coverage);
+                    assert_eq!(all & 0xFF_FFFF, one * 0x1_0101);
+                }
+            }
+        }
+        assert_eq!(mix(0x12_3456, 0x80_FEDCBA, 255) >> 24, 0);
+    }
+
+    #[test]
+    fn a_row_is_mixed_like_its_pixels() {
+        for coverage in 0..=255 {
+            for color in [0x00_FF8001, 0x40_12FE7F, 0xF0_FFFFFF, 0] {
+                let below = |at: u32| at.wrapping_mul(0x9E_3779B1) >> 8;
+                let mut row: Vec<u32> = (0..263).map(below).collect();
+                mix_row(&mut row, color, coverage);
+                for (at, pixel) in (0..).zip(row) {
+                    assert_eq!(pixel, mix(below(at), color, coverage));
+                }
+            }
+        }
     }
 
     #[test]

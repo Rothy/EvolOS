@@ -22,6 +22,7 @@ struct Opening {
     id: u32,
     address: String,
     data: Vec<u8>,
+    is_whole: bool,
 }
 
 pub struct View {
@@ -93,7 +94,7 @@ impl View {
     pub fn take(&mut self, event: ToView, now: Duration) {
         match event {
             ToView::Open { address, .. } => self.open(address),
-            ToView::Size { width, height } => self.resize(width, height),
+            ToView::Size { width, height } => self.resize(width, height, now),
             ToView::Shown => self.is_busy = false,
             ToView::Visible(is_visible) => self.is_visible = is_visible,
             ToView::Key { key, .. } => {
@@ -122,8 +123,11 @@ impl View {
                 Some(opening) => opening.data.extend(data),
                 None => self.wishes.data(id, &data),
             },
-            ToView::Done { id } => match self.opening.take_if(|opening| opening.id == id) {
-                Some(opening) => self.read(opening, now),
+            ToView::Done { id } => match self.opening_of(id) {
+                Some(opening) => {
+                    opening.is_whole = true;
+                    self.read(now);
+                }
                 None => self.wishes.done(id),
             },
             ToView::Failed { id } => {
@@ -162,10 +166,18 @@ impl View {
             id,
             address,
             data: Vec::new(),
+            is_whole: false,
         });
     }
 
-    fn read(&mut self, opening: Opening, now: Duration) {
+    /// A page chooses its pictures by the size of the window, so it waits for it.
+    fn read(&mut self, now: Duration) {
+        if self.points() == 0 {
+            return;
+        }
+        let Some(opening) = self.opening.take_if(|opening| opening.is_whole) else {
+            return;
+        };
         let Ok(address) = Url::parse(&opening.address) else {
             return;
         };
@@ -176,7 +188,7 @@ impl View {
         self.is_whole = true;
     }
 
-    fn resize(&mut self, width: u32, height: u32) {
+    fn resize(&mut self, width: u32, height: u32, now: Duration) {
         self.size = (width.min(MAX_VIEW), height.min(MAX_VIEW));
         self.picture = vec![0; self.points() * 4];
         self.is_busy = false;
@@ -185,6 +197,7 @@ impl View {
         if let Some(page) = &mut self.page {
             page.resize(self.size);
         }
+        self.read(now);
     }
 
     /// How many points the shared memory needs.

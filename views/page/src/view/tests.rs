@@ -276,6 +276,28 @@ fn the_next_page_forgets_the_last_one() {
 }
 
 #[test]
+fn a_page_loads_only_the_picture_for_its_window() {
+    let page = r#"<img src="old.png" srcset="small.png 400w, large.png 1600w" sizes="100vw">"#;
+    for (width, wanted) in [(300, "small.png"), (800, "large.png")] {
+        let mut window = Window::new();
+        window.view = View::default();
+        window.says();
+        let says = window.say(ToView::Open {
+            address: ADDRESS.into(),
+            scripts: false,
+        });
+        // The page is there before the window has a size.
+        window.answer(load(&says, "/"), page.as_bytes());
+        assert_eq!(window.draw(), []);
+        window.say(size(width, 600));
+        let says = [window.draw(), window.draw()].concat();
+        let address = format!("{ADDRESS}{wanted}");
+        assert_eq!(loads(&says).len(), 1, "{says:?}");
+        assert_eq!(loads(&says)[0].1, address);
+    }
+}
+
+#[test]
 fn a_new_size_is_a_whole_picture() {
     let mut window = Window::with(SIMPLE);
     window.draw();

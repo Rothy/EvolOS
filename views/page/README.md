@@ -29,12 +29,12 @@ python tools/blitz.py check    also checks and tests it
 
 ```text
 python tools/blitz.py update            takes the newest commit of the branch
-python tools/blitz.py update COMMIT     takes this one
+python tools/blitz.py update NAME       takes this commit or tag
 ```
 
 This changes `blitz.toml` and the versions of the packages, then builds and tests. If something fails, everything stays as it was. To go back to Blitz itself, change `blitz.toml` to `https://github.com/DioxusLabs/blitz.git` and `main`, then update.
 
-The commit is read from the sources that were really compiled. The running cell writes it into the log and tells it to the chat.
+The setting always names the commit, also for a tag, because a tag can move. The commit is read from the sources that were really compiled. The running cell writes it into the log and tells it to the chat.
 
 ## How it fits into a cell
 
@@ -59,7 +59,7 @@ We use `s`. The boot program loads no file above 16 MiB.
 ## What pages cannot do yet
 
 - JavaScript, forms, logins, cookies, sound and video
-- Text inside an empty input, the text of a missing picture, `<picture>` and `srcset`
+- Text inside an empty input, the text of a missing picture and `<picture>`
 - Distances to the left and right of parts within a line, and some lines that should wrap in a narrow window
 
 ## Only for Blitz

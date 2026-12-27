@@ -228,8 +228,7 @@ impl Setup {
 
     fn opened(&mut self, models: Vec<RemoteModel>) {
         if self.models.opened(models) {
-            // The numbers of the models mean others now.
-            self.leave();
+            self.forget_numbers();
             self.forget_model();
         }
     }
@@ -286,8 +285,7 @@ impl Setup {
         let before = self.library.offers().to_vec();
         self.library.event(event);
         if !is_same(&before, self.library.offers()) {
-            // The numbers of the models mean others now.
-            self.leave();
+            self.forget_numbers();
         }
         if let Some(Question::Load(id)) = &self.question
             && self
@@ -305,7 +303,7 @@ impl Setup {
         if matches!(self.question, Some(Question::Load(_))) {
             self.question = None;
         }
-        self.leave();
+        self.forget_numbers();
     }
 
     pub fn settings_connected(&mut self) {
@@ -386,6 +384,28 @@ impl Setup {
             .chars()
             .for_each(|letter| self.zone_search.insert(letter));
         self.focus = Some(Action::Write(Field::Zone));
+    }
+
+    /// The numbers of the models mean others now, so nothing may be chosen by
+    /// one. Everything else stays: the list can arrive while somebody writes
+    /// or is about to press Enter.
+    fn forget_numbers(&mut self) {
+        let keeps = |action: &Action| {
+            !matches!(
+                action,
+                Action::Show(_)
+                    | Action::Load(_)
+                    | Action::Next(_)
+                    | Action::Remove(_)
+                    | Action::UseModel(_)
+                    | Action::RemoveModel(_)
+            )
+        };
+        self.focus = self.focus.filter(keeps);
+        self.hover = self.hover.filter(keeps);
+        self.pressed = self.pressed.filter(keeps);
+        self.hits.clear();
+        self.stops.clear();
     }
 
     /// Nothing is chosen any more.

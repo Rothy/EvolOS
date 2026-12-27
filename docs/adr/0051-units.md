@@ -1,0 +1,129 @@
+# ADR 0051: Several EvolOS manage the same devices as a unit
+
+- **Status:** Proposed. The points marked with a date were decided by the maintainer.
+- **Date:** 2026-12-27
+
+## Context
+
+Today, each EvolOS has a [list of devices](0027-device-management.md) of its own. If its PC or its stick breaks, the devices know nobody else any more, and each of them needs the cable again. [Automations](0052-automation.md) make this worse: they depend on something that must not simply be gone.
+
+The maintainer decided on 2026-12-27:
+
+- There can be several managements in one network, and not everybody needs one.
+- A person founds a **unit** on purpose, also with the devices that are paired already, and gives it a name. The EvolOS where this happens becomes its **active manager**.
+- Units can be found in the network. Another EvolOS can join and becomes a **passive manager**.
+- The active one always sends the passive ones all that they need to take its place.
+- A passive one can become the active one. Normally the old one steps back first. If it is broken, it also works without it.
+
+Open was how the devices learn about a change. Should they simply trust the active and one passive manager and report to both?
+
+## Decision
+
+### Without a unit, everything stays simple
+
+Whoever has one PC and three devices pairs them and uses them. EvolOS does not ask for a unit. `Start a unit` in the chat, or a button in the list of devices, founds one and takes along the devices that are there. An EvolOS belongs to one unit at most, for now, and so does a device.
+
+### Every manager has its own key
+
+The managers do not share a key. A shared one would be easy, because the devices would not notice a change. But then two could give orders at the same time, and a lost stick could never be excluded again without pairing every device once more.
+
+So a unit is a **list of managers**: the public key and name of each. The active one keeps it and gives it to the managers and the devices.
+
+### Each change of the active manager has a number
+
+This is the answer to the open question. Devices trust the managers in the list, but they **obey only one**: the one with the highest number that they have seen.
+
+1. The unit starts with number 1. Every change makes it higher.
+2. A manager that becomes active visits each device and says its number.
+3. The device compares. A higher number from somebody in its list: it obeys this manager from now on and keeps the number, also without power. A lower one: it refuses and tells the higher number.
+4. A manager that hears a higher number than its own becomes passive at once.
+
+So a device needs nothing from the old manager, and one that was off during the change learns it with the next visit. If two passive managers take over at the same moment with the same number, the one with the higher key wins everywhere, because each device decides in the same way.
+
+This is an old and proven idea: distributed databases call it a term with fencing, for example [Raft](https://raft.github.io/raft.pdf).
+
+**Devices do not report to two managers.** They tell their state to whoever visits them, and keep their [last changes](0046-desired-and-reported.md) until then. The passive managers hear everything from the active one. After a change, the new one visits all devices, and this is more reliable than an old copy.
+
+**A device does not need a manager to work.** Its rules, and [what devices do together](https://github.com/Rothy/EvolOS/issues/39), go on during a change.
+
+### Two ways to change
+
+| | Planned | Emergency |
+|---|---|---|
+| When | An update, a move, another PC | The active one is broken or gone |
+| Who starts it | A person, on either of both | A person, on a passive one |
+| 1 | The active one finishes its orders and takes no new ones | EvolOS says since when the active one is missing, and how old its own copy is |
+| 2 | It sends the last state. The passive one confirms that it has all of it | The person agrees |
+| 3 | It becomes passive | |
+| 4 | The other one becomes active with the next number and visits all devices | The passive one becomes active with the next number and visits all devices |
+| Can be lost | Nothing | What the old one did after its last contact |
+
+If the planned way stops in the middle, the old one takes over again with the next number. If the broken one comes back, it hears the higher number and becomes passive. It shows what only it knew, and a person decides about that.
+
+**With two managers, a person decides about an emergency, never a program.** If the connection between both is cut, each sees the other one as missing, and no trick can tell who is right. From three managers on, more than half of them can decide by themselves. That can follow later.
+
+**In a network that is cut in two,** each device still obeys only one manager. But different devices can obey different ones, until the parts are together again. EvolOS says this before an emergency change.
+
+### What the passive managers get
+
+| Sent | Not sent |
+|---|---|
+| Devices with names, tags, functions and rights, folders, the list of managers, centers, automations | The private key of the manager |
+| | Keys from `keys.kdbx`: [EvolOS never writes them](0025-models-in-the-cloud-and-keys.md). How they get to another manager is [issue 5](https://github.com/Rothy/EvolOS/issues/5) |
+
+The state has a version made of the number of the active manager and a counter. A manager takes only a newer one, as a whole, and saves it. There is no merging, so there are no conflicts.
+
+**A passive manager shows whether it is ready:** how old its copy is, how many devices know it already, and what is missing, such as a key. "Ready: 41 of 43 devices know this PC." Nobody should find that out in an emergency.
+
+It shows all devices, but changes nothing. Later, it can pass orders on to the active one.
+
+### Finding and joining
+
+**A unit is found with mDNS and DNS-SD** ([RFC 6762](https://www.rfc-editor.org/rfc/rfc6762), [RFC 6763](https://www.rfc-editor.org/rfc/rfc6763)), over IPv6 and IPv4. It is the standard for this. The active manager tells the name of the unit and its number, and nothing about devices. Whoever does not want this turns it off and enters an address.
+
+**Being found gives no access.** To join:
+
+1. The person selects the unit on the new EvolOS. Both connect with [Noise](0030-pairing.md), and each learns the key of the other one.
+2. Both screens show the same six digits. They depend on this connection, and each side has fixed its part before it sees the other one, as with [Numeric Comparison in Bluetooth](https://www.bluetooth.com/blog/bluetooth-pairing-part-4/). So somebody in between has one try in a million.
+3. The person compares them and agrees on **both** sides. A model can neither start nor confirm this.
+4. The active one adds the new one to the list, tells the devices, and sends the state.
+
+This is also how two computers with EvolOS get to know each other in general, see [issue 9](https://github.com/Rothy/EvolOS/issues/9).
+
+**Leaving:** the active manager removes a passive one from the list and tells every device. EvolOS shows which devices have not heard it yet, because those would still trust the removed one.
+
+## Steps
+
+| | What | Who has to change |
+|---|---|---|
+| 1 | Found a unit, give it a name, see it and end it. The list on the stick keeps the unit with its number | EvolOS |
+| 2 | The network accepts a connection, finds units and announces the own one | EvolOS |
+| 3 | Join with six digits, receive the state, show whether the passive one is ready | EvolOS |
+| 4 | A device keeps the list of managers and the number, and obeys the highest | [EvolOS Embedded](0029-evolos-embedded.md) and `sdk/device` |
+| 5 | Change the active manager, planned and in an emergency | EvolOS |
+| 6 | Three or more managers decide by themselves | EvolOS |
+
+**Step 1 is built.** A unit has a name and one manager, and nothing about it leaves the PC yet. An older EvolOS refuses a list with a unit and leaves it as it is, because it would lose the unit when saving.
+
+## Alternatives
+
+- **Devices trust and report to two managers.** It works until both give different orders. The number prevents that, and trusting them alone does not.
+- **All managers share the key of the unit.** See above.
+- **All managers are active.** Then two people can change the same thing at the same time, and everything has to be merged. That is a lot of work for a home, and hard to explain.
+- **A shared address that moves to the active one,** as with VRRP. Devices would find it easily, but an address proves nothing, and EvolOS calls the devices, not the other way round.
+- **A server in the cloud decides.** Then the home depends on the internet.
+- **A certificate for each manager, signed by the unit.** A device that was off for a long time could then accept a manager that it never heard of. But somebody would have to keep the signing key, and its loss would be the same problem again. It can be added later.
+
+## Consequences
+
+- A device knows at most four owners today. So a unit has at most four managers, until there is more room in the devices.
+- A device that was off when a manager joined does not know it. If the old active one breaks before it could tell the device, this device needs the cable. The display of what is ready shows it.
+- EvolOS accepts connections for the first time. The cell `network` allows it only on one port, only at home, and only for a cell that asks for it. Without a unit, no port is open.
+- A stick that is lost can take over the unit until it is removed from the list. That is no worse than today, where the stick holds the only key.
+- EvolOS has to run for months to be a good manager. It cannot yet.
+
+## Open
+
+- Whether a device can belong to two units, for example a heater of the house and of a flat
+- How a unit in the cloud or over several places works, see [the roadmap](https://github.com/Rothy/EvolOS/issues/57)
+- How fast the new manager reaches hundreds of devices. This has to be measured.

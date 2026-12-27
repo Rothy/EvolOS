@@ -1267,6 +1267,15 @@ def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.look()
     person.guest.key("esc")
     person.look()
+    person.ask("start a unit")
+    person.look()
+    log = len(guest.output)
+    person.type("home")
+    person.press("ret")
+    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT, log)
+    person.look()
+    person.guest.key("esc")
+    person.look()
     person.shut_down()
 
 

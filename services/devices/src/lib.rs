@@ -21,6 +21,9 @@ mod saved;
 mod stick;
 #[cfg(test)]
 mod tests;
+mod unit;
+#[cfg(test)]
+mod unit_tests;
 
 pub use center::{Center, Effect};
 pub use devices::{Devices, Input, NotAdded, Output};

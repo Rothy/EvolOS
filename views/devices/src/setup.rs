@@ -19,7 +19,9 @@ use evolos_elements::{
     scene::{Button, Look, Scene as AnyScene},
     select::Choice,
 };
-use evolos_protocol::{DeviceKind, DeviceSetup, DevicesRequest, Harm, MAX_SAID, Said};
+use evolos_protocol::{
+    DeviceKind, DeviceSetup, DevicesRequest, Harm, MAX_SAID, MAX_UNIT_NAME, Said,
+};
 
 use crate::{
     Action, Devices, Field,
@@ -58,6 +60,7 @@ pub(crate) struct Draft {
     pub password: Editor,
     pub pin: Editor,
     pub clock: Editor,
+    pub unit: Editor,
     sort: Sort,
     active_low: bool,
     safe: bool,
@@ -79,6 +82,7 @@ impl Default for Draft {
             password: Editor::secret(63),
             pin: Editor::line(3),
             clock: Editor::line(3),
+            unit: Editor::line(MAX_UNIT_NAME),
             sort: Sort::Output,
             active_low: false,
             safe: false,
@@ -237,6 +241,7 @@ impl Devices {
         let result = match self.question {
             Some(Question::Name) => self.save_name(),
             Some(Question::Network) => self.save_network(),
+            Some(Question::Unit) => self.save_unit(),
             Some(Question::Function(place)) => self.save_function(place),
             Some(Question::Pair(port)) => self.save_pair(port),
             _ => return,
@@ -441,7 +446,7 @@ impl Devices {
     }
 }
 
-fn field(
+pub(crate) fn field(
     scene: &mut Scene,
     at: At,
     (label, placeholder): (&str, &str),

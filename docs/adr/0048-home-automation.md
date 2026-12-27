@@ -1,6 +1,6 @@
 # ADR 0048: EvolOS is the center of the home and connects the others
 
-- **Status:** Accepted
+- **Status:** Accepted. [ADR 0052](0052-automation.md) replaces how rules and dashboards are made, and comes first
 - **Date:** 2026-12-27
 
 ## Context

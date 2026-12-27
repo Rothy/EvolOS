@@ -3,7 +3,7 @@
 
 use std::{
     net::SocketAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
@@ -19,7 +19,7 @@ use evolos_elements::{
 use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, SCREEN};
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest,
-    FunctionInfo, Harm, Offers, PartInfo, Plugged, PluggedState, Said, read_tags,
+    FunctionInfo, Harm, Offers, PartInfo, Plugged, PluggedState, Said, UnitInfo, read_tags,
 };
 
 const NOW: Duration = Duration::from_secs(4000);
@@ -315,11 +315,26 @@ fn equip(view: &mut Devices) {
     }
 }
 
+fn save_unit(folder: &Path) {
+    let usual = (1366, 768);
+    let mut view = Devices::default();
+    view.act(Action::AskUnit);
+    save(&mut view, folder, "28-start-unit", usual);
+    let mut view = home();
+    save(&mut view, folder, "29-without-unit", usual);
+    let name = "Zuhause bei Jörg".into();
+    view.event(DevicesEvent::Unit(Some(UnitInfo { name })));
+    save(&mut view, folder, "30-with-unit", usual);
+    view.act(Action::AskUnit);
+    save(&mut view, folder, "31-unit", usual);
+}
+
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
     std::fs::create_dir_all(&folder).expect("the folder");
     let usual = (1366, 768);
     save(&mut Devices::default(), &folder, "0-nothing", usual);
+    save_unit(&folder);
     let mut first = Devices::default();
     plug(&mut first);
     save(&mut first, &folder, "19-only-usb", usual);

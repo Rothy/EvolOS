@@ -12,6 +12,7 @@ use evolos_protocol::{Harm, Said};
 use crate::{
     device::{Device, Outcome, Wish, is_name},
     saved::{SavedList, Unreadable},
+    unit::Unit,
 };
 
 /// The connection proves the key before anything arrives here.
@@ -71,6 +72,8 @@ pub struct Devices {
     folders: Vec<String>,
     /// With it, this EvolOS proves to devices who it is. Nobody else may see it.
     private_key: Option<[u8; 32]>,
+    /// `None` until a person starts one.
+    unit: Option<Unit>,
     /// Its page is open.
     watched: Option<PublicKey>,
 }
@@ -80,8 +83,9 @@ impl Devices {
     /// the stick has something that this EvolOS does not understand, and then
     /// nothing may be saved over it.
     pub fn load(&mut self, data: &[u8]) -> Result<(), Unreadable> {
-        let saved = SavedList::read(data)?;
+        let (saved, unit) = SavedList::read(data)?;
         let mut new = Devices {
+            unit,
             private_key: saved.private_key,
             ..Devices::default()
         };
@@ -131,7 +135,7 @@ impl Devices {
             folders: self.folders.clone(),
             devices: self.all.iter().map(Device::to_saved).collect(),
         };
-        list.write()
+        list.write(self.unit.as_ref())
     }
 
     /// As if the device had reported these functions and a person had
@@ -148,6 +152,18 @@ impl Devices {
         let functions = functions.iter().cloned();
         saved.functions = functions.map(|one| (one, said.clone())).collect();
         *device = Device::from_saved(saved);
+    }
+
+    /// Takes along the devices that are in the list. A unit that is there stays.
+    pub fn start_unit(&mut self, name: &str, id: Option<[u8; 16]>) -> DevicesEvent {
+        if self.unit.is_none() {
+            self.unit = id.and_then(|id| Unit::start(name, id));
+        }
+        self.show_unit()
+    }
+
+    fn show_unit(&self) -> DevicesEvent {
+        DevicesEvent::Unit(self.unit.as_ref().map(Unit::info))
     }
 
     fn sort_by(&mut self, folders: Vec<String>) -> bool {
@@ -227,7 +243,7 @@ impl Devices {
                 self.watch(None, now);
                 let folders = DevicesEvent::Folders(self.folders.clone());
                 let devices = self.all.iter().flat_map(Device::show);
-                let events = core::iter::once(folders).chain(devices);
+                let events = [folders, self.show_unit()].into_iter().chain(devices);
                 events.map(Output::Chat).collect()
             }
             Input::Chat(request) => self.request(request, now),
@@ -258,7 +274,19 @@ impl Devices {
             // Belongs to what is plugged in, see `Ports`.
             DevicesRequest::Look { .. }
             | DevicesRequest::Pair { .. }
-            | DevicesRequest::StopPairing => Vec::new(),
+            | DevicesRequest::StopPairing
+            // Needs random numbers, see `Center`.
+            | DevicesRequest::StartUnit(_) => Vec::new(),
+            DevicesRequest::RenameUnit(name) => {
+                if let Some(unit) = &mut self.unit {
+                    unit.rename(&name);
+                }
+                Vec::from([Output::Chat(self.show_unit())])
+            }
+            DevicesRequest::EndUnit => {
+                self.unit = None;
+                Vec::from([Output::Chat(self.show_unit())])
+            }
             DevicesRequest::Read {
                 id,
                 device,

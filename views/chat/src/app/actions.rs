@@ -195,6 +195,9 @@ impl App {
                 self.editor.clear();
                 self.ask_view(text.trim().to_string(), None, false);
             }
+        } else if self.asks_for_unit(&text) {
+            self.editor.clear();
+            self.show_unit();
         } else if self.asks_for_devices(&text) {
             self.editor.clear();
             self.show_devices("");

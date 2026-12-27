@@ -1,11 +1,10 @@
 //! Connections that this PC opens, and ends without leaving traces.
 
 use alloc::{vec, vec::Vec};
-use core::net::SocketAddrV4;
+use core::net::SocketAddr;
 use smoltcp::{
     iface::{Interface, SocketHandle, SocketSet},
     socket::{tcp, udp},
-    wire::IpAddress,
 };
 
 pub const FIRST_PORT: u16 = 49152;
@@ -29,13 +28,12 @@ impl Sockets {
     pub fn connect(
         &mut self,
         interface: &mut Interface,
-        to: SocketAddrV4,
+        to: SocketAddr,
         (receive, send): (usize, usize),
     ) -> Option<SocketHandle> {
         let own = self.next_port();
         let buffer = |size| tcp::SocketBuffer::new(vec![0; size]);
         let mut socket = tcp::Socket::new(buffer(receive), buffer(send));
-        let to = (IpAddress::Ipv4(*to.ip()), to.port());
         socket.connect(interface.context(), to, own).ok()?;
         Some(self.set.add(socket))
     }

@@ -20,9 +20,9 @@ pub use internet::is_known;
 
 use alloc::{string::String, vec, vec::Vec};
 use check::Check;
-use connections::{Connections, place_of_device};
+use connections::{Connections, is_place_of_device};
 use core::{
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4},
     time::Duration,
 };
 use evolos_protocol::{
@@ -35,7 +35,7 @@ use smoltcp::{
     iface::{Config, Interface, SocketHandle},
     socket::{dhcpv4, dns},
     time::Instant,
-    wire::{EthernetAddress, IpCidr, Ipv4Cidr},
+    wire::{EthernetAddress, IpCidr, Ipv4Cidr, Ipv6Cidr},
 };
 use sockets::Sockets;
 use times::Times;
@@ -112,6 +112,13 @@ impl Lease {
             names: names.filter(|_| usable(None, names)),
         })
     }
+}
+
+/// The address of IPv6 that is valid only inside the own network. It is made
+/// from the number of the card, see RFC 4291, 2.5.1 and 2.5.6. It needs no router.
+fn link_local([a, b, c, d, e, f]: [u8; 6]) -> Ipv6Addr {
+    let host = [a ^ 2, b, c, 0xFF, 0xFE, d, e, f];
+    Ipv6Addr::from_bits(0xFE80 << 112 | u128::from(u64::from_be_bytes(host)))
 }
 
 pub(crate) fn instant(now: Duration) -> Instant {
@@ -206,6 +213,7 @@ impl Network {
     pub fn set_cable(&mut self, cable: bool, now: Duration) {
         if cable != self.cable {
             self.cable = cable;
+            self.disconnect(Side::Devices);
             self.restart(now);
         }
     }
@@ -245,16 +253,20 @@ impl Network {
     }
 
     fn apply(&mut self, lease: Option<Lease>, now: Duration) {
-        for side in Side::ALL {
-            self.disconnect(side);
-        }
+        self.disconnect(Side::Home);
+        self.disconnect(Side::Internet);
+        self.devices.close_ipv4(&mut self.sockets);
         self.forget_time();
         self.lease = lease;
+        let own = Ipv6Cidr::new(link_local(self.hardware_address), 64);
         self.interface.update_ip_addrs(|addresses| {
             addresses.clear();
+            addresses
+                .push(IpCidr::Ipv6(own))
+                .expect("two addresses fit");
             if let Some(Lease { address, .. }) = lease {
                 let cidr = IpCidr::Ipv4(Ipv4Cidr::new(address.ip, address.prefix));
-                addresses.push(cidr).expect("one address fits");
+                addresses.push(cidr).expect("two addresses fit");
             }
         });
         let routes = self.interface.routes_mut();
@@ -297,17 +309,18 @@ impl Network {
             return self.home.refuse(id);
         }
         self.home
-            .open(id, to, &mut self.interface, &mut self.sockets, now);
+            .open(id, to.into(), &mut self.interface, &mut self.sockets, now);
     }
 
-    /// Opens a connection to a device with EvolOS.
+    /// Opens a connection to a device with EvolOS. With IPv6, it needs nobody
+    /// who assigns addresses.
     pub fn open_device(&mut self, id: u32, to: SocketAddr, now: Duration) {
-        if self.lease.is_none() {
+        if !self.cable || to.is_ipv4() && self.lease.is_none() {
             return self.devices.tell(ConnectionEvent::Offline { id });
         }
-        let Some(to) = place_of_device(to) else {
+        if !is_place_of_device(to) {
             return self.devices.refuse(id);
-        };
+        }
         self.devices
             .open(id, to, &mut self.interface, &mut self.sockets, now);
     }
@@ -418,15 +431,22 @@ impl Network {
         if self.addressing == Addressing::Automatic {
             self.read_lease(now);
         }
-        let Some(lease) = self.lease else {
-            return;
-        };
+        self.devices.poll(&mut self.sockets, now);
+        if let Some(lease) = self.lease {
+            self.use_lease(&lease, now);
+        }
+        // Sends what was just asked for.
+        self.exchange(now);
+    }
+
+    /// Everything that needs an address of IPv4.
+    fn use_lease(&mut self, lease: &Lease, now: Duration) {
         if self.next_check.is_some_and(|time| time <= now) {
             self.next_check = None;
             self.check.start(now);
         }
         let result = self.check.poll(
-            &lease,
+            lease,
             &mut self.interface,
             &mut self.sockets.set,
             &mut self.frames,
@@ -454,12 +474,9 @@ impl Network {
             }
         }
         self.home.poll(&mut self.sockets, now);
-        self.devices.poll(&mut self.sockets, now);
         self.internet
             .poll(&mut self.interface, &mut self.sockets, now);
         self.times.poll(&mut self.sockets, now);
-        // Sends what was just asked for.
-        self.exchange(now);
     }
 
     fn exchange(&mut self, now: Duration) {
@@ -761,6 +778,89 @@ mod tests {
         assert_eq!(home.state().address, None);
     }
 
+    fn device_events(home: &mut Home, seconds: u64) -> Vec<ConnectionEvent> {
+        let mut events = Vec::new();
+        for _ in 0..seconds * 20 {
+            home.pass(STEP);
+            events.extend(home.network.take_events(Side::Devices, 4));
+        }
+        events
+    }
+
+    const DEVICE: SocketAddr =
+        SocketAddr::new(core::net::IpAddr::V6(Router::DEVICE), evolos_device::PORT);
+
+    #[test]
+    fn the_own_address_comes_from_the_card() {
+        assert_eq!(
+            link_local(OWN),
+            "fe80::5054:ff:fe12:3456".parse::<Ipv6Addr>().unwrap()
+        );
+    }
+
+    #[test]
+    fn a_device_needs_no_router_that_assigns_addresses() {
+        let mut home = Home::new(Router {
+            assigns: false,
+            ..Router::default()
+        });
+        home.network.open_device(1, DEVICE, home.now);
+        let opened = [ConnectionEvent::Opened { id: 1 }];
+        assert_eq!(device_events(&mut home, 1), opened);
+        assert_eq!(home.state().address, None);
+
+        // It is not lost when an address comes and changes.
+        home.router.assigns = true;
+        assert_eq!(home.seconds(20), NetworkStage::Online);
+        let settings = fixed([192, 168, 1, 77], None, None);
+        home.network.set(settings, home.now);
+        assert_eq!(device_events(&mut home, 5), []);
+
+        home.network.set_cable(false, home.now);
+        let closed = [ConnectionEvent::Closed { id: 1 }];
+        assert_eq!(device_events(&mut home, 1), closed);
+        home.network.open_device(2, DEVICE, home.now);
+        let offline = [ConnectionEvent::Offline { id: 2 }];
+        assert_eq!(device_events(&mut home, 1), offline);
+    }
+
+    #[test]
+    fn a_connection_with_ipv4_ends_with_its_address() {
+        let mut home = Home::new(Router::default());
+        home.seconds(10);
+        let device = SocketAddr::new(Router::ADDRESS.into(), evolos_device::PORT);
+        home.network.open_device(1, device, home.now);
+        let opened = [ConnectionEvent::Opened { id: 1 }];
+        assert_eq!(device_events(&mut home, 1), opened);
+        let settings = fixed([192, 168, 1, 77], None, None);
+        home.network.set(settings, home.now);
+        let closed = [ConnectionEvent::Closed { id: 1 }];
+        assert_eq!(device_events(&mut home, 1), closed);
+    }
+
+    #[test]
+    fn others_find_this_pc_with_ipv6() {
+        // The question goes to a group of addresses, as from every device that
+        // has not talked to this PC yet.
+        let mut home = Home::new(Router::default());
+        home.seconds(1);
+        let own = SocketAddr::new(link_local(OWN).into(), 1);
+        let Router {
+            sockets,
+            interface,
+            device,
+            ..
+        } = &mut home.router;
+        let socket = sockets.get_mut::<tcp::Socket>(*device);
+        socket.abort();
+        socket.connect(interface.context(), own, 50000).unwrap();
+        home.seconds(1);
+        // Refused, so the question got an answer.
+        let device = home.router.device;
+        let socket = home.router.sockets.get_mut::<tcp::Socket>(device);
+        assert_ne!(socket.state(), tcp::State::SynSent);
+    }
+
     /// Waits for messages about connections, as a cell does.
     fn events(home: &mut Home, seconds: u64) -> Vec<ConnectionEvent> {
         let mut events = Vec::new();
@@ -891,13 +991,16 @@ mod tests {
     fn devices_have_connections_of_their_own() {
         let (mut home, _) = connected();
         let before = home.router.connections;
-        for (id, place) in [(1, "192.168.1.30:11434"), (2, "[fe80::1]:48630")] {
+        home.router.has_device = false;
+        for (id, place) in [
+            (1, "192.168.1.30:11434"),
+            (2, "[2001:db8::7]:48630"),
+            // The router is no device and refuses.
+            (3, "192.168.1.1:48630"),
+        ] {
             let place = place.parse().unwrap();
             home.network.open_device(id, place, home.now);
         }
-        // The router is no device and refuses.
-        home.network
-            .open_device(3, "192.168.1.1:48630".parse().unwrap(), home.now);
         home.seconds(1);
         let closed = [1, 2, 3].map(|id| ConnectionEvent::Closed { id });
         assert_eq!(home.network.take_events(Side::Devices, 9), closed);
@@ -1032,7 +1135,9 @@ mod tests {
         let socket = home.router.sockets.get_mut::<udp::Socket>(socket);
         let mut questions = Vec::new();
         while let Ok((packet, from)) = socket.recv() {
-            let IpAddress::Ipv4(server) = from.local_address.unwrap();
+            let IpAddress::Ipv4(server) = from.local_address.unwrap() else {
+                panic!("nobody asks with IPv6");
+            };
             questions.push((server, from.endpoint, packet.to_vec()));
         }
         questions

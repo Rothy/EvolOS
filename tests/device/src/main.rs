@@ -6,7 +6,7 @@
 //! own KEY RIGHTS           what `cable owners add` does
 //! data CONNECTION BYTES    bytes from the network
 //! cable BYTES              bytes from USB
-//! wifi ADDRESS             gives the device this address in any Wi-Fi it joins
+//! wifi ADDRESS...          gives the device these in any Wi-Fi it joins
 //! pin NUMBER               what the board does with a pin
 //! ```
 
@@ -39,18 +39,15 @@ fn main() {
     let mut device = FakeDevice::new(&[light, bus]);
     device.board.plug(LIGHT_SENSOR);
     device.board.plug(SCREEN);
-    let mut address: Option<IpAddr> = None;
+    let mut addresses: Vec<IpAddr> = Vec::new();
     let mut joined = device.node.network().0;
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
     for line in stdin().lock().lines().map_while(Result::ok) {
         device.node.work();
         device.node.run();
         let (turn, access) = device.node.network();
-        if turn != joined
-            && access.is_some()
-            && let Some(address) = address
-        {
-            let addresses = [address].into_iter().collect();
+        if turn != joined && access.is_some() && !addresses.is_empty() {
+            let addresses = addresses.iter().copied().collect();
             device.node.network_connected(&addresses, -50);
             joined = turn;
         }
@@ -79,8 +76,9 @@ fn main() {
                 let answer = device.arrived_by_cable(&read_hex(bytes));
                 answer.iter().map(|byte| format!("{byte:02x}")).collect()
             }
-            ["wifi", place] => {
-                address = Some(place.parse().expect("an address"));
+            ["wifi", ref places @ ..] => {
+                let places = places.iter().map(|place| place.parse());
+                addresses = places.collect::<Result<_, _>>().expect("addresses");
                 "done".into()
             }
             ["pin", number] => match device.board.pin(number.parse().expect("a pin")) {

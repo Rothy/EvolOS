@@ -40,17 +40,19 @@ impl Allowed {
     }
 }
 
-/// Whether a device with EvolOS can be there. An address of IPv6 cannot be
-/// reached yet.
-pub fn place_of_device(to: SocketAddr) -> Option<SocketAddrV4> {
-    match to {
-        SocketAddr::V4(to) if to.ip().is_private() && to.port() == DEVICE_PORT => Some(to),
-        _ => None,
-    }
+/// Whether a device with EvolOS can be there. With IPv6, only addresses that
+/// are valid inside the own network count.
+pub fn is_place_of_device(to: SocketAddr) -> bool {
+    let is_home = match to {
+        SocketAddr::V4(to) => to.ip().is_private(),
+        SocketAddr::V6(to) => to.ip().is_unicast_link_local(),
+    };
+    is_home && to.port() == DEVICE_PORT
 }
 
 struct Connection {
     id: u32,
+    to: SocketAddr,
     socket: SocketHandle,
     since: Duration,
     is_open: bool,
@@ -79,7 +81,7 @@ impl Connections {
     pub fn open(
         &mut self,
         id: u32,
-        to: SocketAddrV4,
+        to: SocketAddr,
         interface: &mut Interface,
         sockets: &mut Sockets,
         now: Duration,
@@ -97,6 +99,7 @@ impl Connections {
         settings.set_nagle_enabled(false);
         self.all.push(Connection {
             id,
+            to,
             socket,
             since: now,
             is_open: false,
@@ -134,7 +137,16 @@ impl Connections {
     }
 
     pub fn close_all(&mut self, sockets: &mut Sockets) {
-        for Connection { id, socket, .. } in self.all.drain(..) {
+        self.close_some(sockets, |_| true);
+    }
+
+    /// The own address of IPv4 changed. What uses IPv6 goes on.
+    pub fn close_ipv4(&mut self, sockets: &mut Sockets) {
+        self.close_some(sockets, SocketAddr::is_ipv4);
+    }
+
+    fn close_some(&mut self, sockets: &mut Sockets, ends: impl Fn(&SocketAddr) -> bool) {
+        for Connection { id, socket, .. } in self.all.extract_if(.., |one| ends(&one.to)) {
             sockets.end(socket);
             self.events.push_back(ConnectionEvent::Closed { id });
         }
@@ -225,11 +237,15 @@ mod tests {
             ("192.168.1.40:443", false),
             ("203.0.113.7:48630", false),
             ("127.0.0.1:48630", false),
-            ("[fe80::1]:48630", false),
+            ("[fe80::1]:48630", true),
+            ("[fe80::1]:443", false),
+            ("[2001:db8::7]:48630", false),
+            ("[ff02::1]:48630", false),
+            ("[::1]:48630", false),
             ("[::ffff:192.168.1.40]:48630", false),
         ] {
-            let place = place_of_device(place.parse().unwrap());
-            assert_eq!(place.is_some(), is_fine, "{place:?}");
+            let place = place.parse().unwrap();
+            assert_eq!(is_place_of_device(place), is_fine, "{place}");
         }
     }
 

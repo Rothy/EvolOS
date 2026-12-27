@@ -141,7 +141,8 @@ fn a_device_gets_its_wifi_its_owner_and_its_name() {
     let (result, steps) = pair(&mut cable, wanted(access("a long password")), ME);
     let paired = result.unwrap();
     assert_eq!(paired.key, cable.device.key());
-    assert_eq!(paired.addresses, ["192.168.1.40:48630".parse().unwrap()]);
+    let places = ["[fe80::1]:48630", "192.168.1.40:48630"].map(|place| place.parse().unwrap());
+    assert_eq!(paired.addresses, places);
     assert_eq!(
         steps,
         [

@@ -8,7 +8,7 @@ Rules:
 
 The program has two functions:
 - start() prepares the device. It returns false if this is not the right device. It has 10 seconds.
-- round() looks at the device once and returns soon. It is called about every 5 milliseconds and has 1 second.
+- round() looks at the device once and returns soon. It is called about every 5 milliseconds and has 1 second. A longer wait ends the program, so let everything in it wait at most 500 milliseconds together.
 
 It can use only this:
 - usb.endpoints() returns a list of { address, kind, size, interface }. The kind is "bulk" or "interrupt".

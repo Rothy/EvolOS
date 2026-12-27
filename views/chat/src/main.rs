@@ -519,7 +519,7 @@ impl Chat {
                 Effect::Try { place, program } => match copy(&program) {
                     Ok(memory) => self
                         .manager
-                        .give(&ToManager::TryDriver { place }, memory, Rights::READ)
+                        .give(&ToManager::TryDriver { place }, memory, PASSED_ON)
                         .expect("the manager is gone"),
                     Err(error) => log!("no memory for the driver: {error:?}"),
                 },
@@ -544,6 +544,9 @@ impl Chat {
         window.items = items;
     }
 }
+
+/// The manager gives the program to the cell of the driver.
+const PASSED_ON: Rights = Rights::READ.union(Rights::TRANSFER);
 
 /// The text in memory that can be given to a cell.
 fn copy(text: &str) -> Result<Handle, Error> {

@@ -20,6 +20,7 @@ from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system, find_cargo, host_target  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
 from fake_disks import SECRET, FakeDisks  # noqa: E402
+import fake_driver  # noqa: E402
 from fake_models import ADDRESS as SERVER  # noqa: E402
 from fake_device import ADDRESS as DEVICE  # noqa: E402
 from fake_device import LIGHT, FakeDevice  # noqa: E402
@@ -649,6 +650,71 @@ def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert not network.github.names
 
 
+def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """A person approves each step, and the first program of the model is wrong."""
+    server = network.server
+    choose_strong_model(guest, person, server)
+    server.conversations.clear()
+    broken = fake_driver.in_block("This is the driver.", fake_driver.BROKEN)
+    better = fake_driver.in_block("The question was one byte too short.", fake_driver.PROGRAM)
+    answers = [fake_driver.FILES, fake_driver.DESCRIPTION, broken, better, better]
+    server.first = [in_pieces(answer) for answer in answers]
+    log = len(guest.output)
+
+    def choose(place: int, step: str) -> None:
+        """Presses the button at this place, and waits for the next step."""
+        nonlocal log
+        for _ in range(place):
+            person.press("tab")
+        person.press("ret")
+        log = guest.expect(f"[workshop] {step}\n", REPLY_TIMEOUT, log)
+        person.look()
+
+    before = person.look()
+    person.ask("show devices")
+    person.wait("the devices", lambda now: now != before)
+    person.look()
+    choose(1, "Source")  # Build a driver
+    assert not server.conversations, "nobody agreed yet"
+    choose(1, "Found")  # Look in FreeBSD
+    # The certificate of this GitHub is not real, so its file does not count.
+    choose(1, "Found")
+    choose(3, "Ready")  # Use my document
+    choose(1, "Description")
+    person.press("tab")
+    person.press("ret")  # One correction is enough.
+    choose(3, "Program")
+    assert "on loan" not in guest.output, "nobody agreed yet"
+    asked = [conversation[-1][1] for conversation in server.conversations]
+    assert len(asked) == 3
+    assert "08e6:4433" in asked[0] and fake_driver.DOCUMENT not in asked[0]
+    assert fake_driver.DOCUMENT in asked[1] and fake_driver.DOCUMENT in asked[2]
+
+    choose(1, "Program")  # Try it. The model corrects it at once.
+    correction = server.conversations[-1][-1][1]
+    assert len(server.conversations) == 4
+    assert fake_driver.BROKEN.strip() in correction
+    assert "The reader refuses the question." in correction
+    choose(1, "Trying")
+    choose(1, "Works")
+    assert "[workshop] Stuck" not in guest.output
+    guest.key("esc")
+    person.look()
+    assert "end trial" not in guest.output[log:], "it goes on without its page"
+    person.press("ret")  # Go on
+    person.look()
+    choose(2, "Stuck")  # It stopped working
+    assert len(server.conversations) == 4, "no correction is left"
+    choose(4, "Program")  # Allow one more.
+    assert "The slot is empty." in server.conversations[-1][-1][1]
+    guest.key("esc")
+    person.look()
+    guest.key("esc")
+    person.look()
+    assert len(server.conversations) == 5
+    person.shut_down()
+
+
 def in_pieces(text: str) -> list[str]:
     return [text[at : at + 400] for at in range(0, len(text), 400)]
 
@@ -1179,6 +1245,12 @@ SCENES = [
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=("-device", "usb-tablet")),
     ),
     (
+        "builds a driver with a stronger model that makes a mistake, one approved step at a time",
+        build_driver,
+        {"answer": LIST},
+        lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=fake_driver.DEVICE),
+    ),
+    (
         "opens the keys with a passphrase, and shows them to nobody but the real provider",
         model_in_the_cloud,
         {"answer": LIST},
@@ -1305,6 +1377,10 @@ def run() -> None:
                 (folder / "stick" / "EVOLOS" / "PS2.ELF").unlink()
             if scene is model_in_the_cloud:
                 shutil.copyfile(KEYS, keys)
+            document = folder / "stick" / "EVOLOS" / "SOURCE.TXT"
+            document.unlink(missing_ok=True)
+            if scene is build_driver:
+                document.write_text(fake_driver.DOCUMENT, encoding="utf-8", newline="\n")
             image = folder / "stick.img"
             write_image(folder / "stick", image)
             if isinstance(scene, tuple):

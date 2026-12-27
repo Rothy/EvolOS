@@ -1,7 +1,7 @@
 //! Reads what a USB device says about itself.
 
 use alloc::{string::String, vec::Vec};
-use evolos_protocol::MAX_CLASSES;
+use evolos_protocol::{MAX_CLASSES, MAX_ENDPOINTS, UsbEndpoint, UsbKind};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Endpoint {
@@ -89,6 +89,44 @@ pub struct Configuration {
     /// once.
     pub classes: Vec<u32>,
     pub interfaces: Vec<Interface>,
+    /// Of all interfaces, for a driver that is still to come.
+    pub endpoints: Vec<Open>,
+    /// Interfaces that take a new firmware.
+    pub firmware: Vec<u8>,
+}
+
+/// An endpoint for data, whatever it is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Open {
+    pub interface: u8,
+    pub kind: UsbKind,
+    pub to_the_pc: bool,
+    pub endpoint: Endpoint,
+}
+
+impl Open {
+    fn read(interface: u8, address: u8, attributes: u8, endpoint: Endpoint) -> Option<Open> {
+        let kind = match attributes & 3 {
+            2 => UsbKind::Bulk,
+            3 => UsbKind::Interrupt,
+            _ => return None,
+        };
+        Some(Open {
+            interface,
+            kind,
+            to_the_pc: address & 0x80 != 0,
+            endpoint,
+        })
+    }
+
+    pub fn about(&self) -> UsbEndpoint {
+        UsbEndpoint {
+            address: self.endpoint.number | if self.to_the_pc { 0x80 } else { 0 },
+            kind: self.kind,
+            size: self.endpoint.max_packet,
+            interface: self.interface,
+        }
+    }
 }
 
 /// An interface whose endpoints are still to come.
@@ -156,6 +194,7 @@ impl Configuration {
         // Class and subclass of an interface
         const COMMUNICATION: u8 = 2;
         const SERIAL: u8 = 2;
+        const FIRMWARE: [u8; 2] = [0xFE, 1];
         const HID: u8 = 0x21;
         /// Follows each endpoint of a USB 3 device.
         const COMPANION: u8 = 0x30;
@@ -163,6 +202,12 @@ impl Configuration {
         let mut value = None;
         let mut classes = Vec::new();
         let mut interfaces: Vec<Interface> = Vec::new();
+        let mut endpoints: Vec<Open> = Vec::new();
+        let mut firmware = Vec::new();
+        // The interface at work, only in its first setting.
+        let mut open = None;
+        // Whether the last endpoint is the last one in the list.
+        let mut is_listed = false;
         let mut current: Option<Draft> = None;
         // The interface before the one with the data.
         let mut control = None;
@@ -181,6 +226,15 @@ impl Configuration {
                     classes.push(class);
                 }
             }
+            if let (INTERFACE, &[_, _, number, setting, _, class, subclass, ..]) =
+                (kind, descriptor)
+            {
+                open = (setting == 0).then_some(number);
+                if [class, subclass] == FIRMWARE && !firmware.contains(&number) {
+                    firmware.push(number);
+                }
+            }
+            is_listed &= kind == COMPANION;
             match (kind, descriptor) {
                 (CONFIGURATION, [_, _, _, _, _, number, ..]) => value = Some(*number),
                 (INTERFACE, [_, _, number, 0, _, class @ .., _]) => {
@@ -213,16 +267,29 @@ impl Configuration {
                         burst: 0,
                         interval: *interval,
                     };
-                    if let Some(draft) = &mut current
-                        && endpoint.number != 0
-                        && endpoint.max_packet != 0
-                    {
+                    if endpoint.number == 0 || endpoint.max_packet == 0 {
+                        continue;
+                    }
+                    if let Some(draft) = &mut current {
                         draft.add(address & 0x80 != 0, attributes & 3, endpoint);
+                    }
+                    let found = open.and_then(|it| Open::read(it, *address, *attributes, endpoint));
+                    let is_new = |new: &Open| {
+                        let address = new.about().address;
+                        endpoints.len() < MAX_ENDPOINTS
+                            && endpoints.iter().all(|it| it.about().address != address)
+                    };
+                    if let Some(new) = found.filter(is_new) {
+                        endpoints.push(new);
+                        is_listed = true;
                     }
                 }
                 (COMPANION, [_, _, burst, ..]) => {
                     if let Some(draft) = &mut current {
                         draft.set_burst(*burst);
+                    }
+                    if let Some(open) = endpoints.last_mut().filter(|_| is_listed) {
+                        open.endpoint.burst = (*burst).min(15);
                     }
                 }
                 _ => {}
@@ -233,6 +300,8 @@ impl Configuration {
             value: value?,
             classes,
             interfaces,
+            endpoints,
+            firmware,
         })
     }
 }
@@ -313,6 +382,63 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn all_endpoints_are_listed() {
+        use UsbKind::{Bulk, Interrupt};
+        let list = |data: &[u8]| -> Vec<(u8, UsbKind, u16, u8, u8)> {
+            let all = Configuration::read(data).unwrap().endpoints;
+            let line = |it: &Open| {
+                let about = it.about();
+                let burst = it.endpoint.burst;
+                (
+                    about.address,
+                    about.kind,
+                    about.size,
+                    about.interface,
+                    burst,
+                )
+            };
+            all.iter().map(line).collect()
+        };
+        let receiver = [
+            (0x81, Interrupt, 8, 0, 0),
+            (0x02, Interrupt, 32, 1, 0),
+            (0x82, Interrupt, 20, 1, 0),
+            (0x83, Interrupt, 32, 2, 0),
+        ];
+        assert_eq!(list(RECEIVER), receiver);
+        // Not those of its other setting.
+        let stick = [(0x81, Bulk, 1024, 0, 15), (0x02, Bulk, 1024, 0, 3)];
+        assert_eq!(list(STICK), stick);
+
+        let mut many = vec![9, 2, 0, 0, 1, 1, 0, 0x80, 0];
+        many.extend([9, 4, 0, 0, 20, 0xFF, 0, 0, 0]);
+        many.extend([7, 5, 0x81, 1, 64, 0, 1, 7, 5, 0x81, 0, 64, 0, 1]);
+        assert!(list(&many).is_empty(), "sound and control");
+        for number in 1..=15 {
+            many.extend([7, 5, number, 2, 64, 0, 0]);
+            many.extend([7, 5, number, 2, 64, 0, 0]);
+            many.extend([6, 0x30, number, 0, 0, 0]);
+        }
+        let expected: Vec<_> = (1..=MAX_ENDPOINTS as u8)
+            .map(|number| (number, Bulk, 64, 0, 0))
+            .collect();
+        assert_eq!(list(&many), expected);
+    }
+
+    #[test]
+    fn interfaces_for_firmware_are_found() {
+        assert!(Configuration::read(STICK).unwrap().firmware.is_empty());
+        let device = [
+            9, 2, 45, 0, 2, 1, 0, 0x80, 0, //
+            9, 4, 0, 0, 0, 0xFF, 0, 0, 0, //
+            9, 4, 3, 0, 0, 0xFE, 1, 1, 0, //
+            9, 4, 3, 1, 0, 0xFE, 1, 2, 0, //
+            9, 4, 4, 0, 0, 0xFE, 2, 0, 0,
+        ];
+        assert_eq!(Configuration::read(&device).unwrap().firmware, [3]);
     }
 
     #[test]

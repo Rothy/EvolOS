@@ -1,0 +1,301 @@
+//! Lends one device to a driver on trial, which is a cell of its own.
+
+use alloc::vec::Vec;
+use evolos_cell::{DeviceMemory, Shared, log};
+use evolos_protocol::{MAX_ENDPOINTS, MAX_TRANSFER, ROUND, UsbEvent, UsbKind, UsbProblem};
+use evolos_usb::{
+    descriptor::{Class, Open},
+    loan::{Desk, Job, answer},
+};
+
+use super::{
+    BUFFER, Controller, DONE, ENDPOINT_STOPPED, Fault, Pipe, Port, REPORT_WHEN_DONE,
+    REPORT_WHEN_SHORT, SET_CONFIGURATION, SHORT, STALLED, TO_THE_PC, TRIES, Way, copy, kind,
+    request, serial::Order, store,
+};
+use crate::{
+    links::Links,
+    ring::{Block, PAGE, Ring},
+};
+
+/// One page with the rings and one for the data of each endpoint.
+pub const PAGES: usize = 1 + MAX_ENDPOINTS;
+const RING: usize = Ring::BYTES.next_multiple_of(64);
+const _: () = assert!(MAX_ENDPOINTS * RING <= PAGE && MAX_TRANSFER <= PAGE);
+
+pub struct Loan {
+    connection: u32,
+    desk: Desk,
+    pipes: Vec<Lent>,
+}
+
+struct Lent {
+    pipe: Pipe,
+    data: Shared,
+    /// Length of the transfer at work.
+    length: u32,
+    /// How the last transfer failed, until the endpoint works again.
+    fault: Option<u8>,
+}
+
+impl Loan {
+    pub fn pipes(&self) -> impl Iterator<Item = &Pipe> {
+        self.pipes.iter().map(|lent| &lent.pipe)
+    }
+
+    /// Hands on what a transfer brought.
+    pub fn report(&mut self, driver: &mut Links, endpoint: u32, code: u8, event: Block) {
+        let mut pipes = self.pipes.iter_mut();
+        let Some(lent) = pipes.find(|lent| lent.pipe.index() == endpoint) else {
+            return;
+        };
+        if ENDPOINT_STOPPED.contains(&code) {
+            return;
+        }
+        if code != DONE && code != SHORT {
+            lent.fault = Some(code);
+            return;
+        }
+        let address = lent.pipe.address;
+        let left = event.status & 0xFF_FFFF;
+        let bytes = if address & TO_THE_PC != 0 {
+            copy(&lent.data, lent.length.saturating_sub(left) as usize)
+        } else {
+            Vec::new()
+        };
+        self.desk.finish(address);
+        for event in answer(address, &bytes) {
+            driver.tell_driver(self.connection, &event);
+        }
+    }
+}
+
+impl Controller {
+    /// Gives the device at this place to the connection that waits for it.
+    /// Returns `false` if there is no such device without a use here.
+    pub fn lend_device(&mut self, driver: &mut Links, place: &[u8]) -> bool {
+        let mut ports = self.ignored.iter().copied();
+        let Some(port) = ports.find(|&port| self.path(port) == place) else {
+            return false;
+        };
+        for _ in 0..TRIES {
+            match self.try_to_lend(driver, port) {
+                Ok(()) => {
+                    log!("{port:?}: on loan to a driver on trial");
+                    return true;
+                }
+                Err(fault) => log!("{port:?}: not on loan: {fault:?}"),
+            }
+        }
+        false
+    }
+
+    fn try_to_lend(&mut self, driver: &mut Links, port: Port) -> Result<(), Fault> {
+        let slot = self.open_slot(driver, port)?;
+        let loan = Loan {
+            connection: driver.trial_connection(),
+            desk: Desk::new(Vec::new(), Vec::new()),
+            pipes: Vec::new(),
+        };
+        let device = self.devices.get_mut(&slot).ok_or(Fault::Nonsense)?;
+        device.loan = Some(loan);
+        let result = self.prepare_loan(driver, slot);
+        if result.is_err() {
+            self.remove(driver, slot);
+        }
+        result
+    }
+
+    fn prepare_loan(&mut self, driver: &mut Links, slot: u8) -> Result<(), Fault> {
+        let (identity, configuration) = self.identify(driver, slot)?;
+        let place = self.path(self.devices[&slot].place.port);
+        // The person agreed for the device that was there before.
+        let is_known = driver.attached(&place).is_some_and(|known| {
+            (known.vendor, known.product) == (identity.vendor, identity.product)
+        });
+        let mut interfaces = configuration.interfaces.iter();
+        // Everything behind a hub would belong to its driver.
+        if !is_known || interfaces.any(|it| it.class == Class::Hub) {
+            return Err(Fault::Nonsense);
+        }
+        self.lending.clear(PAGE);
+        let ways: Vec<Way> = (0..)
+            .zip(&configuration.endpoints)
+            .map(|(number, open)| Way {
+                address: open.about().address,
+                is_interrupt: open.kind == UsbKind::Interrupt,
+                endpoint: open.endpoint,
+                ring: self.lending.at(number * RING),
+            })
+            .collect();
+        self.configure(driver, slot, &ways)?;
+        let value = configuration.value.into();
+        self.control(driver, slot, request(0, SET_CONFIGURATION, value, 0, 0))?;
+        let endpoints: Vec<_> = configuration.endpoints.iter().map(Open::about).collect();
+        let pipes = (1..)
+            .zip(&ways)
+            .map(|(page, way)| Lent {
+                pipe: Pipe {
+                    address: way.address,
+                    ring: Ring::new(way.ring),
+                },
+                data: self.lending.page(page),
+                length: 0,
+                fault: None,
+            })
+            .collect();
+        let device = self.devices.get_mut(&slot).ok_or(Fault::Nonsense)?;
+        let loan = device.loan.as_mut().ok_or(Fault::Nonsense)?;
+        loan.pipes = pipes;
+        loan.desk = Desk::new(endpoints.clone(), configuration.firmware);
+        driver.tell_driver(loan.connection, &UsbEvent::Device { endpoints });
+        Ok(())
+    }
+
+    pub fn has_loan(&self) -> bool {
+        self.lent_slot().is_some()
+    }
+
+    fn lent_slot(&self) -> Option<u8> {
+        let mut devices = self.devices.iter();
+        devices.find_map(|(&slot, device)| device.loan.is_some().then_some(slot))
+    }
+
+    /// Takes the device back, whatever its driver is doing.
+    pub fn end_loan(&mut self, driver: &mut Links) {
+        if let Some(slot) = self.lent_slot() {
+            self.remove(driver, slot);
+        }
+    }
+
+    /// Does what the driver on trial asked for.
+    pub fn serve_loan(&mut self, driver: &mut Links) {
+        let Some(slot) = self.lent_slot() else {
+            return;
+        };
+        self.mend_loan(driver, slot);
+        for _ in 0..ROUND {
+            let Some(connection) = self.loan(slot).map(|loan| loan.connection) else {
+                return;
+            };
+            if !driver.is_on_trial(connection) {
+                log!("the driver on trial is gone");
+                return self.end_loan(driver);
+            }
+            let Some(request) = driver.next_for_device() else {
+                return;
+            };
+            let endpoint = request.endpoint();
+            let accepted = self.loan(slot).map(|loan| loan.desk.accept(request));
+            let result = match accepted {
+                Some(Ok(Some(job))) => self.work(driver, slot, connection, job),
+                Some(Err(problem)) => Err(problem),
+                Some(Ok(None)) | None => Ok(()),
+            };
+            if let Err(problem) = result {
+                driver.tell_driver(connection, &UsbEvent::Failed { endpoint, problem });
+            }
+        }
+    }
+
+    fn loan(&mut self, slot: u8) -> Option<&mut Loan> {
+        self.devices.get_mut(&slot)?.loan.as_mut()
+    }
+
+    /// Endpoints stand still after an error until this.
+    fn mend_loan(&mut self, driver: &mut Links, slot: u8) {
+        let faults: Vec<(u8, u8)> = self
+            .loan(slot)
+            .into_iter()
+            .flat_map(|loan| &mut loan.pipes)
+            .filter_map(|lent| Some((lent.pipe.address, lent.fault.take()?)))
+            .collect();
+        for (endpoint, code) in faults {
+            if self.clear_halt(driver, slot, endpoint).is_err() {
+                log!("a device on loan does not recover");
+                return self.end_loan(driver);
+            }
+            let Some(loan) = self.loan(slot) else {
+                return;
+            };
+            loan.desk.finish(endpoint);
+            let connection = loan.connection;
+            let problem = if code == STALLED {
+                UsbProblem::Refused
+            } else {
+                UsbProblem::Failed
+            };
+            driver.tell_driver(connection, &UsbEvent::Failed { endpoint, problem });
+        }
+    }
+
+    fn work(
+        &mut self,
+        driver: &mut Links,
+        slot: u8,
+        connection: u32,
+        job: Job,
+    ) -> Result<(), UsbProblem> {
+        let (address, length, bytes) = match job {
+            Job::Control {
+                kind,
+                request,
+                value,
+                index,
+                data,
+                length,
+            } => {
+                let order = Order {
+                    kind,
+                    request,
+                    value,
+                    index,
+                    data,
+                };
+                let bytes = self.ask_lent(driver, slot, &order, length)?;
+                for event in answer(0, &bytes) {
+                    driver.tell_driver(connection, &event);
+                }
+                return Ok(());
+            }
+            Job::Read { endpoint, length } => (endpoint, length.into(), Vec::new()),
+            Job::Write { endpoint, bytes } => (endpoint, bytes.len() as u32, bytes),
+        };
+        let loan = self.loan(slot).ok_or(UsbProblem::Failed)?;
+        let mut pipes = loan.pipes.iter_mut();
+        let lent = pipes
+            .find(|lent| lent.pipe.address == address)
+            .ok_or(UsbProblem::Wrong)?;
+        store(&lent.data, &bytes);
+        lent.length = length;
+        let flags = REPORT_WHEN_DONE | REPORT_WHEN_SHORT;
+        let block = Block::new(kind::NORMAL, lent.data.bus(), length, flags);
+        lent.pipe.ring.push(block);
+        let endpoint = lent.pipe.index();
+        self.ring_doorbell(slot, endpoint);
+        Ok(())
+    }
+
+    fn ask_lent(
+        &mut self,
+        driver: &mut Links,
+        slot: u8,
+        order: &Order,
+        length: u16,
+    ) -> Result<Vec<u8>, UsbProblem> {
+        let given = order.data.len() as u16;
+        let request = request(
+            order.kind,
+            order.request,
+            order.value,
+            order.index,
+            length.max(given),
+        );
+        match self.control_with(driver, slot, request, &order.data) {
+            Ok(moved) if length > 0 => Ok(copy(&self.slot_page(slot, BUFFER), moved.into())),
+            Ok(_) => Ok(Vec::new()),
+            Err(Fault::Refused) => Err(UsbProblem::Refused),
+            Err(_) => Err(UsbProblem::Failed),
+        }
+    }
+}

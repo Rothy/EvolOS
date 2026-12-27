@@ -509,3 +509,22 @@ fn an_fbm320_with_impossible_numbers_does_no_harm() {
         }
     }
 }
+
+#[test]
+fn a_sensor_that_measures_nothing_new_loses_its_old_values() {
+    let mut bus = with_screen();
+    let mut parts = Parts::default();
+    parts.work(&mut bus, "");
+    parts.work(&mut bus, "");
+    assert_eq!(parts.values(0x5F).unwrap().len(), 2);
+    let (_, registers) = bus.parts.iter_mut().find(|part| part.0 == 0x5F).unwrap();
+    registers[0x27] = 0;
+    for _ in 1..MAX_SILENT {
+        parts.work(&mut bus, "");
+        assert_eq!(parts.values(0x5F).unwrap().len(), 2);
+    }
+    parts.work(&mut bus, "");
+    assert!(parts.values(0x5F).is_none_or(|values| values.is_empty()));
+    // A screen never measures anything.
+    assert!(parts.works(ssd1306::ADDRESS));
+}

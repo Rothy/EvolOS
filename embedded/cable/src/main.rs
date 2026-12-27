@@ -16,11 +16,11 @@ use std::{
 
 use evolos_cable::{
     about, description, firmware, key, listed, looked, network, owners, part, picture, publishers,
-    refusal, rights, task,
+    refusal, rights, rule, rules, status, task,
 };
 use evolos_device::{
     Access, Change, Functions, LastUpdate, Link, Name, NetworkStatus, Offer, Owner, PART, Password,
-    PublicKey, Publisher, Reply, Request, Rights, VERSION, Values,
+    PublicKey, Publisher, Refusal, Reply, Request, Rights, Rule, VERSION, Values,
     frame::{self, Frame, MAX_FRAME, Receiver},
 };
 use evolos_recognize::{Adapter, Look, adapter};
@@ -41,6 +41,18 @@ cable [--port PORT | --device NAME] COMMAND
   switch NAME on|off  switch an output
   read NAME           read an input or an output
   watch NAME          show every change until you press Ctrl+C
+  state NAME          what is desired, what is reported, and why they differ
+  rules               what the device does by itself
+  rule OUTPUT repeat ON OFF
+                      on and off again and again. All times are in seconds
+  rule OUTPUT pressed INPUT TIME
+                      on for this time when the input goes on
+  rule OUTPUT measured ADDRESS VALUE ON OFF
+                      on and off at these values of a part on the bus
+                      After each of them, longest TIME sets a limit
+  rule OUTPUT stop|start|remove
+                      keep the rule without running it, run it, remove it
+  resume OUTPUT       give an output that you switched back to its rule
   parts               what is on the bus, and what it measures
   screen              what the device shows on its screen
   wifi                how the device is connected
@@ -139,6 +151,14 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
         ["wifi", "leave"] => Request::Leave,
         ["wifi", "join", name] => Request::Join(access(name)?),
         ["name", name] => Request::Rename(named(name)?),
+        ["state", name] => Request::Status(named(name)?),
+        ["rules"] => Request::Rules,
+        ["rule", name, "remove"] => Request::RemoveRule(named(name)?),
+        ["rule", name, word @ ("stop" | "start")] => {
+            return open()?.let_rule_run(&named(name)?, *word == "start");
+        }
+        ["rule", name, words @ ..] => Request::SetRule(rule(named(name)?, words)?),
+        ["resume", name] => Request::Resume(named(name)?),
         ["parts"] => return open()?.parts(),
         ["screen"] => return open()?.screen(),
         ["pair", name] => return open()?.pair(&named(name)?),
@@ -284,12 +304,14 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
         Reply::State { on } => match request {
             Request::Switch { on: wanted, .. } if wanted != on => {
                 return Err(format!(
-                    "The pin did not follow. It is still {}. Something connected may hold it.",
+                    "The pin did not follow. It is still {}. The command state says more.",
                     state(*on)
                 ));
             }
             _ => state(*on).into(),
         },
+        Reply::Status(both) => status(both),
+        Reply::Rules(list) => rules(list),
         Reply::Network(status) => network(status),
         Reply::Renamed => "Saved.".into(),
         Reply::Owners { key, owners: list } => owners(key.as_ref(), list),
@@ -478,6 +500,20 @@ impl Device {
             return Ok("No known part answers on the bus.".into());
         }
         Ok(lines.join("\n"))
+    }
+
+    fn let_rule_run(&mut self, output: &Name, runs: bool) -> Result<String, String> {
+        let kept = match self.ask(&Request::Rules)? {
+            Reply::Rules(kept) => kept,
+            other => return answer(&Request::Rules, &other),
+        };
+        let mine = kept
+            .into_iter()
+            .find(|rule| rule.output.eq_ignore_ascii_case(output))
+            .ok_or_else(|| refusal(&Refusal::NoRule, None))?;
+        let request = Request::SetRule(Rule { runs, ..mine });
+        let reply = self.ask(&request)?;
+        answer(&request, &reply)
     }
 
     fn screen(&mut self) -> Result<String, String> {

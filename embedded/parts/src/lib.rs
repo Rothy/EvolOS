@@ -183,16 +183,27 @@ struct Running {
     address: u8,
     driver: Driver,
     values: Values,
+    /// So many times in a row, it had nothing new.
+    silent: u8,
 }
+
+/// A part that has nothing new for so long does not measure any more, and its
+/// last values say nothing about now.
+const MAX_SILENT: u8 = 10;
 
 impl Running {
     /// Whether the part still answers.
     fn read(&mut self, bus: &mut impl I2c) -> bool {
-        let new = self.driver.read(bus);
-        if let Ok(Some(values)) = &new {
-            self.values = values.clone();
+        match self.driver.read(bus) {
+            Ok(Some(values)) => {
+                self.values = values;
+                self.silent = 0;
+            }
+            Ok(None) if !matches!(self.driver, Driver::Ssd1306) => self.silent += 1,
+            Ok(None) => {}
+            Err(Gone) => return false,
         }
-        new.is_ok()
+        self.silent < MAX_SILENT
     }
 }
 
@@ -232,6 +243,7 @@ impl Parts {
                     address: known.address,
                     driver,
                     values: Values::new(),
+                    silent: 0,
                 });
             }
         }

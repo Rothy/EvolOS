@@ -1,16 +1,44 @@
 name: Checks
 
+# Not on every push: `tools/check.py` runs on the PC of whoever makes a change.
 on:
-  push:
   pull_request:
+  schedule:
+    - cron: "17 1 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  check:
+  # A night without new commits has nothing to check.
+  changed:
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    outputs:
+      needed: ${{ steps.runs.outputs.needed }}
+    steps:
+      - id: runs
+        run: |
+          needed=true
+          if [ "$EVENT" = schedule ]; then
+            earlier=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/checks.yml/runs" \
+              -f branch="$GITHUB_REF_NAME" -f head_sha="$GITHUB_SHA" -f status=completed \
+              --jq "[.workflow_runs[] | select(.id != $GITHUB_RUN_ID and .event != \"pull_request\")] | length")
+            if [ "$earlier" -gt 0 ]; then needed=false; fi
+          fi
+          echo "needed=$needed" >> "$GITHUB_OUTPUT"
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+
+  check:
+    needs: changed
+    if: needs.changed.outputs.needed == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:

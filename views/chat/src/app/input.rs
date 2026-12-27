@@ -57,6 +57,7 @@ impl App {
             WindowEvent::Pointer { x, y, pressed } => self.point((x as i32, y as i32), pressed),
             WindowEvent::Wheel(steps) if self.is_in_setup() => self.setup.wheel(steps),
             WindowEvent::Wheel(steps) if self.is_at_devices() => self.devices.wheel(steps),
+            WindowEvent::Wheel(steps) if self.is_in_workshop() => self.workshop.wheel(steps),
             WindowEvent::Wheel(steps) if self.question.is_some() => {
                 self.sharing.scroll.wheel(steps);
             }
@@ -88,6 +89,13 @@ impl App {
             self.button = button;
             if let Some(change) = self.devices.point(&mut self.fonts, place, button) {
                 self.change_device(change);
+            }
+            return;
+        }
+        if self.is_in_workshop() {
+            self.button = button;
+            if let Some(change) = self.workshop.point(place, button) {
+                self.change_workshop(change);
             }
             return;
         }
@@ -139,6 +147,12 @@ impl App {
             let layout = self.setup.layout;
             if let Some(change) = self.devices.key(&mut self.fonts, key, layout) {
                 self.change_device(change);
+            }
+            return;
+        }
+        if self.is_in_workshop() {
+            if let Some(change) = self.workshop.key(key) {
+                self.change_workshop(change);
             }
             return;
         }

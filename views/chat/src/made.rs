@@ -390,7 +390,7 @@ impl App {
         };
         let waits = match self.view {
             View::Chat => true,
-            View::Setup | View::Devices => false,
+            View::Setup | View::Devices | View::Workshop => false,
             View::Made(origin) => {
                 let current = self.open.last();
                 view.of == Some(origin)

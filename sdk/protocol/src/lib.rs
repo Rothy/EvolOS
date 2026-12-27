@@ -62,7 +62,7 @@ pub use model_files::{
 };
 pub use models::{
     ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME,
-    MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, Server,
+    MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, SMALL_MODEL, Server, billions,
 };
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};

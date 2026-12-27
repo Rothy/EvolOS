@@ -16,6 +16,21 @@ pub const MAX_MODEL_NAME: usize = 100;
 /// Most models that can be chosen at once.
 pub const MAX_CHOSEN: usize = 5;
 
+/// Billions of parameters up to which a model is small: it chooses among
+/// ready-made views instead of building one, and it writes no drivers.
+pub const SMALL_MODEL: f32 = 14.0;
+
+/// The size of a model, if its name says it, as in "gemma3:4b".
+pub fn billions(name: &str) -> Option<f32> {
+    let name = name.to_ascii_lowercase();
+    let parts = name.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '.');
+    let sizes = parts.filter_map(|part| {
+        let size = part.strip_suffix('b')?;
+        size.strip_prefix('e').unwrap_or(size).parse::<f32>().ok()
+    });
+    sizes.reduce(f32::max)
+}
+
 /// Who runs a model.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Server {
@@ -28,6 +43,13 @@ pub enum Server {
 pub struct RemoteModel {
     pub server: Server,
     pub name: String,
+}
+
+impl RemoteModel {
+    /// Unless its name says otherwise.
+    pub fn is_strong(&self) -> bool {
+        billions(&self.name).is_none_or(|size| size > SMALL_MODEL)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -23,7 +23,7 @@ use core::{mem, net::SocketAddrV4, time::Duration};
 use evolos_protocol::{
     CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, Format, MAX_CHOSEN,
     MAX_POST, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, PostEvent,
-    RemoteModel, Server, Speed, parts,
+    RemoteModel, SMALL_MODEL, Server, Speed, billions, parts,
 };
 use evolos_views::{Offers, about_open_view};
 
@@ -34,9 +34,6 @@ pub const LONGEST_ANSWER: usize = 32 << 10;
 pub const LONGEST_VIEW: usize = 16 << 10;
 /// The same in parts. The checker allows less, but a model can correct that.
 pub const LONGEST_PARTS: usize = 96 << 10;
-/// Billions of parameters up to which a model chooses among ready-made views
-/// instead of building one.
-const SMALL: f32 = 14.0;
 /// The model on this PC reads slowly, so it gets less of what it missed.
 const LONGEST_RECAP: usize = 3000;
 const LONGEST_RECAP_MESSAGE: usize = 1000;
@@ -112,7 +109,7 @@ struct Turn {
 impl Turn {
     /// What the model with this name chooses from, unless it builds the view.
     fn offers_for(&self, name: &str, is_here: bool) -> Option<&Offers> {
-        let is_small = billions(name).map_or(is_here, |size| size <= SMALL);
+        let is_small = billions(name).map_or(is_here, |size| size <= SMALL_MODEL);
         self.offers.as_ref().filter(|_| is_small)
     }
 }
@@ -133,17 +130,6 @@ struct Remote {
     /// if it is valid.
     view: String,
     has_thought: bool,
-}
-
-/// The size of a model, if its name says it, as in "gemma3:4b".
-fn billions(name: &str) -> Option<f32> {
-    let name = name.to_ascii_lowercase();
-    let parts = name.split(|letter: char| !letter.is_ascii_alphanumeric() && letter != '.');
-    let sizes = parts.filter_map(|part| {
-        let size = part.strip_suffix('b')?;
-        size.strip_prefix('e').unwrap_or(size).parse::<f32>().ok()
-    });
-    sizes.reduce(f32::max)
 }
 
 pub struct Picker {

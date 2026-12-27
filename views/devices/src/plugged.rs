@@ -123,7 +123,11 @@ impl Devices {
 
     /// Whether there is anything to see: a paired device, or something at USB.
     pub fn has_any(&self) -> bool {
-        !self.is_empty() || !self.plugged.is_empty()
+        !self.is_empty() || self.has_usb()
+    }
+
+    pub(crate) fn has_usb(&self) -> bool {
+        !self.plugged.is_empty() || !self.unused.is_empty()
     }
 }
 
@@ -170,13 +174,16 @@ impl Devices {
     /// Everything at USB, above the list.
     pub(crate) fn draw_plugged(&self, scene: &mut Scene, at: At) -> i32 {
         let mut flow = Flow::new(at);
-        if self.plugged.is_empty() {
+        if !self.has_usb() {
             return 0;
         }
         flow.add(|at| scene.heading(at, 3, "Connected by USB"));
         for one in &self.plugged {
             let device = self.paired_at(one.port);
             flow.near(|at| draw_one(scene, at, one, device));
+        }
+        for index in 0..self.unused.len() {
+            flow.near(|at| self.draw_unused(scene, at, index));
         }
         flow.height()
     }
@@ -189,7 +196,6 @@ impl Devices {
 }
 
 fn draw_one(scene: &mut Scene, at: At, one: &Plugged, device: Option<&Device>) -> i32 {
-    const PADDING: i32 = 12;
     let (title, text) = match device {
         Some(device) => (
             plain(&device.info.name),
@@ -213,18 +219,29 @@ fn draw_one(scene: &mut Scene, at: At, one: &Plugged, device: Option<&Device>) -
         }
         PluggedState::Looking | PluggedState::Unsupported(_) | PluggedState::OtherVersion => None,
     };
+    draw_card(scene, at, &title, &text, button)
+}
+
+pub(crate) fn draw_card(
+    scene: &mut Scene,
+    at: At,
+    title: &str,
+    text: &str,
+    button: Option<Button<Action>>,
+) -> i32 {
+    const PADDING: i32 = 12;
     let width = button.as_ref().map_or(0, |button| scene.width_of(button));
     let inner = At::new(at.x + INSET, at.y + PADDING, at.width - 2 * INSET);
     let words = At::new(inner.x, inner.y, inner.width - width - BESIDE);
     // The height is known only after the text, and the card is below it.
     let draw = |scene: &mut Scene| {
-        let title = scene.shortened(BODY, Face::Bold, &title, words.width);
+        let title = scene.shortened(BODY, Face::Bold, title, words.width);
         scene.text((words.x, words.y), BODY, Face::Bold, TEXT, &title);
         let mut flow = Flow::new(At {
             y: words.y + BODY.1 + NEAR / 2,
             ..words
         });
-        flow.add(|at| scene.note(at, &text));
+        flow.add(|at| scene.note(at, text));
         BODY.1 + NEAR / 2 + flow.height()
     };
     let height = scene.measure(draw).max(BUTTON) + 2 * PADDING;

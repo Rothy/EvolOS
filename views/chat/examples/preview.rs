@@ -5,16 +5,18 @@
 use evolos_actions::{Call, Layout};
 use evolos_chat::app::{Action, App};
 use evolos_device::{Function, Kind, PublicKey, Rights};
+use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
     Address, CellInfo, CellState, Cloud, Computer, DeviceInfo, DeviceKind, DevicesEvent,
     DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, Key, KeyFileFault, KeysEvent,
     KeysState, LibraryEvent, LibraryProblem, ModelEvent, ModelOffer, ModelState, ModelsEvent,
-    NetworkCard, NetworkStage, NetworkState, Offers, RemoteModel, Said, Saving, Server,
-    SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, TimeEvent, TimeSource, WindowEvent,
-    keys,
+    NetworkCard, NetworkStage, NetworkState, Offers, Paper, RemoteModel, Said, Saving, Server,
+    SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent, TimeSource,
+    UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
+use evolos_workshop_view::Action as WorkshopChange;
 use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
 
 const HARDWARE: &str = "EvolOS hardware report 1
@@ -43,6 +45,11 @@ the machine between all other programs:\n\n1. It gives each program its own memo
 decides who may use the processor.\n3. It talks to the devices, for example with a `driver`.\n\n\
 ```\nlet cell = spawner.spawn(\"chat\");\ncell.kill();\n```\n\nWithout it, every program would \
 have to do all of this alone.";
+
+const DESCRIPTION: &str = "# Card reader (CCID)\n\nThe reader takes messages of 10 bytes over \
+bulk endpoint 0x02 and answers over 0x82.\n\n- `0x65` PC_to_RDR_GetSlotStatus asks for the slot \
+[SOURCE.TXT line 412]\n- `0x81` RDR_to_PC_SlotStatus is the answer [SOURCE.TXT line 530]\n\nIt \
+reports a card with the lowest two bits of byte 7.";
 
 const VIEW: &str = include_str!("../../made/examples/every-element.json");
 const SOLITAIRE: &str = include_str!("../../../sdk/parts/examples/solitaire.txt");
@@ -693,8 +700,78 @@ fn main() {
     all.app.act(Action::Cancel);
     all.app.change(Change::Close);
     own_devices(&mut all);
+    workshop(&mut all);
     cloud_models(&mut all);
     chat(&mut all);
+}
+
+/// The way to a driver for a card reader.
+fn workshop(all: &mut Pictures) {
+    let device = UsbDevice {
+        place: vec![1, 2],
+        vendor: 0x08E6,
+        product: 0x4433,
+        classes: vec![0x0B_0000],
+        name: "Gemalto GemPC433".into(),
+        endpoints: vec![UsbEndpoint {
+            address: 0x82,
+            kind: UsbKind::Bulk,
+            size: 64,
+            interface: 0,
+        }],
+        ..UsbDevice::default()
+    };
+    all.app.manager(FromManager::Unused(Some(device.clone())));
+    all.enter("show devices");
+    all.save("workshop-devices", USUAL);
+    all.app.change_device(DeviceChange::Build(0));
+    let papers = [
+        (Paper::Files, "sys/dev/usb/uccid.c\nsys/dev/usb/uccid.h"),
+        (Paper::Description, DESCRIPTION),
+        (
+            Paper::Program,
+            include_str!("../../../services/workshop/src/example.js"),
+        ),
+        (Paper::Guesses, "0x6F, 300"),
+        (
+            Paper::Log,
+            "start: the reader has 1 slot\nround, line 12: there is no function \"reed\"",
+        ),
+    ];
+    for (paper, text) in papers {
+        let (text, first) = (text.into(), true);
+        all.app
+            .workshop(WorkshopEvent::Paper { paper, text, first });
+    }
+    let steps = [
+        ("source", Step::Source),
+        ("found", Step::Found),
+        ("ready", Step::Ready),
+        ("description", Step::Description),
+        ("writing", Step::Writing),
+        ("program", Step::Program),
+        ("trying", Step::Trying),
+        ("stuck", Step::Stuck),
+        ("works", Step::Works),
+    ];
+    for (name, step) in steps {
+        let model = remote("192.168.1.30:11434", "qwen3-coder:30b");
+        if step == Step::Found {
+            all.app.setup.models.restore(model);
+        }
+        all.app.workshop(WorkshopEvent::State(WorkshopState {
+            step,
+            device: device.clone(),
+            source: 31_000,
+            corrections: 0,
+        }));
+        all.save(&format!("workshop-{name}"), USUAL);
+        all.save(&format!("workshop-{name}-small"), SMALL);
+        all.save(&format!("workshop-{name}-tiny"), TINY);
+    }
+    all.app.setup.act(Change::UseThisPc);
+    all.app.change_workshop(WorkshopChange::Close);
+    all.app.change_device(DeviceChange::Close);
 }
 
 /// A paired device, and the question before something is switched.

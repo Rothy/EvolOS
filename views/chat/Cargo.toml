@@ -23,6 +23,7 @@ evolos-protocol = { path = "../../sdk/protocol" }
 evolos-saved = { path = "../../sdk/saved" }
 evolos-setup = { path = "../setup" }
 evolos-views = { path = "../../sdk/views" }
+evolos-workshop-view = { path = "../workshop" }
 libm = "0.2.16"
 
 [dev-dependencies]

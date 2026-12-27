@@ -1571,6 +1571,7 @@ dependencies = [
  "evolos-setup",
  "evolos-view-parts",
  "evolos-views",
+ "evolos-workshop-view",
  "evolos-zones",
  "libm",
 ]
@@ -1981,6 +1982,14 @@ dependencies = [
  "evolos-driver",
  "evolos-protocol",
  "serde",
+]
+
+[[package]]
+name = "evolos-workshop-view"
+version = "0.1.0"
+dependencies = [
+ "evolos-elements",
+ "evolos-protocol",
 ]
 
 [[package]]

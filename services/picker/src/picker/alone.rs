@@ -4,7 +4,7 @@
 use alloc::{collections::VecDeque, string::String};
 use core::mem;
 
-use super::{Picker, SMALL, Turn, billions};
+use super::{Picker, Turn};
 use crate::openai;
 
 /// A question with documents about a device. More does not fit into a post.
@@ -57,8 +57,7 @@ impl Picker {
         let Draft { text, is_too_long } = mem::take(&mut self.alone);
         let mut others = VecDeque::new();
         if !is_too_long {
-            let is_strong = |name: &str| billions(name).is_none_or(|size| size > SMALL);
-            let strong = self.chosen.iter().filter(|model| is_strong(&model.name));
+            let strong = self.chosen.iter().filter(|model| model.is_strong());
             others.extend(strong.cloned());
         }
         let alone = Alone {

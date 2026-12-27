@@ -12,6 +12,7 @@ use evolos_actions::Call;
 use evolos_protocol::{
     CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, LibraryEvent,
     ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager, ViewsRequest,
+    WorkshopRequest,
 };
 
 use evolos_devices_view::{Action as DeviceChange, Devices};
@@ -23,6 +24,7 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_setup::{Action as Change, Effect as Request, Section, Setup};
+use evolos_workshop_view::Workshop;
 
 use crate::{
     devices::Ordered,
@@ -30,6 +32,7 @@ use crate::{
     made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
+    workshop::Errand,
 };
 
 pub const STARTERS: [&str; 3] = [
@@ -122,6 +125,7 @@ pub enum View {
     Chat,
     Setup,
     Devices,
+    Workshop,
     Made(Origin),
 }
 
@@ -146,6 +150,12 @@ pub enum Effect {
     Sharing(SharingRequest),
     Views(ViewsRequest),
     Devices(DevicesRequest),
+    Workshop(WorkshopRequest),
+    /// The user agreed to try this driver with the USB device at this place.
+    Try {
+        place: Vec<u8>,
+        program: String,
+    },
     Crash,
 }
 
@@ -198,6 +208,8 @@ pub struct App {
     /// Where the devices lead back to.
     pub(crate) before_devices: View,
     pub(crate) devices: Devices,
+    pub(crate) workshop: Workshop,
+    pub(crate) errand: Errand,
     /// Orders for devices without an answer yet.
     pub(crate) ordered: Vec<Ordered>,
     /// Counts the orders.
@@ -281,6 +293,8 @@ impl App {
             setup: Setup::default(),
             before_devices: View::default(),
             devices: Devices::default(),
+            workshop: Workshop::default(),
+            errand: Errand::default(),
             ordered: Vec::new(),
             orders: 0,
             answers_order: None,
@@ -326,7 +340,7 @@ impl App {
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
-        let mut effects = core::mem::take(&mut self.effects);
+        let mut effects = self.effects_of_workshop();
         let of_setup = self.setup.take_effects();
         if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {
             self.shelf.displaced();
@@ -380,6 +394,8 @@ impl App {
             (format!("The {name} cell has failed. {text}"), true)
         } else if let Model::Unavailable(reason) = &self.model {
             (format!("There is no model: {reason}."), true)
+        } else if self.errand.is_asked {
+            ("The model works for the workshop.".into(), false)
         } else if self.is_full() {
             ("This chat is full. Start a new one.".into(), true)
         } else if self.left < LITTLE_ROOM {
@@ -457,6 +473,7 @@ impl App {
                 }
             }
             FromManager::Hardware { text, last } => self.setup.hardware(&text, last),
+            FromManager::Unused(device) => self.devices.unused(device),
             _ => {}
         }
     }
@@ -514,7 +531,7 @@ impl App {
         if view == View::Setup && self.view != View::Setup {
             self.before_setup = self.view;
         }
-        if view == View::Devices && self.view != View::Devices {
+        if view == View::Devices && !matches!(self.view, View::Devices | View::Workshop) {
             // Setup could lead back here, and then nothing would lead out.
             self.before_devices = match self.view {
                 View::Made(_) => self.view,
@@ -548,10 +565,14 @@ impl App {
 
     /// Does what the user chose in the view of the devices.
     pub fn change_device(&mut self, change: DeviceChange) {
-        if change == DeviceChange::Close {
-            self.show(self.before_devices);
-        } else {
-            self.devices.act(change);
+        match change {
+            DeviceChange::Close => self.show(self.before_devices),
+            DeviceChange::Build(index) => {
+                if let Some(device) = self.devices.without_driver(index).cloned() {
+                    self.open_workshop(device);
+                }
+            }
+            _ => self.devices.act(change),
         }
     }
 

@@ -8,7 +8,7 @@ use evolos_elements::font::Fonts;
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent,
     DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PairingProblem, PairingStep,
-    PartInfo, Plugged, PluggedState, Said, keys, read_tags, tags_text,
+    PartInfo, Plugged, PluggedState, Said, UsbDevice, keys, read_tags, tags_text,
 };
 
 use crate::{Action, Choose, Devices, Field, Show, Sort, explain, state::Question};
@@ -475,6 +475,36 @@ fn embedded(name: &str) -> PluggedState {
         firmware: "0.4.0".into(),
         id: [1; 6],
     }
+}
+
+#[test]
+fn a_device_without_a_driver_leads_to_the_workshop() {
+    let device = |product, port| UsbDevice {
+        place: vec![1, port],
+        product,
+        ..UsbDevice::default()
+    };
+    let mut view = Devices::default();
+    for old in [None, Some(device(1, 1)), None] {
+        view.unused(old);
+    }
+    assert!(!view.has_any());
+    for new in [device(1, 1), device(2, 2), device(2, 3)] {
+        view.unused(Some(new));
+    }
+    assert!(view.has_any());
+    for size in [SIZE, (320, 200)] {
+        let builds = [0, 1, 2].map(Action::Build);
+        assert!(actions(&mut view, size).starts_with(&builds));
+    }
+    assert_eq!(view.without_driver(1), Some(&device(2, 2)));
+    assert_eq!(view.without_driver(3), None);
+    assert_eq!(view.place_of(&device(2, 3)), Some(&[1, 3][..]));
+    assert_eq!(view.place_of(&device(2, 9)), Some(&[1, 2][..]));
+    assert_eq!(view.place_of(&device(3, 1)), None);
+    view.in_workshop(Some(device(1, 7)));
+    view.act(Action::Build(0));
+    assert_eq!(view.take_effects(), []);
 }
 
 #[test]

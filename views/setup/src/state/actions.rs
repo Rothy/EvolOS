@@ -48,6 +48,8 @@ impl Setup {
             | Call::ReadDevice(_)
             | Call::SwitchDevice(..)
             | Call::Restart
+            | Call::UseView
+            | Call::ChangeView
             | Call::ShutDown => {}
         }
     }

@@ -150,6 +150,8 @@ pub fn sentence(call: Call, is_named: bool) -> String {
         Call::ShowHardware => "Here is the hardware of this PC.".into(),
         Call::MakeTool => "A small tool for this.".into(),
         Call::OpenView => "Here is the view.".into(),
+        Call::UseView => "Used the open view.".into(),
+        Call::ChangeView => "Another version of the view.".into(),
         Call::ShowDevices => "Here are your devices.".into(),
         Call::ReadDevice(function) => format!("Measuring {}.", quoted(&function)),
         Call::SwitchDevice(function, on) if is_named => {
@@ -275,6 +277,8 @@ pub(crate) mod tests {
                 enter(&mut app, text);
                 let is_understood = if actions::is_wish_for_view(text) {
                     !app.shelf.catalog().find(text).is_empty()
+                } else if actions::is_wish_for_change(text) {
+                    true
                 } else {
                     let after = (app.view, app.setup.layout, app.setup.clock.zone.name);
                     app.question.is_some() || app.shown.is_some() || before != after

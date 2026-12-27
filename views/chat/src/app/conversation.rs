@@ -44,6 +44,7 @@ impl App {
     pub fn model_connected(&mut self) {
         self.model_lost();
         self.setup.models.writer = None;
+        self.line.told = None;
         self.first_ready = true;
         self.restored = false;
         self.history_open = false;
@@ -76,6 +77,7 @@ impl App {
                 self.go_on_errand();
             }
             ModelEvent::By(writer) => {
+                self.line.told = None;
                 self.setup.models.writer = writer;
                 if self.is_answering()
                     && let Some(message) = self.messages.last_mut()
@@ -189,13 +191,16 @@ impl App {
             Answer::Call(call) if self.question.is_none() => Some(call),
             _ => None,
         };
-        let view = view_name(&message.text);
-        let has_room = self.left > 0;
-        let call = call.filter(|call| !self.in_words && (*call != Call::MakeTool || has_room));
+        let written = core::mem::take(&mut message.text);
+        let has_room = self.left > 0 || !matches!(call, Some(Call::MakeTool | Call::ChangeView));
+        let call = call.filter(|_| !self.in_words && has_room);
         let call = call.ok_or_else(|| wish::UNUSABLE.into());
         let call = call.and_then(|call| self.with_device(call, &self.asked));
         if call == Ok(Call::OpenView) {
-            return self.open_called(&view.unwrap_or_default());
+            return self.open_called(&view_name(&written).unwrap_or_default());
+        }
+        if let Ok(call @ (Call::UseView | Call::ChangeView)) = call {
+            return self.act_in_view(call, &written);
         }
         let is_named = match &call {
             // The small model is wrong too often to switch something by itself.
@@ -355,6 +360,7 @@ impl App {
                 before += &wish::about_views(&names);
             }
         }
+        before += &self.look_at_view(in_words);
         if let Some(context) = wish::context(&text, &self.setup, Some(&before), in_words) {
             self.tell_facts(&context);
         }
@@ -407,6 +413,7 @@ impl App {
         }
         self.question = None;
         self.did = None;
+        self.line.told = None;
         self.focus = None;
         self.scroll.follows = true;
         self.left = 100;

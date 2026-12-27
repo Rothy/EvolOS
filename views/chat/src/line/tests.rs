@@ -11,18 +11,18 @@ use std::vec::Vec;
 const VIEW: &str = r#"{"title":"Thing","values":{"a":1},"content":[{"text":"= {a}"},{"button":"B","do":"a += 1"}]}"#;
 const SYSTEM: [View; 3] = [View::Setup, View::Devices, View::Workshop];
 
-fn size(app: &mut App, width: u32, height: u32) {
+pub(super) fn size(app: &mut App, width: u32, height: u32) {
     app.window(WindowEvent::Surface { width, height });
     app.view();
 }
 
-fn shows(app: &mut App, text: &str) -> bool {
+pub(super) fn shows(app: &mut App, text: &str) -> bool {
     app.view()
         .iter()
         .any(|item| matches!(&item.shape, Shape::Text { text: shown, .. } if shown.contains(text)))
 }
 
-fn at(view: View) -> App {
+pub(super) fn at(view: View) -> App {
     let mut app = started();
     app.setup.is_finished = true;
     if let View::Made(_) = view {
@@ -45,7 +45,7 @@ fn every_view() -> impl Iterator<Item = App> {
     SYSTEM.into_iter().chain([made]).map(at)
 }
 
-fn control(app: &mut App, letter: u8) {
+pub(super) fn control(app: &mut App, letter: u8) {
     app.window(WindowEvent::Key(Key {
         usage: keys::A + (letter - b'a'),
         control: true,

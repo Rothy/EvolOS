@@ -41,6 +41,9 @@ FAILED = ROOT / "target" / "boot-test-failed.png"
 HEADER = 56
 COLUMN = 760
 COMPOSER = 86
+# The line to the model below every view.
+STRIP = 56
+PANEL = 420
 # What the first line of the view below needs.
 BIG = 150
 # What the clock may use in the corner at the bottom right.
@@ -123,7 +126,7 @@ class Picture:
         return isinstance(other, Picture) and self.without_clock() == other.without_clock()
 
     def without_clock(self) -> bytes:
-        if self.shows_panel() or self.shows_setup():
+        if self.shows_panel() or self.shows_setup() or self.shows_column():
             return self.pixels
         row, right = self.width * 3, (self.left + COLUMN) * 3
         top = (self.height - CLOCK) * row
@@ -161,10 +164,10 @@ class Picture:
         return self.pixels[start : start + 3]
 
     def shows_question(self, size: tuple[int, int] = QUESTION) -> bool:
-        """Looks for the button that agrees."""
+        """Looks for the button that agrees, in the middle of the chat or of a view."""
         left = (self.width - size[0]) // 2
-        bottom = (self.height + size[1]) // 2
-        return self.color(left + 30, bottom - 42) == PINK
+        bottoms = ((height + size[1]) // 2 for height in (self.height, self.height - STRIP))
+        return any(self.color(left + 30, bottom - 42) == PINK for bottom in bottoms)
 
     def header(self) -> bytes:
         return self.pixels[: HEADER * self.width * 3]
@@ -184,6 +187,10 @@ class Picture:
         """The header is bright, and there is no field for a message."""
         has_field = self.color(self.width // 2, self.height - COMPOSER + 8) == RAISED
         return self.color(3, HEADER - 1) == LINE and not has_field
+
+    def shows_column(self) -> bool:
+        """The conversation is beside the view."""
+        return self.color(self.width - PANEL, self.height // 2) == LINE
 
     def big_line(self) -> bytes:
         return self.part(self.left, HEADER, self.left + COLUMN, HEADER + BIG)
@@ -604,6 +611,40 @@ def strong_model(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert {ip for ip, _ in network.targets} == {
         "255.255.255.255", ROUTER, ANSWER, SERVER, *fake_time.SERVERS.values()
     }
+
+
+def ask_in_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    server = network.server
+    choose_strong_model(guest, person, server)
+    view = "".join(VIEW)
+    press = '{"name": "use_view", "arguments": {"steps": [{"element": "Next"}]}}'
+    server.first = [[view], [press], [view.replace("one", "three")]]
+    person.ask("I need a flibber")
+    alone = person.wait("the view", Picture.shows_view)
+
+    def ask(text: str) -> str:
+        """Writes in the line, and returns what the model got."""
+        count = len(server.conversations)
+        person.ask(text)
+        person.wait("the question", lambda _: len(server.conversations) > count)
+        shown = person.look()
+        assert shown.shows_view() and shown.shows_column(), "both are visible"
+        return server.conversations[-1][-1][1]
+
+    person.press("ctrl-k")
+    asked = ask("What comes next")
+    assert 'The view "First words" is open.' in asked and 'button "Next"' in asked, asked
+    assert "one" in asked and "two" not in asked and "use_view" in asked, asked
+    asked = ask("Make the button bigger")
+    assert "Make the button bigger" in asked and "word = 'two'" in asked, asked
+    asked = ask("Hello")
+    assert "three" in asked, asked
+
+    person.press("f11")
+    full = person.look()
+    assert not full.shows_column() and full.header() != alone.header()
+    person.press("esc")
+    assert person.look().shows_view()
 
 
 def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -1270,6 +1311,12 @@ SCENES = [
     (
         "lets a stronger model in the network answer, and answers alone without it",
         strong_model,
+        {"answer": LIST},
+        lambda: FakeNetwork(server=ModelServer(REMOTE_LIST)),
+    ),
+    (
+        "answers a question about the open view, uses it and changes it",
+        ask_in_view,
         {"answer": LIST},
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST)),
     ),

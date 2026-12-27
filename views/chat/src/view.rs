@@ -68,41 +68,16 @@ impl App {
                 self.draw_chat(&mut scene, whole);
                 scene.finish()
             }
-            View::Setup => {
-                let known = Known {
-                    cells: &self.cells,
-                    model: own_model(&self.model, &self.model_name),
-                    has_keyboard: self.keyboard != Some(false),
-                };
-                Drawn {
-                    items: self.setup.view(&mut fonts, size, &known),
-                    hits: Vec::new(),
-                    stops: Vec::new(),
-                }
-            }
-            View::Devices => Drawn {
-                items: self.devices.view(&mut fonts, size),
-                hits: Vec::new(),
-                stops: Vec::new(),
-            },
-            View::Workshop => {
-                self.name_strong_model();
-                Drawn {
-                    items: self.workshop.view(&mut fonts, size),
-                    hits: Vec::new(),
-                    stops: Vec::new(),
-                }
-            }
             View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
+            View::Setup | View::Devices | View::Workshop => {
+                let mut items = self.draw_system(&mut fonts, size);
+                let mut scene = self.scene(&mut fonts, whole);
+                self.draw_line(&mut scene, &places);
+                let line = scene.finish();
+                items.extend(line.items);
+                Drawn { items, ..line }
+            }
         };
-        if matches!(self.view, View::Setup | View::Devices | View::Workshop) {
-            let mut scene = self.scene(&mut fonts, whole);
-            self.draw_line(&mut scene, &places);
-            let line = scene.finish();
-            drawn.items.extend(line.items);
-            drawn.hits = line.hits;
-            drawn.stops = line.stops;
-        }
         if let Some(question) = self.question {
             let mut scene = self.scene(&mut fonts, whole);
             self.draw_question(&mut scene, whole, question);
@@ -115,6 +90,26 @@ impl App {
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
         self.focus = self.focus.filter(|&focus| is_there(focus));
         drawn.items
+    }
+
+    /// The open view, if it is one of EvolOS itself.
+    pub(crate) fn draw_system(&mut self, fonts: &mut Fonts, size: (i32, i32)) -> Vec<Item> {
+        match self.view {
+            View::Setup => {
+                let known = Known {
+                    cells: &self.cells,
+                    model: own_model(&self.model, &self.model_name),
+                    has_keyboard: self.keyboard != Some(false),
+                };
+                self.setup.view(fonts, size, &known)
+            }
+            View::Devices => self.devices.view(fonts, size),
+            View::Workshop => {
+                self.name_strong_model();
+                self.workshop.view(fonts, size)
+            }
+            View::Chat | View::Made(_) => Vec::new(),
+        }
     }
 
     pub(crate) fn scene<'a>(&self, fonts: &'a mut Fonts, whole: Rect) -> Scene<'a> {

@@ -262,7 +262,11 @@ mod tests {
 
     #[test]
     fn an_answer_says_all_about_the_unit() {
-        for name in ["Our home", "Zuhause = schön", &"ü".repeat(MAX_UNIT_NAME / 2)] {
+        for name in [
+            "Our home",
+            "Zuhause = schön",
+            &"ü".repeat(MAX_UNIT_NAME / 2),
+        ] {
             let packet = answer(&unit(name), SIX, Some(FOUR), false);
             assert!(packet.len() < LONGEST);
             assert_eq!(read(&packet), Some(Packet::Units([unit(name)].into())));

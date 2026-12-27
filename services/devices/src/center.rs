@@ -1,18 +1,19 @@
-//! Puts the list and the lines together: one side is the chat, the other one
-//! the network.
+//! Puts the list, the lines to devices and those to other managers together:
+//! one side is the chat, the other one the network.
 
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_protocol::{
     ConnectionEvent, DeviceConnectionRequest, DeviceListRequest, DevicesEvent, DevicesRequest,
-    PairingProblem,
+    PairingProblem, Saving, UnitConnectionEvent, UnitConnectionRequest,
 };
 use evolos_secure::{Identity, Random};
 
 use crate::{
     devices::{Devices, Input, NotAdded, Output},
     lines::{Lines, Step},
+    managers::{Act, Managers},
     pairing::Paired,
     saved::Unreadable,
     stick::OnStick,
@@ -22,12 +23,16 @@ use crate::{
 pub enum Effect {
     Chat(DevicesEvent),
     Network(DeviceConnectionRequest),
+    Units(UnitConnectionRequest),
 }
 
 pub struct Center {
     pub devices: Devices,
     pub on_stick: OnStick,
     lines: Lines,
+    managers: Managers,
+    /// Other managers may need a newer list.
+    may_share: bool,
     random: Random,
     me: Option<Identity>,
     has_network: bool,
@@ -39,6 +44,8 @@ impl Center {
             devices: Devices::default(),
             on_stick: OnStick::default(),
             lines: Lines::new(random),
+            managers: Managers::new(random),
+            may_share: true,
             random,
             me: None,
             has_network: false,
@@ -62,6 +69,17 @@ impl Center {
         Ok(is_new)
     }
 
+    /// Something may be different from what others have.
+    fn changed(&mut self) {
+        self.on_stick.changed();
+        self.may_share = true;
+    }
+
+    /// What became of the last list for the stick.
+    pub fn saved(&mut self, saving: Saving) {
+        self.managers.cannot_save = saving == Saving::Fails;
+    }
+
     /// The next part of the list for the stick, if it is not there yet.
     pub fn next_save(&mut self) -> Option<DeviceListRequest> {
         self.on_stick.next_request(&self.devices)
@@ -79,7 +97,7 @@ impl Center {
             NotAdded::Full => PairingProblem::Full,
             NotAdded::Name | NotAdded::Known => PairingProblem::Name,
         })?;
-        self.on_stick.changed();
+        self.changed();
         Ok(Self::chat_only(outputs))
     }
 
@@ -110,17 +128,63 @@ impl Center {
     }
 
     pub fn chat_connected(&mut self, now: Duration) -> Vec<Effect> {
+        let acts = self.managers.chat_connected();
+        self.act(acts);
         self.follow(Vec::from([Step::Device(Input::ChatConnected)]), now)
     }
 
-    pub fn chat(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
-        self.on_stick.changed();
-        if let DevicesRequest::StartUnit(name) = &request {
-            let mut id = [0; 16];
-            let id = (self.random)(&mut id).then_some(id);
-            return Vec::from([Effect::Chat(self.devices.start_unit(name, id))]);
+    pub fn units_connected(&mut self, now: Duration) -> Vec<Effect> {
+        let acts = self.managers.network_connected(&mut self.devices, now);
+        self.act(acts)
+    }
+
+    pub fn units_lost(&mut self, now: Duration) -> Vec<Effect> {
+        let acts = self.managers.network_lost(&mut self.devices, now);
+        self.act(acts)
+    }
+
+    pub fn units(&mut self, event: UnitConnectionEvent, now: Duration) -> Vec<Effect> {
+        let Some(me) = &self.me else {
+            return Vec::new();
+        };
+        let acts = self.managers.event(event, &mut self.devices, me, now);
+        self.changed();
+        self.act(acts)
+    }
+
+    fn act(&mut self, acts: Vec<Act>) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for act in acts {
+            match act {
+                Act::Network(request) => effects.push(Effect::Units(request)),
+                Act::Chat(event) => effects.push(Effect::Chat(event)),
+                Act::List(outputs) => effects.extend(Self::chat_only(outputs)),
+            }
         }
-        self.follow(Vec::from([Step::Device(Input::Chat(request))]), now)
+        effects
+    }
+
+    pub fn chat(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
+        self.changed();
+        match request {
+            DevicesRequest::StartUnit(name) => {
+                let mut id = [0; 16];
+                let id = (self.random)(&mut id).then_some(id);
+                Vec::from([Effect::Chat(self.devices.start_unit(&name, id))])
+            }
+            DevicesRequest::FindUnits
+            | DevicesRequest::JoinUnit(_)
+            | DevicesRequest::AllowJoin(_)
+            | DevicesRequest::SameDigits
+            | DevicesRequest::StopJoining
+            | DevicesRequest::RemoveManager(_)
+            | DevicesRequest::LeaveUnit => {
+                let me = self.me.as_ref();
+                let acts = self.managers.request(request, &mut self.devices, me, now);
+                self.act(acts)
+            }
+            request => self.follow(Vec::from([Step::Device(Input::Chat(request))]), now),
+        }
     }
 
     pub fn network(&mut self, event: ConnectionEvent, now: Duration) -> Vec<Effect> {
@@ -134,18 +198,38 @@ impl Center {
     /// Does what is due.
     pub fn go_on(&mut self, now: Duration) -> Vec<Effect> {
         let mut effects = self.follow(Vec::from([Step::Device(Input::Nothing)]), now);
-        if self.has_network && self.me.is_some() {
+        if self.visits() {
             let steps = self.lines.go_on(&self.devices, now);
             effects.extend(self.follow(steps, now));
         }
+        if core::mem::take(&mut self.may_share) {
+            let random = self.random;
+            self.devices.count_changes(|| {
+                let mut stamp = [0; 4];
+                // Without it, only a power cut at a bad moment matters.
+                random(&mut stamp);
+                u32::from_be_bytes(stamp)
+            });
+            self.on_stick.changed();
+        }
+        let acts = self.managers.go_on(&mut self.devices, now);
+        effects.extend(self.act(acts));
         effects
     }
 
     pub fn deadline(&self, now: Duration) -> Option<Duration> {
-        let lines = (self.has_network && self.me.is_some())
+        let lines = self
+            .visits()
             .then(|| self.lines.deadline(&self.devices, now))
             .flatten();
-        [self.devices.deadline(), lines].into_iter().flatten().min()
+        let managers = self.managers.deadline(&self.devices, now);
+        let all = [self.devices.deadline(), lines, managers];
+        all.into_iter().flatten().min()
+    }
+
+    /// Devices obey only the active manager.
+    fn visits(&self) -> bool {
+        self.has_network && self.me.is_some() && !self.devices.is_passive()
     }
 
     /// One step leads to the next, until something has to happen outside.
@@ -162,7 +246,7 @@ impl Center {
             };
             // Its new address has to survive a restart.
             if let Input::Connected { .. } = input {
-                self.on_stick.changed();
+                self.changed();
             }
             for output in self.devices.handle(input, now) {
                 match output {

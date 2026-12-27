@@ -5,14 +5,18 @@ use core::{net::SocketAddr, time::Duration};
 #[cfg(test)]
 use evolos_device::Function;
 use evolos_device::{Functions, PublicKey, Reply, Request};
-use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, MAX_DEVICES, MAX_FOLDERS, Tag};
+use evolos_protocol::{
+    Contact, DeviceProblem, DevicesEvent, DevicesRequest, MAX_DEVICES, MAX_FOLDERS, ManagerInfo,
+    Tag, UnitInfo,
+};
 #[cfg(test)]
 use evolos_protocol::{Harm, Said};
+use evolos_secure::Identity;
 
 use crate::{
     device::{Device, Outcome, Wish, is_name},
     saved::{SavedList, Unreadable},
-    unit::Unit,
+    unit::{Unit, Version},
 };
 
 /// The connection proves the key before anything arrives here.
@@ -65,6 +69,15 @@ pub enum NotAdded {
     Name,
 }
 
+/// What is known about another manager until EvolOS ends.
+#[derive(Clone, Copy, Debug)]
+pub struct Seen {
+    key: PublicKey,
+    pub contact: Contact,
+    pub has: Option<Version>,
+    pub cannot_save: bool,
+}
+
 #[derive(Default)]
 pub struct Devices {
     all: Vec<Device>,
@@ -72,8 +85,13 @@ pub struct Devices {
     folders: Vec<String>,
     /// With it, this EvolOS proves to devices who it is. Nobody else may see it.
     private_key: Option<[u8; 32]>,
-    /// `None` until a person starts one.
+    /// The public key that belongs to it.
+    me: Option<PublicKey>,
+    /// `None` until a person starts one or joins one.
     unit: Option<Unit>,
+    /// What the other managers get, to notice a change.
+    shared: Option<Vec<u8>>,
+    seen: Vec<Seen>,
     /// Its page is open.
     watched: Option<PublicKey>,
 }
@@ -84,9 +102,17 @@ impl Devices {
     /// nothing may be saved over it.
     pub fn load(&mut self, data: &[u8]) -> Result<(), Unreadable> {
         let (saved, unit) = SavedList::read(data)?;
+        let private_key = saved.private_key;
+        *self = Devices::from_saved(saved, unit);
+        if let Some(key) = private_key {
+            self.set_private_key(key);
+        }
+        Ok(())
+    }
+
+    fn from_saved(saved: SavedList, unit: Option<Unit>) -> Devices {
         let mut new = Devices {
             unit,
-            private_key: saved.private_key,
             ..Devices::default()
         };
         for device in saved.devices {
@@ -96,8 +122,119 @@ impl Devices {
             }
         }
         new.sort_by(saved.folders);
-        *self = new;
-        Ok(())
+        new
+    }
+
+    /// Takes what the active manager sent in place of everything here. Returns
+    /// what the chat has to know.
+    pub fn adopt(
+        &mut self,
+        data: &[u8],
+        from: PublicKey,
+        unit_id: [u8; 16],
+        now: Duration,
+    ) -> Result<Vec<Output>, Unreadable> {
+        let (saved, unit) = SavedList::read(data)?;
+        let unit = unit.ok_or(Unreadable)?;
+        let oldest = self.unit.as_ref().map_or(0, |unit| unit.version.number);
+        let is_right = unit.id == unit_id
+            && unit.active == from
+            && unit.version.number >= oldest
+            && self.me().is_some_and(|me| me != from && unit.knows(me));
+        if !is_right {
+            return Err(Unreadable);
+        }
+        let new = Devices {
+            private_key: self.private_key,
+            me: self.me,
+            seen: core::mem::take(&mut self.seen),
+            ..Devices::from_saved(saved, Some(unit))
+        };
+        let old = core::mem::replace(self, new);
+        let is_gone = |key: &PublicKey| self.keys().all(|one| one != *key);
+        let gone: Vec<PublicKey> = old.keys().filter(is_gone).collect();
+        let gone = gone.into_iter().map(DevicesEvent::Removed);
+        let mut outputs: Vec<Output> = gone.map(Output::Chat).collect();
+        outputs.extend(self.handle(Input::ChatConnected, now));
+        Ok(outputs)
+    }
+
+    /// The copy goes, but the key of this EvolOS stays.
+    pub fn leave(&mut self, now: Duration) -> Vec<Output> {
+        let new = Devices {
+            private_key: self.private_key,
+            me: self.me,
+            ..Devices::default()
+        };
+        let old = core::mem::replace(self, new);
+        let gone = old.keys().map(DevicesEvent::Removed);
+        let mut outputs: Vec<Output> = gone.map(Output::Chat).collect();
+        outputs.extend(self.handle(Input::ChatConnected, now));
+        outputs
+    }
+
+    /// The public key of this EvolOS.
+    pub fn me(&self) -> Option<PublicKey> {
+        self.me
+    }
+
+    pub fn unit(&self) -> Option<&Unit> {
+        self.unit.as_ref()
+    }
+
+    /// `None` as well if another EvolOS is the active manager.
+    pub fn own_unit(&mut self) -> Option<&mut Unit> {
+        let me = self.me();
+        self.unit.as_mut().filter(|unit| Some(unit.active) == me)
+    }
+
+    /// Whether this EvolOS only keeps a copy for the active manager.
+    pub fn is_passive(&self) -> bool {
+        self.unit.is_some() && self.unit.as_ref().map(|unit| unit.active) != self.me()
+    }
+
+    pub fn seen(&mut self, key: PublicKey) -> &mut Seen {
+        let at = self.seen.iter().position(|one| one.key == key);
+        let at = at.unwrap_or_else(|| {
+            self.seen.push(Seen {
+                key,
+                contact: Contact::None,
+                has: None,
+                cannot_save: false,
+            });
+            self.seen.len() - 1
+        });
+        &mut self.seen[at]
+    }
+
+    /// Gives a new version to what changed. `stamp` is by chance.
+    pub fn count_changes(&mut self, stamp: impl FnOnce() -> u32) {
+        if self.own_unit().is_none() {
+            self.shared = None;
+            return;
+        }
+        let new = self.to_share();
+        if self.shared != new {
+            if self.shared.is_some()
+                && let Some(unit) = &mut self.unit
+            {
+                unit.version.counter = unit.version.counter.wrapping_add(1);
+                unit.version.stamp = stamp();
+            }
+            self.shared = self.to_share();
+        }
+    }
+
+    /// Everything that another manager needs, and its version. Only the active
+    /// one has it.
+    pub fn shared(&self) -> Option<(Version, &[u8])> {
+        Some((self.unit.as_ref()?.version, self.shared.as_deref()?))
+    }
+
+    fn to_share(&self) -> Option<Vec<u8>> {
+        let mut list = self.to_saved();
+        list.private_key = None;
+        self.unit.as_ref().map(|unit| list.write(Some(unit)))
     }
 
     pub fn private_key(&self) -> Option<[u8; 32]> {
@@ -106,6 +243,7 @@ impl Devices {
 
     pub fn set_private_key(&mut self, key: [u8; 32]) {
         self.private_key = Some(key);
+        self.me = Some(PublicKey(*Identity::from_private(key).public()));
     }
 
     pub fn keys(&self) -> impl Iterator<Item = PublicKey> {
@@ -130,12 +268,15 @@ impl Devices {
 
     /// Everything that has to survive a restart.
     pub fn save(&self) -> Vec<u8> {
-        let list = SavedList {
+        self.to_saved().write(self.unit.as_ref())
+    }
+
+    fn to_saved(&self) -> SavedList {
+        SavedList {
             private_key: self.private_key,
             folders: self.folders.clone(),
             devices: self.all.iter().map(Device::to_saved).collect(),
-        };
-        list.write(self.unit.as_ref())
+        }
     }
 
     /// As if the device had reported these functions and a person had
@@ -157,13 +298,36 @@ impl Devices {
     /// Takes along the devices that are in the list. A unit that is there stays.
     pub fn start_unit(&mut self, name: &str, id: Option<[u8; 16]>) -> DevicesEvent {
         if self.unit.is_none() {
-            self.unit = id.and_then(|id| Unit::start(name, id));
+            let me = self.me();
+            self.unit = id.zip(me).and_then(|(id, me)| Unit::start(name, id, me));
         }
         self.show_unit()
     }
 
-    fn show_unit(&self) -> DevicesEvent {
-        DevicesEvent::Unit(self.unit.as_ref().map(Unit::info))
+    pub fn show_unit(&self) -> DevicesEvent {
+        let me = self.me();
+        let info = |unit: &Unit| {
+            let managers = unit.managers.iter().map(|one| {
+                let seen = self.seen.iter().find(|seen| seen.key == one.key);
+                let is_me = Some(one.key) == me;
+                let is_active = one.key == unit.active;
+                let has = seen.and_then(|seen| seen.has);
+                ManagerInfo {
+                    key: one.key,
+                    name: one.name.clone(),
+                    is_active,
+                    is_me,
+                    contact: seen.map_or(Contact::None, |seen| seen.contact),
+                    has_all: is_active || is_me || has == Some(unit.version),
+                    cannot_save: seen.is_some_and(|seen| seen.cannot_save),
+                }
+            });
+            UnitInfo {
+                name: unit.name.clone(),
+                managers: managers.collect(),
+            }
+        };
+        DevicesEvent::Unit(self.unit.as_ref().map(info))
     }
 
     fn sort_by(&mut self, folders: Vec<String>) -> bool {
@@ -270,13 +434,32 @@ impl Devices {
     }
 
     fn request(&mut self, request: DevicesRequest, now: Duration) -> Vec<Output> {
+        if self.is_passive() {
+            return match request {
+                DevicesRequest::Read { id, .. }
+                | DevicesRequest::Switch { id, .. }
+                | DevicesRequest::Describe { id, .. }
+                | DevicesRequest::Setup { id, .. } => failed(id, DeviceProblem::Passive),
+                // Only the active manager changes something. The view does not
+                // offer it.
+                _ => Vec::new(),
+            };
+        }
         match request {
             // Belongs to what is plugged in, see `Ports`.
             DevicesRequest::Look { .. }
             | DevicesRequest::Pair { .. }
             | DevicesRequest::StopPairing
             // Needs random numbers, see `Center`.
-            | DevicesRequest::StartUnit(_) => Vec::new(),
+            | DevicesRequest::StartUnit(_)
+            // See `Managers`.
+            | DevicesRequest::FindUnits
+            | DevicesRequest::JoinUnit(_)
+            | DevicesRequest::AllowJoin(_)
+            | DevicesRequest::SameDigits
+            | DevicesRequest::StopJoining
+            | DevicesRequest::RemoveManager(_)
+            | DevicesRequest::LeaveUnit => Vec::new(),
             DevicesRequest::RenameUnit(name) => {
                 if let Some(unit) = &mut self.unit {
                     unit.rename(&name);

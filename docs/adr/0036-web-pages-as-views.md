@@ -28,7 +28,7 @@ People want to keep pages they use every day next to the views that a model buil
 
 **The size decides how we build it.** With `s`, the program has 8.4 MiB and draws a first picture in 11 ms. Built for speed it has 13.9 MiB and needs 7.5 ms. The boot program loads no file above 16 MiB, and nobody sees the difference of 4 ms.
 
-**Updates come as pull requests.** Every week a workflow takes the newest commit of the branch, builds and tests it. A person merges. The running cell says from which commit it was built, in the log and in the overview of the cells, and a test compares that with `blitz.toml`.
+**Updates come as pull requests.** Every week a [workflow](../../.github/workflows/blitz.yml) takes the newest commit of the branch, builds it, runs all checks and starts EvolOS with it. Only then it opens a pull request, and a person merges. The running cell says from which commit it was built, in the log and in the overview of the cells, and a test compares that with `blitz.toml`.
 
 ## Alternatives
 

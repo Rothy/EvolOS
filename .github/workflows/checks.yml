@@ -3,6 +3,12 @@ name: Checks
 on:
   push:
   pull_request:
+  # Checks the changes that a job of the calling workflow uploaded.
+  workflow_call:
+    inputs:
+      changes:
+        type: string
+        required: true
 
 permissions:
   contents: read
@@ -17,6 +23,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: inputs.changes
+        with:
+          name: ${{ inputs.changes }}
+          path: changes
+      - if: inputs.changes
+        run: git apply changes/*.patch
       - uses: actions/cache@v6
         with:
           path: |
@@ -40,6 +53,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@v8
+        if: inputs.changes
+        with:
+          name: ${{ inputs.changes }}
+          path: changes
+      - if: inputs.changes
+        run: git apply changes/*.patch
       - uses: actions/download-artifact@v8
         with:
           name: page

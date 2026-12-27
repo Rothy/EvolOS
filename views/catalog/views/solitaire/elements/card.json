@@ -1,0 +1,54 @@
+{
+  "takes": ["card", "chosen"],
+  "size": [112, 156],
+  "content": [
+    {
+      "if": "!card.up",
+      "rect": [0, 0, 112, 156],
+      "round": 10,
+      "fill": "#f2e8d5",
+      "stroke": "#d8cdb4",
+      "thick": 2,
+      "shadow": true
+    },
+    {"if": "!card.up", "rect": [7, 7, 98, 142], "round": 7, "fill": "#a94f4b", "stroke": "#e7b85c", "thick": 2},
+    {"if": "!card.up", "rect": [15, 15, 82, 126], "round": 5, "stroke": "#e7b85c", "thick": 1, "opacity": 0.65},
+    {"if": "!card.up", "text": "✦", "at": [56, 78], "size": 44, "align": "center", "fill": "#f4d35e"},
+    {
+      "if": "card.up",
+      "rect": [0, 0, 112, 156],
+      "round": 10,
+      "fill": "{chosen ? '#fff4c2' : '#f7f3e8'}",
+      "stroke": "{chosen ? '#f2c14e' : '#d8d0bd'}",
+      "thick": "{chosen ? 5 : 2}",
+      "shadow": true
+    },
+    {
+      "if": "card.up",
+      "text": "{rankName(card.rank)} {suitSymbol(card.suit)}",
+      "at": [10, 22],
+      "size": 22,
+      "bold": true,
+      "fill": "{cardColor(card.suit)}",
+      "width": 94,
+      "lines": 1
+    },
+    {
+      "if": "card.up",
+      "text": "{suitSymbol(card.suit)}",
+      "at": [56, 88],
+      "size": 48,
+      "align": "center",
+      "fill": "{cardColor(card.suit)}"
+    },
+    {
+      "if": "card.up",
+      "text": "{rankName(card.rank)}",
+      "at": [98, 134],
+      "size": 18,
+      "align": "right",
+      "bold": true,
+      "fill": "{cardColor(card.suit)}"
+    }
+  ]
+}

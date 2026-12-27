@@ -238,3 +238,40 @@ fn every_view_is_valid_and_can_be_found() {
         }
     }
 }
+
+/// A letter outside of English is a hint at a text that nobody translated.
+/// Only the search words may be in other languages.
+#[test]
+fn texts_are_in_english() {
+    let mut open = vec![Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/views")).to_path_buf()];
+    let mut files = 0;
+    // Its cards teach the words of another language.
+    let lesson = "flashcards.json";
+    while let Some(path) = open.pop() {
+        if path.ends_with(lesson) {
+            continue;
+        }
+        if path.is_dir() {
+            open.extend(
+                fs::read_dir(&path)
+                    .unwrap()
+                    .map(|entry| entry.unwrap().path()),
+            );
+            continue;
+        }
+        let mut text = fs::read_to_string(&path).unwrap();
+        if path.extension().is_some_and(|ending| ending == "json") {
+            let mut entry: Value = serde_json::from_str(&text).unwrap();
+            if let Some(entry) = entry.as_object_mut() {
+                entry.remove("words");
+            }
+            text = entry.to_string();
+        }
+        let strange = text
+            .split_whitespace()
+            .find(|word| word.chars().any(|c| c.is_alphabetic() && !c.is_ascii()));
+        assert_eq!(strange, None, "in {}", path.display());
+        files += 1;
+    }
+    assert!(files > 50, "only {files} files");
+}

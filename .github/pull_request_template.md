@@ -10,4 +10,4 @@
 ## Before you open it
 
 - [ ] Commits are signed off with `git commit -s`
-- [ ] If an AI wrote code: I understand it, I tested it, and I say here what it wrote
+- [ ] If an AI wrote code: I understand it, I tested it, and I say here what it wrote and which model it was

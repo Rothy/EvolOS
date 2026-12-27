@@ -816,7 +816,7 @@ def model_in_the_cloud(guest: Guest, person: Person, network: FakeNetwork) -> No
     person.ask("find models")
     guest.expect("searched the network", REPLY_TIMEOUT, log)
     person.look()
-    for _ in range(7):  # Back to the passphrase.
+    for _ in range(9):  # Back to the passphrase.
         person.press("shift-tab")
     person.type("correct horse\n")
     guest.expect("[keys] the passphrase is wrong", REPLY_TIMEOUT, log)

@@ -98,10 +98,14 @@ def before(args):
 
 
 def steps(image, tmp):
-    for turn in range(6):
-        rate(f"{turn} before", image, tmp, before, 40, 5.0)
-        rate(f"{turn} after", image, tmp, lambda args: args, 40, 5.0)
-    hang(image, tmp, 80)
+    os.environ["EVOLOS_ACCEL"] = "kvm"
+    again = 0
+    for _ in range(100):
+        guest = qemu.Guest(image, tmp, 512)
+        guest.expect(qemu.LOADED, 70)
+        again += guest.starts - 1
+        guest.stop()
+    print("GUEST", again, "restarts in 100 tests", flush=True)
 
 
 main()

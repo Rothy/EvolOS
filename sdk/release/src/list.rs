@@ -22,7 +22,7 @@ pub const MAX_FILES: usize = 64;
 pub const MAX_FILE_BYTES: u32 = 16 << 20;
 
 const HEADER: &str = "EvolOS list 1";
-const MAX_WORD: usize = 40;
+pub(crate) const MAX_WORD: usize = 40;
 
 /// A SHA-256.
 pub type Sum = [u8; 32];
@@ -153,7 +153,7 @@ fn is_name(name: &str) -> bool {
 }
 
 /// Shown on the screen and part of an address, so nothing surprising is in it.
-fn word(value: &str) -> Option<String> {
+pub(crate) fn word(value: &str) -> Option<String> {
     let is_good = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'z' | b'.' | b'-');
     let is_word = (1..=MAX_WORD).contains(&value.len())
         && value.bytes().all(is_good)
@@ -162,7 +162,7 @@ fn word(value: &str) -> Option<String> {
     is_word.then(|| value.into())
 }
 
-fn read_sum(hex: &str) -> Option<Sum> {
+pub(crate) fn read_sum(hex: &str) -> Option<Sum> {
     let digit = |byte: u8| match byte {
         b'0'..=b'9' => Some(byte - b'0'),
         b'a'..=b'f' => Some(byte - b'a' + 10),

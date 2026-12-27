@@ -3,7 +3,7 @@
 
 use crate::pci::Device;
 use evolos_cell::api::{MAX_WAIT, Priority};
-use evolos_protocol::{DRIVER_CELLS, Service};
+use evolos_protocol::{DRIVER_CELLS, Service, VIEW_CELLS, ViewKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Grant {
@@ -123,8 +123,12 @@ pub struct Manifest {
 }
 
 impl Manifest {
-    /// A driver without its device would only take the place of another one.
+    /// A driver without its device would only take the place of another one, and
+    /// a view only runs once somebody opens it.
     pub fn is_needed(&self, has_device: bool) -> bool {
+        if VIEW_CELLS.contains(&self.name) {
+            return false;
+        }
         self.grants.iter().all(|grant| match grant {
             Grant::Device(matches) => has_device || matches.contains(&Match::Ps2),
             // Only a person can start it.
@@ -300,6 +304,10 @@ const SERVICES: &[Manifest] = &[
         grants: &[],
         essential: false,
     },
+    view(0),
+    view(1),
+    view(2),
+    view(3),
     Manifest {
         name: "trial",
         file: INTERPRETER,
@@ -313,6 +321,32 @@ const SERVICES: &[Manifest] = &[
     kept_driver(2),
     kept_driver(3),
 ];
+
+/// Shows web pages.
+const PAGE: &str = "PAGE.ELF";
+/// Shows views that EvolOS made.
+const MADE: &str = "MADE.ELF";
+
+/// What runs in the cell of a view, and how much memory it may take.
+pub const fn program_of_view(kind: ViewKind) -> (&'static str, u64) {
+    match kind {
+        ViewKind::Page => (PAGE, 256 * MIB),
+        ViewKind::Made => (MADE, 48 * MIB),
+    }
+}
+
+/// The program and its memory depend on the view.
+const fn view(place: usize) -> Manifest {
+    let (file, memory_limit) = program_of_view(ViewKind::Made);
+    Manifest {
+        name: VIEW_CELLS[place],
+        file,
+        priority: Priority::Interactive,
+        memory_limit,
+        grants: &[],
+        essential: false,
+    }
+}
 
 const fn kept_driver(number: usize) -> Manifest {
     Manifest {
@@ -329,6 +363,8 @@ const fn kept_driver(number: usize) -> Manifest {
 pub const KEPT: usize = SERVICES.len() - DRIVER_CELLS.len();
 /// The cell of a driver that a person tries.
 pub const TRIAL: usize = KEPT - 1;
+/// The first cell for a view.
+pub const VIEWS: usize = TRIAL - VIEW_CELLS.len();
 
 #[derive(Clone, Copy)]
 pub struct Connection {
@@ -685,6 +721,19 @@ mod tests {
     }
 
     #[test]
+    fn a_view_has_nothing_but_the_way_to_the_chat() {
+        for (index, name) in (VIEWS..TRIAL).zip(VIEW_CELLS) {
+            let cell = &CELLS[index];
+            assert_eq!(cell.name, name);
+            assert!(cell.grants.is_empty() && !cell.essential);
+            assert_eq!(neighbours(name).count(), 0);
+            assert!(program(index).is_none());
+        }
+        // The chat opens this one, and the manager passes it on.
+        assert!(CONNECTIONS.iter().all(|it| it.service != Service::View));
+    }
+
+    #[test]
     fn only_the_storage_writes_to_disks() {
         assert_eq!(holders(Grant::SavedFiles), ["storage"]);
         let storage = CELLS.iter().find(|cell| cell.name == "storage").unwrap();
@@ -763,10 +812,13 @@ mod tests {
             .filter(|cell| !cell.is_needed(false))
             .map(|cell| cell.name)
             .collect();
-        assert_eq!(unneeded[0], "trial");
-        assert_eq!(unneeded[1..5], DRIVER_CELLS);
-        assert_eq!(unneeded[5..], ["nvme", "e1000e", "virtnet", "usb"]);
-        let is_right = |cell: &Manifest| cell.is_needed(true) != cell.grants.contains(&Grant::Loan);
+        assert_eq!(unneeded[..4], VIEW_CELLS);
+        assert_eq!(unneeded[4], "trial");
+        assert_eq!(unneeded[5..9], DRIVER_CELLS);
+        assert_eq!(unneeded[9..], ["nvme", "e1000e", "virtnet", "usb"]);
+        let waits_for_a_person =
+            |cell: &Manifest| cell.grants.contains(&Grant::Loan) || VIEW_CELLS.contains(&cell.name);
+        let is_right = |cell: &Manifest| cell.is_needed(true) != waits_for_a_person(cell);
         assert!(CELLS.iter().all(is_right));
     }
 
@@ -817,6 +869,7 @@ mod tests {
             assert!(cell.name.len() <= MAX_NAME.min(8));
             let file = match cell.grants {
                 [Grant::Loan] => INTERPRETER.into(),
+                _ if VIEW_CELLS.contains(&cell.name) => MADE.into(),
                 _ => format!("{}.ELF", cell.name.to_uppercase()),
             };
             assert_eq!(cell.file, file);

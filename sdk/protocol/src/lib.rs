@@ -358,10 +358,21 @@ pub enum ToManager {
     StopDriver {
         number: u8,
     },
+    /// Comes with one end of a channel for [`Service::View`]. The view starts in a
+    /// new cell at this place, one of [`VIEW_CELLS`]. It replaces the last one.
+    OpenView {
+        place: u8,
+        kind: ViewKind,
+    },
+    CloseView {
+        place: u8,
+    },
 }
 
 /// The cells for the drivers that a person keeps.
 pub const DRIVER_CELLS: [&str; 4] = ["driver 1", "driver 2", "driver 3", "driver 4"];
+/// The cells for open views.
+pub const VIEW_CELLS: [&str; MOST_VIEWS] = ["view 1", "view 2", "view 3", "view 4"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screen {

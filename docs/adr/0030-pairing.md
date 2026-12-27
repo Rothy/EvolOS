@@ -81,11 +81,13 @@ On an ESP32-C3 with the settings of our firmware, on 2026-12-26:
 
 ## IPv6
 
-Every device also has the IPv6 address for its own network (`fe80::`), made from the number of its chip. It never changes, so a side that knows IPv6 finds the device again after the router gave it another IPv4 address.
+Every device also has the IPv6 address for its own network (`fe80::`), made from the number of its chip. It never changes, so EvolOS finds the device again after the router gave it another IPv4 address.
+
+**EvolOS uses IPv6 first** (since 2026-12-27, [issue 40](https://github.com/Rothy/EvolOS/issues/40)). It makes its own address in the same way, so both reach each other without a router that assigns addresses. If that fails, it tries the addresses of IPv4. The device tells all its addresses each time EvolOS connects, so EvolOS also learns the one of IPv6 of a device that was paired before. An address only says where to look. The key decides who it is.
 
 It gets no IPv6 address for the internet. The network library asks a router for one only in the first seconds after the start, and keeps the old one after changing to another network. In the home network it would add nothing, and nobody from outside should reach a device directly.
 
 ## Open
 
-- How EvolOS finds a device again after its IPv4 address has changed, as it has no IPv6 yet: by its name in the network (mDNS), or because the device reports itself.
+- How EvolOS finds a device again if a Wi-Fi router blocks IPv6 between its devices and the IPv4 address has changed.
 - Whether an owner may add another one from far away.

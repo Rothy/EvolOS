@@ -121,7 +121,8 @@ impl Internet {
             match address {
                 Some(address) => {
                     let to = SocketAddrV4::new(address, PORT);
-                    self.connections.open(id, to, interface, sockets, now);
+                    self.connections
+                        .open(id, to.into(), interface, sockets, now);
                 }
                 None => self.connections.refuse(id),
             }
@@ -157,7 +158,11 @@ pub fn public_address(
         Err(dns::GetQueryResultError::Failed) => None,
         Ok(addresses) => addresses
             .iter()
-            .map(|&IpAddress::Ipv4(address)| address)
+            .filter_map(|address| match address {
+                IpAddress::Ipv4(address) => Some(*address),
+                // It was not asked for.
+                IpAddress::Ipv6(_) => None,
+            })
             .find(|&address| is_public(address)),
     })
 }

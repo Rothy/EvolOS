@@ -103,7 +103,7 @@ impl Search {
             let Some(server) = waiting.pop_front() else {
                 break;
             };
-            if let Some(socket) = sockets.connect(interface, server, (64, 64)) {
+            if let Some(socket) = sockets.connect(interface, server.into(), (64, 64)) {
                 self.probes.push(Probe {
                     socket,
                     server,

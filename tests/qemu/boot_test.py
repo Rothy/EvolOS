@@ -23,6 +23,7 @@ from fake_disks import SECRET, FakeDisks  # noqa: E402
 import fake_driver  # noqa: E402
 from fake_models import ADDRESS as SERVER  # noqa: E402
 from fake_device import ADDRESS as DEVICE  # noqa: E402
+from fake_device import ADDRESS_6 as DEVICE_6  # noqa: E402
 from fake_device import LIGHT, FakeDevice  # noqa: E402
 from fake_device import PORT as DEVICE_PORT  # noqa: E402
 from fake_models import ModelServer  # noqa: E402
@@ -112,9 +113,8 @@ ENDLESS = ["Again", " and again,", " and on,"]
 
 # In the order of the panel. The manager does not show itself.
 CELLS = [name for name in ALL_CELLS if name != "manager"]
-# These have no program of their own.
-SHARED = ["web", "view 1", "view 2", "view 3", "view 4", "trial"]
-CELLS[CELLS.index("workshop") + 1 : 0] = SHARED
+# These have no program of their own. The cells of views are only there while one is open.
+CELLS[CELLS.index("workshop") + 1 : 0] = ["web", "trial"]
 # The driver of each network card that QEMU can emulate.
 DRIVERS = {"virtio-net-pci": "virtnet", "e1000e": "e1000e"}
 
@@ -1276,6 +1276,8 @@ def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.press("ret")
     guest.expect("[devices] paired a device", REPLY_TIMEOUT, log)
     person.wait("a visit over the network", lambda _: network.device.visits > 0)
+    assert (DEVICE_6, DEVICE_PORT) in network.targets, "it uses IPv6"
+    assert (DEVICE, DEVICE_PORT) not in network.targets, "and needs no IPv4"
     person.look()
     person.guest.key("esc")
     person.look()
@@ -1383,7 +1385,7 @@ SCENES = [
         "pairs a device over USB, and then uses it over the network",
         pair_over_usb,
         None,
-        lambda: FakeNetwork(device=FakeDevice(has_cable=True)),
+        lambda: FakeNetwork("e1000e", device=FakeDevice(has_cable=True)),
     ),
     (
         "changes the model while the chat goes on, or says why it cannot",

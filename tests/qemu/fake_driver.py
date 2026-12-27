@@ -44,12 +44,17 @@ let fromReader = 0;
 let sequence = 0;
 let last = null;
 
-function ask() {
+function ask(patience) {
   sequence = (sequence + 1) % 256;
   const question = [GET_SLOT_STATUS, 0, 0, 0, 0, 0, sequence, 0, 0, 0];
-  if (!usb.write(toReader, question)) log.write("The reader refuses the question.");
-  const answer = usb.read(fromReader, 64, 300);
-  if (answer[0] !== SLOT_STATUS || answer[6] !== sequence) return null;
+  if (!usb.write(toReader, question)) {
+    log.write("The reader refuses the question.");
+    return null;
+  }
+  let answer = usb.read(fromReader, 64, patience);
+  // An answer that was late belongs to an earlier question.
+  while (answer && answer[6] !== sequence) answer = usb.read(fromReader, 64, patience);
+  if (!answer || answer[0] !== SLOT_STATUS) return null;
   return (answer[7] & 3) !== NO_CARD;
 }
 
@@ -58,13 +63,15 @@ function start() {
     if (it.kind === "bulk" && it.address < 0x80) toReader = it.address;
     if (it.kind === "bulk" && it.address >= 0x80) fromReader = it.address;
   }
-  return ask() !== null;
+  return ask(3000) !== null;
 }
 
 function round() {
-  const hasCard = ask();
-  if (hasCard !== last) log.write(hasCard ? "There is a card." : "The slot is empty.");
-  last = hasCard;
+  const hasCard = ask(200);
+  if (hasCard !== null && hasCard !== last) {
+    log.write(hasCard ? "There is a card." : "The slot is empty.");
+    last = hasCard;
+  }
   time.wait(200);
 }
 """

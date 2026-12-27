@@ -4,13 +4,16 @@
 use crate::{frames::Frames, instant, times};
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::{
-    net::{Ipv4Addr, SocketAddrV4},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddrV4},
     time::Duration,
 };
 use smoltcp::{
     iface::{Config, Interface, SocketHandle, SocketSet},
     socket::{tcp, udp},
-    wire::{DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, IpCidr, IpEndpoint, Ipv4Cidr},
+    wire::{
+        DhcpMessageType, DhcpPacket, DhcpRepr, EthernetAddress, IpCidr, IpEndpoint, Ipv4Cidr,
+        Ipv6Cidr,
+    },
 };
 
 /// Address of the server that every name leads to.
@@ -34,6 +37,9 @@ pub struct Router {
     /// Whose addresses somebody asked for.
     pub questions: BTreeSet<Ipv4Addr>,
     pub models: SocketHandle,
+    /// A device with EvolOS that takes one connection and says nothing.
+    pub device: SocketHandle,
+    pub has_device: bool,
     pub assigns: bool,
     pub knows_names: bool,
     /// What the name server says for every other name.
@@ -54,6 +60,8 @@ pub struct Router {
 
 impl Router {
     pub const ADDRESS: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 1);
+    /// Only valid inside this network.
+    pub const DEVICE: Ipv6Addr = Ipv6Addr::new(0xFE80, 0, 0, 0, 0, 0xFF, 0xFE00, 1);
     pub const GIVEN: Ipv4Addr = Ipv4Addr::new(192, 168, 1, 50);
 
     pub fn receive(&mut self, frame: Vec<u8>) {
@@ -66,7 +74,7 @@ impl Router {
         }
         const TCP: u8 = 6;
         const SYN: u8 = 2;
-        if frame.len() > 47 && frame[23] == TCP && frame[47] == SYN {
+        if frame.len() > 47 && frame[12..14] == [8, 0] && frame[23] == TCP && frame[47] == SYN {
             self.connections += 1;
         }
         self.frames.arrived(frame);
@@ -80,6 +88,12 @@ impl Router {
         self.serve_dhcp();
         self.serve_names();
         self.serve_models();
+        let device = self.sockets.get_mut::<tcp::Socket>(self.device);
+        if !self.has_device {
+            device.abort();
+        } else if !device.is_open() {
+            device.listen(evolos_device::PORT).unwrap();
+        }
         let server = self.sockets.get_mut::<tcp::Socket>(self.server);
         if !server.is_open() {
             server.listen((INTERNET, 443)).unwrap();
@@ -183,6 +197,8 @@ impl Default for Router {
                 let cidr = IpCidr::Ipv4(Ipv4Cidr::new(address, prefix));
                 addresses.push(cidr).unwrap();
             }
+            let own = Ipv6Cidr::new(Self::DEVICE, 64);
+            addresses.push(IpCidr::Ipv6(own)).unwrap();
         });
         let mut sockets = SocketSet::new(vec![]);
         let mut port = |number: u16| {
@@ -198,11 +214,14 @@ impl Default for Router {
         let server = sockets.add(tcp::Socket::new(buffer(), buffer()));
         let buffer = || tcp::SocketBuffer::new(vec![0; 8192]);
         let models = sockets.add(tcp::Socket::new(buffer(), buffer()));
+        let device = sockets.add(tcp::Socket::new(buffer(), buffer()));
         Router {
             is_on: true,
             closes: false,
             questions: BTreeSet::new(),
             models,
+            device,
+            has_device: true,
             assigns: true,
             knows_names: true,
             answer: INTERNET,

@@ -590,6 +590,9 @@ impl Devices {
             Some(Question::Units) => return self.draw_units(scene),
             Some(Question::Allow) => return self.draw_allow(scene),
             Some(Question::Meeting) => return self.draw_meeting(scene),
+            Some(Question::Manager(key)) => return self.draw_manager(scene, key),
+            Some(Question::TakeOver) => return self.draw_take_over(scene),
+            Some(Question::Changing) => return self.draw_changing(scene),
             Some(Question::MoreTags) => return self.draw_more_tags(scene),
             Some(
                 question @ (Question::Name

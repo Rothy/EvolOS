@@ -23,25 +23,27 @@ use crate::{
 
 const STEP: Duration = Duration::from_millis(250);
 
-struct Pc {
-    center: Center,
-    is_on: bool,
+pub(crate) struct Pc {
+    pub center: Center,
+    pub is_on: bool,
     announced: Option<Announcement>,
     /// Numbers of its lines, and who has the other end with which number.
-    lines: BTreeMap<u32, (usize, u32)>,
+    pub lines: BTreeMap<u32, (usize, u32)>,
     accepted: u32,
-    events: Vec<DevicesEvent>,
+    pub events: Vec<DevicesEvent>,
 }
 
-type Lie = fn(&mut Vec<u8>);
+pub(crate) type Lie = fn(&mut Vec<u8>);
 
-struct Home {
-    pcs: Vec<Pc>,
-    now: Duration,
+pub(crate) struct Home {
+    pub pcs: Vec<Pc>,
+    pub now: Duration,
     /// Everything that was sent, to look for secrets.
     sent: Vec<Vec<u8>>,
     /// Changes what is sent from this PC.
-    lies: Option<(usize, Lie)>,
+    pub lies: Option<(usize, Lie)>,
+    /// The line breaks after so many more messages of this PC.
+    pub breaks: Option<(usize, usize)>,
 }
 
 /// Not random, but not the same twice.
@@ -78,6 +80,7 @@ impl Home {
             now: Duration::ZERO,
             sent: Vec::new(),
             lies: None,
+            breaks: None,
         };
         for at in 0..count {
             home.start(at);
@@ -86,7 +89,7 @@ impl Home {
     }
 
     /// The first PC has a unit with these devices.
-    fn with_unit(count: usize, devices: usize) -> Home {
+    pub fn with_unit(count: usize, devices: usize) -> Home {
         let mut home = Home::new(count);
         for at in 0..devices {
             let key = device(at);
@@ -114,7 +117,7 @@ impl Home {
         }
     }
 
-    fn ask(&mut self, at: usize, request: DevicesRequest) {
+    pub fn ask(&mut self, at: usize, request: DevicesRequest) {
         let effects = self.pcs[at].center.chat(request, self.now);
         self.follow(at, effects);
     }
@@ -173,6 +176,15 @@ impl Home {
                 {
                     lie(&mut data);
                 }
+                if let Some((who, count)) = &mut self.breaks
+                    && *who == at
+                {
+                    if *count == 0 {
+                        self.breaks = None;
+                        return self.cut(at, id);
+                    }
+                    *count -= 1;
+                }
                 self.sent.push(data.clone());
                 if let Some(&(other, there)) = self.pcs[at].lines.get(&id) {
                     // Networks cut messages wherever they like.
@@ -192,7 +204,7 @@ impl Home {
     }
 
     /// The network ends a line for both.
-    fn cut(&mut self, at: usize, id: u32) {
+    pub fn cut(&mut self, at: usize, id: u32) {
         if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
             self.pcs[other].lines.remove(&there);
             self.line(other, ConnectionEvent::Closed { id: there });
@@ -200,7 +212,7 @@ impl Home {
         }
     }
 
-    fn pass(&mut self, seconds: u64) {
+    pub fn pass(&mut self, seconds: u64) {
         let end = self.now + Duration::from_secs(seconds);
         while self.now < end {
             self.now += STEP;
@@ -213,7 +225,7 @@ impl Home {
         }
     }
 
-    fn switch_off(&mut self, at: usize) {
+    pub fn switch_off(&mut self, at: usize) {
         for id in self.pcs[at].lines.keys().copied().collect::<Vec<u32>>() {
             if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
                 self.pcs[other].lines.remove(&there);
@@ -224,7 +236,7 @@ impl Home {
     }
 
     /// With what is on its stick.
-    fn switch_on(&mut self, at: usize) {
+    pub fn switch_on(&mut self, at: usize) {
         let list = self.pcs[at].center.devices.save();
         self.pcs[at] = pc(&list);
         self.start(at);
@@ -248,7 +260,7 @@ impl Home {
         }
     }
 
-    fn manager(&mut self, at: usize, who: usize) -> Option<ManagerInfo> {
+    pub fn manager(&mut self, at: usize, who: usize) -> Option<ManagerInfo> {
         let key = self.pcs[who].center.own_key().unwrap();
         let unit = self.unit(at)?;
         unit.managers.into_iter().find(|one| one.key == key)
@@ -275,7 +287,7 @@ impl Home {
         (there, here)
     }
 
-    fn join(&mut self, who: usize, name: &str) {
+    pub fn join(&mut self, who: usize, name: &str) {
         let (there, here) = self.meet(who, name);
         assert_eq!(there, here);
         self.ask(0, DevicesRequest::SameDigits);
@@ -285,7 +297,7 @@ impl Home {
         assert_eq!(self.joining(who).last(), Some(&Joining::Joined));
     }
 
-    fn names(&self, at: usize) -> Vec<(PublicKey, String)> {
+    pub fn names(&self, at: usize) -> Vec<(PublicKey, String)> {
         self.pcs[at].center.devices.names()
     }
 
@@ -297,7 +309,7 @@ impl Home {
     }
 }
 
-fn device(at: usize) -> PublicKey {
+pub(crate) fn device(at: usize) -> PublicKey {
     let mut key = [9; 32];
     key[..8].copy_from_slice(&(at as u64 + 1).to_be_bytes());
     PublicKey(key)

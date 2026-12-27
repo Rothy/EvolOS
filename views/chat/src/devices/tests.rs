@@ -318,3 +318,13 @@ fn a_sentence_looks_for_units_to_join() {
         assert_eq!(app.devices.take_effects(), [DevicesRequest::FindUnits]);
     }
 }
+
+#[test]
+fn a_sentence_asks_to_take_over() {
+    for text in ["Take over the devices", "take over the unit."] {
+        let mut app = started();
+        enter(&mut app, text);
+        assert_eq!(app.view, View::Devices, "{text}");
+        assert_eq!(app.devices.take_effects(), [], "only a person can agree");
+    }
+}

@@ -40,11 +40,11 @@ pub use cloud::{
     is_cloud,
 };
 pub use devices::{
-    Board, Contact, DeviceDetails, DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest,
-    DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm,
-    JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_MANAGERS, MAX_SAID, MAX_UNIT_NAME,
-    ManagerInfo, Offers, PairingProblem, PairingStep, PartInfo, Plugged, PluggedState, Said,
-    UnitInfo, unit_name,
+    Board, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind,
+    DeviceListEvent, DeviceListRequest, DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest,
+    FIRST_RIGHTS, FunctionInfo, Harm, JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST,
+    MAX_MANAGERS, MAX_SAID, MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep,
+    PartInfo, Plugged, PluggedState, Said, UnitInfo, unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};

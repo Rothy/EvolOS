@@ -170,7 +170,7 @@ impl Cell {
         let id = wanted.id;
         let is_free = self.pairing.is_none() && self.ports.can_pair(wanted.port);
         let problem = match self.center.own_key() {
-            _ if self.center.devices.is_passive() => PairingProblem::Passive,
+            _ if self.center.devices.is_fixed() => PairingProblem::Passive,
             Some(me) if is_free => {
                 let (pairing, open) = Pairing::new(wanted, me, now());
                 self.pairing = Some(pairing);
@@ -503,6 +503,8 @@ fn note(event: &DevicesEvent) {
         // The digits are for people only.
         DevicesEvent::Joining(Joining::Digits(_)) => log!("joining: two people compare digits"),
         DevicesEvent::Joining(joining) => log!("joining: {joining:?}"),
+        DevicesEvent::Changing(changing) => log!("changing the active manager: {changing:?}"),
+        DevicesEvent::Overruled { .. } => log!("another manager has taken over"),
         _ => {}
     }
 }

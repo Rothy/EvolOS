@@ -60,6 +60,16 @@ This is an old and proven idea: distributed databases call it a term with fencin
 
 **A device does not need a manager to work.** Its rules, and [what devices do together](0050-devices-talk-directly.md), go on during a change.
 
+**How a device keeps it,** proposed for `sdk/device` and read against the firmware on 2026-12-27, not built:
+
+- The list of managers is one record with the owners: each owner has a mark if it is a manager, and beside them are the number, the counter and the manager that leads now. So nothing is kept twice, and nothing can be saved by half.
+- **A manager that is removed also stops being an owner, in the same step.** The number does not concern owners without the mark, so otherwise a lost stick could go on giving orders.
+- Only the cable makes the first list, together with who leads. Whoever is in it has the right "manage". A device that was paired before needs the cable once, because it cannot know which of its owners is a manager and which a development PC. A new one gets the list while it is paired.
+- Over the network, only the manager that leads changes the list. It cannot give a right that it does not have, cannot remove itself, and cannot change the number at the same time.
+- A manager says its number once for each change, not with each order. The connection proves the key, and the device compares it with who leads. If that changes during an update, the new one starts the update again.
+- Requests that only read are listed by name, because some of them need the right to develop today.
+- EvolOS sends these requests only to a firmware that has them.
+
 ### Two ways to change
 
 | | Planned | Emergency |
@@ -72,7 +82,7 @@ This is an old and proven idea: distributed databases call it a term with fencin
 | 4 | The other one becomes active with the next number and visits all devices | The passive one becomes active with the next number and visits all devices |
 | Can be lost | Nothing | What the old one did after its last contact |
 
-If the planned way stops in the middle, the old one takes over again with the next number. If the broken one comes back, it hears the higher number and becomes passive. It shows what only it knew, and a person decides about that.
+If the planned way stops in the middle, the old one takes over again. Its number is higher by two, because the other one may have become active without being able to say so. If the broken one comes back, it hears the higher number and becomes passive. It shows what only it knew, and a person decides about that.
 
 **With two managers, a person decides about an emergency, never a program.** If the connection between both is cut, each sees the other one as missing, and no trick can tell who is right. From three managers on, more than half of them can decide by themselves. That can follow later.
 
@@ -120,20 +130,25 @@ This is also how two computers with EvolOS get to know each other in general, se
 
 **Steps 1 to 3 are built,** except for these parts:
 
-- The display of what is ready does not say yet how many devices know the passive manager. No device does before step 4.
 - There is no way to enter an address. In a network that does not pass on multicast, a unit is not found.
 - A passive manager shows the devices, but not their state. It would have to ask the active one.
+
+**Step 5 is built between the managers.** The devices do not take part in it before step 4. Until then, they accept only managers that they learned over the cable, and nothing stops an old manager from giving orders to them until it has met the new one. The view says before a change how many devices accept the other manager, and what to do with the rest.
 
 How it works in the code:
 
 - [`services/network`](../../services/network/src/units.rs) opens TCP port 48631 only while it announces a unit, and UDP port 5353 only while it announces one or looks for one. A connection from an address outside the home is ended before anybody reads from it. At most six can come from others. A search believes only the address from which an answer really came, not the one inside it.
 - [`services/devices`](../../services/devices/src/managers.rs) does everything else. The passive manager calls the active one, says every ten seconds which version it has, and gets the whole list if that is not the newest.
 - The version has a third part besides the number and the counter: a stamp by chance. After a power cut, the active manager can have lost its last changes and counts the same numbers again. The stamp tells the two apart, and what the active one has counts.
+- For a planned change, the active one says which version it has. Only a passive one with exactly this version and a stick that works becomes active, and says so. Until then, the old one gives no new orders, but is still the active one after a restart.
+- Every active manager looks for its own unit when it starts, and once a minute. If it finds a higher number, it calls and takes the list from there, as a passive one does. The number that it finds proves nothing, only the key of a manager in its list does.
+- An active manager that becomes passive in this way names the devices that only it had.
+- In the emergency, EvolOS refuses to take over as long as the active one is connected.
 - Only an EvolOS without devices and without a unit can join. Otherwise its own devices would be lost, because nothing is merged, and the active manager could not talk to them.
 - A unit has at most four managers, as many as a device can know as its owners.
 - An older EvolOS refuses a list with a unit and leaves it as it is, because it would lose the unit when saving.
 
-`tests/qemu/boot_test.py "joins the unit"` starts two computers in one network. Two real PCs have not been tested.
+`tests/qemu/boot_test.py "joins the unit"` starts two computers in one network and changes the active one in both ways. The tests of `services/devices` lose each message of a change once, and restart three managers at any moment. Two real PCs have not been tested.
 
 ## Alternatives
 
@@ -154,6 +169,9 @@ How it works in the code:
 - EvolOS has to run for months to be a good manager. It cannot yet.
 
 ## Open
+
+- If the new active manager loses its power in the second between its answer and the end of saving, both are passive. A person then lets one of them take over.
+- A manager that was removed while it was away still believes to be active when it comes back. The others ignore it, but it does not say so.
 
 - Devices that were paired without the right to develop cannot be introduced to a manager or get rules. They need the cable once more.
 - Whether a device can belong to two units, for example a heater of the house and of a flat

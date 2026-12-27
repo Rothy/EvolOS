@@ -1,0 +1,5 @@
+# Change the active manager
+
+> Search: take over, take over devices, change active manager, "active manager is broken", pc broken, other pc active, manager wechseln, geräte übernehmen, aktiver manager kaputt
+
+Only the active manager of a unit uses the devices. To make another EvolOS active, write `Take over the devices` there, or open it in the unit on the active manager and select **Make it active**. If the active one is broken, **Take over** works without it. What was changed there since the last contact is lost. If the old one comes back, it becomes passive by itself. A device that does not accept the new active manager has to be paired there again with the cable.

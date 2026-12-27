@@ -359,3 +359,28 @@ fn after_a_new_address_the_unit_is_found_there() {
     let is_there = |event: &Event| matches!(event, Event::Found { at, .. } if *at == four_of(77));
     assert!(found.iter().any(is_there), "{found:?}");
 }
+
+/// Two that both announce the same unit have to hear of each other, so that the
+/// older one steps back.
+#[test]
+fn two_active_managers_of_one_unit_find_each_other() {
+    let mut home = Home::new(2);
+    let newer = Announcement {
+        number: 4,
+        ..unit("Home")
+    };
+    home.announce(1, Some(unit("Home")));
+    home.announce(2, Some(newer.clone()));
+    home.pass(3);
+    let found = |unit: &Announcement, who| {
+        [six_of(who), four_of(who)].map(|at| Event::Found {
+            unit: unit.clone(),
+            at,
+        })
+    };
+    for (who, unit, at) in [(1, newer, 2), (2, unit("Home"), 1)] {
+        let mut events = home.find(who);
+        assert_eq!(events.pop(), Some(Event::Searched));
+        assert_eq!(events, found(&unit, at), "only the other one");
+    }
+}

@@ -1,7 +1,9 @@
+use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
-    Contact, DevicesEvent, DevicesRequest, JoinProblem, Joining, ManagerInfo, UnitInfo,
+    ChangeProblem, Changing, Contact, DevicesEvent, DevicesRequest, JoinProblem, Joining,
+    ManagerInfo, UnitInfo,
 };
 
 use crate::{Action, Devices, Field};
@@ -25,6 +27,7 @@ fn manager(number: u8, name: &str) -> ManagerInfo {
         contact: Contact::None,
         has_all: true,
         cannot_save: false,
+        known: None,
     }
 }
 
@@ -207,10 +210,12 @@ fn a_manager_is_removed_after_a_question() {
     view.event(with_managers("Home", managers.into()));
     view.act(Action::AskUnit);
     let kitchen = PublicKey([2; 32]);
-    let ask = Action::AskRemoveManager;
+    let open = Action::AskManager;
     let shown = actions(&mut view);
-    assert!(shown.contains(&ask(kitchen)) && !shown.contains(&ask(PublicKey([1; 32]))));
-    view.act(ask(kitchen));
+    assert!(shown.contains(&open(kitchen)) && !shown.contains(&open(PublicKey([1; 32]))));
+    view.act(open(kitchen));
+    assert!(actions(&mut view).contains(&Action::AskRemoveManager(kitchen)));
+    view.act(Action::AskRemoveManager(kitchen));
     assert_eq!(view.take_effects(), []);
     assert!(view.remove_manager_text(kitchen).0.contains("Kitchen"));
     view.act(Action::Agree);
@@ -218,4 +223,76 @@ fn a_manager_is_removed_after_a_question() {
         view.take_effects(),
         [DevicesRequest::RemoveManager(kitchen)]
     );
+}
+
+#[test]
+fn a_person_makes_another_manager_active() {
+    let mut view = Devices::default();
+    let kitchen = PublicKey([2; 32]);
+    let managers = |contact| {
+        let mut other = manager(2, "Kitchen");
+        other.contact = contact;
+        with_managers("Home", [manager(1, ""), other].into())
+    };
+    view.event(managers(Contact::None));
+    view.act(Action::AskUnit);
+    view.act(Action::AskManager(kitchen));
+    let shown = actions(&mut view);
+    assert!(!shown.contains(&Action::ChangeActive), "it is not there");
+    view.event(managers(Contact::Connected));
+    assert!(actions(&mut view).contains(&Action::ChangeActive));
+    view.act(Action::ChangeActive);
+    let change = DevicesRequest::ChangeActive(kitchen);
+    assert_eq!(view.take_effects(), [change]);
+    view.act(Action::ChangeActive);
+    assert_eq!(view.take_effects(), [], "only once");
+    view.event(DevicesEvent::Changing(Changing::Failed(
+        ChangeProblem::NotReady,
+    )));
+    assert_eq!(actions(&mut view), [Action::AskUnit]);
+    view.act(Action::AskManager(kitchen));
+    view.act(Action::ChangeActive);
+    view.event(passive());
+    view.event(DevicesEvent::Changing(Changing::Done));
+    assert!(actions(&mut view).contains(&Action::AskTakeOver));
+}
+
+#[test]
+fn a_passive_manager_asks_the_active_one_only_if_it_is_there() {
+    let me = DevicesRequest::ChangeActive(PublicKey([2; 32]));
+    for (contact, request) in [
+        (Contact::Connected, me),
+        (Contact::None, DevicesRequest::TakeOver),
+        (Contact::Lost(Duration::ZERO), DevicesRequest::TakeOver),
+    ] {
+        let mut view = Devices::default();
+        let mut unit = passive();
+        if let DevicesEvent::Unit(Some(unit)) = &mut unit {
+            unit.managers[0].contact = contact;
+        }
+        view.event(unit);
+        view.act(Action::ChangeActive);
+        assert_eq!(view.take_effects(), [], "a person has to be asked");
+        view.ask_take_over();
+        assert!(actions(&mut view).contains(&Action::ChangeActive));
+        view.act(Action::ChangeActive);
+        assert_eq!(view.take_effects(), [request]);
+    }
+    let mut view = Devices::default();
+    view.event(named("Home"));
+    view.act(Action::AskTakeOver);
+    assert!(!actions(&mut view).contains(&Action::ChangeActive));
+}
+
+#[test]
+fn a_manager_that_was_away_says_what_got_lost() {
+    let mut view = Devices::default();
+    view.event(passive());
+    let lost = ["Garage".into()].into();
+    view.event(DevicesEvent::Overruled { lost, more: 3 });
+    assert!(view.question.is_some(), "a person has to see it");
+    assert!(view.overruled.contains("Garage") && view.overruled.contains(": 3."));
+    view.act(Action::Cancel);
+    view.act(Action::AskUnit);
+    assert_eq!(view.overruled, "", "once is enough");
 }

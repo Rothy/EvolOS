@@ -97,11 +97,14 @@ impl Devices {
             let mut flow = Flow::new(at);
             let text = if is_passive {
                 "This EvolOS is a passive manager. It gets every change of the active manager and \
-                 keeps a copy of the whole list. It cannot take over the devices yet."
+                 keeps a copy of the whole list, so that it can take over."
             } else {
                 "A unit is a name for your devices and for every EvolOS that knows them. You can \
                  use your devices without one, too."
             };
+            if !self.overruled.is_empty() {
+                flow.add(|at| scene.alert(at, Tone::Warning, "", &self.overruled));
+            }
             flow.add(|at| scene.body(at, text));
             if !draft.problem.is_empty() {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", &draft.problem));
@@ -131,7 +134,7 @@ impl Devices {
             .iter()
             .map(|one| {
                 let can_go = !is_passive && !one.is_active;
-                let action = can_go.then_some(Action::AskRemoveManager(one.key));
+                let action = can_go.then_some(Action::AskManager(one.key));
                 (
                     manager_name(one),
                     self.manager_state(one, is_passive),
@@ -144,7 +147,7 @@ impl Devices {
             .map(|(title, detail, action)| Entry {
                 title,
                 detail,
-                trailing: if action.is_some() { "Remove" } else { "" },
+                trailing: if action.is_some() { "Open" } else { "" },
                 action: *action,
                 ..Entry::default()
             })
@@ -164,7 +167,7 @@ impl Devices {
         flow.height()
     }
 
-    fn manager_state(&self, one: &ManagerInfo, is_passive: bool) -> String {
+    pub(crate) fn manager_state(&self, one: &ManagerInfo, is_passive: bool) -> String {
         if one.is_me {
             let text = if one.is_active {
                 "Active manager"
@@ -217,8 +220,9 @@ impl Devices {
         }
         if self.is_passive() {
             let done = Button::new(Some(Action::Cancel), "Done", Look::Strong);
+            let lead = Button::new(Some(Action::AskTakeOver), "Take over", Look::Outlined);
             let leave = Button::new(Some(Action::LeaveUnit), "Leave the unit", Look::Danger);
-            return scene.buttons(at, &[done, leave]);
+            return scene.buttons(at, &[done, lead, leave]);
         }
         let save = Button::new(save, "Save", Look::Strong);
         let end = Button::new(Some(Action::EndUnit), "End the unit", Look::Danger);
@@ -226,7 +230,7 @@ impl Devices {
     }
 }
 
-fn manager_name(one: &ManagerInfo) -> String {
+pub(crate) fn manager_name(one: &ManagerInfo) -> String {
     match (one.is_me, one.name.as_str()) {
         (true, "") => "This EvolOS".into(),
         (true, name) => format!("{name} (this EvolOS)"),

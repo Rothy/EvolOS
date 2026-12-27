@@ -9,6 +9,8 @@ extern crate alloc;
 mod center;
 #[cfg(test)]
 mod center_tests;
+#[cfg(test)]
+mod changing_tests;
 mod device;
 mod devices;
 mod lines;

@@ -1102,6 +1102,7 @@ fn a_passive_manager_only_shows() {
         contact: Contact::None,
         has_all: true,
         cannot_save: false,
+        known: None,
     };
     view.event(DevicesEvent::Unit(Some(UnitInfo {
         name: "Home".into(),

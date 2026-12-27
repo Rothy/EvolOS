@@ -51,7 +51,8 @@ impl Managers {
                 // Otherwise the list follows.
                 if version == devices.shared().map(|(newest, _)| newest) {
                     let newest = open.secured.write(&Talk::Newest);
-                    self.send(id, [newest]);
+                    let known = Talk::Known(devices.known(other));
+                    self.send(id, [newest, open.secured.write(&known)]);
                 }
                 true
             }
@@ -68,6 +69,30 @@ impl Managers {
                     unit.remove(other);
                 }
                 false
+            }
+            Some(Talk::AskLead) if is_active => {
+                self.set(id, State::Open(open));
+                if let Err(problem) = self.begin(other, devices, now) {
+                    self.write(id, &Talk::NotNow(problem));
+                }
+                return true;
+            }
+            Some(Talk::Leads(number)) if is_active => self.step_down(other, number, devices, now),
+            Some(Talk::NotNow(problem)) => {
+                self.not_now(other, problem, devices);
+                true
+            }
+            Some(Talk::Known(known)) if !is_active => {
+                if let Some(me) = devices.me() {
+                    devices.seen(me).known = known;
+                }
+                true
+            }
+            Some(Talk::Lead(version)) if !is_active => {
+                self.set(id, State::Open(open));
+                let answer = self.asked_to_lead(version, other, devices, now);
+                self.write(id, &answer);
+                return true;
             }
             Some(Talk::Newest) if !is_active => {
                 self.failures = 0;
@@ -113,10 +138,13 @@ impl Managers {
             None => devices.unit().map(|unit| unit.id),
         };
         let taken = unit.map(|unit| devices.adopt(list, other, unit, now));
-        let Some(Ok(outputs)) = taken else {
+        let Some(Ok((outputs, overruled))) = taken else {
             return false;
         };
         self.acts.push(Act::List(outputs));
+        if let Some(Overruled(lost)) = overruled {
+            self.overruled(lost);
+        }
         let have = open.secured.write(&self.have(devices));
         self.send(id, [have]);
         if core::mem::take(&mut open.joins) {

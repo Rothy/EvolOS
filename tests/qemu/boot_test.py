@@ -1345,11 +1345,47 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
         second.expect("connected: 1, up to date: 1", BOOT_TIMEOUT)
         guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
         assert "others can connect" not in second.output, "nobody can call a passive one"
+        other = Person(second, folder)
+        other.look()
+        log, there = len(guest.output), len(second.output)
+        take_over(other)
+        second.expect("others can connect: true", REPLY_TIMEOUT, there)
+        second.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, there)
+        second.expect("[storage] saved the list of devices", REPLY_TIMEOUT, there)
+        guest.expect("changing the active manager: Done", REPLY_TIMEOUT, log)
+        guest.expect("others can connect: false", REPLY_TIMEOUT, log)
+        log = guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
+    finally:
+        second.stop()
+
+    # The new active manager loses its power, and the first one takes over again.
+    log = guest.expect("other managers: 1, connected: 0", REPLY_TIMEOUT, log)
+    for _ in ["the dialog", "the list"]:
+        person.look()
+        guest.key("esc")
+    person.look()
+    take_over(person)
+    second = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
+    try:
+        second.expect("another manager has taken over", BOOT_TIMEOUT)
+        second.expect("connected: 1, up to date: 1", REPLY_TIMEOUT)
+        guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
+        Person(second, folder).look()
     finally:
         second.stop()
     sent = b"".join(network.passed + network.neighbor.passed)
     assert b"home" in sent, "the name of the unit is known to all"
     assert b"kitchen" not in sent, "everything else is encrypted"
+
+
+def take_over(person: Person) -> None:
+    """The EvolOS in front of the person becomes the active manager."""
+    log = len(person.guest.output)
+    person.ask("take over the devices")
+    person.look()
+    person.press("tab")
+    person.guest.key("ret")
+    person.guest.expect("changing the active manager: Done", REPLY_TIMEOUT, log)
 
 
 def connect_fan(person: Person, device: FakeDevice) -> None:
@@ -1454,7 +1490,7 @@ SCENES = [
         lambda: FakeNetwork("e1000e", device=FakeDevice(has_cable=True)),
     ),
     (
-        "joins the unit of another computer, and keeps a copy of its list",
+        "joins the unit of another computer, keeps a copy of its list, and takes over",
         join_a_unit,
         None,
         lambda: FakeNetwork(neighbor=FakeNetwork("e1000e")),

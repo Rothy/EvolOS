@@ -38,7 +38,7 @@ impl Managers {
             return;
         };
         match wanted.places.pop() {
-            Some(to) => self.open(to, true, now),
+            Some(to) => self.open(to, None, now),
             None => {
                 self.wanted = None;
                 self.failed(JoinProblem::Unreachable);
@@ -75,7 +75,7 @@ impl Managers {
         self.permission = None;
         self.wanted = None;
         let is_joining = |line: &Line| match &line.state {
-            State::Opening { joins } => *joins,
+            State::Opening(callee) => callee.is_none(),
             State::Open(open) => open.joins,
             State::Meeting { .. } | State::Comparing { .. } => true,
             _ => false,
@@ -131,6 +131,7 @@ impl Managers {
         self.connected(id, other, devices);
         // The caller counts on a list, also if it is not the newest any more.
         devices.seen(other).has = None;
+        devices.ask_owners();
         self.joining(Joining::Joined);
     }
 

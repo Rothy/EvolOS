@@ -47,6 +47,8 @@ pub enum Wish {
     Measure(u8),
     /// What its screen shows, from this byte.
     Picture(u16),
+    /// Whom it accepts.
+    Owners,
     Setup(DeviceSetup),
 }
 
@@ -57,6 +59,7 @@ impl Wish {
             self,
             Wish::About
                 | Wish::Network
+                | Wish::Owners
                 | Wish::Search
                 | Wish::Measure(_)
                 | Wish::Picture(_)
@@ -133,6 +136,9 @@ pub struct Device {
     number: u16,
     about: Option<About>,
     network: Option<NetworkStatus>,
+    /// Whom it accepts. `None` if it has not said it, or is too old for that.
+    pub owners: Option<Vec<PublicKey>>,
+    asks_owners: bool,
     parts: Vec<PartInfo>,
     picture: Option<Shown>,
     /// The next picture, until all of it is there.
@@ -177,6 +183,8 @@ impl Device {
             number: 0,
             about: None,
             network: None,
+            owners: None,
+            asks_owners: false,
             parts: Vec::new(),
             picture: None,
             coming: None,
@@ -385,6 +393,16 @@ impl Device {
         !self.jobs.is_empty()
     }
 
+    /// Whether a person or a model waits for it.
+    pub fn has_orders(&self) -> bool {
+        self.jobs.iter().any(|job| job.id.is_some())
+    }
+
+    /// As soon as nothing else is to do.
+    pub fn ask_owners(&mut self) {
+        self.asks_owners = true;
+    }
+
     /// Nobody sees any more what happens to the pins.
     fn forget_states(&mut self) {
         self.known.iter_mut().for_each(|known| known.on = None);
@@ -550,7 +568,7 @@ impl Device {
                 .ok_or(DeviceProblem::Missing(right))
         };
         match wish {
-            Wish::About | Wish::Look => return Ok(()),
+            Wish::About | Wish::Look | Wish::Owners => return Ok(()),
             Wish::Read(_) => needs(Right::Observe)?,
             Wish::Network | Wish::Search | Wish::Measure(_) | Wish::Picture(_) => {
                 return needs(Right::Observe);
@@ -781,6 +799,9 @@ impl Device {
                     .extend(job.id.map(|id| DevicesEvent::Done { id }));
                 self.refresh(now);
             }
+            (Wish::Owners, Reply::Owners { owners, .. }) => {
+                self.owners = Some(owners.iter().map(|owner| owner.key).collect());
+            }
             (Wish::Picture(start), Reply::Picture(part)) => self.drawn(start, part, now),
             // No screen, or an older firmware.
             (Wish::Picture(_), Reply::Refused(_)) => self.show_picture(None),
@@ -891,6 +912,9 @@ impl Device {
             }
             outcome.fail(job.id, given_up(&job.wish, !sent.is_look));
         }
+        if self.has_line && self.jobs.is_empty() && core::mem::take(&mut self.asks_owners) {
+            self.add(None, Wish::Owners, now);
+        }
         self.ask_news(now);
         self.go_on(&mut outcome, now);
         outcome
@@ -988,6 +1012,7 @@ fn request(wish: &Wish) -> Request {
         },
         Wish::Describe(functions) => Request::Describe((**functions).clone()),
         Wish::Network => Request::Network,
+        Wish::Owners => Request::Owners,
         Wish::Search => Request::Search,
         Wish::Measure(address) => Request::Measure(*address),
         Wish::Picture(start) => Request::Picture { start: *start },

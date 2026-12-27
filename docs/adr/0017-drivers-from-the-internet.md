@@ -1,6 +1,6 @@
 # ADR 0017: Drivers from the internet, trusted by signature
 
-- **Status:** Accepted on 2026-12-27. Encrypted connections and the signed list are built, fetched drivers are not
+- **Status:** Accepted on 2026-12-27. Built for one publisher and for drivers of USB devices, see [ADR 0054](0054-drivers-from-a-signed-list.md). Choosing other publishers is not built
 - **Date:** 2026-12-24
 
 ## Context

@@ -24,7 +24,7 @@ The [workshop](0035-workshop-for-drivers.md) ends with a program that works with
 
 **The folder is `drivers/usb/NAME`,** and the name comes from the device. If the name is taken, the number of the issue is added. The folder has no crate, because there is nothing to compile.
 
-**A maintainer decides, and GitHub has no key to sign with.** The pull request brings a list of what to check, first the report, the numbers and the license of the sources. How a merged driver reaches other PCs is up to the [signed lists](0017-drivers-from-the-internet.md).
+**A maintainer decides, and GitHub has no key to sign with.** The pull request brings a list of what to check, first the report, the numbers and the license of the sources. A merged driver reaches other PCs through the [signed list](0054-drivers-from-a-signed-list.md).
 
 ## Alternatives
 
@@ -38,4 +38,4 @@ The [workshop](0035-workshop-for-drivers.md) ends with a program that works with
 - EvolOS does not know the title and the author of a document that a person brought. `SOURCES.md` says that they are missing, and the maintainer has to ask.
 - EvolOS asks right after the person said that it works, because the device and the document are still at hand then. Under Devices, a button does the same later. Only a driver that EvolOS keeps can be shared from there, so all of them are confirmed.
 - The question lists the four files and opens each one. With "Always", nothing is asked, unless a file looks like it has something personal in it.
-- The build accepts a merged driver, but does not start it by itself. That comes with the signed lists.
+- A merged driver is no part of EvolOS. People load it from the signed list.

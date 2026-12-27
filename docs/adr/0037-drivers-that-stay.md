@@ -38,4 +38,4 @@ A driver from the [workshop](0035-workshop-for-drivers.md) was gone when the PC 
 - A kept driver cannot give EvolOS a keyboard, a mouse or a disk yet. It could press the keys that agree to the next step, so this needs a decision of its own.
 - After a restart, the workshop is empty. *Build again* starts at the sources and not with the kept program.
 - A device is known by its vendor and product numbers. Two different devices with the same numbers get the same driver.
-- Drivers of others still need the [signed lists](0017-drivers-from-the-internet.md).
+- Drivers of others come from a [signed list](0054-drivers-from-a-signed-list.md) and are kept the same way.

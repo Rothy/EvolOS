@@ -47,12 +47,12 @@ It can use only what its `driver.toml` names. The rest is missing in its cell, a
 | `ports` | `read(port)` and `write(port, value)` with `"data"` or `"command"` | `device` and PS/2 |
 | `registers` | `read8(place)`, `write8(place, value)`, the same with `16` and `32` | `device` on PCI |
 | `memory` | `take(bytes)` returns an address for the device. `read8(address)`, `write8(address, value)`, the same with `16` and `32` | `device-memory` |
-| `usb` | `endpoints()`, `control(kind, request, value, index, data or length)`, `read(endpoint, length, milliseconds)` and `write(endpoint, bytes)` | a USB device, for now only for drivers from the [workshop](../docs/adr/0035-workshop-for-drivers.md) |
+| `usb` | `endpoints()`, `control(kind, request, value, index, data or length)`, `read(endpoint, length, milliseconds)` and `write(endpoint, bytes)` | a USB device, for drivers from the [workshop](../docs/adr/0035-workshop-for-drivers.md) or the [signed list](../docs/adr/0054-drivers-from-a-signed-list.md) |
 | `input` | `devices(keyboard, mouse)`, `key(usage, pressed)`, `move(x, y)`, `position(x, y)`, `button(number, pressed)`, `wheel(steps)` | `input` in `provides` |
 
 With `usb`, a program reaches exactly one device, which no other part of EvolOS uses. `endpoints()` lists its endpoints with `address`, `kind`, `size` and `interface`. Bytes are lists of numbers. For a kind from 0x80 on, `control` takes a length and returns the bytes of the device. Otherwise it takes the bytes for the device and returns whether the device took them. `read` returns `null` if nothing came in time, and the next call goes on waiting for the same transfer.
 
-**Limits:** `start()` has 10 seconds and 5 million steps, `round()` 1 second, 200,000 steps and 128 messages. A transfer with `usb` has up to 4096 bytes, or 512 bytes for a request to the device. A program is at most 64 KiB long and can take 1 MiB of memory for its device. If it breaks a rule or a limit, its cell ends, the log names the function and the line, and the manager starts it again after a pause. A program cannot catch this with `try`.
+**Limits:** `start()` has 10 seconds and 5 million steps, `round()` 1 second, 200,000 steps and 128 messages. A transfer with `usb` has up to 4096 bytes, or 512 bytes for a request to the device. A program is at most 64 KiB long, or 60 KiB in the signed list, and can take 1 MiB of memory for its device. If it breaks a rule or a limit, its cell ends, the log names the function and the line, and the manager starts it again after a pause. A program cannot catch this with `try`.
 
 **Not yet:** Programs for devices on PCI, which `registers` and `memory` are for. They could make their device overwrite any memory, so the build refuses them until EvolOS uses the IOMMU. The services `frames` and `blocks` are missing as well. Of a USB device, only the first setting of each interface can be used, and only endpoints of the kinds bulk and interrupt.
 
@@ -62,7 +62,7 @@ With `usb`, a program reaches exactly one device, which no other part of EvolOS 
 
 A driver from the [workshop](../docs/adr/0035-workshop-for-drivers.md) can become a pull request in the name of the person who built it ([ADR 0038](../docs/adr/0038-shared-drivers.md)). Its folder in `usb` has only `driver.toml`, `program.js`, `SOURCES.md` and `REPORT.md`. A [workflow](../.github/workflows/shared.yml) checks these files without running the program. The rules above apply to it as well, and the maintainer who merges it answers for them.
 
-**Not yet:** A driver for a single USB device comes with EvolOS after its pull request, but it does not start by itself yet.
+After the merge, the maintainer puts it into the [signed list of drivers](../docs/release.md#drivers). Whoever has the device can then load it in EvolOS, without a new version ([ADR 0054](../docs/adr/0054-drivers-from-a-signed-list.md)). A driver for several devices cannot be in the list yet, because the report of a person names only one.
 
 ## `driver.toml`
 
@@ -79,3 +79,12 @@ status = "tested"                       # tested, reported or untested
 ```
 
 `bus` is `pci`, `virtio` with an `id`, or `platform` for fixed devices such as PS/2. Shared drivers have `usb` with `vendor` and `device`. If several drivers match a device, the most exact match wins. If two are equally exact, the check fails. New buses and services need a change in the [manager](../services/manager/build.rs).
+
+A shared driver can also have these two lines before `[[match]]`, which count as 1 if they are missing:
+
+```toml
+version = 2                             # higher with each change of the program
+interface = 1                           # what the program needs of EvolOS
+```
+
+Interface 1 is everything in the table of [functions](#a-driver-as-a-program). An EvolOS that offers less than a driver needs does not load it.

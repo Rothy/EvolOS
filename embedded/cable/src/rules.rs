@@ -151,7 +151,7 @@ pub fn status(status: &Status) -> String {
         Some(Stopped::NoAnswer) => "\nThe other device does not answer. This is what it said last.",
         Some(Stopped::Refused) => "\nThe other device does not allow it.",
         None if desired.on != status.reported => {
-            "\nThe pin does not follow. Something connected may hold it."
+            "\nThe pin does not follow yet. If it stays like this, something connected may hold it."
         }
         None => "",
     };
@@ -216,7 +216,7 @@ mod tests {
         };
         assert_eq!(status(&both), "Desired: on (its rule)\nReported: on");
         both.reported = false;
-        assert!(status(&both).ends_with("Something connected may hold it."));
+        assert!(status(&both).ends_with("something connected may hold it."));
         both.stopped = Some(Stopped::NoValue);
         assert!(status(&both).ends_with("the value for its rule is missing."));
         both.desired = None;

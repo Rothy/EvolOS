@@ -7,11 +7,12 @@ extern crate alloc;
 mod calls;
 #[cfg(test)]
 mod tests;
+mod usb;
 
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
 use calls::{Calls, State};
 use core::{cell::RefCell, time::Duration};
-use evolos_protocol::InputEvent;
+use evolos_protocol::{InputEvent, UsbEndpoint, UsbEvent, UsbRequest};
 use evolos_script::{Budget, Expression, Fault, Host, Kind, Machine, Program, Value, is_built_in};
 
 pub const LONGEST_PROGRAM: usize = 64 << 10;
@@ -38,7 +39,7 @@ struct Limit {
 }
 
 /// What the manager gave to this cell.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Rights {
     /// Those of the PS/2 controller.
     pub ports: bool,
@@ -48,6 +49,8 @@ pub struct Rights {
     pub memory: bool,
     /// Sending events of keyboards and mice.
     pub input: bool,
+    /// The endpoints of its USB device.
+    pub usb: Option<Vec<UsbEndpoint>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -77,6 +80,10 @@ pub trait Outside {
     /// The next block of memory. Returns its address for the device.
     fn take(&mut self, pages: usize) -> Option<u64>;
     fn send(&mut self, event: InputEvent);
+    fn ask(&mut self, request: UsbRequest);
+    /// Waits for the next answer of the USB device, but no longer than this. The
+    /// error ends the program.
+    fn answer(&mut self, time: Duration) -> Result<Option<UsbEvent>, String>;
 }
 
 /// A program that drives its device.
@@ -94,16 +101,7 @@ impl Driver {
         rights: Rights,
         outside: Rc<RefCell<dyn Outside>>,
     ) -> Result<Self, String> {
-        if source.len() > LONGEST_PROGRAM {
-            return Err(format!(
-                "The program is longer than {} KiB.",
-                LONGEST_PROGRAM >> 10
-            ));
-        }
-        let program = Program::read(source).map_err(|problem| {
-            let evolos_script::Problem { line, column, text } = problem;
-            format!("line {line}, column {column}: {text}")
-        })?;
+        let program = parse(source)?;
         let calls = Calls::new(rights, outside);
         check(&program, calls.abilities())?;
         let state = calls.state();
@@ -143,6 +141,24 @@ fn call(
     let mut budget = Budget::new(limit.steps);
     let result = machine.value(function, &[], &mut budget);
     result.map_err(|fault| place(&fault))
+}
+
+fn parse(source: &str) -> Result<Program, String> {
+    if source.len() > LONGEST_PROGRAM {
+        return Err(format!(
+            "The program is longer than {} KiB.",
+            LONGEST_PROGRAM >> 10
+        ));
+    }
+    Program::read(source).map_err(|problem| {
+        let evolos_script::Problem { line, column, text } = problem;
+        format!("line {line}, column {column}: {text}")
+    })
+}
+
+/// Finds the mistakes in the driver of a USB device that show without running it.
+pub fn check_usb(source: &str) -> Result<(), String> {
+    check(&parse(source)?, &["time", "log", "usb"])
 }
 
 /// Finds missing names before anything reaches the device.

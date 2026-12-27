@@ -6,9 +6,20 @@ use core::{cell::RefCell, ops::RangeInclusive, time::Duration};
 use evolos_protocol::{InputEvent, POSITION_MAX};
 use evolos_script::{Host, Value};
 
-use crate::{Area, Limit, Outside, PAGE, Port, Rights, START};
+use crate::{
+    Area, Limit, Outside, PAGE, Port, Rights, START,
+    usb::{Usb, usb},
+};
 
-pub const ALL: [&str; 6] = ["time", "log", "ports", "registers", "memory", "input"];
+pub const ALL: [&str; 7] = [
+    "time",
+    "log",
+    "ports",
+    "registers",
+    "memory",
+    "input",
+    "usb",
+];
 
 const MOST_MEMORY: usize = 1 << 20;
 /// For the values of the program. It has to fit into the heap of the cell.
@@ -29,6 +40,7 @@ pub struct State {
     lines: u32,
     /// Address and size of each block of memory.
     blocks: Vec<(u64, usize)>,
+    pub usb: Usb,
 }
 
 impl State {
@@ -42,14 +54,40 @@ impl State {
         self.outside.borrow().now().saturating_sub(self.began)
     }
 
-    fn check_time(&self, needed: Duration) -> Result<(), String> {
+    pub fn now(&self) -> Duration {
+        self.outside.borrow().now()
+    }
+
+    /// What is left of the time for this round.
+    pub fn left(&self) -> Duration {
+        self.limit.time.saturating_sub(self.elapsed())
+    }
+
+    pub fn outside(&self) -> Rc<RefCell<dyn Outside>> {
+        self.outside.clone()
+    }
+
+    pub fn check_time(&self, needed: Duration) -> Result<(), String> {
         if self.elapsed() + needed <= self.limit.time {
             return Ok(());
         }
+        Err(self.too_long())
+    }
+
+    pub fn too_long(&self) -> String {
         let limit = self.limit.text;
-        Err(format!(
-            "This takes longer than {limit}, so it was stopped."
-        ))
+        format!("This takes longer than {limit}, so it was stopped.")
+    }
+
+    /// Adds a line to the log.
+    pub fn write(&mut self, text: &str) {
+        let mut outside = self.outside.borrow_mut();
+        if self.lines < MOST_LINES {
+            outside.log(&text.replace(char::is_control, " "));
+        } else if self.lines == MOST_LINES {
+            outside.log("more lines are left out");
+        }
+        self.lines = self.lines.saturating_add(1);
     }
 
     /// Finds the block that holds these bytes, and their place in it.
@@ -76,6 +114,7 @@ impl Calls {
             "registers" => rights.registers.is_some(),
             "memory" => rights.memory,
             "input" => rights.input,
+            "usb" => rights.usb.is_some(),
             _ => true,
         };
         Calls {
@@ -88,6 +127,7 @@ impl Calls {
                 messages: 0,
                 lines: 0,
                 blocks: Vec::new(),
+                usb: Usb::new(rights.usb.unwrap_or_default()),
             })),
         }
     }
@@ -115,6 +155,7 @@ impl Host for Calls {
             "ports" => ports(state, function, &given),
             "registers" => registers(state, self.registers, function, &given),
             "memory" => memory(state, function, &given),
+            "usb" => usb(state, function, &given),
             _ => input(state, function, &given),
         }
     }
@@ -153,14 +194,7 @@ fn log(state: &mut State, function: &str, given: &Given) -> Result<Value, String
     if function != "write" {
         return given.unknown("log.write");
     }
-    let mut outside = state.outside.borrow_mut();
-    if state.lines < MOST_LINES {
-        let text = given.value(0).text();
-        outside.log(&text.replace(char::is_control, " "));
-    } else if state.lines == MOST_LINES {
-        outside.log("more lines are left out");
-    }
-    state.lines = state.lines.saturating_add(1);
+    state.write(&given.value(0).text());
     Ok(Value::Undefined)
 }
 
@@ -311,17 +345,22 @@ fn input(state: &mut State, function: &str, given: &Given) -> Result<Value, Stri
     Ok(Value::Undefined)
 }
 
-struct Given<'a> {
-    call: String,
+pub struct Given<'a> {
+    pub call: String,
     values: &'a [Value],
 }
 
 impl Given<'_> {
-    fn value(&self, index: usize) -> &Value {
+    pub fn value(&self, index: usize) -> &Value {
         self.values.get(index).unwrap_or(&Value::Undefined)
     }
 
-    fn whole(&self, index: usize, name: &str, range: RangeInclusive<i64>) -> Result<i64, String> {
+    pub fn whole(
+        &self,
+        index: usize,
+        name: &str,
+        range: RangeInclusive<i64>,
+    ) -> Result<i64, String> {
         let fits = |number: &f64| {
             let whole = *number as i64;
             whole as f64 == *number && range.contains(&whole)
@@ -339,14 +378,27 @@ impl Given<'_> {
         flag.map_or_else(|| self.wrong("true or false", name, index), Ok)
     }
 
-    fn wrong<T>(&self, needed: &str, name: &str, index: usize) -> Result<T, String> {
+    pub fn bytes(&self, index: usize, name: &str, most: usize) -> Result<Vec<u8>, String> {
+        let byte = |value: Value| {
+            let number = value.as_number()?;
+            let byte = number as u8;
+            (f64::from(byte) == number).then_some(byte)
+        };
+        let list = self.value(index).as_list();
+        let list = list.filter(|list| list.len() <= most);
+        let bytes = list.and_then(|list| list.items().into_iter().map(byte).collect());
+        let needed = format!("a list of up to {most} bytes");
+        bytes.map_or_else(|| self.wrong(&needed, name, index), Ok)
+    }
+
+    pub fn wrong<T>(&self, needed: &str, name: &str, index: usize) -> Result<T, String> {
         let value = self.value(index).text();
         let value: String = value.chars().take(40).collect();
         let call = &self.call;
         Err(format!("{call} needs {needed} for {name}, not {value}."))
     }
 
-    fn unknown(&self, known: &str) -> Result<Value, String> {
+    pub fn unknown(&self, known: &str) -> Result<Value, String> {
         Err(format!("There is no {}, only {known}.", self.call))
     }
 }

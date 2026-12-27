@@ -24,7 +24,9 @@ mod settings;
 mod sharing;
 mod tags;
 mod time;
+mod usb;
 mod views;
+mod workshop;
 
 use alloc::{string::String, vec::Vec};
 use core::net::{Ipv4Addr, SocketAddrV4};
@@ -72,9 +74,16 @@ pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
 };
+pub use usb::{
+    MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest,
+};
 pub use views::{ViewsEvent, ViewsRequest};
+pub use workshop::{
+    MAX_CORRECTIONS, MAX_SOURCE, Paper, SOURCE_FILE, SourceEvent, SourceRequest, Step, TrialEvent,
+    WorkshopEvent, WorkshopRequest, WorkshopState,
+};
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.
@@ -171,6 +180,18 @@ pub enum Service {
     /// The driver of serial ports sends [`SerialEvent`], the cell `devices`
     /// answers with [`SerialRequest`].
     Serial,
+    /// The driver on trial sends [`UsbRequest`], the driver of the USB controller
+    /// answers with [`UsbEvent`]. The manager connects them for one try.
+    Usb,
+    /// The driver on trial sends [`TrialEvent`] to the workshop and expects
+    /// nothing. The manager connects them for one try.
+    Trial,
+    /// The program sends [`WorkshopRequest`], the workshop answers with
+    /// [`WorkshopEvent`].
+    Workshop,
+    /// The workshop sends [`SourceRequest`], the storage answers with
+    /// [`SourceEvent`].
+    Source,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -238,6 +259,14 @@ pub enum FromManager {
     Program {
         provides: Vec<Service>,
     },
+    /// A USB device without a driver, for those who get the report. `None` comes
+    /// before the first one and means that the old ones no longer count.
+    Unused(Option<UsbDevice>),
+    /// Comes with a channel for [`Service::Usb`]. The device at this place belongs
+    /// to whoever has the other end, until that is gone.
+    Lend {
+        place: Vec<u8>,
+    },
 }
 
 /// How to find the files that EvolOS may write.
@@ -300,6 +329,13 @@ pub enum ToManager {
     },
     /// The file that the model cell got does not run.
     ModelFailed(StartProblem),
+    /// Comes with memory that holds a program. A person read it and agreed that
+    /// it drives the device at this place. It replaces the last one.
+    TryDriver {
+        place: Vec<u8>,
+    },
+    /// Ends the driver on trial.
+    EndDriver,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -500,6 +536,14 @@ pub enum ModelRequest {
     /// What is wrong with the view in parts that was answered last. The last
     /// part asks for a correction.
     Repair {
+        chat: u32,
+        text: String,
+        last: bool,
+    },
+    /// Part of a question that stands alone: nothing goes with it and nobody
+    /// remembers it. The last part starts the answer. Only a strong model
+    /// answers, for the others it ends with [`End::Unable`].
+    Ask {
         chat: u32,
         text: String,
         last: bool,
@@ -844,15 +888,46 @@ mod tests {
             last: true,
         };
         assert!(link::encode(&report).len() <= MAX_MESSAGE);
-        let device = ToManager::Attached(UsbDevice {
+        let device = UsbDevice {
             place: vec![0xFF; MAX_PLACE],
             vendor: u16::MAX,
             product: u16::MAX,
             classes: vec![u32::MAX; MAX_CLASSES],
             name: "😀".repeat(MAX_DEVICE_NAME),
             used_as: "😀".repeat(MAX_DEVICE_NAME),
+            endpoints: vec![
+                UsbEndpoint {
+                    address: u8::MAX,
+                    kind: UsbKind::Interrupt,
+                    size: u16::MAX,
+                    interface: u8::MAX
+                };
+                MAX_ENDPOINTS
+            ],
+        };
+        let state = WorkshopEvent::State(WorkshopState {
+            step: Step::Works,
+            device: device.clone(),
+            source: u32::MAX,
+            corrections: u8::MAX,
         });
-        assert!(link::encode(&device).len() <= MAX_MESSAGE);
+        assert!(link::encode(&state).len() <= MAX_MESSAGE);
+        assert!(link::encode(&ToManager::Attached(device)).len() <= MAX_MESSAGE);
+        let paper = WorkshopEvent::Paper {
+            paper: Paper::Problem,
+            text: "x".repeat(MAX_TEXT),
+            first: true,
+        };
+        assert!(link::encode(&paper).len() <= MAX_MESSAGE);
+        let control = UsbRequest::Control {
+            kind: u8::MAX,
+            request: u8::MAX,
+            value: u16::MAX,
+            index: u16::MAX,
+            data: vec![0xFF; MAX_USB],
+            length: u16::MAX,
+        };
+        assert!(link::encode(&control).len() <= MAX_MESSAGE);
         let function = evolos_device::Function {
             name: "x"
                 .repeat(evolos_device::MAX_NAME)

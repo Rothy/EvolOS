@@ -3,6 +3,8 @@
 use alloc::{string::String, vec::Vec};
 use serde::{Deserialize, Serialize};
 
+use crate::UsbEndpoint;
+
 /// Hubs can be five deep. The controller and its port come before them.
 pub const MAX_PLACE: usize = 8;
 pub const MAX_CLASSES: usize = 8;
@@ -24,6 +26,8 @@ pub struct UsbDevice {
     pub name: String,
     /// Such as "keyboard". Empty if the driver cannot use it.
     pub used_as: String,
+    /// At most [`crate::MAX_ENDPOINTS`]. Empty if the driver uses it.
+    pub endpoints: Vec<UsbEndpoint>,
 }
 
 /// The company behind the first number of a PCI device.

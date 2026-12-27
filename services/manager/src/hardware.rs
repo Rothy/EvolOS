@@ -347,6 +347,7 @@ mod tests {
             classes: vec![class],
             name: name.into(),
             used_as: used_as.into(),
+            endpoints: vec![],
         }
     }
 

@@ -9,10 +9,17 @@ use alloc::{rc::Rc, string::String, vec::Vec};
 use core::{cell::RefCell, time::Duration};
 use evolos_cell::{DeviceMemory, Handle, Memory, Registers, Shared, exit, log, now, sleep, wait};
 use evolos_driver::{Area, Driver, Outside, Port, Rights};
-use evolos_protocol::{FromManager, InputDriver, InputEvent, Service};
+use evolos_protocol::{
+    FromManager, InputDriver, InputEvent, Link, MAX_TEXT, Service, TrialEvent, UsbEndpoint,
+    UsbEvent, UsbRequest, VERSION,
+};
 
 // The values of a program need 6 MiB at most.
 evolos_cell::main!(main, heap: 11 << 20);
+
+/// How long the controller may take to get a USB device ready.
+const ANSWER: Duration = Duration::from_secs(8);
+const RETRY: Duration = Duration::from_millis(1);
 
 #[derive(Default)]
 struct Device {
@@ -22,6 +29,9 @@ struct Device {
     registers: Option<Registers<'static>>,
     dma: Option<Handle>,
     memory: Vec<Shared>,
+    usb: Option<Link<UsbRequest, UsbEvent>>,
+    /// Only of a driver on trial.
+    workshop: Option<Link<TrialEvent, ()>>,
 }
 
 fn read(memory: &impl Memory, offset: usize, bytes: u8) -> u32 {
@@ -55,11 +65,64 @@ impl Device {
                     let text = evolos_cell::text(&text).expect("the program");
                     return (text, provides);
                 }
+                Some((FromManager::Connect { service, version }, Some(channel)))
+                    if version == VERSION =>
+                {
+                    match service {
+                        Service::Usb => self.usb = Some(Link::new(channel)),
+                        Service::Trial => self.workshop = Some(Link::new(channel)),
+                        _ => {}
+                    }
+                }
                 Some(_) => {}
                 None => {
                     let _ = wait(&[self.service.handle()], None);
                 }
             }
+        }
+    }
+
+    /// The program on trial has a reader, who may be slow.
+    fn tell(&mut self, event: &TrialEvent) {
+        if let Some(workshop) = &mut self.workshop {
+            let _ = workshop.send(event);
+        }
+    }
+
+    /// What the USB device looks like, if the driver has one.
+    fn endpoints(&mut self) -> Result<Option<Vec<UsbEndpoint>>, String> {
+        if self.usb.is_none() {
+            return Ok(None);
+        }
+        match self.answer(ANSWER)? {
+            Some(UsbEvent::Device { endpoints }) => Ok(Some(endpoints)),
+            _ => Err("The device does not answer.".into()),
+        }
+    }
+
+    fn rights(&self, provides: &[Service], usb: Option<Vec<UsbEndpoint>>) -> Rights {
+        Rights {
+            ports: self.data.is_some() && self.command.is_some(),
+            registers: self.registers.as_ref().map(Registers::bytes),
+            memory: self.dma.is_some(),
+            input: provides.contains(&Service::Input),
+            usb,
+        }
+    }
+
+    fn flush(&mut self) {
+        self.service.flush();
+        if let Some(workshop) = &mut self.workshop {
+            let _ = workshop.flush();
+        }
+    }
+
+    /// The last lines say why the program ended, so they should arrive.
+    fn finish(&mut self) {
+        let end = now() + ANSWER;
+        while self.workshop.as_ref().is_some_and(Link::is_behind) && now() < end {
+            self.flush();
+            sleep(RETRY);
         }
     }
 
@@ -82,7 +145,11 @@ impl Outside for Device {
     }
 
     fn log(&mut self, text: &str) {
-        log!("{text}");
+        if self.workshop.is_none() {
+            return log!("{text}");
+        }
+        let text = &text[..text.floor_char_boundary(MAX_TEXT)];
+        self.tell(&TrialEvent::Log(text.into()));
     }
 
     fn read_port(&mut self, port: Port) -> u8 {
@@ -121,36 +188,70 @@ impl Outside for Device {
             event => self.service.send(event),
         }
     }
+
+    fn ask(&mut self, request: UsbRequest) {
+        // If the device is gone, the wait for the answer notices it.
+        if let Some(usb) = &mut self.usb {
+            let _ = usb.send(&request);
+        }
+    }
+
+    fn answer(&mut self, time: Duration) -> Result<Option<UsbEvent>, String> {
+        let gone = |_| String::from("The device is gone.");
+        let usb = self.usb.as_mut().ok_or("There is no device.")?;
+        let end = now() + time;
+        loop {
+            usb.flush().map_err(gone)?;
+            if let Some((event, _)) = usb.receive().map_err(gone)? {
+                return Ok(Some(event));
+            }
+            let mut left = end.saturating_sub(now());
+            if left.is_zero() {
+                return Ok(None);
+            }
+            if usb.is_behind() {
+                left = left.min(RETRY);
+            }
+            let _ = wait(&[usb.handle()], Some(left));
+        }
+    }
 }
 
 fn main() {
     let mut device = Device::default();
     let (program, provides) = device.receive();
-    let rights = Rights {
-        ports: device.data.is_some() && device.command.is_some(),
-        registers: device.registers.as_ref().map(Registers::bytes),
-        memory: device.dma.is_some(),
-        input: provides.contains(&Service::Input),
-    };
-    if let Err(error) = run(&program, rights, device) {
-        log!("the program failed: {error}");
-        exit(1);
+    let device = Rc::new(RefCell::new(device));
+    let result = run(&program, &provides, &device);
+    let mut device = device.borrow_mut();
+    match result {
+        Ok(()) => device.tell(&TrialEvent::NoDevice),
+        Err(error) if device.workshop.is_some() => {
+            let error = &error[..error.floor_char_boundary(MAX_TEXT)];
+            device.tell(&TrialEvent::Failed(error.into()));
+        }
+        Err(error) => {
+            log!("the program failed: {error}");
+            exit(1);
+        }
     }
+    device.finish();
 }
 
 /// Returns if there is no device.
-fn run(program: &str, rights: Rights, device: Device) -> Result<(), String> {
-    let device = Rc::new(RefCell::new(device));
+fn run(program: &str, provides: &[Service], device: &Rc<RefCell<Device>>) -> Result<(), String> {
+    let usb = device.borrow_mut().endpoints()?;
+    let rights = device.borrow().rights(provides, usb);
     // The memory for the text is rounded up.
     let program = program.trim_end_matches('\0');
     let mut driver = Driver::new(program, rights, device.clone())?;
     if !driver.start()? {
         return Ok(());
     }
+    device.borrow_mut().tell(&TrialEvent::Started);
     loop {
         while device.borrow_mut().service.next_grant().is_some() {}
         let rest = driver.round()?;
-        device.borrow_mut().service.flush();
+        device.borrow_mut().flush();
         sleep(rest);
     }
 }

@@ -9,6 +9,7 @@ mod devices;
 mod drivers;
 pub mod hosted;
 mod kept;
+mod line;
 mod made;
 mod share;
 mod shelf;

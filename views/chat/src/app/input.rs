@@ -4,7 +4,7 @@ use super::{Action, App, View};
 use crate::made::Content;
 use evolos_elements::{
     editor::Edit,
-    flow::{Scroll, Stop, next_stop},
+    flow::{Scroll, Stop, is_at_end, next_stop},
     font::Fonts,
     scene::hit_at,
 };
@@ -55,6 +55,11 @@ impl App {
             WindowEvent::Devices { keyboard, .. } => self.keyboard = Some(keyboard),
             WindowEvent::Key(key) => self.key(key),
             WindowEvent::Pointer { x, y, pressed } => self.point((x as i32, y as i32), pressed),
+            WindowEvent::Wheel(steps) if self.question.is_none() && self.is_over_line() => {
+                if self.line.is_open {
+                    self.scroll.wheel(steps);
+                }
+            }
             WindowEvent::Wheel(steps) if self.is_in_setup() => self.setup.wheel(steps),
             WindowEvent::Wheel(steps) if self.is_at_devices() => self.devices.wheel(steps),
             WindowEvent::Wheel(steps) if self.is_in_workshop() => self.workshop.wheel(steps),
@@ -78,30 +83,14 @@ impl App {
 
     fn point(&mut self, place: (i32, i32), button: bool) {
         self.pointer = place;
-        if self.is_in_setup() {
-            self.button = button;
-            if let Some(change) = self.setup.point(&mut self.fonts, place, button) {
-                self.change(change);
-            }
-            return;
-        }
-        if self.is_at_devices() {
-            self.button = button;
-            if let Some(change) = self.devices.point(&mut self.fonts, place, button) {
-                self.change_device(change);
-            }
-            return;
-        }
-        if self.is_in_workshop() {
-            self.button = button;
-            if let Some(change) = self.workshop.point(place, button) {
-                self.change_workshop(change);
-            }
-            return;
-        }
+        self.peek();
         let above = hit_at(&self.hits, place);
         if button && !self.button {
             self.is_in_view = above.is_none();
+            if self.is_in_view && self.view != View::Chat {
+                self.focus = None;
+                self.hint = None;
+            }
         }
         let is_held = (button || self.button) && self.is_in_view;
         let in_view = if above.is_none() || is_held {
@@ -109,17 +98,15 @@ impl App {
         } else {
             NOWHERE
         };
-        let is_on_screen =
-            |view: &mut Content, fonts: &mut Fonts| view.point(fonts, in_view, button);
-        if self.on_screen(is_on_screen) == Some(true) {
-            self.focus = None;
+        if self.question.is_none() {
+            self.point_in_view(in_view, button);
         }
         let hit = above.filter(|&action| action != Action::Nothing);
         self.hover = hit;
         if button && !self.button {
             self.pressed = hit;
             if hit.is_some() {
-                self.on_screen(|view, _| view.leave());
+                self.leave_focus();
             }
         }
         if !button
@@ -128,7 +115,7 @@ impl App {
             && hit == Some(action)
         {
             self.focus = None;
-            self.act(action);
+            self.press(action);
             if action == Action::ToggleCells {
                 self.focus = None;
             }
@@ -136,7 +123,54 @@ impl App {
         self.button = button;
     }
 
+    fn point_in_view(&mut self, place: (i32, i32), button: bool) {
+        match self.view {
+            View::Chat => {}
+            View::Setup => {
+                if let Some(change) = self.setup.point(&mut self.fonts, place, button) {
+                    self.change(change);
+                }
+            }
+            View::Devices => {
+                if let Some(change) = self.devices.point(&mut self.fonts, place, button) {
+                    self.change_device(change);
+                }
+            }
+            View::Workshop => {
+                if let Some(change) = self.workshop.point(place, button) {
+                    self.change_workshop(change);
+                }
+            }
+            View::Made(_) => {
+                let point =
+                    |view: &mut Content, fonts: &mut Fonts| view.point(fonts, place, button);
+                if self.on_screen(point) == Some(true) {
+                    self.focus = None;
+                }
+            }
+        }
+    }
+
+    /// Whoever sends something from the line may want to write more.
+    pub(crate) fn press(&mut self, action: Action) {
+        let view = self.view;
+        self.act(action);
+        let is_elsewhere = !matches!(self.focus, None | Some(Action::Send | Action::Write));
+        if action == Action::Send && self.view == view && self.has_line() && !is_elsewhere {
+            self.focus = self.field();
+        }
+    }
+
     fn key(&mut self, key: Key) {
+        if self.question.is_none() && self.key_of_line(key) {
+            return;
+        }
+        if self.is_around_view() {
+            return self.key_around(key);
+        }
+        if key.usage == keys::TAB && self.is_in_system_view() {
+            return self.move_focus_around(!key.shift);
+        }
         if self.is_in_setup() {
             if let Some(change) = self.setup.key(&mut self.fonts, key) {
                 self.change(change);
@@ -213,8 +247,12 @@ impl App {
             self.act(Action::Cancel);
         } else if self.shown.is_some() {
             self.act(Action::ClosePanel);
-        } else if self.close_change() || self.focus.is_some() {
+        } else if self.line.changes {
+            self.line.changes = false;
+        } else if self.focus.is_some() {
             self.focus = None;
+        } else if self.line.is_full {
+            self.toggle_full();
         } else if matches!(self.view, View::Made(_)) {
             self.act(Action::BackToChat);
         } else if self.builds {
@@ -225,12 +263,7 @@ impl App {
     }
 
     fn move_focus(&mut self, forward: bool) {
-        let end = if forward {
-            self.stops.last()
-        } else {
-            self.stops.first()
-        };
-        let is_at_end = end.is_some_and(|stop| Some(stop.action) == self.focus);
+        let is_at_end = !self.stops.is_empty() && is_at_end(&self.stops, self.focus, forward);
         let has_field = self.question.is_none() && !self.is_covered();
         if is_at_end && has_field {
             self.focus = None;
@@ -245,13 +278,13 @@ impl App {
         }
     }
 
-    fn edit(&mut self, key: Key) {
+    pub(crate) fn edit(&mut self, key: Key) {
         self.hint = None;
         self.sends_when_ready = false;
         const N: u8 = keys::A + 13;
         let shortcut = key.control && !key.alt && !key.alt_graph;
         let edit = match key.usage {
-            keys::ENTER | keys::KEYPAD_ENTER if !key.shift => return self.act(Action::Send),
+            keys::ENTER | keys::KEYPAD_ENTER if !key.shift => return self.press(Action::Send),
             keys::ENTER | keys::KEYPAD_ENTER => Some(Edit::Insert('\n')),
             N if shortcut => return self.act(Action::NewChat),
             _ => keyboard::edit(self.setup.layout, key),

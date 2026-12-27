@@ -334,3 +334,31 @@ fn choosing_a_page_again_starts_it_again() {
     let effects = caused(&mut app);
     assert_eq!(opened(&effects), [0; 0], "in the same cell");
 }
+
+#[test]
+fn a_page_shares_the_screen_with_the_line() {
+    let mut app = with_page();
+    assert!(is_shown(&mut app, Action::ToggleLine));
+    assert!(!is_shown(&mut app, Action::OpenChange), "nobody made it");
+    let size = |app: &mut App| {
+        app.view();
+        let sizes = told(&caused(app), 0).into_iter().rev();
+        let mut heights = sizes.filter_map(|message| match message {
+            ToView::Size { height, .. } => Some(height as i32),
+            _ => None,
+        });
+        heights.next()
+    };
+    size(&mut app);
+    click(&mut app, Action::ToggleFull);
+    assert_eq!(size(&mut app), Some(app.size.1));
+    app.view_event(
+        0,
+        FromView::Unused(Key {
+            usage: keys::ESCAPE,
+            ..Key::default()
+        }),
+    );
+    assert!(!app.line.is_full && matches!(app.view, View::Made(_)));
+    assert!(size(&mut app) < Some(app.size.1));
+}

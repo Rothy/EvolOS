@@ -203,6 +203,12 @@ pub struct Stop<A> {
     pub clip: Rect,
 }
 
+/// Whether no further stop follows in this direction.
+pub fn is_at_end<A: Copy + PartialEq>(stops: &[Stop<A>], focus: Option<A>, forward: bool) -> bool {
+    let end = if forward { stops.last() } else { stops.first() };
+    end.is_none_or(|stop| Some(stop.action) == focus)
+}
+
 /// Where the focus goes with the Tab key.
 pub fn next_stop<A: Copy + PartialEq>(
     stops: &[Stop<A>],

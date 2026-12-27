@@ -41,7 +41,7 @@ pub(crate) type Scene<'a> = AnyScene<'a, Action>;
 
 pub(crate) const HEADER: i32 = 56;
 pub(crate) const COLUMN: i32 = 760;
-const PANEL: i32 = 420;
+pub(crate) const PANEL: i32 = 420;
 const MESSAGE_GAP: i32 = 24;
 /// How wide the time is beside the chat.
 const CLOCK: i32 = 240;
@@ -60,6 +60,8 @@ impl App {
     pub fn view(&mut self) -> Vec<Item> {
         let whole = Rect::new(0, 0, self.size.0, self.size.1);
         let mut fonts = core::mem::take(&mut self.fonts);
+        let places = self.places();
+        let size = (places.view.width, places.view.height);
         let mut drawn = match self.view {
             View::Chat => {
                 let mut scene = self.scene(&mut fonts, whole);
@@ -73,26 +75,34 @@ impl App {
                     has_keyboard: self.keyboard != Some(false),
                 };
                 Drawn {
-                    items: self.setup.view(&mut fonts, self.size, &known),
+                    items: self.setup.view(&mut fonts, size, &known),
                     hits: Vec::new(),
                     stops: Vec::new(),
                 }
             }
             View::Devices => Drawn {
-                items: self.devices.view(&mut fonts, self.size),
+                items: self.devices.view(&mut fonts, size),
                 hits: Vec::new(),
                 stops: Vec::new(),
             },
             View::Workshop => {
                 self.name_strong_model();
                 Drawn {
-                    items: self.workshop.view(&mut fonts, self.size),
+                    items: self.workshop.view(&mut fonts, size),
                     hits: Vec::new(),
                     stops: Vec::new(),
                 }
             }
             View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
         };
+        if matches!(self.view, View::Setup | View::Devices | View::Workshop) {
+            let mut scene = self.scene(&mut fonts, whole);
+            self.draw_line(&mut scene, &places);
+            let line = scene.finish();
+            drawn.items.extend(line.items);
+            drawn.hits = line.hits;
+            drawn.stops = line.stops;
+        }
         if let Some(question) = self.question {
             let mut scene = self.scene(&mut fonts, whole);
             self.draw_question(&mut scene, whole, question);
@@ -373,7 +383,7 @@ impl App {
         scene.clip = whole;
     }
 
-    fn draw_messages(&mut self, scene: &mut Scene, area: Rect) {
+    pub(crate) fn draw_messages(&mut self, scene: &mut Scene, area: Rect) {
         const BUBBLE_X: i32 = 18;
         const BUBBLE_Y: i32 = 11;
         let bubble_limit = (area.width * 4 / 5 - 2 * BUBBLE_X).max(1);
@@ -427,7 +437,11 @@ impl App {
             .sum::<i32>()
             + MESSAGE_GAP;
         let whole = scene.clip;
-        scene.clip = Rect::new(0, area.y, whole.width, area.height);
+        scene.clip = Rect {
+            y: area.y,
+            height: area.height,
+            ..whole
+        };
         self.scroll.fit(content, scene.clip);
         let mut y = area.y + MESSAGE_GAP - self.scroll.top;
         for (index, (message, height)) in self.messages.iter().zip(heights).enumerate() {
@@ -549,24 +563,7 @@ impl App {
             let place = At::new(button.x - NEAR - width, button.y, width);
             scene.buttons(place, &[build]);
         }
-        let (x, y) = (button.x + BUTTON / 2, button.y + BUTTON / 2);
-        if self.is_answering() {
-            let hover = scene.active(button, 10, Action::Stop);
-            scene.fill(button, 10, if hover { TEXT } else { PINK });
-            scene.fill(Rect::new(x - 6, y - 6, 12, 12), 2, ON_PINK);
-        } else {
-            let ready = self.can_send();
-            let hover = ready && scene.active(button, 10, Action::Send);
-            let (color, arrow) = match (ready, hover) {
-                (false, _) => (RAISED_MORE, EDGE),
-                (true, false) => (PINK, ON_PINK),
-                (true, true) => (TEXT, ON_PINK),
-            };
-            scene.fill(button, 10, color);
-            scene.line((x, y + 8), (x, y - 7), 2, arrow);
-            scene.line((x, y - 7), (x - 6, y - 1), 2, arrow);
-            scene.line((x, y - 7), (x + 6, y - 1), 2, arrow);
-        }
+        self.draw_send(scene, button);
 
         let (mut status, warning) = self.status();
         let place = (field.x + 2, field.bottom() + 6);
@@ -577,6 +574,28 @@ impl App {
         }
         let color = if warning { AMBER } else { MUTED };
         scene.text(place, SMALL, Face::Regular, color, &status);
+    }
+
+    /// Sends what is written, or stops the answer.
+    pub(crate) fn draw_send(&self, scene: &mut Scene, button: Rect) {
+        let (x, y) = (button.x + button.width / 2, button.y + button.height / 2);
+        if self.is_answering() {
+            let hover = scene.active(button, 10, Action::Stop);
+            scene.fill(button, 10, if hover { TEXT } else { PINK });
+            scene.fill(Rect::new(x - 6, y - 6, 12, 12), 2, ON_PINK);
+            return;
+        }
+        let ready = self.can_send();
+        let hover = ready && scene.active(button, 10, Action::Send);
+        let (color, arrow) = match (ready, hover) {
+            (false, _) => (RAISED_MORE, EDGE),
+            (true, false) => (PINK, ON_PINK),
+            (true, true) => (TEXT, ON_PINK),
+        };
+        scene.fill(button, 10, color);
+        scene.line((x, y + 8), (x, y - 7), 2, arrow);
+        scene.line((x, y - 7), (x - 6, y - 1), 2, arrow);
+        scene.line((x, y - 7), (x + 6, y - 1), 2, arrow);
     }
 }
 

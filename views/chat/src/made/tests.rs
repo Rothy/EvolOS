@@ -502,9 +502,8 @@ fn the_tab_key_reaches_everything_and_comes_back() {
 }
 
 #[test]
-fn a_change_is_written_above_the_view() {
+fn a_change_is_written_in_the_line() {
     let mut app = with_view(VIEW);
-    app.view();
     let place = |app: &mut App| {
         let shown = app.view().into_iter();
         let mut text = shown.filter(
@@ -514,12 +513,12 @@ fn a_change_is_written_above_the_view() {
     };
     let before = place(&mut app);
     click(&mut app, Action::OpenChange);
+    assert!(shows(&mut app, "What should change?"));
     write(&mut app, "mo");
     assert_eq!(place(&mut app), before, "the view keeps its size");
-    press(&mut app, keys::TAB);
-    assert_eq!(app.focus, Some(Action::Change));
     press(&mut app, keys::ESCAPE);
-    assert!(app.view == View::Made(Origin::Message(1)) && !is_shown(&mut app, Action::WriteChange));
+    assert!(app.view == View::Made(Origin::Message(1)) && !app.line.changes);
+    press(&mut app, keys::ESCAPE);
     press(&mut app, keys::TAB);
     press(&mut app, keys::ENTER);
     assert!(shows(&mut app, "= 2"), "the keys belong to the view again");
@@ -527,34 +526,11 @@ fn a_change_is_written_above_the_view() {
     click(&mut app, Action::OpenChange);
     write(&mut app, "re");
     press(&mut app, keys::ENTER);
-    assert!(!is_shown(&mut app, Action::WriteChange));
+    assert!(!app.line.changes);
     assert_eq!(app.messages[2].text, "more", "it was still there");
     press(&mut app, keys::ESCAPE);
+    press(&mut app, keys::ESCAPE);
     assert_eq!(app.view, View::Chat);
-}
-
-#[test]
-fn the_field_for_a_change_covers_the_view() {
-    let buttons = r#"{"button":"B","do":"a += 1"},"#.repeat(30);
-    let mut app = with_view(&VIEW.replace(r#"{"text":"#, &format!("{buttons}{}", r#"{"text":"#)));
-    app.act(Action::OpenChange);
-    app.view();
-    let field = app
-        .hits
-        .iter()
-        .find(|(_, action)| *action == Action::Nothing);
-    let area = field.unwrap().0;
-    for (x, y) in [(area.x + 2, area.y + 2), (area.x + 2, area.bottom() - 2)] {
-        for pressed in [false, true, false] {
-            let (x, y) = (x as u32, y as u32);
-            app.window(WindowEvent::Pointer { x, y, pressed });
-            app.view();
-        }
-    }
-    assert!(!has_focus(&app));
-    app.act(Action::OpenChange);
-    app.window(WindowEvent::Wheel(-1000));
-    assert!(shows(&mut app, "= 1"));
 }
 
 #[test]

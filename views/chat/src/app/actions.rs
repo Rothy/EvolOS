@@ -50,9 +50,14 @@ impl App {
             }
             Action::Latest => {
                 self.scroll.follows = true;
-                self.focus = None;
+                self.focus = self.field();
             }
             Action::ToggleCells if self.shown.is_none() => {
+                // Only the chat and the made views have room for the menus.
+                if self.is_in_system_view() {
+                    self.show(View::Chat);
+                }
+                self.line.is_full = false;
                 let chat = self.cells.iter().position(|cell| cell.name == "chat");
                 let cell = chat.unwrap_or(0);
                 self.panel_scroll = Scroll::default();
@@ -92,6 +97,8 @@ impl App {
             Action::Crash => self.effects.push(Effect::Crash),
             Action::Write => {
                 self.editor.point(&mut self.fonts, self.pointer);
+                self.leave_focus();
+                self.focus = self.field();
             }
             Action::Nothing => {}
             Action::Build => {
@@ -104,8 +111,8 @@ impl App {
             Action::BackToChat => self.leave_view(),
             Action::OpenChange => self.toggle_change(),
             Action::RepairView => self.repair_view(),
-            Action::Change => self.send_change(),
-            Action::WriteChange => self.write_change(),
+            Action::ToggleLine => self.toggle_line(),
+            Action::ToggleFull => self.toggle_full(),
             Action::AnswerInstead => {
                 self.focus = None;
                 self.answer_instead();
@@ -181,7 +188,15 @@ impl App {
 
     fn send(&mut self) {
         let text = self.editor.text();
-        if self.builds {
+        if self.line.changes
+            && let View::Made(of) = self.view
+        {
+            if self.can_send() {
+                self.editor.clear();
+                self.line.changes = false;
+                self.ask_view(text.trim().to_string(), Some(of), false);
+            }
+        } else if self.builds {
             if self.can_send() {
                 self.editor.clear();
                 self.ask_view(text.trim().to_string(), None, false);

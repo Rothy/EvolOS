@@ -25,6 +25,8 @@ struct Controller {
     command: u8,
     busy_until: Duration,
     has_keyboard: bool,
+    /// How many commands the keyboard misses before it answers.
+    sleeps: usize,
     has_mouse: bool,
     has_wheel: bool,
     /// Commands that the devices got.
@@ -43,6 +45,7 @@ impl Controller {
             command: 0,
             busy_until: Duration::ZERO,
             has_keyboard,
+            sleeps: 0,
             has_mouse,
             has_wheel,
             keyboard: Vec::new(),
@@ -52,7 +55,7 @@ impl Controller {
 
     fn keyboard_gets(&mut self, value: u8) {
         self.keyboard.push(value);
-        if self.has_keyboard {
+        if self.has_keyboard && self.keyboard.len() > self.sleeps {
             self.output.push_back((0xFA, false));
         }
     }
@@ -161,6 +164,15 @@ fn keyboard_and_mouse_are_prepared() {
     }
     let (_, controller, found) = started(Controller::new(false, false, false));
     assert!(!found && controller.borrow().events.is_empty());
+}
+
+#[test]
+fn a_keyboard_may_be_slow_at_first() {
+    let mut controller = Controller::new(true, false, false);
+    controller.sleeps = 1;
+    let (_, controller, found) = started(controller);
+    assert!(found);
+    assert_eq!(controller.borrow().keyboard, [0xF5, 0xF5, 0xF4]);
 }
 
 #[test]

@@ -6,7 +6,7 @@ use evolos_actions::{Layout, is_written_in};
 use evolos_device::{Function, Kind, PublicKey, Right};
 use evolos_elements::{
     editor::{Edit, Editor},
-    flow::{Scroll, Stop, next_stop},
+    flow::{Scroll, Stop, is_at_end, next_stop},
     font::Fonts,
     paint::Rect,
 };
@@ -943,7 +943,19 @@ impl Devices {
         }
     }
 
-    fn move_focus(&mut self, forward: bool) {
+    /// Whether the Tab key would leave the view. A dialog keeps it.
+    pub fn is_at_end(&self, forward: bool) -> bool {
+        self.question.is_none() && is_at_end(&self.stops, self.focus, forward)
+    }
+
+    /// Something around the view has the focus now.
+    pub fn leave_focus(&mut self) {
+        if self.question.is_none() {
+            self.focus = None;
+        }
+    }
+
+    pub fn move_focus(&mut self, forward: bool) {
         if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
             self.focus = Some(stop.action);
             self.list.show(&stop);

@@ -9,7 +9,7 @@
 
 The memory of a device has two places for the firmware. Which one starts is decided by the bootloader of the manufacturer, a small program that runs first. The one that `espflash` installs always starts the new firmware, even if it crashes each time.
 
-The device and the [tool for the cable](../../embedded/cable) can do what follows. EvolOS itself cannot send an update yet.
+The device and the [tool for the cable](../../embedded/cable) can do what follows. [EvolOS sends updates too](0055-firmware-from-evolos.md).
 
 ## Decision
 

@@ -1,6 +1,8 @@
 //! The code of a real device on a board that exists only in memory. The tests
 //! use it, so they never agree with a wrong copy of its rules.
 
+mod firmware;
+
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Instant};
 
 use embedded_hal::i2c::{ErrorKind, ErrorType, I2c, NoAcknowledgeSource, Operation};
@@ -11,6 +13,8 @@ use evolos_device::{
 use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, PinUse, SLOTS, Wires};
 use evolos_secure::{Connection, EXTRA, FIRST, accept};
 
+pub use firmware::{firmware_file, publisher, signed};
+
 struct World {
     slots: [Vec<u8>; SLOTS],
     pins: BTreeMap<u8, bool>,
@@ -19,6 +23,48 @@ struct World {
     has_bus: bool,
     firmware: &'static str,
     started: Instant,
+    /// In seconds. `None` counts since the start of the test.
+    uptime: Option<u32>,
+    /// Which of the two places runs, and what the bootloader follows.
+    running: usize,
+    choices: [Entry; 2],
+    /// What arrived for the other place.
+    written: Vec<u8>,
+    installed: [&'static str; 2],
+}
+
+/// Bytes in each of the two places for the firmware.
+pub const ROOM: usize = 16 * PART;
+
+/// The state of a firmware, as the bootloader keeps it.
+const NEW: u8 = 0;
+const TRIAL: u8 = 1;
+const GOOD: u8 = 2;
+const FAILED: u8 = 4;
+
+/// The first place works.
+fn first_choice() -> Entry {
+    let mut entry = [0xFF; 32];
+    entry[..4].copy_from_slice(&1_u32.to_le_bytes());
+    entry[24..28].copy_from_slice(&u32::from(GOOD).to_le_bytes());
+    // The checksum of the bootloader for the number 1.
+    entry[28..].copy_from_slice(&0x4743_989A_u32.to_le_bytes());
+    entry
+}
+
+/// What the bootloader does at each start. Returns the place that starts.
+fn boot(choices: &mut [Entry; 2]) -> usize {
+    let number = |entry: &Entry| u32::from_le_bytes([entry[0], entry[1], entry[2], entry[3]]);
+    for entry in choices.iter_mut().filter(|entry| entry[24] == TRIAL) {
+        entry[24] = FAILED;
+    }
+    let usable = choices.iter_mut().filter(|entry| entry[24] <= GOOD);
+    let chosen = usable.max_by_key(|entry| number(entry));
+    let chosen = chosen.expect("a firmware that works");
+    if chosen[24] == NEW {
+        chosen[24] = TRIAL;
+    }
+    (number(chosen) as usize - 1) % 2
 }
 
 #[derive(Clone)]
@@ -62,6 +108,11 @@ impl Default for FakeBoard {
                 has_bus: false,
                 firmware: "0.7.0",
                 started: Instant::now(),
+                uptime: None,
+                running: 0,
+                choices: [first_choice(), [0xFF; 32]],
+                written: vec![0xFF; ROOM],
+                installed: ["0.7.0"; 2],
             })),
             FakeBus::default(),
         )
@@ -81,7 +132,39 @@ impl FakeBoard {
 
     /// As if an older firmware ran there.
     pub fn set_firmware(&self, version: &'static str) {
-        self.0.borrow_mut().firmware = version;
+        let mut world = self.0.borrow_mut();
+        let running = world.running;
+        world.installed[running] = version;
+        world.firmware = version;
+    }
+
+    /// How long the device says that it runs.
+    pub fn set_uptime(&self, seconds: u32) {
+        self.0.borrow_mut().uptime = Some(seconds);
+    }
+
+    pub fn firmware(&self) -> &'static str {
+        self.0.borrow().firmware
+    }
+
+    fn start_again(&self) {
+        let mut world = self.0.borrow_mut();
+        let before = world.running;
+        world.pins.clear();
+        world.has_bus = false;
+        world.uptime = None;
+        world.running = boot(&mut world.choices);
+        if world.running != before {
+            // The firmware of a test begins with its version.
+            let new = world.written.split(|byte| *byte == 0).next();
+            let new = new.and_then(|name| str::from_utf8(name).ok());
+            let is_new = world.choices.iter().any(|entry| entry[24] == TRIAL);
+            if let Some(new) = new.filter(|_| is_new) {
+                let place = world.running;
+                world.installed[place] = String::from(new).leak();
+            }
+        }
+        world.firmware = world.installed[world.running];
     }
 
     pub fn pin(&self, pin: u8) -> Option<bool> {
@@ -127,7 +210,7 @@ impl Board for FakeBoard {
             chip: "Fake",
             firmware: self.0.borrow().firmware,
             id: [1; 6],
-            uptime_seconds: 1,
+            uptime_seconds: self.0.borrow().uptime.unwrap_or(1),
             free_memory: 1000,
             start: Start::Power,
         }
@@ -147,29 +230,33 @@ impl Board for FakeBoard {
         true
     }
 
-    /// This board takes no updates.
     fn running(&mut self) -> Option<usize> {
-        None
+        Some(self.0.borrow().running)
     }
 
-    fn load_choice(&mut self, _: usize) -> Option<Entry> {
-        None
+    fn load_choice(&mut self, index: usize) -> Option<Entry> {
+        Some(self.0.borrow().choices[index])
     }
 
-    fn save_choice(&mut self, _: usize, _: &Entry) -> bool {
-        false
+    fn save_choice(&mut self, index: usize, entry: &Entry) -> bool {
+        self.0.borrow_mut().choices[index] = *entry;
+        true
     }
 
     fn room(&mut self) -> u32 {
-        0
+        ROOM as u32
     }
 
-    fn write_firmware(&mut self, _: u32, _: &[u8]) -> bool {
-        false
+    fn write_firmware(&mut self, start: u32, data: &[u8]) -> bool {
+        let start = start as usize;
+        self.0.borrow_mut().written[start..start + data.len()].copy_from_slice(data);
+        true
     }
 
-    fn read_firmware(&mut self, _: u32, _: &mut [u8; PART]) -> bool {
-        false
+    fn read_firmware(&mut self, start: u32, data: &mut [u8; PART]) -> bool {
+        let start = start as usize;
+        data.copy_from_slice(&self.0.borrow().written[start..start + PART]);
+        true
     }
 }
 
@@ -190,6 +277,8 @@ pub struct FakeDevice {
     cable: Receiver,
     /// Of which requests the answers get lost.
     pub is_silent: fn(&Request) -> bool,
+    /// Every new firmware crashes on this device.
+    pub is_broken: bool,
 }
 
 impl FakeDevice {
@@ -202,10 +291,31 @@ impl FakeDevice {
             board,
             cable: Receiver::new(),
             is_silent: |_| false,
+            is_broken: false,
         };
         let functions = Functions::from_slice(functions).expect("few functions");
         device.over_cable(Request::Describe(functions));
         device
+    }
+
+    /// Starts again if the device wants to, for example with a new firmware.
+    /// Returns whether it did. All its connections are gone then.
+    pub fn start_if_wanted(&mut self) -> bool {
+        let wants = self.node.wants_restart();
+        if wants {
+            self.start();
+            if self.is_broken {
+                // The new firmware crashed before anybody could reach it.
+                self.start();
+            }
+        }
+        wants
+    }
+
+    pub fn start(&mut self) {
+        self.board.start_again();
+        self.node = Node::start(self.board.clone());
+        self.node.make_identity(random);
     }
 
     pub fn key(&self) -> PublicKey {

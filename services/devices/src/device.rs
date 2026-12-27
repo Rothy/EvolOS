@@ -1,6 +1,7 @@
 //! One paired device: what it said, and what a person said about it.
 
 pub mod leading;
+pub mod updating;
 
 use alloc::{boxed::Box, collections::VecDeque, rc::Rc, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
@@ -10,11 +11,13 @@ use evolos_device::{
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent, FIRST_RIGHTS,
-    FunctionInfo, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Standing, Tag, add_tag,
+    FunctionInfo, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Standing, Tag, Update, Updates,
+    add_tag,
 };
 
 use crate::{pairing::places, saved::SavedDevice};
 use leading::Lead;
+use updating::{Image, Sending, part, patience};
 
 /// Where to look for a device, the best place first: the one that worked last,
 /// or a new one of IPv6.
@@ -58,6 +61,10 @@ pub enum Wish {
     Lead(u32),
     SetManagers(Box<Managers>),
     Setup(DeviceSetup),
+    /// Whether it takes this firmware, and from which byte on.
+    Offer(Rc<Image>),
+    Part(Rc<Image>, u32),
+    Install,
 }
 
 impl Wish {
@@ -75,6 +82,9 @@ impl Wish {
                 | Wish::Measure(_)
                 | Wish::Picture(_)
                 | Wish::Setup(_)
+                | Wish::Offer(_)
+                | Wish::Part(..)
+                | Wish::Install
         )
     }
 }
@@ -160,6 +170,17 @@ pub struct Device {
     /// The next picture, until all of it is there.
     coming: Option<Shown>,
     watch: Option<Watch>,
+    pub updates: Updates,
+    /// What the list shows about it.
+    pub update: Update,
+    /// A person wants the newest firmware there.
+    pub is_queued: bool,
+    /// Which version was not installed there, and why.
+    pub not_installed: Option<(String, DeviceProblem)>,
+    /// It starts with a new firmware, so it is looked for more often.
+    pub is_awaited: bool,
+    sending: Option<Sending>,
+    sent_firmware: Option<Result<(), DeviceProblem>>,
 }
 
 /// What came out of a step.
@@ -212,6 +233,13 @@ impl Device {
             picture: None,
             coming: None,
             watch: None,
+            updates: Updates::default(),
+            update: Update::default(),
+            is_queued: false,
+            not_installed: None,
+            is_awaited: false,
+            sending: None,
+            sent_firmware: None,
         };
         for &address in addresses.iter().rev() {
             device.reached_at(address);
@@ -318,6 +346,8 @@ impl Device {
             firmware: self.firmware.clone(),
             functions: self.known.len() as u8,
             standing: self.standing,
+            updates: self.updates,
+            update: self.update.clone(),
         })]);
         events.extend(
             self.known
@@ -416,12 +446,12 @@ impl Device {
     }
 
     pub fn is_busy(&self) -> bool {
-        !self.jobs.is_empty()
+        !self.jobs.is_empty() || self.sending.is_some() || self.is_awaited
     }
 
     /// Whether a person or a model waits for it.
     pub fn has_orders(&self) -> bool {
-        self.jobs.iter().any(|job| job.id.is_some())
+        self.sending.is_some() || self.jobs.iter().any(|job| job.id.is_some())
     }
 
     /// Nobody sees any more what happens to the pins.
@@ -431,11 +461,18 @@ impl Device {
 
     fn end_jobs(&mut self, outcome: &mut Outcome) {
         let sent = self.sent.take();
-        let mut is_first = true;
+        let (mut is_first, mut installs) = (true, false);
         for job in self.jobs.drain(..) {
             let has_left = is_first && sent.as_ref().is_some_and(|sent| !sent.is_look);
+            if has_left && job.wish == Wish::Install {
+                // It starts again at once, so the answer can get lost.
+                installs = true;
+            }
             outcome.fail(job.id, given_up(&job.wish, has_left));
             is_first = false;
+        }
+        if installs {
+            self.end_sending(Ok(()));
         }
     }
 
@@ -473,7 +510,11 @@ impl Device {
     }
 
     fn add(&mut self, id: Option<u32>, wish: Wish, now: Duration) {
-        let patience = if self.has_line { PATIENCE } else { LONGER };
+        let patience = if self.has_line {
+            patience(&wish)
+        } else {
+            LONGER
+        };
         let job = Job {
             id,
             wish,
@@ -595,6 +636,7 @@ impl Device {
             | Wish::Managers
             | Wish::Lead(_)
             | Wish::SetManagers(_) => return Ok(()),
+            Wish::Offer(_) | Wish::Part(..) | Wish::Install => return needs(Right::Develop),
             Wish::Read(_) => needs(Right::Observe)?,
             Wish::Network | Wish::Search | Wish::Measure(_) | Wish::Picture(_) => {
                 return needs(Right::Observe);
@@ -642,6 +684,7 @@ impl Device {
     /// Sends the next request if none is on its way.
     fn go_on(&mut self, outcome: &mut Outcome, now: Duration) {
         while self.sent.is_none() {
+            self.send_on(now);
             self.claim(now);
             let Some(job) = self.jobs.front() else {
                 return;
@@ -842,6 +885,7 @@ impl Device {
                 wish @ (Wish::Managers | Wish::Lead(_) | Wish::SetManagers(_)),
                 Reply::Refused(refusal),
             ) => self.not_managed(&wish, refusal, now, outcome),
+            (wish, reply) if wish.is_update() => self.took(&wish, reply, now),
             (Wish::Picture(start), Reply::Picture(part)) => self.drawn(start, part, now),
             // No screen, or an older firmware.
             (Wish::Picture(_), Reply::Refused(_)) => self.show_picture(None),
@@ -949,6 +993,9 @@ impl Device {
         {
             if !sent.is_look {
                 self.forget_state(&job.wish, &mut outcome);
+            }
+            if job.wish == Wish::Install {
+                self.end_sending(Ok(()));
             }
             outcome.fail(job.id, given_up(&job.wish, !sent.is_look));
         }
@@ -1060,6 +1107,9 @@ fn request(wish: &Wish) -> Request {
             Request::Rename(name.as_str().try_into().unwrap_or_default())
         }
         Wish::Setup(DeviceSetup::Join(access)) => Request::Join(access.clone()),
+        Wish::Offer(image) => Request::Update(image.offer.clone()),
+        Wish::Part(image, start) => part(image, *start),
+        Wish::Install => Request::Install,
     }
 }
 

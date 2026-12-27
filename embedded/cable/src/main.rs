@@ -4,6 +4,7 @@
 mod hidden;
 mod known;
 mod memory;
+mod pack;
 mod port;
 mod remote;
 
@@ -16,13 +17,13 @@ use std::{
 };
 
 use evolos_cable::{
-    about, description, events, firmware, key, list, listed, looked, managers, network, owners,
-    part, permits, picture, publishers, refusal, rights, rule, rules, status, targets, task,
+    about, description, events, key, list, listed, looked, managers, network, owners, part,
+    permits, picture, publishers, refusal, rights, rule, rules, status, targets, task,
 };
 use evolos_device::{
-    Access, Change, Functions, Kind, LastUpdate, Link, Managers, Name, NetworkStatus, Offer, Owner,
-    PART, Password, Permit, PublicKey, Publisher, Refusal, Reply, Request, Rights, Rule, Target,
-    VERSION, Values,
+    Access, Change, Functions, Kind, LastUpdate, Link, Managers, Name, NetworkStatus, Owner, PART,
+    Password, Permit, PublicKey, Publisher, Refusal, Reply, Request, Rights, Rule, Target, VERSION,
+    Values,
     frame::{self, Frame, MAX_FRAME, Receiver},
 };
 use evolos_recognize::{Adapter, Look, adapter};
@@ -73,6 +74,8 @@ cable [--port PORT | --device NAME] COMMAND
   name NAME           give the device a name
   owners              the key of the device, and who may use it
   update FILE         sign a firmware, send it and see whether it works
+  pack FILE FOLDER    sign a firmware and write it into this folder, for EvolOS.
+                      It looks for it in the folder EVOLOS on its stick
   publishers          whose firmware the device takes
 
 Only over the cable:
@@ -190,6 +193,7 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
         ["screen"] => return open()?.screen(),
         ["pair", name] => return open()?.pair(&named(name)?),
         ["update", file] => return update(&open, file),
+        ["pack", file, folder] => return pack::pack(file, folder),
         ["publishers"] => Request::Publishers,
         ["publishers", "add", name, text] => Request::Trust(Publisher {
             key: key(text)?,
@@ -247,19 +251,11 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
 /// Sends a firmware, and waits until the device runs it or went back.
 fn update(open: &dyn Fn() -> Result<Device, String>, file: &str) -> Result<String, String> {
     let content = std::fs::read(file).map_err(|error| format!("{file}: {error}"))?;
-    let firmware = firmware(&content)?;
-    let publisher = known::publisher()?;
-    let mark = publisher.sign(&firmware.signed_bytes());
-    let mut signature = [[0; 32]; 2];
-    signature[0].copy_from_slice(&mark[..32]);
-    signature[1].copy_from_slice(&mark[32..]);
+    let offer = pack::offer(&content)?;
+    let firmware = offer.firmware.clone();
     let mut device = open()?;
     let start = Instant::now();
-    let mut request = Request::Update(Offer {
-        firmware: firmware.clone(),
-        publisher: PublicKey(publisher.public()),
-        signature,
-    });
+    let mut request = Request::Update(offer);
     let mut shown = None;
     loop {
         match device.ask(&request)? {

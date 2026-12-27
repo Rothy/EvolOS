@@ -31,11 +31,91 @@ pub enum DeviceListEvent {
         last: bool,
     },
     Saving(Saving),
+    /// A part of the signed firmware for this kind of chip. `length` is the one of
+    /// the whole file, and 0 if there is none.
+    Firmware {
+        chip: String,
+        start: u32,
+        length: u32,
+        data: Vec<u8>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DeviceListRequest {
-    Save { data: Vec<u8>, last: bool },
+    Save {
+        data: Vec<u8>,
+        last: bool,
+    },
+    /// Wants the file of a chip from this byte on, at most a block of it. One at
+    /// a time.
+    Firmware {
+        chip: String,
+        start: u32,
+    },
+}
+
+/// What EvolOS does with new firmware for a device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Updates {
+    /// It neither offers nor sends any.
+    Never,
+    /// A person starts each update.
+    #[default]
+    Manual,
+    Automatic,
+}
+
+/// What there is to say about new firmware for a device.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Update {
+    /// None is newer than what it has, as far as EvolOS knows.
+    #[default]
+    Nothing,
+    /// With [`Updates::Automatic`], it says what the update waits for.
+    Ready {
+        version: String,
+        waits: Option<UpdateWait>,
+    },
+    /// Its turn comes after another device.
+    Queued {
+        version: String,
+    },
+    Sending {
+        version: String,
+        percent: u8,
+    },
+    /// It starts with the new firmware now.
+    Starting {
+        version: String,
+    },
+    /// It did not come back in time.
+    Away {
+        version: String,
+    },
+    /// The new firmware did not work there, so the device has its old one again.
+    WentBack {
+        version: String,
+    },
+    /// It was not installed.
+    Failed {
+        version: String,
+        problem: DeviceProblem,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UpdateWait {
+    /// Until a person lets EvolOS change the device.
+    Allowed,
+    /// Until the device can be reached.
+    Reached,
+    /// Until nothing is switched on there.
+    SwitchedOff,
+    /// Until the same firmware has worked on another device for a while.
+    Proven,
+    /// For a person, because this firmware did not work on another device.
+    Person,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -188,6 +268,17 @@ pub enum DevicesRequest {
     /// Only for a passive manager: it becomes the active one without asking,
     /// because the active one is gone.
     TakeOver,
+    /// What EvolOS does with new firmware for this device.
+    Updates {
+        device: PublicKey,
+        updates: Updates,
+    },
+    /// Installs the newest firmware. [`DevicesEvent::Done`] means that this is on
+    /// its way. [`DeviceInfo::update`] says how far it is.
+    Update {
+        id: u32,
+        device: PublicKey,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -555,6 +646,8 @@ pub struct DeviceInfo {
     pub firmware: String,
     pub functions: u8,
     pub standing: Standing,
+    pub updates: Updates,
+    pub update: Update,
 }
 
 /// How a device stands to the unit of this EvolOS, as far as this is the active
@@ -607,4 +700,10 @@ pub enum DeviceProblem {
     Nonsense,
     /// Only the active manager of the unit does this.
     Passive,
+    /// There is no newer firmware for this device.
+    NoUpdate,
+    /// A person said that this device gets no new firmware.
+    NeverUpdates,
+    /// The file with the firmware cannot be read.
+    BadFile,
 }

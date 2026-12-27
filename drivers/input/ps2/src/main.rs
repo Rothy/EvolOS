@@ -47,13 +47,18 @@ impl Controller {
 
     fn answer(&self, time: Duration) -> Option<u8> {
         let end = now() + time;
-        while now() < end {
+        loop {
+            // The computer can stand still for longer than `time`, so there is
+            // always a look after it.
+            let is_last = now() >= end;
             if let Some((byte, _)) = self.read() {
                 return Some(byte);
             }
+            if is_last {
+                return None;
+            }
             sleep(Duration::from_millis(1));
         }
-        None
     }
 
     /// Throws away what is left in the controller.
@@ -123,7 +128,8 @@ impl Controller {
             Mouse::new(self.answer(Duration::from_millis(50)) == Some(3))
         });
         self.write(&self.command, KEYBOARD_ON);
-        let keyboard = self.keyboard(STOP);
+        // Some need a while after a start before they answer.
+        let keyboard = self.keyboard(STOP) || self.keyboard(STOP);
         self.drain();
         if keyboard {
             self.keyboard(SEND);

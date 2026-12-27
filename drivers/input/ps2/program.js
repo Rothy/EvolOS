@@ -88,7 +88,8 @@ function start() {
   }
 
   write("command", KEYBOARD_ON);
-  const hasKeyboard = tellKeyboard(STOP);
+  // Some need a while after a start before they answer.
+  const hasKeyboard = tellKeyboard(STOP) || tellKeyboard(STOP);
   drain();
   if (hasKeyboard) tellKeyboard(SEND);
   if (hasMouse) tellMouse(SEND);
@@ -125,12 +126,14 @@ function write(port, value) {
 // Waits for a byte. Returns null if none comes.
 function answer(milliseconds) {
   const end = time.now() + milliseconds;
-  while (time.now() < end) {
+  while (true) {
+    // The computer can stand still for longer, so there is a look after it.
+    const isLast = time.now() >= end;
     const next = read();
     if (next !== null) return next.byte;
+    if (isLast) return null;
     time.wait(1);
   }
-  return null;
 }
 
 // Throws away what is left in the controller.

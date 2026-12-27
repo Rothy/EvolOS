@@ -5,6 +5,7 @@ import os
 import queue
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import threading
@@ -30,6 +31,13 @@ DRIVE = "if=none,format=raw,cache=unsafe"
 # Without hardware acceleration, QEMU plays an AMD processor from before Zen.
 # EvolOS does not trust the random numbers of those, so this makes it a Zen.
 EMULATED = "max,family=23"
+# From 10.2 on, QEMU sleeps through finished reads if it waits with io_uring, so
+# the firmware cannot read the stick: https://gitlab.com/qemu-project/qemu/-/issues/4581
+# This filter for system calls refuses io_uring_setup (425) with EPERM. QEMU then uses epoll.
+NO_IO_URING = b"".join(
+    struct.pack("=HBBI", *step)
+    for step in ((0x20, 0, 0, 0), (0x15, 0, 1, 425), (0x06, 0, 0, 0x50001), (0x06, 0, 0, 0x7FFF0000))
+)
 KEYS = {
     " ": "spc",
     "\n": "ret",
@@ -89,7 +97,13 @@ def command(
         vars_copy = workdir / "vars.fd"
         shutil.copyfile(variables, vars_copy)
         flash += ["-drive", f"if=pflash,format=raw,file={vars_copy}"]
+    start = []
+    if sys.platform == "linux":
+        steps = workdir / "no-io-uring.bpf"
+        steps.write_bytes(NO_IO_URING)
+        start = ["setpriv", "--no-new-privs", "--seccomp-filter", str(steps)]
     return [
+        *start,
         find_qemu(),
         "-machine", "q35",
         *(part for name in accelerators for part in ("-accel", name)),

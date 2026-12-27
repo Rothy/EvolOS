@@ -4,6 +4,8 @@
 
 extern crate alloc;
 
+mod lending;
+
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{
@@ -18,6 +20,8 @@ use evolos_protocol::{
     TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
 };
 use evolos_storage::{Answer, Disks, Storage, fat::Disk, numbers::Numbers};
+
+use lending::Lending;
 
 evolos_cell::main!(main, heap: 32 << 20);
 
@@ -69,6 +73,7 @@ struct Served {
     views: Views,
     devices: Devices,
     model: Model,
+    installer: Option<Lending>,
 }
 
 /// Carries the parts of a model to the cell that runs it, which can only read.
@@ -130,6 +135,9 @@ fn main() {
                         served.devices = Some(Link::new(channel));
                         storage.devices_connected();
                     }
+                    Service::StartDisk => {
+                        served.installer = Lending::new(channel, storage.start_disk()).ok();
+                    }
                     Service::Blocks => blocks.add(Link::new(channel)),
                     _ => {}
                 },
@@ -175,6 +183,8 @@ fn main() {
                 log!("the model does not get its file: {error:?}");
             }
         }
+        let installer = &mut served.installer;
+        installer.take_if(|installer| installer.serve(&mut blocks).is_err());
         for found in storage.take_found() {
             let _ = manager.send(&found);
         }
@@ -274,6 +284,7 @@ fn sleep(
         views,
         devices,
         model,
+        installer,
     } = served;
     let mut handles = Vec::from([manager.handle()]);
     handles.extend(user.as_ref().map(Link::handle));
@@ -282,6 +293,7 @@ fn sleep(
     handles.extend(views.as_ref().map(Link::handle));
     handles.extend(devices.as_ref().map(Link::handle));
     handles.extend(model.as_ref().map(Link::handle));
+    handles.extend(installer.as_ref().map(Lending::handle));
     // Its requests wait in the channel until there is time for them.
     let listens = storage.takes_model_requests() && !is_behind(library);
     let library_handle = library.as_ref().filter(|_| listens).map(Link::handle);
@@ -300,6 +312,7 @@ fn sleep(
         || views.as_ref().is_some_and(Link::is_behind)
         || devices.as_ref().is_some_and(Link::is_behind)
         || model.as_ref().is_some_and(Link::is_behind)
+        || installer.as_ref().is_some_and(Lending::is_behind)
     {
         limit = Some(limit.map_or(RETRY, |limit| limit.min(RETRY)));
     }
@@ -336,7 +349,7 @@ fn hand_out(
             link.give(&ModelFileEvent::File { bytes }, memory, Rights::READ)
         }
         Answer::Part(data) => {
-            window.fill(&data);
+            fill(&window.place, &data);
             link.send(&ModelFileEvent::Part(data.len() as u32))
         }
         Answer::Failed(problem) => link.send(&ModelFileEvent::Failed(problem)),
@@ -349,15 +362,15 @@ impl Window {
         let place = Registers::map(&memory)?;
         Ok(Window { memory, place })
     }
+}
 
-    fn fill(&self, data: &[u8]) {
-        let (words, rest) = data.as_chunks();
-        for (index, word) in words.iter().enumerate() {
-            self.place.write(index * 8, u64::from_le_bytes(*word));
-        }
-        for (index, byte) in rest.iter().enumerate() {
-            self.place.write(words.len() * 8 + index, *byte);
-        }
+fn fill(place: &Registers, data: &[u8]) {
+    let (words, rest) = data.as_chunks();
+    for (index, word) in words.iter().enumerate() {
+        place.write(index * 8, u64::from_le_bytes(*word));
+    }
+    for (index, byte) in rest.iter().enumerate() {
+        place.write(words.len() * 8 + index, *byte);
     }
 }
 

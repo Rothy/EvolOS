@@ -4,7 +4,7 @@
 
 extern crate alloc;
 
-mod clusters;
+pub mod clusters;
 mod content;
 mod device_list;
 pub mod fat;
@@ -13,7 +13,7 @@ mod keys;
 mod model_reader;
 mod models;
 pub mod numbers;
-mod partitions;
+pub mod partitions;
 mod report;
 mod source;
 mod start_disk;
@@ -41,6 +41,8 @@ use file::SavedFile;
 use keys::KeyFile;
 pub use model_reader::Answer;
 use model_reader::ModelReader;
+/// The setting for a model that is not complete yet.
+pub use models::NOTE as UNFINISHED_MODEL;
 use models::{Home, Models, NOTE, Settings, is_own};
 use source::SourceFile;
 use start_disk::StartDisk;
@@ -437,6 +439,11 @@ impl Storage {
     /// For the cell `devices`, one after the other.
     pub fn next_device_list_event(&mut self) -> Option<DeviceListEvent> {
         self.device_list.next_event()
+    }
+
+    /// Its number and its blocks, `None` until its files are open.
+    pub fn start_disk(&self) -> Option<(u32, u64)> {
+        self.open.as_ref().map(|open| (open.disk, open.blocks))
     }
 
     pub fn library_connected(&mut self) {

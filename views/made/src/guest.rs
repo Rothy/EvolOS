@@ -277,6 +277,7 @@ impl Guest {
         });
         self.ticked = now;
         self.is_changed = true;
+        self.problem.clear();
         if !self.has_keys
             && let Some(screen) = &mut self.screen
         {

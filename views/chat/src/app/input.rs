@@ -1,11 +1,9 @@
 //! What mouse and keyboard mean.
 
 use super::{Action, App, View};
-use crate::made::Content;
 use evolos_elements::{
     editor::Edit,
     flow::{Scroll, Stop, is_at_end, next_stop},
-    font::Fonts,
     scene::hit_at,
 };
 use evolos_protocol::{Key, WindowEvent, keys};
@@ -72,7 +70,7 @@ impl App {
                 match self.view {
                     _ if is_in(&self.panel_scroll) => self.panel_scroll.wheel(steps),
                     _ if is_in(&self.menu_scroll) => self.menu_scroll.wheel(steps),
-                    View::Made(_) => _ = self.on_screen(|view, _| view.wheel(steps)),
+                    View::Made(_) => _ = self.on_screen(|view| view.wheel(steps)),
                     _ => self.scroll.wheel(steps),
                 }
             }
@@ -142,9 +140,7 @@ impl App {
                 }
             }
             View::Made(_) => {
-                let point =
-                    |view: &mut Content, fonts: &mut Fonts| view.point(fonts, place, button);
-                if self.on_screen(point) == Some(true) {
+                if self.on_screen(|view| view.point(place, button)) == Some(true) {
                     self.focus = None;
                 }
             }

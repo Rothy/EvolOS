@@ -29,7 +29,7 @@ You can look at the result [without starting EvolOS](../docs/testing.md#use-it-b
 - If another view could use a part too, make it an element.
 - A view never asks for rights and never imitates a message of the system.
 
-The views here are programs. A language model can also describe a view in data, which everybody can share safely. The format is in [`sdk/views`](../sdk/views). A strong model on another computer writes it [in parts](../sdk/parts/README.md), with processes that EvolOS runs in its own [interpreter](../sdk/script/README.md). [`made`](made) shows both kinds and does what they say. The chat asks for it, opens it below the header of EvolOS and remembers what is in the last four. An older one starts from the beginning.
+The views here are programs. A language model can also describe a view in data, which everybody can share safely. The format is in [`sdk/views`](../sdk/views). A strong model on another computer writes it [in parts](../sdk/parts/README.md), with processes that EvolOS runs in its own [interpreter](../sdk/script/README.md). [`made`](made) shows both kinds and does what they say. Each runs in a cell of its own. The chat opens it below the header of EvolOS and keeps the last four running. An older one starts from the beginning.
 
 You can share such a view with everybody, from EvolOS or by adding it to the [`catalog`](catalog/README.md). It needs no programming. A small model picks a view from there and fills in the details, instead of building one.
 

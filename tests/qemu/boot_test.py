@@ -30,7 +30,7 @@ from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fake_site import FakeSite  # noqa: E402
 from fat32 import read_saved, write_image  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
-from web_page import find_page, open_page, trust_test_sites  # noqa: E402
+from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
 
 BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
@@ -190,6 +190,10 @@ class Picture:
         """The header is bright, and there is no field for a message."""
         has_field = self.color(self.width // 2, self.height - COMPOSER + 8) == RAISED
         return self.color(3, HEADER - 1) == LINE and not has_field
+
+    def shows_drawn_view(self) -> bool:
+        """Its cell needs a moment for the first picture."""
+        return self.shows_view() and self.answer_lines() > 0
 
     def shows_column(self) -> bool:
         """The conversation is beside the view."""
@@ -474,7 +478,7 @@ def build_view(person: Person) -> None:
     person.wait("that nothing is ready", lambda now: now.answer_lines() > 0)
     assert not person.look().shows_view()
     person.use_card(4)  # "Build it anyway"
-    person.wait("the view", Picture.shows_view)
+    person.wait("the view", Picture.shows_drawn_view)
 
 
 def make_view(guest: Guest, person: Person) -> None:
@@ -511,7 +515,7 @@ def find_view(guest: Guest, person: Person, image: Path) -> None:
     person.wait("the views and the cells", Picture.shows_menu)
     person.look()
     person.click(*FIRST_VIEW)
-    begin = person.wait("the view", Picture.shows_view)
+    begin = person.wait("the view", Picture.shows_drawn_view)
     guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
 
     guest.key("esc")
@@ -519,6 +523,14 @@ def find_view(guest: Guest, person: Person, image: Path) -> None:
     person.look()
     person.ask("first words")
     person.wait("the same view", lambda now: now.shows_view() and now.big_line() == begin.big_line())
+
+    # The focus is on its only button.
+    person.press("ret")
+    assert person.look().big_line() != begin.big_line()
+    end_view(guest, person)
+    person.wait("the view from its beginning", lambda now: now.big_line() == begin.big_line())
+    person.press("ret")
+    assert person.look().big_line() != begin.big_line()
 
 
 def share_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -540,7 +552,7 @@ def share_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
 
     # EvolOS asks once for each view.
     person.use_card(4)  # "Open"
-    person.wait("the view", Picture.shows_view)
+    person.wait("the view", Picture.shows_drawn_view)
     guest.key("esc")
     person.wait("the chat", lambda now: not now.shows_view())
     assert not person.look().shows_question(SHARE_QUESTION)
@@ -550,7 +562,7 @@ def open_ready_made(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     person.finish_setup()
     person.ask("I need a checklist")
-    person.wait("the view", Picture.shows_view)
+    person.wait("the view", Picture.shows_drawn_view)
     assert person.look().answer_lines() >= len(TASKS)
 
 
@@ -623,7 +635,7 @@ def ask_in_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
     press = '{"name": "use_view", "arguments": {"steps": [{"element": "Next"}]}}'
     server.first = [[view], [press], [view.replace("one", "three")]]
     person.ask("I need a flibber")
-    alone = person.wait("the view", Picture.shows_view)
+    alone = person.wait("the view", Picture.shows_drawn_view)
 
     def ask(text: str) -> str:
         """Writes in the line, and returns what the model got."""
@@ -659,7 +671,8 @@ def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
     processes = cards[cards.index("=== processes") :]
     server.first = [in_pieces(broken), in_pieces(processes)]
     person.ask("I need a solitaire")
-    person.wait("the view", Picture.shows_view)
+    person.wait("the table", lambda now: now.color(1000, 900) != now.color(3, 900))
+    assert person.look().shows_view()
     (first, second) = server.conversations
     assert first[-1] == ("user", "I need a solitaire")
     assert second[-2][0] == "assistant" and "function takeCard(" in second[-2][1], second[-2]

@@ -180,6 +180,14 @@ impl App {
 
     /// Loads what failed or changed, in a new cell if the last one is gone.
     pub(crate) fn open_again(&mut self) {
+        if let Some(open) = self.open.last_mut().filter(|open| open.page.is_none()) {
+            if open.content.is_over() {
+                self.focus = None;
+                open.content.restart("");
+                open.content.begin();
+            }
+            return;
+        }
         self.turn_page(Page::again);
     }
 
@@ -362,7 +370,7 @@ impl App {
         let requests = requests.into_iter().map(Request::Network);
         self.effects.extend(requests.map(Effect::Setup));
 
-        let views = self.open.iter().filter_map(Open::hosted);
+        let views = self.open.iter().map(|open| &open.content);
         let views: Vec<u32> = views
             .filter(|view| !view.is_over())
             .map(|view| view.serial)
@@ -384,7 +392,7 @@ impl App {
 
 fn open_with(open: &mut [Open], serial: u32) -> Option<(usize, &mut Open)> {
     let mut open = open.iter_mut().enumerate();
-    open.find(|(_, open)| open.hosted().is_some_and(|view| view.serial == serial))
+    open.find(|(_, open)| open.content.serial == serial)
 }
 
 #[cfg(test)]

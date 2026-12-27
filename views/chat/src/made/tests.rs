@@ -1,3 +1,4 @@
+mod cells;
 mod menu;
 mod parts;
 
@@ -21,11 +22,16 @@ const COUNTS: &str = r#"{"title":"Seconds","values":{"a":0},"content":[{"text":"
 const EVERY_ELEMENT: &str = include_str!("../../../made/examples/every-element.json");
 const WISH: &str = "i need a flibber";
 
+/// Until the cell of the open view goes on by itself.
+fn rest(app: &mut App) -> Option<Duration> {
+    app.view();
+    app.guest().rest(app.now)
+}
+
 fn has_focus(app: &App) -> bool {
-    match &app.open.last().unwrap().content {
-        Content::Here(screen) => screen.has_focus(),
-        Content::Cell(_) => false,
-    }
+    app.guest()
+        .screen()
+        .is_some_and(|screen| screen.has_focus())
 }
 
 fn texts(app: &mut App) -> Vec<String> {
@@ -443,12 +449,13 @@ fn an_answer_that_only_looks_like_a_view_stays_text() {
 #[test]
 fn a_view_counts_seconds_with_and_without_a_known_time() {
     let mut app = with_view(COUNTS);
-    assert_eq!(app.rest(), Some(Duration::from_secs(1)));
+    assert_eq!(rest(&mut app), Some(Duration::from_secs(1)));
     for milliseconds in [1000, 2000, 2400] {
         app.tick(Duration::from_millis(milliseconds));
+        app.view();
     }
     assert!(shows(&mut app, "= 2"));
-    assert_eq!(app.rest(), Some(Duration::from_millis(600)));
+    assert_eq!(rest(&mut app), Some(Duration::from_millis(600)));
     app.act(Action::BackToChat);
     app.tick(Duration::from_secs(3));
     app.act(Action::OpenView(1));
@@ -461,6 +468,7 @@ fn a_view_counts_seconds_with_and_without_a_known_time() {
     app.setup.clock.event(TimeEvent::Time { started, source });
     for seconds in 4..=6 {
         app.tick(Duration::from_secs(seconds));
+        app.view();
     }
     let count = |app: &mut App| {
         let texts = texts(app);
@@ -469,7 +477,7 @@ fn a_view_counts_seconds_with_and_without_a_known_time() {
             .find_map(|text| text.strip_prefix("= ")?.parse::<u32>().ok())
     };
     assert!(count(&mut app).is_some_and(|count| (4..=6).contains(&count)));
-    assert_eq!(with_view(VIEW).rest(), None, "nothing would change");
+    assert_eq!(rest(&mut with_view(VIEW)), None, "nothing would change");
 }
 
 #[test]
@@ -580,7 +588,7 @@ fn a_made_view_never_draws_over_the_header() {
             app.window(WindowEvent::Wheel(-3));
             let items = app.view();
             assert_eq!(items.iter().filter(|item| is_above(item)).count(), above);
-            app.on_screen(|screen, _| screen.step(true));
+            app.on_screen(|view| view.step(true));
         }
     }
 }

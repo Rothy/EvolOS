@@ -4,7 +4,7 @@ use core::{sync::atomic::AtomicU32, time::Duration};
 use evolos_protocol::{FromView, MOST_VIEWS, ToView, ViewKind};
 
 use super::{Hosted, Life};
-use crate::app::{App, Effect, View};
+use crate::app::{Action, App, Effect, View};
 
 /// What the cells of the views need from the kernel and the manager.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +41,7 @@ impl App {
     /// The open view in the cell at this place.
     pub(crate) fn view_at(&mut self, place: usize) -> Option<&mut Hosted> {
         let serial = self.places.running.get(place).copied()??;
-        let mut views = self.open.iter_mut().filter_map(|open| open.hosted_mut());
+        let mut views = self.open.iter_mut().map(|open| &mut open.content);
         views.find(|view| view.serial == serial)
     }
 
@@ -55,11 +55,13 @@ impl App {
         let Some(view) = self.view_at(place) else {
             return;
         };
-        let serial = view.serial;
-        match view.event(event) {
-            Some(FromView::Unused(key)) => self.unused_key(serial, key),
-            Some(event) => self.page_event(serial, event),
-            None => {}
+        let (serial, kind) = (view.serial, view.kind);
+        match (view.event(event), kind) {
+            (Some(FromView::Unused(key)), _) => self.unused_key(serial, key),
+            (Some(FromView::Used { is_done, text }), _) => self.step_done(serial, is_done, &text),
+            (Some(event), ViewKind::Page) => self.page_event(serial, event),
+            (Some(event), ViewKind::Made) => self.made_event(serial, event),
+            (None, _) => {}
         }
     }
 
@@ -80,10 +82,13 @@ impl App {
 
     pub(crate) fn orders_for_views(&mut self) {
         let (now, shows_view) = (self.now, self.shows_view());
+        let is_read = shows_view && self.focus == Some(Action::Write);
+        let wall = self.setup.clock.on_the_wall();
+        let started = wall.map_or(0, |wall| wall.saturating_sub(now.as_millis() as u64));
         let last = self.open.len().wrapping_sub(1);
         let views = self.open.iter_mut().enumerate();
         let mut views: alloc::vec::Vec<(bool, &mut Hosted)> = views
-            .filter_map(|(index, open)| Some((index == last && shows_view, open.hosted_mut()?)))
+            .map(|(index, open)| (index == last && shows_view, &mut open.content))
             .collect();
         let mut orders = alloc::vec::Vec::new();
         for (place, running) in self.places.running.iter_mut().enumerate() {
@@ -104,7 +109,12 @@ impl App {
                 let kind = view.kind;
                 orders.push(Order::Open { place, kind });
             }
-            view.set_visible(*is_shown);
+            view.set_started(started);
+            view.show_elements();
+            view.set_visible(*is_shown || view.elements.are_shown());
+            if view.words.ask(*is_shown && is_read, now) {
+                view.tell(ToView::Read);
+            }
             if let Some(place) = self.places.of(view.serial) {
                 let messages = view.take_messages().into_iter();
                 orders.extend(messages.map(|message| Order::Tell { place, message }));
@@ -114,7 +124,7 @@ impl App {
     }
 
     pub(crate) fn rest_of_cells(&self) -> Option<Duration> {
-        let views = self.open.iter().filter_map(|open| open.hosted());
+        let views = self.open.iter().map(|open| &open.content);
         views.filter_map(Hosted::rest).min()
     }
 
@@ -123,7 +133,7 @@ impl App {
         let mut cells = evolos_protocol::VIEW_CELLS.iter();
         let place = cells.position(|name| *name == cell)?;
         let serial = self.places.running[place]?;
-        let mut views = self.open.iter().filter_map(|open| open.hosted());
+        let mut views = self.open.iter().map(|open| &open.content);
         views.find(|view| view.serial == serial)
     }
 }

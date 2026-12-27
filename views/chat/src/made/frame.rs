@@ -43,7 +43,7 @@ impl App {
         let places = self.places();
         let open = self.open.last_mut().filter(|_| !is_covered);
         let (of_view, notice) = open.map_or((Vec::new(), None), |open| {
-            (open.content.view(fonts, places.view), open.notice())
+            (open.content.view(places.view), open.notice())
         });
 
         let mut ground = self.scene(fonts, whole);
@@ -126,7 +126,7 @@ impl App {
         let label = if width >= ROOMY { "Full screen" } else { "" };
         let full = own(Action::ToggleFull, label, Icon::Corners, self.line.is_full);
         let open = self.open.last();
-        let title: String = open.map_or("", |open| open.content.title()).into();
+        let title = open.map_or(String::new(), |open| open.content.title.clone());
         if let Some(page) = open.and_then(|open| open.page.as_ref()) {
             let label = short("Previous page");
             let back = own(Action::PreviousPage, label, Icon::Left, false);

@@ -173,7 +173,7 @@ fn a_view_hears_of_the_mouse_only_over_it() {
     assert!(!view.point((1, 1), false));
     assert!(!view.point((0, 1), false));
     let pointer = |x, y, pressed| ToView::Pointer { x, y, pressed };
-    let expected = [pointer(1, 2, true), pointer(-1, -1, false)];
+    let expected = [pointer(1, 2, true), pointer(-9, -19, false)];
     assert_eq!(view.take_messages(), expected);
 }
 

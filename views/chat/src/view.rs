@@ -58,6 +58,16 @@ impl App {
     }
 
     pub fn view(&mut self) -> Vec<Item> {
+        let items = self.draw();
+        #[cfg(test)]
+        let items = self.with_guests(items);
+        items
+    }
+
+    pub(crate) fn draw(&mut self) -> Vec<Item> {
+        for open in &mut self.open {
+            open.content.begin_drawing();
+        }
         let whole = Rect::new(0, 0, self.size.0, self.size.1);
         let mut fonts = core::mem::take(&mut self.fonts);
         let places = self.places();

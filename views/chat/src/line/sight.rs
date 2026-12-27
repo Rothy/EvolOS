@@ -7,6 +7,7 @@ use alloc::{
 };
 use evolos_actions::{Call, about_view, view_change, view_steps};
 use evolos_elements::paint::{Item, Shape};
+use evolos_protocol::ViewKind;
 
 use crate::{
     app::{App, View},
@@ -16,12 +17,10 @@ use crate::{
 /// In letters. A small model on this PC reads slowly and forgets early.
 const LITTLE: usize = 800;
 const MUCH: usize = 3000;
-/// More steps than this are counted instead of told.
-const MOST_TOLD: usize = 4;
 /// Stands for one letter of a password.
 const HIDDEN: char = '•';
 
-const CLOSED: &str = "This view is not open any more, so nothing was done.";
+pub(super) const CLOSED: &str = "This view is not open any more, so nothing was done.";
 
 impl App {
     /// Comes before a question in the line. In the chat, it is empty.
@@ -32,11 +31,14 @@ impl App {
         let is_far = self.setup.models.writer.is_some();
         let (name, shown) = match self.view {
             View::Made(_) => {
-                let Some(open) = self.open.last_mut() else {
+                let Some(open) = self.open.last() else {
                     return String::new();
                 };
-                let name = format!("The view \"{}\"", open.content.title());
-                (name, open.content.in_words())
+                let name = format!("The view \"{}\"", open.content.title);
+                let Some(shown) = open.content.in_words() else {
+                    return format!("{name} is open.\n");
+                };
+                (name, shown.to_string())
             }
             view => {
                 let name = match view {
@@ -74,8 +76,15 @@ impl App {
 
     /// What a model can do in the open view. Small ones only read it.
     pub(super) fn powers(&self) -> Option<String> {
-        let has_some = self.line.asked_at.is_some() && self.setup.models.writer.is_some();
+        let is_far = self.setup.models.writer.is_some();
+        let has_some = is_far && self.line.asked_at.is_some() && self.can_use_view();
         has_some.then(about_view)
+    }
+
+    /// Web pages can only be read.
+    fn can_use_view(&self) -> bool {
+        let view = self.open.last();
+        view.is_some_and(|open| open.content.kind == ViewKind::Made)
     }
 
     /// Asks with the open view in sight.
@@ -94,7 +103,7 @@ impl App {
         let place = self.line.asked_at.take();
         let place = place.filter(|&place| place == self.view);
         let text = match place {
-            Some(View::Made(of)) if call == Call::ChangeView => {
+            Some(View::Made(of)) if call == Call::ChangeView && self.can_use_view() => {
                 let how = view_change(answer).unwrap_or_default();
                 let asked = core::mem::take(&mut self.asked);
                 let question = self.messages.len().saturating_sub(2);
@@ -106,39 +115,13 @@ impl App {
                 }
                 return;
             }
-            Some(_) => self.use_view(answer),
-            None => CLOSED.into(),
+            Some(_) => return self.use_view(view_steps(answer).unwrap_or_default()),
+            None => CLOSED.to_string(),
         };
         self.did = Some(wish::did(&self.asked, &text));
         if let Some(message) = self.messages.last_mut() {
             message.text = text;
         }
-    }
-
-    fn use_view(&mut self, answer: &str) -> String {
-        let steps = view_steps(answer).unwrap_or_default();
-        let Some(open) = self.open.last_mut() else {
-            return CLOSED.into();
-        };
-        let mut done = Vec::new();
-        let mut problem = None;
-        for step in &steps {
-            match open
-                .content
-                .use_element(&step.element, step.value.as_deref())
-            {
-                Ok(text) => done.push(text),
-                Err(text) => {
-                    problem = Some(text);
-                    break;
-                }
-            }
-        }
-        if done.len() > MOST_TOLD {
-            done = [format!("Did {} steps in this view.", done.len())].into();
-        }
-        done.extend(problem);
-        done.join(" ")
     }
 }
 

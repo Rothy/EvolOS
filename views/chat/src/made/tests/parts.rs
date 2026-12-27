@@ -49,6 +49,7 @@ fn built(description: &str) -> App {
 
 fn later(app: &mut App, seconds: f64) {
     app.tick(app.now + Duration::from_secs_f64(seconds));
+    app.view();
 }
 
 /// What the model gets to correct, if anything.
@@ -206,18 +207,18 @@ fn a_problem_while_it_is_used_can_be_repaired() {
 fn only_what_moves_wakes_the_chat_often() {
     let mut app = built(CLOCK);
     let fine = Duration::from_millis(100);
-    assert!(app.rest().is_none_or(|rest| rest > fine));
+    assert!(rest(&mut app).is_none_or(|rest| rest > fine));
     press(&mut app, keys::TAB);
     press(&mut app, keys::ENTER);
-    let rest = app.rest().unwrap();
+    let next = rest(&mut app).unwrap();
     assert!(
-        rest <= fine && rest >= Duration::from_millis(16),
-        "{rest:?}"
+        next <= fine && next >= Duration::from_millis(16),
+        "{next:?}"
     );
     press(&mut app, keys::ESCAPE);
     press(&mut app, keys::ESCAPE);
     assert_eq!(app.view, View::Chat);
-    assert!(app.rest().unwrap() > fine, "nobody sees it");
+    assert!(rest(&mut app).unwrap() > fine, "nobody sees it");
 }
 
 #[test]
@@ -259,10 +260,10 @@ fn a_part_of_a_board_follows_the_pointer_to_its_place() {
     pointer(&mut app, there, true);
     pointer(&mut app, there, false);
     let picture = Duration::from_millis(16);
-    assert_eq!(app.rest(), Some(picture), "it glides to its place");
+    assert_eq!(rest(&mut app), Some(picture), "it glides to its place");
     later(&mut app, 0.02);
     later(&mut app, 2.0);
-    assert!(app.rest().is_none_or(|rest| rest > picture));
+    assert!(rest(&mut app).is_none_or(|rest| rest > picture));
     let after = red(&mut app).expect("the box is still drawn");
     let moved = f64::from(after.x - before.x) / scale;
     assert!((moved - 190.0).abs() < 3.0, "{before:?} {after:?}");

@@ -253,6 +253,8 @@ pub struct App {
     /// The views that keep their values. What the user sees is at the end.
     pub(crate) open: Vec<Open>,
     pub(crate) places: Places,
+    #[cfg(test)]
+    pub(crate) guests: crate::hosted::guests::Guests,
     pub(crate) web: Web,
     pub(crate) kept: Views,
     pub(crate) shelf: Shelf,
@@ -276,6 +278,8 @@ pub struct App {
     pub(crate) asked: String,
     /// What the model does not know yet: the last order and what came of it.
     pub(crate) did: Option<String>,
+    /// What a model is doing in an open view.
+    pub(crate) steps: Option<crate::line::Steps>,
     /// The user wants an answer to it and no tool.
     in_words: bool,
 
@@ -336,6 +340,8 @@ impl App {
             messages: Vec::new(),
             open: Vec::new(),
             places: Places::default(),
+            #[cfg(test)]
+            guests: Default::default(),
             web: Web::default(),
             kept: Views::default(),
             shelf: Shelf::default(),
@@ -352,6 +358,7 @@ impl App {
             history_open: false,
             asked: String::new(),
             did: None,
+            steps: None,
             in_words: false,
             shown: None,
             question: None,
@@ -378,6 +385,8 @@ impl App {
     pub fn take_effects(&mut self) -> Vec<Effect> {
         self.load_for_pages();
         self.orders_for_views();
+        #[cfg(test)]
+        self.run_guests();
         let mut effects = self.effects_of_workshop();
         let of_setup = self.setup.take_effects();
         if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {
@@ -404,8 +413,8 @@ impl App {
         let of_devices = (self.view == View::Devices).then_some(Duration::from_secs(30));
         let rests = [
             self.setup.clock.rest(),
-            self.rest_of_views(),
             self.rest_of_cells(),
+            self.rest_of_steps(),
             self.rest_of_building(),
             of_devices,
         ];
@@ -586,7 +595,7 @@ impl App {
         self.settle_line();
         if let Some(open) = self.open.last_mut() {
             match view {
-                View::Made(_) => open.content.open(),
+                View::Made(_) => open.content.begin(),
                 _ => open.content.leave(),
             }
         }

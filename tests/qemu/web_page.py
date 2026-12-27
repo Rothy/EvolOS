@@ -45,6 +45,24 @@ def shows(color: bytes):
     return lambda now: color in now.pixels
 
 
+def end_view(guest: Guest, person: Person) -> None:
+    """Ends the cell of the open view and opens the view again."""
+    log = len(guest.output)
+    before = person.look()
+    person.click(*EVOLOS)
+    person.wait("the cells", lambda now: now.shows_menu())
+    person.click(*VIEW_1)
+    guest.wheel_down(20)
+    person.look()
+    person.click(*END)
+    guest.expect("end view 1", REPLY_TIMEOUT, log)
+    assert "end chat" not in guest.output
+    person.click(*EVOLOS)
+    person.wait("the notice", lambda now: not now.shows_menu() and now.pixels != before.pixels)
+    person.look()
+    person.click(*AGAIN)
+
+
 def open_page(guest: Guest, person: Person, network: FakeNetwork) -> None:
     site = network.github
     guest.expect("[storage] found 0 views", BOOT_TIMEOUT)
@@ -100,18 +118,7 @@ def open_page(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert "example.org/shared.png" in site.visits
     person.look()
 
-    person.click(*EVOLOS)
-    person.wait("the cells", lambda now: now.shows_menu())
-    person.click(*VIEW_1)
-    guest.wheel_down(20)
-    person.look()
-    person.click(*END)
-    guest.expect("end view 1", REPLY_TIMEOUT, log)
-    assert "end chat" not in guest.output
-    person.click(*EVOLOS)
-    person.wait("the notice", lambda now: not now.shows_menu() and BRICK not in now.pixels)
-    person.look()
-    person.click(*AGAIN)
+    end_view(guest, person)
     person.wait("the page again", shows(BRICK))
     person.look()
 

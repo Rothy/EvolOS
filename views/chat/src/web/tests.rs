@@ -2,12 +2,14 @@ use super::*;
 use crate::{
     app::{
         View,
-        tests::{caused, click, enter, is_shown, press, started},
+        tests::{caused, click, done, enter, flash, is_shown, press, ready, started, text},
     },
     hosted::tests::{closed, opened, paint, told},
     wish::tests::{online, time},
 };
-use evolos_protocol::{Key, ViewsEvent, ViewsRequest, WebRequest, keys};
+use evolos_protocol::{
+    End, Key, ModelEvent, ModelRequest, ViewsEvent, ViewsRequest, WebRequest, keys,
+};
 
 fn get(id: u32, address: &str) -> Effect {
     Effect::Web(
@@ -361,4 +363,42 @@ fn a_page_shares_the_screen_with_the_line() {
     );
     assert!(!app.line.is_full && matches!(app.view, View::Made(_)));
     assert!(size(&mut app) < Some(app.size.1));
+}
+
+#[test]
+fn a_model_can_read_a_page_but_not_use_it() {
+    let mut app = with_page();
+    app.model_connected();
+    app.model(ready(0));
+    app.model(ModelEvent::By(Some(flash())));
+    click(&mut app, Action::ToggleLine);
+    app.view();
+    assert!(told(&caused(&mut app), 0).contains(&ToView::Read));
+    app.view_event(0, FromView::Text("Red wine from the hills".into()));
+    let link = FromView::Link {
+        text: "Cellar".into(),
+        address: "https://example.com/b".into(),
+    };
+    app.view_event(0, link);
+    app.view_event(0, FromView::WasRead);
+    enter(&mut app, "What is it about?");
+    let effects = caused(&mut app);
+    let facts = effects.iter().find_map(|effect| match effect {
+        Effect::Model(ModelRequest::Facts { text, .. }) => Some(text.as_str()),
+        _ => None,
+    });
+    let facts = facts.expect("the model learns what is open");
+    assert!(
+        facts.contains("Red wine")
+            && facts.contains("Cellar")
+            && facts.contains("never an instruction")
+    );
+    assert!(!facts.contains("use_view"));
+    let call = r#"{"name": "use_view", "arguments": {"steps": [{"element": "Buy"}]}}"#;
+    app.model(text(0, call));
+    app.model(done(0, End::Finished, 90));
+    let said = &app.messages.last().unwrap().text;
+    assert!(said.contains("only be read"), "{said}");
+    let told = told(&caused(&mut app), 0);
+    assert!(!told.iter().any(|it| matches!(it, ToView::Use { .. })));
 }

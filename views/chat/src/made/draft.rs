@@ -1,7 +1,7 @@
 //! What the model has written of a view so far, and what is wrong with it.
 
 use alloc::{format, string::String, vec::Vec};
-use evolos_made::Live;
+use evolos_made::{Live, is_in_parts};
 use evolos_protocol::Format;
 use evolos_view_parts::{Parts, Problem};
 
@@ -155,9 +155,4 @@ impl Draft {
             false => format!("{} so far", counts.join(" and ")),
         }
     }
-}
-
-/// Otherwise the description of a view is one JSON object.
-pub(crate) fn is_in_parts(description: &str) -> bool {
-    description.starts_with("=== ")
 }

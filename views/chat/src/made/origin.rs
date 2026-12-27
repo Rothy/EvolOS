@@ -3,7 +3,6 @@
 use super::{Built, Open, open::MOST_OPEN};
 use crate::{
     app::{App, Effect, View},
-    hosted::Hosted,
     kept::{NewView, SETUP},
     web::{Page, State},
 };
@@ -99,7 +98,7 @@ impl App {
                 None => return,
             },
         };
-        let (name, icon) = (open.content.title().into(), symbol(open.content.icon()));
+        let (name, icon) = (open.content.title.clone(), symbol(&open.content.icon));
         self.count_opening(origin, name, icon);
         if self.open.len() == MOST_OPEN {
             self.open.remove(0);
@@ -111,7 +110,7 @@ impl App {
 
     /// What failed or stopped gets another chance when somebody comes back.
     fn revive(&mut self) {
-        let is_over = |open: &Open| open.hosted().is_some_and(Hosted::is_over);
+        let is_over = |open: &Open| open.content.is_over();
         let has_failed = |page: &Page| matches!(page.state, State::Failed(_));
         if self.open.last().is_some_and(is_over) || self.shows_page(has_failed) {
             self.open_again();

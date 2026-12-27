@@ -26,7 +26,7 @@ pub(super) struct Notice {
 
 impl Open {
     pub(super) fn notice(&self) -> Option<Notice> {
-        let view = self.hosted()?;
+        let view = &self.content;
         if view.is_over() {
             return Some(Notice {
                 title: "This view has stopped".into(),

@@ -18,6 +18,10 @@ People want to keep pages they use every day next to the views that a model buil
 
 **The contract does not know the engine.** The messages in [`view.rs`](../../sdk/protocol/src/view.rs) carry an address, files, a size and input to the cell. Back come a picture in shared memory, a title, an icon, text with links, and wishes: "load this file", "open this link". The cell cannot do any of that by itself. Scripts can be allowed for each page, and today EvolOS allows them for none.
 
+**Views that a model built run the same way.** They calculated and drew in the cell of the chat, so an error in our interpreter could end the conversation. Now the chat starts a cell for each of them, with the same messages. It hands over the description once, and nothing else can be loaded. The chat still tries a new view in parts before it opens it, with limits for steps and memory.
+
+**What a view says is content.** While a person writes in the line below a view, the chat asks for its text at most once a second. It keeps 64 KiB, removes control characters and everything that looks like the frame around the text. A model uses a view step by step, by the names of its elements. The next step waits for the answer to the last one, and after three seconds without one, or when the view ends, the model stops there. Pages can only be read.
+
 **A person agrees to each site before anything is loaded.** A site is a name with everything below it, such as `example.com` with `www.example.com`. Files of a page from other sites are left out until the person agrees to those too. A link to another site asks again and counts until the view is closed. A model can open pages that the person keeps, by their name, but no address that it made up.
 
 **The list of allowed servers stays closed for everybody else.** The cell `web` runs the same program as `fetcher`, and only the chat can reach it. Only for this cell, `network` opens connections to sites that the chat named, on port 443 and never at an address in the home network. The `fetcher` that gets models and shares views keeps its fixed list.
@@ -35,6 +39,7 @@ People want to keep pages they use every day next to the views that a model buil
 - **Servo.** It is more complete, but needs threads, files, sockets, a graphics card and a JavaScript engine in C++. A cell offers none of that.
 - **An engine of our own.** It could be tiny, and would show a few pages well and most of them badly.
 - **Pages drawn by a server.** The PC would need nothing, and somebody else would see everything that is read.
+- **Views of a model in the chat, as before.** They need no start and no memory of their own. But their programs come from a model or from strangers, like a page.
 - **One cell for all pages.** That saves memory, but one bad page would end the others and could read them.
 - **Opening the list of servers for the `fetcher`.** That saves a cell of 16 MiB. Then an error there could send a key or a shared view to any server.
 - **Blitz itself instead of a fork.** Improvements would wait until a release there. A fork with changes of our own would drift away, so ours may not have any.
@@ -44,6 +49,8 @@ People want to keep pages they use every day next to the views that a model buil
 
 - A build from nothing needs about ten minutes more. An unchanged cell is not built again.
 - Stable Rust builds `std` for a cell only with a switch that can change in any version.
+- A view that ended starts from the beginning. What was entered in it is gone.
+- What a model reads can be one second old.
 - Pages that need JavaScript stay empty or show a part. Whether EvolOS gets an engine for it is an open question.
 - Only servers that know TLS 1.3 can be reached.
 - Text and links of a page come from strangers. Whoever gives them to a model has to mark them as content.

@@ -1,7 +1,11 @@
 //! A view in its own cell, as the program with the window sees it. What comes
 //! from the cell can be anything.
 
+mod elements;
+#[cfg(test)]
+pub(crate) mod guests;
 mod places;
+mod words;
 
 use alloc::{string::String, vec::Vec};
 use core::{sync::atomic::AtomicU32, time::Duration};
@@ -9,13 +13,16 @@ use evolos_elements::{
     paint::{Item, Rect, Shape},
     pixels::Pixels,
 };
-use evolos_protocol::{Area, FromView, Key, MAX_VIEW, ToView, ViewKind, keys};
+use evolos_protocol::{Area, FromView, Key, MAX_TEXT, MAX_VIEW, ToView, ViewKind, keys, parts};
 
 use crate::kept::one_line;
+use elements::Elements;
 pub use places::Order;
 pub(crate) use places::Places;
+use words::Words;
 
 const MAX_TITLE: usize = 200;
+const LONGEST_DESCRIPTION: usize = 1 << 20;
 /// Between two questions whether the view still works.
 const SEEN: Duration = Duration::from_secs(1);
 const HIDDEN: Duration = Duration::from_secs(30);
@@ -50,7 +57,7 @@ pub(crate) struct Hosted {
     pub title: String,
     pub icon: String,
     pub problem: String,
-    area: Rect,
+    pub(crate) area: Rect,
     is_visible: Option<bool>,
     memory: Option<&'static [AtomicU32]>,
     picture: Option<Pixels>,
@@ -60,6 +67,17 @@ pub(crate) struct Hosted {
     /// The cell waits until its picture is on the screen.
     is_new: bool,
     pointer: Option<(i32, i32)>,
+    /// The button went down in it, so it hears of it until it is up again.
+    is_held: bool,
+    /// The time on the wall when the steady clock started, as the view knows it.
+    started: u64,
+    /// How often it may still ask for its description.
+    openings: u32,
+    /// Its description with the values that it told last.
+    description: String,
+    arriving: String,
+    words: Words,
+    elements: Elements,
     outbox: Vec<ToView>,
 }
 
@@ -82,16 +100,48 @@ impl Hosted {
             changes: 0,
             is_new: false,
             pointer: None,
+            is_held: false,
+            started: 0,
+            openings: 0,
+            description: String::new(),
+            arriving: String::new(),
+            words: Words::default(),
+            elements: Elements::default(),
             outbox: Vec::new(),
         };
         hosted.open(address);
         hosted
     }
 
+    /// A view that EvolOS made. Its description comes later.
+    pub fn made((title, icon): (String, String)) -> Hosted {
+        let mut hosted = Hosted::new(ViewKind::Made, "");
+        hosted.name(&title, &icon);
+        hosted
+    }
+
+    fn name(&mut self, title: &str, icon: &str) {
+        (self.title, self.icon) = (short(title), short(icon));
+    }
+
+    /// The next version of a made view goes on where the last one was.
+    pub fn change(&mut self, (title, icon): (String, String)) {
+        if self.is_over() {
+            self.restart("");
+        } else {
+            self.open("");
+        }
+        self.name(&title, &icon);
+    }
+
     /// Shows this instead. The last picture stays until there is a new one.
     pub fn open(&mut self, address: &str) {
-        self.title.clear();
+        if self.kind == ViewKind::Page {
+            self.title.clear();
+        }
         self.problem.clear();
+        self.words = Words::default();
+        self.openings += 1;
         self.outbox.push(ToView::Open {
             address: address.into(),
             scripts: false,
@@ -100,7 +150,21 @@ impl Hosted {
 
     /// In a new cell.
     pub fn restart(&mut self, address: &str) {
-        *self = Hosted::new(self.kind, address);
+        let last = core::mem::replace(self, Hosted::new(self.kind, address));
+        if self.kind == ViewKind::Made {
+            self.name(&last.title, &last.icon);
+        }
+    }
+
+    /// Whether it still waits for its description, which it gets once.
+    pub fn takes_description(&mut self) -> bool {
+        let is_waiting = self.openings > 0;
+        self.openings = self.openings.saturating_sub(1);
+        is_waiting
+    }
+
+    pub fn description(&self) -> &str {
+        &self.description
     }
 
     pub fn is_over(&self) -> bool {
@@ -142,17 +206,32 @@ impl Hosted {
                     self.life = Life::Working(self.now + pause);
                 }
             }
-            FromView::Title(title) => self.title = short(&title),
-            FromView::Icon(icon) => self.icon = short(&icon),
+            FromView::Title(title) if self.kind == ViewKind::Page => self.title = short(&title),
+            FromView::Icon(icon) if self.kind == ViewKind::Page => self.icon = short(&icon),
             FromView::Problem(problem) => self.problem = short(&problem),
             FromView::Drawn {
                 width,
                 height,
                 area,
             } => return self.drawn(width, height, area),
+            FromView::Text(text) => self.words.add(&text),
+            FromView::Link { text, address } => self.words.add_link(&text, &address),
+            FromView::WasRead => self.words.end(),
+            FromView::Part { name, y, height } => self.elements.place(name, y, height),
+            FromView::Values { text, is_last } => self.keep_values(&text, is_last),
             other => return Some(other),
         }
         None
+    }
+
+    fn keep_values(&mut self, text: &str, is_last: bool) {
+        if self.arriving.len() + text.len() <= LONGEST_DESCRIPTION {
+            self.arriving.push_str(text);
+        }
+        if is_last {
+            self.description = core::mem::take(&mut self.arriving);
+            self.words.changed();
+        }
     }
 
     fn drawn(&mut self, width: u32, height: u32, area: Area) -> Option<FromView> {
@@ -172,6 +251,7 @@ impl Hosted {
             Rect::new(0, 0, wide, high)
         };
         self.picture = Some(picture);
+        self.words.changed();
         if self.is_visible == Some(true) {
             self.is_new = true;
         } else {
@@ -194,6 +274,9 @@ impl Hosted {
 
     /// The last picture in this area, which decides how large the next one is.
     pub fn view(&mut self, area: Rect) -> Vec<Item> {
+        if self.elements.are_shown() {
+            return Vec::new();
+        }
         if (area.width, area.height) != (self.area.width, self.area.height) && !area.is_empty() {
             let most = MAX_VIEW as i32;
             self.tell(ToView::Size {
@@ -240,6 +323,13 @@ impl Hosted {
         }
     }
 
+    fn set_started(&mut self, started: u64) {
+        if self.kind == ViewKind::Made && self.started != started {
+            self.started = started;
+            self.tell(ToView::Started(started));
+        }
+    }
+
     /// Whether it does not answer at the moment.
     fn is_silent(&self) -> bool {
         matches!(self.life, Life::Asked(_, since) if self.now.saturating_sub(since) > SILENT)
@@ -263,7 +353,14 @@ impl Hosted {
         let end = match self.life {
             Life::Starting(since) => since + LONGEST_START,
             Life::Asked(_, since) => since + HUNG,
-            Life::Working(next) => return Some(next.saturating_sub(self.now)),
+            Life::Working(next) => {
+                let next = next.saturating_sub(self.now);
+                return Some(
+                    self.words
+                        .rest(self.now)
+                        .map_or(next, |rest| rest.min(next)),
+                );
+            }
             Life::Waiting | Life::Over => return None,
         };
         Some(end.saturating_sub(self.now) + Duration::from_millis(1))
@@ -290,13 +387,15 @@ impl Hosted {
     /// Returns whether the button is down in it.
     pub fn point(&mut self, (x, y): (i32, i32), pressed: bool) -> bool {
         let is_inside = self.area.contains((x, y));
-        let place = is_inside.then_some((x - self.area.x, y - self.area.y));
+        let was_held = self.is_held;
+        self.is_held = pressed && (is_inside || was_held);
+        let place = (is_inside || was_held).then_some((x - self.area.x, y - self.area.y));
         if place.is_some() || self.pointer.is_some() {
             let (x, y) = place.unwrap_or((-1, -1));
             self.tell(ToView::Pointer { x, y, pressed });
         }
-        self.pointer = place;
-        pressed && is_inside
+        self.pointer = place.filter(|_| is_inside || self.is_held);
+        self.is_held
     }
 
     pub fn wheel(&mut self, steps: i32) {
@@ -305,6 +404,29 @@ impl Hosted {
 
     pub fn leave(&mut self) {
         self.tell(ToView::Leave);
+    }
+
+    /// The person comes to the view.
+    pub fn begin(&mut self) {
+        if self.kind == ViewKind::Made {
+            self.tell(ToView::Begin);
+        }
+    }
+
+    /// What it shows, as far as it was read.
+    pub fn in_words(&self) -> Option<&str> {
+        self.words.text()
+    }
+
+    pub fn use_element(&mut self, name: &str, value: Option<&str>) {
+        for piece in value.into_iter().flat_map(parts) {
+            self.tell(ToView::Value(piece.into()));
+        }
+        self.tell(ToView::Use {
+            name: name[..name.floor_char_boundary(MAX_TEXT)].into(),
+            has_value: value.is_some(),
+        });
+        self.words.hurry();
     }
 
     fn take_messages(&mut self) -> Vec<ToView> {

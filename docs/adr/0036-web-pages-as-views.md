@@ -28,7 +28,7 @@ People want to keep pages they use every day next to the views that a model buil
 - A script keeps nothing. It knows the page, the time and the size of its window, but not the chat, other views, the clipboard, or keys that the page does not get anyway.
 - A script alone cannot open another page. That takes a click or a key of the person.
 
-**A script that does too much ends, and the page stays.** After ten million passes of a loop or 400 calls within calls, all scripts of the page stop. The page stays readable, and the header says so. Timers run at most as often as the page is drawn, and never while nobody sees it. The engine cannot stop everything: endless promises, a very expensive regular expression or memory without end last until the memory is used up or the cell has not answered for 20 seconds. Then the cell ends, and EvolOS switches the scripts of this page off, loads it again and says so.
+**A script that does too much ends, and the page stays.** After ten million passes of a loop or 400 calls within calls, all scripts of the page stop. The page stays readable, and the header says so. Timers run at most as often as the page is drawn, and never while nobody sees it. The engine cannot stop everything: many short loops one after the other, endless promises, a very expensive regular expression or memory without end last until the memory is used up or the cell has not answered for 20 seconds. Then the cell ends, and EvolOS switches the scripts of this page off, loads it again and says so.
 
 **Views that a model built run the same way.** They calculated and drew in the cell of the chat, so an error in our interpreter could end the conversation. Now the chat starts a cell for each of them, with the same messages. It hands over the description once, and nothing else can be loaded. The chat still tries a new view in parts before it opens it, with limits for steps and memory.
 
@@ -42,7 +42,7 @@ People want to keep pages they use every day next to the views that a model buil
 
 **A page is kept like any other view.** With its first picture it gets a name, an icon and a place in the menu. The stick keeps the address and the sites the person agreed to, not the content. Every opening loads it again.
 
-**The size decides how we build it.** With `s`, the program has 8.4 MiB and draws a first picture in 11 ms. Built for speed it has 13.9 MiB and needs 7.5 ms. The boot program loads no file above 16 MiB, and nobody sees the difference of 4 ms.
+**The size decides how we build it.** With `s`, the program has 13.4 MiB, 5 MiB of them for JavaScript. The boot program loads no file above 16 MiB, so a program built for speed would no longer fit: it had 13.9 MiB before JavaScript was in it, and saved only 4 ms for the first picture. The [numbers](../../views/page/README.md#size-and-speed) also show that a page without scripts is as fast as before and needs no more memory for its content.
 
 **Updates come as pull requests.** Every week a [workflow](../../.github/workflows/blitz.yml) takes the newest commit of the branch, builds it, runs all checks and starts EvolOS with it. Only then it opens a pull request, and a person merges. The running cell says from which commit it was built, in the log and in the overview of the cells, and a test compares that with `blitz.toml`.
 
@@ -55,6 +55,7 @@ People want to keep pages they use every day next to the views that a model buil
 - **One cell for all pages.** That saves memory, but one bad page would end the others and could read them.
 - **Opening the list of servers for the `fetcher`.** That saves a cell of 16 MiB. Then an error there could send a key or a shared view to any server.
 - **Blitz itself instead of a fork.** Improvements would wait until a release there. A fork with changes of our own would drift away, so ours may not have any.
+- **A second program for pages with scripts.** Pages without them would need 5 MiB less each. But EvolOS would build, test and keep two almost equal programs, and one is small and fast enough.
 - **Asking for each file.** Pages load dozens of them. Nobody would read the questions.
 
 ## Consequences

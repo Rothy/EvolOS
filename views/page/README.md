@@ -50,11 +50,13 @@ Blitz needs `std`, and cells have none. Rust has a `std` for a system called `zk
 
 `pages/simple.html` with 1920 x 1080 points, in QEMU with hardware acceleration on a Core i7-11850H:
 
-| Built for | Program | First picture | After scrolling |
-|---|---|---|---|
-| Speed, `3` | 13.9 MiB | 7.5 ms | 4 to 5 ms |
-| **Size, `s`** | **8.4 MiB** | **11 ms** | **5 to 6 ms** |
-| Smallest size, `z` | 7.2 MiB | 13 ms | 8 to 10 ms |
+| Built for | Program | Without JavaScript in it | First picture | After scrolling |
+|---|---|---|---|---|
+| Speed, `3` | not built | 13.9 MiB | 7.5 ms | 4 to 5 ms |
+| **Size, `s`** | **13.4 MiB** | **8.4 MiB** | **11 ms** | **5 to 8 ms** |
+| Smallest size, `z` | 11.3 MiB | 7.2 MiB | 13 ms | 8 to 10 ms |
+
+The times are for a page without scripts. With a small script and `s`, the first picture takes 26 ms, and the page needs 11 MiB of memory instead of 8 MiB.
 
 We use `s`. The boot program loads no file above 16 MiB.
 

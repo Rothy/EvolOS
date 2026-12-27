@@ -51,9 +51,14 @@ This is an old and proven idea: distributed databases call it a term with fencin
 - The list and the number are saved together, because a power cut could leave one without the other.
 - The number may grow by at most 1000 at a time. Otherwise a stolen key could take the highest one that exists, and nobody would get past it. The way out is always the cable.
 
+**Two powers are kept apart** (decided by the maintainer on 2026-12-27):
+
+- **The active manager may add and remove managers on a device without the cable.** Otherwise a new manager would mean a walk to every device. It needs a right of its own for this, "manage", which a device gets once over the cable. Nobody can give more than they have.
+- **Joining a unit does not include installing firmware.** Devices keep a separate list of whose firmware they trust. The view shows that this right is missing.
+
 **Devices do not report to two managers.** They tell their state to whoever visits them, and keep their [last changes](0046-desired-and-reported.md) until then. The passive managers hear everything from the active one. After a change, the new one visits all devices, and this is more reliable than an old copy.
 
-**A device does not need a manager to work.** Its rules, and [what devices do together](https://github.com/Rothy/EvolOS/issues/39), go on during a change.
+**A device does not need a manager to work.** Its rules, and [what devices do together](0050-devices-talk-directly.md), go on during a change.
 
 ### Two ways to change
 
@@ -134,14 +139,7 @@ This is also how two computers with EvolOS get to know each other in general, se
 
 ## Open
 
-For the maintainer to decide, because they give new power over the network:
-
-- **May the active manager add and remove managers on a device without the cable?** Today only the cable can. Proposed: yes, with a right of its own, "manage", which is given over the cable, and nobody can give more than they have.
-- **May a new manager install firmware?** Devices keep a separate list of whose firmware they trust. Proposed: joining does not include this, and the view shows it as missing.
 - Devices that were paired without the right to develop cannot be introduced to a manager or get rules. They need the cable once more.
-
-And also:
-
 - Whether a device can belong to two units, for example a heater of the house and of a flat
 - How a unit in the cloud or over several places works, see [the roadmap](https://github.com/Rothy/EvolOS/issues/57)
 - How fast the new manager reaches hundreds of devices. This has to be measured.

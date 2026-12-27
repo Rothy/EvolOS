@@ -127,6 +127,22 @@ struct Cell {
     series: u16,
 }
 
+fn roots() -> RootCertStore {
+    #[allow(unused_mut)]
+    let mut roots = RootCertStore {
+        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+    };
+    #[cfg(feature = "test-root")]
+    {
+        use rustls::pki_types::{CertificateDer, pem::PemObject};
+        const TEST: &[u8] = include_bytes!("../../../tests/certificates/root.pem");
+        log!("trusts the sites of the tests");
+        let root = CertificateDer::from_pem_slice(TEST).expect("a certificate");
+        roots.add(root).expect("a root");
+    }
+    roots
+}
+
 fn main() {
     let has_random = getrandom::u64().is_ok();
     if !has_random {
@@ -198,11 +214,8 @@ impl Cell {
             self.forget_lost();
         }
         self.series = self.series.wrapping_add(1);
-        let roots = RootCertStore {
-            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-        };
         self.programs.push(Box::new(Program::<J> {
-            worker: Worker::new(roots, self.has_random, self.series),
+            worker: Worker::new(roots(), self.has_random, self.series),
             link: Link::new(channel),
             is_lost: false,
         }));

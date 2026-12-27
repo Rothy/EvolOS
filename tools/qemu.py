@@ -264,6 +264,12 @@ class Guest:
         self._execute("input-send-event", events=[button])
         time.sleep(0.03)
 
+    def wheel_down(self, steps: int) -> None:
+        for is_down in (True, False) * steps:
+            button = {"type": "btn", "data": {"button": "wheel-down", "down": is_down}}
+            self._execute("input-send-event", events=[button])
+            time.sleep(0.03)
+
     def type(self, text: str) -> None:
         for letter in text:
             self.key(key_name(letter))

@@ -43,16 +43,16 @@ def host_target() -> str:
     return next(line.removeprefix("host: ") for line in version.splitlines() if line.startswith("host: "))
 
 
-def compile_package(package: str, target: str) -> Path:
+def compile_package(package: str, target: str, folder: Path = ROOT / "target", *more: str) -> Path:
     subprocess.run(
         [
             find_cargo(), "build", "--release", "--locked", "--package", package,
-            "--target", target, "--target-dir", str(ROOT / "target"),
+            "--target", target, "--target-dir", str(folder), *more,
         ],
         cwd=ROOT,
         check=True,
     )
-    return ROOT / "target" / target / "release"
+    return folder / target / "release"
 
 
 def compile_cell(program: str) -> Path:

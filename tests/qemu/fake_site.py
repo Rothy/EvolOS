@@ -1,0 +1,100 @@
+"""Two small web sites. Only a `fetcher` that was built for tests trusts them."""
+
+import ssl
+import struct
+import zlib
+
+from fake_github import Encrypted, FakeGitHub
+
+# Colors that nothing in EvolOS has.
+SKY = b"\x20\x60\xc0"
+GRASS = b"\x30\xa0\x40"
+BRICK = b"\xb0\x40\x30"
+SAND = b"\xe0\xc0\x90"
+
+PAGE = """<!doctype html>
+<html lang="en"><head><title>Garden news</title>
+<link rel="stylesheet" href="https://www.example.com/style.css"></head>
+<body><h1>What grows today</h1>
+<p>The tomatoes are ripe.</p>
+<img src="/picture.png" alt="A brick wall">
+<a class="wide" href="/old">Read about the soil</a>
+<a class="wide" href="https://example.org/">Visit the neighbors</a>
+<img src="https://example.org/shared.png" alt="A path"></body></html>"""
+STYLE = """body { margin: 0; background: #2060c0; color: #fff; font: 20px sans-serif }
+h1, p { margin: 0; padding: 20px }
+img, .wide { display: block; height: 100px; width: 400px }
+.wide { background: #30a040; color: #fff }
+"""
+SOIL = """<!doctype html><html lang="en"><title>The soil</title>
+<body style="margin: 0; background: #e0c090"><h1>The soil</h1>
+<p>It is dark and warm.</p></body></html>"""
+NEIGHBORS = """<!doctype html><html lang="en"><title>The neighbors</title>
+<body style="margin: 0; background: #b04030"><h1>The neighbors</h1></body></html>"""
+
+
+def picture(color: bytes, size: int = 100) -> bytes:
+    def part(kind: bytes, content: bytes) -> bytes:
+        check = zlib.crc32(kind + content)
+        return struct.pack("!I", len(content)) + kind + content + struct.pack("!I", check)
+
+    head = struct.pack("!IIBBBBB", size, size, 8, 2, 0, 0, 0)
+    # Not packed, so it needs several messages.
+    points = zlib.compress((b"\0" + color * size) * size, 0)
+    return b"\x89PNG\r\n\x1a\n" + part(b"IHDR", head) + part(b"IDAT", points) + part(b"IEND", b"")
+
+
+FILES = {
+    "example.com/": ("text/html; charset=utf-8", PAGE.encode()),
+    "www.example.com/style.css": ("text/css", STYLE.encode()),
+    "example.com/picture.png": ("image/png", picture(BRICK)),
+    "example.com/soil": ("text/html", SOIL.encode()),
+    "example.org/": ("text/html", NEIGHBORS.encode()),
+    "example.org/shared.png": ("image/png", picture(SAND)),
+}
+MOVED = {"example.com/old": "/soil"}
+
+
+class Asking(Encrypted):
+    def __init__(self, sequence: int):
+        super().__init__(sequence)
+        self.request = b""
+
+
+class FakeSite(FakeGitHub):
+    connection = Asking
+
+    def __init__(self, address: str):
+        super().__init__(address)
+        self.visits: list[str] = []
+
+    def talk(self, connection: Asking, data: bytes) -> tuple[bytes, bool]:
+        before = len(self.requests)
+        answer, is_closed = super().talk(connection, data)
+        connection.request += b"".join(self.requests[before:])
+        if is_closed or not connection.request.endswith(b"\r\n\r\n"):
+            return answer, is_closed
+        connection.tls.write(self.answer(connection.request.decode()))
+        try:
+            connection.tls.unwrap()
+        except ssl.SSLWantReadError:
+            pass
+        return answer + connection.outgoing.read(), True
+
+    def answer(self, request: str) -> bytes:
+        first, *fields = request.strip().split("\r\n")
+        method, path, _ = first.split(" ")
+        assert method == "GET", request
+        host = next(field.removeprefix("Host: ") for field in fields if field.startswith("Host: "))
+        assert not any(field.lower().startswith(("cookie", "authorization")) for field in fields)
+        address = host + path
+        self.visits.append(address)
+        if address in MOVED:
+            status, head, content = "302 Found", f"Location: {MOVED[address]}\r\n", b""
+        elif address in FILES:
+            kind, content = FILES[address]
+            status, head = "200 OK", f"Content-Type: {kind}\r\n"
+        else:
+            status, head, content = "404 Not Found", "", b""
+        head = f"HTTP/1.1 {status}\r\n{head}Content-Length: {len(content)}\r\n\r\n"
+        return head.encode() + content

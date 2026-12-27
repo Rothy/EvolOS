@@ -36,6 +36,7 @@ class FakeNetwork:
         clock: str | None = None,
         has_random: bool = True,
         more: tuple[str, ...] = (),
+        internet: type[FakeGitHub] = FakeGitHub,
     ):
         self.card = card
         self.assigns = assigns
@@ -49,7 +50,7 @@ class FakeNetwork:
         self.has_random = has_random
         # Devices that have nothing to do with the network.
         self.more = more
-        self.github = FakeGitHub(ANSWER)
+        self.github = internet(ANSWER)
         self.has_internet = True
         # Who sent IPv4 packets, and where to.
         self.senders: set[str] = set()

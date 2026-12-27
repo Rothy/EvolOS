@@ -27,8 +27,10 @@ from fake_device import LIGHT, FakeDevice  # noqa: E402
 from fake_device import PORT as DEVICE_PORT  # noqa: E402
 from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
+from fake_site import FakeSite  # noqa: E402
 from fat32 import read_saved, write_image  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
+from web_page import find_page, open_page, trust_test_sites  # noqa: E402
 
 BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
@@ -1363,6 +1365,12 @@ SCENES = [
         FakeNetwork,
     ),
     (
+        "opens a web page after a person agrees, keeps it, and survives its end",
+        (open_page, find_page),
+        None,
+        lambda: FakeNetwork(internet=FakeSite, more=("-device", "usb-tablet")),
+    ),
+    (
         "opens a ready-made view that the model fills in",
         open_ready_made,
         {"answer": READY_MADE, "knows_pairs": True},
@@ -1413,6 +1421,8 @@ def run() -> None:
                 (folder / "stick" / "EVOLOS" / "PS2.ELF").unlink()
             if scene is model_in_the_cloud:
                 shutil.copyfile(KEYS, keys)
+            if isinstance(scene, tuple) and open_page in scene:
+                trust_test_sites(folder / "stick")
             document = folder / "stick" / "EVOLOS" / "SOURCE.TXT"
             document.unlink(missing_ok=True)
             if isinstance(scene, tuple) and build_driver in scene:

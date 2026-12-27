@@ -59,6 +59,7 @@ pub fn found(disks: &mut Vec<DiskInfo>, disk: DiskInfo) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use evolos_protocol::InnerDisk;
 
     pub fn disk(number: u32, bytes: u64, content: DiskContent) -> DiskInfo {
         DiskInfo {
@@ -68,6 +69,7 @@ pub(crate) mod tests {
             content,
             about: "2 partitions".into(),
             is_start: false,
+            inside: Some(InnerDisk { number, block: 512 }),
         }
     }
 

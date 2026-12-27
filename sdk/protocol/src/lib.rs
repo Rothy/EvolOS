@@ -13,6 +13,7 @@ mod disks;
 mod driver;
 mod frames;
 mod hardware;
+mod install;
 mod internet;
 pub mod keys;
 mod library;
@@ -32,7 +33,7 @@ use alloc::{string::String, vec::Vec};
 use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
-pub use blocks::{BLOCK, BlockEvent, BlockRequest, MANY_BLOCKS};
+pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
 pub use cloud::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeyFileEvent, KeyFileFault, KeysEvent,
     KeysRequest, KeysState, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE, MISTRAL_SERVER,
@@ -50,6 +51,7 @@ pub use frames::{FrameJoin, split_frame};
 pub use hardware::{
     MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, TextJoin, UsbDevice, maker,
 };
+pub use install::{InstallEvent, InstallProblem};
 pub use internet::{FetchEvent, FetchProblem, FetchRequest, InternetRequest};
 pub use library::{
     LibraryEvent, LibraryProblem, LibraryRequest, MAX_OFFER_ABOUT, MAX_OFFER_ID, MAX_OFFER_TEXT,
@@ -83,7 +85,7 @@ pub use workshop::{
     WorkshopEvent, WorkshopRequest, WorkshopState,
 };
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.
@@ -192,6 +194,11 @@ pub enum Service {
     /// The workshop sends [`SourceRequest`], the storage answers with
     /// [`SourceEvent`].
     Source,
+    /// The installer sends [`InstallEvent`] to the program and expects nothing.
+    Install,
+    /// The installer sends [`BlockRequest`], the storage answers with
+    /// [`BlockEvent`]. It is only for reading what EvolOS started from.
+    StartDisk,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -269,6 +276,9 @@ pub enum FromManager {
     },
     /// Comes after the last [`FromManager::Unused`] of a report.
     AllUnused,
+    /// Comes with a channel for [`Service::Blocks`]. Whoever has the other end
+    /// may write to this one disk. It is gone for everybody else until then.
+    OpenDisk(ChosenDisk),
 }
 
 /// How to find the files that EvolOS may write.
@@ -278,6 +288,8 @@ pub struct SavedFiles {
     pub id: [u8; 16],
     /// First block of the partition with the files.
     pub start: u64,
+    /// The random number of the partition, if the disk has a GPT.
+    pub partition: Option<[u8; 16]>,
 }
 
 /// The structures of a VirtIO device that a driver needs.
@@ -347,6 +359,10 @@ pub enum ToManager {
     StopDriver {
         number: u8,
     },
+    /// A person chose this disk and agreed that everything on it is erased.
+    Install(ChosenDisk),
+    /// EvolOS started from this disk inside the PC and wants to save there.
+    OpenStart(ChosenDisk),
 }
 
 /// The cells for the drivers that a person keeps.
@@ -1057,8 +1073,18 @@ mod tests {
             content: DiskContent::Empty,
             about: "€".repeat(MAX_ABOUT),
             is_start: true,
+            inside: Some(InnerDisk {
+                number: u32::MAX,
+                block: u32::MAX,
+            }),
         });
         assert!(link::encode(&disk).len() <= MAX_MESSAGE);
+        let chosen = FromManager::OpenDisk(ChosenDisk {
+            number: u32::MAX,
+            bytes: u64::MAX,
+            name: "€".repeat(MAX_DEVICE_NAME),
+        });
+        assert!(link::encode(&chosen).len() <= MAX_MESSAGE);
     }
 
     #[test]

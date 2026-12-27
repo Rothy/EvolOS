@@ -13,11 +13,11 @@ EvolOS starts from a USB stick and only reads the disks inside the PC, because t
 
 **The whole disk is erased.** EvolOS does not install itself beside another system and does not change partitions of others. The disk that EvolOS runs from cannot be chosen.
 
-**A small cell of its own installs.** The cell `installer` starts only after the confirmation and ends when it is done. It gets two things: the one disk, and the stick for reading. It is a fixed program without a model.
+**A small cell of its own installs.** The cell `install` starts only after the confirmation and ends when it is done. It gets two things: the one disk, and what EvolOS started from, for reading. It is a fixed program without a model.
 
 **The driver opens one disk at a time to one cell.** Without the manager, it still refuses every wish to write before anything reaches a disk. The manager names one disk with its size and its model, together with a channel. Only through this channel can this disk be written, and only this one. For everybody else, the disk is gone until the channel closes. If name or size do not fit, nothing is opened. The driver knows two new commands, Write and Flush. A test compares all commands with a fixed list.
 
-**The start disk is the only other one that opens.** After an installation, settings, views, drivers and models have to be saved on the disk. The boot part passes on the random number of the partition it was loaded from. `storage` finds the disk with this partition, and the manager opens it. If two disks carry the same number, none is opened. If EvolOS started from a stick, `storage` can write to no disk inside the PC at all.
+**The start disk is the only other one that opens.** After an installation, settings, views, drivers and models have to be saved on the disk. If the boot part was loaded from an NVMe disk, it passes on the random number of that partition. `storage` finds the disk with this partition, and the manager opens it. If two disks carry the same number, none is opened. The manager then opens only this one disk again. If EvolOS started from a stick, `storage` can write to no disk inside the PC at all.
 
 **The copy is a FAT32 partition in a GPT.** Every firmware with UEFI can start from it, and the storage cell can already save there. The installer copies the folders `EFI` and `EVOLOS` as they are, with all folders in them. It knows no list of files. So the locked file with the keys comes along, which the question says. The saved files get a new random id, because otherwise the disk and the stick could be mistaken for each other.
 

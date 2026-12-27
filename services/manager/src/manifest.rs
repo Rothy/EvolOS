@@ -26,6 +26,8 @@ pub enum Grant {
     Control,
     /// Driving the USB device that a person chose, once per program.
     Loan,
+    /// Writing to the disk that a person chose, once per start.
+    Install,
 }
 
 impl Grant {
@@ -37,12 +39,13 @@ impl Grant {
             Grant::Dma => "device memory (can reach all memory, no IOMMU yet)",
             Grant::ModelFile => "read the model file",
             Grant::NetworkCards => "see the list of network cards",
-            Grant::SavedFiles => "save on the stick (can reach all disks)",
+            Grant::SavedFiles => "save where EvolOS runs from (can write to USB disks)",
             Grant::Hardware => "see the list of devices",
             Grant::Date => "know the date",
             Grant::Overview => "see the list of cells",
             Grant::Control => "ask to end cells and to switch off",
             Grant::Loan => "use the one USB device you chose",
+            Grant::Install => "erase and write the one disk you chose",
         }
     }
 }
@@ -127,10 +130,15 @@ impl Manifest {
     pub fn is_needed(&self, has_device: bool) -> bool {
         self.grants.iter().all(|grant| match grant {
             Grant::Device(matches) => has_device || matches.contains(&Match::Ps2),
-            // Only a person can start it.
-            Grant::Loan => false,
+            Grant::Loan | Grant::Install => false,
             _ => true,
         })
+    }
+
+    /// Only a person can start it, each time again.
+    pub fn is_for_a_person(&self) -> bool {
+        let mut grants = self.grants.iter();
+        grants.any(|grant| matches!(grant, Grant::Loan | Grant::Install))
     }
 }
 
@@ -301,6 +309,14 @@ const SERVICES: &[Manifest] = &[
         essential: false,
     },
     Manifest {
+        name: "install",
+        file: "INSTALL.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 32 * MIB,
+        grants: &[Grant::Install],
+        essential: false,
+    },
+    Manifest {
         name: "trial",
         file: INTERPRETER,
         priority: Priority::Driver,
@@ -329,6 +345,11 @@ const fn kept_driver(number: usize) -> Manifest {
 pub const KEPT: usize = SERVICES.len() - DRIVER_CELLS.len();
 /// The cell of a driver that a person tries.
 pub const TRIAL: usize = KEPT - 1;
+/// Installs EvolOS on a disk.
+pub const INSTALLER: usize = TRIAL - 1;
+pub const STORAGE: usize = 7;
+/// The driver of the disks inside the PC.
+pub const INNER_DISKS: usize = SERVICES.len();
 
 #[derive(Clone, Copy)]
 pub struct Connection {
@@ -485,6 +506,14 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Source,
     },
     Connection {
+        cells: ["install", "chat"],
+        service: Service::Install,
+    },
+    Connection {
+        cells: ["install", "storage"],
+        service: Service::StartDisk,
+    },
+    Connection {
         cells: ["trial", "workshop"],
         service: Service::Trial,
     },
@@ -587,7 +616,7 @@ mod tests {
             chat,
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
-                "sharing", "keys", "devices", "workshop"
+                "sharing", "keys", "devices", "workshop", "install"
             ]
         );
     }
@@ -692,7 +721,7 @@ mod tests {
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
             [
-                "chat", "library", "keys", "model", "devices", "workshop", "nvme", "usb"
+                "chat", "library", "keys", "model", "devices", "workshop", "install", "nvme", "usb"
             ]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);
@@ -702,6 +731,25 @@ mod tests {
         );
         let mut disks = CONNECTIONS.iter();
         assert!(disks.all(|it| it.service != Service::Blocks || it.cells[1] == "storage"));
+        assert_eq!(CELLS[STORAGE].name, "storage");
+    }
+
+    #[test]
+    fn the_installer_gets_only_the_disk_that_a_person_chose() {
+        let installer = &CELLS[INSTALLER];
+        assert_eq!(installer.name, "install");
+        assert_eq!(installer.grants, [Grant::Install]);
+        assert_eq!(holders(Grant::Install), ["install"]);
+        assert!(!installer.essential && program(INSTALLER).is_none());
+        assert_eq!(
+            neighbours("install").collect::<Vec<_>>(),
+            ["chat", "storage"]
+        );
+        // The manager gives it the disk.
+        let mut around = CONNECTIONS.iter().filter(|it| it.cells[0] == "install");
+        assert!(around.all(|it| [Service::Install, Service::StartDisk].contains(&it.service)));
+        let inner = Grant::Device(&[Match::PciClass(0x01_0802)]);
+        assert!(CELLS[INNER_DISKS].grants.contains(&inner));
     }
 
     #[test]
@@ -763,10 +811,10 @@ mod tests {
             .filter(|cell| !cell.is_needed(false))
             .map(|cell| cell.name)
             .collect();
-        assert_eq!(unneeded[0], "trial");
-        assert_eq!(unneeded[1..5], DRIVER_CELLS);
-        assert_eq!(unneeded[5..], ["nvme", "e1000e", "virtnet", "usb"]);
-        let is_right = |cell: &Manifest| cell.is_needed(true) != cell.grants.contains(&Grant::Loan);
+        assert_eq!(unneeded[..2], ["install", "trial"]);
+        assert_eq!(unneeded[2..6], DRIVER_CELLS);
+        assert_eq!(unneeded[6..], ["nvme", "e1000e", "virtnet", "usb"]);
+        let is_right = |cell: &Manifest| cell.is_needed(true) != cell.is_for_a_person();
         assert!(CELLS.iter().all(is_right));
     }
 

@@ -9,11 +9,12 @@ use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
     Address, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceInfo, DeviceKind,
-    DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, Key, KeyFileFault,
-    KeysEvent, KeysState, LibraryEvent, LibraryProblem, ModelEvent, ModelOffer, ModelState,
-    ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper, RemoteModel, Said, Saving,
-    Server, SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent,
-    TimeSource, UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, InnerDisk, Key,
+    KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem, ModelEvent, ModelOffer,
+    ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper, RemoteModel,
+    Said, Saving, Server, SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step,
+    TimeEvent, TimeSource, UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent,
+    WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -219,6 +220,7 @@ fn disks() -> [DiskInfo; 5] {
         content,
         about: String::new(),
         is_start: number == 1,
+        inside: (number != 1).then_some(InnerDisk { number, block: 512 }),
     };
     use DiskContent::{Data, Empty, Unknown, Windows};
     [

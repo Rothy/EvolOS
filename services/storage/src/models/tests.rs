@@ -14,6 +14,7 @@ const ID: Id = *b"0123456789abcdef";
 pub const FILES: SavedFiles = SavedFiles {
     id: ID,
     start: START,
+    partition: None,
 };
 const CLUSTERS: u32 = 66_000;
 const RESERVED: u64 = 32;
@@ -260,6 +261,7 @@ impl Pc {
             blocks: BLOCKS,
             name: "stick".into(),
             read_only: false,
+            inside: None,
         });
         self.storage.work(&mut self.disks, self.time);
     }

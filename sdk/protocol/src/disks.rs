@@ -1,5 +1,6 @@
 //! What is on the disks of this PC, judged by fixed rules.
 
+use crate::InnerDisk;
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
@@ -14,6 +15,7 @@ pub struct DiskInfo {
     pub about: String,
     /// EvolOS started from it.
     pub is_start: bool,
+    pub inside: Option<InnerDisk>,
 }
 
 /// The first one that applies.

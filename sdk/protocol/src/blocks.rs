@@ -53,6 +53,8 @@ pub enum BlockEvent {
         name: String,
         /// Every wish to write fails.
         read_only: bool,
+        /// `None` for a disk that is plugged in from outside.
+        inside: Option<InnerDisk>,
     },
     Gone {
         disk: u32,
@@ -60,4 +62,22 @@ pub enum BlockEvent {
     Data(Vec<u8>),
     Done,
     Failed,
+}
+
+/// A disk inside the PC. Only the manager can have it opened for writing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InnerDisk {
+    /// How its driver calls it.
+    pub number: u32,
+    /// Bytes of the blocks that the disk itself uses.
+    pub block: u32,
+}
+
+/// The disk that somebody means. If anything differs, it is another one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChosenDisk {
+    /// How its driver calls it, see [`InnerDisk`].
+    pub number: u32,
+    pub bytes: u64,
+    pub name: String,
 }

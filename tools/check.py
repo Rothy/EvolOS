@@ -39,12 +39,10 @@ def main() -> None:
     done = subprocess.run([sys.executable, str(ROOT / "tests/qemu/boot_test.py"), "keeps settings"]).returncode
     for path in sorted((ROOT / "dist").rglob("*")):
         data = path.read_bytes() if path.is_file() else b""
-        at = data.find(b"EvolOS saved 1
-")
+        at = data.find(b"EvolOS saved 1")
         while at >= 0:
             print("WATCH", path, at, at % 512, flush=True)
-            at = data.find(b"EvolOS saved 1
-", at + 1)
+            at = data.find(b"EvolOS saved 1", at + 1)
     sys.exit(done)
 
 

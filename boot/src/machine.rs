@@ -17,7 +17,7 @@ use crate::{
     apic,
     console::{self, println},
     cpu::{self, ExtendedState, Lock, Registers},
-    heap,
+    heap, version,
 };
 
 /// Address space of a cell. Everything below belongs to the kernel.
@@ -531,6 +531,12 @@ fn panic(info: &core::panic::PanicInfo) -> ! {
         println!("PANIC: EvolOS had to stop. {}", info.message());
         if let Some(location) = info.location() {
             println!("{location}");
+        }
+        // Until the clock runs, the firmware restarts the PC.
+        if version::is_trial() && apic::now() > 0 {
+            println!("The version before this one starts in 10 seconds.");
+            apic::pause(10_000_000_000);
+            crate::power(PowerAction::Reboot);
         }
         println!("Please switch the PC off and on again.");
     }

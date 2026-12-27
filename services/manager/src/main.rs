@@ -6,6 +6,7 @@
 extern crate alloc;
 
 mod own_drivers;
+mod versions;
 
 use alloc::{
     collections::{BTreeMap, btree_map::Entry},
@@ -34,8 +35,10 @@ use evolos_protocol::{
     CellInfo, CellState, FromManager, Link, MAX_CARDS, NetworkCard, ROUND, RunningModel, ToManager,
     VERSION, parts,
 };
+use evolos_release::LIST_FILE;
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
 use own_drivers::is_own_driver;
+use versions::Versions;
 
 evolos_cell::main!(main, heap: 1 << 20);
 
@@ -166,12 +169,13 @@ struct Manager {
     loans: BTreeMap<usize, own_drivers::Loan>,
     /// What to do, at this time at the latest.
     switching_off: Option<(PowerAction, Duration)>,
+    versions: Versions,
 }
 
 fn main() {
     let boot_info = text(&Handle::given(first::BOOT_INFO)).expect("boot information");
     let info = BootInfo::read(&boot_info);
-    let modules = info
+    let modules: BTreeMap<_, _> = info
         .modules
         .iter()
         .enumerate()
@@ -191,6 +195,7 @@ fn main() {
     }
 
     let mut manager = Manager {
+        versions: Versions::new(&info, modules.get(LIST_FILE)),
         spawner: Handle::given(first::SPAWNER),
         hardware,
         dma: Handle::given(first::DMA),
@@ -227,6 +232,7 @@ fn main() {
             manager.check_ending(index);
         }
         manager.update_report();
+        manager.work_on_versions();
     }
 }
 
@@ -241,7 +247,12 @@ impl Manager {
         let due = self.cells.iter().filter_map(|cell| cell.due);
         let due = due.filter(|_| is_on);
         let switching_off = self.switching_off.map(|(_, end)| end);
-        let due = due.chain(self.report.due()).chain(switching_off).min();
+        let versions = self.versions.due().filter(|_| is_on);
+        let due = due
+            .chain(self.report.due())
+            .chain(switching_off)
+            .chain(versions)
+            .min();
         let behind = self
             .cells
             .iter()
@@ -404,7 +415,8 @@ impl Manager {
             Grant::SavedFiles => {
                 self.tell(index, FromManager::SavedFiles(self.info.saved_files))?;
                 let running = self.info.running_model.clone();
-                self.tell(index, FromManager::RunningModel(running))
+                self.tell(index, FromManager::RunningModel(running))?;
+                self.give_window(index)
             }
             Grant::Overview => {
                 self.tell(index, FromManager::Computer(self.info.computer.clone()))?;
@@ -541,7 +553,8 @@ impl Manager {
                 }
                 ToManager::Disk { .. }
                 | ToManager::DiskGone { .. }
-                | ToManager::RunModel { .. } => grants.contains(&Grant::SavedFiles),
+                | ToManager::RunModel { .. }
+                | ToManager::Stored(_) => grants.contains(&Grant::SavedFiles),
                 ToManager::ModelFailed(_) => grants.contains(&Grant::ModelFile),
                 _ => grants.contains(&Grant::Control),
             };
@@ -558,6 +571,7 @@ impl Manager {
                     name,
                     about,
                 } => self.report.disk(index, number, &name, &about, now()),
+                ToManager::Stored(is_done) => self.stored(is_done),
                 ToManager::DiskGone { number } => self.report.disk_gone(index, number, now()),
                 ToManager::NeedsNotice => {
                     self.cells[index].needs_notice = true;

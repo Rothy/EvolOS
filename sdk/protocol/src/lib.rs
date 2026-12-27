@@ -25,6 +25,7 @@ mod sharing;
 mod tags;
 mod time;
 mod usb;
+mod versions;
 mod views;
 mod workshop;
 
@@ -77,6 +78,7 @@ pub use time::{
 pub use usb::{
     MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest,
 };
+pub use versions::{PIECE, StoreRequest};
 pub use views::{ViewsEvent, ViewsRequest};
 pub use workshop::{
     MAX_CORRECTIONS, MAX_SOURCE, Paper, SOURCE_FILE, SourceEvent, SourceRequest, Step, TrialEvent,
@@ -269,6 +271,8 @@ pub enum FromManager {
     },
     /// Comes after the last [`FromManager::Unused`] of a report.
     AllUnused,
+    /// For the storage.
+    Store(StoreRequest),
 }
 
 /// How to find the files that EvolOS may write.
@@ -347,6 +351,8 @@ pub enum ToManager {
     StopDriver {
         number: u8,
     },
+    /// Whether the last [`FromManager::Store`] is done.
+    Stored(bool),
 }
 
 /// The cells for the drivers that a person keeps.

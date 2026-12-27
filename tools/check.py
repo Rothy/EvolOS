@@ -10,9 +10,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from build import CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MODEL, ROOT, find_cargo, host_target  # noqa: E402
 from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
-HOST = ("actions", "cell", "handbook", "protocol", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "workshop-view", "secure", "embedded", "parts", "recognize", "cable", "fake-device", INTERPRETER, *CELLS)
+HOST = ("actions", "cell", "handbook", "protocol", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "workshop-view", "secure", "embedded", "parts", "recognize", "cable", "fake-device", INTERPRETER, *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
-SCRIPTS = ("shared_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py")
+SCRIPTS = ("shared_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py", "qemu/update_test.py")
 
 
 def packages(names: tuple[str, ...]) -> list[str]:
@@ -36,7 +36,9 @@ def main() -> None:
         sys.exit("There is no models/MODEL.GGU. Get one with: python tools/model.py")
     host = host_target()
     cargo("fmt", "--all", "--check")
-    clippy(KERNEL_TARGET, "--release", *packages(("boot",)))
+    # Together, they would share the features of their libraries.
+    for program in ("start", "boot"):
+        clippy(KERNEL_TARGET, "--release", *packages((program,)))
     clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, "probe")))
     for chip in CHIPS:
         if has_compiler(chip):

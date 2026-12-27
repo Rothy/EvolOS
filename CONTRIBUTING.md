@@ -19,7 +19,7 @@ Every part has its own folder, so many people can work at the same time.
 | [`services/`](services) | What always runs, such as the manager, display, network, storage and model |
 | [`sdk/`](sdk) | What a cell needs to talk to the kernel and to other cells |
 | [`embedded/`](embedded) | EvolOS Embedded, the firmware for microcontrollers |
-| [`boot/`](boot), [`kernel/`](kernel), [`kernel-api/`](kernel-api) | The core. Please open an issue before you change it |
+| [`start/`](start), [`boot/`](boot), [`kernel/`](kernel), [`kernel-api/`](kernel-api) | The core. Please open an issue before you change it |
 | [`tests/`](tests), [`tools/`](tools), [`docs/`](docs) | Tests in QEMU, build and checks, documentation |
 | [`vendor/`](vendor) | Work of others |
 

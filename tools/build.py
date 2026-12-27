@@ -7,6 +7,8 @@ import sys
 import tomllib
 from pathlib import Path
 
+from versions import KERNEL, LIST_FILE, build_environment, gets_updates, write_list
+
 ROOT = Path(__file__).resolve().parent.parent
 DIST = ROOT / "dist"
 MODEL = ROOT / "models" / "MODEL.GGU"
@@ -41,21 +43,27 @@ def host_target() -> str:
     return next(line.removeprefix("host: ") for line in version.splitlines() if line.startswith("host: "))
 
 
-def compile_package(package: str, target: str) -> Path:
+def compile_package(package: str, target: str, for_test: dict[str, str] | None = None) -> Path:
     subprocess.run(
         [
             find_cargo(), "build", "--release", "--locked", "--package", package,
             "--target", target, "--target-dir", str(ROOT / "target"),
         ],
         cwd=ROOT,
+        env=build_environment(for_test),
         check=True,
     )
     return ROOT / "target" / target / "release"
 
 
-def build_system(folder: Path, model: Path | None = MODEL) -> None:
+def build_system(folder: Path, model: Path | None = MODEL, for_test: dict[str, str] | None = None) -> None:
     """Fills a folder with everything a stick needs. It works without a model too."""
-    build_folder(folder, {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER)})
+    cells = {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER)}
+    build_folder(folder, cells, for_test)
+    if gets_updates(build_environment(for_test)):
+        write_list(folder / "EVOLOS", [KERNEL, *cells])
+    else:
+        (folder / "EVOLOS" / LIST_FILE).unlink(missing_ok=True)
     (folder / "EVOLOS" / "MODEL.NRM").unlink(missing_ok=True)
     target = folder / "EVOLOS" / MODEL.name
     if model is None or not model.exists():
@@ -64,15 +72,16 @@ def build_system(folder: Path, model: Path | None = MODEL) -> None:
         shutil.copy2(model, target)
 
 
-def build_folder(folder: Path, cells: dict[str, str]) -> None:
+def build_folder(folder: Path, cells: dict[str, str], for_test: dict[str, str] | None = None) -> None:
     """Fills a folder with the kernel and with cells, named by their file name."""
-    efi = folder / "EFI" / "BOOT" / "BOOTX64.EFI"
-    efi.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(compile_package("evolos-boot", KERNEL_TARGET) / "evolos-boot.efi", efi)
+    first = folder / "EFI" / "BOOT" / "BOOTX64.EFI"
+    first.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(compile_package("evolos-start", KERNEL_TARGET) / "evolos-start.efi", first)
     modules = folder / "EVOLOS"
     modules.mkdir(exist_ok=True)
+    shutil.copyfile(compile_package("evolos-boot", KERNEL_TARGET) / "evolos-boot.efi", modules / KERNEL)
     for file_name, program in cells.items():
-        output = compile_package(f"evolos-{program}", CELL_TARGET)
+        output = compile_package(f"evolos-{program}", CELL_TARGET, for_test)
         shutil.copyfile(output / program, modules / file_name)
 
 

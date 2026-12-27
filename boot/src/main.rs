@@ -13,6 +13,7 @@ mod cpu;
 mod heap;
 mod machine;
 mod saved;
+mod version;
 
 use alloc::{boxed::Box, format, string::String, vec, vec::Vec};
 use core::{
@@ -43,6 +44,7 @@ use uefi::{
 
 use console::{Screen, println};
 use machine::{Processor, X86};
+use version::Version;
 
 const HEAP_BYTES: usize = 64 << 20;
 const READ_BYTES: usize = 4 << 20;
@@ -71,7 +73,9 @@ impl Module {
     /// The pages of a model, which are free as soon as another one runs.
     fn passing(&self) -> Option<(u64, u64)> {
         let end = (self.address + self.bytes).next_multiple_of(PAGE);
-        (!self.name.ends_with(".ELF") && end <= MAP_END).then_some((self.address, end))
+        let mut models = INCLUDED_MODELS.into_iter().chain([CHOSEN_MODULE]);
+        let is_model = models.any(|model| model == self.name);
+        (is_model && end <= MAP_END).then_some((self.address, end))
     }
 }
 
@@ -97,7 +101,11 @@ fn main() -> Status {
 
     let screen = choose_screen();
     console::init(screen);
-    println!("EvolOS {}", env!("CARGO_PKG_VERSION"));
+    // The start program takes another version after an error.
+    let Some(version) = Version::find() else {
+        return Status::LOAD_ERROR;
+    };
+    println!("EvolOS {}", version.name());
     if let Some(feature) = cpu::missing_feature() {
         panic!("this processor lacks {feature}");
     }
@@ -105,7 +113,10 @@ fn main() -> Status {
     apic::align_clock();
     apic::calibrate_clock(|| boot::stall(Duration::from_millis(10)));
 
-    let (modules, missing, about_model) = load_modules();
+    let Some((modules, missing, about_model)) = load_modules(&version) else {
+        println!("this version is broken");
+        return Status::LOAD_ERROR;
+    };
     let controllers = find_acpi().map_or_else(Default::default, |root| {
         // SAFETY: The address comes from the firmware.
         unsafe { acpi::controllers(root) }
@@ -120,11 +131,16 @@ fn main() -> Status {
     }
 
     let names = names();
-    let mut info = boot_info(screen, processors.len(), &names, &modules, &missing);
+    let mut info = format!("version {}\n", version.name());
+    info += &boot_info(screen, processors.len(), &names, &modules, &missing);
     info += &about_model;
     match saved::prepare(&about(&names)) {
         Ok(line) => info += &line,
         Err(reason) => println!("nothing can be saved: {reason}"),
+    }
+    match version.prepare() {
+        Ok(lines) => info += &lines,
+        Err(reason) => println!("no room for updates: {reason}"),
     }
     let info = module("boot info", info.as_bytes());
     let wake_page = boot::allocate_pages(
@@ -229,8 +245,8 @@ fn module(name: &str, content: &[u8]) -> Module {
 }
 
 /// Returns what could be loaded, for the rest its name with the reason, and
-/// the lines about the model.
-fn load_modules() -> (Vec<Module>, Vec<String>, String) {
+/// the lines about the model. `None` if the version is broken.
+fn load_modules(version: &Version) -> Option<(Vec<Module>, Vec<String>, String)> {
     let mut folder = open_folder(FileMode::Read).expect("folder EVOLOS not found on the stick");
     let mut files: Vec<Box<FileInfo>> = Vec::new();
     while let Ok(Some(file)) = folder.read_entry_boxed() {
@@ -240,7 +256,10 @@ fn load_modules() -> (Vec<Module>, Vec<String>, String) {
     }
     files.sort_by_key(|file| file.file_size());
     let name = |file: &FileInfo| format!("{}", file.file_name()).to_ascii_uppercase();
-    let mut modules = Vec::new();
+    let mut modules = match version.is_copied() {
+        true => version.load_rest(&mut folder),
+        false => version.load()?,
+    };
     let mut missing = Vec::new();
     let mut add = |modules: &mut Vec<Module>, info: &FileInfo| {
         let name = name(info);
@@ -257,7 +276,8 @@ fn load_modules() -> (Vec<Module>, Vec<String>, String) {
         state
     };
     // A model can fill all of the memory, so the cells come first.
-    for cell in files.iter().filter(|file| name(file).ends_with(".ELF")) {
+    let is_cell = |file: &FileInfo| version.is_copied() && name(file).ends_with(".ELF");
+    for cell in files.iter().filter(|file| is_cell(file)) {
         add(&mut modules, cell);
     }
     let (chosen, mut lines) = load_chosen_model();
@@ -279,7 +299,7 @@ fn load_modules() -> (Vec<Module>, Vec<String>, String) {
     if let Some(state) = included {
         lines += &format!("included {state}\n");
     }
-    (modules, missing, lines)
+    Some((modules, missing, lines))
 }
 
 /// Returns also the line about it for the boot information.
@@ -290,7 +310,7 @@ fn load_chosen_model() -> (Option<Module>, String) {
     let reason = match file {
         None => "missing",
         Some((model, _)) if !model.fits(memory_bytes()) => "memory",
-        Some((model, file)) => match load_file(file, model.bytes.into(), &id) {
+        Some((model, file)) => match load_file(file, 0, model.bytes.into(), &id) {
             Ok(memory) => {
                 let module = Module::new(CHOSEN_MODULE, memory);
                 return (Some(module), format!("running {id}\n"));
@@ -309,12 +329,19 @@ fn load_module(folder: &mut Directory, info: &FileInfo, name: &str) -> Result<Mo
         .ok()
         .and_then(|file| file.into_regular_file())
         .ok_or_else(|| Failure::File("cannot be opened".into()))?;
-    let memory = load_file(file, info.file_size(), name)?;
+    let memory = load_file(file, 0, info.file_size(), name)?;
     Ok(Module::new(name, memory))
 }
 
-fn load_file(file: RegularFile, bytes: u64, name: &str) -> Result<&'static mut [u8], Failure> {
+fn load_file(
+    mut file: RegularFile,
+    start: u64,
+    bytes: u64,
+    name: &str,
+) -> Result<&'static mut [u8], Failure> {
     println!("load {name}, {} KB", bytes.div_ceil(1024));
+    file.set_position(start)
+        .map_err(|_| Failure::File("cannot be read".into()))?;
     load(bytes, |memory| read_file(file, name, memory))
 }
 
@@ -330,6 +357,7 @@ fn read_file(mut file: RegularFile, name: &str, memory: &mut [u8]) -> Result<(),
     let total = memory.len();
     let mut done = 0;
     while done < total {
+        version::progress();
         let end = total.min(done + READ_BYTES);
         match file.read(&mut memory[done..end]) {
             Ok(bytes) if bytes > 0 => done += bytes,
@@ -362,8 +390,7 @@ fn boot_info(
     missing: &[String],
 ) -> String {
     let mut text = format!(
-        "version {}\ncpu {}\ncores {processors}\nmemory {}\nfirmware {} (UEFI {})\nsecure-boot {}\n",
-        env!("CARGO_PKG_VERSION"),
+        "cpu {}\ncores {processors}\nmemory {}\nfirmware {} (UEFI {})\nsecure-boot {}\n",
         cpu_name().trim(),
         memory_bytes(),
         system::firmware_vendor(),

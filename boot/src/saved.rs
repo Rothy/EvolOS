@@ -9,7 +9,7 @@ use evolos_saved::{
     chosen, fill_report, model_name, unfinished_report,
 };
 use uefi::{
-    CStr16, CString16,
+    CString16,
     boot::{self, OpenProtocolAttributes, OpenProtocolParams},
     prelude::*,
     proto::{
@@ -66,29 +66,29 @@ pub fn chosen_model() -> Option<(String, Option<(ModelFile, RegularFile)>)> {
         .into_directory()?;
     let (id, model) = chosen(&newest(&mut folder, SETTINGS)?.content)?;
     let model = model.and_then(|model| {
-        let name = CString16::try_from(&*model_name(model.slot)).ok()?;
-        let mut file = open(&mut folder, &name, FileMode::Read)?;
+        let mut file = open(&mut folder, &model_name(model.slot), FileMode::Read)?;
         let bytes = file.get_boxed_info::<FileInfo>().ok()?.file_size();
         (bytes == u64::from(model.bytes)).then_some((model, file))
     });
     Some((id, model))
 }
 
-const REPORT: &CStr16 = cstr16!("HARDWARE.TXT");
-const VIEWS: &CStr16 = cstr16!("VIEWS.DAT");
+const REPORT: &str = "HARDWARE.TXT";
+const VIEWS: &str = "VIEWS.DAT";
 
-fn open(folder: &mut Directory, name: &CStr16, mode: FileMode) -> Option<RegularFile> {
-    let file = folder.open(name, mode, FileAttribute::empty()).ok()?;
+pub fn open(folder: &mut Directory, name: &str, mode: FileMode) -> Option<RegularFile> {
+    let name = CString16::try_from(name).ok()?;
+    let file = folder.open(&name, mode, FileAttribute::empty()).ok()?;
     file.into_regular_file()
 }
 
-fn size(folder: &mut Directory, name: &CStr16) -> Option<u64> {
+pub fn size(folder: &mut Directory, name: &str) -> Option<u64> {
     let mut file = open(folder, name, FileMode::Read)?;
     Some(file.get_boxed_info::<FileInfo>().ok()?.file_size())
 }
 
 /// `None` if there is no file with so many bytes.
-fn read(folder: &mut Directory, name: &CStr16, bytes: usize) -> Option<Vec<u8>> {
+pub fn read(folder: &mut Directory, name: &str, bytes: usize) -> Option<Vec<u8>> {
     if size(folder, name)? != bytes as u64 {
         return None;
     }
@@ -105,7 +105,7 @@ fn read(folder: &mut Directory, name: &CStr16, bytes: usize) -> Option<Vec<u8>> 
 }
 
 /// Replaces a file that cannot be used.
-fn write(folder: &mut Directory, name: &CStr16, data: &[u8]) -> Option<()> {
+fn write(folder: &mut Directory, name: &str, data: &[u8]) -> Option<()> {
     if let Some(broken) = open(folder, name, FileMode::ReadWrite) {
         broken.delete().ok()?;
     }
@@ -126,8 +126,7 @@ fn write_report(folder: &mut Directory, about: &str) -> Option<()> {
 
 /// `None` if there is no file that can be used.
 fn newest(folder: &mut Directory, layout: Layout) -> Option<Record> {
-    let name = CString16::try_from(layout.name).ok()?;
-    let data = read(folder, &name, layout.bytes())?;
+    let data = read(folder, layout.name, layout.bytes())?;
     let halves = data.chunks(layout.half);
     let records = halves.filter_map(|half| Record::read(half, layout.most));
     records.max_by_key(|record| record.counter)
@@ -136,10 +135,7 @@ fn newest(folder: &mut Directory, layout: Layout) -> Option<Record> {
 /// Whether the file belongs to this stick. Looks only at its size and the start
 /// of both halves, because reading everything would slow down each start.
 fn is_complete(folder: &mut Directory, layout: Layout, id: &Id) -> bool {
-    let Ok(name) = CString16::try_from(layout.name) else {
-        return false;
-    };
-    let Some(mut file) = open(folder, &name, FileMode::Read) else {
+    let Some(mut file) = open(folder, layout.name, FileMode::Read) else {
         return false;
     };
     let size = file.get_boxed_info::<FileInfo>();
@@ -163,8 +159,7 @@ fn create(folder: &mut Directory, layout: Layout, id: Id) -> Option<Id> {
     };
     let mut data = record.write(layout.most)?;
     data.resize(layout.bytes(), 0);
-    let name = CString16::try_from(layout.name).ok()?;
-    write(folder, &name, &data)?;
+    write(folder, layout.name, &data)?;
     Some(newest(folder, layout)?.id)
 }
 

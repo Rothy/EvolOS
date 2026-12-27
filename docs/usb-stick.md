@@ -26,6 +26,7 @@ The stick must then contain these paths, among others:
 
 ```text
 EFI\BOOT\BOOTX64.EFI
+EVOLOS\KERNEL.EFI
 EVOLOS\MANAGER.ELF
 EVOLOS\MODEL.GGU
 ```

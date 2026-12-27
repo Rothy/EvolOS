@@ -7,6 +7,7 @@ use alloc::{
 };
 use evolos_cell::api::PAGE;
 use evolos_protocol::{Computer, RunningModel, SavedFiles, Screen, StartProblem, is_offer_id};
+use evolos_release::{Place, read_options};
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct BootInfo {
@@ -23,6 +24,19 @@ pub struct BootInfo {
     pub running_model: RunningModel,
     /// When the PC started, in seconds since 1970.
     pub date: Option<u64>,
+    /// `None` if there is no room for updates.
+    pub version: Option<VersionPlace>,
+    /// The number and the name of the version whose trial failed.
+    pub failed: Option<(u32, String)>,
+}
+
+/// Which version runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VersionPlace {
+    /// The number of the copied version.
+    pub base: [u8; 16],
+    pub place: Place,
+    pub is_trial: bool,
 }
 
 impl BootInfo {
@@ -57,6 +71,12 @@ impl BootInfo {
                 "running" if is_offer_id(value) => info.running_model.id = Some(value.to_string()),
                 "refused" => info.running_model.problem = start_problem(value),
                 "included" => included(value, &mut info.running_model),
+                "place" => info.version = version_place(value),
+                "failed" => {
+                    info.failed = value
+                        .split_once(' ')
+                        .and_then(|(number, name)| Some((number.parse().ok()?, name.into())));
+                }
                 _ => {}
             }
         }
@@ -81,12 +101,24 @@ fn screen(value: &str) -> Option<(u64, Screen)> {
 
 fn saved_files(value: &str) -> Option<SavedFiles> {
     let (id, start) = value.split_once(' ')?;
-    let id = u128::from_str_radix(id, 16)
-        .ok()
-        .filter(|_| id.len() == 32)?;
     Some(SavedFiles {
-        id: id.to_be_bytes(),
+        id: read_id(id)?,
         start: start.parse().ok()?,
+    })
+}
+
+fn read_id(hex: &str) -> Option<[u8; 16]> {
+    let id = u128::from_str_radix(hex, 16).ok()?;
+    (hex.len() == 32).then(|| id.to_be_bytes())
+}
+
+fn version_place(value: &str) -> Option<VersionPlace> {
+    let (base, options) = value.split_once(' ')?;
+    let (place, is_trial) = read_options(options);
+    Some(VersionPlace {
+        base: read_id(base)?,
+        place,
+        is_trial,
     })
 }
 
@@ -190,6 +222,31 @@ mod tests {
         ] {
             assert_eq!(read(broken), None);
         }
+    }
+
+    #[test]
+    fn the_running_version_is_understood() {
+        let base = [1; 16];
+        let hex = "01".repeat(16);
+        for (options, place, is_trial) in [
+            ("copied", Place::Copied, false),
+            ("a trial", Place::A, true),
+            ("b", Place::B, false),
+        ] {
+            let info = BootInfo::read(&format!("place {hex} {options}"));
+            let version = VersionPlace {
+                base,
+                place,
+                is_trial,
+            };
+            assert_eq!(info.version, Some(version));
+        }
+        for broken in ["", "place", "place 12 a", "place a"] {
+            assert_eq!(BootInfo::read(broken).version, None);
+        }
+        let failed = BootInfo::read("failed 7 0.4.0").failed;
+        assert_eq!(failed, Some((7, "0.4.0".to_string())));
+        assert_eq!(BootInfo::read("failed x 0.4.0").failed, None);
     }
 
     #[test]

@@ -42,8 +42,8 @@ pub trait Disk {
 /// Blocks in one step, so that other work never waits long.
 pub const MANY: usize = MANY_BLOCKS;
 
-/// A folder is not longer than this, even with the smallest clusters.
-const MAX_CLUSTERS: usize = 4096;
+/// Room for 32 MB with clusters of 1 KB. A folder is never longer.
+const MAX_CLUSTERS: usize = 32_768;
 pub const FIRST_CLUSTER: u32 = 2;
 /// The upper four bits have no meaning.
 pub const CLUSTER_BITS: u32 = 0x0FFF_FFFF;
@@ -542,6 +542,31 @@ pub(crate) mod tests {
                 self.link(index, index + 1);
             }
             self.link(cluster + count - 1, LAST_CLUSTER);
+        }
+    }
+
+    /// Another folder in EVOLOS with empty files, by name, cluster and size.
+    pub fn add_folder(
+        stick: &mut Stick,
+        name: &[u8; 11],
+        cluster: u32,
+        files: &[(&[u8; 11], u32, usize)],
+    ) {
+        stick.entry(block_of(3), 2, name, IS_FOLDER, (cluster, 0));
+        stick.link(cluster, LAST_CLUSTER);
+        for (index, (name, first, bytes)) in files.iter().enumerate() {
+            stick.entry(
+                block_of(cluster),
+                index,
+                name,
+                0x20,
+                (*first, *bytes as u32),
+            );
+            let count = bytes.div_ceil(PER_CLUSTER as usize * BLOCK) as u32;
+            for index in *first..first + count - 1 {
+                stick.link(index, index + 1);
+            }
+            stick.link(first + count - 1, LAST_CLUSTER);
         }
     }
 

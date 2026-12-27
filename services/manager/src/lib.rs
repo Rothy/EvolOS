@@ -10,3 +10,4 @@ pub mod offer;
 pub mod pci;
 pub mod policy;
 pub mod switch;
+pub mod trial;

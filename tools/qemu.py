@@ -241,14 +241,17 @@ class Guest:
         self._execute("human-monitor-command", **{"command-line": line})
 
     def expect_power_off(self, timeout: float) -> None:
+        self.wait_for_end("guest-shutdown", timeout)
+
+    def wait_for_end(self, reason: str, timeout: float) -> None:
         """A crash of the processor also stops the PC, but for another reason."""
         deadline = time.monotonic() + timeout
         while self.is_running() and time.monotonic() < deadline:
             time.sleep(0.05)
         time.sleep(0.3)
         self._check_faults()
-        if self.end_reason != "guest-shutdown":
-            raise AssertionError(f"The PC did not switch off: {self.end_reason}")
+        if self.end_reason != reason:
+            raise AssertionError(f"The PC did not end with {reason}: {self.end_reason}")
 
     def pull_stick(self) -> None:
         self.do("device_del plug")

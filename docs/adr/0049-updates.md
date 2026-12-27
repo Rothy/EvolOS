@@ -24,27 +24,27 @@ A new version of EvolOS means copying files onto the stick by hand. EvolOS shoul
 | `EVOLOS\SYSTEM\A.EVO` | A whole version in one file of a fixed size |
 | `EVOLOS\SYSTEM\B.EVO` | The same, so that the running version is never overwritten |
 
-The boot loader creates both files once with the help of the firmware. Later, `storage` only overwrites the blocks inside the one that does not run. Folders and tables of the file system stay as they are, so a power cut can only spoil a version that nobody uses yet.
+The boot loader creates both files once with the help of the firmware, and only in builds that can get updates. Later, `storage` only overwrites the blocks inside the one that does not run. Folders and tables of the file system stay as they are, so a power cut can only spoil a version that nobody uses yet.
 
 **A tiny first program chooses.** `BOOTX64.EFI` was the boot loader with the kernel. Now it is a program of its own that does one thing: it reads `CHOICE.DAT`, starts the version named there and goes to the next one if that fails. The kernel is `KERNEL.EFI`, a file like the others. The first program is never updated, because nothing could catch its mistakes.
 
-**A new version starts on trial, once.** The first program writes down that the trial begins before it starts the version. Whatever happens then, the next start takes the old version. The new one stays when the screen, the chat and the storage have run for half a minute and no other cell gave up. If that does not happen within five minutes, the manager restarts the PC. If the kernel stops with an error during the trial, it restarts by itself. A kernel that hangs completely needs a person who switches the PC off and on.
+**A new version starts on trial, once.** The first program writes down that the trial begins before it starts the version. Whatever happens then, the next start takes the old version. The new one stays when the screen, the chat, the storage and every other cell this PC needs have run for half a minute without a crash. If a cell gives up, or if that does not happen within five minutes, the manager restarts the PC. A cell that already failed in the old version may fail in the new one too. If the kernel stops with an error during the trial, it restarts by itself. A kernel that hangs completely needs a person who switches the PC off and on.
 
-**Copied files win.** `CHOICE.DAT` remembers for which version in `EVOLOS` it was written. Whoever copies another one onto the stick gets exactly that one.
+**Copied files win.** `CHOICE.DAT` remembers for which version in `EVOLOS` it was written. Whoever copies another one onto the stick gets exactly that one. Whoever deletes the folder `EVOLOS\SYSTEM` goes back to the copied version.
 
 **Without a restart, if every changed file is a cell that can be replaced.** The running system is always one whole version, never a mix. So one file that has to wait makes all of them wait. The messages between the cells have to be the same too. A cell that does not come up brings all the old ones back.
 
 | Replaced while EvolOS runs | Why it can |
 |---|---|
-| `clock`, `library`, `updates`, `picker`, `fetcher`, `sharing`, `network` and the drivers of network cards | They keep nothing that is not on the stick or comes back by itself. Loading a model goes on where it was |
-| `chat` | Only while nobody uses it: no conversation, nothing typed, nothing running |
+| `clock`, `library`, `updates`, `picker`, `fetcher`, `network` and the drivers of network cards | They keep nothing that is not on the stick or comes back by itself. While a model is loading, they wait for it |
+| `chat` | Only while nobody uses it: no conversation, nothing typed, no view and no settings open |
 
 | Waits for the next start | Why |
 |---|---|
 | Kernel, `manager` | They hold everything else |
 | `display`, `usb`, `ps2` | The screen would go black and the keyboard would be gone for a moment |
 | `storage`, `nvme` | They may be writing |
-| `model`, `keys`, `devices`, `workshop`, `driver` | They hold a conversation, open keys, connections or a driver at work |
+| `model`, `keys`, `sharing`, `devices`, `workshop` and the drivers a person built | They hold a conversation, open keys, a sign-in, connections or a driver at work |
 
 The chat decides when: the manager asks it, and it answers as soon as nobody would lose anything.
 

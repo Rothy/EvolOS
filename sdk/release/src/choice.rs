@@ -1,8 +1,8 @@
 //! Which version starts. The first program follows it at every start, and it is
 //! never updated, so this must stay readable for the oldest one.
 
-use alloc::{format, string::String};
-use evolos_saved::{Id, Layout};
+use alloc::{format, string::String, vec::Vec};
+use evolos_saved::{Id, Layout, Record};
 
 use crate::sum;
 
@@ -132,6 +132,31 @@ impl Choice {
     }
 }
 
+/// The newest of both copies, whether it counts or not.
+fn newest(file: &[u8]) -> Option<(usize, Record)> {
+    let copies = file.chunks(CHOICE.half).enumerate();
+    let copies = copies.filter_map(|(half, data)| Some((half, Record::read(data, CHOICE.most)?)));
+    copies.max_by_key(|(_, copy)| copy.counter)
+}
+
+/// What the whole file says for this copied version.
+pub fn read_choice(file: &[u8], base: &Id) -> Option<Choice> {
+    let (_, record) = newest(file).filter(|(_, record)| record.id == *base)?;
+    Choice::read(&record.content)
+}
+
+/// What to write into the whole file, and where. The copy that counts until
+/// then stays.
+pub fn write_choice(file: &[u8], base: &Id, choice: Choice) -> Option<(usize, Vec<u8>)> {
+    let (half, counter) = newest(file).map_or((1, 0), |(half, record)| (half, record.counter));
+    let record = Record {
+        id: *base,
+        counter: counter.checked_add(1)?,
+        content: choice.write().into(),
+    };
+    Some(((1 - half) * CHOICE.half, record.write(CHOICE.most)?))
+}
+
 /// What the first program tells the one that it starts.
 pub fn options(place: Place, is_trial: bool) -> String {
     format!("{}{}", place.name(), if is_trial { " trial" } else { "" })
@@ -196,9 +221,40 @@ mod tests {
         assert_eq!(read_options("\\EFI\\BOOT x"), (Place::Copied, false));
     }
 
+    fn save(file: &mut [u8], base: &Id, choice: Choice) {
+        let (start, data) = write_choice(file, base, choice).unwrap();
+        file[start..start + data.len()].copy_from_slice(&data);
+    }
+
     #[test]
     fn a_choice_belongs_to_the_copied_version() {
-        assert_ne!(base(b"list 1"), base(b"list 2"));
-        assert_eq!(base(b"list 1"), base(b"list 1"));
+        let [one, two] = [b"list 1", b"list 2"].map(|list| base(list));
+        let mut file = vec![0; CHOICE.bytes()];
+        assert_eq!(read_choice(&file, &one), None);
+        save(&mut file, &one, Choice::works(Place::A));
+        assert_eq!(read_choice(&file, &one), Some(Choice::works(Place::A)));
+        assert_eq!(read_choice(&file, &two), None);
+        save(&mut file, &two, Choice::works(Place::B));
+        assert_eq!(read_choice(&file, &two), Some(Choice::works(Place::B)));
+        assert_eq!(read_choice(&file, &one), None, "only the newest counts");
+    }
+
+    #[test]
+    fn a_power_cut_leaves_the_old_choice() {
+        let id = base(b"list");
+        let old = Choice::works(Place::A);
+        let mut file = vec![0; CHOICE.bytes()];
+        save(&mut file, &id, Choice::default());
+        save(&mut file, &id, old);
+        let (start, data) = write_choice(&file, &id, old.with_trial(Place::B)).unwrap();
+        // Behind it are only zeros.
+        let last = data.iter().rposition(|byte| *byte != 0).unwrap();
+        for length in 0..=last {
+            let mut cut = file.clone();
+            cut[start..start + length].copy_from_slice(&data[..length]);
+            assert_eq!(read_choice(&cut, &id), Some(old), "{length}");
+        }
+        file[start..start + data.len()].copy_from_slice(&data);
+        assert_eq!(read_choice(&file, &id), Some(old.with_trial(Place::B)));
     }
 }

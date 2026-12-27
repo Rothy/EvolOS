@@ -16,6 +16,7 @@ pub mod numbers;
 mod partitions;
 mod report;
 mod source;
+mod versions;
 mod views;
 
 use alloc::{
@@ -41,6 +42,8 @@ pub use model_reader::Answer;
 use model_reader::ModelReader;
 use models::{Home, Models, NOTE, Settings, is_own};
 use source::SourceFile;
+pub use versions::Job;
+use versions::Versions;
 use views::Views;
 
 /// Together they always fit into the file.
@@ -141,6 +144,7 @@ pub struct Storage {
     key_file: KeyFile,
     source_file: SourceFile,
     views: Views,
+    versions: Versions,
     device_list: DeviceList,
     /// Set before the stick was read, so they count more.
     early: BTreeSet<String>,
@@ -170,7 +174,14 @@ impl Storage {
 
     /// What is on the disks.
     pub fn take_found(&mut self) -> Vec<ToManager> {
+        let answer = self.versions.take_answer().map(ToManager::Stored);
+        self.found.extend(answer);
         core::mem::take(&mut self.found)
+    }
+
+    /// For another version of EvolOS.
+    pub fn store(&mut self, job: Job) {
+        self.versions.request(job);
     }
 
     /// Lines for the log.
@@ -292,6 +303,9 @@ impl Storage {
                 let line = self.views.work(disk, files, now);
                 self.notes.extend(line);
                 let disk = disks.disk(open.disk, open.blocks);
+                let line = self.versions.work(disk, files.start, now);
+                self.notes.extend(line.map(String::from));
+                let disk = disks.disk(open.disk, open.blocks);
                 let line = self.device_list.work(disk, files.start, &files.id, now);
                 self.notes.extend(line.map(String::from));
             }
@@ -301,6 +315,7 @@ impl Storage {
             self.key_file.no_stick();
             self.source_file.no_stick();
             self.views.no_stick();
+            self.versions.no_stick();
             self.device_list.no_stick();
         }
         if no_more && !self.is_all_sent {
@@ -511,6 +526,7 @@ impl Storage {
             self.key_file.due(),
             self.source_file.is_wanted().then_some(Duration::ZERO),
             self.views.due(),
+            self.versions.due(),
             self.device_list.due(),
             self.model_reader.due(),
         ];
@@ -574,6 +590,7 @@ impl Storage {
         });
         self.key_file.read_again();
         self.views.stick_is_new();
+        self.versions.stick_is_new();
         self.device_list.stick_opened();
         self.report_is_new();
     }

@@ -14,10 +14,10 @@ use evolos_cell::{
 use evolos_protocol::{
     BLOCK, BlockEvent, BlockRequest, DeviceListEvent, DeviceListRequest, FromManager, KeyFileEvent,
     Link, MANAGER, MANY_BLOCKS, ModelFileEvent, ModelFileRequest, ModelFilesEvent,
-    ModelFilesRequest, ROUND, Service, SettingsEvent, SettingsRequest, SourceEvent, SourceRequest,
-    TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
+    ModelFilesRequest, PIECE, ROUND, Service, SettingsEvent, SettingsRequest, SourceEvent,
+    SourceRequest, StoreRequest, TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
 };
-use evolos_storage::{Answer, Disks, Storage, fat::Disk, numbers::Numbers};
+use evolos_storage::{Answer, Disks, Job, Storage, fat::Disk, numbers::Numbers};
 
 evolos_cell::main!(main, heap: 32 << 20);
 
@@ -85,6 +85,7 @@ fn main() {
     let mut blocks = Blocks::default();
     let mut storage = Storage::default();
     let mut report = TextJoin::default();
+    let mut version_window = None;
     loop {
         for _ in 0..ROUND {
             let Some((message, handle)) = manager.receive().expect("the manager is gone") else {
@@ -93,6 +94,15 @@ fn main() {
             match (message, handle) {
                 (FromManager::SavedFiles(files), _) => storage.files(files),
                 (FromManager::RunningModel(model), _) => storage.running_model(model),
+                (FromManager::Store(StoreRequest::Window), Some(memory)) => {
+                    version_window = Registers::map_to_read(&memory).ok();
+                }
+                (FromManager::Store(request), _) => {
+                    match version_window.and_then(|window| job(request, window)) {
+                        Some(job) => storage.store(job),
+                        None => drop(manager.send(&ToManager::Stored(false))),
+                    }
+                }
                 (FromManager::Hardware { text, last }, _) => {
                     if let Some(text) = report.add(&text, last) {
                         storage.report(text);
@@ -183,6 +193,32 @@ fn main() {
             log!("{note}");
         }
         sleep(&manager, &served, &blocks, &storage);
+    }
+}
+
+fn job(request: StoreRequest, window: Registers) -> Option<Job> {
+    match request {
+        StoreRequest::Window => None,
+        StoreRequest::Part {
+            place,
+            start,
+            bytes,
+        } => {
+            let bytes = usize::try_from(bytes)
+                .ok()
+                .filter(|bytes| *bytes <= PIECE)?;
+            let words = (0..bytes).step_by(8);
+            let mut data: Vec<u8> = words
+                .flat_map(|place| window.read::<u64>(place).to_le_bytes())
+                .collect();
+            data.truncate(bytes);
+            Some(Job::Part {
+                place: place.into(),
+                start: usize::try_from(start).ok()?,
+                data,
+            })
+        }
+        StoreRequest::Choose { base, choice } => Some(Job::Choose { base, choice }),
     }
 }
 

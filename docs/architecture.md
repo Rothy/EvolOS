@@ -33,6 +33,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 
 | Part | Task | Rights |
 |---|---|---|
+| [`start`](../start) | The first program. Chooses [which version of EvolOS starts](adr/0049-updates.md) and does nothing else | Runs before the kernel |
 | [`boot`](../boot) | Loads everything from the stick through the firmware, then takes over the PC. Contains the code for the x86-64 processor | Kernel |
 | [`kernel`](../kernel) | Memory, threads, channels and rights. Knows no hardware and also runs in tests on your PC | Kernel |
 | [`manager`](../services/manager) | Starts the other cells, connects them, starts them again when they crash and lists the hardware | All that the kernel can give |

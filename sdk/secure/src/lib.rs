@@ -11,8 +11,10 @@
 
 extern crate alloc;
 
+mod meeting;
 mod signed;
 
+pub use meeting::{LONGEST, Meeting, Met, Step};
 pub use signed::{Mark, Publisher, is_publisher, is_signed};
 
 use alloc::boxed::Box;
@@ -165,9 +167,18 @@ impl Connection {
 }
 
 fn builder(me: &Identity, random: Random) -> Result<Builder<'_>, Error> {
-    let params: NoiseParams = PATTERN.parse()?;
+    builder_for(PATTERN, PURPOSE, me, random)
+}
+
+fn builder_for<'a>(
+    pattern: &str,
+    purpose: &'a [u8],
+    me: &'a Identity,
+    random: Random,
+) -> Result<Builder<'a>, Error> {
+    let params: NoiseParams = pattern.parse()?;
     let builder = Builder::with_resolver(params, Box::new(Resolver(random)));
-    Ok(builder.prologue(PURPOSE)?.local_private_key(&me.private)?)
+    Ok(builder.prologue(purpose)?.local_private_key(&me.private)?)
 }
 
 fn curve(private: &Key) -> Box<dyn Dh> {
@@ -221,7 +232,7 @@ mod tests {
     use super::*;
 
     /// Different every time, which is all that a test needs.
-    fn random(bytes: &mut [u8]) -> bool {
+    pub(crate) fn random(bytes: &mut [u8]) -> bool {
         let numbers = repeat_with(|| RandomState::new().hash_one(0) as u8);
         bytes
             .iter_mut()
@@ -230,7 +241,7 @@ mod tests {
         true
     }
 
-    fn no_random(_: &mut [u8]) -> bool {
+    pub(crate) fn no_random(_: &mut [u8]) -> bool {
         false
     }
 
@@ -264,7 +275,7 @@ mod tests {
         }
     }
 
-    fn send(from: &mut Connection, to: &mut Connection, text: &[u8]) {
+    pub(crate) fn send(from: &mut Connection, to: &mut Connection, text: &[u8]) {
         let (mut sent, mut read) = ([0; 1024], [0; 1024]);
         let message = from.write(text, &mut sent).unwrap();
         assert_eq!(message.len(), text.len() + EXTRA);

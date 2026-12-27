@@ -1087,3 +1087,35 @@ fn a_kept_driver_can_be_shared_from_its_device() {
     );
     assert!(actions(&mut view, SIZE).starts_with(&[Action::Build(0), remove]));
 }
+
+/// Only the active manager uses and changes devices.
+#[test]
+fn a_passive_manager_only_shows() {
+    use evolos_protocol::{Contact, ManagerInfo, UnitInfo};
+
+    let mut view = view(Rights::ALL);
+    let manager = |number: u8| ManagerInfo {
+        key: PublicKey([number; 32]),
+        name: String::new(),
+        is_active: number == 1,
+        is_me: number == 2,
+        contact: Contact::None,
+        has_all: true,
+        cannot_save: false,
+    };
+    view.event(DevicesEvent::Unit(Some(UnitInfo {
+        name: "Home".into(),
+        managers: [manager(1), manager(2)].into(),
+    })));
+    for size in [(1366, 2000), (640, 2000)] {
+        let page = actions(&mut view, size);
+        for action in &page {
+            let is_harmless = matches!(action, Action::Back | Action::Close);
+            assert!(is_harmless, "{action:?}");
+        }
+    }
+    view.act(Action::Back);
+    let list = actions(&mut view, (1366, 768));
+    assert!(list.iter().any(|action| matches!(action, Action::Open(_))));
+    assert!(!list.contains(&Action::AskFolders) && !list.contains(&Action::AskMore));
+}

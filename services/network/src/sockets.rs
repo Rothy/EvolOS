@@ -41,14 +41,35 @@ impl Sockets {
     /// Opens a port of its own for a few packets of this size.
     pub fn listen(&mut self, size: usize) -> Option<SocketHandle> {
         const PACKETS: usize = 4;
+        let port = self.next_port();
+        self.bind(port, PACKETS, size)
+    }
+
+    /// Opens this port for so many packets of this size.
+    pub fn bind(&mut self, port: u16, packets: usize, size: usize) -> Option<SocketHandle> {
         let buffer = || {
             udp::PacketBuffer::new(
-                vec![udp::PacketMetadata::EMPTY; PACKETS],
-                vec![0; PACKETS * size],
+                vec![udp::PacketMetadata::EMPTY; packets],
+                vec![0; packets * size],
             )
         };
         let mut socket = udp::Socket::new(buffer(), buffer());
-        socket.bind(self.next_port()).ok()?;
+        socket.bind(port).ok()?;
+        // Nobody behind a router can send with it, see RFC 6762, 11.
+        socket.set_hop_limit(Some(255));
+        Some(self.set.add(socket))
+    }
+
+    /// Whether every packet has left this port.
+    pub fn has_sent(&self, handle: SocketHandle) -> bool {
+        self.set.get::<udp::Socket>(handle).send_queue() == 0
+    }
+
+    /// Waits for one connection at this port. `None` if that cannot be a port.
+    pub fn wait(&mut self, port: u16, (receive, send): (usize, usize)) -> Option<SocketHandle> {
+        let buffer = |size| tcp::SocketBuffer::new(vec![0; size]);
+        let mut socket = tcp::Socket::new(buffer(receive), buffer(send));
+        socket.listen(port).ok()?;
         Some(self.set.add(socket))
     }
 

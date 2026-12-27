@@ -11,9 +11,9 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{
-    DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm, Key,
-    MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UnitInfo, UsbDevice, add_tag, keys, read_tags,
-    tags_text,
+    DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo, Harm,
+    Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UnitInfo, UsbDevice, add_tag,
+    keys, read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
@@ -45,7 +45,7 @@ pub enum Field {
     Password,
     Pin,
     Clock,
-    /// The name of the unit.
+    /// The name of the unit, or of another EvolOS in it.
     Unit,
 }
 
@@ -96,6 +96,17 @@ pub enum Action {
     /// Opens the unit, or the dialog that starts one.
     AskUnit,
     EndUnit,
+    /// Looks for units that this EvolOS can join.
+    FindUnits,
+    /// Joins one of the units that were found.
+    Join(usize),
+    /// Opens the dialog that lets another EvolOS join.
+    AskAllow,
+    /// Both screens show the same digits.
+    SameDigits,
+    /// Asks whether to remove another EvolOS from the unit.
+    AskRemoveManager(PublicKey),
+    LeaveUnit,
     AskName,
     AskNetwork,
     /// Finds out what is at this USB port. Can restart it.
@@ -150,6 +161,13 @@ pub(crate) enum Question {
     Name,
     Network,
     Unit,
+    /// Which unit to join.
+    Units,
+    /// The name for an EvolOS that may join.
+    Allow,
+    /// How far joining is, on either side.
+    Meeting,
+    RemoveManager(PublicKey),
     /// One of the device, or a new one.
     Function(Option<usize>),
     /// The device at this port.
@@ -187,6 +205,10 @@ pub struct Known<'a> {
 pub struct Devices {
     pub(crate) all: Vec<Device>,
     pub(crate) unit: Option<UnitInfo>,
+    /// Units in the network, with their numbers.
+    pub(crate) units: Vec<([u8; 16], String)>,
+    pub(crate) finds_units: bool,
+    pub(crate) joining: Option<Joining>,
     pub(crate) plugged: Vec<Plugged>,
     /// At USB as well, but without a driver.
     pub(crate) unused: Vec<UsbDevice>,
@@ -247,6 +269,9 @@ impl Default for Devices {
         Devices {
             all: Vec::new(),
             unit: None,
+            units: Vec::new(),
+            finds_units: false,
+            joining: None,
             plugged: Vec::new(),
             unused: Vec::new(),
             arriving: Vec::new(),
@@ -302,6 +327,8 @@ impl Devices {
     pub fn lost(&mut self) {
         self.all.clear();
         self.unit = None;
+        self.units.clear();
+        self.finds_units = false;
         self.plugged.clear();
         self.paired.clear();
         self.waiting.clear();
@@ -345,6 +372,9 @@ impl Devices {
                 self.show_folders(&groups);
             }
             DevicesEvent::Unit(unit) => self.show_unit(unit),
+            DevicesEvent::UnitFound { id, name } => self.units.push((id, name)),
+            DevicesEvent::UnitsSearched => self.finds_units = false,
+            DevicesEvent::Joining(joining) => self.show_joining(joining),
             DevicesEvent::Device(info) => self.show(info),
             DevicesEvent::Function {
                 device,
@@ -678,6 +708,16 @@ impl Devices {
             Action::AskPair(port) => return self.ask_pair(port),
             Action::AskUnit => return self.ask_unit(),
             Action::EndUnit => return self.end_unit(),
+            Action::FindUnits => return self.find_units(),
+            Action::Join(place) => return self.join(place),
+            Action::AskAllow => return self.ask_allow(),
+            Action::SameDigits => return self.same_digits(),
+            Action::AskRemoveManager(key) => return self.ask(Question::RemoveManager(key)),
+            Action::LeaveUnit => return self.leave_unit(),
+            Action::Agree if let Some(Question::RemoveManager(key)) = self.question => {
+                self.effects.push(DevicesRequest::RemoveManager(key));
+                return self.ask_unit();
+            }
             Action::AskName => return self.ask_name(),
             Action::AskNetwork => return self.ask_network(),
             Action::Details(place) => return self.ask_function(Some(place)),
@@ -707,6 +747,12 @@ impl Devices {
             | Action::AskMore
             | Action::AskUnit
             | Action::EndUnit
+            | Action::FindUnits
+            | Action::Join(_)
+            | Action::AskAllow
+            | Action::SameDigits
+            | Action::AskRemoveManager(_)
+            | Action::LeaveUnit
             | Action::AskName
             | Action::AskNetwork
             | Action::Look(_)

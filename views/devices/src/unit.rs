@@ -1,22 +1,27 @@
-//! The unit: a name for this EvolOS and the devices that it manages, see
+//! The unit: a name for the EvolOS that manage the same devices, see
 //! docs/adr/0051-units.md
 
 use alloc::{
     format,
     string::{String, ToString},
+    vec::Vec,
 };
 use core::mem::take;
+use evolos_device::PublicKey;
 use evolos_elements::{
     content::Tone,
     flow::{At, Flow},
     icon::Icon,
+    list::Entry,
     scene::{Button, Look, Scene as AnyScene},
 };
-use evolos_protocol::{DevicesRequest, UnitInfo, unit_name};
+use evolos_protocol::{Contact, DevicesRequest, MAX_MANAGERS, ManagerInfo, UnitInfo, unit_name};
 
-use crate::{Action, Devices, Field, setup::field, state::Question};
+use crate::{Action, Devices, Field, setup::field, state::Question, words::since};
 
 type Scene<'a> = AnyScene<'a, Action>;
+
+pub(crate) const NAME_RULE: &str = "Write a name with up to 40 letters.";
 
 impl Devices {
     /// Opens the dialog that starts a unit, or shows the one that exists.
@@ -30,9 +35,16 @@ impl Devices {
         }
     }
 
+    /// Whether this EvolOS only keeps a copy for the active manager.
+    pub(crate) fn is_passive(&self) -> bool {
+        self.unit.as_ref().is_some_and(UnitInfo::is_passive)
+    }
+
     pub(crate) fn save_unit(&mut self) -> Result<(), String> {
-        let name = unit_name(&self.draft.unit.text());
-        let name = name.ok_or("Write a name with up to 40 letters.")?;
+        if self.is_passive() {
+            return Ok(());
+        }
+        let name = unit_name(&self.draft.unit.text()).ok_or(NAME_RULE)?;
         self.effects.push(match self.unit {
             Some(_) => DevicesRequest::RenameUnit(name),
             None => DevicesRequest::StartUnit(name),
@@ -42,8 +54,15 @@ impl Devices {
     }
 
     pub(crate) fn end_unit(&mut self) {
-        if self.question == Some(Question::Unit) && self.unit.is_some() {
+        if self.question == Some(Question::Unit) && self.unit.is_some() && !self.is_passive() {
             self.effects.push(DevicesRequest::EndUnit);
+            self.close_dialog();
+        }
+    }
+
+    pub(crate) fn leave_unit(&mut self) {
+        if self.question == Some(Question::Unit) && self.is_passive() {
+            self.effects.push(DevicesRequest::LeaveUnit);
             self.close_dialog();
         }
     }
@@ -73,26 +92,31 @@ impl Devices {
             Some(unit) => format!("The unit {}", unit.name),
             None => "Start a unit".into(),
         };
-        let devices = self.all.len().to_string();
+        let is_passive = self.is_passive();
         scene.dialog(&title, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
-            let text = "A unit is a name for this EvolOS together with its devices. You can use \
-                        your devices without one, too.";
+            let text = if is_passive {
+                "This EvolOS is a passive manager. It gets every change of the active manager and \
+                 keeps a copy of the whole list. It cannot take over the devices yet."
+            } else {
+                "A unit is a name for your devices and for every EvolOS that knows them. You can \
+                 use your devices without one, too."
+            };
             flow.add(|at| scene.body(at, text));
             if !draft.problem.is_empty() {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", &draft.problem));
             }
-            let label = ("Name of the unit", "Home");
-            flow.add(|at| field(scene, at, label, &mut draft.unit, Field::Unit));
-            let facts = [
-                ("Active manager", "This EvolOS"),
-                ("Passive managers", "None"),
-                ("Devices", &devices),
-            ];
-            flow.add(|at| scene.facts(at, &facts));
-            let text = "Another EvolOS cannot join yet. If this stick is lost, the devices have to \
-                        be paired again.";
-            flow.add(|at| scene.note(at, text));
+            if !is_passive {
+                let label = ("Name of the unit", "Home");
+                flow.add(|at| field(scene, at, label, &mut draft.unit, Field::Unit));
+            }
+            if let Some(unit) = &self.unit {
+                flow.add(|at| self.draw_managers(scene, at, unit));
+            } else {
+                let text = "This EvolOS becomes the active manager, with all devices in its list. \
+                            Another EvolOS can join later and keep a copy.";
+                flow.add(|at| scene.note(at, text));
+            }
             flow.add(|at| self.draw_unit_buttons(scene, at, draft.saving.is_some()));
             flow.height()
         });
@@ -100,15 +124,113 @@ impl Devices {
         self.dialog = scroll;
     }
 
+    fn draw_managers(&self, scene: &mut Scene, at: At, unit: &UnitInfo) -> i32 {
+        let is_passive = unit.is_passive();
+        let rows: Vec<(String, String, Option<Action>)> = unit
+            .managers
+            .iter()
+            .map(|one| {
+                let can_go = !is_passive && !one.is_active;
+                let action = can_go.then_some(Action::AskRemoveManager(one.key));
+                (
+                    manager_name(one),
+                    self.manager_state(one, is_passive),
+                    action,
+                )
+            })
+            .collect();
+        let entries: Vec<Entry<Action>> = rows
+            .iter()
+            .map(|(title, detail, action)| Entry {
+                title,
+                detail,
+                trailing: if action.is_some() { "Remove" } else { "" },
+                action: *action,
+                ..Entry::default()
+            })
+            .collect();
+        let count = self.all.len().to_string();
+        let mut flow = Flow::new(at);
+        flow.add(|at| scene.heading(at, 3, "Managers"));
+        flow.near(|at| scene.list(at, &entries));
+        if !is_passive && unit.managers.len() < MAX_MANAGERS {
+            flow.add(|at| {
+                let label = "Let another EvolOS join";
+                let allow = Button::new(Some(Action::AskAllow), label, Look::Outlined);
+                scene.buttons(at, &[allow.icon(Icon::Plus)])
+            });
+        }
+        flow.add(|at| scene.facts(at, &[("Devices", &count)]));
+        flow.height()
+    }
+
+    fn manager_state(&self, one: &ManagerInfo, is_passive: bool) -> String {
+        if one.is_me {
+            let text = if one.is_active {
+                "Active manager"
+            } else {
+                "Passive manager"
+            };
+            return text.into();
+        }
+        let (contact, ago) = match one.contact {
+            Contact::Connected => (true, String::new()),
+            Contact::Lost(time) => (false, since(Some(time), self.now).to_lowercase()),
+            Contact::Refused => {
+                return "It does not know this EvolOS any more. Leave the unit, and join again."
+                    .into();
+            }
+            Contact::None => (false, since(None, self.now).to_lowercase()),
+        };
+        // Passive managers do not talk to each other.
+        if is_passive && !one.is_active {
+            return "Passive manager".into();
+        }
+        match (one.is_active, contact) {
+            (true, true) => "Active manager. Connected".into(),
+            (true, false) => format!("Active manager. Last contact: {ago}"),
+            (false, _) if one.cannot_save => {
+                "Passive manager. Its stick does not take the list".into()
+            }
+            (false, true) if one.has_all => "Passive manager. Has the whole list".into(),
+            (false, true) => "Passive manager. Gets the list now".into(),
+            (false, false) => format!("Passive manager. Last contact: {ago}"),
+        }
+    }
+
+    pub(crate) fn remove_manager_text(&self, key: PublicKey) -> (String, String) {
+        let managers = self.unit.iter().flat_map(|unit| &unit.managers);
+        let mut one = managers.filter(|one| one.key == key);
+        let name = one.next().map(manager_name).unwrap_or_default();
+        let text = "It gets no more changes. The copy that it has stays there until somebody \
+                    leaves the unit on it.";
+        (format!("Remove {name} from the unit?"), text.into())
+    }
+
     fn draw_unit_buttons(&self, scene: &mut Scene, at: At, is_saving: bool) -> i32 {
         let cancel = Button::new(Some(Action::Cancel), "Cancel", Look::Outlined);
         let save = (!is_saving).then_some(Action::Save);
         if self.unit.is_none() {
+            let join = Button::new(Some(Action::FindUnits), "Join a unit", Look::Outlined);
             let start = Button::new(save, "Start the unit", Look::Strong);
-            return scene.buttons(at, &[cancel, start]);
+            return scene.buttons(at, &[cancel, join, start]);
+        }
+        if self.is_passive() {
+            let done = Button::new(Some(Action::Cancel), "Done", Look::Strong);
+            let leave = Button::new(Some(Action::LeaveUnit), "Leave the unit", Look::Danger);
+            return scene.buttons(at, &[done, leave]);
         }
         let save = Button::new(save, "Save", Look::Strong);
         let end = Button::new(Some(Action::EndUnit), "End the unit", Look::Danger);
         scene.buttons(at, &[cancel, save, end])
+    }
+}
+
+fn manager_name(one: &ManagerInfo) -> String {
+    match (one.is_me, one.name.as_str()) {
+        (true, "") => "This EvolOS".into(),
+        (true, name) => format!("{name} (this EvolOS)"),
+        (false, "") => "The EvolOS that started the unit".into(),
+        (false, name) => name.into(),
     }
 }

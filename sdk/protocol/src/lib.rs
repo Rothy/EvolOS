@@ -25,6 +25,7 @@ mod settings;
 mod sharing;
 mod tags;
 mod time;
+mod units;
 mod usb;
 mod view;
 mod views;
@@ -42,10 +43,11 @@ pub use cloud::{
     is_cloud,
 };
 pub use devices::{
-    Board, DeviceDetails, DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest,
+    Board, Contact, DeviceDetails, DeviceInfo, DeviceKind, DeviceListEvent, DeviceListRequest,
     DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm,
-    MAX_DEVICES, MAX_FOLDERS, MAX_SAID, MAX_UNIT_NAME, Offers, PairingProblem, PairingStep,
-    PartInfo, Plugged, PluggedState, Said, UnitInfo, unit_name,
+    JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_MANAGERS, MAX_SAID, MAX_UNIT_NAME,
+    ManagerInfo, Offers, PairingProblem, PairingStep, PartInfo, Plugged, PluggedState, Said,
+    UnitInfo, unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
@@ -77,6 +79,9 @@ pub use sharing::{
 pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
+};
+pub use units::{
+    Announcement, FIRST_ACCEPTED, UNIT_PORT, UnitConnectionEvent, UnitConnectionRequest,
 };
 pub use usb::{
     MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest,
@@ -198,6 +203,9 @@ pub enum Service {
     /// The workshop sends [`SourceRequest`], the storage answers with
     /// [`SourceEvent`].
     Source,
+    /// The cell `devices` sends [`UnitConnectionRequest`], the network answers
+    /// with [`UnitConnectionEvent`].
+    UnitConnections,
     /// The program sends [`ToView`], the view answers with [`FromView`].
     View,
     /// The program sends [`WebRequest`], the cell `web` answers with

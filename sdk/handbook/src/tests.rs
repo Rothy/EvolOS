@@ -59,6 +59,7 @@ fn questions_about_this_computer_find_their_topic() {
         ("Wie kann ich ein Gerät koppeln?", "devices"),
         ("How do I start a unit?", "units"),
         ("What is an active manager?", "units"),
+        ("How can a second EvolOS join my unit?", "join-a-unit"),
         ("How do I change a pin of my device?", "device-page"),
         ("Wie kann ich mein Gerät umbenennen?", "device-page"),
         ("Is my graphics card supported?", "hardware"),

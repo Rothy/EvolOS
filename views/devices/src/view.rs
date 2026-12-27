@@ -103,12 +103,17 @@ impl Devices {
         for ((show, _), label) in SHOWS.iter().zip(&labels) {
             shows.push(Choice::new(label, Some(Action::Show(*show))));
         }
+        // A passive manager talks to no device, so there is nothing to choose.
+        let is_passive = self.is_passive();
         let shown = SHOWS.iter().position(|(show, _)| *show == self.shows);
         let kinds = KINDS.map(|(kind, name)| Choice::new(name, Some(Action::Kind(kind))));
         let kind = KINDS.iter().position(|(kind, _)| *kind == self.kind);
         head.add(|at| {
-            let mut row = Row::new(at, if is_wide { &[3, 2] } else { &[1] });
-            row.add(|at| scene.segments(at, "", &shows, shown));
+            let is_double = is_wide && !is_passive;
+            let mut row = Row::new(at, if is_double { &[3, 2] } else { &[1] });
+            if !is_passive {
+                row.add(|at| scene.segments(at, "", &shows, shown));
+            }
             row.add(|at| scene.segments(at, "", &kinds, kind));
             row.height()
         });
@@ -168,7 +173,11 @@ impl Devices {
             .map(|&one| self.words.text(one))
             .collect();
         let ask = |action, label, icon| Button::new(Some(action), label, Look::Quiet).icon(icon);
-        let mut buttons = Vec::from([ask(Action::AskFolders, folders.as_str(), Icon::Folder)]);
+        let is_passive = self.is_passive();
+        let mut buttons = Vec::new();
+        if !is_passive {
+            buttons.push(ask(Action::AskFolders, folders.as_str(), Icon::Folder));
+        }
         if !self.tags().is_empty() {
             buttons.push(ask(Action::AskTags, "Filter by tag", Icon::Search));
         }
@@ -176,7 +185,7 @@ impl Devices {
             let button = Button::new(Some(Action::Tag(label)), text, Look::Outlined);
             buttons.push(button.icon(Icon::Close));
         }
-        if !more.is_empty() {
+        if !more.is_empty() && !is_passive {
             buttons.push(ask(Action::AskMore, &more, Icon::Tag));
         }
         buttons.push(self.unit_button());
@@ -258,7 +267,7 @@ impl Devices {
 
     fn draw_row(&self, scene: &mut Scene, row: Rect, device: &Device, columns: &[(i32, i32)]) {
         let info = &device.info;
-        let (state, color) = state(device);
+        let (state, color) = self.state(device);
         let line = if columns.len() > 1 {
             row.height
         } else {
@@ -316,7 +325,7 @@ impl Devices {
             let mut flow = Flow::new(at);
             flow.add(|at| scene.heading(at, 1, &info.name));
             flow.near(|at| {
-                let (text, color) = state(device);
+                let (text, color) = self.state(device);
                 scene.fill(
                     Rect::new(at.x, at.y + (BODY.1 - DOT) / 2, DOT, DOT),
                     DOT / 2,
@@ -325,6 +334,10 @@ impl Devices {
                 let shift = DOT + BESIDE;
                 scene.body(At::new(at.x + shift, at.y, at.width - shift), text)
             });
+            if self.is_passive() {
+                self.draw_copy(scene, &mut flow, device);
+                return flow.height() + MARGIN;
+            }
             if let Some(problem) = &device.problem {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", problem));
             }
@@ -357,6 +370,33 @@ impl Devices {
         });
         self.tags = tags;
         height
+    }
+
+    /// The page on a passive manager, which changes nothing.
+    fn draw_copy(&self, scene: &mut Scene, flow: &mut Flow, device: &Device) {
+        let text = "This EvolOS keeps a copy for its unit. Use and change the device on the \
+                    active manager.";
+        flow.add(|at| scene.alert(at, Tone::Info, "", text));
+        let mut facts = Vec::from([("Type", String::from(kind_name(device.info.kind)))]);
+        let tags = tags_text(&device.info.tags);
+        if !tags.is_empty() {
+            facts.push(("Tags", tags));
+        }
+        for one in &device.functions {
+            facts.push((one.function.name.as_str(), wiring(&one.function)));
+        }
+        let facts: Vec<(&str, &str)> = facts
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        flow.add(|at| scene.facts(at, &facts));
+    }
+
+    fn state(&self, device: &Device) -> (&'static str, u32) {
+        if self.is_passive() {
+            return ("With the active manager", EDGE);
+        }
+        state(device)
     }
 
     fn draw_facts(&self, scene: &mut Scene, at: At, device: &Device) -> i32 {
@@ -547,6 +587,9 @@ impl Devices {
             Some(Question::Folders) => return self.draw_folder_choice(scene),
             Some(Question::Tags) => return self.draw_tag_choice(scene),
             Some(Question::Unit) => return self.draw_unit(scene),
+            Some(Question::Units) => return self.draw_units(scene),
+            Some(Question::Allow) => return self.draw_allow(scene),
+            Some(Question::Meeting) => return self.draw_meeting(scene),
             Some(Question::MoreTags) => return self.draw_more_tags(scene),
             Some(
                 question @ (Question::Name
@@ -559,6 +602,10 @@ impl Devices {
             _ => {}
         }
         let (title, text, yes): (String, String, _) = match (self.question, self.current()) {
+            (Some(Question::RemoveManager(key)), _) => {
+                let (title, text) = self.remove_manager_text(key);
+                (title, text, "Remove")
+            }
             (Some(Question::RemoveDriver(vendor, product)), _) => {
                 let (title, text) = self.remove_driver_text(vendor, product);
                 (title, text, "Remove driver")

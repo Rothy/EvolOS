@@ -18,8 +18,9 @@ use evolos_elements::{
 };
 use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, SCREEN};
 use evolos_protocol::{
-    DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest,
-    FunctionInfo, Harm, Offers, PartInfo, Plugged, PluggedState, Said, UnitInfo, read_tags,
+    Contact, DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest,
+    FunctionInfo, Harm, JoinProblem, Joining, ManagerInfo, Offers, PartInfo, Plugged, PluggedState,
+    Said, UnitInfo, read_tags,
 };
 
 const NOW: Duration = Duration::from_secs(4000);
@@ -315,6 +316,59 @@ fn equip(view: &mut Devices) {
     }
 }
 
+/// Three managers. This EvolOS is the active one or the first passive one.
+fn unit(is_passive: bool) -> DevicesEvent {
+    let manager = |number: u8, name: &str, contact| ManagerInfo {
+        key: PublicKey([number; 32]),
+        name: name.into(),
+        is_active: number == 1,
+        is_me: number == 1 + u8::from(is_passive),
+        contact,
+        has_all: true,
+        cannot_save: false,
+    };
+    let managers = Vec::from([
+        manager(1, "", Contact::Connected),
+        manager(2, "Kitchen PC", Contact::Connected),
+        manager(3, "Workshop", Contact::Lost(Duration::from_secs(60))),
+    ]);
+    let name = "Zuhause bei Jörg".into();
+    DevicesEvent::Unit(Some(UnitInfo { name, managers }))
+}
+
+fn save_joining(folder: &Path) {
+    let usual = (1366, 768);
+    let mut view = Devices::default();
+    view.act(Action::FindUnits);
+    save(&mut view, folder, "32-looks-for-units", usual);
+    for (id, name) in [([1; 16], "Zuhause bei Jörg"), ([2; 16], "Office")] {
+        let name = name.into();
+        view.event(DevicesEvent::UnitFound { id, name });
+    }
+    view.event(DevicesEvent::UnitsSearched);
+    save(&mut view, folder, "33-units", usual);
+    view.act(Action::Join(0));
+    view.event(DevicesEvent::Joining(Joining::Digits(42_317)));
+    save(&mut view, folder, "34-digits", usual);
+    let failed = Joining::Failed(JoinProblem::NotAllowed);
+    view.event(DevicesEvent::Joining(failed));
+    save(&mut view, folder, "35-not-allowed", usual);
+
+    let mut view = home();
+    view.tick(Duration::from_secs(4000));
+    view.event(unit(false));
+    view.act(Action::AskAllow);
+    save(&mut view, folder, "36-allow", usual);
+    let mut view = home();
+    view.event(unit(true));
+    save(&mut view, folder, "37-passive-list", usual);
+    view.act(Action::AskUnit);
+    save(&mut view, folder, "38-passive-unit", usual);
+    view.act(Action::Cancel);
+    view.act(Action::Open(PublicKey([1; 32])));
+    save(&mut view, folder, "39-passive-device", usual);
+}
+
 fn save_unit(folder: &Path) {
     let usual = (1366, 768);
     let mut view = Devices::default();
@@ -322,8 +376,7 @@ fn save_unit(folder: &Path) {
     save(&mut view, folder, "28-start-unit", usual);
     let mut view = home();
     save(&mut view, folder, "29-without-unit", usual);
-    let name = "Zuhause bei Jörg".into();
-    view.event(DevicesEvent::Unit(Some(UnitInfo { name })));
+    view.event(unit(false));
     save(&mut view, folder, "30-with-unit", usual);
     view.act(Action::AskUnit);
     save(&mut view, folder, "31-unit", usual);
@@ -335,6 +388,7 @@ fn main() {
     let usual = (1366, 768);
     save(&mut Devices::default(), &folder, "0-nothing", usual);
     save_unit(&folder);
+    save_joining(&folder);
     let mut first = Devices::default();
     plug(&mut first);
     save(&mut first, &folder, "19-only-usb", usual);

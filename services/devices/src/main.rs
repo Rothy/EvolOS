@@ -11,9 +11,10 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_devices::{Center, Effect, Pairing, Ports, Progress, Told, Wanted};
 use evolos_protocol::{
-    ConnectionEvent, DeviceConnectionRequest, DeviceListEvent, DeviceListRequest, DevicesEvent,
-    DevicesRequest, FromManager, Link, MANAGER, PairingProblem, PluggedState, ROUND, SerialEvent,
-    SerialRequest, Service, ToManager, VERSION,
+    ConnectionEvent, Contact, DeviceConnectionRequest, DeviceListEvent, DeviceListRequest,
+    DevicesEvent, DevicesRequest, FromManager, Joining, Link, MANAGER, PairingProblem,
+    PluggedState, ROUND, SerialEvent, SerialRequest, Service, ToManager, UnitConnectionEvent,
+    UnitConnectionRequest, VERSION,
 };
 
 evolos_cell::main!(main, heap: 24 << 20);
@@ -34,6 +35,8 @@ struct Cell {
     pairing: Option<Pairing>,
     driver: Option<Link<SerialRequest, SerialEvent>>,
     network: Option<Link<DeviceConnectionRequest, ConnectionEvent>>,
+    /// To the network as well, for the other managers of the unit.
+    units: Option<Link<UnitConnectionRequest, UnitConnectionEvent>>,
 }
 
 fn main() {
@@ -47,6 +50,7 @@ fn main() {
         pairing: None,
         driver: None,
         network: None,
+        units: None,
     };
     loop {
         cell.serve_manager();
@@ -54,6 +58,7 @@ fn main() {
         cell.serve_ports();
         cell.serve_chat();
         cell.serve_network();
+        cell.serve_units();
         let effects = cell.center.go_on(now());
         cell.follow(effects);
         cell.save();
@@ -93,6 +98,11 @@ impl Cell {
                     let effects = self.center.network_connected(now());
                     self.follow(effects);
                 }
+                Service::UnitConnections => {
+                    self.units = Some(Link::new(channel));
+                    let effects = self.center.units_connected(now());
+                    self.follow(effects);
+                }
                 Service::Serial => {
                     self.lose_driver();
                     let told = self.ports.disconnected();
@@ -120,7 +130,10 @@ impl Cell {
                         Err(_) => log!("the list on the stick cannot be read and stays as it is"),
                     }
                 }
-                Some(Ok(Some((DeviceListEvent::Saving(saving), _)))) => log!("saving: {saving:?}"),
+                Some(Ok(Some((DeviceListEvent::Saving(saving), _)))) => {
+                    log!("saving: {saving:?}");
+                    self.center.saved(saving);
+                }
                 Some(Err(_)) => self.storage = None,
                 _ => break,
             }
@@ -157,6 +170,7 @@ impl Cell {
         let id = wanted.id;
         let is_free = self.pairing.is_none() && self.ports.can_pair(wanted.port);
         let problem = match self.center.own_key() {
+            _ if self.center.devices.is_passive() => PairingProblem::Passive,
             Some(me) if is_free => {
                 let (pairing, open) = Pairing::new(wanted, me, now());
                 self.pairing = Some(pairing);
@@ -322,8 +336,38 @@ impl Cell {
         self.follow(effects);
     }
 
+    fn serve_units(&mut self) {
+        for _ in 0..ROUND {
+            if self.events.len() >= MOST_EVENTS {
+                break;
+            }
+            match self.units.as_mut().map(Link::receive) {
+                Some(Ok(Some((event, _)))) => {
+                    let effects = self.center.units(event, now());
+                    self.follow(effects);
+                }
+                Some(Err(_)) => self.lose_units(),
+                _ => break,
+            }
+        }
+        if self
+            .units
+            .as_mut()
+            .is_some_and(|units| units.flush().is_err())
+        {
+            self.lose_units();
+        }
+    }
+
+    fn lose_units(&mut self) {
+        self.units = None;
+        let effects = self.center.units_lost(now());
+        self.follow(effects);
+    }
+
     fn follow(&mut self, effects: Vec<Effect>) {
         let mut is_lost = false;
+        let mut are_units_lost = false;
         for effect in effects {
             match effect {
                 Effect::Chat(event) => {
@@ -334,10 +378,17 @@ impl Cell {
                     let sent = self.network.as_mut().map(|network| network.send(&request));
                     is_lost |= matches!(sent, Some(Err(_)));
                 }
+                Effect::Units(request) => {
+                    let sent = self.units.as_mut().map(|units| units.send(&request));
+                    are_units_lost |= matches!(sent, Some(Err(_)));
+                }
             }
         }
         if is_lost && self.network.is_some() {
             self.lose_network();
+        }
+        if are_units_lost && self.units.is_some() {
+            self.lose_units();
         }
     }
 
@@ -377,9 +428,11 @@ impl Cell {
     fn sleep(&self) {
         let is_telling = self.chat.as_ref().is_some_and(Link::is_behind);
         let is_saving = self.storage.as_ref().is_some_and(Link::is_behind);
-        let is_sending = self.network.as_ref().is_some_and(Link::is_behind);
+        let is_sending = self.network.as_ref().is_some_and(Link::is_behind)
+            || self.units.as_ref().is_some_and(Link::is_behind);
         let mut handles = Vec::from([self.manager.handle()]);
         handles.extend(self.network.as_ref().map(Link::handle));
+        handles.extend(self.units.as_ref().map(Link::handle));
         handles.extend(self.storage.as_ref().map(Link::handle));
         handles.extend(self.driver.as_ref().map(Link::handle));
         handles.extend(self.chat.as_ref().filter(|_| !is_telling).map(Link::handle));
@@ -432,6 +485,24 @@ fn note(event: &DevicesEvent) {
     match event {
         DevicesEvent::State { on, .. } => log!("measured {}", if *on { "on" } else { "off" }),
         DevicesEvent::Failed { problem, .. } => log!("failed: {problem:?}"),
+        DevicesEvent::Unit(Some(unit)) => {
+            let others = unit.managers.iter().filter(|one| !one.is_me);
+            let connected = others
+                .clone()
+                .filter(|one| one.contact == Contact::Connected);
+            let ready = connected.clone().filter(|one| one.has_all);
+            log!(
+                "other managers: {}, connected: {}, up to date: {}",
+                others.count(),
+                connected.count(),
+                ready.count()
+            );
+        }
+        DevicesEvent::UnitFound { .. } => log!("found a unit"),
+        DevicesEvent::UnitsSearched => log!("searched for units"),
+        // The digits are for people only.
+        DevicesEvent::Joining(Joining::Digits(_)) => log!("joining: two people compare digits"),
+        DevicesEvent::Joining(joining) => log!("joining: {joining:?}"),
         _ => {}
     }
 }

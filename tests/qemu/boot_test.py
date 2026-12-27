@@ -53,6 +53,8 @@ PANEL = 420
 BIG = 150
 # What the clock may use in the corner at the bottom right.
 CLOCK = 120
+# In the middle of the dialog that asks for them.
+DIGITS = (740, 440, 1180, 560)
 QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
 SHARE_QUESTION = (560, 362)
@@ -1398,6 +1400,77 @@ def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.shut_down()
 
 
+def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """Two computers find each other, two people compare the digits, and the second
+    one keeps a copy, also after a restart."""
+    folder = person.shot.parent / "second"
+    folder.mkdir()
+    image = folder / "stick.img"
+    write_image(person.shot.parent / "stick", image)
+    second = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
+    try:
+        other = Person(second, folder)
+        both = (person, other)
+        for one in both:
+            one.finish_setup()
+            one.guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT)
+            one.guest.expect("[network] Online", REPLY_TIMEOUT)
+            one.look()
+        person.ask("start a unit")
+        person.look()
+        person.type("home")
+        person.press("ret")
+        guest.expect("[network] others can connect: true", REPLY_TIMEOUT)
+        person.look()
+        person.press("tab")
+        person.press("ret")  # The unit
+        person.look()
+        person.press("shift-tab")
+        person.press("ret")  # Let another EvolOS join
+        person.look()
+        person.type("kitchen")
+        person.press("ret")
+        guest.expect("[devices] joining: Allowed", REPLY_TIMEOUT)
+
+        other.ask("join a unit")
+        found = second.expect("[devices] found a unit", REPLY_TIMEOUT)
+        second.expect("[devices] searched for units", REPLY_TIMEOUT, found)
+        other.look()
+        other.press("shift-tab")
+        other.press("ret")
+        for one in both:
+            one.guest.expect("two people compare digits", REPLY_TIMEOUT)
+        shown = [one.look().part(*DIGITS) for one in both]
+        assert shown[0] == shown[1], "the same digits"
+        assert TEXT in shown[0], "there are digits"
+        for one in both:
+            one.press("tab")
+            one.guest.key("ret")
+        for one in both:
+            one.guest.expect("[devices] joining: Joined", REPLY_TIMEOUT)
+        guest.expect("other managers: 1, connected: 1, up to date: 1", REPLY_TIMEOUT)
+        for _ in ["the dialog", "the list"]:
+            other.look()
+            second.key("esc")
+        other.look()
+        other.shut_down()
+        assert b"kitchen" in image.read_bytes(), "the copy is on its stick"
+    finally:
+        second.stop()
+
+    log = guest.expect("other managers: 1, connected: 0", REPLY_TIMEOUT)
+    second = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
+    try:
+        second.expect("connected: 1, up to date: 1", BOOT_TIMEOUT)
+        guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
+        assert "others can connect" not in second.output, "nobody can call a passive one"
+    finally:
+        second.stop()
+    sent = b"".join(network.passed + network.neighbor.passed)
+    assert b"home" in sent, "the name of the unit is known to all"
+    assert b"kitchen" not in sent, "everything else is encrypted"
+
+
 def connect_fan(person: Person, device: FakeDevice) -> None:
     """Changes the setup of the device on its page."""
     person.press("tab")
@@ -1498,6 +1571,12 @@ SCENES = [
         pair_over_usb,
         None,
         lambda: FakeNetwork("e1000e", device=FakeDevice(has_cable=True)),
+    ),
+    (
+        "joins the unit of another computer, and keeps a copy of its list",
+        join_a_unit,
+        None,
+        lambda: FakeNetwork(neighbor=FakeNetwork("e1000e")),
     ),
     (
         "changes the model while the chat goes on, or says why it cannot",

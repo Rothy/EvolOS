@@ -83,8 +83,7 @@ def hang(image, tmp, starts):
             for item in os.listdir(f"/proc/{pid}/fdinfo"):
                 info = shell(f"sudo cat /proc/{pid}/fdinfo/{item}")
                 if "eventfd-count" in info and "eventfd-count:                0" not in info:
-                    print("WAKEUP not collected", item, info.replace("
-", " "), flush=True)
+                    print("WAKEUP not collected", item, " ".join(info.split()), flush=True)
             for tid in sorted(os.listdir(f"/proc/{pid}/task")):
                 print("THREAD", shell(f"cat /proc/{pid}/task/{tid}/comm; sudo cat /proc/{pid}/task/{tid}/syscall | cut -c1-40; sudo head -2 /proc/{pid}/task/{tid}/stack").replace("\n", " | "), flush=True)
             for item in shell(f"ls /proc/{pid}/fdinfo").split():

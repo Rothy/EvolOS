@@ -97,10 +97,11 @@ It shows all devices, but changes nothing. Later, it can pass orders on to the a
 
 **Being found gives no access.** To join:
 
-1. The person selects the unit on the new EvolOS. Both connect with [Noise](0030-pairing.md), and each learns the key of the other one.
-2. Both screens show the same six digits. They depend on this connection, and each side has fixed its part before it sees the other one, as with [Numeric Comparison in Bluetooth](https://www.bluetooth.com/blog/bluetooth-pairing-part-4/). So somebody in between has one try in a million.
-3. The person compares them and agrees on **both** sides. A model can neither start nor confirm this.
-4. The active one adds the new one to the list, tells the devices, and sends the state.
+1. On the active manager, a person allows one EvolOS to join. This counts for one try. Otherwise, somebody in between could break off and try again until the digits happen to be the same.
+2. The person selects the unit on the new EvolOS. Both connect with [Noise](0030-pairing.md), and each learns the key of the other one.
+3. Both screens show the same six digits. They depend on this connection, and each side has fixed its part before it sees the other one, as with [Numeric Comparison in Bluetooth](https://www.bluetooth.com/blog/bluetooth-pairing-part-4/). So somebody in between has one try in a million.
+4. The person compares them and agrees on **both** sides. A model can neither start nor confirm this.
+5. The active one adds the new one to the list, tells the devices, and sends the state.
 
 This is also how two computers with EvolOS get to know each other in general, see [issue 9](https://github.com/Rothy/EvolOS/issues/9).
 

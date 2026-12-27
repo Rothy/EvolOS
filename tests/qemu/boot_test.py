@@ -696,23 +696,58 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert fake_driver.BROKEN.strip() in correction
     assert "The reader refuses the question." in correction
     choose(1, "Trying")
+    kept = log
     choose(1, "Works")
+    guest.expect("[storage] saved a view", REPLY_TIMEOUT, kept)
     assert "[workshop] Stuck" not in guest.output
-    guest.key("esc")
-    person.look()
-    assert "end trial" not in guest.output[log:], "it goes on without its page"
-    person.press("ret")  # Go on
-    person.look()
     choose(2, "Stuck")  # It stopped working
     assert len(server.conversations) == 4, "no correction is left"
     choose(4, "Program")  # Allow one more.
     assert "The slot is empty." in server.conversations[-1][-1][1]
     guest.key("esc")
     person.look()
+    # The version that worked takes the device again.
+    guest.expect("[driver 1] The slot is empty.", REPLY_TIMEOUT, kept)
     guest.key("esc")
     person.look()
     assert len(server.conversations) == 5
     person.shut_down()
+
+
+def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """It starts with its device, and stays while the person begins a new one."""
+    log = guest.expect("[driver 1] The slot is empty.", BOOT_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    before = person.look()
+    person.ask("show devices")
+    person.wait("the devices", lambda now: now != before)
+    person.look()
+    person.press("tab")
+    person.press("ret")  # Build again
+    guest.expect("[workshop] Source", REPLY_TIMEOUT, log)
+    person.look()
+    guest.key("esc")
+    person.look()
+    assert "saved a view" not in guest.output, "nothing new works yet"
+
+    person.press("tab")
+    person.press("ret")  # Remove
+    person.look()
+    person.press("right")
+    person.press("ret")
+    guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
+    person.look()
+    guest.key("esc")
+    person.look()
+    person.shut_down()
+
+
+def without_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    guest.expect("[storage] found 0 views", BOOT_TIMEOUT)
+    guest.expect("model ready", BOOT_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    person.shut_down()
+    assert "[driver 1]" not in guest.output
 
 
 def in_pieces(text: str) -> list[str]:
@@ -1245,8 +1280,8 @@ SCENES = [
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=("-device", "usb-tablet")),
     ),
     (
-        "builds a driver with a stronger model that makes a mistake, one approved step at a time",
-        build_driver,
+        "builds a driver with a stronger model in approved steps, keeps it and removes it",
+        (build_driver, use_own_driver, without_own_driver),
         {"answer": LIST},
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=fake_driver.DEVICE),
     ),
@@ -1379,21 +1414,22 @@ def run() -> None:
                 shutil.copyfile(KEYS, keys)
             document = folder / "stick" / "EVOLOS" / "SOURCE.TXT"
             document.unlink(missing_ok=True)
-            if scene is build_driver:
+            if isinstance(scene, tuple) and build_driver in scene:
                 document.write_text(fake_driver.DOCUMENT, encoding="utf-8", newline="\n")
             image = folder / "stick.img"
             write_image(folder / "stick", image)
-            if isinstance(scene, tuple):
+            if callable(devices):
+                for part in scene if isinstance(scene, tuple) else (scene,):
+                    around = devices()
+                    try:
+                        guest = Guest(image, folder, devices=around.devices(), keeps=True)
+                        play(name, part, guest, folder, around)
+                    finally:
+                        around.stop()
+            elif isinstance(scene, tuple):
                 for part in scene:
                     guest = Guest(image, folder, memory, devices=devices, keeps=True)
                     play(name, part, guest, folder, image)
-            elif callable(devices):
-                around = devices()
-                try:
-                    guest = Guest(image, folder, devices=around.devices(), keeps=True)
-                    play(name, scene, guest, folder, around)
-                finally:
-                    around.stop()
             else:
                 play(name, scene, Guest(image, folder, devices=devices), folder)
             print(f"OK: {name}.", flush=True)

@@ -77,7 +77,7 @@ On an ESP32-C3 with the settings of our firmware, on 2026-12-26:
 - Random numbers on the device can only be trusted while its radio is on, says the [manufacturer's library](https://docs.espressif.com/projects/rust/esp-hal/latest/). So it makes its key only then.
 - `snow` was [audited once](https://github.com/trailofbits/publications/blob/bf5f47b1b4a53560e36b81655142329751230883/reviews/2024-03-agilebits-snow-securityreview.pdf), in 2024. An independent look at our use of it is still needed.
 
-- **Somebody in the same network can keep the owners out for as long as they try,** by taking both places again and again. They cannot switch or read anything, and the cable and the device itself go on working.
+- **Somebody in the same network can keep the owners out for as long as they try,** by taking all places again and again. They cannot switch or read anything, and the cable and the device itself go on working.
 
 ## IPv6
 

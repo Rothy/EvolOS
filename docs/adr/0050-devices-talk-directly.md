@@ -18,7 +18,7 @@ A button on one device should switch a lamp on another one, also while EvolOS is
 
 **The desired state goes to the device, the reported one comes back.** Both keep the last twelve changes with the time, who wanted it, and what the pin did. EvolOS gets them later if it was off.
 
-**Only the newest wish is sent.** If the other device does not answer, the old wishes are forgotten and not sent late. The pauses between two tries grow from one to five seconds.
+**Only the newest wish is sent.** If the other device does not answer, the old wishes are forgotten and not sent late. The pauses between two tries grow from a quarter of a second to five seconds.
 
 **The last wish counts, from a device or a person.** A light switch on the wall has to work also after somebody used EvolOS.
 
@@ -38,15 +38,15 @@ A button on one device should switch a lamp on another one, also while EvolOS is
 
 - A connection for each wish takes about a third of a second for its keys on an ESP32-C3. That is fine for a light, and too slow for a dimmer.
 - **Measured on 2026-12-27** with two ESP32-C3 Super Mini in a home network with a weak signal (-75 to -81 dBm), one wish every three seconds for a minute: 19 changes arrived, most after 0.7 seconds, four after 1.8. Once, the other device was not reached for about ten seconds, and the changes in between were skipped. Then it went on by itself.
-- Calls go out one after the other. If a device does not answer, others wait for up to six seconds.
+- Calls go out one after the other. If a device cannot be reached, others wait for up to three seconds.
 - A device has room for four permits and three targets. They share one place in its memory.
-- The device that acts has two places for connections, for EvolOS and all devices together.
+- A device has four places for connections, for every EvolOS and all devices together. Each running EvolOS keeps one all the time. With two places, as before 0.6.3, two of them kept every other device out. Now, if all four are taken for a while, a quiet connection ends. One that asks more often than every 1.5 seconds stays, so four of those would still keep others out.
 - The events are gone after a restart, and blinking leaves none.
 - The firmware 0.6.0 is needed on both devices.
 
 ## Open
 
-- Keeping the connection open between two wishes. It would save the time for the keys, but it takes one of the two places on the other device.
+- Keeping the connection open between two wishes. It would save the time for the keys, but it takes one of the four places on the other device.
 - When a wish ends. [ADR 0048](0048-home-automation.md) says that a wish from elsewhere has a sender and an end. The sender is there, but a wish stops the rule of the output until a person lets the rule go on.
 - Introducing devices in EvolOS itself. So far only the [tool for the cable](../../embedded/README.md#devices-that-use-each-other) does it.
 - Finding a device again if its IPv4 address changed and the router blocks IPv6

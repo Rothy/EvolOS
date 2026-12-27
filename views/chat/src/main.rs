@@ -1,11 +1,14 @@
 //! The desktop. It has no access to hardware, only channels to the display,
 //! the picker of models, the network, the fetcher, the storage, the clock, the
 //! library of models, the sharing cell, the keys cell, the devices cell, the
-//! workshop, the installer and the manager.
+//! workshop, the installer, the manager, the loaders of web pages and the cells
+//! of the open views.
 #![no_std]
 #![no_main]
 
 extern crate alloc;
+
+mod cells;
 
 use alloc::vec::Vec;
 use core::time::Duration;
@@ -24,6 +27,8 @@ use evolos_protocol::{
     ViewsEvent, ViewsRequest, WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
+
+use cells::Cells;
 
 evolos_cell::main!(main, heap: 48 << 20);
 
@@ -68,6 +73,7 @@ struct Chat {
     devices: Option<Devices>,
     workshop: Option<Workshop>,
     installer: Option<Installer>,
+    cells: Cells,
 }
 
 fn main() {
@@ -89,6 +95,7 @@ fn main() {
         devices: None,
         workshop: None,
         installer: None,
+        cells: Cells::default(),
     };
     loop {
         // Events count from now on, not from before the sleep.
@@ -108,9 +115,12 @@ fn main() {
         chat.serve_devices();
         chat.serve_workshop();
         chat.serve_installer();
+        chat.cells.serve(&mut chat.app);
         chat.apply_effects();
         chat.app.tick(now());
         chat.draw();
+        // The views hear that their pictures are on the screen.
+        chat.apply_effects();
         chat.sleep();
     }
 }
@@ -132,6 +142,7 @@ impl Chat {
         handles.extend(self.devices.as_ref().map(Link::handle));
         handles.extend(self.workshop.as_ref().map(Link::handle));
         handles.extend(self.installer.as_ref().map(Link::handle));
+        handles.extend(self.cells.handles(&self.app));
         let behind = self.manager.is_behind()
             || self.model.as_ref().is_some_and(Link::is_behind)
             || self.models.as_ref().is_some_and(Link::is_behind)
@@ -145,7 +156,8 @@ impl Chat {
             || self.views.as_ref().is_some_and(Link::is_behind)
             || self.devices.as_ref().is_some_and(Link::is_behind)
             || self.workshop.as_ref().is_some_and(Link::is_behind)
-            || self.installer.as_ref().is_some_and(Link::is_behind);
+            || self.installer.as_ref().is_some_and(Link::is_behind)
+            || self.cells.is_behind();
         let limit = if behind {
             Some(Duration::from_millis(10))
         } else {
@@ -190,7 +202,7 @@ impl Chat {
                     }
                     Service::Network => {
                         self.network = Some(Link::new(channel));
-                        self.app.setup.network_connected();
+                        self.app.network_connected();
                     }
                     Service::Files => {
                         self.files = Some(Link::new(channel));
@@ -229,6 +241,7 @@ impl Chat {
                         self.installer = Some(Link::new(channel));
                         self.app.setup.install_connected();
                     }
+                    Service::Web => self.cells.web_connected(&mut self.app, channel),
                     _ => {}
                 },
                 (message, _) => self.app.manager(message),
@@ -564,6 +577,13 @@ impl Chat {
                         .expect("the manager is gone"),
                     Err(error) => log!("no memory for a driver: {error:?}"),
                 },
+                Effect::Cells(order) => {
+                    let window = self.window.as_ref();
+                    let points = window.map_or(0, |window| window.picture.pixels.len());
+                    self.cells
+                        .apply(&mut self.app, &mut self.manager, order, points);
+                }
+                Effect::Web(index, request) => self.cells.load(&mut self.app, index, &request),
                 Effect::Crash => panic!("the user asked for a crash"),
             }
         }

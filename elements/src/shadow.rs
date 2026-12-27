@@ -1,11 +1,12 @@
 //! Soft shadows, calculated from the distance to a box.
 
 use alloc::vec::Vec;
+use core::ops::DerefMut;
 use libm::{ceilf, fabsf, floorf, sqrtf};
 
 use crate::paint::{Picture, Rect};
 
-impl Picture {
+impl<P: DerefMut<Target = [u32]>> Picture<P> {
     pub(crate) fn draw_shadow(
         &mut self,
         clip: Rect,

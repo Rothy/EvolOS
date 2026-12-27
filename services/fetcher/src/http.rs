@@ -5,7 +5,7 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
-use evolos_protocol::is_cloud;
+use evolos_protocol::{MAX_KIND, MAX_TEXT, is_cloud};
 
 const MOST_HEAD: usize = 16 << 10;
 /// Bytes in the line before a chunk, with everything that nobody needs.
@@ -39,6 +39,28 @@ impl Place {
             server,
             path: path.to_string(),
         })
+    }
+
+    /// The whole address behind one that a server gives, which can leave out
+    /// what stays the same.
+    fn towards(&self, address: &str) -> Option<String> {
+        let Place { server, path } = self;
+        let path = path.split('?').next()?;
+        let address = if address.contains("://") {
+            address.into()
+        } else if address.starts_with("//") {
+            format!("https:{address}")
+        } else if address.starts_with('/') {
+            format!("https://{server}{address}")
+        } else if address.starts_with('?') {
+            format!("https://{server}{path}{address}")
+        } else {
+            let (folder, _) = path.rsplit_once('/')?;
+            format!("https://{server}{folder}/{address}")
+        };
+        let is_good =
+            address.len() <= MAX_TEXT && address.bytes().all(|letter| letter.is_ascii_graphic());
+        is_good.then_some(address)
     }
 
     /// Asks for the file without its first `start` bytes.
@@ -129,6 +151,23 @@ impl<'a> Start<'a> {
         }
         size.parse().map(Some).map_err(|_| Malformed)
     }
+
+    /// How the body comes, with at most so many bytes. `None` if the server did
+    /// not say how much follows.
+    fn body(&self, most: usize) -> Result<Option<Body>, Malformed> {
+        if self.is_packed()? {
+            return Err(Malformed);
+        }
+        match (self.size()?, self.field("transfer-encoding")?) {
+            (Some(size), None) if size <= most => Ok(Some(Body::Sized { left: size })),
+            (None, Some(coding)) if coding.eq_ignore_ascii_case("chunked") => {
+                Ok(Some(Body::Chunked(Chunks::new(most))))
+            }
+            (None, None) if self.status == 204 => Ok(Some(Body::Sized { left: 0 })),
+            (None, None) => Ok(None),
+            _ => Err(Malformed),
+        }
+    }
 }
 
 /// Reads the start of an answer. Says also where the file begins. `None` if
@@ -168,32 +207,70 @@ pub fn answer(answer: &[u8], most: usize) -> Result<Option<(u16, Body, usize)>, 
     let Some(start) = Start::read(answer)? else {
         return Ok(None);
     };
-    if start.is_packed()? {
-        return Err(Malformed);
-    }
-    let body = match (start.size()?, start.field("transfer-encoding")?) {
-        (Some(size), None) if size <= most => Body::Sized { left: size },
-        (None, Some(coding)) if coding.eq_ignore_ascii_case("chunked") => {
-            Body::Chunked(Chunks::new(most))
-        }
-        (None, None) if start.status == 204 => Body::Sized { left: 0 },
-        _ => return Err(Malformed),
-    };
+    let body = start.body(most)?.ok_or(Malformed)?;
     Ok(Some((start.status, body, start.end)))
+}
+
+/// What a server says about a file of a web page.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Found {
+    File {
+        /// Such as `text/html`, in small letters, or nothing.
+        kind: String,
+        body: Body,
+    },
+    /// The whole address, whatever it leads to.
+    Moved(String),
+    Refused(u16),
+}
+
+/// Reads the start of an answer to a request for `place`. Says also where the
+/// file begins. `None` if more has to come first.
+pub fn found(
+    answer: &[u8],
+    place: &Place,
+    most: usize,
+) -> Result<Option<(Found, usize)>, Malformed> {
+    let Some(start) = Start::read(answer)? else {
+        return Ok(None);
+    };
+    let found = match start.status {
+        200 => {
+            let kind = start.field("content-type")?.unwrap_or("");
+            let kind = kind.split(';').next().unwrap_or("").trim();
+            let is_good = kind.len() <= MAX_KIND && kind.bytes().all(|it| it.is_ascii_graphic());
+            let kind = if is_good { kind } else { "" }.to_ascii_lowercase();
+            let body = start.body(most)?.unwrap_or(Body::Open { room: most });
+            Found::File { kind, body }
+        }
+        301 | 302 | 303 | 307 | 308 => {
+            let address = start.field("location")?;
+            let address = address.and_then(|address| place.towards(address));
+            Found::Moved(address.ok_or(Malformed)?)
+        }
+        other => Found::Refused(other),
+    };
+    Ok(Some((found, start.end)))
 }
 
 /// What follows the start of an answer.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Body {
-    Sized { left: usize },
+    Sized {
+        left: usize,
+    },
     Chunked(Chunks),
+    /// It ends when the server says so, or when there is no more room.
+    Open {
+        room: usize,
+    },
 }
 
 impl Body {
     /// Takes the next bytes and returns what they contain.
     pub fn read(&mut self, data: &[u8]) -> Result<Vec<u8>, Malformed> {
         match self {
-            Body::Sized { left } => {
+            Body::Sized { left } | Body::Open { room: left } => {
                 *left = left.checked_sub(data.len()).ok_or(Malformed)?;
                 Ok(data.to_vec())
             }
@@ -205,7 +282,12 @@ impl Body {
         match self {
             Body::Sized { left } => *left == 0,
             Body::Chunked(chunks) => chunks.next == Next::End,
+            Body::Open { .. } => false,
         }
+    }
+
+    pub fn ends_with_connection(&self) -> bool {
+        matches!(self, Body::Open { .. })
     }
 }
 
@@ -419,6 +501,56 @@ mod tests {
         assert_eq!(head(&[b'a'; MOST_HEAD + 1]), Err(Malformed));
         assert_eq!(answer(&[b'a'; MOST_HEAD + 1], 9), Err(Malformed));
         assert_eq!(head(b"HTTP/1.1 200 \xFF\r\n\r\n"), Err(Malformed));
+    }
+
+    #[test]
+    fn a_file_of_a_page_says_what_it_is_or_where() {
+        let place = Place::parse("https://a.b/c/d?e=/f").unwrap();
+        let read = |fields: &str| {
+            let answer = format!("HTTP/1.1 {fields}\r\n\r\n");
+            let found = found(answer.as_bytes(), &place, 9)?.ok_or(Malformed)?;
+            assert_eq!(found.1, answer.len());
+            Ok(found.0)
+        };
+        for (fields, kind, body) in [
+            (
+                "200 OK\r\nContent-Type: Text/HTML; charset=utf-8\r\nContent-Length: 9",
+                "text/html",
+                Body::Sized { left: 9 },
+            ),
+            ("200 OK", "", Body::Open { room: 9 }),
+            ("200 OK\r\nContent-Type: a b", "", Body::Open { room: 9 }),
+            (
+                "200 OK\r\nTransfer-Encoding: chunked",
+                "",
+                Body::Chunked(Chunks::new(9)),
+            ),
+        ] {
+            let kind = kind.into();
+            assert_eq!(read(fields), Ok(Found::File { kind, body }), "{fields}");
+        }
+        for (location, address) in [
+            ("https://x.y", "https://x.y"),
+            ("http://a.b/", "http://a.b/"),
+            ("//x.y/z", "https://x.y/z"),
+            ("/z", "https://a.b/z"),
+            ("z?i", "https://a.b/c/z?i"),
+            ("?z", "https://a.b/c/d?z"),
+        ] {
+            let moved = Found::Moved(address.into());
+            let fields = format!("301 Moved\r\nLocation: {location}");
+            assert_eq!(read(&fields), Ok(moved), "{location}");
+        }
+        assert_eq!(read("404 Not Found"), Ok(Found::Refused(404)));
+        for fields in [
+            "200 OK\r\nContent-Length: 10",
+            "200 OK\r\nContent-Encoding: br",
+            "302 Found",
+            "302 Found\r\nLocation: a b",
+            &format!("302 Found\r\nLocation: /{}", "x".repeat(MAX_TEXT)),
+        ] {
+            assert_eq!(read(fields), Err(Malformed), "{fields}");
+        }
     }
 
     /// Reads pieces of one size.

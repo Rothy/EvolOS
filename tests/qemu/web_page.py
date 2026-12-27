@@ -1,0 +1,145 @@
+"""A person opens a web page, keeps it and finds it again after a restart."""
+
+from __future__ import annotations
+
+import shutil
+import tomllib
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from build import CELL_TARGET, ROOT, compile_package
+from fake_network import FakeNetwork
+from fake_site import BRICK, GRASS, SAND, SKY
+from qemu import Guest
+
+if TYPE_CHECKING:
+    from boot_test import Person, Picture
+
+BOOT_TIMEOUT = 300
+REPLY_TIMEOUT = 60
+QUESTION = (440, 190)
+EVOLOS = (78, 28)
+SOIL = (100, 380)
+NEIGHBORS = (100, 480)
+PREVIOUS = (1550, 28)
+MISSING = (1530, 28)
+VIEW_1 = (1710, 946)
+END = (1552, 1042)
+AGAIN = (776, 580)
+FIRST_VIEW = (187, 166)
+
+
+def trust_test_sites(stick: Path) -> None:
+    """The real program trusts nobody here, so this stick gets one for tests."""
+    folder = ROOT / "target" / "test-root"
+    built = compile_package("evolos-fetcher", CELL_TARGET, folder, "--features", "test-root")
+    shutil.copyfile(built / "fetcher", stick / "EVOLOS" / "FETCHER.ELF")
+
+
+def blitz() -> str:
+    setting = ROOT / "views" / "page" / "blitz.toml"
+    return tomllib.loads(setting.read_text(encoding="utf-8"))["commit"]
+
+
+def shows(color: bytes):
+    return lambda now: color in now.pixels
+
+
+def end_view(guest: Guest, person: Person) -> None:
+    """Ends the cell of the open view and opens the view again."""
+    log = len(guest.output)
+    before = person.look()
+    person.click(*EVOLOS)
+    person.wait("the cells", lambda now: now.shows_menu())
+    person.click(*VIEW_1)
+    guest.wheel_down(20)
+    person.look()
+    person.click(*END)
+    guest.expect("end view 1", REPLY_TIMEOUT, log)
+    assert "end chat" not in guest.output
+    person.click(*EVOLOS)
+    person.wait("the notice", lambda now: not now.shows_menu() and now.pixels != before.pixels)
+    person.look()
+    person.click(*AGAIN)
+
+
+def open_page(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    site = network.github
+    guest.expect("[storage] found 0 views", BOOT_TIMEOUT)
+    log = guest.expect("[network] Online", BOOT_TIMEOUT)
+    guest.expect("[clock] time from the network", BOOT_TIMEOUT)
+    person.finish_setup()
+
+    person.ask("example.com")
+    person.wait("the question", lambda now: now.shows_question(QUESTION))
+    person.look()
+    person.press("ret")  # Enter alone says no.
+    person.wait("the chat", lambda now: not now.shows_question(QUESTION))
+    assert not site.names, "nobody agreed yet"
+
+    person.press("ret")  # The address is still in the field.
+    person.wait("the question", lambda now: now.shows_question(QUESTION))
+    person.press("right")
+    person.press("ret")
+    person.wait("the page", lambda now: now.shows_view() and shows(BRICK)(now))
+    # The running cell was built from the commit that the setting names.
+    guest.expect(f"Blitz {blitz()}", REPLY_TIMEOUT, log)
+    first = person.look()
+    assert SKY in first.pixels and GRASS in first.pixels and SAND not in first.pixels
+    assert set(site.visits) == {
+        "example.com/",
+        "www.example.com/style.css",
+        "example.com/picture.png",
+    }
+    guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
+
+    person.click(*SOIL)
+    # The old address leads to a new one on the same site.
+    person.wait("the next page", lambda now: SAND in now.pixels and SKY not in now.pixels)
+    assert site.visits[-2:] == ["example.com/old", "example.com/soil"]
+    person.look()
+    person.click(*PREVIOUS)
+    person.wait("the first page", shows(BRICK))
+    person.look()
+
+    site.visits.clear()
+    person.click(*NEIGHBORS)
+    person.wait("the question about another site", lambda now: now.shows_question(QUESTION))
+    person.look()
+    person.press("ret")
+    person.wait("the first page", lambda now: not now.shows_question(QUESTION))
+    person.click(*MISSING)
+    person.wait("the question about files", lambda now: now.shows_question(QUESTION))
+    person.look()
+    assert not site.visits, "nobody agreed yet"
+    person.press("right")
+    person.press("ret")
+    person.wait("the missing picture", lambda now: SAND in now.pixels and BRICK in now.pixels)
+    assert "example.org/shared.png" in site.visits
+    person.look()
+
+    end_view(guest, person)
+    person.wait("the page again", shows(BRICK))
+    person.look()
+
+
+def find_page(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """The person agreed in the last session, so nothing asks again."""
+    log = guest.expect("[storage] found 1 views", BOOT_TIMEOUT)
+    guest.expect("[clock] time from the network", BOOT_TIMEOUT, log)
+    person.wait("the chat", lambda now: not now.shows_question(QUESTION))
+    person.look()
+    assert not network.github.names, "nothing loads by itself"
+
+    person.click(*EVOLOS)
+    person.wait("the menu", lambda now: now.shows_menu())
+    person.look()
+    person.click(*FIRST_VIEW)
+    person.wait("the page from the menu", shows(BRICK))
+    person.look()
+    person.press("esc")
+    person.wait("the chat", lambda now: BRICK not in now.pixels)
+    person.ask("example")
+    person.wait("the page by its name", shows(BRICK))
+    person.look()
+    assert set(network.github.names) == {"example.com", "www.example.com", "example.org"}

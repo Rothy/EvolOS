@@ -1,0 +1,215 @@
+//! What the program with the window and a view in its own cell say to each
+//! other. The view can be a web page or one that EvolOS made. Nothing in here
+//! depends on what draws it.
+
+use alloc::{string::String, vec::Vec};
+use serde::{Deserialize, Serialize};
+
+use crate::{Area, Key};
+
+/// Most points of a picture on each side.
+pub const MAX_VIEW: u32 = 16_384;
+/// How many views are open at the same time.
+pub const MOST_VIEWS: usize = 4;
+/// Most bytes of the text of a link.
+pub const MAX_LINK_TEXT: usize = 160;
+
+/// What runs in the cell of a view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ViewKind {
+    Page,
+    Made,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToView {
+    /// Shows this. The view asks for its content with [`FromView::Load`], like
+    /// for every other file. A view that EvolOS made has an empty address.
+    Open {
+        address: String,
+        /// Whether programs in the page may run.
+        scripts: bool,
+    },
+    /// Comes with memory for the picture, unless that of the last one is large
+    /// enough: 0x00RRGGBB for each point, line after line without gaps.
+    Size {
+        width: u32,
+        height: u32,
+    },
+    /// The picture is on the screen. The view may write into its memory again.
+    Shown,
+    /// Whether anybody sees it. A view that nobody sees does not draw.
+    Visible(bool),
+    Key {
+        key: Key,
+        /// What the key writes on the keyboard of the person.
+        letter: Option<char>,
+    },
+    /// Points from the upper left corner, outside if the pointer has left.
+    Pointer {
+        x: i32,
+        y: i32,
+        pressed: bool,
+    },
+    /// Positive numbers scroll up.
+    Wheel(i32),
+    /// The keys go somewhere else.
+    Leave,
+    /// When this PC started, in milliseconds since 1970 on the clock on the wall.
+    Started(u64),
+    /// The view has to answer with [`FromView::Alive`].
+    Check(u32),
+    /// The file is there, at this address in the end. Its data follows.
+    Found {
+        id: u32,
+        address: String,
+    },
+    /// At most [`crate::MAX_TEXT`] bytes.
+    Data {
+        id: u32,
+        data: Vec<u8>,
+    },
+    Done {
+        id: u32,
+    },
+    /// There is no such file, or the view may not have it.
+    Failed {
+        id: u32,
+    },
+    /// Asks for the text and the links, for the AI.
+    Read,
+    /// The person comes to the view, so the keys go there.
+    Begin,
+    /// Uses an element by the name it has in the text, as the person would. The
+    /// answer is [`FromView::Used`].
+    Use {
+        name: String,
+        /// The value is what came with [`ToView::Value`] since the last time.
+        has_value: bool,
+    },
+    /// Shows only these own elements, one below the other and each at most this
+    /// high, on this color. Without names, the whole view comes back.
+    Parts {
+        names: Vec<String>,
+        height: u32,
+        ground: u32,
+    },
+    /// Part of the value for the next [`ToView::Use`].
+    Value(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FromView {
+    /// What draws it, with its version. Comes first.
+    Engine(String),
+    Alive(u32),
+    Title(String),
+    /// A symbol for the menu.
+    Icon(String),
+    /// What went wrong inside of it. Empty if nothing is wrong any more.
+    Problem(String),
+    /// This part of the picture is new. It belongs to the last size with these
+    /// numbers, and does not change until [`ToView::Shown`].
+    Drawn {
+        width: u32,
+        height: u32,
+        area: Area,
+    },
+    /// Needs a file. The answers carry the same number.
+    Load {
+        id: u32,
+        address: String,
+    },
+    /// The person chose a link that leads to another page.
+    Open {
+        address: String,
+    },
+    /// The view had no use for this key.
+    Unused(Key),
+    /// Part of the text, after [`ToView::Read`].
+    Text(String),
+    Link {
+        text: String,
+        address: String,
+    },
+    /// Text and links are complete.
+    WasRead,
+    /// What came out of [`ToView::Use`], or why it did not work.
+    Used {
+        is_done: bool,
+        text: String,
+    },
+    /// Where one of the [`ToView::Parts`] is in the picture that comes next.
+    Part {
+        name: String,
+        y: u32,
+        height: u32,
+    },
+    /// Part of the description, with the values as they are now.
+    Values {
+        text: String,
+        is_last: bool,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{MAX_TEXT, link::encode};
+    use evolos_cell::api::MAX_MESSAGE;
+
+    #[test]
+    fn the_longest_messages_fit() {
+        let (id, text) = (u32::MAX, "x".repeat(MAX_TEXT));
+        let to = [
+            ToView::Open {
+                address: text.clone(),
+                scripts: true,
+            },
+            ToView::Found {
+                id,
+                address: text.clone(),
+            },
+            ToView::Data {
+                id,
+                data: vec![0xFF; MAX_TEXT],
+            },
+            ToView::Use {
+                name: "x".repeat(MAX_TEXT),
+                has_value: true,
+            },
+            ToView::Value("x".repeat(MAX_TEXT)),
+            ToView::Parts {
+                names: vec!["x".repeat(MAX_TEXT / 8); 8],
+                height: u32::MAX,
+                ground: u32::MAX,
+            },
+        ];
+        assert!(to.iter().all(|event| encode(event).len() <= MAX_MESSAGE));
+        let from = [
+            FromView::Load {
+                id,
+                address: text.clone(),
+            },
+            FromView::Text(text.clone()),
+            FromView::Used {
+                is_done: true,
+                text: text.clone(),
+            },
+            FromView::Part {
+                name: text.clone(),
+                y: u32::MAX,
+                height: u32::MAX,
+            },
+            FromView::Values {
+                text: text.clone(),
+                is_last: true,
+            },
+            FromView::Link {
+                text: "x".repeat(MAX_LINK_TEXT),
+                address: text,
+            },
+        ];
+        assert!(from.iter().all(|event| encode(event).len() <= MAX_MESSAGE));
+    }
+}

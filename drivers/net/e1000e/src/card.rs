@@ -119,7 +119,8 @@ impl<R: Memory, P: Fn(Duration), M: DeviceMemory> Card<R, P, M> {
         card.change(RFCTL, 0, rfctl::EXTENDED);
         card.change(RXCSUM, 7 << 8, 0);
         let receiving = Receiving::new(receive, &card.registers);
-        card.write(RCTL, rctl::ENABLE | rctl::BROADCAST | rctl::STRIP_CHECKSUM);
+        let accepted = rctl::MULTICAST | rctl::BROADCAST;
+        card.write(RCTL, rctl::ENABLE | accepted | rctl::STRIP_CHECKSUM);
         receiving.open(&card.registers);
         Ok((address, receiving, sending))
     }
@@ -245,7 +246,7 @@ mod tests {
                 let (fake, [receive, send], card) = start(family, behavior);
                 let mut card = card.unwrap();
                 assert_eq!(card.address(), ADDRESS);
-                assert_eq!(fake.get(RCTL), 0x0400_8002);
+                assert_eq!(fake.get(RCTL), 0x0400_8012);
                 assert_eq!(fake.get(TCTL), 0x1103_F0FA);
                 assert_eq!(fake.get(CTRL) & 0x1844, ctrl::LINK_UP);
                 assert_eq!(fake.get(EXTCNF_CTRL), 0);

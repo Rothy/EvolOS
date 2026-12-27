@@ -23,14 +23,17 @@ from fake_disks import SECRET, FakeDisks  # noqa: E402
 import fake_driver  # noqa: E402
 from fake_models import ADDRESS as SERVER  # noqa: E402
 from fake_device import ADDRESS as DEVICE  # noqa: E402
+from fake_device import ADDRESS_6 as DEVICE_6  # noqa: E402
 from fake_device import LIGHT, FakeDevice  # noqa: E402
 from fake_device import PORT as DEVICE_PORT  # noqa: E402
 from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
+from fake_site import FakeSite  # noqa: E402
 from fat32 import read_saved, write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
+from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
 
 BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
@@ -115,8 +118,9 @@ ENDLESS = ["Again", " and again,", " and on,"]
 
 # In the order of the panel. The manager does not show itself.
 CELLS = [name for name in ALL_CELLS if name != "manager"]
-# This one runs in the interpreter.
-CELLS.insert(CELLS.index("workshop") + 1, "trial")
+# These have no program of their own. The cells of views are only there while one is open.
+at = CELLS.index("install")
+CELLS[at : at + 1] = ["web", "install", "trial"]
 # The driver of each network card that QEMU can emulate.
 DRIVERS = {"virtio-net-pci": "virtnet", "e1000e": "e1000e"}
 
@@ -194,6 +198,10 @@ class Picture:
         """The header is bright, and there is no field for a message."""
         has_field = self.color(self.width // 2, self.height - COMPOSER + 8) == RAISED
         return self.color(3, HEADER - 1) == LINE and not has_field
+
+    def shows_drawn_view(self) -> bool:
+        """Its cell needs a moment for the first picture."""
+        return self.shows_view() and self.answer_lines() > 0
 
     def shows_column(self) -> bool:
         """The conversation is beside the view."""
@@ -478,7 +486,7 @@ def build_view(person: Person) -> None:
     person.wait("that nothing is ready", lambda now: now.answer_lines() > 0)
     assert not person.look().shows_view()
     person.use_card(4)  # "Build it anyway"
-    person.wait("the view", Picture.shows_view)
+    person.wait("the view", Picture.shows_drawn_view)
 
 
 def make_view(guest: Guest, person: Person) -> None:
@@ -515,7 +523,7 @@ def find_view(guest: Guest, person: Person, image: Path) -> None:
     person.wait("the views and the cells", Picture.shows_menu)
     person.look()
     person.click(*FIRST_VIEW)
-    begin = person.wait("the view", Picture.shows_view)
+    begin = person.wait("the view", Picture.shows_drawn_view)
     guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
 
     guest.key("esc")
@@ -523,6 +531,14 @@ def find_view(guest: Guest, person: Person, image: Path) -> None:
     person.look()
     person.ask("first words")
     person.wait("the same view", lambda now: now.shows_view() and now.big_line() == begin.big_line())
+
+    # The focus is on its only button.
+    person.press("ret")
+    assert person.look().big_line() != begin.big_line()
+    end_view(guest, person)
+    person.wait("the view from its beginning", lambda now: now.big_line() == begin.big_line())
+    person.press("ret")
+    assert person.look().big_line() != begin.big_line()
 
 
 def share_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -544,7 +560,7 @@ def share_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
 
     # EvolOS asks once for each view.
     person.use_card(4)  # "Open"
-    person.wait("the view", Picture.shows_view)
+    person.wait("the view", Picture.shows_drawn_view)
     guest.key("esc")
     person.wait("the chat", lambda now: not now.shows_view())
     assert not person.look().shows_question(SHARE_QUESTION)
@@ -554,7 +570,7 @@ def open_ready_made(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     person.finish_setup()
     person.ask("I need a checklist")
-    person.wait("the view", Picture.shows_view)
+    person.wait("the view", Picture.shows_drawn_view)
     assert person.look().answer_lines() >= len(TASKS)
 
 
@@ -627,7 +643,7 @@ def ask_in_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
     press = '{"name": "use_view", "arguments": {"steps": [{"element": "Next"}]}}'
     server.first = [[view], [press], [view.replace("one", "three")]]
     person.ask("I need a flibber")
-    alone = person.wait("the view", Picture.shows_view)
+    alone = person.wait("the view", Picture.shows_drawn_view)
 
     def ask(text: str) -> str:
         """Writes in the line, and returns what the model got."""
@@ -663,7 +679,8 @@ def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
     processes = cards[cards.index("=== processes") :]
     server.first = [in_pieces(broken), in_pieces(processes)]
     person.ask("I need a solitaire")
-    person.wait("the view", Picture.shows_view)
+    person.wait("the table", lambda now: now.color(1000, 900) != now.color(3, 900))
+    assert person.look().shows_view()
     (first, second) = server.conversations
     assert first[-1] == ("user", "I need a solitaire")
     assert second[-2][0] == "assistant" and "function takeCard(" in second[-2][1], second[-2]
@@ -1068,7 +1085,16 @@ def find_report(data: bytes) -> int:
 
 
 def find_saved(data: bytes) -> int:
-    return next(blocks(data, SAVED))
+    """The programs that write it contain the same words, but without a checksum behind them."""
+    return next(at for at in blocks(data, SAVED) if is_copy(data, at))
+
+
+def is_copy(data: bytes, at: int) -> bool:
+    size, checksum = struct.unpack_from("<II", data, at + 40)
+    if size > SAVED_BYTES:
+        return False
+    content = data[at + 48 : at + 48 + size]
+    return zlib.crc32(data[at : at + 44] + content) == checksum
 
 
 def blocks(data: bytes, start: bytes) -> Iterator[int]:
@@ -1353,6 +1379,8 @@ def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.press("ret")
     guest.expect("[devices] paired a device", REPLY_TIMEOUT, log)
     person.wait("a visit over the network", lambda _: network.device.visits > 0)
+    assert (DEVICE_6, DEVICE_PORT) in network.targets, "it uses IPv6"
+    assert (DEVICE, DEVICE_PORT) not in network.targets, "and needs no IPv4"
     person.look()
     person.guest.key("esc")
     person.look()
@@ -1460,7 +1488,7 @@ SCENES = [
         "pairs a device over USB, and then uses it over the network",
         pair_over_usb,
         None,
-        lambda: FakeNetwork(device=FakeDevice(has_cable=True)),
+        lambda: FakeNetwork("e1000e", device=FakeDevice(has_cable=True)),
     ),
     (
         "changes the model while the chat goes on, or says why it cannot",
@@ -1521,6 +1549,12 @@ SCENES = [
         FakeNetwork,
     ),
     (
+        "opens a web page after a person agrees, keeps it, and survives its end",
+        (open_page, find_page),
+        None,
+        lambda: FakeNetwork(internet=FakeSite, more=("-device", "usb-tablet")),
+    ),
+    (
         "opens a ready-made view that the model fills in",
         open_ready_made,
         {"answer": READY_MADE, "knows_pairs": True},
@@ -1575,6 +1609,8 @@ def run(*parts: str) -> None:
                 (folder / "stick" / "EVOLOS" / "PS2.ELF").unlink()
             if scene in (model_in_the_cloud, install):
                 shutil.copyfile(KEYS, keys)
+            if isinstance(scene, tuple) and open_page in scene:
+                trust_test_sites(folder / "stick")
             document = folder / "stick" / "EVOLOS" / "SOURCE.TXT"
             document.unlink(missing_ok=True)
             if isinstance(scene, tuple) and build_driver in scene:

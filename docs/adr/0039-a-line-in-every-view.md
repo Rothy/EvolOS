@@ -36,4 +36,4 @@ Whoever opened a view left the conversation. To ask something about it, they wen
 - Views get 56 points less height.
 - A picture without text, such as a game board, tells the model little.
 - What a view shows can try to give the model orders. It can do no more than the person allows in the chat, and in a view without rights there is nothing to gain.
-- A view that runs in a cell of its own needs a way to hand over its text and to take the steps.
+- Each view hands over its text and takes the steps through [messages](0036-web-pages-as-views.md), because it runs in a cell of its own.

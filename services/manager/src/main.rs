@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod inner_disks;
 mod own_drivers;
+mod views;
 
 use alloc::{
     collections::{BTreeMap, btree_map::Entry},
@@ -36,6 +37,7 @@ use evolos_protocol::{
     VERSION, parts,
 };
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
+use views::is_view;
 
 evolos_cell::main!(main, heap: 1 << 20);
 
@@ -584,6 +586,8 @@ impl Manager {
                         self.end_driver(index);
                     }
                 }
+                ToManager::OpenView { place, kind } => self.open_view(place, kind, memory),
+                ToManager::CloseView { place } => self.close_view(place),
                 ToManager::Install(chosen) => self.install(chosen),
                 ToManager::OpenStart(chosen) => self.open_start(chosen),
                 ToManager::RunModel { id } => {
@@ -607,7 +611,10 @@ impl Manager {
         if let Some(handle) = &cell.handle {
             cell.ended_by_request = true;
             let _ = handle.kill();
-        } else if cell.state != CellState::Restarting && !CELLS[target].is_for_a_person() {
+        } else if cell.state != CellState::Restarting
+            && !CELLS[target].is_for_a_person()
+            && !is_view(target)
+        {
             let asked = cell.requests.ended(now()).again;
             cell.due = Some(cell.due.map_or(asked, |due| due.min(asked)));
             self.set_state(target, CellState::Restarting);
@@ -677,6 +684,11 @@ impl Manager {
         cell.link = None;
         cell.needs_notice = false;
         self.report.forget(index, now());
+        self.end_views_of(index);
+        if is_view(index) {
+            return self.view_ended(index, ending);
+        }
+        let cell = &mut self.cells[index];
         if CELLS[index].is_for_a_person() {
             let is_fine = cell.ended_by_request || ending == ExitReason::Exited(0);
             let state = if is_fine || index == TRIAL {

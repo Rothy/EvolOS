@@ -19,6 +19,8 @@ members = [
     "vendor/nightrun/*",
     "views/*",
 ]
+# Has packages of its own, see tools/blitz.py.
+exclude = ["views/page"]
 
 [profile.release]
 opt-level = "s"

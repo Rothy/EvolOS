@@ -18,6 +18,10 @@ const ANSWERS: [&str; 16] = [
 ];
 const LEAST: usize = 3;
 
+pub(crate) fn is_part_of_an_order(word: &str) -> bool {
+    VERBS.contains(&word) || SMALL_WORDS.contains(&word)
+}
+
 fn without_small_words(words: &[String]) -> Vec<&str> {
     let words = words.iter().map(String::as_str);
     words.filter(|word| !SMALL_WORDS.contains(word)).collect()

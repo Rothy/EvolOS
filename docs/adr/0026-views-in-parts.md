@@ -49,7 +49,7 @@ There is no element, instruction or template for a certain game or tool. What a 
 
 - There are two formats, two checkers and two instructions. They stay as long as a model on this PC cannot write the new one.
 - We maintain an interpreter. It is tested against the results of a real JavaScript engine.
-- The programs run in the cell of the chat. A mistake in our interpreter would reach what this cell can: the screen of the chat and the words in it. A cell for each view is the next step for safety.
+- The programs run in the cell of the chat. A mistake in our interpreter would reach what this cell can: the screen of the chat and the words in it. Since [ADR 0036](0036-web-pages-as-views.md), each open view has its own cell, and only the trial before that runs in the chat.
 - Whoever opens a shared view runs a program of somebody else. It can calculate wrongly or look ugly, and the user can close it at any time.
 - A view in parts can only be changed by a model that writes parts. If none is there, EvolOS says so.
 - An answer is about ten times as long as before, so building takes one to three minutes.

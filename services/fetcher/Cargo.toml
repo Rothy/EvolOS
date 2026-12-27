@@ -10,6 +10,10 @@ name = "fetcher"
 path = "src/main.rs"
 test = false
 
+[features]
+# Trusts the sites that the tests pretend. `tools/build.py` never uses it.
+test-root = []
+
 [dependencies]
 evolos-cell = { path = "../../sdk/cell" }
 evolos-protocol = { path = "../../sdk/protocol" }

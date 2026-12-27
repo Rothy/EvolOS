@@ -12,7 +12,7 @@ use evolos_actions::Call;
 use evolos_protocol::{
     CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, InstallEvent,
     LibraryEvent, ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager,
-    ViewsRequest, WorkshopRequest,
+    ViewsRequest, WebRequest, WorkshopRequest,
 };
 
 use evolos_devices_view::{Action as DeviceChange, Devices};
@@ -29,11 +29,13 @@ use evolos_workshop_view::Workshop;
 use crate::{
     devices::Ordered,
     drivers::Drivers,
+    hosted::{Order, Places},
     kept::Views,
     line::Line,
     made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
+    web::Web,
     workshop::Errand,
 };
 
@@ -125,6 +127,15 @@ pub enum Action {
     ShowPart(usize, usize),
     BackToOffers,
     Share,
+    /// Loads from the servers that the question names.
+    Agree,
+    /// Opens the view again that failed or stopped.
+    OpenAgain,
+    /// Opens the page where the last address leads to.
+    FollowMove,
+    PreviousPage,
+    /// Opens the question about the servers that a page also uses.
+    AskForFiles,
 }
 
 /// What fills the screen.
@@ -149,6 +160,8 @@ pub enum Question {
     Share,
     /// Shows the code for GitHub.
     SignIn,
+    /// Whether to load a web page or more of its files.
+    Sites,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -172,6 +185,9 @@ pub enum Effect {
         program: String,
     },
     Crash,
+    Cells(Order),
+    /// For the connection with this number.
+    Web(usize, WebRequest),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,6 +255,10 @@ pub struct App {
     pub(crate) messages: Vec<Message>,
     /// The views that keep their values. What the user sees is at the end.
     pub(crate) open: Vec<Open>,
+    pub(crate) places: Places,
+    #[cfg(test)]
+    pub(crate) guests: crate::hosted::guests::Guests,
+    pub(crate) web: Web,
     pub(crate) kept: Views,
     pub(crate) shelf: Shelf,
     pub(crate) sharing: Sharing,
@@ -261,6 +281,8 @@ pub struct App {
     pub(crate) asked: String,
     /// What the model does not know yet: the last order and what came of it.
     pub(crate) did: Option<String>,
+    /// What a model is doing in an open view.
+    pub(crate) steps: Option<crate::line::Steps>,
     /// The user wants an answer to it and no tool.
     in_words: bool,
 
@@ -320,6 +342,10 @@ impl App {
             now: Duration::ZERO,
             messages: Vec::new(),
             open: Vec::new(),
+            places: Places::default(),
+            #[cfg(test)]
+            guests: Default::default(),
+            web: Web::default(),
             kept: Views::default(),
             shelf: Shelf::default(),
             sharing: Sharing::default(),
@@ -335,6 +361,7 @@ impl App {
             history_open: false,
             asked: String::new(),
             did: None,
+            steps: None,
             in_words: false,
             shown: None,
             question: None,
@@ -359,6 +386,10 @@ impl App {
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {
+        self.load_for_pages();
+        self.orders_for_views();
+        #[cfg(test)]
+        self.run_guests();
         let mut effects = self.effects_of_workshop();
         let of_setup = self.setup.take_effects();
         if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {
@@ -385,7 +416,8 @@ impl App {
         let of_devices = (self.view == View::Devices).then_some(Duration::from_secs(30));
         let rests = [
             self.setup.clock.rest(),
-            self.rest_of_views(),
+            self.rest_of_cells(),
+            self.rest_of_steps(),
             self.rest_of_building(),
             of_devices,
         ];
@@ -592,8 +624,8 @@ impl App {
         self.settle_line();
         if let Some(open) = self.open.last_mut() {
             match view {
-                View::Made(_) => open.screen.open(),
-                _ => open.screen.leave(),
+                View::Made(_) => open.content.begin(),
+                _ => open.content.leave(),
             }
         }
         self.shown = None;

@@ -87,6 +87,8 @@ pub mod ctrl_ext {
 
 pub mod rctl {
     pub const ENABLE: u32 = 1 << 1;
+    /// Every multicast frame. IPv6 finds its neighbors with them.
+    pub const MULTICAST: u32 = 1 << 4;
     pub const BROADCAST: u32 = 1 << 15;
     pub const STRIP_CHECKSUM: u32 = 1 << 26;
 }

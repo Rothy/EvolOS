@@ -1,6 +1,8 @@
 //! The network: talks to the driver of the card, tells the chat how far the way
-//! into the internet works, connects the picker with models the user chose,
-//! the devices cell with devices at home, and the fetcher and the clock with a few servers in the internet.
+//! into the internet works, connects the picker with models the user chose, the
+//! devices cell with devices at home, the fetcher and the clock with a few
+//! servers in the internet, and the cell for web pages with the sites a person
+//! agreed to.
 #![no_std]
 #![no_main]
 
@@ -9,7 +11,7 @@ extern crate alloc;
 use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, random, wait};
-use evolos_network::{Allowed, Network, Side, card_in_use, is_known, without_driver};
+use evolos_network::{Allowed, Network, Side, Sites, card_in_use, is_known, without_driver};
 use evolos_protocol::{
     Addressing, ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, FrameEvent, FrameJoin,
     FrameRequest, FromManager, InternetRequest, Link, MANAGER, NetworkCard, NetworkRequest,
@@ -44,10 +46,12 @@ struct Cell {
     picker: Option<Link<ConnectionEvent, ConnectionRequest>>,
     devices: Option<Link<ConnectionEvent, DeviceConnectionRequest>>,
     fetcher: Option<Link<ConnectionEvent, InternetRequest>>,
+    web: Option<Link<ConnectionEvent, InternetRequest>>,
     clock: Option<Link<TimeServerEvent, TimeServerRequest>>,
     /// What the clock knows already.
     told_online: bool,
     allowed: Allowed,
+    sites: Sites,
     network: Option<Network>,
     addressing: Addressing,
     without_driver_since: Duration,
@@ -64,9 +68,11 @@ fn main() {
         picker: None,
         devices: None,
         fetcher: None,
+        web: None,
         clock: None,
         told_online: false,
         allowed: Allowed::default(),
+        sites: Sites::default(),
         network: None,
         addressing: Addressing::Automatic,
         without_driver_since: now(),
@@ -77,9 +83,10 @@ fn main() {
         if cell.read_driver().is_err() {
             cell.lose_driver();
         }
-        // The user allows a server before the picker hears of it, so whatever
-        // the picker asked for until now has been allowed by the next step.
+        // The user allows a server before another cell hears of it, so whatever
+        // that cell asked for until now has been allowed by the next step.
         let requests = read(&mut cell.picker);
+        let for_web = read(&mut cell.web);
         if cell.serve_view().is_err() {
             cell.view = None;
         }
@@ -94,9 +101,20 @@ fn main() {
             cell.devices = None;
             cell.forget(Side::Devices);
         }
-        if cell.serve_fetcher().is_err() {
+        let for_fetcher = read(&mut cell.fetcher);
+        if for_fetcher
+            .and_then(|requests| cell.serve_internet(Side::Internet, requests))
+            .is_err()
+        {
             cell.fetcher = None;
             cell.forget(Side::Internet);
+        }
+        if for_web
+            .and_then(|requests| cell.serve_internet(Side::Sites, requests))
+            .is_err()
+        {
+            cell.web = None;
+            cell.forget(Side::Sites);
         }
         if cell.serve_clock().is_err() {
             cell.clock = None;
@@ -129,6 +147,7 @@ impl Cell {
                         Service::Network => {
                             // Whoever asked the user is gone, and so is the answer.
                             self.allowed = Allowed::default();
+                            self.sites = Sites::default();
                             self.view = Some(View {
                                 link: Link::new(channel),
                                 told: None,
@@ -145,6 +164,10 @@ impl Cell {
                         Service::Internet => {
                             self.forget(Side::Internet);
                             self.fetcher = Some(Link::new(channel));
+                        }
+                        Service::Sites => {
+                            self.forget(Side::Sites);
+                            self.web = Some(Link::new(channel));
                         }
                         Service::TimeServers => {
                             self.forget_time();
@@ -251,6 +274,7 @@ impl Cell {
             &mut self.fetcher,
             network.take_events(Side::Internet, usize::MAX),
         );
+        tell(&mut self.web, network.take_events(Side::Sites, usize::MAX));
     }
 
     fn serve_picker(&mut self, requests: Vec<ConnectionRequest>) -> Result<(), Error> {
@@ -328,9 +352,12 @@ impl Cell {
         Ok(())
     }
 
-    fn serve_fetcher(&mut self) -> Result<(), Error> {
-        let requests = read(&mut self.fetcher)?;
-        let Some(link) = &mut self.fetcher else {
+    fn serve_internet(&mut self, side: Side, requests: Vec<InternetRequest>) -> Result<(), Error> {
+        let link = match side {
+            Side::Sites => &mut self.web,
+            _ => &mut self.fetcher,
+        };
+        let Some(link) = link else {
             return Ok(());
         };
         let Some(network) = &mut self.network else {
@@ -343,19 +370,25 @@ impl Cell {
         };
         for request in requests {
             match request {
+                InternetRequest::Open { id, server } if side == Side::Sites => {
+                    if !self.sites.contains(&server) {
+                        log!("refused a page from {server}");
+                    }
+                    network.open_site(id, &server, &self.sites, now());
+                }
                 InternetRequest::Open { id, server } => {
                     if !is_known(&server) {
                         log!("refused a connection to {server}");
                     }
                     network.open_internet(id, &server, now());
                 }
-                InternetRequest::Send { id, data } => network.send(Side::Internet, id, data),
-                InternetRequest::Close { id } => network.close(Side::Internet, id),
+                InternetRequest::Send { id, data } => network.send(side, id, data),
+                InternetRequest::Close { id } => network.close(side, id),
             }
         }
         network.poll(now());
         while !link.is_behind() {
-            let events = network.take_events(Side::Internet, ROUND);
+            let events = network.take_events(side, ROUND);
             if events.is_empty() {
                 break;
             }
@@ -430,6 +463,8 @@ impl Cell {
                 }
                 NetworkRequest::Set(_) => log!("ignored settings that cannot work"),
                 NetworkRequest::Allow(server) => self.allowed.add(server),
+                NetworkRequest::AllowSite(site) => self.sites.add(site),
+                NetworkRequest::ForgetSites => self.sites = Sites::default(),
                 NetworkRequest::Search => match (&mut self.network, &mut self.picker) {
                     (Some(network), _) => network.search(now()),
                     (None, Some(picker)) => {
@@ -488,6 +523,12 @@ impl Cell {
         if let Some(fetcher) = &self.fetcher {
             handles.push(fetcher.handle());
             if fetcher.is_behind() {
+                limit = limit.min(RETRY);
+            }
+        }
+        if let Some(web) = &self.web {
+            handles.push(web.handle());
+            if web.is_behind() {
                 limit = limit.min(RETRY);
             }
         }

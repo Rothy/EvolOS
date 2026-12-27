@@ -19,6 +19,7 @@ pub mod markdown;
 pub mod outline;
 mod overlay;
 pub mod paint;
+pub mod pixels;
 pub mod scene;
 pub mod select;
 mod shadow;

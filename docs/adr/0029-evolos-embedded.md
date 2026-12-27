@@ -55,4 +55,4 @@ What exists of this decision is in [`embedded/`](../../embedded/README.md).
 - A copy of the website can offer our signed firmware or its own. Updates for its own need its own key, and a person has to trust that key first.
 - Browsers allow access to USB devices only on pages with HTTPS or on the same PC. A website inside a network therefore needs a certificate.
 - Pairing is also needed for sharing keys, for a strong computer that serves the home and for remote management. It is built once.
-- Home automation is a topic of its own and comes later. Controlling devices that run ESPHome is an ability of EvolOS and comes after that.
+- Home automation is a topic of its own, see [ADR 0048](0048-home-automation.md). Controlling devices that run ESPHome is an ability of EvolOS and comes after that.

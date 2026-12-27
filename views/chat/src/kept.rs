@@ -3,6 +3,7 @@
 mod driver;
 pub(crate) mod menu;
 mod name;
+mod page;
 mod record;
 
 use alloc::{format, string::String, vec, vec::Vec};
@@ -11,6 +12,8 @@ use evolos_protocol::{MAX_TEXT, Saving, ViewsEvent, ViewsRequest};
 use evolos_saved::{MAX_VIEW, MAX_VIEWS};
 
 pub(crate) use driver::{Ids, KeptDriver};
+pub(crate) use name::is_part_of_an_order;
+pub(crate) use record::one_line;
 
 const DAY: u64 = 86_400_000;
 const DAYS: u64 = 30;
@@ -25,6 +28,12 @@ pub(crate) struct Kept {
     /// Its name in the catalog, if it comes from there.
     pub entry: Option<String>,
     pub text: String,
+    /// Where it is on the internet, if it is a web page.
+    pub address: Option<String>,
+    /// What the person agreed to for it.
+    pub sites: Vec<String>,
+    /// Had no picture yet and is not in the menu.
+    is_new: bool,
     place: Option<u8>,
     last: u64,
     /// How often on which day, only of the last days.
@@ -116,14 +125,14 @@ impl Views {
             return;
         };
         new.place = Some(place);
-        if new.text.is_empty() {
+        if new.text.is_empty() && new.address.is_none() {
             // An older EvolOS counted here how often Setup was opened.
             return;
         }
         let known = self.views.iter_mut().find(|view| view.place == Some(place));
         match known {
             Some(known) if !known.is_saved => {}
-            Some(known) if known.text == new.text => {
+            Some(known) if known.text == new.text && known.address == new.address => {
                 new.id = known.id;
                 *known = new;
             }
@@ -150,11 +159,15 @@ impl Views {
         wall.unwrap_or(last.unwrap_or(0) + 1)
     }
 
+    fn own(&self) -> impl Iterator<Item = &Kept> {
+        let views = self.views.iter();
+        views.filter(|view| view.id != SETUP && !view.is_new)
+    }
+
     /// The views of the user, the most used of the last days first.
     pub fn sorted(&self, wall: Option<u64>) -> Vec<&Kept> {
         let today = self.time(wall) / DAY;
-        let own = self.views.iter().filter(|view| view.id != SETUP);
-        let mut views: Vec<&Kept> = own.collect();
+        let mut views: Vec<&Kept> = self.own().collect();
         views.sort_by_key(|view| Reverse((view.uses(today), view.last, view.id)));
         views
     }
@@ -232,8 +245,7 @@ impl Views {
     }
 
     fn has_room(&self) -> bool {
-        let own = self.views.iter().filter(|view| view.id != SETUP);
-        own.count() + self.drivers.len() + self.foreign.len() < MAX_VIEWS
+        self.own().count() + self.drivers.len() + self.foreign.len() < MAX_VIEWS
     }
 
     /// Forgets the view that is used least.
@@ -253,7 +265,7 @@ impl Views {
             requests.extend(in_parts(place, &[]));
         }
         for index in 0..self.views.len() {
-            if self.views[index].is_saved {
+            if self.views[index].is_saved || self.views[index].is_new {
                 continue;
             }
             self.views[index].is_saved = true;

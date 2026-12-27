@@ -3,6 +3,7 @@
 
 mod draw;
 mod sight;
+mod steps;
 
 use alloc::string::String;
 use evolos_elements::{
@@ -16,6 +17,7 @@ use crate::{
     app::{Action, App, View},
     view::{HEADER, PANEL},
 };
+pub(crate) use steps::Steps;
 
 /// How high it is while it is closed.
 const STRIP: i32 = BUTTON + 2 * BESIDE;
@@ -217,7 +219,7 @@ impl App {
             View::Setup => self.setup.leave_focus(),
             View::Devices => self.devices.leave_focus(),
             View::Workshop => self.workshop.leave_focus(),
-            View::Made(_) => _ = self.on_screen(|screen, _| screen.leave()),
+            View::Made(_) => _ = self.on_screen(|view| view.leave()),
         }
     }
 
@@ -228,7 +230,7 @@ impl App {
             View::Setup => self.setup.is_at_end(forward),
             View::Devices => self.devices.is_at_end(forward),
             View::Workshop => self.workshop.is_at_end(forward),
-            View::Made(_) => self.on_screen(|screen, _| screen.step(forward)) != Some(true),
+            View::Made(_) => self.on_screen(|view| view.step(forward)) != Some(true),
         };
         if is_at_end {
             self.leave_focus();
@@ -251,13 +253,20 @@ impl App {
                 return;
             }
         }
-        if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
-            self.focus = Some(stop.action);
-            self.show_in_menus(&stop);
-            self.scroll.show(&stop);
-        } else {
+        if !self.step_around(forward) {
             self.step_in_view(forward);
         }
+    }
+
+    /// Moves the focus only through what is around the view.
+    pub(crate) fn step_around(&mut self, forward: bool) -> bool {
+        let Some(stop) = next_stop(&self.stops, self.focus, forward) else {
+            return false;
+        };
+        self.focus = Some(stop.action);
+        self.show_in_menus(&stop);
+        self.scroll.show(&stop);
+        true
     }
 
     pub(crate) fn key_around(&mut self, key: Key) {
@@ -271,7 +280,7 @@ impl App {
                 } else if self.line.is_open {
                     self.scroll.page(is_down);
                 } else {
-                    self.on_screen(|screen, fonts| screen.key(fonts, key, None));
+                    self.on_screen(|view| view.key(key, None));
                 }
             }
             (_, Some(Action::Write)) => self.edit(key),

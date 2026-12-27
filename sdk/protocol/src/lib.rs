@@ -26,7 +26,9 @@ mod sharing;
 mod tags;
 mod time;
 mod usb;
+mod view;
 mod views;
+mod web;
 mod workshop;
 
 use alloc::{string::String, vec::Vec};
@@ -79,7 +81,9 @@ pub use time::{
 pub use usb::{
     MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest,
 };
+pub use view::{FromView, MAX_LINK_TEXT, MAX_VIEW, MOST_VIEWS, ToView, ViewKind};
 pub use views::{ViewsEvent, ViewsRequest};
+pub use web::{MAX_KIND, WebEvent, WebRequest, is_in_site, is_site};
 pub use workshop::{
     MAX_CORRECTIONS, MAX_SOURCE, Paper, SOURCE_FILE, SourceEvent, SourceRequest, Step, TrialEvent,
     WorkshopEvent, WorkshopRequest, WorkshopState,
@@ -194,6 +198,13 @@ pub enum Service {
     /// The workshop sends [`SourceRequest`], the storage answers with
     /// [`SourceEvent`].
     Source,
+    /// The program sends [`ToView`], the view answers with [`FromView`].
+    View,
+    /// The program sends [`WebRequest`], the cell `web` answers with
+    /// [`WebEvent`].
+    Web,
+    /// Like [`Service::Internet`], but only for the sites that a person allowed.
+    Sites,
     /// The installer sends [`InstallEvent`] to the program and expects nothing.
     Install,
     /// The installer sends [`BlockRequest`], the storage answers with
@@ -359,6 +370,15 @@ pub enum ToManager {
     StopDriver {
         number: u8,
     },
+    /// Comes with one end of a channel for [`Service::View`]. The view starts in a
+    /// new cell at this place, one of [`VIEW_CELLS`]. It replaces the last one.
+    OpenView {
+        place: u8,
+        kind: ViewKind,
+    },
+    CloseView {
+        place: u8,
+    },
     /// A person chose this disk and agreed that everything on it is erased.
     Install(ChosenDisk),
     /// EvolOS started from this disk inside the PC and wants to save there.
@@ -367,6 +387,8 @@ pub enum ToManager {
 
 /// The cells for the drivers that a person keeps.
 pub const DRIVER_CELLS: [&str; 4] = ["driver 1", "driver 2", "driver 3", "driver 4"];
+/// The cells for open views.
+pub const VIEW_CELLS: [&str; MOST_VIEWS] = ["view 1", "view 2", "view 3", "view 4"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Screen {
@@ -738,7 +760,7 @@ pub struct Address {
     pub prefix: u8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NetworkRequest {
     /// Tries again whether the internet can be reached.
     Check,
@@ -748,6 +770,11 @@ pub enum NetworkRequest {
     Search,
     /// The user named this server, so other cells may connect to it.
     Allow(SocketAddrV4),
+    /// The person agreed to load pages from this site, see [`is_site`]. Only the
+    /// cell for web pages may connect to it.
+    AllowSite(String),
+    /// No page is open any more.
+    ForgetSites,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

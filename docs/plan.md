@@ -448,6 +448,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 6. Views: they [stay in a menu](adr/0034-views-that-stay.md), and next they keep what a person typed into them. Also more [ready-made ones](adr/0022-ready-made-views.md), better free building with the model on the stick, a cell for each view [in parts](adr/0026-views-in-parts.md), and more abilities for them than the time.
 7. Hardware reports for version 0.2 from more PCs.
 8. [EvolOS Embedded](adr/0029-evolos-embedded.md): the [first firmware](../embedded/README.md) works over a cable, joins a Wi-Fi network and answers its owners there. It takes [signed updates](adr/0028-updates-for-devices.md) and goes back if one fails. It [finds sensors and a screen](adr/0031-parts-on-a-bus.md) on its bus, and [runs rules](adr/0046-desired-and-reported.md) by itself. EvolOS [recognizes](adr/0032-devices-over-usb.md) a chip over USB, but does not show it yet. Next are installing from a website, then managing and updating it from EvolOS.
+9. [The home](adr/0048-home-automation.md): EvolOS connects centers such as Home Assistant, ioBroker and FHEM, shows and switches their things, and keeps all rules in one place. The AI builds rules and dashboards from a sentence. The steps are in the decision.
 
 ## 11. Repository structure
 

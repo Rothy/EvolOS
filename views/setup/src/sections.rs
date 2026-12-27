@@ -71,6 +71,7 @@ impl Setup {
             Section::Hardware => self.draw_hardware(scene, &mut flow),
             Section::Sharing => self.draw_sharing(scene, &mut flow),
             Section::Place => self.draw_place(scene, &mut flow),
+            Section::Updates => self.draw_updates(scene, &mut flow),
             Section::Power => draw_power(scene, &mut flow),
         }
         flow.height()

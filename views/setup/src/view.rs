@@ -58,6 +58,7 @@ impl Section {
             Section::Hardware => "Hardware",
             Section::Sharing => "Sharing",
             Section::Place => "Runs from",
+            Section::Updates => "Updates",
             Section::Power => "Power",
         }
     }
@@ -346,6 +347,7 @@ impl Setup {
             },
             Section::Sharing => self.consents.summary().into(),
             Section::Place => "The stick".into(),
+            Section::Updates => self.updates.summary(),
             Section::Power => String::new(),
         }
     }

@@ -17,6 +17,7 @@ mod sections;
 mod settings;
 mod sharing;
 mod state;
+mod updates;
 mod view;
 
 pub use sharing::{Consent, Consents, Part};
@@ -27,7 +28,7 @@ use alloc::{format, string::String};
 use evolos_actions::Call;
 use evolos_protocol::{
     FetchRequest, KeysRequest, LibraryRequest, ModelsRequest, NetworkRequest, SettingsRequest,
-    TimeRequest,
+    TimeRequest, UpdateMode, UpdateRequest,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,11 +42,13 @@ pub enum Section {
     Sharing,
     /// Where EvolOS runs.
     Place,
+    /// New versions of EvolOS.
+    Updates,
     Power,
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [
+    pub const ALL: [Section; 9] = [
         Section::Keyboard,
         Section::Zone,
         Section::Model,
@@ -53,6 +56,7 @@ impl Section {
         Section::Hardware,
         Section::Sharing,
         Section::Place,
+        Section::Updates,
         Section::Power,
     ];
 }
@@ -103,6 +107,10 @@ pub enum Action {
     Unlock,
     CheckNetwork,
     Share(Part, Consent),
+    Update(UpdateMode),
+    FindUpdate,
+    Install,
+    StopUpdate,
     /// Does what the open question asks.
     Agree,
     Cancel,
@@ -117,6 +125,7 @@ pub enum Effect {
     Library(LibraryRequest),
     Time(TimeRequest),
     Keys(KeysRequest),
+    Updates(UpdateRequest),
 }
 
 /// As on the packaging of disks, such as "2.5 GB".

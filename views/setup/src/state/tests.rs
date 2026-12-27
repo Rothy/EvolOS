@@ -17,9 +17,9 @@ use evolos_protocol::{
     ModelsRequest, SettingsRequest, TimeSource, keys,
 };
 
-pub(super) const SERVER: &str = "192.168.1.30:11434";
+pub(crate) const SERVER: &str = "192.168.1.30:11434";
 
-pub(super) const SIZES: [(i32, i32); 6] = [
+pub(crate) const SIZES: [(i32, i32); 6] = [
     (1920, 1080),
     (1024, 768),
     (800, 600),
@@ -28,15 +28,15 @@ pub(super) const SIZES: [(i32, i32); 6] = [
     (0, 0),
 ];
 
-pub(super) struct Screen {
-    pub(super) setup: Setup,
-    pub(super) fonts: Fonts,
-    pub(super) size: (i32, i32),
-    pub(super) has_model: bool,
+pub(crate) struct Screen {
+    pub(crate) setup: Setup,
+    pub(crate) fonts: Fonts,
+    pub(crate) size: (i32, i32),
+    pub(crate) has_model: bool,
 }
 
 impl Screen {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let mut setup = Setup::default();
         setup.open(Section::Keyboard);
         let mut screen = Screen {
@@ -50,7 +50,7 @@ impl Screen {
     }
 
     /// Everything is there: a network, models, disks and the time.
-    pub(super) fn full() -> Self {
+    pub(crate) fn full() -> Self {
         let mut screen = Screen::new();
         let setup = &mut screen.setup;
         setup.network = Some(online());
@@ -68,7 +68,7 @@ impl Screen {
         screen
     }
 
-    pub(super) fn draw(&mut self) {
+    pub(crate) fn draw(&mut self) {
         let known = Known {
             cells: &[],
             model: match self.has_model {
@@ -80,23 +80,23 @@ impl Screen {
         self.setup.view(&mut self.fonts, self.size, &known);
     }
 
-    pub(super) fn open(&mut self, section: Section) {
+    pub(crate) fn open(&mut self, section: Section) {
         self.setup.open(section);
         self.draw();
     }
 
-    pub(super) fn is_shown(&mut self, action: Action) -> bool {
+    pub(crate) fn is_shown(&mut self, action: Action) -> bool {
         self.draw();
         self.setup.stops.iter().any(|stop| stop.action == action)
     }
 
-    pub(super) fn key(&mut self, key: Key) -> Option<Action> {
+    pub(crate) fn key(&mut self, key: Key) -> Option<Action> {
         let action = self.setup.key(&mut self.fonts, key);
         self.carry_out(action);
         action
     }
 
-    pub(super) fn press(&mut self, usage: u8) -> Option<Action> {
+    pub(crate) fn press(&mut self, usage: u8) -> Option<Action> {
         self.key(Key {
             usage,
             ..Key::default()
@@ -104,7 +104,7 @@ impl Screen {
     }
 
     /// As the program around does it, without asking first.
-    pub(super) fn carry_out(&mut self, action: Option<Action>) {
+    pub(crate) fn carry_out(&mut self, action: Option<Action>) {
         match action {
             Some(Action::Run(call)) => self.setup.run(call),
             Some(action) => self.setup.act(action),
@@ -114,7 +114,7 @@ impl Screen {
     }
 
     /// Scrolls there with the focus, then uses the mouse.
-    pub(super) fn click(&mut self, action: Action) -> Option<Action> {
+    pub(crate) fn click(&mut self, action: Action) -> Option<Action> {
         self.draw();
         let stop = self.setup.stops.iter().find(|stop| stop.action == action);
         let stop = *stop.unwrap_or_else(|| panic!("{action:?} is not shown"));
@@ -131,7 +131,7 @@ impl Screen {
         result
     }
 
-    pub(super) fn write(&mut self, text: &str) {
+    pub(crate) fn write(&mut self, text: &str) {
         for letter in text.bytes() {
             self.press(match letter {
                 b' ' => keys::SPACE,
@@ -141,7 +141,7 @@ impl Screen {
     }
 
     /// Without what is saved.
-    pub(super) fn caused(&mut self) -> Vec<Effect> {
+    pub(crate) fn caused(&mut self) -> Vec<Effect> {
         let mut effects = self.setup.take_effects();
         effects.retain(|effect| !matches!(effect, Effect::Settings(_)));
         effects
@@ -219,18 +219,18 @@ fn a_new_list_does_not_change_what_a_click_means() {
     assert_eq!(screen.setup.question, Some(Question::Load("large".into())));
 }
 
-pub(super) fn allow() -> Effect {
+pub(crate) fn allow() -> Effect {
     Effect::Network(NetworkRequest::Allow(SERVER.parse().unwrap()))
 }
 
-pub(super) fn using(names: &[&str]) -> Effect {
+pub(crate) fn using(names: &[&str]) -> Effect {
     let models = names.iter().map(|name| model(SERVER, name)).collect();
     Effect::Models(ModelsRequest::Use(models))
 }
 
-pub(super) const FIND: Action = Action::Run(Call::FindModels(None));
+pub(crate) const FIND: Action = Action::Run(Call::FindModels(None));
 
-pub(super) fn with_models() -> Screen {
+pub(crate) fn with_models() -> Screen {
     let mut screen = Screen::full();
     screen.open(Section::Model);
     screen.click(FIND);
@@ -245,9 +245,9 @@ pub(super) fn with_models() -> Screen {
     screen
 }
 
-pub(super) const PASSPHRASE: Action = Action::Write(Field::Passphrase);
+pub(crate) const PASSPHRASE: Action = Action::Write(Field::Passphrase);
 
-pub(super) fn opened(screen: &mut Screen, models: &[RemoteModel], state: KeysState) {
+pub(crate) fn opened(screen: &mut Screen, models: &[RemoteModel], state: KeysState) {
     screen.setup.keys(KeysEvent::Models(models.to_vec()));
     screen.setup.keys(KeysEvent::State(state));
     screen.draw();
@@ -343,7 +343,7 @@ fn disks_come_and_go() {
     );
 }
 
-pub(super) fn strange() -> [alloc::string::String; 4] {
+pub(crate) fn strange() -> [alloc::string::String; 4] {
     [
         "".into(),
         "unbreakable".repeat(300),
@@ -424,7 +424,7 @@ fn any_message_and_any_screen_is_fine() {
     }
 }
 
-pub(super) fn walk(screen: &mut Screen) {
+pub(crate) fn walk(screen: &mut Screen) {
     for size in SIZES {
         screen.size = size;
         for section in Section::ALL {

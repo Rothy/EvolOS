@@ -3,7 +3,7 @@
 mod actions;
 mod input;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use alloc::{string::String, vec::Vec};
 use core::ops::Range;
@@ -29,6 +29,7 @@ use crate::{
     models::Models,
     network::Probe,
     settings::{Setting, Settings},
+    updates::Updates,
 };
 
 /// Zones below the field before somebody asks for all.
@@ -66,8 +67,9 @@ pub struct Setup {
     pub(crate) library: Library,
     pub(crate) disks: Vec<DiskInfo>,
     pub clock: Clock,
-    settings: Settings,
+    pub(crate) settings: Settings,
     pub consents: Consents,
+    pub(crate) updates: Updates,
     /// The user was done with Setup, now or before an earlier start.
     pub is_finished: bool,
     /// The stick does not take what was chosen.
@@ -114,7 +116,7 @@ pub struct Setup {
     pub(crate) overview: Scroll,
     pub(crate) dialog: Scroll,
 
-    effects: Vec<Effect>,
+    pub(crate) effects: Vec<Effect>,
 }
 
 impl Default for Setup {
@@ -137,6 +139,7 @@ impl Default for Setup {
             clock: Clock::default(),
             settings: Settings::default(),
             consents: Consents::default(),
+            updates: Updates::default(),
             is_finished: false,
             cannot_save: false,
             section: Section::Keyboard,
@@ -336,6 +339,7 @@ impl Setup {
             Some(Setting::Zone(zone)) => self.clock.zone = zone,
             Some(Setting::Finished) => self.is_finished = true,
             Some(Setting::Share(part, consent)) => self.consents.set(part, consent),
+            Some(Setting::Updates(mode)) => self.set_update_mode(mode, false),
             None => {}
         }
     }

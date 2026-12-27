@@ -272,7 +272,7 @@ mod tests {
                 screen.press(keys::DOWN);
             }
             screen.press(keys::UP);
-            assert_eq!(screen.setup.section, Section::Place);
+            assert_eq!(screen.setup.section, Section::Updates);
         }
     }
 

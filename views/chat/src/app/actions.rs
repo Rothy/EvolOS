@@ -310,6 +310,7 @@ fn command(text: &str) -> Option<Action> {
         "network" | "show network" => Some(Action::Open(Section::Network)),
         "models" | "show models" => Some(Action::Open(Section::Model)),
         "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
+        "updates" | "show updates" | "check for updates" => Some(Action::Open(Section::Updates)),
         "check network" | "check internet" => Some(Action::CheckNetwork),
         other => wanted_layout(other).map(|layout| Action::Run(Call::SetKeyboard(layout))),
     }
@@ -495,6 +496,7 @@ mod tests {
             ("Hardware", Section::Hardware),
             ("Show models", Section::Model),
             ("Sharing", Section::Sharing),
+            ("Check for updates", Section::Updates),
             ("Set the time zone to USA", Section::Zone),
         ] {
             let mut app = started();

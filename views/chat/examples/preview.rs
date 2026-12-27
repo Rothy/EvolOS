@@ -13,7 +13,8 @@ use evolos_protocol::{
     KeysEvent, KeysState, LibraryEvent, LibraryProblem, ModelEvent, ModelOffer, ModelState,
     ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper, RemoteModel, Said, Saving,
     Server, SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent,
-    TimeSource, UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind, WindowEvent,
+    WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -209,6 +210,38 @@ fn offers() -> [ModelOffer; 4] {
         offer(LARGE, "Qwen3 4B", large, 2_497_281_312, 5632, Offered),
         offer("example", "Example", large, 4_100_000_000, 10_240, Offered),
     ]
+}
+
+fn updates(all: &mut Pictures) {
+    let version = || "0.3.0".into();
+    let loading = |is_waiting| UpdateState::Loading {
+        version: version(),
+        done: 5_000_000,
+        bytes: 12_400_000,
+        is_waiting,
+    };
+    let available = UpdateState::Available {
+        version: version(),
+        bytes: 12_400_000,
+    };
+    let problem = UpdateProblem::DidNotWork { version: version() };
+    for (state, name, size) in [
+        (UpdateState::NoKey, "updates-no-key", OLD),
+        (UpdateState::Newest, "updates-newest", WIDE),
+        (available, "updates-available", USUAL),
+        (loading(false), "updates-loading", OLD),
+        (loading(true), "updates-waiting", SMALL),
+        (
+            UpdateState::NextStart { version: version() },
+            "updates-ready",
+            USUAL,
+        ),
+        (UpdateState::Failed(problem), "updates-failed", OLD),
+        (UpdateState::Unknown, "updates", OLD),
+    ] {
+        all.app.setup.updates(state);
+        all.section(Section::Updates, name, size);
+    }
 }
 
 fn disks() -> [DiskInfo; 5] {
@@ -487,6 +520,7 @@ fn devices(all: &mut Pictures) {
 
     all.section(Section::Sharing, "sharing", OLD);
     all.save("sharing-small", SMALL);
+    updates(all);
     all.section(Section::Hardware, "hardware", WIDE);
     all.app.settings(SettingsEvent::ReportSaved(true));
     all.save("hardware-saved", OLD);

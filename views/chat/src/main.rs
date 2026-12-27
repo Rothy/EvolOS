@@ -1,7 +1,7 @@
 //! The desktop. It has no access to hardware, only channels to the display,
 //! the picker of models, the network, the fetcher, the storage, the clock, the
 //! library of models, the sharing cell, the keys cell, the devices cell, the
-//! workshop and the manager.
+//! workshop, the cell for updates and the manager.
 #![no_std]
 #![no_main]
 
@@ -20,8 +20,9 @@ use evolos_protocol::{
     Area, DevicesEvent, DevicesRequest, FetchEvent, FetchRequest, FromManager, KeysEvent,
     KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest,
     ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service, SettingsEvent,
-    SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest, ToManager, VERSION,
-    ViewsEvent, ViewsRequest, WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
+    SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest, ToManager,
+    UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest, WindowEvent, WindowRequest,
+    WorkshopEvent, WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -39,6 +40,7 @@ type Keys = Link<KeysRequest, KeysEvent>;
 type Views = Link<ViewsRequest, ViewsEvent>;
 type Devices = Link<DevicesRequest, DevicesEvent>;
 type Workshop = Link<WorkshopRequest, WorkshopEvent>;
+type Updates = Link<UpdateRequest, UpdateState>;
 
 struct Window {
     link: Link<WindowRequest, WindowEvent>,
@@ -66,6 +68,7 @@ struct Chat {
     views: Option<Views>,
     devices: Option<Devices>,
     workshop: Option<Workshop>,
+    updates: Option<Updates>,
 }
 
 fn main() {
@@ -86,6 +89,7 @@ fn main() {
         views: None,
         devices: None,
         workshop: None,
+        updates: None,
     };
     loop {
         // Events count from now on, not from before the sleep.
@@ -104,6 +108,7 @@ fn main() {
         chat.serve_views();
         chat.serve_devices();
         chat.serve_workshop();
+        chat.serve_updates();
         chat.apply_effects();
         chat.app.tick(now());
         chat.draw();
@@ -127,6 +132,7 @@ impl Chat {
         handles.extend(self.views.as_ref().map(Link::handle));
         handles.extend(self.devices.as_ref().map(Link::handle));
         handles.extend(self.workshop.as_ref().map(Link::handle));
+        handles.extend(self.updates.as_ref().map(Link::handle));
         let behind = self.manager.is_behind()
             || self.model.as_ref().is_some_and(Link::is_behind)
             || self.models.as_ref().is_some_and(Link::is_behind)
@@ -139,7 +145,8 @@ impl Chat {
             || self.keys.as_ref().is_some_and(Link::is_behind)
             || self.views.as_ref().is_some_and(Link::is_behind)
             || self.devices.as_ref().is_some_and(Link::is_behind)
-            || self.workshop.as_ref().is_some_and(Link::is_behind);
+            || self.workshop.as_ref().is_some_and(Link::is_behind)
+            || self.updates.as_ref().is_some_and(Link::is_behind);
         let limit = if behind {
             Some(Duration::from_millis(10))
         } else {
@@ -218,6 +225,10 @@ impl Chat {
                     Service::Workshop => {
                         self.workshop = Some(Link::new(channel));
                         self.app.workshop_lost();
+                    }
+                    Service::Updates => {
+                        self.updates = Some(Link::new(channel));
+                        self.app.setup.updates_connected();
                     }
                     _ => {}
                 },
@@ -434,6 +445,22 @@ impl Chat {
         }
     }
 
+    fn serve_updates(&mut self) {
+        for _ in 0..ROUND {
+            let Some(updates) = &mut self.updates else {
+                return;
+            };
+            match updates.flush().and_then(|()| updates.receive()) {
+                Ok(Some((state, _))) => self.app.setup.updates(state),
+                Ok(None) => return,
+                Err(_) => {
+                    self.updates = None;
+                    self.app.setup.updates_lost();
+                }
+            }
+        }
+    }
+
     fn apply_effects(&mut self) {
         for effect in self.app.take_effects() {
             match effect {
@@ -487,6 +514,13 @@ impl Chat {
                     if !matches!(sent, Some(Ok(()))) {
                         self.keys = None;
                         self.app.setup.keys_lost();
+                    }
+                }
+                Effect::Setup(Request::Updates(request)) => {
+                    let sent = self.updates.as_mut().map(|updates| updates.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.updates = None;
+                        self.app.setup.updates_lost();
                     }
                 }
                 Effect::Sharing(request) => {

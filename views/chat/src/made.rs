@@ -401,7 +401,12 @@ impl App {
             View::Made(origin) => view.of == Some(origin),
         };
         if waits && self.editor.is_blank() && self.question.is_none() && self.shown.is_none() {
+            let was_writing = self.has_line() && self.focus == self.field();
             self.open_view(self.messages.len() - 1);
+            if was_writing && self.line.is_open {
+                self.leave_focus();
+                self.focus = self.field();
+            }
         }
     }
 

@@ -11,6 +11,7 @@ extern crate alloc;
 mod about;
 mod computer;
 mod devices;
+mod view;
 mod wish;
 
 pub use about::{about, about_orders, about_talking};
@@ -18,13 +19,16 @@ pub use computer::RemoteComputer;
 pub use devices::{
     DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
 };
-pub use wish::is_wish_for_view;
+pub use view::{Step, VIEW_ACTIONS, about_view, view_change, view_steps};
+pub use wish::{is_wish_for_change, is_wish_for_view};
 
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
 use core::net::Ipv4Addr;
 use evolos_protocol::{Address, Addressing};
 use evolos_zones::{Zone, named};
 use serde::{Deserialize, Deserializer, de::Error};
+use serde_json::Value;
+use view::{CHANGE_VIEW, STEPS, USE_VIEW};
 
 /// What nearly every home network uses.
 pub const USUAL_PREFIX: u8 = 24;
@@ -52,6 +56,8 @@ pub enum Kind {
     /// Another computer, such as 192.168.1.30 or 192.168.1.30:11434.
     Computer,
     Text,
+    /// What to do in a view, see [`Step`].
+    Steps,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -205,15 +211,17 @@ impl Action {
 
 impl Parameter {
     fn describe(&self) -> String {
-        let choices = match self.kind {
+        let (kind, more) = match self.kind {
             Kind::Choice(choices) => {
                 let values = choices.iter().map(|one| format!("\"{}\"", one.value));
-                format!(", \"enum\": [{}]", values.collect::<Vec<_>>().join(", "))
+                let values = values.collect::<Vec<_>>().join(", ");
+                ("string", format!(", \"enum\": [{values}]"))
             }
-            _ => String::new(),
+            Kind::Steps => ("array", format!(", {STEPS}")),
+            _ => ("string", String::new()),
         };
         format!(
-            r#""{}": {{"type": "string", "description": "{}"{choices}}}"#,
+            r#""{}": {{"type": "{kind}", "description": "{}"{more}}}"#,
             self.name, self.description
         )
     }
@@ -344,6 +352,10 @@ pub enum Call {
     MakeTool,
     /// The one that [`view_name`] finds in the answer.
     OpenView,
+    /// Does the steps that [`view_steps`] finds in the answer.
+    UseView,
+    /// Builds the open view anew, see [`view_change`].
+    ChangeView,
     ShowDevices,
     ReadDevice(DeviceFunction),
     SwitchDevice(DeviceFunction, bool),
@@ -374,6 +386,8 @@ impl Call {
             Call::ShowHardware => "show_hardware",
             Call::MakeTool => "make_tool",
             Call::OpenView => OPEN_VIEW,
+            Call::UseView => USE_VIEW,
+            Call::ChangeView => CHANGE_VIEW,
             Call::ShowDevices => "show_devices",
             Call::ReadDevice(_) => "read_device",
             Call::SwitchDevice(..) => "switch_device",
@@ -390,6 +404,9 @@ impl Call {
             | Call::ShowHardware
             | Call::MakeTool
             | Call::OpenView
+            // What happens in a view stays in it.
+            | Call::UseView
+            | Call::ChangeView
             | Call::ShowDevices
             | Call::ReadDevice(_) => Consent::Never,
             Call::SetKeyboard(_)
@@ -451,9 +468,9 @@ fn written(answer: &str) -> Option<Option<Written>> {
     }
 }
 
-/// Also the ones that a model learns only with a device.
+/// Also the ones that a model learns only with a device or an open view.
 fn all() -> impl Iterator<Item = &'static Action> {
-    ACTIONS.iter().chain(&DEVICE_ACTIONS)
+    ACTIONS.iter().chain(&DEVICE_ACTIONS).chain(&VIEW_ACTIONS)
 }
 
 /// JSON that somebody wanted to read does not name an action.
@@ -495,7 +512,7 @@ struct Written {
     arguments: Arguments,
 }
 
-type Arguments = BTreeMap<String, Option<String>>;
+type Arguments = BTreeMap<String, Value>;
 
 /// Many models learned to write the arguments as a text with JSON in it.
 fn arguments<'de, D: Deserializer<'de>>(source: D) -> Result<Arguments, D::Error> {
@@ -518,8 +535,12 @@ impl Written {
 
     fn call(&self) -> Option<Call> {
         let action = all().find(|action| action.name == self.name)?;
-        let is_known = |name: &String| action.parameters.iter().any(|one| one.name == name);
-        if !self.arguments.keys().all(is_known) {
+        let is_known = |(name, value): (&String, &Value)| {
+            let parameter = action.parameters.iter().find(|one| one.name == name);
+            parameter
+                .is_some_and(|one| one.kind == Kind::Steps || value.is_string() || value.is_null())
+        };
+        if !self.arguments.iter().all(is_known) {
             return None;
         }
         match action.name {
@@ -543,6 +564,8 @@ impl Written {
             "show_hardware" => Some(Call::ShowHardware),
             "make_tool" => Some(Call::MakeTool),
             OPEN_VIEW => self.argument("name").map(|_| Call::OpenView),
+            USE_VIEW => self.steps().map(|_| Call::UseView),
+            CHANGE_VIEW => self.argument("how").map(|_| Call::ChangeView),
             "show_devices" => Some(Call::ShowDevices),
             "read_device" => self.function().map(Call::ReadDevice),
             "switch_device" => match self.argument("state")?.to_lowercase().as_str() {
@@ -557,8 +580,12 @@ impl Written {
     }
 
     fn argument(&self, name: &str) -> Option<&str> {
-        let argument = self.arguments.get(name)?.as_deref()?;
+        let argument = self.arguments.get(name)?.as_str()?;
         (!argument.is_empty()).then_some(argument)
+    }
+
+    fn steps(&self) -> Option<Vec<Step>> {
+        view::read_steps(self.arguments.get("steps")?)
     }
 
     fn function(&self) -> Option<DeviceFunction> {

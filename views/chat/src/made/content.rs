@@ -73,6 +73,21 @@ impl Content {
         }
     }
 
+    /// What it shows, for a model.
+    pub fn in_words(&mut self) -> String {
+        match self {
+            Content::Here(screen) => screen.in_words(),
+            Content::Cell(_) => String::new(),
+        }
+    }
+
+    pub fn use_element(&mut self, name: &str, value: Option<&str>) -> Result<String, String> {
+        match self {
+            Content::Here(screen) => screen.use_element(name, value),
+            Content::Cell(_) => Err("This view can only be read.".into()),
+        }
+    }
+
     pub fn open(&mut self) {
         if let Content::Here(screen) = self {
             screen.open();

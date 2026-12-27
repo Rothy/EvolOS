@@ -198,6 +198,28 @@ mod tests {
     use evolos_protocol::{Saving, SettingsEvent, SettingsRequest};
     use evolos_zones::ZONES;
 
+    /// On a slow PC, the list of models arrives when Setup is already open.
+    #[test]
+    fn a_new_list_of_models_takes_only_their_focus() {
+        let mut screen = Screen::full();
+        screen.open(Section::Model);
+        for number in [Action::Show(0), Action::Load(0), Action::UseModel(0)] {
+            screen.setup.focus = Some(number);
+            screen.setup.library_lost();
+            assert_eq!(screen.setup.focus, None);
+        }
+        screen.setup.focus = Some(Action::Write(Field::Computer));
+        screen.setup.library_lost();
+        assert_eq!(screen.setup.focus, Some(Action::Write(Field::Computer)));
+
+        let mut screen = Screen::full();
+        screen.open(Section::Keyboard);
+        screen.setup.library_lost();
+        screen.setup.keys_lost();
+        assert_eq!(screen.press(keys::ENTER), Some(Action::Finish));
+        assert!(screen.setup.is_finished);
+    }
+
     #[test]
     fn enter_is_enough_at_the_first_start() {
         for size in [(1024, 768), (1920, 1080), (800, 600)] {

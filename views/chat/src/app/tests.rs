@@ -194,7 +194,7 @@ pub(super) fn model(server: &str, name: &str) -> RemoteModel {
     }
 }
 
-pub(super) fn flash() -> RemoteModel {
+pub(crate) fn flash() -> RemoteModel {
     RemoteModel {
         server: Server::Cloud(Cloud::Mistral),
         name: "flash".into(),

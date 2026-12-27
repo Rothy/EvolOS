@@ -10,7 +10,7 @@ use alloc::{
     format,
     string::{String, ToString},
 };
-use evolos_actions::{Call, Consent, Layout, is_wish_for_view};
+use evolos_actions::{Call, Consent, Layout, is_wish_for_change, is_wish_for_view};
 use evolos_elements::flow::Scroll;
 use evolos_protocol::{ModelRequest, ToManager};
 use evolos_setup::{Section, clock, models, network};
@@ -168,8 +168,8 @@ impl App {
             Call::OpenSettings => self.open(Section::Keyboard),
             Call::ShowHardware => self.open(Section::Hardware),
             Call::MakeTool => self.make_tool(),
-            // Only an answer has the name, and it is opened there.
-            Call::OpenView => {}
+            // Only an answer says more about them, and they happen there.
+            Call::OpenView | Call::UseView | Call::ChangeView => {}
             Call::ShowDevices => {
                 let asked = self.asked.clone();
                 self.show_devices(&asked);
@@ -276,6 +276,10 @@ impl App {
             let text = text.trim().to_string();
             if is_wish_for_view(&text) {
                 self.ask_view(text, None, false);
+            } else if let View::Made(of) = self.view
+                && is_wish_for_change(&text)
+            {
+                self.ask_view(text, Some(of), false);
             } else {
                 self.ask(text, false);
             }

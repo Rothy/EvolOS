@@ -456,14 +456,17 @@ impl App {
                         }
                         Server::Cloud(_) => None,
                     };
+                    let what = if self.has_line() {
+                        "What you write and this view go"
+                    } else {
+                        "What you write goes"
+                    };
                     match (home, clouds) {
-                        (Some(home), Some(clouds)) => {
-                            format!("What you write goes {home}, or {clouds}.")
-                        }
-                        (Some(way), None) => format!("What you write goes {way}."),
+                        (Some(home), Some(clouds)) => format!("{what} {home}, or {clouds}."),
+                        (Some(way), None) => format!("{what} {way}."),
                         (None, clouds) => {
                             let way = clouds.unwrap_or_default();
-                            format!("What you write goes {way}, encrypted.")
+                            format!("{what} {way}, encrypted.")
                         }
                     }
                 }

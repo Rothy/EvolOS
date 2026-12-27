@@ -3,6 +3,7 @@
 mod layout;
 mod play;
 mod source;
+mod words;
 
 use alloc::{boxed::Box, collections::BTreeMap, rc::Rc, string::String, vec::Vec};
 use evolos_elements::{

@@ -1,8 +1,11 @@
 //! Finds out whether the user wants something to use, not an answer.
 
+mod change;
+
 use alloc::string::String;
 
 use crate::{FILLERS, QUESTIONS, parts, starts_with_one_of};
+pub use change::is_wish_for_change;
 
 const GERMAN_QUESTIONS: &str = "was wer wie wo wann warum wieso weshalb welche welcher welches \
     ist sind gibt hast kennst erkläre erklär schreib schreibe übersetze beschreibe erzähl erzähle \
@@ -130,22 +133,34 @@ const LONGEST_WISH: usize = 200;
 /// German. In doubt it says no, because the user can also ask with a button.
 pub fn is_wish_for_view(question: &str) -> bool {
     let question = question.trim();
-    let is_short = question.chars().count() <= LONGEST_WISH && !question.contains(['\n', '\r']);
-    if !is_short {
+    if !is_short(question) {
         return false;
     }
     let mut is_wish = false;
     for sentence in parts(question, |letter| matches!(letter, '?' | '!')) {
-        let sentence = without(&sentence, |word| {
-            FILLERS.contains(&word) || has(GREETINGS, word)
-        });
-        let first = sentence.first().map_or("", String::as_str);
-        if starts_with_one_of(sentence, QUESTIONS) || has(GERMAN_QUESTIONS, first) {
+        let sentence = polite(&sentence);
+        if is_question(sentence) {
             return false;
         }
         is_wish |= wants_a_thing(sentence);
     }
     is_wish
+}
+
+fn is_short(text: &str) -> bool {
+    text.chars().count() <= LONGEST_WISH && !text.contains(['\n', '\r'])
+}
+
+/// The sentence without what is only polite.
+fn polite(sentence: &[String]) -> &[String] {
+    without(sentence, |word| {
+        FILLERS.contains(&word) || has(GREETINGS, word)
+    })
+}
+
+fn is_question(sentence: &[String]) -> bool {
+    let first = sentence.first().map_or("", String::as_str);
+    starts_with_one_of(sentence, QUESTIONS) || has(GERMAN_QUESTIONS, first)
 }
 
 fn has(all: &str, word: &str) -> bool {

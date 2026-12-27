@@ -71,6 +71,7 @@ A deleted file stays on every PC whose EvolOS brought it along. To take a view a
 
 ## What makes a good entry
 
+- Its texts are in English. Only `words` may be in other languages.
 - It does one thing, and what it does is right. Say where a formula or a number comes from in the pull request.
 - It looks good in a small window too.
 - Its icon is one emoji that shows what it is for. No other view has it.

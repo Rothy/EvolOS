@@ -2,7 +2,9 @@
 //! conversation: beside the view on a wide screen, over its lower half on others.
 
 mod draw;
+mod sight;
 
+use alloc::string::String;
 use evolos_elements::{
     flow::{is_at_end, next_stop},
     paint::Rect,
@@ -34,6 +36,10 @@ pub(crate) struct Line {
     pub(crate) is_full: bool,
     /// The pointer called for the header.
     peeks: bool,
+    /// What the model on this PC read last about a view. It remembers that.
+    pub(crate) told: Option<String>,
+    /// The view that the last question was about, if a model can use it.
+    asked_at: Option<View>,
 }
 
 /// How a view and the line share the screen.

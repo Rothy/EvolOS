@@ -3,17 +3,18 @@
 use alloc::{boxed::Box, collections::VecDeque, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 use evolos_device::{
-    About, Function, Functions, Kind, MAX_NAME, NetworkStatus, PICTURE_PART, Picture, PublicKey,
-    Refusal, Reply, Request, Right, Rights,
+    About, Function, Functions, Kind, Link, MAX_NAME, NetworkStatus, PICTURE_PART, Picture,
+    PublicKey, Refusal, Reply, Request, Right, Rights,
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent, FIRST_RIGHTS,
     FunctionInfo, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Tag, add_tag,
 };
 
-use crate::saved::SavedDevice;
+use crate::{pairing::places, saved::SavedDevice};
 
-/// Addresses that worked, the last one first.
+/// Where to look for a device, the best place first: the one that worked last,
+/// or a new one of IPv6.
 const MOST_ADDRESSES: usize = 4;
 /// Wishes that may wait, enough to read every function twice.
 const MOST_JOBS: usize = 32;
@@ -236,6 +237,22 @@ impl Device {
         self.addresses.truncate(MOST_ADDRESSES);
     }
 
+    /// The device says itself where it is. A new address of IPv6 is tried next,
+    /// all others only if the one that works fails. Returns whether anything is new.
+    fn learn(&mut self, places: Vec<SocketAddr>) -> bool {
+        let mut is_new = false;
+        for place in places {
+            if self.addresses.contains(&place) {
+                continue;
+            }
+            is_new = true;
+            let at = usize::from(place.is_ipv4()).min(self.addresses.len());
+            self.addresses.insert(at, place);
+            self.addresses.truncate(MOST_ADDRESSES);
+        }
+        is_new
+    }
+
     /// Takes all of these tags or none.
     pub fn tag(&mut self, tags: Vec<Tag>) -> Outcome {
         let is_fine = tags.len() <= MAX_TAGS && tags.iter().all(Tag::is_valid);
@@ -307,8 +324,11 @@ impl Device {
         self.reached_at(address);
         self.last_contact = Some(now);
         outcome.is_changed = true;
-        for wish in [Wish::About, Wish::Look] {
-            self.add(None, wish, now);
+        // Its network, to learn where else it can be reached.
+        for wish in [Wish::About, Wish::Look, Wish::Network] {
+            if wish != Wish::Network || self.rights.observe {
+                self.add(None, wish, now);
+            }
         }
         self.refresh(now);
         self.go_on(&mut outcome, now);
@@ -714,6 +734,9 @@ impl Device {
                 outcome.events.extend(described);
             }
             (Wish::Network, Reply::Network(status)) => {
+                if let Link::Connected { addresses, .. } = &status.link {
+                    outcome.is_changed |= self.learn(places(addresses));
+                }
                 self.network = Some(status);
                 self.is_news();
             }

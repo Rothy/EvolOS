@@ -4,8 +4,8 @@
 use std::{net::SocketAddr, time::Duration};
 
 use evolos_device::{
-    Function, Functions, Kind, Owner, PublicKey, Pull, Refusal, Reply, Request, Right, Rights,
-    VERSION, frame::Frame,
+    Access, Function, Functions, Kind, Owner, Password, PublicKey, Pull, Refusal, Reply, Request,
+    Right, Rights, VERSION, frame::Frame,
 };
 use evolos_embedded::{Asker, Node};
 use evolos_fake_device::FakeBoard;
@@ -486,6 +486,34 @@ fn a_right_taken_back_counts_at_once() {
     let missing = DeviceProblem::Missing(Right::Control);
     assert_eq!(home.events.last().cloned(), failed(2, missing));
     assert!(!home.has_switched());
+}
+
+#[test]
+fn a_device_tells_where_else_it_can_be_reached() {
+    let mut home = Home::ready();
+    let access = Access {
+        name: "Home".try_into().unwrap(),
+        password: Password("a long password".try_into().unwrap()),
+    };
+    let reply = home.ask(Asker::Cable, 0, Request::Join(access));
+    assert!(matches!(reply, Reply::Network(_)));
+    let mut say_places = |places: [&str; 2]| {
+        let places = places.map(|place| place.parse().unwrap());
+        home.node
+            .network_connected(&places.into_iter().collect(), -50);
+        home.connect();
+        let known = home.devices.addresses(KEY).to_vec();
+        known.iter().map(ToString::to_string).collect::<Vec<_>>()
+    };
+    let old = "192.168.1.40:4000";
+    // Its address of IPv6 never changes, so it is tried next.
+    assert_eq!(
+        say_places(["192.168.1.41", "fe80::1"]),
+        ["[fe80::1]:48630", "192.168.1.41:48630", old]
+    );
+    // If only the old way works, nothing puts the other one first again.
+    let known = [old, "[fe80::1]:48630", "192.168.1.41:48630"];
+    assert_eq!(say_places(["192.168.1.41", "fe80::1"]), known);
 }
 
 #[test]

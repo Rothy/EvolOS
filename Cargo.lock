@@ -1685,7 +1685,7 @@ dependencies = [
 
 [[package]]
 name = "evolos-espressif"
-version = "0.6.3"
+version = "0.6.4"
 dependencies = [
  "embassy-executor",
  "embassy-futures",
@@ -1700,6 +1700,7 @@ dependencies = [
  "evolos-embedded",
  "evolos-secure",
  "serde",
+ "static_cell",
 ]
 
 [[package]]

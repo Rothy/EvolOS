@@ -1,6 +1,6 @@
 [package]
 name = "evolos-espressif"
-version = "0.6.3"
+version = "0.6.4"
 edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
@@ -31,3 +31,4 @@ evolos-device = { path = "../../sdk/device" }
 evolos-embedded = { path = "../core" }
 evolos-secure = { path = "../../sdk/secure" }
 serde = { version = "1.0", default-features = false }
+static_cell = "2.1.1"

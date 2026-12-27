@@ -11,8 +11,8 @@ mod radio;
 use core::cell::RefCell;
 
 use embassy_executor::Spawner;
-use embassy_futures::join::{join, join_array, join5};
-use embassy_net::{ConfigV6, DhcpConfig, StackResources};
+use embassy_futures::join::{join, join5};
+use embassy_net::{ConfigV6, DhcpConfig, Stack, StackResources};
 use embassy_time::{Duration, Timer, with_timeout};
 use esp_hal::{
     peripherals::TIMG0,
@@ -25,6 +25,7 @@ use evolos_device::{
     frame::{self, MAX_FRAME, Receiver},
 };
 use evolos_embedded::{Asker, Node};
+use static_cell::StaticCell;
 
 use board::Chip;
 use chip::Cable;
@@ -44,7 +45,11 @@ const SEND: Duration = Duration::from_millis(200);
 const RADIO_MEMORY: usize = 64 << 10;
 
 #[esp_hal::main]
-async fn main(_spawner: Spawner) -> ! {
+async fn main(spawner: Spawner) -> ! {
+    static NODE: StaticCell<RefCell<Node<Chip>>> = StaticCell::new();
+    static RESOURCES: StaticCell<StackResources<{ connection::PLACES + 3 }>> = StaticCell::new();
+    static FREE: StaticCell<connection::Free> = StaticCell::new();
+
     let chip = esp_hal::init(esp_hal::Config::default());
     let timers = TimerGroup::new(chip.TIMG0);
     let mut watchdog = timers.wdt;
@@ -60,7 +65,7 @@ async fn main(_spawner: Spawner) -> ! {
 
     // SAFETY: Nothing else in this program creates a driver for the first I2C
     // bus, or for a pin that the rules of the board allow.
-    let node = RefCell::new(Node::start(unsafe { Chip::new(chip.FLASH) }));
+    let node = &*NODE.init_with(|| RefCell::new(Node::start(unsafe { Chip::new(chip.FLASH) })));
 
     esp_rtos::start(timers.timer0);
 
@@ -70,24 +75,35 @@ async fn main(_spawner: Spawner) -> ! {
         .expect("nothing else uses the radio");
     let random = Rng::new();
     let seed = u64::from(random.random()) << 32 | u64::from(random.random());
-    let mut resources = StackResources::<{ connection::PLACES + 3 }>::new();
+    let resources = RESOURCES.init_with(StackResources::new);
     let mut config = embassy_net::Config::dhcpv4(DhcpConfig::default());
     config.ipv6 = ConfigV6::Static(radio::own_address());
-    let (stack, mut runner) = embassy_net::new(Interface::station(), config, &mut resources, seed);
+    let (stack, mut runner) = embassy_net::new(Interface::station(), config, resources, seed);
 
-    let free = connection::Free::new();
+    let free = &*FREE.init_with(connection::Free::new);
+    for _ in 0..connection::PLACES {
+        spawner.spawn(serve(stack, node, free).expect("there is room for each place"));
+    }
     join5(
-        answer(usb, &node),
-        radio::run(radio, stack, &node),
+        answer(usb, node),
+        radio::run(radio, stack, node),
         runner.run(),
-        join(
-            join_array([(); connection::PLACES].map(|()| connection::serve(stack, &node, &free))),
-            connection::call(stack, &node),
-        ),
-        join(live(watchdog, &node), rules(&node)),
+        connection::call(stack, node),
+        join(live(watchdog, node), rules(node)),
     )
     .await
     .0
+}
+
+/// A task of its own for each place. Together in one, they would have to pass
+/// through the stack at the start, and it is too small for that on an ESP32.
+#[embassy_executor::task(pool_size = connection::PLACES)]
+async fn serve(
+    stack: Stack<'static>,
+    node: &'static RefCell<Node<Chip>>,
+    free: &'static connection::Free,
+) {
+    connection::serve(stack, node, free).await;
 }
 
 async fn answer(mut usb: Cable, node: &RefCell<Node<Chip>>) -> ! {

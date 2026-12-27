@@ -195,7 +195,15 @@ cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- --device Kitchen upd
 - **A device takes only firmware from publishers it trusts.** Pairing adds your PC. `publishers add` and `publishers remove` change the list, only over the cable.
 - A board that was installed before 2026-12-26 needs `tools/embedded.py` over the cable once more, because it still has another [bootloader](espressif/bootloader). It keeps its settings.
 
-How it works: [ADR 0028](../docs/adr/0028-updates-for-devices.md).
+EvolOS can install it too, on request or by itself. Sign the firmware for it, start EvolOS with this stick and open the page of the device:
+
+```text
+cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- pack firmware.bin F:\EVOLOS
+```
+
+The device has to trust this PC. One that you paired with this tool does. One that EvolOS paired needs `publishers add` over the cable, with the key that `pack` shows.
+
+How it works: [ADR 0028](../docs/adr/0028-updates-for-devices.md) and [ADR 0055](../docs/adr/0055-firmware-from-evolos.md).
 
 ## What you can rely on
 

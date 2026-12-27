@@ -15,7 +15,7 @@ const PIN: u8 = 8;
 
 impl Home {
     /// Two managers, and devices that the first one paired.
-    fn with_things(count: usize, has_list: bool) -> Home {
+    pub fn with_things(count: usize, has_list: bool) -> Home {
         let mut home = Home::with_unit(2, 0);
         for at in 0..count {
             let mut thing = FakeDevice::new(&[output("light", PIN)]);
@@ -93,7 +93,7 @@ impl Home {
         }
     }
 
-    fn own_key(&self, at: usize) -> PublicKey {
+    pub fn own_key(&self, at: usize) -> PublicKey {
         self.pcs[at].center.own_key().unwrap()
     }
 

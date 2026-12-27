@@ -10,6 +10,9 @@ extern crate alloc;
 
 mod board;
 mod drivers;
+mod firmware;
+#[cfg(test)]
+mod firmware_tests;
 mod folders;
 mod joining;
 mod leading;

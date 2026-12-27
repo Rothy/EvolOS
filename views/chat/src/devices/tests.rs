@@ -28,6 +28,8 @@ fn add(app: &mut App, key: PublicKey, name: &str, functions: &[(&str, Harm)]) {
         firmware: "1".into(),
         functions: functions.len() as u8,
         standing: evolos_protocol::Standing::Unknown,
+        updates: evolos_protocol::Updates::Manual,
+        update: evolos_protocol::Update::Nothing,
     }));
     for (index, (name, harm)) in functions.iter().enumerate() {
         app.device(DevicesEvent::Function {
@@ -328,4 +330,24 @@ fn a_sentence_asks_to_take_over() {
         assert_eq!(app.view, View::Devices, "{text}");
         assert_eq!(app.devices.take_effects(), [], "only a person can agree");
     }
+}
+
+#[test]
+fn a_sentence_opens_the_page_for_new_firmware() {
+    let app = at_home();
+    let name = app.devices.functions().next().unwrap().device_name;
+    let texts = [
+        format!("Update {name}"),
+        format!("install firmware on {name}"),
+    ];
+    for text in texts {
+        let mut app = at_home();
+        enter(&mut app, &text);
+        assert_eq!(app.view, View::Devices, "{text}");
+        app.devices.set_shown(true);
+        let effects = app.devices.take_effects();
+        let is_only_open = matches!(effects[..], [DevicesRequest::Watch(Some(_))]);
+        assert!(is_only_open, "a person has to agree: {effects:?}");
+    }
+    assert!(!app.asks_to_update("update my text"));
 }

@@ -119,6 +119,13 @@ impl App {
         self.devices.has_any() && all.contains(&plain.as_str())
     }
 
+    /// Whether the user wants new firmware on one of their devices.
+    pub(crate) fn asks_to_update(&self, text: &str) -> bool {
+        let plain = text.trim().to_lowercase();
+        let begins = ["update ", "install firmware on "];
+        begins.iter().any(|begin| plain.starts_with(begin)) && self.devices.named_in(text).is_some()
+    }
+
     /// Whether the user wants to join the unit of another EvolOS.
     pub(crate) fn asks_to_join(&self, text: &str) -> bool {
         let plain = text.trim().trim_end_matches(['.', '!']).to_lowercase();

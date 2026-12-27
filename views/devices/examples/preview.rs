@@ -20,7 +20,7 @@ use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, SCREEN};
 use evolos_protocol::{
     ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem,
     DevicesEvent, DevicesRequest, FunctionInfo, Harm, JoinProblem, Joining, ManagerInfo, Offers,
-    PartInfo, Plugged, PluggedState, Said, UnitInfo, read_tags,
+    PartInfo, Plugged, PluggedState, Said, UnitInfo, Update, UpdateWait, Updates, read_tags,
 };
 
 const NOW: Duration = Duration::from_secs(4000);
@@ -60,6 +60,8 @@ fn device(view: &mut Devices, info: DeviceInfo, functions: Vec<FunctionInfo>) {
     view.event(DevicesEvent::Device(DeviceInfo {
         functions: functions.len() as u8,
         standing: evolos_protocol::Standing::Fine,
+        updates: Updates::Manual,
+        update: Update::Nothing,
         ..info
     }));
     for (index, function) in functions.into_iter().enumerate() {
@@ -93,6 +95,8 @@ fn info(
         firmware: contact.map_or("", |_| "0.2.0").into(),
         functions: 0,
         standing: evolos_protocol::Standing::Fine,
+        updates: Updates::Manual,
+        update: Update::Nothing,
     }
 }
 
@@ -392,6 +396,47 @@ fn save_joining(folder: &Path) {
     save(&mut view, folder, "45-manager", usual);
 }
 
+fn save_firmware(folder: &Path) {
+    let version = || "0.8.0".to_string();
+    let ready = |waits| Update::Ready {
+        version: version(),
+        waits,
+    };
+    let (sent, back) = (version(), version());
+    let all = [
+        ("46-new-firmware", Updates::Manual, ready(None)),
+        (
+            "47-firmware-waits",
+            Updates::Automatic,
+            ready(Some(UpdateWait::Proven)),
+        ),
+        (
+            "48-sends-firmware",
+            Updates::Manual,
+            Update::Sending {
+                version: sent,
+                percent: 45,
+            },
+        ),
+        (
+            "49-went-back",
+            Updates::Automatic,
+            Update::WentBack { version: back },
+        ),
+    ];
+    for (name, updates, update) in all {
+        let mut view = home();
+        let mut info = info(1, "Workshop", Some(4), true, Rights::ALL);
+        (info.updates, info.update) = (updates, update);
+        view.event(DevicesEvent::Device(info));
+        if name.starts_with("49") {
+            save(&mut view, folder, "50-went-back-list", (1366, 768));
+        }
+        view.act(Action::Open(PublicKey([1; 32])));
+        save(&mut view, folder, name, (1366, 1000));
+    }
+}
+
 fn save_unit(folder: &Path) {
     let usual = (1366, 768);
     let mut view = Devices::default();
@@ -476,6 +521,7 @@ fn main() {
     key[..2].copy_from_slice(&[0, 0]);
     view.act(Action::Open(PublicKey(key)));
     save(&mut view, &folder, "9-computer", usual);
+    save_firmware(&folder);
 
     let mut view = Devices::default();
     fill(&mut view, 500);

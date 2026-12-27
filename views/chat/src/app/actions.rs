@@ -212,6 +212,10 @@ impl App {
         } else if self.asks_to_lead(&text) {
             self.editor.clear();
             self.lead_unit();
+        } else if self.asks_to_update(&text) {
+            // The page has the button, so nothing is installed by mistake.
+            self.editor.clear();
+            self.show_devices(&text);
         } else if self.asks_for_devices(&text) {
             self.editor.clear();
             self.show_devices("");

@@ -23,7 +23,7 @@ use evolos_elements::{
 use evolos_protocol::{DeviceKind, MAX_FOLDERS, Standing, tags_text};
 
 use crate::{
-    Action, Devices, Field, Show, board,
+    Action, Devices, Field, Show, board, firmware,
     folders::Folder,
     state::{Device, Question},
     words::{self, kind_name, right_name, right_text, since, version, wiring},
@@ -277,7 +277,8 @@ impl Devices {
         let dot = Rect::new(row.x + INSET, middle - DOT / 2, DOT, DOT);
         scene.fill(dot, DOT / 2, color);
         // Of a device that is away, a person wants to know since when.
-        let is_away = device.changed.is_none() && !info.is_connected;
+        let is_updating = firmware::state(&info.update).is_some();
+        let is_away = device.changed.is_none() && !info.is_connected && !is_updating;
         let state = match info.last_contact {
             Some(_) if is_away && !info.is_refused => {
                 let ago = since(info.last_contact, self.now).to_lowercase();
@@ -362,6 +363,9 @@ impl Devices {
                 row.add(|at| draw_rights(scene, at, device));
                 row.height()
             });
+            if info.kind == DeviceKind::Embedded {
+                flow.apart(|at| firmware::draw(scene, at, device));
+            }
             flow.apart(|at| {
                 let remove = Button::new(Some(Action::Remove), "Remove device", Look::Outlined);
                 scene.buttons(at, &[remove.icon(Icon::Trash)])
@@ -382,6 +386,7 @@ impl Devices {
         if !tags.is_empty() {
             facts.push(("Tags", tags));
         }
+        facts.push(("New firmware", firmware::name(device.info.updates).into()));
         for one in &device.functions {
             facts.push((one.function.name.as_str(), wiring(&one.function)));
         }
@@ -679,6 +684,8 @@ fn state(device: &Device) -> (&'static str, u32) {
         (text, AMBER)
     } else if device.info.is_connected && device.info.standing == Standing::Other {
         ("Obeys another EvolOS", AMBER)
+    } else if let Some(state) = firmware::state(&device.info.update) {
+        state
     } else if device.info.is_connected {
         ("Connected", LIVING)
     } else if device.info.is_refused {

@@ -60,6 +60,23 @@ pub fn explain(problem: &DeviceProblem) -> String {
         DeviceProblem::Refused(Refusal::NotLeading { .. }) => {
             "The device obeys another EvolOS now. Nothing was changed.".into()
         }
+        DeviceProblem::Refused(Refusal::Signature) => {
+            "The device does not trust whoever signed this firmware. Only its cable can change that."
+                .into()
+        }
+        DeviceProblem::Refused(Refusal::Length) => {
+            "The device has no room for this firmware.".into()
+        }
+        DeviceProblem::Refused(Refusal::Bootloader) => {
+            "The device could not go back if the new firmware failed. Install EvolOS Embedded once \
+             more over the cable."
+                .into()
+        }
+        DeviceProblem::NoUpdate => "There is no newer firmware for this device.".into(),
+        DeviceProblem::NeverUpdates => {
+            "This device never gets new firmware. You can change that on its page.".into()
+        }
+        DeviceProblem::BadFile => "The file on the stick is damaged or changed.".into(),
         DeviceProblem::Refused(_) => "The device refused this. Nothing was changed.".into(),
         DeviceProblem::Nonsense => {
             "The device answered something that makes no sense, so its state is not known.".into()
@@ -112,7 +129,9 @@ pub(crate) const fn right_text(right: Right) -> &'static str {
     match right {
         Right::Observe => "See the state of this device.",
         Right::Control => "Use what it offers, by a button or an order in the chat.",
-        Right::Develop => "Change how it is set up, such as its name, network and connections.",
+        Right::Develop => {
+            "Change how it is set up, such as its name, network, connections and firmware."
+        }
     }
 }
 

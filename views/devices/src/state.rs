@@ -12,15 +12,15 @@ use evolos_elements::{
 };
 use evolos_protocol::{
     Changing, DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo,
-    Harm, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UnitInfo, UsbDevice,
-    add_tag, keys, read_tags, tags_text,
+    Harm, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UnitInfo, Updates,
+    UsbDevice, add_tag, keys, read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
 use crate::{
     board::{Shown, part_names},
     drivers::{DriverState, KeptDriver},
-    explain,
+    explain, firmware,
     folders::{Label, Word, Words},
     listed::Listed,
     setup::{Choose, Draft},
@@ -139,6 +139,10 @@ pub enum Action {
     /// Takes the open function away from the device.
     RemoveFunction,
     Allow(Right, bool),
+    /// What happens with new firmware for the open device.
+    Updates(Updates),
+    /// Installs the newest firmware on the open device.
+    Install,
     /// Takes the functions that the device has now.
     Accept,
     /// Opens the question whether to remove the device.
@@ -566,7 +570,9 @@ impl Devices {
     pub(crate) fn found(&self) -> Vec<&Device> {
         let mut found: Vec<&Device> = self.searched().collect();
         found.retain(|device| device.fits(self.shows));
-        found.sort_by_cached_key(|device| (device.changed.is_none(), in_order(&device.info.name)));
+        found.sort_by_cached_key(|device| {
+            (!device.fits(Show::NeedsYou), in_order(&device.info.name))
+        });
         found
     }
 
@@ -591,7 +597,7 @@ impl Device {
     fn fits(&self, show: Show) -> bool {
         match show {
             Show::All => true,
-            Show::NeedsYou => self.changed.is_some(),
+            Show::NeedsYou => self.changed.is_some() || firmware::needs_you(&self.info.update),
             Show::Connected => self.info.is_connected,
             Show::NotReached => !self.info.is_connected,
         }
@@ -671,6 +677,8 @@ impl Devices {
                 self.list = Scroll::default();
                 return;
             }
+            Action::Updates(updates) => return self.choose_updates(updates),
+            Action::Install => return self.install(),
             Action::Kind(kind) => {
                 self.kind = kind;
                 self.list = Scroll::default();
@@ -781,6 +789,8 @@ impl Devices {
             | Action::AskTags
             | Action::Tag(_)
             | Action::AskMore
+            | Action::Updates(_)
+            | Action::Install
             | Action::AskUnit
             | Action::EndUnit
             | Action::FindUnits

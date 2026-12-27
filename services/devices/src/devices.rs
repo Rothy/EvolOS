@@ -20,6 +20,7 @@ use crate::{
     },
     saved::{SavedList, Unreadable},
     unit::{Unit, Version},
+    updating::Updating,
 };
 
 /// The connection proves the key before anything arrives here.
@@ -85,7 +86,7 @@ pub struct Seen {
 
 #[derive(Default)]
 pub struct Devices {
-    all: Vec<Device>,
+    pub(crate) all: Vec<Device>,
     /// The groups of tags that make folders, from the outside to the inside.
     folders: Vec<String>,
     /// With it, this EvolOS proves to devices who it is. Nobody else may see it.
@@ -105,6 +106,7 @@ pub struct Devices {
     lead: Option<Rc<Lead>>,
     /// A device obeys another manager.
     is_challenged: bool,
+    pub(crate) updating: Updating,
 }
 
 /// Another manager took over in the meantime. These devices are only here.
@@ -129,13 +131,19 @@ impl Devices {
             unit,
             ..Devices::default()
         };
+        let chosen = &saved.updates.chosen;
         for device in saved.devices {
+            let updates = chosen.iter().find(|(key, _)| *key == device.key);
+            let updates = updates.map(|(_, updates)| *updates);
             let is_new = new.all.iter().all(|other| other.key != device.key);
             if is_new && new.all.len() < MAX_DEVICES && new.is_free(&device.name, device.key) {
-                new.all.push(Device::from_saved(device));
+                let mut device = Device::from_saved(device);
+                device.updates = updates.unwrap_or_default();
+                new.all.push(device);
             }
         }
         new.sort_by(saved.folders);
+        new.updating = Updating::from_saved(saved.updates);
         new
     }
 
@@ -167,7 +175,8 @@ impl Devices {
             seen: core::mem::take(&mut self.seen),
             ..Devices::from_saved(saved, Some(unit))
         };
-        let old = core::mem::replace(self, new);
+        let mut old = core::mem::replace(self, new);
+        self.updating.take_files(&mut old.updating);
         let is_gone = |key: &PublicKey| self.keys().all(|one| one != *key);
         let (gone, names): (Vec<PublicKey>, Vec<String>) = old
             .names()
@@ -374,6 +383,7 @@ impl Devices {
             private_key: self.private_key,
             folders: self.folders.clone(),
             devices: self.all.iter().map(Device::to_saved).collect(),
+            updates: self.updating.to_saved(&self.all),
         }
     }
 
@@ -506,7 +516,8 @@ impl Devices {
 
     /// When [`Input::Nothing`] has something to do at the latest.
     pub fn deadline(&self) -> Option<Duration> {
-        self.all.iter().filter_map(Device::deadline).min()
+        let devices = self.all.iter().filter_map(Device::deadline);
+        devices.chain(self.updating_deadline()).min()
     }
 
     pub fn handle(&mut self, input: Input, now: Duration) -> Vec<Output> {
@@ -548,7 +559,8 @@ impl Devices {
                 DevicesRequest::Read { id, .. }
                 | DevicesRequest::Switch { id, .. }
                 | DevicesRequest::Describe { id, .. }
-                | DevicesRequest::Setup { id, .. } => failed(id, DeviceProblem::Passive),
+                | DevicesRequest::Setup { id, .. }
+                | DevicesRequest::Update { id, .. } => failed(id, DeviceProblem::Passive),
                 // Only the active manager changes something. The view does not
                 // offer it.
                 _ => Vec::new(),
@@ -643,6 +655,14 @@ impl Devices {
             DevicesRequest::Setup { id, device, setup } => {
                 self.wish(id, device, Wish::Setup(setup), now)
             }
+            DevicesRequest::Updates { device, updates } => {
+                self.choose_updates(device, updates);
+                self.with(device, |_| shown())
+            }
+            DevicesRequest::Update { id, device } => match self.ask_update(device) {
+                Ok(()) => Vec::from([Output::Chat(DevicesEvent::Done { id })]),
+                Err(problem) => failed(id, problem),
+            },
             DevicesRequest::Remove { device } => {
                 if self.watched == Some(device) {
                     self.watched = None;
@@ -677,7 +697,11 @@ impl Devices {
     }
 
     /// An unknown device changes nothing.
-    fn with(&mut self, key: PublicKey, step: impl FnOnce(&mut Device) -> Outcome) -> Vec<Output> {
+    pub(crate) fn with(
+        &mut self,
+        key: PublicKey,
+        step: impl FnOnce(&mut Device) -> Outcome,
+    ) -> Vec<Output> {
         let Some(device) = self.all.iter_mut().find(|device| device.key == key) else {
             return Vec::new();
         };

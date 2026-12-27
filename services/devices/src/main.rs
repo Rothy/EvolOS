@@ -91,7 +91,7 @@ impl Cell {
                 }
                 Service::DeviceList => {
                     self.storage = Some(Link::new(channel));
-                    self.center.on_stick.storage_connected();
+                    self.center.storage_connected();
                 }
                 Service::DeviceConnections => {
                     self.network = Some(Link::new(channel));
@@ -134,6 +134,15 @@ impl Cell {
                     log!("saving: {saving:?}");
                     self.center.saved(saving);
                 }
+                Some(Ok(Some((
+                    DeviceListEvent::Firmware {
+                        chip,
+                        start,
+                        length,
+                        data,
+                    },
+                    _,
+                )))) => self.center.firmware(&chip, start, length, &data),
                 Some(Err(_)) => self.storage = None,
                 _ => break,
             }

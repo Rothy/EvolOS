@@ -80,9 +80,21 @@ impl Center {
         self.managers.cannot_save = saving == Saving::Fails;
     }
 
-    /// The next part of the list for the stick, if it is not there yet.
+    /// A part of a file with firmware arrived.
+    pub fn firmware(&mut self, chip: &str, start: u32, length: u32, data: &[u8]) {
+        self.devices.file_arrived(chip, start, length, data);
+    }
+
+    pub fn storage_connected(&mut self) {
+        self.on_stick.storage_connected();
+        self.devices.updating.storage_connected();
+    }
+
+    /// The next message for the storage: a part of the list that is not on the
+    /// stick yet, or a question for firmware.
     pub fn next_save(&mut self) -> Option<DeviceListRequest> {
-        self.on_stick.next_request(&self.devices)
+        let save = self.on_stick.next_request(&self.devices);
+        save.or_else(|| self.devices.updating.next_request())
     }
 
     /// The public key of this EvolOS.
@@ -210,6 +222,12 @@ impl Center {
             let steps = self.lines.stop(now);
             effects.extend(self.follow(steps, now));
         }
+        let visits = self.visits();
+        let outputs = self.devices.go_on_updating(visits, now);
+        if !outputs.is_empty() {
+            self.changed();
+            effects.extend(self.follow_all(outputs, now));
+        }
         if core::mem::take(&mut self.may_share) {
             let random = self.random;
             self.devices.count_changes(|| {
@@ -261,17 +279,33 @@ impl Center {
                 self.changed();
             }
             for output in self.devices.handle(input, now) {
-                match output {
-                    Output::Chat(event) => effects.push(Effect::Chat(event)),
-                    Output::Send {
-                        device,
-                        number,
-                        request,
-                    } => steps.extend(self.lines.send(device, number, &request, now)),
-                    Output::Disconnect(device) => steps.extend(self.lines.forget(device)),
-                }
+                steps.extend(self.carry(output, &mut effects, now));
             }
         }
         effects
+    }
+
+    fn follow_all(&mut self, outputs: Vec<Output>, now: Duration) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for output in outputs {
+            let steps = self.carry(output, &mut effects, now);
+            effects.extend(self.follow(steps, now));
+        }
+        effects
+    }
+
+    fn carry(&mut self, output: Output, effects: &mut Vec<Effect>, now: Duration) -> Vec<Step> {
+        match output {
+            Output::Chat(event) => {
+                effects.push(Effect::Chat(event));
+                Vec::new()
+            }
+            Output::Send {
+                device,
+                number,
+                request,
+            } => self.lines.send(device, number, &request, now),
+            Output::Disconnect(device) => self.lines.forget(device),
+        }
     }
 }

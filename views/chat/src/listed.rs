@@ -346,13 +346,13 @@ mod tests {
         app.change_device(Change::LookForDriver(0));
         app.take_effects();
         news(&mut app, DriverNews::Checked { number: 7 });
-        let (name, value) = ("driver-list".into(), "7".into());
+        let (name, value) = ("drivers".into(), "7".into());
         let save = Request::Settings(SettingsRequest::Set { name, value });
         assert!(app.take_effects().contains(&Effect::Setup(save)));
 
         let (mut app, _) = with(UpdateMode::Off);
         app.settings(SettingsEvent::Value {
-            name: "driver-list".into(),
+            name: "drivers".into(),
             value: "7".into(),
         });
         app.show(View::Devices);

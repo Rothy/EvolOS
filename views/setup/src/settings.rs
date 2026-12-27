@@ -16,7 +16,7 @@ const SETUP: &str = "setup";
 const FINISHED: &str = "finished";
 const UPDATES: &str = "updates";
 /// The number of the last list of drivers.
-const DRIVERS: &str = "driver-list";
+const DRIVERS: &str = "drivers";
 /// With the place in the list behind it, beginning with 1.
 const MODEL: &str = "model.";
 const CLOUDS: [(Cloud, &str); 2] = [(Cloud::Mistral, "mistral"), (Cloud::Foundry, "foundry")];
@@ -299,8 +299,8 @@ mod tests {
             ("setup", "started"),
             ("updates", "Automatic"),
             ("updates", ""),
-            ("driver-list", "new"),
-            ("driver-list", "4294967296"),
+            ("drivers", "new"),
+            ("drivers", "4294967296"),
             ("share.view", "sometimes"),
             ("share.view", ""),
             ("share.", "always"),

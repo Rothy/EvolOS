@@ -362,7 +362,7 @@ mod tests {
     fn the_number_of_the_drivers_only_grows() {
         let mut setup = Setup::default();
         let value = |value: &str| SettingsEvent::Value {
-            name: "driver-list".into(),
+            name: "drivers".into(),
             value: value.into(),
         };
         setup.settings(value("7"));
@@ -373,7 +373,7 @@ mod tests {
             (7, [].into())
         );
         setup.driver_list_checked(8);
-        let (name, number) = ("driver-list".into(), "8".into());
+        let (name, number) = ("drivers".into(), "8".into());
         let save = SettingsRequest::Set {
             name,
             value: number,

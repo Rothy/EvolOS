@@ -2,6 +2,7 @@
 
 use super::{Action, App, Effect, Question, STARTERS, View};
 use crate::{
+    made::Origin,
     share::Page,
     web,
     wish::{self, sentence},
@@ -10,7 +11,7 @@ use alloc::{
     format,
     string::{String, ToString},
 };
-use evolos_actions::{Call, Consent, Layout, is_wish_for_change, is_wish_for_view};
+use evolos_actions::{Call, Consent, Layout, is_wish_for_change, is_wish_for_view, wanted_camera};
 use evolos_elements::flow::Scroll;
 use evolos_protocol::{ModelRequest, ToManager};
 use evolos_setup::{Section, clock, models, network};
@@ -178,6 +179,7 @@ impl App {
             }
             Call::ReadDevice(function) => self.order(function, None, agreed),
             Call::SwitchDevice(function, on) => self.order(function, Some(on), agreed),
+            Call::ShowCamera => self.show_camera(),
             Call::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),
             Call::ShutDown => self.effects.push(Effect::Manager(ToManager::ShutDown)),
         }
@@ -240,6 +242,8 @@ impl App {
         } else if let Some(view) = self.kept.named(&text) {
             self.editor.clear();
             self.open_kept(view);
+        } else if let Some(is_on) = wanted_camera(&text) {
+            self.order_camera(is_on);
         } else if let Some(address) = web::typed(&text) {
             self.open_address(address);
         } else if wish::asks_for_time(&text) {
@@ -292,6 +296,7 @@ impl App {
             if is_wish_for_view(&text) {
                 self.ask_view(text, None, false);
             } else if let View::Made(of) = self.view
+                && of != Origin::Camera
                 && is_wish_for_change(&text)
             {
                 self.ask_view(text, Some(of), false);

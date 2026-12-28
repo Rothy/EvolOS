@@ -11,7 +11,7 @@ use core::time::Duration;
 use evolos_actions::Call;
 use evolos_protocol::{
     CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, InstallEvent,
-    LibraryEvent, ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager,
+    LibraryEvent, ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager, UsbDevice,
     ViewsRequest, WebRequest, WorkshopRequest,
 };
 
@@ -244,6 +244,8 @@ pub struct App {
     pub(crate) devices: Devices,
     pub(crate) workshop: Workshop,
     pub(crate) drivers: Drivers,
+    /// The one that the person opened last.
+    pub(crate) camera: Option<UsbDevice>,
     pub(crate) listed: ListedDrivers,
     pub(crate) errand: Errand,
     /// Orders for devices without an answer yet.
@@ -340,6 +342,7 @@ impl App {
             devices: Devices::default(),
             workshop: Workshop::default(),
             drivers: Drivers::default(),
+            camera: None,
             listed: ListedDrivers::default(),
             errand: Errand::default(),
             ordered: Vec::new(),
@@ -645,13 +648,21 @@ impl App {
     }
 
     pub(crate) fn show(&mut self, view: View) {
+        // Nothing leads back to a camera, which only a person opens.
+        let before = match self.view {
+            View::Made(Origin::Camera) => View::Chat,
+            before => before,
+        };
+        if view != View::Made(Origin::Camera) {
+            self.close_camera();
+        }
         if view == View::Setup && self.view != View::Setup {
-            self.before_setup = self.view;
+            self.before_setup = before;
         }
         if view == View::Devices && !matches!(self.view, View::Devices | View::Workshop) {
             // Setup could lead back here, and then nothing would lead out.
-            self.before_devices = match self.view {
-                View::Made(_) => self.view,
+            self.before_devices = match before {
+                View::Made(_) => before,
                 _ => View::Chat,
             };
         }
@@ -696,6 +707,11 @@ impl App {
             DeviceChange::Build(index) => {
                 if let Some(device) = self.devices.without_driver(index).cloned() {
                     self.open_workshop(device);
+                }
+            }
+            DeviceChange::OpenCamera(index) => {
+                if let Some(camera) = self.devices.without_driver(index).cloned() {
+                    self.open_camera(camera);
                 }
             }
             DeviceChange::StartAgain(index) => self.start_driver_again(index),

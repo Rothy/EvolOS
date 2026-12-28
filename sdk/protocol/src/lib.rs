@@ -434,6 +434,12 @@ pub enum ToManager {
     /// The answer to [`FromManager::MayReplace`], as soon as it is true.
     Replace,
     Driver(DriverWish),
+    /// Like [`ToManager::OpenView`], for the camera with this place among the USB
+    /// devices. A person opened it. The last camera goes off.
+    OpenCamera {
+        place: u8,
+        device: Vec<u8>,
+    },
 }
 
 /// The cells for the drivers that a person keeps.

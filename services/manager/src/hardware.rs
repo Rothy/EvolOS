@@ -165,8 +165,13 @@ impl Hardware {
             }
         }
         for device in self.usb.values() {
-            let is_used = !device.used_as.is_empty();
-            let lines = if is_used { &mut driven } else { &mut missing };
+            // The driver of a camera only runs while a person sees its picture.
+            let has_driver = !device.used_as.is_empty() || device.is_camera();
+            let lines = if has_driver {
+                &mut driven
+            } else {
+                &mut missing
+            };
             lines.push(usb_line(device));
         }
         // Their numbers depend on which one was faster.
@@ -422,6 +427,17 @@ mod tests {
              \nNeeds no driver\n\
              Bridge: 1234:a348, class 060400, revision 10, PCI 01:00.0\n"
         );
+    }
+
+    #[test]
+    fn a_camera_has_a_driver_that_nobody_started_yet() {
+        let mut hardware = Hardware::new(vec![], Duration::ZERO);
+        hardware.attached(8, usb(&[1, 3], 0x0E_0200, "Cam", ""), Duration::ZERO);
+        let text = report(&mut hardware, LATER).unwrap();
+        let expected = "\nWith a driver\nWebcam: Cam, 046d:082d, class 0e0200, USB 1-3\n";
+        assert!(text.ends_with(expected), "{text}");
+        assert_eq!(hardware.unused().count(), 1, "a person can open it");
+        assert_eq!(hardware.owner(&[1, 3]), Some(8));
     }
 
     #[test]

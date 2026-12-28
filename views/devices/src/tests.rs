@@ -516,6 +516,33 @@ fn a_device_without_a_driver_leads_to_the_workshop() {
 }
 
 #[test]
+fn a_camera_can_be_opened_without_the_workshop() {
+    let device = |product, class| UsbDevice {
+        place: vec![1, 1],
+        vendor: 8,
+        product,
+        classes: vec![class],
+        ..UsbDevice::default()
+    };
+    let mut view = Devices::default();
+    view.unused(Some(device(1, 0x0E_0200)));
+    view.unused(Some(device(2, 0xFF_0000)));
+    view.all_arrived();
+    assert_eq!(view.cameras().count(), 1);
+    let first = [Action::OpenCamera(0), Action::Build(1)];
+    for size in [SIZE, (320, 200)] {
+        assert!(actions(&mut view, size).starts_with(&first));
+    }
+    view.act(Action::OpenCamera(0));
+    assert_eq!(view.take_effects(), []);
+    // Then the person has a program for it that they want to use.
+    view.show_drivers(vec![], vec![Some(DriverState::Running), None]);
+    assert_eq!(view.cameras().count(), 0);
+    let first = [Action::Build(0), Action::Build(1)];
+    assert!(actions(&mut view, SIZE).starts_with(&first));
+}
+
+#[test]
 fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
     let kept = |product, share| KeptDriver {
         device: TriedDevice {

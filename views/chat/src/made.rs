@@ -187,6 +187,7 @@ impl App {
         match origin {
             Origin::Message(message) => self.messages[message].text = text,
             Origin::Kept(id) => self.kept.set_text(id, text),
+            Origin::Camera => {}
         }
     }
 

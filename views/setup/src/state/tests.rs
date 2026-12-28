@@ -285,7 +285,8 @@ fn the_hardware_report_arrives_in_parts() {
 fn a_usb_device_leads_to_its_driver() {
     let report = "EvolOS hardware report 1\n\
         \nNo driver yet\nSound: Intel, 8086:a348, PCI 00:1f.3\nCard reader: 08e6:4433, USB 1-2\n\
-        Card reader: 08e6:4433, USB 1-2.1\n\nWith a driver\nKeyboard: USB 1-3, used as keyboard\n";
+        Card reader: 08e6:4433, USB 1-2.1\n\nWith a driver\nKeyboard: USB 1-3, used as keyboard\n\
+        Webcam: Cam, 046d:0826, USB 1-4\n";
     let undriven = |port: &str, own_driver| Undriven {
         port: port.into(),
         own_driver,
@@ -307,6 +308,9 @@ fn a_usb_device_leads_to_its_driver() {
         let chosen = screen.click(Action::Driver(0));
         assert_eq!(chosen, Some(Action::Driver(0)));
     }
+    screen.setup.undriven(vec![undriven("USB 1-4", None)]);
+    let chosen = screen.click(Action::Driver(0));
+    assert_eq!(chosen, Some(Action::Driver(0)), "it opens the camera");
     screen.setup.undriven(Vec::new());
     assert!(!screen.is_shown(Action::Driver(0)));
 }

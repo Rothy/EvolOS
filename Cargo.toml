@@ -39,6 +39,12 @@ opt-level = 3
 [profile.release.package.evolos-elements]
 opt-level = 3
 
+[profile.release.package.evolos-viewer]
+opt-level = 3
+
+[profile.release.package.zune-jpeg]
+opt-level = 3
+
 [profile.release.package.fontdue]
 opt-level = 3
 

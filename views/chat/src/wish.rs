@@ -158,6 +158,7 @@ pub fn sentence(call: Call, is_named: bool) -> String {
             format!("Switching {} {}.", quoted(&function), state(on))
         }
         Call::SwitchDevice(function, on) => format!("Switch {} {}?", quoted(&function), state(on)),
+        Call::ShowCamera => "Open the camera?".into(),
         Call::Restart => "Restart this PC?".into(),
         Call::ShutDown => "Shut down this PC?".into(),
     }
@@ -167,6 +168,7 @@ pub fn sentence(call: Call, is_named: bool) -> String {
 pub(crate) mod tests {
     use super::*;
     use crate::app::tests::{enter, started};
+    use crate::drivers::tests::plug;
     use evolos_protocol::{Address, NetworkStage, TimeEvent, TimeSource};
     use evolos_setup::Section;
     use evolos_zones::named;
@@ -228,7 +230,8 @@ pub(crate) mod tests {
     #[test]
     fn the_handbook_explains_all_settings_and_actions() {
         let sections = Section::ALL.map(|section| format!("{section:?}"));
-        let actions = actions::ACTIONS.iter().map(|action| action.name.into());
+        let actions = actions::ACTIONS.iter().chain(&actions::CAMERA_ACTIONS);
+        let actions = actions.map(|action| action.name.into());
         let there: Vec<String> = sections.into_iter().chain(actions).collect();
         let covered: Vec<&str> = handbook::topics().flat_map(|one| one.covers()).collect();
         for name in &there {
@@ -274,6 +277,11 @@ pub(crate) mod tests {
                 };
                 app.setup.layout = other;
                 let before = (app.view, app.setup.layout, app.setup.clock.zone.name);
+                let camera = evolos_protocol::UsbDevice {
+                    classes: vec![0x0E_0200],
+                    ..Default::default()
+                };
+                plug(&mut app, &[camera]);
                 enter(&mut app, text);
                 let is_understood = if actions::is_wish_for_view(text) {
                     !app.shelf.catalog().find(text).is_empty()

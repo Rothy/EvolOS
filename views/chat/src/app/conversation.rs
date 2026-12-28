@@ -353,6 +353,9 @@ impl App {
         if !in_words && let Some(facts) = self.device_facts(&text) {
             before += &facts;
         }
+        if !in_words && let Some(facts) = self.camera_facts(&text) {
+            before += &facts;
+        }
         if !in_words {
             let wall = self.setup.clock.on_the_wall();
             let names = self.kept.names_for(&text, wall);

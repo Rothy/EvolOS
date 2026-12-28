@@ -219,7 +219,10 @@ impl App {
             return;
         };
         let ids = ids(device);
-        if self.kept.driver_for(ids).is_some() || self.devices.has_offer(ids) {
+        let has_own = self.kept.driver_for(ids).is_some();
+        if device.is_camera() && !has_own {
+            self.open_camera(device.clone());
+        } else if has_own || self.devices.has_offer(ids) {
             self.show_devices("");
         } else {
             self.open_workshop(device.clone());

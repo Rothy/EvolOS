@@ -34,7 +34,7 @@ from fat32 import read_saved, write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
-from qemu import Guest, key_name  # noqa: E402
+from qemu import Guest, key_name, vt_d  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
 
 BOOT_TIMEOUT = 300
@@ -1662,7 +1662,7 @@ USB = (
     "-chardev", "null,id=machine",
     "-device", "usb-serial,chardev=machine,always-plugged=on",
 )
-VT_D = ("-device", "intel-iommu,intremap=on")
+VT_D = vt_d()
 # A virtual card ignores VT-d otherwise.
 OBEDIENT = tuple(
     part

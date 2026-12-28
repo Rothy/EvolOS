@@ -9,12 +9,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
 
 from build import INTERPRETER, build_folder  # noqa: E402
 from fat32 import write_image  # noqa: E402
-from qemu import Guest  # noqa: E402
+from qemu import Guest, vt_d  # noqa: E402
 
 TIMEOUT = 300
 # Copies memory for whoever asks.
 EDU = ("-device", "edu,dma_mask=0xffffffff")
-LIMITED = ("-device", "intel-iommu,intremap=on", *EDU)
+LIMITED = (*vt_d(), *EDU)
 STATES = {
     False: "devices can reach all memory: this PC has no Intel VT-d",
     True: "devices reach only the memory of their drivers",

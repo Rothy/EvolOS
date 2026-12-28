@@ -75,6 +75,13 @@ def find_firmware() -> tuple[str, str | None]:
     sys.exit("UEFI firmware (OVMF/edk2) for QEMU not found.")
 
 
+def vt_d() -> tuple[str, ...]:
+    """A PC whose devices can be limited."""
+    # KVM would handle interrupts past VT-d otherwise, and QEMU refuses that.
+    split = ("-machine", "kernel-irqchip=split") if os.environ.get("EVOLOS_ACCEL") == "kvm" else ()
+    return (*split, "-device", "intel-iommu,intremap=on")
+
+
 def can_filter() -> bool:
     """Whether `setpriv` can refuse system calls. Systems before it have a QEMU without the bug."""
     setpriv = shutil.which("setpriv")

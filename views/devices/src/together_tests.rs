@@ -696,3 +696,90 @@ fn everything_can_be_used_on_every_screen() {
         assert_eq!(view.focus, Some(Action::UseOutput(2)));
     }
 }
+
+/// The rule of the first device is still there if only the other one forgot
+/// the permit. Then the output is switched as soon as the person agrees.
+/// `what_is_repaired_can_switch_at_once` in services/devices shows it.
+#[test]
+fn a_repair_does_not_promise_that_nothing_happens() {
+    let mut view = two();
+    told(
+        &mut view,
+        &introduction("heater", "warm"),
+        IntroductionState::Lost,
+    );
+    view.act(Action::RepairUse(0));
+    let shown = text(&mut view, SIZE);
+    assert!(!shown.contains("Nothing happens until"), "{shown}");
+}
+
+/// Only while both devices have it, one of them can use the other one.
+#[test]
+fn the_page_says_can_use_only_if_it_can() {
+    let ending = |asks, acts| IntroductionState::Ending { asks, acts };
+    let mut all = Vec::from([
+        IntroductionState::Lost,
+        ending(true, false),
+        ending(false, true),
+    ]);
+    all.retain(|&state| {
+        let mut view = two();
+        told(&mut view, &introduction("heater", "heater"), state);
+        text(&mut view, PAGE).contains("Hall can use heater of Kitchen.")
+    });
+    assert_eq!(all, [], "it cannot use it in these states");
+}
+
+/// `another_device_stops_the_own_rule` in services/devices shows that the rule
+/// of the output rests from then on, also after the end.
+#[test]
+fn the_consent_says_that_a_rule_of_the_output_stops() {
+    let mut view = two();
+    choose(&mut view, 2);
+    let shown = text(&mut view, SIZE);
+    let says = |text: &str| shown.contains(text);
+    assert!(
+        says("rule on Kitchen") || says("rule of Kitchen"),
+        "{shown}"
+    );
+}
+
+#[test]
+fn the_focus_is_where_the_dialog_was_opened() {
+    for open in [Action::AskUse, Action::EndUse(0), Action::RepairUse(0)] {
+        let mut view = two();
+        let one = introduction("light", "lamp");
+        told(&mut view, &one, IntroductionState::Lost);
+        for _ in 0..100 {
+            if view.focus == Some(open) {
+                break;
+            }
+            press(&mut view, keys::TAB);
+        }
+        assert_eq!(press(&mut view, keys::ENTER), Some(open));
+        press(&mut view, keys::ESCAPE);
+        assert_eq!(view.question, None);
+        assert_eq!(view.focus, Some(open), "the next Tab begins at the top");
+    }
+}
+
+/// The device goes while EvolOS tells both of them. Whoever then chooses another
+/// one has to choose its output, too.
+#[test]
+fn another_device_does_not_get_the_output_of_the_last_one() {
+    let mut view = two();
+    add(&mut view, info(GONE, "Garage"), &OUTPUTS);
+    choose(&mut view, 2);
+    let (id, _) = introduce(&mut view);
+    view.event(DevicesEvent::Removed(LAMP));
+    view.event(DevicesEvent::NotIntroduced {
+        id,
+        device: Some(LAMP),
+        problem: DeviceProblem::UnknownDevice,
+    });
+    let shown = text(&mut view, SIZE);
+    assert!(shown.contains("What should Hall use?"), "{shown}");
+    view.act(Action::UseDevice(GONE));
+    let shown = text(&mut view, SIZE);
+    assert!(shown.contains("Choose an output of Garage."), "{shown}");
+}

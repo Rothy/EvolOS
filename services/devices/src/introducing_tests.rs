@@ -1698,3 +1698,53 @@ fn a_device_that_lies_is_not_asked_for_ever() {
     let count = made.asked.len();
     assert!(count < 250, "{count} questions in an hour");
 }
+
+/// What the consent for "Set up again" has to say: the rule is still there, so
+/// the output is switched as soon as a person agrees. This one works as it
+/// should. The text in views/devices does not say it.
+#[test]
+fn what_is_repaired_can_switch_at_once() {
+    let (mut home, what) = Home::introduced();
+    home.rule_wants_light("lamp");
+    let permit = home.permits(ACTS)[0].clone();
+    home.things[ACTS].0.over_cable(Request::Forbid(permit));
+    home.move_thing(ACTS, None);
+    home.move_thing(ACTS, Some(place(ACTS)));
+    home.pass(20);
+    assert_eq!(home.states(0), [LOST]);
+    home.run_rules();
+    assert!(!home.has_light(), "without the permit");
+    assert_eq!(home.introduce(&what), Ok(()));
+    // Nobody writes a new rule.
+    home.run_rules();
+    assert!(home.has_light());
+}
+
+/// What the consent has to say, too: once the other device has switched the
+/// output, its own rule rests, and it still does after the end. This is how it
+/// should work. The text in views/devices does not say it.
+#[test]
+fn another_device_stops_the_own_rule() {
+    let (mut home, what) = Home::introduced();
+    home.things[ACTS].0.over_cable(Request::SetRule(Rule {
+        output: "light".try_into().unwrap(),
+        runs: true,
+        when: When::Repeat {
+            on: 60_000,
+            off: 100,
+        },
+        longest: None,
+    }));
+    home.things[ACTS].0.node.run();
+    assert!(home.has_light(), "its own rule");
+    let off = Request::Switch {
+        name: "light".try_into().unwrap(),
+        on: false,
+    };
+    assert_eq!(home.call(ASKS, ACTS, off), Some(Reply::State { on: false }));
+    assert!(home.end(&what));
+    home.pass(5);
+    assert_eq!(home.there(), (0, 0));
+    home.things[ACTS].0.node.run();
+    assert!(!home.has_light(), "the rule does not go on by itself");
+}

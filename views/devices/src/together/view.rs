@@ -88,7 +88,7 @@ impl Devices {
         draw_wire(scene, (at.x, at.y + BODY.1 / 2), info.state);
         let shift = WIRE + BESIDE;
         let at = At::new(at.x + shift, at.y, at.width - shift);
-        let texts = [self.sentence(&info.introduction), self.condition(info)];
+        let texts = [self.sentence(info), self.condition(info)];
         let draw = |scene: &mut Scene, at| {
             let mut flow = Flow::new(at);
             flow.add(|at| scene.body(at, &texts[0]));
@@ -106,33 +106,48 @@ impl Devices {
         flow.height()
     }
 
-    /// Who can use what.
-    fn sentence(&self, one: &Introduction) -> String {
+    /// Who can use what. A device that was removed hears nothing any more, so
+    /// nobody knows whether it goes on.
+    fn sentence(&self, info: &IntroductionInfo) -> String {
+        let one = &info.introduction;
         let Introduction { name, function, .. } = one;
-        let has_own_name = name != function && self.selected == Some(one.asks);
-        match (self.name(one.asks), self.name(one.acts)) {
-            (Some(asks), Some(acts)) if has_own_name => {
-                format!("{asks} can use {function} of {acts} and calls it {name}.")
-            }
-            (Some(asks), Some(acts)) => format!("{asks} can use {function} of {acts}."),
+        let (asks, acts) = match (self.name(one.asks), self.name(one.acts)) {
+            (Some(asks), Some(acts)) => (asks, acts),
             (Some(asks), None) => {
-                format!("{asks} can use {function} of a device that was removed.")
+                return format!("{asks} may still use {function} of a device that was removed.");
             }
             (None, Some(acts)) => {
-                format!("A device that was removed can use {function} of {acts}.")
+                return format!("A device that was removed may still use {function} of {acts}.");
             }
-            (None, None) => format!("A device that was removed can use {function}."),
+            (None, None) => return format!("Two devices that were removed used {function}."),
+        };
+        let sentence = match info.state {
+            IntroductionState::Beginning => {
+                format!("EvolOS lets {asks} use {function} of {acts}.")
+            }
+            IntroductionState::Known => format!("{asks} can use {function} of {acts}."),
+            IntroductionState::Lost => format!("{asks} cannot use {function} of {acts} now."),
+            IntroductionState::Ending {
+                asks: true,
+                acts: true,
+            } => return format!("{asks} may still use {function} of {acts}."),
+            IntroductionState::Ending { .. } => {
+                return format!("{asks} cannot use {function} of {acts}.");
+            }
+        };
+        if name == function || self.selected != Some(one.asks) {
+            return sentence;
         }
+        let own_name = format!("{asks} calls it {name}.");
+        [sentence, own_name].join(" ")
     }
 
     /// How it stands.
     fn condition(&self, info: &IntroductionInfo) -> String {
         let (asks, acts) = (info.introduction.asks, info.introduction.acts);
         let ends = |key| match self.name(key) {
-            Some(name) => format!(
-                "This ends as soon as EvolOS reaches {name}. Until then, nothing changes there."
-            ),
-            None => "This ends as soon as EvolOS reaches both devices.".into(),
+            Some(name) => format!("This ends completely as soon as EvolOS reaches {name}."),
+            None => "This ends as soon as EvolOS reaches the other device.".into(),
         };
         match info.state {
             IntroductionState::Beginning => "Both devices are being told.".into(),
@@ -148,7 +163,7 @@ impl Devices {
             IntroductionState::Ending {
                 asks: true,
                 acts: true,
-            } => "This ends as soon as EvolOS reaches both devices.".into(),
+            } => "This ends as soon as EvolOS reaches one of the two devices.".into(),
             IntroductionState::Ending { asks: true, .. } => ends(asks),
             IntroductionState::Ending { acts: true, .. } => ends(acts),
             IntroductionState::Ending { .. } => "This has ended.".into(),
@@ -296,13 +311,16 @@ impl Devices {
         let function = &one.function;
         let text = match (self.name(one.asks), self.name(one.acts)) {
             (Some(asks), Some(acts)) => format!(
-                "{asks} can no longer switch {function} of {acts}. A rule for it on {asks} goes, too. \
-                 The output stays as it is then: what is on stays on. A device that EvolOS cannot \
-                 reach now hears of it later, and until then nothing changes there."
+                "{asks} can no longer switch {function} of {acts}. The output stays as it is then: \
+                 what is on stays on. If {asks} stopped a rule on {acts} for it, that rule rests \
+                 until {acts} starts again. A rule for it on {asks} goes. As long as EvolOS reaches \
+                 neither of the two devices, {asks} may still switch it."
             ),
             _ => format!(
-                "The other device can no longer switch {function}, and a rule for it goes, too. The \
-                 output stays as it is then: what is on stays on."
+                "The other device can no longer switch {function}, and its rule for it goes. The \
+                 output stays as it is then: what is on stays on. If the other device stopped a \
+                 rule of the output itself, that rule rests until the device with the output \
+                 starts again."
             ),
         };
         (format!("End the use of {function}?"), text)
@@ -315,8 +333,9 @@ impl Devices {
         if all.any(|one| one.asks == key || one.acts == key) {
             "EvolOS forgets this device and cannot use it any more. What it can use of other \
              devices ends, and what they can use of it. The others hear of it as soon as EvolOS \
-             reaches them, and every output stays as it is then. The device itself does not hear \
-             of it, and still knows this EvolOS until you remove it there with a cable."
+             reaches them, and every output stays as it is then. If one device stopped a rule of \
+             another one, that rule rests until its device starts again. The removed device does \
+             not hear of it, and still knows this EvolOS until you remove it there with a cable."
         } else {
             "EvolOS forgets this device and cannot use it any more. The device still knows this \
              EvolOS until you remove it there with a cable."
@@ -365,13 +384,18 @@ fn draw_consent(
     (asks, acts): (&str, &Device),
     function: &str,
 ) -> i32 {
+    let there = &acts.info.name;
     let mut flow = Flow::new(at);
     let text = format!(
-        "{asks} can then switch {function} of {} by itself, without asking anybody, at any time \
-         and also while EvolOS is off.",
-        acts.info.name
+        "{asks} can then switch {function} of {there} by itself, without asking anybody, also \
+         while EvolOS is off."
     );
     flow.add(|at| scene.body(at, &text));
+    if draft.uses.repairs.is_some() {
+        let name = draft.name.text();
+        let text = format!("If {asks} still has a rule for {name}, it can do so at once.");
+        flow.near(|at| scene.body(at, &text));
+    }
     match acts.harm_of(function) {
         Harm::Harmless => {}
         Harm::Possible => flow.add(|at| {
@@ -384,15 +408,20 @@ fn draw_consent(
             scene.alert(at, Tone::Warning, "Can this do harm?", text)
         }),
     }
+    let own_rule = format!(
+        "As soon as {asks} switches it, a rule on {there} for it stops until {there} starts again."
+    );
+    flow.add(|at| scene.body(at, &own_rule));
     let rule = if draft.uses.repairs.is_some() {
-        let name = draft.name.text();
-        format!("Nothing happens until {asks} has a rule for {name}.")
+        format!("If {asks} has no rule for it any more, write it again on another PC.")
     } else {
         let label = format!("Its name on {asks}");
         flow.add(|at| field(scene, at, (&label, ""), &mut draft.name, Field::Name));
-        format!("Nothing happens until {asks} has a rule that uses this name.")
+        format!(
+            "Nothing happens until {asks} has a rule that uses this name. For now, rules are \
+             written on another PC."
+        )
     };
-    let rule = format!("{rule} For now, rules are written on another PC.");
     flow.near(|at| scene.note(at, &rule));
     let text = if draft.saving.is_some() {
         "This can take half a minute. It goes on if you close this."

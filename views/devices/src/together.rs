@@ -228,8 +228,21 @@ impl Devices {
             self.device(asks).is_some() || self.device(acts).is_some()
         });
         self.introductions = all;
-        let is_chosen = self.question == Some(Question::Use) && self.draft.uses.acts == Some(key);
-        if is_chosen && self.draft.saving.is_none() {
+        if self.question != Some(Question::Use) {
+            return;
+        }
+        let uses = &mut self.draft.uses;
+        if uses.asks == Some(key) {
+            // There is nothing left to choose for. The page that is open says
+            // what became of a wish.
+            self.close_dialog();
+        } else if uses.acts == Some(key) && self.draft.saving.is_some() {
+            // Nothing of it may be left for the next device.
+            *uses = Choice {
+                asks: uses.asks,
+                ..Choice::default()
+            };
+        } else if uses.acts == Some(key) {
             self.close_dialog();
             self.ask_use();
             self.draft.problem = match name {
@@ -379,6 +392,7 @@ impl Devices {
         }
         self.draft.problem.clear();
         self.draft.uses.acts = Some(key);
+        self.draft.uses.function = None;
         self.draft.uses.list = take(&mut self.dialog);
         self.focus = Some(Action::Cancel);
     }

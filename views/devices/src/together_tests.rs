@@ -494,6 +494,8 @@ fn it_ends_only_after_a_question() {
         assert_eq!(view.focus, Some(Action::Cancel));
         let shown = text(&mut view, SIZE);
         assert!(shown.contains("The output stays as it is then"), "{shown}");
+        let own_rule = "stopped a rule on Kitchen for it, that rule rests until Kitchen starts";
+        assert!(shown.contains(own_rule), "{shown}");
         view.act(Action::Cancel);
         assert_eq!(view.take_effects(), []);
     }
@@ -570,9 +572,9 @@ fn a_removed_device_is_called_that() {
     view.act(Action::Open(LAMP));
     let shown = text(&mut view, PAGE);
     for part in [
-        "A device that was removed can use light of Kitchen.",
+        "A device that was removed may still use light of Kitchen.",
         "as soon as EvolOS reaches Kitchen.",
-        "Kitchen can use heater of a device that was removed.",
+        "Kitchen may still use heater of a device that was removed.",
     ] {
         assert!(shown.contains(part), "{part} is missing in {shown}");
     }
@@ -623,7 +625,7 @@ fn a_passive_manager_only_shows_it() {
         name: "Home".into(),
         managers: [manager(8), manager(9)].into(),
     })));
-    assert!(text(&mut view, PAGE).contains("and calls it lamp"));
+    assert!(text(&mut view, PAGE).contains("Hall calls it lamp."));
     assert_eq!(actions(&mut view, PAGE), [Action::Back, Action::Close]);
     for action in [Action::AskUse, Action::RepairUse(0), Action::EndUse(0)] {
         view.act(action);
@@ -711,6 +713,8 @@ fn a_repair_does_not_promise_that_nothing_happens() {
     view.act(Action::RepairUse(0));
     let shown = text(&mut view, SIZE);
     assert!(!shown.contains("Nothing happens until"), "{shown}");
+    let danger = "If Hall still has a rule for warm, it can do so at once.";
+    assert!(shown.contains(danger), "{shown}");
 }
 
 /// Only while both devices have it, one of them can use the other one.
@@ -718,7 +722,9 @@ fn a_repair_does_not_promise_that_nothing_happens() {
 fn the_page_says_can_use_only_if_it_can() {
     let ending = |asks, acts| IntroductionState::Ending { asks, acts };
     let mut all = Vec::from([
+        IntroductionState::Beginning,
         IntroductionState::Lost,
+        ending(true, true),
         ending(true, false),
         ending(false, true),
     ]);
@@ -728,6 +734,27 @@ fn the_page_says_can_use_only_if_it_can() {
         text(&mut view, PAGE).contains("Hall can use heater of Kitchen.")
     });
     assert_eq!(all, [], "it cannot use it in these states");
+}
+
+/// Until one of the devices has heard of the end, it can still be switched.
+#[test]
+fn the_page_says_what_can_still_happen() {
+    let ending = |asks, acts| IntroductionState::Ending { asks, acts };
+    for (state, wanted) in [
+        (IntroductionState::Known, "Hall can use heater of Kitchen."),
+        (
+            IntroductionState::Lost,
+            "Hall cannot use heater of Kitchen now.",
+        ),
+        (ending(true, true), "Hall may still use heater of Kitchen."),
+        (ending(true, false), "Hall cannot use heater of Kitchen."),
+        (ending(false, true), "Hall cannot use heater of Kitchen."),
+    ] {
+        let mut view = two();
+        told(&mut view, &introduction("heater", "warm"), state);
+        let shown = text(&mut view, PAGE);
+        assert!(shown.contains(wanted), "{state:?}: {shown}");
+    }
 }
 
 /// `another_device_stops_the_own_rule` in services/devices shows that the rule
@@ -763,6 +790,26 @@ fn the_focus_is_where_the_dialog_was_opened() {
     }
 }
 
+/// The button is gone once the person has agreed, so the next one has the focus.
+#[test]
+fn the_focus_stays_near_what_is_gone() {
+    let mut view = two();
+    let one = introduction("light", "lamp");
+    told(&mut view, &one, IntroductionState::Lost);
+    view.act(Action::RepairUse(0));
+    let (id, _) = introduce(&mut view);
+    told(&mut view, &one, IntroductionState::Known);
+    view.event(DevicesEvent::Done { id });
+    text(&mut view, PAGE);
+    assert_eq!(view.focus, Some(Action::EndUse(0)));
+    view.act(Action::EndUse(0));
+    view.act(Action::Agree);
+    let (asks, acts) = (true, true);
+    told(&mut view, &one, IntroductionState::Ending { asks, acts });
+    text(&mut view, PAGE);
+    assert_eq!(view.focus, Some(Action::AskUse));
+}
+
 /// The device goes while EvolOS tells both of them. Whoever then chooses another
 /// one has to choose its output, too.
 #[test]
@@ -782,4 +829,25 @@ fn another_device_does_not_get_the_output_of_the_last_one() {
     view.act(Action::UseDevice(GONE));
     let shown = text(&mut view, SIZE);
     assert!(shown.contains("Choose an output of Garage."), "{shown}");
+}
+
+/// On the page of the lamp, the one with the button can go while it is set up
+/// again.
+#[test]
+fn a_repair_ends_if_the_first_device_is_removed() {
+    let mut view = two();
+    let one = introduction("light", "lamp");
+    told(&mut view, &one, IntroductionState::Lost);
+    view.act(Action::Open(LAMP));
+    view.act(Action::RepairUse(0));
+    let (id, _) = introduce(&mut view);
+    view.event(DevicesEvent::Removed(BUTTON));
+    assert_eq!(view.question, None, "nobody is left to ask for");
+    let (device, problem) = (Some(BUTTON), DeviceProblem::UnknownDevice);
+    view.event(DevicesEvent::NotIntroduced {
+        id,
+        device,
+        problem,
+    });
+    assert!(view.all[0].problem.is_some(), "the page says it");
 }

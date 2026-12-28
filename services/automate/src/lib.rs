@@ -4,3 +4,14 @@
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
+
+mod automation;
+mod kept;
+mod note;
+#[cfg(test)]
+mod tests;
+mod wishes;
+
+pub use automation::Automation;
+pub use note::Note;
+pub use wishes::MOST_WISHES;

@@ -1513,6 +1513,7 @@ name = "evolos-automate"
 version = "0.1.0"
 dependencies = [
  "evolos-cell",
+ "evolos-device",
  "evolos-protocol",
 ]
 

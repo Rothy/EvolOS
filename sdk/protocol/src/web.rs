@@ -10,8 +10,9 @@ use crate::{FetchProblem, is_cloud};
 pub const MAX_KIND: usize = 60;
 /// Most letters of a kind of content that a page sends.
 pub const MAX_CONTENT_KIND: usize = 100;
-/// Most bytes that a page sends.
-pub const MAX_CONTENT: usize = 1 << 20;
+/// Most bytes that a page sends. The network and the messages on the way to it
+/// hold about twice as much.
+pub const MAX_CONTENT: usize = 64 << 10;
 /// Most bytes of the cookies for one request.
 pub const MAX_COOKIES: usize = 8 << 10;
 /// Most letters of the name of a server.

@@ -24,6 +24,7 @@ const ROOMY: i32 = 1000;
 const NARROW: i32 = 640;
 
 const SCRIPTS_STOPPED: &str = "JavaScript did too much on this page and was stopped.";
+const TOO_MUCH: &str = "This is too much for one form, so nothing was sent.";
 const NEEDS_COOKIES: &str = "This page wants to keep cookies. A login needs them.";
 const SCRIPTS_LOST: &str = "This page stopped, so JavaScript is off now.";
 
@@ -160,6 +161,8 @@ impl App {
                 (SCRIPTS_LOST.into(), AMBER)
             } else if runs_scripts && has_stopped {
                 (SCRIPTS_STOPPED.into(), AMBER)
+            } else if page.has_too_much {
+                (TOO_MUCH.into(), AMBER)
             } else if page.misses_cookies && page.state == PageState::There {
                 (NEEDS_COOKIES.into(), AMBER)
             } else if page.state == PageState::Opening {

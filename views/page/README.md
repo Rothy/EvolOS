@@ -63,7 +63,7 @@ We use `s`. The boot program loads no file above 16 MiB.
 
 ## What pages cannot do yet
 
-- Logins that need more than a form and cookies, sending files or more than 1 MiB, sound and video
+- Logins that need more than a form and cookies, sending files or more than 64 KiB, sound and video
 - Copy and paste in a field, and Enter in a form with several fields. Its button works
 - Scripts cannot send anything with `fetch`. They have no `XMLHttpRequest`, no storage and no workers. They cannot open an address through `location` or change `document.title`, and scripts that a script adds do not run
 - Text inside an empty input, the text of a missing picture and `<picture>`

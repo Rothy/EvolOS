@@ -95,7 +95,8 @@ impl Load {
     /// `None` if a part could change the request.
     pub fn request(&self, place: &Place) -> Option<Vec<u8>> {
         let is_line = |text: &str| !text.chars().any(char::is_control);
-        if !(is_line(&self.kind) && is_line(&self.origin) && is_line(&self.cookies)) {
+        let is_told = self.has_content() || self.content.is_empty();
+        if !(is_told && is_line(&self.kind) && is_line(&self.origin) && is_line(&self.cookies)) {
             return None;
         }
         let Place { server, path } = place;

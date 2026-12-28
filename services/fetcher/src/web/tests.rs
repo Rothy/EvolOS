@@ -310,6 +310,7 @@ fn nothing_in_a_form_can_change_the_request() {
         vec![WebRequest::Cookies("a=1\r\nHost: other".into())],
         vec![WebRequest::Origin("https://a\nb".into())],
         vec![WebRequest::Cookies(long); 11],
+        vec![WebRequest::Content(b"POST / HTTP/1.1\r\n".to_vec())],
     ] {
         let mut world = World::new("HTTP/1.1 200 OK\r\n\r\n");
         world.input(Input::Program(WebRequest::Begin {

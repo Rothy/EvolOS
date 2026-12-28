@@ -8,7 +8,7 @@ use super::address::server;
 
 const MOST: usize = 100;
 const LONGEST: usize = 4096;
-/// Nothing that ends before this is still good, also without a clock: 2020.
+/// Without a clock, only what ends before this is over: 2020.
 const PAST: u64 = 1_577_836_800_000;
 const DAY: u64 = 86_400_000;
 const MONTHS: [&str; 12] = [
@@ -20,9 +20,19 @@ const MONTHS: [&str; 12] = [
 pub(crate) enum By {
     /// A page of the same site, or the person.
     Own,
-    /// A form on a page of another site.
+    /// A page of another site leads here.
+    Link,
+    /// A form on a page of another site sends something here.
     Foreign,
     Script,
+}
+
+/// How far a cookie goes along if another site leads here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Reach {
+    Never,
+    Links,
+    Always,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,8 +44,7 @@ struct Cookie {
     is_alone: bool,
     path: String,
     is_hidden: bool,
-    /// Also goes along with what other sites send.
-    is_for_all: bool,
+    reach: Reach,
     /// In milliseconds since 1970.
     end: Option<u64>,
 }
@@ -43,8 +52,8 @@ struct Cookie {
 impl Cookie {
     /// Reads what a server or a script sets for the page at `address`. The
     /// person allowed cookies for `site` and what is below it.
-    fn read(text: &str, address: &str, site: &str, now: u64) -> Option<Cookie> {
-        if text.len() > LONGEST || text.chars().any(|it| it.is_control() && it != '\t') {
+    fn read(text: &str, address: &str, site: &str, now: Option<u64>) -> Option<Cookie> {
+        if text.len() > LONGEST || text.chars().any(char::is_control) {
             return None;
         }
         let own = server(address).filter(|own| is_in_site(own, site))?;
@@ -57,7 +66,7 @@ impl Cookie {
             is_alone: true,
             path: folder(address).into(),
             is_hidden: false,
-            is_for_all: false,
+            reach: Reach::Links,
             end: None,
         };
         let mut is_safe = false;
@@ -79,14 +88,20 @@ impl Cookie {
                 "path" if value.starts_with('/') => cookie.path = value.into(),
                 "secure" => is_safe = true,
                 "httponly" => cookie.is_hidden = true,
-                "samesite" => cookie.is_for_all = value.eq_ignore_ascii_case("none"),
+                "samesite" => {
+                    cookie.reach = match &*value.to_ascii_lowercase() {
+                        "none" => Reach::Always,
+                        "strict" => Reach::Never,
+                        _ => Reach::Links,
+                    }
+                }
                 "max-age" => {
+                    // Without a clock, it stays until EvolOS ends.
                     age = value.parse::<i64>().ok().map(|seconds| {
                         let long = u64::try_from(seconds).unwrap_or(0).saturating_mul(1000);
-                        if long == 0 {
-                            0
-                        } else {
-                            now.saturating_add(long)
+                        match (long, now) {
+                            (0, _) => Some(0),
+                            (_, now) => now.map(|now| now.saturating_add(long)),
                         }
                     });
                 }
@@ -94,7 +109,7 @@ impl Cookie {
                 _ => {}
             }
         }
-        cookie.end = age.or(cookie.end);
+        cookie.end = age.unwrap_or(cookie.end);
         let is_whole = cookie.is_alone && cookie.path == "/";
         let is_good = !cookie.name.is_empty()
             && (!cookie.name.starts_with("__Secure-") || is_safe)
@@ -114,8 +129,8 @@ impl Cookie {
         is_there && is_below
     }
 
-    fn is_over(&self, now: u64) -> bool {
-        self.end.is_some_and(|end| end <= now.max(PAST))
+    fn is_over(&self, now: Option<u64>) -> bool {
+        self.end.is_some_and(|end| end <= now.unwrap_or(PAST))
     }
 }
 
@@ -183,15 +198,7 @@ pub(crate) struct Cookies(Vec<Cookie>);
 
 impl Cookies {
     /// Returns whether anything changed.
-    pub fn set(
-        &mut self,
-        text: &str,
-        address: &str,
-        site: &str,
-        wall: Option<u64>,
-        by: By,
-    ) -> bool {
-        let now = wall.unwrap_or(0);
+    pub fn set(&mut self, text: &str, address: &str, site: &str, now: Option<u64>, by: By) -> bool {
         let Some(new) = Cookie::read(text, address, site, now) else {
             return false;
         };
@@ -219,16 +226,17 @@ impl Cookies {
     }
 
     /// What goes along to this address, like `a=1; b=2`.
-    pub fn of(&self, address: &str, site: &str, wall: Option<u64>, by: By) -> String {
+    pub fn of(&self, address: &str, site: &str, now: Option<u64>, by: By) -> String {
         let Some(server) = server(address).filter(|server| is_in_site(server, site)) else {
             return String::new();
         };
-        let (path, now) = (path(address), wall.unwrap_or(0));
+        let path = path(address);
         let mut found: Vec<&Cookie> = self.0.iter().collect();
         found.retain(|cookie| {
             let is_open = match by {
                 By::Own => true,
-                By::Foreign => cookie.is_for_all,
+                By::Link => cookie.reach != Reach::Never,
+                By::Foreign => cookie.reach == Reach::Always,
                 By::Script => !cookie.is_hidden,
             };
             is_open && !cookie.is_over(now) && cookie.is_for(server, path)
@@ -305,6 +313,7 @@ mod tests {
             "__Host-a=1; Path=/",
             "__Secure-a=1",
             "a=1\r\nHost: x",
+            "a=1\t2",
             "=1",
             "a",
             "",
@@ -364,6 +373,35 @@ mod tests {
         assert!(cookies.set("color=4", PAGE, SITE, NOW, By::Script));
         assert_eq!(at(&cookies, PAGE), "login=1; open=2; color=4");
         cookies.forget(SITE);
+        assert_eq!(cookies.0, []);
+    }
+
+    #[test]
+    fn a_strict_cookie_stays_with_its_site() {
+        let cookies = with(&["a=1; SameSite=Strict", "b=2; SameSite=Lax", "c=3"]);
+        assert_eq!(cookies.of(PAGE, SITE, NOW, By::Link), "b=2; c=3");
+        assert_eq!(cookies.of(PAGE, SITE, NOW, By::Foreign), "");
+        assert_eq!(at(&cookies, PAGE), "a=1; b=2; c=3");
+    }
+
+    #[test]
+    fn without_a_clock_a_login_still_works() {
+        let mut cookies = Cookies::default();
+        for text in [
+            "a=1; Max-Age=60",
+            "b=2; Expires=Tue, 29 Dec 2026 00:00:00 GMT",
+        ] {
+            assert!(cookies.set(text, PAGE, SITE, None, By::Own));
+        }
+        assert_eq!(cookies.of(PAGE, SITE, None, By::Own), "a=1; b=2");
+        cookies.set("a=; Max-Age=0", PAGE, SITE, None, By::Own);
+        cookies.set(
+            "b=; Expires=Thu, 01 Jan 1970 00:00:00 GMT",
+            PAGE,
+            SITE,
+            None,
+            By::Own,
+        );
         assert_eq!(cookies.0, []);
     }
 

@@ -46,6 +46,10 @@ pub(crate) struct Asked {
 }
 
 impl Asked {
+    pub fn is_to_send(&self) -> bool {
+        self.why == Why::Send
+    }
+
     pub fn is_for_files(&self) -> bool {
         self.why == Why::Files
     }
@@ -138,12 +142,15 @@ impl App {
             }
             Why::Follow => {
                 self.allow(&sites, false);
-                self.go_to(address);
+                self.turn_page(|page| page.follow(address));
             }
             Why::Send => {
                 self.allow(&sites, false);
                 if let Some(content) = content {
-                    self.turn_page(|page| page.send(address, content));
+                    self.turn_page(|page| {
+                        page.allow_sending(&sites);
+                        page.send(address, content);
+                    });
                 }
             }
             Why::Files => {
@@ -163,7 +170,7 @@ impl App {
             if let Origin::Kept(id) = open.origin
                 && for_good
             {
-                self.kept.allow(id, &page.address, sites);
+                self.kept.allow(id, &page.opened, sites);
                 self.save_views();
             }
         }
@@ -191,7 +198,7 @@ impl App {
             Origin::Message(_) => None,
         });
         match start {
-            Some(start) if self.shows_page(|page| page.address != start) => self.go_to(start),
+            Some(start) if self.shows_page(|page| page.opened != start) => self.go_to(start),
             Some(_) => self.open_again(),
             None => {}
         }
@@ -212,13 +219,19 @@ impl App {
 
     fn turn_page(&mut self, turn: impl FnOnce(&mut Page)) {
         self.focus = None;
-        let open = self.open.last_mut();
+        self.turn_at(self.open.len().wrapping_sub(1), turn);
+    }
+
+    fn turn_at(&mut self, index: usize, turn: impl FnOnce(&mut Page)) {
+        let open = self.open.get_mut(index);
         let Some((page, view)) = open.and_then(Open::page_in_cell) else {
             return;
         };
+        let last = String::from(page.site());
         turn(page);
         let old = view.serial;
-        if view.is_over() {
+        // What one site did to its cell must not reach the next one.
+        if view.is_over() || last != page.site() {
             view.restart(&page.address, page.runs_scripts());
         } else {
             view.open(&page.address, page.runs_scripts());
@@ -258,14 +271,15 @@ impl App {
         let Some(page) = &mut open.page else {
             return;
         };
-        let last = page.set_cookies(is_on);
+        let mut sites = page.set_cookies(is_on);
+        if is_on {
+            sites.push(page.site().into());
+        }
         if let Origin::Kept(id) = open.origin {
-            if let Some(cookies) = self.web.cookies.get_mut(&id)
-                && let Some(site) = last
-            {
-                cookies.forget(&site);
+            if let Some(cookies) = self.web.cookies.get_mut(&id).filter(|_| !is_on) {
+                sites.iter().for_each(|site| cookies.forget(site));
             }
-            self.kept.set_cookies(id, &page.address, is_on);
+            self.kept.set_cookies(id, &sites, is_on);
             self.save_views();
         }
         self.open_again();
@@ -273,7 +287,7 @@ impl App {
 
     /// Scripts of the page can read some of its cookies.
     pub(crate) fn show_cookies(&mut self, index: usize) {
-        let wall = self.setup.clock.on_the_wall();
+        let now = self.setup.clock.unix();
         let Some(open) = self.open.get_mut(index) else {
             return;
         };
@@ -287,7 +301,7 @@ impl App {
             return;
         };
         let cookies = self.web.cookies.entry(id).or_default();
-        let text = cookies.of(&page.address, site, wall, By::Script);
+        let text = cookies.of(&page.address, site, now, By::Script);
         let mut rest = &text[..];
         loop {
             let (text, others) = rest.split_at(rest.floor_char_boundary(MAX_TEXT));
@@ -303,7 +317,7 @@ impl App {
 
     /// Keeps a cookie if the person allowed it for this site.
     fn keep_cookie(&mut self, serial: u32, text: &str, address: Option<&str>, is_page: bool) {
-        let wall = self.setup.clock.on_the_wall();
+        let now = self.setup.clock.unix();
         let Some((index, open)) = open_with(&mut self.open, serial) else {
             return;
         };
@@ -317,7 +331,7 @@ impl App {
         let by = address.map_or(By::Script, |_| By::Own);
         let address = address.unwrap_or(&page.address);
         let cookies = self.web.cookies.entry(id).or_default();
-        if cookies.set(text, address, site, wall, by) {
+        if cookies.set(text, address, site, now, by) {
             self.show_cookies(index);
         }
     }
@@ -397,6 +411,12 @@ impl App {
                 }
                 None => view.tell(ToView::Failed { id }),
             },
+            // Late words of the last page.
+            FromView::Open { .. }
+            | FromView::Content(_)
+            | FromView::Send { .. }
+            | FromView::Cookie(_)
+                if !page.is_asked_for() => {}
             FromView::Drawn { .. } if page.drawn() => {
                 let name = address::name(&page.address, &view.title);
                 let icon = match symbol(&view.icon) {
@@ -414,7 +434,7 @@ impl App {
                     return;
                 };
                 if page.may_load(&address) {
-                    self.go_to(address);
+                    self.turn_page(|page| page.follow(address));
                 } else if let Some(site) = site(&address).map(String::from) {
                     self.ask_for_sites(Asked {
                         address,
@@ -431,7 +451,7 @@ impl App {
                 let (Some(content), Some(address)) = (content, address) else {
                     return;
                 };
-                if page.may_load(&address) {
+                if page.may_send(&address) {
                     self.turn_page(|page| page.send(address, content));
                 } else if let Some(site) = site(&address).map(String::from) {
                     self.ask_for_sites(Asked {
@@ -473,8 +493,10 @@ impl App {
         let Some((file, news)) = news else {
             return;
         };
-        let open = open_with(&mut self.open, file.view);
-        let Some((page, view)) = open.and_then(|(_, open)| open.page_in_cell()) else {
+        let Some((index, open)) = open_with(&mut self.open, file.view) else {
+            return;
+        };
+        let Some((page, view)) = open.page_in_cell() else {
             return;
         };
         let (id, address) = (file.id, file.address.clone());
@@ -484,6 +506,7 @@ impl App {
         }
         let news = match page.got(id, file.bytes, news) {
             Next::Tell(news) => news,
+            Next::Turn(address) => return self.turn_at(index, |page| page.turn(address)),
             Next::Follow { address, is_again } => {
                 let mut file = file;
                 file.content.take_if(|_| !is_again);
@@ -552,7 +575,7 @@ impl App {
             .map(|view| view.serial)
             .collect();
         let mut requests = self.web.loaders.forget(|file| !views.contains(&file.view));
-        let (open, wall) = (&self.open, self.setup.clock.on_the_wall());
+        let (open, now) = (&self.open, self.setup.clock.unix());
         let cookies = &self.web.cookies;
         let cookies = |file: &File| {
             let open = open.iter().find(|open| open.content.serial == file.view)?;
@@ -563,7 +586,7 @@ impl App {
             Some(
                 cookies
                     .get(&id)?
-                    .of(&file.address, site, wall, page.asks(file)),
+                    .of(&file.address, site, now, page.asks(file)),
             )
         };
         requests.extend(

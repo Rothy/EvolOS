@@ -15,6 +15,10 @@ const MOST_BYTES: usize = 32 << 20;
 /// Servers that a question can name.
 const MOST_NAMES: usize = 12;
 const MOST_HISTORY: usize = 50;
+/// Sites that send a page to each other in circles.
+const MOST_TURNS: u32 = 10;
+/// How a form is written, besides the one in parts.
+const PLAIN_KINDS: [&str; 2] = ["application/x-www-form-urlencoded", "text/plain"];
 const KINDS: [&str; 3] = ["text/html", "application/xhtml+xml", ""];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -35,6 +39,14 @@ pub(crate) enum State {
 
 pub(crate) struct Page {
     pub address: String,
+    /// What the person opened. The server can send it on from there.
+    pub opened: String,
+    /// The page of another site that led here.
+    from: Option<String>,
+    /// How often sites have sent it on to each other.
+    moves: u32,
+    /// Sites that forms may send to.
+    receivers: Vec<String>,
     /// What the person agreed to.
     pub sites: Vec<String>,
     pub state: State,
@@ -44,6 +56,8 @@ pub(crate) struct Page {
     scripts: Vec<String>,
     /// Sites that may keep cookies here, each with what is below it.
     cookies: Vec<String>,
+    /// The person entered too much for one form.
+    pub has_too_much: bool,
     /// It wanted to keep one after a form, but may not.
     pub misses_cookies: bool,
     /// What the person sends, until the page itself is asked for.
@@ -66,13 +80,23 @@ pub(crate) struct Page {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Next {
     Tell(News),
-    Follow { address: String, is_again: bool },
+    Follow {
+        address: String,
+        is_again: bool,
+    },
+    /// The page itself is on another site.
+    Turn(String),
 }
 
 impl Page {
     pub fn new(address: String, sites: Vec<String>) -> Page {
         Page {
+            opened: address.clone(),
             address,
+            from: None,
+            moves: 0,
+            receivers: Vec::new(),
+            has_too_much: false,
             sites,
             state: State::Opening,
             left_out: Vec::new(),
@@ -132,30 +156,48 @@ impl Page {
         self.cookie_site().is_some()
     }
 
-    /// Only for the site that it is on. Returns the one that has no cookies any
+    /// Only for the site that it is on. Returns those that have no cookies any
     /// more.
-    pub fn set_cookies(&mut self, is_on: bool) -> Option<String> {
-        let last = self.cookie_site().map(String::from);
+    pub fn set_cookies(&mut self, is_on: bool) -> Vec<String> {
         if is_on {
-            if last.is_none() {
+            if !self.has_cookies() {
                 self.cookies.push(self.site().into());
             }
-            return None;
+            return Vec::new();
         }
-        self.cookies.retain(|site| Some(site) != last.as_ref());
-        last
+        let own = server(&self.address).unwrap_or("");
+        let is_for = |site: &mut String| is_in_site(own, site);
+        self.cookies.extract_if(.., is_for).collect()
+    }
+
+    /// Whether a form may send there without a question.
+    pub fn may_send(&self, address: &str) -> bool {
+        let is_own = is_on(address, &[self.site().into()]);
+        let is_one_login = self
+            .cookie_site()
+            .is_some_and(|it| is_on(address, &[it.into()]));
+        self.may_load(address) && (is_own || is_one_login || is_on(address, &self.receivers))
+    }
+
+    pub fn allow_sending(&mut self, sites: &[String]) {
+        self.receivers.extend_from_slice(sites);
+    }
+
+    /// The cell knows of this page and speaks of it, not of the last one.
+    pub fn is_asked_for(&self) -> bool {
+        self.main.is_some()
     }
 
     /// Who wants this file, for the cookies that go along.
     pub fn asks(&self, file: &File) -> By {
         let site = self.cookie_site().unwrap_or("");
-        let from = file
-            .content
-            .as_ref()
-            .and_then(|content| server(&content.from));
+        let from = self.from.as_deref().and_then(server);
+        let from = from.filter(|_| self.is_main(file.id));
         match from {
-            Some(from) if !is_in_site(from, site) => By::Foreign,
-            _ => By::Own,
+            Some(from) if is_in_site(from, site) => By::Own,
+            Some(_) if file.content.is_some() => By::Foreign,
+            Some(_) => By::Link,
+            None => By::Own,
         }
     }
 
@@ -169,6 +211,16 @@ impl Page {
     /// What came until now, if it is not too large.
     pub fn take_content(&mut self, kind: String) -> Option<Content> {
         let data = core::mem::take(&mut self.arriving);
+        self.has_too_much = data.len() > MAX_CONTENT;
+        let mark = kind.strip_prefix("multipart/form-data; boundary=");
+        let is_mark = |mark: &str| {
+            let mut letters = mark.bytes();
+            (1..=70).contains(&mark.len())
+                && letters.all(|it| it.is_ascii_alphanumeric() || it == b'-')
+        };
+        if !PLAIN_KINDS.contains(&&*kind) && !mark.is_some_and(is_mark) {
+            return None;
+        }
         (data.len() <= MAX_CONTENT).then(|| Content {
             kind,
             data,
@@ -186,6 +238,8 @@ impl Page {
 
     fn begin(&mut self) {
         self.state = State::Opening;
+        self.from = None;
+        self.has_too_much = false;
         self.misses_cookies = false;
         self.content = None;
         self.is_answer = false;
@@ -203,6 +257,8 @@ impl Page {
     }
 
     pub fn go_to(&mut self, address: String) {
+        self.opened = address.clone();
+        self.moves = 0;
         let last = core::mem::replace(&mut self.address, address);
         if self.before.len() == MOST_HISTORY {
             self.before.remove(0);
@@ -211,15 +267,35 @@ impl Page {
         self.begin();
     }
 
+    /// Goes where the page itself leads.
+    pub fn follow(&mut self, address: String) {
+        let from = self.address.clone();
+        self.go_to(address);
+        self.from = Some(from);
+    }
+
+    /// The server sent the page on to another site. That is a page of its own,
+    /// with its own scripts and cookies.
+    pub fn turn(&mut self, address: String) {
+        let from = core::mem::replace(&mut self.address, address);
+        let misses_cookies = self.misses_cookies;
+        self.begin();
+        self.from = Some(from);
+        self.moves += 1;
+        self.misses_cookies = misses_cookies;
+    }
+
     /// Goes to the answer to a form.
     pub fn send(&mut self, address: String, content: Rc<Content>) {
-        self.go_to(address);
+        self.follow(address);
         self.content = Some(content);
         self.is_answer = true;
     }
 
     pub fn go_back(&mut self) {
         if let Some(address) = self.before.pop() {
+            self.opened = address.clone();
+            self.moves = 0;
             self.address = address;
             self.begin();
         }
@@ -275,12 +351,22 @@ impl Page {
             }
             News::Moved(address) | News::Again(address) => match secure(address) {
                 Some(address) if self.may_load(&address) => {
-                    // To load it again must not end at the form.
-                    if is_page && self.is_answer {
-                        self.address = address.clone();
-                    }
                     let is_again = matches!(news, News::Again(_));
-                    return Next::Follow { address, is_again };
+                    let is_here = !is_page || site(&address) == Some(self.site());
+                    if is_here {
+                        if is_page {
+                            self.address = address.clone();
+                        }
+                        return Next::Follow { address, is_again };
+                    }
+                    if is_again {
+                        // What the person entered was not meant for this one.
+                        Failure::Moved(address)
+                    } else if self.moves < MOST_TURNS {
+                        return Next::Turn(address);
+                    } else {
+                        Failure::Fetch(FetchProblem::Broken)
+                    }
                 }
                 Some(address) => Failure::Moved(address),
                 None => Failure::Fetch(FetchProblem::Address),

@@ -302,6 +302,24 @@ fn a_search_uses_the_letters_of_its_page() {
 }
 
 #[test]
+fn a_form_that_is_too_large_says_so_with_one_byte_too_many() {
+    let page = format!(
+        "<style>* {{ margin: 0 }} button {{ width: 200px; height: 50px }}</style><form method=post>\
+         <button>Go</button><input type=hidden name=a value={}></form>",
+        "x".repeat(2 * MAX_CONTENT)
+    );
+    let mut window = Window::with(&page);
+    window.draw();
+    let says = window.click(10, 10);
+    let sizes = says.iter().map(|it| match it {
+        FromView::Content(data) => data.len(),
+        _ => 0,
+    });
+    assert_eq!(sizes.sum::<usize>(), MAX_CONTENT + 1);
+    assert!(matches!(says.last(), Some(FromView::Send { .. })));
+}
+
+#[test]
 fn a_field_keeps_only_the_keys_it_needs() {
     let mut window = Window::with(SEARCH);
     window.draw();

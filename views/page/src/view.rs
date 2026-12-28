@@ -142,7 +142,11 @@ impl View {
     pub fn take(&mut self, event: ToView, now: Duration) {
         // A script alone must not lead a person to another page.
         self.wishes.take_chosen();
-        let is_from_person = matches!(event, ToView::Key { .. } | ToView::Pointer { .. });
+        let is_from_person = match event {
+            ToView::Key { .. } => true,
+            ToView::Pointer { pressed, .. } => pressed != self.is_pressed,
+            _ => false,
+        };
         match event {
             ToView::Open { address, scripts } => self.open(address, scripts),
             ToView::Size { width, height } => self.resize(width, height, now),
@@ -205,9 +209,8 @@ impl View {
         let Some(Content { kind, data }) = content else {
             return self.says.push_back(FromView::Open { address });
         };
-        if data.len() > MAX_CONTENT {
-            return;
-        }
+        // One byte too many says that it was too much.
+        let data = &data[..data.len().min(MAX_CONTENT + 1)];
         let parts = data.chunks(MAX_TEXT);
         self.says
             .extend(parts.map(|part| FromView::Content(part.to_vec())));

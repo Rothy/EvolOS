@@ -41,13 +41,15 @@ People want to keep pages they use every day next to the views that a model buil
 **Pages are for use, with everything they can do, as far as possible.** This ADR first said that pages are only read. On 2026-12-28 the user took that back: "Die Idee ist Seiten als Views verwendbar zu machen, möglichst im gesamtem Funktionsumfang" (the idea is to make pages usable as views, if possible with all of their functions). What is missing is a gap that we close, and no rule. This is where it stands:
 
 - A person writes into the fields of a page. Forms that put everything into the address work, such as a search. A form to another site asks first, like a link.
-- Forms also send their content, with POST, at most 1 MiB and without files. To another site, a question names it first, because what somebody entered goes there. Loading a page again or going back never sends anything a second time.
+- Forms also send their content, with POST, at most 64 KiB and without files. To another site, a question names it first, because what somebody entered goes there. That a person agreed to files from that site does not count as an answer. Loading a page again or going back never sends anything a second time.
 - Logins work on pages that need no more than that: "Anmeldungen will ich auch" (I want logins too). Many large sites sign in with scripts that Blitz cannot run yet.
+
+**A server that sends a page on to another site begins a new page.** That one gets a cell of its own and its own choices for scripts and cookies, and the header names it. Otherwise it would act in the name of the first site. The same holds for each link to another site: what a site did to its cell does not reach the next one.
 
 **Cookies are off, and a person allows them for each page.** The user suggested that on 2026-12-28: "Cookies könnten wir aus lassen. Vielleicht per view die Einstellung an / aus?" (we could leave cookies off, maybe with a setting per view). So these rules hold:
 
 - Only the button **Cookies** above the page switches them on, and EvolOS keeps the choice with the page. A page on another site does not get it. If a login fails without them, the header says why.
-- The chat holds the cookies, for each kept page apart. No other page can use them, also not one of the same site. They go only to the site that they were allowed for and to what is below it, and never to other sites whose files a page loads. A form on another site does not bring along a login, unless the cookie says that it is for that.
+- The chat holds the cookies, for each kept page apart. No other page can use them, also not one of the same site. They go only to the site that they were allowed for and to what is below it, and never to other sites whose files a page loads. If another site leads there, only those go along that the server allows for it: with a link most of them, and with what a form there sends only those marked for that.
 - The cell of the page gets no cookies, unless its scripts may run. Even then it does not get those that the site hides from scripts, and mostly those hold the login.
 - They stay in memory. Switched off, they are gone, and so they are when EvolOS ends. On the stick, whoever finds it would be signed in. Keeping them needs encryption first, and is not decided.
 

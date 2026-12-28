@@ -46,7 +46,8 @@ impl Clock {
         self.started = Some((started, source));
     }
 
-    fn unix(&self) -> Option<u64> {
+    /// Milliseconds since 1970 in UTC.
+    pub fn unix(&self) -> Option<u64> {
         let (started, _) = self.started?;
         Some(started.saturating_add(self.now))
     }

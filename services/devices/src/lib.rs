@@ -15,6 +15,8 @@ mod device;
 mod devices;
 mod introducing;
 #[cfg(test)]
+mod introducing_tests;
+#[cfg(test)]
 mod leading_tests;
 mod lines;
 mod list_file;

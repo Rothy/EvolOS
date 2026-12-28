@@ -120,7 +120,7 @@ impl Home {
         self.follow(at, effects);
     }
 
-    fn follow(&mut self, at: usize, effects: Vec<Effect>) {
+    pub fn follow(&mut self, at: usize, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
                 Effect::Chat(event) => self.pcs[at].events.push(event),
@@ -332,8 +332,25 @@ impl Home {
     /// With what is on its stick.
     pub fn switch_on(&mut self, at: usize) {
         let list = self.pcs[at].center.devices.save();
-        self.pcs[at] = pc(&list);
+        self.switch_on_with(at, &list);
+    }
+
+    pub fn switch_on_with(&mut self, at: usize, list: &[u8]) {
+        self.pcs[at] = pc(list);
         self.start(at);
+    }
+
+    /// The device has no power any more, or moves to this address.
+    pub fn move_thing(&mut self, thing: usize, to: Option<SocketAddr>) {
+        let nowhere = SocketAddr::from(([0, 0, 0, 0], thing as u16));
+        self.things[thing].1 = to.unwrap_or(nowhere);
+        let gone = self.sockets.extract_if(.., |_, (of, _)| *of == thing);
+        let gone: Vec<(usize, u32)> = gone.map(|(line, _)| line).collect();
+        for (at, id) in gone {
+            let event = ConnectionEvent::Closed { id };
+            let effects = self.pcs[at].center.network(event, self.now);
+            self.follow(at, effects);
+        }
     }
 
     fn joining(&mut self, at: usize) -> Vec<Joining> {

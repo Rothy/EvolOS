@@ -106,6 +106,8 @@ pub enum Action {
     FindOnComputer,
     /// Tries the passphrase.
     Unlock,
+    /// Asks the projects in the cloud again which models they have.
+    LookAgain,
     CheckNetwork,
     Share(Part, Consent),
     Update(UpdateMode),

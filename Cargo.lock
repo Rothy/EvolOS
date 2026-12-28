@@ -1771,6 +1771,7 @@ dependencies = [
  "miniz_oxide",
  "roxmltree",
  "serde",
+ "serde_json",
  "sha2",
  "zeroize",
 ]

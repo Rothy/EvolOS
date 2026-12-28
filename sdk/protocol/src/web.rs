@@ -95,6 +95,7 @@ mod tests {
             "example.com:80",
             "api.mistral.ai",
             "a.openai.azure.com",
+            "a.services.ai.azure.com",
             &format!("{}.com", "x".repeat(64)),
             &"x.".repeat(200),
         ] {

@@ -1,9 +1,9 @@
 //! The only places that get something from EvolOS, and how each of them wants
 //! it. Nobody can name another one.
 
-use alloc::{format, string::String};
+use alloc::{borrow::Cow, format, string::String};
 use core::time::Duration;
-use evolos_protocol::{Cloud, CloudPlace, MAX_POST, MISTRAL_SERVER, PostPlace};
+use evolos_protocol::{Cloud, CloudPlace, MAX_POST, MISTRAL_SERVER, PostPlace, is_project};
 
 pub trait Place {
     /// Most bytes in an answer.
@@ -15,8 +15,12 @@ pub trait Place {
     /// Whether the place itself is as it should be.
     fn is_right(&self) -> bool;
     fn has_key(&self) -> bool;
+    /// Whether it gives something out and gets nothing but the key.
+    fn only_answers(&self) -> bool {
+        false
+    }
     /// Server, path and fields.
-    fn head(&self, key: &str) -> (&str, &'static str, String);
+    fn head(&self, key: &str) -> (&str, Cow<'static, str>, String);
 }
 
 impl Place for PostPlace {
@@ -31,15 +35,19 @@ impl Place for PostPlace {
         *self == PostPlace::Issues
     }
 
-    fn head(&self, key: &str) -> (&str, &'static str, String) {
+    fn head(&self, key: &str) -> (&str, Cow<'static, str>, String) {
         const FORM: &str =
             "Content-Type: application/x-www-form-urlencoded\r\nAccept: application/json\r\n";
         match self {
-            PostPlace::SignInCode => ("github.com", "/login/device/code", FORM.into()),
-            PostPlace::SignInKey => ("github.com", "/login/oauth/access_token", FORM.into()),
+            PostPlace::SignInCode => ("github.com", "/login/device/code".into(), FORM.into()),
+            PostPlace::SignInKey => (
+                "github.com",
+                "/login/oauth/access_token".into(),
+                FORM.into(),
+            ),
             PostPlace::Issues => (
                 "api.github.com",
-                "/repos/Rothy/EvolOS/issues",
+                "/repos/Rothy/EvolOS/issues".into(),
                 format!(
                     "Content-Type: application/json\r\nAccept: application/vnd.github+json\r\n\
                      X-GitHub-Api-Version: 2022-11-28\r\nAuthorization: Bearer {key}\r\n"
@@ -59,6 +67,10 @@ impl Place for CloudPlace {
         match self {
             CloudPlace::Mistral => true,
             CloudPlace::Foundry { server } => Cloud::Foundry.has_server(server),
+            CloudPlace::Claude { server } => Cloud::Claude.has_server(server),
+            CloudPlace::Models { server, project } => {
+                Cloud::Claude.has_server(server) && is_project(project)
+            }
         }
     }
 
@@ -66,18 +78,32 @@ impl Place for CloudPlace {
         true
     }
 
-    fn head(&self, key: &str) -> (&str, &'static str, String) {
+    fn only_answers(&self) -> bool {
+        matches!(self, CloudPlace::Models { .. })
+    }
+
+    fn head(&self, key: &str) -> (&str, Cow<'static, str>, String) {
         const JSON: &str = "Content-Type: application/json\r\nAccept: text/event-stream\r\n";
         match self {
             CloudPlace::Mistral => (
                 MISTRAL_SERVER,
-                "/v1/chat/completions",
+                "/v1/chat/completions".into(),
                 format!("{JSON}Authorization: Bearer {key}\r\n"),
             ),
             CloudPlace::Foundry { server } => (
                 server,
-                "/openai/v1/chat/completions",
+                "/openai/v1/chat/completions".into(),
                 format!("{JSON}api-key: {key}\r\n"),
+            ),
+            CloudPlace::Claude { server } => (
+                server,
+                "/anthropic/v1/messages".into(),
+                format!("{JSON}x-api-key: {key}\r\nanthropic-version: 2023-06-01\r\n"),
+            ),
+            CloudPlace::Models { server, project } => (
+                server,
+                format!("/api/projects/{project}/deployments?api-version=v1").into(),
+                format!("Accept: application/json\r\napi-key: {key}\r\n"),
             ),
         }
     }

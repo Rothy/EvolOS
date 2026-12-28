@@ -15,7 +15,7 @@ use evolos_elements::{
 };
 use evolos_protocol::{
     Addressing, Computer, DiskInfo, FetchEvent, FetchRequest, KeysEvent, KeysState, LibraryEvent,
-    MAX_PASSPHRASE, ModelOffer, ModelsEvent, NetworkRequest, NetworkStage, NetworkState,
+    MAX_PASSPHRASE, ModelList, ModelOffer, ModelsEvent, NetworkRequest, NetworkStage, NetworkState,
     RemoteModel, Saving, SettingsEvent, TextJoin,
 };
 use evolos_zones::{ZONES, Zone, search};
@@ -220,16 +220,19 @@ impl Setup {
     }
 
     pub fn keys(&mut self, event: KeysEvent) {
+        let was_looking = self.keys.list == ModelList::Looking;
         let is_tried = self.keys.event(&event);
+        let is_listed = was_looking && self.keys.list != ModelList::Looking;
         if let KeysEvent::Models(models) = event {
             self.opened(models);
         }
-        if is_tried && self.section == Section::Model && self.question.is_none() {
+        let is_over = is_tried || is_listed && self.focus.is_none();
+        if is_over && self.section == Section::Model && self.question.is_none() {
             let found = self.models.in_the_cloud();
             self.focus = match (self.keys.state, found.first()) {
                 (KeysState::Locked, _) => Some(Action::Write(Field::Passphrase)),
                 (_, Some(&(index, _))) => Some(Action::UseModel(index)),
-                _ => None,
+                _ => self.can_look().then_some(Action::LookAgain),
             };
         }
     }

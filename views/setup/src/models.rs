@@ -322,6 +322,8 @@ pub fn provider(cloud: Cloud) -> &'static str {
     match cloud {
         Cloud::Mistral => "Mistral",
         Cloud::Foundry => "Microsoft Foundry",
+        // Anthropic runs it there and gets the chat.
+        Cloud::Claude => "Anthropic in Microsoft Foundry",
     }
 }
 

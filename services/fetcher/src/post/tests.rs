@@ -196,7 +196,7 @@ fn is_whole(request: &[u8]) -> bool {
         return false;
     };
     let head = str::from_utf8(&request[..end]).unwrap();
-    let size = head.split("\r\nContent-Length: ").nth(1).unwrap();
+    let size = head.split("\r\nContent-Length: ").nth(1).unwrap_or("0");
     let size: usize = size.split("\r\n").next().unwrap().parse().unwrap();
     request.len() >= end + 4 + size
 }
@@ -222,6 +222,12 @@ fn a_question_to_a_model_has_exactly_this_text() {
             "/openai/v1/chat/completions",
             "api-key: a-key_1",
         ),
+        (
+            claude("evolos.services.ai.azure.com"),
+            "evolos.services.ai.azure.com",
+            "/anthropic/v1/messages",
+            "x-api-key: a-key_1\r\nanthropic-version: 2023-06-01",
+        ),
     ] {
         let mut world = World::new(&[&answer]);
         world.post(4, place, "a-key_1", b"hello");
@@ -242,6 +248,36 @@ fn foundry(server: &str) -> CloudPlace {
     CloudPlace::Foundry { server }
 }
 
+fn claude(server: &str) -> CloudPlace {
+    let server = server.into();
+    CloudPlace::Claude { server }
+}
+
+fn models(server: &str, project: &str) -> CloudPlace {
+    let (server, project) = (server.into(), project.into());
+    CloudPlace::Models { server, project }
+}
+
+#[test]
+fn the_models_of_a_project_are_asked_for_with_exactly_this_text() {
+    let answer = sized("200 OK", "{}");
+    let server = "evolos.services.ai.azure.com";
+    let mut world = World::new(&[&answer]);
+    world.post(4, models(server, "My-one"), "a-key_1", b"");
+    assert_eq!(world.answer(4), Some((200, b"{}".to_vec())));
+    assert_eq!(world.opened, [server]);
+    let expected = format!(
+        "GET /api/projects/My-one/deployments?api-version=v1 HTTP/1.1\r\nHost: {server}\r\n\
+         User-Agent: EvolOS\r\nAccept-Encoding: identity\r\nAccept: application/json\r\n\
+         api-key: a-key_1\r\nConnection: close\r\n\r\n"
+    );
+    assert_eq!(str::from_utf8(&world.requests[0]).unwrap(), expected);
+
+    let mut world = World::new(&[]);
+    world.post(1, models(server, "one"), KEY, b"{}");
+    assert_eq!(world.failed(), Some(FetchProblem::Address));
+}
+
 #[test]
 fn a_key_for_a_model_only_goes_to_its_provider() {
     let too_long = "a".repeat(MAX_TEXT + 1);
@@ -256,9 +292,14 @@ fn a_key_for_a_model_only_goes_to_its_provider() {
         (foundry("a.b.openai.azure.com"), KEY),
         (foundry("a\r\n.openai.azure.com"), KEY),
         (foundry("evolos.openai.azure.com.example.com"), KEY),
+        (claude("evolos.openai.azure.com"), KEY),
+        (claude("example.com"), KEY),
+        (models("evolos.openai.azure.com", "one"), KEY),
+        (models("evolos.services.ai.azure.com", "../one"), KEY),
+        (models("evolos.services.ai.azure.com", "a b"), KEY),
     ] {
         let mut world = World::new(&[]);
-        world.post(1, place, key, b"{}");
+        world.post(1, place, key, b"");
         assert_eq!(world.failed(), Some(FetchProblem::Address), "{key:?}");
         assert!(world.opened.is_empty());
     }

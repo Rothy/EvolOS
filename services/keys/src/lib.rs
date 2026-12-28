@@ -4,7 +4,9 @@
 
 extern crate alloc;
 
+mod entries;
 pub mod kdbx;
 mod keys;
+mod list;
 
 pub use keys::{Input, Keys, Output};

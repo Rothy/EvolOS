@@ -13,8 +13,8 @@ use alloc::format;
 use evolos_actions::Call;
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
-    Cloud, DiskContent, Key, KeyFileFault, LibraryProblem, LibraryRequest, ModelState,
-    ModelsRequest, SettingsRequest, TimeSource, keys,
+    Cloud, DiskContent, Key, KeyFileFault, LibraryProblem, LibraryRequest, ListProblem, ModelList,
+    ModelState, ModelsRequest, SettingsRequest, TimeSource, keys,
 };
 
 pub(crate) const SERVER: &str = "192.168.1.30:11434";
@@ -406,14 +406,25 @@ fn any_message_and_any_screen_is_fine() {
         KeysState::Open,
     ];
     for state in states.into_iter().chain(faults.map(KeysState::Unusable)) {
-        for cloud in [Cloud::Mistral, Cloud::Foundry] {
+        for cloud in [Cloud::Mistral, Cloud::Foundry, Cloud::Claude] {
             let status = u16::MAX;
             screen.setup.keys(KeysEvent::Answered { cloud, status });
         }
         opened(&mut screen, &[], state);
         walk(&mut screen);
-        let models = strange().map(|name| cloud(Cloud::Foundry, &name));
+        let models = strange().map(|name| cloud(Cloud::Claude, &name));
         opened(&mut screen, &models, state);
+        walk(&mut screen);
+    }
+    for list in [
+        ModelList::Looking,
+        ModelList::Ready,
+        ModelList::Failed(ListProblem::Refused),
+        ModelList::Failed(ListProblem::Missing),
+        ModelList::Failed(ListProblem::Unreachable),
+    ] {
+        screen.setup.keys(KeysEvent::List(list));
+        opened(&mut screen, &[], KeysState::Open);
         walk(&mut screen);
     }
     for text in strange() {

@@ -21,6 +21,7 @@ evolos-protocol = { path = "../../sdk/protocol" }
 hmac = { version = "0.13.0", default-features = false }
 miniz_oxide = "0.9.1"
 roxmltree = { version = "0.21.3", default-features = false }
-serde = { version = "1.0", default-features = false }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
+serde_json = { version = "1.0", default-features = false, features = ["alloc"] }
 sha2 = { version = "0.11.3", default-features = false }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }

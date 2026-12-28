@@ -13,7 +13,7 @@ use evolos_elements::{
     select::Choice,
 };
 use evolos_protocol::{
-    Addressing, KeysState, ModelOffer, ModelState, RemoteModel, Server, TimeSource,
+    Addressing, KeysState, ModelList, ModelOffer, ModelState, RemoteModel, Server, TimeSource,
 };
 
 use crate::{
@@ -40,12 +40,12 @@ const REMOVE: &str = "Remove this model";
 const ENTRY: [(&str, &str); 3] = [
     (
         "User name",
-        "The models, such as mistral-5-nano, mistral-5-flash",
+        "The models, such as mistral-5-nano, mistral-5-flash, or the name of your Foundry project",
     ),
     ("Password", "Your key"),
     (
         "URL",
-        "https://api.mistral.ai, or the address of your Foundry resource",
+        "https://api.mistral.ai, or the address of your Foundry project",
     ),
 ];
 
@@ -418,10 +418,6 @@ impl Setup {
             .iter()
             .map(|(_, model, _)| models::place(model.server));
         let places: Vec<String> = places.collect();
-        let locked = match self.keys.state {
-            KeysState::Locked => "Locked",
-            _ => "No key",
-        };
         let entries: Vec<Entry<Action>> = chosen
             .iter()
             .zip(&places)
@@ -431,7 +427,7 @@ impl Setup {
                 badge: match standing {
                     Standing::Answers => Some((Tone::Success, "Answers now")),
                     Standing::OutOfReach => Some((Tone::Warning, "Out of reach")),
-                    Standing::Locked => Some((Tone::Warning, locked)),
+                    Standing::Locked => Some((Tone::Warning, self.keys.lacks(model.server))),
                     Standing::Waits => None,
                 },
                 button: Some(outlined(Some(Action::RemoveModel(index)), "Remove")),
@@ -506,10 +502,34 @@ impl Setup {
             flow.near(|at| draw_found(scene, at, &models));
         } else if self.models.has_open() {
             flow.add(|at| scene.note(at, "All models with a key are in your list."));
-        } else {
-            let title = "No entry in keys.kdbx names a model";
-            let text = "Each entry for a provider needs these fields:";
-            flow.add(|at| scene.alert(at, Tone::Warning, title, text));
+        }
+        let news = match self.keys.list {
+            ModelList::Looking => {
+                let title = "Looking for your models in Microsoft Foundry";
+                Some((Tone::Info, title, "This takes a moment."))
+            }
+            ModelList::Failed(problem) => {
+                let (title, text) = keys::explain_list(problem);
+                Some((Tone::Warning, title, text))
+            }
+            _ if self.models.has_open() => None,
+            ModelList::Ready => {
+                let title = "Your Foundry project has no model for a chat yet";
+                Some((Tone::Info, title, "Deploy one there, then look again."))
+            }
+            ModelList::None => {
+                let title = "No entry in keys.kdbx names a model";
+                let text = "Each entry for a provider needs these fields:";
+                Some((Tone::Warning, title, text))
+            }
+        };
+        if let Some((tone, title, text)) = news {
+            flow.add(|at| scene.alert(at, tone, title, text));
+        }
+        if self.can_look() {
+            let look = [outlined(Some(Action::LookAgain), "Look again")];
+            flow.add(|at| scene.buttons(at, &look));
+        } else if self.keys.list == ModelList::None && !self.models.has_open() {
             flow.add(|at| scene.facts(at, &ENTRY));
         }
     }

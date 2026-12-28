@@ -5,7 +5,7 @@ use alloc::{string::String, vec::Vec};
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
-use crate::{PostEvent, RemoteModel};
+use crate::{MAX_MODEL_NAME, PostEvent, RemoteModel};
 
 /// A company that answers for its models on the internet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -13,6 +13,8 @@ pub enum Cloud {
     Mistral,
     /// Microsoft Foundry, formerly Azure AI Foundry.
     Foundry,
+    /// Claude in Microsoft Foundry. Anthropic runs it, with terms of its own.
+    Claude,
 }
 
 pub const MISTRAL_SERVER: &str = "api.mistral.ai";
@@ -23,6 +25,8 @@ const FOUNDRY_SERVERS: [&str; 3] = [
     ".services.ai.azure.com",
     ".cognitiveservices.azure.com",
 ];
+/// Only there are Claude and the lists of what a project has.
+const FOUNDRY_PROJECTS: &str = FOUNDRY_SERVERS[1];
 /// Longest part of a server name between two dots.
 const LONGEST_LABEL: usize = 63;
 
@@ -34,8 +38,17 @@ impl Cloud {
             Cloud::Foundry => FOUNDRY_SERVERS
                 .iter()
                 .any(|end| server.strip_suffix(end).is_some_and(is_label)),
+            Cloud::Claude => server.strip_suffix(FOUNDRY_PROJECTS).is_some_and(is_label),
         }
     }
+}
+
+/// Whether projects in Foundry can have this name. It goes into an address.
+pub fn is_project(name: &str) -> bool {
+    let is_letter = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.".contains(&byte);
+    (1..=MAX_MODEL_NAME).contains(&name.len())
+        && name.bytes().all(is_letter)
+        && !name.starts_with('.')
 }
 
 /// Whether models of a provider answer there. Such a server gets a key, so
@@ -62,22 +75,47 @@ pub enum CloudPlace {
     Foundry {
         server: String,
     },
+    /// The server has to belong to [`Cloud::Claude`].
+    Claude {
+        server: String,
+    },
+    /// The list of the models in a project, which wants no question. The
+    /// server has to belong to [`Cloud::Claude`], the name to [`is_project`].
+    Models {
+        server: String,
+        project: String,
+    },
 }
 
-/// Most models with a key at once.
-pub const MAX_CLOUD_MODELS: usize = 8;
+/// Most models with a key at once, see also [`has_room`].
+pub const MAX_CLOUD_MODELS: usize = 32;
+
+/// Whether a list of models with one more of this name fits into a message.
+pub fn has_room(models: &[RemoteModel], name: &str) -> bool {
+    const MOST: usize = 960;
+    /// Its length and its server.
+    const REST: usize = 4;
+    let size = |name: &str| name.len() + REST;
+    let all: usize = models.iter().map(|model| size(&model.name)).sum();
+    models.len() < MAX_CLOUD_MODELS && all + size(name) <= MOST
+}
 
 /// The program asks the cell `keys`. Only a person may cause this.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KeysRequest {
     /// Opens the file with this passphrase. Takes some seconds.
     Open(String),
+    /// Asks the projects again which models they have.
+    Look,
 }
 
 /// Says nothing about the passphrase, wherever this is printed.
 impl fmt::Debug for KeysRequest {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.write_str("Open")
+        f.write_str(match self {
+            KeysRequest::Open(_) => "Open",
+            KeysRequest::Look => "Look",
+        })
     }
 }
 
@@ -94,6 +132,29 @@ pub enum KeysEvent {
     WrongPassphrase,
     /// The provider answered a question with this status of HTTP.
     Answered { cloud: Cloud, status: u16 },
+    /// Sent with every state.
+    List(ModelList),
+}
+
+/// How far the lists are that projects give of their models.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ModelList {
+    /// No key belongs to a project.
+    #[default]
+    None,
+    Looking,
+    Ready,
+    Failed(ListProblem),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ListProblem {
+    /// The key is not accepted.
+    Refused,
+    /// There is no such project.
+    Missing,
+    /// There was no answer, or none that EvolOS understands.
+    Unreachable,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -178,9 +239,11 @@ mod tests {
             assert!(cloud.has_server(server) && is_cloud(server), "{server}");
             let other = match cloud {
                 Cloud::Mistral => Cloud::Foundry,
-                Cloud::Foundry => Cloud::Mistral,
+                Cloud::Foundry | Cloud::Claude => Cloud::Mistral,
             };
             assert!(!other.has_server(server), "{server}");
+            let has_claude = server.ends_with(".services.ai.azure.com");
+            assert_eq!(Cloud::Claude.has_server(server), has_claude, "{server}");
         }
         for server in [
             "",
@@ -206,5 +269,25 @@ mod tests {
         }
         let long = "a".repeat(64) + ".openai.azure.com";
         assert!(is_cloud(&long[1..]) && !is_cloud(&long));
+    }
+
+    #[test]
+    fn the_name_of_a_project_stays_in_its_place() {
+        let long = "a".repeat(MAX_MODEL_NAME);
+        for name in ["a", "My-project_1.2", &long] {
+            assert!(is_project(name), "{name}");
+        }
+        let too_long = long.clone() + "a";
+        for name in [
+            "", ".", "..", "a/b", "a b", "a?b", "a#b", "a%2f", "ä", "a\r\n", &too_long,
+        ] {
+            assert!(!is_project(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_passphrase_is_never_printed() {
+        let open = KeysRequest::Open("secret".into());
+        assert_eq!(alloc::format!("{open:?}"), "Open");
     }
 }

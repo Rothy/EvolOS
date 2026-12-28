@@ -2,7 +2,7 @@
 //! sees one.
 
 use alloc::{format, string::String, vec::Vec};
-use evolos_protocol::{Cloud, KeyFileFault, KeysEvent, KeysState};
+use evolos_protocol::{Cloud, KeyFileFault, KeysEvent, KeysState, ListProblem, ModelList, Server};
 
 use crate::models::provider;
 
@@ -12,6 +12,8 @@ pub struct Keys {
     /// The passphrase is on its way. Trying it takes some seconds.
     pub is_opening: bool,
     pub is_wrong: bool,
+    /// What the projects say about their models.
+    pub list: ModelList,
     /// What each provider answered last, as a status of HTTP.
     answers: Vec<(Cloud, u16)>,
 }
@@ -26,6 +28,7 @@ impl Keys {
                 return core::mem::take(&mut self.is_opening);
             }
             KeysEvent::Models(_) => {}
+            KeysEvent::List(list) => self.list = list,
             KeysEvent::WrongPassphrase => self.is_wrong = true,
             KeysEvent::Answered { cloud, status } => {
                 self.answers.retain(|answer| answer.0 != cloud);
@@ -33,6 +36,17 @@ impl Keys {
             }
         }
         false
+    }
+
+    /// Why a model that the user chose cannot answer, in two words.
+    pub fn lacks(&self, server: Server) -> &'static str {
+        match self.list {
+            _ if self.state == KeysState::Locked => "Locked",
+            ModelList::None => "No key",
+            _ if server == Server::Cloud(Cloud::Mistral) => "No key",
+            ModelList::Looking => "Looking",
+            ModelList::Ready | ModelList::Failed(_) => "Not found",
+        }
     }
 
     /// Headlines and advice about providers that refused the last question.
@@ -48,7 +62,7 @@ impl Keys {
                     ),
                     404 => (
                         format!("{name} does not know this model"),
-                        "Check the user name of its entry in keys.kdbx.",
+                        "Choose another one, or check the user name of its entry in keys.kdbx.",
                     ),
                     402 | 429 => (
                         format!("Your account at {name} has reached a limit"),
@@ -61,6 +75,24 @@ impl Keys {
                 }
             })
             .collect()
+    }
+}
+
+/// Headline and advice about a project without a list of models.
+pub fn explain_list(problem: ListProblem) -> (&'static str, &'static str) {
+    match problem {
+        ListProblem::Refused => (
+            "Microsoft Foundry does not accept the key of your project",
+            "Check the password of its entry in keys.kdbx.",
+        ),
+        ListProblem::Missing => (
+            "Microsoft Foundry does not know your project",
+            "Check the URL of its entry in keys.kdbx.",
+        ),
+        ListProblem::Unreachable => (
+            "Microsoft Foundry did not send the list of your models",
+            "Check your connection to the internet, then look again.",
+        ),
     }
 }
 
@@ -104,6 +136,23 @@ mod tests {
         assert!(keys.is_wrong && !keys.is_opening);
         assert!(!keys.event(&KeysEvent::State(KeysState::Open)));
         assert!(!keys.is_wrong);
+    }
+
+    #[test]
+    fn a_chosen_model_says_what_it_lacks() {
+        let [mistral, claude] = [Cloud::Mistral, Cloud::Claude].map(Server::Cloud);
+        let mut keys = Keys::default();
+        for (state, list, expected) in [
+            (KeysState::Locked, ModelList::Looking, ["Locked"; 2]),
+            (KeysState::NoFile, ModelList::None, ["No key"; 2]),
+            (KeysState::Open, ModelList::None, ["No key"; 2]),
+            (KeysState::Open, ModelList::Looking, ["No key", "Looking"]),
+            (KeysState::Open, ModelList::Ready, ["No key", "Not found"]),
+        ] {
+            keys.event(&KeysEvent::List(list));
+            keys.event(&KeysEvent::State(state));
+            assert_eq!([mistral, claude].map(|server| keys.lacks(server)), expected);
+        }
     }
 
     #[test]

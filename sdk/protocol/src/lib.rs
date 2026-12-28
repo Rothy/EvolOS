@@ -42,8 +42,8 @@ use serde::{Deserialize, Serialize};
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
 pub use cloud::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeyFileEvent, KeyFileFault, KeysEvent,
-    KeysRequest, KeysState, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE, MISTRAL_SERVER,
-    is_cloud,
+    KeysRequest, KeysState, ListProblem, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE,
+    MISTRAL_SERVER, ModelList, has_room, is_cloud, is_project,
 };
 pub use devices::{
     Board, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind,
@@ -899,12 +899,19 @@ mod tests {
         };
         let all = ModelsRequest::Use(vec![model.clone(); MAX_CHOSEN]);
         assert!(link::encode(&all).len() <= MAX_MESSAGE);
-        let model = RemoteModel {
-            server: Server::Cloud(Cloud::Foundry),
-            ..model
-        };
-        let all = CloudEvent::Models(vec![model; MAX_CLOUD_MODELS]);
-        assert!(link::encode(&all).len() <= MAX_MESSAGE);
+        for length in 1..=MAX_MODEL_NAME {
+            let model = RemoteModel {
+                server: Server::Cloud(Cloud::Claude),
+                name: "x".repeat(length),
+            };
+            let mut all = Vec::new();
+            while has_room(&all, &model.name) {
+                all.push(model.clone());
+            }
+            assert!((8..=MAX_CLOUD_MODELS).contains(&all.len()));
+            assert!(link::encode(&KeysEvent::Models(all.clone())).len() <= MAX_MESSAGE);
+            assert!(link::encode(&CloudEvent::Models(all)).len() <= MAX_MESSAGE);
+        }
         let open = KeysRequest::Open("x".repeat(MAX_PASSPHRASE));
         assert!(link::encode(&open).len() <= MAX_MESSAGE);
         let file = KeyFileEvent::Content {

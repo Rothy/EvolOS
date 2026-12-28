@@ -9,8 +9,8 @@ use crate::{
 use evolos_actions::Call;
 use evolos_elements::flow::Scroll;
 use evolos_protocol::{
-    Addressing, FetchRequest, KeysRequest, KeysState, LibraryRequest, ModelOffer, ModelState,
-    NetworkRequest, TimeRequest, UpdateRequest,
+    Addressing, FetchRequest, KeysRequest, KeysState, LibraryRequest, ModelList, ModelOffer,
+    ModelState, NetworkRequest, TimeRequest, UpdateRequest,
 };
 use evolos_zones::{ZONES, Zone};
 
@@ -215,7 +215,11 @@ impl Setup {
                 self.effects
                     .push(Effect::Keys(KeysRequest::Open(passphrase)));
             }
-            Action::Unlock => {}
+            Action::LookAgain if self.can_look() => {
+                self.focus = None;
+                self.effects.push(Effect::Keys(KeysRequest::Look));
+            }
+            Action::Unlock | Action::LookAgain => {}
             Action::CheckNetwork => self.check_network(),
             Action::Agree => {
                 self.focus = None;
@@ -241,6 +245,11 @@ impl Setup {
         is_ready && !self.passphrase.letters().is_empty()
     }
 
+    pub(crate) fn can_look(&self) -> bool {
+        let has_looked = !matches!(self.keys.list, ModelList::None | ModelList::Looking);
+        self.keys.state == KeysState::Open && has_looked
+    }
+
     fn use_model(&mut self, index: usize) {
         self.effects.extend(self.models.choose(index));
         self.save_models();
@@ -258,8 +267,8 @@ mod tests {
     use crate::{Consent, Part, Section, models::tests::cloud, network::tests::online};
     use alloc::{format, vec};
     use evolos_protocol::{
-        Cloud, FetchEvent, FetchProblem, KeysEvent, LibraryEvent, LibraryProblem, ModelsRequest,
-        NetworkState, SettingsEvent, SettingsRequest, keys,
+        Cloud, FetchEvent, FetchProblem, KeysEvent, LibraryEvent, LibraryProblem, ListProblem,
+        ModelsRequest, NetworkState, RemoteModel, SettingsEvent, SettingsRequest, keys,
     };
 
     #[test]
@@ -543,6 +552,48 @@ mod tests {
     }
 
     #[test]
+    fn a_project_in_the_cloud_names_its_models() {
+        let mut screen = Screen::full();
+        opened(&mut screen, &[], KeysState::Locked);
+        screen.setup.open_keys();
+        screen.draw();
+        screen.write("right");
+        screen.press(keys::ENTER);
+        screen.caused();
+        let list = |screen: &mut Screen, models: &[RemoteModel], list| {
+            screen.setup.keys(KeysEvent::Models(models.to_vec()));
+            screen.setup.keys(KeysEvent::List(list));
+            screen.setup.keys(KeysEvent::State(KeysState::Open));
+            screen.draw();
+        };
+        list(&mut screen, &[], ModelList::Looking);
+        assert!(!screen.is_shown(Action::LookAgain), "it is looking");
+        list(&mut screen, &[], ModelList::Failed(ListProblem::Refused));
+        assert_eq!(screen.setup.focus, Some(Action::LookAgain));
+        screen.press(keys::ENTER);
+        assert_eq!(screen.caused(), [Effect::Keys(KeysRequest::Look)]);
+        list(&mut screen, &[], ModelList::Looking);
+        let models = [cloud(Cloud::Claude, "opus"), cloud(Cloud::Foundry, "small")];
+        list(&mut screen, &models, ModelList::Ready);
+        assert_eq!(screen.setup.focus, Some(Action::UseModel(0)));
+        assert!(screen.is_shown(Action::LookAgain));
+
+        screen.press(keys::ENTER);
+        screen.click(Action::Agree);
+        screen.click(Action::UseModel(1));
+        let asked = Some(Question::UseModel(1));
+        assert_eq!(
+            screen.setup.question, asked,
+            "another company gets the chat"
+        );
+        screen.click(Action::Cancel);
+        screen.setup.focus = Some(Action::UseThisPc);
+        list(&mut screen, &models, ModelList::Looking);
+        list(&mut screen, &models, ModelList::Ready);
+        assert_eq!(screen.setup.focus, Some(Action::UseThisPc), "it is in use");
+    }
+
+    #[test]
     fn the_passphrase_stays_nowhere() {
         let mut screen = Screen::full();
         opened(&mut screen, &[], KeysState::Locked);
@@ -656,6 +707,7 @@ mod tests {
                 Action::StopLoading,
                 Action::FindOnComputer,
                 Action::Unlock,
+                Action::LookAgain,
                 Action::Agree,
                 Action::Recommended,
                 Action::Cancel,

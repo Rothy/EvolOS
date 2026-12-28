@@ -11,9 +11,13 @@ Such a model needs a key that costs money when somebody steals it. [ADR 0015](00
 
 ## Decision
 
-**Two providers to begin with: Mistral and Microsoft Foundry.** Both speak the same format as Ollama, so the picker talks to all of them in one way. Mistral is always at `api.mistral.ai`. Each customer of Foundry has an own address, and EvolOS accepts only the endings that belong to Microsoft.
+**Two providers to begin with: Mistral and Microsoft Foundry.** Both speak the same format as Ollama, so the picker talks to them in one way. Only Claude in Foundry has another one, the Messages format of Anthropic, which the picker speaks as well. Mistral is always at `api.mistral.ai`. Each customer of Foundry has an own address, and EvolOS accepts only the endings that belong to Microsoft.
 
 **The keys are in a file of KeePassXC,** a free password manager for Windows, macOS and Linux. The user makes the database `keys.kdbx` there and puts it into the folder `EVOLOS` of the stick. The format KDBX 4 is open, encrypts everything with a passphrase and makes guessing slow with Argon2. We invent no format and no encryption, and the user has the same file as a backup. The password of an entry is the key, its address names the provider, and its user name names the models.
+
+**A Foundry project names its models itself.** If the address of an entry is a whole project and the user name is its name, `keys` asks this project for its deployments and offers those that can chat. So the user looks after them in one place. The fetcher can ask for this list and for nothing else there. `keys` reads the first page of it, and up to 32 models fit into Setup.
+
+**Claude in Foundry counts as a provider of its own,** because Anthropic runs it and gets the chat, while Microsoft only sends the bill. So the user agrees to it separately, and the chat names Anthropic.
 
 **EvolOS only reads the file.** It never writes a key to the stick, also not an encrypted one. The user enters the passphrase once after each start.
 
@@ -39,5 +43,7 @@ Such a model needs a key that costs money when somebody steals it. [ADR 0015](00
 - Whoever takes over the driver of a device can still reach all memory, also an open key, until EvolOS uses an [IOMMU](../architecture.md#known-limits). A key with a spending limit at the provider keeps the damage small.
 - The strength of the file is the strength of its passphrase. Somebody with the stick can try passphrases on another computer as long as they like.
 - Files from KeePassXC with a key file or a YubiKey cannot be opened, nor the older format KDBX 3.
+- Microsoft documents the list of deployments only for signing in with Entra ID. Others use it with a key, and if a project refuses, the names of the deployments in the user name still work.
+- With a key, Foundry gives models but no agents and tools. They need Entra ID.
 - An organization that allows only signing in with Microsoft Entra ID cannot use its Foundry with EvolOS yet.
 - `keys.kdbx` can be copied to another EvolOS as it is, because it is encrypted. It is a base for sharing secrets between devices and people. How that works is not decided yet.

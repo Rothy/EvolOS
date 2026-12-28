@@ -1,0 +1,272 @@
+//! What the entries in the file are for. The address says whose key it is, and
+//! the user name says for which models.
+
+use alloc::{string::String, vec::Vec};
+use evolos_protocol::{
+    Cloud, CloudPlace, MAX_MODEL_NAME, MAX_TEXT, ModelList, RemoteModel, Server, has_room,
+    is_project,
+};
+use zeroize::Zeroizing;
+
+use crate::kdbx::Entry;
+
+pub struct Key {
+    pub model: RemoteModel,
+    pub place: CloudPlace,
+    pub key: Zeroizing<String>,
+    /// The number of the project that named the model.
+    pub project: Option<usize>,
+}
+
+/// A project in Foundry, which knows itself which models it has.
+pub struct Project {
+    pub server: String,
+    pub name: String,
+    pub key: Zeroizing<String>,
+    pub list: ModelList,
+}
+
+/// The keys for models that the file names, and the projects.
+pub fn usable(entries: Vec<Entry>) -> (Vec<Key>, Vec<Project>) {
+    let (mut keys, mut projects) = (Vec::new(), Vec::new());
+    for entry in entries {
+        let Some(address) = Address::read(&entry.url) else {
+            continue;
+        };
+        let key = Zeroizing::new(String::from(entry.password.trim()));
+        if !is_visible(&key, MAX_TEXT) {
+            continue;
+        }
+        if let Some(project) = address.project(&entry.user) {
+            projects.push(Project {
+                server: address.server,
+                name: project.into(),
+                key,
+                list: ModelList::Looking,
+            });
+            continue;
+        }
+        for name in entry.user.split([',', ' ']) {
+            if let Some(cloud) = address.provider(name) {
+                add(&mut keys, cloud, name, &address.server, &key, None);
+            }
+        }
+    }
+    (keys, projects)
+}
+
+/// Every model counts once, and all of them fit into a message.
+pub fn add(
+    keys: &mut Vec<Key>,
+    cloud: Cloud,
+    name: &str,
+    server: &str,
+    key: &Zeroizing<String>,
+    project: Option<usize>,
+) {
+    let models: Vec<RemoteModel> = keys.iter().map(|key| key.model.clone()).collect();
+    let model = RemoteModel {
+        server: Server::Cloud(cloud),
+        name: name.into(),
+    };
+    if !is_visible(name, MAX_MODEL_NAME) || models.contains(&model) || !has_room(&models, name) {
+        return;
+    }
+    let server = server.into();
+    let place = match cloud {
+        Cloud::Mistral => CloudPlace::Mistral,
+        Cloud::Foundry => CloudPlace::Foundry { server },
+        Cloud::Claude => CloudPlace::Claude { server },
+    };
+    keys.push(Key {
+        model,
+        place,
+        key: key.clone(),
+        project,
+    });
+}
+
+fn is_visible(text: &str, most: usize) -> bool {
+    (1..=most).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic())
+}
+
+pub fn is_claude(name: &str) -> bool {
+    without_start(name, "claude").is_some()
+}
+
+/// Whatever the case of its letters is.
+fn without_start<'a>(text: &'a str, start: &str) -> Option<&'a str> {
+    let (begin, rest) = text.split_at_checked(start.len())?;
+    begin.eq_ignore_ascii_case(start).then_some(rest)
+}
+
+struct Address<'a> {
+    server: String,
+    path: &'a str,
+}
+
+impl<'a> Address<'a> {
+    fn read(url: &'a str) -> Option<Self> {
+        let url = url.trim();
+        let address = without_start(url, "https://").unwrap_or(url);
+        let address = address.split(['?', '#']).next()?;
+        let (server, path) = address.split_at(address.find('/').unwrap_or(address.len()));
+        let server = server.to_ascii_lowercase();
+        evolos_protocol::is_cloud(&server).then_some(Address { server, path })
+    }
+
+    /// The project whose address this is, unless the entry names models in it.
+    fn project(&self, user: &str) -> Option<&'a str> {
+        let path = without_start(self.path, "/api/projects/")?;
+        let project = path.strip_suffix('/').unwrap_or(path);
+        let user = user.trim();
+        let is_whole = user.is_empty() || user.eq_ignore_ascii_case(project);
+        (is_whole && is_project(project) && Cloud::Claude.has_server(&self.server))
+            .then_some(project)
+    }
+
+    /// Who answers for a model there.
+    fn provider(&self, model: &str) -> Option<Cloud> {
+        let has_claude = without_start(self.path, "/anthropic").is_some() || is_claude(model);
+        let all = [Cloud::Claude, Cloud::Mistral, Cloud::Foundry];
+        all.into_iter()
+            .find(|cloud| cloud.has_server(&self.server) && (*cloud != Cloud::Claude || has_claude))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::{string::ToString, vec};
+    use evolos_protocol::MAX_CLOUD_MODELS;
+
+    fn entry(url: &str, user: &str, password: &str) -> Entry {
+        Entry {
+            user: user.into(),
+            url: url.into(),
+            password: Zeroizing::new(password.into()),
+        }
+    }
+
+    #[test]
+    fn the_address_says_whose_key_it_is() {
+        let foundry = |server: &str| CloudPlace::Foundry {
+            server: server.into(),
+        };
+        for (url, expected) in [
+            ("https://api.mistral.ai", Some(CloudPlace::Mistral)),
+            (" HTTPS://API.Mistral.ai/v1 ", Some(CloudPlace::Mistral)),
+            ("api.mistral.ai", Some(CloudPlace::Mistral)),
+            (
+                "https://a.openai.azure.com/",
+                Some(foundry("a.openai.azure.com")),
+            ),
+            (
+                "https://a.openai.azure.com/openai/v1?b#c",
+                Some(foundry("a.openai.azure.com")),
+            ),
+            (
+                "https://a.openai.azure.com?/anthropic",
+                Some(foundry("a.openai.azure.com")),
+            ),
+            ("http://api.mistral.ai", None),
+            ("https://api.mistral.ai.example.com", None),
+            ("https://api.mistral.ai@example.com", None),
+            ("https://example.com/api.mistral.ai", None),
+            ("https://openai.azure.com", None),
+            ("https://console.mistral.ai", None),
+            ("ä", None),
+            ("", None),
+        ] {
+            let (keys, projects) = usable(vec![entry(url, "a", " key\n")]);
+            assert_eq!(keys.first().map(|key| key.place.clone()), expected, "{url}");
+            assert!(keys.iter().all(|key| *key.key == "key") && projects.is_empty());
+        }
+    }
+
+    #[test]
+    fn claude_has_a_place_of_its_own() {
+        const RESOURCE: &str = "https://a.services.ai.azure.com";
+        const OLD: &str = "https://a.openai.azure.com";
+        const MISTRAL: &str = "https://api.mistral.ai";
+        for (url, user, expected) in [
+            (RESOURCE, "claude-opus-5-6", Cloud::Claude),
+            (RESOURCE, "Claude", Cloud::Claude),
+            (RESOURCE, "my-claude", Cloud::Foundry),
+            (OLD, "claude-opus-5-6", Cloud::Foundry),
+            (MISTRAL, "claude", Cloud::Mistral),
+            (
+                &(RESOURCE.to_string() + "/anthropic/v1/messages"),
+                "my-model",
+                Cloud::Claude,
+            ),
+        ] {
+            let (keys, _) = usable(vec![entry(url, user, "key")]);
+            assert_eq!(keys.len(), 1);
+            assert_eq!(keys[0].model.server, Server::Cloud(expected), "{url}");
+            let is_claude = matches!(&keys[0].place, CloudPlace::Claude { server }
+                if server == "a.services.ai.azure.com");
+            assert_eq!(is_claude, expected == Cloud::Claude);
+        }
+    }
+
+    #[test]
+    fn the_address_of_a_project_needs_no_models() {
+        let address = "https://A.services.ai.azure.com/api/projects/Claude-One";
+        for (url, user) in [
+            (address, "Claude-One"),
+            (address, " claude-one "),
+            (address, ""),
+            (&(address.to_string() + "/"), "claude-one"),
+        ] {
+            let (keys, projects) = usable(vec![entry(url, user, "key")]);
+            assert!(keys.is_empty());
+            let [project] = &projects[..] else {
+                panic!("{url}")
+            };
+            assert_eq!(project.server, "a.services.ai.azure.com");
+            assert_eq!(project.name, "Claude-One");
+            assert_eq!(
+                (project.key.as_str(), project.list),
+                ("key", ModelList::Looking)
+            );
+        }
+        for (url, user, models) in [
+            (address, "one, two", 2),
+            (&(address.to_string() + "/x"), "", 0),
+            ("https://a.services.ai.azure.com/api/projects/", "", 0),
+            ("https://a.services.ai.azure.com/api/projects/a%20b", "", 0),
+            ("https://a.openai.azure.com/api/projects/one", "", 0),
+            ("https://example.com/api/projects/one", "one", 0),
+        ] {
+            let (keys, projects) = usable(vec![entry(url, user, "key")]);
+            assert_eq!((keys.len(), projects.len()), (models, 0), "{url}");
+        }
+    }
+
+    #[test]
+    fn everything_unusable_is_left_out() {
+        let mistral = "https://api.mistral.ai";
+        let many: String = (0..50)
+            .map(|number| alloc::format!("m{number}, "))
+            .collect();
+        let entries = vec![
+            entry(mistral, "", "1"),
+            entry(mistral, "a", ""),
+            entry(mistral, "a", "two words"),
+            entry(mistral, "a", "schlüssel"),
+            entry(mistral, "a", &"x".repeat(MAX_TEXT + 1)),
+            entry(mistral, "a b,a", "2"),
+            entry(mistral, "b ü", "3"),
+            entry(mistral, &"x".repeat(101), "4"),
+            entry(mistral, &many, "5"),
+        ];
+        let (keys, _) = usable(entries);
+        assert_eq!(keys.len(), MAX_CLOUD_MODELS);
+        let first: Vec<_> = keys[..3]
+            .iter()
+            .map(|key| (key.model.name.as_str(), key.key.as_str()))
+            .collect();
+        assert_eq!(first, [("a", "2"), ("b", "2"), ("m0", "5")]);
+    }
+}

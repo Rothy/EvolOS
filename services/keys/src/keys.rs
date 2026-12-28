@@ -4,12 +4,16 @@ mod tests;
 use alloc::{string::String, vec::Vec};
 use evolos_protocol::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, FetchProblem, KeyFileEvent, KeyFileFault,
-    KeysEvent, KeysRequest, KeysState, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_MODEL_NAME, MAX_TEXT,
-    PostEvent, PostRequest, RemoteModel, Server,
+    KeysEvent, KeysRequest, KeysState, ListProblem, MAX_KEY_FILE, ModelList, PostEvent,
+    PostRequest, RemoteModel, Server,
 };
 use zeroize::Zeroizing;
 
-use crate::kdbx::{Entry, Locked, Memory, Refusal};
+use crate::{
+    entries::{Key, Project, add, usable},
+    kdbx::{Locked, Memory, Refusal},
+    list::{self, MAX_LIST},
+};
 
 pub enum Input {
     ChatConnected,
@@ -19,6 +23,7 @@ pub enum Input {
     PickerConnected,
     Picker(CloudRequest),
     PickerLost,
+    FetcherConnected,
     Fetcher(PostEvent),
     FetcherLost,
 }
@@ -30,17 +35,19 @@ pub enum Output {
     Fetcher(PostRequest<CloudPlace>),
 }
 
-struct Key {
-    model: RemoteModel,
-    place: CloudPlace,
-    key: Zeroizing<String>,
-}
-
-/// One that the fetcher works on.
-struct Question {
-    /// The number the picker gave it.
-    id: u32,
-    cloud: Cloud,
+/// What the fetcher works on. A question goes first.
+enum Job {
+    Question {
+        /// The number the picker gave it.
+        id: u32,
+        cloud: Cloud,
+    },
+    /// The models of a project.
+    List {
+        project: usize,
+        status: u16,
+        data: Vec<u8>,
+    },
 }
 
 pub struct Keys<M> {
@@ -51,7 +58,8 @@ pub struct Keys<M> {
     /// What has come of a new file.
     parts: Vec<u8>,
     keys: Vec<Key>,
-    question: Option<Question>,
+    projects: Vec<Project>,
+    job: Option<Job>,
     /// For the fetcher, which wants each number only once.
     posts: u32,
     outputs: Vec<Output>,
@@ -66,14 +74,11 @@ impl<M: Memory> Keys<M> {
             file: Vec::new(),
             parts: Vec::new(),
             keys: Vec::new(),
-            question: None,
+            projects: Vec::new(),
+            job: None,
             posts: 0,
             outputs: Vec::new(),
         }
-    }
-
-    pub fn fetcher_connected(&mut self) {
-        self.has_fetcher = true;
     }
 
     /// Opening the file takes some seconds.
@@ -81,22 +86,34 @@ impl<M: Memory> Keys<M> {
         match input {
             Input::ChatConnected => self.tell_chat(),
             Input::Chat(KeysRequest::Open(passphrase)) => self.open(&Zeroizing::new(passphrase)),
+            Input::Chat(KeysRequest::Look) => {
+                for project in &mut self.projects {
+                    project.list = ModelList::Looking;
+                }
+                self.tell_chat();
+            }
             Input::StorageConnected => self.parts.clear(),
             Input::File(event) => self.file(event),
             Input::PickerConnected => {
-                self.stop();
+                self.stop_question();
                 self.tell_picker();
             }
-            Input::PickerLost => self.stop(),
+            Input::PickerLost => self.stop_question(),
             Input::Picker(request) => self.picker(request),
+            Input::FetcherConnected => self.has_fetcher = true,
             Input::Fetcher(event) => self.fetcher(event),
             Input::FetcherLost => {
                 self.has_fetcher = false;
-                if let Some(question) = self.question.take() {
-                    self.fail(question.id, FetchProblem::Unreachable);
+                match self.job.take() {
+                    Some(Job::Question { id, .. }) => self.fail(id, FetchProblem::Unreachable),
+                    Some(Job::List { project, .. }) => {
+                        self.listed(project, Err(ListProblem::Unreachable));
+                    }
+                    None => {}
                 }
             }
         }
+        self.look();
         core::mem::take(&mut self.outputs)
     }
 
@@ -130,8 +147,12 @@ impl<M: Memory> Keys<M> {
 
     /// Forgets all keys.
     fn lock(&mut self, file: Vec<u8>, state: KeysState) {
+        if let Some(Job::List { .. }) = self.job {
+            self.stop();
+        }
         self.file = file;
         self.keys.clear();
+        self.projects.clear();
         self.state = state;
         self.tell_chat();
         self.tell_picker();
@@ -142,7 +163,7 @@ impl<M: Memory> Keys<M> {
             let locked = Locked::read(&self.file).map_err(Refusal::Fault);
             match locked.and_then(|file| file.open(passphrase, &mut self.memory)) {
                 Ok(entries) => {
-                    self.keys = usable(entries);
+                    (self.keys, self.projects) = usable(entries);
                     self.state = KeysState::Open;
                     self.tell_picker();
                 }
@@ -161,8 +182,73 @@ impl<M: Memory> Keys<M> {
 
     fn tell_chat(&mut self) {
         let models = Output::Chat(KeysEvent::Models(self.models()));
+        let list = Output::Chat(KeysEvent::List(self.list()));
         let state = Output::Chat(KeysEvent::State(self.state));
-        self.outputs.extend([models, state]);
+        self.outputs.extend([models, list, state]);
+    }
+
+    /// Of all projects together.
+    fn list(&self) -> ModelList {
+        let lists = || self.projects.iter().map(|project| project.list);
+        lists()
+            .find(|list| *list == ModelList::Looking)
+            .or_else(|| lists().find(|list| *list != ModelList::Ready))
+            .or_else(|| lists().next())
+            .unwrap_or_default()
+    }
+
+    /// Asks the next project, if the fetcher has nothing else to do.
+    fn look(&mut self) {
+        let is_waiting = |project: &Project| project.list == ModelList::Looking;
+        let Some(place) = self.projects.iter().position(is_waiting) else {
+            return;
+        };
+        if self.job.is_some() || !self.has_fetcher {
+            return;
+        }
+        let project = &self.projects[place];
+        let models = CloudPlace::Models {
+            server: project.server.clone(),
+            project: project.name.clone(),
+        };
+        self.post(models, project.key.as_str().into(), 0);
+        self.job = Some(Job::List {
+            project: place,
+            status: 0,
+            data: Vec::new(),
+        });
+    }
+
+    /// What came of the question for the models of a project. Those from
+    /// before stay if there is no answer.
+    fn listed(&mut self, place: usize, answer: Result<Vec<(Cloud, String)>, ListProblem>) {
+        self.projects[place].list = match answer {
+            Ok(models) => {
+                let before = self.models();
+                self.keys.retain(|key| key.project != Some(place));
+                let Project { server, key, .. } = &self.projects[place];
+                for (cloud, name) in models {
+                    add(&mut self.keys, cloud, &name, server, key, Some(place));
+                }
+                if self.models() != before {
+                    self.tell_picker();
+                }
+                ModelList::Ready
+            }
+            Err(problem) => ModelList::Failed(problem),
+        };
+        self.tell_chat();
+    }
+
+    fn post(&mut self, place: CloudPlace, key: String, size: u32) {
+        self.posts += 1;
+        let id = self.posts;
+        self.outputs.push(Output::Fetcher(PostRequest::Post {
+            id,
+            place,
+            key,
+            size,
+        }));
     }
 
     fn tell_picker(&mut self) {
@@ -183,29 +269,28 @@ impl<M: Memory> Keys<M> {
                 if !self.has_fetcher {
                     return self.fail(id, FetchProblem::Unreachable);
                 }
-                self.posts += 1;
-                let post = PostRequest::Post {
-                    id: self.posts,
-                    place: key.place.clone(),
-                    key: key.key.as_str().into(),
-                    size,
-                };
-                self.outputs.push(Output::Fetcher(post));
-                self.question = Some(Question { id, cloud });
+                self.post(key.place.clone(), key.key.as_str().into(), size);
+                self.job = Some(Job::Question { id, cloud });
             }
             CloudRequest::Data { id, data } => {
-                if self.question.as_ref().is_some_and(|it| it.id == id) {
+                if matches!(self.job, Some(Job::Question { id: of, .. }) if of == id) {
                     let id = self.posts;
                     let data = PostRequest::Data { id, data };
                     self.outputs.push(Output::Fetcher(data));
                 }
             }
-            CloudRequest::Stop => self.stop(),
+            CloudRequest::Stop => self.stop_question(),
+        }
+    }
+
+    fn stop_question(&mut self) {
+        if let Some(Job::Question { .. }) = self.job {
+            self.stop();
         }
     }
 
     fn stop(&mut self) {
-        if self.question.take().is_some() {
+        if self.job.take().is_some() {
             self.outputs.push(Output::Fetcher(PostRequest::Stop));
         }
     }
@@ -220,69 +305,56 @@ impl<M: Memory> Keys<M> {
         | PostEvent::Data { id, .. }
         | PostEvent::Done { id }
         | PostEvent::Failed { id, .. }) = &mut event;
-        let Some(question) = self.question.as_ref().filter(|_| *id == self.posts) else {
+        if *id != self.posts {
             return;
+        }
+        let cloud = match &mut self.job {
+            None => return,
+            Some(Job::List { .. }) => return self.list_event(event),
+            Some(Job::Question { id: of, cloud }) => {
+                *id = *of;
+                *cloud
+            }
         };
-        *id = question.id;
         match event {
             PostEvent::Answer { status, .. } => {
-                let cloud = question.cloud;
                 let answered = KeysEvent::Answered { cloud, status };
                 self.outputs.push(Output::Chat(answered));
             }
             PostEvent::Data { .. } => {}
-            PostEvent::Done { .. } | PostEvent::Failed { .. } => self.question = None,
+            PostEvent::Done { .. } | PostEvent::Failed { .. } => self.job = None,
         }
         self.outputs.push(Output::Picker(CloudEvent::Answer(event)));
     }
-}
 
-/// The address says whose key it is, and the user name says for which models.
-fn usable(entries: Vec<Entry>) -> Vec<Key> {
-    let mut keys: Vec<Key> = Vec::new();
-    for entry in entries {
-        let Some((cloud, place)) = place(&entry.url) else {
-            continue;
+    fn list_event(&mut self, event: PostEvent) {
+        let Some(Job::List {
+            project,
+            status,
+            data,
+        }) = &mut self.job
+        else {
+            return;
         };
-        let key = Zeroizing::new(String::from(entry.password.trim()));
-        if !is_visible(&key, MAX_TEXT) {
-            continue;
-        }
-        let names = entry.user.split([',', ' ']);
-        for name in names.filter(|name| is_visible(name, MAX_MODEL_NAME)) {
-            let model = RemoteModel {
-                server: Server::Cloud(cloud),
-                name: name.into(),
-            };
-            let is_new = keys.iter().all(|key| key.model != model);
-            if is_new && keys.len() < MAX_CLOUD_MODELS {
-                keys.push(Key {
-                    model,
-                    place: place.clone(),
-                    key: key.clone(),
-                });
+        let answer = match event {
+            PostEvent::Answer { status: new, .. } => {
+                *status = new;
+                return;
             }
-        }
+            PostEvent::Data { data: more, .. } if data.len() + more.len() <= MAX_LIST => {
+                data.extend(more);
+                return;
+            }
+            PostEvent::Done { .. } => match *status {
+                200 => list::models(data).ok_or(ListProblem::Unreachable),
+                401 | 403 => Err(ListProblem::Refused),
+                404 => Err(ListProblem::Missing),
+                _ => Err(ListProblem::Unreachable),
+            },
+            PostEvent::Data { .. } | PostEvent::Failed { .. } => Err(ListProblem::Unreachable),
+        };
+        let project = *project;
+        self.stop();
+        self.listed(project, answer);
     }
-    keys
-}
-
-fn is_visible(text: &str, most: usize) -> bool {
-    (1..=most).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_graphic())
-}
-
-/// Everything behind the server is the same for everybody.
-fn place(url: &str) -> Option<(Cloud, CloudPlace)> {
-    let url = url.trim().to_ascii_lowercase();
-    let address = url.strip_prefix("https://").unwrap_or(&url);
-    let server = address.split(['/', '?', '#']).next()?;
-    let place = if Cloud::Mistral.has_server(server) {
-        (Cloud::Mistral, CloudPlace::Mistral)
-    } else if Cloud::Foundry.has_server(server) {
-        let server = server.into();
-        (Cloud::Foundry, CloudPlace::Foundry { server })
-    } else {
-        return None;
-    };
-    Some(place)
 }

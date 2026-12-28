@@ -14,6 +14,6 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 36500
   -addext "basicConstraints=critical,CA:FALSE" \
   -addext "keyUsage=critical,digitalSignature" \
   -addext "extendedKeyUsage=serverAuth" \
-  -addext "subjectAltName=DNS:github.com,DNS:api.github.com,DNS:release-assets.githubusercontent.com,DNS:api.mistral.ai,DNS:evolos.openai.azure.com,DNS:example.com,DNS:www.example.com,DNS:example.org"
+  -addext "subjectAltName=DNS:github.com,DNS:api.github.com,DNS:release-assets.githubusercontent.com,DNS:api.mistral.ai,DNS:evolos.openai.azure.com,DNS:evolos.services.ai.azure.com,DNS:example.com,DNS:www.example.com,DNS:example.org"
 rm root.key
 ```

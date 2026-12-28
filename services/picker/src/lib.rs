@@ -4,6 +4,7 @@
 
 extern crate alloc;
 
+mod claude;
 mod http;
 mod lookup;
 mod message;

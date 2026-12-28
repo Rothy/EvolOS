@@ -2,9 +2,9 @@
 //! is being written.
 
 use alloc::{string::String, vec::Vec};
-use evolos_protocol::Server;
+use evolos_protocol::{Cloud, Server};
 
-use crate::openai;
+use crate::{claude, openai};
 
 /// Reading a line can take many times its length in memory.
 const LONGEST_LINE: usize = 64 << 10;
@@ -16,19 +16,23 @@ pub type Said<'a> = (&'static str, &'a str);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
     OpenAi,
+    Claude,
 }
 
 impl Dialect {
     pub fn of(server: Server) -> Self {
         match server {
-            Server::Computer(_) | Server::Cloud(_) => Dialect::OpenAi,
+            Server::Cloud(Cloud::Claude) => Dialect::Claude,
+            Server::Computer(_) | Server::Cloud(Cloud::Mistral | Cloud::Foundry) => Dialect::OpenAi,
         }
     }
 
     /// With a schema, the server lets the model write only JSON of this form.
+    /// Claude gets none, the instructions name the form.
     pub fn question(self, model: &str, conversation: &[Said], schema: Option<&str>) -> String {
         match self {
             Dialect::OpenAi => openai::question(model, conversation, schema),
+            Dialect::Claude => claude::question(model, conversation),
         }
     }
 }
@@ -51,12 +55,14 @@ pub struct Stream {
 
 enum Reader {
     OpenAi(openai::Reader),
+    Claude(claude::Reader),
 }
 
 impl Stream {
     pub fn new(dialect: Dialect) -> Self {
         let reader = match dialect {
             Dialect::OpenAi => Reader::OpenAi(openai::Reader::default()),
+            Dialect::Claude => Reader::Claude(claude::Reader::default()),
         };
         Stream {
             line: Vec::new(),
@@ -68,6 +74,7 @@ impl Stream {
     pub fn end(&self) -> Option<Piece> {
         match &self.reader {
             Reader::OpenAi(reader) => reader.end(),
+            Reader::Claude(reader) => reader.end(),
         }
     }
 
@@ -97,6 +104,7 @@ impl Stream {
         let data = line.strip_prefix(b"data:")?.trim_ascii();
         match &mut self.reader {
             Reader::OpenAi(reader) => reader.read(data),
+            Reader::Claude(reader) => reader.read(data),
         }
     }
 }

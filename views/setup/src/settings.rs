@@ -19,7 +19,11 @@ const UPDATES: &str = "updates";
 const DRIVERS: &str = "drivers";
 /// With the place in the list behind it, beginning with 1.
 const MODEL: &str = "model.";
-const CLOUDS: [(Cloud, &str); 2] = [(Cloud::Mistral, "mistral"), (Cloud::Foundry, "foundry")];
+const CLOUDS: [(Cloud, &str); 3] = [
+    (Cloud::Mistral, "mistral"),
+    (Cloud::Foundry, "foundry"),
+    (Cloud::Claude, "claude"),
+];
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Setting {
@@ -217,10 +221,13 @@ mod tests {
         };
         let router = Some([192, 168, 1, 1].into());
         let models = [
-            model("192.168.1.30:11434", "qwen3 with space"),
-            model("10.0.0.255:65535", &"x".repeat(MAX_MODEL_NAME)),
+            model(
+                "10.0.0.255:65535",
+                &format!("{} x", "x".repeat(MAX_MODEL_NAME - 2)),
+            ),
             cloud(Cloud::Mistral, "mistral-5-flash"),
             cloud(Cloud::Foundry, &"x".repeat(MAX_MODEL_NAME)),
+            cloud(Cloud::Claude, "my-opus"),
         ];
         let mut settings = Settings::default();
         let mut saved = lines(settings.models(&models));

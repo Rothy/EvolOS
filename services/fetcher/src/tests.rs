@@ -537,6 +537,7 @@ fn servers_that_take_keys_send_no_files() {
         "API.Mistral.AI",
         "api.mistral.ai.",
         "evolos.openai.azure.com",
+        "evolos.services.ai.azure.com",
     ] {
         let mut world = World::new(&[]);
         world.get(1, &alloc::format!("https://{server}/v1/models"));

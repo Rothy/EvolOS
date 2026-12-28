@@ -11,10 +11,10 @@ use evolos_protocol::{
     Address, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceInfo, DeviceKind,
     DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, InnerDisk,
     InstallEvent, Key, KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem,
-    ModelEvent, ModelOffer, ModelState, ModelsEvent, NetworkCard, NetworkStage, NetworkState,
-    Offers, Paper, RemoteModel, Said, Saving, Server, SettingsEvent, SharingEvent, SharingProblem,
-    SignIn, Speed, Step, TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint,
-    UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    ListProblem, ModelEvent, ModelList, ModelOffer, ModelState, ModelsEvent, NetworkCard,
+    NetworkStage, NetworkState, Offers, Paper, RemoteModel, Said, Saving, Server, SettingsEvent,
+    SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent, TimeSource, UpdateProblem,
+    UpdateState, UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -460,6 +460,17 @@ fn cloud_models(all: &mut Pictures) {
     all.save("keys-typed", OLD);
     all.app.change(Change::Unlock);
     all.save("keys-opening", OLD);
+    let list = |all: &mut Pictures, list, name: &str| {
+        all.app.setup.keys(KeysEvent::List(list));
+        all.app.setup.keys(KeysEvent::State(KeysState::Open));
+        all.save(name, OLD);
+    };
+    list(all, ModelList::Looking, "keys-looking");
+    list(all, ModelList::Ready, "keys-empty-project");
+    list(all, ModelList::Looking, "keys-looking-again");
+    let failed = ModelList::Failed(ListProblem::Unreachable);
+    list(all, failed, "keys-no-list");
+    all.app.setup.keys(KeysEvent::List(ModelList::None));
     all.app.setup.keys(KeysEvent::WrongPassphrase);
     all.app.setup.keys(KeysEvent::State(KeysState::Locked));
     all.save("keys-wrong", OLD);
@@ -468,13 +479,23 @@ fn cloud_models(all: &mut Pictures) {
         cloud(Cloud::Mistral, "mistral-5-nano"),
         flash.clone(),
         cloud(Cloud::Foundry, "my-deployment"),
+        cloud(Cloud::Claude, "claude-opus-5-6"),
     ];
     all.app.setup.keys(KeysEvent::Models(models));
+    all.app.setup.keys(KeysEvent::List(ModelList::Ready));
     all.app.setup.keys(KeysEvent::State(KeysState::Open));
     all.save("keys-open", OLD);
-    let chosen = all.app.setup.models.chosen().len();
-    all.app.setup.act(Change::UseModel(chosen + 1));
+    let use_model = |all: &mut Pictures, place: usize| {
+        let (index, _) = all.app.setup.models.in_the_cloud()[place];
+        all.app.setup.act(Change::UseModel(index));
+    };
+    use_model(all, 1);
     all.save("cloud-question", OLD);
+    all.app.setup.act(Change::Cancel);
+    use_model(all, 3);
+    all.save("cloud-question-claude", OLD);
+    all.app.setup.act(Change::Cancel);
+    use_model(all, 1);
     all.app.setup.act(Change::Agree);
     all.app.model(ModelEvent::By(Some(flash)));
     all.save("cloud-chosen", OLD);

@@ -18,7 +18,7 @@ def field(kind, name, data):
     return Container(type=kind, key=name, value=data, next_byte=0xFF)
 
 
-def make(path, cipher, kdf):
+def make(path, cipher, kdf, has_project=False):
     path.unlink(missing_ok=True)
     book = create_database(str(path), password=PASSPHRASE)
     top = book.root_group
@@ -30,6 +30,9 @@ def make(path, cipher, kdf):
     group = book.add_group(top, "Work")
     address = "https://evolos.services.ai.azure.com/api/projects/one"
     book.add_entry(group, "Foundry", "my-deployment", "foundry-key", url=address)
+    if has_project:
+        address = "https://evolos.services.ai.azure.com/api/projects/two"
+        book.add_entry(group, "Project", "two", "project-key", url=address)
     old = book.add_entry(top, "Old", "gone", "gone-key", url="https://api.mistral.ai/")
     book.trash_entry(old)
 
@@ -59,3 +62,4 @@ here = Path(__file__).parent
 make(here / "aes-argon2d.kdbx", "aes", "argon2d")
 make(here / "chacha-argon2id.kdbx", "chacha", "argon2id")
 make(here / "aes-aes.kdbx", "aes", "aes")
+make(here / "with-project.kdbx", "chacha", "argon2id", has_project=True)

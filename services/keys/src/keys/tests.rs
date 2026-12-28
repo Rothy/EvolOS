@@ -1,6 +1,8 @@
 use super::*;
 use crate::kdbx::tests::{FILES, Lender, PASSPHRASE};
+use crate::list::tests::ANSWER;
 use alloc::vec;
+use evolos_protocol::MAX_TEXT;
 
 const MISTRAL: Server = Server::Cloud(Cloud::Mistral);
 
@@ -9,7 +11,7 @@ struct World(Keys<Lender>);
 impl World {
     fn new() -> Self {
         let mut keys = Keys::new(Lender::new(1 << 10));
-        keys.fetcher_connected();
+        keys.handle(Input::FetcherConnected);
         World(keys)
     }
 
@@ -90,13 +92,18 @@ fn a_passphrase_opens_the_keys() {
     assert_eq!(world.file(FILES[1]), Some(KeysState::Locked));
     let locked = KeysEvent::State(KeysState::Locked);
     let none = KeysEvent::Models(vec![]);
-    assert_eq!(world.open("a"), [KeysEvent::WrongPassphrase, none, locked]);
+    let list = || KeysEvent::List(ModelList::None);
+    assert_eq!(
+        world.open("a"),
+        [KeysEvent::WrongPassphrase, none, list(), locked]
+    );
     let outputs = world
         .0
         .handle(Input::Chat(KeysRequest::Open(PASSPHRASE.into())));
     let expected = [
         Output::Picker(CloudEvent::Models(models())),
         Output::Chat(KeysEvent::Models(models())),
+        Output::Chat(list()),
         Output::Chat(KeysEvent::State(KeysState::Open)),
     ];
     assert_eq!(outputs, expected);
@@ -137,7 +144,7 @@ fn a_file_that_cannot_be_used_is_told_at_once() {
     ] {
         assert_eq!(world.file(file), Some(KeysState::Unusable(fault)));
         world.0.handle(Input::StorageConnected);
-        assert_eq!(world.open("a").len(), 2, "there is nothing to open");
+        assert_eq!(world.open("a").len(), 3, "there is nothing to open");
     }
     let state = world.state(Input::File(KeyFileEvent::TooLarge));
     let fault = KeyFileFault::TooLarge;
@@ -249,61 +256,177 @@ fn only_what_it_knows_can_be_asked() {
     }
 }
 
-#[test]
-fn the_address_says_whose_key_it_is() {
-    let entry = |url: &str, user: &str, password: &str| Entry {
-        user: user.into(),
-        url: url.into(),
-        password: Zeroizing::new(password.into()),
-    };
-    let foundry = |server: &str| CloudPlace::Foundry {
-        server: server.into(),
-    };
-    for (url, expected) in [
-        ("https://api.mistral.ai", Some(CloudPlace::Mistral)),
-        (" HTTPS://API.Mistral.ai/v1 ", Some(CloudPlace::Mistral)),
-        ("api.mistral.ai", Some(CloudPlace::Mistral)),
-        (
-            "https://a.openai.azure.com/",
-            Some(foundry("a.openai.azure.com")),
-        ),
-        (
-            "https://a.openai.azure.com/openai/v1?b#c",
-            Some(foundry("a.openai.azure.com")),
-        ),
-        ("http://api.mistral.ai", None),
-        ("https://api.mistral.ai.example.com", None),
-        ("https://api.mistral.ai@example.com", None),
-        ("https://example.com/api.mistral.ai", None),
-        ("https://openai.azure.com", None),
-        ("https://console.mistral.ai", None),
-        ("", None),
-    ] {
-        let keys = usable(vec![entry(url, "a", " key\n")]);
-        assert_eq!(keys.first().map(|key| key.place.clone()), expected, "{url}");
-        assert!(keys.iter().all(|key| *key.key == "key"));
-    }
+const SERVER: &str = "evolos.services.ai.azure.com";
 
-    let mistral = "https://api.mistral.ai";
-    let many: String = (0..20)
-        .map(|number| alloc::format!("m{number}, "))
-        .collect();
-    let entries = vec![
-        entry(mistral, "", "1"),
-        entry(mistral, "a", ""),
-        entry(mistral, "a", "two words"),
-        entry(mistral, "a", "schlüssel"),
-        entry(mistral, "a", &"x".repeat(MAX_TEXT + 1)),
-        entry(mistral, "a b,a", "2"),
-        entry(mistral, "b ü", "3"),
-        entry(mistral, &"x".repeat(101), "4"),
-        entry(mistral, &many, "5"),
-    ];
-    let keys = usable(entries);
-    assert_eq!(keys.len(), MAX_CLOUD_MODELS);
-    let first: Vec<_> = keys[..3]
+/// Nothing but these projects, whose keys are open.
+fn with_projects(names: &[&str]) -> (World, Vec<Output>) {
+    let mut world = World::opened();
+    world.0.keys.clear();
+    let project = |name: &&str| Project {
+        server: SERVER.into(),
+        name: (*name).into(),
+        key: Zeroizing::new("project-key".into()),
+        list: ModelList::Ready,
+    };
+    world.0.projects = names.iter().map(project).collect();
+    let outputs = world.0.handle(Input::Chat(KeysRequest::Look));
+    (world, outputs)
+}
+
+fn look(id: u32, project: &str) -> Output {
+    let (server, project) = (SERVER.into(), project.into());
+    Output::Fetcher(PostRequest::Post {
+        id,
+        place: CloudPlace::Models { server, project },
+        key: "project-key".into(),
+        size: 0,
+    })
+}
+
+fn told(models: &[RemoteModel], list: ModelList) -> [Output; 3] {
+    [
+        Output::Chat(KeysEvent::Models(models.to_vec())),
+        Output::Chat(KeysEvent::List(list)),
+        Output::Chat(KeysEvent::State(KeysState::Open)),
+    ]
+}
+
+impl World {
+    /// The project gives this answer to the last request.
+    fn list(&mut self, status: u16, answer: &str) -> Vec<Output> {
+        let id = self.0.posts;
+        let mut outputs = self
+            .0
+            .handle(Input::Fetcher(PostEvent::Answer { id, status }));
+        for data in answer.as_bytes().chunks(MAX_TEXT) {
+            let data = data.to_vec();
+            outputs.extend(self.0.handle(Input::Fetcher(PostEvent::Data { id, data })));
+        }
+        outputs.extend(self.0.handle(Input::Fetcher(PostEvent::Done { id })));
+        outputs.retain(|output| *output != Output::Fetcher(PostRequest::Stop));
+        outputs
+    }
+}
+
+fn listed() -> [RemoteModel; 2] {
+    [
+        model(Server::Cloud(Cloud::Foundry), "gpt-5-mini"),
+        model(Server::Cloud(Cloud::Claude), "my-opus"),
+    ]
+}
+
+fn named(names: &[&str]) -> String {
+    let models = names
         .iter()
-        .map(|key| (key.model.name.as_str(), key.key.as_str()))
-        .collect();
-    assert_eq!(first, [("a", "2"), ("b", "2"), ("m0", "5")]);
+        .map(|name| alloc::format!(r#"{{"name":"{name}"}}"#));
+    let models: Vec<String> = models.collect();
+    alloc::format!(r#"{{"value":[{}]}}"#, models.join(","))
+}
+
+#[test]
+fn a_project_names_its_models() {
+    let (mut world, outputs) = with_projects(&["One"]);
+    assert_eq!(outputs[..3], told(&[], ModelList::Looking));
+    assert_eq!(outputs[3..], [look(1, "One")]);
+    let outputs = world.list(200, ANSWER);
+    let models = listed();
+    assert_eq!(
+        outputs[0],
+        Output::Picker(CloudEvent::Models(models.to_vec()))
+    );
+    assert_eq!(outputs[1..], told(&models, ModelList::Ready));
+
+    let [_, claude] = models;
+    let post = PostRequest::Post {
+        id: 2,
+        place: CloudPlace::Claude {
+            server: SERVER.into(),
+        },
+        key: "project-key".into(),
+        size: 2,
+    };
+    assert_eq!(world.ask(1, claude), [Output::Fetcher(post)]);
+}
+
+#[test]
+fn a_project_is_asked_as_soon_as_its_key_is_open() {
+    let mut world = World::new();
+    world.file(include_bytes!("../../../../tests/keys/with-project.kdbx"));
+    let passphrase = KeysRequest::Open(PASSPHRASE.into());
+    let outputs = world.0.handle(Input::Chat(passphrase));
+    let list = KeysEvent::List(ModelList::Looking);
+    assert!(outputs.contains(&Output::Chat(list)));
+    assert_eq!(outputs.last(), Some(&look(1, "two")));
+    let before = world.0.keys.len();
+    world.list(200, ANSWER);
+    assert_eq!(world.0.keys.len(), before + 2);
+}
+
+#[test]
+fn projects_are_asked_one_after_another() {
+    let (mut world, outputs) = with_projects(&["one", "two"]);
+    assert_eq!(outputs[3..], [look(1, "one")]);
+    let foundry = |name: &str| model(Server::Cloud(Cloud::Foundry), name);
+    let outputs = world.list(200, &named(&["a", "b"]));
+    let models = [foundry("a"), foundry("b")];
+    assert_eq!(outputs[1..4], told(&models, ModelList::Looking));
+    assert_eq!(outputs[4..], [look(2, "two")]);
+    let outputs = world.list(200, &named(&["b", "c"]));
+    let models = [foundry("a"), foundry("b"), foundry("c")];
+    assert_eq!(outputs[1..], told(&models, ModelList::Ready));
+}
+
+#[test]
+fn models_stay_if_a_later_list_does_not_come() {
+    let (mut world, _) = with_projects(&["one"]);
+    world.list(200, ANSWER);
+    let failed = |problem| told(&listed(), ModelList::Failed(problem));
+    let large = " ".repeat(MAX_LIST + 1);
+    for (status, answer, problem) in [
+        (401, "{}", ListProblem::Refused),
+        (403, "{}", ListProblem::Refused),
+        (404, "{}", ListProblem::Missing),
+        (500, "{}", ListProblem::Unreachable),
+        (200, "<html>", ListProblem::Unreachable),
+        (200, &large, ListProblem::Unreachable),
+    ] {
+        world.0.handle(Input::Chat(KeysRequest::Look));
+        assert_eq!(world.list(status, answer), failed(problem), "{status}");
+    }
+    world.0.handle(Input::Chat(KeysRequest::Look));
+    let outputs = world.0.handle(Input::FetcherLost);
+    assert_eq!(outputs, failed(ListProblem::Unreachable));
+    let outputs = world.0.handle(Input::Chat(KeysRequest::Look));
+    assert_eq!(outputs, told(&listed(), ModelList::Looking));
+    let outputs = world.0.handle(Input::FetcherConnected);
+    assert_eq!(outputs, [look(world.0.posts, "one")]);
+    let outputs = world.list(200, &named(&[]));
+    assert_eq!(outputs[0], Output::Picker(CloudEvent::Models(vec![])));
+    assert_eq!(outputs[1..], told(&[], ModelList::Ready));
+}
+
+#[test]
+fn a_question_goes_before_a_list() {
+    let (mut world, _) = with_projects(&["one"]);
+    world.list(200, ANSWER);
+    world.0.handle(Input::Chat(KeysRequest::Look));
+    let stop = Output::Fetcher(PostRequest::Stop);
+    assert_eq!(world.0.handle(Input::Picker(CloudRequest::Stop)), []);
+    let [first, _] = listed();
+    let outputs = world.ask(1, first);
+    assert_eq!(outputs.len(), 2);
+    assert_eq!(outputs[0], stop);
+    let id = world.0.posts;
+    let outputs = world.0.handle(Input::Fetcher(PostEvent::Done { id }));
+    assert_eq!(outputs[1..], [look(id + 1, "one")]);
+}
+
+#[test]
+fn another_file_forgets_the_projects() {
+    let (mut world, _) = with_projects(&["one"]);
+    let missing = world.0.handle(Input::File(KeyFileEvent::Missing));
+    assert_eq!(missing[0], Output::Fetcher(PostRequest::Stop));
+    assert!(missing.contains(&Output::Chat(KeysEvent::List(ModelList::None))));
+    assert_eq!(world.list(200, ANSWER), []);
+    assert_eq!(world.0.handle(Input::Chat(KeysRequest::Look)).len(), 3);
 }

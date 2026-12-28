@@ -108,7 +108,8 @@ impl<P: Place> Job for Post<P> {
 
 impl<P: Place> Poster<P> {
     fn post(&mut self, id: u32, place: P, key: String, size: usize, now: Duration) {
-        let is_good = is_right(&place, &key) && size <= MAX_POST;
+        let most = if place.only_answers() { 0 } else { MAX_POST };
+        let is_good = is_right(&place, &key) && size <= most;
         let checked = match is_good {
             true => self.check(now),
             false => Err(FetchProblem::Address),
@@ -170,10 +171,13 @@ fn is_right(place: &impl Place, key: &str) -> bool {
 /// The server and the start of what it gets.
 fn head(place: &impl Place, key: &str, size: usize) -> (String, String) {
     let (server, path, fields) = place.head(key);
+    let (method, length) = match place.only_answers() {
+        true => ("GET", String::new()),
+        false => ("POST", format!("Content-Length: {size}\r\n")),
+    };
     let head = format!(
-        "POST {path} HTTP/1.1\r\nHost: {server}\r\nUser-Agent: EvolOS\r\n\
-         Accept-Encoding: identity\r\n{fields}Content-Length: {size}\r\n\
-         Connection: close\r\n\r\n"
+        "{method} {path} HTTP/1.1\r\nHost: {server}\r\nUser-Agent: EvolOS\r\n\
+         Accept-Encoding: identity\r\n{fields}{length}Connection: close\r\n\r\n"
     );
     (server.into(), head)
 }

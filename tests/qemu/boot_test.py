@@ -41,7 +41,7 @@ REPLY_TIMEOUT = 60
 # Seconds without a change. Two pictures can be the same while a new one is drawn.
 REST = 0.5
 SOLITAIRE = ROOT / "sdk" / "parts" / "examples" / "solitaire.txt"
-KEYS = ROOT / "tests" / "keys" / "chacha-argon2id.kdbx"
+KEYS = ROOT / "tests" / "keys" / "with-project.kdbx"
 FAILED = ROOT / "target" / "boot-test-failed.png"
 
 HEADER = 56
@@ -853,7 +853,13 @@ def model_in_the_cloud(guest: Guest, person: Person, network: FakeNetwork) -> No
     person.type("correct horse ")
     person.press("apostrophe")  # An "ä" on this keyboard.
     person.press("ret")
+    log = guest.expect("[keys] the models of the projects are Looking", REPLY_TIMEOUT, log)
     log = guest.expect("[keys] the keys are Open", REPLY_TIMEOUT, log)
+    # Nobody here can prove to be Microsoft, so nobody gets a key.
+    log = guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
+    log = guest.expect("[keys] the models of the projects are Failed", REPLY_TIMEOUT, log)
+    foundry = "evolos.services.ai.azure.com"
+    assert (network.github.names, network.github.requests) == ([foundry], [])
 
     before = person.look()
     # The focus is on the first model that has a key.
@@ -865,11 +871,10 @@ def model_in_the_cloud(guest: Guest, person: Person, network: FakeNetwork) -> No
     person.close_setup()
 
     # This Mistral cannot prove who it is, so it gets no key and no question.
-    assert not network.github.names
     person.ask("Hello")
     log = guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
     person.wait("the answer of this PC", lambda now: now.answer_lines() == len(LIST))
-    assert (network.github.names, network.github.requests) == (["api.mistral.ai"], [])
+    assert (network.github.names, network.github.requests) == ([foundry, "api.mistral.ai"], [])
 
     person.look()
     person.open_cells()
@@ -880,8 +885,8 @@ def model_in_the_cloud(guest: Guest, person: Person, network: FakeNetwork) -> No
     person.look()
     person.ask("Again")
     person.wait("another answer", lambda now: now.answer_lines() == 2 * len(LIST))
-    assert len(network.github.names) == 1
-    for secret in ("horse", "mistral-key", "foundry-key"):
+    assert len(network.github.names) == 2
+    for secret in ("horse", "mistral-key", "foundry-key", "project-key"):
         assert secret not in guest.output, "a secret is in the log"
 
 

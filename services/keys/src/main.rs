@@ -15,7 +15,7 @@ use evolos_keys::{
 };
 use evolos_protocol::{
     CloudEvent, CloudPlace, CloudRequest, FromManager, KeyFileEvent, KeysEvent, KeysRequest, Link,
-    MANAGER, PostEvent, PostRequest, ROUND, Service, ToManager, VERSION,
+    MANAGER, ModelList, PostEvent, PostRequest, ROUND, Service, ToManager, VERSION,
 };
 
 evolos_cell::main!(main, heap: 16 << 20);
@@ -103,7 +103,7 @@ impl Cell {
                 Service::CloudPosts => {
                     self.lose_fetcher();
                     self.fetcher = Some(Link::new(channel));
-                    self.keys.fetcher_connected();
+                    self.handle(Input::FetcherConnected);
                 }
                 _ => {}
             }
@@ -220,7 +220,8 @@ fn note(event: &KeysEvent) {
         KeysEvent::State(state) => log!("the keys are {state:?}"),
         KeysEvent::WrongPassphrase => log!("the passphrase is wrong"),
         KeysEvent::Answered { cloud, status } => log!("{cloud:?} answers with {status}"),
-        KeysEvent::Models(_) => {}
+        KeysEvent::List(ModelList::None) | KeysEvent::Models(_) => {}
+        KeysEvent::List(list) => log!("the models of the projects are {list:?}"),
     }
 }
 

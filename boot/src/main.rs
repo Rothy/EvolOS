@@ -11,6 +11,7 @@ mod apic;
 mod console;
 mod cpu;
 mod heap;
+mod iommu;
 mod machine;
 mod saved;
 mod version;
@@ -42,7 +43,9 @@ use uefi::{
     table::cfg::ConfigTableEntry,
 };
 
+use acpi::Controllers;
 use console::{Screen, println};
+use iommu::Iommu;
 use machine::{Processor, X86};
 use version::Version;
 
@@ -142,7 +145,6 @@ fn main() -> Status {
         Ok(lines) => info += &lines,
         Err(reason) => println!("no room for updates: {reason}"),
     }
-    let info = module("boot info", info.as_bytes());
     let wake_page = boot::allocate_pages(
         AllocateType::MaxAddress(0x9_F000),
         MemoryType::LOADER_CODE,
@@ -161,7 +163,7 @@ fn main() -> Status {
             screen,
             modules,
             info,
-            &controllers.devices,
+            &controllers,
             processors,
             wake_page,
         )
@@ -528,8 +530,8 @@ unsafe fn take_over(
     map: &MemoryMapOwned,
     screen: Option<Screen>,
     modules: Vec<Module>,
-    info: Module,
-    device_controllers: &[u64],
+    mut info: String,
+    controllers: &Controllers,
     processors: Vec<u32>,
     wake_page: Option<u64>,
 ) -> ! {
@@ -561,10 +563,14 @@ unsafe fn take_over(
         });
     }
 
+    let dmar = iommu::find(controllers.dmar, &memory, &data);
+    let units = dmar.as_ref().map_or(&[][..], |dmar| &dmar.units);
+    let uncached: Vec<_> = units.iter().copied().chain([UNCACHED]).collect();
+
     // SAFETY: The frames are free and visible, as the firmware mapped all
     // memory at its own address and that mapping is still active.
     unsafe {
-        let root = kernel_map(&mut frames, &data, &memory, screen);
+        let root = kernel_map(&mut frames, &data, &memory, &uncached, screen);
         let interrupts = new_page(&mut frames);
         cpu::write_interrupt_table(interrupts);
         let processors: Vec<Processor> = processors
@@ -586,17 +592,22 @@ unsafe fn take_over(
 
         cpu::activate(processors[0].pages, interrupts, root);
         apic::mask_old_controller();
-        for &address in device_controllers {
+        for &address in &controllers.devices {
             apic::mask_devices(address);
         }
         apic::activate();
 
         let mut reserved = vec![(apic::registers(), apic::registers() + PAGE)];
         reserved.extend(
-            device_controllers
+            controllers
+                .devices
                 .iter()
                 .map(|&start| (start, start + PAGE)),
         );
+        reserved.extend(units);
+        let iommu = dmar.and_then(|dmar| Iommu::switch_on(&dmar, &mut frames));
+        info += &about_devices(&iommu);
+        let info = boot_info_memory(&mut frames, &info);
         let count = processors.len();
         let x86 = X86 {
             frames,
@@ -604,6 +615,7 @@ unsafe fn take_over(
             memory,
             reserved,
             physical_end: 1 << (__cpuid(0x8000_0008).eax & 0xFF).min(52),
+            iommu: iommu.ok(),
         };
         machine::run(Kernel::new(x86, count), |kernel| {
             if let Some(page) = wake_page {
@@ -612,6 +624,40 @@ unsafe fn take_over(
             start_first_cell(kernel, modules, info);
         })
     }
+}
+
+/// Says it in the log and returns the line for the first cell.
+fn about_devices(iommu: &Result<Iommu, &str>) -> String {
+    match iommu {
+        Ok(iommu) => {
+            println!("devices reach only the memory of their drivers");
+            if !iommu.limits_interrupts {
+                println!("devices can still interrupt the processor");
+            }
+            "devices limited\n".into()
+        }
+        Err(reason) => {
+            println!("devices can reach all memory: {reason}");
+            format!("devices free {reason}\n")
+        }
+    }
+}
+
+/// # Safety
+/// As for [`new_page`].
+unsafe fn boot_info_memory(frames: &mut Frames, text: &str) -> Memory {
+    let bytes = text.len() as u64;
+    let all = bytes.next_multiple_of(PAGE);
+    let place = frames
+        .allocate_for_device(all)
+        .expect("not enough memory")
+        .address;
+    // SAFETY: Guaranteed by the caller. Cells see whole pages.
+    unsafe {
+        (place as *mut u8).write_bytes(0, all as usize);
+        (place as *mut u8).copy_from_nonoverlapping(text.as_ptr(), text.len());
+    }
+    Memory::fixed(place, bytes, Caching::Normal)
 }
 
 /// # Safety
@@ -636,6 +682,7 @@ unsafe fn kernel_map(
     frames: &mut Frames,
     data: &[(u64, u64)],
     memory: &[(u64, u64)],
+    uncached: &[(u64, u64)],
     screen: Option<Screen>,
 ) -> u64 {
     let screen = screen.map_or((0, 0), |screen| {
@@ -643,7 +690,8 @@ unsafe fn kernel_map(
     });
     let end = memory
         .iter()
-        .chain([&screen, &UNCACHED])
+        .chain(uncached)
+        .chain([&screen])
         .map(|&(_, end)| end)
         .max()
         .unwrap_or(0)
@@ -653,7 +701,7 @@ unsafe fn kernel_map(
         let root = new_page(frames);
         for page in (0..end).step_by(LARGE_PAGE as usize) {
             let page_end = page + LARGE_PAGE;
-            let overlaps = |(start, end): (u64, u64)| page < end && start < page_end;
+            let overlaps = |&(start, end): &(u64, u64)| page < end && start < page_end;
             let mut flags = WRITABLE;
             if data
                 .iter()
@@ -661,9 +709,9 @@ unsafe fn kernel_map(
             {
                 flags |= NOT_EXECUTABLE;
             }
-            if overlaps(screen) {
+            if overlaps(&screen) {
                 flags |= paging::cache_flags(Caching::WriteCombining);
-            } else if overlaps(UNCACHED) {
+            } else if uncached.iter().any(overlaps) {
                 flags |= paging::cache_flags(Caching::Device);
             }
             paging::map(root, page, page, LARGE_PAGE, flags, &mut || {
@@ -751,7 +799,7 @@ extern "sysv64" fn processor_main(cpu: usize, pages: u64) -> ! {
     machine::join(cpu)
 }
 
-fn start_first_cell(kernel: &mut Kernel<X86>, modules: Vec<Module>, info: Module) {
+fn start_first_cell(kernel: &mut Kernel<X86>, modules: Vec<Module>, info: Memory) {
     let memory = |module: &Module| Memory::fixed(module.address, module.bytes, Caching::Normal);
     let program = modules
         .iter()
@@ -764,7 +812,7 @@ fn start_first_cell(kernel: &mut Kernel<X86>, modules: Vec<Module>, info: Module
         None => memory(module),
     };
     let modules = modules.iter().map(module);
-    let handles = [memory(&info)].into_iter().chain(modules).collect();
+    let handles = [info].into_iter().chain(modules).collect();
     kernel
         .start("manager", program, FIRST_CELL_MEMORY, handles)
         .unwrap_or_else(|_| panic!("{FIRST_CELL} is not a valid program"));

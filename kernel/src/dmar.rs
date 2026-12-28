@@ -8,6 +8,8 @@ use evolos_api::PAGE;
 const REGISTERS_END: u64 = 1 << 32;
 /// Three levels of tables reach this far.
 const MEMORY_END: u64 = 1 << 39;
+/// More than any graphics unit takes for its picture.
+const MAX_REGION: u64 = 4 << 30;
 const MAX_UNITS: usize = 16;
 const MAX_REGIONS: usize = 64;
 const MAX_BRIDGES: usize = 16;
@@ -97,7 +99,7 @@ fn region(entry: &[u8], secondary: &mut dyn FnMut(u16) -> Option<u8>) -> Option<
     let segment = number::<2>(entry, 6)?;
     let start = number::<8>(entry, 8)?;
     let end = number::<8>(entry, 16)?.checked_add(1)?;
-    let fits = segment == 0 && start < end && end <= MEMORY_END;
+    let fits = segment == 0 && start < end && end <= MEMORY_END && end - start <= MAX_REGION;
     if !fits || !(start | end).is_multiple_of(PAGE) {
         return None;
     }
@@ -221,7 +223,8 @@ mod tests {
             vec![good(), region(0x1800, 0x1FFF, &[])],
             vec![good(), region(0x2000, 0x1FFF, &[])],
             vec![good(), region(0, u64::MAX, &[])],
-            vec![good(), region(0, 1 << 39 | 0xFFF, &[])],
+            vec![good(), region(0x1000, 0x1_0000_1FFF, &[])],
+            vec![good(), region((1 << 39) - 0x1000, 1 << 39 | 0xFFF, &[])],
             vec![good(), region(0x1000, 0x1FFF, &[&[1, 0]])],
             vec![good(), region(0x1000, 0x1FFF, &[&[1, 9, 0, 0, 0, 0, 1, 0]])],
         ] {

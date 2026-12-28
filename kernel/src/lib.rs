@@ -15,6 +15,7 @@ mod slab;
 pub mod smbios;
 #[cfg(test)]
 mod tests;
+pub mod vtd;
 
 use alloc::{
     boxed::Box,
@@ -83,6 +84,10 @@ pub trait Machine {
     fn domain_create(&mut self, devices: &[u16]) -> Result<u16, Error>;
     /// Must be removed again if it fails.
     fn domain_add(&mut self, domain: u16, extent: Extent) -> bool;
+    /// False if a device may still reach it.
+    fn domain_remove(&mut self, domain: u16, extent: Extent) -> bool;
+    fn domain_end(&mut self, domain: u16);
+
     fn context_create(&mut self, entry: u64, stack: u64, argument: u64) -> Self::Context;
     fn context_result(&self, context: &mut Self::Context, value: u64);
     /// Saves the extended registers of the calling processor.
@@ -104,7 +109,8 @@ pub struct Memory {
     pub caching: Caching,
     /// Frames go back to the machine when the object ends.
     owned: bool,
-    for_devices: bool,
+    /// What it was made with if it is for devices.
+    authority: Option<Id>,
     /// A device may know the address and still write to it.
     exposed: bool,
 }
@@ -117,7 +123,7 @@ impl Memory {
             bytes,
             caching,
             owned: false,
-            for_devices: false,
+            authority: None,
             exposed: false,
         }
     }
@@ -162,11 +168,15 @@ struct Cell<M: Machine> {
 enum Object<M: Machine> {
     Endpoint(Endpoint),
     Memory(Memory),
-    Ports { first: u16, count: u16 },
+    Ports {
+        first: u16,
+        count: u16,
+    },
     Cell(Box<Cell<M>>),
     Spawner,
     Hardware,
-    Dma,
+    /// With the domain of its devices if it is for certain ones.
+    Dma(Option<u16>),
     Power,
 }
 
@@ -270,7 +280,7 @@ impl<M: Machine> Kernel<M> {
         for object in [
             Object::Spawner,
             Object::Hardware,
-            Object::Dma,
+            Object::Dma(None),
             Object::Power,
         ] {
             let object = self.new_object(object);
@@ -614,10 +624,19 @@ impl<M: Machine> Kernel<M> {
             // Another thread may still wait for a handle that was closed.
             self.signal(id);
             let Slot {
-                object, mut charge, ..
+                mut object,
+                mut charge,
+                ..
             } = self.objects.remove(id);
-            if matches!(&object, Object::Memory(memory) if memory.exposed) {
-                charge.bytes = 0;
+            if let Object::Memory(memory) = &mut object {
+                if let Some(domain) = self.domain(memory.authority) {
+                    let extent = memory.extents[0];
+                    memory.exposed = !self.machine.domain_remove(domain, extent);
+                }
+                pending.extend(memory.authority);
+                if memory.exposed {
+                    charge.bytes = 0;
+                }
             }
             self.refund(charge);
             match object {
@@ -639,8 +658,16 @@ impl<M: Machine> Kernel<M> {
                 Object::Memory(memory) if memory.owned => {
                     self.machine.frames_free(memory.extents);
                 }
+                Object::Dma(Some(domain)) => self.machine.domain_end(domain),
                 _ => {}
             }
+        }
+    }
+
+    fn domain(&self, authority: Option<Id>) -> Option<u16> {
+        match self.objects[authority?].object {
+            Object::Dma(domain) => domain,
+            _ => None,
         }
     }
 
@@ -740,14 +767,15 @@ impl<M: Machine> Kernel<M> {
     fn log_handle(&self, cell: &str, verb: &str, number: u32, handle: Handle) {
         let kind = match &self.objects[handle.object].object {
             Object::Endpoint(_) => "channel",
-            Object::Memory(memory) if memory.for_devices => "dma memory",
+            Object::Memory(memory) if memory.authority.is_some() => "dma memory",
             Object::Memory(memory) if memory.caching == Caching::Normal => "memory",
             Object::Memory(_) => "device memory",
             Object::Ports { .. } => "ports",
             Object::Cell(_) => "cell",
             Object::Spawner => "spawner",
             Object::Hardware => "hardware",
-            Object::Dma => "dma",
+            Object::Dma(None) => "dma",
+            Object::Dma(Some(_)) => "limited dma",
             Object::Power => "power",
         };
         let letter = |right, letter| {

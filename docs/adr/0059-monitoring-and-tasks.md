@@ -69,7 +69,7 @@ The maintainer decided on 2026-12-28:
 
 - The work is in [#77](https://github.com/Rothy/EvolOS/issues/77) and [#78](https://github.com/Rothy/EvolOS/issues/78).
 
-- Devices with EvolOS Embedded do not tell yet how old a value is, when a sensor went away, or how full a battery is.
+- From firmware 0.8.0 on, devices with EvolOS Embedded say for each sensor whether it works, since when, how old its last value is, and how often it went away. EvolOS does not ask for it yet. How full a battery is, they [cannot say yet](https://github.com/Rothy/EvolOS/issues/81).
 - A device forgets at each restart which sensors it had. So EvolOS keeps this list itself. If older firmware cannot say how its sensors are doing, this means "unknown" and not "silent".
 - **Some faults cannot be noticed.** A button with a broken wire looks like one that nobody presses, and a sensor can deliver wrong values that look new. EvolOS must not promise more.
 

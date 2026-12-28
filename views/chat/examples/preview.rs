@@ -557,6 +557,14 @@ fn devices(all: &mut Pictures) {
     all.save("hardware-small", SMALL);
     all.app.settings(SettingsEvent::ReportSaved(true));
     all.save("hardware-saved", OLD);
+    all.app.settings(SettingsEvent::OtherKeys(Some(3)));
+    all.section(Section::Model, "other-keys", OLD);
+    all.app.change(Change::CopyKeys);
+    all.save("copy-keys-question", OLD);
+    all.save("copy-keys-question-small", SMALL);
+    all.app.change(Change::Agree);
+    all.app.settings(SettingsEvent::KeysCopied(true));
+    all.save("keys-copied", OLD);
     all.section(Section::Place, "place-without-disks", OLD);
     for disk in disks() {
         all.app.settings(SettingsEvent::Disk(disk));

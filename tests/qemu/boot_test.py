@@ -42,6 +42,7 @@ REPLY_TIMEOUT = 60
 REST = 0.5
 SOLITAIRE = ROOT / "sdk" / "parts" / "examples" / "solitaire.txt"
 KEYS = ROOT / "tests" / "keys" / "with-project.kdbx"
+OTHER_KEYS = ROOT / "tests" / "keys" / "aes-aes.kdbx"
 FAILED = ROOT / "target" / "boot-test-failed.png"
 
 HEADER = 56
@@ -88,6 +89,8 @@ CHOICE = "setup finished\nmodel chosen-1.5\nstorage.file.1 chosen-1.5 {size} {me
 CHOSEN = "chosen.gguf"
 # From the page that "install evolos" opens.
 TO_THE_SECOND_DISK = ["tab", "tab", "tab", "tab", "ret"]
+# From the models that "find models" opens.
+TO_THE_OTHER_KEYS = ["ret", "ret"]
 WITH_AN_ID = {"/EVOLOS     /SAVED      /SETTINGSDAT", "/EVOLOS     /SAVED      /DEVICES DAT"}
 HARDWARE = "/EVOLOS     /SAVED      /HARDWARETXT"
 INCLUDED = "the model that came with EvolOS"
@@ -1080,6 +1083,39 @@ def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
     guest.stop()
     disks.copy_system(1, copy)
     assert "keyboard us" in read_settings(copy).splitlines()
+    assert stick.read_bytes() == before
+    assert disks.is_unchanged(0)
+    take_keys(guest, person, disks, copy)
+
+
+def take_keys(guest: Guest, person: Person, disks: LargeDisks, copy: Path) -> None:
+    """EvolOS runs from the disk, and a stick with other keys comes."""
+    folder = person.shot.with_name("other")
+    (folder / "EVOLOS").mkdir(parents=True)
+    shutil.copyfile(OTHER_KEYS, folder / "EVOLOS" / "keys.kdbx")
+    stick = person.shot.with_name("other.img")
+    write_image(folder, stick)
+    before = stick.read_bytes()
+
+    guest.cut_power(has_stick=False)
+    log = guest.expect("[keys] the keys are Locked", BOOT_TIMEOUT)
+    wait_without_setup(person)
+    guest.plug_stick(stick)
+    guest.expect("a stick has other keys", REPLY_TIMEOUT, log)
+    person.ask("find models")
+    person.wait("EvolOS Setup", Picture.shows_setup)
+    person.look()
+    for key in TO_THE_OTHER_KEYS:
+        person.press(key)
+    person.look()
+    person.press("shift-tab")
+    person.press("ret")
+    log = guest.expect("[storage] the disk has new keys", REPLY_TIMEOUT, log)
+    person.look()
+    guest.stop()
+    disks.copy_system(1, copy)
+    keys = [data for name, data in Volume(copy).files()[0].items() if "KDB" in name]
+    assert keys == [OTHER_KEYS.read_bytes()]
     assert stick.read_bytes() == before
     assert disks.is_unchanged(0)
 

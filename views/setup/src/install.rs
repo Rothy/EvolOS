@@ -102,6 +102,10 @@ impl Setup {
             && !self.library.is_loading()
     }
 
+    pub(crate) fn runs_inside(&self) -> bool {
+        self.start().is_some_and(|disk| disk.inside.is_some())
+    }
+
     /// The disk with this number, if EvolOS can be installed there now.
     pub(crate) fn installable(&self, number: u32) -> Option<&DiskInfo> {
         let mut disks = self.disks.iter().filter(|_| self.can_install());
@@ -138,7 +142,7 @@ impl Setup {
         match self.installation {
             Installation::Runs { .. } => "Installing on a disk",
             Installation::Done { .. } => "Installed on a disk",
-            _ if self.start().is_some_and(|disk| disk.inside.is_some()) => "A disk of this PC",
+            _ if self.runs_inside() => "A disk of this PC",
             _ => "The stick",
         }
     }

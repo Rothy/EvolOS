@@ -1,7 +1,7 @@
 //! Files and folders on a disk with FAT32.
 //! Source: Microsoft FAT32 File System Specification, version 1.03.
 
-use alloc::vec::Vec;
+use alloc::{format, string::String, vec::Vec};
 use evolos_protocol::{BLOCK, MANY_BLOCKS};
 use evolos_release::PLACE_BYTES;
 
@@ -62,6 +62,8 @@ pub const IS_LONG_NAME: u8 = 0x0F;
 const ONLY_PART: u8 = 0x41;
 /// Where the letters of such a part are.
 const LETTERS: [core::ops::Range<usize>; 3] = [1..11, 14..26, 28..32];
+/// Letters in it.
+const LONGEST_NAME: usize = 13;
 /// Changed since the last backup.
 const IS_NEW: u8 = 0x20;
 pub const WAS_REMOVED: u8 = 0xE5;
@@ -210,6 +212,20 @@ pub struct Entry {
     pub bytes: u32,
 }
 
+impl Entry {
+    pub fn is_file(&self) -> bool {
+        self.attributes & IS_FOLDER == 0
+    }
+}
+
+/// Where new entries go.
+struct Room {
+    place: (u64, usize),
+    /// Entries before it that were never used. A folder ends at the first of
+    /// them, so they have to become removed ones.
+    gap: Option<(u64, usize)>,
+}
+
 impl Shape {
     /// `None` if there is no volume that makes sense.
     pub fn read(disk: &mut impl Disk, start: u64) -> Option<Self> {
@@ -284,19 +300,42 @@ impl Shape {
         if volume.look_up(folder, name).ok_or(SILENT)?.is_some() {
             return Err("there is such a file");
         }
-        let place = volume.free_place(folder).ok_or(SILENT)?;
-        let (block, index) = place.ok_or("the folder is full")?;
+        const WRONG: &str = "the name is wrong";
+        let mut new = Vec::new();
+        let short = match short_name(name) {
+            Some(short) => short,
+            None => {
+                let short = volume.unused_short_name(folder, name).ok_or(SILENT)?;
+                let short = short.ok_or(WRONG)?;
+                new.extend(long_name(name, &short).ok_or(WRONG)?);
+                short
+            }
+        };
         let mut entry = [0; ENTRY];
-        entry[..11].copy_from_slice(&short_name(name).ok_or("the name is wrong")?);
+        entry[..11].copy_from_slice(&short);
         entry[11] = IS_NEW;
         for day in [16, 18, 24] {
             entry[day..day + 2].copy_from_slice(&FIRST_DAY.to_le_bytes());
         }
-        entry[20..22].copy_from_slice(&((cluster >> 16) as u16).to_le_bytes());
-        entry[26..28].copy_from_slice(&(cluster as u16).to_le_bytes());
-        entry[28..].copy_from_slice(&bytes.to_le_bytes());
-        change_entry(disk, (block, index), |old| old.copy_from_slice(&entry))
-            .ok_or("the folder cannot be written")
+        point_to(&mut entry, (cluster, bytes));
+        new.extend(entry);
+        let room = volume.free_place(folder, new.len() / ENTRY);
+        let room = room.ok_or(SILENT)?.ok_or("the folder is full")?;
+        const DEAF: &str = "the folder cannot be written";
+        if let Some(gap) = room.gap {
+            let close = |old: &mut [u8]| {
+                let entries = old.as_chunks_mut::<ENTRY>().0;
+                entries.iter_mut().for_each(|entry| entry[0] = WAS_REMOVED);
+            };
+            change_entry(disk, gap, close).ok_or(DEAF)?;
+        }
+        let write = |old: &mut [u8]| old[..new.len()].copy_from_slice(&new);
+        change_entry(disk, room.place, write).ok_or(DEAF)
+    }
+
+    /// Gives a file another content with one write.
+    pub fn replace(&self, disk: &mut impl Disk, entry: &Entry, to: (u32, u32)) -> Option<()> {
+        change_entry(disk, entry.place, |old| point_to(old, to))
     }
 
     /// Afterwards nothing refers to the clusters of the file.
@@ -305,13 +344,20 @@ impl Shape {
     }
 }
 
+fn point_to(entry: &mut [u8], (cluster, bytes): (u32, u32)) {
+    entry[20..22].copy_from_slice(&((cluster >> 16) as u16).to_le_bytes());
+    entry[26..28].copy_from_slice(&(cluster as u16).to_le_bytes());
+    entry[28..ENTRY].copy_from_slice(&bytes.to_le_bytes());
+}
+
+/// `change` gets the block from this entry on.
 fn change_entry(
     disk: &mut impl Disk,
     (block, index): (u64, usize),
     change: impl Fn(&mut [u8]),
 ) -> Option<()> {
     let mut data = disk.read(block)?;
-    change(data.get_mut(index * ENTRY..(index + 1) * ENTRY)?);
+    change(data.get_mut(index * ENTRY..)?);
     disk.write(block, &data)?;
     disk.flush()?;
     (disk.read(block)? == data).then_some(())
@@ -379,25 +425,57 @@ impl<D: Disk> Volume<'_, D> {
         Some(None)
     }
 
+    /// Room for entries side by side in one block, so that one write adds them.
     /// Behind the first entry that was never used, there may be only others
     /// like it. A folder where that is different gets nothing new there.
-    fn free_place(&mut self, folder: u32) -> Option<Option<(u64, usize)>> {
+    fn free_place(&mut self, folder: u32, count: usize) -> Option<Option<Room>> {
         let mut unused = None;
+        let mut room = None;
         for cluster in self.chain(folder)? {
             for block in cluster..cluster + self.shape.blocks_per_cluster {
                 let data = self.disk.read(block)?;
+                let mut free = 0;
                 for (index, entry) in data.as_chunks::<ENTRY>().0.iter().enumerate() {
                     match (entry[0], unused) {
-                        (WAS_REMOVED, None) => return Some(Some((block, index))),
-                        (0, None) => unused = Some((block, index)),
-                        (0, Some(_)) => return Some(unused),
+                        (0, _) if room.is_some() => return Some(room),
+                        (0, _) => _ = unused.get_or_insert((block, index)),
                         (_, Some(_)) => return Some(None),
-                        _ => {}
+                        (WAS_REMOVED, None) => {}
+                        _ => {
+                            free = 0;
+                            continue;
+                        }
+                    }
+                    free += 1;
+                    if free == count {
+                        room = Some(Room {
+                            place: (block, index + 1 - count),
+                            gap: unused.filter(|place| place.0 != block),
+                        });
+                        if unused.is_none() {
+                            return Some(room);
+                        }
                     }
                 }
             }
         }
-        Some(unused)
+        Some(room)
+    }
+
+    /// The short name for a file with a long one, such as "KEYS~1.KDB".
+    fn unused_short_name(&mut self, folder: u32, name: &str) -> Option<Option<[u8; 11]>> {
+        let (stem, ending) = name.split_once('.').unwrap_or((name, ""));
+        let part = |text: &str, most| -> String {
+            let letters = text.chars().filter(char::is_ascii_alphanumeric);
+            letters.take(most).collect::<String>().to_ascii_uppercase()
+        };
+        for number in 1..=9 {
+            let short = format!("{}~{number}.{}", part(stem, 6), part(ending, 3));
+            if self.look_up(folder, &short)?.is_none() {
+                return Some(short_name(&short));
+            }
+        }
+        Some(None)
     }
 }
 
@@ -414,6 +492,25 @@ pub fn short_name(name: &str) -> Option<[u8; 11]> {
     Some(short)
 }
 
+/// The part before the entry with this short name. `None` if one part is not
+/// enough.
+fn long_name(name: &str, short: &[u8]) -> Option<[u8; ENTRY]> {
+    if !name.is_ascii() || name.len() > LONGEST_NAME {
+        return None;
+    }
+    let mut letters = name.bytes().map(u16::from).chain([0]);
+    let mut entry = [0; ENTRY];
+    for range in LETTERS {
+        for unit in entry[range].as_chunks_mut::<2>().0 {
+            *unit = letters.next().unwrap_or(u16::MAX).to_le_bytes();
+        }
+    }
+    entry[0] = ONLY_PART;
+    entry[11] = IS_LONG_NAME;
+    entry[13] = checksum(short);
+    Some(entry)
+}
+
 /// Whether this part is the whole name.
 fn has_long_name(entry: &[u8; ENTRY], name: &str) -> bool {
     let units = LETTERS
@@ -428,7 +525,7 @@ fn has_long_name(entry: &[u8; ENTRY], name: &str) -> bool {
 }
 
 /// Ties a long name to the short one behind it.
-fn checksum(entry: &[u8; ENTRY]) -> u8 {
+fn checksum(entry: &[u8]) -> u8 {
     let short = entry[..11].iter();
     short.fold(0, |sum: u8, letter| {
         sum.rotate_right(1).wrapping_add(*letter)
@@ -576,7 +673,7 @@ pub(crate) mod tests {
     pub const KEYS: &[u8] = &[7; 1500];
 
     /// The part of a long name that Windows puts before the short one.
-    fn long_name(name: &str, short: &[u8; 11]) -> [u8; ENTRY] {
+    pub fn long_name_of_windows(name: &str, short: &[u8; 11]) -> [u8; ENTRY] {
         let mut units: Vec<u16> = name.encode_utf16().collect();
         if units.len() < 13 {
             units.push(0);
@@ -613,7 +710,7 @@ pub(crate) mod tests {
 
     fn add_long(stick: &mut Stick, name: &str, short: &[u8; 11], content: &[u8]) {
         const CLUSTER: u32 = 20_000;
-        let long = long_name(name, short);
+        let long = long_name_of_windows(name, short);
         stick.put(block_of(3), 2 * ENTRY, &long);
         let to = (CLUSTER, content.len() as u32);
         stick.entry(block_of(3), 3, short, 0x20, to);
@@ -749,6 +846,91 @@ pub(crate) mod tests {
         apart.entry(block_of(3), 3, b"OTHER   TXT", 0x20, (9, 9));
         apart.entry(block_of(3), 4, b"KEYS~1  KDB", 0x20, (9, 9));
         assert_eq!(find(&mut apart, "keys.kdbx"), None);
+    }
+
+    #[test]
+    fn a_long_name_is_written_as_windows_does() {
+        for (name, short) in [
+            ("keys.kdbx", b"KEYS~1  KDB"),
+            ("exactly13.txt", b"EXACTL~1TXT"),
+            ("twelve_1.txt", b"TWELVE~1TXT"),
+        ] {
+            let expected = Some(long_name_of_windows(name, short));
+            assert_eq!(long_name(name, short), expected);
+        }
+        assert_eq!(long_name("fourteen12.txt", b"FOURTE~1TXT"), None);
+        assert_eq!(long_name("\u{e4}.kdbx", b"A~1     KDB"), None);
+    }
+
+    fn add_new(stick: &mut Stick) -> Result<(), &'static str> {
+        let shape = Shape::read(stick, START).unwrap();
+        shape.add_entry(stick, &["EVOLOS"], "keys.kdbx", (20_000, 700))
+    }
+
+    fn look_up(stick: &mut Stick, name: &str) -> Option<Entry> {
+        let shape = Shape::read(stick, START).unwrap();
+        shape.look_up(stick, &["EVOLOS"], name).unwrap()
+    }
+
+    #[test]
+    fn a_file_with_a_long_name_is_added_at_once() {
+        const NAME: &str = "keys.kdbx";
+        const IN_FOLDER: usize = 32;
+        let empty = stick(3000);
+        for (used, removed) in (2..=IN_FOLDER).flat_map(|used| [(used, 99), (used, 3), (used, 15)])
+        {
+            let mut stick = empty.clone();
+            for index in 2..used {
+                let is_removed = index == removed || index == removed + 1;
+                let first = if is_removed { WAS_REMOVED } else { b'O' };
+                let mut name = *b"OTHER   TXT";
+                name[0] = first;
+                let block = block_of(3) + index as u64 / 16;
+                stick.entry(block, index % 16, &name, 0x20, (9, 9));
+            }
+            let before = stick.clone();
+            let added = add_new(&mut stick);
+            if added.is_err() {
+                assert_eq!((look_up(&mut stick, NAME), stick.writes), (None, 0));
+                assert!(used > IN_FOLDER - 2, "{used} {removed}");
+                continue;
+            }
+            let found = look_up(&mut stick, NAME).unwrap();
+            assert_eq!((found.cluster, found.bytes), (20_000, 700));
+            let others = |stick: &Stick| {
+                let blocks = [block_of(3), block_of(3) + 1].into_iter();
+                let blocks = blocks.flat_map(|block| stick.blocks.get(&block).cloned());
+                let count = blocks.collect::<Vec<_>>().concat();
+                count
+                    .as_chunks::<ENTRY>()
+                    .0
+                    .iter()
+                    .filter(|it| it[0] == b'O')
+                    .count()
+            };
+            assert_eq!(others(&stick), others(&before));
+
+            // The power is cut before the last write.
+            assert!(stick.writes <= 2, "{used} {removed}");
+            let mut half = before;
+            half.writes_left = Some(stick.writes - 1);
+            assert!(add_new(&mut half).is_err());
+            half.writes_left = None;
+            assert_eq!(look_up(&mut half, NAME), None, "{used} {removed}");
+            assert_eq!(add_new(&mut half), Ok(()));
+            assert!(look_up(&mut half, NAME).is_some());
+        }
+    }
+
+    #[test]
+    fn a_short_name_belongs_to_one_file() {
+        let mut stick = stick(3000);
+        stick.entry(block_of(3), 2, b"KEYS~1  KDB", 0x20, (9, 9));
+        assert_eq!(add_new(&mut stick), Ok(()));
+        let new = look_up(&mut stick, "keys.kdbx").unwrap();
+        assert_eq!(look_up(&mut stick, "KEYS~2.KDB"), Some(new));
+        assert_eq!(look_up(&mut stick, "KEYS~1.KDB").unwrap().cluster, 9);
+        assert!(add_new(&mut stick).is_err(), "it is there");
     }
 
     #[test]

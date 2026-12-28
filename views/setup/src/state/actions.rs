@@ -183,6 +183,11 @@ impl Setup {
                     self.ask(Question::Install(disk.clone()));
                 }
             }
+            Action::CopyKeys => {
+                if let Some(stick) = self.copyable() {
+                    self.ask(Question::CopyKeys(stick));
+                }
+            }
             Action::Next(place) => {
                 if let Some(id) = id(place) {
                     self.ask_library(LibraryRequest::Use { id });
@@ -230,6 +235,7 @@ impl Setup {
                     }
                     Some(Question::UseModel(index)) => self.use_model(index),
                     Some(Question::Install(disk)) => self.install(disk),
+                    Some(Question::CopyKeys(stick)) => self.copy_keys(stick),
                     None => {}
                 }
             }

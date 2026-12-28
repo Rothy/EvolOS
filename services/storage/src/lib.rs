@@ -14,6 +14,7 @@ mod keys;
 mod model_reader;
 mod models;
 pub mod numbers;
+mod other_keys;
 pub mod partitions;
 mod report;
 mod source;
@@ -46,7 +47,8 @@ pub use model_reader::Answer;
 use model_reader::ModelReader;
 /// The setting for a model that is not complete yet.
 pub use models::NOTE as UNFINISHED_MODEL;
-use models::{Home, Models, NOTE, Settings, is_own};
+use models::{Home, Models, NOTE, OLD_KEYS, Settings, is_own};
+use other_keys::OtherKeys;
 use source::SourceFile;
 use start_disk::StartDisk;
 pub use versions::Job;
@@ -105,6 +107,8 @@ struct Waiting {
 struct OpenFile {
     disk: u32,
     blocks: u64,
+    /// Whether the disk is in the PC, so that no person can change its files.
+    is_inside: bool,
     file: SavedFile,
     attempt: Attempt,
 }
@@ -152,6 +156,7 @@ pub struct Storage {
     models: Models,
     model_reader: ModelReader,
     key_file: KeyFile,
+    other_keys: OtherKeys,
     source_file: SourceFile,
     views: Views,
     versions: Versions,
@@ -180,6 +185,12 @@ pub struct Storage {
 
 impl Storage {
     pub fn take_events(&mut self) -> Vec<SettingsEvent> {
+        let is_inside = self.open.as_ref().is_some_and(|open| open.is_inside);
+        let news = self.other_keys.compare(self.key_file.content(), is_inside);
+        if let Some(Some(_)) = news {
+            self.note("a stick has other keys".into());
+        }
+        self.events.extend(news.map(SettingsEvent::OtherKeys));
         core::mem::take(&mut self.events)
     }
 
@@ -258,6 +269,7 @@ impl Storage {
                 }
                 self.start.take_if(|start| *start == disk);
                 self.start_disk.remove(disk);
+                self.other_keys.remove(disk);
                 if self.known.remove(&disk).is_some() {
                     self.events.push(SettingsEvent::DiskGone { number: disk });
                 }
@@ -272,6 +284,7 @@ impl Storage {
         self.saving = None;
         self.told_report_saved = false;
         self.is_all_sent = false;
+        self.other_keys.forget();
         if self.was_read {
             self.tell_all();
         }
@@ -280,7 +293,16 @@ impl Storage {
     }
 
     pub fn request(&mut self, request: SettingsRequest, now: Duration) {
-        let SettingsRequest::Set { name, value } = request;
+        let (name, value) = match request {
+            SettingsRequest::Set { name, value } => (name, value),
+            SettingsRequest::CopyKeys { disk } => {
+                match self.other_keys.content(disk) {
+                    Some(content) => self.models.replace_keys(content),
+                    None => self.events.push(SettingsEvent::KeysCopied(false)),
+                }
+                return;
+            }
+        };
         let is_new = !self.settings.contains_key(&name);
         let is_good = is_setting(&name, &value) && !is_own(&name);
         if !is_good || is_new && self.settings.len() >= MAX_SETTINGS {
@@ -378,6 +400,9 @@ impl Storage {
         let content = layout
             .as_ref()
             .and_then(|layout| content::judge(&mut device, blocks, layout));
+        let is_outside = waiting.inside.is_none() && content.is_some();
+        let keys = layout.as_ref().filter(|_| is_outside);
+        let keys = keys.and_then(|layout| other_keys::find(&mut device, &layout.partitions));
         drop(device);
         if content.is_none()
             && let Some(attempt) = waiting.attempt.next(now)
@@ -416,6 +441,7 @@ impl Storage {
         };
         self.events.push(SettingsEvent::Disk(info.clone()));
         self.known.insert(disk, info);
+        self.other_keys.found(disk, keys);
     }
 
     pub fn keys_connected(&mut self) {
@@ -519,11 +545,14 @@ impl Storage {
     /// Does a small part of the work on the files with models.
     pub fn work_on_models(&mut self, disks: &mut impl Disks, now: Duration, can_send: bool) {
         let is_due = self.model_deadline(can_send).is_some_and(|due| due <= now);
-        let (models, home) = self.home(disks);
-        match home {
-            Some(mut home) if is_due => models.step(&mut home, now),
-            None => models.close(),
+        match self.home(disks) {
+            (models, Some(mut home)) if is_due => models.step(&mut home, now),
+            (models, None) => models.close(),
             _ => {}
+        }
+        if let Some(are_copied) = self.models.take_keys_answer() {
+            self.events.push(SettingsEvent::KeysCopied(are_copied));
+            self.key_file.read_again();
         }
     }
 
@@ -588,6 +617,7 @@ impl Storage {
             disk,
             blocks,
             attempt,
+            inside,
             ..
         } = waiting;
         let mut watched = Watched {
@@ -634,6 +664,7 @@ impl Storage {
         self.open = Some(OpenFile {
             disk,
             blocks,
+            is_inside: inside.is_some(),
             file,
             attempt: Attempt::default(),
         });
@@ -745,7 +776,7 @@ fn read(content: &[u8]) -> Settings {
 
 fn read_own(content: &[u8]) -> Settings {
     let is_good = |name: &str, value: &str| {
-        name == NOTE
+        [NOTE, OLD_KEYS].contains(&name)
             || name == CHOICE && is_offer_id(value)
             || ModelFile::read(name, value).is_some_and(|file| is_offer_id(&file.id))
     };

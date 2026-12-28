@@ -1,4 +1,4 @@
-//! Hands the file with the keys on, still locked. It is never written.
+//! Hands the file with the keys on, still locked.
 
 use alloc::{string::String, vec::Vec};
 use core::time::Duration;
@@ -15,6 +15,8 @@ pub struct KeyFile {
     attempt: Option<Attempt>,
     /// The user of this service knows what there is, or soon will.
     is_told: bool,
+    /// Empty if there is none that can be used, `None` until it was read.
+    content: Option<Vec<u8>>,
     events: Vec<KeyFileEvent>,
 }
 
@@ -29,6 +31,10 @@ impl KeyFile {
 
     pub fn take_events(&mut self) -> Vec<KeyFileEvent> {
         core::mem::take(&mut self.events)
+    }
+
+    pub fn content(&self) -> Option<&[u8]> {
+        self.content.as_deref()
     }
 
     pub fn due(&self) -> Option<Duration> {
@@ -61,14 +67,13 @@ impl KeyFile {
             Some(Err(_)) => "the file with the keys is too large",
             None => "found no file with keys",
         };
-        match content {
-            Some(Ok(data)) => self.tell(&data),
-            Some(Err(TooLarge)) => {
-                self.is_told = true;
-                self.events = [KeyFileEvent::TooLarge].into();
-            }
-            None => self.tell(&[]),
+        let is_too_large = matches!(content, Some(Err(TooLarge)));
+        let content = content.and_then(Result::ok).unwrap_or_default();
+        self.tell(&content);
+        if is_too_large {
+            self.events = [KeyFileEvent::TooLarge].into();
         }
+        self.content = Some(content);
         Some(line.into())
     }
 

@@ -30,6 +30,7 @@ use crate::{
     library::Library,
     models::Models,
     network::Probe,
+    other_keys::OtherKeys,
     settings::{Setting, Settings},
     updates::Updates,
 };
@@ -50,6 +51,8 @@ pub(crate) enum Question {
     UseModel(usize),
     /// Whether to erase this disk and install EvolOS there.
     Install(DiskInfo),
+    /// Whether to copy the keys of the stick with this number.
+    CopyKeys(u32),
 }
 
 pub struct Setup {
@@ -69,6 +72,7 @@ pub struct Setup {
     probes: u32,
     pub models: Models,
     pub(crate) keys: Keys,
+    pub(crate) other_keys: OtherKeys,
     pub(crate) library: Library,
     pub(crate) disks: Vec<DiskInfo>,
     pub(crate) installation: Installation,
@@ -141,6 +145,7 @@ impl Default for Setup {
             probes: 0,
             models: Models::default(),
             keys: Keys::default(),
+            other_keys: OtherKeys::default(),
             library: Library::default(),
             disks: Vec::new(),
             installation: Installation::default(),
@@ -306,6 +311,7 @@ impl Setup {
         };
         let before = self.library.offers().to_vec();
         self.library.event(event);
+        self.check_keys_question();
         if !is_same(&before, self.library.offers()) {
             self.forget_numbers();
         }
@@ -336,6 +342,8 @@ impl Setup {
         self.is_hardware_saved = false;
         self.disks.clear();
         self.check_install_question();
+        self.other_keys.connected();
+        self.check_keys_question();
         self.effects.extend(self.settings.connected());
     }
 
@@ -357,6 +365,14 @@ impl Setup {
             SettingsEvent::DiskGone { number } => {
                 self.disks.retain(|disk| disk.number != number);
                 return self.check_install_question();
+            }
+            SettingsEvent::OtherKeys(stick) => {
+                self.other_keys.found(stick);
+                return self.check_keys_question();
+            }
+            SettingsEvent::KeysCopied(is_done) => {
+                self.other_keys.copied(is_done);
+                return self.check_keys_question();
             }
             SettingsEvent::AllSent => return,
         };
@@ -383,6 +399,7 @@ impl Setup {
         self.awaits_models = false;
         self.seeks_keys = false;
         self.passphrase.clear();
+        self.other_keys.seen();
         self.leave();
         self.button = false;
         self.focus = Some(if self.is_finished {

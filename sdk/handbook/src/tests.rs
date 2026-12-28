@@ -59,6 +59,8 @@ fn questions_about_this_computer_find_their_topic() {
         ("Wie kann ich ein Gerät koppeln?", "devices"),
         ("Where do I see all my switches?", "automation"),
         ("Wo sehe ich alle Kontakte?", "automation"),
+        ("Can one device switch another device?", "devices-together"),
+        ("Wie kann ich zwei Geräte verbinden?", "devices-together"),
         ("How do I start a unit?", "units"),
         ("What is an active manager?", "units"),
         ("How can a second EvolOS join my unit?", "join-a-unit"),

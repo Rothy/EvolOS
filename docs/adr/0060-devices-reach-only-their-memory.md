@@ -1,6 +1,6 @@
 # ADR 0060: A device reaches only the memory of its driver
 
-- **Status:** Proposed on 2026-12-28. Built on the branch `agent/iommu` so that it can be tried, for [#2](https://github.com/Rothy/EvolOS/issues/2). It changes the kernel, so the maintainer decides
+- **Status:** Accepted by the maintainer on 2026-12-28, for [#2](https://github.com/Rothy/EvolOS/issues/2)
 - **Date:** 2026-12-28
 
 ## Context

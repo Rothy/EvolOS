@@ -1,6 +1,6 @@
 # ADR 0061: Without RDRAND, the firmware may give the random numbers
 
-- **Status:** Proposed
+- **Status:** Accepted by the maintainer on 2026-12-28, for [#1](https://github.com/Rothy/EvolOS/issues/1)
 - **Date:** 2026-12-28
 
 ## Context
@@ -54,5 +54,5 @@ The standard for such sources is [NIST SP 800-90B](https://nvlpubs.nist.gov/nist
 
 ## Open
 
-- **For the maintainer:** whether the firmware counts at all (rule 2 to 4), and whether jitterentropy is worth the C compiler.
+- Whether jitterentropy is worth the C compiler. Until somebody shows that it is, it stays out.
 - Tested only in QEMU. No real PC without RDRAND has tried it.

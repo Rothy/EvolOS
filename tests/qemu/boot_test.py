@@ -528,7 +528,8 @@ def find_view(guest: Guest, person: Person, image: Path) -> None:
     person.wait("the views and the cells", Picture.shows_menu)
     person.look()
     person.click(*FIRST_VIEW)
-    begin = person.wait("the view", Picture.shows_drawn_view)
+    person.wait("the view", Picture.shows_drawn_view)
+    begin = person.look()
     guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
 
     guest.key("esc")
@@ -648,7 +649,8 @@ def ask_in_view(guest: Guest, person: Person, network: FakeNetwork) -> None:
     press = '{"name": "use_view", "arguments": {"steps": [{"element": "Next"}]}}'
     server.first = [[view], [press], [view.replace("one", "three")]]
     person.ask("I need a flibber")
-    alone = person.wait("the view", Picture.shows_drawn_view)
+    person.wait("the view", Picture.shows_drawn_view)
+    alone = person.look()
 
     def ask(text: str) -> str:
         """Writes in the line, and returns what the model got."""

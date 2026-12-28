@@ -29,7 +29,13 @@ The maintainer decided on 2026-12-28:
 | **Automation** | Things, groups, automations, and the rules of others | Keys of devices |
 | **Adapter** | One other system and its language | Everything else |
 
-**Automation never talks to a device by itself.** It hands a wish to device management, which has the key and checks the right. So there is still only one way to a device, and a mistake in an automation cannot change a device's setup.
+**Automation never talks to a device by itself.** It asks device management, which has the key, checks the right and the consent of a person, and does it. So there is still only one way to a device. Device management offers Automation three operations and no others:
+
+1. **Switch** an output, or end this wish.
+2. **Keep a rule on a device,** or remove it.
+3. **Let device A use a function of device B,** or end it.
+
+**A rule runs on the device itself wherever one fits,** so that it works while EvolOS is off ([ADR 0046](0046-desired-and-reported.md), [ADR 0050](0050-devices-talk-directly.md)). Automation decides when and why. A mistake in it cannot change the firmware, the network or the keys of a device.
 
 ### One list of things
 
@@ -82,6 +88,7 @@ The unit stays one list of EvolOS that trust each other. **What becomes shared i
 
 - The code for this is in `services/devices` today. It moves into a library that device management, automation and [tasks](0059-monitoring-and-tasks.md) use. A part only says what its state is.
 - **Usually, one EvolOS is active for everything.** A person can separate the parts, for example if one PC is stronger. If automation and device management are active on different PCs, wishes go through the encrypted connection of the unit.
+- **Each part has a number and a copy of its own.** Devices obey the number of device management. The copy of a part never contains the secrets of another, such as the key that signs firmware.
 - Whoever improves the standard improves it for all parts.
 
 ### The AI knows what is there
@@ -117,6 +124,7 @@ The [net](0057-the-net-of-automations.md) shows all of it, and [views](0058-view
 ## Consequences
 
 - An automation moves with the active one for automation, which is usually the same PC.
+- Being a member of the unit and being active are one saved value today. They have to be separated, with a new form for saving.
 - Each adapter needs a cell. How many fit into the memory of a small PC has to be measured.
 - Adapters depend on systems that change. One that does not understand an answer has to say so and not guess.
 
@@ -125,4 +133,5 @@ The [net](0057-the-net-of-automations.md) shows all of it, and [views](0058-view
 - How much of a rule Home Assistant, ioBroker and FHEM tell over their interfaces. This has to be tried with each of them.
 - Whether the small language for drivers is enough for adapters.
 - Whether "group" is the final word.
+- Whether rules on a device need a right of their own. Today they need "develop", like setup and firmware.
 - Whether every member of the unit may change automations, or only some.

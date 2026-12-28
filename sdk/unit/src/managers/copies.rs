@@ -3,15 +3,15 @@
 
 use super::*;
 
-impl Managers {
+impl<P: Part> Managers<P> {
     /// Only one line for each manager. The newest one counts.
-    pub(super) fn connected(&mut self, id: u32, other: PublicKey, devices: &mut Devices) {
+    pub(super) fn connected(&mut self, id: u32, other: PublicKey, part: &mut P) {
         let is_old = |line: &Line| line.id != id && line.other() == Some(other);
         for line in self.lines.extract_if(.., |line| is_old(line)) {
             let close = UnitConnectionRequest::Close { id: line.id };
             self.acts.push(Act::Network(close));
         }
-        devices.seen(other).contact = Contact::Connected;
+        part.seat_mut().seen(other).contact = Contact::Connected;
     }
 
     /// This manager no longer belongs to the unit.
@@ -22,9 +22,9 @@ impl Managers {
         }
     }
 
-    pub(super) fn have(&self, devices: &Devices) -> Talk {
+    pub(super) fn have(&self, part: &P) -> Talk {
         Talk::Have {
-            version: devices.unit().map(|unit| unit.version),
+            version: part.seat().unit().map(|unit| unit.role.version),
             cannot_save: self.cannot_save,
         }
     }
@@ -34,7 +34,7 @@ impl Managers {
         id: u32,
         mut open: Box<Open>,
         message: &[u8],
-        devices: &mut Devices,
+        part: &mut P,
         now: Duration,
     ) -> bool {
         let other = open.secured.other;
@@ -46,51 +46,51 @@ impl Managers {
                 cannot_save,
             }) if is_active => {
                 open.leaving.take_if(|list| list.is_sent());
-                let seen = devices.seen(other);
+                let seen = part.seat_mut().seen(other);
                 (seen.has, seen.cannot_save) = (version, cannot_save);
                 // Otherwise the list follows.
-                if version == devices.shared().map(|(newest, _)| newest) {
+                if version == part.seat().shared().map(|(newest, _)| newest) {
                     let newest = open.secured.write(&Talk::Newest);
-                    let known = Talk::Known(devices.known(other));
+                    let known = Talk::Known(part.known(other));
                     self.send(id, [newest, open.secured.write(&known)]);
                 }
                 true
             }
             Some(Talk::More) if is_active => {
                 let parts = open.leaving.as_mut().map(Leaving::next);
-                for part in parts.into_iter().flatten() {
-                    let part = open.secured.write(&part);
-                    self.send(id, [part]);
+                for piece in parts.into_iter().flatten() {
+                    let piece = open.secured.write(&piece);
+                    self.send(id, [piece]);
                 }
                 true
             }
             Some(Talk::Leave) if is_active => {
-                if let Some(unit) = devices.own_unit() {
+                if let Some(unit) = part.seat_mut().own_unit() {
                     unit.remove(other);
                 }
                 false
             }
             Some(Talk::AskLead) if is_active => {
                 self.set(id, State::Open(open));
-                if let Err(problem) = self.begin(other, devices, now) {
+                if let Err(problem) = self.begin(other, part, now) {
                     self.write(id, &Talk::NotNow(problem));
                 }
                 return true;
             }
-            Some(Talk::Leads(number)) if is_active => self.step_down(other, number, devices, now),
+            Some(Talk::Leads(number)) if is_active => self.step_down(other, number, part, now),
             Some(Talk::NotNow(problem)) => {
-                self.not_now(other, problem, devices);
+                self.not_now(other, problem, part);
                 true
             }
             Some(Talk::Known(known)) if !is_active => {
-                if let Some(me) = devices.me() {
-                    devices.seen(me).known = known;
+                if let Some(me) = part.seat().me() {
+                    part.seat_mut().seen(me).known = known;
                 }
                 true
             }
             Some(Talk::Lead(version)) if !is_active => {
                 self.set(id, State::Open(open));
-                let answer = self.asked_to_lead(version, other, devices, now);
+                let answer = self.asked_to_lead(version, other, part, now);
                 self.write(id, &answer);
                 return true;
             }
@@ -99,11 +99,11 @@ impl Managers {
                 true
             }
             Some(Talk::List(size)) if !is_active => {
-                open.arriving = Arriving::new(size);
+                open.arriving = Arriving::new(size, P::MOST);
                 open.arriving.is_some()
             }
-            Some(Talk::Part(part)) if !is_active => {
-                match open.arriving.as_mut().and_then(|list| list.add(&part)) {
+            Some(Talk::Part(piece)) if !is_active => {
+                match open.arriving.as_mut().and_then(|list| list.add(&piece)) {
                     Some(Arrived::Part) => true,
                     Some(Arrived::Window) => {
                         let more = open.secured.write(&Talk::More);
@@ -112,7 +112,7 @@ impl Managers {
                     }
                     Some(Arrived::Whole(list)) => {
                         open.arriving = None;
-                        self.take_list(id, &mut open, &list, devices, now)
+                        self.take_list(id, &mut open, &list, part, now)
                     }
                     None => false,
                 }
@@ -129,35 +129,35 @@ impl Managers {
         id: u32,
         open: &mut Open,
         list: &[u8],
-        devices: &mut Devices,
+        part: &mut P,
         now: Duration,
     ) -> bool {
         let other = open.secured.other;
         let unit = match &self.wanted {
             Some(wanted) => Some(wanted.unit),
-            None => devices.unit().map(|unit| unit.id),
+            None => part.seat().unit().map(|unit| unit.members.id),
         };
-        let taken = unit.map(|unit| devices.adopt(list, other, unit, now));
+        let taken = unit.map(|unit| part.adopt(list, other, unit, now));
         let Some(Ok((outputs, overruled))) = taken else {
             return false;
         };
-        self.acts.push(Act::List(outputs));
-        if let Some(Overruled(lost)) = overruled {
+        self.acts.push(Act::Changed(outputs));
+        if let Some(lost) = overruled {
             self.overruled(lost);
         }
-        let have = open.secured.write(&self.have(devices));
+        let have = open.secured.write(&self.have(part));
         self.send(id, [have]);
         if core::mem::take(&mut open.joins) {
             self.wanted = None;
-            self.connected(id, other, devices);
+            self.connected(id, other, part);
             self.joining(Joining::Joined);
         }
         true
     }
 
     /// Sends the list to those who do not have the newest one.
-    pub(super) fn share(&mut self, devices: &mut Devices) {
-        let Some((version, list)) = devices.shared() else {
+    pub(super) fn share(&mut self, part: &mut P) {
+        let Some((version, list)) = part.seat().shared() else {
             return;
         };
         let list = list.to_vec();
@@ -166,7 +166,7 @@ impl Managers {
             let State::Open(open) = &mut line.state else {
                 continue;
             };
-            let has = devices.seen(open.secured.other).has;
+            let has = part.seat_mut().seen(open.secured.other).has;
             if line.id < FIRST_ACCEPTED || open.leaving.is_some() || has == Some(version) {
                 continue;
             }
@@ -182,8 +182,8 @@ impl Managers {
     }
 
     /// The passive manager says what it has.
-    pub(super) fn pulse(&mut self, devices: &Devices, now: Duration) {
-        let have = self.have(devices);
+    pub(super) fn pulse(&mut self, part: &P, now: Duration) {
+        let have = self.have(part);
         let mut messages = Vec::new();
         for line in &mut self.lines {
             if let State::Open(open) = &mut line.state

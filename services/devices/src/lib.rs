@@ -17,7 +17,6 @@ mod devices;
 mod leading_tests;
 mod lines;
 mod list_file;
-mod managers;
 #[cfg(test)]
 mod managers_tests;
 mod pairing;
@@ -26,20 +25,23 @@ mod pairing_tests;
 mod plugged;
 mod saved;
 mod stick;
-mod talk;
+#[cfg(test)]
+mod talk {
+    pub use evolos_unit::{PART, WINDOW};
+}
 #[cfg(test)]
 mod tests;
-mod unit;
 #[cfg(test)]
 mod unit_tests;
 mod updating;
 #[cfg(test)]
 mod updating_tests;
 
+pub use evolos_unit::Unreadable;
+
 pub use center::{Center, Effect};
 pub use devices::{Devices, Input, NotAdded, Output};
 pub use list_file::{Change, ListFile};
 pub use pairing::{Paired, Pairing, Progress, Wanted};
 pub use plugged::{Ports, Told};
-pub use saved::Unreadable;
 pub use stick::OnStick;

@@ -3,7 +3,7 @@
 //! that both believe to be active find out who is right.
 
 use super::*;
-use evolos_protocol::{ChangeProblem, Changing};
+use evolos_protocol::ChangeProblem;
 
 /// Orders that are on their way to devices are finished until then.
 const FINISHING: Duration = Duration::from_secs(10);
@@ -37,10 +37,9 @@ impl Handover {
     }
 }
 
-impl Managers {
+impl<P: Part> Managers<P> {
     fn changing(&mut self, changing: Changing) {
-        let event = DevicesEvent::Changing(changing);
-        self.acts.push(Act::Chat(event));
+        self.acts.push(Act::News(News::Changing(changing)));
     }
 
     pub(super) fn not_changed(&mut self, problem: ChangeProblem) {
@@ -65,17 +64,17 @@ impl Managers {
     }
 
     /// A person wants this manager to become the active one, here or there.
-    pub(super) fn change_active(&mut self, to: PublicKey, devices: &mut Devices, now: Duration) {
-        if !devices.is_passive() {
-            match self.begin(to, devices, now) {
+    pub(super) fn change_active(&mut self, to: PublicKey, part: &mut P, now: Duration) {
+        if !part.seat().is_passive() {
+            match self.begin(to, part, now) {
                 Ok(()) => self.changing(Changing::Waiting),
                 Err(problem) => self.not_changed(problem),
             }
             return;
         }
-        let active = devices.unit().map(|unit| unit.active);
+        let active = part.seat().unit().map(|unit| unit.role.active);
         let line = active.and_then(|active| self.line_to(active, false));
-        if devices.me() != Some(to) {
+        if part.seat().me() != Some(to) {
             return;
         }
         match line {
@@ -92,21 +91,21 @@ impl Managers {
     pub(super) fn begin(
         &mut self,
         to: PublicKey,
-        devices: &mut Devices,
+        part: &mut P,
         now: Duration,
     ) -> Result<(), ChangeProblem> {
-        if devices.own_unit().is_none() || self.line_to(to, true).is_none() {
+        if part.seat_mut().own_unit().is_none() || self.line_to(to, true).is_none() {
             return Err(ChangeProblem::NotConnected);
         }
-        let newest = devices.shared().map(|(version, _)| version);
-        let seen = *devices.seen(to);
+        let newest = part.seat().shared().map(|(version, _)| version);
+        let seen = *part.seat_mut().seen(to);
         if seen.cannot_save {
             return Err(ChangeProblem::CannotSave);
         }
         if self.handover.is_some() || newest.is_none() || seen.has != newest {
             return Err(ChangeProblem::NotReady);
         }
-        devices.pause(true);
+        part.seat_mut().pause(true);
         self.handover = Some(Handover {
             to,
             until: now + FINISHING,
@@ -116,7 +115,7 @@ impl Managers {
     }
 
     /// The next step of a handover, or its end.
-    pub(super) fn hand_over(&mut self, devices: &mut Devices, now: Duration) {
+    pub(super) fn hand_over(&mut self, part: &mut P, now: Duration) {
         if self.asked.take_if(|until| now >= *until).is_some() {
             self.not_changed(ChangeProblem::NoAnswer);
         }
@@ -129,13 +128,14 @@ impl Managers {
             // The other one may have become active without being able to say so.
             // With a higher number than that, this one is right everywhere.
             if line.is_none() || is_late {
-                self.lead(devices, 2, now);
+                self.lead(part, 2, now);
                 self.not_changed(ChangeProblem::NoAnswer);
             }
             return;
         }
-        let newest = devices.shared().map(|(version, _)| version);
-        let is_ready = newest.is_some() && devices.seen(to).has == newest && !devices.has_orders();
+        let newest = part.seat().shared().map(|(version, _)| version);
+        let is_ready =
+            newest.is_some() && part.seat_mut().seen(to).has == newest && !part.has_orders();
         match (line, newest) {
             (Some(id), Some(version)) if is_ready => {
                 self.write(id, &Talk::Lead(version));
@@ -151,27 +151,27 @@ impl Managers {
                     Some(_) => ChangeProblem::NotReady,
                     None => ChangeProblem::NotConnected,
                 };
-                self.stay(problem, devices);
+                self.stay(problem, part);
             }
         }
     }
 
     /// Nothing happened, so the active manager goes on as before.
-    fn stay(&mut self, problem: ChangeProblem, devices: &mut Devices) {
+    fn stay(&mut self, problem: ChangeProblem, part: &mut P) {
         self.handover = None;
-        devices.pause(false);
+        part.seat_mut().pause(false);
         self.not_changed(problem);
     }
 
     /// This EvolOS is the active manager, with a number that is higher by `step`.
-    fn lead(&mut self, devices: &mut Devices, step: u32, now: Duration) {
-        let number = devices.unit().map(|unit| unit.version.number);
-        if let (Some(me), Some(number)) = (devices.me(), number) {
+    fn lead(&mut self, part: &mut P, step: u32, now: Duration) {
+        let number = part.seat().unit().map(|unit| unit.role.version.number);
+        if let (Some(me), Some(number)) = (part.seat().me(), number) {
             let mut stamp = [0; 4];
             // Without it, only two that take over at once matter.
             (self.random)(&mut stamp);
             let stamp = u32::from_be_bytes(stamp);
-            devices.lead(me, number.saturating_add(step), stamp);
+            part.seat_mut().lead(me, number.saturating_add(step), stamp);
         }
         self.handover = None;
         self.asked = None;
@@ -179,21 +179,21 @@ impl Managers {
         self.looks_done = 0;
         self.due = now;
         for other in self.lines.iter().filter_map(Line::other) {
-            devices.seen(other).contact = Contact::Connected;
+            part.seat_mut().seen(other).contact = Contact::Connected;
         }
     }
 
     /// A person says that the active manager is gone.
-    pub(super) fn take_over(&mut self, devices: &mut Devices, now: Duration) {
-        let active = devices.unit().map(|unit| unit.active);
-        let Some(active) = active.filter(|_| devices.is_passive()) else {
+    pub(super) fn take_over(&mut self, part: &mut P, now: Duration) {
+        let active = part.seat().unit().map(|unit| unit.role.active);
+        let Some(active) = active.filter(|_| part.seat().is_passive()) else {
             return;
         };
         if self.line_to(active, false).is_some() {
             return self.not_changed(ChangeProblem::StillThere);
         }
         self.end_calls();
-        self.lead(devices, 1, now);
+        self.lead(part, 1, now);
         self.changing(Changing::Done);
     }
 
@@ -210,18 +210,19 @@ impl Managers {
         &mut self,
         version: Version,
         from: PublicKey,
-        devices: &mut Devices,
+        part: &mut P,
         now: Duration,
     ) -> Talk {
-        let unit = devices.unit();
-        let is_right = unit.is_some_and(|unit| unit.active == from && unit.version == version);
+        let unit = part.seat().unit();
+        let is_right =
+            unit.is_some_and(|unit| unit.role.active == from && unit.role.version == version);
         if !is_right {
             return Talk::NotNow(ChangeProblem::NotReady);
         }
         if self.cannot_save {
             return Talk::NotNow(ChangeProblem::CannotSave);
         }
-        self.lead(devices, 1, now);
+        self.lead(part, 1, now);
         self.changing(Changing::Done);
         Talk::Leads(version.number.saturating_add(1))
     }
@@ -231,20 +232,21 @@ impl Managers {
         &mut self,
         from: PublicKey,
         number: u32,
-        devices: &mut Devices,
+        part: &mut P,
         now: Duration,
     ) -> bool {
         let is_right = self
             .handover
             .as_ref()
             .is_some_and(|it| it.is_sent && it.to == from)
-            && devices
+            && part
+                .seat()
                 .unit()
-                .is_some_and(|unit| unit.version.number.checked_add(1) == Some(number));
+                .is_some_and(|unit| unit.role.version.number.checked_add(1) == Some(number));
         if is_right {
             self.handover = None;
             // Not what the other one has, so that its list comes.
-            devices.lead(from, number, 0);
+            part.seat_mut().lead(from, number, 0);
             self.failures = 0;
             self.due = now + FIRST_PAUSE;
             self.changing(Changing::Done);
@@ -253,16 +255,11 @@ impl Managers {
     }
 
     /// The other side cannot do it now.
-    pub(super) fn not_now(
-        &mut self,
-        from: PublicKey,
-        problem: ChangeProblem,
-        devices: &mut Devices,
-    ) {
+    pub(super) fn not_now(&mut self, from: PublicKey, problem: ChangeProblem, part: &mut P) {
         if self.asked.take().is_some() {
             self.not_changed(problem);
         } else if self.handover.as_ref().is_some_and(|it| it.to == from) {
-            self.stay(problem, devices);
+            self.stay(problem, part);
         }
     }
 
@@ -271,27 +268,29 @@ impl Managers {
         self.handover = None;
         let more = lost.len().saturating_sub(MAX_LOST) as u16;
         lost.truncate(MAX_LOST);
-        let event = DevicesEvent::Overruled { lost, more };
-        self.acts.push(Act::Chat(event));
+        self.acts.push(Act::News(News::Overruled { lost, more }));
     }
 
     /// Whether this EvolOS has to find another manager: the active one, or one
     /// that became active without its knowledge.
-    pub(super) fn looks(&self, devices: &Devices) -> bool {
-        let has_others = devices.unit().is_some_and(|unit| unit.managers.len() > 1);
+    pub(super) fn looks(&self, part: &P) -> bool {
+        let has_others = part
+            .seat()
+            .unit()
+            .is_some_and(|unit| unit.members.all.len() > 1);
         self.has_network
-            && (devices.is_passive() || has_others)
+            && (part.seat().is_passive() || has_others)
             && !self.searching
             && !self.lines.iter().any(|line| line.id < FIRST_ACCEPTED)
     }
 
     /// Calls the manager that is right, wherever it was found.
-    pub(super) fn visit(&mut self, devices: &Devices, now: Duration) {
-        if !self.looks(devices) {
+    pub(super) fn visit(&mut self, part: &P, now: Duration) {
+        if !self.looks(part) {
             return;
         }
-        let callees = self.callees(devices);
-        if callees.is_empty() && !devices.is_passive() {
+        let callees = self.callees(part);
+        if callees.is_empty() && !part.seat().is_passive() {
             self.failures = 0;
             self.looks_done += 1;
             let pause = FIRST_PAUSE * (2 << self.looks_done.min(5));
@@ -309,18 +308,22 @@ impl Managers {
 
     /// Everybody who can be the active manager, the most likely one first. What
     /// is found proves nothing, only the key does.
-    fn callees(&self, devices: &Devices) -> Vec<(SocketAddr, Callee)> {
-        let (Some(unit), Some(me)) = (devices.unit(), devices.me()) else {
+    fn callees(&self, part: &P) -> Vec<(SocketAddr, Callee)> {
+        let (Some(unit), Some(me)) = (part.seat().unit(), part.seat().me()) else {
             return Vec::new();
         };
-        let number = unit.version.number;
+        let number = unit.role.version.number;
         let mut all = Vec::new();
-        for (found, at) in self.found.iter().filter(|(one, _)| one.id == unit.id) {
+        for (found, at) in self
+            .found
+            .iter()
+            .filter(|(one, _)| one.id == unit.members.id)
+        {
             let is_newer = found.number > number;
-            for one in unit.managers.iter().filter(|one| one.key != me) {
-                let is_active = one.key == unit.active;
-                let can_be =
-                    is_newer || found.number == number && (is_active || one.key.0 > unit.active.0);
+            for one in unit.members.all.iter().filter(|one| one.key != me) {
+                let is_active = one.key == unit.role.active;
+                let can_be = is_newer
+                    || found.number == number && (is_active || one.key.0 > unit.role.active.0);
                 if can_be {
                     let callee = Callee {
                         key: one.key,

@@ -118,7 +118,7 @@ fn a_unit_of_the_first_version_goes_on() {
     let mut later = Center::new(random);
     assert_eq!(later.loaded(&saved, true), Ok(true));
     let unit = later.devices.unit().unwrap().clone();
-    assert_eq!((&*unit.name, unit.version.number), ("Home", 5));
-    assert_eq!(Some(unit.active), center.own_key());
+    assert_eq!((&*unit.members.name, unit.role.version.number), ("Home", 5));
+    assert_eq!(Some(unit.role.active), center.own_key());
     assert_eq!(later.devices.save()[0], 3);
 }

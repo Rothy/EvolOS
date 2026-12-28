@@ -3,7 +3,6 @@
 use alloc::{vec, vec::Vec};
 use evolos_device::PublicKey;
 use evolos_protocol::{ChangeProblem, MAX_TEXT};
-use evolos_saved::DEVICES;
 use evolos_secure::{Connection, EXTRA};
 use serde::{Deserialize, Serialize};
 
@@ -145,9 +144,9 @@ pub enum Arrived {
 
 impl Arriving {
     /// `None` if a list cannot be that long.
-    pub fn new(size: u32) -> Option<Arriving> {
+    pub fn new(size: u32, most: usize) -> Option<Arriving> {
         let size = usize::try_from(size).ok()?;
-        (1..=DEVICES.most).contains(&size).then_some(Arriving {
+        (1..=most).contains(&size).then_some(Arriving {
             list: Vec::new(),
             size,
             parts: 0,

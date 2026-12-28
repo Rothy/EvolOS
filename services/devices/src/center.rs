@@ -9,13 +9,12 @@ use evolos_protocol::{
     PairingProblem, Saving, UnitConnectionEvent, UnitConnectionRequest,
 };
 use evolos_secure::{Identity, Random};
+use evolos_unit::{Act, Managers, News, Order, Unreadable};
 
 use crate::{
     devices::{Devices, Input, NotAdded, Output},
     lines::{Lines, Step},
-    managers::{Act, Managers},
     pairing::Paired,
-    saved::Unreadable,
     stick::OnStick,
 };
 
@@ -30,7 +29,7 @@ pub struct Center {
     pub devices: Devices,
     pub on_stick: OnStick,
     lines: Lines,
-    managers: Managers,
+    managers: Managers<Devices>,
     /// Other managers may need a newer list.
     may_share: bool,
     random: Random,
@@ -167,13 +166,13 @@ impl Center {
         self.act(acts)
     }
 
-    fn act(&mut self, acts: Vec<Act>) -> Vec<Effect> {
+    fn act(&mut self, acts: Vec<Act<Vec<Output>>>) -> Vec<Effect> {
         let mut effects = Vec::new();
         for act in acts {
             match act {
                 Act::Network(request) => effects.push(Effect::Units(request)),
-                Act::Chat(event) => effects.push(Effect::Chat(event)),
-                Act::List(outputs) => effects.extend(Self::chat_only(outputs)),
+                Act::News(news) => effects.push(Effect::Chat(event(news))),
+                Act::Changed(outputs) => effects.extend(Self::chat_only(outputs)),
             }
         }
         effects
@@ -181,24 +180,16 @@ impl Center {
 
     pub fn chat(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
         self.changed();
+        if let Some(order) = order(&request) {
+            let me = self.me.as_ref();
+            let acts = self.managers.order(order, &mut self.devices, me, now);
+            return self.act(acts);
+        }
         match request {
             DevicesRequest::StartUnit(name) => {
                 let mut id = [0; 16];
                 let id = (self.random)(&mut id).then_some(id);
                 Vec::from([Effect::Chat(self.devices.start_unit(&name, id))])
-            }
-            DevicesRequest::FindUnits
-            | DevicesRequest::JoinUnit(_)
-            | DevicesRequest::AllowJoin(_)
-            | DevicesRequest::SameDigits
-            | DevicesRequest::StopJoining
-            | DevicesRequest::RemoveManager(_)
-            | DevicesRequest::LeaveUnit
-            | DevicesRequest::ChangeActive(_)
-            | DevicesRequest::TakeOver => {
-                let me = self.me.as_ref();
-                let acts = self.managers.request(request, &mut self.devices, me, now);
-                self.act(acts)
             }
             request => self.follow(Vec::from([Step::Device(Input::Chat(request))]), now),
         }
@@ -307,5 +298,32 @@ impl Center {
             } => self.lines.send(device, number, &request, now),
             Output::Disconnect(device) => self.lines.forget(device),
         }
+    }
+}
+
+/// What a person asked for, if it is about the unit.
+fn order(request: &DevicesRequest) -> Option<Order> {
+    Some(match request {
+        DevicesRequest::FindUnits => Order::Find,
+        DevicesRequest::JoinUnit(unit) => Order::Join(*unit),
+        DevicesRequest::AllowJoin(name) => Order::Allow(name.clone()),
+        DevicesRequest::SameDigits => Order::SameDigits,
+        DevicesRequest::StopJoining => Order::StopJoining,
+        DevicesRequest::RemoveManager(key) => Order::Remove(*key),
+        DevicesRequest::LeaveUnit => Order::Leave,
+        DevicesRequest::ChangeActive(key) => Order::ChangeActive(*key),
+        DevicesRequest::TakeOver => Order::TakeOver,
+        _ => return None,
+    })
+}
+
+fn event(news: News) -> DevicesEvent {
+    match news {
+        News::Unit(unit) => DevicesEvent::Unit(unit),
+        News::Found { id, name } => DevicesEvent::UnitFound { id, name },
+        News::Searched => DevicesEvent::UnitsSearched,
+        News::Joining(joining) => DevicesEvent::Joining(joining),
+        News::Changing(changing) => DevicesEvent::Changing(changing),
+        News::Overruled { lost, more } => DevicesEvent::Overruled { lost, more },
     }
 }

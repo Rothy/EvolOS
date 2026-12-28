@@ -67,6 +67,8 @@ An attempt to reach other memory goes to the log, with the device and the addres
 - Creating and giving back such memory takes a little longer, as the unit has to confirm it.
 - Whoever is told that the limit is missing can often switch VT-d on in the firmware. The other way round, switching it off there is the way out if a PC has trouble with it.
 - **It stays a limit for devices, not for everything around them:**
+  - Until EvolOS switches VT-d on during the start, devices reach all memory, unless the firmware prevents it.
+  - In a virtual machine, a virtual device obeys the limit only if the host makes it do so.
   - A device that gives itself out as another one gets the memory of that one. Preventing this needs the settings of the bridges between them.
   - Devices behind one bridge could talk to each other without passing the unit.
   - Devices behind an old bridge for PCI share one name. EvolOS gives them nothing, so they do not work.
@@ -75,5 +77,6 @@ An attempt to reach other memory goes to the log, with the device and the addres
 ## Open
 
 - Tried only in QEMU. The first start on a real PC has to show whether the screen, USB, disk and network go on.
+- QEMU lets interrupts of the old kind pass, although the specification says that they are blocked. So only the new kind is tested.
 - AMD-Vi.
 - Drivers from the shared list for devices on PCI. The build goes on refusing them. With this limit it can be the next step, but not on PCs without it.

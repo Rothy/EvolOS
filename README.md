@@ -87,7 +87,7 @@ The real PCs are an HP and a Lenovo ThinkCentre M710q, both with an Intel Core i
 
 **Built with AI, and open about it.** AI coding agents write most of the code. A person directs them, decides and answers for the result. The language model runs on an engine that started as [NightRun](vendor/nightrun/README.md).
 
-**Not proven yet.** Nobody has audited the kernel independently, and a driver that was taken over could still [reach all memory](docs/architecture.md#known-limits). Please do not protect real data with EvolOS. If you know kernels, [your review](https://github.com/Rothy/EvolOS/issues/3) helps most.
+**Not proven yet.** Nobody has audited the kernel independently, and on many PCs, a driver that was taken over could still [reach all memory](docs/architecture.md#known-limits). Please do not protect real data with EvolOS. If you know kernels, [your review](https://github.com/Rothy/EvolOS/issues/3) helps most.
 
 ## Try it
 

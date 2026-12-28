@@ -164,7 +164,7 @@ fn write_driver(code: &mut String, driver: &Driver) {
         .map(|it| format!("Service::{it:?}, "));
     let services: String = services.collect();
     let is_fixed = |entry: &Match| matches!(entry.device, Device::Platform { .. });
-    // Until the IOMMU works, a device on PCI could be told to change any memory.
+    // Where VT-d is missing, a device on PCI could be told to change any memory.
     assert!(
         driver.program.is_none() || driver.r#match.iter().all(is_fixed),
         "{name} cannot be a program yet"

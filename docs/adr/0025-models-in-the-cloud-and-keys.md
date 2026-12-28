@@ -40,7 +40,7 @@ Such a model needs a key that costs money when somebody steals it. [ADR 0015](00
 ## Consequences
 
 - What the user writes can leave the home. The [handbook](../../sdk/handbook/topics/privacy.md) says when.
-- Whoever takes over the driver of a device can still reach all memory, also an open key, until EvolOS uses an [IOMMU](../architecture.md#known-limits). A key with a spending limit at the provider keeps the damage small.
+- Whoever takes over the driver of a device can still reach all memory, also an open key, on a PC without an [IOMMU that EvolOS uses](../architecture.md#known-limits). A key with a spending limit at the provider keeps the damage small.
 - The strength of the file is the strength of its passphrase. Somebody with the stick can try passphrases on another computer as long as they like.
 - Files from KeePassXC with a key file or a YubiKey cannot be opened, nor the older format KDBX 3.
 - Microsoft documents the list of deployments only for signing in with Entra ID. A real project also answers to its key, tried in QEMU with the real service on 2026-12-28. If a project refuses, the address of the resource with the names of the deployments in the user name still works.

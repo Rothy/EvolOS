@@ -470,7 +470,8 @@ mod tests {
 
     #[test]
     fn flows_are_found_in_all_settings() {
-        let list = |data: &[u8]| -> Vec<(u8, u8, u8, bool, u16, u8, u8, u32)> {
+        type Line = (u8, u8, u8, bool, u16, u8, u8, u32);
+        let list = |data: &[u8]| -> Vec<Line> {
             let all = Configuration::read(data).unwrap().flows;
             let line = |it: &Flow| {
                 let Endpoint {

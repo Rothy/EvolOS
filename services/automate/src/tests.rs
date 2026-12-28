@@ -718,6 +718,45 @@ fn texts_and_things_have_a_limit() {
 }
 
 #[test]
+fn the_log_says_how_many_things_there_are_once_it_is_quiet() {
+    let mut home = Home::with(&["light"]);
+    let note = |home: &mut Home, millis: u64| {
+        let now = home.time + Duration::from_millis(millis);
+        home.automation.count(now)
+    };
+    let ready = |count| Some(Note::Devices(DevicesState::Active, count));
+    assert_eq!(home.automation.deadline(), None);
+    home.measure("light", ON);
+    assert_eq!(home.automation.deadline(), None, "it is as many as before");
+
+    // A person accepts the functions of a new device.
+    for name in ["fan", "pump", "window"] {
+        home.measure(name, OFF);
+        assert_eq!(note(&mut home, 999), None);
+    }
+    let end = home.time + Duration::from_secs(1);
+    assert_eq!(home.automation.deadline(), Some(end));
+    assert_eq!(note(&mut home, 1000), ready(4));
+    assert_eq!(note(&mut home, 5000), None, "once");
+    assert_eq!(home.automation.deadline(), None);
+
+    // One goes and another one comes.
+    home.tell(ControlEvent::Gone(id("fan")));
+    home.measure("door", OFF);
+    assert_eq!(note(&mut home, 1000), None);
+    home.tell(ControlEvent::Gone(id("door")));
+    assert_eq!(note(&mut home, 1000), ready(3));
+
+    // After a new start, the line comes when it knows all of them.
+    home.automation.devices_connected(home.time);
+    home.tell(ControlEvent::Active(true));
+    home.measure("new", OFF);
+    assert_eq!(note(&mut home, 5000), None);
+    assert_eq!(home.tell(ControlEvent::Complete), ready(1));
+    assert_eq!(note(&mut home, 5000), None);
+}
+
+#[test]
 fn the_log_says_what_happens_and_no_names() {
     let mut home = Home::empty();
     home.automation.devices_connected(home.time);
@@ -743,7 +782,7 @@ fn the_log_says_what_happens_and_no_names() {
         lines,
         [
             "things: 1, ready",
-            "a person is asked",
+            "a person has to agree first",
             "measured on",
             "something was changed elsewhere",
             "not switched: Declined",

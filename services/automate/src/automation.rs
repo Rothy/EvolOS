@@ -18,6 +18,9 @@ use crate::{
     wishes::{Wish, Wishes},
 };
 
+/// Things that come together are one line in the log.
+const QUIET: Duration = Duration::from_secs(1);
+
 #[derive(Default)]
 pub struct Automation {
     things: BTreeMap<ThingId, Kept>,
@@ -27,6 +30,10 @@ pub struct Automation {
     is_complete: bool,
     /// One line in the log is enough.
     has_ignored: bool,
+    /// How many things there were in the last line about it.
+    counted: usize,
+    /// When to count again, if there are others since then.
+    count_at: Option<Duration>,
     /// The last state that the chat heard.
     told: Option<DevicesState>,
     /// On the list, and changed since the chat heard of them.
@@ -64,6 +71,33 @@ impl Automation {
     }
 
     pub fn devices(&mut self, event: ControlEvent, now: Duration) -> Option<Note> {
+        let before = self.things.len();
+        let note = self.hear(event, now);
+        if let Some(Note::Devices(_, count)) = note {
+            (self.counted, self.count_at) = (count, None);
+        } else if self.things.len() != before {
+            self.count_at = Some(now + QUIET);
+        }
+        note
+    }
+
+    /// How many things there are, once their number has changed and it is quiet.
+    pub fn count(&mut self, now: Duration) -> Option<Note> {
+        self.count_at.take_if(|at| now >= *at)?;
+        let (state, count) = (self.state(), self.things.len());
+        let is_new = state != DevicesState::Missing && count != self.counted;
+        is_new.then(|| {
+            self.counted = count;
+            Note::Devices(state, count)
+        })
+    }
+
+    /// When [`Automation::count`] has something to do.
+    pub fn deadline(&self) -> Option<Duration> {
+        self.count_at
+    }
+
+    fn hear(&mut self, event: ControlEvent, now: Duration) -> Option<Note> {
         match event {
             ControlEvent::Active(is_active) => {
                 let before = self.state();

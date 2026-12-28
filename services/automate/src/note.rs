@@ -7,7 +7,7 @@ use evolos_protocol::{ControlProblem, DevicesState};
 pub enum Note {
     /// Whether the things can be used, and how many there are.
     Devices(DevicesState, usize),
-    /// A person is asked first.
+    /// A person has to agree first. Whether they see the question is up to the chat.
     Waiting,
     /// Measured after a wish.
     Measured(bool),
@@ -29,7 +29,7 @@ impl fmt::Display for Note {
                 write!(f, "things: {count}, used by another EvolOS")
             }
             Note::Devices(DevicesState::Active, count) => write!(f, "things: {count}, ready"),
-            Note::Waiting => f.write_str("a person is asked"),
+            Note::Waiting => f.write_str("a person has to agree first"),
             Note::Measured(true) => f.write_str("measured on"),
             Note::Measured(false) => f.write_str("measured off"),
             Note::NotAsWanted => f.write_str("measured something else than wanted"),

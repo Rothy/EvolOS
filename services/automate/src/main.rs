@@ -44,6 +44,7 @@ fn main() {
         cell.serve_chat();
         cell.ask_devices();
         cell.tell_chat();
+        write(cell.automation.count(now()));
         cell.sleep();
     }
 }
@@ -156,6 +157,9 @@ impl Cell {
             let is_slow = now().saturating_sub(since) >= PATIENCE;
             if is_slow { LATER } else { RETRY }
         });
+        let count = self.automation.deadline();
+        let count = count.map(|at| at.saturating_sub(now()));
+        let limit = limit.into_iter().chain(count).min();
         let mut handles = Vec::from([self.manager.handle()]);
         handles.extend(self.devices.as_ref().map(Link::handle));
         handles.extend(self.chat.as_ref().filter(|_| !is_telling).map(Link::handle));

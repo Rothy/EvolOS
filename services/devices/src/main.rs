@@ -591,8 +591,9 @@ fn note(event: &DevicesEvent) {
         DevicesEvent::Introduced(info) => log!("introduction: {:?}", info.state),
         DevicesEvent::IntroductionEnded(_) => log!("an introduction ended"),
         DevicesEvent::NotIntroduced { problem, .. } => log!("not introduced: {problem:?}"),
-        DevicesEvent::Question(Some(_)) => log!("automation: a person is asked"),
-        DevicesEvent::Question(None) => log!("automation: nobody is asked any more"),
+        // The chat can say no by itself, without showing it to anybody.
+        DevicesEvent::Question(Some(_)) => log!("automation: the chat gets a question"),
+        DevicesEvent::Question(None) => log!("automation: the question is over"),
         _ => {}
     }
 }
@@ -602,7 +603,7 @@ fn note_control(event: &ControlEvent) {
         ControlEvent::Active(true) => log!("automation: the devices are here"),
         ControlEvent::Active(false) => log!("automation: another manager has the devices"),
         ControlEvent::Complete => log!("automation: knows all things"),
-        ControlEvent::Waiting { .. } => log!("automation: waits for a person"),
+        ControlEvent::Waiting { .. } => log!("automation: waits for an answer"),
         ControlEvent::Switched { on, .. } => {
             log!("automation: measured {}", if *on { "on" } else { "off" });
         }

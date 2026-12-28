@@ -914,3 +914,110 @@ fn a_search_without_a_field_hides_nothing() {
     let has_field = actions(&mut view, SIZE).contains(&Action::Write(Field::Find));
     assert!(has_field || !shown.contains("Change the search"), "{shown}");
 }
+
+/// `can_introduce` in services/devices takes no second one for the same output,
+/// unless the first one ends.
+#[test]
+fn an_output_can_be_chosen_again_only_while_the_last_one_ends() {
+    let ending = |asks, acts| IntroductionState::Ending { asks, acts };
+    let told_now = "Both devices are being told of this now";
+    let ends = "This is ending. You can allow it again";
+    for (state, short, problem) in [
+        (IntroductionState::Beginning, told_now, told_now),
+        (
+            IntroductionState::Known,
+            "Hall can use this already",
+            "Hall can use this output already.",
+        ),
+        (
+            IntroductionState::Lost,
+            "Set this up again on the page of Hall",
+            "Select \"Set up again\" on its page.",
+        ),
+        (ending(true, true), ends, ""),
+        (ending(true, false), ends, ""),
+        (ending(false, true), ends, ""),
+    ] {
+        let is_possible = problem.is_empty();
+        let mut view = two();
+        told(&mut view, &introduction("light", "light"), state);
+        view.act(Action::AskUse);
+        view.act(Action::UseDevice(LAMP));
+        assert!(text(&mut view, SIZE).contains(short), "{state:?}");
+        let can = actions(&mut view, SIZE).contains(&Action::UseOutput(1));
+        assert_eq!(can, is_possible, "{state:?}");
+        view.act(Action::UseOutput(1));
+        let can = actions(&mut view, SIZE).contains(&Action::Agree);
+        assert_eq!(can, is_possible, "{state:?}");
+
+        // It gets this state while the question is open.
+        let mut view = two();
+        choose(&mut view, 1);
+        told(&mut view, &introduction("light", "light"), state);
+        view.act(Action::Agree);
+        assert_eq!(view.take_effects().len(), usize::from(is_possible));
+        assert!(view.draft.problem.contains(problem), "{state:?}");
+        assert_eq!(view.draft.problem.is_empty(), is_possible, "{state:?}");
+    }
+    // The old one ends while the new one is there.
+    let mut view = two();
+    told(
+        &mut view,
+        &introduction("light", "new"),
+        IntroductionState::Known,
+    );
+    told(&mut view, &introduction("light", "old"), ending(true, true));
+    view.act(Action::AskUse);
+    view.act(Action::UseDevice(LAMP));
+    assert!(!actions(&mut view, SIZE).contains(&Action::UseOutput(1)));
+}
+
+/// What could not be finished is taken back. That may not stand in the way of the
+/// second try, also if the device had room for only this one.
+#[test]
+fn what_did_not_work_can_be_tried_again_at_once() {
+    let mut view = two();
+    for name in ["heater", "new"] {
+        told(
+            &mut view,
+            &introduction(name, name),
+            IntroductionState::Known,
+        );
+    }
+    choose(&mut view, 1);
+    let (id, wanted) = introduce(&mut view);
+    let (asks, acts) = (true, true);
+    told(&mut view, &wanted, IntroductionState::Beginning);
+    told(&mut view, &wanted, IntroductionState::Ending { asks, acts });
+    view.event(DevicesEvent::NotIntroduced {
+        id,
+        device: Some(LAMP),
+        problem: DeviceProblem::Unconfirmed,
+    });
+    assert_eq!(introduce(&mut view).1, wanted);
+}
+
+#[test]
+fn no_number_of_an_introduction_comes_twice() {
+    let mut view = two();
+    let [one, two] = ["light", "heater"].map(|name| introduction(name, name));
+    let lost = IntroductionState::Lost;
+    told(&mut view, &one, lost);
+    view.event(DevicesEvent::IntroductionEnded(one.clone()));
+    told(&mut view, &two, lost);
+    for old in [Action::EndUse(0), Action::RepairUse(0)] {
+        view.act(old);
+        assert_eq!(view.question, None, "{old:?}");
+    }
+    let shown = actions(&mut view, PAGE);
+    assert!(shown.contains(&Action::EndUse(1)) && shown.contains(&Action::RepairUse(1)));
+    // A new service sends its list again.
+    view.lost();
+    add(&mut view, info(BUTTON, "Hall"), &[]);
+    add(&mut view, info(LAMP, "Kitchen"), &OUTPUTS);
+    told(&mut view, &two, lost);
+    view.act(Action::RepairUse(1));
+    assert_eq!(view.question, None);
+    view.act(Action::RepairUse(2));
+    assert_eq!(view.question, Some(Question::Use));
+}

@@ -1,6 +1,6 @@
 //! What the view knows and what a person does in it, without drawing it.
 
-use alloc::{boxed::Box, format, string::String, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_actions::{Layout, is_written_in};
 use evolos_device::{Function, Kind, PublicKey, Right};
@@ -63,7 +63,8 @@ pub enum Show {
     NotReached,
 }
 
-/// A function is named by its place in the list of its device.
+/// A function is named by its place in the list of its device, and an introduction
+/// by the number that it has in this view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Close,
@@ -105,9 +106,9 @@ pub enum Action {
     /// To the choice before.
     StepBack,
     /// Asks whether to set up again what a device lost.
-    RepairUse(usize),
+    RepairUse(u32),
     /// Asks whether a device should no longer use an output.
-    EndUse(usize),
+    EndUse(u32),
     /// Opens the unit, or the dialog that starts one.
     AskUnit,
     EndUnit,
@@ -175,7 +176,7 @@ impl Action {
             Action::LookForDriver(index) => Action::LoadDriver(index),
             Action::Choose(Choose::Safe(on)) => Action::Choose(Choose::Safe(!on)),
             // Its buttons go, and these are next to them.
-            Action::RepairUse(place) => Action::EndUse(place),
+            Action::RepairUse(number) => Action::EndUse(number),
             Action::EndUse(_) => Action::AskUse,
             // The field for the tags is closed.
             Action::Write(Field::Tags) | Action::SaveTags | Action::Cancel => Action::EditTags,
@@ -251,8 +252,9 @@ pub struct Known<'a> {
 
 pub struct Devices {
     pub(crate) all: Vec<Device>,
-    /// Which device can use an output of which other one.
-    pub(crate) introductions: Vec<IntroductionInfo>,
+    /// Which device can use an output of which other one. No number comes twice.
+    pub(crate) introductions: BTreeMap<u32, IntroductionInfo>,
+    pub(crate) next_introduction: u32,
     pub(crate) unit: Option<UnitInfo>,
     /// Units in the network, with their numbers.
     pub(crate) units: Vec<([u8; 16], String)>,
@@ -323,7 +325,8 @@ impl Default for Devices {
     fn default() -> Self {
         Devices {
             all: Vec::new(),
-            introductions: Vec::new(),
+            introductions: BTreeMap::new(),
+            next_introduction: 0,
             unit: None,
             units: Vec::new(),
             finds_units: false,
@@ -821,8 +824,8 @@ impl Devices {
             Action::UseDevice(key) => return self.use_device(key),
             Action::UseOutput(place) => return self.use_output(place),
             Action::StepBack => return self.step_back(),
-            Action::RepairUse(place) => return self.ask_repair(place),
-            Action::EndUse(place) => return self.ask_end_use(place),
+            Action::RepairUse(number) => return self.ask_repair(number),
+            Action::EndUse(number) => return self.ask_end_use(number),
             Action::Agree if self.question == Some(Question::Use) => return self.introduce(),
             Action::Agree if self.question == Some(Question::EndUse) => return self.end_use(),
             Action::Choose(choice) => return self.draft.choose(choice),

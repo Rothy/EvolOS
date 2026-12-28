@@ -14,7 +14,7 @@ use evolos_elements::{
 };
 use evolos_protocol::{Harm, Introduction, IntroductionInfo, IntroductionState};
 
-use super::{Choice, Side, can_end};
+use super::{Choice, Side, can_end, chosen_before};
 use crate::{
     Action, Devices, Field,
     setup::{Draft, field},
@@ -36,7 +36,7 @@ impl Devices {
         let key = device.info.key;
         let is_passive = self.is_passive();
         let of_page = |side| {
-            let all = self.introductions.iter().enumerate();
+            let all = self.introductions.iter();
             all.filter(move |(_, one)| match side {
                 Side::Asks => one.introduction.asks == key,
                 Side::Acts => one.introduction.acts == key,
@@ -56,8 +56,8 @@ impl Devices {
         if !is_passive {
             flow.near(|at| scene.note(at, &text));
         }
-        for (place, info) in all {
-            flow.add(|at| self.draw_use(scene, at, place, info));
+        for (&number, info) in all {
+            flow.add(|at| self.draw_use(scene, at, number, info));
         }
         if is_passive {
             return flow.height();
@@ -73,14 +73,14 @@ impl Devices {
         flow.height()
     }
 
-    fn draw_use(&self, scene: &mut Scene, at: At, place: usize, info: &IntroductionInfo) -> i32 {
+    fn draw_use(&self, scene: &mut Scene, at: At, number: u32, info: &IntroductionInfo) -> i32 {
         let mut buttons = Vec::new();
         if !self.is_passive() && can_end(info.state) {
             if info.state == IntroductionState::Lost {
-                let again = Some(Action::RepairUse(place));
+                let again = Some(Action::RepairUse(number));
                 buttons.push(Button::new(again, "Set up again", Look::Outlined));
             }
-            let end = Some(Action::EndUse(place));
+            let end = Some(Action::EndUse(number));
             buttons.push(Button::new(end, "End", Look::Outlined));
         }
         let widths = buttons.iter().map(|one| scene.width_of(one) + BESIDE);
@@ -278,20 +278,25 @@ impl Devices {
         acts: &Device,
         asks: Option<PublicKey>,
     ) -> i32 {
-        let used = format!("{name} can use this already");
         let functions = acts.functions.iter().enumerate();
-        let entries: Vec<Entry<Action>> = functions
-            .filter(|(_, one)| is_output(&one.function))
+        let outputs = functions.filter(|(_, one)| is_output(&one.function));
+        let outputs: Vec<_> = outputs
             .map(|(place, one)| {
-                let title = one.function.name.as_str();
-                let key = acts.info.key;
-                let is_used = asks.is_some_and(|asks| self.uses_already(asks, key, title));
+                let function = one.function.name.as_str();
+                let state = asks.and_then(|asks| self.state_of_use(asks, acts.info.key, function));
+                (place, one, state.map(|state| chosen_before(name, state)))
+            })
+            .collect();
+        let entries: Vec<Entry<Action>> = outputs
+            .iter()
+            .map(|(place, one, before)| {
+                let is_free = before.as_ref().is_none_or(|(_, problem)| problem.is_none());
                 Entry {
-                    title,
-                    detail: if is_used { &used } else { &one.said.about },
+                    title: one.function.name.as_str(),
+                    detail: before.as_ref().map_or(&one.said.about, |(short, _)| short),
                     badge: (one.said.harm == Harm::Possible)
                         .then_some((Tone::Warning, "Can do harm")),
-                    action: (!is_used).then_some(Action::UseOutput(place)),
+                    action: is_free.then_some(Action::UseOutput(*place)),
                     ..Entry::default()
                 }
             })
@@ -329,7 +334,7 @@ impl Devices {
     /// The question before a device is removed.
     pub(crate) fn remove_text(&self, device: &Device) -> String {
         let key = device.info.key;
-        let mut all = self.introductions.iter().map(|one| &one.introduction);
+        let mut all = self.introductions.values().map(|one| &one.introduction);
         if all.any(|one| one.asks == key || one.acts == key) {
             "EvolOS forgets this device and cannot use it any more. What it can use of other \
              devices ends, and what they can use of it. The others hear of it as soon as EvolOS \

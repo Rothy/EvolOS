@@ -127,12 +127,25 @@ fn is_new_enough(firmware: &str) -> bool {
     firmware.is_empty() || version >= FIRMWARE
 }
 
-/// Whether the device still has it, as far as EvolOS knows.
-const fn is_kept(state: IntroductionState, side: Side) -> bool {
-    match (state, side) {
-        (IntroductionState::Ending { asks, .. }, Side::Asks) => asks,
-        (IntroductionState::Ending { acts, .. }, Side::Acts) => acts,
-        _ => true,
+/// How an output stands that was chosen before: in a row of the list, and as the
+/// reason why it cannot be chosen once more. What ends can be allowed again.
+fn chosen_before(name: &str, state: IntroductionState) -> (String, Option<String>) {
+    match state {
+        IntroductionState::Beginning => (
+            "Both devices are being told of this now".into(),
+            Some("Both devices are being told of this now. Wait a moment.".into()),
+        ),
+        IntroductionState::Known => (
+            format!("{name} can use this already"),
+            Some(why_not(Some(name), &DeviceProblem::AlreadyIntroduced)),
+        ),
+        IntroductionState::Lost => (
+            format!("Set this up again on the page of {name}"),
+            Some(format!(
+                "{name} cannot use this output now. Select \"Set up again\" on its page."
+            )),
+        ),
+        IntroductionState::Ending { .. } => ("This is ending. You can allow it again".into(), None),
     }
 }
 
@@ -187,15 +200,18 @@ fn why_not(name: Option<&str>, problem: &DeviceProblem) -> String {
 /// What the service says.
 impl Devices {
     pub(crate) fn show_introduction(&mut self, info: IntroductionInfo) {
-        let mut all = self.introductions.iter_mut();
-        match all.find(|one| one.introduction == info.introduction) {
-            Some(old) => old.state = info.state,
-            None => self.introductions.push(info),
+        let mut all = self.introductions.values_mut();
+        if let Some(old) = all.find(|one| one.introduction == info.introduction) {
+            old.state = info.state;
+            return;
         }
+        self.introductions.insert(self.next_introduction, info);
+        self.next_introduction = self.next_introduction.wrapping_add(1);
     }
 
     pub(crate) fn introduction_ended(&mut self, ended: &Introduction) {
-        self.introductions.retain(|one| one.introduction != *ended);
+        self.introductions
+            .retain(|_, one| one.introduction != *ended);
         let Choice { repairs, ends, .. } = &self.draft.uses;
         let is_open = [repairs, ends]
             .iter()
@@ -223,7 +239,7 @@ impl Devices {
     /// it, but nothing shows it once both are gone.
     pub(crate) fn introductions_without(&mut self, key: PublicKey, name: Option<String>) {
         let mut all = take(&mut self.introductions);
-        all.retain(|one| {
+        all.retain(|_, one| {
             let Introduction { asks, acts, .. } = one.introduction;
             self.device(asks).is_some() || self.device(acts).is_some()
         });
@@ -259,14 +275,14 @@ impl Devices {
         self.device(key).map(|device| device.info.name.as_str())
     }
 
-    /// Those that the device has itself, except one that is set up again.
+    /// Those that take a place on the device. What ends makes room for a new one.
     fn kept(&self, key: PublicKey, side: Side) -> impl Iterator<Item = &Introduction> {
-        let all = self.introductions.iter().filter(move |one| {
+        let all = self.introductions.values().filter(move |one| {
             let owner = match side {
                 Side::Asks => one.introduction.asks,
                 Side::Acts => one.introduction.acts,
             };
-            owner == key && is_kept(one.state, side)
+            owner == key && can_end(one.state)
         });
         all.map(|one| &one.introduction)
     }
@@ -323,7 +339,8 @@ impl Devices {
     }
 
     fn is_searched(&self, uses: &Choice) -> bool {
-        self.others(uses.asks).count() > FEW
+        // What is written there still filters.
+        self.others(uses.asks).count() > FEW || !uses.search.text().is_empty()
     }
 
     /// What Enter in the search opens.
@@ -333,12 +350,20 @@ impl Devices {
         Some(Action::UseDevice(device.info.key))
     }
 
-    fn uses_already(&self, asks: PublicKey, acts: PublicKey, function: &str) -> bool {
-        self.introductions.iter().any(|one| {
+    /// How it stands if the output was chosen before. One that ends can be there
+    /// beside its successor.
+    fn state_of_use(
+        &self,
+        asks: PublicKey,
+        acts: PublicKey,
+        function: &str,
+    ) -> Option<IntroductionState> {
+        let all = self.introductions.values().filter(|one| {
             let one = &one.introduction;
             let is_pair = one.asks == asks && one.acts == acts;
             is_pair && one.function.eq_ignore_ascii_case(function)
-        })
+        });
+        all.map(|one| one.state).max_by_key(|&state| can_end(state))
     }
 
     fn is_free(&self, asks: &Device, name: &str) -> bool {
@@ -411,7 +436,8 @@ impl Devices {
             return;
         };
         let function = function.name.as_str();
-        if self.uses_already(asks.info.key, acts.info.key, function) {
+        let state = self.state_of_use(asks.info.key, acts.info.key, function);
+        if state.is_some_and(can_end) {
             return;
         }
         let (name, function) = (self.suggested(asks, acts, function), function.into());
@@ -441,8 +467,8 @@ impl Devices {
     }
 
     /// Asks once more, because a device lost it.
-    pub(crate) fn ask_repair(&mut self, place: usize) {
-        let Some(info) = self.introductions.get(place) else {
+    pub(crate) fn ask_repair(&mut self, number: u32) {
+        let Some(info) = self.introductions.get(&number) else {
             return;
         };
         if info.state != IntroductionState::Lost || self.is_passive() {
@@ -505,16 +531,17 @@ impl Devices {
         if let Some(introduction) = repairs {
             return Ok(introduction.clone());
         }
-        let asks_name = Some(asks.info.name.as_str());
-        if self.uses_already(asks.info.key, acts.info.key, &function) {
-            return Err(why_not(asks_name, &DeviceProblem::AlreadyIntroduced));
+        let asks_name = asks.info.name.as_str();
+        let state = self.state_of_use(asks.info.key, acts.info.key, &function);
+        if let Some(problem) = state.and_then(|state| chosen_before(asks_name, state).1) {
+            return Err(problem);
         }
         let name = String::from(self.draft.name.text().trim());
         if !is_name(&name) {
             return Err(NAME_RULE.into());
         }
         if !self.is_free(asks, &name) {
-            return Err(why_not(asks_name, &DeviceProblem::NameTaken));
+            return Err(why_not(Some(asks_name), &DeviceProblem::NameTaken));
         }
         Ok(Introduction {
             asks: asks.info.key,
@@ -524,8 +551,8 @@ impl Devices {
         })
     }
 
-    pub(crate) fn ask_end_use(&mut self, place: usize) {
-        let info = self.introductions.get(place);
+    pub(crate) fn ask_end_use(&mut self, number: u32) {
+        let info = self.introductions.get(&number);
         let info = info.filter(|one| can_end(one.state) && !self.is_passive());
         if let Some(introduction) = info.map(|one| one.introduction.clone()) {
             self.draft = Draft::default();
@@ -565,6 +592,7 @@ impl Device {
     }
 }
 
+/// Also whether the service takes no other one for the same output.
 const fn can_end(state: IntroductionState) -> bool {
     !matches!(state, IntroductionState::Ending { .. })
 }

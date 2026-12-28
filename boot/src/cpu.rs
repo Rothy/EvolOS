@@ -4,7 +4,7 @@
 use core::{
     arch::{asm, global_asm, x86_64::__cpuid_count},
     mem::{offset_of, size_of},
-    sync::atomic::{AtomicU32, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
 };
 use evolos_api::{PAGE, SYSCALL_VECTOR};
 use evolos_kernel::paging::PAGE_ATTRIBUTES;
@@ -451,28 +451,31 @@ impl ExtendedState {
     }
 }
 
-/// Lets processors into the kernel one at a time, in the order they arrive.
-pub struct Lock {
-    next: AtomicU32,
-    serving: AtomicU32,
-}
+/// Lets processors into the kernel one at a time, whoever comes first.
+///
+/// They do not queue. In a virtual machine, the host can stop the one whose turn
+/// it is, and then all others would wait for it although the lock is free. With
+/// more virtual processors than real ones, EvolOS stood still for a minute.
+///
+/// Nothing guarantees a turn. But each holder leaves soon and does something
+/// else before it comes back, so there is a chance for the others every time.
+pub struct Lock(AtomicBool);
 
 impl Lock {
     pub const fn new() -> Self {
-        Lock {
-            next: AtomicU32::new(0),
-            serving: AtomicU32::new(0),
-        }
+        Lock(AtomicBool::new(false))
     }
 
     pub fn acquire(&self) {
-        let ticket = self.next.fetch_add(1, Ordering::Relaxed);
-        while self.serving.load(Ordering::Acquire) != ticket {
-            core::hint::spin_loop();
+        while self.0.swap(true, Ordering::Acquire) {
+            // Only reading leaves the bus to the one that holds the lock.
+            while self.0.load(Ordering::Relaxed) {
+                core::hint::spin_loop();
+            }
         }
     }
 
     pub fn release(&self) {
-        self.serving.fetch_add(1, Ordering::Release);
+        self.0.store(false, Ordering::Release);
     }
 }

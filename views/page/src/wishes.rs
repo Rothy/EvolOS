@@ -2,6 +2,7 @@
 //! here reaches the network. The program with the window decides on everything.
 
 use std::{
+    borrow::Cow,
     mem,
     sync::{
         Mutex, MutexGuard,
@@ -33,6 +34,8 @@ pub struct Wishes {
     wanted: Mutex<Vec<(u32, String)>>,
     chosen: Mutex<Option<String>>,
     is_changed: AtomicBool,
+    /// The page uses one byte for each letter and expects the same back.
+    has_old_letters: AtomicBool,
     last_id: AtomicU32,
 }
 
@@ -50,13 +53,18 @@ impl Wishes {
         mem::take(&mut *lock(&self.wanted))
     }
 
-    /// The last link that the person chose.
+    /// The last link or search that the person chose.
     pub fn take_chosen(&self) -> Option<String> {
         lock(&self.chosen).take()
     }
 
     pub fn changed(&self) {
         self.is_changed.store(true, Ordering::Relaxed);
+    }
+
+    pub fn set_old_letters(&self, has_old_letters: bool) {
+        self.has_old_letters
+            .store(has_old_letters, Ordering::Relaxed);
     }
 
     /// Whether something has to be arranged and drawn again.
@@ -117,6 +125,26 @@ pub fn letters(data: Vec<u8>) -> String {
         .unwrap_or_else(|error| error.into_bytes().into_iter().map(char::from).collect())
 }
 
+/// One byte for each letter, and a number for those that have none.
+fn old_letters(text: &str) -> Cow<'_, [u8]> {
+    let mut bytes = Vec::new();
+    for letter in text.chars() {
+        match u8::try_from(letter) {
+            Ok(byte) => bytes.push(byte),
+            Err(_) => bytes.extend(format!("&#{};", u32::from(letter)).into_bytes()),
+        }
+    }
+    bytes.into()
+}
+
+/// Blitz always writes what a form holds as UTF-8.
+fn with_old_letters(url: &mut Url) {
+    let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+    let mut query = url.query_pairs_mut();
+    query.clear().encoding_override(Some(&old_letters));
+    query.extend_pairs(pairs);
+}
+
 fn content_of(url: &Url) -> Option<Vec<u8>> {
     let content = DataUrl::process(url.as_str()).ok()?.decode_to_vec().ok()?;
     Some(content.0)
@@ -154,11 +182,15 @@ impl NetProvider for Wishes {
 }
 
 impl NavigationProvider for Wishes {
-    /// Only links. A form always names the kind of its content.
-    fn navigate_to(&self, to: NavigationOptions) {
-        let is_link = to.content_type.is_none() && to.method == Method::GET;
+    /// Links, and forms that put everything into the address, such as a search.
+    fn navigate_to(&self, mut to: NavigationOptions) {
+        // Only a form names the kind of its content.
+        if to.content_type.is_some() && self.has_old_letters.load(Ordering::Relaxed) {
+            with_old_letters(&mut to.url);
+        }
+        let is_address = to.method == Method::GET;
         let is_page = matches!(to.url.scheme(), "http" | "https");
-        if is_link && is_page && to.url.as_str().len() <= MAX_TEXT {
+        if is_address && is_page && to.url.as_str().len() <= MAX_TEXT {
             *lock(&self.chosen) = Some(to.url.into());
         }
     }

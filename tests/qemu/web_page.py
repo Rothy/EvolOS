@@ -22,6 +22,7 @@ QUESTION = (440, 190)
 EVOLOS = (78, 28)
 SOIL = (100, 380)
 NEIGHBORS = (100, 480)
+SEARCH = (100, 680)
 PREVIOUS = (1407, 28)
 MISSING = (1387, 28)
 SERVICES = 1710
@@ -109,6 +110,16 @@ def open_page(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.wait("the next page", lambda now: SAND in now.pixels and SKY not in now.pixels)
     assert site.visits[-2:] == ["example.com/old", "example.com/soil"]
     person.look()
+    person.click(*PREVIOUS)
+    person.wait("the first page", shows(BRICK))
+    person.look()
+
+    person.click(*SEARCH)
+    person.type("soil")
+    person.look()
+    person.press("ret")
+    person.wait("what the search finds", lambda now: SAND in now.pixels and SKY not in now.pixels)
+    assert site.visits[-1] == "example.com/find?q=soil"
     person.click(*PREVIOUS)
     person.wait("the first page", shows(BRICK))
     person.look()

@@ -32,13 +32,19 @@ People want to keep pages they use every day next to the views that a model buil
 
 **Views that a model built run the same way.** They calculated and drew in the cell of the chat, so an error in our interpreter could end the conversation. Now the chat starts a cell for each of them, with the same messages. It hands over the description once, and nothing else can be loaded. The chat still tries a new view in parts before it opens it, with limits for steps and memory.
 
-**What a view says is content.** While a person writes in the line below a view, the chat asks for its text at most once a second. It keeps 64 KiB, removes control characters and everything that looks like the frame around the text. A model uses a view step by step, by the names of its elements. The next step waits for the answer to the last one, and after three seconds without one, or when the view ends, the model stops there. Pages can only be read.
+**What a view says is content.** While a person writes in the line below a view, the chat asks for its text at most once a second. It keeps 64 KiB, removes control characters and everything that looks like the frame around the text. A model uses a view step by step, by the names of its elements. The next step waits for the answer to the last one, and after three seconds without one, or when the view ends, the model stops there. A model can only read web pages so far. It gets their text, but not what a person has written into a field.
 
 **A person agrees to each site before anything is loaded.** A site is a name with everything below it, such as `example.com` with `www.example.com`. Files of a page from other sites are left out until the person agrees to those too. A link to another site asks again and counts until the view is closed. A model can open pages that the person keeps, by their name, but no address that it made up.
 
 **The list of allowed servers stays closed for everybody else.** The cell `web` runs the same program as `fetcher`, and only the chat can reach it. Only for this cell, `network` opens connections to sites that the chat named, on port 443 and never at an address in the home network. The `fetcher` that gets models and shares views keeps its fixed list.
 
-**Pages are only read.** Requests are HTTPS with GET, without cookies, forms or logins. The server learns the address of the PC and that EvolOS asks. A page may load 200 files, 8 MiB each and 32 MiB together.
+**Pages are for use, with everything they can do, as far as possible.** This ADR first said that pages are only read. On 2026-12-28 the user took that back: "Die Idee ist Seiten als Views verwendbar zu machen, möglichst im gesamtem Funktionsumfang" (the idea is to make pages usable as views, if possible with all of their functions). What is missing is a gap that we close, and no rule. This is where it stands:
+
+- A person writes into the fields of a page. Forms that put everything into the address work, such as a search. A form to another site asks first, like a link.
+- Logins are wanted too: "Anmeldungen will ich auch" (I want logins too). They need forms that send their content with POST, and cookies. Neither is built yet, so for now all requests are HTTPS with GET.
+- Cookies stay off, and a switch for each page allows them, like the one for JavaScript. The user suggested that on the same day. It is not built yet.
+
+The server learns the address of the PC and that EvolOS asks. A page may load 200 files, 8 MiB each and 32 MiB together.
 
 **A page is kept like any other view.** With its first picture it gets a name, an icon and a place in the menu. The stick keeps the address and the sites the person agreed to, not the content. Every opening loads it again.
 

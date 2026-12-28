@@ -13,7 +13,7 @@ We build from the branch `evolos` of [our fork](https://github.com/Rothy/blitz).
 | [`src/scripts.rs`](src/scripts.rs) | Runs the scripts of a page, brings their files and stops them at a limit |
 | [`clock`](clock) | The clock that scripts read. It takes the place of the package `web-time` |
 | [`src/view.rs`](src/view.rs) | Answers the chat with the messages in [`view.rs`](../../sdk/protocol/src/view.rs), which know nothing about Blitz |
-| [`src/wishes.rs`](src/wishes.rs) | What a page asks for: files and links |
+| [`src/wishes.rs`](src/wishes.rs) | What a page asks for: files, links and searches |
 | [`src/reading.rs`](src/reading.rs) | Text and links for the AI |
 | [`src/system.rs`](src/system.rs) | What Rust's `std` needs from a cell |
 | [`tools/blitz.py`](../../tools/blitz.py) | Fetches, builds, checks and updates |
@@ -62,7 +62,8 @@ We use `s`. The boot program loads no file above 16 MiB.
 
 ## What pages cannot do yet
 
-- Forms, logins, cookies, sound and video
+- Forms that send their content with POST, logins, cookies, sound and video
+- Copy and paste in a field, and Enter in a form with several fields. Its button works
 - Scripts have no `XMLHttpRequest`, no storage and no workers. They cannot open an address through `location` or change `document.title`, and scripts that a script adds do not run
 - Text inside an empty input, the text of a missing picture and `<picture>`
 - Distances to the left and right of parts within a line, and some lines that should wrap in a narrow window

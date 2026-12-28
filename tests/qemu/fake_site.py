@@ -20,10 +20,11 @@ PAGE = """<!doctype html>
 <img src="/picture.png" alt="A brick wall">
 <a class="wide" href="/old">Read about the soil</a>
 <a class="wide" href="https://example.org/">Visit the neighbors</a>
-<img src="https://example.org/shared.png" alt="A path"></body></html>"""
+<img src="https://example.org/shared.png" alt="A path">
+<form action="/find"><input class="wide" name="q"></form></body></html>"""
 STYLE = """body { margin: 0; background: #2060c0; color: #fff; font: 20px sans-serif }
 h1, p { margin: 0; padding: 20px }
-img, .wide { display: block; height: 100px; width: 400px }
+img, .wide { display: block; box-sizing: border-box; border: 0; height: 100px; width: 400px }
 .wide { background: #30a040; color: #fff }
 """
 SOIL = """<!doctype html><html lang="en"><title>The soil</title>
@@ -72,6 +73,7 @@ FILES = {
     "www.example.com/style.css": ("text/css", STYLE.encode()),
     "example.com/picture.png": ("image/png", picture(BRICK)),
     "example.com/soil": ("text/html", SOIL.encode()),
+    "example.com/find?q=soil": ("text/html", SOIL.encode()),
     "example.com/shop": ("text/html", SHOP.encode()),
     "example.com/shop.js": ("text/javascript", SHOP_SCRIPT.encode()),
     "example.com/stock.json": ("application/json", b'{"color": "#2060c0"}'),

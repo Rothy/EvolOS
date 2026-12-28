@@ -66,11 +66,11 @@ This is how everything should work here: each task starts with no rights and get
 | Network that finds its address, checks the internet connection and says what is wrong | Works on a real PC, faults tested in QEMU |
 | Driver for [25 Intel network cards](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |
 | Driver for NVMe disks: shows size and partitions | Works on a real PC with a Samsung disk (`144d:a804`) |
-| [Installing on an NVMe disk](docs/usb-stick.md#install-evolos-on-a-disk) after a clear yes, and starting without the stick | Works in the tests, not tried on a real PC yet |
+| [Installing on an NVMe disk](docs/usb-stick.md#install-evolos-on-a-disk) after a clear yes, starting without the stick, and [updates](docs/adr/0049-updates.md) from GitHub | Works on a real PC, power cuts and going back tested in QEMU |
 | Settings that stay on the stick, even after a power cut | Works on a real PC, power cuts tested in QEMU |
 | List of your hardware and its drivers, in the chat and as a file on the stick | Works on a real PC |
 | Stronger AI models in the home network, such as Ollama: found, approved by you, and the PC carries on without them | Found from a real PC, answers tested in QEMU, also with a real Ollama |
-| Models from [Mistral and Microsoft Foundry](docs/usb-stick.md#use-a-model-in-the-cloud) with your own key, kept in an encrypted file on the stick | Works in QEMU with the real Mistral, Foundry is ready to try |
+| Models from [Mistral and Microsoft Foundry](docs/usb-stick.md#use-a-model-in-the-cloud) with your own key, kept in an encrypted file on the stick | Foundry works on a real PC, Mistral in QEMU with the real service |
 | [EvolOS Setup](views/setup) at the first start and behind the gear: keyboard, time zone, AI model, network and hardware | Works in QEMU |
 | A small tool for a wish, such as "I need a tool to split a bill of 86.40 among 4": the AI fills in a [ready-made one](views/catalog) or builds a new one | Works in QEMU, and how good a new one gets depends on the AI model |
 | Clock that asks several time servers and believes none alone | Works in QEMU |

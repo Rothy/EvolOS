@@ -43,7 +43,7 @@ Such a model needs a key that costs money when somebody steals it. [ADR 0015](00
 - Whoever takes over the driver of a device can still reach all memory, also an open key, until EvolOS uses an [IOMMU](../architecture.md#known-limits). A key with a spending limit at the provider keeps the damage small.
 - The strength of the file is the strength of its passphrase. Somebody with the stick can try passphrases on another computer as long as they like.
 - Files from KeePassXC with a key file or a YubiKey cannot be opened, nor the older format KDBX 3.
-- Microsoft documents the list of deployments only for signing in with Entra ID. Others use it with a key, and if a project refuses, the names of the deployments in the user name still work.
+- Microsoft documents the list of deployments only for signing in with Entra ID. On the first real PC, a model with its name in the user name answered, and the list of the project did not work. The reason is not known yet.
 - With a key, Foundry gives models but no agents and tools. They need Entra ID.
 - An organization that allows only signing in with Microsoft Entra ID cannot use its Foundry with EvolOS yet.
 - `keys.kdbx` can be copied to another EvolOS as it is, because it is encrypted. It is a base for sharing secrets between devices and people. How that works is not decided yet.

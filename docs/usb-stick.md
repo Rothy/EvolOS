@@ -53,14 +53,14 @@ Models from Mistral and Microsoft Foundry can answer in EvolOS with your own key
 
    | Field | Mistral | Microsoft Foundry |
    |---|---|---|
-   | **Username** | The models, such as `mistral-5-nano, mistral-5-flash` | The name of your project |
+   | **Username** | The models, such as `mistral-5-nano, mistral-5-flash` | The names of your deployments, such as `gpt-5-mini, claude-opus-5-6` |
    | **Password** | Your API key | The key of your project |
    | **URL** | `https://api.mistral.ai` | The endpoint of your project, such as `https://my-resource.services.ai.azure.com/api/projects/my-project` |
 
 3. Save the database on the stick as `EVOLOS\keys.kdbx`.
 4. In EvolOS, open Setup with the gear at the top right, select **Language model** and enter the passphrase. Then choose a model.
 
-EvolOS asks your Foundry project which models it has, and shows those that can chat. After you deploy another one, **Look again** finds it. To offer only certain models, write the names of their deployments as the user name instead. Claude in Foundry is run by Anthropic, so Anthropic gets what you write to it.
+If you write the name of your Foundry project as the user name, EvolOS asks the project for its models. This does not work with every project yet. If Setup shows **Not found**, write the names of the deployments instead. Claude in Foundry is run by Anthropic, so Anthropic gets what you write to it.
 
 EvolOS asks for the passphrase once after each start. The chat always shows when a model in the cloud answers, and the provider may charge you for it, so set a spending limit there. Use a file of its own for EvolOS instead of the one with all your passwords.
 
@@ -76,7 +76,7 @@ Attach this file to an issue, and it helps us choose the next drivers. It contai
 
 ## Install EvolOS on a disk
 
-EvolOS can also start from an NVMe disk inside your PC. **This erases the whole disk with everything on it, also Windows.** It has only been tested with virtual disks so far, so use a PC without files that you need.
+EvolOS can also start from an NVMe disk inside your PC. **This erases the whole disk with everything on it, also Windows.** It works on a real PC, but few disks have been tried so far, so use a PC without files that you need.
 
 1. If you want to use models in the cloud, put `keys.kdbx` on the stick first. EvolOS cannot copy it to the disk later.
 2. Open Setup and select **Runs from**, or type `install evolos`. The list shows every disk with its size and what is on it.

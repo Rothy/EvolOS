@@ -19,7 +19,7 @@ The device and the [tool for the cable](../../embedded/cable) can do what follow
 
 **Only signed firmware is taken.** The signature is Ed25519 over chip, version, length and the SHA-256 of the firmware. The device checks it before it writes anything, and reads the memory back before it starts something new.
 
-**Which publishers a device trusts is data,** and only the cable changes it. Pairing adds the PC that pairs. So whoever builds their own firmware needs no key of ours, and a copy of our website can have its own.
+**Which publishers a device trusts is data,** and only the cable changes it. Pairing adds the PC or the [EvolOS](0055-firmware-from-evolos.md) that pairs. So whoever builds their own firmware needs no key of ours, and a copy of our website can have its own.
 
 **An update needs the right to develop** as well. A signature alone starts nothing.
 
@@ -67,4 +67,4 @@ The first tries on the board found three mistakes in our own code that the tests
 
 ## Open
 
-- Who holds the key for the firmware that we publish, and how it is protected. Until then there is no published firmware.
+- How somebody who downloads a published firmware can check where it comes from. Nobody should have to hold a key for it, see [ADR 0055](0055-firmware-from-evolos.md). Until then there is no published firmware.

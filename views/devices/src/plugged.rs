@@ -337,8 +337,8 @@ pub(crate) fn draw_pair(scene: &mut Scene, at: At, draft: &mut Draft) -> i32 {
         flow.near(|at| scene.note(at, "Leave the cable where it is. This can take a minute."));
         return flow.height();
     }
-    let text = "The device then belongs to this EvolOS. After that, it needs the cable only for \
-                power.";
+    let text = "The device then belongs to this EvolOS and takes new firmware from it. After that, \
+                it needs the cable only for power.";
     flow.add(|at| scene.body(at, text));
     flow.add(|at| {
         field(

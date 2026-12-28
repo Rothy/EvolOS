@@ -61,7 +61,8 @@ pub fn explain(problem: &DeviceProblem) -> String {
             "The device obeys another EvolOS now. Nothing was changed.".into()
         }
         DeviceProblem::Refused(Refusal::Signature) => {
-            "The device does not trust whoever signed this firmware. Only its cable can change that."
+            "The device does not take firmware from this EvolOS yet. Plug it in over USB and pair it \
+             again."
                 .into()
         }
         DeviceProblem::Refused(Refusal::Length) => {

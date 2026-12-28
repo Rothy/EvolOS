@@ -81,8 +81,11 @@ class FakeDevice(FakeServer):
     def light_is_on(self) -> bool:
         return self._do(f"pin {LIGHT_PIN}") == "high"
 
+    def trust(self, publisher: str) -> None:
+        assert self._do(f"trust {publisher}") == "done"
+
     def pack(self, version: str) -> bytes:
-        """A new firmware, whose publisher the device trusts from now on."""
+        """A new firmware, signed by somebody whom the device does not know."""
         return bytes.fromhex(self._do(f"pack {version}"))
 
     def firmware(self) -> str:

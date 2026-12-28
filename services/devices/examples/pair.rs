@@ -3,6 +3,7 @@
 //!
 //! ```text
 //! pair FILE                         show the key
+//! pair FILE publisher               show the key that signs firmware
 //! pair FILE NAME KEY ADDRESS...     add a device
 //! ```
 
@@ -13,13 +14,15 @@ use std::{
 };
 
 use evolos_cable::key;
+use evolos_device::PublicKey;
 use evolos_devices::{Change, ListFile, NotAdded};
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let arguments: Vec<&str> = arguments.iter().map(String::as_str).collect();
     let result = match arguments[..] {
-        [file] => own_key(file),
+        [file] => own_key(file, ListFile::own_key),
+        [file, "publisher"] => own_key(file, ListFile::publisher),
         [file, name, device, ref addresses @ ..] if !addresses.is_empty() => {
             add(file, name, device, addresses)
         }
@@ -43,8 +46,8 @@ fn read(file: &str) -> Result<ListFile, String> {
     list.ok_or("This is no list of devices, or one of another version of EvolOS.".into())
 }
 
-fn own_key(file: &str) -> Result<String, String> {
-    let key = read(file)?.own_key();
+fn own_key(file: &str, which: fn(&ListFile) -> Option<PublicKey>) -> Result<String, String> {
+    let key = which(&read(file)?);
     let key = key.ok_or("This EvolOS has no key yet. Start it once and turn it off.")?;
     Ok(key.to_string())
 }

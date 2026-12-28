@@ -106,12 +106,17 @@ For every board with a chip that EvolOS Embedded knows, only with --port:
 /// The USB interface that is part of the chips of Espressif.
 const ESPRESSIF: (u16, u16) = (0x303A, 0x1001);
 const ANSWER: Duration = Duration::from_secs(2);
+/// Longer than a device needs to save a part of a firmware.
+const SAVED: Duration = Duration::from_millis(700);
+/// How often a part of a firmware is sent before the update ends.
+const TRIES: usize = 8;
 /// Before it installs a firmware, a device reads all of it again.
 const INSTALLED: Duration = Duration::from_secs(15);
 
 fn patience(request: &Request) -> Duration {
     match request {
         Request::Install => INSTALLED,
+        Request::Part { .. } => SAVED,
         _ => ANSWER,
     }
 }
@@ -257,8 +262,9 @@ fn update(open: &dyn Fn() -> Result<Device, String>, file: &str) -> Result<Strin
     let start = Instant::now();
     let mut request = Request::Update(offer);
     let mut shown = None;
+    let mut lost = 0;
     loop {
-        match device.ask(&request)? {
+        match device.ask_again(&request, &mut lost)? {
             Reply::Next(next) if next < firmware.length => {
                 let percent = u64::from(next) * 100 / u64::from(firmware.length);
                 if shown != Some(percent / 10) {
@@ -281,6 +287,9 @@ fn update(open: &dyn Fn() -> Result<Device, String>, file: &str) -> Result<Strin
         "Sent in {} s. The device starts again.",
         start.elapsed().as_secs()
     );
+    if lost > 0 {
+        println!("Parts that had to be sent again: {lost}");
+    }
     let end = Instant::now() + TRIAL;
     loop {
         sleep(Duration::from_secs(3));
@@ -501,15 +510,40 @@ impl Device {
     }
 
     fn ask(&mut self, request: &Request) -> Result<Reply, String> {
+        self.ask_once(request)?
+            .ok_or_else(|| "The device does not answer. Is EvolOS Embedded installed on it?".into())
+    }
+
+    /// Sends the parts of a firmware again if a cable loses one. The device
+    /// takes each part only once. Everything else is asked once.
+    fn ask_again(&mut self, request: &Request, lost: &mut u32) -> Result<Reply, String> {
+        if matches!(self.way, Way::Cable(_))
+            && matches!(request, Request::Update(_) | Request::Part { .. })
+        {
+            for _ in 1..TRIES {
+                if let Some(reply) = self.ask_once(request)? {
+                    return Ok(reply);
+                }
+                *lost += 1;
+            }
+        }
+        self.ask(request)
+    }
+
+    /// `None` if no answer came in time.
+    fn ask_once(&mut self, request: &Request) -> Result<Option<Reply>, String> {
         self.number = self.number.wrapping_add(1);
         let frame = match &mut self.way {
             Way::Cable(cable) => cable.ask(self.number, request),
             Way::Network(remote) => remote.ask(self.number, request),
-        }?
-        .ok_or("The device does not answer. Is EvolOS Embedded installed on it?")?;
+        }?;
+        let Some(frame) = frame else {
+            return Ok(None);
+        };
         let version = frame.version;
         frame
             .content
+            .map(Some)
             .ok_or_else(|| format!("The device speaks version {version}, not {VERSION}."))
     }
 

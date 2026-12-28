@@ -43,7 +43,8 @@ EvolOS can do this [over USB](0032-devices-over-usb.md), and so can the [tool fo
 3. Its address in the network. A device that cannot join is not paired, because EvolOS could not reach it later.
 4. Its key.
 5. EvolOS as an owner, with all rights on the device. In EvolOS itself, only Observe is on, and [a person gives the rest](0027-device-management.md#rights).
-6. The name.
+6. EvolOS as somebody [whose firmware the device takes](0055-firmware-from-evolos.md).
+7. The name.
 
 EvolOS writes the device into its list only at the end. If pairing stops before, trying again is safe. The password of the Wi-Fi goes only to the device. EvolOS does not save it and does not write it into its log.
 

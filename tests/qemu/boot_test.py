@@ -744,7 +744,7 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.ask("show devices")
     person.wait("the devices", lambda now: now != before)
     person.look()
-    choose(1, "Source")  # Build a driver
+    choose(2, "Source")  # Build a driver
     assert not server.conversations, "nobody agreed yet"
     choose(1, "Found")  # Look in FreeBSD
     # The certificate of this GitHub is not real, so its file does not count.
@@ -1314,6 +1314,8 @@ def start_paired(guest: Guest, person: Person, network: FakeNetwork, then: Calla
     image, saved, device = folder / "stick.img", folder / "kept" / "SAVED", network.device
     assert read_saved(image, saved)
     own = pair(saved)
+    # As pairing over USB does it: the device takes what this EvolOS signs.
+    device.trust(pair(saved, "publisher"))
     assert "Added" in pair(saved, "Balcony", device.key, f"{DEVICE}:{DEVICE_PORT}")
     write_image(folder / "stick", image, saved)
     guest = Guest(image, folder, devices=network.devices(), keeps=True)

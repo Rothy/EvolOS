@@ -72,6 +72,7 @@ def main() -> None:
         sys.exit("The device has no network. Connect it with: cable wifi join NETWORK")
     print(paired(options.name, key, *places))
     cable("owners", "add", options.owner, own, options.rights)
+    cable("publishers", "add", options.owner, paired("publisher"))
     print(f"The device accepts this EvolOS with the rights {options.rights}.")
 
 

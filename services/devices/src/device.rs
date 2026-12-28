@@ -62,7 +62,8 @@ pub enum Wish {
     SetManagers(Box<Managers>),
     Setup(DeviceSetup),
     /// Whether it takes this firmware, and from which byte on.
-    Offer(Rc<Image>),
+    /// And which of the signatures.
+    Offer(Rc<Image>, usize),
     Part(Rc<Image>, u32),
     Install,
 }
@@ -82,7 +83,7 @@ impl Wish {
                 | Wish::Measure(_)
                 | Wish::Picture(_)
                 | Wish::Setup(_)
-                | Wish::Offer(_)
+                | Wish::Offer(..)
                 | Wish::Part(..)
                 | Wish::Install
         )
@@ -142,6 +143,8 @@ pub struct Device {
     addresses: Vec<SocketAddr>,
     /// The functions that a person accepted.
     known: Vec<Known>,
+    /// The device has said what it can since somebody is there.
+    has_looked: bool,
     /// Other functions that the device reported.
     changed: Option<Functions>,
     chip: String,
@@ -212,6 +215,7 @@ impl Device {
             tags: Vec::new(),
             addresses: Vec::new(),
             known: Vec::new(),
+            has_looked: false,
             changed: None,
             chip: String::new(),
             firmware: String::new(),
@@ -456,6 +460,7 @@ impl Device {
 
     /// Nobody sees any more what happens to the pins.
     fn forget_states(&mut self) {
+        self.has_looked = false;
         self.known.iter_mut().for_each(|known| known.on = None);
     }
 
@@ -636,7 +641,7 @@ impl Device {
             | Wish::Managers
             | Wish::Lead(_)
             | Wish::SetManagers(_) => return Ok(()),
-            Wish::Offer(_) | Wish::Part(..) | Wish::Install => return needs(Right::Develop),
+            Wish::Offer(..) | Wish::Part(..) | Wish::Install => return needs(Right::Develop),
             Wish::Read(_) => needs(Right::Observe)?,
             Wish::Network | Wish::Search | Wish::Measure(_) | Wish::Picture(_) => {
                 return needs(Right::Observe);
@@ -756,6 +761,7 @@ impl Device {
                 let is_same = self.is_known(&functions);
                 let before = self.changed.take();
                 self.changed = (!is_same).then_some(functions);
+                self.has_looked = true;
                 outcome.is_changed |= self.changed != before;
                 None
             }
@@ -1107,7 +1113,7 @@ fn request(wish: &Wish) -> Request {
             Request::Rename(name.as_str().try_into().unwrap_or_default())
         }
         Wish::Setup(DeviceSetup::Join(access)) => Request::Join(access.clone()),
-        Wish::Offer(image) => Request::Update(image.offer.clone()),
+        Wish::Offer(image, which) => Request::Update(image.offers[*which].clone()),
         Wish::Part(image, start) => part(image, *start),
         Wish::Install => Request::Install,
     }

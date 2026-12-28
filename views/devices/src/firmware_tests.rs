@@ -133,6 +133,7 @@ fn the_page_says_what_an_update_waits_for() {
         UpdateWait::SwitchedOff,
         UpdateWait::Proven,
         UpdateWait::Person,
+        UpdateWait::Unseen,
     ] {
         let mut view = page(Rights::ALL, Updates::Automatic, ready(Some(waits)));
         let items = view.view(&mut Fonts::new(), (1366, 2000));

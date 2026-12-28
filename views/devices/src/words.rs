@@ -80,6 +80,8 @@ pub fn explain(problem: &DeviceProblem) -> String {
         DeviceProblem::BadFile => "The file on the stick is damaged or changed.".into(),
         DeviceProblem::OldFirmware => "This device needs newer firmware for it.".into(),
         DeviceProblem::SameDevice => "Choose two different devices.".into(),
+        DeviceProblem::AlreadyIntroduced => "The device uses this output already.".into(),
+        DeviceProblem::NameTaken => "Something on this device has this name already.".into(),
         DeviceProblem::UnknownIntroduction => {
             "The devices do not know each other any more.".into()
         }

@@ -489,7 +489,8 @@ impl Devices {
                 return is_own;
             }
             DevicesEvent::Introduced(_)
-            | DevicesEvent::IntroductionEnded { .. }
+            | DevicesEvent::IntroductionEnded(_)
+            | DevicesEvent::NotIntroduced { .. }
             | DevicesEvent::Question(_) => {}
             DevicesEvent::Failed { id, problem } => {
                 self.say_after.take_if(|(one, _)| *one == id);

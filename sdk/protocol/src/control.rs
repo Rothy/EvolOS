@@ -40,7 +40,8 @@ pub struct DeviceThing {
     pub device: String,
     /// The tag of the group "Room".
     pub room: Option<String>,
-    /// Measured at the pin. `None` if it is not known now.
+    /// Measured at the pin. `None` if it is not known now, also while a device that
+    /// is reached waits for its next visit.
     pub on: Option<bool>,
     /// The last visit worked.
     pub is_reached: bool,
@@ -48,6 +49,14 @@ pub struct DeviceThing {
     pub may_switch: bool,
 }
 
+/// Wishes of Automation without an answer, for all devices together. More get
+/// [`ControlProblem::Busy`]. These are fewer than the lines to devices, so the chat
+/// always gets one.
+pub const MAX_WISHES: usize = 4;
+
+/// A number belongs to one wish on one channel and comes back with its answer. A
+/// new channel ends all of them: their answers are dropped, and a question to the
+/// person is taken back. What a device was told already still happens.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ControlRequest {
     /// What can do harm waits until a person agreed. Device management asks
@@ -57,14 +66,16 @@ pub enum ControlRequest {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ControlEvent {
-    /// Sent first and with every change: whether this EvolOS uses the devices.
-    /// A passive manager only keeps a copy, so it knows no states.
+    /// Sent first and with every change, but not before the list was read from the
+    /// stick: whether this EvolOS uses the devices. A passive manager only keeps
+    /// a copy, so it knows no states.
     Active(bool),
     /// Sent for each thing at the beginning, and after every change.
     Thing(DeviceThing),
     /// It does not exist any more. A device that is only away keeps its things.
     Gone(ThingId),
-    /// All things were sent once.
+    /// All things were sent once on this channel. What was not among them does not
+    /// exist any more.
     Complete,
     /// A person is asked now. Another answer follows.
     Waiting {

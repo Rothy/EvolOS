@@ -41,14 +41,16 @@ use alloc::{string::String, vec::Vec};
 use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
-pub use automation::{AutomationEvent, AutomationRequest, DevicesState, Thing};
+pub use automation::{AutomationEvent, AutomationRequest, DevicesState, MAX_THINGS, Thing};
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
 pub use cloud::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeyFileEvent, KeyFileFault, KeysEvent,
     KeysRequest, KeysState, ListProblem, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE,
     MISTRAL_SERVER, ModelList, has_room, is_cloud, is_project,
 };
-pub use control::{ControlEvent, ControlProblem, ControlRequest, DeviceThing, ThingId, ThingKind};
+pub use control::{
+    ControlEvent, ControlProblem, ControlRequest, DeviceThing, MAX_WISHES, ThingId, ThingKind,
+};
 pub use devices::{
     Board, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind,
     DeviceListEvent, DeviceListRequest, DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest,
@@ -1092,7 +1094,7 @@ mod tests {
             room: Some("x".repeat(MAX_TAG)),
             desired: Some(true),
             reported: Some(true),
-            switched_elsewhere: Some(core::time::Duration::MAX),
+            changed_elsewhere: Some(core::time::Duration::MAX),
             is_reached: true,
             may_switch: true,
         });

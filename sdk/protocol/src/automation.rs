@@ -5,9 +5,13 @@ use alloc::string::String;
 use core::time::Duration;
 use serde::{Deserialize, Serialize};
 
-use crate::{ControlProblem, Harm, ThingId, ThingKind};
+use crate::{ControlProblem, Harm, MAX_DEVICES, ThingId, ThingKind};
 
-/// Numbers belong to one wish and come back with its answer.
+/// Whoever receives more ignores them.
+pub const MAX_THINGS: usize = MAX_DEVICES * evolos_device::MAX_FUNCTIONS;
+
+/// A number belongs to one wish on one channel and comes back with its answer. A
+/// new channel ends all of them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AutomationRequest {
     /// A person or an order in the chat wants this.
@@ -56,13 +60,15 @@ pub struct Thing {
     /// Where it comes from, such as the name of a device.
     pub from: String,
     pub room: Option<String>,
-    /// What Automation wants. `None` until it wanted something, and again once
-    /// it was switched elsewhere.
+    /// What Automation wants. `None` until a wish of it was carried out, and again
+    /// once something else was measured after that.
     pub desired: Option<bool>,
     /// Only what was measured. `None` if it is not known now.
     pub reported: Option<bool>,
-    /// When somebody else switched it, on the steady clock of all cells.
-    pub switched_elsewhere: Option<Duration>,
+    /// When EvolOS noticed that it is no longer as Automation left it, on the
+    /// steady clock of all cells. It can have happened earlier, and nobody knows
+    /// why: somebody switched it, a rule did, or the device started again.
+    pub changed_elsewhere: Option<Duration>,
     pub is_reached: bool,
     pub may_switch: bool,
 }

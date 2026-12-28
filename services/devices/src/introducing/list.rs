@@ -1,7 +1,7 @@
 //! The introductions that EvolOS knows, and what the devices say about them.
 
 use alloc::vec::Vec;
-use core::net::Ipv4Addr;
+use core::{net::Ipv4Addr, time::Duration};
 use evolos_device::{MAX_PERMITS, MAX_TARGETS, PublicKey, Refusal, Target};
 use evolos_protocol::{
     DeviceProblem, DevicesEvent, Introduction, IntroductionInfo, IntroductionState, MAX_DEVICES,
@@ -16,6 +16,20 @@ use crate::{
 
 /// More on the stick make no sense.
 const MOST: usize = MAX_DEVICES * MAX_TARGETS;
+/// Between two new addresses for the same introduction. It doubles with each
+/// further one, because every time the first device writes to its flash memory.
+const FIRST_PAUSE: Duration = Duration::from_secs(60);
+const LONGEST_PAUSE: Duration = Duration::from_secs(60 * 60);
+/// After this time without a new one, the pause is short again.
+const QUIET: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// The last new address of the other device that the first one got.
+struct Moved {
+    to: Option<Ipv4Addr>,
+    at: Duration,
+    /// Until the next one.
+    pause: Duration,
+}
 
 pub(super) struct Entry {
     pub(super) what: Introduction,
@@ -28,6 +42,7 @@ pub(super) struct Entry {
     /// The only place where the first device looks for the other one, if that
     /// can get old.
     pub(super) looks_at: Option<Ipv4Addr>,
+    moved: Option<Moved>,
 }
 
 impl Entry {
@@ -39,6 +54,7 @@ impl Entry {
             has_target: None,
             has_permit: None,
             looks_at: None,
+            moved: None,
         }
     }
 
@@ -65,6 +81,22 @@ impl Entry {
 
     pub(super) fn forget_answers(&mut self) {
         (self.has_target, self.has_permit) = (None, None);
+    }
+
+    /// From when on the first device can get this address. The same one again only
+    /// repeats what did not work.
+    pub(super) fn can_move_from(&self, to: Option<Ipv4Addr>) -> Duration {
+        let last = self.moved.as_ref().filter(|last| last.to != to);
+        last.map_or(Duration::ZERO, |last| last.at + last.pause)
+    }
+
+    pub(super) fn moves(&mut self, to: Option<Ipv4Addr>, now: Duration) {
+        let pause = match &self.moved {
+            Some(last) if last.to == to => return,
+            Some(last) if now < last.at + QUIET => (last.pause * 2).min(LONGEST_PAUSE),
+            _ => FIRST_PAUSE,
+        };
+        self.moved = Some(Moved { to, at: now, pause });
     }
 
     pub(super) fn is_mine(&self, target: &Target) -> bool {

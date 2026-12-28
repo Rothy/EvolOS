@@ -1793,3 +1793,134 @@ fn no_device_is_sent_into_the_internet() {
         assert!(place.is_none_or(|it| it.is_private()), "{place:?}");
     }
 }
+
+impl Home {
+    /// The device says that it is here now, and EvolOS reaches it there.
+    fn moves(&mut self, thing: usize, last: u8) {
+        self.join_wifi(thing, &[&format!("192.168.1.{last}")]);
+        let (key, to) = (self.thing_key(thing), self.things[thing].1);
+        self.pcs[0].center.devices.with(key, |device| {
+            device.reached_at(to);
+            crate::device::Outcome::default()
+        });
+    }
+
+    /// Until the first device looks for this one there, at most so many seconds.
+    fn seconds_until(&mut self, target: usize, last: u8, most: u64) -> u64 {
+        for waited in 0..most {
+            if self.targets(ASKS)[target].ipv4 == Some([192, 168, 1, last].into()) {
+                return waited;
+            }
+            self.pass(1);
+        }
+        most
+    }
+}
+
+#[test]
+fn the_pause_between_new_addresses_grows_and_shrinks_again() {
+    const MOST: u64 = 2 * 60 * 60;
+    let (mut home, _) = Home::introduced();
+    let mut last = 100;
+    let mut next = |home: &mut Home| {
+        last += 1;
+        home.moves(ACTS, last);
+        home.seconds_until(0, last, MOST)
+    };
+    assert!(next(&mut home) < 20, "the first one is needed at once");
+    for minutes in [1, 2, 4, 8, 16, 32, 60, 60] {
+        let waited = next(&mut home);
+        let expected = minutes * 60;
+        assert!(waited.abs_diff(expected) < 20, "{waited} of {expected}");
+    }
+    // Whoever moves only now and then never waits, however long the pause is.
+    for hours in [3, 25] {
+        home.now += Duration::from_secs(hours * 60 * 60);
+        // All lines ended in this leap.
+        home.pass(120);
+        // EvolOS tries the old addresses before it finds the device.
+        assert!(next(&mut home) < 60, "after {hours} hours");
+    }
+    let waited = next(&mut home);
+    assert!(waited.abs_diff(60) < 20, "{waited}");
+}
+
+#[test]
+fn one_that_always_moves_does_not_hold_up_the_others() {
+    const HONEST: usize = 2;
+    let mut home = Home::with_things(3, true);
+    for (name, acts) in [("lamp", ACTS), ("fan", HONEST)] {
+        let what = home.what(ASKS, name, acts);
+        assert_eq!(home.introduce(&what), Ok(()));
+    }
+    home.moves(ACTS, 101);
+    assert!(home.seconds_until(0, 101, 60) < 20);
+    home.moves(ACTS, 102);
+    home.pass(20);
+    assert!(home.rests(), "a pause costs nothing");
+    home.moves(HONEST, 200);
+    assert!(home.seconds_until(1, 200, 60) < 20);
+    assert_eq!(home.targets(ASKS)[0].ipv4, Some([192, 168, 1, 101].into()));
+}
+
+#[test]
+fn a_new_address_that_got_lost_is_sent_again_soon() {
+    let (mut home, _) = Home::introduced();
+    home.things[ASKS].0.is_silent = |request| matches!(request, Request::SetTarget(_));
+    home.moves(ACTS, 101);
+    assert!(home.seconds_until(0, 101, 60) < 20);
+    // As if the device had not written it down either.
+    home.target_by_cable(ASKS, "lamp", home.thing_key(ACTS));
+    home.things[ASKS].0.is_silent = |_| false;
+    assert!(home.seconds_until(0, 101, 60) < 20);
+}
+
+#[test]
+fn a_device_gets_the_address_that_worked() {
+    let mut home = Home::with_things(2, true);
+    let what = home.what(ASKS, "lamp", ACTS);
+    let real = home.things[ACTS].1;
+    // The first ones belong to somebody else.
+    home.join_wifi(ACTS, &["203.0.113.5", "192.168.1.1", "192.168.1.41"]);
+    home.move_thing(ACTS, Some(real));
+    home.pass(60);
+    assert_eq!(home.introduce(&what), Ok(()));
+    assert_eq!(home.targets(ASKS)[0].ipv4, Some([192, 168, 1, 41].into()));
+    // It only names one in the internet, so the last one stays.
+    home.join_wifi(ACTS, &["203.0.113.5"]);
+    home.move_thing(ACTS, Some(real));
+    home.pass(60);
+    assert_eq!(home.targets(ASKS)[0].ipv4, Some([192, 168, 1, 41].into()));
+    assert_eq!(home.states(0), [KNOWN]);
+}
+
+/// An older EvolOS can have sent it.
+#[test]
+fn an_address_in_the_internet_is_replaced() {
+    let (mut home, _) = Home::introduced();
+    let real = home.things[ACTS].1;
+    home.join_wifi(ACTS, &["203.0.113.5", "192.168.1.41"]);
+    home.move_thing(ACTS, Some(real));
+    let mut target = home.targets(ASKS).remove(0);
+    target.ipv4 = Some([203, 0, 113, 5].into());
+    home.things[ASKS].0.over_cable(Request::SetTarget(target));
+    // The first device is asked again after a new connection.
+    home.move_thing(ASKS, Some(place(ASKS)));
+    assert!(home.seconds_until(0, 41, 60) < 20);
+}
+
+#[test]
+fn without_an_address_at_home_nothing_stays_behind() {
+    let mut home = Home::with_things(2, true);
+    let what = home.what(ASKS, "lamp", ACTS);
+    let real = home.things[ACTS].1;
+    home.join_wifi(ACTS, &["203.0.113.5"]);
+    home.move_thing(ACTS, Some(real));
+    home.pass(60);
+    let acts = Some(home.thing_key(ACTS));
+    let unreachable = Err((acts, DeviceProblem::Unreachable));
+    assert_eq!(home.introduce(&what), unreachable);
+    home.pass(5);
+    assert_eq!(home.there(), (0, 0));
+    assert_eq!(home.states(0), []);
+}

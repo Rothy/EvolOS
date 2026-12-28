@@ -129,6 +129,15 @@ impl Introducing {
         })
     }
 
+    /// This device gets a new address of another one.
+    fn moves(&mut self, asks: PublicKey, target: &Target, now: Duration) {
+        let mut all = self.all.iter_mut();
+        let entry = all.find(|entry| entry.what.asks == asks && entry.is_mine(target));
+        if let Some(entry) = entry {
+            entry.moves(target.ipv4, now);
+        }
+    }
+
     /// What has to be compared on this device.
     fn next_look(&self, device: PublicKey) -> Option<Wish> {
         let mut used = self.all.iter().filter(|entry| {
@@ -289,11 +298,8 @@ impl Devices {
         if self.is_fixed() {
             return None;
         }
-        let due = self.all.iter().filter_map(|device| {
-            let due = device.is_free_from()?;
-            self.next_by_itself(device).map(|_| due)
-        });
-        due.min()
+        let next = self.all.iter().filter_map(|one| self.next_by_itself(one));
+        next.map(|(due, _)| due).min()
     }
 
     /// Takes the answers of the devices.
@@ -496,35 +502,50 @@ impl Devices {
         let mut outputs = Vec::new();
         for index in 0..self.all.len() {
             let device = &self.all[index];
-            let is_free = device.is_free_from().is_some_and(|due| now >= due);
-            if is_free && let Some(wish) = self.next_by_itself(device) {
+            if let Some((due, wish)) = self.next_by_itself(device)
+                && now >= due
+            {
                 let key = device.key;
+                if let Wish::SetTarget(target) = &wish {
+                    self.introducing.moves(key, target, now);
+                }
                 outputs.extend(self.with(key, |device| device.ask_neighbors(wish, now)));
             }
         }
         outputs
     }
 
-    fn next_by_itself(&self, device: &Device) -> Option<Wish> {
-        let end = self.introducing.next_end(device.key);
+    /// And from when on.
+    fn next_by_itself(&self, device: &Device) -> Option<(Duration, Wish)> {
+        let due = device.is_free_from()?;
+        if let Some(end) = self.introducing.next_end(device.key) {
+            return Some((due, end));
+        }
         // Only an end needs no right and does not wait for new firmware.
-        end.or_else(|| {
-            (device.rights.develop && !device.is_updating()).then_some(())?;
-            let look = self.introducing.next_look(device.key);
-            look.or_else(|| self.next_address(device.key))
-        })
+        if !device.rights.develop || device.is_updating() {
+            return None;
+        }
+        if let Some(look) = self.introducing.next_look(device.key) {
+            return Some((due, look));
+        }
+        let (from, wish) = self.next_address(device.key)?;
+        Some((due.max(from), wish))
     }
 
     /// The other device has a new address, and this one looks only at the old
     /// one. Not more often than needed, because each time the output goes back
     /// to its safe state.
-    fn next_address(&self, asks: PublicKey) -> Option<Wish> {
-        self.introducing.all.iter().find_map(|entry| {
+    fn next_address(&self, asks: PublicKey) -> Option<(Duration, Wish)> {
+        let all = self.introducing.all.iter().filter_map(|entry| {
             let is_known = entry.state == IntroductionState::Known && entry.what.asks == asks;
             let old = entry.looks_at.filter(|_| is_known)?;
-            let has_moved = self.device(entry.what.acts)?.has_moved_from(old);
-            has_moved.then(|| self.target(&entry.what).ok()).flatten()
-        })
+            let acts = self.device(entry.what.acts)?;
+            let wish = self.target(&entry.what).ok()?;
+            let from = entry.can_move_from(acts.home_addresses().1);
+            acts.has_moved_from(old).then_some((from, wish))
+        });
+        // One that moves all the time must not hold up the others.
+        all.min_by_key(|(from, _)| *from)
     }
 }
 

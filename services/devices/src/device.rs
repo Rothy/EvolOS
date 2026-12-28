@@ -6,7 +6,10 @@ pub mod things;
 pub mod updating;
 
 use alloc::{boxed::Box, collections::VecDeque, rc::Rc, string::String, vec::Vec};
-use core::{net::SocketAddr, time::Duration};
+use core::{
+    net::{IpAddr, SocketAddr},
+    time::Duration,
+};
 use evolos_device::{
     About, Function, Functions, Kind, Link, MAX_NAME, Managers, Name, NetworkStatus, PICTURE_PART,
     Permit, Picture, PublicKey, Refusal, Reply, Request, Right, Rights, Target,
@@ -206,6 +209,8 @@ pub struct Device {
     /// Requests can be sent now.
     has_line: bool,
     last_contact: Option<Duration>,
+    /// Where the last visit reached it.
+    reached: Option<IpAddr>,
     jobs: VecDeque<Job>,
     sent: Option<Sent>,
     /// The last turn went to a wish of Automation.
@@ -291,6 +296,7 @@ impl Device {
             is_refused: false,
             has_line: false,
             last_contact: None,
+            reached: None,
             jobs: VecDeque::new(),
             sent: None,
             served_automation: false,
@@ -461,6 +467,7 @@ impl Device {
         self.asking.connected();
         self.claims = self.lead.is_some();
         self.reached_at(address);
+        self.reached = Some(address.ip().to_canonical());
         self.last_contact = Some(now);
         outcome.is_changed = true;
         // Its network, to learn where else it can be reached.

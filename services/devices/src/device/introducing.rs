@@ -1,7 +1,7 @@
 //! Asks one device whom it lets use its outputs, and which outputs of other
 //! devices it uses: docs/adr/0050-devices-talk-directly.md
 
-use core::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use core::net::{Ipv4Addr, Ipv6Addr};
 use evolos_device::{Permits, Targets};
 
 use super::*;
@@ -85,6 +85,15 @@ impl Wish {
     }
 }
 
+/// A device can say any address. EvolOS itself connects only to these, and sends
+/// no other device anywhere else.
+fn at_home(address: &IpAddr) -> Option<Ipv4Addr> {
+    match address {
+        IpAddr::V4(four) => four.is_private().then_some(*four),
+        IpAddr::V6(_) => None,
+    }
+}
+
 impl Device {
     /// Asks as soon as it can. The answer waits in [`Device::take_heard`].
     pub fn ask_neighbors(&mut self, wish: Wish, now: Duration) -> Outcome {
@@ -155,7 +164,8 @@ impl Device {
     }
 
     /// Where other devices reach it. What it says itself counts most, because
-    /// the other addresses can be old.
+    /// the other addresses can be old. If it says several, the one that worked
+    /// for EvolOS comes first.
     pub fn home_addresses(&self) -> (Option<Ipv6Addr>, Option<Ipv4Addr>) {
         let mut said = self.said_addresses();
         if said.is_empty() {
@@ -165,17 +175,16 @@ impl Device {
             IpAddr::V6(six) => six.is_unicast_link_local().then_some(*six),
             IpAddr::V4(_) => None,
         });
-        let four = said.iter().find_map(|address| match address {
-            IpAddr::V4(four) => Some(*four),
-            IpAddr::V6(_) => None,
-        });
+        let is_other = |four: &Ipv4Addr| self.reached != Some(IpAddr::V4(*four));
+        let four = said.iter().filter_map(at_home).min_by_key(is_other);
         (six, four)
     }
 
-    /// Whether it says that it has another IPv4 address than this one.
+    /// Whether it says that it has another IPv4 address at home than this one.
     pub fn has_moved_from(&self, address: Ipv4Addr) -> bool {
         let said = self.said_addresses();
-        said.iter().any(IpAddr::is_ipv4) && !said.contains(&IpAddr::V4(address))
+        let mut said = said.iter().filter_map(at_home).peekable();
+        said.peek().is_some() && said.all(|one| one != address)
     }
 
     fn said_addresses(&self) -> Vec<IpAddr> {

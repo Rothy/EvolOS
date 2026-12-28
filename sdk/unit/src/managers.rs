@@ -12,13 +12,13 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 use evolos_device::PublicKey;
 use evolos_protocol::{
-    Announcement, ConnectionEvent, Contact, DevicesEvent, DevicesRequest, FIRST_ACCEPTED,
-    JoinProblem, Joining, MAX_LOST, UnitConnectionEvent, UnitConnectionRequest, unit_name,
+    Announcement, Changing, ConnectionEvent, Contact, FIRST_ACCEPTED, JoinProblem, Joining,
+    MAX_LOST, UnitConnectionEvent, UnitConnectionRequest, UnitInfo, unit_name,
 };
 use evolos_secure::{Call, FIRST, Identity, Meeting, Met, Random, SECOND, Step, accept};
 
 use crate::{
-    devices::{Devices, Output, Overruled},
+    seat::Part,
     talk::{Arrived, Arriving, Leaving, Secured, Talk, frame, take_frame},
     unit::Version,
 };
@@ -44,11 +44,48 @@ const MOST_LINES: usize = 8;
 const TO_MEET: u8 = 1;
 const TO_VISIT: u8 = 2;
 
-pub enum Act {
+/// What a person wants.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Order {
+    Find,
+    /// The unit with this id.
+    Join([u8; 16]),
+    /// Another EvolOS may use its one try, and gets this name.
+    Allow(String),
+    SameDigits,
+    StopJoining,
+    Remove(PublicKey),
+    Leave,
+    ChangeActive(PublicKey),
+    TakeOver,
+}
+
+/// What a person should see.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum News {
+    Unit(Option<UnitInfo>),
+    Found {
+        id: [u8; 16],
+        name: String,
+    },
+    Searched,
+    Joining(Joining),
+    Changing(Changing),
+    /// Another one took over in the meantime. This was only here, and so many
+    /// more.
+    Overruled {
+        lost: Vec<String>,
+        more: u16,
+    },
+}
+
+/// What has to happen outside. `T` is what the part tells, see [`Part::Told`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Act<T> {
     Network(UnitConnectionRequest),
-    Chat(DevicesEvent),
-    /// The list is another one now.
-    List(Vec<Output>),
+    News(News),
+    /// The state of the part is another one now.
+    Changed(T),
 }
 
 struct Line {
@@ -105,7 +142,7 @@ struct Wanted {
     places: Vec<SocketAddr>,
 }
 
-pub struct Managers {
+pub struct Managers<P: Part> {
     random: Random,
     has_network: bool,
     announced: Option<Announcement>,
@@ -130,13 +167,13 @@ pub struct Managers {
     failures: u32,
     /// How often the active manager looked for another one that took over.
     looks_done: u32,
-    told: Option<DevicesEvent>,
+    told: Option<Option<UnitInfo>>,
     /// The stick here does not take the list.
     pub cannot_save: bool,
-    acts: Vec<Act>,
+    acts: Vec<Act<P::Told>>,
 }
 
-impl Managers {
+impl<P: Part> Managers<P> {
     pub fn new(random: Random) -> Self {
         Managers {
             random,
@@ -161,18 +198,18 @@ impl Managers {
         }
     }
 
-    pub fn network_connected(&mut self, devices: &mut Devices, now: Duration) -> Vec<Act> {
-        let acts = self.network_lost(devices, now);
+    pub fn network_connected(&mut self, part: &mut P, now: Duration) -> Vec<Act<P::Told>> {
+        let acts = self.network_lost(part, now);
         self.has_network = true;
         acts
     }
 
     /// The network cell is gone and has taken all lines with it.
-    pub fn network_lost(&mut self, devices: &mut Devices, now: Duration) -> Vec<Act> {
+    pub fn network_lost(&mut self, part: &mut P, now: Duration) -> Vec<Act<P::Told>> {
         self.has_network = false;
         self.announced = None;
         for at in (0..self.lines.len()).rev() {
-            self.lost(at, devices, now);
+            self.lost(at, part, now);
         }
         self.searched();
         self.due = now;
@@ -181,13 +218,13 @@ impl Managers {
     }
 
     /// The chat is new. What it does not know about, nobody finishes.
-    pub fn chat_connected(&mut self) -> Vec<Act> {
+    pub fn chat_connected(&mut self) -> Vec<Act<P::Told>> {
         self.is_asked = false;
         self.stop_joining();
         self.acts()
     }
 
-    fn acts(&mut self) -> Vec<Act> {
+    fn acts(&mut self) -> Vec<Act<P::Told>> {
         core::mem::take(&mut self.acts)
     }
 
@@ -196,8 +233,7 @@ impl Managers {
     }
 
     fn joining(&mut self, joining: Joining) {
-        let event = DevicesEvent::Joining(joining);
-        self.acts.push(Act::Chat(event));
+        self.acts.push(Act::News(News::Joining(joining)));
     }
 
     fn failed(&mut self, problem: JoinProblem) {
@@ -206,16 +242,16 @@ impl Managers {
 }
 
 /// What a person wants.
-impl Managers {
-    pub fn request(
+impl<P: Part> Managers<P> {
+    pub fn order(
         &mut self,
-        request: DevicesRequest,
-        devices: &mut Devices,
+        order: Order,
+        part: &mut P,
         me: Option<&Identity>,
         now: Duration,
-    ) -> Vec<Act> {
-        match request {
-            DevicesRequest::FindUnits => {
+    ) -> Vec<Act<P::Told>> {
+        match order {
+            Order::Find => {
                 self.is_asked = true;
                 self.found.clear();
                 if self.has_network {
@@ -224,23 +260,24 @@ impl Managers {
                     self.searched();
                 }
             }
-            DevicesRequest::JoinUnit(unit) => self.join(unit, devices, me, now),
-            DevicesRequest::AllowJoin(name) => self.allow(&name, devices, me, now),
-            DevicesRequest::SameDigits => self.same_digits(devices, now),
-            DevicesRequest::StopJoining => self.stop_joining(),
-            DevicesRequest::RemoveManager(key) => {
-                if let Some(unit) = devices.own_unit() {
+            Order::Join(unit) => self.join(unit, part, me, now),
+            Order::Allow(name) => self.allow(&name, part, me, now),
+            Order::SameDigits => self.same_digits(part, now),
+            Order::StopJoining => self.stop_joining(),
+            Order::Remove(key) => {
+                if let Some(unit) = part.seat_mut().own_unit() {
                     unit.remove(key);
                     self.end_with(key);
                 }
             }
-            DevicesRequest::LeaveUnit if devices.is_passive() => {
+            Order::Leave if part.seat().is_passive() => {
                 self.say_goodbye(now);
-                self.acts.push(Act::List(devices.leave(now)));
+                self.acts.push(Act::Changed(part.leave(now)));
             }
-            DevicesRequest::ChangeActive(key) => self.change_active(key, devices, now),
-            DevicesRequest::TakeOver => self.take_over(devices, now),
-            _ => {}
+            Order::ChangeActive(key) => self.change_active(key, part, now),
+            Order::TakeOver => self.take_over(part, now),
+            // The active one cannot leave.
+            Order::Leave => {}
         }
         self.acts()
     }
@@ -297,35 +334,35 @@ impl Managers {
 }
 
 /// What others do.
-impl Managers {
+impl<P: Part> Managers<P> {
     pub fn event(
         &mut self,
         event: UnitConnectionEvent,
-        devices: &mut Devices,
+        part: &mut P,
         me: &Identity,
         now: Duration,
-    ) -> Vec<Act> {
+    ) -> Vec<Act<P::Told>> {
         match event {
-            UnitConnectionEvent::Found { unit, at } => self.found(unit, at, devices),
+            UnitConnectionEvent::Found { unit, at } => self.found(unit, at, part),
             UnitConnectionEvent::Searched => {
                 self.searched();
-                self.visit(devices, now);
+                self.visit(part, now);
             }
             UnitConnectionEvent::Connection(ConnectionEvent::Opened { id }) => {
-                self.opened(id, devices, me, now);
+                self.opened(id, part, me, now);
             }
             UnitConnectionEvent::Connection(ConnectionEvent::Data { id, data }) => {
                 if let Some(line) = self.lines.iter_mut().find(|line| line.id == id) {
                     line.received.extend(data);
                     line.heard = now;
                 }
-                while self.read(id, devices, me, now) {}
+                while self.read(id, part, me, now) {}
             }
             UnitConnectionEvent::Connection(
                 ConnectionEvent::Closed { id } | ConnectionEvent::Offline { id },
             ) => {
                 if let Some(at) = self.lines.iter().position(|line| line.id == id) {
-                    self.lost(at, devices, now);
+                    self.lost(at, part, now);
                 }
             }
             UnitConnectionEvent::Connection(_) => {}
@@ -333,14 +370,17 @@ impl Managers {
         self.acts()
     }
 
-    fn found(&mut self, unit: Announcement, at: SocketAddr, devices: &Devices) {
+    fn found(&mut self, unit: Announcement, at: SocketAddr, part: &P) {
         if !self.searching || unit_name(&unit.name).as_ref() != Some(&unit.name) {
             return;
         }
         let is_known = self.found.iter().any(|(one, _)| one.id == unit.id);
-        let is_own = devices.unit().is_some_and(|own| own.id == unit.id);
+        let is_own = part
+            .seat()
+            .unit()
+            .is_some_and(|own| own.members.id == unit.id);
         if self.is_asked && !is_known && !is_own {
-            self.acts.push(Act::Chat(DevicesEvent::UnitFound {
+            self.acts.push(Act::News(News::Found {
                 id: unit.id,
                 name: unit.name.clone(),
             }));
@@ -351,7 +391,7 @@ impl Managers {
     fn searched(&mut self) {
         self.searching = false;
         if core::mem::take(&mut self.is_asked) {
-            self.acts.push(Act::Chat(DevicesEvent::UnitsSearched));
+            self.acts.push(Act::News(News::Searched));
         }
     }
 
@@ -360,9 +400,12 @@ impl Managers {
         pause.min(LAST_PAUSE)
     }
 
-    fn opened(&mut self, id: u32, devices: &Devices, me: &Identity, now: Duration) {
+    fn opened(&mut self, id: u32, part: &P, me: &Identity, now: Duration) {
         if id >= FIRST_ACCEPTED {
-            if self.lines.len() < MOST_LINES && !devices.is_passive() && devices.unit().is_some() {
+            if self.lines.len() < MOST_LINES
+                && !part.seat().is_passive()
+                && part.seat().unit().is_some()
+            {
                 self.add(id, State::Called, now);
             } else {
                 self.network(UnitConnectionRequest::Close { id });
@@ -395,7 +438,7 @@ impl Managers {
     }
 
     /// Reads the next message, if all of it is there.
-    fn read(&mut self, id: u32, devices: &mut Devices, me: &Identity, now: Duration) -> bool {
+    fn read(&mut self, id: u32, part: &mut P, me: &Identity, now: Duration) -> bool {
         let Some(at) = self.lines.iter().position(|line| line.id == id) else {
             return false;
         };
@@ -404,27 +447,27 @@ impl Managers {
             Ok(Some(message)) => message,
             Ok(None) => return false,
             Err(_) => {
-                self.break_off(at, devices, now);
+                self.break_off(at, part, now);
                 return false;
             }
         };
         let is_fine = match core::mem::replace(&mut line.state, State::Done) {
-            State::Called => self.called(id, &message, devices, me, now),
+            State::Called => self.called(id, &message, part, me, now),
             State::Meeting { meeting, .. } => self.meet(id, *meeting, &message, now),
             State::Comparing {
                 secured,
                 here,
                 there,
-            } => self.compared(id, (secured, here, there), &message, devices, now),
+            } => self.compared(id, (secured, here, there), &message, part, now),
             State::Calling(call, callee) => {
-                self.answered(id, *call, callee.key, &message, devices, now)
+                self.answered(id, *call, callee.key, &message, part, now)
             }
-            State::Open(open) => self.talk(id, open, &message, devices, now),
+            State::Open(open) => self.talk(id, open, &message, part, now),
             // It talks although it is not its turn.
             State::Opening(_) | State::Done => false,
         };
         if !is_fine && let Some(at) = self.lines.iter().position(|line| line.id == id) {
-            self.break_off(at, devices, now);
+            self.break_off(at, part, now);
         }
         is_fine
     }
@@ -440,7 +483,7 @@ impl Managers {
         &mut self,
         id: u32,
         message: &[u8],
-        devices: &mut Devices,
+        part: &mut P,
         me: &Identity,
         now: Duration,
     ) -> bool {
@@ -461,10 +504,11 @@ impl Managers {
                 let Ok(first) = <&[u8; FIRST]>::try_from(first) else {
                     return false;
                 };
-                let Some(unit) = devices.own_unit() else {
+                let Some(unit) = part.seat_mut().own_unit() else {
                     return false;
                 };
-                let is_other = |key: &[u8; 32]| key != me.public() && unit.knows(PublicKey(*key));
+                let is_other =
+                    |key: &[u8; 32]| key != me.public() && unit.members.knows(PublicKey(*key));
                 let Ok((connection, other, answer)) = accept(me, first, self.random, is_other)
                 else {
                     return false;
@@ -473,7 +517,7 @@ impl Managers {
                 self.send(id, [frame(&answer)]);
                 let secured = Secured::new(connection, other);
                 self.set(id, State::Open(Open::new(secured, false, now).into()));
-                self.connected(id, other, devices);
+                self.connected(id, other, part);
                 true
             }
             _ => false,
@@ -487,7 +531,7 @@ impl Managers {
         call: Call,
         active: PublicKey,
         message: &[u8],
-        devices: &mut Devices,
+        part: &mut P,
         now: Duration,
     ) -> bool {
         let second = <&[u8; SECOND]>::try_from(message).ok();
@@ -495,26 +539,26 @@ impl Managers {
             return false;
         };
         let mut secured = Secured::new(connection, active);
-        let have = self.have(devices);
+        let have = self.have(part);
         self.send(id, [secured.write(&have)]);
         self.set(id, State::Open(Open::new(secured, false, now).into()));
-        self.connected(id, active, devices);
+        self.connected(id, active, part);
         true
     }
 
     /// This side ends a line, because the other one talks nonsense or is silent.
-    fn break_off(&mut self, at: usize, devices: &mut Devices, now: Duration) {
+    fn break_off(&mut self, at: usize, part: &mut P, now: Duration) {
         let id = self.lines[at].id;
         self.network(UnitConnectionRequest::Close { id });
-        self.ended(at, JoinProblem::Nonsense, devices, now);
+        self.ended(at, JoinProblem::Nonsense, part, now);
     }
 
     /// The other side ended a line, or the network did.
-    fn lost(&mut self, at: usize, devices: &mut Devices, now: Duration) {
-        self.ended(at, JoinProblem::Stopped, devices, now);
+    fn lost(&mut self, at: usize, part: &mut P, now: Duration) {
+        self.ended(at, JoinProblem::Stopped, part, now);
     }
 
-    fn ended(&mut self, at: usize, why: JoinProblem, devices: &mut Devices, now: Duration) {
+    fn ended(&mut self, at: usize, why: JoinProblem, part: &mut P, now: Duration) {
         let line = self.lines.remove(at);
         let is_called = line.id >= FIRST_ACCEPTED;
         let fail = |this: &mut Self, problem| {
@@ -535,11 +579,11 @@ impl Managers {
             State::Comparing { .. } => fail(self, why),
             State::Open(open) if open.joins => fail(self, why),
             State::Open(open) => {
-                devices.seen(open.secured.other).contact = Contact::Lost(now);
+                part.seat_mut().seen(open.secured.other).contact = Contact::Lost(now);
                 self.due = now + self.pause();
             }
             State::Calling(_, one) if one.is_expected && why == JoinProblem::Stopped => {
-                devices.seen(one.key).contact = Contact::Refused;
+                part.seat_mut().seen(one.key).contact = Contact::Refused;
             }
             _ => {}
         }
@@ -547,8 +591,8 @@ impl Managers {
 }
 
 /// What time brings.
-impl Managers {
-    pub fn go_on(&mut self, devices: &mut Devices, now: Duration) -> Vec<Act> {
+impl<P: Part> Managers<P> {
+    pub fn go_on(&mut self, part: &mut P, now: Duration) -> Vec<Act<P::Told>> {
         if self.permission.take_if(|one| now >= one.until).is_some() {
             self.failed(JoinProblem::TimedOut);
         }
@@ -561,37 +605,38 @@ impl Managers {
                     true => JoinProblem::TimedOut,
                     false => JoinProblem::Unreachable,
                 };
-                self.ended(at, why, devices, now);
+                self.ended(at, why, part, now);
             }
         }
-        self.hand_over(devices, now);
-        if devices.take_challenge() {
+        self.hand_over(part, now);
+        if part.seat_mut().take_challenge() {
             self.looks_done = 0;
             self.due = now;
         }
         if self.has_network {
-            self.announce(devices);
-            self.share(devices);
-            self.pulse(devices, now);
-            if self.looks(devices) && now >= self.due {
+            self.announce(part);
+            self.share(part);
+            self.pulse(part, now);
+            if self.looks(part) && now >= self.due {
                 self.found.clear();
                 self.find();
             }
         }
-        let unit = devices.show_unit();
+        let unit = part.seat().show(|key| part.known(key));
         if self.told.as_ref() != Some(&unit) {
             let is_first = self.told.replace(unit.clone()).is_none();
-            self.acts.extend((!is_first).then_some(Act::Chat(unit)));
+            self.acts
+                .extend((!is_first).then_some(Act::News(News::Unit(unit))));
         }
         self.acts()
     }
 
     /// Only the active manager can be found and called.
-    fn announce(&mut self, devices: &mut Devices) {
-        let unit = devices.own_unit().map(|unit| Announcement {
-            id: unit.id,
-            name: unit.name.clone(),
-            number: unit.version.number,
+    fn announce(&mut self, part: &mut P) {
+        let unit = part.seat_mut().own_unit().map(|unit| Announcement {
+            id: unit.members.id,
+            name: unit.members.name.clone(),
+            number: unit.role.version.number,
         });
         if self.announced == unit {
             return;
@@ -606,14 +651,14 @@ impl Managers {
     }
 
     /// When [`Managers::go_on`] has something to do at the latest.
-    pub fn deadline(&self, devices: &Devices, now: Duration) -> Option<Duration> {
+    pub fn deadline(&self, part: &P, now: Duration) -> Option<Duration> {
         let lines = self.lines.iter().map(|line| match &line.state {
             State::Open(open) if line.id < FIRST_ACCEPTED && open.arriving.is_none() => {
                 open.pulse.min(line.ends())
             }
             _ => line.ends(),
         });
-        let looks = self.looks(devices);
+        let looks = self.looks(part);
         let permission = self.permission.as_ref().map(|one| one.until);
         let all = lines
             .chain(permission)

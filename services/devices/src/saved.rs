@@ -6,9 +6,8 @@ use core::net::SocketAddr;
 use evolos_device::{Function, PublicKey, Rights};
 use evolos_protocol::{Said, Tag, Updates};
 use evolos_secure::Identity;
+use evolos_unit::{FirstUnit, Unit, Unreadable};
 use serde::{Deserialize, Serialize};
-
-use crate::unit::{FirstUnit, Unit};
 
 /// Changes when an older EvolOS could not read the list any more.
 const VERSION: u8 = 1;
@@ -59,11 +58,6 @@ pub struct SavedUpdates {
     pub trying: Option<(PublicKey, String)>,
 }
 
-/// The stick has a list that this EvolOS does not understand. It must stay as
-/// it is, because a newer EvolOS may have written it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Unreadable;
-
 impl SavedList {
     pub fn write(&self, unit: Option<&Unit>) -> Vec<u8> {
         const FINE: &str = "a list can always be written";
@@ -88,7 +82,8 @@ impl SavedList {
         data
     }
 
-    /// Nothing at all is a new list.
+    /// Nothing at all is a new list. One that this EvolOS does not understand must
+    /// stay as it is, because a newer EvolOS may have written it.
     pub fn read(data: &[u8]) -> Result<(SavedList, Option<Unit>), Unreadable> {
         match data.split_first() {
             None => {

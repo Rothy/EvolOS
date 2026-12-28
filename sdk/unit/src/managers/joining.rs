@@ -3,16 +3,10 @@
 
 use super::*;
 
-impl Managers {
-    pub(super) fn join(
-        &mut self,
-        unit: [u8; 16],
-        devices: &Devices,
-        me: Option<&Identity>,
-        now: Duration,
-    ) {
+impl<P: Part> Managers<P> {
+    pub(super) fn join(&mut self, unit: [u8; 16], part: &P, me: Option<&Identity>, now: Duration) {
         self.stop_joining();
-        if devices.unit().is_some() || devices.count() > 0 {
+        if part.seat().unit().is_some() || !part.is_empty() {
             return self.failed(JoinProblem::NotEmpty);
         }
         if me.is_none() {
@@ -46,21 +40,15 @@ impl Managers {
         }
     }
 
-    pub(super) fn allow(
-        &mut self,
-        name: &str,
-        devices: &mut Devices,
-        me: Option<&Identity>,
-        now: Duration,
-    ) {
+    pub(super) fn allow(&mut self, name: &str, part: &mut P, me: Option<&Identity>, now: Duration) {
         self.stop_joining();
-        let Some(unit) = devices.own_unit() else {
+        let Some(unit) = part.seat_mut().own_unit() else {
             return;
         };
         let Some(name) = unit_name(name) else {
             return self.failed(JoinProblem::Name);
         };
-        if unit.managers.len() >= evolos_protocol::MAX_MANAGERS {
+        if unit.members.all.len() >= evolos_protocol::MAX_MANAGERS {
             return self.failed(JoinProblem::Full);
         }
         if me.is_none() {
@@ -86,7 +74,7 @@ impl Managers {
         }
     }
 
-    pub(super) fn same_digits(&mut self, devices: &mut Devices, now: Duration) {
+    pub(super) fn same_digits(&mut self, part: &mut P, now: Duration) {
         let mut lines = self.lines.iter_mut();
         let found = lines.find_map(|line| match &mut line.state {
             State::Comparing {
@@ -102,7 +90,7 @@ impl Managers {
         *here = true;
         let is_called = id >= FIRST_ACCEPTED;
         if is_called && there {
-            return self.welcome(id, devices, now);
+            return self.welcome(id, part, now);
         }
         // The active manager says it with the list.
         let message = (!is_called).then(|| secured.write(&Talk::Agreed));
@@ -111,7 +99,7 @@ impl Managers {
     }
 
     /// Both people agreed, so the caller belongs to the unit.
-    pub(super) fn welcome(&mut self, id: u32, devices: &mut Devices, now: Duration) {
+    pub(super) fn welcome(&mut self, id: u32, part: &mut P, now: Duration) {
         let Some(line) = self.lines.iter_mut().find(|line| line.id == id) else {
             return;
         };
@@ -121,16 +109,19 @@ impl Managers {
         };
         let other = secured.other;
         let name = core::mem::take(&mut self.newcomer);
-        let is_added = devices.own_unit().map(|unit| unit.add(other, name));
+        let is_added = part
+            .seat_mut()
+            .own_unit()
+            .map(|unit| unit.members.add(other, name));
         if is_added != Some(true) {
             self.close(id);
             return self.failed(JoinProblem::Full);
         }
         line.state = State::Open(Open::new(secured, false, now).into());
         line.heard = now;
-        self.connected(id, other, devices);
+        self.connected(id, other, part);
         // The caller counts on a list, also if it is not the newest any more.
-        devices.seen(other).has = None;
+        part.seat_mut().seen(other).has = None;
         self.joining(Joining::Joined);
     }
 
@@ -190,7 +181,7 @@ impl Managers {
         id: u32,
         (mut secured, here, there): (Secured, bool, bool),
         message: &[u8],
-        devices: &mut Devices,
+        part: &mut P,
         now: Duration,
     ) -> bool {
         let is_called = id >= FIRST_ACCEPTED;
@@ -204,14 +195,14 @@ impl Managers {
                 };
                 self.set(id, state);
                 if here {
-                    self.welcome(id, devices, now);
+                    self.welcome(id, part, now);
                 }
                 true
             }
             // Before the person here has agreed, nobody can send a list.
             Some(Talk::List(size)) if !is_called && here => {
                 let mut open = Open::new(secured, true, now);
-                open.arriving = Arriving::new(size);
+                open.arriving = Arriving::new(size, P::MOST);
                 let is_fine = open.arriving.is_some();
                 self.set(id, State::Open(open.into()));
                 is_fine

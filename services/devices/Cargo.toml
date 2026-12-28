@@ -18,6 +18,7 @@ evolos-protocol = { path = "../../sdk/protocol" }
 evolos-recognize = { path = "../../embedded/recognize" }
 evolos-saved = { path = "../../sdk/saved" }
 evolos-secure = { path = "../../sdk/secure" }
+evolos-unit = { path = "../../sdk/unit" }
 getrandom = "0.4.4"
 postcard = { version = "1.1", default-features = false, features = ["alloc"] }
 serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }

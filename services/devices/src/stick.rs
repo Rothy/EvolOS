@@ -4,11 +4,9 @@
 use alloc::vec::Vec;
 use evolos_protocol::{DeviceListRequest, MAX_TEXT};
 use evolos_saved::DEVICES;
+use evolos_unit::Unreadable;
 
-use crate::{
-    devices::Devices,
-    saved::{SavedList, Unreadable},
-};
+use crate::{devices::Devices, saved::SavedList};
 
 #[derive(Default)]
 pub struct OnStick {

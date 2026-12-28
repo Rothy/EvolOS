@@ -1,0 +1,17 @@
+[package]
+name = "evolos-unit"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "How several EvolOS work together: one is active, the others keep a copy and can take its place"
+
+[dependencies]
+evolos-device = { path = "../device" }
+evolos-protocol = { path = "../protocol" }
+evolos-secure = { path = "../secure" }
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false, features = ["alloc", "derive"] }
+
+[dev-dependencies]
+getrandom = "0.4.4"

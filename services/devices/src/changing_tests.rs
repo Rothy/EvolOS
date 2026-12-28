@@ -43,7 +43,8 @@ impl Home {
     }
 
     fn number(&self, at: usize) -> u32 {
-        self.pcs[at].center.devices.unit().unwrap().version.number
+        let unit = self.pcs[at].center.devices.unit();
+        unit.unwrap().role.version.number
     }
 
     fn rename(&mut self, at: usize, which: usize, name: &str) {

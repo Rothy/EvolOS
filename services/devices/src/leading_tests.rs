@@ -277,7 +277,7 @@ fn a_new_unit_goes_on_with_the_number_of_its_devices() {
     home.pass(30);
     let number = |home: &Home, at: usize| {
         let unit = home.pcs[at].center.devices.unit();
-        unit.unwrap().version.number
+        unit.unwrap().role.version.number
     };
     assert_eq!((number(&home, 0), number(&home, 1)), (40, 40));
     let kitchen = home.own_key(1);

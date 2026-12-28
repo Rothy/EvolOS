@@ -1610,6 +1610,7 @@ dependencies = [
  "evolos-recognize",
  "evolos-saved",
  "evolos-secure",
+ "evolos-unit",
  "getrandom 0.4.4",
  "postcard",
  "serde",
@@ -1990,6 +1991,18 @@ dependencies = [
  "evolos-protocol",
  "evolos-release",
  "evolos-saved",
+]
+
+[[package]]
+name = "evolos-unit"
+version = "0.1.0"
+dependencies = [
+ "evolos-device",
+ "evolos-protocol",
+ "evolos-secure",
+ "getrandom 0.4.4",
+ "postcard",
+ "serde",
 ]
 
 [[package]]

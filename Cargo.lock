@@ -1638,6 +1638,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-devices-cell"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-device",
+ "evolos-devices",
+ "evolos-fake-device",
+ "evolos-protocol",
+ "evolos-secure",
+ "getrandom 0.4.4",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "evolos-devices-view"
 version = "0.1.0"
 dependencies = [

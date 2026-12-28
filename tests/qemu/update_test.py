@@ -444,8 +444,7 @@ def a_listed_driver_stays(stick: Stick) -> None:
         owner.wait("the page", lambda now: now != question)
         owner.look()
         assert loaded(network) == {drivers.LIST_FILE}, "nobody agreed yet"
-        owner.press("tab")
-        owner.press("ret")
+        owner.press("ret")  # The focus is on the same button again.
         owner.wait("the question", lambda now: now == question)
         log = len(guest.output)
         owner.press("right")

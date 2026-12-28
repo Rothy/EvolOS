@@ -174,6 +174,11 @@ impl Action {
             Action::Choose(Choose::ActiveLow(on)) => Action::Choose(Choose::ActiveLow(!on)),
             Action::LookForDriver(index) => Action::LoadDriver(index),
             Action::Choose(Choose::Safe(on)) => Action::Choose(Choose::Safe(!on)),
+            // Its buttons go, and these are next to them.
+            Action::RepairUse(place) => Action::EndUse(place),
+            Action::EndUse(_) => Action::AskUse,
+            // The field for the tags is closed.
+            Action::Write(Field::Tags) | Action::SaveTags | Action::Cancel => Action::EditTags,
             _ => return None,
         })
     }
@@ -301,6 +306,8 @@ pub struct Devices {
     pub(crate) effects: Vec<DevicesRequest>,
 
     pub(crate) focus: Option<Action>,
+    /// What opened the dialog.
+    pub(crate) opener: Option<Action>,
     pub(crate) hover: Option<Action>,
     pub(crate) pressed: Option<Action>,
     button: bool,
@@ -354,6 +361,7 @@ impl Default for Devices {
             next: Self::FIRST,
             effects: Vec::new(),
             focus: None,
+            opener: None,
             hover: None,
             pressed: None,
             button: false,
@@ -595,6 +603,7 @@ impl Devices {
     fn select(&mut self, key: Option<PublicKey>) {
         self.selected = key;
         self.close_dialog();
+        self.focus = None;
         self.edits_tags = false;
         self.scroll = Scroll::default();
     }
@@ -700,6 +709,9 @@ impl Devices {
 
     /// What `Close` means is up to the program around it.
     pub fn act(&mut self, action: Action) {
+        if self.question.is_none() {
+            self.opener = Some(action);
+        }
         match action {
             Action::Open(key) if self.find(key).is_some() => return self.select(Some(key)),
             Action::Back => {
@@ -775,7 +787,9 @@ impl Devices {
                 return self.ask(Question::RemoveDriver(vendor, product));
             }
             Action::Cancel => {
-                self.close_dialog();
+                if self.question.is_some() {
+                    self.close_dialog();
+                }
                 self.edits_tags = false;
                 return;
             }
@@ -911,8 +925,9 @@ impl Devices {
             }
             Action::Remove => self.ask(Question::Remove),
             Action::Agree => {
-                self.focus = None;
-                match self.question.take() {
+                let question = self.question;
+                self.close_dialog();
+                match question {
                     Some(Question::Switch(place, on)) => self.switch(place, on),
                     Some(Question::Remove) => {
                         self.effects.push(DevicesRequest::Remove { device: key });
@@ -958,8 +973,7 @@ impl Devices {
             }
         }
         self.effects.extend(wishes);
-        self.question = None;
-        self.focus = None;
+        self.close_dialog();
     }
 
     pub(crate) fn ask(&mut self, question: Question) {

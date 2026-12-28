@@ -266,8 +266,10 @@ impl Devices {
         }
         self.joining = None;
         self.draft = Draft::default();
-        self.question = None;
-        self.focus = None;
+        let is_open = self.question.take().is_some();
+        // Whoever clicks needs no place for the keyboard.
+        let uses_keyboard = self.focus.take().is_some();
+        self.focus = self.opener.filter(|_| is_open && uses_keyboard);
     }
 
     fn save_name(&mut self) -> Result<(), String> {

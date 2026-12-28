@@ -50,6 +50,9 @@ const RIGHTS: [Right; 3] = [Right::Observe, Right::Control, Right::Develop];
 
 impl Devices {
     pub fn view(&mut self, fonts: &mut Fonts, (width, height): (i32, i32)) -> Vec<Item> {
+        if self.question.is_none() {
+            self.opener = None;
+        }
         let whole = Rect::new(0, 0, width, height);
         let items = self.draw(fonts, whole);
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);

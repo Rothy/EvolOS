@@ -587,6 +587,9 @@ fn note(event: &DevicesEvent) {
         DevicesEvent::Joining(joining) => log!("joining: {joining:?}"),
         DevicesEvent::Changing(changing) => log!("changing the active manager: {changing:?}"),
         DevicesEvent::Overruled { .. } => log!("another manager has taken over"),
+        DevicesEvent::Introduced(info) => log!("introduction: {:?}", info.state),
+        DevicesEvent::IntroductionEnded(_) => log!("an introduction ended"),
+        DevicesEvent::NotIntroduced { problem, .. } => log!("not introduced: {problem:?}"),
         DevicesEvent::Question(Some(_)) => log!("automation: a person is asked"),
         DevicesEvent::Question(None) => log!("automation: nobody is asked any more"),
         _ => {}

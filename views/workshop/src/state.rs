@@ -2,19 +2,25 @@
 
 use alloc::{string::String, vec::Vec};
 use core::mem;
+use evolos_actions::Layout;
 use evolos_elements::{
+    editor::Editor,
     flow::{Scroll, Stop, is_at_end, next_stop},
+    font::Fonts,
     layout::Page,
     paint::Rect,
     scene::hit_at,
 };
 use evolos_protocol::{
-    Key, Paper, Step, UsbDevice, WorkshopEvent, WorkshopRequest, WorkshopState, keys,
+    Key, MAX_WORDS, Paper, Step, UsbDevice, WorkshopEvent, WorkshopRequest, WorkshopState, keys,
 };
+use evolos_setup::keyboard;
 
-const PAPERS: usize = 6;
+const PAPERS: usize = 9;
 /// Pixels for each press of an arrow key.
 const LINE: i32 = 52;
+/// Letters that a person can write to the model.
+const LETTERS: usize = 400;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -29,25 +35,26 @@ pub enum Action {
     Keep,
     /// Begins again with the same device.
     StartOver,
-    Find,
-    Load,
-    UseFile,
-    Describe,
-    /// How often the model may correct the program.
-    Corrections(u8),
+    /// The model is right about the device and can build the driver.
+    Yes,
+    /// The text field.
     Write,
-    Try,
+    /// The model gets what the person wrote.
+    Send,
+    GoOn,
     Works,
     DoesNotWork,
-    More,
     Stop,
+    /// Shows or hides what the models wrote.
+    ShowWork,
 }
 
 /// What the program does for the view.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Order {
     Tell(WorkshopRequest),
-    /// The person agreed: the manager gets this program for this device.
+    /// The person agreed to it before: the manager gets this program for this
+    /// device.
     Start {
         device: UsbDevice,
         program: String,
@@ -67,7 +74,12 @@ pub struct Workshop {
     pub(crate) model: String,
     /// How much the model has written, in bytes.
     pub(crate) written: usize,
-    pub(crate) corrections: u8,
+    pub(crate) words: Editor,
+    pub(crate) shows_work: bool,
+    /// Drivers for this device may start after their review.
+    has_agreed: bool,
+    /// The person went to choose a strong model.
+    needs_model: bool,
     /// The program as it was drawn last, for this width.
     pub(crate) program: Option<(i32, Page)>,
     orders: Vec<Order>,
@@ -88,7 +100,10 @@ impl Default for Workshop {
             waiting: None,
             model: String::new(),
             written: 0,
-            corrections: 3,
+            words: Editor::new(LETTERS),
+            shows_work: false,
+            has_agreed: false,
+            needs_model: false,
             program: None,
             orders: Vec::new(),
             scroll: Scroll::default(),
@@ -107,13 +122,22 @@ impl Workshop {
     pub fn open(&mut self, device: UsbDevice) {
         self.leave_page();
         self.waiting = None;
+        let step = self.state.step;
         // EvolOS keeps a finished driver, so nothing gets lost.
-        let is_free = matches!(self.state.step, Step::Empty | Step::Works);
-        match self.is_about(&device) {
-            true => {}
-            false if is_free => self.tell(WorkshopRequest::Begin(device)),
-            false => self.waiting = Some(device),
+        let is_over = matches!(step, Step::Empty | Step::Works | Step::Impossible);
+        if is_over || step == Step::Question && !self.is_about(&device) {
+            self.begin(device);
+        } else if !self.is_about(&device) {
+            self.waiting = Some(device);
         }
+    }
+
+    fn begin(&mut self, device: UsbDevice) {
+        self.words.clear();
+        self.shows_work = false;
+        self.has_agreed = false;
+        self.needs_model = false;
+        self.tell(WorkshopRequest::Begin(device));
     }
 
     /// The same device can come back at another place.
@@ -126,22 +150,19 @@ impl Workshop {
         self.state.step
     }
 
+    /// Nothing goes on before the person does something.
+    pub fn needs_person(&self) -> bool {
+        let step = self.state.step;
+        !step.is_working() && !matches!(step, Step::Empty | Step::Works)
+    }
+
     pub fn device(&self) -> &UsbDevice {
         &self.state.device
     }
 
     pub fn event(&mut self, event: WorkshopEvent) {
         match event {
-            WorkshopEvent::State(state) => {
-                if is_running(self.state.step) && !is_running(state.step) {
-                    self.orders.push(Order::End);
-                }
-                if state.step != self.state.step {
-                    self.leave_page();
-                    self.written = 0;
-                }
-                self.state = state;
-            }
+            WorkshopEvent::State(state) => self.go_to(state),
             WorkshopEvent::Paper { paper, text, first } => {
                 if paper == Paper::Program {
                     self.program = None;
@@ -156,13 +177,34 @@ impl Workshop {
         }
     }
 
+    fn go_to(&mut self, state: WorkshopState) {
+        let before = mem::replace(&mut self.state, state).step;
+        let step = self.state.step;
+        if before.is_trying() && !step.is_trying() {
+            self.orders.push(Order::End);
+        }
+        if step == before {
+            return;
+        }
+        self.leave_page();
+        self.written = 0;
+        if step == Step::Trying && self.has_agreed {
+            self.orders.push(Order::Start {
+                device: self.state.device.clone(),
+                program: self.paper(Paper::Program).into(),
+            });
+        }
+    }
+
     pub fn lost(&mut self) {
         // Nobody watches over the driver any more.
-        if is_running(self.state.step) {
+        if self.state.step.is_trying() {
             self.orders.push(Order::End);
         }
         self.leave_page();
         self.waiting = None;
+        self.has_agreed = false;
+        self.needs_model = false;
         self.state = WorkshopState::default();
         self.papers = Default::default();
         self.program = None;
@@ -170,6 +212,17 @@ impl Workshop {
 
     pub fn set_model(&mut self, name: String) {
         self.model = name;
+        if self.needs_model && !self.model.is_empty() {
+            self.needs_model = false;
+            if self.state.step == Step::Stuck {
+                self.tell(WorkshopRequest::GoOn);
+            }
+        }
+    }
+
+    /// The work goes on as soon as there is a strong model.
+    pub fn needs_model(&self) -> bool {
+        self.needs_model
     }
 
     pub fn add_written(&mut self, bytes: usize) {
@@ -197,71 +250,78 @@ impl Workshop {
 
     /// The program itself opens other views and keeps a driver that works.
     pub fn act(&mut self, action: Action) {
-        let corrections = self.corrections;
         match action {
-            Action::Corrections(count) => {
-                self.corrections = count;
-                return;
-            }
-            Action::Close | Action::ChooseModel => {
+            Action::Close | Action::Keep => self.waiting = None,
+            Action::ChooseModel => {
                 self.waiting = None;
-                // Only somebody who looks can say whether it works.
-                if self.state.step == Step::Trying {
-                    self.stop();
-                }
+                self.needs_model = true;
             }
             Action::Replace => {
                 if let Some(device) = self.waiting.take() {
-                    self.orders.push(Order::End);
-                    self.tell(WorkshopRequest::Begin(device));
+                    self.begin(device);
                 }
             }
-            Action::Keep => self.waiting = None,
             Action::Done => {}
-            Action::StartOver => {
-                let device = self.state.device.clone();
-                self.tell(WorkshopRequest::Begin(device));
+            Action::StartOver => self.begin(self.state.device.clone()),
+            Action::Yes => {
+                self.words.clear();
+                self.build();
             }
-            Action::Find => self.tell(WorkshopRequest::Find),
-            Action::Load => self.tell(WorkshopRequest::Load),
-            Action::UseFile => self.tell(WorkshopRequest::UseFile),
-            Action::Describe => self.tell(WorkshopRequest::Describe),
-            Action::Write => self.tell(WorkshopRequest::Write { corrections }),
-            Action::More => self.tell(WorkshopRequest::More { corrections }),
-            Action::Try => {
-                self.tell(WorkshopRequest::Try);
-                self.orders.push(Order::Start {
-                    device: self.state.device.clone(),
-                    program: self.paper(Paper::Program).into(),
-                });
+            Action::Write => {
+                self.focus = Some(Action::Write);
+                return;
+            }
+            Action::Send if self.words.is_blank() => return,
+            Action::Send if self.state.step.is_trying() => self.does_not_work(),
+            Action::Send => self.build(),
+            Action::GoOn => {
+                self.has_agreed = true;
+                self.tell(WorkshopRequest::GoOn);
             }
             Action::Works => self.tell(WorkshopRequest::Works),
-            Action::DoesNotWork => {
-                self.orders.push(Order::End);
-                self.tell(WorkshopRequest::DoesNotWork);
+            Action::DoesNotWork => self.does_not_work(),
+            Action::Stop if self.state.step.is_asking() => {
+                // The end of the answer comes back to the workshop.
+                self.orders.push(Order::StopModel);
             }
-            Action::Stop => self.stop(),
+            Action::Stop => {
+                if self.state.step.is_trying() {
+                    self.orders.push(Order::End);
+                }
+                self.tell(WorkshopRequest::Stop);
+            }
+            Action::ShowWork => {
+                self.shows_work = !self.shows_work;
+                return;
+            }
         }
         self.leave_page();
     }
 
-    fn stop(&mut self) {
-        match self.state.step {
-            // The end of the answer comes back to the workshop.
-            step if step.is_asking() => self.orders.push(Order::StopModel),
-            Step::Trying | Step::Works => {
-                self.orders.push(Order::End);
-                self.tell(WorkshopRequest::Stop);
-            }
-            _ => self.tell(WorkshopRequest::Stop),
-        }
+    fn build(&mut self) {
+        self.has_agreed = true;
+        let words = self.take_words();
+        self.tell(WorkshopRequest::Build { words });
+    }
+
+    fn does_not_work(&mut self) {
+        self.has_agreed = true;
+        let words = self.take_words();
+        self.tell(WorkshopRequest::DoesNotWork { words });
+    }
+
+    fn take_words(&mut self) -> String {
+        let mut words = self.words.text();
+        words.truncate(words.floor_char_boundary(MAX_WORDS));
+        self.words.clear();
+        words
     }
 
     pub fn wheel(&mut self, steps: i32) {
         self.scroll.wheel(steps);
     }
 
-    pub fn point(&mut self, place: (i32, i32), button: bool) -> Option<Action> {
+    pub fn point(&mut self, fonts: &mut Fonts, place: (i32, i32), button: bool) -> Option<Action> {
         let hit = hit_at(&self.hits, place);
         self.hover = hit;
         let was_pressed = mem::replace(&mut self.button, button);
@@ -273,18 +333,30 @@ impl Workshop {
         }
         let action = self.pressed.take().filter(|&action| hit == Some(action))?;
         self.focus = None;
+        if action == Action::Write {
+            self.focus = Some(action);
+            self.words.point(fonts, place);
+            return None;
+        }
         Some(action)
     }
 
-    pub fn key(&mut self, key: Key) -> Option<Action> {
+    pub fn key(&mut self, fonts: &mut Fonts, key: Key, layout: Layout) -> Option<Action> {
+        let writes = self.focus == Some(Action::Write);
         match key.usage {
             keys::ESCAPE if self.waiting.is_some() => return Some(Action::Keep),
             keys::ESCAPE => return Some(Action::Close),
             keys::TAB => self.move_focus(!key.shift),
+            keys::PAGE_UP | keys::PAGE_DOWN => self.scroll.page(key.usage == keys::PAGE_DOWN),
+            keys::ENTER | keys::KEYPAD_ENTER if writes => return Some(Action::Send),
+            _ if writes => {
+                if let Some(edit) = keyboard::edit(layout, key) {
+                    self.words.edit(fonts, edit);
+                }
+            }
             keys::LEFT | keys::RIGHT => self.move_focus(key.usage == keys::RIGHT),
             keys::UP => self.scroll.by(-LINE),
             keys::DOWN => self.scroll.by(LINE),
-            keys::PAGE_UP | keys::PAGE_DOWN => self.scroll.page(key.usage == keys::PAGE_DOWN),
             keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE => return self.focus,
             _ => {}
         }
@@ -311,8 +383,4 @@ impl Workshop {
             }
         }
     }
-}
-
-fn is_running(step: Step) -> bool {
-    matches!(step, Step::Trying | Step::Works)
 }

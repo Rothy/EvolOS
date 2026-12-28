@@ -135,7 +135,7 @@ impl App {
                 }
             }
             View::Workshop => {
-                if let Some(change) = self.workshop.point(place, button) {
+                if let Some(change) = self.workshop.point(&mut self.fonts, place, button) {
                     self.change_workshop(change);
                 }
             }
@@ -181,7 +181,8 @@ impl App {
             return;
         }
         if self.is_in_workshop() {
-            if let Some(change) = self.workshop.key(key) {
+            let layout = self.setup.layout;
+            if let Some(change) = self.workshop.key(&mut self.fonts, key, layout) {
                 self.change_workshop(change);
             }
             return;

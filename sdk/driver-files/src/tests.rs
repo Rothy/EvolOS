@@ -81,18 +81,31 @@ fn the_parts_come_together_again() {
 }
 
 #[test]
-fn a_driver_without_sources_has_no_files() {
+fn a_driver_without_a_description_has_no_files() {
     let refused = |change: fn(&mut SharedDriver)| {
         let mut driver = tester();
         change(&mut driver);
         driver.files().err()
     };
     let problem = Some(SharingProblem::Driver);
-    assert_eq!(refused(|it| it.documents.clear()), problem);
-    assert_eq!(refused(|it| it.documents = " \n\u{200b}\n".into()), problem);
     assert_eq!(refused(|it| it.description = "\n".into()), problem);
     assert_eq!(refused(|it| it.program.clear()), problem);
     assert_eq!(refused(|it| it.device = TriedDevice::default()), problem);
+}
+
+#[test]
+fn a_model_can_have_worked_from_what_it_knows() {
+    for documents in ["", " \n\u{200b}\n"] {
+        let driver = SharedDriver {
+            documents: documents.into(),
+            guesses: String::new(),
+            ..tester()
+        };
+        let files = driver.files().unwrap();
+        let start = "# Sources\n\nA model wrote the program in the workshop of EvolOS from what it \
+                     knows, without documents.\n\n## How the device works\n\n";
+        assert!(files.iter().any(|file| file.text.starts_with(start)));
+    }
 }
 
 #[test]

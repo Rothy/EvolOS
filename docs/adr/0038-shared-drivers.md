@@ -20,7 +20,7 @@ The [workshop](0035-workshop-for-drivers.md) ends with a program that works with
 
 **Nothing is changed or cut silently.** A program with letters that nobody can see is refused, because without them it would be another program than the one the person tried. In all other texts, these letters are taken out before the person sees them. A file that is too large is refused as a whole.
 
-**The workflow reads the driver and never runs it.** `driver.toml` must be exactly what EvolOS writes, so a driver cannot ask for another right or another device. The interpreter reads the program, and it may use only `time`, `log` and `usb`. Sources must be there. What the issue says never becomes part of a command.
+**The workflow reads the driver and never runs it.** `driver.toml` must be exactly what EvolOS writes, so a driver cannot ask for another right or another device. The interpreter reads the program, and it may use only `time`, `log` and `usb`. `SOURCES.md` must say how the driver was made: from which documents, or from what the model knows ([ADR 0062](0062-reviewer-for-drivers.md)). What the issue says never becomes part of a command.
 
 **The folder is `drivers/usb/NAME`,** and the name comes from the device. If the name is taken, the number of the issue is added. The folder has no crate, because there is nothing to compile.
 

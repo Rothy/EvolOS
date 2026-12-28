@@ -102,11 +102,11 @@ pub use view::{FromView, MAX_LINK_TEXT, MAX_VIEW, MOST_VIEWS, ToView, ViewKind};
 pub use views::{ViewsEvent, ViewsRequest};
 pub use web::{MAX_KIND, WebEvent, WebRequest, is_in_site, is_site};
 pub use workshop::{
-    MAX_CORRECTIONS, MAX_SOURCE, Paper, SOURCE_FILE, SourceEvent, SourceRequest, Step, TrialEvent,
+    MAX_SOURCE, MAX_WORDS, Paper, SOURCE_FILE, SourceEvent, SourceRequest, Step, TrialEvent,
     WorkshopEvent, WorkshopRequest, WorkshopState,
 };
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.

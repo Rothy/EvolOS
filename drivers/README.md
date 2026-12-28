@@ -60,7 +60,7 @@ With `usb`, a program reaches exactly one device, which no other part of EvolOS 
 
 ## A driver shared from EvolOS
 
-A driver from the [workshop](../docs/adr/0035-workshop-for-drivers.md) can become a pull request in the name of the person who built it ([ADR 0038](../docs/adr/0038-shared-drivers.md)). Its folder in `usb` has only `driver.toml`, `program.js`, `SOURCES.md` and `REPORT.md`. A [workflow](../.github/workflows/shared.yml) checks these files without running the program. The rules above apply to it as well, and the maintainer who merges it answers for them.
+A driver from the [workshop](../docs/adr/0035-workshop-for-drivers.md) can become a pull request in the name of the person who built it ([ADR 0038](../docs/adr/0038-shared-drivers.md)). Its folder in `usb` has only `driver.toml`, `program.js`, `SOURCES.md` and `REPORT.md`. A [workflow](../.github/workflows/shared.yml) checks these files without running the program. The model may have worked [from what it knows](../docs/adr/0062-reviewer-for-drivers.md), and `SOURCES.md` says so. The other rules above apply as well, and the maintainer who merges it answers for them.
 
 After the merge, the maintainer puts it into the [signed list of drivers](../docs/release.md#drivers). Whoever has the device can then load it in EvolOS, without a new version ([ADR 0054](../docs/adr/0054-drivers-from-a-signed-list.md)). A driver for several devices cannot be in the list yet, because the report of a person names only one.
 

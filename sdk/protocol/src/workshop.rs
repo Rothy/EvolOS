@@ -8,33 +8,26 @@ use crate::{End, UsbDevice};
 
 /// Longest document about a device, all of its files together.
 pub const MAX_SOURCE: usize = 64 << 10;
-/// Most corrections that a person can allow at once.
-pub const MAX_CORRECTIONS: u8 = 9;
+/// Longest text of a person to the model, in bytes.
+pub const MAX_WORDS: usize = 800;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkshopRequest {
-    /// Begins with this device. What was there before is gone.
+    /// Begins with this device. What was there before is gone. A model says
+    /// first what it takes the device for.
     Begin(UsbDevice),
-    /// Asks a model which files of FreeBSD fit to the device.
-    Find,
-    /// The person agreed to load the files that the model named.
-    Load,
-    /// Takes the file that the person put on the stick.
-    UseFile,
-    /// The person wants a description of the device.
-    Describe,
-    /// The person read the description and wants the program.
-    Write {
-        corrections: u8,
+    /// The person agreed that a model builds the driver and that it starts
+    /// after a review. `words` says what is different from what the model
+    /// thinks. Without any, it is right.
+    Build {
+        words: String,
     },
-    /// The person read the program and agreed. The manager starts it.
-    Try,
+    /// The person agreed to go on where the work stopped.
+    GoOn,
     /// Only a person can say it.
     Works,
-    DoesNotWork,
-    /// More corrections after the last ones did not help.
-    More {
-        corrections: u8,
+    DoesNotWork {
+        words: String,
     },
     /// Ends what is going on and keeps what is there.
     Stop,
@@ -65,10 +58,17 @@ pub enum Paper {
     Program,
     /// What the driver wrote in the last try.
     Log,
-    /// What went wrong last, in whole sentences.
+    /// What the person should know, in whole sentences.
     Problem,
     /// Numbers in the program that no document knows, with a comma between.
     Guesses,
+    /// What the reviewer says about the program.
+    Review,
+    /// What the model asks the person: first what the device is, later whether
+    /// it works.
+    Question,
+    /// What the reviewer says about the description.
+    Check,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -77,7 +77,7 @@ pub struct WorkshopState {
     pub device: UsbDevice,
     /// Size of the documents in bytes, 0 before there are any.
     pub source: u32,
-    /// How often the model may still correct the program.
+    /// How often the model may still correct something by itself.
     pub corrections: u8,
 }
 
@@ -86,24 +86,29 @@ pub enum Step {
     /// There is no device.
     #[default]
     Empty,
-    /// The device needs a document.
-    Source,
-    /// The model names files.
+    /// The model finds out what the device is.
+    Guessing,
+    /// The person says whether that is right. It is the only question before
+    /// the driver runs.
+    Question,
+    /// EvolOS cannot do yet what the device needs.
+    Impossible,
+    /// The model names files that can help.
     Finding,
-    /// The person decides about the files.
-    Found,
     Loading,
-    /// The document is there.
-    Ready,
     /// The model writes the description.
     Describing,
-    Description,
+    /// A reviewer reads the description.
+    Checking,
     /// The model writes or corrects the program.
     Writing,
-    /// The person decides about the program.
-    Program,
+    /// A reviewer looks for harm in the program.
+    Reviewing,
+    /// The reviewer agreed. The manager starts the driver.
     Trying,
-    /// The corrections are used up.
+    /// The driver runs. The person says whether the device works.
+    Runs,
+    /// The work stopped, and the person can let it go on.
     Stuck,
     /// The person confirmed it.
     Works,
@@ -112,7 +117,25 @@ pub enum Step {
 impl Step {
     /// A model writes.
     pub fn is_asking(self) -> bool {
-        matches!(self, Step::Finding | Step::Describing | Step::Writing)
+        matches!(
+            self,
+            Step::Guessing
+                | Step::Finding
+                | Step::Describing
+                | Step::Checking
+                | Step::Writing
+                | Step::Reviewing
+        )
+    }
+
+    /// It goes on without the person.
+    pub fn is_working(self) -> bool {
+        self.is_asking() || matches!(self, Step::Loading | Step::Trying)
+    }
+
+    /// A driver runs or is about to.
+    pub fn is_trying(self) -> bool {
+        matches!(self, Step::Trying | Step::Runs | Step::Works)
     }
 }
 

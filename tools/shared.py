@@ -61,8 +61,9 @@ MANIFEST = re.compile(
     r'status = "(tested|untested)"'
 )
 SOURCES = re.compile(
-    r"# Sources\n\nA model wrote the program in the workshop of EvolOS from these documents:\n\n"
-    r"(?:- \S[^\n]*\n)+\n## How the device works\n\n\s*\S.*",
+    r"# Sources\n\nA model wrote the program in the workshop of EvolOS from "
+    r"(?:these documents:\n\n(?:- \S[^\n]*\n)+|what it knows, without documents\.\n)"
+    r"\n## How the device works\n\n\s*\S.*",
     re.DOTALL,
 )
 REPORT = re.compile(
@@ -277,7 +278,7 @@ def driver_in(text: str) -> tuple[str, dict[str, str]]:
         raise Refused("driver.toml says something else than EvolOS writes")
     name, vendor, product, status = manifest.groups()
     if not SOURCES.fullmatch(files["SOURCES.md"]):
-        raise Refused("the driver has no sources")
+        raise Refused("SOURCES.md does not say how the driver was made")
     report = REPORT.fullmatch(files["REPORT.md"])
     if not report or report.group(1, 2, 4) != (vendor, product, RESULTS[status]):
         raise Refused("the report is not about this driver")

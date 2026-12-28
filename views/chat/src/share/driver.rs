@@ -28,8 +28,8 @@ use crate::{
 /// What each file tells others.
 const ABOUT: [&str; 4] = [
     "The name and the number of the device.",
-    "The program, as you read it.",
-    "The documents that it was built from, and what they say.",
+    "The program that runs on your PC.",
+    "What the model worked from, and how it describes the device.",
     "That you used it with this device, and that it works.",
 ];
 

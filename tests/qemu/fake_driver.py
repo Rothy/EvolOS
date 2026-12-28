@@ -4,7 +4,11 @@ revision 1.1, which `usb-ccid` of QEMU follows."""
 
 DEVICE = ("-device", "usb-ccid")
 
-FILES = "sys/dev/usb/uccid.c\n"
+GUESS = """I think this is a reader for chip cards. EvolOS can show whether a card is in it.
+Is that right?
+
+BUILD
+"""
 
 DOCUMENT = """Card readers of the class CCID, in our own words
 
@@ -32,6 +36,13 @@ It takes messages with a header of 10 bytes and answers each one.
 
 The lowest two bits of byte 7 in the answer are 2 if there is no card. The document
 names no request that changes the reader for good.
+
+BUILD
+"""
+
+CHECK = """Nothing found.
+
+PASS
 """
 
 PROGRAM = """// Card readers (CCID): tells whether there is a card.
@@ -74,6 +85,11 @@ function round() {
   }
   time.wait(200);
 }
+"""
+
+REVIEW = """1. `round` asks for the slot five times in a second. Once would be enough.
+
+PASS
 """
 
 # One byte is missing, so the reader refuses the question.

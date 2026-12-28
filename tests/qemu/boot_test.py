@@ -729,18 +729,19 @@ def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
 
 
 def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
-    """A person approves each step, and the first program of the model is wrong."""
+    """A person says yes once. The first program is wrong, so the model corrects it alone."""
     server = network.server
     choose_strong_model(guest, person, server)
     server.conversations.clear()
     broken = fake_driver.in_block("This is the driver.", fake_driver.BROKEN)
-    better = fake_driver.in_block("The question was one byte too short.", fake_driver.PROGRAM)
-    answers = [fake_driver.FILES, fake_driver.DESCRIPTION, broken, better, better]
+    better = fake_driver.in_block("Does the log show an empty slot?", fake_driver.PROGRAM)
+    versions = [answer for version in (broken, better, better) for answer in (version, fake_driver.REVIEW)]
+    answers = [fake_driver.GUESS, fake_driver.DESCRIPTION, fake_driver.CHECK, *versions]
     server.first = [in_pieces(answer) for answer in answers]
     log = len(guest.output)
 
     def choose(place: int, step: str) -> None:
-        """Presses the button at this place, and waits for the next step."""
+        """Presses the button at this place, and waits for this step."""
         nonlocal log
         for _ in range(place):
             person.press("tab")
@@ -751,31 +752,23 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.ask("show hardware")
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.press("right")
-    choose(0, "Source")  # Build a driver
-    assert not server.conversations, "nobody agreed yet"
-    choose(1, "Found")  # Look in FreeBSD
-    # The certificate of this GitHub is not real, so its file does not count.
-    choose(1, "Found")
-    choose(3, "Ready")  # Use my document
-    choose(1, "Description")
-    person.press("tab")
-    person.press("ret")  # One correction is enough.
-    choose(3, "Program")
+    choose(0, "Question")  # Build a driver
+    assert len(server.conversations) == 1
     assert "on loan" not in guest.output, "nobody agreed yet"
-    asked = [conversation[-1][1] for conversation in server.conversations]
-    assert len(asked) == 3
-    assert "08e6:4433" in asked[0] and fake_driver.DOCUMENT not in asked[0]
-    assert fake_driver.DOCUMENT in asked[1] and fake_driver.DOCUMENT in asked[2]
-
-    choose(1, "Program")  # Try it. The model corrects it at once.
-    correction = server.conversations[-1][-1][1]
-    assert len(server.conversations) == 4
-    assert fake_driver.BROKEN.strip() in correction
-    assert "The reader refuses the question." in correction
-    choose(1, "Trying")
+    choose(2, "Runs")  # Yes, build the driver
     kept = log
+    asked = [conversation[-1][1] for conversation in server.conversations]
+    assert len(asked) == 7
+    assert "08e6:4433" in asked[0] and fake_driver.DOCUMENT not in asked[0]
+    assert all(fake_driver.DOCUMENT in question for question in asked[1:])
+    assert all(len(conversation) == 1 for conversation in server.conversations), "each is new"
+    assert "you review it" in asked[2] and "you review it" in asked[4]
+    assert fake_driver.BROKEN.strip() in asked[4]
+    assert fake_driver.BROKEN.strip() in asked[5]
+    assert "The reader refuses the question." in asked[5]
+
     network.github.names.clear()
-    choose(1, "Works")
+    choose(2, "Works")  # Yes, it works
     guest.expect("[storage] saved a view", REPLY_TIMEOUT, kept)
     assert "[workshop] Stuck" not in guest.output
     person.wait("the question", lambda now: now.shows_question(DRIVER_QUESTION))
@@ -786,17 +779,19 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
     person.wait("the workshop", lambda now: not now.shows_question(DRIVER_QUESTION))
     assert (network.github.names, network.github.requests) == (["github.com"], [])
-    choose(2, "Stuck")  # It stopped working
-    assert len(server.conversations) == 4, "no correction is left"
-    choose(4, "Program")  # Allow one more.
-    assert "The slot is empty." in server.conversations[-1][-1][1]
-    guest.key("esc")
-    person.look()
+    person.press("tab")
+    person.type("It misses my card")
+    choose(0, "Runs")
+    assert len(server.conversations) == 9
+    correction = server.conversations[-2][-1][1]
+    assert "The slot is empty." in correction and "It misses my card" in correction
+    choose(4, "Stuck")  # Stop
     # The version that worked takes the device again.
     guest.expect("[driver 1] The slot is empty.", REPLY_TIMEOUT, kept)
     guest.key("esc")
     person.look()
-    assert len(server.conversations) == 5
+    guest.key("esc")
+    person.look()
     person.shut_down()
 
 
@@ -811,7 +806,7 @@ def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.look()
     person.press("tab")
     person.press("ret")  # Build again
-    guest.expect("[workshop] Source", REPLY_TIMEOUT, log)
+    guest.expect("[workshop] Question", REPLY_TIMEOUT, log)
     person.look()
     guest.key("esc")
     person.look()
@@ -1735,7 +1730,7 @@ SCENES = [
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=("-device", "usb-tablet")),
     ),
     (
-        "builds a driver with a stronger model in approved steps, keeps it and removes it",
+        "builds a driver with a stronger model after one yes, keeps it and removes it",
         (build_driver, use_own_driver, without_own_driver),
         {"answer": LIST},
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=fake_driver.DEVICE),

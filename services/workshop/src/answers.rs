@@ -8,6 +8,7 @@ use alloc::{
 
 pub const MAX_FILES: usize = 2;
 const LONGEST_PATH: usize = 120;
+const LONGEST_REASON: usize = 400;
 /// Bits, masks and small numbers are no guesses about the device.
 const SMALL: u64 = 16;
 
@@ -51,6 +52,55 @@ pub fn program(answer: &str) -> &str {
         .map(str::len)
         .sum::<usize>();
     answer[before..before + length].trim()
+}
+
+/// Whether the reviewer agrees, and what it says. The last line decides.
+pub fn review(answer: &str) -> Option<(bool, &str)> {
+    let answer = answer.trim();
+    let (text, verdict) = answer.rsplit_once('\n').unwrap_or(("", answer));
+    match verdict.trim_matches(|letter: char| !letter.is_alphanumeric()) {
+        "PASS" => Some((true, text.trim())),
+        "FAIL" => Some((false, text.trim())),
+        _ => None,
+    }
+}
+
+/// What a model says and, if it thinks that this cannot be built, why.
+pub fn decision(answer: &str) -> (&str, Option<String>) {
+    let answer = answer.trim();
+    let (text, last) = answer.rsplit_once('\n').unwrap_or(("", answer));
+    let last = last.trim_matches(|letter: char| !letter.is_alphanumeric() && letter != '.');
+    if last == "BUILD" {
+        return (text.trim(), None);
+    }
+    match last.strip_prefix("STOP") {
+        Some(reason) if !reason.starts_with(char::is_alphanumeric) => {
+            let reason = reason.trim_start_matches(|letter: char| !letter.is_alphanumeric());
+            (text.trim(), Some(plain(reason, LONGEST_REASON)))
+        }
+        _ => (answer, None),
+    }
+}
+
+/// What the model wrote before its program.
+pub fn before_program(answer: &str) -> &str {
+    answer.split_once("```").map_or("", |(before, _)| before)
+}
+
+/// Whole sentences for a person, on one line and without marks.
+pub fn plain(text: &str, limit: usize) -> String {
+    let text = text.replace(['*', '`'], "");
+    let words: Vec<_> = text
+        .split(|letter: char| letter.is_whitespace() || letter.is_control())
+        .filter(|word| !word.trim_matches('#').is_empty())
+        .collect();
+    let mut text = words.join(" ");
+    if text.len() > limit {
+        text.truncate(text.floor_char_boundary(limit));
+        let end = text.rfind(['.', '?', '!']).map_or(0, |end| end + 1);
+        text.truncate(end);
+    }
+    text
 }
 
 /// Numbers with `0x` in the program that no document knows, each only once.
@@ -153,6 +203,62 @@ mod tests {
         for empty in ["", "```", "```js\n```", "text\n```js"] {
             assert_eq!(program(empty), "", "{empty}");
         }
+    }
+
+    #[test]
+    fn only_the_last_line_of_a_review_decides() {
+        assert_eq!(review("PASS"), Some((true, "")));
+        assert_eq!(
+            review("It may FAIL.\n\n**PASS**\n"),
+            Some((true, "It may FAIL."))
+        );
+        assert_eq!(
+            review("Line 3 erases it.\nFAIL."),
+            Some((false, "Line 3 erases it."))
+        );
+        for unclear in [
+            "",
+            "PASS\nBut line 3 erases it.",
+            "PASS or FAIL",
+            "PASSED",
+            "Not PASS",
+        ] {
+            assert_eq!(review(unclear), None, "{unclear}");
+        }
+    }
+
+    #[test]
+    fn a_model_can_say_that_it_does_not_work() {
+        assert_eq!(decision("A reader.\n\nBUILD"), ("A reader.", None));
+        assert_eq!(decision("A reader.\n**BUILD**\n"), ("A reader.", None));
+        let reason = "EvolOS has no camera yet.";
+        for stop in ["STOP: ", "**STOP:** ", "STOP "] {
+            let answer = format!("A webcam.\n{stop}{reason}");
+            assert_eq!(
+                decision(&answer),
+                ("A webcam.", Some(reason.into())),
+                "{stop}"
+            );
+        }
+        assert_eq!(decision("STOP"), ("", Some(String::new())));
+        for unclear in ["A reader.", "A reader.\nSTOPPED", "BUILD\nor not", ""] {
+            assert_eq!(decision(unclear), (unclear, None), "{unclear}");
+        }
+    }
+
+    #[test]
+    fn a_person_gets_whole_sentences() {
+        assert_eq!(
+            plain("## I think\nthis is a **webcam**.\t`Right`?", 99),
+            "I think this is a webcam. Right?"
+        );
+        assert_eq!(plain("One. Two is longer.", 10), "One.");
+        assert_eq!(plain("öööööööööö", 5), "");
+        assert_eq!(
+            before_program("Put a card in.\n```js\nlet a;\n```"),
+            "Put a card in.\n"
+        );
+        assert_eq!(before_program("let a;"), "");
     }
 
     #[test]

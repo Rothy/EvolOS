@@ -240,6 +240,9 @@ def check_drivers() -> None:
     assert b'status = "untested"' in untested[f"{folder}/driver.toml"]
     assert RESULTS["untested"].encode() in untested[f"{folder}/REPORT.md"]
 
+    alone = run(driver_from_evolos("alone"))
+    assert b"from what it knows, without documents.\n\n## How" in alone[f"{folder}/SOURCES.md"]
+
     renamed = run(text.replace('"receipt-printer"', '"nvme"'))
     assert b'name = "nvme-107"\n' in renamed["usb/nvme-107/driver.toml"]
     assert "usb/com1-107/program.js" in run(text.replace('"receipt-printer"', '"com1"'))

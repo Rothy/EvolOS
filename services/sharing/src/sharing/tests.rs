@@ -333,9 +333,9 @@ fn a_driver_goes_the_same_way() {
 fn half_a_driver_is_not_sent() {
     let mut world = World::new();
     world.sign_in();
-    let mut without_sources = driver();
-    without_sources.documents.clear();
-    world.share_driver(1, &without_sources);
+    let mut undescribed = driver();
+    undescribed.description.clear();
+    world.share_driver(1, &undescribed);
     assert_eq!(world.told(), [failed(1, SharingProblem::Driver)]);
 
     let mut long = driver();

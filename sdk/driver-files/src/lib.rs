@@ -23,6 +23,10 @@ const DOCUMENTS: &str = "# Sources
 A model wrote the program in the workshop of EvolOS from these documents:
 
 ";
+const KNOWLEDGE: &str = "# Sources
+
+A model wrote the program in the workshop of EvolOS from what it knows, without documents.
+";
 const WORKS: &str = "A person used this driver with this device and confirmed that it works.";
 const UNKNOWN: &str = "Nobody has confirmed yet that it works.";
 
@@ -142,10 +146,13 @@ impl SharedDriver {
     fn sources(&self) -> Result<String, SharingProblem> {
         let documents = clean(&self.documents);
         let description = clean(&self.description);
-        if documents.is_empty() || description.is_empty() {
+        if description.is_empty() {
             return Err(SharingProblem::Driver);
         }
-        let mut text = String::from(DOCUMENTS);
+        let mut text = String::from(match documents.as_str() {
+            "" => KNOWLEDGE,
+            _ => DOCUMENTS,
+        });
         let lines = documents.lines().map(str::trim);
         for line in lines.filter(|line| !line.is_empty()) {
             text += &format!("- {}\n", document(line));

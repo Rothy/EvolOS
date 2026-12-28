@@ -860,51 +860,75 @@ fn workshop(all: &mut Pictures) {
     all.enter("show devices");
     all.save("workshop-devices", USUAL);
     all.app.change_device(DeviceChange::Build(0));
-    let papers = [
-        (Paper::Files, "sys/dev/usb/uccid.c\nsys/dev/usb/uccid.h"),
-        (Paper::Description, DESCRIPTION),
-        (
-            Paper::Program,
-            include_str!("../../../services/workshop/src/example.js"),
-        ),
-        (Paper::Guesses, "0x6F, 300"),
-        (
-            Paper::Log,
-            "start: the reader has 1 slot\nround, line 12: there is no function \"reed\"",
-        ),
-    ];
-    for (paper, text) in papers {
-        let (text, first) = (text.into(), true);
-        all.app
-            .workshop(WorkshopEvent::Paper { paper, text, first });
-    }
-    let steps = [
-        ("source", Step::Source),
-        ("found", Step::Found),
-        ("ready", Step::Ready),
-        ("description", Step::Description),
-        ("writing", Step::Writing),
-        ("program", Step::Program),
-        ("trying", Step::Trying),
-        ("stuck", Step::Stuck),
-        ("works", Step::Works),
-    ];
-    for (name, step) in steps {
-        let model = remote("192.168.1.30:11434", "qwen3-coder:30b");
-        if step == Step::Found {
-            all.app.setup.models.restore(model);
-        }
-        all.app.workshop(WorkshopEvent::State(WorkshopState {
+    let state = |step| {
+        WorkshopEvent::State(WorkshopState {
             step,
             device: device.clone(),
             source: 31_000,
-            corrections: 0,
-        }));
+            corrections: 3,
+        })
+    };
+    let paper = |paper, text: &str| {
+        let (text, first) = (text.into(), true);
+        WorkshopEvent::Paper { paper, text, first }
+    };
+    let guess = "I think this is a reader for chip cards, such as a health card or a signature card. EvolOS could tell when a card is there and read its number. Is that right?";
+    let ask = "Put a card into the reader. Does the log show that it is there, and is it gone when you take it out?";
+    let steps = [
+        ("no-model", Step::Stuck),
+        ("guessing", Step::Guessing),
+        ("question", Step::Question),
+        ("impossible", Step::Impossible),
+        ("describing", Step::Describing),
+        ("checking", Step::Checking),
+        ("writing", Step::Writing),
+        ("stuck", Step::Stuck),
+        ("runs", Step::Runs),
+        ("works", Step::Works),
+    ];
+    for (name, step) in steps {
+        let problem = match name {
+            "no-model" => {
+                "No strong model answered. Choose one on another computer or in the cloud. A                  small one would only guess."
+            }
+            "impossible" => {
+                "The camera sends its picture with a kind of transfer that EvolOS does not have yet, and there is no place that could show it."
+            }
+            "stuck" => {
+                "The model did not get it right in 3 corrections. The program ended with a mistake. round, line 12: there is no function \"reed\""
+            }
+            _ => "",
+        };
+        if step == Step::Guessing {
+            let model = remote("192.168.1.30:11434", "qwen3-coder:30b");
+            all.app.setup.models.restore(model);
+        }
+        if step == Step::Writing {
+            all.app.workshop(paper(Paper::Description, DESCRIPTION));
+        }
+        if name == "stuck" {
+            let program = include_str!("../../../services/workshop/src/example.js");
+            all.app.workshop(paper(Paper::Program, program));
+            all.app.workshop(paper(Paper::Review, "Nothing found."));
+            let log = "start: the reader has 1 slot
+round: a card is there";
+            all.app.workshop(paper(Paper::Log, log));
+        }
+        let question = if step == Step::Runs { ask } else { guess };
+        all.app.workshop(paper(Paper::Question, question));
+        all.app.workshop(paper(Paper::Problem, problem));
+        all.app.workshop(state(step));
         all.save(&format!("workshop-{name}"), USUAL);
         all.save(&format!("workshop-{name}-small"), SMALL);
         all.save(&format!("workshop-{name}-tiny"), TINY);
-        if step == Step::Trying {
-            all.app.change_workshop(WorkshopChange::Works);
+        match step {
+            Step::Question => all.app.change_workshop(WorkshopChange::Yes),
+            Step::Runs => all.app.change_workshop(WorkshopChange::Works),
+            Step::Works => {
+                all.app.change_workshop(WorkshopChange::ShowWork);
+                all.save("workshop-work", USUAL);
+            }
+            _ => {}
         }
     }
     all.app.change_workshop(WorkshopChange::Close);
@@ -912,7 +936,7 @@ fn workshop(all: &mut Pictures) {
     share_driver(all, (device.vendor, device.product));
     // The next one takes the workshop, and the first crashes in its own cell.
     all.app.workshop(WorkshopEvent::State(WorkshopState {
-        step: Step::Source,
+        step: Step::Question,
         device: other,
         ..WorkshopState::default()
     }));

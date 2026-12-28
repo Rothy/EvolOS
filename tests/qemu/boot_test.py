@@ -1023,6 +1023,7 @@ def agree_to_install(guest: Guest, person: Person) -> int:
 
 def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
     stick = person.shot.with_name("stick.img")
+    guest.expect("[storage] found 0 settings", BOOT_TIMEOUT)
     person.finish_setup()
     person.look()
     log = len(guest.output)

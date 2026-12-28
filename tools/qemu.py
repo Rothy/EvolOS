@@ -274,7 +274,14 @@ class Guest:
         self.do("device_add usb-storage,id=plug,drive=again")
 
     def key(self, name: str) -> None:
-        self.do(f"sendkey {name} 30")
+        """Pressed and released at once. If QEMU released it later, a PC that is too
+        busy could do so after half a second, and EvolOS would repeat the key."""
+        keys = [{"type": "qcode", "data": part} for part in name.split("-")]
+        self._execute("input-send-event", events=[
+            {"type": "key", "data": {"down": is_down, "key": key}}
+            for is_down, order in ((True, keys), (False, keys[::-1]))
+            for key in order
+        ])
         time.sleep(0.06)
 
     def point(self, x: float, y: float) -> None:

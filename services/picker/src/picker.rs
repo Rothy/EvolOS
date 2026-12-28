@@ -12,6 +12,7 @@ use crate::{
     message::{Message, is_in_parts, shorten},
     openai,
     question::{Attempt, LONGEST_CONTEXT, Question},
+    speech::{Dialect, Piece, Stream},
 };
 use alloc::{
     collections::VecDeque,
@@ -119,7 +120,7 @@ struct Remote {
     id: u32,
     question: Vec<u8>,
     response: http::Response,
-    stream: openai::Stream,
+    stream: Stream,
     until: Duration,
     asked: Duration,
     /// When the first text came.
@@ -576,7 +577,9 @@ impl Picker {
         let is_in_parts = attempt.as_ref().is_some_and(Attempt::is_in_parts);
         let offers = turn.offers_for(&model.name, false);
         let offers = offers.filter(|_| !is_in_parts);
+        let dialect = Dialect::of(model.server);
         let question = Question {
+            dialect,
             model: &model.name,
             // The offers say all that a choice needs.
             facts: offers.map_or(&*turn.facts, |_| ""),
@@ -586,7 +589,7 @@ impl Picker {
             offers,
         };
         let mut json = match &turn.alone {
-            Some(alone) => alone.write(&model.name),
+            Some(alone) => alone.write(dialect, &model.name),
             None => question.write(LONGEST_CONTEXT),
         };
         if json.len() > MAX_POST && turn.alone.is_none() {
@@ -624,7 +627,7 @@ impl Picker {
             model,
             id,
             response: http::Response::default(),
-            stream: openai::Stream::default(),
+            stream: Stream::new(dialect),
             until: self.now + limit,
             asked: self.now,
             began: None,
@@ -1029,10 +1032,10 @@ impl Picker {
         }
     }
 
-    fn piece(&mut self, piece: openai::Piece) {
+    fn piece(&mut self, piece: Piece) {
         let now = self.now;
         match piece {
-            openai::Piece::Text(text) => {
+            Piece::Text(text) => {
                 if let Some(remote) = self.remote_mut() {
                     remote.began.get_or_insert(now);
                     remote.pieces += 1;
@@ -1044,14 +1047,14 @@ impl Picker {
                     self.finish_remote(End::TooLong);
                 }
             }
-            openai::Piece::Thinking => {
+            Piece::Thinking => {
                 if let Some(remote) = self.remote_mut()
                     && !mem::replace(&mut remote.has_thought, true)
                 {
                     self.tell(ModelEvent::Thinking { chat: self.chat });
                 }
             }
-            openai::Piece::End(is_cut) => {
+            Piece::End(is_cut) => {
                 let attempt = self.remote().map(|remote| &remote.attempt);
                 if matches!(attempt, Some(Some(_))) {
                     self.finish_view(is_cut);
@@ -1061,7 +1064,7 @@ impl Picker {
                     self.finish_remote(End::Finished);
                 }
             }
-            openai::Piece::Failed => self.fail(true),
+            Piece::Failed => self.fail(true),
         }
     }
 

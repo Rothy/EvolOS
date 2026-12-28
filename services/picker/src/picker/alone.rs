@@ -5,7 +5,7 @@ use alloc::{collections::VecDeque, string::String};
 use core::mem;
 
 use super::{Picker, Turn};
-use crate::openai;
+use crate::speech::Dialect;
 
 /// A question with documents about a device. More does not fit into a post.
 pub const LONGEST_ALONE: usize = 96 << 10;
@@ -25,8 +25,8 @@ pub(super) struct Alone {
 }
 
 impl Alone {
-    pub(super) fn write(&self, model: &str) -> String {
-        openai::question(model, &[("user", &self.question)], None)
+    pub(super) fn write(&self, dialect: Dialect, model: &str) -> String {
+        dialect.question(model, &[("user", &self.question)], None)
     }
 
     /// Returns whether so much more still fits into the answer.

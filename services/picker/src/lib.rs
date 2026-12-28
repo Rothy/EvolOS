@@ -10,6 +10,7 @@ mod message;
 mod openai;
 mod picker;
 mod question;
+mod speech;
 #[cfg(test)]
 mod tests;
 

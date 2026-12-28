@@ -2,7 +2,7 @@
 
 use crate::{
     message::{Message, is_in_parts},
-    openai,
+    speech::Dialect,
 };
 use alloc::{format, string::String, vec::Vec};
 use evolos_actions::about;
@@ -35,6 +35,7 @@ impl Attempt {
 }
 
 pub struct Question<'a> {
+    pub dialect: Dialect,
     pub model: &'a str,
     pub facts: &'a str,
     /// The view that the wish changes, or nothing.
@@ -103,7 +104,7 @@ impl Question<'_> {
             }
             _ => {}
         }
-        openai::question(self.model, &said, schema.as_deref())
+        self.dialect.question(self.model, &said, schema.as_deref())
     }
 
     fn about_open(&self) -> String {

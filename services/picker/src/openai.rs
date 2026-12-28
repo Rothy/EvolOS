@@ -10,12 +10,12 @@ use evolos_protocol::MAX_MODEL_NAME;
 use serde::{Deserialize, de::IgnoredAny};
 use serde_json::json;
 
+use crate::speech::{Piece, Said};
+
 pub const MODELS: &str = "/v1/models";
 pub const CHAT: &str = "/v1/chat/completions";
 
 const MOST_MODELS: usize = 32;
-/// Reading a line can take many times its length in memory.
-const LONGEST_LINE: usize = 64 << 10;
 
 /// Names of models that can chat, or `None` if this is no list of models.
 pub fn models(answer: &[u8]) -> Option<Vec<String>> {
@@ -39,10 +39,6 @@ pub fn models(answer: &[u8]) -> Option<Vec<String>> {
     Some(names.filter(is_usable).take(MOST_MODELS).collect())
 }
 
-/// One message of a conversation: who said it, and the text.
-pub type Said<'a> = (&'static str, &'a str);
-
-/// With a schema, the server lets the model write only JSON of this form.
 pub fn question(model: &str, conversation: &[Said], schema: Option<&str>) -> String {
     let messages: Vec<_> = conversation
         .iter()
@@ -57,16 +53,6 @@ pub fn question(model: &str, conversation: &[Said], schema: Option<&str>) -> Str
     format!(
         r#"{start},"response_format":{{"type":"json_schema","json_schema":{{"name":"view","strict":true,"schema":{schema}}}}}}}"#
     )
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub enum Piece {
-    Text(String),
-    /// The model thinks. Nobody sees what.
-    Thinking,
-    /// The answer is over. `true` if it became too long for the server.
-    End(bool),
-    Failed,
 }
 
 #[derive(Deserialize)]
@@ -120,45 +106,22 @@ impl Content {
     }
 }
 
-/// Reads an answer while it is being written.
+/// What came of an answer so far.
 #[derive(Default)]
-pub struct Stream {
-    line: Vec<u8>,
+pub struct Reader {
     thoughts: Thoughts,
     has_ended: bool,
     is_cut: bool,
 }
 
-impl Stream {
+impl Reader {
     /// The end of an answer whose connection is over, if it is complete.
     pub fn end(&self) -> Option<Piece> {
         self.has_ended.then_some(Piece::End(self.is_cut))
     }
 
-    /// Nothing follows after [`Piece::End`] or [`Piece::Failed`].
-    pub fn add(&mut self, data: &[u8]) -> Vec<Piece> {
-        let mut pieces = Vec::new();
-        for part in data.split_inclusive(|byte| *byte == b'\n') {
-            self.line.extend_from_slice(part);
-            if self.line.len() > LONGEST_LINE {
-                pieces.push(Piece::Failed);
-                return pieces;
-            }
-            if part.ends_with(b"\n") {
-                let line = core::mem::take(&mut self.line);
-                pieces.extend(self.read(&line));
-                if matches!(pieces.last(), Some(Piece::End(_) | Piece::Failed)) {
-                    return pieces;
-                }
-            }
-        }
-        pieces
-    }
-
-    fn read(&mut self, line: &[u8]) -> Option<Piece> {
-        let line = line.trim_ascii();
-        // Everything else are empty lines, comments and names of events.
-        let data = line.strip_prefix(b"data:")?.trim_ascii();
+    /// Reads the data of one event.
+    pub fn read(&mut self, data: &[u8]) -> Option<Piece> {
         if data == b"[DONE]" {
             return Some(Piece::End(self.is_cut));
         }
@@ -249,6 +212,7 @@ impl Thoughts {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::speech::{Dialect, Stream, tests};
     use alloc::vec;
 
     fn event(text: &str) -> String {
@@ -256,21 +220,12 @@ mod tests {
         format!("data: {delta}\n\n")
     }
 
-    /// The text if the answer comes in parts of this size, and its end.
     fn read(answer: &str, size: usize) -> (String, Vec<Piece>) {
-        let mut stream = Stream::default();
-        let mut text = String::new();
-        let mut rest = Vec::new();
-        for part in answer.as_bytes().chunks(size) {
-            for piece in stream.add(part) {
-                match piece {
-                    Piece::Text(more) => text += &more,
-                    Piece::Thinking => {}
-                    other => rest.push(other),
-                }
-            }
-        }
-        (text, rest)
+        tests::read(Dialect::OpenAi, answer, size)
+    }
+
+    fn pieces(answer: &str) -> Vec<Piece> {
+        Stream::new(Dialect::OpenAi).add(answer.as_bytes())
     }
 
     #[test]
@@ -339,7 +294,6 @@ data: [DONE]
         for failed in [
             "data: {\"error\":{\"message\":\"no memory\"}}\n",
             "data: <html>\n",
-            &"x".repeat(LONGEST_LINE + 1),
         ] {
             assert_eq!(read(failed, usize::MAX).1, [Piece::Failed]);
         }
@@ -363,15 +317,14 @@ data: [DONE]
             json!({ "content": [{ "type": "thinking", "thinking": [] }] }),
             json!({ "content": "<think>Hm" }),
         ] {
-            let pieces = Stream::default().add(delta(thought.clone()).as_bytes());
+            let pieces = pieces(&delta(thought.clone()));
             assert_eq!(pieces, [Piece::Thinking], "{thought}");
         }
         for other in [
             json!({ "content": "", "reasoning": null }),
             json!({ "role": "assistant" }),
         ] {
-            let pieces = Stream::default().add(delta(other.clone()).as_bytes());
-            assert_eq!(pieces, [], "{other}");
+            assert_eq!(pieces(&delta(other.clone())), [], "{other}");
         }
     }
 
@@ -388,13 +341,12 @@ data: [DONE]
 
     #[test]
     fn endless_space_is_not_kept() {
-        let mut stream = Stream::default();
+        let mut thoughts = Thoughts::default();
         for _ in 0..1000 {
-            assert_eq!(stream.add(event("  \n ").as_bytes()), []);
+            assert_eq!(thoughts.leave_out("  \n "), "");
         }
-        assert!(matches!(&stream.thoughts, Thoughts::Start(text) if text.is_empty()));
-        let answer = stream.add(event(" Yes").as_bytes());
-        assert_eq!(answer, [Piece::Text("Yes".into())]);
+        assert!(matches!(&thoughts, Thoughts::Start(text) if text.is_empty()));
+        assert_eq!(thoughts.leave_out(" Yes"), "Yes");
     }
 
     /// As `mistral-5-nano` sent it on 2026-12-26, without what nobody reads.

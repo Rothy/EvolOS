@@ -259,6 +259,25 @@ mod tests {
     }
 
     #[test]
+    fn setup_leads_to_a_driver_that_is_there_already() {
+        let (mut app, _) = with(UpdateMode::Manual);
+        app.change(SetupAction::Driver(0));
+        assert_eq!(app.view, View::Workshop);
+        app.show(View::Devices);
+        app.change_device(Change::LookForDriver(0));
+        found(&mut app);
+        app.show(View::Setup);
+        app.change(SetupAction::Driver(0));
+        assert_eq!(app.view, View::Devices);
+        app.change_device(Change::LoadDriver(0));
+        app.change_device(Change::Agree);
+        app.driver_loaded("go()");
+        app.show(View::Setup);
+        app.change(SetupAction::Driver(0));
+        assert_eq!(app.view, View::Devices);
+    }
+
+    #[test]
     fn a_listed_driver_starts_at_once_and_is_kept() {
         let (mut app, reader) = loading();
         assert!(shows(&mut app, "EvolOS loads the driver"));

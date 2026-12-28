@@ -18,7 +18,7 @@ use evolos_protocol::{
 
 use crate::{
     Action, Consent, Field, Known, OwnModel, Part, Section, Setup,
-    hardware::{self, MISSING, THIS_PC},
+    hardware::{self, MISSING, OwnDriver, THIS_PC},
     install, keys, library, memory,
     models::{self, Standing},
     network::{self, Mood},
@@ -646,18 +646,45 @@ impl Setup {
                 flow.near(|at| scene.facts(at, &lines));
                 continue;
             }
-            let badge = (heading == MISSING).then_some((Tone::Warning, "No driver"));
-            let entries: Vec<Entry<Action>> = lines
-                .iter()
-                .map(|&(title, detail)| Entry {
-                    title,
-                    detail,
-                    badge,
-                    ..Entry::default()
-                })
-                .collect();
+            if heading == MISSING {
+                self.draw_missing(scene, flow, &lines);
+                continue;
+            }
+            let entry = |&(title, detail)| Entry {
+                title,
+                detail,
+                ..Entry::default()
+            };
+            let entries: Vec<Entry<Action>> = lines.iter().map(entry).collect();
             flow.near(|at| scene.list(at, &entries));
         }
+    }
+
+    fn draw_missing(&self, scene: &mut Scene, flow: &mut Flow, lines: &[(&str, &str)]) {
+        let text = "For a USB device, EvolOS can build a driver together with you. Drivers for \
+                    all others come with updates.";
+        flow.near(|at| scene.note(at, text));
+        let entry = |&(title, detail)| {
+            let device = self.undriven_at(detail);
+            let own = device.and_then(|(_, device)| device.own_driver);
+            let badge = match own {
+                Some(OwnDriver::Runs) => (Tone::Success, "Your driver"),
+                _ => (Tone::Warning, "No driver"),
+            };
+            let label = match own {
+                Some(_) => "Show your driver",
+                None => "Build a driver",
+            };
+            Entry {
+                title,
+                detail,
+                badge: Some(badge),
+                button: device.map(|(index, _)| outlined(Some(Action::Driver(index)), label)),
+                ..Entry::default()
+            }
+        };
+        let entries: Vec<Entry<Action>> = lines.iter().map(entry).collect();
+        flow.near(|at| scene.list(at, &entries));
     }
 
     /// Lies above everything else.

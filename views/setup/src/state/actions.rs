@@ -113,7 +113,7 @@ impl Setup {
         self.focus = Some(Action::Cancel);
     }
 
-    /// What `Finish`, `Close` and `Run` mean beyond this view is up to the
+    /// What `Finish`, `Close`, `Run` and `Driver` mean beyond this view is up to the
     /// program around it.
     pub fn act(&mut self, action: Action) {
         let offer = |place: usize| self.library.offers().get(place);
@@ -130,7 +130,7 @@ impl Setup {
                 self.is_finished = true;
                 self.effects.extend(self.settings.finished());
             }
-            Action::Close | Action::Run(_) => {}
+            Action::Close | Action::Run(_) | Action::Driver(_) => {}
             Action::Write(_) => self.focus = Some(action),
             Action::Zone(place) => {
                 if let Some(zone) = ZONES.get(place) {

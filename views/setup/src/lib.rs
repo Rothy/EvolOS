@@ -116,6 +116,9 @@ pub enum Action {
     StopUpdate,
     /// Opens the question whether to erase the disk with this number.
     Install(u32),
+    /// Leads to the driver for a USB device, by its place in the list that
+    /// [`Setup::undriven`] got.
+    Driver(usize),
     /// Does what the open question asks.
     Agree,
     Cancel,

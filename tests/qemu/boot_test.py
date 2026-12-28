@@ -742,11 +742,10 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
         log = guest.expect(f"[workshop] {step}\n", REPLY_TIMEOUT, log)
         person.look()
 
-    before = person.look()
-    person.ask("show devices")
-    person.wait("the devices", lambda now: now != before)
-    person.look()
-    choose(2, "Source")  # Build a driver
+    person.ask("show hardware")
+    person.wait("EvolOS Setup", Picture.shows_setup)
+    person.press("right")
+    choose(0, "Source")  # Build a driver
     assert not server.conversations, "nobody agreed yet"
     choose(1, "Found")  # Look in FreeBSD
     # The certificate of this GitHub is not real, so its file does not count.

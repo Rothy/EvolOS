@@ -3,7 +3,7 @@ use crate::{
     Known, OwnModel,
     clock::tests::{CHRISTMAS_EVE, time},
     disks::tests::disk,
-    hardware::tests::REPORT,
+    hardware::{OwnDriver, Undriven, tests::REPORT},
     library::tests::{events, offer, three},
     models::tests::{cloud, model},
     network,
@@ -279,6 +279,36 @@ fn the_hardware_report_arrives_in_parts() {
     assert!(setup.is_hardware_saved);
     setup.settings_connected();
     assert!(!setup.is_hardware_saved, "the service says it again");
+}
+
+#[test]
+fn a_usb_device_leads_to_its_driver() {
+    let report = "EvolOS hardware report 1\n\
+        \nNo driver yet\nSound: Intel, 8086:a348, PCI 00:1f.3\nCard reader: 08e6:4433, USB 1-2\n\
+        Card reader: 08e6:4433, USB 1-2.1\n\nWith a driver\nKeyboard: USB 1-3, used as keyboard\n";
+    let undriven = |port: &str, own_driver| Undriven {
+        port: port.into(),
+        own_driver,
+    };
+    let mut screen = Screen::new();
+    screen.setup.hardware(report, true);
+    screen.open(Section::Hardware);
+    assert!(!screen.is_shown(Action::Driver(0)), "nobody can build one");
+    for (own_driver, missing) in [
+        (None, 3),
+        (Some(OwnDriver::Stands), 3),
+        (Some(OwnDriver::Runs), 2),
+    ] {
+        let devices = [("USB 1-2.1", own_driver), ("USB 1-3", None)];
+        let devices = devices.map(|(port, own_driver)| undriven(port, own_driver));
+        screen.setup.undriven(devices.into());
+        assert_eq!(screen.setup.missing_drivers(), Some(missing));
+        assert!(!screen.is_shown(Action::Driver(1)), "it has a driver");
+        let chosen = screen.click(Action::Driver(0));
+        assert_eq!(chosen, Some(Action::Driver(0)));
+    }
+    screen.setup.undriven(Vec::new());
+    assert!(!screen.is_shown(Action::Driver(0)));
 }
 
 #[test]

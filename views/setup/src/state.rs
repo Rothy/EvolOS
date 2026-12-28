@@ -24,6 +24,7 @@ use crate::{
     Action, Consents, Effect, Field, Section,
     clock::Clock,
     disks,
+    hardware::Undriven,
     install::Installation,
     keys::Keys,
     library::Library,
@@ -58,6 +59,7 @@ pub struct Setup {
     pub(crate) hardware: Option<String>,
     hardware_parts: TextJoin,
     pub(crate) is_hardware_saved: bool,
+    pub(crate) undriven: Vec<Undriven>,
     pub network: Option<NetworkState>,
     /// What the user chose. A new network cell has to be told.
     addressing: Option<Addressing>,
@@ -131,6 +133,7 @@ impl Default for Setup {
             hardware: None,
             hardware_parts: TextJoin::default(),
             is_hardware_saved: false,
+            undriven: Vec::new(),
             network: None,
             addressing: None,
             can_fetch: false,
@@ -187,6 +190,14 @@ impl Setup {
     pub fn hardware(&mut self, text: &str, last: bool) {
         if let Some(report) = self.hardware_parts.add(text, last) {
             self.hardware = Some(report);
+        }
+    }
+
+    /// USB devices that need a driver from the person.
+    pub fn undriven(&mut self, devices: Vec<Undriven>) {
+        if self.undriven != devices {
+            self.undriven = devices;
+            self.forget_numbers();
         }
     }
 
@@ -421,6 +432,7 @@ impl Setup {
                     | Action::Remove(_)
                     | Action::UseModel(_)
                     | Action::RemoveModel(_)
+                    | Action::Driver(_)
             )
         };
         self.focus = self.focus.filter(keeps);

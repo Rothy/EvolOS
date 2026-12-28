@@ -1,9 +1,26 @@
 //! Reads the report about the hardware.
 
+use alloc::string::String;
+
 /// The path in the words of a person who puts the stick into another PC.
 pub const FILE: &str = "EVOLOS/SAVED/HARDWARE.TXT";
 pub const THIS_PC: &str = "This PC";
 pub const MISSING: &str = "No driver yet";
+
+/// A USB device that EvolOS brings no driver for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Undriven {
+    /// As the report writes its place.
+    pub port: String,
+    /// What the person built or loaded for it.
+    pub own_driver: Option<OwnDriver>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OwnDriver {
+    Runs,
+    Stands,
+}
 
 /// The headings of the report with their lines, split into a name and the rest.
 pub fn sections(report: &str) -> impl Iterator<Item = (&str, impl Iterator<Item = (&str, &str)>)> {

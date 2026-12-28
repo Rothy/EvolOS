@@ -5,6 +5,7 @@ use alloc::vec::Vec;
 use evolos_devices_view::{DriverState, KeptDriver};
 use evolos_driver_files::SharedDriver;
 use evolos_protocol::{CellState, DRIVER_CELLS, Paper, Step, ToManager, TriedDevice, UsbDevice};
+use evolos_setup::hardware::{OwnDriver, Undriven};
 use evolos_workshop_view::Action as Change;
 
 use crate::{
@@ -92,7 +93,16 @@ impl App {
             let run = self.drivers.at(&device.place);
             Some(run.map_or(DriverState::Waiting, |run| run.state))
         };
-        let states = self.devices.all_unused().iter().map(state).collect();
+        let states: Vec<_> = self.devices.all_unused().iter().map(state).collect();
+        let undriven = self.devices.all_unused().iter().zip(&states);
+        let undriven = undriven.map(|(device, state)| Undriven {
+            port: device.port(),
+            own_driver: state.map(|state| match state {
+                DriverState::Running => OwnDriver::Runs,
+                _ => OwnDriver::Stands,
+            }),
+        });
+        self.setup.undriven(undriven.collect());
         let kept = self.kept.drivers().iter();
         let kept = kept.map(|it| KeptDriver {
             device: it.driver.device.clone(),
@@ -179,6 +189,19 @@ impl App {
         let run = number.and_then(|number| self.drivers.runs[number].take());
         self.start_drivers();
         run.is_some()
+    }
+
+    /// The way from Setup to the driver of a device.
+    pub(crate) fn open_driver(&mut self, index: usize) {
+        let Some(device) = self.devices.without_driver(index) else {
+            return;
+        };
+        let ids = ids(device);
+        if self.kept.driver_for(ids).is_some() || self.devices.has_offer(ids) {
+            self.show_devices("");
+        } else {
+            self.open_workshop(device.clone());
+        }
     }
 
     /// After it crashed or ended.

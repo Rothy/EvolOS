@@ -269,9 +269,7 @@ fn usb_line(device: &UsbDevice) -> String {
         let classes = device.classes.iter().map(|class| format!(" {class:06x}"));
         line += &format!("class{}, ", classes.collect::<String>());
     }
-    let (controller, ports) = device.place.split_first().unwrap_or((&0, &[]));
-    let ports: Vec<String> = ports.iter().map(u8::to_string).collect();
-    line += &format!("USB {controller}-{}", ports.join("."));
+    line += &device.port();
     if !device.used_as.is_empty() {
         line += &format!(", used as {}", device.used_as);
     }

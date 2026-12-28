@@ -543,7 +543,16 @@ fn devices(all: &mut Pictures) {
     all.section(Section::Sharing, "sharing", OLD);
     all.save("sharing-small", SMALL);
     updates(all);
+    all.app.manager(FromManager::Unused(Some(UsbDevice {
+        place: vec![1, 3, 2],
+        vendor: 0x046D,
+        product: 0x082D,
+        name: "HD Pro Webcam C920".into(),
+        ..UsbDevice::default()
+    })));
+    all.app.manager(FromManager::AllUnused);
     all.section(Section::Hardware, "hardware", WIDE);
+    all.save("hardware-small", SMALL);
     all.app.settings(SettingsEvent::ReportSaved(true));
     all.save("hardware-saved", OLD);
     all.section(Section::Place, "place-without-disks", OLD);

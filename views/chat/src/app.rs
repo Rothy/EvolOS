@@ -678,6 +678,7 @@ impl App {
     pub fn change(&mut self, change: Change) {
         match change {
             Change::Run(call) => self.request(call, true),
+            Change::Driver(index) => self.open_driver(index),
             Change::Finish | Change::Close => {
                 self.setup.act(change);
                 self.show(self.before_setup);

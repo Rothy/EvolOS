@@ -47,6 +47,25 @@ fn answered(end: End) -> Effect {
 }
 
 #[test]
+fn setup_leads_there_too() {
+    let mut app = started();
+    app.manager(FromManager::Unused(None));
+    app.manager(FromManager::Unused(Some(device())));
+    app.manager(FromManager::AllUnused);
+    app.act(Action::Open(evolos_setup::Section::Hardware));
+    app.change(evolos_setup::Action::Driver(1));
+    assert_eq!(app.view, View::Setup, "there is no such device");
+    app.change(evolos_setup::Action::Driver(0));
+    assert_eq!(app.view, View::Workshop);
+    let begin = tell(WorkshopRequest::Begin(device()));
+    assert!(caused(&mut app).contains(&begin));
+    app.change_workshop(Change::Close);
+    assert_eq!(app.view, View::Devices);
+    app.change_device(DeviceChange::Close);
+    assert_eq!(app.view, View::Chat, "Setup would lead around in circles");
+}
+
+#[test]
 fn a_device_without_a_driver_leads_there_and_back() {
     let mut app = started();
     app.manager(FromManager::Unused(None));

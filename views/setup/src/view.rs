@@ -17,7 +17,12 @@ use evolos_elements::{
 };
 use evolos_protocol::CellInfo;
 
-use crate::{Action, Section, Setup, hardware, map::draw_map, network};
+use crate::{
+    Action, Section, Setup,
+    hardware::{self, OwnDriver, Undriven},
+    map::draw_map,
+    network,
+};
 
 pub(crate) const TITLE_TEXT: &str = "EvolOS Setup";
 const CANNOT_SAVE: &str =
@@ -356,7 +361,20 @@ impl Setup {
     pub(crate) fn missing_drivers(&self) -> Option<usize> {
         let mut sections = hardware::sections(self.hardware.as_deref()?);
         let missing = sections.find(|(heading, _)| *heading == hardware::MISSING);
-        Some(missing.map_or(0, |(_, lines)| lines.count()))
+        let works = |detail| {
+            let own = self.undriven_at(detail).and_then(|(_, it)| it.own_driver);
+            own == Some(OwnDriver::Runs)
+        };
+        Some(missing.map_or(0, |(_, lines)| {
+            lines.filter(|(_, detail)| !works(detail)).count()
+        }))
+    }
+
+    /// The USB device that this line of the report is about.
+    pub(crate) fn undriven_at(&self, detail: &str) -> Option<(usize, &Undriven)> {
+        let place = detail.rsplit(", ").next()?;
+        let mut all = self.undriven.iter().enumerate();
+        all.find(|(_, device)| device.port == place)
     }
 }
 

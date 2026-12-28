@@ -1,6 +1,10 @@
 //! What is known about the devices in the PC.
 
-use alloc::{string::String, vec::Vec};
+use alloc::{
+    format,
+    string::{String, ToString},
+    vec::Vec,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::UsbEndpoint;
@@ -35,6 +39,13 @@ impl UsbDevice {
     pub fn needs_driver(&self) -> bool {
         let is_hub = |class: &u32| class >> 16 == 0x09;
         self.vendor != 0 && self.used_as.is_empty() && !self.classes.iter().any(is_hub)
+    }
+
+    /// Its place as the hardware report writes it, such as "USB 1-3.2".
+    pub fn port(&self) -> String {
+        let (controller, ports) = self.place.split_first().unwrap_or((&0, &[]));
+        let ports: Vec<String> = ports.iter().map(u8::to_string).collect();
+        format!("USB {controller}-{}", ports.join("."))
     }
 }
 

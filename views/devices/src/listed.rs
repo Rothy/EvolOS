@@ -120,6 +120,11 @@ impl Devices {
         }
     }
 
+    /// Whether the list has a driver for these numbers.
+    pub fn has_offer(&self, ids: (u16, u16)) -> bool {
+        self.listed.offer(ids).is_some()
+    }
+
     /// The driver that the person agreed to load.
     pub fn take_agreed(&mut self) -> Option<ListedDriver> {
         self.listed.agreed.take()

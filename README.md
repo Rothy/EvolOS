@@ -6,9 +6,9 @@ Every feature you never use still needs updates and can have security holes. Evo
 
 Plug in a USB stick, start the PC, chat. There is no Windows and no Linux underneath, but our own microkernel written in Rust. Every driver and even the AI runs isolated from the rest. On an office PC with a processor from 2017, which Windows 11 does not officially support, the AI answers at about 12 tokens per second, without any network.
 
-![A chat in EvolOS. The panel on the right shows the cells and what the model cell may do](docs/images/chat.png)
+![A chat in EvolOS. The panel on the right shows the cells and how they are connected](docs/images/chat.png)
 
-*Real screenshot, taken in QEMU. The panel shows the only right the AI has: to read its own model file.*
+*Real screenshot, taken in QEMU. Every part of EvolOS runs in a cell of its own, also the AI.*
 
 [Try it](#try-it) · [Start from a USB stick](docs/usb-stick.md) · [How it works today](docs/architecture.md) · [Full plan](docs/plan.md) · [Contribute](CONTRIBUTING.md)
 

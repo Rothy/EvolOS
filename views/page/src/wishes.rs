@@ -2,7 +2,6 @@
 //! here reaches the network. The program with the window decides on everything.
 
 use std::{
-    borrow::Cow,
     mem,
     sync::{
         Mutex, MutexGuard,
@@ -12,11 +11,33 @@ use std::{
 
 use blitz_traits::{
     navigation::{NavigationOptions, NavigationProvider},
-    net::{Bytes, Method, NetHandler, NetProvider, Request, Url},
+    net::{Body, Bytes, Method, NetHandler, NetProvider, Request, Url},
     shell::ShellProvider,
 };
 use data_url::DataUrl;
 use evolos_protocol::MAX_TEXT;
+
+use crate::forms::{self, Content};
+
+/// Where the person goes next.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Chosen {
+    pub address: String,
+    /// What a form sends there.
+    pub content: Option<Content>,
+}
+
+/// What scripts know of the cookies of the page.
+struct Cookies {
+    text: String,
+    /// The last part has come.
+    is_whole: bool,
+    /// New ones for the program, which decides on them.
+    set: Vec<String>,
+}
+
+/// More at once is not for a page.
+const MOST_COOKIES: usize = 100;
 
 struct File {
     id: u32,
@@ -32,7 +53,9 @@ pub struct Wishes {
     files: Mutex<Vec<File>>,
     /// Files that nobody was asked for yet.
     wanted: Mutex<Vec<(u32, String)>>,
-    chosen: Mutex<Option<String>>,
+    chosen: Mutex<Option<Chosen>>,
+    /// `None` if the page may not have any.
+    cookies: Mutex<Option<Cookies>>,
     is_changed: AtomicBool,
     /// The page uses one byte for each letter and expects the same back.
     has_old_letters: AtomicBool,
@@ -54,7 +77,7 @@ impl Wishes {
     }
 
     /// The last link or search that the person chose.
-    pub fn take_chosen(&self) -> Option<String> {
+    pub fn take_chosen(&self) -> Option<Chosen> {
         lock(&self.chosen).take()
     }
 
@@ -78,6 +101,55 @@ impl Wishes {
         drop(files);
         lock(&self.wanted).clear();
         lock(&self.chosen).take();
+        lock(&self.cookies).take();
+    }
+
+    /// Takes a part of the cookies that count from now on.
+    pub fn add_cookies(&self, text: &str, is_last: bool) {
+        let mut cookies = lock(&self.cookies);
+        let cookies = cookies.get_or_insert(Cookies {
+            text: String::new(),
+            is_whole: true,
+            set: Vec::new(),
+        });
+        if mem::replace(&mut cookies.is_whole, is_last) {
+            cookies.text.clear();
+        }
+        cookies.text += text;
+    }
+
+    pub fn cookies(&self) -> String {
+        let cookies = lock(&self.cookies);
+        cookies.as_ref().map_or(String::new(), |it| it.text.clone())
+    }
+
+    /// The script sees it at once, and the program says later what it made of it.
+    pub fn set_cookie(&self, cookie: &str) {
+        let mut cookies = lock(&self.cookies);
+        let Some(cookies) = cookies.as_mut() else {
+            return;
+        };
+        let pair = cookie.split(';').next().unwrap_or("").trim();
+        let Some((name, _)) = pair.split_once('=') else {
+            return;
+        };
+        if cookie.len() > MAX_TEXT || cookies.set.len() == MOST_COOKIES {
+            return;
+        }
+        let others = cookies.text.split("; ").filter(|other| {
+            let other = other.split_once('=').map(|(name, _)| name);
+            other.is_some_and(|other| other != name.trim())
+        });
+        let all: Vec<&str> = others.chain([pair]).collect();
+        cookies.text = all.join("; ");
+        cookies.set.push(cookie.into());
+    }
+
+    pub fn take_set_cookies(&self) -> Vec<String> {
+        let mut cookies = lock(&self.cookies);
+        cookies
+            .as_mut()
+            .map_or(Vec::new(), |it| mem::take(&mut it.set))
     }
 
     pub fn found(&self, id: u32, address: String) {
@@ -125,26 +197,6 @@ pub fn letters(data: Vec<u8>) -> String {
         .unwrap_or_else(|error| error.into_bytes().into_iter().map(char::from).collect())
 }
 
-/// One byte for each letter, and a number for those that have none.
-fn old_letters(text: &str) -> Cow<'_, [u8]> {
-    let mut bytes = Vec::new();
-    for letter in text.chars() {
-        match u8::try_from(letter) {
-            Ok(byte) => bytes.push(byte),
-            Err(_) => bytes.extend(format!("&#{};", u32::from(letter)).into_bytes()),
-        }
-    }
-    bytes.into()
-}
-
-/// Blitz always writes what a form holds as UTF-8.
-fn with_old_letters(url: &mut Url) {
-    let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
-    let mut query = url.query_pairs_mut();
-    query.clear().encoding_override(Some(&old_letters));
-    query.extend_pairs(pairs);
-}
-
 fn content_of(url: &Url) -> Option<Vec<u8>> {
     let content = DataUrl::process(url.as_str()).ok()?.decode_to_vec().ok()?;
     Some(content.0)
@@ -182,17 +234,29 @@ impl NetProvider for Wishes {
 }
 
 impl NavigationProvider for Wishes {
-    /// Links, and forms that put everything into the address, such as a search.
+    /// Links and forms.
     fn navigate_to(&self, mut to: NavigationOptions) {
+        let has_old_letters = self.has_old_letters.load(Ordering::Relaxed);
         // Only a form names the kind of its content.
-        if to.content_type.is_some() && self.has_old_letters.load(Ordering::Relaxed) {
-            with_old_letters(&mut to.url);
+        if to.content_type.is_some() && to.method == Method::GET && has_old_letters {
+            forms::use_old_letters(&mut to.url);
         }
-        let is_address = to.method == Method::GET;
         let is_page = matches!(to.url.scheme(), "http" | "https");
-        if is_address && is_page && to.url.as_str().len() <= MAX_TEXT {
-            *lock(&self.chosen) = Some(to.url.into());
+        if !is_page || to.url.as_str().len() > MAX_TEXT {
+            return;
         }
+        let content = match (to.method, to.document_resource) {
+            (Method::GET, _) => None,
+            (Method::POST, Body::Form(form)) => {
+                let kind = to.content_type.unwrap_or_default();
+                Some(forms::content(&form, &kind, has_old_letters))
+            }
+            _ => return,
+        };
+        *lock(&self.chosen) = Some(Chosen {
+            address: to.url.into(),
+            content,
+        });
     }
 }
 

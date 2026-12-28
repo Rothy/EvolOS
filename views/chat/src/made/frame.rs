@@ -24,6 +24,7 @@ const ROOMY: i32 = 1000;
 const NARROW: i32 = 640;
 
 const SCRIPTS_STOPPED: &str = "JavaScript did too much on this page and was stopped.";
+const NEEDS_COOKIES: &str = "This page wants to keep cookies. A login needs them.";
 const SCRIPTS_LOST: &str = "This page stopped, so JavaScript is off now.";
 
 /// What the header says, and the buttons at its right.
@@ -137,12 +138,20 @@ impl App {
             let more = own(Action::AskForFiles, label, Icon::Down, false);
             let has_more = page.state == PageState::There && !page.left_out.is_empty();
             let runs_scripts = page.runs_scripts();
+            let label = short("Cookies");
+            let cookies = own(
+                Action::ToggleCookies,
+                label,
+                Icon::Cookie,
+                page.has_cookies(),
+            );
             let label = short("JavaScript");
             let scripts = own(Action::ToggleScripts, label, Icon::Chip, runs_scripts);
             let is_open = !matches!(page.state, PageState::Failed(_));
             let buttons = [
                 page.can_go_back().then_some(back),
                 has_more.then_some(more),
+                is_open.then_some(cookies),
                 is_open.then_some(scripts),
                 Some(full),
             ];
@@ -151,6 +160,8 @@ impl App {
                 (SCRIPTS_LOST.into(), AMBER)
             } else if runs_scripts && has_stopped {
                 (SCRIPTS_STOPPED.into(), AMBER)
+            } else if page.misses_cookies && page.state == PageState::There {
+                (NEEDS_COOKIES.into(), AMBER)
             } else if page.state == PageState::Opening {
                 (format!("Opening {}", page.shown()), MUTED)
             } else {

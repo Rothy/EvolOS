@@ -24,8 +24,8 @@ People want to keep pages they use every day next to the views that a model buil
 
 - The engine is the one that Blitz brings, in `blitz-vibey-script`. The cell gets no right for it. A page without scripts does not start it.
 - Scripts are off. Only the button **JavaScript** above the page switches them on, no model and no page. EvolOS keeps the choice with the page and loads the page again. A page on another site does not get it, also if a link leads there.
-- What a script requests follows the same rules as the page: HTTPS with GET, only sites the person agreed to, no address in the home network, no cookies. Such requests count among the files of the page.
-- A script keeps nothing. It knows the page, the time and the size of its window, but not the chat, other views, the clipboard, or keys that the page does not get anyway.
+- What a script requests follows the same rules as the page: HTTPS with GET, only sites the person agreed to, no address in the home network, and cookies only if the person allowed them. Such requests count among the files of the page.
+- A script keeps nothing but cookies, if the person allowed them. It knows the page, the time and the size of its window, but not the chat, other views, the clipboard, or keys that the page does not get anyway.
 - A script alone cannot open another page. That takes a click or a key of the person.
 
 **A script that does too much ends, and the page stays.** After ten million passes of a loop or 400 calls within calls, all scripts of the page stop. The page stays readable, and the header says so. Timers run at most as often as the page is drawn, and never while nobody sees it. The engine cannot stop everything: many short loops one after the other, endless promises, a very expensive regular expression or memory without end last until the memory is used up or the cell has not answered for 20 seconds. Then the cell ends, and EvolOS switches the scripts of this page off, loads it again and says so.
@@ -41,8 +41,15 @@ People want to keep pages they use every day next to the views that a model buil
 **Pages are for use, with everything they can do, as far as possible.** This ADR first said that pages are only read. On 2026-12-28 the user took that back: "Die Idee ist Seiten als Views verwendbar zu machen, möglichst im gesamtem Funktionsumfang" (the idea is to make pages usable as views, if possible with all of their functions). What is missing is a gap that we close, and no rule. This is where it stands:
 
 - A person writes into the fields of a page. Forms that put everything into the address work, such as a search. A form to another site asks first, like a link.
-- Logins are wanted too: "Anmeldungen will ich auch" (I want logins too). They need forms that send their content with POST, and cookies. Neither is built yet, so for now all requests are HTTPS with GET.
-- Cookies stay off, and a switch for each page allows them, like the one for JavaScript. The user suggested that on the same day. It is not built yet.
+- Forms also send their content, with POST, at most 1 MiB and without files. To another site, a question names it first, because what somebody entered goes there. Loading a page again or going back never sends anything a second time.
+- Logins work on pages that need no more than that: "Anmeldungen will ich auch" (I want logins too). Many large sites sign in with scripts that Blitz cannot run yet.
+
+**Cookies are off, and a person allows them for each page.** The user suggested that on 2026-12-28: "Cookies könnten wir aus lassen. Vielleicht per view die Einstellung an / aus?" (we could leave cookies off, maybe with a setting per view). So these rules hold:
+
+- Only the button **Cookies** above the page switches them on, and EvolOS keeps the choice with the page. A page on another site does not get it. If a login fails without them, the header says why.
+- The chat holds the cookies, for each kept page apart. No other page can use them, also not one of the same site. They go only to the site that they were allowed for and to what is below it, and never to other sites whose files a page loads. A form on another site does not bring along a login, unless the cookie says that it is for that.
+- The cell of the page gets no cookies, unless its scripts may run. Even then it does not get those that the site hides from scripts, and mostly those hold the login.
+- They stay in memory. Switched off, they are gone, and so they are when EvolOS ends. On the stick, whoever finds it would be signed in. Keeping them needs encryption first, and is not decided.
 
 The server learns the address of the PC and that EvolOS asks. A page may load 200 files, 8 MiB each and 32 MiB together.
 

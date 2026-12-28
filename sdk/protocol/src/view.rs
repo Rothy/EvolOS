@@ -96,6 +96,12 @@ pub enum ToView {
     },
     /// Part of the value for the next [`ToView::Use`].
     Value(String),
+    /// Part of the cookies that scripts in the page can read, like `a=1; b=2`.
+    /// Without this message, the page has none and cannot keep any.
+    Cookies {
+        text: String,
+        is_last: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -150,12 +156,23 @@ pub enum FromView {
         text: String,
         is_last: bool,
     },
+    /// Part of what the person entered, for the next [`FromView::Send`]. All
+    /// together at most [`crate::MAX_CONTENT`] bytes.
+    Content(Vec<u8>),
+    /// The person sends a form. The answer is the next page.
+    Send {
+        address: String,
+        /// At most [`crate::MAX_CONTENT_KIND`] letters.
+        kind: String,
+    },
+    /// A script in the page sets this cookie.
+    Cookie(String),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{MAX_TEXT, link::encode};
+    use crate::{MAX_CONTENT_KIND, MAX_TEXT, link::encode};
     use evolos_cell::api::MAX_MESSAGE;
 
     #[test]
@@ -192,6 +209,10 @@ mod tests {
                 address: text.clone(),
             },
             FromView::Text(text.clone()),
+            FromView::Send {
+                address: text.clone(),
+                kind: "x".repeat(MAX_CONTENT_KIND),
+            },
             FromView::Used {
                 is_done: true,
                 text: text.clone(),

@@ -76,6 +76,18 @@ impl Views {
         }
     }
 
+    /// Like the scripts.
+    pub fn set_cookies(&mut self, id: u32, address: &str, is_on: bool) {
+        let Some(page) = self.views.iter_mut().find(|view| view.id == id) else {
+            return;
+        };
+        let own = page.address.as_deref().and_then(site);
+        if own.is_some() && own == site(address) && page.has_cookies != is_on {
+            page.has_cookies = is_on;
+            page.is_saved = false;
+        }
+    }
+
     pub fn forget_new(&mut self, is_open: impl Fn(u32) -> bool) {
         self.views.retain(|view| !view.is_new || is_open(view.id));
     }

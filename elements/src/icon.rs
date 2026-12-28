@@ -31,6 +31,7 @@ pub enum Icon {
     Chat,
     /// The corners of a full screen.
     Corners,
+    Cookie,
 }
 
 /// Every icon is described in a square of this size.
@@ -56,7 +57,7 @@ enum Stroke {
 use Stroke::{Arc, Dot, Line, Ring, WideLine, WideRing};
 
 impl Icon {
-    pub const ALL: [Icon; 25] = [
+    pub const ALL: [Icon; 26] = [
         Icon::Gear,
         Icon::Power,
         Icon::Close,
@@ -82,6 +83,7 @@ impl Icon {
         Icon::Tag,
         Icon::Chat,
         Icon::Corners,
+        Icon::Cookie,
     ];
 
     fn strokes(self) -> &'static [Stroke] {
@@ -199,6 +201,13 @@ impl Icon {
                 Line([10.5, 17.5, 3.0, 10.0]),
                 Line([3.0, 10.0, 3.0, 3.0]),
                 Dot(7.0, 7.0),
+            ],
+            Icon::Cookie => &[
+                Ring([10.0, 10.0, 8.0]),
+                Dot(7.0, 7.4),
+                Dot(12.6, 6.8),
+                Dot(7.4, 12.8),
+                Dot(12.8, 12.4),
             ],
             Icon::Corners => &[
                 Line([3.0, 8.0, 3.0, 3.0]),

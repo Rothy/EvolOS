@@ -33,6 +33,7 @@ from fake_site import FakeSite  # noqa: E402
 from fat32 import read_saved, write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
+from page_login import sign_in, sign_in_again  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
@@ -1789,6 +1790,12 @@ SCENES = [
         lambda: FakeNetwork(internet=FakeSite, more=("-device", "usb-tablet")),
     ),
     (
+        "signs in on a web page only with the cookies that a person allows",
+        (sign_in, sign_in_again),
+        None,
+        lambda: FakeNetwork(internet=FakeSite, more=("-device", "usb-tablet")),
+    ),
+    (
         "opens a ready-made view that the model fills in",
         open_ready_made,
         {"answer": READY_MADE, "knows_pairs": True},
@@ -1847,7 +1854,7 @@ def run(*parts: str) -> None:
                 (folder / "stick" / "EVOLOS" / "PS2.ELF").unlink()
             if scene in (model_in_the_cloud, install):
                 shutil.copyfile(KEYS, keys)
-            if isinstance(scene, tuple) and {open_page, allow_scripts} & set(scene):
+            if isinstance(scene, tuple) and {open_page, allow_scripts, sign_in} & set(scene):
                 trust_test_sites(folder / "stick")
             (folder / "stick" / "EVOLOS" / NEW_FIRMWARE).unlink(missing_ok=True)
             document = folder / "stick" / "EVOLOS" / "SOURCE.TXT"

@@ -212,7 +212,7 @@ fn only_files_over_https_are_asked_for() {
 }
 
 #[test]
-fn a_link_is_told_and_a_form_that_sends_is_not() {
+fn links_and_forms_are_told() {
     let page = "<style>body { margin: 0 } a, button { display: block; height: 40px }</style>\
         <a href='/next?a=1#b'>Next</a><a href='javascript:x'>No</a>\
         <a href='mailto:a@page.test'>No</a>\
@@ -220,9 +220,19 @@ fn a_link_is_told_and_a_form_that_sends_is_not() {
     let mut window = Window::with(page);
     window.draw();
     assert_eq!(window.click(10, 10), opened("https://page.test/next?a=1#b"));
+    let mut sent = Vec::new();
     for y in (45..300).step_by(10) {
-        assert_eq!(window.click(10, y), [], "at {y}");
+        let says = window.click(10, y);
+        if !says.is_empty() {
+            sent.push(says);
+        }
     }
+    let send = FromView::Send {
+        address: "https://page.test/login".into(),
+        kind: "application/x-www-form-urlencoded".into(),
+    };
+    sent.dedup();
+    assert_eq!(sent, [[FromView::Content(b"a=b".to_vec()), send]]);
 }
 
 #[test]

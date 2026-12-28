@@ -1,11 +1,12 @@
 //! One open web page: where it is, what it may load and what became of it.
 
-use alloc::{format, string::String, vec::Vec};
-use evolos_protocol::FetchProblem;
+use alloc::{format, rc::Rc, string::String, vec::Vec};
+use evolos_protocol::{FetchProblem, MAX_CONTENT, is_in_site};
 
 use super::{
-    address::{is_on, secure, shown, site},
-    loader::News,
+    address::{is_on, secure, server, shown, site},
+    cookies::By,
+    loader::{Content, File, News},
 };
 
 const MOST_FILES: u32 = 200;
@@ -41,6 +42,16 @@ pub(crate) struct Page {
     pub left_out: Vec<String>,
     /// Sites whose pages may run scripts here.
     scripts: Vec<String>,
+    /// Sites that may keep cookies here, each with what is below it.
+    cookies: Vec<String>,
+    /// It wanted to keep one after a form, but may not.
+    pub misses_cookies: bool,
+    /// What the person sends, until the page itself is asked for.
+    content: Option<Rc<Content>>,
+    /// Came as the answer to a form.
+    is_answer: bool,
+    /// Parts of the next content.
+    arriving: Vec<u8>,
     /// Its cell ended with scripts in it, so they are off now.
     pub has_lost_scripts: bool,
     before: Vec<String>,
@@ -55,7 +66,7 @@ pub(crate) struct Page {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Next {
     Tell(News),
-    Follow(String),
+    Follow { address: String, is_again: bool },
 }
 
 impl Page {
@@ -66,6 +77,11 @@ impl Page {
             state: State::Opening,
             left_out: Vec::new(),
             scripts: Vec::new(),
+            cookies: Vec::new(),
+            misses_cookies: false,
+            content: None,
+            is_answer: false,
+            arriving: Vec::new(),
             has_lost_scripts: false,
             before: Vec::new(),
             main: None,
@@ -104,8 +120,76 @@ impl Page {
         }
     }
 
+    /// The site whose cookies count while this page is open, if the person
+    /// allowed them.
+    pub fn cookie_site(&self) -> Option<&str> {
+        let own = server(&self.address)?;
+        let mut sites = self.cookies.iter();
+        sites.find(|site| is_in_site(own, site)).map(|it| &**it)
+    }
+
+    pub fn has_cookies(&self) -> bool {
+        self.cookie_site().is_some()
+    }
+
+    /// Only for the site that it is on. Returns the one that has no cookies any
+    /// more.
+    pub fn set_cookies(&mut self, is_on: bool) -> Option<String> {
+        let last = self.cookie_site().map(String::from);
+        if is_on {
+            if last.is_none() {
+                self.cookies.push(self.site().into());
+            }
+            return None;
+        }
+        self.cookies.retain(|site| Some(site) != last.as_ref());
+        last
+    }
+
+    /// Who wants this file, for the cookies that go along.
+    pub fn asks(&self, file: &File) -> By {
+        let site = self.cookie_site().unwrap_or("");
+        let from = file
+            .content
+            .as_ref()
+            .and_then(|content| server(&content.from));
+        match from {
+            Some(from) if !is_in_site(from, site) => By::Foreign,
+            _ => By::Own,
+        }
+    }
+
+    pub fn add_content(&mut self, data: &[u8]) {
+        // One byte too many says that it was too large.
+        let room = (MAX_CONTENT + 1).saturating_sub(self.arriving.len());
+        self.arriving
+            .extend_from_slice(&data[..data.len().min(room)]);
+    }
+
+    /// What came until now, if it is not too large.
+    pub fn take_content(&mut self, kind: String) -> Option<Content> {
+        let data = core::mem::take(&mut self.arriving);
+        (data.len() <= MAX_CONTENT).then(|| Content {
+            kind,
+            data,
+            from: self.address.clone(),
+        })
+    }
+
+    pub fn is_main(&self, id: u32) -> bool {
+        self.main == Some(id)
+    }
+
+    pub fn is_answer(&self) -> bool {
+        self.is_answer
+    }
+
     fn begin(&mut self) {
         self.state = State::Opening;
+        self.misses_cookies = false;
+        self.content = None;
+        self.is_answer = false;
+        self.arriving.clear();
         self.has_lost_scripts = false;
         self.left_out.clear();
         self.main = None;
@@ -127,6 +211,13 @@ impl Page {
         self.begin();
     }
 
+    /// Goes to the answer to a form.
+    pub fn send(&mut self, address: String, content: Rc<Content>) {
+        self.go_to(address);
+        self.content = Some(content);
+        self.is_answer = true;
+    }
+
     pub fn go_back(&mut self) {
         if let Some(address) = self.before.pop() {
             self.address = address;
@@ -138,8 +229,17 @@ impl Page {
         !self.before.is_empty()
     }
 
-    /// Where to get this file, if the page may have it.
-    pub fn wants(&mut self, id: u32, address: &str) -> Option<String> {
+    /// How to get this file, if the page may have it.
+    pub fn file(&mut self, view: u32, id: u32, address: &str) -> Option<File> {
+        let is_page = self.main.is_none();
+        let address = self.wants(id, address)?;
+        let content = self.content.take_if(|_| is_page);
+        let mut file = File::new(view, id, address);
+        file.content = content;
+        Some(file)
+    }
+
+    fn wants(&mut self, id: u32, address: &str) -> Option<String> {
         let address = secure(address)?;
         // A file of the last page can come late.
         if self.main.is_none() && address != self.address {
@@ -173,8 +273,15 @@ impl Page {
                 }
                 Failure::TooLarge
             }
-            News::Moved(address) => match secure(address) {
-                Some(address) if self.may_load(&address) => return Next::Follow(address),
+            News::Moved(address) | News::Again(address) => match secure(address) {
+                Some(address) if self.may_load(&address) => {
+                    // To load it again must not end at the form.
+                    if is_page && self.is_answer {
+                        self.address = address.clone();
+                    }
+                    let is_again = matches!(news, News::Again(_));
+                    return Next::Follow { address, is_again };
+                }
                 Some(address) => Failure::Moved(address),
                 None => Failure::Fetch(FetchProblem::Address),
             },
@@ -183,7 +290,7 @@ impl Page {
                 self.is_loaded |= is_page;
                 return Next::Tell(news);
             }
-            News::Found { .. } => return Next::Tell(news),
+            News::Found { .. } | News::Cookie(_) => return Next::Tell(news),
         };
         if is_page {
             self.state = State::Failed(failure);
@@ -278,7 +385,10 @@ mod tests {
         assert_eq!(page.got(2, 0, moved), REFUSED);
         assert_eq!(page.state, State::Opening, "a page can live without a file");
         let moved = News::Moved("http://example.com/c".into());
-        let next = Next::Follow("https://example.com/c".into());
+        let next = Next::Follow {
+            address: "https://example.com/c".into(),
+            is_again: false,
+        };
         assert_eq!(page.got(2, 0, moved), next);
         page.allow(&["other.example".into()]);
         page.again();

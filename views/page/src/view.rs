@@ -3,13 +3,16 @@
 use std::{collections::VecDeque, iter, mem, sync::Arc, time::Duration};
 
 use blitz_traits::net::Url;
-use evolos_protocol::{Area, FromView, Key, MAX_LINK_TEXT, MAX_TEXT, MAX_VIEW, ToView, keys};
+use evolos_protocol::{
+    Area, FromView, Key, MAX_CONTENT, MAX_LINK_TEXT, MAX_TEXT, MAX_VIEW, ToView, keys,
+};
 use keyboard_types::{Key as Meaning, NamedKey};
 
 use crate::{
     ENGINE,
+    forms::Content,
     page::{Page, Writing},
-    wishes::{Wishes, letters},
+    wishes::{Chosen, Wishes, letters},
 };
 
 /// How often a page that moves is drawn.
@@ -188,12 +191,32 @@ impl View {
                 is_done: false,
                 text: "The AI can only read web pages.".into(),
             }),
+            ToView::Cookies { text, is_last } => self.wishes.add_cookies(&text, is_last),
             ToView::Started(started) => self.started = Duration::from_millis(started),
             ToView::Begin | ToView::Parts { .. } | ToView::Value(_) => {}
         }
-        if let Some(address) = self.wishes.take_chosen().filter(|_| is_from_person) {
-            self.says.push_back(FromView::Open { address });
+        self.tell_cookies();
+        if let Some(chosen) = self.wishes.take_chosen().filter(|_| is_from_person) {
+            self.tell_chosen(chosen);
         }
+    }
+
+    fn tell_chosen(&mut self, Chosen { address, content }: Chosen) {
+        let Some(Content { kind, data }) = content else {
+            return self.says.push_back(FromView::Open { address });
+        };
+        if data.len() > MAX_CONTENT {
+            return;
+        }
+        let parts = data.chunks(MAX_TEXT);
+        self.says
+            .extend(parts.map(|part| FromView::Content(part.to_vec())));
+        self.says.push_back(FromView::Send { address, kind });
+    }
+
+    fn tell_cookies(&mut self) {
+        let cookies = self.wishes.take_set_cookies();
+        self.says.extend(cookies.into_iter().map(FromView::Cookie));
     }
 
     fn opening_of(&mut self, id: u32) -> Option<&mut Opening> {
@@ -342,6 +365,8 @@ impl View {
         self.is_changed = false;
         self.ran = now;
         page.arrange(now);
+        let cookies = self.wishes.take_set_cookies();
+        self.says.extend(cookies.into_iter().map(FromView::Cookie));
         if page.has_stopped_scripts() && !mem::replace(&mut self.are_scripts_over, true) {
             self.says.push_back(FromView::Problem(AT_LIMIT.into()));
         }

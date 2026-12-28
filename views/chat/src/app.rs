@@ -434,6 +434,7 @@ impl App {
         self.now = now;
         self.setup.clock.tick(now);
         self.devices.tick(now);
+        self.check_newer();
         self.tick_views();
     }
 
@@ -446,6 +447,7 @@ impl App {
             self.rest_of_cells(),
             self.rest_of_steps(),
             self.rest_of_building(),
+            self.rest_of_newer(),
             of_devices,
         ];
         rests.into_iter().flatten().min()

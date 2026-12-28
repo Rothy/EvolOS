@@ -524,7 +524,7 @@ fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
             name: "Reader".into(),
             works: true,
         },
-        publisher: None,
+        origin: None,
         note: None,
         share,
     };
@@ -1059,7 +1059,7 @@ fn a_kept_driver_can_be_shared_from_its_device() {
             name: "Reader".into(),
             ..TriedDevice::default()
         },
-        publisher: None,
+        origin: None,
         note: note.map(Into::into),
         share,
     };

@@ -6,7 +6,7 @@ use evolos_elements::{
     flow::{At, Flow},
     scene::{Button, Look, Scene as AnyScene},
 };
-use evolos_protocol::{TriedDevice, UsbDevice};
+use evolos_protocol::{ListedDriver, TriedDevice, UsbDevice};
 
 use crate::{Action, Devices, plugged::draw_card, state::Question, words::plain};
 
@@ -24,11 +24,24 @@ pub enum DriverState {
     Waiting,
 }
 
+/// Where a driver from the signed list comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Origin {
+    pub publisher: String,
+    pub version: u32,
+}
+
+impl Origin {
+    pub fn is_older_than(&self, listed: &ListedDriver) -> bool {
+        self.publisher == listed.publisher && self.version < listed.version
+    }
+}
+
 /// A driver that a person built or loaded, and that EvolOS keeps.
 pub struct KeptDriver {
     pub device: TriedDevice,
     /// `None` if the person built it.
-    pub publisher: Option<String>,
+    pub origin: Option<Origin>,
     /// How far it is on its way to everybody.
     pub note: Option<String>,
     /// The label of the button, if it can be shared now.
@@ -49,8 +62,10 @@ impl KeptDriver {
     }
 
     pub(crate) fn with_note(&self, text: String) -> String {
-        let text = match &self.publisher {
-            Some(publisher) => format!("{text} It comes from {}.", plain(publisher)),
+        let text = match &self.origin {
+            Some(Origin { publisher, version }) => {
+                format!("{text} It is version {version} from {}.", plain(publisher))
+            }
             None => text,
         };
         match &self.note {
@@ -88,6 +103,7 @@ impl Devices {
         {
             self.close_dialog();
         }
+        self.check_load_question();
     }
 
     /// The driver that the person agreed to remove.
@@ -141,7 +157,7 @@ impl Devices {
         let (name, _) = title(name.unwrap_or_default(), vendor, product);
         (
             format!("Remove the driver for {name}?"),
-            match kept.is_some_and(|it| it.publisher.is_some()) {
+            match kept.is_some_and(|it| it.origin.is_some()) {
                 true => {
                     "EvolOS ends it and deletes its program. You can load it again from the list."
                 }

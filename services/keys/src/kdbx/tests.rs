@@ -52,7 +52,7 @@ fn files_of_another_program_open() {
             ],
             [
                 "my-deployment",
-                "https://evolos.services.ai.azure.com/api/projects/one",
+                "https://evolos.services.ai.azure.com",
                 "foundry-key",
             ],
         ];

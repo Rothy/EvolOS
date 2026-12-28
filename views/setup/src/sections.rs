@@ -40,7 +40,7 @@ const REMOVE: &str = "Remove this model";
 const ENTRY: [(&str, &str); 3] = [
     (
         "User name",
-        "The models, such as mistral-5-nano, mistral-5-flash, or the name of your Foundry project",
+        "The models, such as mistral-5-nano, mistral-5-flash. A Foundry project names its own",
     ),
     ("Password", "Your key"),
     (

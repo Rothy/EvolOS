@@ -53,14 +53,14 @@ Models from Mistral and Microsoft Foundry can answer in EvolOS with your own key
 
    | Field | Mistral | Microsoft Foundry |
    |---|---|---|
-   | **Username** | The models, such as `mistral-5-nano, mistral-5-flash` | The names of your deployments, such as `gpt-5-mini, claude-opus-5-6` |
+   | **Username** | The models, such as `mistral-5-nano, mistral-5-flash` | The name of your project |
    | **Password** | Your API key | The key of your project |
    | **URL** | `https://api.mistral.ai` | The endpoint of your project, such as `https://my-resource.services.ai.azure.com/api/projects/my-project` |
 
 3. Save the database on the stick as `EVOLOS\keys.kdbx`.
 4. In EvolOS, open Setup with the gear at the top right, select **Language model** and enter the passphrase. Then choose a model.
 
-If you write the name of your Foundry project as the user name, EvolOS asks the project for its models. This does not work with every project yet. If Setup shows **Not found**, write the names of the deployments instead. Claude in Foundry is run by Anthropic, so Anthropic gets what you write to it.
+EvolOS asks your Foundry project which models it has, and shows those that can chat. After you deploy another one, **Look again** finds it. To offer only certain models, use the address without a project, such as `https://my-resource.services.ai.azure.com`, and write the names of their deployments as the user name. Claude in Foundry is run by Anthropic, so Anthropic gets what you write to it.
 
 EvolOS asks for the passphrase once after each start. The chat always shows when a model in the cloud answers, and the provider may charge you for it, so set a spending limit there. Use a file of its own for EvolOS instead of the one with all your passwords.
 

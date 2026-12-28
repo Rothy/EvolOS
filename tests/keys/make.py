@@ -28,7 +28,7 @@ def make(path, cipher, kdf, has_project=False):
     mistral.username = "mistral-large-latest, small & <quick>"
     mistral.password = "mistral-key"
     group = book.add_group(top, "Work")
-    address = "https://evolos.services.ai.azure.com/api/projects/one"
+    address = "https://evolos.services.ai.azure.com"
     book.add_entry(group, "Foundry", "my-deployment", "foundry-key", url=address)
     if has_project:
         address = "https://evolos.services.ai.azure.com/api/projects/two"

@@ -1,5 +1,5 @@
-//! What the entries in the file are for. The address says whose key it is, and
-//! the user name says for which models.
+//! What the entries in the file are for. The address says whose key it is. The
+//! user name says for which models, unless the address is a whole project.
 
 use alloc::{string::String, vec::Vec};
 use evolos_protocol::{
@@ -37,7 +37,7 @@ pub fn usable(entries: Vec<Entry>) -> (Vec<Key>, Vec<Project>) {
         if !is_visible(&key, MAX_TEXT) {
             continue;
         }
-        if let Some(project) = address.project(&entry.user) {
+        if let Some(project) = address.project() {
             projects.push(Project {
                 server: address.server,
                 name: project.into(),
@@ -115,14 +115,11 @@ impl<'a> Address<'a> {
         evolos_protocol::is_cloud(&server).then_some(Address { server, path })
     }
 
-    /// The project whose address this is, unless the entry names models in it.
-    fn project(&self, user: &str) -> Option<&'a str> {
+    /// The project whose address this is.
+    fn project(&self) -> Option<&'a str> {
         let path = without_start(self.path, "/api/projects/")?;
         let project = path.strip_suffix('/').unwrap_or(path);
-        let user = user.trim();
-        let is_whole = user.is_empty() || user.eq_ignore_ascii_case(project);
-        (is_whole && is_project(project) && Cloud::Claude.has_server(&self.server))
-            .then_some(project)
+        (is_project(project) && Cloud::Claude.has_server(&self.server)).then_some(project)
     }
 
     /// Who answers for a model there.
@@ -216,6 +213,8 @@ mod tests {
         for (url, user) in [
             (address, "Claude-One"),
             (address, " claude-one "),
+            (address, "claude-one-resource"),
+            (address, "My first project"),
             (address, ""),
             (&(address.to_string() + "/"), "claude-one"),
         ] {
@@ -231,16 +230,15 @@ mod tests {
                 ("key", ModelList::Looking)
             );
         }
-        for (url, user, models) in [
-            (address, "one, two", 2),
-            (&(address.to_string() + "/x"), "", 0),
-            ("https://a.services.ai.azure.com/api/projects/", "", 0),
-            ("https://a.services.ai.azure.com/api/projects/a%20b", "", 0),
-            ("https://a.openai.azure.com/api/projects/one", "", 0),
-            ("https://example.com/api/projects/one", "one", 0),
+        for url in [
+            &(address.to_string() + "/x"),
+            "https://a.services.ai.azure.com/api/projects/",
+            "https://a.services.ai.azure.com/api/projects/a%20b",
+            "https://a.openai.azure.com/api/projects/one",
+            "https://example.com/api/projects/one",
         ] {
-            let (keys, projects) = usable(vec![entry(url, user, "key")]);
-            assert_eq!((keys.len(), projects.len()), (models, 0), "{url}");
+            let (keys, projects) = usable(vec![entry(url, "", "key")]);
+            assert!(keys.is_empty() && projects.is_empty(), "{url}");
         }
     }
 

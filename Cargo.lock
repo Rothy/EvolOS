@@ -1772,6 +1772,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-intruder"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-device",
+ "evolos-protocol",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "evolos-kernel"
 version = "0.2.0"
 dependencies = [

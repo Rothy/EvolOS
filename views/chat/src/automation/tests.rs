@@ -522,3 +522,57 @@ fn a_wish_without_an_answer_does_not_wait_for_ever() {
     assert!(!all.contains("Switching on"), "after ten minutes: {all}");
     assert!(!app.automation.is_waiting(), "the chat still waits");
 }
+
+/// Each new microcontroller has nothing connected yet. Its page has no button
+/// "Use these functions" then, but one to add a connection.
+#[test]
+fn a_new_device_without_connections_is_not_told_to_accept_some() {
+    let mut app = started();
+    app.device(DevicesEvent::Device(info(HALL, "Box in the hall")));
+    app.automation_connected();
+    app.automation(AutomationEvent::Devices(DevicesState::Active));
+    app.act(Action::OpenDevices);
+    app.change_device(evolos_devices_view::Action::Open(HALL));
+    app.window(WindowEvent::Surface {
+        width: 1366,
+        height: 3000,
+    });
+    let page = texts(&mut app).join(" ");
+    assert!(!page.contains("Use these functions"), "{page}");
+    app.act(Action::OpenAutomation);
+    let list = texts(&mut app).join(" ");
+    assert!(!list.contains("Use these functions"), "{list}");
+}
+
+#[test]
+fn the_keyboard_goes_on_at_the_same_switch_after_the_card() {
+    let mut app = at_home();
+    let heater = ThingChange::Switch(1, true);
+    // The search, and then the first switch.
+    press(&mut app, keys::DOWN);
+    app.view();
+    press(&mut app, keys::DOWN);
+    app.view();
+    press(&mut app, keys::ENTER);
+    ask(&mut app, question(5, "heater", true));
+    assert_eq!(app.question, Some(Question::Automation));
+    press(&mut app, keys::ESCAPE);
+    app.view();
+    let effects = app.take_effects();
+    let wish = effects.iter().find_map(|effect| match effect {
+        Effect::Automation(AutomationRequest::Switch { id, .. }) => Some(*id),
+        _ => None,
+    });
+    let problem = evolos_protocol::ControlProblem::Declined;
+    app.automation(AutomationEvent::Failed {
+        id: wish.expect("a wish"),
+        problem,
+    });
+    app.view();
+    press(&mut app, keys::ENTER);
+    let again = app.take_effects();
+    let is_again = again.iter().any(|effect| {
+        matches!(effect, Effect::Automation(AutomationRequest::Switch { thing, .. }) if *thing == id("heater"))
+    });
+    assert!(is_again, "{heater:?} has the focus no more");
+}

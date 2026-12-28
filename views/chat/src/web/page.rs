@@ -85,7 +85,10 @@ pub(crate) enum Next {
         is_again: bool,
     },
     /// The page itself is on another site.
-    Turn(String),
+    Turn {
+        address: String,
+        is_again: bool,
+    },
 }
 
 impl Page {
@@ -156,17 +159,22 @@ impl Page {
         self.cookie_site().is_some()
     }
 
-    /// Only for the site that it is on. Returns those that have no cookies any
-    /// more.
+    /// For the site that it is on, and for the one that sent it there: nobody
+    /// ever sees that one, but a login goes back to it. Returns those that
+    /// changed.
     pub fn set_cookies(&mut self, is_on: bool) -> Vec<String> {
+        let (own, first) = (server(&self.address), server(&self.opened));
+        let own = [own.unwrap_or(""), first.unwrap_or("")];
         if is_on {
-            if !self.has_cookies() {
-                self.cookies.push(self.site().into());
-            }
-            return Vec::new();
+            let addresses = [&self.address, &self.opened];
+            let sites = addresses.into_iter().filter_map(|it| site(it));
+            let mut sites: Vec<String> = sites.map(String::from).collect();
+            sites.dedup();
+            self.cookies.retain(|it| !sites.contains(it));
+            self.cookies.extend_from_slice(&sites);
+            return sites;
         }
-        let own = server(&self.address).unwrap_or("");
-        let is_for = |site: &mut String| is_in_site(own, site);
+        let is_for = |site: &mut String| own.iter().any(|own| is_in_site(own, site));
         self.cookies.extract_if(.., is_for).collect()
     }
 
@@ -252,7 +260,10 @@ impl Page {
         self.bytes = 0;
     }
 
+    /// From the start, because where a server sends a page can be good only once.
     pub fn again(&mut self) {
+        self.address = self.opened.clone();
+        self.moves = 0;
         self.begin();
     }
 
@@ -276,13 +287,23 @@ impl Page {
 
     /// The server sent the page on to another site. That is a page of its own,
     /// with its own scripts and cookies.
-    pub fn turn(&mut self, address: String) {
+    pub fn turn(&mut self, address: String, content: Option<Rc<Content>>) {
+        self.move_to(&address);
         let from = core::mem::replace(&mut self.address, address);
         let misses_cookies = self.misses_cookies;
         self.begin();
         self.from = Some(from);
         self.moves += 1;
         self.misses_cookies = misses_cookies;
+        self.is_answer = content.is_some();
+        self.content = content;
+    }
+
+    /// To load it again must not end at a form.
+    fn move_to(&mut self, address: &str) {
+        if self.is_answer {
+            self.opened = address.into();
+        }
     }
 
     /// Goes to the answer to a form.
@@ -355,15 +376,16 @@ impl Page {
                     let is_here = !is_page || site(&address) == Some(self.site());
                     if is_here {
                         if is_page {
+                            self.move_to(&address);
                             self.address = address.clone();
                         }
                         return Next::Follow { address, is_again };
                     }
-                    if is_again {
+                    if is_again && !self.may_send(&address) {
                         // What the person entered was not meant for this one.
                         Failure::Moved(address)
                     } else if self.moves < MOST_TURNS {
-                        return Next::Turn(address);
+                        return Next::Turn { address, is_again };
                     } else {
                         Failure::Fetch(FetchProblem::Broken)
                     }

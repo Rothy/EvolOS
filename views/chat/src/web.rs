@@ -271,10 +271,7 @@ impl App {
         let Some(page) = &mut open.page else {
             return;
         };
-        let mut sites = page.set_cookies(is_on);
-        if is_on {
-            sites.push(page.site().into());
-        }
+        let sites = page.set_cookies(is_on);
         if let Origin::Kept(id) = open.origin {
             if let Some(cookies) = self.web.cookies.get_mut(&id).filter(|_| !is_on) {
                 sites.iter().for_each(|site| cookies.forget(site));
@@ -367,7 +364,7 @@ impl App {
             self.allow(&[site], true);
             // What was sent does not go out a second time.
             if self.shows_page(Page::is_answer) {
-                self.go_to(address);
+                self.turn_page(|page| page.follow(address));
             } else {
                 self.open_again();
             }
@@ -418,7 +415,7 @@ impl App {
             | FromView::Cookie(_)
                 if !page.is_asked_for() => {}
             FromView::Drawn { .. } if page.drawn() => {
-                let name = address::name(&page.address, &view.title);
+                let name = address::name(&page.opened, &view.title);
                 let icon = match symbol(&view.icon) {
                     none if none.is_empty() => symbol(&view.title),
                     icon => icon,
@@ -506,7 +503,10 @@ impl App {
         }
         let news = match page.got(id, file.bytes, news) {
             Next::Tell(news) => news,
-            Next::Turn(address) => return self.turn_at(index, |page| page.turn(address)),
+            Next::Turn { address, is_again } => {
+                let content = file.content.filter(|_| is_again);
+                return self.turn_at(index, |page| page.turn(address, content));
+            }
             Next::Follow { address, is_again } => {
                 let mut file = file;
                 file.content.take_if(|_| !is_again);
@@ -519,6 +519,8 @@ impl App {
                 }
             }
         };
+        // The address at the end decides which ones a script can see.
+        let is_found = matches!(news, News::Found { .. }) && page.is_main(id);
         let is_failed = !matches!(news, News::Found { .. } | News::Data(_) | News::Done);
         view.tell(match news {
             News::Found { .. } => ToView::Found { id, address },
@@ -526,6 +528,9 @@ impl App {
             News::Done => ToView::Done { id },
             _ => ToView::Failed { id },
         });
+        if is_found {
+            return self.show_cookies(index);
+        }
         if is_failed {
             let serial = view.serial;
             let loaders = &mut self.web.loaders;

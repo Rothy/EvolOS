@@ -48,7 +48,7 @@ People want to keep pages they use every day next to the views that a model buil
 
 **Cookies are off, and a person allows them for each page.** The user suggested that on 2026-12-28: "Cookies könnten wir aus lassen. Vielleicht per view die Einstellung an / aus?" (we could leave cookies off, maybe with a setting per view). So these rules hold:
 
-- Only the button **Cookies** above the page switches them on, and EvolOS keeps the choice with the page. A page on another site does not get it. If a login fails without them, the header says why.
+- Only the button **Cookies** above the page switches them on, and EvolOS keeps the choice with the page. A page on another site does not get it. Only if the kept page itself sends on to a login elsewhere, the button counts for both, because nobody would ever see the first one. If a login fails without them, the header says why.
 - The chat holds the cookies, for each kept page apart. No other page can use them, also not one of the same site. They go only to the site that they were allowed for and to what is below it, and never to other sites whose files a page loads. If another site leads there, only those go along that the server allows for it: with a link most of them, and with what a form there sends only those marked for that.
 - The cell of the page gets no cookies, unless its scripts may run. Even then it does not get those that the site hides from scripts, and mostly those hold the login.
 - They stay in memory. Switched off, they are gone, and so they are when EvolOS ends. On the stick, whoever finds it would be signed in. Keeping them needs encryption first, and is not decided.

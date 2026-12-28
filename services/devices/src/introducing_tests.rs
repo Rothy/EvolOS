@@ -1748,3 +1748,48 @@ fn another_device_stops_the_own_rule() {
     home.things[ACTS].0.node.run();
     assert!(!home.has_light(), "the rule does not go on by itself");
 }
+
+/// A device that was taken over has several addresses, hangs up all the time and
+/// names another one each time. The other device writes each new target to its
+/// memory, twice, and that wears out after about 100,000 times.
+#[test]
+fn a_device_that_always_moves_does_not_wear_out_the_other_one() {
+    let (mut home, _) = Home::introduced();
+    let key = home.thing_key(ACTS);
+    let (mut writes, mut last) = (0, home.targets(ASKS));
+    const ROUNDS: u64 = 300;
+    for round in 0..ROUNDS {
+        let said = if round % 2 == 0 {
+            "192.168.1.50"
+        } else {
+            "192.168.1.51"
+        };
+        // It is reached at all of its addresses.
+        let known = home.pcs[0].center.devices.addresses(key);
+        let next = known[1 % known.len()];
+        home.join_wifi(ACTS, &[said]);
+        home.move_thing(ACTS, Some(next));
+        home.pass(2);
+        let now = home.targets(ASKS);
+        writes += u32::from(now != last);
+        last = now;
+    }
+    assert!(writes <= 20, "{writes} times in {} seconds", 2 * ROUNDS);
+}
+
+/// EvolOS itself connects to devices only at home, whatever they say.
+#[test]
+fn no_device_is_sent_into_the_internet() {
+    let mut home = Home::with_things(2, true);
+    let what = home.what(ASKS, "lamp", ACTS);
+    let real = home.things[ACTS].1;
+    home.join_wifi(ACTS, &["203.0.113.5"]);
+    home.move_thing(ACTS, Some(real));
+    home.pass(60);
+    let _ = home.introduce(&what);
+    home.pass(5);
+    for target in home.targets(ASKS) {
+        let place = target.ipv4;
+        assert!(place.is_none_or(|it| it.is_private()), "{place:?}");
+    }
+}

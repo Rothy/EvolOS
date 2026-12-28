@@ -71,6 +71,11 @@ EvolOS manages a microcontroller with [EvolOS Embedded](../embedded/README.md) t
 5. The page of the device opens. Unplug it if you like: EvolOS reaches it over the network, and any USB charger can power it.
 6. Select **Use these functions**, and allow Observe and Control.
 7. Write an order with the name of a function, such as `turn on the garden light`. EvolOS shows the state that the device has measured.
+8. Write `show automation` to see all outputs and contacts in one list, and switch one there. EvolOS asks first, unless you said that it is harmless.
+
+With two devices, one can use an output of the other. Allow **Change the setup** for both. Then select **Use something of another device** on the page of the first one. Nothing happens until the first device has a rule for it, which you write [with the tool](../embedded/README.md#devices-that-use-each-other).
+
+Nobody has tried step 8 or two devices together on a real PC yet, and no scene in QEMU does it. Only the tests on your PC check both, with fake devices. Your [report](../CONTRIBUTING.md#ideas-and-questions) helps.
 
 The page of the device shows its parts and values, and **Change the setup** connects something new. To end it, remove the device in EvolOS, and EvolOS on the device with `cable owners remove`.
 

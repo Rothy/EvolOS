@@ -91,6 +91,8 @@ pub struct Configuration {
     pub interfaces: Vec<Interface>,
     /// Of all interfaces, for a driver that is still to come.
     pub endpoints: Vec<Open>,
+    /// Endpoints that can send without an end, in all settings.
+    pub flows: Vec<Flow>,
     /// Interfaces that take a new firmware.
     pub firmware: Vec<u8>,
 }
@@ -126,6 +128,69 @@ impl Open {
             size: self.endpoint.max_packet,
             interface: self.interface,
         }
+    }
+}
+
+/// An endpoint that can send without an end, in one setting of its interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Flow {
+    pub interface: u8,
+    pub setting: u8,
+    pub address: u8,
+    /// Then the bus keeps time free for it, and what is late gets lost.
+    pub is_isochronous: bool,
+    pub endpoint: Endpoint,
+    /// Bursts in one interval, without the first one.
+    pub mult: u8,
+    /// Most bytes in one interval.
+    pub bytes: u32,
+}
+
+impl Flow {
+    fn read((interface, setting): (u8, u8), descriptor: &[u8]) -> Option<Flow> {
+        let &[_, _, address, attributes, low, high, interval, ..] = descriptor else {
+            return None;
+        };
+        let size = u16::from_le_bytes([low, high]);
+        let endpoint = Endpoint {
+            number: address & 15,
+            max_packet: size & 0x7FF,
+            // At high speed, more packets in one interval.
+            burst: (size >> 11 & 3).min(2) as u8,
+            interval,
+        };
+        let is_isochronous = match attributes & 3 {
+            1 => true,
+            2 if setting == 0 => false,
+            _ => return None,
+        };
+        let is_useful = address & 0x80 != 0 && endpoint.number != 0 && endpoint.max_packet != 0;
+        is_useful.then(|| Flow {
+            interface,
+            setting,
+            address,
+            is_isochronous,
+            endpoint,
+            mult: 0,
+            bytes: u32::from(endpoint.max_packet) * (u32::from(endpoint.burst) + 1),
+        })
+    }
+
+    /// Reads what follows the endpoint in a USB 3 device.
+    fn add(&mut self, companion: &[u8]) {
+        let &[_, _, burst, attributes, low, high, ..] = companion else {
+            return;
+        };
+        self.endpoint.burst = burst.min(15);
+        if self.is_isochronous {
+            self.mult = (attributes & 3).min(2);
+        }
+        let packets = (u32::from(self.endpoint.burst) + 1) * (u32::from(self.mult) + 1);
+        let most = u32::from(self.endpoint.max_packet) * packets;
+        self.bytes = match u32::from(u16::from_le_bytes([low, high])) {
+            0 => most,
+            bytes => bytes.min(most),
+        };
     }
 }
 
@@ -198,12 +263,18 @@ impl Configuration {
         const HID: u8 = 0x21;
         /// Follows each endpoint of a USB 3 device.
         const COMPANION: u8 = 0x30;
+        const MAX_FLOWS: usize = 64;
 
         let mut value = None;
         let mut classes = Vec::new();
         let mut interfaces: Vec<Interface> = Vec::new();
         let mut endpoints: Vec<Open> = Vec::new();
+        let mut flows: Vec<Flow> = Vec::new();
         let mut firmware = Vec::new();
+        // The interface and its setting.
+        let mut at = None;
+        // Whether the last descriptor is that of the last flow.
+        let mut is_flow = false;
         // The interface at work, only in its first setting.
         let mut open = None;
         // Whether the last endpoint is the last one in the list.
@@ -230,9 +301,21 @@ impl Configuration {
                 (kind, descriptor)
             {
                 open = (setting == 0).then_some(number);
+                at = Some((number, setting));
                 if [class, subclass] == FIRMWARE && !firmware.contains(&number) {
                     firmware.push(number);
                 }
+            }
+            if let Some(flow) = flows.last_mut().filter(|_| is_flow && kind == COMPANION) {
+                flow.add(descriptor);
+            }
+            is_flow = false;
+            if let Some(flow) = at
+                .filter(|_| kind == ENDPOINT && flows.len() < MAX_FLOWS)
+                .and_then(|at| Flow::read(at, descriptor))
+            {
+                flows.push(flow);
+                is_flow = true;
             }
             is_listed &= kind == COMPANION;
             match (kind, descriptor) {
@@ -301,6 +384,7 @@ impl Configuration {
             classes,
             interfaces,
             endpoints,
+            flows,
             firmware,
         })
     }
@@ -382,6 +466,78 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn flows_are_found_in_all_settings() {
+        let list = |data: &[u8]| -> Vec<(u8, u8, u8, bool, u16, u8, u8, u32)> {
+            let all = Configuration::read(data).unwrap().flows;
+            let line = |it: &Flow| {
+                let Endpoint {
+                    max_packet, burst, ..
+                } = it.endpoint;
+                let place = (it.interface, it.setting, it.address);
+                let (interface, setting, address) = place;
+                let is_isochronous = it.is_isochronous;
+                (
+                    interface,
+                    setting,
+                    address,
+                    is_isochronous,
+                    max_packet,
+                    burst,
+                    it.mult,
+                    it.bytes,
+                )
+            };
+            all.iter().map(line).collect()
+        };
+        let camera = [
+            9, 2, 0, 0, 2, 1, 0, 0x80, 0, // configuration
+            9, 4, 0, 0, 1, 14, 1, 0, 0, //
+            7, 5, 0x83, 3, 16, 0, 8, // a button
+            9, 4, 1, 0, 0, 14, 2, 0, 0, // no picture
+            9, 4, 1, 1, 1, 14, 2, 0, 0, //
+            7, 5, 0x81, 5, 128, 0, 1, //
+            9, 4, 1, 2, 1, 14, 2, 0, 0, //
+            7, 5, 0x81, 5, 0x20, 0x13, 1, // three times 800 bytes
+            9, 4, 1, 3, 2, 14, 2, 0, 0, //
+            7, 5, 0x81, 5, 0, 0, 1, // nothing
+            7, 5, 0x01, 5, 0, 4, 1, // the other direction
+        ];
+        let expected = [
+            (1, 1, 0x81, true, 128, 0, 0, 128),
+            (1, 2, 0x81, true, 800, 2, 0, 2400),
+        ];
+        assert_eq!(list(&camera), expected);
+
+        let fast = [
+            9, 2, 0, 0, 2, 1, 0, 0x80, 0, //
+            9, 4, 1, 0, 1, 14, 2, 0, 0, //
+            7, 5, 0x82, 2, 0, 4, 0, 6, 0x30, 7, 0, 0, 0, //
+            9, 4, 1, 1, 1, 14, 2, 0, 0, //
+            7, 5, 0x81, 5, 0, 4, 1, 6, 0x30, 15, 2, 0x00, 0x90, //
+            6, 0x30, 1, 0, 1, 0, // belongs to nothing
+            9, 4, 1, 2, 2, 14, 2, 0, 0, //
+            7, 5, 0x81, 5, 0, 4, 1, 6, 0x30, 1, 0, 0, 0, //
+            7, 5, 0x83, 2, 0, 4, 1, // bulk only in the first setting
+        ];
+        let expected = [
+            (1, 0, 0x82, false, 1024, 7, 0, 8192),
+            (1, 1, 0x81, true, 1024, 15, 2, 36864),
+            (1, 2, 0x81, true, 1024, 1, 0, 2048),
+        ];
+        assert_eq!(list(&fast), expected);
+
+        let mut many = vec![9, 2, 0, 0, 1, 1, 0, 0x80, 0];
+        for setting in 0..=255 {
+            many.extend([9, 4, 1, setting, 1, 14, 2, 0, 0]);
+            many.extend([7, 5, 0x81, 5, 128, 0, 1]);
+        }
+        assert_eq!(list(&many).len(), 64);
+        for cut in 0..camera.len() {
+            let _ = Configuration::read(&camera[..cut]);
+        }
     }
 
     #[test]

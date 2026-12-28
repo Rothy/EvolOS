@@ -95,7 +95,8 @@ pub use updates::{
     UpdateRequest, UpdateState,
 };
 pub use usb::{
-    MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest,
+    LOST, MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, STREAM_MEMORY, STREAM_PACKET, STREAM_PARTS,
+    UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest, packets,
 };
 pub use versions::{PIECE, StoreRequest};
 pub use view::{FromView, MAX_LINK_TEXT, MAX_VIEW, MOST_VIEWS, ToView, ViewKind};
@@ -1041,6 +1042,12 @@ mod tests {
             length: u16::MAX,
         };
         assert!(link::encode(&control).len() <= MAX_MESSAGE);
+        let packets = UsbEvent::Packets {
+            endpoint: u8::MAX,
+            part: u8::MAX,
+            lengths: vec![LOST; 256],
+        };
+        assert!(link::encode(&packets).len() <= MAX_MESSAGE);
         let function = evolos_device::Function {
             name: "x"
                 .repeat(evolos_device::MAX_NAME)

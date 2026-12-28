@@ -37,7 +37,8 @@ impl Usb {
 
     fn arrive(&mut self, event: UsbEvent) {
         let (endpoint, answer) = match event {
-            UsbEvent::Device { .. } => return,
+            // No program can ask for a stream yet.
+            UsbEvent::Device { .. } | UsbEvent::Stream { .. } | UsbEvent::Packets { .. } => return,
             UsbEvent::Part { endpoint, bytes } => return self.join(endpoint).extend(bytes),
             UsbEvent::Done { endpoint, bytes } => {
                 let mut all = core::mem::take(self.join(endpoint));
@@ -128,6 +129,7 @@ fn check(state: &mut State, given: &Given, answer: Answer) -> Result<Option<Vec<
         }
         Err(UsbProblem::Refused) => "the device refused it",
         Err(UsbProblem::Failed) => "the transfer failed",
+        Err(UsbProblem::Crowded) => "the bus has no room for it",
     };
     state.write(&format!("{}: {reason}", given.call));
     Ok(None)

@@ -3,6 +3,7 @@
 
 mod context;
 mod lend;
+mod stream;
 
 use alloc::{
     collections::{BTreeMap, VecDeque},
@@ -30,6 +31,7 @@ use crate::{
 };
 use context::endpoint_index;
 use lend::Loan;
+use stream::StreamMemory;
 
 const MAX_SLOTS: usize = 32;
 const MAX_INTERFACES: usize = 4;
@@ -91,6 +93,7 @@ mod capability {
     pub const FEATURES: usize = 0x10;
     pub const DOORBELLS: usize = 0x14;
     pub const RUNTIME: usize = 0x18;
+    pub const FEATURES_2: usize = 0x1C;
 }
 
 mod operational {
@@ -115,6 +118,7 @@ mod kind {
     pub const SETUP: u32 = 2;
     pub const DATA: u32 = 3;
     pub const STATUS: u32 = 4;
+    pub const ISOCHRONOUS: u32 = 5;
     pub const ENABLE_SLOT: u32 = 9;
     pub const DISABLE_SLOT: u32 = 10;
     pub const ADDRESS_DEVICE: u32 = 11;
@@ -319,6 +323,8 @@ pub struct Controller {
     disk_data: Shared,
     /// Memory of loans that are over, for the next ones.
     lending: Vec<Shared>,
+    /// For the one stream at a time, while none flows.
+    streaming: Option<StreamMemory>,
     commands: Ring,
     events: Events,
     /// The command that was waited for, with its result and slot.
@@ -422,6 +428,7 @@ impl Controller {
             memory,
             disk_data,
             lending: Vec::new(),
+            streaming: None,
             commands,
             events,
             pending: None,
@@ -544,6 +551,7 @@ impl Controller {
         if any {
             self.acknowledge_events();
         }
+        self.go_on_streaming(driver);
         let state: u32 = self.registers.read(self.operational + operational::STATUS);
         let fatal = status::HALTED | status::HOST_ERROR | status::CONTROLLER_ERROR;
         if state & fatal != 0 {
@@ -1989,17 +1997,19 @@ impl Controller {
         for child in children {
             self.remove(driver, child);
         }
+        // Whatever its driver did, a camera must not go on.
+        self.end_stream(driver, slot);
         self.ignored.retain(|port| !behind(port));
         self.port_due.retain(|port, _| !behind(port));
         self.troubles.forget(behind);
         self.broken.retain(|&(other, _)| other != slot);
         self.failed.retain(|&other| other != slot);
         self.changed_hubs.remove(&slot);
-        let mut memory = None;
+        let mut loan = None;
         if let Some(mut device) = self.devices.remove(&slot) {
-            memory = device.loan.as_ref().map(|loan| loan.memory);
+            loan = device.loan.take();
             // Then the device is still there, only its driver ends.
-            if device.loan.is_none() {
+            if loan.is_none() {
                 driver.detach(&self.path(device.place.port));
             }
             for input in device
@@ -2025,7 +2035,12 @@ impl Controller {
         }
         match self.command(driver, kind::DISABLE_SLOT, slot, 0, 0) {
             // Before that, the controller could still write to it.
-            Ok(_) => self.lending.extend(memory),
+            Ok(_) => {
+                if let Some(loan) = loan {
+                    self.lending.push(loan.memory);
+                    self.streaming = loan.stuck.or(self.streaming.take());
+                }
+            }
             Err(fault) => log!("slot {slot} stays in use: {fault:?}"),
         }
     }
@@ -2130,6 +2145,10 @@ impl Device {
     fn ring(&self, endpoint: u32) -> Option<&Ring> {
         if endpoint == 1 {
             return Some(&self.control);
+        }
+        let mut streams = self.loan.iter().filter_map(|loan| loan.stream.as_ref());
+        if let Some(stream) = streams.find(|it| it.index() == endpoint) {
+            return Some(stream.ring());
         }
         let pipes = self
             .disk

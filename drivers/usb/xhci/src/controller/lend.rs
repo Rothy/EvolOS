@@ -10,8 +10,12 @@ use evolos_usb::{
 
 use super::{
     BUFFER, Controller, DONE, ENDPOINT_STOPPED, Fault, Pipe, Port, REPORT_WHEN_DONE,
-    REPORT_WHEN_SHORT, SET_CONFIGURATION, SHORT, STALLED, TO_THE_PC, TRIES, context::Way, copy,
-    kind, request, serial::Order, store,
+    REPORT_WHEN_SHORT, SET_CONFIGURATION, SHORT, STALLED, TO_THE_PC, TRIES,
+    context::{Way, WayKind},
+    copy, kind, request,
+    serial::Order,
+    store,
+    stream::{Stream, StreamMemory},
 };
 use crate::{
     links::Links,
@@ -24,11 +28,16 @@ const RING: usize = Ring::BYTES.next_multiple_of(64);
 const _: () = assert!(MAX_ENDPOINTS * RING <= PAGE && MAX_TRANSFER <= PAGE);
 
 pub struct Loan {
-    connection: u32,
+    pub connection: u32,
     /// The rings and the data.
     pub memory: Shared,
-    desk: Desk,
+    pub desk: Desk,
     pipes: Vec<Lent>,
+    pub stream: Option<Stream>,
+    /// The driver has the memory for streams.
+    pub has_memory: bool,
+    /// Memory of a stream that did not stop.
+    pub stuck: Option<StreamMemory>,
 }
 
 struct Lent {
@@ -47,6 +56,12 @@ impl Loan {
 
     /// Hands on what a transfer brought.
     pub fn report(&mut self, driver: &mut Links, endpoint: u32, code: u8, event: Block) {
+        if let Some(stream) = self.stream.as_mut().filter(|it| it.index() == endpoint) {
+            if let Some(event) = stream.report(code, event) {
+                driver.tell_driver(self.connection, &event);
+            }
+            return;
+        }
         let mut pipes = self.pipes.iter_mut();
         let Some(lent) = pipes.find(|lent| lent.pipe.index() == endpoint) else {
             return;
@@ -56,6 +71,10 @@ impl Loan {
         }
         if code != DONE && code != SHORT {
             lent.fault = Some(code);
+            return;
+        }
+        // Of a stream that just ended.
+        if lent.pipe.ring.index(event.parameter).is_none() {
             return;
         }
         let address = lent.pipe.address;
@@ -119,8 +138,11 @@ impl Controller {
         let loan = Loan {
             connection,
             memory,
-            desk: Desk::new(Vec::new(), Vec::new()),
+            desk: Desk::new(Vec::new(), Vec::new(), Vec::new()),
             pipes: Vec::new(),
+            stream: None,
+            has_memory: false,
+            stuck: None,
         };
         let device = self.devices.get_mut(&slot).ok_or(Fault::Nonsense)?;
         device.loan = Some(loan);
@@ -149,30 +171,37 @@ impl Controller {
             .zip(&configuration.endpoints)
             .map(|(number, open)| Way {
                 address: open.about().address,
-                is_interrupt: open.kind == UsbKind::Interrupt,
+                kind: match open.kind {
+                    UsbKind::Interrupt => WayKind::Interrupt,
+                    UsbKind::Bulk => WayKind::Bulk,
+                },
                 endpoint: open.endpoint,
-                ring: memory.at(number * RING),
+                position: Ring::new(memory.at(number * RING)).position(),
             })
             .collect();
-        self.configure(driver, slot, &ways)?;
+        self.configure(driver, slot, &ways, None)?;
         let value = configuration.value.into();
         self.control(driver, slot, request(0, SET_CONFIGURATION, value, 0, 0))?;
         let endpoints: Vec<_> = configuration.endpoints.iter().map(Open::about).collect();
-        let pipes = (1..)
+        let pipes = (0..)
             .zip(&ways)
-            .map(|(page, way)| Lent {
+            .map(|(number, way)| Lent {
                 pipe: Pipe {
                     address: way.address,
-                    ring: Ring::new(way.ring),
+                    ring: Ring::new(memory.at(number * RING)),
                 },
-                data: memory.page(page),
+                data: memory.page(1 + number),
                 length: 0,
                 fault: None,
             })
             .collect();
         let loan = self.loan(slot).ok_or(Fault::Nonsense)?;
         loan.pipes = pipes;
-        loan.desk = Desk::new(endpoints.clone(), configuration.firmware);
+        loan.desk = Desk::new(
+            endpoints.clone(),
+            configuration.flows,
+            configuration.firmware,
+        );
         driver.tell_driver(loan.connection, &UsbEvent::Device { endpoints });
         Ok(())
     }
@@ -198,14 +227,15 @@ impl Controller {
     }
 
     /// Does what the drivers asked for.
-    pub fn serve_loans(&mut self, driver: &mut Links) {
+    pub fn serve_loans(&mut self, driver: &mut Links, dma: &Handle) {
         for slot in self.lent_slots() {
-            self.serve_loan(driver, slot);
+            self.serve_loan(driver, dma, slot);
         }
     }
 
-    fn serve_loan(&mut self, driver: &mut Links, slot: u8) {
+    fn serve_loan(&mut self, driver: &mut Links, dma: &Handle, slot: u8) {
         self.mend_loan(driver, slot);
+        self.mend_stream(driver, slot);
         for _ in 0..ROUND {
             let Some(connection) = self.loan(slot).map(|loan| loan.connection) else {
                 return;
@@ -220,6 +250,13 @@ impl Controller {
             let endpoint = request.endpoint();
             let accepted = self.loan(slot).map(|loan| loan.desk.accept(request));
             let result = match accepted {
+                Some(Ok(Some(Job::Stream(flow)))) => {
+                    let result = self.start_stream(driver, dma, slot, flow);
+                    if let (Err(_), Some(loan)) = (result, self.loan(slot)) {
+                        loan.desk.finish(endpoint);
+                    }
+                    result
+                }
                 Some(Ok(Some(job))) => self.work(driver, slot, connection, job),
                 Some(Err(problem)) => Err(problem),
                 Some(Ok(None)) | None => Ok(()),
@@ -230,7 +267,7 @@ impl Controller {
         }
     }
 
-    fn loan(&mut self, slot: u8) -> Option<&mut Loan> {
+    pub(super) fn loan(&mut self, slot: u8) -> Option<&mut Loan> {
         self.devices.get_mut(&slot)?.loan.as_mut()
     }
 
@@ -292,6 +329,20 @@ impl Controller {
             }
             Job::Read { endpoint, length } => (endpoint, length.into(), Vec::new()),
             Job::Write { endpoint, bytes } => (endpoint, bytes.len() as u32, bytes),
+            Job::Free { part } => {
+                if let Some(stream) = self.loan(slot).and_then(|loan| loan.stream.as_mut()) {
+                    stream.free(part);
+                }
+                return Ok(());
+            }
+            Job::Quiet { endpoint } => {
+                self.end_stream(driver, slot);
+                let bytes = Vec::new();
+                driver.tell_driver(connection, &UsbEvent::Done { endpoint, bytes });
+                return Ok(());
+            }
+            // `start_stream` does it.
+            Job::Stream(_) => return Err(UsbProblem::Wrong),
         };
         let loan = self.loan(slot).ok_or(UsbProblem::Failed)?;
         let mut pipes = loan.pipes.iter_mut();

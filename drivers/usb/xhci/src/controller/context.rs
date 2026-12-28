@@ -4,12 +4,12 @@ use alloc::vec::Vec;
 use evolos_cell::{DeviceMemory, Memory, Shared};
 use evolos_usb::{
     descriptor::{Class, Endpoint, Interface},
-    storage,
+    storage, stream,
 };
 
 use super::{
-    CONTEXT, Controller, DISK_INPUT, DISK_OUTPUT, Device, Fault, HIGH_SPEED, INPUT, REPORTS,
-    SLOT_TABLE, TO_THE_PC, kind,
+    CONTEXT, Controller, DISK_INPUT, DISK_OUTPUT, Device, Fault, HIGH_SPEED, INPUT, Loan, Pipe,
+    REPORTS, SLOT_TABLE, SUPER_SPEED, TO_THE_PC, capability, kind,
 };
 use crate::{
     links::Links,
@@ -19,9 +19,21 @@ use crate::{
 /// An endpoint for the controller to open.
 pub(super) struct Way {
     pub(super) address: u8,
-    pub(super) is_interrupt: bool,
+    pub(super) kind: WayKind,
     pub(super) endpoint: Endpoint,
-    pub(super) ring: Shared,
+    /// Of its ring.
+    pub(super) position: u64,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum WayKind {
+    Bulk,
+    Interrupt,
+    /// With what [`Flow`](evolos_usb::descriptor::Flow) says about them.
+    Isochronous {
+        mult: u8,
+        bytes: u32,
+    },
 }
 
 impl Controller {
@@ -100,39 +112,47 @@ impl Controller {
             let from = interface.input;
             let mut input = Way {
                 address: from.number | TO_THE_PC,
-                is_interrupt: true,
+                kind: WayKind::Interrupt,
                 endpoint: from,
-                ring: page,
+                position: Ring::new(page).position(),
             };
             if let Class::Storage { output } | Class::Serial { output, .. } = interface.class {
-                input.is_interrupt = false;
-                input.ring = page.at(DISK_INPUT);
+                input.kind = WayKind::Bulk;
+                input.position = Ring::new(page.at(DISK_INPUT)).position();
                 ways.push(Way {
                     address: output.number,
-                    is_interrupt: false,
+                    kind: WayKind::Bulk,
                     endpoint: output,
-                    ring: page.at(DISK_OUTPUT),
+                    position: Ring::new(page.at(DISK_OUTPUT)).position(),
                 });
             }
             ways.push(input);
         }
-        self.configure(driver, slot, &ways)
+        self.configure(driver, slot, &ways, None)
     }
 
+    /// Opens these endpoints and closes the other one.
     pub(super) fn configure(
         &mut self,
         driver: &mut Links,
         slot: u8,
         ways: &[Way],
+        closed: Option<u8>,
     ) -> Result<(), Fault> {
+        const ISOCHRONOUS: u32 = 1;
         const BULK: u32 = 2;
         const INTERRUPT: u32 = 3;
         const TO_THE_PC: u32 = 4;
         const TRIES: u32 = 3;
-        let speed = self.devices[&slot].speed;
+        /// 5.3.9: then the controller finds out the bursts itself.
+        const COUNTS_BYTES: u32 = 1 << 4;
+        let device = &self.devices[&slot];
+        let speed = device.speed;
+        let open = device.loan.iter().flat_map(Loan::pipes);
+        let mut last = open.map(Pipe::index).max().unwrap_or(1);
+        let features: u32 = self.registers.read(capability::FEATURES_2);
         let input = self.start_input(slot);
         let mut added = 1u32;
-        let mut last = 1;
         for way in ways {
             let index = endpoint_index(way.address);
             added |= 1 << index;
@@ -140,21 +160,35 @@ impl Controller {
             let place = input.at((index as usize + 1) * self.context_bytes);
             let info = way.endpoint;
             let (max_packet, burst) = (u32::from(info.max_packet), u32::from(info.burst));
-            let (mut kind, interval, expected) = if way.is_interrupt {
-                let expected = (max_packet * (burst + 1)).min(0xFFFF);
-                let interval = interval(speed, info.interval);
-                (INTERRUPT, interval, expected << 16 | expected)
-            } else {
-                (BULK, 0, storage::BLOCK as u32)
+            let mut bursts = 0;
+            let (mut kind, interval, expected) = match way.kind {
+                WayKind::Interrupt => {
+                    let expected = (max_packet * (burst + 1)).min(0xFFFF);
+                    let interval = interval(speed, info.interval);
+                    (INTERRUPT, interval, expected << 16 | expected)
+                }
+                WayKind::Bulk => (BULK, 0, storage::BLOCK as u32),
+                WayKind::Isochronous { mult, bytes } => {
+                    let interval = stream::interval(speed >= HIGH_SPEED, info.interval);
+                    if speed >= SUPER_SPEED && features & COUNTS_BYTES == 0 {
+                        bursts = u32::from(mult);
+                    }
+                    let expected = bytes.min(0xFFFF);
+                    (ISOCHRONOUS, interval, expected << 16 | expected)
+                }
             };
             if way.address >> 7 != 0 {
                 kind |= TO_THE_PC;
             }
-            place.write(0, interval << 16);
-            place.write(4, max_packet << 16 | burst << 8 | kind << 3 | TRIES << 1);
-            place.write(8, Ring::new(way.ring).position());
+            // 6.2.3: what comes too late is not sent again.
+            let tries = if kind & 3 == ISOCHRONOUS { 0 } else { TRIES };
+            place.write(0, interval << 16 | bursts << 8);
+            place.write(4, max_packet << 16 | burst << 8 | kind << 3 | tries << 1);
+            place.write(8, way.position);
             place.write(16, expected);
         }
+        let removed = closed.map_or(0, |address| 1u32 << endpoint_index(address));
+        input.write(0, removed);
         input.write(4, added);
         let context = input.at(self.context_bytes);
         let word: u32 = context.read(0);

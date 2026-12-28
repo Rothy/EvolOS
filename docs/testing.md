@@ -75,7 +75,7 @@ EvolOS manages a microcontroller with [EvolOS Embedded](../embedded/README.md) t
 
 With two devices, one can use an output of the other. Allow **Change the setup** for both. Then select **Use something of another device** on the page of the first one. Nothing happens until the first device has a rule for it, which you write [with the tool](../embedded/README.md#devices-that-use-each-other).
 
-Nobody has tried step 8 or two devices together on a real PC yet. The tests check both only with fake devices. Your [report](../CONTRIBUTING.md#ideas-and-questions) helps.
+Nobody has tried step 8 or two devices together on a real PC yet. The tests check both with fake devices, and EvolOS in QEMU did both with real boards. Your [report](../CONTRIBUTING.md#ideas-and-questions) helps.
 
 The page of the device shows its parts and values, and **Change the setup** connects something new. To end it, remove the device in EvolOS, and EvolOS on the device with `cable owners remove`.
 

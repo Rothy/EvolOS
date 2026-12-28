@@ -104,7 +104,7 @@ An automation is made in the chat. The AI gets the things, groups and automation
 
 | | What | Issue | State |
 |---|---|---|---|
-| 1 | Automation as a part of its own, with one list of things | [#70](https://github.com/Rothy/EvolOS/issues/70) | Built, tested on a PC and in QEMU, not with real devices |
+| 1 | Automation as a part of its own, with one list of things | [#70](https://github.com/Rothy/EvolOS/issues/70) | Built, tested in QEMU, and tried with a real board |
 | 2 | One standard for active and passive | [#71](https://github.com/Rothy/EvolOS/issues/71) | The library exists, but works for only one part so far |
 | 3 | Taking in and removing: never, manually, automatically | [#73](https://github.com/Rothy/EvolOS/issues/73) | Not built |
 | 4 | Groups | [#74](https://github.com/Rothy/EvolOS/issues/74) | Not built |
@@ -151,7 +151,8 @@ It could switch every output that a person called harmless, on each device with 
 - On a PC, device management was tested with the code of real devices on boards that exist only in memory. This includes a flood of wishes and an Automation that reads nothing. The list, the view and the card were tested with messages that we wrote.
 - [`intruder`](../../tests/intruder/src/main.rs) is a cell that takes the place of Automation in EvolOS, lies, floods its channels, logs all it receives and crashes. In QEMU, none of its wishes was carried out, nobody saw a card, and it got no key.
 - In QEMU, a person switches the light of a fake device from the list, after a no and a yes, and again after Automation was ended.
-- **Not tested:** a real PC and real devices.
+- On 2026-12-28, EvolOS in QEMU switched an output of a real board from the list, after a yes on the card. An agent watched this with the tool for the cable.
+- **Not tested:** a real PC, and a real device with an output that somebody called harmless.
 
 ## Alternatives
 

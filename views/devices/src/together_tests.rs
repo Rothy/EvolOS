@@ -921,7 +921,7 @@ fn a_search_without_a_field_hides_nothing() {
 fn an_output_can_be_chosen_again_only_while_the_last_one_ends() {
     let ending = |asks, acts| IntroductionState::Ending { asks, acts };
     let told_now = "Both devices are being told of this now";
-    let ends = "This is ending. You can allow it again";
+    let ends = "This is ending. You can allow it again.";
     for (state, short, problem) in [
         (IntroductionState::Beginning, told_now, told_now),
         (
@@ -931,7 +931,7 @@ fn an_output_can_be_chosen_again_only_while_the_last_one_ends() {
         ),
         (
             IntroductionState::Lost,
-            "Set this up again on the page of Hall",
+            "Select \"Set up again\" on the page",
             "Select \"Set up again\" on its page.",
         ),
         (ending(true, true), ends, ""),

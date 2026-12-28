@@ -140,12 +140,14 @@ fn chosen_before(name: &str, state: IntroductionState) -> (String, Option<String
             Some(why_not(Some(name), &DeviceProblem::AlreadyIntroduced)),
         ),
         IntroductionState::Lost => (
-            format!("Set this up again on the page of {name}"),
+            "Select \"Set up again\" on the page".into(),
             Some(format!(
                 "{name} cannot use this output now. Select \"Set up again\" on its page."
             )),
         ),
-        IntroductionState::Ending { .. } => ("This is ending. You can allow it again".into(), None),
+        IntroductionState::Ending { .. } => {
+            ("This is ending. You can allow it again.".into(), None)
+        }
     }
 }
 

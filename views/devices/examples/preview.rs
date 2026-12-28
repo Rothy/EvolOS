@@ -534,6 +534,10 @@ fn save_together(folder: &Path) {
     };
     introduce(&mut view, [Known, ending, Lost]);
     both(&mut view, "57-together-some", PAGE);
+    view.act(Action::AskUse);
+    view.act(Action::UseDevice(PublicKey([4; 32])));
+    both(&mut view, "57-together-used", usual);
+    view.act(Action::Cancel);
     view.act(Action::EndUse(0));
     both(&mut view, "58-together-end", usual);
     view.act(Action::RepairUse(2));

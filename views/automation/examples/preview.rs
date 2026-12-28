@@ -89,6 +89,15 @@ fn home() -> Automation {
             ..about("for the pond", thing("pump", "Shed", "Garden", off))
         },
         thing("valve", "Greenhouse", "Garden", None),
+        Thing {
+            measured: Some(NOW - Duration::from_secs(190)),
+            ..thing("sprinkler", "Office lamp north side 1", "Garden", off)
+        },
+        Thing {
+            measured: Some(NOW - Duration::from_secs(190)),
+            changed_elsewhere: Some(NOW - Duration::from_secs(900)),
+            ..thing("sprinkler", "Office lamp north side 2", "Garden", on)
+        },
         contact(thing("gate", "Shed", "Garden", on)),
         about(
             "under the bench",
@@ -152,13 +161,65 @@ fn save(view: &mut Automation, folder: &Path, name: &str, (width, height): (i32,
 /// Presses the switch of the thing that the search finds.
 fn switch(view: &mut Automation, on: bool) -> u32 {
     // The numbers count from one.
-    for number in 1..12 {
+    for number in 1..14 {
         view.act(Action::Switch(number, on));
         if let [AutomationRequest::Switch { id, .. }] = view.take_effects()[..] {
             return id;
         }
     }
     panic!("nothing can be switched");
+}
+
+/// What is said without the right to see the state, after a wish that did not work,
+/// and after a no.
+fn save_answers(folder: &Path) {
+    let mut view = home();
+    for name in ["blind", "blind too", "declined"] {
+        view.event(AutomationEvent::Thing(thing(name, "Attic", "Attic", None)));
+    }
+    let mut fonts = Fonts::new();
+    let mut wish = |name: &str| {
+        // The last ones on the list have the highest numbers.
+        let number = match name {
+            "blind" => 14,
+            "blind too" => 15,
+            _ => 16,
+        };
+        view.act(Action::Switch(number, true));
+        match view.take_effects().pop() {
+            Some(AutomationRequest::Switch { id, thing, .. }) if thing.name == name => (id, thing),
+            other => panic!("{other:?}"),
+        }
+    };
+    let (first, second) = (wish("blind").0, wish("blind too").0);
+    let (_, declined) = wish("declined");
+    view.event(AutomationEvent::Switched {
+        id: first,
+        on: true,
+    });
+    view.event(AutomationEvent::Switched {
+        id: second,
+        on: false,
+    });
+    view.may_ask(&declined, true);
+    view.end_question(&declined, false);
+    // The keyboard is at a switch whose device is away now.
+    view.view(&mut fonts, USUAL);
+    for _ in 0..14 {
+        view.move_focus(true);
+        view.view(&mut fonts, USUAL);
+    }
+    view.event(AutomationEvent::Thing(Thing {
+        is_reached: false,
+        ..about(
+            "extractor hood",
+            thing("fan", "Kitchen board", "Kitchen", None),
+        )
+    }));
+    save(&mut view, folder, "5-answers", TALL);
+    save(&mut view, folder, "5-answers-narrow", (400, 1700));
+    view.tick(NOW + Duration::from_secs(90));
+    save(&mut view, folder, "5-answers-later", TALL);
 }
 
 fn save_empty(folder: &Path) {
@@ -170,6 +231,7 @@ fn save_empty(folder: &Path) {
     for (name, paired) in [
         ("12-no-devices", Paired::Nothing),
         ("13-nothing-accepted", Paired::NothingAccepted),
+        ("13-nothing-connected", Paired::NothingConnected),
         ("14-nothing-to-switch", Paired::Accepted),
     ] {
         view.set_paired(paired);
@@ -189,8 +251,9 @@ fn main() {
     save(&mut view, &folder, "1-home-usual", USUAL);
     save(&mut view, &folder, "1-home-wide", (1920, 1080));
     save(&mut view, &folder, "1-home-800", (800, 1300));
+    save(&mut view, &folder, "1-home-1024", (1024, 1300));
     save(&mut view, &folder, "1-home-small", SMALL);
-    save(&mut view, &folder, "1-home-narrow", (400, 1400));
+    save(&mut view, &folder, "1-home-narrow", (400, 1700));
 
     let id = switch(&mut view, false);
     save(&mut view, &folder, "2-switching", TALL);
@@ -201,6 +264,7 @@ fn main() {
     save(&mut view, &folder, "4-problem", TALL);
     save(&mut view, &folder, "4-problem-narrow", (400, 1400));
 
+    save_answers(&folder);
     let mut view = home();
     switch(&mut view, false);
     view.connected();

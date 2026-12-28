@@ -10,7 +10,6 @@ import tempfile
 import time
 import zlib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -1494,20 +1493,6 @@ def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.shut_down()
 
 
-@contextmanager
-def another_pc(image: Path, folder: Path, network: FakeNetwork) -> Iterator[Guest]:
-    guest = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
-    try:
-        yield guest
-    except Exception:
-        print("The other PC:")
-        report(guest, folder, FAILED.with_stem(f"{FAILED.stem}-other"))
-        print("The first PC:")
-        raise
-    finally:
-        guest.stop()
-
-
 def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
     """Two computers find each other, two people compare the digits, and the second
     one keeps a copy, also after a restart."""
@@ -1515,7 +1500,8 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
     folder.mkdir()
     image = folder / "stick.img"
     write_image(person.shot.parent / "stick", image)
-    with another_pc(image, folder, network) as second:
+    second = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
+    try:
         other = Person(second, folder)
         both = (person, other)
         for one in both:
@@ -1562,9 +1548,12 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
         other.look()
         other.shut_down()
         assert b"kitchen" in image.read_bytes(), "the copy is on its stick"
+    finally:
+        second.stop()
 
     log = guest.expect("other managers: 1, connected: 0", REPLY_TIMEOUT)
-    with another_pc(image, folder, network) as second:
+    second = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
+    try:
         second.expect("connected: 1, up to date: 1", BOOT_TIMEOUT)
         guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
         assert "others can connect" not in second.output, "nobody can call a passive one"
@@ -1578,6 +1567,8 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
         guest.expect("changing the active manager: Done", REPLY_TIMEOUT, log)
         guest.expect("others can connect: false", REPLY_TIMEOUT, log)
         log = guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
+    finally:
+        second.stop()
 
     # The new active manager loses its power, and the first one takes over again.
     log = guest.expect("other managers: 1, connected: 0", REPLY_TIMEOUT, log)
@@ -1586,11 +1577,14 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
         guest.key("esc")
     person.look()
     take_over(person)
-    with another_pc(image, folder, network) as second:
+    second = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
+    try:
         second.expect("another manager has taken over", BOOT_TIMEOUT)
         second.expect("connected: 1, up to date: 1", REPLY_TIMEOUT)
         guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
         Person(second, folder).look()
+    finally:
+        second.stop()
     sent = b"".join(network.passed + network.neighbor.passed)
     assert b"home" in sent, "the name of the unit is known to all"
     assert b"kitchen" not in sent, "everything else is encrypted"
@@ -1804,19 +1798,15 @@ SCENES = [
 ]
 
 
-def report(guest: Guest, folder: Path, picture: Path) -> None:
-    print(guest.output[-6000:])
-    if guest.process.poll() is None:
-        guest.screenshot(folder / picture.name)
-        shutil.copyfile(folder / picture.name, picture)
-        print(f"The screen: {picture}")
-
-
 def play(name: str, scene: Callable, guest: Guest, folder: Path, *more: object) -> None:
     try:
         scene(guest, Person(guest, folder), *more)
     except Exception as error:
-        report(guest, folder, FAILED)
+        print(guest.output[-6000:])
+        if guest.process.poll() is None:
+            guest.screenshot(folder / FAILED.name)
+            shutil.copyfile(folder / FAILED.name, FAILED)
+            print(f"The screen: {FAILED}")
         sys.exit(f"ERROR: {name}: {error!r}")
     finally:
         guest.stop()

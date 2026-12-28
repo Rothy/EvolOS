@@ -25,6 +25,8 @@ REPLY_TIMEOUT = 60
 FAILED = ROOT / "target" / "boot-test-failed.png"
 # For the chip of the fake device.
 NEW_FIRMWARE = "FAKE.EFW"
+# What a person calls the devices of the network.
+NAMES = ("Balcony", "Hall")
 
 
 def use_device(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -47,16 +49,18 @@ def start_paired(guest: Guest, person: Person, network: FakeNetwork, then: Calla
     guest.stop()
 
     folder = person.shot.parent
-    image, saved, device = folder / "stick.img", folder / "kept" / "SAVED", network.device
+    image, saved = folder / "stick.img", folder / "kept" / "SAVED"
     assert read_saved(image, saved)
     own = pair(saved)
     # As pairing over USB does it: the device takes what this EvolOS signs.
-    device.trust(pair(saved, "publisher"))
-    assert "Added" in pair(saved, "Balcony", device.key, f"{DEVICE}:{DEVICE_PORT}")
+    publisher = pair(saved, "publisher")
+    for name, device in zip(NAMES, network.all_devices):
+        device.trust(publisher)
+        assert "Added" in pair(saved, name, device.key, f"{device.address}:{DEVICE_PORT}")
     write_image(folder / "stick", image, saved)
     guest = Guest(image, folder, devices=network.devices(), keeps=True)
     try:
-        then(guest, type(person)(guest, folder), device, own)
+        then(guest, type(person)(guest, folder), network.device, own)
     except Exception:
         print(guest.output[-6000:])
         if guest.is_running():
@@ -73,6 +77,35 @@ def pair(saved: Path, *arguments: str) -> str:
     return subprocess.run([*command, file, *arguments], cwd=ROOT, check=True, capture_output=True, encoding="utf-8").stdout.strip()
 
 
+def open_page(person: Person, part: str) -> None:
+    """Opens the page of the device with this part in its name. All parts have the
+    same length, because the last one is still in the search."""
+    before = person.look()
+    person.ask("show devices")
+    person.wait("the devices", lambda now: now != before)
+    person.look()
+    person.press("tab")
+    for _ in part:
+        person.guest.key("backspace")
+    person.ask(part)  # Finds it and opens it.
+    person.look()
+
+
+def accept_functions(person: Person) -> None:
+    """On the page of a device, as it opens."""
+    for _ in ["All devices", "Use these functions"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+
+
+def close_page(person: Person) -> None:
+    """Back to the list, and to the chat."""
+    for _ in range(2):
+        person.guest.key("esc")
+        person.look()
+
+
 def update_device(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
     guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
     person.wait("the chat", lambda now: not now.shows_setup())
@@ -82,10 +115,7 @@ def update_device(guest: Guest, person: Person, device: FakeDevice, own: str) ->
     person.ask("update balcony")
     person.wait("the page of the device", lambda now: now != before)
     person.look()
-    for _ in ["All devices", "Use these functions"]:
-        person.press("tab")
-    person.press("ret")
-    person.look()
+    accept_functions(person)
     # Without the right to change the setup, nothing can be installed.
     for _ in ["All devices", "Tags", "parts", LIGHT, "Observe", "Control", "Change the setup"]:
         person.press("tab")
@@ -117,26 +147,14 @@ def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
     person.wait("a visit", lambda _: device.visits > 0)
 
     # Until a person has seen the functions and gives the right, nothing happens.
-    before = person.look()
-    person.ask("show devices")
-    person.wait("the devices", lambda now: now != before)
-    person.look()
-    person.ask("balc")  # Finds it and opens it.
-    person.look()
-    for _ in ["All devices", "Use these functions"]:
-        person.press("tab")
-    person.press("ret")
-    person.look()
+    open_page(person, "balc")
+    accept_functions(person)
     for _ in ["All devices", "Tags", "parts", LIGHT, "Observe", "Control"]:
         person.press("tab")
     person.press("ret")
     person.look()
     connect_fan(person, device)
-    person.guest.key("esc")
-    person.wait("the list", lambda _: True)
-    person.look()
-    person.guest.key("esc")
-    person.look()
+    close_page(person)
 
     log = len(guest.output)
     person.ask(f"turn on the {LIGHT}")
@@ -153,7 +171,7 @@ def connect_fan(person: Person, device: FakeDevice) -> None:
     person.press("tab")
     person.press("ret")  # Change the setup
     person.look()
-    for _ in ["Control", "Observe", "Add a connection"]:
+    for _ in ["Control", "Observe", "Use something of another device", "Add a connection"]:
         person.press("shift-tab")
     person.press("ret")
     person.look()

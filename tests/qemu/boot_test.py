@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests" / "fat32")]
 
 import fake_time  # noqa: E402
+from automation import replace_automation, use_automation, with_intruder  # noqa: E402
 from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
@@ -23,7 +24,7 @@ from devices import NEW_FIRMWARE, install_firmware, pair_over_usb, use_device  #
 from fake_disks import SECRET, FakeDisks  # noqa: E402
 import fake_driver  # noqa: E402
 from fake_models import ADDRESS as SERVER  # noqa: E402
-from fake_device import FakeDevice  # noqa: E402
+from fake_device import SECOND_ADDRESS, FakeDevice  # noqa: E402
 from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fake_site import FakeSite  # noqa: E402
@@ -31,6 +32,7 @@ from fat32 import write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
+from introduction import introduce_devices  # noqa: E402
 from qemu import Guest, key_name  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
 
@@ -1488,6 +1490,26 @@ SCENES = [
         lambda: FakeNetwork("e1000e", device=FakeDevice(has_cable=True)),
     ),
     (
+        "switches a device over Automation after a person agrees, also when that starts again",
+        use_automation,
+        None,
+        lambda: FakeNetwork(device=FakeDevice()),
+    ),
+    (
+        "is safe from an Automation that somebody has taken over",
+        with_intruder,
+        None,
+        lambda: FakeNetwork(device=FakeDevice()),
+    ),
+    (
+        "lets a device use the light of another one, and ends that also if one is away",
+        introduce_devices,
+        None,
+        lambda: FakeNetwork(
+            device=FakeDevice(), second_device=FakeDevice(address=SECOND_ADDRESS)
+        ),
+    ),
+    (
         "joins the unit of another computer, keeps a copy of its list, and takes over",
         join_a_unit,
         None,
@@ -1624,6 +1646,8 @@ def run(*parts: str) -> None:
                 shutil.copyfile(KEYS, keys)
             if isinstance(scene, tuple) and {open_page, allow_scripts} & set(scene):
                 trust_test_sites(folder / "stick")
+            if scene is with_intruder:
+                replace_automation(folder / "stick")
             (folder / "stick" / "EVOLOS" / NEW_FIRMWARE).unlink(missing_ok=True)
             document = folder / "stick" / "EVOLOS" / "SOURCE.TXT"
             document.unlink(missing_ok=True)

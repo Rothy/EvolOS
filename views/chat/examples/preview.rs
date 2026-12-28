@@ -50,7 +50,7 @@ have to do all of this alone.";
 
 const DESCRIPTION: &str = "# Card reader (CCID)\n\nThe reader takes messages of 10 bytes over \
 bulk endpoint 0x02 and answers over 0x82.\n\n- `0x65` PC_to_RDR_GetSlotStatus asks for the slot \
-[SOURCE.TXT line 412]\n- `0x81` RDR_to_PC_SlotStatus is the answer [SOURCE.TXT line 530]\n\nIt \
+[CCID 1.1, 6.1.4]\n- `0x81` RDR_to_PC_SlotStatus is the answer [CCID 1.1, 6.2.2]\n\nIt \
 reports a card with the lowest two bits of byte 7.";
 
 const VIEW: &str = include_str!("../../made/examples/every-element.json");

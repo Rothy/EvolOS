@@ -579,10 +579,6 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Files,
     },
     Connection {
-        cells: ["workshop", "storage"],
-        service: Service::Source,
-    },
-    Connection {
         cells: ["chat", "updates"],
         service: Service::Updates,
     },
@@ -829,7 +825,7 @@ mod tests {
         let workshop = CELLS.iter().find(|cell| cell.name == "workshop").unwrap();
         assert!(workshop.grants.is_empty() && !workshop.essential);
         let around: Vec<_> = neighbours("workshop").collect();
-        assert_eq!(around, ["chat", "fetcher", "storage", "trial"]);
+        assert_eq!(around, ["chat", "fetcher", "trial"]);
 
         assert_eq!(CELLS[TRIAL].name, "trial");
         assert_eq!(neighbours("trial").collect::<Vec<_>>(), ["workshop"]);
@@ -877,7 +873,7 @@ mod tests {
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
             [
-                "chat", "library", "keys", "model", "devices", "workshop", "install", "nvme", "usb"
+                "chat", "library", "keys", "model", "devices", "install", "nvme", "usb"
             ]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);

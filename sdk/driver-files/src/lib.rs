@@ -10,8 +10,7 @@ use alloc::{
     vec::Vec,
 };
 use evolos_protocol::{
-    DriverPart, MAX_DEVICE_NAME, MAX_SOURCE, SOURCE_FILE, SharingProblem, SharingRequest,
-    TriedDevice, parts,
+    DriverPart, MAX_DEVICE_NAME, MAX_SOURCE, SharingProblem, SharingRequest, TriedDevice, parts,
 };
 
 /// In bytes, as in `tools/shared.py`.
@@ -203,8 +202,6 @@ fn document(line: &str) -> String {
     if path.starts_with("sys/dev/") && path.chars().all(is_plain) {
         let address = "https://github.com/freebsd/freebsd-src/blob/main";
         format!("[`{path}`]({address}/{path}) of FreeBSD{rest}")
-    } else if line == SOURCE_FILE {
-        format!("`{SOURCE_FILE}`, a file of the person. Its title and its author are missing here.")
     } else {
         line.to_string()
     }

@@ -152,25 +152,3 @@ pub enum TrialEvent {
     /// The device was unplugged or never answered, whatever the program does.
     Gone,
 }
-
-/// The workshop asks the storage for the file that the person added.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SourceRequest {
-    Read,
-}
-
-/// The name of that file in the folder of EvolOS.
-pub const SOURCE_FILE: &str = "SOURCE.TXT";
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum SourceEvent {
-    Part {
-        text: String,
-        last: bool,
-    },
-    Missing,
-    /// Longer than [`MAX_SOURCE`].
-    TooLong,
-    /// It is no text or the stick did not answer.
-    Unreadable,
-}

@@ -736,7 +736,7 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     broken = fake_driver.in_block("This is the driver.", fake_driver.BROKEN)
     better = fake_driver.in_block("Does the log show an empty slot?", fake_driver.PROGRAM)
     versions = [answer for version in (broken, better, better) for answer in (version, fake_driver.REVIEW)]
-    answers = [fake_driver.GUESS, fake_driver.DESCRIPTION, fake_driver.CHECK, *versions]
+    answers = [fake_driver.GUESS, fake_driver.FILES, fake_driver.DESCRIPTION, fake_driver.CHECK, *versions]
     server.first = [in_pieces(answer) for answer in answers]
     log = len(guest.output)
 
@@ -758,14 +758,14 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     choose(2, "Runs")  # Yes, build the driver
     kept = log
     asked = [conversation[-1][1] for conversation in server.conversations]
-    assert len(asked) == 7
-    assert "08e6:4433" in asked[0] and fake_driver.DOCUMENT not in asked[0]
-    assert all(fake_driver.DOCUMENT in question for question in asked[1:])
+    assert len(asked) == 8
+    assert all("08e6:4433" in question for question in asked)
+    assert "[workshop] Loading" in guest.output
     assert all(len(conversation) == 1 for conversation in server.conversations), "each is new"
-    assert "you review it" in asked[2] and "you review it" in asked[4]
-    assert fake_driver.BROKEN.strip() in asked[4]
+    assert "you review it" in asked[3] and "you review it" in asked[5]
     assert fake_driver.BROKEN.strip() in asked[5]
-    assert "The reader refuses the question." in asked[5]
+    assert fake_driver.BROKEN.strip() in asked[6]
+    assert "The reader refuses the question." in asked[6]
 
     network.github.names.clear()
     choose(2, "Works")  # Yes, it works
@@ -782,7 +782,7 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.press("tab")
     person.type("It misses my card")
     choose(0, "Runs")
-    assert len(server.conversations) == 9
+    assert len(server.conversations) == 10
     correction = server.conversations[-2][-1][1]
     assert "The slot is empty." in correction and "It misses my card" in correction
     choose(4, "Stuck")  # Stop
@@ -1922,10 +1922,6 @@ def run(*parts: str) -> None:
             if isinstance(scene, tuple) and {open_page, allow_scripts} & set(scene):
                 trust_test_sites(folder / "stick")
             (folder / "stick" / "EVOLOS" / NEW_FIRMWARE).unlink(missing_ok=True)
-            document = folder / "stick" / "EVOLOS" / "SOURCE.TXT"
-            document.unlink(missing_ok=True)
-            if isinstance(scene, tuple) and build_driver in scene:
-                document.write_text(fake_driver.DOCUMENT, encoding="utf-8", newline="\n")
             image = folder / "stick.img"
             write_image(folder / "stick", image)
             if callable(devices):

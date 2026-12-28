@@ -27,11 +27,11 @@ In English: the clicks explain nothing and are not AI-centric. A technical descr
 
 **The person answers one question.** The model says what it thinks the device is and what a driver will make possible. The person says yes or writes what is wrong or missing. With it, they agree to the whole way up to the driver that runs. The page says before how many questions the model gets for it, and that a wrong order can damage the device.
 
-**After that, the model works alone.** It looks for documents, describes the device, writes the program, corrects it and starts it. The person can leave the page, and EvolOS tells them when it needs them. That is when the driver runs, because only a person can say whether the device does what it should. If not, they can write what is wrong, and the model goes on. Everything the models wrote is behind **Show the work**.
+**After that, the model works alone.** It looks for files of FreeBSD, describes the device, writes the program, corrects it and starts it. The person can leave the page, and EvolOS tells them when it needs them. That is when the driver runs, because only a person can say whether the device does what it should. If not, they can write what is wrong, and the model goes on. Everything the models wrote is behind **Show the work**.
 
 **What cannot work ends at once.** The model knows what a driver in EvolOS can do today and what it cannot, such as the picture of most webcams. If nothing useful is possible, it says so instead of asking its question.
 
-**A document helps and is not needed.** The model works from what it knows about the device, its chip family and its standards. Files of FreeBSD and a document of the person come first where they exist. If the model knows no file, the way goes on.
+**Nobody has to bring a document.** The model works from what it knows about the device, its chip family and its standards. If it knows files of FreeBSD, EvolOS loads them, and they come first. If not, the way goes on. A file of the person on the stick, as ADR 0035 had it, is gone, because the maintainer had none and did not understand what the page wanted: "Lass das weg ich habe keine Dokumente."
 
 **The model says how sure it is.** The description names where each number comes from and what the model does not know. The rules ask it to read an uncertain value from the device before the program relies on it, and never to send a request that changes something if its effect is not known.
 
@@ -60,7 +60,7 @@ In English: the clicks explain nothing and are not AI-centric. A technical descr
 
 - Each version costs two questions instead of one.
 - The reviewer is a model too and can overlook something. The page says that a wrong order can damage the device.
-- EvolOS cannot list numbers without a source if there is no document to compare them with.
+- EvolOS cannot list numbers without a source if there is no file to compare them with.
 - The rules for [drivers in this repository](../../drivers/README.md) do not change. A constant without a source still counts as a guess there.
 - The test in QEMU uses answers that we wrote, with a mistake that the model has to correct.
 - On 2026-12-28 we tried `sonnet-5-6` through Foundry. For a card reader it went the whole way alone, with 6 questions in two and a half minutes, about 43,000 tokens and no correction. Its program then worked with the card reader of QEMU, after we changed the number of the device and its endpoints to those of QEMU. For the webcam it needed one question to say that EvolOS cannot receive its picture yet.

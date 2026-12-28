@@ -20,7 +20,7 @@ ADR 0033 says which steps lead from a device to its driver, and which cell may d
 
 **The person sees the price before it is due.** Each page with a question names the model and about how many tokens it gets. The person chooses one, three or five corrections. After that, nothing goes to the model until the person allows more. Since [ADR 0062](0062-reviewer-for-drivers.md), one yes counts for the whole way, with three corrections at most.
 
-**Sources are files of FreeBSD or one file of the person.** The model names files below `sys/dev/`, the person agrees, and EvolOS loads them from GitHub. Documents of the person are in `EVOLOS/SOURCE.TXT` on the stick. A file whose license is GPL-2.0-only is refused. EvolOS compares the numbers in the program with the documents and lists those that it does not find there. Since [ADR 0062](0062-reviewer-for-drivers.md), both are a help and no condition.
+**Sources are files of FreeBSD or one file of the person.** The model names files below `sys/dev/`, the person agrees, and EvolOS loads them from GitHub. Documents of the person are in `EVOLOS/SOURCE.TXT` on the stick. A file whose license is GPL-2.0-only is refused. EvolOS compares the numbers in the program with the documents and lists those that it does not find there. Since [ADR 0062](0062-reviewer-for-drivers.md), the files of FreeBSD are a help and no condition, and there is no file of the person any more.
 
 **The person who reads the description is the second source.** The rules for drivers want a check against one. EvolOS has no second document by itself, so the page asks the person to compare the numbers. Since [ADR 0062](0062-reviewer-for-drivers.md), a reviewer does this, and the person does not have to read the description.
 

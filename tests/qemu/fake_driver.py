@@ -10,31 +10,17 @@ Is that right?
 BUILD
 """
 
-DOCUMENT = """Card readers of the class CCID, in our own words
-
-Each message to the reader goes to its bulk endpoint and has a header of 10 bytes:
-  0  the kind of the message
-  1  how many bytes follow the header, 4 bytes
-  5  the slot, from 0
-  6  a sequence number, which the answer repeats
-  7  3 bytes that depend on the kind
-
-PC_to_RDR_GetSlotStatus = 0x65 asks for the state of a slot. Nothing follows its header.
-RDR_to_PC_SlotStatus = 0x81 is the answer. The lowest two bits of its byte 7 say:
-  0  a card is there and has power
-  1  a card is there without power
-  2  there is no card
-A message that is shorter than its header is an error.
-"""
+# Out of reach in the test, so the model works from what it knows.
+FILES = "sys/dev/usb/usbdi.h\n"
 
 DESCRIPTION = """# Card reader
 
 It takes messages with a header of 10 bytes and answers each one.
 
-- `GET_SLOT_STATUS` = 0x65 asks for a slot [SOURCE.TXT, PC_to_RDR_GetSlotStatus]
-- `SLOT_STATUS` = 0x81 is the answer [SOURCE.TXT, RDR_to_PC_SlotStatus]
+- `GET_SLOT_STATUS` = 0x65 asks for a slot [CCID, PC_to_RDR_GetSlotStatus]
+- `SLOT_STATUS` = 0x81 is the answer [CCID, RDR_to_PC_SlotStatus]
 
-The lowest two bits of byte 7 in the answer are 2 if there is no card. The document
+The lowest two bits of byte 7 in the answer are 2 if there is no card. The standard
 names no request that changes the reader for good.
 
 BUILD
@@ -46,9 +32,9 @@ PASS
 """
 
 PROGRAM = """// Card readers (CCID): tells whether there is a card.
-const GET_SLOT_STATUS = 0x65; // SOURCE.TXT, PC_to_RDR_GetSlotStatus
-const SLOT_STATUS = 0x81; // SOURCE.TXT, RDR_to_PC_SlotStatus
-const NO_CARD = 2; // SOURCE.TXT, byte 7 of the answer
+const GET_SLOT_STATUS = 0x65; // CCID, PC_to_RDR_GetSlotStatus
+const SLOT_STATUS = 0x81; // CCID, RDR_to_PC_SlotStatus
+const NO_CARD = 2; // CCID, byte 7 of the answer
 
 let toReader = 0;
 let fromReader = 0;

@@ -12,7 +12,7 @@ fn main() {
     let file = arguments.next().expect("a file with a program");
     let words: Vec<String> = arguments.collect();
     let has = |wanted: &str| words.iter().any(|word| word == wanted);
-    let documents = "sys/dev/usb/printer.c, only the first 64 KiB\nSOURCE.TXT";
+    let documents = "sys/dev/usb/printer.c, only the first 64 KiB\nsys/dev/usb/usb.h";
     let guesses = "0x20, 500";
     let driver = SharedDriver {
         device: TriedDevice {

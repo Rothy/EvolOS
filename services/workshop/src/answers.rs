@@ -103,8 +103,8 @@ pub fn plain(text: &str, limit: usize) -> String {
     text
 }
 
-/// Numbers with `0x` in the program that no document knows, each only once.
-pub fn guesses(program: &str, documents: &str) -> Vec<String> {
+/// Numbers with `0x` in the program that no file knows, each only once.
+pub fn guesses(program: &str, files: &str) -> Vec<String> {
     let code = program
         .lines()
         .map(|line| line.split("//").next().unwrap_or(line));
@@ -116,7 +116,7 @@ pub fn guesses(program: &str, documents: &str) -> Vec<String> {
         }
     }
     if !guesses.is_empty() {
-        for (number, _) in numbers(documents) {
+        for (number, _) in numbers(files) {
             guesses.retain(|(guess, _)| *guess != number);
         }
     }
@@ -144,10 +144,10 @@ fn numbers(text: &str) -> impl Iterator<Item = (u64, &str)> {
     })
 }
 
-/// Why EvolOS may not use a document, by what its license says in a line that
+/// Why EvolOS may not use a file, by what its license says in a line that
 /// machines read.
-pub fn refusal(document: &str) -> Option<String> {
-    let mut lines = document.lines().take(100);
+pub fn refusal(file: &str) -> Option<String> {
+    let mut lines = file.lines().take(100);
     let license = lines.find_map(|line| line.split_once("SPDX-License-Identifier:"))?;
     let license = license.1.trim().trim_end_matches("*/").trim();
     let only = ["GPL-2.0", "GPL-2.0-only", "GPL-2.0 WITH Linux-syscall-note"];
@@ -263,10 +263,10 @@ mod tests {
 
     #[test]
     fn numbers_without_a_source_are_found() {
-        let documents = "#define GET_STATUS 0x65U /* 101 */\n#define SPEED 9600\nid 0x4433";
+        let files = "#define GET_STATUS 0x65U /* 101 */\n#define SPEED 9600\nid 0x4433";
         let program = "const A = 0x65; // 0x99\nconst B = 0x2580;\nconst C = 0xFF & 0x80 | 0x07;\n\
                        const D = 0x4434; usb.write(0x4434, [0xABcd]);\nconst E = 17;";
-        assert_eq!(guesses(program, documents), ["0x4434", "0xABcd"]);
+        assert_eq!(guesses(program, files), ["0x4434", "0xABcd"]);
         assert!(guesses("0xffffffffffffffff 0x 0xzz 0xfffffffffffffffffff", "").is_empty());
     }
 

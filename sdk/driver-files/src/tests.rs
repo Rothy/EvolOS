@@ -140,10 +140,8 @@ fn nothing_is_hidden() {
 }
 
 #[test]
-fn a_file_of_the_person_asks_for_its_title() {
+fn only_a_plain_path_leads_to_freebsd() {
     let mut driver = tester();
-    driver.documents = SOURCE_FILE.into();
-    assert!(file(&driver, "SOURCES.md").contains("- `SOURCE.TXT`, a file of the person. "));
     driver.documents = "sys/dev/a.c](https://example.com)".into();
     assert!(!file(&driver, "SOURCES.md").contains("freebsd"));
 }

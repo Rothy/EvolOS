@@ -268,7 +268,7 @@ def check_refused_drivers() -> None:
         good[: documents[0]] + good[documents[1] :],
         good[: works[0]] + "````\n\n" + good[works[1] :],
         good[: documents[0]] + "- a\n" * 5000 + "````\n\n" + good[works[1] :],
-        good.replace("\n- `SOURCE.TXT`", "\nHello\n- `SOURCE.TXT`"),
+        good.replace("\n- [`sys/dev/usb/usb.h`]", "\nHello\n- [`sys/dev/usb/usb.h`]"),
         good.replace("const FROM_INTERFACE", "x" * LONGEST_PROGRAM),
         good.replace("Bit 5 of", "x" * LONGEST_SOURCES),
         good.replace(CONSENT, ""),

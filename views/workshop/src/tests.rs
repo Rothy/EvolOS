@@ -309,7 +309,7 @@ fn a_model_stops_before_anything_else() {
 #[test]
 fn the_work_is_only_there_for_whoever_wants_it() {
     let texts = [
-        (Paper::Files, "SOURCE.TXT"),
+        (Paper::Files, "sys/dev/a.c"),
         (Paper::Description, "It answers"),
         (Paper::Check, "Line 9 is new"),
         (Paper::Review, "Nothing found."),
@@ -336,7 +336,7 @@ fn the_work_is_only_there_for_whoever_wants_it() {
         }
         assert_eq!(shown.matches("line one").count(), 1, "{step:?}");
         view.act(Action::ShowWork);
-        assert!(!words(&mut view, (1366, 3000)).contains("SOURCE.TXT"));
+        assert!(!words(&mut view, (1366, 3000)).contains("sys/dev/a.c"));
     }
 }
 

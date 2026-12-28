@@ -171,7 +171,7 @@ pub fn review(known: &Known) -> String {
     ask(known, task, &papers)
 }
 
-/// The documents come last and get the room that is left.
+/// The files come last and get the room that is left.
 fn ask(known: &Known, task: &str, papers: &[(&str, &str)]) -> String {
     let mut text = format!("{RULES}\n{}", about(&known.device));
     if !known.goal.is_empty() {
@@ -181,7 +181,7 @@ fn ask(known: &Known, task: &str, papers: &[(&str, &str)]) -> String {
     for (title, paper) in papers {
         text += &format!("\n# {title}\n\n{}\n", paper.trim_end());
     }
-    text += &format!("\n# Your task\n\n{task}\n\n# The documents\n\n");
+    text += &format!("\n# Your task\n\n{task}\n\n# Files of FreeBSD\n\n");
     let room = LONGEST_QUESTION.saturating_sub(text.len());
     text += match start_of(&known.source, room) {
         "" => "There are none. Work from what you know.",
@@ -320,7 +320,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_model_can_work_without_documents() {
+    fn a_model_can_work_without_files() {
         let known = Known {
             device: reader(),
             ..Known::default()

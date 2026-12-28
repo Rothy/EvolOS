@@ -14,9 +14,8 @@ mod tests;
 use alloc::{format, string::String, vec::Vec};
 use core::{mem, time::Duration};
 use evolos_protocol::{
-    End, FetchEvent, FetchRequest, MAX_ENDPOINTS, MAX_SOURCE, MAX_WORDS, Paper, SOURCE_FILE,
-    SourceEvent, SourceRequest, Step, TrialEvent, UsbDevice, WorkshopEvent, WorkshopRequest,
-    WorkshopState, parts,
+    End, FetchEvent, FetchRequest, MAX_ENDPOINTS, MAX_WORDS, Paper, Step, TrialEvent, UsbDevice,
+    WorkshopEvent, WorkshopRequest, WorkshopState, parts,
 };
 
 use loading::{Loading, Progress};
@@ -53,8 +52,6 @@ pub enum Input {
     Chat(WorkshopRequest),
     FetcherLost,
     Fetcher(FetchEvent),
-    StorageLost,
-    Storage(SourceEvent),
     /// A driver runs and can tell what happens.
     TrialConnected,
     TrialLost,
@@ -67,7 +64,6 @@ pub enum Input {
 pub enum Output {
     Chat(WorkshopEvent),
     Fetcher(FetchRequest),
-    Storage(SourceRequest),
     /// What this driver says does not matter any more.
     ForgetTrial,
 }
@@ -75,7 +71,6 @@ pub enum Output {
 /// What lies behind on the way to a driver.
 #[derive(Default)]
 struct Done {
-    stick: bool,
     search: bool,
     /// The reviewer wants another description. It can only ask for one.
     doubt: bool,
@@ -103,7 +98,6 @@ pub struct Workshop {
     guesses: String,
     answer: String,
     loading: Option<Loading>,
-    is_reading_stick: bool,
     ids: u32,
     has_trial: bool,
     /// When the driver on trial has to be there.
@@ -120,19 +114,13 @@ impl Workshop {
             Input::Chat(request) => self.request(request),
             Input::FetcherLost if self.loading.is_some() => self.not_loaded(),
             Input::Fetcher(event) => self.fetched(event),
-            Input::StorageLost if self.is_reading_stick => self.has_source(String::new(), ""),
-            Input::Storage(event) if self.is_reading_stick => self.read_stick(event),
             Input::TrialConnected => {
                 self.has_trial = true;
                 self.due = None;
             }
             Input::TrialLost => self.trial_lost(),
             Input::Trial(event) if self.is_trying() => self.trial(event),
-            Input::FetcherLost
-            | Input::StorageLost
-            | Input::Storage(_)
-            | Input::Trial(_)
-            | Input::Nothing => {}
+            Input::FetcherLost | Input::Trial(_) | Input::Nothing => {}
         }
         if self.due.is_some_and(|due| due <= now) {
             self.stuck("The driver could not be started.");
@@ -219,9 +207,7 @@ impl Workshop {
     fn request(&mut self, request: WorkshopRequest) {
         let step = self.state.step;
         match request {
-            WorkshopRequest::Begin(device) if !step.is_asking() && !self.is_reading_stick => {
-                self.begin(device);
-            }
+            WorkshopRequest::Begin(device) if !step.is_asking() => self.begin(device),
             WorkshopRequest::Build { words }
                 if step == Step::Question
                     || step == Step::Impossible && !words.trim().is_empty() =>
@@ -268,7 +254,6 @@ impl Workshop {
         self.known.goal = format!("{}\n{answer}", self.question);
         self.known.obstacle = None;
         self.done = Done {
-            stick: self.done.stick,
             search: self.done.search,
             ..Done::default()
         };
@@ -284,10 +269,6 @@ impl Workshop {
         let has_source = !known.source.is_empty();
         if known.goal.is_empty() {
             self.ask(Step::Guessing, questions::guess(&known.device));
-        } else if !done.stick {
-            self.is_reading_stick = true;
-            self.outputs.push(Output::Storage(SourceRequest::Read));
-            self.go_to(Step::Loading);
         } else if !has_source && !done.search {
             self.ask(Step::Finding, questions::find(known));
         } else if !has_source && !self.named.is_empty() {
@@ -368,7 +349,6 @@ impl Workshop {
     /// Ends what others do for the workshop. An answer of a model ends with
     /// [`WorkshopRequest::Answered`].
     fn stop(&mut self) {
-        // The stick is faster than any person.
         let is_loading = self.loading.take().is_some();
         if is_loading {
             self.outputs.push(Output::Fetcher(FetchRequest::Stop));
@@ -434,7 +414,7 @@ impl Workshop {
         }
     }
 
-    // Documents. They help, but the model can also work without them.
+    // Files of FreeBSD. They help, but the model can also work without them.
 
     fn load(&mut self) {
         let Some((loading, first)) = Loading::new(&self.named, self.ids) else {
@@ -474,41 +454,10 @@ impl Workshop {
         self.has_source(String::new(), "");
     }
 
-    fn read_stick(&mut self, event: SourceEvent) {
-        match event {
-            SourceEvent::Part { text, last } => {
-                if self.known.source.len() + text.len() > MAX_SOURCE {
-                    return self.no_file("It is too long.");
-                }
-                self.known.source += &text;
-                if last {
-                    let source = mem::take(&mut self.known.source);
-                    match answers::refusal(&source) {
-                        Some(problem) => self.no_file(&problem),
-                        None if source.trim().is_empty() => self.no_file("It is empty."),
-                        None => self.has_source(source, SOURCE_FILE),
-                    }
-                }
-            }
-            SourceEvent::Missing => self.has_source(String::new(), ""),
-            SourceEvent::TooLong => self.no_file("It may have 64 KiB at most."),
-            SourceEvent::Unreadable => self.no_file("It could not be read as plain text."),
-        }
-    }
-
-    /// Whoever put it there wants to know why it does not help.
-    fn no_file(&mut self, reason: &str) {
-        let problem = format!("{SOURCE_FILE} on the stick was not used. {reason}");
-        self.put(Paper::Problem, &problem);
-        self.has_source(String::new(), "");
-    }
-
     fn has_source(&mut self, source: String, files: &str) {
-        self.done.stick = true;
         self.state.source = source.len() as u32;
         self.known.source = source;
         self.loading = None;
-        self.is_reading_stick = false;
         self.put(Paper::Files, files);
         self.go_on();
     }
@@ -565,8 +514,8 @@ impl Workshop {
         let guesses = if self.known.source.is_empty() {
             String::new()
         } else {
-            let documents = questions::about(&self.known.device) + &self.known.source;
-            answers::guesses(program, &documents).join(", ")
+            let files = questions::about(&self.known.device) + &self.known.source;
+            answers::guesses(program, &files).join(", ")
         };
         self.put(Paper::Guesses, &guesses);
         if let Err(mistake) = evolos_driver::check_usb(program) {

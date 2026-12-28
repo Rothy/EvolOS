@@ -268,7 +268,7 @@ impl Workshop {
     fn headline(&self) -> &'static str {
         match self.state.step {
             Step::Guessing => "Finding out what this is",
-            Step::Finding | Step::Loading => "Looking for documents",
+            Step::Finding | Step::Loading => "Reading about the device",
             Step::Describing => "Describing how it works",
             Step::Checking => "Checking the description",
             Step::Writing if self.paper(Paper::Program).is_empty() => "Writing the driver",
@@ -322,17 +322,14 @@ impl Workshop {
     fn draw_work(&self, scene: &mut Scene, flow: &mut Flow) {
         let files = self.paper(Paper::Files).replace('\n', ", ");
         let texts = [
-            ("Documents", &*files),
+            ("What the model read", &*files),
             ("The description", self.paper(Paper::Description)),
             ("What the reviewer says about it", self.paper(Paper::Check)),
             (
                 "What the reviewer says about the driver",
                 self.paper(Paper::Review),
             ),
-            (
-                "Numbers that are not in the documents",
-                self.paper(Paper::Guesses),
-            ),
+            ("Numbers without a source", self.paper(Paper::Guesses)),
         ];
         for (title, text) in texts.into_iter().filter(|(_, text)| !text.is_empty()) {
             flow.apart(|at| scene.heading(at, 3, title));

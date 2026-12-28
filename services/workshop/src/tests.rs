@@ -1,5 +1,5 @@
 use super::*;
-use evolos_protocol::FetchProblem;
+use evolos_protocol::{FetchProblem, MAX_SOURCE};
 use questions::{EXAMPLE, tests::reader};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -90,33 +90,29 @@ impl Desk {
         found.map_or("", |(_, text)| text)
     }
 
-    fn stick(&mut self, text: &str) {
-        assert_eq!(
-            self.others.pop(),
-            Some(Output::Storage(SourceRequest::Read))
-        );
-        let mut rest = parts(text).peekable();
-        while let Some(part) = rest.next() {
-            let last = rest.peek().is_none();
-            let text = part.into();
-            self.input(Input::Storage(SourceEvent::Part { text, last }));
-        }
+    /// The model names a file of FreeBSD, and it is there.
+    fn source(&mut self, text: &str) {
+        assert_eq!(self.state.step, Step::Finding);
+        self.answer("sys/dev/a.c");
+        let Some(Output::Fetcher(FetchRequest::Get { id, .. })) = self.others.pop() else {
+            panic!("no file is loaded");
+        };
+        let data = text.into();
+        self.input(Input::Fetcher(FetchEvent::Data { id, data }));
+        self.input(Input::Fetcher(FetchEvent::Done { id }));
+        assert_eq!(self.others.pop(), Some(Output::Fetcher(FetchRequest::Stop)));
     }
 
-    /// The person agreed, and there is nothing on the stick.
     fn finding() -> Self {
         let mut desk = Desk::asked();
         desk.build("");
-        desk.others.clear();
-        desk.input(Input::Storage(SourceEvent::Missing));
         assert_eq!(desk.state.step, Step::Finding);
         desk
     }
 
     fn describing() -> Self {
-        let mut desk = Desk::asked();
-        desk.build("");
-        desk.stick("#define PAPER 0xA1\n");
+        let mut desk = Desk::finding();
+        desk.source("#define PAPER 0xA1\n");
         assert_eq!(desk.state.step, Step::Describing);
         desk
     }
@@ -166,7 +162,7 @@ fn one_yes_is_enough_until_the_driver_runs() {
     assert_eq!(desk.questions, 1, "nothing goes on without the person");
 
     desk.build("");
-    desk.stick("#define PAPER 0xA1\n");
+    desk.source("#define PAPER 0xA1\n");
     assert!(desk.question.contains("The owner said yes.") && desk.question.contains(GUESS));
     assert!(desk.question.contains("0xA1"));
     desk.answer("It reads cards.\nBUILD");
@@ -178,7 +174,7 @@ fn one_yes_is_enough_until_the_driver_runs() {
     assert_eq!(desk.paper(Paper::Program), EXAMPLE.trim());
     desk.answer(PASS);
     assert_eq!(desk.at(), (Step::Trying, 3));
-    assert_eq!(desk.questions, 5);
+    assert_eq!(desk.questions, 6);
 
     desk.input(Input::TrialConnected);
     desk.trial(TrialEvent::Log("status 0x40".into()));
@@ -197,7 +193,7 @@ fn one_yes_is_enough_until_the_driver_runs() {
 fn a_person_can_say_what_is_different() {
     let mut desk = Desk::asked();
     desk.build(" No, it opens the door. ");
-    desk.stick("text");
+    desk.source("text");
     assert!(
         desk.question
             .contains("The owner answered: No, it opens the door.\n")
@@ -218,7 +214,7 @@ fn what_cannot_be_done_yet_is_said_first() {
     assert_eq!(desk.state.step, Step::Impossible, "there is nothing to do");
     desk.build("Only switch its light.");
     assert_eq!(desk.paper(Paper::Problem), "");
-    desk.stick("text");
+    desk.source("text");
     assert!(desk.question.contains("Only switch its light."));
 
     // The model may find out later. Then the reviewer has a say as well.
@@ -377,7 +373,7 @@ fn a_long_file_is_cut() {
 }
 
 #[test]
-fn documents_help_and_are_not_needed() {
+fn files_help_and_are_not_needed() {
     let failed = |id, problem| Input::Fetcher(FetchEvent::Failed { id, problem });
     for lost in [
         failed(1, FetchProblem::Refused(404)),
@@ -417,40 +413,6 @@ fn a_download_can_be_stopped() {
     desk.input(Input::Fetcher(FetchEvent::Data { id: 1, data }));
     desk.input(Input::Fetcher(FetchEvent::Done { id: 1 }));
     assert_eq!(desk.state.step, Step::Loading);
-}
-
-#[test]
-fn a_bad_file_on_the_stick_is_no_source() {
-    let part = |text: &str| SourceEvent::Part {
-        text: text.into(),
-        last: true,
-    };
-    for (event, is_there) in [
-        (SourceEvent::Missing, false),
-        (SourceEvent::TooLong, true),
-        (SourceEvent::Unreadable, true),
-        (part(" \n"), true),
-        (part("// SPDX-License-Identifier: GPL-2.0-only\n"), true),
-    ] {
-        let mut desk = Desk::asked();
-        desk.build("");
-        desk.input(Input::Storage(event.clone()));
-        assert_eq!(desk.at(), (Step::Finding, 3), "{event:?}");
-        assert_eq!(desk.state.source, 0);
-        let problem = desk.paper(Paper::Problem);
-        assert_eq!(
-            problem.starts_with("SOURCE.TXT on the stick was not used."),
-            is_there
-        );
-    }
-    let mut desk = Desk::asked();
-    desk.build("");
-    desk.input(Input::StorageLost);
-    assert_eq!(desk.state.step, Step::Finding);
-    let mut desk = Desk::asked();
-    desk.build("");
-    desk.stick(&"a".repeat(MAX_SOURCE + 1));
-    assert_eq!((desk.state.step, desk.state.source), (Step::Finding, 0));
 }
 
 #[test]

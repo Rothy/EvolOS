@@ -10,8 +10,8 @@ use evolos_usb::{
 
 use super::{
     BUFFER, Controller, DONE, ENDPOINT_STOPPED, Fault, Pipe, Port, REPORT_WHEN_DONE,
-    REPORT_WHEN_SHORT, SET_CONFIGURATION, SHORT, STALLED, TO_THE_PC, TRIES, Way, copy, kind,
-    request, serial::Order, store,
+    REPORT_WHEN_SHORT, SET_CONFIGURATION, SHORT, STALLED, TO_THE_PC, TRIES, context::Way, copy,
+    kind, request, serial::Order, store,
 };
 use crate::{
     links::Links,

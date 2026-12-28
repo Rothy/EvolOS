@@ -20,6 +20,11 @@ use crate::{
 /// A device gives up a new firmware after five minutes, and then it needs a
 /// moment for the old one.
 const AWAY: Duration = Duration::from_secs(10 * 60);
+/// Without any progress for so long, the next device gets its turn.
+const STILL: Duration = Duration::from_secs(10 * 60);
+/// All of it has to be there after this time, or a device could hold up the
+/// others with one byte after the other.
+const LONGEST: Duration = Duration::from_secs(60 * 60);
 /// An answer that comes so soon can still be from before the restart.
 const RESTART: Duration = Duration::from_secs(10);
 /// So long a new firmware has to run on one device before others get it by
@@ -52,6 +57,23 @@ struct Turn {
     chip: String,
     version: String,
     stage: Stage,
+    began: Duration,
+    /// The bytes that this stage has at most so far, and since when.
+    reached: (u32, Duration),
+}
+
+impl Turn {
+    /// Whether it takes too long until the device has everything.
+    fn is_late(&mut self, bytes: u32, now: Duration) -> bool {
+        if bytes > self.reached.0 {
+            self.reached = (bytes, now);
+        }
+        now >= self.end()
+    }
+
+    fn end(&self) -> Duration {
+        (self.reached.1 + STILL).min(self.began + LONGEST)
+    }
 }
 
 enum Stage {
@@ -194,12 +216,16 @@ impl Devices {
             };
             return;
         }
-        let Some(turn) = &mut updating.turn else {
+        let Some(turn) = updating.turn.as_mut().filter(|turn| turn.chip == chip) else {
             return;
         };
         let Stage::Reading(content) = &mut turn.stage else {
             return;
         };
+        if content.len() != start as usize {
+            // An earlier turn asked for it.
+            return;
+        }
         let is_same = matches!(&file.state, FileState::Found(_, known) if *known == length);
         if is_same && !data.is_empty() && content.len() + data.len() <= length as usize {
             content.extend(data);
@@ -286,10 +312,11 @@ impl Devices {
         if self.is_passive() {
             return None;
         }
-        let trial = match self.updating.turn.as_ref().map(|turn| &turn.stage) {
-            Some(Stage::Trial(since)) if !self.is_away() => Some(*since + AWAY),
-            _ => None,
-        };
+        let turn = self.updating.turn.as_ref();
+        let turn = turn.and_then(|turn| match turn.stage {
+            Stage::Trial(since) => (!self.is_away()).then_some(since + AWAY),
+            Stage::Reading(_) | Stage::Sending => Some(turn.end()),
+        });
         let is_waiting = |device: &Device| {
             matches!(
                 device.update,
@@ -300,8 +327,7 @@ impl Devices {
             )
         };
         let proof = self.all.iter().any(is_waiting);
-        trial
-            .into_iter()
+        turn.into_iter()
             .chain(proof.then_some(self.updating.ask_at))
             .min()
     }
@@ -323,6 +349,8 @@ impl Devices {
                 chip: known.map_or("", Device::chip).into(),
                 version,
                 stage: Stage::Trial(now),
+                began: now,
+                reached: (0, now),
             });
         }
         let Some(turn) = &mut self.updating.turn else {
@@ -346,7 +374,11 @@ impl Devices {
                 let Some(length) = length else {
                     return self.end_turn(Err(DeviceProblem::BadFile));
                 };
-                if content.len() < length as usize {
+                let has = content.len() as u32;
+                if has < length {
+                    if turn.is_late(has, now) {
+                        self.end_turn(Err(DeviceProblem::BadFile));
+                    }
                     return;
                 }
                 let content = core::mem::take(content);
@@ -354,6 +386,7 @@ impl Devices {
                     return self.end_turn(Err(DeviceProblem::BadFile));
                 };
                 turn.stage = Stage::Sending;
+                turn.reached = (0, now);
                 outputs.extend(self.with(key, |device| device.send_firmware(Rc::new(image), now)));
             }
             Stage::Sending => match device.take_sent_firmware() {
@@ -363,6 +396,10 @@ impl Devices {
                     device.expect_restart();
                 }
                 Some(Err(problem)) => self.end_turn(Err(problem)),
+                None if turn.is_late(device.sent_bytes(), now) => {
+                    device.stop_sending();
+                    self.end_turn(Err(DeviceProblem::Unreachable));
+                }
                 None => {}
             },
             Stage::Trial(since) => {
@@ -452,6 +489,8 @@ impl Devices {
             chip: next_chip,
             version,
             stage: Stage::Reading(Vec::new()),
+            began: now,
+            reached: (0, now),
         });
         self.updating.ask_at = now;
     }

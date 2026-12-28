@@ -113,7 +113,12 @@ impl Device {
         self.sent_firmware.take()
     }
 
-    /// How much of the firmware the device has, in percent.
+    /// How much of the firmware the device has.
+    pub fn sent_bytes(&self) -> u32 {
+        self.sending.as_ref().map_or(0, |sending| sending.next)
+    }
+
+    /// The same in percent.
     pub fn sent_percent(&self) -> Option<u8> {
         let sending = self.sending.as_ref()?;
         let whole = u64::from(sending.image.content.len() as u32).max(1);

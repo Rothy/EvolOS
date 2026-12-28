@@ -26,6 +26,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
     chat, picker, storage, fetcher ---- keys
     chat, storage, network, usb ------- devices
     chat, storage, fetcher, driver ---- workshop
+    chat, storage --------------------- analysis
     chat, fetcher, manager ------------ updates
     chat, network, clock -------------- web
     chat ------------------------------ page, one for each open web page
@@ -44,6 +45,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`ps2`](../drivers/input/ps2) | Driver for old keyboards and most built-in ones | Keyboard ports |
 | [`driver`](../services/driver) | Runs a [driver that is a program](../drivers/README.md#a-driver-as-a-program), one cell for each. Today that is `ps2`, if its own file is missing on the stick, `trial` for the driver that a person tries in the workshop, and `driver 1` to `driver 4` for those that [they keep](adr/0037-drivers-that-stay.md) | Those of the driver. The last five have none and get one USB device on loan |
 | [`workshop`](../services/workshop) | Leads a person from a USB device without a driver to a program for it: holds the document, the description, the program and the log of each try. A model gets its questions through the chat. See [ADR 0035](adr/0035-workshop-for-drivers.md) | None |
+| [`analysis`](../services/analysis) | Leads a person from an old device to a second life for it: makes photos small and removes everything else from the file, and holds the notes of the model. A model that can see and search gets its questions through the chat. See [ADR 0062](adr/0062-upcycling.md) | None |
 | [`updates`](../services/updates) | Asks GitHub for a new version of EvolOS and loads the files that changed. It decides nothing: the manager checks the signature and every file. See [ADR 0049](adr/0049-updates.md). It loads [drivers from the signed list](adr/0054-drivers-from-a-signed-list.md) the same way | Hand over new versions |
 | [`usb`](../drivers/usb/xhci) | Driver for USB keyboards, mice, hubs, sticks, disks and serial ports | USB controllers, device memory |
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It writes only to a disk that the manager opened | NVMe controllers, device memory |
@@ -61,7 +63,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`devices`](../services/devices) | Keeps the list of paired devices and checks what may be done with them. It keeps the key of this EvolOS and talks to the devices, encrypted, through `network`. See [ADR 0027](adr/0027-device-management.md). If a person wants it, this EvolOS and its devices are a [unit](adr/0051-units.md) with a name, and up to three others join it, keep a copy of the list and can take over. It also finds out [what is plugged in over USB](adr/0032-devices-over-usb.md) and [pairs it](adr/0030-pairing.md). It [installs new firmware](adr/0055-firmware-from-evolos.md) on the devices, one after the other | Get random numbers |
 | [`storage`](../services/storage) | Keeps the settings, the views, the list of paired devices, loaded models and the list of the hardware on the stick or the disk from which EvolOS started, gives `keys` the locked file of keys and `devices` the firmware for microcontrollers, and finds the partitions of all disks | All disks, but NVMe only for reading. If EvolOS runs from an NVMe disk, that one also for writing |
 | [`install`](../services/install) | Erases one disk and copies EvolOS to it. Starts only after a person agreed, and ends when it is done. See [ADR 0047](adr/0047-install-on-a-disk.md) | The disk that the person chose, and for reading what EvolOS started from |
-| [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [menu of the views](adr/0034-views-that-stay.md), [EvolOS Setup](../views/setup), the [list of devices](../views/devices), the [workshop for drivers](../views/workshop) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
+| [`chat`](../views/chat) | The [views](../views/README.md) you see: conversation, overview of the cells, [menu of the views](adr/0034-views-that-stay.md), [EvolOS Setup](../views/setup), the [list of devices](../views/devices), the [workshop for drivers](../views/workshop), the [way to a second life for old devices](../views/analysis) and views that [a model builds](../views/made), made of [`elements`](../elements) | See and end cells, switch off |
 | [`picker`](../services/picker) | Holds the conversation and gives each question to the first model that can be reached, on this PC, in the home network or in the cloud | None |
 | [`model`](../services/model) | Runs the language model on the processor | Read the model file |
 

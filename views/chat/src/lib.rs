@@ -14,6 +14,7 @@ mod listed;
 mod made;
 mod share;
 mod shelf;
+mod upcycling;
 mod view;
 pub mod web;
 pub mod wish;

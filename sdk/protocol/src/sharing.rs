@@ -123,7 +123,8 @@ pub enum PostPlace {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PostRequest<P> {
     /// Ends the one before, because there is one at a time. `size` bytes follow
-    /// as [`PostRequest::Data`], at most [`MAX_POST`].
+    /// as [`PostRequest::Data`], at most [`MAX_POST`], or
+    /// [`MAX_POST_WITH_PHOTO`] for a model that sees photos.
     Post {
         id: u32,
         place: P,
@@ -154,6 +155,9 @@ impl<P: fmt::Debug> fmt::Debug for PostRequest<P> {
 
 /// Most bytes in what is sent.
 pub const MAX_POST: usize = 128 << 10;
+
+/// The same for a question to a model that comes with a photo.
+pub const MAX_POST_WITH_PHOTO: usize = 640 << 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PostEvent {

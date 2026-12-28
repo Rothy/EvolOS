@@ -9,10 +9,11 @@ pub(crate) mod tests;
 use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_actions::Call;
+use evolos_analysis_view::Analysis;
 use evolos_protocol::{
-    CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, InstallEvent,
-    LibraryEvent, ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager,
-    ViewsRequest, WebRequest, WorkshopRequest,
+    AnalysisRequest, CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest,
+    FromManager, InstallEvent, LibraryEvent, ModelRequest, Server, SettingsEvent, SharingRequest,
+    Speed, ToManager, ViewsRequest, WebRequest, WorkshopRequest,
 };
 
 use evolos_devices_view::{Action as DeviceChange, Devices};
@@ -36,6 +37,7 @@ use crate::{
     made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
+    upcycling::Lookup,
     web::Web,
     workshop::Errand,
 };
@@ -149,6 +151,8 @@ pub enum View {
     Setup,
     Devices,
     Workshop,
+    /// Gives an old device a second life.
+    Analysis,
     Made(Origin),
 }
 
@@ -176,6 +180,7 @@ pub enum Effect {
     Views(ViewsRequest),
     Devices(DevicesRequest),
     Workshop(WorkshopRequest),
+    Analysis(AnalysisRequest),
     /// Starts a driver that the person keeps, in the cell with this number.
     Run {
         number: u8,
@@ -246,6 +251,8 @@ pub struct App {
     pub(crate) drivers: Drivers,
     pub(crate) listed: ListedDrivers,
     pub(crate) errand: Errand,
+    pub(crate) analysis: Analysis,
+    pub(crate) lookup: Lookup,
     /// Orders for devices without an answer yet.
     pub(crate) ordered: Vec<Ordered>,
     /// Counts the orders.
@@ -339,6 +346,8 @@ impl App {
             before_devices: View::default(),
             devices: Devices::default(),
             workshop: Workshop::default(),
+            analysis: Analysis::default(),
+            lookup: Lookup::default(),
             drivers: Drivers::default(),
             listed: ListedDrivers::default(),
             errand: Errand::default(),
@@ -398,6 +407,7 @@ impl App {
         self.orders_for_views();
         #[cfg(test)]
         self.run_guests();
+        self.orders_of_analysis();
         let mut effects = self.effects_of_workshop();
         let of_setup = self.setup.take_effects();
         if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {
@@ -421,7 +431,7 @@ impl App {
     /// If the network starts again, and with it perhaps this program.
     fn loses_nothing(&self, chat: bool) -> bool {
         let is_busy = self.is_answering()
-            || self.errand.is_asked
+            || self.is_on_errand()
             || self.sends_when_ready
             || !self.ordered.is_empty()
             || self.setup.loads_models()
@@ -476,6 +486,8 @@ impl App {
             (format!("There is no model: {reason}."), true)
         } else if self.errand.is_asked {
             ("The model works for the workshop.".into(), false)
+        } else if self.lookup.is_asked {
+            ("The model works on your old device.".into(), false)
         } else if self.is_full() {
             ("This chat is full. Start a new one.".into(), true)
         } else if self.left < LITTLE_ROOM {

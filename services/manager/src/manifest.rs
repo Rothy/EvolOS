@@ -263,7 +263,7 @@ const SERVICES: &[Manifest] = &[
         name: "fetcher",
         file: "FETCHER.ELF",
         priority: Priority::Interactive,
-        memory_limit: 16 * MIB,
+        memory_limit: 24 * MIB,
         grants: &[Grant::Date, Grant::Random],
         essential: false,
     },
@@ -326,6 +326,15 @@ const SERVICES: &[Manifest] = &[
         grants: &[],
         essential: false,
     },
+    // A photo of a phone needs this much while it is made smaller.
+    Manifest {
+        name: "analysis",
+        file: "ANALYSIS.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 64 * MIB,
+        grants: &[],
+        essential: false,
+    },
     Manifest {
         name: "updates",
         file: "UPDATES.ELF",
@@ -340,7 +349,7 @@ const SERVICES: &[Manifest] = &[
         name: "web",
         file: "FETCHER.ELF",
         priority: Priority::Interactive,
-        memory_limit: 16 * MIB,
+        memory_limit: 24 * MIB,
         grants: &[Grant::Date, Grant::Random],
         essential: false,
     },
@@ -583,6 +592,14 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Source,
     },
     Connection {
+        cells: ["chat", "analysis"],
+        service: Service::Analysis,
+    },
+    Connection {
+        cells: ["analysis", "storage"],
+        service: Service::Photos,
+    },
+    Connection {
         cells: ["chat", "updates"],
         service: Service::Updates,
     },
@@ -733,7 +750,7 @@ mod tests {
             chat,
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
-                "sharing", "keys", "devices", "workshop", "updates", "web", "install"
+                "sharing", "keys", "devices", "workshop", "analysis", "updates", "web", "install"
             ]
         );
     }
@@ -847,6 +864,20 @@ mod tests {
         assert!(CONNECTIONS.iter().all(|it| it.service != Service::Usb));
     }
 
+    /// It reads photos of any origin and answers from the web.
+    #[test]
+    fn the_analysis_only_reads_photos_and_answers_the_chat() {
+        let analysis = CELLS.iter().find(|cell| cell.name == "analysis").unwrap();
+        assert!(analysis.grants.is_empty() && !analysis.essential);
+        let around: Vec<_> = neighbours("analysis").collect();
+        assert_eq!(around, ["chat", "storage"]);
+        let mut all = CONNECTIONS
+            .iter()
+            .filter(|it| it.cells == ["analysis", "storage"]);
+        assert_eq!(all.next().unwrap().service, Service::Photos);
+        assert!(all.next().is_none());
+    }
+
     #[test]
     fn a_view_has_nothing_but_the_way_to_the_chat() {
         for (index, name) in (VIEWS..INSTALLER).zip(VIEW_CELLS) {
@@ -877,7 +908,8 @@ mod tests {
         assert_eq!(
             neighbours("storage").collect::<Vec<_>>(),
             [
-                "chat", "library", "keys", "model", "devices", "workshop", "install", "nvme", "usb"
+                "chat", "library", "keys", "model", "devices", "workshop", "analysis", "install",
+                "nvme", "usb"
             ]
         );
         assert_eq!(neighbours("nvme").collect::<Vec<_>>(), ["storage"]);

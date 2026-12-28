@@ -98,6 +98,8 @@ impl App {
         );
         let placeholder = if changes {
             "What should change?"
+        } else if self.view == View::Analysis {
+            "Say something about your device"
         } else {
             "Ask about this view"
         };

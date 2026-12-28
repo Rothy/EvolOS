@@ -1,6 +1,6 @@
 # ADR 0062: Old devices are analyzed with photos, and the result is shared
 
-- **Status:** The points marked with "decided" were decided by the maintainer on 2026-12-28. The rest is proposed
+- **Status:** The points marked with "decided" were decided by the maintainer on 2026-12-28. The rest is proposed. The analysis mode is built
 - **Date:** 2026-12-28
 - **Builds on:** [ADR 0029](0029-evolos-embedded.md), [ADR 0053](0053-get-to-know-a-device.md), [ADR 0038](0038-shared-drivers.md)
 
@@ -29,12 +29,21 @@ Five questions lead to the way: Can we support the chip? Is the bootloader open?
 
 If nothing is known about a device, EvolOS begins an analysis instead of saying that it found nothing. Decided, with these steps:
 
-1. **The AI leads.** It asks for the label, both sides of the board and single chips, and says what it needs next.
-2. **A click takes the photo.** The AI marks chips, connectors and test points on it.
-3. **Each statement is proven, likely or unknown,** and names its source. A contact on a photo stays a guess until a person has measured it.
-4. **It ends with a way and the next step,** also if that is another photo.
+1. **The AI searches the web first,** for lists of parts, exploded views and photos of the board.
+2. **It says that it has a lead, but not which one.** It asks for photos that confirm it, one at a time. The device can be another version than the one on the web, and looking together is more exciting than reading a result.
+3. **It shows two or three ways,** what the person gets from each and how long it takes.
+4. **It leads through the chosen way,** one step at a time.
 
-It needs a strong model that can see. The one on the PC cannot. A person agrees before a photo leaves the PC. EvolOS has no driver for cameras yet, so the first version reads photos from the stick. A phone also shows the small letters on a chip better than most webcams.
+**The AI does the work, not the person. Decided.** The person sees results in short sentences and is asked for help only where hands and eyes are needed. What the AI knows about chips and contacts is behind "Details". There, each statement is proven, likely or unknown, and names its source. A contact on a photo stays a guess until a person has measured it.
+
+It needs a model that can see and search. So far, that is only Claude in the cloud. EvolOS has no driver for cameras yet, so it reads photos from the folder `EVOLOS\PHOTOS` on the stick. A phone also shows the small letters on a chip better than most webcams.
+
+How it is built:
+
+- **[`analysis`](../../services/analysis) holds no rights.** It reads photos of any origin and answers that quote the web, so it must not reach anything else. The storage reads the photos for it, and its questions go through the chat to the model, like those of the [workshop](0035-workshop-for-drivers.md).
+- **It makes each photo new.** So the place, the time and all other data in the file stay on the PC. A photo leaves the PC only when the person selects it.
+- **The rules for safety are in the program and not only in the question to the model.** The warning about mains voltage is on every page that asks for something. An answer that does not say whether the device has to stay closed counts as none.
+- **The model remembers nothing.** Each question brings its own notes and what happened so far. So a conversation in the chat and an analysis do not mix.
 
 ### What is shared
 
@@ -64,5 +73,8 @@ It needs a strong model that can see. The one on the PC cannot. A person agrees 
 ## Open
 
 - How a photo gets from EvolOS into the storage without a key for everybody
+- Saving an analysis. Today it is gone after a restart
+- Making a folder for [`upcycling/`](../../upcycling) from the notes, and sharing it
+- Photos from a phone without carrying the stick, and a driver for cameras
 - Under which license people share their photos
 - The storage itself. The website is not decided yet

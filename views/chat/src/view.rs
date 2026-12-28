@@ -79,7 +79,7 @@ impl App {
                 scene.finish()
             }
             View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
-            View::Setup | View::Devices | View::Workshop => {
+            View::Setup | View::Devices | View::Workshop | View::Analysis => {
                 let mut items = self.draw_system(&mut fonts, size);
                 let mut scene = self.scene(&mut fonts, whole);
                 self.draw_line(&mut scene, &places);
@@ -121,6 +121,10 @@ impl App {
             View::Workshop => {
                 self.name_strong_model();
                 self.workshop.view(fonts, size)
+            }
+            View::Analysis => {
+                self.name_model_with_eyes();
+                self.analysis.view(fonts, size)
             }
             View::Chat | View::Made(_) => Vec::new(),
         }

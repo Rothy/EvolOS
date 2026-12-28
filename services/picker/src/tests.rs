@@ -8,7 +8,7 @@ use crate::{
 use core::{net::SocketAddrV4, time::Duration};
 use evolos_protocol::{
     Cloud, CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, FetchProblem, Format,
-    MAX_POST, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, PostEvent,
+    MAX_PHOTO, MAX_POST, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, PostEvent,
     RemoteModel, Server, Speed,
 };
 use serde_json::{Value, json};
@@ -178,8 +178,15 @@ impl World {
         self.give(Input::Cloud(CloudEvent::Answer(event)));
     }
 
-    /// The only question to a model on the internet since the last look.
+    /// The only question to [`cloudy`] since the last look.
     fn asked(&mut self) -> (u32, Value) {
+        let (id, model, question) = self.asked_somebody();
+        assert_eq!(model, cloudy());
+        (id, question)
+    }
+
+    /// The only question to a model on the internet since the last look.
+    fn asked_somebody(&mut self) -> (u32, RemoteModel, Value) {
         let mut requests = self
             .cloud
             .drain(..)
@@ -187,7 +194,6 @@ impl World {
         let Some(CloudRequest::Ask { id, model, size }) = requests.next() else {
             panic!("no question");
         };
-        assert_eq!(model, cloudy());
         let data = requests.flat_map(|request| match request {
             CloudRequest::Data { id: of, data } => {
                 assert!(of == id && data.len() <= MAX_TEXT);
@@ -197,7 +203,7 @@ impl World {
         });
         let data: Vec<u8> = data.collect();
         assert_eq!(data.len(), size as usize);
-        (id, serde_json::from_slice(&data).unwrap())
+        (id, model, serde_json::from_slice(&data).unwrap())
     }
 
     fn cloud_writes(&mut self, id: u32, text: &str) {
@@ -1904,4 +1910,63 @@ fn what_stands_alone_has_limits_too() {
     let events = world.chat();
     assert_eq!(ends(&events), [End::TooLong]);
     assert_eq!(text(&events).len(), LONGEST_ALONE_ANSWER);
+}
+
+fn claude(name: &str) -> RemoteModel {
+    RemoteModel {
+        server: Server::Cloud(Cloud::Claude),
+        name: name.into(),
+    }
+}
+
+/// Asks with a photo of so many bytes.
+fn show(world: &mut World, bytes: usize) {
+    let chat = 0;
+    world.give(Input::Chat(ModelRequest::Search { chat }));
+    for data in vec![7; bytes].chunks(MAX_TEXT) {
+        let data = data.into();
+        world.give(Input::Chat(ModelRequest::See { chat, data }));
+    }
+    ask_alone(world, "What is this?");
+}
+
+#[test]
+fn only_a_model_with_eyes_gets_a_photo() {
+    let mut world = World::with(&[big()]);
+    show(&mut world, 10);
+    assert_eq!(ends(&world.chat()), [End::Unable]);
+    assert!(world.network.is_empty() && world.local().is_empty());
+
+    let models = [big(), claude("claude-sonnet-5-6")];
+    let mut world = World::with(&models);
+    world.open_keys(&models[1..]);
+    show(&mut world, MAX_PHOTO);
+    let (id, model, question) = world.asked_somebody();
+    assert_eq!(model, models[1]);
+    assert_eq!(question["tools"][0]["name"], "web_search");
+    let content = &question["messages"][0]["content"];
+    let photo = content[0]["source"]["data"].as_str().unwrap();
+    assert_eq!(photo.len(), MAX_PHOTO.div_ceil(3) * 4);
+    assert_eq!(content[1]["text"], "What is this?");
+    world.cloud(PostEvent::Failed {
+        id,
+        problem: FetchProblem::Broken,
+    });
+    // Nobody else gets it, whatever happens.
+    assert_eq!(ends(&world.chat()), [End::Unable]);
+    assert!(world.network.is_empty() && world.local().is_empty());
+
+    // Nothing of it is left for the next question.
+    ask_alone(&mut world, "How are you?");
+    let question = world.answer(HOME, "Fine.").to_string();
+    assert!(!question.contains("web_search") && !question.contains("image"));
+}
+
+#[test]
+fn a_photo_that_is_too_long_is_not_cut() {
+    let model = claude("claude-sonnet-5-6");
+    let mut world = World::with(&[big(), model.clone()]);
+    world.open_keys(&[model]);
+    show(&mut world, MAX_PHOTO + 1);
+    assert_eq!(ends(&world.chat()), [End::Unable]);
 }

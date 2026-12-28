@@ -427,6 +427,30 @@ def driver_as_program(guest: Guest, person: Person) -> None:
     person.shut_down()
 
 
+def second_life(guest: Guest, person: Person) -> None:
+    """Nobody here can pretend to be Claude, so the way ends where it needs a model."""
+    guest.expect("MODEL.GGU is missing", BOOT_TIMEOUT)
+    person.finish_setup()
+    chat = person.look()
+    person.ask("upcycle my old gateway")
+    person.wait("the view for old devices", lambda now: now != chat)
+    view = person.look()
+    person.press("tab")
+    person.press("ret")  # Choose a model
+    person.close_setup()
+    assert person.look() == view, "the way back leads to the device"
+    guest.key("esc")
+    person.wait("the chat", lambda now: now == chat)
+
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("analysis")
+    guest.expect("start analysis", REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.wait("the chat after a restart of the analysis", lambda now: now == chat)
+    person.shut_down()
+
+
 def talking(guest: Guest, person: Person) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect(": keyboard", BOOT_TIMEOUT)
@@ -1674,6 +1698,7 @@ OBEDIENT = tuple(
 SCENES = [
     ("starts, types and shuts down without a model", without_model, None, ()),
     ("does the same with a driver that is a program", driver_as_program, None, ()),
+    ("asks for a model that can see before it looks at an old device", second_life, None, ()),
     (
         "finds the way into the internet again after every fault",
         into_the_internet,

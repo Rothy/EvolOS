@@ -213,6 +213,16 @@ pub struct Entry {
 }
 
 impl Entry {
+    fn read(entry: &[u8; ENTRY], place: (u64, usize)) -> Option<Self> {
+        let high = u32::from(word(entry, 20)?);
+        Some(Entry {
+            place,
+            attributes: entry[11],
+            cluster: high << 16 | u32::from(word(entry, 26)?),
+            bytes: long(entry, 28)?,
+        })
+    }
+
     pub fn is_file(&self) -> bool {
         self.attributes & IS_FOLDER == 0
     }
@@ -283,6 +293,36 @@ impl Shape {
             Some(folder) => volume.look_up(folder, name),
             None => Some(None),
         }
+    }
+
+    /// The first files in a folder with their short names, none if there is no
+    /// folder. The outer `None` means that the disk cannot be read.
+    pub fn files(
+        &self,
+        disk: &mut impl Disk,
+        folders: &[&str],
+        most: usize,
+    ) -> Option<Vec<(String, Entry)>> {
+        let mut volume = Volume { disk, shape: *self };
+        let mut files = Vec::new();
+        let Some(folder) = volume.enter(folders)? else {
+            return Some(files);
+        };
+        for cluster in volume.chain(folder)? {
+            for block in cluster..cluster + self.blocks_per_cluster {
+                let data = volume.disk.read(block)?;
+                for (index, entry) in data.as_chunks::<ENTRY>().0.iter().enumerate() {
+                    if entry[0] == 0 || files.len() == most {
+                        return Some(files);
+                    }
+                    let is_file = entry[11] & (IS_VOLUME | IS_FOLDER) == 0;
+                    if entry[0] != WAS_REMOVED && is_file {
+                        files.push((name_of(entry), Entry::read(entry, (block, index))?));
+                    }
+                }
+            }
+        }
+        Some(files)
     }
 
     /// Adds a file with one write. The error says why there is none.
@@ -411,13 +451,7 @@ impl<D: Disk> Volume<'_, D> {
                         None => is_named && entry[0] != WAS_REMOVED,
                     };
                     if is_meant && entry[11] & IS_VOLUME == 0 {
-                        let high = u32::from(word(entry, 20)?);
-                        return Some(Some(Entry {
-                            place: (block, index),
-                            attributes: entry[11],
-                            cluster: high << 16 | u32::from(word(entry, 26)?),
-                            bytes: long(entry, 28)?,
-                        }));
+                        return Some(Some(Entry::read(entry, (block, index))?));
                     }
                 }
             }
@@ -490,6 +524,15 @@ pub fn short_name(name: &str) -> Option<[u8; 11]> {
         .get_mut(..ending.len())?
         .copy_from_slice(ending.as_bytes());
     Some(short)
+}
+
+/// The short name of an entry as in "A.TXT".
+fn name_of(entry: &[u8; ENTRY]) -> String {
+    let [name, ending] = [&entry[..8], &entry[8..11]].map(String::from_utf8_lossy);
+    match ending.trim_end() {
+        "" => name.trim_end().into(),
+        ending => format!("{}.{ending}", name.trim_end()),
+    }
 }
 
 /// The part before the entry with this short name. `None` if one part is not

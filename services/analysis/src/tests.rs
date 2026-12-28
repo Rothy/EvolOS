@@ -1,0 +1,363 @@
+use super::*;
+use evolos_protocol::Effort;
+use jpeg_encoder::{ColorType, Encoder};
+use serde_json::{Value, json};
+use std::{string::String, vec, vec::Vec};
+
+/// The guide with a person, a stick and a model around it.
+#[derive(Default)]
+struct World {
+    analysis: Analysis,
+    chat: Vec<AnalysisEvent>,
+    storage: Vec<PhotosRequest>,
+}
+
+fn jpeg(width: u16, height: u16) -> Vec<u8> {
+    let pixels = vec![90; usize::from(width) * usize::from(height) * 3];
+    let mut data = Vec::new();
+    let encoder = Encoder::new(&mut data, 80);
+    encoder
+        .encode(&pixels, width, height, ColorType::Rgb)
+        .unwrap();
+    data
+}
+
+fn answer(step: &str) -> Value {
+    json!({
+        "name": "A small gateway",
+        "stays_closed": false,
+        "say": "I have a good lead.",
+        "findings": [
+            { "text": "The maker", "confirmed": true },
+            { "text": "The main chip" },
+        ],
+        "step": step,
+        "task": "Show the board from above.",
+        "ways": [{ "title": "EvolOS on it", "text": "It works alone.", "effort": "project" }],
+        "notes": "Main chip: likely X1 (https://example.com)",
+    })
+}
+
+impl World {
+    fn give(&mut self, input: Input) {
+        for output in self.analysis.handle(input) {
+            match output {
+                Output::Chat(event) => self.chat.push(event),
+                Output::Storage(request) => self.storage.push(request),
+            }
+        }
+    }
+
+    fn request(&mut self, request: AnalysisRequest) {
+        self.give(Input::Chat(request));
+    }
+
+    /// Until the model has its first question.
+    fn begun() -> World {
+        let mut world = World::default();
+        world.give(Input::ChatConnected);
+        world.request(AnalysisRequest::Begin("my old gateway".into()));
+        world
+    }
+
+    fn step(&self) -> AnalysisStep {
+        self.analysis.state.step
+    }
+
+    /// The question that waits, and the photo with it.
+    fn asked(&mut self) -> (String, Vec<u8>) {
+        assert_eq!(self.step(), AnalysisStep::Thinking);
+        let (mut question, mut photo, mut is_complete) = (String::new(), Vec::new(), false);
+        for event in self.chat.drain(..) {
+            match event {
+                AnalysisEvent::See(part) => {
+                    assert!(question.is_empty());
+                    photo.extend(part);
+                }
+                AnalysisEvent::Ask { text, last } => {
+                    assert!(!is_complete);
+                    question += &text;
+                    is_complete = last;
+                }
+                _ => {}
+            }
+        }
+        assert!(is_complete);
+        (question, photo)
+    }
+
+    fn says(&mut self, text: &str) {
+        for part in parts(text) {
+            self.request(AnalysisRequest::Answer(part.into()));
+        }
+        self.request(AnalysisRequest::Answered(End::Finished));
+    }
+
+    fn answers(&mut self, step: &str) {
+        self.says(&answer(step).to_string());
+    }
+
+    fn stick(&mut self, event: PhotosEvent) {
+        self.give(Input::Storage(event));
+    }
+
+    fn file(&mut self, name: &str, data: &[u8]) {
+        let mut rest = data.chunks(700).peekable();
+        while let Some(part) = rest.next() {
+            self.stick(PhotosEvent::Part {
+                name: name.into(),
+                data: part.into(),
+                last: rest.peek().is_none(),
+            });
+        }
+    }
+
+    fn problem(&self) -> &str {
+        &self.analysis.problem
+    }
+}
+
+#[test]
+fn a_device_gets_from_a_lead_to_its_end() {
+    let mut world = World::begun();
+    let (question, photo) = world.asked();
+    assert!(question.contains("in the person's words: my old gateway\n"));
+    assert!(photo.is_empty() && world.storage.is_empty());
+
+    world.says(&std::format!(
+        "Here it is:\n```json\n{}\n```",
+        answer("photo")
+    ));
+    assert_eq!(world.step(), AnalysisStep::Photo);
+    assert_eq!(world.storage, [PhotosRequest::First]);
+    let task = AnalysisEvent::Task("Show the board from above.".into());
+    assert!(world.chat.contains(&task));
+    // It offered ways too early.
+    let is_way = |event: &AnalysisEvent| matches!(event, AnalysisEvent::Way { .. });
+    assert!(!world.chat.iter().any(is_way));
+
+    world.file("A.JPG", &jpeg(640, 480));
+    world.file("B.JPG", b"no photo at all");
+    world.stick(PhotosEvent::Skipped {
+        name: "C.JPG".into(),
+    });
+    world.file("D.JPG", &jpeg(48, 64));
+    world.stick(PhotosEvent::End);
+    let expected = [PhotosRequest::First]
+        .into_iter()
+        .chain([PhotosRequest::Next; 4]);
+    assert_eq!(world.storage, expected.collect::<Vec<_>>());
+    let last = world.chat[world.chat.len() - 2..].to_vec();
+    assert_eq!(last[0], AnalysisEvent::AllPhotos(2));
+    assert!(matches!(&last[1], AnalysisEvent::State(state) if !state.is_looking));
+
+    world.chat.clear();
+    world.request(AnalysisRequest::Show(2));
+    assert_eq!(world.step(), AnalysisStep::Photo);
+    world.request(AnalysisRequest::Show(1));
+    let (question, photo) = world.asked();
+    assert!(photo.starts_with(&[0xFF, 0xD8]));
+    assert!(question.contains("likely X1 (https://example.com)"));
+    assert!(question.contains("You asked for a photo: Show the board"));
+
+    world.answers("choice");
+    assert_eq!(world.step(), AnalysisStep::Choice);
+    let way = Way {
+        title: "EvolOS on it".into(),
+        text: "It works alone.".into(),
+        effort: Effort::Project,
+    };
+    assert!(world.chat.contains(&AnalysisEvent::Way { index: 0, way }));
+    world.chat.clear();
+    world.request(AnalysisRequest::Choose(1));
+    world.request(AnalysisRequest::Choose(0));
+    let (question, photo) = world.asked();
+    assert!(question.contains("The person chose \"EvolOS on it\"") && photo.is_empty());
+
+    world.answers("task");
+    world.chat.clear();
+    world.request(AnalysisRequest::Done);
+    assert!(world.asked().0.contains("The person did it."));
+    world.answers("end");
+    assert_eq!(world.step(), AnalysisStep::End);
+    // The stick is only read again if the person wants that.
+    assert_eq!(world.storage.len(), 5);
+}
+
+#[test]
+fn a_person_can_say_something_at_any_time() {
+    let mut world = World::begun();
+    world.request(AnalysisRequest::Say("wait".into()));
+    assert!(!world.asked().0.contains("wait"));
+    world.answers("photo");
+    world.request(AnalysisRequest::Say("\n ".into()));
+    assert_eq!(world.step(), AnalysisStep::Photo);
+    world.chat.clear();
+    world.request(AnalysisRequest::Say("I have\nno camera".into()));
+    let question = world.asked().0;
+    assert!(question.contains("The person said: I have no camera\n"));
+    // The photos that were still coming do not matter now.
+    world.file("A.JPG", &jpeg(8, 8));
+    assert!(world.analysis.photos.is_empty());
+}
+
+#[test]
+fn an_answer_that_makes_no_sense_gets_one_more_try() {
+    let mut broken = answer("photo");
+    broken["task"] = "".into();
+    for text in [
+        "",
+        "I do not know.",
+        "}{",
+        "{\"step\":\"photo\"}",
+        &broken.to_string(),
+    ] {
+        let mut world = World::begun();
+        world.chat.clear();
+        world.says(text);
+        assert!(world.asked().0.contains("Your last answer was not"));
+        world.says(text);
+        assert_eq!(world.step(), AnalysisStep::Failed);
+        assert!(
+            world
+                .problem()
+                .contains("no answer that EvolOS understands")
+        );
+        world.chat.clear();
+        world.request(AnalysisRequest::Again);
+        assert!(!world.asked().0.contains("Your last answer was not"));
+        world.answers("photo");
+        assert_eq!((world.step(), world.problem()), (AnalysisStep::Photo, ""));
+    }
+}
+
+#[test]
+fn the_reason_for_silence_is_told() {
+    for (end, words) in [
+        (End::Unable, "needs Claude"),
+        (End::Stopped, "You stopped it"),
+        (End::Interrupted, "did not finish"),
+        (End::TooLong, "too long"),
+    ] {
+        let mut world = World::begun();
+        world.request(AnalysisRequest::Answered(end));
+        assert_eq!(world.step(), AnalysisStep::Failed);
+        assert!(world.problem().contains(words), "{end:?}");
+    }
+}
+
+#[test]
+fn a_dangerous_device_stays_closed() {
+    let mut world = World::begun();
+    let mut dangerous = answer("photo");
+    dangerous["stays_closed"] = true.into();
+    world.says(&dangerous.to_string());
+    world.request(AnalysisRequest::Say("It is open already".into()));
+    world.answers("task");
+    assert!(world.analysis.state.stays_closed);
+    let mut unsure = answer("photo");
+    unsure.as_object_mut().unwrap().remove("stays_closed");
+    assert_eq!(answer::read(&unsure.to_string()), None);
+}
+
+#[test]
+fn what_a_model_writes_has_limits() {
+    let long = "\u{e4}\n".repeat(20_000);
+    let finding = json!({ "text": long, "confirmed": true });
+    let way = json!({ "title": long, "text": long, "effort": "hour" });
+    let endless = json!({
+        "name": long,
+        "stays_closed": false,
+        "say": long,
+        "findings": vec![finding; 50],
+        "step": "choice",
+        "task": long,
+        "ways": vec![way; 50],
+        "notes": long,
+    });
+    let answer = answer::read(&endless.to_string()).unwrap();
+    assert!(answer.say.len() <= MAX_REMARK && !answer.say.contains('\n'));
+    assert_eq!((answer.findings.len(), answer.ways.len()), (6, 3));
+    assert!(answer.notes.len() <= 12 << 10);
+    assert!(answer.name.len() <= 80);
+
+    // Also what happened before stays short.
+    let mut world = World::begun();
+    world.answers("photo");
+    for _ in 0..200 {
+        world.chat.clear();
+        world.request(AnalysisRequest::Say("x".repeat(400)));
+        assert!(world.asked().0.len() < 32 << 10);
+        world.answers("photo");
+    }
+}
+
+#[test]
+fn the_stick_can_be_missing_and_come_back() {
+    let mut world = World::begun();
+    world.answers("photo");
+    world.stick(PhotosEvent::NoStick);
+    assert!(world.problem().contains("stick is not there"));
+    world.request(AnalysisRequest::Look);
+    assert_eq!(world.problem(), "");
+    world.give(Input::StorageLost);
+    assert!(!world.analysis.state.is_looking && !world.problem().is_empty());
+    world.request(AnalysisRequest::Look);
+    world.file("A.JPG", &jpeg(8, 8));
+    world.stick(PhotosEvent::End);
+    assert_eq!((world.analysis.photos.len(), world.problem()), (1, ""));
+    let looks = world.storage.iter();
+    let looks = looks.filter(|request| **request == PhotosRequest::First);
+    assert_eq!(looks.count(), 3);
+}
+
+#[test]
+fn a_program_that_comes_back_sees_everything() {
+    let mut world = World::begun();
+    world.answers("photo");
+    world.file("A.JPG", &jpeg(300, 200));
+    world.stick(PhotosEvent::End);
+    world.chat.clear();
+    world.give(Input::ChatConnected);
+    let is = |wanted: fn(&AnalysisEvent) -> bool| world.chat.iter().filter(|it| wanted(it)).count();
+    assert_eq!(is(|it| matches!(it, AnalysisEvent::Finding { .. })), 2);
+    assert_eq!(is(|it| matches!(it, AnalysisEvent::Photo { .. })), 1);
+    assert_eq!(is(|it| matches!(it, AnalysisEvent::Ask { .. })), 0);
+    assert!(matches!(world.chat.last(), Some(AnalysisEvent::State(_))));
+    let pixels = world.chat.iter().map(|event| match event {
+        AnalysisEvent::Pixels { data, .. } => data.len(),
+        _ => 0,
+    });
+    let preview = &world.analysis.photos[0].preview;
+    assert_eq!(pixels.sum::<usize>(), preview.width * preview.height * 3);
+
+    // Whoever carried the question is gone with it.
+    world.request(AnalysisRequest::Show(0));
+    world.give(Input::ChatConnected);
+    assert_eq!(world.step(), AnalysisStep::Failed);
+    world.chat.clear();
+    world.request(AnalysisRequest::Again);
+    assert!(!world.asked().1.is_empty());
+}
+
+#[test]
+fn nothing_is_left_after_the_end() {
+    let mut world = World::begun();
+    world.request(AnalysisRequest::Clear);
+    assert_eq!(world.step(), AnalysisStep::Thinking);
+    world.answers("photo");
+    world.file("A.JPG", &jpeg(8, 8));
+    world.request(AnalysisRequest::Clear);
+    let Analysis {
+        state,
+        photos,
+        notes,
+        history,
+        ..
+    } = &world.analysis;
+    assert_eq!(*state, AnalysisState::default());
+    assert!(photos.is_empty() && notes.is_empty() && history.is_empty());
+    world.chat.clear();
+    world.request(AnalysisRequest::Begin("a camera".into()));
+    assert!(!world.asked().0.contains("gateway"));
+}

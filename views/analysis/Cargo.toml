@@ -1,0 +1,11 @@
+[package]
+name = "evolos-analysis-view"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Leads a person from an old device to its second life"
+
+[dependencies]
+evolos-elements = { path = "../../elements" }
+evolos-protocol = { path = "../../sdk/protocol" }

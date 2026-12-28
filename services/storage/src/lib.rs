@@ -16,6 +16,7 @@ mod models;
 pub mod numbers;
 mod other_keys;
 pub mod partitions;
+mod photos;
 mod report;
 mod source;
 mod start_disk;
@@ -32,9 +33,9 @@ use core::time::Duration;
 use evolos_protocol::{
     BLOCK, BlockEvent, ChosenDisk, DeviceListEvent, DeviceListRequest, DiskContent, DiskInfo,
     InnerDisk, KeyFileEvent, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE,
-    ModelFileRequest, ModelFilesEvent, ModelFilesRequest, RunningModel, SavedFiles, Saving,
-    SettingsEvent, SettingsRequest, SourceEvent, SourceRequest, ToManager, ViewsEvent,
-    ViewsRequest, is_offer_id,
+    ModelFileRequest, ModelFilesEvent, ModelFilesRequest, PhotosEvent, PhotosRequest, RunningModel,
+    SavedFiles, Saving, SettingsEvent, SettingsRequest, SourceEvent, SourceRequest, ToManager,
+    ViewsEvent, ViewsRequest, is_offer_id,
 };
 use evolos_saved::{CHOICE, ModelFile, SETTINGS};
 
@@ -49,6 +50,7 @@ use model_reader::ModelReader;
 pub use models::NOTE as UNFINISHED_MODEL;
 use models::{Home, Models, NOTE, OLD_KEYS, Settings, is_own};
 use other_keys::OtherKeys;
+use photos::Photos;
 use source::SourceFile;
 use start_disk::StartDisk;
 pub use versions::Job;
@@ -158,6 +160,7 @@ pub struct Storage {
     key_file: KeyFile,
     other_keys: OtherKeys,
     source_file: SourceFile,
+    photos: Photos,
     views: Views,
     versions: Versions,
     device_list: DeviceList,
@@ -344,6 +347,8 @@ impl Storage {
                 let disk = disks.disk(open.disk, open.blocks);
                 self.source_file.work(disk, files.start);
                 let disk = disks.disk(open.disk, open.blocks);
+                self.photos.work(disk, files.start);
+                let disk = disks.disk(open.disk, open.blocks);
                 let line = self.views.work(disk, files, now);
                 self.notes.extend(line);
                 let disk = disks.disk(open.disk, open.blocks);
@@ -360,6 +365,7 @@ impl Storage {
         if no_more && self.open.is_none() {
             self.key_file.no_stick();
             self.source_file.no_stick();
+            self.photos.no_stick();
             self.views.no_stick();
             self.versions.no_stick();
             self.device_list.no_stick();
@@ -460,6 +466,15 @@ impl Storage {
     /// For the workshop.
     pub fn take_source_events(&mut self) -> Vec<SourceEvent> {
         self.source_file.take_events()
+    }
+
+    pub fn photos_request(&mut self, request: PhotosRequest) {
+        self.photos.request(request);
+    }
+
+    /// For the analysis, one after the other.
+    pub fn next_photos_event(&mut self) -> Option<PhotosEvent> {
+        self.photos.next_event()
     }
 
     pub fn views_connected(&mut self) {
@@ -601,6 +616,7 @@ impl Storage {
         let files = [
             self.key_file.due(),
             self.source_file.is_wanted().then_some(Duration::ZERO),
+            self.photos.is_due().then_some(Duration::ZERO),
             self.views.due(),
             self.versions.due(),
             self.device_list.due(),

@@ -1,0 +1,191 @@
+use super::*;
+use crate::app::{Action, tests::*};
+use evolos_protocol::{
+    AnalysisState, Cloud, ModelEvent, RemoteModel, Server, WorkshopEvent, WorkshopRequest, keys,
+};
+use std::vec;
+
+fn with_eyes() -> RemoteModel {
+    RemoteModel {
+        server: Server::Cloud(Cloud::Claude),
+        name: "claude-sonnet".into(),
+    }
+}
+
+fn go_to(app: &mut App, step: AnalysisStep) {
+    app.analysis(AnalysisEvent::State(AnalysisState {
+        step,
+        name: "Gateway".into(),
+        ..AnalysisState::default()
+    }));
+}
+
+fn question(app: &mut App, text: &str, last: bool) {
+    let text = text.into();
+    app.analysis(AnalysisEvent::Ask { text, last });
+}
+
+fn asked(text: &str) -> [Effect; 2] {
+    let (chat, text) = (0, text.into());
+    let last = true;
+    [
+        Effect::Model(ModelRequest::Search { chat }),
+        Effect::Model(ModelRequest::Ask { chat, text, last }),
+    ]
+}
+
+fn tell(request: AnalysisRequest) -> Effect {
+    Effect::Analysis(request)
+}
+
+fn answered(end: End) -> Effect {
+    tell(AnalysisRequest::Answered(end))
+}
+
+#[test]
+fn many_words_lead_there() {
+    for (text, device) in [
+        ("upcycle", ""),
+        ("Upcycle my old gateway", "gateway"),
+        ("upcycling: a camera!", "camera"),
+        (
+            "upcyceln mein IKEA Trådfri Gateway.",
+            "IKEA Trådfri Gateway",
+        ),
+    ] {
+        assert_eq!(wish(text), Some(device), "{text}");
+    }
+    for text in ["", "what is upcycling", "upcycled", "cycle"] {
+        assert_eq!(wish(text), None, "{text}");
+    }
+}
+
+#[test]
+fn a_person_names_a_device_and_comes_back() {
+    let mut app = started();
+    write(&mut app, "upcycle my gateway\n");
+    assert_eq!(app.view, View::Analysis);
+    assert!(app.messages.is_empty());
+    app.change_analysis(Change::ChooseModel);
+    assert_eq!(app.view, View::Setup, "no model has eyes yet");
+    app.setup.models.restore(with_eyes());
+    app.change(evolos_setup::Action::Close);
+    assert_eq!(app.view, View::Analysis);
+    caused(&mut app);
+    app.view();
+    app.change_analysis(Change::Begin);
+    let begin = tell(AnalysisRequest::Begin("gateway".into()));
+    assert_eq!(caused(&mut app), [begin]);
+    press(&mut app, keys::ESCAPE);
+    assert_eq!(app.view, View::Chat);
+}
+
+#[test]
+fn what_a_person_writes_is_for_the_analysis() {
+    let mut app = started();
+    app.setup.models.restore(with_eyes());
+    write(&mut app, "upcycle\n");
+    caused(&mut app);
+    write(&mut app, "a gateway\n");
+    let begin = tell(AnalysisRequest::Begin("a gateway".into()));
+    assert_eq!(caused(&mut app), [begin]);
+
+    go_to(&mut app, AnalysisStep::Thinking);
+    write(&mut app, "it is white\n");
+    assert_eq!(caused(&mut app), []);
+    assert!(app.hint.is_some() && app.messages.is_empty());
+    go_to(&mut app, AnalysisStep::Photo);
+    press(&mut app, keys::ENTER);
+    let say = tell(AnalysisRequest::Say("it is white".into()));
+    assert!(caused(&mut app).contains(&say));
+}
+
+#[test]
+fn a_photo_goes_along_and_the_answer_comes_back() {
+    let mut app = started();
+    let photo = vec![7; MAX_TEXT + 1];
+    for part in photo.chunks(MAX_TEXT) {
+        app.analysis(AnalysisEvent::See(part.into()));
+    }
+    question(&mut app, "What is ", false);
+    assert_eq!(caused(&mut app), []);
+    question(&mut app, "this?", true);
+    let see = |length| {
+        let data = vec![7; length];
+        Effect::Model(ModelRequest::See { chat: 0, data })
+    };
+    let [search, ask] = asked("What is this?");
+    let expected = [search, see(MAX_TEXT), see(1), ask];
+    assert_eq!(caused(&mut app), expected);
+
+    app.model(text(0, "a radio"));
+    app.model(done(0, End::Finished, 0));
+    let answer = tell(AnalysisRequest::Answer("a radio".into()));
+    assert_eq!(caused(&mut app), [answer, answered(End::Finished)]);
+    assert!(app.messages.is_empty());
+    assert!(app.hint.is_some(), "the person is elsewhere");
+
+    // The next question has no photo.
+    question(&mut app, "And now?", true);
+    assert_eq!(caused(&mut app), asked("And now?"));
+}
+
+#[test]
+fn the_model_works_for_one_view_at_a_time() {
+    let mut app = started();
+    question(&mut app, "one", true);
+    assert_eq!(caused(&mut app), asked("one"));
+    let text_of = |text: &str| WorkshopEvent::Ask {
+        text: text.into(),
+        last: true,
+    };
+    app.workshop(text_of("two"));
+    assert_eq!(caused(&mut app), []);
+    app.model(done(0, End::Finished, 0));
+    let effects = caused(&mut app);
+    assert_eq!(effects[0], answered(End::Finished));
+    assert!(matches!(&effects[1], Effect::Model(ModelRequest::Ask { text, .. }) if text == "two"));
+
+    question(&mut app, "three", true);
+    assert_eq!(caused(&mut app), []);
+    app.model(done(0, End::Finished, 0));
+    let effects = caused(&mut app);
+    let end = WorkshopRequest::Answered(End::Finished);
+    assert_eq!(effects[0], Effect::Workshop(end));
+    assert_eq!(effects[1..], asked("three"));
+}
+
+#[test]
+fn every_question_ends() {
+    let mut app = started();
+    app.setup.models.restore(with_eyes());
+    go_to(&mut app, AnalysisStep::Thinking);
+    question(&mut app, "one", true);
+    caused(&mut app);
+    app.change_analysis(Change::Stop);
+    assert_eq!(caused(&mut app), [Effect::Model(ModelRequest::Stop)]);
+    app.model(done(0, End::Stopped, 0));
+    assert_eq!(caused(&mut app), [answered(End::Stopped)]);
+
+    question(&mut app, "two", true);
+    caused(&mut app);
+    app.act(Action::ForgetChat);
+    assert!(caused(&mut app).contains(&answered(End::Interrupted)));
+
+    app.model(ModelEvent::Unavailable("gone".into()));
+    question(&mut app, "three", true);
+    assert_eq!(caused(&mut app), [answered(End::Unable)]);
+
+    app.model(ready(1));
+    question(&mut app, "four", true);
+    caused(&mut app);
+    app.model_lost();
+    assert_eq!(caused(&mut app), [answered(End::Interrupted)]);
+
+    question(&mut app, "five", true);
+    app.model_connected();
+    app.model(ready(1));
+    caused(&mut app);
+    app.analysis_lost();
+    assert_eq!(caused(&mut app), [Effect::Model(ModelRequest::Stop)]);
+}

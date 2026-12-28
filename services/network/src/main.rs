@@ -110,7 +110,10 @@ fn main() {
             cell.units = None;
             cell.forget_units();
         }
-        let for_fetcher = read(&mut cell.fetcher);
+        let for_fetcher = match cell.is_internet_busy() {
+            true => Ok(Vec::new()),
+            false => read(&mut cell.fetcher),
+        };
         if for_fetcher
             .and_then(|requests| cell.serve_internet(Side::Internet, requests))
             .is_err()
@@ -499,6 +502,11 @@ impl Cell {
         Ok(())
     }
 
+    fn is_internet_busy(&self) -> bool {
+        let network = self.network.as_ref();
+        network.is_some_and(Network::is_internet_busy)
+    }
+
     fn is_online(&self) -> bool {
         self.network.as_ref().is_some_and(Network::is_online)
     }
@@ -601,7 +609,10 @@ impl Cell {
             }
         }
         if let Some(fetcher) = &self.fetcher {
-            handles.push(fetcher.handle());
+            // Its messages wait until the servers took the last ones.
+            if !self.is_internet_busy() {
+                handles.push(fetcher.handle());
+            }
             if fetcher.is_behind() {
                 limit = limit.min(RETRY);
             }

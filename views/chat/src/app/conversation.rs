@@ -26,7 +26,7 @@ impl App {
     }
 
     pub(crate) fn can_ask(&self) -> bool {
-        self.model == Model::Ready && !self.is_full() && !self.errand.is_asked
+        self.model == Model::Ready && !self.is_full() && !self.is_on_errand()
     }
 
     pub fn can_send(&self) -> bool {
@@ -34,7 +34,7 @@ impl App {
     }
 
     pub(super) fn is_model_coming(&self) -> bool {
-        self.errand.is_asked
+        self.is_on_errand()
             || matches!(
                 self.model,
                 Model::Away | Model::Loading(_) | Model::Clearing
@@ -102,7 +102,7 @@ impl App {
                 }
             }
             ModelEvent::Text { chat, text } => {
-                if chat == self.chat && self.give_to_workshop(&text) {
+                if chat == self.chat && self.give_to_errand(&text) {
                     return;
                 }
                 if chat == self.chat && self.is_answering() {

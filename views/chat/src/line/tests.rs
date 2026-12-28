@@ -9,7 +9,7 @@ use evolos_protocol::{End, ModelRequest, WindowEvent};
 use std::vec::Vec;
 
 const VIEW: &str = r#"{"title":"Thing","values":{"a":1},"content":[{"text":"= {a}"},{"button":"B","do":"a += 1"}]}"#;
-const SYSTEM: [View; 3] = [View::Setup, View::Devices, View::Workshop];
+const SYSTEM: [View; 4] = [View::Setup, View::Devices, View::Workshop, View::Analysis];
 
 pub(super) fn size(app: &mut App, width: u32, height: u32) {
     app.window(WindowEvent::Surface { width, height });

@@ -323,6 +323,7 @@ mod tests {
             "SHARING.ELF",
             "DEVICES.ELF",
             "WORKSHOP.ELF",
+            "ANALYSIS.ELF",
             "USB.ELF",
             "NVME.ELF",
             "PS2.ELF",

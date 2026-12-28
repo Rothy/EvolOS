@@ -77,6 +77,7 @@ fn it_reads_the_views_of_evolos_too() {
         (View::Setup, "The setup of EvolOS is open."),
         (View::Devices, "The view with my devices is open."),
         (View::Workshop, "The workshop for drivers is open."),
+        (View::Analysis, "The view for old devices is open."),
     ] {
         for is_far in [false, true] {
             let mut app = at(view);

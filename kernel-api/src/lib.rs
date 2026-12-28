@@ -18,7 +18,7 @@ pub const MAX_WAIT: usize = 64;
 pub const MAX_HANDLES: usize = 256;
 /// Objects a cell has created and that still exist, wherever their handles are.
 /// Together with the queue limits this bounds the memory of the kernel itself.
-pub const MAX_OBJECTS: usize = 256;
+pub const MAX_OBJECTS: usize = 320;
 /// Channels in the whole system.
 pub const MAX_CHANNELS: usize = 256;
 pub const MAX_THREADS: usize = 32;

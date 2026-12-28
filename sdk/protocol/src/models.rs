@@ -50,6 +50,12 @@ impl RemoteModel {
     pub fn is_strong(&self) -> bool {
         billions(&self.name).is_none_or(|size| size > SMALL_MODEL)
     }
+
+    /// Whether it can look at photos and search the web by itself. EvolOS knows
+    /// this only of Claude so far.
+    pub fn sees_and_searches(&self) -> bool {
+        self.server == Server::Cloud(Cloud::Claude)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

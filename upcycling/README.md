@@ -10,7 +10,7 @@ A second life for old devices. Each folder says what is inside a device, what is
 <!-- devices -->
 | Device | Way | State | Next |
 |---|---|---|---|
-| [IKEA Trådfri gateway E1526](ikea/tradfri-gateway-e1526/README.md) | Open | Analysis | Sharp photos of both sides of the board, to find out where the test points lead |
+| [IKEA Trådfri gateway E1526](ikea/tradfri-gateway-e1526/README.md) | Open | Analysis | Measure where the contacts on the back lead |
 | [Raumfeld Connector 2](raumfeld/connector-2/README.md) | EvolOS on it | Ready to try | A person starts it from the stick and says what the two lights do |
 <!-- end -->
 

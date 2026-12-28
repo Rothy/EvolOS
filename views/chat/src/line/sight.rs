@@ -44,6 +44,7 @@ impl App {
                 let name = match view {
                     View::Setup => "The setup of EvolOS",
                     View::Devices => "The view with my devices",
+                    View::Automation => "The list of what my devices can switch and sense",
                     _ => "The workshop for drivers",
                 };
                 let places = self.places();

@@ -3,18 +3,20 @@
 //! `cargo run -p evolos-chat --example preview --target <your PC> -- <folder>`
 
 use evolos_actions::{Call, Layout};
+use evolos_automation_view::Action as ThingChange;
 use evolos_chat::app::{Action, App};
 use evolos_device::{Function, Kind, PublicKey, Rights};
 use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
-    Address, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceInfo, DeviceKind,
-    DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, InnerDisk,
-    InstallEvent, Key, KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem,
-    ListProblem, ModelEvent, ModelList, ModelOffer, ModelState, ModelsEvent, NetworkCard,
-    NetworkStage, NetworkState, Offers, Paper, RemoteModel, Said, Saving, Server, SettingsEvent,
-    SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent, TimeSource, UpdateProblem,
-    UpdateState, UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    Address, AutomationEvent, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceInfo,
+    DeviceKind, DevicesEvent, DevicesState, DiskContent, DiskInfo, End, FromManager, FunctionInfo,
+    Harm, InnerDisk, InstallEvent, Key, KeyFileFault, KeysEvent, KeysState, LibraryEvent,
+    LibraryProblem, ListProblem, ModelEvent, ModelList, ModelOffer, ModelState, ModelsEvent,
+    NetworkCard, NetworkStage, NetworkState, Offers, Paper, Question, RemoteModel, Said, Saving,
+    Server, SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step, Tag, Thing, ThingId,
+    ThingKind, TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice, UsbEndpoint, UsbKind,
+    WindowEvent, WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -957,6 +959,54 @@ fn share_driver(all: &mut Pictures, (vendor, product): (u16, u16)) {
 }
 
 /// A paired device, and the question before something is switched.
+/// The heater as a thing, and the card before it is switched on.
+fn automation(all: &mut Pictures, device: PublicKey) {
+    let id = ThingId {
+        owner: [1; 16],
+        name: "heater".into(),
+    };
+    all.app.act(Action::OpenAutomation);
+    all.save("automation-missing", OLD);
+    all.app.automation_connected();
+    all.app
+        .automation(AutomationEvent::Devices(DevicesState::Active));
+    all.app.automation(AutomationEvent::Thing(Thing {
+        id: id.clone(),
+        kind: ThingKind::Output,
+        about: "Radiator beside the door".into(),
+        harm: Harm::Possible,
+        from: "Balcony".into(),
+        room: Some("Living room".into()),
+        desired: None,
+        reported: Some(false),
+        changed_elsewhere: None,
+        is_reached: true,
+        may_switch: true,
+    }));
+    for size in [USUAL, SMALL, TINY] {
+        all.save(&format!("automation-{}", size.0), size);
+    }
+    all.app.act(Action::ShowViews);
+    all.save("automation-menu", OLD);
+    all.app.act(Action::OpenAutomation);
+    all.app.change_thing(ThingChange::Switch(1, true));
+    all.app.device(DevicesEvent::Question(Some(Question {
+        number: 1,
+        thing: id,
+        device,
+        function: "heater".into(),
+        on: true,
+    })));
+    all.app.tick(Duration::ZERO);
+    for size in [USUAL, SMALL, (400, 700), TINY] {
+        all.save(&format!("automation-card-{}", size.0), size);
+    }
+    all.app.act(Action::Cancel);
+    all.save("automation-declined", OLD);
+    all.app.change_thing(ThingChange::Close);
+    all.app.automation_lost();
+}
+
 fn own_devices(all: &mut Pictures) {
     let device = PublicKey([1; 32]);
     all.app.device(DevicesEvent::Device(DeviceInfo {
@@ -964,7 +1014,7 @@ fn own_devices(all: &mut Pictures) {
         kind: DeviceKind::Embedded,
         offers: Offers { functions: true },
         name: "Balcony".into(),
-        tags: Vec::new(),
+        tags: Tag::read("Room: Living room").into_iter().collect(),
         rights: Rights::ALL,
         is_connected: true,
         is_refused: false,
@@ -1006,5 +1056,6 @@ fn own_devices(all: &mut Pictures) {
         all.app.act(Action::Cancel);
     }
     all.app.change_device(evolos_devices_view::Action::Close);
+    automation(all, device);
     all.app.device(DevicesEvent::Removed(device));
 }

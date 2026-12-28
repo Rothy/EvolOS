@@ -37,13 +37,16 @@ impl Ordered {
 impl App {
     pub fn devices_lost(&mut self) {
         self.devices.lost();
+        self.forget_devices_of_questions();
         for order in core::mem::take(&mut self.ordered) {
             self.report(&order, explain(&DeviceProblem::Unconfirmed), true);
         }
     }
 
     pub fn device(&mut self, event: DevicesEvent) {
+        self.note_device(&event);
         let (id, result) = match &event {
+            DevicesEvent::Question(question) => return self.ask_for_automation(question.clone()),
             DevicesEvent::State { id, on } => (*id, Ok(*on)),
             DevicesEvent::Failed { id, problem } => (*id, Err(explain(problem))),
             _ => {
@@ -318,4 +321,4 @@ pub(crate) fn quoted(function: &DeviceFunction) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

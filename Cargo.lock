@@ -1578,6 +1578,7 @@ name = "evolos-chat"
 version = "0.2.0"
 dependencies = [
  "evolos-actions",
+ "evolos-automation-view",
  "evolos-catalog",
  "evolos-cell",
  "evolos-device",

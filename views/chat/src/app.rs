@@ -10,11 +10,12 @@ use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_actions::Call;
 use evolos_protocol::{
-    CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest, FromManager, InstallEvent,
-    LibraryEvent, ModelRequest, Server, SettingsEvent, SharingRequest, Speed, ToManager,
-    ViewsRequest, WebRequest, WorkshopRequest,
+    AutomationRequest, CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest,
+    FromManager, InstallEvent, LibraryEvent, ModelRequest, Server, SettingsEvent, SharingRequest,
+    Speed, ToManager, ViewsRequest, WebRequest, WorkshopRequest,
 };
 
+use evolos_automation_view::{Action as ThingChange, Automation};
 use evolos_devices_view::{Action as DeviceChange, Devices};
 use evolos_elements::{
     editor::Editor,
@@ -27,6 +28,7 @@ use evolos_setup::{Action as Change, Effect as Request, Section, Setup};
 use evolos_workshop_view::Workshop;
 
 use crate::{
+    automation::Asked,
     devices::Ordered,
     drivers::Drivers,
     hosted::{Order, Places},
@@ -111,9 +113,10 @@ pub enum Action {
     AnswerInstead,
     /// Opens a view of the menu.
     OpenKept(u32),
-    /// The chat and the devices are in the menu too.
+    /// The chat, the devices and the automation are in the menu too.
     OpenChat,
     OpenDevices,
+    OpenAutomation,
     /// Opens the menu with the views, for the keyboard.
     ShowViews,
     /// Opens the question whether to share the view of this message.
@@ -128,7 +131,7 @@ pub enum Action {
     ShowPart(usize, usize),
     BackToOffers,
     Share,
-    /// Loads from the servers that the question names.
+    /// Agrees to the servers that the question names, or to what Automation wants.
     Agree,
     /// Opens the view again that failed or stopped.
     OpenAgain,
@@ -148,6 +151,7 @@ pub enum View {
     Chat,
     Setup,
     Devices,
+    Automation,
     Workshop,
     Made(Origin),
 }
@@ -165,6 +169,8 @@ pub enum Question {
     SignIn,
     /// Whether to load a web page or more of its files.
     Sites,
+    /// Whether Automation may switch something.
+    Automation,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -175,6 +181,7 @@ pub enum Effect {
     Sharing(SharingRequest),
     Views(ViewsRequest),
     Devices(DevicesRequest),
+    Automation(AutomationRequest),
     Workshop(WorkshopRequest),
     /// Starts a driver that the person keeps, in the cell with this number.
     Run {
@@ -242,6 +249,10 @@ pub struct App {
     /// Where the devices lead back to.
     pub(crate) before_devices: View,
     pub(crate) devices: Devices,
+    /// Where the automation leads back to.
+    pub(crate) before_automation: View,
+    pub(crate) automation: Automation,
+    pub(crate) asked_by_automation: Asked,
     pub(crate) workshop: Workshop,
     pub(crate) drivers: Drivers,
     pub(crate) listed: ListedDrivers,
@@ -338,6 +349,9 @@ impl App {
             setup: Setup::default(),
             before_devices: View::default(),
             devices: Devices::default(),
+            before_automation: View::default(),
+            automation: Automation::default(),
+            asked_by_automation: Asked::default(),
             workshop: Workshop::default(),
             drivers: Drivers::default(),
             listed: ListedDrivers::default(),
@@ -407,6 +421,8 @@ impl App {
         self.devices.set_shown(self.view == View::Devices);
         let of_devices = self.devices.take_effects();
         effects.extend(of_devices.into_iter().map(Effect::Devices));
+        let of_automation = self.automation.take_effects();
+        effects.extend(of_automation.into_iter().map(Effect::Automation));
         if effects.is_empty()
             && self
                 .may_replace
@@ -424,6 +440,7 @@ impl App {
             || self.errand.is_asked
             || self.sends_when_ready
             || !self.ordered.is_empty()
+            || self.automation.is_waiting()
             || self.setup.loads_models()
             || self.is_sending();
         !is_busy && !(chat && self.is_used())
@@ -434,13 +451,16 @@ impl App {
         self.now = now;
         self.setup.clock.tick(now);
         self.devices.tick(now);
+        self.automation.tick(now);
+        self.open_waiting_question();
         self.tick_views();
     }
 
     /// Until something changes by itself.
     pub fn rest(&self) -> Option<Duration> {
-        // The list says how long ago a device was there.
-        let of_devices = (self.view == View::Devices).then_some(Duration::from_secs(30));
+        // The lists say how long ago something was.
+        let has_times = matches!(self.view, View::Devices | View::Automation);
+        let of_devices = has_times.then_some(Duration::from_secs(30));
         let rests = [
             self.setup.clock.rest(),
             self.rest_of_cells(),
@@ -649,6 +669,12 @@ impl App {
         if view == View::Devices && !matches!(self.view, View::Devices | View::Workshop) {
             // Setup could lead back here, and then nothing would lead out.
             self.before_devices = match self.view {
+                View::Made(_) | View::Automation => self.view,
+                _ => View::Chat,
+            };
+        }
+        if view == View::Automation && self.view != View::Automation {
+            self.before_automation = match self.view {
                 View::Made(_) => self.view,
                 _ => View::Chat,
             };
@@ -709,6 +735,21 @@ impl App {
         if let Some(ids) = self.devices.take_shared() {
             self.share_driver(ids);
         }
+    }
+
+    /// Does what the user chose in the list of things.
+    pub fn change_thing(&mut self, change: ThingChange) {
+        self.automation.act(change);
+        match change {
+            ThingChange::Close => self.show(self.before_automation),
+            ThingChange::ShowDevices => self.show_devices(""),
+            ThingChange::ShowCells => self.act(Action::ToggleCells),
+            ThingChange::Search | ThingChange::Switch(..) => {}
+        }
+    }
+
+    fn is_at_automation(&self) -> bool {
+        self.view == View::Automation && self.question.is_none()
     }
 
     fn is_at_devices(&self) -> bool {

@@ -60,6 +60,7 @@ impl App {
             }
             WindowEvent::Wheel(steps) if self.is_in_setup() => self.setup.wheel(steps),
             WindowEvent::Wheel(steps) if self.is_at_devices() => self.devices.wheel(steps),
+            WindowEvent::Wheel(steps) if self.is_at_automation() => self.automation.wheel(steps),
             WindowEvent::Wheel(steps) if self.is_in_workshop() => self.workshop.wheel(steps),
             WindowEvent::Wheel(steps) if self.question.is_some() => {
                 self.sharing.scroll.wheel(steps);
@@ -102,7 +103,7 @@ impl App {
         let hit = above.filter(|&action| action != Action::Nothing);
         self.hover = hit;
         if button && !self.button {
-            self.pressed = hit;
+            self.pressed = hit.filter(|&action| !self.is_too_early(action));
             if hit.is_some() {
                 self.leave_focus();
             }
@@ -132,6 +133,11 @@ impl App {
             View::Devices => {
                 if let Some(change) = self.devices.point(&mut self.fonts, place, button) {
                     self.change_device(change);
+                }
+            }
+            View::Automation => {
+                if let Some(change) = self.automation.point(&mut self.fonts, place, button) {
+                    self.change_thing(change);
                 }
             }
             View::Workshop => {
@@ -177,6 +183,13 @@ impl App {
             let layout = self.setup.layout;
             if let Some(change) = self.devices.key(&mut self.fonts, key, layout) {
                 self.change_device(change);
+            }
+            return;
+        }
+        if self.is_at_automation() {
+            let layout = self.setup.layout;
+            if let Some(change) = self.automation.key(&mut self.fonts, key, layout) {
+                self.change_thing(change);
             }
             return;
         }
@@ -298,7 +311,7 @@ impl App {
 fn is_in_menu(action: Action) -> bool {
     matches!(
         action,
-        Action::OpenKept(_) | Action::OpenChat | Action::OpenDevices
+        Action::OpenKept(_) | Action::OpenChat | Action::OpenDevices | Action::OpenAutomation
     )
 }
 

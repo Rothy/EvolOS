@@ -1,7 +1,7 @@
 //! The desktop. It has no access to hardware, only channels to the display,
 //! the picker of models, the network, the fetcher, the storage, the clock, the
 //! library of models, the sharing cell, the keys cell, the devices cell, the
-//! workshop, the installer, the cell for updates, the manager, the loaders of
+//! cell with the things for automations, the workshop, the installer, the cell for updates, the manager, the loaders of
 //! web pages and the cells of the open views.
 #![no_std]
 #![no_main]
@@ -20,12 +20,12 @@ use evolos_cell::{
 use evolos_chat::app::{App, Effect, input::Moves};
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
-    Area, DevicesEvent, DevicesRequest, DriverNews, FetchEvent, FetchRequest, FromManager,
-    InstallEvent, KeysEvent, KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent,
-    ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service,
-    SettingsEvent, SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest,
-    ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest, WindowEvent,
-    WindowRequest, WorkshopEvent, WorkshopRequest,
+    Area, AutomationEvent, AutomationRequest, DevicesEvent, DevicesRequest, DriverNews, FetchEvent,
+    FetchRequest, FromManager, InstallEvent, KeysEvent, KeysRequest, LibraryEvent, LibraryRequest,
+    Link, MANAGER, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest,
+    NetworkState, ROUND, Service, SettingsEvent, SettingsRequest, SharingEvent, SharingRequest,
+    TimeEvent, TimeRequest, ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent,
+    ViewsRequest, WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -44,6 +44,7 @@ type Sharing = Link<SharingRequest, SharingEvent>;
 type Keys = Link<KeysRequest, KeysEvent>;
 type Views = Link<ViewsRequest, ViewsEvent>;
 type Devices = Link<DevicesRequest, DevicesEvent>;
+type Automation = Link<AutomationRequest, AutomationEvent>;
 type Workshop = Link<WorkshopRequest, WorkshopEvent>;
 type Updates = Link<UpdateRequest, UpdateState>;
 type Installer = Link<(), InstallEvent>;
@@ -73,6 +74,7 @@ struct Chat {
     keys: Option<Keys>,
     views: Option<Views>,
     devices: Option<Devices>,
+    automation: Option<Automation>,
     workshop: Option<Workshop>,
     updates: Option<Updates>,
     installer: Option<Installer>,
@@ -96,6 +98,7 @@ fn main() {
         keys: None,
         views: None,
         devices: None,
+        automation: None,
         workshop: None,
         updates: None,
         installer: None,
@@ -117,6 +120,7 @@ fn main() {
         chat.serve_keys();
         chat.serve_views();
         chat.serve_devices();
+        chat.serve_automation();
         chat.serve_workshop();
         chat.serve_updates();
         chat.serve_installer();
@@ -145,6 +149,7 @@ impl Chat {
         handles.extend(self.keys.as_ref().map(Link::handle));
         handles.extend(self.views.as_ref().map(Link::handle));
         handles.extend(self.devices.as_ref().map(Link::handle));
+        handles.extend(self.automation.as_ref().map(Link::handle));
         handles.extend(self.workshop.as_ref().map(Link::handle));
         handles.extend(self.updates.as_ref().map(Link::handle));
         handles.extend(self.installer.as_ref().map(Link::handle));
@@ -161,6 +166,7 @@ impl Chat {
             || self.keys.as_ref().is_some_and(Link::is_behind)
             || self.views.as_ref().is_some_and(Link::is_behind)
             || self.devices.as_ref().is_some_and(Link::is_behind)
+            || self.automation.as_ref().is_some_and(Link::is_behind)
             || self.workshop.as_ref().is_some_and(Link::is_behind)
             || self.updates.as_ref().is_some_and(Link::is_behind)
             || self.installer.as_ref().is_some_and(Link::is_behind)
@@ -239,6 +245,10 @@ impl Chat {
                     Service::Devices => {
                         self.devices = Some(Link::new(channel));
                         self.app.devices_lost();
+                    }
+                    Service::Automation => {
+                        self.automation = Some(Link::new(channel));
+                        self.app.automation_connected();
                     }
                     Service::Workshop => {
                         self.workshop = Some(Link::new(channel));
@@ -458,6 +468,22 @@ impl Chat {
         }
     }
 
+    fn serve_automation(&mut self) {
+        for _ in 0..ROUND {
+            let Some(automation) = &mut self.automation else {
+                return;
+            };
+            match automation.flush().and_then(|()| automation.receive()) {
+                Ok(Some((event, _))) => self.app.automation(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.automation = None;
+                    self.app.automation_lost();
+                }
+            }
+        }
+    }
+
     fn serve_workshop(&mut self) {
         for _ in 0..ROUND {
             let Some(workshop) = &mut self.workshop else {
@@ -587,6 +613,16 @@ impl Chat {
                     if !matches!(sent, Some(Ok(()))) {
                         self.devices = None;
                         self.app.devices_lost();
+                    }
+                }
+                Effect::Automation(request) => {
+                    let sent = self
+                        .automation
+                        .as_mut()
+                        .map(|automation| automation.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.automation = None;
+                        self.app.automation_lost();
                     }
                 }
                 Effect::Workshop(request) => {

@@ -1527,6 +1527,7 @@ impl Made {
             assert!(rounds < 50, "it never ends");
             for output in core::mem::take(&mut waiting) {
                 match output {
+                    Output::Control { .. } => unreachable!("Automation wants nothing here"),
                     Output::Chat(event) => self.events.push(event),
                     Output::Disconnect(_) => {}
                     Output::Send {

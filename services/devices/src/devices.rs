@@ -61,6 +61,11 @@ pub enum Output {
     },
     /// The connection to a removed device has to end.
     Disconnect(PublicKey),
+    /// What became of a wish of Automation.
+    Control {
+        number: u32,
+        result: Result<bool, DeviceProblem>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -510,6 +515,7 @@ impl Devices {
             DevicesRequest::EndIntroduction { id, introduction } => {
                 self.end_introduction(id, &introduction)
             }
+            // See `Control`.
             DevicesRequest::Answer { .. } => Vec::new(),
             DevicesRequest::Updates { device, updates } => {
                 self.choose_updates(device, updates);
@@ -526,8 +532,7 @@ impl Devices {
                 let Some(index) = self.all.iter().position(|one| one.key == device) else {
                     return Vec::new();
                 };
-                let events = self.all.remove(index).end().events;
-                let mut outputs: Vec<Output> = events.into_iter().map(Output::Chat).collect();
+                let mut outputs = told(self.all.remove(index).end());
                 outputs.push(Output::Chat(DevicesEvent::Removed(device)));
                 outputs.extend(self.end_introductions_of(device));
                 outputs.push(Output::Disconnect(device));
@@ -562,7 +567,7 @@ impl Devices {
         let Some(device) = self.all.iter_mut().find(|device| device.key == key) else {
             return Vec::new();
         };
-        let outcome = step(device);
+        let mut outcome = step(device);
         if outcome.is_challenged {
             self.seat.challenge();
         }
@@ -570,14 +575,15 @@ impl Devices {
             self.seat.raise(number);
         }
         // The new state comes first, so an answer never contradicts the list.
-        let mut events = if outcome.is_changed {
+        let events = if outcome.is_changed {
             device.show()
         } else {
             Vec::new()
         };
-        events.extend(outcome.events);
+        let send = outcome.send.take();
         let mut outputs: Vec<Output> = events.into_iter().map(Output::Chat).collect();
-        outputs.extend(outcome.send.map(|(number, request)| Output::Send {
+        outputs.extend(told(outcome));
+        outputs.extend(send.map(|(number, request)| Output::Send {
             device: key,
             number,
             request: Box::new(request),
@@ -670,6 +676,14 @@ impl Part for Devices {
         owners.peek()?;
         Some(owners.filter(|all| all.contains(&manager)).count() as u16)
     }
+}
+
+/// For whoever asked.
+fn told(outcome: Outcome) -> Vec<Output> {
+    let events = outcome.events.into_iter().map(Output::Chat);
+    let control = outcome.control.into_iter();
+    let control = control.map(|(number, result)| Output::Control { number, result });
+    events.chain(control).collect()
 }
 
 fn shown() -> Outcome {

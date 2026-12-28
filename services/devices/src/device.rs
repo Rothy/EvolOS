@@ -2,6 +2,7 @@
 
 pub mod introducing;
 pub mod leading;
+pub mod things;
 pub mod updating;
 
 use alloc::{boxed::Box, collections::VecDeque, rc::Rc, string::String, vec::Vec};
@@ -131,9 +132,26 @@ impl Shown {
     }
 }
 
+/// Who wants something, with their number for it. The numbers of the chat and
+/// those of Automation can be the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asker {
+    Chat(u32),
+    Control(u32),
+}
+
+impl Asker {
+    fn chat(self) -> Option<u32> {
+        match self {
+            Asker::Chat(id) => Some(id),
+            Asker::Control(_) => None,
+        }
+    }
+}
+
 struct Job {
     /// `None` if the service itself wants to know.
-    id: Option<u32>,
+    id: Option<Asker>,
     wish: Wish,
     deadline: Duration,
 }
@@ -152,6 +170,8 @@ struct Known {
 
 pub struct Device {
     pub key: PublicKey,
+    /// What Automation calls it.
+    pub owner: [u8; 16],
     pub name: String,
     pub rights: Rights,
     tags: Vec<Tag>,
@@ -206,6 +226,8 @@ pub struct Device {
 #[derive(Default)]
 pub struct Outcome {
     pub events: Vec<DevicesEvent>,
+    /// What became of wishes of Automation: what was measured, or why not.
+    pub control: Vec<(u32, Result<bool, DeviceProblem>)>,
     pub send: Option<(u16, Request)>,
     /// What the list shows is different now.
     pub is_changed: bool,
@@ -216,9 +238,20 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn fail(&mut self, id: Option<u32>, problem: DeviceProblem) {
-        self.events
-            .extend(id.map(|id| DevicesEvent::Failed { id, problem }));
+    fn fail(&mut self, id: Option<Asker>, problem: DeviceProblem) {
+        match id {
+            Some(Asker::Chat(id)) => self.events.push(DevicesEvent::Failed { id, problem }),
+            Some(Asker::Control(number)) => self.control.push((number, Err(problem))),
+            None => {}
+        }
+    }
+
+    fn measured(&mut self, id: Option<Asker>, on: bool) {
+        match id {
+            Some(Asker::Chat(id)) => self.events.push(DevicesEvent::State { id, on }),
+            Some(Asker::Control(number)) => self.control.push((number, Ok(on))),
+            None => {}
+        }
     }
 }
 
@@ -226,6 +259,7 @@ impl Device {
     pub fn new(key: PublicKey, name: String, addresses: &[SocketAddr]) -> Self {
         let mut device = Self {
             key,
+            owner: things::owner(&key),
             name,
             rights: FIRST_RIGHTS,
             tags: Vec::new(),
@@ -500,13 +534,18 @@ impl Device {
     }
 
     pub fn wish(&mut self, id: u32, wish: Wish, now: Duration) -> Outcome {
+        self.ask(Asker::Chat(id), wish, now)
+    }
+
+    pub fn ask(&mut self, asker: Asker, wish: Wish, now: Duration) -> Outcome {
+        let id = Some(asker);
         let mut outcome = Outcome::default();
         if let Err(problem) = self.check(&wish) {
-            outcome.fail(Some(id), problem);
+            outcome.fail(id, problem);
         } else if self.jobs.len() >= MOST_JOBS {
-            outcome.fail(Some(id), DeviceProblem::Busy);
+            outcome.fail(id, DeviceProblem::Busy);
         } else {
-            self.add(Some(id), wish, now);
+            self.add(id, wish, now);
             self.go_on(&mut outcome, now);
         }
         outcome
@@ -532,28 +571,30 @@ impl Device {
         outcome
     }
 
-    fn add(&mut self, id: Option<u32>, wish: Wish, now: Duration) {
+    fn add(&mut self, id: Option<Asker>, wish: Wish, now: Duration) {
         let patience = if self.has_line {
             patience(&wish)
         } else {
             LONGER
         };
-        let is_wanted = id.is_some() || wish.is_about_neighbors();
         let job = Job {
             id,
             wish,
             deadline: now + patience,
         };
-        // Nobody waits for what the service asks by itself.
+        // The chat comes before all others, and nobody waits for what the service
+        // asks by itself.
+        let rank = |job: &Job| match job.id {
+            Some(Asker::Chat(_)) => 0,
+            Some(Asker::Control(_)) => 1,
+            None if job.wish.is_about_neighbors() => 1,
+            None => 2,
+        };
         let first = usize::from(self.sent.is_some());
-        let own = self
-            .jobs
-            .iter()
-            .skip(first)
-            .position(|job| job.id.is_none());
-        match own {
-            Some(place) if is_wanted => self.jobs.insert(first + place, job),
-            _ => self.jobs.push_back(job),
+        let mut waiting = self.jobs.iter().skip(first);
+        match waiting.position(|other| rank(other) > rank(&job)) {
+            Some(place) => self.jobs.insert(first + place, job),
+            None => self.jobs.push_back(job),
         }
     }
 
@@ -856,8 +897,7 @@ impl Device {
             }
             (Wish::Read(function) | Wish::Switch { function, .. }, Reply::State { on }) => {
                 self.set_state(&function, Some(on), outcome);
-                let state = job.id.map(|id| DevicesEvent::State { id, on });
-                outcome.events.extend(state);
+                outcome.measured(job.id, on);
             }
             (Wish::Describe(functions), Reply::Described(cautions)) => {
                 self.accept(&functions);
@@ -865,7 +905,8 @@ impl Device {
                 outcome.is_changed = true;
                 let cautions = cautions.into_iter().collect();
                 self.refresh(now);
-                let described = job.id.map(|id| DevicesEvent::Described { id, cautions });
+                let id = job.id.and_then(Asker::chat);
+                let described = id.map(|id| DevicesEvent::Described { id, cautions });
                 outcome.events.extend(described);
             }
             (Wish::Network, Reply::Network(status)) => {
@@ -911,9 +952,9 @@ impl Device {
             }
             (Wish::Setup(DeviceSetup::Rename(_)), Reply::Renamed)
             | (Wish::Setup(DeviceSetup::Join(_)), Reply::Network(_)) => {
-                outcome
-                    .events
-                    .extend(job.id.map(|id| DevicesEvent::Done { id }));
+                let id = job.id.and_then(Asker::chat);
+                let done = id.map(|id| DevicesEvent::Done { id });
+                outcome.events.extend(done);
                 self.refresh(now);
             }
             (Wish::Owners, Reply::Owners { owners, .. }) => {

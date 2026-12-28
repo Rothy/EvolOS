@@ -11,6 +11,9 @@ mod center;
 mod center_tests;
 #[cfg(test)]
 mod changing_tests;
+mod control;
+#[cfg(test)]
+mod control_tests;
 mod device;
 mod devices;
 mod introducing;
@@ -43,6 +46,7 @@ mod updating_tests;
 pub use evolos_unit::Unreadable;
 
 pub use center::{Center, Effect};
+pub use control::retry_after;
 pub use devices::{Devices, Input, NotAdded, Output};
 pub use list_file::{Change, ListFile};
 pub use pairing::{Paired, Pairing, Progress, Wanted};

@@ -46,6 +46,7 @@ fn only_reads(request: &Request) -> bool {
             | Request::Publishers
             | Request::Search
             | Request::Measure(_)
+            | Request::Health
             | Request::Picture { .. }
             | Request::Status(_)
             | Request::Rules

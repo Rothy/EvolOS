@@ -205,12 +205,32 @@ impl Running {
         }
         self.silent < MAX_SILENT
     }
+
+    /// Whether it had new values the last time.
+    fn has_news(&self) -> bool {
+        self.silent == 0 && !self.values.is_empty()
+    }
+}
+
+/// How a part has been doing, also if it is gone now. All times are those that
+/// [`Parts::work`] got.
+#[derive(Debug)]
+pub struct Health {
+    pub known: &'static Known,
+    pub works: bool,
+    /// When it had a new value the last time.
+    pub measured: Option<u32>,
+    /// When it came or went the last time.
+    pub since: u32,
+    /// How often it went away.
+    pub losses: u16,
 }
 
 /// The parts on one bus that have a driver.
 #[derive(Default)]
 pub struct Parts {
     running: Vec<Running, { KNOWN.len() }>,
+    health: Vec<Health, { KNOWN.len() }>,
     turn: u32,
     shown: Option<ssd1306::Picture>,
     /// Counts the pictures.
@@ -222,8 +242,8 @@ pub const SEARCH: u32 = 10;
 
 impl Parts {
     /// Starts new parts, reads all of them and brings the screen up to date.
-    /// Call it once a second.
-    pub fn work(&mut self, bus: &mut impl I2c, title: &str) {
+    /// Call it once a second. `now` is in seconds.
+    pub fn work(&mut self, bus: &mut impl I2c, title: &str, now: u32) {
         // First, so that a new part has a second for its first values.
         self.running.retain_mut(|part| part.read(bus));
         if self.turn.is_multiple_of(SEARCH) {
@@ -231,6 +251,47 @@ impl Parts {
         }
         self.turn = self.turn.wrapping_add(1);
         self.show(bus, title);
+        self.note(now);
+    }
+
+    /// A sensor that starts but has no values does not work yet. Without this
+    /// rule, a stuck one would come back again and again.
+    fn note(&mut self, now: u32) {
+        for known in &KNOWN {
+            let part = self
+                .running
+                .iter()
+                .find(|part| part.address == known.address);
+            let part = part
+                .filter(|part| matches!(part.driver, Driver::Ssd1306) || !part.values.is_empty());
+            let mut all = self.health.iter_mut();
+            let Some(health) = all.find(|one| one.known.address == known.address) else {
+                if let Some(part) = part {
+                    // There is room for every known part.
+                    let _ = self.health.push(Health {
+                        known,
+                        works: true,
+                        measured: part.has_news().then_some(now),
+                        since: now,
+                        losses: 0,
+                    });
+                }
+                continue;
+            };
+            if part.is_some_and(Running::has_news) {
+                health.measured = Some(now);
+            }
+            if health.works != part.is_some() {
+                health.works = part.is_some();
+                health.since = now;
+                health.losses = health.losses.saturating_add(u16::from(part.is_none()));
+            }
+        }
+    }
+
+    /// Every part that has worked since the start.
+    pub fn health(&self) -> &[Health] {
+        &self.health
     }
 
     fn start(&mut self, bus: &mut impl I2c) {

@@ -205,6 +205,7 @@ impl<B: Board> Node<B> {
             }
             Request::Search => self.search(),
             Request::Measure(address) => self.measured(*address),
+            Request::Health => Ok(self.health()),
             Request::Picture { start } => self.picture(*start),
             Request::Status(name) => self.status(name),
             Request::Rules => Ok(self.rules()),
@@ -235,6 +236,7 @@ impl<B: Board> Node<B> {
             | Request::Network
             | Request::Search
             | Request::Measure(_)
+            | Request::Health
             | Request::Picture { .. }
             | Request::Status(_)
             | Request::Rules

@@ -1329,3 +1329,29 @@ fn a_bus_shows_its_parts_but_cannot_be_switched() {
     };
     assert_eq!(ask(&mut node, read), refused);
 }
+
+#[test]
+fn a_device_tells_how_its_parts_are_doing() {
+    let board = Fake::new();
+    let mut node = board.restart();
+    let all = |node: &mut Node<Fake>| {
+        let Reply::Health(all) = ask(node, Request::Health) else {
+            panic!("the device does not say how its parts are doing");
+        };
+        all
+    };
+    assert!(all(&mut node).is_empty());
+    describe(&mut node, &[bus("parts", 5, 9)]);
+    for second in 10..13 {
+        board.0.borrow_mut().milliseconds = second * 1000;
+        node.work();
+    }
+    board.0.borrow_mut().milliseconds = 15_900;
+    let health = all(&mut node);
+    let sensor = health.iter().find(|one| one.address == 0x5F).unwrap();
+    assert_eq!(sensor.name, "HTS221");
+    assert_eq!((sensor.works, sensor.losses), (true, 0));
+    assert_eq!((sensor.age, sensor.since), (Some(3), 4));
+    let screen = health.iter().find(|one| one.address == 0x3C).unwrap();
+    assert_eq!((screen.works, screen.age), (true, None));
+}

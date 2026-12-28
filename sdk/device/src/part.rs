@@ -7,6 +7,7 @@ pub const MAX_PARTS: usize = 16;
 pub const MAX_VALUES: usize = 8;
 
 pub type Found = Vec<Part, MAX_PARTS>;
+pub type AllHealth = Vec<Health, MAX_PARTS>;
 pub type Values = Vec<Value, MAX_VALUES>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -19,6 +20,25 @@ pub struct Part {
     pub certain: bool,
     /// The device has a driver for it, and it runs.
     pub works: bool,
+}
+
+/// How a part has been doing since the device started, also if it is gone now.
+/// All times are in seconds, by the clock of the device, and begin again with
+/// each start. A value is new when it was measured, also if it is the same
+/// number as before.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Health {
+    pub address: u8,
+    pub name: String<16>,
+    /// It answers, and a sensor has new values.
+    pub works: bool,
+    /// How old its last new value is. `None` if it never measures, such as a
+    /// screen.
+    pub age: Option<u32>,
+    /// For how long it has worked, or been gone.
+    pub since: u32,
+    /// How often it went away. It shows a loss between two questions too.
+    pub losses: u16,
 }
 
 /// Bytes of a picture in one answer.

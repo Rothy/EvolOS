@@ -23,6 +23,7 @@ pub const MAX_OBJECTS: usize = 256;
 pub const MAX_CHANNELS: usize = 256;
 pub const MAX_THREADS: usize = 32;
 pub const MAX_MAPPINGS: usize = 256;
+pub const MAX_DEVICES: usize = 64;
 pub const MAX_NAME: usize = 32;
 pub const MAX_LOG: usize = 256;
 
@@ -102,6 +103,10 @@ numbered! {
         DmaCreate = 24,
         /// `(power, PowerAction)`
         Power = 25,
+        /// `(dma, u32[], count)` An authority like `dma`, but only these devices
+        /// reach its memory, and nothing else. A device is its bus, device and
+        /// function as on PCI. `Denied` if this computer cannot limit devices.
+        DmaLimit = 26,
     }
 }
 

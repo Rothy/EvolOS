@@ -33,6 +33,8 @@ const HAS_ADDRESS: u32 = 1 << 5;
 const HAS_CABLE_STATE: u32 = 1 << 16;
 /// Bit 32: the device follows version 1 or later.
 const VERSION_1: u32 = 1 << 0;
+/// Bit 33: the device reaches memory only the way the IOMMU allows.
+const OBEYS_IOMMU: u32 = 1 << 1;
 
 const CABLE_STATE: usize = 6;
 const CABLE: u16 = 1;
@@ -111,8 +113,8 @@ impl<R: Memory, M: DeviceMemory> Card<R, M> {
             common.read::<u32>(common::DEVICE_FEATURE)
         };
         let low = offered(0) & (HAS_ADDRESS | HAS_CABLE_STATE);
-        let high = offered(1) & VERSION_1;
-        if high == 0 {
+        let high = offered(1) & (VERSION_1 | OBEYS_IOMMU);
+        if high & VERSION_1 == 0 {
             return Err("is older than version 1");
         }
         if low & HAS_ADDRESS == 0 {
@@ -230,7 +232,10 @@ mod tests {
     }
 
     const NORMAL: Behavior = Behavior {
-        features: [HAS_ADDRESS | HAS_CABLE_STATE | 1 << 15, VERSION_1 | 1 << 1],
+        features: [
+            HAS_ADDRESS | HAS_CABLE_STATE | 1 << 15,
+            VERSION_1 | OBEYS_IOMMU | 1 << 2,
+        ],
         accepts: true,
         resets: true,
         queues: [256, 256],
@@ -352,7 +357,7 @@ mod tests {
         assert_eq!(card.address(), ADDRESS);
         assert_eq!(setup.common.written(common::STATUS), [0, 1, 3, 11, 15]);
         let accepted = u64::from(HAS_ADDRESS | HAS_CABLE_STATE);
-        assert_eq!(setup.common.written(common::DRIVER_FEATURE), [accepted, 1]);
+        assert_eq!(setup.common.written(common::DRIVER_FEATURE), [accepted, 3]);
         assert_eq!(setup.common.written(common::QUEUE_SIZE), [64, 64]);
         assert_eq!(setup.common.written(common::QUEUE_ENABLE), [1, 1]);
         assert_eq!(
@@ -418,7 +423,7 @@ mod tests {
             ),
             (
                 Behavior {
-                    features: [HAS_ADDRESS, 0],
+                    features: [HAS_ADDRESS, OBEYS_IOMMU],
                     ..NORMAL
                 },
                 "is older than version 1",

@@ -59,7 +59,8 @@ class FakeDisks:
         "67 MB, GPT, data 31 MB",
     )
 
-    def __init__(self) -> None:
+    def __init__(self, more: tuple[str, ...] = ()) -> None:
+        self.more = more
         self.folder = tempfile.TemporaryDirectory()
         self.images = [
             (512, gpt_image(512, [(EFI, 1 << 20, 10 << 20), (DATA, 16 << 20, 20 << 20)])),
@@ -82,7 +83,7 @@ class FakeDisks:
                 f"nvme,drive=ssd{index},serial={SECRET}{index},"
                 f"logical_block_size={block},physical_block_size={block}",
             )
-        ]
+        ] + list(self.more)
 
     def check_unchanged(self) -> None:
         for index, (_, data) in enumerate(self.images):

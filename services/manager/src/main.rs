@@ -74,6 +74,8 @@ impl Configuration for Ports {
 #[derive(Clone)]
 struct Resource {
     cell: usize,
+    /// Bus, device and function.
+    device: u16,
     message: FromManager,
     registers: pci::Registers,
 }
@@ -108,9 +110,11 @@ fn find_devices(pci: &mut impl Configuration) -> Found {
                 has_driver: driver.is_some(),
             });
         }
+        let number = (device.address >> 8) as u16;
         let mut add = |cell, message, registers| {
             resources.push(Resource {
                 cell,
+                device: number,
                 message,
                 registers,
             });
@@ -373,6 +377,7 @@ impl Manager {
             computer: &self.info.computer,
             model: &self.info.model,
             board: &self.info.board,
+            devices: &self.info.devices(),
         };
         if !self.report.update(&about, now()) {
             return;
@@ -688,30 +693,32 @@ impl Manager {
         self.cells[index].state = state;
         for (other, manifest) in CELLS.iter().enumerate() {
             if manifest.grants.contains(&Grant::Overview) {
-                let _ = self.tell(other, cell_message(index, &self.cells));
+                let _ = self.tell(other, self.cell_message(index));
             }
         }
     }
-}
 
-fn cell_message(index: usize, cells: &[Cell]) -> FromManager {
-    let manifest = &CELLS[index];
-    let join = |parts: Vec<&str>| {
-        if parts.is_empty() {
-            "none".to_string()
-        } else {
-            parts.join(", ")
+    fn cell_message(&self, index: usize) -> FromManager {
+        let manifest = &CELLS[index];
+        let join = |parts: Vec<&str>| {
+            if parts.is_empty() {
+                "none".to_string()
+            } else {
+                parts.join(", ")
+            }
+        };
+        let limits_devices = self.info.limits_devices;
+        let grants = manifest.grants.iter();
+        let rights = grants.map(|grant| grant.description(limits_devices));
+        FromManager::Cell {
+            index: index as u8,
+            cell: CellInfo {
+                name: manifest.name.into(),
+                state: self.cells[index].state,
+                restarts: self.cells[index].restarts,
+                rights: join(rights.collect()),
+                talks_to: join(neighbours(manifest.name).collect()),
+            },
         }
-    };
-    let grants = manifest.grants.iter().map(|grant| grant.description());
-    FromManager::Cell {
-        index: index as u8,
-        cell: CellInfo {
-            name: manifest.name.into(),
-            state: cells[index].state,
-            restarts: cells[index].restarts,
-            rights: join(grants.collect()),
-            talks_to: join(neighbours(manifest.name).collect()),
-        },
     }
 }

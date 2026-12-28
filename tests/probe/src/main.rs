@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+mod devices;
 mod programs;
 
 use alloc::{boxed::Box, format, sync::Arc, vec, vec::Vec};
@@ -166,6 +167,7 @@ fn check_all(info: &Handle) {
             log!("FAILED {}: {result:?}", program.name);
         }
     }
+    failed += devices::check(&info);
     // Everything the cells used must have come back.
     for _ in 0..200 {
         if !echoes() {

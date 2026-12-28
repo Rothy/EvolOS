@@ -30,6 +30,7 @@ Memory: 8064 MB
 Screen: 1920 x 1080
 Firmware: UEFI 2.5, Example
 Secure Boot: off
+Devices: can reach all memory: this PC has no Intel VT-d, or it is off in the firmware
 
 No driver yet
 Sound: Intel, 8086:a348, class 040300, revision 10, subsystem 1462:7b98, PCI 00:1f.3
@@ -300,7 +301,7 @@ fn cloud(cloud: Cloud, name: &str) -> RemoteModel {
 }
 
 fn start(app: &mut App) {
-    let device = "PCI devices, device memory (can reach all memory, no IOMMU yet)";
+    let device = "PCI devices, device memory (its devices can reach all memory)";
     let ask = "see the list of cells, ask to end cells and to switch off";
     let screen = "draw on the screen";
     let cards = "see which network cards exist";

@@ -1003,6 +1003,19 @@ def own_address(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert network.senders == {"0.0.0.0", second}, network.senders
 
 
+def with_limits(scene: Callable, crashes: bool = False) -> Callable:
+    """Plays it on a PC with VT-d. Devices ask for nothing else, unless their
+    driver crashes while they are busy."""
+
+    def play_limited(guest: Guest, person: Person, *around: object) -> None:
+        guest.expect("devices reach only the memory of their drivers", BOOT_TIMEOUT)
+        scene(guest, person, *around)
+        refused = re.findall(r"device \S+ may not .*", guest.output)
+        assert crashes or not refused, refused
+
+    return play_limited
+
+
 def read_disks(guest: Guest, person: Person, disks: FakeDisks) -> None:
     for about in disks.about:
         guest.expect(f": {about}\n", BOOT_TIMEOUT)
@@ -1643,6 +1656,20 @@ def connect_fan(person: Person, device: FakeDevice) -> None:
     person.look()
 
 
+USB = (
+    "-device", "usb-kbd",
+    "-device", "usb-mouse",
+    "-chardev", "null,id=machine",
+    "-device", "usb-serial,chardev=machine,always-plugged=on",
+)
+VT_D = ("-device", "intel-iommu,intremap=on")
+# A virtual card ignores VT-d otherwise.
+OBEDIENT = tuple(
+    part
+    for option in ("disable-legacy=on", "iommu_platform=on")
+    for part in ("-global", f"virtio-net-pci.{option}")
+)
+
 # Several parts use the same stick one after another, and it keeps what they write.
 SCENES = [
     ("starts, types and shuts down without a model", without_model, None, ()),
@@ -1767,6 +1794,24 @@ SCENES = [
         FakeDisks,
     ),
     (
+        "reads disks and USB while VT-d limits the devices",
+        with_limits(read_disks),
+        None,
+        lambda: FakeDisks(more=VT_D),
+    ),
+    (
+        "finds the way into the internet while VT-d limits a network card of Intel",
+        with_limits(into_the_internet),
+        None,
+        lambda: FakeNetwork("e1000e", more=VT_D),
+    ),
+    (
+        "finds the way into the internet while VT-d limits a virtual network card",
+        with_limits(into_the_internet),
+        None,
+        lambda: FakeNetwork(more=VT_D + OBEDIENT),
+    ),
+    (
         "installs itself only on the disk that a person chose, and starts from there",
         install,
         None,
@@ -1776,12 +1821,13 @@ SCENES = [
         "answers, and goes on after crashes of the USB driver and the chat",
         talking,
         {"answer": LIST},
-        (
-            "-device", "usb-kbd",
-            "-device", "usb-mouse",
-            "-chardev", "null,id=machine",
-            "-device", "usb-serial,chardev=machine,always-plugged=on",
-        ),
+        USB,
+    ),
+    (
+        "goes on after the same crashes while VT-d limits the devices",
+        with_limits(talking, crashes=True),
+        {"answer": LIST},
+        USB + VT_D,
     ),
     (
         "lets the model switch off only if a person agrees",

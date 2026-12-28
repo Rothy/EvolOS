@@ -31,6 +31,10 @@ pub struct BootInfo {
     /// The number and the name of the version whose trial failed.
     pub failed: Option<(u32, String)>,
     pub random: FirmwareRandom,
+    /// Devices reach only the memory of their drivers.
+    pub limits_devices: bool,
+    /// Why they reach all memory.
+    pub no_limit: String,
 }
 
 /// What the firmware answered when it was asked for random numbers. Empty if it
@@ -102,6 +106,10 @@ impl BootInfo {
                 "refused" => info.running_model.problem = start_problem(value),
                 "included" => included(value, &mut info.running_model),
                 "place" => info.version = version_place(value),
+                "devices" => match value.split_once(' ') {
+                    Some(("free", reason)) => info.no_limit = reason.into(),
+                    _ => info.limits_devices = value == "limited",
+                },
                 "failed" => {
                     info.failed = value
                         .split_once(' ')
@@ -111,6 +119,17 @@ impl BootInfo {
             }
         }
         info
+    }
+
+    /// What devices reach, for the hardware report.
+    pub fn devices(&self) -> String {
+        if self.limits_devices {
+            "reach only the memory of their drivers".into()
+        } else if self.no_limit.is_empty() {
+            "can reach all memory".into()
+        } else {
+            format!("can reach all memory: {}", self.no_limit)
+        }
     }
 }
 
@@ -286,6 +305,27 @@ mod tests {
         let failed = BootInfo::read("failed 7 0.4.0").failed;
         assert_eq!(failed, Some((7, "0.4.0".to_string())));
         assert_eq!(BootInfo::read("failed x 0.4.0").failed, None);
+    }
+
+    #[test]
+    fn what_devices_reach_is_understood() {
+        for (line, limits, devices) in [
+            (
+                "devices limited",
+                true,
+                "reach only the memory of their drivers",
+            ),
+            (
+                "devices free this PC has no VT-d",
+                false,
+                "can reach all memory: this PC has no VT-d",
+            ),
+            ("", false, "can reach all memory"),
+            ("devices unknown", false, "can reach all memory"),
+        ] {
+            let info = BootInfo::read(line);
+            assert_eq!((info.limits_devices, &*info.devices()), (limits, devices));
+        }
     }
 
     #[test]

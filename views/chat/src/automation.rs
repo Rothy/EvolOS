@@ -3,6 +3,8 @@
 //! card, so no cell can wear anybody out with questions.
 
 #[cfg(test)]
+mod card_tests;
+#[cfg(test)]
 mod heap_tests;
 #[cfg(test)]
 mod tests;
@@ -27,7 +29,8 @@ use crate::{
     view::Scene,
 };
 
-/// A card can appear below a finger that already clicks on something else.
+/// A card can appear below a finger that already clicks on something else, or
+/// while somebody goes through the list with the keyboard.
 const TOO_EARLY: Duration = Duration::from_millis(500);
 
 /// What is asked for Automation. The devices cell knows only one question at a
@@ -35,12 +38,21 @@ const TOO_EARLY: Duration = Duration::from_millis(500);
 #[derive(Default)]
 pub(crate) struct Asked {
     question: Option<(Wanted, Facts)>,
-    /// When its card appeared.
-    since: Duration,
+    seen: Seen,
     /// The rooms of the devices, as the devices cell says.
     rooms: Vec<(PublicKey, String)>,
     /// Devices with functions that wait for a person who accepts them.
     unseen: Vec<PublicKey>,
+}
+
+/// Whether a person can have seen the card.
+#[derive(Clone, Copy, Default)]
+enum Seen {
+    #[default]
+    No,
+    /// Its picture is on the way to the screen.
+    Drawn,
+    Since(Duration),
 }
 
 /// What the card says. The list of the devices cannot be asked again while the
@@ -127,7 +139,7 @@ impl App {
         if self.asked_by_automation.question.is_none() || self.question.is_some() {
             return;
         }
-        self.asked_by_automation.since = self.now;
+        self.asked_by_automation.seen = Seen::No;
         self.question = Some(Question::Automation);
         // Whoever presses Enter without reading declines.
         self.focus = Some(Action::Cancel);
@@ -136,10 +148,25 @@ impl App {
         self.automation.let_go();
     }
 
-    /// Whether a click cannot have been meant for the card.
-    pub(crate) fn is_too_early(&self, action: Action) -> bool {
-        let is_new = self.now.saturating_sub(self.asked_by_automation.since) < TOO_EARLY;
-        action == Action::Agree && self.question == Some(Question::Automation) && is_new
+    /// The picture that was drawn last is on the screen.
+    pub fn card_is_shown(&mut self) {
+        if let Seen::Drawn = self.asked_by_automation.seen {
+            self.asked_by_automation.seen = Seen::Since(self.now);
+        }
+    }
+
+    /// The screen is new, so nothing is on it.
+    pub(crate) fn card_is_hidden(&mut self) {
+        self.asked_by_automation.seen = Seen::No;
+    }
+
+    /// Whether what a person does now cannot have been meant for the card.
+    pub(crate) fn is_card_new(&self) -> bool {
+        let is_known = match self.asked_by_automation.seen {
+            Seen::Since(since) => self.now.saturating_sub(since) >= TOO_EARLY + self.late,
+            Seen::No | Seen::Drawn => false,
+        };
+        self.question == Some(Question::Automation) && !is_known
     }
 
     pub(crate) fn answer_automation(&mut self, agreed: bool) {
@@ -214,6 +241,9 @@ impl App {
                 flow.add(|at| scene.buttons(at, &buttons));
                 flow.height()
             });
+            if let Seen::No = self.asked_by_automation.seen {
+                self.asked_by_automation.seen = Seen::Drawn;
+            }
         }
         self.sharing.scroll = scroll;
     }

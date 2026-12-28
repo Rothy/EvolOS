@@ -128,6 +128,7 @@ impl App {
             Action::ShowPart(offer, part) => self.show_page(Page::Part(offer, part)),
             Action::BackToOffers => _ = self.leave_page(),
             Action::Share => self.share(),
+            Action::Agree if self.is_card_new() => {}
             Action::Agree if self.question == Some(Question::Automation) => {
                 self.question = None;
                 self.focus = None;

@@ -32,6 +32,8 @@ const MAX_MESSAGE: usize = 1024;
 struct OfCell;
 
 thread_local! {
+    // It is const already, but Clippy does not see that with the GNU tools.
+    #[allow(clippy::missing_const_for_thread_local)]
     static IS_CELL: Cell<bool> = const { Cell::new(false) };
 }
 

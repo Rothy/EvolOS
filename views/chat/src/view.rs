@@ -97,6 +97,7 @@ impl App {
         }
         self.fonts = fonts;
         (self.hits, self.stops) = (drawn.hits, drawn.stops);
+        self.drawn_question = self.question;
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
         self.focus = self.focus.filter(|&focus| is_there(focus));
         drawn.items

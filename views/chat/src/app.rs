@@ -319,6 +319,14 @@ pub struct App {
     /// The button went down in the open view, which hears of the pointer until it
     /// is up again.
     is_in_view: bool,
+    /// The card that was open when the button went down.
+    began_on: Option<Question>,
+    /// Nothing happens any more until the button is up.
+    is_spent: bool,
+    /// See [`App::set_late`].
+    pub(crate) late: Duration,
+    /// The card in the last picture, to which `hits` belongs.
+    pub(crate) drawn_question: Option<Question>,
     pub(crate) hits: Vec<(Rect, Action)>,
     pub(crate) stops: Vec<Stop<Action>>,
 
@@ -395,6 +403,10 @@ impl App {
             pointer: (-1, -1),
             button: false,
             is_in_view: false,
+            began_on: None,
+            is_spent: false,
+            late: Duration::ZERO,
+            drawn_question: None,
             hits: Vec::new(),
             stops: Vec::new(),
             scroll: Scroll {
@@ -453,6 +465,7 @@ impl App {
         self.devices.tick(now);
         self.automation.tick(now);
         self.open_waiting_question();
+        self.watch_click();
         self.tick_views();
     }
 

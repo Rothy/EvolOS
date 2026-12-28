@@ -1,6 +1,7 @@
 //! What mouse and keyboard mean.
 
 use super::{Action, App, View};
+use core::time::Duration;
 use evolos_elements::{
     editor::Edit,
     flow::{Scroll, Stop, is_at_end, next_stop},
@@ -49,7 +50,10 @@ impl Moves {
 impl App {
     pub fn window(&mut self, event: WindowEvent) {
         match event {
-            WindowEvent::Surface { width, height } => self.size = (width as i32, height as i32),
+            WindowEvent::Surface { width, height } => {
+                self.size = (width as i32, height as i32);
+                self.card_is_hidden();
+            }
             WindowEvent::Devices { keyboard, .. } => self.keyboard = Some(keyboard),
             WindowEvent::Key(key) => self.key(key),
             WindowEvent::Pointer { x, y, pressed } => self.point((x as i32, y as i32), pressed),
@@ -75,17 +79,45 @@ impl App {
                     _ => self.scroll.wheel(steps),
                 }
             }
-            WindowEvent::Shown => {}
+            WindowEvent::Shown => self.card_is_shown(),
         }
         self.open_sign_in();
     }
 
+    /// How much earlier than now the next keys and clicks can have happened,
+    /// because this program was busy.
+    pub fn set_late(&mut self, late: Duration) {
+        self.late = late;
+    }
+
+    /// A click that goes on while a card comes or goes means nothing any more: it
+    /// began on something else than what is there now.
+    pub(super) fn watch_click(&mut self) {
+        if !self.button || self.is_spent || self.began_on == self.question {
+            return;
+        }
+        self.is_spent = true;
+        self.pressed = None;
+        if let View::Made(_) = self.view {
+            // It has to hear this also below a card.
+            if let Some(open) = self.open.last_mut() {
+                open.content.point(NOWHERE, false);
+            }
+        } else {
+            self.point_in_view(NOWHERE, false);
+        }
+    }
+
     fn point(&mut self, place: (i32, i32), button: bool) {
+        self.watch_click();
         self.pointer = place;
         self.peek();
         let above = hit_at(&self.hits, place);
         if button && !self.button {
             self.is_in_view = above.is_none();
+            self.began_on = self.question;
+            // The person still saw another picture.
+            self.is_spent = self.drawn_question != self.question;
             if self.is_in_view && self.view != View::Chat {
                 self.focus = None;
                 self.hint = None;
@@ -97,13 +129,14 @@ impl App {
         } else {
             NOWHERE
         };
-        if self.question.is_none() {
+        if self.question.is_none() && !self.is_spent {
             self.point_in_view(in_view, button);
         }
         let hit = above.filter(|&action| action != Action::Nothing);
         self.hover = hit;
         if button && !self.button {
-            self.pressed = hit.filter(|&action| !self.is_too_early(action));
+            let is_early = |action| action == Action::Agree && self.is_card_new();
+            self.pressed = hit.filter(|&action| !self.is_spent && !is_early(action));
             if hit.is_some() {
                 self.leave_focus();
             }
@@ -120,6 +153,7 @@ impl App {
             }
         }
         self.button = button;
+        self.is_spent &= button;
     }
 
     fn point_in_view(&mut self, place: (i32, i32), button: bool) {
@@ -205,6 +239,8 @@ impl App {
         }
         match key.usage {
             keys::ESCAPE => self.escape(),
+            // Else a key for the list leads to the button that agrees.
+            keys::TAB | keys::LEFT | keys::RIGHT if self.is_card_new() => {}
             keys::TAB => self.move_focus(!key.shift),
             keys::LEFT | keys::RIGHT if self.question.is_some() => {
                 self.move_focus(key.usage == keys::RIGHT);

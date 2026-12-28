@@ -12,16 +12,16 @@ use evolos_protocol::{
 };
 use std::vec;
 
-const HALL: PublicKey = PublicKey([3; 32]);
+pub(super) const HALL: PublicKey = PublicKey([3; 32]);
 
-fn id(name: &str) -> ThingId {
+pub(super) fn id(name: &str) -> ThingId {
     ThingId {
         owner: [7; 16],
         name: name.into(),
     }
 }
 
-fn thing(name: &str) -> Thing {
+pub(super) fn thing(name: &str) -> Thing {
     Thing {
         measured: None,
         id: id(name),
@@ -78,7 +78,7 @@ fn device(app: &mut App) {
 }
 
 /// The open list with a heater, which is number 1, and a pump, number 2.
-fn at_home() -> App {
+pub(super) fn at_home() -> App {
     let mut app = started();
     app.tick(Duration::from_secs(100));
     device(&mut app);
@@ -92,7 +92,7 @@ fn at_home() -> App {
     app
 }
 
-fn question(number: u32, name: &str, on: bool) -> Wanted {
+pub(super) fn question(number: u32, name: &str, on: bool) -> Wanted {
     Wanted {
         number,
         thing: id(name),
@@ -102,18 +102,20 @@ fn question(number: u32, name: &str, on: bool) -> Wanted {
     }
 }
 
-fn ask(app: &mut App, question: Wanted) {
+pub(super) fn ask(app: &mut App, question: Wanted) {
     app.device(DevicesEvent::Question(Some(question)));
     pass(app, 0);
 }
 
-fn pass(app: &mut App, milliseconds: u64) {
+/// The picture is on the screen at once.
+pub(super) fn pass(app: &mut App, milliseconds: u64) {
     app.tick(app.now + Duration::from_millis(milliseconds));
     app.view();
+    app.window(WindowEvent::Shown);
 }
 
 /// The person wants the heater on, and its card is there.
-fn asked() -> App {
+pub(super) fn asked() -> App {
     let mut app = at_home();
     app.change_thing(ThingChange::Switch(1, true));
     ask(&mut app, question(5, "heater", true));
@@ -122,7 +124,7 @@ fn asked() -> App {
 }
 
 /// The answers that left the chat.
-fn answers(app: &mut App) -> Vec<(u32, bool)> {
+pub(super) fn answers(app: &mut App) -> Vec<(u32, bool)> {
     let answers = app.take_effects().into_iter().filter_map(|effect| {
         let Effect::Devices(DevicesRequest::Answer { number, agreed }) = effect else {
             return None;
@@ -333,6 +335,7 @@ fn cancel_escape_and_enter_without_reading_say_no() {
 #[test]
 fn the_keyboard_can_agree() {
     let mut app = asked();
+    pass(&mut app, 500);
     press(&mut app, keys::RIGHT);
     press(&mut app, keys::ENTER);
     assert_eq!((app.question, answers(&mut app)), (None, vec![(5, true)]));
@@ -372,7 +375,8 @@ fn the_card_is_usable_in_every_size() {
     for (width, height) in [(1920, 1080), (800, 600), (320, 200), (1, 1)] {
         let mut app = asked();
         app.window(WindowEvent::Surface { width, height });
-        app.view();
+        pass(&mut app, 0);
+        pass(&mut app, 500);
         press(&mut app, keys::RIGHT);
         press(&mut app, keys::ENTER);
         assert_eq!(answers(&mut app), [(5, true)], "{width} x {height}");

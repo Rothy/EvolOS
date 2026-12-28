@@ -63,6 +63,8 @@ struct Chat {
     manager: Link<ToManager, FromManager>,
     window: Option<Window>,
     moves: Moves,
+    /// Everything that a person did before this time has arrived.
+    heard: Duration,
     model: Option<Model>,
     models: Option<Models>,
     network: Option<Network>,
@@ -87,6 +89,7 @@ fn main() {
         manager: Link::new(Handle::given(MANAGER)),
         window: None,
         moves: Moves::default(),
+        heard: Duration::ZERO,
         model: None,
         models: None,
         network: None,
@@ -135,7 +138,7 @@ fn main() {
 }
 
 impl Chat {
-    fn sleep(&self) {
+    fn sleep(&mut self) {
         let mut handles = Vec::from([self.manager.handle()]);
         handles.extend(self.window.as_ref().map(|window| window.link.handle()));
         handles.extend(self.model.as_ref().map(Link::handle));
@@ -176,9 +179,15 @@ impl Chat {
         } else {
             self.app.rest()
         };
+        let start = now();
         match wait(&handles, limit) {
             Ok(_) | Err(Error::TimedOut) => {}
             Err(error) => panic!("cannot wait: {error:?}"),
+        }
+        let end = now();
+        // A key or a click would have ended the sleep.
+        if end - start > Duration::from_millis(1) {
+            self.heard = end;
         }
     }
 
@@ -278,6 +287,7 @@ impl Chat {
     }
 
     fn serve_window(&mut self) {
+        self.app.set_late(now().saturating_sub(self.heard));
         for _ in 0..ROUND {
             let Some(window) = &mut self.window else {
                 break;
@@ -289,7 +299,10 @@ impl Chat {
                         self.app.window(event);
                     }
                 }
-                Ok(None) => break,
+                Ok(None) => {
+                    self.heard = now();
+                    break;
+                }
                 Err(_) => self.window = None,
             }
         }
@@ -677,6 +690,9 @@ impl Chat {
         if !area.is_empty() {
             window.picture.paint(&items, area, &mut self.app.fonts);
             window.show(surface, area);
+        } else {
+            // It is there already.
+            self.app.card_is_shown();
         }
         window.items = items;
     }

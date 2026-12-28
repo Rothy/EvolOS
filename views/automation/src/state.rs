@@ -1,6 +1,6 @@
 //! What the view knows and what a person does in it, without drawing it.
 
-use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use alloc::{string::String, vec::Vec};
 use core::{mem::take, time::Duration};
 use evolos_actions::Layout;
 use evolos_elements::{
@@ -11,23 +11,23 @@ use evolos_elements::{
     scene::hit_at,
 };
 use evolos_protocol::{
-    AutomationEvent, AutomationRequest, ControlProblem, DevicesState, Key, MAX_THINGS, Thing,
-    ThingId, ThingKind, keys,
+    AutomationEvent, AutomationRequest, ControlProblem, DevicesState, Key, ThingId, ThingKind, keys,
 };
 use evolos_setup::keyboard;
 
 use crate::{
-    rooms::{Room, searchable},
-    words::plain,
+    rooms::Shown,
+    things::{Answer, Kept, Things},
+    words::full_name,
 };
 
 /// Letters in the search.
 const MAX_SEARCH: usize = 40;
-/// In bytes. A name comes back with each wish, so a longer one is not cut. Its
-/// thing is ignored.
-const MAX_NAME: usize = 120;
 /// A question belongs to what a person wanted just now, not long ago.
 const JUST: Duration = Duration::from_secs(30);
+/// Longer than device management needs for a question or for a device that does not
+/// answer. A cell that hangs would otherwise hold back a new version of EvolOS.
+const PATIENCE: Duration = Duration::from_secs(90);
 
 /// A thing is named by the number that it has in this view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +42,13 @@ pub enum Action {
 }
 
 impl Action {
+    fn number(self) -> Option<u32> {
+        match self {
+            Action::Switch(number, _) => Some(number),
+            _ => None,
+        }
+    }
+
     /// What is at the same place once it has worked.
     fn turned(self) -> Option<Action> {
         match self {
@@ -56,19 +63,11 @@ impl Action {
 pub enum Paired {
     #[default]
     Nothing,
-    /// There are some, but no person has accepted a function yet.
+    /// There are some, but nothing is connected to them.
+    NothingConnected,
+    /// Their functions wait for a person who accepts them.
     NothingAccepted,
     Accepted,
-}
-
-pub(crate) struct Kept {
-    pub thing: Thing,
-    /// Its name, for people.
-    pub name: String,
-    /// Everything that the search looks at, in small letters.
-    pub words: String,
-    /// Why the last wish did not work.
-    pub problem: Option<ControlProblem>,
 }
 
 /// Something that a person wanted and that has no answer yet.
@@ -77,19 +76,20 @@ pub(crate) struct Wish {
     pub number: u32,
     pub on: bool,
     at: Duration,
+    /// When it last went on, as far as this program can see.
+    went_on: Duration,
     /// Device management has asked the person about it.
     was_asked: bool,
     /// The person has to answer.
     pub waits: bool,
-    was_answered: bool,
+    /// What the person said, or `false` if they said nothing in time.
+    pub agreed: Option<bool>,
 }
 
 pub struct Automation {
-    pub(crate) things: BTreeMap<u32, Kept>,
-    numbers: BTreeMap<ThingId, u32>,
-    last_number: u32,
-    /// `None` as long as nobody has sorted them again.
-    pub(crate) rooms: Option<Vec<Room>>,
+    pub(crate) things: Things,
+    /// `None` after a change, until somebody looks at the list.
+    pub(crate) shown: Option<Shown>,
     pub(crate) devices: DevicesState,
     /// The cell with the things is there.
     pub(crate) is_there: bool,
@@ -103,6 +103,11 @@ pub struct Automation {
 
     pub(crate) search: Editor,
     pub(crate) focus: Option<Action>,
+    /// What the person went to. The focus differs from it if a measurement has
+    /// turned the switch below it. Enter must not do the opposite then.
+    meant: Option<Action>,
+    /// What the person did with Enter. Once it has worked, they mean the way back.
+    did: Option<Action>,
     pub(crate) hover: Option<Action>,
     pub(crate) pressed: Option<Action>,
     button: bool,
@@ -114,10 +119,8 @@ pub struct Automation {
 impl Default for Automation {
     fn default() -> Self {
         Automation {
-            things: BTreeMap::new(),
-            numbers: BTreeMap::new(),
-            last_number: 0,
-            rooms: None,
+            things: Things::default(),
+            shown: None,
             devices: DevicesState::Missing,
             is_there: false,
             paired: Paired::Nothing,
@@ -128,6 +131,8 @@ impl Default for Automation {
             effects: Vec::new(),
             search: Editor::new(MAX_SEARCH),
             focus: None,
+            meant: None,
+            did: None,
             hover: None,
             pressed: None,
             button: false,
@@ -142,6 +147,14 @@ impl Default for Automation {
 impl Automation {
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
+        while let Some(place) = self.wishes.iter().position(|wish| wish.is_late(now)) {
+            let wish = self.wishes.remove(place);
+            let problem = match wish.agreed {
+                Some(false) => ControlProblem::Declined,
+                _ => ControlProblem::Unconfirmed,
+            };
+            self.fail(wish.number, problem);
+        }
     }
 
     pub fn set_paired(&mut self, paired: Paired) {
@@ -159,37 +172,35 @@ impl Automation {
         self.is_there = false;
         self.devices = DevicesState::Missing;
         let names = self.wishes.iter().map(|wish| wish.number);
-        let names = names.filter_map(|number| self.things.get(&number));
-        self.unanswered.extend(names.map(|one| one.name.clone()));
+        let names = names.filter_map(|number| self.things.get(number));
+        self.unanswered.extend(names.map(full_name));
         self.wishes.clear();
         self.effects.clear();
         self.things.clear();
-        self.numbers.clear();
-        self.rooms = None;
+        self.shown = None;
     }
 
     pub fn event(&mut self, event: AutomationEvent) {
         match event {
             AutomationEvent::Devices(state) => self.devices = state,
-            AutomationEvent::Thing(thing) => self.show(thing),
+            AutomationEvent::Thing(thing) => {
+                let has_changed = self.things.learn(thing);
+                self.follow(has_changed);
+            }
             AutomationEvent::Gone(id) => {
-                if let Some(number) = self.numbers.remove(&id) {
-                    self.things.remove(&number);
-                    self.wishes.retain(|wish| wish.number != number);
-                    self.rooms = None;
-                }
+                let has_changed = self.things.remove(&id);
+                self.follow(has_changed);
             }
             AutomationEvent::Waiting { id } => {
                 let wish = self.wishes.iter_mut().find(|wish| wish.id == id);
-                if let Some(wish) = wish.filter(|wish| !wish.was_answered) {
+                if let Some(wish) = wish.filter(|wish| wish.agreed.is_none()) {
                     wish.waits = true;
                 }
             }
-            // The state itself arrives with the thing.
-            AutomationEvent::Switched { id, .. } => _ = self.end_wish(id),
+            AutomationEvent::Switched { id, on } => self.switched(id, on),
             AutomationEvent::Failed { id, problem } => {
-                if let Some(number) = self.end_wish(id) {
-                    self.fail(number, problem);
+                if let Some(wish) = self.end_wish(id) {
+                    self.fail(wish.number, problem);
                 }
             }
         }
@@ -198,53 +209,40 @@ impl Automation {
 
 /// Things, wishes and their questions.
 impl Automation {
-    fn show(&mut self, thing: Thing) {
-        let known = self.numbers.get(&thing.id).copied();
-        let has_room = self.numbers.len() < MAX_THINGS;
-        if known.is_none() && (!has_room || thing.id.name.len() > MAX_NAME) {
-            return;
+    /// The list is another one now, perhaps without what somebody wanted.
+    fn follow(&mut self, has_changed: bool) {
+        if has_changed {
+            self.shown = None;
+            let things = &self.things;
+            self.wishes.retain(|wish| things.get(wish.number).is_some());
         }
-        let number = known.unwrap_or_else(|| {
-            self.last_number = self.last_number.wrapping_add(1);
-            self.numbers.insert(thing.id.clone(), self.last_number);
-            self.last_number
-        });
-        let thing = Thing {
-            about: plain(&thing.about),
-            from: plain(&thing.from),
-            room: thing.room.map(|room| plain(&room)),
-            ..thing
-        };
-        let old = self.things.remove(&number);
-        let is_same = old.as_ref().is_some_and(|old| {
-            let old = &old.thing;
-            (&old.about, &old.from, &old.room, old.kind)
-                == (&thing.about, &thing.from, &thing.room, thing.kind)
-        });
-        if !is_same {
-            self.rooms = None;
-        }
-        // A new measurement says more than an old problem.
-        let is_measured =
-            |old: &Kept| thing.reported.is_some() && thing.reported != old.thing.reported;
-        let problem = old.filter(|old| !is_measured(old));
-        let name = plain(&thing.id.name);
-        let kept = Kept {
-            words: searchable(&name, &thing),
-            name,
-            problem: problem.and_then(|old| old.problem),
-            thing,
-        };
-        self.things.insert(number, kept);
     }
 
-    fn end_wish(&mut self, id: u32) -> Option<u32> {
+    fn end_wish(&mut self, id: u32) -> Option<Wish> {
         let place = self.wishes.iter().position(|wish| wish.id == id)?;
-        Some(self.wishes.remove(place).number)
+        Some(self.wishes.remove(place))
+    }
+
+    /// The state itself arrives with the thing, but only with the right to see it.
+    fn switched(&mut self, id: u32, on: bool) {
+        let now = self.now;
+        let Some(wish) = self.end_wish(id) else {
+            return;
+        };
+        let one = self.things.get_mut(wish.number);
+        if let Some(one) = one.filter(|one| one.reported.is_none()) {
+            one.answer = Some(Answer {
+                wanted: wish.on,
+                measured: on,
+                at: now,
+            });
+        }
     }
 
     fn fail(&mut self, number: u32, problem: ControlProblem) {
-        if let Some(one) = self.things.get_mut(&number) {
+        let is_same = |did: &mut Action| did.number() == Some(number);
+        self.did.take_if(is_same);
+        if let Some(one) = self.things.get_mut(number) {
             one.problem = Some(problem);
         }
     }
@@ -261,32 +259,33 @@ impl Automation {
     /// Whether the person wanted exactly this just now. A wish can have only one
     /// question, so a second one gets no.
     pub fn may_ask(&mut self, thing: &ThingId, on: bool) -> bool {
-        let (number, now) = (self.numbers.get(thing).copied(), self.now);
+        let (number, now) = (self.things.number_of(thing), self.now);
         let mut wishes = self.wishes.iter_mut();
         let wish = wishes.find(|wish| {
             let is_new = !wish.was_asked && now.saturating_sub(wish.at) <= JUST;
             Some(wish.number) == number && wish.on == on && is_new
         });
         if let Some(wish) = wish {
-            wish.was_asked = true;
+            (wish.was_asked, wish.went_on) = (true, now);
             return true;
         }
         false
     }
 
-    /// The question about this thing is over, with or without an answer.
-    pub fn end_question(&mut self, thing: &ThingId) {
-        let number = self.numbers.get(thing).copied();
+    /// The question about this thing is over. Without an answer, nobody agreed.
+    pub fn end_question(&mut self, thing: &ThingId, agreed: bool) {
+        let (number, now) = (self.things.number_of(thing), self.now);
         for wish in &mut self.wishes {
             if Some(wish.number) == number && wish.was_asked {
-                (wish.waits, wish.was_answered) = (false, true);
+                (wish.waits, wish.agreed) = (false, Some(agreed));
+                wish.went_on = now;
             }
         }
     }
 
-    pub(crate) fn may_switch(&self, thing: &Thing) -> bool {
+    pub(crate) fn may_switch(&self, one: &Kept) -> bool {
         let is_active = self.devices == DevicesState::Active;
-        is_active && thing.kind == ThingKind::Output && thing.is_reached && thing.may_switch
+        is_active && one.kind == ThingKind::Output && one.is_reached && one.may_switch
     }
 }
 
@@ -299,7 +298,7 @@ impl Automation {
     /// What `Close` and the other views mean is up to the program around it.
     pub fn act(&mut self, action: Action) {
         match action {
-            Action::Search => self.focus = Some(action),
+            Action::Search => self.go(Some(action)),
             Action::Switch(number, on) => self.switch(number, on),
             Action::Close => self.unanswered.clear(),
             Action::ShowDevices | Action::ShowCells => {}
@@ -307,14 +306,16 @@ impl Automation {
     }
 
     fn switch(&mut self, number: u32, on: bool) {
-        let Some(one) = self.things.get(&number) else {
+        let Some(one) = self.things.get(number) else {
             return;
         };
         // One wish after the other, or nobody knows which one an answer means.
-        if self.wish_for(number).is_some() || !self.may_switch(&one.thing) {
+        if self.wish_for(number).is_some() || !self.may_switch(one) {
             return;
         }
-        let thing = one.thing.id.clone();
+        let Some(thing) = self.things.id_of(number).cloned() else {
+            return;
+        };
         self.last_id = self.last_id.wrapping_add(1);
         let id = self.last_id;
         self.wishes.push(Wish {
@@ -322,15 +323,18 @@ impl Automation {
             number,
             on,
             at: self.now,
+            went_on: self.now,
             was_asked: false,
             waits: false,
-            was_answered: false,
+            agreed: None,
         });
         self.effects
             .push(AutomationRequest::Switch { id, thing, on });
         self.unanswered.clear();
-        if let Some(one) = self.things.get_mut(&number) {
-            one.problem = None;
+        let action = Some(Action::Switch(number, on));
+        self.did = action.filter(|_| self.focus == action);
+        if let Some(one) = self.things.get_mut(number) {
+            (one.problem, one.answer) = (None, None);
         }
     }
 
@@ -349,9 +353,9 @@ impl Automation {
             return None;
         }
         let action = self.pressed.take().filter(|&action| hit == Some(action))?;
-        self.focus = None;
+        self.go(None);
         if action == Action::Search {
-            self.focus = Some(action);
+            self.go(Some(action));
             self.search.point(fonts, place);
             return None;
         }
@@ -373,7 +377,7 @@ impl Automation {
             // From the search to what it found.
             keys::ENTER | keys::KEYPAD_ENTER if writes => self.move_focus(true),
             keys::LEFT | keys::RIGHT if !writes => self.move_focus(key.usage == keys::RIGHT),
-            keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE if !writes => return self.focus,
+            keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE if !writes => return self.enter(),
             _ => {
                 if let Some(edit) = keyboard::edit(layout, key) {
                     self.edit(fonts, edit);
@@ -394,9 +398,9 @@ impl Automation {
         if !writes && !begins {
             return;
         }
-        self.focus = Some(Action::Search);
+        self.go(Some(Action::Search));
         self.search.edit(fonts, edit);
-        self.rooms = None;
+        self.shown = None;
         self.list = Scroll::default();
     }
 
@@ -407,23 +411,52 @@ impl Automation {
 
     /// Something around the view has the focus now.
     pub fn leave_focus(&mut self) {
-        self.focus = None;
+        self.go(None);
     }
 
     pub fn move_focus(&mut self, forward: bool) {
         if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
-            self.focus = Some(stop.action);
+            self.go(Some(stop.action));
             self.list.show(&stop);
         }
     }
 
-    /// Whoever just used a switch stays there.
+    /// The person puts the focus here.
+    fn go(&mut self, focus: Option<Action>) {
+        (self.focus, self.meant, self.did) = (focus, focus, None);
+    }
+
+    /// If the switch has turned below the focus, the first Enter only says that the
+    /// person has seen it.
+    fn enter(&mut self) -> Option<Action> {
+        if self.focus == self.meant {
+            return self.focus;
+        }
+        self.meant = self.focus;
+        None
+    }
+
+    /// Keeps the focus at the same thing if its switch is another one now. Returns
+    /// whether it changed.
     pub(crate) fn settle_focus(&mut self) -> bool {
-        let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
-        let Some(focus) = self.focus.filter(|&focus| !is_there(focus)) else {
+        let is_there = |focus: &Action| self.stops.iter().any(|stop| stop.action == *focus);
+        let turned = self.focus.and_then(Action::turned);
+        let places = [self.meant, self.focus, turned];
+        let found = places.into_iter().flatten().find(is_there);
+        if found == self.focus {
             return false;
-        };
-        self.focus = focus.turned().filter(|&turned| is_there(turned));
+        }
+        self.focus = found;
+        if found.is_none() || (self.did.is_some() && self.did == self.meant) {
+            // What the person wanted has worked, so they know that it turned.
+            (self.meant, self.did) = (found, None);
+        }
         true
+    }
+}
+
+impl Wish {
+    fn is_late(&self, now: Duration) -> bool {
+        now.saturating_sub(self.went_on) >= PATIENCE
     }
 }

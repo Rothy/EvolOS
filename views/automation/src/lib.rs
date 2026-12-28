@@ -11,6 +11,7 @@ mod rooms;
 mod state;
 #[cfg(test)]
 mod tests;
+mod things;
 mod view;
 mod words;
 

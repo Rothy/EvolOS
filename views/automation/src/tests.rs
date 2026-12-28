@@ -10,7 +10,7 @@ use evolos_protocol::{
     ThingId, ThingKind, keys,
 };
 
-use crate::{Action, Automation, Paired, words::in_order};
+use crate::{Action, Automation, Paired, things::MAX_TEXTS, words::in_order};
 
 const SIZE: (i32, i32) = (1366, 768);
 const NARROW: (i32, i32) = (480, 640);
@@ -96,9 +96,9 @@ fn write(view: &mut Automation, text: &str) {
 
 /// What the list shows, from the top.
 fn names(view: &Automation) -> Vec<String> {
-    let rooms = view.sorted().into_iter();
-    let numbers = rooms.flat_map(|room| room.things);
-    numbers.map(|one| view.things[&one].name.clone()).collect()
+    let numbers = view.sorted().numbers.into_iter();
+    let names = numbers.map(|one| view.things.get(one).unwrap().name().into());
+    names.collect()
 }
 
 /// Presses the first switch and returns the number of the wish.
@@ -126,7 +126,7 @@ fn things_are_sorted_by_room_and_then_by_name() {
         .map(|name| shown.iter().position(|text| text == name).expect(name))
         .collect();
     assert!(places.is_sorted(), "{shown:?}");
-    assert!(in_order("Lamp 2") < in_order("lamp 010"));
+    assert!(in_order("Lamp 2", "lamp 010").is_lt());
     // A room can change.
     view.event(AutomationEvent::Thing(thing("pump", None, Some(true))));
     assert!(!says(&mut view, "Cellar"));
@@ -268,7 +268,13 @@ fn nobody_claims_to_know_what_became_of_a_lost_wish() {
     let mut view = with([thing("lamp", None, Some(false))]);
     let id = wish(&mut view);
     view.lost();
-    assert!(!view.is_waiting() && says(&mut view, "Nobody knows whether this was switched: lamp."));
+    assert!(
+        !view.is_waiting()
+            && says(
+                &mut view,
+                "Nobody knows whether this was switched: lamp of Workshop."
+            )
+    );
     view.connected();
     view.event(AutomationEvent::Devices(DevicesState::Active));
     view.event(AutomationEvent::Thing(thing("lamp", None, Some(false))));
@@ -300,7 +306,7 @@ fn a_question_belongs_to_one_wish_that_is_new() {
 
     view.event(AutomationEvent::Waiting { id: number });
     assert!(says(&mut view, "Waits for your answer"));
-    view.end_question(&heater);
+    view.end_question(&heater, true);
     assert!(says(&mut view, "Switching on"));
     view.event(AutomationEvent::Waiting { id: number });
     assert!(says(&mut view, "Switching on"), "it was late");
@@ -414,6 +420,7 @@ fn an_empty_view_says_what_to_do() {
     view.event(AutomationEvent::Devices(DevicesState::Active));
     for (paired, text) in [
         (Paired::Nothing, "pair it"),
+        (Paired::NothingConnected, "Add a connection"),
         (Paired::NothingAccepted, "Use these functions"),
         (Paired::Accepted, "no outputs"),
     ] {
@@ -603,7 +610,7 @@ fn a_declined_wish_does_not_look_as_if_it_goes_on() {
     assert!(view.may_ask(&self::id("heater"), true));
     view.event(AutomationEvent::Waiting { id });
     // The person selects Cancel. Device management has not answered yet.
-    view.end_question(&self::id("heater"));
+    view.end_question(&self::id("heater"), false);
     assert!(!says(&mut view, "Switching on"), "after a no");
 }
 
@@ -616,7 +623,7 @@ fn the_name_of_the_device_can_be_read_whole() {
         assert_eq!(one.from.len(), 24, "a name can be so long");
         one
     };
-    for size in [(400, 768), (1366, 768), (1920, 1080)] {
+    for size in [(400, 768), (960, 768), (1366, 768), (1920, 1080)] {
         let shown = texts(&mut with([of(1), of(2)]), size);
         for number in [1, 2] {
             let end = format!("side {number}");
@@ -640,5 +647,312 @@ fn a_lost_wish_names_the_device_too() {
     assert!(
         says(&mut view, "Cellar") || says(&mut view, "Hall"),
         "there are many things with this name"
+    );
+}
+
+#[test]
+fn every_note_fits_beside_the_other_columns() {
+    let old = Some(Duration::ZERO);
+    let lamp = |desired, reported| Thing {
+        desired,
+        ..thing("lamp", None, reported)
+    };
+    let all = [
+        lamp(None, None),
+        lamp(Some(true), Some(false)),
+        lamp(Some(false), Some(true)),
+        Thing {
+            measured: old,
+            ..lamp(Some(true), Some(false))
+        },
+        Thing {
+            measured: old,
+            ..lamp(Some(false), Some(true))
+        },
+        Thing {
+            changed_elsewhere: old,
+            ..lamp(None, Some(true))
+        },
+        Thing {
+            changed_elsewhere: old,
+            measured: old,
+            ..lamp(None, Some(true))
+        },
+        Thing {
+            may_switch: false,
+            ..lamp(None, Some(true))
+        },
+    ];
+    // The narrowest list with columns, the usual one, and one without columns.
+    for size in [(960, 768), (1366, 768), (400, 768)] {
+        for one in &all {
+            let mut view = with([one.clone()]);
+            view.tick(Duration::from_secs(59 * 60));
+            let shown = texts(&mut view, size);
+            assert!(
+                !shown.iter().any(|text| text.ends_with("...")),
+                "{size:?}: {shown:?}"
+            );
+        }
+    }
+}
+
+/// As the list was sorted before, with texts for each comparison.
+fn key(name: &str) -> String {
+    let name = name.to_lowercase();
+    let mut key = String::new();
+    let mut rest = name.as_str();
+    while let Some(start) = rest.find(|letter: char| letter.is_ascii_digit()) {
+        key.push_str(&rest[..start]);
+        rest = rest[start..].trim_start_matches('0');
+        let end = rest.find(|letter: char| !letter.is_ascii_digit());
+        let (number, after) = rest.split_at(end.unwrap_or(rest.len()));
+        key.push(char::from(b'0' + number.len() as u8));
+        key.push_str(number);
+        rest = after;
+    }
+    key + rest
+}
+
+#[test]
+fn a_change_leaves_the_list_as_sorted_as_before() {
+    const NAMES: [&str; 6] = ["Lamp 2", "lamp 10", "lamp 010", "Lamp", "Ärmel 1", "7"];
+    const ROOMS: [&str; 6] = ["Kitchen", "kitchen", "Room 10", "room 9", "Übung", ""];
+    let mut seed = 7u32;
+    let mut pick = |most: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (seed >> 16) as usize % most
+    };
+    let mut view = with([]);
+    let mut all: Vec<Thing> = Vec::new();
+    for _ in 0..3000 {
+        let mut one = thing(NAMES[pick(6)], Some(ROOMS[pick(6)]), Some(pick(2) == 0));
+        one.id.owner = [pick(12) as u8; 16];
+        one.from = format!("Device {}", pick(12));
+        all.retain(|old| old.id != one.id);
+        if pick(4) == 0 {
+            view.event(AutomationEvent::Gone(one.id));
+        } else {
+            all.push(one.clone());
+            view.event(AutomationEvent::Thing(one));
+        }
+        let place = |one: &Thing| {
+            let room = one.room.clone().unwrap_or_default();
+            let room = (room.is_empty(), key(&room), room.to_lowercase());
+            (room, key(&one.id.name), key(&one.from))
+        };
+        let mut wanted: Vec<_> = all.iter().map(place).collect();
+        wanted.sort();
+        let sorted = view.things.sorted().map(|(_, one)| {
+            let room = one.room().unwrap_or_default();
+            let room = (room.is_empty(), key(room), room.to_lowercase());
+            (room, key(one.name()), key(one.from()))
+        });
+        assert_eq!(sorted.collect::<Vec<_>>(), wanted);
+        assert_eq!(view.things.len(), all.len());
+    }
+}
+
+/// A cell that was taken over can send the longest texts for all things.
+#[test]
+fn all_texts_together_have_a_limit() {
+    let big = |at: usize| {
+        let text = "\u{1F4A1}".repeat(120);
+        Thing {
+            about: text.clone(),
+            from: text.clone(),
+            ..thing(&format!("{at}"), Some(&text), None)
+        }
+    };
+    let bytes = |view: &Automation| -> usize {
+        let all = view.things.sorted();
+        all.flat_map(|(_, one)| one.texts()).map(str::len).sum()
+    };
+    let mut view = with((0..MAX_THINGS).map(big));
+    let count = view.things.len();
+    assert!(count > 1000 && count < MAX_THINGS, "{count}");
+    assert!(bytes(&view) <= MAX_TEXTS);
+    assert!(says(&mut view, "Some things are missing here"));
+    // A known one can always tell its state.
+    let on = Thing {
+        reported: Some(true),
+        ..big(7)
+    };
+    view.event(AutomationEvent::Thing(on));
+    let number = view.things.number_of(&id("7")).unwrap();
+    assert_eq!(view.things.get(number).unwrap().reported, Some(true));
+    for at in 0..10 {
+        view.event(AutomationEvent::Gone(id(&format!("{at}"))));
+    }
+    view.event(AutomationEvent::Thing(big(MAX_THINGS)));
+    assert_eq!(view.things.len(), count - 9, "there is room again");
+    view.connected();
+    assert_eq!(bytes(&view), 0);
+    // The longest texts that real things can have.
+    let real = |at: usize| Thing {
+        about: "ä".repeat(40),
+        from: format!("{at:0>24}"),
+        ..thing(&format!("{at:0>24}"), Some(&"x".repeat(32)), None)
+    };
+    let mut view = with((0..MAX_THINGS).map(real));
+    assert_eq!(view.things.len(), MAX_THINGS);
+    assert!(!says(&mut view, "Some things are missing here"));
+}
+
+#[test]
+fn a_wish_without_an_answer_ends() {
+    let second = Duration::from_secs(1);
+    let begin = || {
+        let mut view = with([thing("lamp", None, Some(false))]);
+        let id = wish(&mut view);
+        (view, id)
+    };
+    let (mut view, id) = begin();
+    view.tick(1089 * second);
+    assert!(view.is_waiting());
+    view.tick(1090 * second);
+    assert!(!view.is_waiting() && says(&mut view, "nobody knows whether this was switched"));
+    view.event(AutomationEvent::Switched { id, on: true });
+    assert!(says(&mut view, "nobody knows"), "the answer came too late");
+    wish(&mut view);
+
+    // A person can think about the question first, and then the device needs time.
+    let (mut view, _) = begin();
+    view.tick(1020 * second);
+    assert!(view.may_ask(&self::id("lamp"), true));
+    view.tick(1080 * second);
+    view.end_question(&self::id("lamp"), true);
+    view.tick(1169 * second);
+    assert!(view.is_waiting() && says(&mut view, "Switching on"));
+    view.tick(1170 * second);
+    assert!(!view.is_waiting());
+
+    let (mut view, _) = begin();
+    assert!(view.may_ask(&self::id("lamp"), true));
+    view.end_question(&self::id("lamp"), false);
+    assert!(says(&mut view, "Nobody agreed"));
+    view.tick(1090 * second);
+    assert!(says(&mut view, "Nobody agreed, so nothing happened."));
+}
+
+#[test]
+fn an_old_state_says_when_it_was_measured() {
+    let now = Duration::from_secs(1000);
+    let measured = |ago| Thing {
+        measured: Some(now - Duration::from_secs(ago)),
+        ..thing("lamp", None, Some(true))
+    };
+    let mut view = with([measured(59)]);
+    assert!(!says(&mut view, "easured"), "it is new");
+    view.tick(now + Duration::from_secs(1));
+    assert!(says(&mut view, "Measured 1 minute ago"));
+    assert!(matches!(
+        switches(&mut view)[..],
+        [Action::Switch(_, false)]
+    ));
+    for (one, text) in [
+        (measured(180), "Measured 3 minutes ago"),
+        (
+            Thing {
+                desired: Some(false),
+                ..measured(180)
+            },
+            "It should be off. Measured on 3 minutes ago",
+        ),
+        (
+            Thing {
+                changed_elsewhere: Some(now - Duration::from_secs(600)),
+                ..measured(180)
+            },
+            "Changed elsewhere. Measured 3 minutes ago",
+        ),
+    ] {
+        assert!(says(&mut with([one]), text), "{text}");
+    }
+    let unknown = Thing {
+        reported: None,
+        ..measured(180)
+    };
+    assert!(says(&mut with([unknown]), "There is no measurement now"));
+}
+
+#[test]
+fn an_answer_without_a_state_says_if_it_is_not_what_was_wanted() {
+    let answered = |on| {
+        let mut view = with([thing("lamp", None, None)]);
+        // The first choice is "Off".
+        let id = wish(&mut view);
+        view.event(AutomationEvent::Switched { id, on });
+        view
+    };
+    let mut view = answered(false);
+    assert!(says(&mut view, "Measured off just now. \"Observe\" is off"));
+    assert_eq!(switches(&mut view).len(), 2, "it is no state");
+    view.tick(Duration::from_secs(1120));
+    assert!(says(&mut view, "Measured off 2 minutes ago."));
+    assert!(says(
+        &mut answered(true),
+        "It should be off. Measured on just now"
+    ));
+    wish(&mut view);
+    assert!(says(&mut view, "Switching off"));
+    view.event(AutomationEvent::Thing(thing("lamp", None, Some(false))));
+    view.event(AutomationEvent::Switched { id: 2, on: false });
+    assert!(!says(&mut view, "Observe"), "the state says it");
+}
+
+#[test]
+fn after_a_switch_turned_by_itself_the_first_enter_does_nothing() {
+    let mut view = with([thing("lamp", None, Some(false))]);
+    let on = switches(&mut view)[0];
+    while view.focus != Some(on) {
+        press(&mut view, keys::TAB);
+    }
+    view.event(AutomationEvent::Thing(thing("lamp", None, Some(true))));
+    view.view(&mut Fonts::new(), SIZE);
+    assert_eq!(press(&mut view, keys::ENTER), None);
+    assert!(matches!(
+        press(&mut view, keys::ENTER),
+        Some(Action::Switch(_, false))
+    ));
+    // This time it turned because the person wanted it.
+    view.event(AutomationEvent::Thing(thing("lamp", None, Some(false))));
+    view.event(AutomationEvent::Switched { id: 1, on: false });
+    view.view(&mut Fonts::new(), SIZE);
+    assert_eq!(press(&mut view, keys::ENTER), Some(on));
+}
+
+/// Its row stays a stop for the keyboard, but nothing can be done there.
+#[test]
+fn a_switch_that_comes_back_has_the_focus_again() {
+    let away = Thing {
+        is_reached: false,
+        ..thing("lamp", None, None)
+    };
+    let mut view = with([thing("lamp", None, Some(false)), thing("pump", None, None)]);
+    let on = switches(&mut view)[0];
+    while view.focus != Some(on) {
+        press(&mut view, keys::TAB);
+    }
+    for (state, is_off) in [(Some(false), false), (Some(true), true)] {
+        view.event(AutomationEvent::Thing(away.clone()));
+        view.view(&mut Fonts::new(), SIZE);
+        press(&mut view, keys::ENTER);
+        assert_eq!(view.take_effects(), []);
+        assert_eq!(view.focus, Some(on));
+        assert!(!view.hits.iter().any(|(_, action)| *action == on));
+        view.event(AutomationEvent::Thing(thing("lamp", None, state)));
+        view.view(&mut Fonts::new(), SIZE);
+        assert_eq!(view.focus != Some(on), is_off);
+    }
+    assert_eq!(
+        press(&mut view, keys::ENTER),
+        None,
+        "it would switch it off"
+    );
+    press(&mut view, keys::TAB);
+    assert!(
+        view.focus
+            .is_some_and(|focus| focus != on && focus != Action::Search)
     );
 }

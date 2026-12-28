@@ -546,6 +546,30 @@ fn a_new_device_without_connections_is_not_told_to_accept_some() {
 }
 
 #[test]
+fn functions_that_wait_for_a_person_are_named() {
+    let mut app = started();
+    let pump = Function {
+        name: "pump".try_into().unwrap(),
+        pin: 8,
+        kind: Kind::Output {
+            active_low: false,
+            safe: false,
+        },
+    };
+    app.device(DevicesEvent::Device(info(HALL, "Box in the hall")));
+    app.device(DevicesEvent::Changed {
+        device: HALL,
+        functions: vec![pump],
+    });
+    assert_eq!(app.paired(), Paired::NothingAccepted);
+    // Sent again without them, so somebody has removed them.
+    app.device(DevicesEvent::Device(info(HALL, "Box in the hall")));
+    assert_eq!(app.paired(), Paired::NothingConnected);
+    app.device(DevicesEvent::Removed(HALL));
+    assert_eq!(app.paired(), Paired::Nothing);
+}
+
+#[test]
 fn the_keyboard_goes_on_at_the_same_switch_after_the_card() {
     let mut app = at_home();
     let heater = ThingChange::Switch(1, true);

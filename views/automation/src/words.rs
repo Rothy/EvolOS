@@ -1,16 +1,18 @@
 //! What the view says, in plain words.
 
 use alloc::{format, string::String};
-use core::time::Duration;
+use core::{cmp::Ordering, time::Duration};
 use evolos_protocol::{ControlProblem, ThingKind};
+
+use crate::things::{Answer, Kept};
 
 /// Letters of a text that others wrote.
 const MOST: usize = 120;
 
 /// Others can write characters that change the text around them.
-pub(crate) fn plain(text: &str) -> String {
+pub(crate) fn plain(text: &str) -> impl Iterator<Item = char> {
     let letters = text.chars().filter(|letter| !letter.is_control());
-    letters.take(MOST).collect()
+    letters.take(MOST)
 }
 
 pub(crate) const fn kind_name(kind: ThingKind) -> &'static str {
@@ -57,11 +59,59 @@ pub(crate) const fn explain(problem: ControlProblem) -> &'static str {
     }
 }
 
-/// Nobody knows when it happened, or why.
-pub(crate) fn changed(noticed: Duration, now: Duration) -> String {
-    match now.saturating_sub(noticed).as_secs() {
-        0..60 => "Changed, but not from here. Noticed just now".into(),
-        seconds => format!("Changed, but not from here. Noticed {} ago", span(seconds)),
+/// How long ago this was, if it is worth a word.
+fn long_ago(then: Duration, now: Duration) -> Option<String> {
+    let seconds = now.saturating_sub(then).as_secs();
+    (seconds >= 60).then(|| span(seconds))
+}
+
+/// Which measurement does not fit to what is desired. Without either, `None`.
+pub(crate) fn fault(one: &Kept, now: Duration) -> Option<String> {
+    let old = one.measured.and_then(|then| long_ago(then, now));
+    let is_on = one.reported.filter(|&on| one.desired == Some(!on))?;
+    Some(match (is_on, old) {
+        (false, None) => "It should be on, but it is measured off".into(),
+        (true, None) => "It should be off, but it is measured on".into(),
+        (false, Some(old)) => format!("It should be on. Measured off {old} ago"),
+        (true, Some(old)) => format!("It should be off. Measured on {old} ago"),
+    })
+}
+
+/// Nobody knows when it changed, or why. If the measurement is old, that says more
+/// than when the change was noticed.
+pub(crate) fn age(one: &Kept, now: Duration) -> Option<String> {
+    let old = one.measured.and_then(|then| long_ago(then, now));
+    let noticed = one.changed_elsewhere.map(|then| long_ago(then, now));
+    Some(match (noticed, old) {
+        (None, old) => format!("Measured {} ago", old?),
+        (Some(_), Some(old)) => format!("Changed elsewhere. Measured {old} ago"),
+        (Some(None), None) => "Changed, but not from here. Noticed just now".into(),
+        (Some(Some(then)), None) => format!("Changed, but not from here. Noticed {then} ago"),
+    })
+}
+
+/// What a wish did, without the right to see the state after that. Returns whether
+/// it did what was wanted.
+pub(crate) fn answered(answer: Answer, now: Duration) -> (String, bool) {
+    let old = long_ago(answer.at, now);
+    let text = match (answer.wanted, answer.measured, old) {
+        (true, true, None) => "Measured on just now. \"Observe\" is off".into(),
+        (false, false, None) => "Measured off just now. \"Observe\" is off".into(),
+        (true, true, Some(old)) => format!("Measured on {old} ago. \"Observe\" is off"),
+        (false, false, Some(old)) => format!("Measured off {old} ago. \"Observe\" is off"),
+        (true, false, None) => "It should be on. Measured off just now".into(),
+        (false, true, None) => "It should be off. Measured on just now".into(),
+        (true, false, Some(old)) => format!("It should be on. Measured off {old} ago"),
+        (false, true, Some(old)) => format!("It should be off. Measured on {old} ago"),
+    };
+    (text, answer.wanted == answer.measured)
+}
+
+/// Things with the same name can be of different devices.
+pub(crate) fn full_name(one: &Kept) -> String {
+    match (one.name(), one.from()) {
+        (name, "") => name.into(),
+        (name, from) => format!("{name} of {from}"),
     }
 }
 
@@ -75,19 +125,69 @@ fn span(seconds: u64) -> String {
     format!("{number} {unit}{ending}")
 }
 
-/// Sorts "Sensor 2" before "Sensor 10": each number begins with its length.
-pub(crate) fn in_order(name: &str) -> String {
-    let name = name.to_lowercase();
-    let mut key = String::new();
-    let mut rest = name.as_str();
-    while let Some(start) = rest.find(|letter: char| letter.is_ascii_digit()) {
-        key.push_str(&rest[..start]);
-        rest = rest[start..].trim_start_matches('0');
+pub(crate) fn small(text: &str) -> impl Iterator<Item = char> {
+    text.chars().flat_map(char::to_lowercase)
+}
+
+/// Whether these small letters are in a text with letters of any size.
+pub(crate) fn has_letters(text: &str, word: &str) -> bool {
+    text.char_indices().any(|(place, _)| {
+        let mut letters = small(&text[place..]);
+        word.chars().all(|letter| letters.next() == Some(letter))
+    })
+}
+
+/// Equal if only the size of the letters is different.
+pub(crate) fn same_letters(one: &str, two: &str) -> Ordering {
+    if one == two {
+        Ordering::Equal
+    } else {
+        small(one).cmp(small(two))
+    }
+}
+
+/// Sorts "Sensor 2" before "Sensor 10", without a text for each comparison.
+pub(crate) fn in_order(one: &str, two: &str) -> Ordering {
+    if one == two {
+        return Ordering::Equal;
+    }
+    let (mut one, mut two) = (one, two);
+    loop {
+        let order = match (Piece::next(&mut one), Piece::next(&mut two)) {
+            (Some(one), Some(two)) => one.compare(&two),
+            (one, two) => return one.is_some().cmp(&two.is_some()),
+        };
+        if order.is_ne() {
+            return order;
+        }
+    }
+}
+
+enum Piece<'a> {
+    Letter(char),
+    /// Without zeros in front.
+    Number(&'a str),
+}
+
+impl<'a> Piece<'a> {
+    fn next(rest: &mut &'a str) -> Option<Piece<'a>> {
+        let first = rest.chars().next()?;
+        if !first.is_ascii_digit() {
+            *rest = &rest[first.len_utf8()..];
+            return Some(Piece::Letter(first));
+        }
         let end = rest.find(|letter: char| !letter.is_ascii_digit());
         let (number, after) = rest.split_at(end.unwrap_or(rest.len()));
-        key.push(char::from(b'0' + number.len().min(9) as u8));
-        key.push_str(number);
-        rest = after;
+        *rest = after;
+        Some(Piece::Number(number.trim_start_matches('0')))
     }
-    key + rest
+
+    fn compare(&self, other: &Piece) -> Ordering {
+        match (self, other) {
+            (Piece::Letter(one), Piece::Letter(two)) => one.to_lowercase().cmp(two.to_lowercase()),
+            (Piece::Number(one), Piece::Number(two)) => (one.len(), one).cmp(&(two.len(), two)),
+            (Piece::Letter(one), Piece::Number(_)) => one.cmp(&'0'),
+            (Piece::Number(_), Piece::Letter(two)) => '0'.cmp(two),
+        }
+    }
 }

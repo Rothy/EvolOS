@@ -1,66 +1,76 @@
-//! Sorts the things by room. Each room is a part of the list, and what has none
-//! comes last.
+//! What the list shows: the things that fit the search, room by room. It makes no
+//! text for a thing, because there can be thousands.
 
-use alloc::{format, string::String, vec::Vec};
-use evolos_protocol::Thing;
+use alloc::{string::String, vec::Vec};
+use core::ops::Range;
 
 use crate::{
     state::Automation,
-    words::{in_order, kind_name},
+    things::Kept,
+    words::{has_letters, kind_name, small},
 };
 
-pub(crate) struct Room {
-    /// `None` for the things that nobody gave a room.
-    pub name: Option<String>,
-    /// Their numbers, sorted by name.
-    pub things: Vec<u32>,
+#[derive(Default)]
+pub(crate) struct Shown {
+    pub numbers: Vec<u32>,
+    pub rooms: Vec<Room>,
 }
 
-pub(crate) fn searchable(name: &str, thing: &Thing) -> String {
-    let room = thing.room.as_deref().unwrap_or_default();
-    let (about, from, kind) = (&thing.about, &thing.from, kind_name(thing.kind));
-    format!("{name}\n{about}\n{from}\n{room}\n{kind}").to_lowercase()
+pub(crate) struct Room {
+    /// The thing that has the name of the room as it is written here.
+    pub named_by: u32,
+    /// Where its things are in the numbers.
+    pub places: Range<usize>,
 }
 
 impl Automation {
-    /// The things that fit the search.
-    pub(crate) fn sorted(&self) -> Vec<Room> {
-        let text = self.search.text().to_lowercase();
-        let words: Vec<&str> = text.split_whitespace().collect();
-        let fits = |text: &str| words.iter().all(|word| text.contains(word));
-        let mut found: Vec<_> = self
-            .things
-            .iter()
-            .filter(|(_, one)| fits(&one.words))
-            .map(|(&number, one)| {
-                let room = one.thing.room.as_deref().filter(|room| !room.is_empty());
-                // "Kitchen" and "kitchen" are the same.
-                let key = room.map(|room| (in_order(room), room.to_lowercase()));
-                let place = (in_order(&one.name), in_order(&one.thing.from), number);
-                (key.is_none(), key, place, room)
-            })
-            .collect();
-        found.sort_unstable();
-        let mut rooms: Vec<Room> = Vec::new();
-        let mut last = None;
-        for (_, key, (_, _, number), room) in found {
-            if last.as_ref() != Some(&key) {
-                rooms.push(Room {
-                    name: room.map(String::from),
-                    things: Vec::new(),
-                });
-                last = Some(key);
+    pub(crate) fn sorted(&self) -> Shown {
+        let search: String = small(&self.search.text()).collect();
+        let words: Vec<&str> = search.split_whitespace().collect();
+        let mut shown = Shown::default();
+        let mut last: Option<&Kept> = None;
+        // How the last room is written.
+        let mut written = None;
+        for (number, one) in self.things.sorted() {
+            if !fits(one, &words) {
+                continue;
             }
-            if let Some(last) = rooms.last_mut() {
-                last.things.push(number);
-                // Whichever arrived first, it has one name.
-                if let (Some(name), Some(room)) = (&mut last.name, room)
-                    && room < name.as_str()
-                {
-                    *name = room.into();
+            let place = shown.numbers.len();
+            shown.numbers.push(number);
+            let is_new = last.is_none_or(|last| !last.is_in_room_of(one));
+            last = Some(one);
+            match shown.rooms.last_mut() {
+                Some(room) if !is_new => {
+                    room.places.end = place + 1;
+                    // Whichever arrived first, it has one name.
+                    if one.room() < written {
+                        (room.named_by, written) = (number, one.room());
+                    }
+                }
+                _ => {
+                    written = one.room();
+                    shown.rooms.push(Room {
+                        named_by: number,
+                        places: place..place + 1,
+                    });
                 }
             }
         }
-        rooms
+        shown
+    }
+}
+
+fn fits(one: &Kept, words: &[&str]) -> bool {
+    let kind = kind_name(one.kind);
+    words.iter().all(|word| {
+        let is_in = |text: &str| has_letters(text, word);
+        is_in(kind) || one.texts().into_iter().any(is_in)
+    })
+}
+
+impl Room {
+    /// `None` for the things that nobody gave a room.
+    pub fn name<'a>(&self, all: &'a Automation) -> Option<&'a str> {
+        all.things.get(self.named_by)?.room()
     }
 }

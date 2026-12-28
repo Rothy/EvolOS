@@ -39,6 +39,8 @@ pub(crate) struct Asked {
     since: Duration,
     /// The rooms of the devices, as the devices cell says.
     rooms: Vec<(PublicKey, String)>,
+    /// Devices with functions that wait for a person who accepts them.
+    unseen: Vec<PublicKey>,
 }
 
 /// What the card says. The list of the devices cannot be asked again while the
@@ -68,23 +70,30 @@ impl App {
     pub(crate) fn paired(&self) -> Paired {
         if self.devices.is_empty() {
             Paired::Nothing
-        } else if self.devices.functions().next().is_none() {
-            Paired::NothingAccepted
-        } else {
+        } else if self.devices.functions().next().is_some() {
             Paired::Accepted
+        } else if self.asked_by_automation.unseen.is_empty() {
+            Paired::NothingConnected
+        } else {
+            Paired::NothingAccepted
         }
     }
 
     /// Follows what a card needs to know about the devices.
     pub(crate) fn note_device(&mut self, event: &DevicesEvent) {
-        let rooms = &mut self.asked_by_automation.rooms;
+        let Asked { rooms, unseen, .. } = &mut self.asked_by_automation;
         match event {
+            DevicesEvent::Changed { device, functions } if !functions.is_empty() => {
+                unseen.push(*device);
+            }
             DevicesEvent::Device(info) => {
+                unseen.retain(|key| *key != info.key);
                 rooms.retain(|(key, _)| *key != info.key);
                 let room = info.tags.iter().find(|tag| is_room(tag));
                 rooms.extend(room.map(|tag| (info.key, tag.value.clone())));
             }
             DevicesEvent::Removed(gone) => {
+                unseen.retain(|key| key != gone);
                 rooms.retain(|(key, _)| key != gone);
                 let asked = self.asked_by_automation.question.as_ref();
                 if asked.is_some_and(|(question, _)| question.device == *gone) {
@@ -134,24 +143,25 @@ impl App {
     }
 
     pub(crate) fn answer_automation(&mut self, agreed: bool) {
-        if let Some(question) = self.take_wanted() {
+        if let Some(question) = self.take_wanted(agreed) {
             self.tell_devices(question.number, agreed);
         }
     }
 
     /// Nobody waits for an answer any more.
     pub(crate) fn end_automation_question(&mut self) {
-        self.take_wanted();
+        self.take_wanted(false);
     }
 
     pub(crate) fn forget_devices_of_questions(&mut self) {
         self.end_automation_question();
         self.asked_by_automation.rooms.clear();
+        self.asked_by_automation.unseen.clear();
     }
 
-    fn take_wanted(&mut self) -> Option<Wanted> {
+    fn take_wanted(&mut self, agreed: bool) -> Option<Wanted> {
         let (question, _) = self.asked_by_automation.question.take()?;
-        self.automation.end_question(&question.thing);
+        self.automation.end_question(&question.thing, agreed);
         if self.question == Some(Question::Automation) {
             self.question = None;
             self.focus = None;

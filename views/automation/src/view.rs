@@ -6,7 +6,7 @@ use core::mem::take;
 use evolos_elements::{
     content::Tone,
     field::Field,
-    flow::{At, Flow},
+    flow::{At, Flow, Stop},
     font::{Face, Fonts},
     icon::Icon,
     paint::{Item, Rect},
@@ -21,14 +21,15 @@ use evolos_protocol::{DevicesState, ThingKind};
 
 use crate::{
     rooms::Room,
-    state::{Action, Automation, Kept, Paired},
-    words::{changed, explain, kind_name, origin, state_name},
+    state::{Action, Automation, Paired},
+    things::Kept,
+    words::{age, answered, explain, fault, kind_name, origin, state_name},
 };
 
 type Scene<'a> = AnyScene<'a, Action>;
 
 /// From this width on, the list has columns.
-const WIDE: i32 = 860;
+const WIDE: i32 = 920;
 const LIST: i32 = 1040;
 const STRIP: i32 = 60;
 /// Shows whether a contact is on.
@@ -36,10 +37,11 @@ const LAMP: i32 = 12;
 /// From the upper edge of a row to its first text.
 const ABOVE: i32 = (ROW - BODY.1) / 2;
 
-const INTRO: &str = "What your devices can switch and sense, sorted by room. EvolOS switches \
+const INTRO: &str = "The outputs and contacts of your devices, sorted by room. EvolOS switches \
                      nothing here by itself.";
 const RULES: &str = "If a device has a rule of its own for an output, switching it here stops that \
                      rule until the device starts again.";
+const NOT_KNOWN: &str = "Not known";
 const NO_ROOM: &str = "Give a device a tag such as \"Room: Kitchen\", and its things move there.";
 
 /// Left edge and width of the columns.
@@ -100,13 +102,19 @@ impl Automation {
             (_, _, Paired::Nothing) => (
                 "No devices yet",
                 "Connect a microcontroller with EvolOS Embedded to this PC by USB and pair it. \
-                 What it can switch and sense then appears here.",
+                 Its outputs and contacts then appear here.",
+                Some(devices),
+            ),
+            (_, _, Paired::NothingConnected) => (
+                "Nothing connected yet",
+                "Open the page of a device, turn on \"Change the setup\" and select \"Add a \
+                 connection\". Its outputs and contacts then appear here.",
                 Some(devices),
             ),
             (_, _, Paired::NothingAccepted) => (
                 "Nothing accepted yet",
-                "Open the page of a device and select \"Use these functions\". What it can switch \
-                 and sense then appears here.",
+                "Open the page of a device and select \"Use these functions\". Its outputs and \
+                 contacts then appear here.",
                 Some(devices),
             ),
             (_, _, Paired::Accepted) => (
@@ -125,8 +133,8 @@ impl Automation {
     }
 
     fn draw_list(&mut self, scene: &mut Scene, whole: Rect) {
-        if self.rooms.is_none() {
-            self.rooms = Some(self.sorted());
+        if self.shown.is_none() {
+            self.shown = Some(self.sorted());
         }
         let width = LIST.min(whole.width - 2 * MARGIN).max(1);
         let at = At::new((whole.width - width) / 2, MARGIN, width);
@@ -174,6 +182,10 @@ impl Automation {
         if let Some((tone, text)) = alert {
             flow.add(|at| scene.alert(at, tone, "", text));
         }
+        if self.things.has_ignored {
+            let text = "There is more than this list can show. Some things are missing here.";
+            flow.add(|at| scene.alert(at, Tone::Warning, "", text));
+        }
         flow.add(|at| scene.note(at, INTRO));
         if self.devices == DevicesState::Active {
             flow.near(|at| scene.note(at, RULES));
@@ -195,10 +207,9 @@ impl Automation {
     }
 
     fn draw_rooms(&self, scene: &mut Scene, at: At) -> i32 {
-        let rooms = self.rooms.as_deref().unwrap_or_default();
-        if rooms.is_empty() {
+        let Some(shown) = self.shown.as_ref().filter(|shown| !shown.rooms.is_empty()) else {
             return scene.empty(at, "Nothing fits", "Change the search.", &[]);
-        }
+        };
         let columns = columns(scene, at);
         let mut y = at.y;
         if let Some([from, kind]) = columns.more {
@@ -213,13 +224,13 @@ impl Automation {
             }
             y += SMALL.1 + GAP;
         }
-        for (index, room) in rooms.iter().enumerate() {
+        for (index, room) in shown.rooms.iter().enumerate() {
             if index > 0 {
                 y += APART;
             }
-            y += self.draw_room_name(scene, At { y, ..at }, room, rooms.len() == 1);
-            for &number in &room.things {
-                if let Some(one) = self.things.get(&number) {
+            y += self.draw_room_name(scene, At { y, ..at }, room, shown.rooms.len() == 1);
+            for &number in &shown.numbers[room.places.clone()] {
+                if let Some(one) = self.things.get(number) {
                     y += self.draw_thing(scene, At { y, ..at }, number, one, &columns);
                 }
             }
@@ -229,18 +240,17 @@ impl Automation {
 
     fn draw_room_name(&self, scene: &mut Scene, at: At, room: &Room, is_only: bool) -> i32 {
         let (place, width) = ((at.x, at.y), at.width);
-        let name = match &room.name {
-            Some(name) => name,
-            None if is_only => "",
-            None => "Without a room",
-        };
+        let own = room.name(self);
+        let name = own.or((!is_only).then_some("Without a room"));
         let mut height = 0;
-        if !name.is_empty() {
-            let name = scene.shortened(HEADING, Face::Bold, name, width);
-            scene.text(place, HEADING, Face::Bold, TEXT, &name);
+        if let Some(name) = name {
+            if is_seen(scene, Rect::new(at.x, at.y, width, HEADING.1)) {
+                let name = scene.shortened(HEADING, Face::Bold, name, width);
+                scene.text(place, HEADING, Face::Bold, TEXT, &name);
+            }
             height += HEADING.1;
         }
-        if room.name.is_none() {
+        if own.is_none() {
             let place = (place.0, place.1 + height);
             height += scene.paragraph(place, SMALL, Face::Regular, MUTED, NO_ROOM, width);
         }
@@ -249,7 +259,9 @@ impl Automation {
         height
     }
 
-    /// One row, with why its last wish did not work.
+    /// One row, with why its last wish did not work. A note comes and goes with each
+    /// measurement, so there is always room for it. Otherwise, all rows below would
+    /// move while somebody reads or clicks.
     fn draw_thing(
         &self,
         scene: &mut Scene,
@@ -258,20 +270,17 @@ impl Automation {
         one: &Kept,
         columns: &Columns,
     ) -> i32 {
-        let note = self.note(number, one);
-        let about = one.thing.about.as_str();
         let lines = if columns.more.is_some() {
-            i32::from(note.is_some() || !about.is_empty())
+            1
         } else {
-            1 + i32::from(!about.is_empty()) + i32::from(note.is_some())
+            2 + i32::from(!one.about().is_empty())
         };
         let height = ROW + lines * SMALL.1;
-        let row = Rect::new(at.x, at.y, at.width, height);
-        // With thousands of things, only what can be seen is worth its time.
-        let is_seen = !row.intersection(scene.clip).is_empty();
+        let is_seen = is_seen(scene, Rect::new(at.x, at.y, at.width, height));
         self.draw_state(scene, (columns.state, at.y), number, one, is_seen);
         if is_seen {
-            draw_texts(scene, at.y, one, columns, note, self.may_switch(&one.thing));
+            let note = self.note(number, one);
+            draw_texts(scene, at.y, one, columns, note, self.may_switch(one));
         }
         let mut height = height;
         if let Some(problem) = one.problem {
@@ -291,13 +300,15 @@ impl Automation {
         one: &Kept,
         is_seen: bool,
     ) {
-        let thing = &one.thing;
-        let may = self.may_switch(thing);
+        let may = self.may_switch(one);
         let action = |on| may.then_some(Action::Switch(number, on));
         let at = At::new(x, y + (ROW - BUTTON) / 2, width);
+        if !may {
+            self.keep_focus(scene, at, number);
+        }
         if !is_seen {
             // The keyboard also reaches what is scrolled away.
-            let actions = match thing.reported {
+            let actions = match one.reported {
                 Some(on) => [action(!on), None],
                 None => [action(false), action(true)],
             };
@@ -306,8 +317,8 @@ impl Automation {
             }
             return;
         }
-        let is_output = thing.kind == ThingKind::Output;
-        match thing.reported {
+        let is_output = one.kind == ThingKind::Output;
+        match one.reported {
             Some(on) if is_output => _ = scene.switch(at, state_name(on), on, action(!on)),
             Some(on) => {
                 let lamp = Rect::new(x + (SWITCH.0 - LAMP) / 2, y + (ROW - LAMP) / 2, LAMP, LAMP);
@@ -324,46 +335,71 @@ impl Automation {
                 let choices = [false, true].map(|on| Choice::new(state_name(on), action(on)));
                 scene.segments(at, "", &choices, None);
             }
-            None => _ = scene.text((x, y + ABOVE), BODY, Face::Regular, MUTED, "Not known"),
+            None => _ = scene.text((x, y + ABOVE), BODY, Face::Regular, MUTED, NOT_KNOWN),
         }
+    }
+
+    /// If a switch cannot be used any more while the keyboard is there, its row stays
+    /// a stop that does nothing. Otherwise, the next key would begin at the top.
+    fn keep_focus(&self, scene: &mut Scene, at: At, number: u32) {
+        let is_here = |focus: &Action| matches!(focus, Action::Switch(one, _) if *one == number);
+        let Some(action) = self.focus.filter(is_here) else {
+            return;
+        };
+        let word = scene.fonts.width(BODY.style(Face::Regular), NOT_KNOWN);
+        // Not as high as a switch, because the note is right below it.
+        let y = at.y + (BUTTON - BODY.1) / 2;
+        let area = Rect::new(at.x, y, (word as i32 + 1).min(at.width), BODY.1);
+        scene.outline(area.grown(3), RADIUS + 3, TEXT, STROKE);
+        scene.stops.push(Stop {
+            action,
+            area,
+            clip: scene.clip,
+        });
     }
 
     /// What a person should know about the state, if there is something.
     fn note(&self, number: u32, one: &Kept) -> Option<(Cow<'static, str>, u32)> {
-        let thing = &one.thing;
         if let Some(wish) = self.wish_for(number) {
-            let text = match (wish.waits, wish.on) {
-                (true, _) => "Waits for your answer",
-                (_, true) => "Switching on",
-                (_, false) => "Switching off",
+            let text = match (wish.waits, wish.agreed, wish.on) {
+                (true, ..) => "Waits for your answer",
+                (_, Some(false), _) => "Nobody agreed",
+                (.., true) => "Switching on",
+                (.., false) => "Switching off",
             };
             return Some((text.into(), MUTED));
         }
-        let text = match (self.devices, thing.reported, thing.desired) {
-            (DevicesState::Passive, ..) => "With the active manager",
+        match self.devices {
+            DevicesState::Passive => return Some(("With the active manager".into(), MUTED)),
             // The list says it once for all of them.
-            (DevicesState::Missing, ..) => return None,
-            _ if !thing.is_reached => "The device is not reached",
-            (_, None, _) => "There is no measurement now",
-            (_, Some(false), Some(true)) => {
-                return Some(("It should be on, but it is measured off".into(), AMBER));
-            }
-            (_, Some(true), Some(false)) => {
-                return Some(("It should be off, but it is measured on".into(), AMBER));
-            }
-            _ => {
-                if let Some(noticed) = thing.changed_elsewhere {
-                    return Some((changed(noticed, self.now).into(), MUTED));
-                }
-                if thing.kind == ThingKind::Output && !thing.may_switch {
-                    "Only to look at. The page of the device says why"
-                } else {
-                    return None;
-                }
-            }
-        };
-        Some((text.into(), MUTED))
+            DevicesState::Missing => return None,
+            DevicesState::Active => {}
+        }
+        if !one.is_reached {
+            return Some(("The device is not reached".into(), MUTED));
+        }
+        if one.reported.is_none() {
+            let Some(answer) = one.answer else {
+                return Some(("There is no measurement now".into(), MUTED));
+            };
+            let (text, is_wanted) = answered(answer, self.now);
+            return Some((text.into(), if is_wanted { MUTED } else { AMBER }));
+        }
+        if let Some(text) = fault(one, self.now) {
+            return Some((text.into(), AMBER));
+        }
+        if let Some(text) = age(one, self.now) {
+            return Some((text.into(), MUTED));
+        }
+        let only_shows = one.kind == ThingKind::Output && !one.may_switch;
+        let text = "Only to look at. The page of the device says why";
+        only_shows.then_some((text.into(), MUTED))
     }
+}
+
+/// With thousands of things, only what can be seen is worth its time.
+fn is_seen(scene: &Scene, area: Rect) -> bool {
+    !area.intersection(scene.clip).is_empty()
 }
 
 fn draw_texts(
@@ -374,10 +410,9 @@ fn draw_texts(
     note: Option<(Cow<str>, u32)>,
     may_switch: bool,
 ) {
-    let thing = &one.thing;
-    let about = (!thing.about.is_empty()).then_some((thing.about.as_str(), MUTED));
+    let about = Some((one.about(), MUTED)).filter(|(about, _)| !about.is_empty());
     let (x, width) = columns.name;
-    let name = scene.shortened(BODY, Face::Bold, &one.name, width);
+    let name = scene.shortened(BODY, Face::Bold, one.name(), width);
     scene.text((x, y + ABOVE), BODY, Face::Bold, TEXT, &name);
     let mut small = |(x, width), line, (text, color): (&str, u32)| {
         let text = scene.shortened(SMALL, Face::Regular, text, width);
@@ -386,7 +421,7 @@ fn draw_texts(
     };
     let note = note.as_ref().map(|(text, color)| (text.as_ref(), *color));
     let Some([from, kind]) = columns.more else {
-        let origin = origin(thing.kind, &thing.from);
+        let origin = origin(one.kind, one.from());
         let whole = columns.state.0 + columns.state.1 - x;
         let lines = [Some((origin.as_str(), MUTED)), about, note];
         for (line, text) in (0..).zip(lines.into_iter().flatten()) {
@@ -399,22 +434,23 @@ fn draw_texts(
     }
     if let Some((text, color)) = note {
         // A choice of both states is higher than the text beside it.
-        let is_choice = thing.reported.is_none() && may_switch;
+        let is_choice = one.reported.is_none() && may_switch;
         let shift = if is_choice { NEAR } else { 0 };
         let (x, width) = columns.state;
         let text = scene.shortened(SMALL, Face::Regular, text, width);
         let place = (x, y + ABOVE + BODY.1 + shift);
         scene.text(place, SMALL, Face::Regular, color, &text);
     }
-    for ((x, width), text) in [(from, thing.from.as_str()), (kind, kind_name(thing.kind))] {
+    for ((x, width), text) in [(from, one.from()), (kind, kind_name(one.kind))] {
         let text = scene.shortened(BODY, Face::Regular, text, width);
         scene.text((x, y + ABOVE), BODY, Face::Regular, MUTED, &text);
     }
 }
 
 fn columns(scene: &mut Scene, at: At) -> Columns {
-    /// In percent. The rest is for the state.
-    const SHARES: [i32; 3] = [30, 17, 11];
+    /// In percent. The longest name of a device fits, and the rest is for the state
+    /// and its longest note.
+    const SHARES: [i32; 3] = [27, 24, 10];
     let left = at.x + INSET;
     let whole = (at.width - 2 * INSET).max(1);
     if at.width < WIDE {

@@ -1094,6 +1094,7 @@ mod tests {
             room: Some("x".repeat(MAX_TAG)),
             desired: Some(true),
             reported: Some(true),
+            measured: Some(core::time::Duration::MAX),
             changed_elsewhere: Some(core::time::Duration::MAX),
             is_reached: true,
             may_switch: true,

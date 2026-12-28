@@ -28,6 +28,7 @@ fn thing(name: &str, from: &str, room: &str, reported: Option<bool>) -> Thing {
         owner[at % 16] ^= byte;
     }
     Thing {
+        measured: None,
         id: ThingId {
             owner,
             name: name.into(),

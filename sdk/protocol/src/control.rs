@@ -6,6 +6,7 @@
 //! what a person called harmless on a device with the right to control.
 
 use alloc::string::String;
+use core::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use crate::Harm;
@@ -40,9 +41,13 @@ pub struct DeviceThing {
     pub device: String,
     /// The tag of the group "Room".
     pub room: Option<String>,
-    /// Measured at the pin. `None` if it is not known now, also while a device that
-    /// is reached waits for its next visit.
+    /// Measured at the pin. `None` if it is not known, and without the right to
+    /// observe.
     pub on: Option<bool>,
+    /// Set while a device that is reached waits for its next visit: when it was
+    /// measured last, on the steady clock of all cells. Until then, nobody knows
+    /// whether it is still so. `None` means that it is measured all the time.
+    pub measured: Option<Duration>,
     /// The last visit worked.
     pub is_reached: bool,
     /// The rights of the device allow it, and nothing changed there.

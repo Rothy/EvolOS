@@ -27,6 +27,7 @@ impl Kept {
                 room: told.room.map(|room| short(room, MAX_TAG)),
                 desired: None,
                 reported: told.on,
+                measured: told.measured,
                 changed_elsewhere: None,
                 is_reached: told.is_reached,
                 may_switch: told.may_switch,

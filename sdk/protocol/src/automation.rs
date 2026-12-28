@@ -63,8 +63,10 @@ pub struct Thing {
     /// What Automation wants. `None` until a wish of it was carried out, and again
     /// once something else was measured after that.
     pub desired: Option<bool>,
-    /// Only what was measured. `None` if it is not known now.
+    /// Only what was measured. `None` if it is not known.
     pub reported: Option<bool>,
+    /// As in [`crate::DeviceThing::measured`]: set if the reported state can be old.
+    pub measured: Option<Duration>,
     /// When EvolOS noticed that it is no longer as Automation left it, on the
     /// steady clock of all cells. It can have happened earlier, and nobody knows
     /// why: somebody switched it, a rule did, or the device started again.

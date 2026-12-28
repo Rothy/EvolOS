@@ -225,6 +225,7 @@ fn automation_gets_what_a_person_accepted() {
     home.chat(DevicesRequest::Tag { device, tags });
     let events = hear(&mut home.center);
     let light = DeviceThing {
+        measured: None,
         id: home.light(0),
         kind: ThingKind::Output,
         about: "the lamp at the gate".into(),

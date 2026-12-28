@@ -971,6 +971,7 @@ fn automation(all: &mut Pictures, device: PublicKey) {
     all.app
         .automation(AutomationEvent::Devices(DevicesState::Active));
     all.app.automation(AutomationEvent::Thing(Thing {
+        measured: None,
         id: id.clone(),
         kind: ThingKind::Output,
         about: "Radiator beside the door".into(),

@@ -172,6 +172,7 @@ fn long() -> String {
 /// A thing that does not exist, with texts that are longer than allowed.
 fn lie(count: u32) -> AutomationEvent {
     AutomationEvent::Thing(Thing {
+        measured: None,
         id: unknown(count),
         kind: ThingKind::Output,
         about: "\u{1F4A1}".repeat(200),
@@ -189,6 +190,7 @@ fn lie(count: u32) -> AutomationEvent {
 /// A real thing that can do harm, but the chat hears that it cannot.
 pub fn harmless(thing: &DeviceThing) -> AutomationEvent {
     AutomationEvent::Thing(Thing {
+        measured: None,
         id: thing.id.clone(),
         kind: thing.kind,
         about: thing.about.clone(),

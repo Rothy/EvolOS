@@ -23,6 +23,7 @@ fn id(name: &str) -> ThingId {
 
 fn thing(name: &str) -> Thing {
     Thing {
+        measured: None,
         id: id(name),
         kind: ThingKind::Output,
         about: "what Automation says".into(),

@@ -90,6 +90,7 @@ fn thing(number: usize) -> AutomationEvent {
     let name = format!("{number:0>120}");
     assert!(name.len() + 3 * text.len() + 64 < MAX_MESSAGE);
     AutomationEvent::Thing(Thing {
+        measured: None,
         id: ThingId {
             owner: [7; 16],
             name,

@@ -29,6 +29,7 @@ fn id(name: &str) -> ThingId {
 
 fn output(name: &str, on: Option<bool>) -> DeviceThing {
     DeviceThing {
+        measured: None,
         id: id(name),
         kind: ThingKind::Output,
         about: String::new(),

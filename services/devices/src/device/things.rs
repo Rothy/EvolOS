@@ -50,6 +50,7 @@ impl Device {
                 device: self.name.clone(),
                 room: room.clone(),
                 on: known.on.filter(|_| knows_states),
+                measured: None,
                 is_reached: is_active && self.is_connected,
                 may_switch: can_switch && kind == ThingKind::Output,
             })

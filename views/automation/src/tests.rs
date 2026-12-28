@@ -24,6 +24,7 @@ fn id(name: &str) -> ThingId {
 
 fn thing(name: &str, room: Option<&str>, reported: Option<bool>) -> Thing {
     Thing {
+        measured: None,
         id: id(name),
         kind: ThingKind::Output,
         about: String::new(),

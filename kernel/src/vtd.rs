@@ -115,8 +115,8 @@ mod tests {
     use std::string::ToString;
 
     /// As QEMU 11.2 describes its unit.
-    const CAPABILITY: u64 = 0x00D2_0080_2226_0606;
-    const EXTENDED: u64 = 0x0000_0000_00F0_0F5A;
+    const CAPABILITY: u64 = 0x80D2_008C_222F_0606;
+    const EXTENDED: u64 = 0x00F0_0F4A;
 
     #[test]
     fn abilities_of_a_unit() {
@@ -126,12 +126,14 @@ mod tests {
             faults: 0x220,
             fault_count: 1,
             limits_interrupts: true,
-            knows_long_ids: true,
+            knows_long_ids: false,
             closes_memory: false,
         };
         let read = |capability, extended| Abilities::read(capability, extended, 0x1000);
         assert_eq!(read(CAPABILITY, EXTENDED), Some(expected));
 
+        let long = read(CAPABILITY, EXTENDED | 1 << 4).unwrap();
+        assert!(long.knows_long_ids);
         let few = read(CAPABILITY & !7, EXTENDED).unwrap();
         assert_eq!(few.domains, 15);
         let closes = read(CAPABILITY | 1 << 6, EXTENDED).unwrap();

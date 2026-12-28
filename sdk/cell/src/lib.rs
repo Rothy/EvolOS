@@ -339,6 +339,27 @@ impl Handle {
         .map(|number| Handle(number as u32))
     }
 
+    /// An authority for memory that only these devices reach. They reach nothing
+    /// else from then on. `Denied` if this PC cannot limit devices.
+    pub fn dma_for(&self, devices: &[u16]) -> Result<Handle, Error> {
+        let numbers: Vec<u32> = devices.iter().map(|&device| device.into()).collect();
+        // SAFETY: The numbers are valid for the call.
+        unsafe {
+            call(
+                Call::DmaLimit,
+                [
+                    self.0.into(),
+                    numbers.as_ptr() as u64,
+                    numbers.len() as u64,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        }
+        .map(|number| Handle(number as u32))
+    }
+
     pub fn dma_memory(&self, bytes: u64) -> Result<Handle, Error> {
         plain(Call::DmaCreate, [self.0.into(), bytes, 0, 0]).map(|number| Handle(number as u32))
     }

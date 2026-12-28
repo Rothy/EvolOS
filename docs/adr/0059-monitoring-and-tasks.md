@@ -1,6 +1,6 @@
 # ADR 0059: EvolOS notices what has gone silent, and makes tasks of it
 
-- **Status:** Proposed. The points marked with a date were decided by the maintainer.
+- **Status:** Accepted by the maintainer on 2026-12-28. Not built yet
 - **Date:** 2026-12-28
 
 ## Context
@@ -70,6 +70,7 @@ The maintainer decided on 2026-12-28:
 - The work is in [#77](https://github.com/Rothy/EvolOS/issues/77) and [#78](https://github.com/Rothy/EvolOS/issues/78).
 
 - Devices with EvolOS Embedded do not tell yet how old a value is, when a sensor went away, or how full a battery is.
+- A device forgets at each restart which sensors it had. So EvolOS keeps this list itself. If older firmware cannot say how its sensors are doing, this means "unknown" and not "silent".
 - **Some faults cannot be noticed.** A button with a broken wire looks like one that nobody presses, and a sensor can deliver wrong values that look new. EvolOS must not promise more.
 
 ## Open

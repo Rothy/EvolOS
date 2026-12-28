@@ -1,6 +1,6 @@
 # ADR 0056: Automation is a part of its own, beside device management
 
-- **Status:** Proposed. The points marked with a date were decided by the maintainer.
+- **Status:** Accepted by the maintainer on 2026-12-28. Not built yet
 - **Date:** 2026-12-28
 
 ## Context
@@ -57,7 +57,7 @@ A [thing](0048-home-automation.md#one-list-of-things) is what a person would nam
 
 A person puts sensors, actuators or whole devices into a group, such as "Garden" or "All windows downstairs". An automation can use a group like a thing: any of them, or all of them. A thing can be in several groups.
 
-**The maintainer called this a unit. We propose the word group,** because a [unit](0051-units.md) is already the name for several EvolOS that work together, and a person sees that word in the list of devices.
+**We call it a group, not a unit,** because a [unit](0051-units.md) is already the name for several EvolOS that work together, and a person sees that word in the list of devices.
 
 ### Desired and reported, for everything
 
@@ -132,6 +132,5 @@ The [net](0057-the-net-of-automations.md) shows all of it, and [views](0058-view
 
 - How much of a rule Home Assistant, ioBroker and FHEM tell over their interfaces. This has to be tried with each of them.
 - Whether the small language for drivers is enough for adapters.
-- Whether "group" is the final word.
 - Whether rules on a device need a right of their own. Today they need "develop", like setup and firmware.
 - Whether every member of the unit may change automations, or only some.

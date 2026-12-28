@@ -3,6 +3,8 @@
 //! card, so no cell can wear anybody out with questions.
 
 #[cfg(test)]
+mod heap_tests;
+#[cfg(test)]
 mod tests;
 
 use alloc::{

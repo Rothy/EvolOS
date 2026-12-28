@@ -1596,6 +1596,7 @@ dependencies = [
  "evolos-workshop-view",
  "evolos-zones",
  "libm",
+ "linked_list_allocator",
 ]
 
 [[package]]

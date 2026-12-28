@@ -1,7 +1,7 @@
 # The version of EvolOS that is being built. `number` only grows, and a stick
 # takes no version whose number is not higher than its own.
-number = 1
-version = "0.2.0"
+number = 2
+version = "0.3.0"
 
 # The signed list of drivers has a number of its own, which only grows as well.
 [drivers]

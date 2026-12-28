@@ -27,7 +27,8 @@ from versions import LIST_FILE  # noqa: E402
 BOOT_TIMEOUT = 300
 # A new version has to run without a crash for half a minute.
 TRIAL_TIMEOUT = 120
-OLD, NEW, NEWEST = "0.2.0", "0.3.0", "0.4.0"
+NUMBER, OLD = versions.current()
+NEW, NEWEST = "9.0.0", "9.1.0"
 COPIED = "good copied\n"
 RELEASES = "/Rothy/EvolOS/releases"
 NEWEST_LIST = f"{RELEASES}/latest/download/{LIST_FILE}"
@@ -69,7 +70,7 @@ class Stick:
 
     def put(self, change: Callable[[dict[str, bytes]], None] = lambda _: None) -> None:
         """A new version waits in the first place for its trial."""
-        text, files = versions.version(self.files, 2, NEW)
+        text, files = versions.version(self.files, NUMBER + 1, NEW)
         change(files)
         versions.write_into(self.image, "A.EVO", versions.whole(text, files))
         versions.choose(self.image, f"{COPIED}trial a\n")
@@ -138,7 +139,7 @@ def online(
 
 
 def publish(
-    network: FakeNetwork, stick: Stick, changes: dict[str, bytes], number: int = 2, name: str = NEW
+    network: FakeNetwork, stick: Stick, changes: dict[str, bytes], number: int = NUMBER + 1, name: str = NEW
 ) -> None:
     """Another version on GitHub, with other content in some files."""
     before = {file: (stick.files / file).read_bytes() for file in changes}
@@ -344,7 +345,7 @@ def a_broken_update_goes_back(stick: Stick) -> None:
 def nothing_false_gets_in(stick: Stick) -> None:
     def scene(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
         new = same_but_new(stick, "CLOCK.ELF")
-        publish(network, stick, new, number=1)
+        publish(network, stick, new, number=NUMBER)
         owner.begin(network)
         owner.choose(BUTTON, "Newest")
 
@@ -353,7 +354,9 @@ def nothing_false_gets_in(stick: Stick) -> None:
         good = files[NEWEST_LIST]
         text = good.decode().split("-----BEGIN")[0]
         by_a_stranger = signed(stick, text, "test-strange-key")
-        for false in (by_a_stranger, good.replace(b"number 2", b"number 3")):
+        higher = good.replace(b"number %d" % (NUMBER + 1), b"number %d" % (NUMBER + 2))
+        assert higher != good
+        for false in (by_a_stranger, higher):
             files[NEWEST_LIST] = false
             owner.choose(BUTTON, "Failed(Signature)")
 
@@ -400,7 +403,7 @@ def an_installed_evolos_updates_itself(stick: Stick) -> None:
 
         guest.cut_power(has_stick=False)
         guest.expect(f"EvolOS {NEW}", BOOT_TIMEOUT)
-        publish(network, stick, same_but_new(stick, "CLOCK.ELF"), 3, NEWEST)
+        publish(network, stick, same_but_new(stick, "CLOCK.ELF"), NUMBER + 2, NEWEST)
         guest.expect("is open for what you save", BOOT_TIMEOUT)
         guest.expect("[network] Online", BOOT_TIMEOUT)
         owner.open_updates()

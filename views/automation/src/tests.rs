@@ -956,3 +956,115 @@ fn a_switch_that_comes_back_has_the_focus_again() {
             .is_some_and(|focus| focus != on && focus != Action::Search)
     );
 }
+
+/// Nothing is sent to a device before a person said yes, so this is known.
+#[test]
+fn a_question_without_a_yes_is_not_called_unknown() {
+    let heater = id("heater");
+    let asked = |answer: Option<bool>| {
+        let mut view = with([thing("heater", None, Some(false))]);
+        let number = wish(&mut view);
+        assert!(view.may_ask(&heater, true));
+        view.event(AutomationEvent::Waiting { id: number });
+        if let Some(agreed) = answer {
+            view.end_question(&heater, agreed);
+        }
+        (view, number)
+    };
+    let mut wrong = Vec::new();
+    for answer in [None, Some(false)] {
+        // The cell with the things ends.
+        let (mut view, _) = asked(answer);
+        view.lost();
+        if says(&mut view, "Nobody knows whether this was switched") {
+            wrong.push(format!("Automation ended, answer {answer:?}"));
+        }
+        // Device management ends. Automation says so for all that it has sent.
+        let (mut view, id) = asked(answer);
+        view.end_question(&heater, false);
+        let problem = ControlProblem::Unconfirmed;
+        view.event(AutomationEvent::Failed { id, problem });
+        if says(&mut view, "nobody knows whether this was switched") {
+            wrong.push(format!("device management ended, answer {answer:?}"));
+        }
+    }
+    assert_eq!(wrong, [""; 0]);
+    // After a yes, it is true.
+    let (mut view, _) = asked(Some(true));
+    view.lost();
+    assert!(says(&mut view, "Nobody knows whether this was switched"));
+}
+
+/// The display repeats a key that is held: after 450 ms, and then every 33 ms.
+#[test]
+fn a_key_that_is_held_switches_only_once() {
+    let mut view = with([thing("lamp", None, Some(false))]);
+    view.view(&mut Fonts::new(), SIZE);
+    while !matches!(view.focus, Some(Action::Switch(..))) {
+        press(&mut view, keys::TAB);
+    }
+    let start = view.now;
+    let held = std::iter::once(0).chain((450..1500).step_by(33));
+    let mut wanted = Vec::new();
+    for time in held {
+        view.tick(start + Duration::from_millis(time));
+        press(&mut view, keys::ENTER);
+        // The device answers before the next key.
+        for AutomationRequest::Switch { id, on, .. } in view.take_effects() {
+            wanted.push(on);
+            view.event(AutomationEvent::Thing(thing("lamp", None, Some(on))));
+            view.event(AutomationEvent::Switched { id, on });
+        }
+        view.view(&mut Fonts::new(), SIZE);
+    }
+    assert_eq!(wanted, [true]);
+}
+
+/// However the list came to be, it looks like one that was made at once.
+#[test]
+fn a_list_after_many_changes_looks_like_a_new_one() {
+    const NAMES: [&str; 5] = ["lamp 2", "Lamp 10", "heater", "valve", "lamp"];
+    const ROOMS: [&str; 5] = ["Kitchen", "kitchen", "Room 1", "Room 01", ""];
+    const WORDS: [&str; 5] = ["", "lamp", "kit out", "2", "contact"];
+    let mut seed = 11u32;
+    let mut pick = |most: usize| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+        (seed >> 16) as usize % most
+    };
+    for round in 0..60 {
+        let mut view = with([]);
+        let mut all: Vec<Thing> = Vec::new();
+        for _ in 0..60 {
+            let owner = pick(8);
+            let name = NAMES[pick(5)];
+            let mut one = thing(name, None, [None, Some(true), Some(false)][pick(3)]);
+            one.id.owner = [owner as u8; 16];
+            one.from = format!("Device {owner}");
+            one.room = Some(ROOMS[pick(5)])
+                .filter(|room| !room.is_empty())
+                .map(Into::into);
+            if pick(4) == 0 {
+                one.kind = ThingKind::Contact;
+            }
+            all.retain(|old| old.id != one.id);
+            if pick(4) == 0 {
+                view.event(AutomationEvent::Gone(one.id));
+            } else {
+                all.push(one.clone());
+                view.event(AutomationEvent::Thing(one));
+            }
+            if pick(3) == 0 {
+                view.view(&mut Fonts::new(), NARROW);
+            }
+        }
+        let mut new = with(all.into_iter().rev());
+        let word = WORDS[round % 5];
+        write(&mut view, word);
+        write(&mut new, word);
+        view.leave_focus();
+        new.leave_focus();
+        for size in [(1366, 9000), (400, 9000)] {
+            assert_eq!(texts(&mut view, size), texts(&mut new, size));
+        }
+    }
+}

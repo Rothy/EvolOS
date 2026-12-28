@@ -857,3 +857,15 @@ fn last_answer(event: &AutomationEvent) -> Option<u32> {
         _ => None,
     }
 }
+
+/// Device management ends while its question is open. Nobody has agreed.
+#[test]
+fn what_waited_for_a_person_is_not_desired() {
+    let mut home = Home::with(&["heater"]);
+    let id = home.want(1, "heater", true);
+    home.tell(ControlEvent::Waiting { id });
+    home.automation.devices_lost(home.time);
+    home.start_devices(&["heater"], Some(false));
+    let heater = &home.things[&self::id("heater")];
+    assert_eq!((heater.desired, heater.reported), (None, Some(false)));
+}

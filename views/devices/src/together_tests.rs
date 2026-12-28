@@ -851,3 +851,66 @@ fn a_repair_ends_if_the_first_device_is_removed() {
     });
     assert!(view.all[0].problem.is_some(), "the page says it");
 }
+
+/// The page above says "cannot use" and offers to set it up again.
+#[test]
+fn the_choice_does_not_say_can_use_if_it_cannot() {
+    let half = |asks, acts| IntroductionState::Ending { asks, acts };
+    for state in [
+        IntroductionState::Lost,
+        half(false, true),
+        half(true, false),
+    ] {
+        let mut view = two();
+        told(&mut view, &introduction("light", "light"), state);
+        assert!(text(&mut view, PAGE).contains("Hall cannot use light of Kitchen"));
+        view.act(Action::AskUse);
+        view.act(Action::UseDevice(LAMP));
+        let shown = text(&mut view, SIZE);
+        assert!(!shown.contains("Hall can use this already"), "{state:?}");
+    }
+}
+
+/// The first of two ends while the focus is at the second.
+#[test]
+fn the_focus_does_not_go_to_another_end() {
+    let mut view = two();
+    let all = ["light", "heater", "new"].map(|name| introduction(name, name));
+    told(
+        &mut view,
+        &all[0],
+        IntroductionState::Ending {
+            asks: true,
+            acts: false,
+        },
+    );
+    told(&mut view, &all[1], IntroductionState::Known);
+    told(&mut view, &all[2], IntroductionState::Known);
+    view.view(&mut Fonts::new(), PAGE);
+    while view.focus != Some(Action::EndUse(1)) {
+        press(&mut view, keys::TAB);
+    }
+    view.event(DevicesEvent::IntroductionEnded(all[0].clone()));
+    press(&mut view, keys::ENTER);
+    let shown = text(&mut view, SIZE);
+    assert!(shown.contains("End the use of heater?"), "{shown}");
+}
+
+/// The field goes as soon as there are only a few, but what is written in it stays.
+#[test]
+fn a_search_without_a_field_hides_nothing() {
+    let mut view = two();
+    let key = |index: u8| PublicKey([10 + index; 32]);
+    for index in 0..6 {
+        let one = info(key(index), &format!("Room {index}"));
+        add(&mut view, one, &[("lamp", OUTPUT, Harm::Harmless)]);
+    }
+    view.act(Action::AskUse);
+    for letter in "room 5".chars() {
+        view.write(&mut Fonts::new(), letter);
+    }
+    view.event(DevicesEvent::Removed(key(5)));
+    let shown = text(&mut view, SIZE);
+    let has_field = actions(&mut view, SIZE).contains(&Action::Write(Field::Find));
+    assert!(has_field || !shown.contains("Change the search"), "{shown}");
+}

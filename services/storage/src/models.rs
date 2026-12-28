@@ -5,6 +5,8 @@
 //! it. At the next start they are returned, but only if the rest of the table
 //! is still the same.
 
+mod new_keys;
+
 use alloc::{
     collections::BTreeMap,
     format,
@@ -24,10 +26,13 @@ use crate::{
     file::SavedFile,
     partitions, write,
 };
+use new_keys::NewKeys;
 
 /// Settings with these names belong to the storage.
 const OWN: &str = "storage.";
 pub const NOTE: &str = "storage.writing";
+/// A note about the file that new keys replace.
+pub const OLD_KEYS: &str = "storage.replacing";
 pub const FOLDERS: &[&str] = &["EVOLOS", FOLDER];
 const STEP: usize = MANY * BLOCK;
 /// After so many bytes the library hears how far it is.
@@ -82,11 +87,16 @@ impl<D: Disk> Home<'_, D> {
     fn note(&self) -> Option<Note> {
         self.own.get(NOTE).and_then(|note| Note::read(note))
     }
+
+    fn insert(&mut self, name: &str, note: Note) -> Option<()> {
+        self.change(|own| _ = own.insert(name.into(), note.write()))
+    }
 }
 
 /// Clusters that belong to no complete file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Note {
+    /// 0 for the file with the keys.
     slot: u8,
     first: u32,
     count: u32,
@@ -141,6 +151,7 @@ enum Stage {
     Leave(ModelFile, Entry, Scan),
     Reclaim(Note, Scan),
     Return(Change),
+    Keys(NewKeys),
 }
 
 /// Why a step did not work.
@@ -172,6 +183,10 @@ pub struct Models {
     files: Option<Vec<StickModel>>,
     choice: Option<String>,
     room: Option<u64>,
+    /// They wait until there is time for them.
+    new_keys: Option<Vec<u8>>,
+    /// Whether they are on the disk now.
+    keys_answer: Option<bool>,
     events: Vec<ModelFilesEvent>,
     notes: Vec<String>,
 }
@@ -236,6 +251,7 @@ impl Models {
             return;
         }
         self.fail_job(false);
+        self.fail_keys();
         self.stage = Stage::Closed;
         self.shape = None;
         self.tell_files(Vec::new());
@@ -258,7 +274,8 @@ impl Models {
     /// library does not keep up.
     pub fn due(&self, can_send: bool) -> Option<Duration> {
         match &self.stage {
-            Stage::Closed | Stage::Refused | Stage::Idle(_) | Stage::Write(..) => None,
+            Stage::Idle(_) => self.new_keys.as_ref().map(|_| Duration::ZERO),
+            Stage::Closed | Stage::Refused | Stage::Write(..) => None,
             Stage::ReadBack(job) => {
                 (can_send && job.done < job.file.bytes).then_some(Duration::ZERO)
             }
@@ -423,8 +440,7 @@ impl Models {
             sum: table.sum,
         };
         clusters::forget_count(&mut home.disk, home.start).ok_or(false)?;
-        home.change(|own| _ = own.insert(NOTE.into(), note.write()))
-            .ok_or(false)?;
+        home.insert(NOTE, note).ok_or(false)?;
         let file = ModelFile {
             slot,
             id: id.to_string(),
@@ -516,6 +532,7 @@ impl Models {
         };
         self.notes
             .push(format!("the stick gets no new models: {reason}"));
+        self.fail_keys();
         self.stage = Stage::Refused;
         self.tell_room(0);
     }
@@ -536,6 +553,11 @@ impl Models {
             return Ok(stage);
         };
         Ok(match stage {
+            Stage::Idle(table) => match self.new_keys.take() {
+                Some(content) => self.begin_keys(home, &shape, &table, content),
+                None => Stage::Idle(table),
+            },
+            Stage::Keys(keys) => self.work_on_keys(home, &shape, keys),
             Stage::Look(mut scan) => match scan.step(&mut home.disk)? {
                 None => Stage::Look(scan),
                 Some(table) => {
@@ -641,6 +663,7 @@ impl Models {
         clusters::check(&mut home.disk, home.start, &shape, blocks)
             .ok_or(Trouble::Disk)?
             .map_err(Trouble::Unfit)?;
+        new_keys::settle(home, &shape).ok_or(Trouble::Disk)?;
         Ok(match home.note() {
             Some(note) => Stage::Reclaim(note, Scan::new(shape, Some(note.first), true)),
             None => Stage::Look(Scan::new(shape, None, false)),

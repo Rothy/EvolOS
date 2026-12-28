@@ -14,6 +14,7 @@ mod library;
 pub mod map;
 pub mod models;
 pub mod network;
+mod other_keys;
 mod sections;
 mod settings;
 mod sharing;
@@ -116,6 +117,8 @@ pub enum Action {
     StopUpdate,
     /// Opens the question whether to erase the disk with this number.
     Install(u32),
+    /// Opens the question whether to copy the keys of a stick.
+    CopyKeys,
     /// Leads to the driver for a USB device, by its place in the list that
     /// [`Setup::undriven`] got.
     Driver(usize),

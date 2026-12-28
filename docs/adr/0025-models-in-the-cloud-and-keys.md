@@ -19,7 +19,7 @@ Such a model needs a key that costs money when somebody steals it. [ADR 0015](00
 
 **Claude in Foundry counts as a provider of its own,** because Anthropic runs it and gets the chat, while Microsoft only sends the bill. So the user agrees to it separately, and the chat names Anthropic.
 
-**EvolOS only reads the file.** It never writes a key to the stick, also not an encrypted one. The user enters the passphrase once after each start.
+**EvolOS never changes the file.** It copies the locked file only in two cases, each after a clear yes: to a disk during [the installation](0047-install-on-a-disk.md), and later from a plugged-in stick to the disk that EvolOS runs from. It never writes a key to a stick, also not an encrypted one. The user enters the passphrase once after each start.
 
 **A cell of its own holds the keys.** `keys` has no rights. It opens the file, and nobody can ask it for a key. The picker gives it a question for a model, and `keys` passes it on to the fetcher together with the key. So the chat, the picker, the model and the log never see one. The chat sees the passphrase while the user types it, and does not keep it.
 

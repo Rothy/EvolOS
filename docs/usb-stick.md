@@ -78,13 +78,12 @@ Attach this file to an issue, and it helps us choose the next drivers. It contai
 
 EvolOS can also start from an NVMe disk inside your PC. **This erases the whole disk with everything on it, also Windows.** It works on a real PC, but few disks have been tried so far, so use a PC without files that you need.
 
-1. If you want to use models in the cloud, put `keys.kdbx` on the stick first. EvolOS cannot copy it to the disk later.
-2. Open Setup and select **Runs from**, or type `install evolos`. The list shows every disk with its size and what is on it.
-3. Select **Install** next to the disk. It needs at least 32 GB. Setup says why if a disk does not fit.
-4. Read the question. **Erase and install** starts, and Enter alone cancels.
-5. When Setup says that EvolOS is installed, take out the stick and restart. If something else starts, choose the disk in the boot menu. Secure Boot has to stay off.
+1. Open Setup and select **Runs from**, or type `install evolos`. The list shows every disk with its size and what is on it.
+2. Select **Install** next to the disk. It needs at least 32 GB. Setup says why if a disk does not fit.
+3. Read the question. **Erase and install** starts, and Enter alone cancels.
+4. When Setup says that EvolOS is installed, take out the stick and restart. If something else starts, choose the disk in the boot menu. Secure Boot has to stay off.
 
-Settings, views, drivers and models are copied and from then on saved on the disk. The stick stays as it is and still starts EvolOS. If the power fails during the installation, start from the stick and install again.
+Settings, views, drivers and models are copied and from then on saved on the disk, also `keys.kdbx`. To bring or replace this file later, plug in a stick that has it, open Setup, select **Language model** and then **Copy the keys**. The stick stays as it is and still starts EvolOS. If the power fails during the installation, start from the stick and install again.
 
 ## If it does not work
 
@@ -93,7 +92,7 @@ Settings, views, drivers and models are copied and from then on saved on the dis
 | The stick is missing from the boot menu | Not FAT32, wrong path, or only legacy mode is active |
 | A message about security or signatures | Secure Boot is still on |
 | The keyboard does not respond | Try another USB port or a wired keyboard; Bluetooth does not work |
-| EvolOS does not find the keys | The file must be `EVOLOS\keys.kdbx`, not in a folder below. Restart EvolOS after you copied it |
+| EvolOS does not find the keys | The file must be `EVOLOS\keys.kdbx`, not in a folder below. Restart EvolOS after you copied it. If EvolOS runs from a disk, plug in a stick with the file |
 | Some keys produce the wrong character | Open Setup with the gear at the top right and select **Keyboard**, or type `switch keyboard to German` |
 | Text on a black screen and nothing else | Please open an issue with a photo of it |
 

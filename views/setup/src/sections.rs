@@ -22,7 +22,7 @@ use crate::{
     install, keys, library, memory,
     models::{self, Standing},
     network::{self, Mood},
-    size,
+    other_keys, size,
     state::{FEW_ZONES, Question, zone_action},
     view::layout_name,
 };
@@ -213,6 +213,7 @@ impl Setup {
             }
         };
         flow.add(|at| scene.body(at, &text));
+        self.draw_other_keys(scene, flow);
 
         let offers = self.library.offers();
         for offer in offers {
@@ -455,8 +456,14 @@ impl Setup {
                 flow.add(|at| scene.note(at, "Looking for your keys."));
             }
             KeysState::NoFile => {
-                let text = "Make a database named keys.kdbx with KeePassXC on another PC and \
-                            save it in the folder EVOLOS. Add an entry for each provider:";
+                let text = if self.runs_inside() {
+                    "Make a database named keys.kdbx with KeePassXC on another PC and save it in \
+                     the folder EVOLOS of a stick. Then plug in the stick here. Add an entry for \
+                     each provider:"
+                } else {
+                    "Make a database named keys.kdbx with KeePassXC on another PC and save it in \
+                     the folder EVOLOS. Add an entry for each provider:"
+                };
                 flow.add(|at| scene.body(at, text));
                 flow.add(|at| scene.facts(at, &ENTRY));
             }
@@ -730,6 +737,11 @@ impl Setup {
             Some(Question::Install(disk)) => {
                 let (title, text) = self.install_question(disk);
                 (title, text, install::AGREE.into(), Look::Danger)
+            }
+            Some(Question::CopyKeys(_)) => {
+                let title = "Copy the keys of the stick?".into();
+                let text = self.keys_question().into();
+                (title, text, other_keys::COPY.into(), Look::Strong)
             }
         };
         let mut scroll = take(&mut self.dialog);

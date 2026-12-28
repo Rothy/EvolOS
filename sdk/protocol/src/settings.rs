@@ -14,6 +14,9 @@ pub const MAX_SETTING_VALUE: usize = 200;
 pub enum SettingsRequest {
     /// An empty value forgets the setting.
     Set { name: String, value: String },
+    /// A person wants the keys of this disk, which [`SettingsEvent::OtherKeys`]
+    /// named, on the disk that EvolOS runs from.
+    CopyKeys { disk: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +40,12 @@ pub enum SettingsEvent {
     DiskGone {
         number: u32,
     },
+    /// EvolOS runs from a disk of this PC, and the stick with this number has
+    /// other keys. `None` as soon as that is over.
+    OtherKeys(Option<u32>),
+    /// The answer to [`SettingsRequest::CopyKeys`]. If it did not work, the
+    /// keys are as they were.
+    KeysCopied(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -78,7 +78,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - If a cell crashes, the manager starts it again and waits longer each time, up to five minutes. After six crashes in a row the overview shows it as failed. Without the display or the chat nobody can use the PC, so then EvolOS stops with a message.
 - The picker outlives a crash of the chat or the model, so the conversation comes back.
 - Models on other computers are found, approved and ordered by the user: [ADR 0014](adr/0014-stronger-models-in-the-home-network.md).
-- Models in the cloud answer with the user's own key. It is in a file of KeePassXC on the stick, which EvolOS only reads: [ADR 0025](adr/0025-models-in-the-cloud-and-keys.md).
+- Models in the cloud answer with the user's own key. It is in a file of KeePassXC, which EvolOS never changes: [ADR 0025](adr/0025-models-in-the-cloud-and-keys.md).
 - Whoever needs something from the internet asks the `fetcher`, with the messages in [`internet.rs`](../sdk/protocol/src/internet.rs). It alone knows TLS and HTTP, and the `network` decides which servers it reaches: [ADR 0017](adr/0017-drivers-from-the-internet.md).
 - If the user writes the address of a web page and agrees to its site, the chat has the manager start a cell for it. The cell asks the chat for every file, and the chat lets `web` load only what is on an approved site. Four pages can be open at a time. If one crashes, only that view ends: [ADR 0036](adr/0036-web-pages-as-views.md).
 - What the user sets, such as keyboard, time zone, address and chosen models, is saved where EvolOS started and survives a power cut: [ADR 0015](adr/0015-save-on-the-stick.md).

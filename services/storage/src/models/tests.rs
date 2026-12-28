@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use alloc::{collections::BTreeSet, vec};
-use evolos_protocol::{BlockEvent, SavedFiles, SettingsRequest, StartProblem};
+use evolos_protocol::{BlockEvent, SavedFiles, SettingsEvent, SettingsRequest, StartProblem};
 use evolos_saved::{Id, Record, SETTINGS};
 
 const ID: Id = *b"0123456789abcdef";
@@ -147,7 +147,7 @@ pub fn volume(free: impl Fn(u32) -> bool) -> Stick {
 }
 
 /// Free clusters in pieces, in several parts of the table.
-fn in_pieces(cluster: u32) -> bool {
+pub fn in_pieces(cluster: u32) -> bool {
     let pieces = [
         (5, 7),
         (8, 9),
@@ -166,9 +166,9 @@ pub fn in_one_piece(cluster: u32) -> bool {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct File {
-    name: String,
-    content: Vec<u8>,
+pub struct File {
+    pub name: String,
+    pub content: Vec<u8>,
 }
 
 /// Follows all files and folders and checks that every used cluster belongs to
@@ -192,7 +192,7 @@ fn read_all(stick: &Stick) -> Vec<File> {
     while let Some((first, path)) = folders.pop() {
         for cluster in follow(first) {
             for entry in get(stick, block_of(cluster)).as_chunks::<ENTRY>().0 {
-                if entry[0] == 0 || entry[0] == 0xE5 {
+                if entry[0] == 0 || entry[0] == 0xE5 || entry[11] == 0x0F {
                     continue;
                 }
                 let name = format!("{path}/{}", String::from_utf8_lossy(&entry[..11]));
@@ -221,7 +221,7 @@ fn read_all(stick: &Stick) -> Vec<File> {
 }
 
 /// Everything but the files of EvolOS.
-fn others(stick: &Stick) -> Vec<File> {
+pub fn others(stick: &Stick) -> Vec<File> {
     let mut files = read_all(stick);
     files.retain(|file| !file.name.starts_with("/EVOLOS     /SAVED"));
     files
@@ -267,7 +267,7 @@ impl Pc {
     }
 
     /// Until there is nothing left to do.
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         for _ in 0..10_000 {
             let steps = [
                 self.storage.model_deadline(true),
@@ -282,6 +282,28 @@ impl Pc {
                 .work_on_models(&mut self.disks, self.time, true);
         }
         panic!("it never ends");
+    }
+
+    /// Returns whether new keys are on the disk.
+    pub fn settle_keys(&mut self) -> bool {
+        let mut answers = vec![];
+        for _ in 0..2 {
+            self.settle();
+            self.storage
+                .work_on_models(&mut self.disks, self.time, true);
+            let events = self.storage.take_events().into_iter();
+            answers.extend(events.filter_map(|event| match event {
+                SettingsEvent::KeysCopied(are_copied) => Some(are_copied),
+                _ => None,
+            }));
+        }
+        assert_eq!(answers.len(), 1);
+        answers[0]
+    }
+
+    /// A model that the library does not finish.
+    pub fn begin_model(&mut self, id: &str, bytes: u32) {
+        self.ask(create(id, bytes));
     }
 
     fn hear(&mut self) {
@@ -327,11 +349,11 @@ impl Pc {
         files.map(|file| (file.id.clone(), file.bytes)).collect()
     }
 
-    fn room(&self) -> u64 {
+    pub fn room(&self) -> u64 {
         self.storage.models.room.unwrap()
     }
 
-    fn stick(&mut self) -> &mut Stick {
+    pub fn stick(&mut self) -> &mut Stick {
         &mut self.disks.0
     }
 }
@@ -719,6 +741,7 @@ fn all_settings_fit_together() {
     };
     assert_eq!(Note::read(&note.write()), Some(note));
     pc.storage.own.insert(NOTE.into(), note.write());
+    pc.storage.own.insert(OLD_KEYS.into(), note.write());
     pc.storage.own.insert(CHOICE.into(), "x".repeat(32));
     let content = write(&pc.storage.settings, &pc.storage.own);
     assert!(content.len() <= SETTINGS.most);

@@ -93,7 +93,7 @@ If the planned way stops in the middle, the old one takes over again. Its number
 | Sent | Not sent |
 |---|---|
 | Devices with names, tags, functions and rights, folders, the list of managers, centers, automations | The private key of the manager |
-| | Keys from `keys.kdbx`: [EvolOS never writes them](0025-models-in-the-cloud-and-keys.md). How they get to another manager is [issue 5](https://github.com/Rothy/EvolOS/issues/5) |
+| | Keys from `keys.kdbx`: [EvolOS copies them only from a stick](0025-models-in-the-cloud-and-keys.md). How they get to another manager is [issue 5](https://github.com/Rothy/EvolOS/issues/5) |
 
 The state has a version made of the number of the active manager and a counter. A manager takes only a newer one, as a whole, and saves it. There is no merging, so there are no conflicts.
 

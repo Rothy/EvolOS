@@ -1064,3 +1064,30 @@ fn nothing_breaks_the_rules() {
     }
     assert!(switched > 100 && refused > 100, "{switched} and {refused}");
 }
+
+/// Automation gets states, so that a person sees them. With more devices than
+/// lines, most of them must not be "not known" most of the time.
+#[test]
+fn in_a_home_with_many_devices_the_states_stay_known() {
+    let mut home = Home::new(30);
+    // Each of them was visited once.
+    home.seconds(60);
+    home.accept_all();
+    home.connect_control();
+    let mut all: BTreeMap<ThingId, DeviceThing> = BTreeMap::new();
+    for _ in 0..180 {
+        home.seconds(1);
+        for event in hear(&mut home.center) {
+            if let ControlEvent::Thing(thing) = event {
+                all.insert(thing.id.clone(), thing);
+            }
+        }
+    }
+    let reached = all.values().filter(|thing| thing.is_reached).count();
+    let known = all.values().filter(|thing| thing.on.is_some()).count();
+    assert_eq!(reached, 30, "each device answers at each visit");
+    assert!(
+        known > reached / 2,
+        "only {known} of {reached} have a state"
+    );
+}

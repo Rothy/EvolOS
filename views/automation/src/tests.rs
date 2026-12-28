@@ -499,3 +499,145 @@ fn the_view_says_what_a_switch_does_to_a_rule() {
     ));
     assert!(says(&mut view, "EvolOS switches nothing here by itself"));
 }
+
+/// How far down this text is.
+fn place_of(view: &mut Automation, wanted: &str, size: (i32, i32)) -> i32 {
+    let items = view.view(&mut Fonts::new(), size).into_iter();
+    let mut places = items.filter_map(|item| match item.shape {
+        Shape::Text { text, baseline, .. } if text == wanted => Some(baseline),
+        _ => None,
+    });
+    places.next().expect("the text")
+}
+
+/// In a home with more devices than lines, states come and go every few seconds.
+#[test]
+fn a_row_does_not_move_when_another_one_is_measured() {
+    for size in [(1366, 768), (400, 768)] {
+        let mut view = with([
+            thing("lamp", None, Some(true)),
+            thing("pump", None, Some(true)),
+        ]);
+        let before = place_of(&mut view, "pump", size);
+        view.event(AutomationEvent::Thing(thing("lamp", None, None)));
+        let after = place_of(&mut view, "pump", size);
+        assert_eq!(before, after, "the row below jumped at {size:?}");
+    }
+}
+
+/// Somebody went to "On" with the keyboard. Before they press Enter, the visit
+/// of the device says that it is on already.
+#[test]
+fn enter_never_does_the_opposite_of_what_had_the_focus() {
+    let mut view = with([thing("lamp", None, None)]);
+    let [_, on @ Action::Switch(_, true)] = switches(&mut view)[..] else {
+        panic!("a choice of both");
+    };
+    while view.focus != Some(on) {
+        press(&mut view, keys::TAB);
+    }
+    view.event(AutomationEvent::Thing(thing("lamp", None, Some(true))));
+    view.view(&mut Fonts::new(), SIZE);
+    press(&mut view, keys::ENTER);
+    let asked = view.take_effects();
+    let is_off =
+        |one: &AutomationRequest| matches!(one, AutomationRequest::Switch { on: false, .. });
+    assert!(!asked.iter().any(is_off), "\"On\" switched it off");
+}
+
+#[test]
+fn the_keyboard_keeps_its_place_when_a_device_is_not_reached() {
+    let all = (0..300).map(|at| thing(&format!("lamp {at}"), None, Some(false)));
+    let mut view = with(all);
+    view.view(&mut Fonts::new(), SIZE);
+    for _ in 0..200 {
+        press(&mut view, keys::DOWN);
+    }
+    let Some(Action::Switch(number, true)) = view.focus else {
+        panic!("{:?}", view.focus);
+    };
+    press(&mut view, keys::ENTER);
+    let Some(AutomationRequest::Switch {
+        id, thing: wanted, ..
+    }) = view.take_effects().pop()
+    else {
+        panic!("no wish");
+    };
+    let away = Thing {
+        is_reached: false,
+        ..thing(&wanted.name, None, None)
+    };
+    view.event(AutomationEvent::Thing(away));
+    let problem = ControlProblem::Unreachable;
+    view.event(AutomationEvent::Failed { id, problem });
+    view.view(&mut Fonts::new(), SIZE);
+    press(&mut view, keys::DOWN);
+    let Some(Action::Switch(next, _)) = view.focus else {
+        panic!("the focus went back to {:?}", view.focus);
+    };
+    assert_eq!(next, number + 1, "the next lamp");
+}
+
+/// With the right "Control" but without "Observe", only the answer to the wish
+/// says what happened.
+#[test]
+fn a_person_hears_what_became_of_a_switch_without_a_state() {
+    let blind = || thing("lamp", None, None);
+    let mut view = with([blind()]);
+    let before = texts(&mut view, SIZE);
+    let id = wish(&mut view);
+    view.event(AutomationEvent::Thing(Thing {
+        desired: Some(false),
+        ..blind()
+    }));
+    view.event(AutomationEvent::Switched { id, on: true });
+    let after = texts(&mut view, SIZE);
+    assert_ne!(before, after, "it was measured on, and nothing says so");
+}
+
+#[test]
+fn a_declined_wish_does_not_look_as_if_it_goes_on() {
+    let mut view = with([thing("heater", None, Some(false))]);
+    let id = wish(&mut view);
+    assert!(view.may_ask(&self::id("heater"), true));
+    view.event(AutomationEvent::Waiting { id });
+    // The person selects Cancel. Device management has not answered yet.
+    view.end_question(&self::id("heater"));
+    assert!(!says(&mut view, "Switching on"), "after a no");
+}
+
+#[test]
+fn the_name_of_the_device_can_be_read_whole() {
+    let of = |number: u8| {
+        let mut one = thing("light", None, Some(true));
+        one.id.owner = [number; 16];
+        one.from = format!("Office lamp north side {number}");
+        assert_eq!(one.from.len(), 24, "a name can be so long");
+        one
+    };
+    for size in [(400, 768), (1366, 768), (1920, 1080)] {
+        let shown = texts(&mut with([of(1), of(2)]), size);
+        for number in [1, 2] {
+            let end = format!("side {number}");
+            let is_whole = shown.iter().any(|text| text.ends_with(&end));
+            assert!(is_whole, "{size:?}: {shown:?}");
+        }
+    }
+}
+
+#[test]
+fn a_lost_wish_names_the_device_too() {
+    let of = |number: u8, from: &str| {
+        let mut one = thing("light", None, Some(false));
+        one.id.owner = [number; 16];
+        one.from = from.into();
+        one
+    };
+    let mut view = with([of(1, "Hall"), of(2, "Cellar")]);
+    wish(&mut view);
+    view.lost();
+    assert!(
+        says(&mut view, "Cellar") || says(&mut view, "Hall"),
+        "there are many things with this name"
+    );
+}

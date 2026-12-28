@@ -96,6 +96,8 @@ WITH_AN_ID = {"/EVOLOS     /SAVED      /SETTINGSDAT", "/EVOLOS     /SAVED      /
 HARDWARE = "/EVOLOS     /SAVED      /HARDWARETXT"
 # For the chip of the fake device.
 NEW_FIRMWARE = "FAKE.EFW"
+# The firmware has a driver for this source and offers its numbers.
+FIRMWARE_RANDOM = ("-device", "virtio-rng-pci")
 INCLUDED = "the model that came with EvolOS"
 # The included model has to fit, or a person cannot choose it.
 MEMORY_TO_CHOOSE = 2560
@@ -946,9 +948,26 @@ def wrong_clock(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert (network.github.names, network.github.requests) == (["github.com"], [])
 
 
+def with_firmware_random(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """Encrypted connections work without the processor, to the internet and to a device."""
+
+    def connect(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
+        guest.expect("[manager] random numbers come from the firmware", BOOT_TIMEOUT)
+        log = guest.expect("[network] Online", BOOT_TIMEOUT)
+        person.wait("the chat", lambda now: not now.shows_setup())
+        person.type("check network\n")
+        # It gets this far only if the connection is encrypted.
+        guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
+        person.close_setup()
+        switch_light(guest, person, device, own)
+        assert "no secure random numbers" not in guest.output
+
+    start_paired(guest, person, network, connect)
+
+
 def without_random(guest: Guest, person: Person, network: FakeNetwork) -> None:
     """An encrypted connection needs numbers that nobody can guess."""
-    guest.expect("[fetcher] this processor offers no secure random numbers", BOOT_TIMEOUT)
+    guest.expect("[fetcher] this PC offers no secure random numbers", BOOT_TIMEOUT)
     log = guest.expect("[network] Online", BOOT_TIMEOUT)
     person.finish_setup()
     person.type("check network\n")
@@ -1651,6 +1670,18 @@ SCENES = [
         without_random,
         None,
         lambda: FakeNetwork(has_random=False),
+    ),
+    (
+        "does the same if the firmware may use a processor that nobody trusts",
+        without_random,
+        None,
+        lambda: FakeNetwork(more=(*FIRMWARE_RANDOM, "-cpu", "max")),
+    ),
+    (
+        "connects with random numbers of the firmware if the processor has none",
+        with_firmware_random,
+        None,
+        lambda: FakeNetwork(device=FakeDevice(), has_random=False, more=FIRMWARE_RANDOM),
     ),
     (
         "uses its own address only after a person agrees",

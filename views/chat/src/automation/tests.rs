@@ -2,9 +2,11 @@ use super::*;
 use crate::{
     app::{View, tests::*},
     devices::tests::info,
+    drivers::tests::{self as drivers, plug},
 };
 use evolos_automation_view::Action as ThingChange;
 use evolos_device::{Function, Kind};
+use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Shape;
 use evolos_protocol::{
     AutomationRequest, DeviceInfo, DevicesState, End, FunctionInfo, Said, Thing, ThingId,
@@ -413,12 +415,8 @@ fn the_list_leads_to_the_devices_and_back() {
 /// From a view that the person made, over the list and the devices, and back.
 #[test]
 fn the_way_back_from_the_devices_does_not_forget_the_view_before() {
-    const VIEW: &str = r#"{"title":"Counter","content":[{"text":"Hello"}]}"#;
     let mut app = started();
-    exchange(&mut app, "I need a flibber", VIEW, End::Finished);
-    app.view();
-    let made = app.view;
-    assert!(matches!(made, View::Made(_)));
+    let made = make(&mut app, "Counter");
     app.act(Action::OpenAutomation);
     app.change_thing(ThingChange::ShowDevices);
     press(&mut app, keys::ESCAPE);
@@ -435,6 +433,34 @@ fn the_way_back_from_the_devices_does_not_forget_the_view_before() {
     app.act(Action::Open(Section::Zone));
     app.change(Change::Close);
     for view in [View::Devices, View::Automation, made] {
+        assert_eq!(app.view, view);
+        press(&mut app, keys::ESCAPE);
+    }
+}
+
+/// The model builds a view with this title.
+fn make(app: &mut App, title: &str) -> View {
+    let view = std::format!(r#"{{"title":"{title}","content":[{{"text":"Hello"}}]}}"#);
+    exchange(app, "I need a flibber", &view, End::Finished);
+    app.view();
+    assert!(matches!(app.view, View::Made(_)));
+    app.view
+}
+
+/// The workshop is opened from the devices first, and from the setup later.
+#[test]
+fn a_way_back_from_long_ago_is_forgotten() {
+    let mut app = started();
+    plug(&mut app, &[drivers::device(1, 2)]);
+    make(&mut app, "First");
+    app.act(Action::OpenAutomation);
+    app.change_thing(ThingChange::ShowDevices);
+    app.change_device(DeviceChange::Build(0));
+    app.act(Action::OpenChat);
+    make(&mut app, "Second");
+    app.act(Action::Open(Section::Hardware));
+    app.change(Change::Driver(0));
+    for view in [View::Workshop, View::Devices, View::Chat] {
         assert_eq!(app.view, view);
         press(&mut app, keys::ESCAPE);
     }

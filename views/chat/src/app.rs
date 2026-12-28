@@ -681,7 +681,9 @@ impl App {
         if view == View::Setup && self.view != View::Setup {
             self.before_setup = self.view;
         }
-        if view == View::Devices && !matches!(self.view, View::Devices | View::Workshop) {
+        // The workshop leads to the devices, also if it was opened from elsewhere.
+        let is_there = |view| matches!(view, View::Devices | View::Workshop);
+        if is_there(view) && !is_there(self.view) {
             // Setup could lead back here, and then nothing would lead out.
             self.before_devices = match self.view {
                 View::Made(_) | View::Automation => self.view,

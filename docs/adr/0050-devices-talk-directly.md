@@ -35,12 +35,13 @@ Built on 2026-12-28, in [`services/devices`](../../services/devices/src/introduc
 1. A person selects **Use something of another device** on the page of the device that wants something. They choose the other device, one of its outputs, and a name for it here.
 2. One consent says what it means: the first device can then switch this output by itself, without asking anybody and also while EvolOS is off. A rule on the other device for this output then stops until that device starts again. It warns if the output can do harm, or if nobody has said yet whether it can.
 3. EvolOS looks at what the first device uses already. Then the other device gets the permit, and after that the first one gets the target. If the target fails, EvolOS takes the permit back.
+4. If the other device moves to a new address at home, EvolOS tells the first one. An address in the internet is never handed on. If a device says again and again that it has moved, the pause grows from a minute to an hour, because each new address wears out the memory of the first one.
 
 - **What it needs on both devices:** the right "develop", a connection, and firmware 0.6.4. A person must have accepted the functions of both. Only the active manager of a [unit](0051-units.md) does it, and one introduction after the other.
 - **An introduction alone switches nothing.** The first device needs a rule that uses the name. EvolOS cannot write rules yet, so the [tool on a PC](../../embedded/README.md#devices-that-use-each-other) does it. The page says so.
 - **The devices are the truth.** EvolOS compares each time it connects to a device, and after its functions changed. If one of the two does not have its part any more, the page says so and offers **Set up again**.
 - **At the end,** the first device forgets the target and its rule for it, and the other one forgets the permit. The output keeps its state: what is on stays on. The page says so before.
-- **An end needs no right in EvolOS and is never forgotten.** It is saved. If a device cannot be reached, it hears of it later, also after a restart of EvolOS or from the next active manager. Until the other device has heard it, the first one can still switch the output.
+- **An end needs no right in EvolOS and is never forgotten.** It is saved. A device hears of it also while it loads new firmware. If it cannot be reached, it hears of it later, also after a restart of EvolOS or from the next active manager. Until the other device has heard it, the first one can still switch the output.
 - **If a device is removed from EvolOS,** its introductions end too. EvolOS tells the device that is still in the list. The removed one hears nothing.
 - **If EvolOS restarts in the middle of an introduction,** it ends it on both devices, because nobody waits for it any more.
 

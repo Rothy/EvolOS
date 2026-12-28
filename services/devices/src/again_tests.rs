@@ -386,7 +386,7 @@ fn a_comparison_waits_for_an_update() {
     assert_eq!(state(&made), SavedState::Lost);
 }
 
-/// As often as without an update, so that it takes hardly longer.
+/// As often as without an update. On a slow line, the update takes longer.
 #[test]
 fn an_update_leaves_one_round_of_questions_each_ten_seconds() {
     let mut made = Made::new();

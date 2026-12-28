@@ -4,11 +4,11 @@
 
 use alloc::{rc::Rc, string::String, vec::Vec};
 use core::time::Duration;
-use evolos_device::{LastUpdate, PublicKey, Right, package};
+use evolos_device::{Firmware, LastUpdate, Offer, PublicKey, Right, package};
 use evolos_protocol::{
     DeviceListRequest, DeviceProblem, DevicesEvent, Update, UpdateWait, Updates,
 };
-use evolos_secure::is_signed;
+use evolos_secure::{Publisher, is_signed};
 use sha2::{Digest, Sha256};
 
 use crate::{
@@ -308,6 +308,7 @@ impl Devices {
     }
 
     fn look_at_turn(&mut self, now: Duration, outputs: &mut Vec<Output>) {
+        let publisher = self.publisher();
         if self.updating.turn.is_none()
             && let Some((device, version)) = self.updating.trying.clone()
         {
@@ -344,7 +345,8 @@ impl Devices {
                 if content.len() < length as usize {
                     return;
                 }
-                let Some(image) = image(core::mem::take(content)) else {
+                let content = core::mem::take(content);
+                let Some(image) = image(content, publisher.as_ref()) else {
                     return self.end_turn(Err(DeviceProblem::BadFile));
                 };
                 turn.stage = Stage::Sending;
@@ -471,7 +473,7 @@ impl Devices {
         if !device.is_connected() {
             return Some(Some(UpdateWait::Reached));
         }
-        Some((!device.is_all_off()).then_some(UpdateWait::SwitchedOff))
+        Some(device.waits_until_off())
     }
 
     fn look_for_proof(&mut self) {
@@ -581,7 +583,10 @@ impl Devices {
         let waits = self.waits(device).flatten();
         Update::Ready {
             version,
-            waits: waits.filter(|_| device.updates == Updates::Automatic),
+            // Before a person starts it, only this is good to know.
+            waits: waits.filter(|waits| {
+                device.updates == Updates::Automatic || *waits == UpdateWait::Person
+            }),
         }
     }
 }
@@ -602,15 +607,32 @@ fn version(chip: &str, length: u32, data: &[u8]) -> Option<String> {
     (is_real && offer.firmware.chip == chip).then(|| version.into())
 }
 
-/// `None` if the file is damaged. The device checks all of it again.
-fn image(mut file: Vec<u8>) -> Option<Image> {
+/// `None` if the file is damaged. The device checks all of it again. This
+/// EvolOS vouches for what is on its own stick, so it signs it too.
+fn image(mut file: Vec<u8>, publisher: Option<&Publisher>) -> Option<Image> {
     let package = package::read_head(&file, file.len() as u32)?;
     let content = file.split_off(package.start as usize);
     let hash: [u8; 32] = Sha256::digest(&content).into();
-    (hash == package.offer.firmware.hash).then_some(Image {
-        offer: package.offer,
+    if hash != package.offer.firmware.hash {
+        return None;
+    }
+    let own = publisher.map(|publisher| sign(&package.offer.firmware, publisher));
+    Some(Image {
+        offers: own.into_iter().chain([package.offer]).collect(),
         content,
     })
+}
+
+fn sign(firmware: &Firmware, publisher: &Publisher) -> Offer {
+    let mark = publisher.sign(&firmware.signed_bytes());
+    let mut signature = [[0; 32]; 2];
+    signature[0].copy_from_slice(&mark[..32]);
+    signature[1].copy_from_slice(&mark[32..]);
+    Offer {
+        firmware: firmware.clone(),
+        publisher: PublicKey(publisher.public()),
+        signature,
+    }
 }
 
 /// To compare versions such as "0.10.0". Others have no order.

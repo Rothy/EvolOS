@@ -116,6 +116,9 @@ pub enum UpdateWait {
     Proven,
     /// For a person, because this firmware did not work on another device.
     Person,
+    /// Until EvolOS may read what is switched on there, and a person has
+    /// accepted the functions.
+    Unseen,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

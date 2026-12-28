@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use evolos_device::{Refusal, Request, Rights};
+use evolos_device::{Function, Functions, Kind, PublicKey, Refusal, Request, Rights};
 use evolos_fake_device::{firmware_file as file, publisher, signed};
 use evolos_protocol::{
     DeviceInfo, DeviceProblem, DevicesEvent, DevicesRequest, Update, UpdateWait, Updates,
@@ -28,6 +28,27 @@ impl Home {
         home.connect_things(0);
         home.pass(20);
         home
+    }
+
+    /// Devices that EvolOS paired itself. They trust nobody else.
+    fn with_own_devices(count: usize, version: &str) -> Home {
+        let mut home = Home::with_things(count, true);
+        let publisher = home.publisher(0);
+        for (thing, _) in &mut home.things {
+            thing.over_cable(Request::Trust(evolos_device::Publisher {
+                key: publisher,
+                name: "EvolOS".try_into().unwrap(),
+            }));
+        }
+        home.files = BTreeMap::from([("Fake".into(), file(version, 1))]);
+        home.switch_on(0);
+        home.connect_things(0);
+        home.pass(20);
+        home
+    }
+
+    fn publisher(&self, at: usize) -> PublicKey {
+        PublicKey(self.pcs[at].center.devices.publisher().unwrap().public())
     }
 
     fn info(&mut self, at: usize, thing: usize) -> DeviceInfo {
@@ -123,6 +144,42 @@ fn a_person_installs_new_firmware() {
     // It works after that, and stays after the next start.
     home.things[0].0.start();
     assert_eq!(home.firmware(0), "0.8.0");
+}
+
+#[test]
+fn a_device_that_was_paired_here_needs_no_other_publisher() {
+    let mut home = Home::with_own_devices(1, "0.8.0");
+    assert_eq!(home.install(0), None);
+    home.pass(30);
+    assert_eq!(home.firmware(0), "0.8.0");
+    assert_eq!(home.update_of(0), Update::Nothing);
+}
+
+#[test]
+fn every_manager_of_a_unit_signs_with_the_same_key() {
+    let mut home = Home::with_own_devices(1, "0.8.0");
+    let publisher = home.publisher(0);
+    assert_ne!(home.publisher(1), publisher);
+    home.join(1, "Kitchen");
+    home.pass(30);
+    assert_eq!(home.publisher(1), publisher);
+    let kitchen = home.own_key(1);
+    home.ask(0, DevicesRequest::ChangeActive(kitchen));
+    home.pass(60);
+    // It is not forgotten when EvolOS starts again.
+    home.switch_on(1);
+    home.connect_things(1);
+    home.pass(60);
+    assert_eq!(home.publisher(1), publisher);
+    let device = home.things[0].0.key();
+    home.ask(1, DevicesRequest::Update { id: 8, device });
+    home.pass(30);
+    assert_eq!(home.firmware(0), "0.8.0");
+
+    // Whoever leaves goes on with a key of their own.
+    home.ask(0, DevicesRequest::LeaveUnit);
+    home.pass(5);
+    assert_eq!(home.publisher(0), publisher, "it was the first one");
 }
 
 #[test]
@@ -247,6 +304,60 @@ fn automatic_waits_while_something_is_on() {
     switch(&mut home, false);
     home.pass(30);
     assert_eq!(home.firmware(0), "0.8.0");
+}
+
+#[test]
+fn automatic_waits_until_somebody_can_see_what_is_on() {
+    let mut home = Home::with_firmware(1, "0.8.0");
+    // Nobody has accepted what this device can do now, and it is on.
+    let lamp = Function {
+        name: "lamp".try_into().unwrap(),
+        pin: 4,
+        kind: Kind::Output {
+            active_low: false,
+            safe: true,
+        },
+    };
+    let functions = Functions::from_slice(&[lamp]).unwrap();
+    home.things[0].0.over_cable(Request::Describe(functions));
+    home.pass(30);
+    home.choose(0, Updates::Automatic);
+    for _ in 0..3 {
+        home.pass(600);
+        assert_eq!(home.things[0].0.board.pin(4), Some(true));
+        assert_eq!(home.firmware(0), "0.7.0");
+        let unseen = ready("0.8.0", Some(UpdateWait::Unseen));
+        assert_eq!(home.update_of(0), unseen);
+        // Also in the moment after EvolOS or the device has started.
+        home.switch_on(0);
+        home.connect_things(0);
+    }
+}
+
+/// Between connecting and its first answer, a new device looks as if it had
+/// nothing that could be on. A real board got an update in this gap.
+#[test]
+fn automatic_waits_for_the_functions_of_a_new_device() {
+    let mut home = Home::with_firmware(1, "0.8.0");
+    let device = home.things[0].0.key();
+    let place = home.things[0].1;
+    home.ask(0, DevicesRequest::Remove { device });
+    home.things[0].0.is_silent = |request| matches!(request, Request::Functions);
+    let devices = &mut home.pcs[0].center.devices;
+    devices.add(device, "Lamp", &[place]).unwrap();
+    let rights = Rights::ALL;
+    home.ask(0, DevicesRequest::Allow { device, rights });
+    home.choose(0, Updates::Automatic);
+    home.connect_things(0);
+    home.pass(120);
+    assert_eq!(home.info(0, 0).chip, "Fake", "it was reached");
+    assert_eq!(home.firmware(0), "0.7.0");
+
+    home.things[0].0.is_silent = |_| false;
+    home.pass(120);
+    assert_eq!(home.firmware(0), "0.7.0");
+    let unseen = ready("0.8.0", Some(UpdateWait::Unseen));
+    assert_eq!(home.update_of(0), unseen);
 }
 
 #[test]

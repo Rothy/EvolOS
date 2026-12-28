@@ -48,6 +48,12 @@ impl ListFile {
         Some(PublicKey(*Identity::from_private(private).public()))
     }
 
+    /// The key with which this EvolOS signs firmware for its devices.
+    pub fn publisher(&self) -> Option<PublicKey> {
+        let publisher = self.devices.publisher()?;
+        Some(PublicKey(publisher.public()))
+    }
+
     /// Adds a device. The older half is written, so that a stick that is pulled
     /// out too early keeps the other one.
     pub fn add(

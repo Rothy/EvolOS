@@ -18,6 +18,7 @@ use evolos_protocol::{
 
 use crate::{
     Center, Effect,
+    saved::SavedList,
     talk::{PART, WINDOW},
     tests::{address, output},
 };
@@ -479,8 +480,11 @@ fn a_long_list_arrives_as_a_whole() {
     home.join(1, "Kitchen");
     home.assert_same(1);
     assert_eq!(home.names(1).len(), 500);
-    let saved = |at: usize| home.pcs[at].center.devices.save().len();
-    assert_eq!(saved(0), saved(1));
+    let devices = |at: usize| {
+        let (list, _) = SavedList::read(&home.pcs[at].center.devices.save()).unwrap();
+        postcard::to_allocvec(&list.devices).unwrap()
+    };
+    assert!(devices(0) == devices(1), "every device is the same");
 }
 
 #[test]

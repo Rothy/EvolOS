@@ -19,6 +19,8 @@ const WITH_FIRST_UNIT: u8 = 2;
 const WITH_UNIT: u8 = 3;
 /// Has a unit or none, and then what a person decided about updates.
 const WITH_UPDATES: u8 = 4;
+/// The same, and then the key that signs firmware for the devices of a unit.
+const WITH_PUBLISHER: u8 = 5;
 
 #[derive(Serialize, Deserialize)]
 pub struct SavedDevice {
@@ -40,6 +42,10 @@ pub struct SavedList {
     /// Behind the unit, and only if there is something in it.
     #[serde(skip)]
     pub updates: SavedUpdates,
+    /// Private, and only in a unit: all of its managers sign with this one,
+    /// because the devices learn a new one only over the cable.
+    #[serde(skip)]
+    pub publisher: Option<[u8; 32]>,
 }
 
 /// About new firmware for the devices.
@@ -63,13 +69,17 @@ impl SavedList {
         const FINE: &str = "a list can always be written";
         let has_updates = self.updates != SavedUpdates::default();
         let version = match unit {
+            _ if self.publisher.is_some() => WITH_PUBLISHER,
             _ if has_updates => WITH_UPDATES,
             Some(_) => WITH_UNIT,
             None => VERSION,
         };
         let mut data = Vec::from([version]);
         data.extend(postcard::to_allocvec(self).expect(FINE));
-        if has_updates {
+        if let Some(publisher) = &self.publisher {
+            let more = (unit, &self.updates, publisher);
+            data.extend(postcard::to_allocvec(&more).expect(FINE));
+        } else if has_updates {
             let more = (unit, &self.updates);
             data.extend(postcard::to_allocvec(&more).expect(FINE));
         } else if let Some(unit) = unit {
@@ -87,6 +97,7 @@ impl SavedList {
                     folders: Vec::new(),
                     devices: Vec::new(),
                     updates: SavedUpdates::default(),
+                    publisher: None,
                 };
                 Ok((list, None))
             }
@@ -108,10 +119,16 @@ impl SavedList {
                 }
                 Ok((list, Some(unit)))
             }
-            Some((&WITH_UPDATES, data)) => {
+            Some((version @ (&WITH_UPDATES | &WITH_PUBLISHER), data)) => {
                 let (list, more) = postcard::take_from_bytes(data).map_err(|_| Unreadable)?;
                 let mut list: SavedList = list;
-                let (unit, updates) = whole::<(Option<Unit>, SavedUpdates)>(more)?;
+                let (unit, updates) = if *version == WITH_UPDATES {
+                    whole::<(Option<Unit>, SavedUpdates)>(more)?
+                } else {
+                    let (unit, updates, publisher) = whole(more)?;
+                    list.publisher = Some(publisher);
+                    (unit, updates)
+                };
                 if unit.as_ref().is_some_and(|unit| !unit.is_valid()) {
                     return Err(Unreadable);
                 }

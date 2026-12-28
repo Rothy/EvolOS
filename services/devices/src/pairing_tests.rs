@@ -3,9 +3,9 @@
 use std::{net::IpAddr, time::Duration};
 
 use evolos_device::{
-    Access, Addresses, Name, NetworkProblem, Password, PublicKey, Reply, Request, Rights,
+    Access, Addresses, Name, NetworkProblem, Password, PublicKey, Publisher, Reply, Request, Rights,
 };
-use evolos_fake_device::{FakeDevice, random};
+use evolos_fake_device::{FakeDevice, publisher, random};
 use evolos_protocol::{MAX_SERIAL, PairingProblem, PairingStep, SerialEvent, SerialRequest};
 
 use crate::{
@@ -92,6 +92,7 @@ fn wanted(access: Option<Access>) -> Wanted {
 }
 
 const ME: PublicKey = PublicKey([9; 32]);
+const PUBLISHER: u8 = 3;
 
 fn pair(
     cable: &mut Cable,
@@ -99,7 +100,7 @@ fn pair(
     me: PublicKey,
 ) -> (Result<Paired, PairingProblem>, Vec<PairingStep>) {
     let mut now = Duration::from_secs(50);
-    let (mut pairing, open) = Pairing::new(wanted, Lead::alone(me), now);
+    let (mut pairing, open) = Pairing::new(wanted, Lead::alone(me), publisher(PUBLISHER), now);
     let mut requests = vec![open];
     let mut steps = Vec::new();
     let mut take = |progress: Progress, requests: &mut Vec<_>| {
@@ -161,6 +162,39 @@ fn a_device_gets_its_wifi_its_owner_and_its_name() {
     // Once more, and it keeps its Wi-Fi.
     let again = pair(&mut cable, wanted(None), ME).0;
     assert_eq!(again, Ok(paired));
+}
+
+fn publishers(cable: &mut Cable) -> Vec<PublicKey> {
+    match cable.device.over_cable(Request::Publishers) {
+        Reply::Publishers(all) => all.iter().map(|one| one.key).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn it_takes_the_firmware_of_this_evolos_and_forgets_nobody() {
+    let mut cable = Cable::new();
+    let trust = |cable: &mut Cable, number| {
+        cable.device.over_cable(Request::Trust(Publisher {
+            key: publisher(number),
+            name: "somebody".try_into().unwrap(),
+        }))
+    };
+    trust(&mut cable, 7);
+    for _ in 0..2 {
+        let (result, _) = pair(&mut cable, wanted(access("a long password")), ME);
+        assert!(result.is_ok());
+        assert_eq!(publishers(&mut cable), [7, PUBLISHER].map(publisher));
+    }
+
+    // Without room for another one, it can be used all the same.
+    let mut cable = Cable::new();
+    for number in 10..14 {
+        trust(&mut cable, number);
+    }
+    let (result, _) = pair(&mut cable, wanted(access("a long password")), ME);
+    assert!(result.is_ok());
+    assert_eq!(publishers(&mut cable), [10, 11, 12, 13].map(publisher));
 }
 
 #[test]

@@ -29,11 +29,16 @@ An update is the most dangerous thing that EvolOS does to a device. A person who
 
 **By itself means carefully:**
 
-1. It waits until the device is reached and all its outputs are off. An update restarts the device, and nobody wants a pump to stop because of it.
+1. It waits until the device is reached and all its outputs are off. An update restarts the device, and nobody wants a pump to stop because of it. A device whose functions nobody has accepted yet has to wait, because EvolOS cannot see what is on there. An output that a rule switches on and off counts as off in each pause, because otherwise it would never get an update. EvolOS looks before it begins to send, which takes up to two minutes, and not again before the restart.
 2. One device gets the new version first. The others of the same chip wait until it has run there for an hour.
 3. If a device goes back, EvolOS remembers the version, also after a restart, and does not install it by itself on any device with this chip. A person can try it again. If it works then, EvolOS forgets that it had failed.
 
-**The rights stay as they are.** EvolOS needs the right to develop, which a person turns on, and the device has to trust the publisher. Only the cable changes that.
+**Each EvolOS signs for its own devices.** The maintainer decided on 2026-12-28 that nobody should have to hold a key for this. So there is no key of the project. While EvolOS pairs a device over the cable, it adds itself to the publishers of the device, and the dialog says so. Before it sends a firmware, it checks the file and signs it. If the device refuses this signature, it gets the one from the file. So devices that trust only a development PC still work.
+
+- The key comes from the private key of this EvolOS, with SHA-256 and a text that is used for nothing else. There is nothing more to keep, and the list on the stick stays as it was.
+- In a unit, all managers sign with the key of the one that started it. The devices learn publishers only over the cable, so they would refuse a new one after a takeover. Whoever is removed from the unit still knows the key. That alone is worth nothing: a device takes firmware only from an owner.
+
+**The right to develop is still needed,** and a person turns it on.
 
 **Only the active manager sends firmware.** If another one takes over during an update, it knows from the shared list which device is trying what, and looks at how it ended.
 
@@ -45,19 +50,21 @@ An update is the most dangerous thing that EvolOS does to a device. A person who
 - **The device looks for updates itself.** It would need the internet and an address to ask. Then each device would talk to the outside, and it would not work where there is no internet.
 - **All devices at once.** It is faster, and one mistake breaks everything at once.
 - **Also installing older versions.** This brings back old mistakes. The tool for the cable can still do it on purpose.
-- **EvolOS makes a device trust a publisher while pairing.** This would make updates work at once for everybody. But it decides whose programs run in the house. It must not come from any file that lies on the stick, and the person has to be told while they agree. See below.
+- **One key of the project that every device trusts.** Somebody would have to hold it, and whoever steals it could change the firmware in every house.
+- **No signature, because only an owner with the right can send.** The firmware of the devices would have to change, and a PC with this right could be misled by a changed download again.
 
 ## Consequences
 
-- A device that was paired by EvolOS alone trusts no publisher yet. Its page then says that it does not trust whoever signed the firmware. For now, connect it to a PC over USB and add the key that `cable pack` shows, with `cable publishers add`.
+- **EvolOS vouches for the files on its stick.** Whoever can write to the stick can give the devices any firmware. They could also change EvolOS itself there, and read its keys.
+- A device that was paired before this has to be paired once more over USB. Its page says so.
+- A device has room for four publishers. If it is full, it can be paired and used, but it takes no firmware from this EvolOS.
 - EvolOS looks for the files once after it starts. A new file on the stick is noticed after a restart.
-- The file with the list of devices has a new form as soon as somebody makes a choice or an update fails. An older EvolOS cannot read it then. In a unit, all managers need this version first.
+- The file with the list of devices has a new form as soon as somebody makes a choice or an update fails. An older EvolOS cannot read it then. The copy in a unit always has a new form, because of the key. So all managers of a unit need this version.
 - An hour does not prove that a firmware is good. It finds what crashes soon or loses the network, and nothing that takes days.
 - With only one device of a kind, that device is the one that tries it.
 
 ## Open
 
-- **Whose firmware a device trusts after pairing.** This depends on who holds the key for the firmware that we publish, which is [open](0028-updates-for-devices.md#open) too.
-- Getting firmware from the internet.
+- Getting firmware from the internet, and how EvolOS checks then where it comes from. The idea for [versions of EvolOS](https://github.com/Rothy/EvolOS/issues/67) could work for it too.
 - Building firmware in EvolOS.
 - A time of day for updates.

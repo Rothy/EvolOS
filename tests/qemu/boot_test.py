@@ -1309,6 +1309,8 @@ def start_paired(guest: Guest, person: Person, network: FakeNetwork, then: Calla
     image, saved, device = folder / "stick.img", folder / "kept" / "SAVED", network.device
     assert read_saved(image, saved)
     own = pair(saved)
+    # As pairing over USB does it: the device takes what this EvolOS signs.
+    device.trust(pair(saved, "publisher"))
     assert "Added" in pair(saved, "Balcony", device.key, f"{DEVICE}:{DEVICE_PORT}")
     write_image(folder / "stick", image, saved)
     guest = Guest(image, folder, devices=network.devices(), keeps=True)

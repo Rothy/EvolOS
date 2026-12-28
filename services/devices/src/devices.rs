@@ -11,7 +11,8 @@ use evolos_protocol::{
 };
 #[cfg(test)]
 use evolos_protocol::{Harm, Said};
-use evolos_secure::Identity;
+use evolos_secure::{Identity, Publisher};
+use sha2::{Digest, Sha256};
 
 use crate::{
     device::{
@@ -107,6 +108,8 @@ pub struct Devices {
     /// A device obeys another manager.
     is_challenged: bool,
     pub(crate) updating: Updating,
+    /// Signs firmware, if it came from another manager of the unit.
+    publisher: Option<[u8; 32]>,
 }
 
 /// Another manager took over in the meantime. These devices are only here.
@@ -144,6 +147,7 @@ impl Devices {
         }
         new.sort_by(saved.folders);
         new.updating = Updating::from_saved(saved.updates);
+        new.publisher = saved.publisher;
         new
     }
 
@@ -341,6 +345,7 @@ impl Devices {
     fn to_share(&self) -> Option<Vec<u8>> {
         let mut list = self.to_saved();
         list.private_key = None;
+        list.publisher = self.publisher_key();
         self.unit.as_ref().map(|unit| list.write(Some(unit)))
     }
 
@@ -351,6 +356,23 @@ impl Devices {
     pub fn set_private_key(&mut self, key: [u8; 32]) {
         self.private_key = Some(key);
         self.me = Some(PublicKey(*Identity::from_private(key).public()));
+    }
+
+    /// The devices that this EvolOS paired take the firmware that it signs. The
+    /// key comes from its own one, so there is nothing more to keep.
+    fn publisher_key(&self) -> Option<[u8; 32]> {
+        let own = || {
+            let mut hash = Sha256::new();
+            hash.update(b"EvolOS signs firmware 1");
+            hash.update(self.private_key?);
+            Some(hash.finalize().into())
+        };
+        self.publisher.or_else(own)
+    }
+
+    /// `None` without a key for this EvolOS.
+    pub fn publisher(&self) -> Option<Publisher> {
+        self.publisher_key().map(Publisher::from_private)
     }
 
     pub fn keys(&self) -> impl Iterator<Item = PublicKey> {
@@ -384,6 +406,7 @@ impl Devices {
             folders: self.folders.clone(),
             devices: self.all.iter().map(Device::to_saved).collect(),
             updates: self.updating.to_saved(&self.all),
+            publisher: self.publisher,
         }
     }
 

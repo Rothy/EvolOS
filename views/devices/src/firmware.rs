@@ -75,6 +75,11 @@ fn text(update: &Update) -> (Tone, String) {
                 Some(UpdateWait::SwitchedOff) => format!(
                     "Firmware {version} is ready and waits until everything on the device is off."
                 ),
+                Some(UpdateWait::Unseen) => format!(
+                    "Firmware {version} is ready, but EvolOS cannot see whether something is \
+                     switched on there. Accept the functions of the device and turn on \
+                     \"Observe\"."
+                ),
                 Some(UpdateWait::Proven) => {
                     format!("Firmware {version} is ready. Another device tries it first.")
                 }
@@ -152,11 +157,17 @@ pub(crate) fn draw(scene: &mut AnyScene<'_, Action>, at: At, device: &Device) ->
             (_, text) => flow.add(|at| scene.body(at, &text)),
         }
     }
-    let is_ready = matches!(info.update, Update::Ready { waits: None, .. });
-    if is_ready && !info.rights.develop {
+    let waits_for_nobody = matches!(
+        info.update,
+        Update::Ready {
+            waits: None | Some(UpdateWait::Person),
+            ..
+        }
+    );
+    if waits_for_nobody && !info.rights.develop {
         let text = "Turn on \"Change the setup\" for this device to install it.";
         flow.near(|at| scene.note(at, text));
-    } else if is_ready && !info.is_connected {
+    } else if waits_for_nobody && !info.is_connected {
         let text = "You can install it while the device is connected.";
         flow.near(|at| scene.note(at, text));
     }

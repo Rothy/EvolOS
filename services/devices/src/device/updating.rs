@@ -2,6 +2,7 @@
 //! takes it: docs/adr/0028-updates-for-devices.md
 
 use evolos_device::{LastUpdate, Offer, PART};
+use evolos_protocol::UpdateWait;
 
 use super::*;
 
@@ -13,12 +14,16 @@ const TRIES: u32 = 8;
 /// A signed firmware, complete.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Image {
-    pub offer: Offer,
+    /// The same firmware with the signatures of different publishers. The first
+    /// one that the device trusts counts.
+    pub offers: Vec<Offer>,
     pub content: Vec<u8>,
 }
 
 pub(super) struct Sending {
     image: Rc<Image>,
+    /// Which of its offers the device gets.
+    offer: usize,
     /// How much of it the device has.
     next: u32,
     tries: u32,
@@ -41,7 +46,7 @@ pub(super) fn patience(wish: &Wish) -> Duration {
 
 impl Wish {
     pub(super) fn is_update(&self) -> bool {
-        matches!(self, Wish::Offer(_) | Wish::Part(..) | Wish::Install)
+        matches!(self, Wish::Offer(..) | Wish::Part(..) | Wish::Install)
     }
 }
 
@@ -64,16 +69,24 @@ impl Device {
         self.is_connected
     }
 
-    /// Whether nothing would go out because of a restart.
-    pub fn is_all_off(&self) -> bool {
+    /// What has to happen before nothing would go out because of a restart.
+    pub fn waits_until_off(&self) -> Option<UpdateWait> {
         let is_output = |known: &&Known| matches!(known.function.kind, Kind::Output { .. });
         let mut outputs = self.known.iter().filter(is_output);
-        self.changed.is_none() && outputs.all(|output| output.on == Some(false))
+        if !self.has_looked {
+            Some(UpdateWait::Reached)
+        } else if self.changed.is_some() || !self.rights.observe && !self.known.is_empty() {
+            Some(UpdateWait::Unseen)
+        } else {
+            let is_off = outputs.all(|output| output.on == Some(false));
+            (!is_off).then_some(UpdateWait::SwitchedOff)
+        }
     }
 
     pub fn send_firmware(&mut self, image: Rc<Image>, now: Duration) -> Outcome {
         self.sending = Some(Sending {
             image,
+            offer: 0,
             next: 0,
             tries: 0,
         });
@@ -103,7 +116,7 @@ impl Device {
     /// How much of the firmware the device has, in percent.
     pub fn sent_percent(&self) -> Option<u8> {
         let sending = self.sending.as_ref()?;
-        let whole = u64::from(sending.image.offer.firmware.length).max(1);
+        let whole = u64::from(sending.image.content.len() as u32).max(1);
         Some((u64::from(sending.next) * 100 / whole) as u8)
     }
 
@@ -145,8 +158,8 @@ impl Device {
         if sending.tries > TRIES {
             return self.end_sending(Err(DeviceProblem::Unreachable));
         }
-        let image = sending.image.clone();
-        self.add(None, Wish::Offer(image), now);
+        let offer = Wish::Offer(sending.image.clone(), sending.offer);
+        self.add(None, offer, now);
     }
 
     /// The device answered to a part of the update.
@@ -155,8 +168,8 @@ impl Device {
             return;
         };
         match (asked, reply) {
-            (Wish::Offer(_) | Wish::Part(..), Reply::Next(next)) => {
-                let length = sending.image.offer.firmware.length;
+            (Wish::Offer(..) | Wish::Part(..), Reply::Next(next)) => {
+                let length = sending.image.content.len() as u32;
                 if next > sending.next && next <= length {
                     sending.tries = 0;
                 } else if matches!(asked, Wish::Part(..)) {
@@ -173,6 +186,13 @@ impl Device {
                 self.add(None, wish, now);
             }
             (Wish::Install, Reply::Installing) => self.end_sending(Ok(())),
+            (Wish::Offer(..), Reply::Refused(Refusal::Signature))
+                if sending.offer + 1 < sending.image.offers.len() =>
+            {
+                // The next offer follows.
+                sending.offer += 1;
+                sending.tries = 0;
+            }
             // It started again and forgot the beginning, or somebody else took
             // over. Both are asked again with the next offer.
             (_, Reply::Refused(Refusal::NoUpdate)) => {}

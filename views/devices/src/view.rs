@@ -678,14 +678,15 @@ fn columns(at: At, is_wide: bool) -> Vec<(i32, i32)> {
 }
 
 fn state(device: &Device) -> (&'static str, u32) {
-    if device.changed.is_some() {
+    if let Some(state) = firmware::state(&device.info.update) {
+        // Other functions are on the page too, and they can wait.
+        state
+    } else if device.changed.is_some() {
         let is_new = device.functions.is_empty();
         let text = ["Has other functions now", "Has new functions"][usize::from(is_new)];
         (text, AMBER)
     } else if device.info.is_connected && device.info.standing == Standing::Other {
         ("Obeys another EvolOS", AMBER)
-    } else if let Some(state) = firmware::state(&device.info.update) {
-        state
     } else if device.info.is_connected {
         ("Connected", LIVING)
     } else if device.info.is_refused {

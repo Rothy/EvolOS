@@ -10,8 +10,8 @@ use core::{
 
 use crate::device::leading::{Lead, knows_managers};
 use evolos_device::{
-    Access, Addresses, Change, Link, Managers, NetworkStatus, Owner, PORT, PublicKey, Refusal,
-    Reply, Request, Rights,
+    Access, Addresses, Change, Link, Managers, NetworkStatus, Owner, PORT, PublicKey, Publisher,
+    Refusal, Reply, Request, Rights,
     frame::{self, MAX_FRAME, Receiver},
 };
 use evolos_protocol::{MAX_SERIAL, PairingProblem, PairingStep, SerialEvent, SerialRequest};
@@ -56,6 +56,8 @@ enum Stage {
     /// Until it has a key.
     Key,
     Own,
+    /// Whose firmware it takes.
+    Trust,
     /// Whom it obeys.
     Managers,
     Lead,
@@ -66,6 +68,8 @@ enum Stage {
 pub struct Pairing {
     pub wanted: Wanted,
     lead: Lead,
+    /// With this key, EvolOS signs firmware.
+    publisher: PublicKey,
     /// The device knows managers.
     knows_managers: bool,
     /// Those that it has.
@@ -91,7 +95,12 @@ pub struct Progress {
 
 impl Pairing {
     /// Send what comes back to the driver.
-    pub fn new(wanted: Wanted, lead: Lead, now: Duration) -> (Self, SerialRequest) {
+    pub fn new(
+        wanted: Wanted,
+        lead: Lead,
+        publisher: PublicKey,
+        now: Duration,
+    ) -> (Self, SerialRequest) {
         let open = SerialRequest::Open {
             port: wanted.port,
             speed: SPEED,
@@ -99,6 +108,7 @@ impl Pairing {
         let pairing = Pairing {
             wanted,
             lead,
+            publisher,
             knows_managers: false,
             managers: Managers::default(),
             stage: Stage::Opening,
@@ -226,6 +236,10 @@ impl Pairing {
                 name: OWNER.try_into().ok()?,
                 rights: Rights::ALL,
             }),
+            Stage::Trust => Request::Trust(Publisher {
+                key: self.publisher,
+                name: OWNER.try_into().ok()?,
+            }),
             Stage::Managers => Request::Managers,
             Stage::Lead => Request::SetManagers(self.lead.first_list(&self.managers)?),
             Stage::Name => Request::Rename(self.wanted.name.as_str().try_into().ok()?),
@@ -234,6 +248,15 @@ impl Pairing {
 
     fn answered(&mut self, reply: Reply, now: Duration, progress: &mut Progress) {
         match (self.stage, reply) {
+            // It has no room for another one. Then it takes no firmware from here.
+            (Stage::Trust, Reply::Refused(_) | Reply::Publishers(_)) => {
+                let next = if self.knows_managers {
+                    Stage::Managers
+                } else {
+                    Stage::Name
+                };
+                self.begin(next, now);
+            }
             // It can be used without this, and its page says what is missing.
             (Stage::Managers | Stage::Lead, Reply::Refused(_)) => self.begin(Stage::Name, now),
             (_, Reply::Refused(Refusal::OtherVersion | Refusal::NotUnderstood)) => {
@@ -257,12 +280,7 @@ impl Pairing {
             (Stage::Key, Reply::Owners { key: None, .. }) => self.wait(now),
             (Stage::Own, Reply::Owners { owners, .. }) => {
                 if owners.iter().any(|owner| owner.key == self.lead.me) {
-                    let next = if self.knows_managers {
-                        Stage::Managers
-                    } else {
-                        Stage::Name
-                    };
-                    self.begin(next, now);
+                    self.begin(Stage::Trust, now);
                 } else {
                     self.fail(PairingProblem::Nonsense, progress);
                 }

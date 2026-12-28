@@ -9,6 +9,7 @@ extern crate alloc;
 use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
+use evolos_device::PublicKey;
 use evolos_devices::{Center, Effect, Pairing, Ports, Progress, Told, Wanted};
 use evolos_protocol::{
     ConnectionEvent, Contact, DeviceConnectionRequest, DeviceListEvent, DeviceListRequest,
@@ -178,10 +179,13 @@ impl Cell {
     fn pair(&mut self, wanted: Wanted) {
         let id = wanted.id;
         let is_free = self.pairing.is_none() && self.ports.can_pair(wanted.port);
-        let problem = match self.center.devices.lead_for_new() {
+        let devices = &self.center.devices;
+        let publisher = devices.publisher();
+        let publisher = publisher.map(|publisher| PublicKey(publisher.public()));
+        let problem = match devices.lead_for_new().zip(publisher) {
             _ if self.center.devices.is_fixed() => PairingProblem::Passive,
-            Some(lead) if is_free => {
-                let (pairing, open) = Pairing::new(wanted, lead, now());
+            Some((lead, publisher)) if is_free => {
+                let (pairing, open) = Pairing::new(wanted, lead, publisher, now());
                 self.pairing = Some(pairing);
                 self.tell(Told {
                     driver: Vec::from([open]),

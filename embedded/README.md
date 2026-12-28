@@ -201,7 +201,7 @@ EvolOS can install it too, on request or by itself. Sign the firmware for it, st
 cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- pack firmware.bin F:\EVOLOS
 ```
 
-The device has to trust this PC. One that you paired with this tool does. One that EvolOS paired needs `publishers add` over the cable, with the key that `pack` shows.
+EvolOS signs it once more for the devices that it paired itself. Others have to trust this PC.
 
 How it works: [ADR 0028](../docs/adr/0028-updates-for-devices.md) and [ADR 0055](../docs/adr/0055-firmware-from-evolos.md).
 

@@ -8,7 +8,8 @@
 //! cable BYTES              bytes from USB
 //! wifi ADDRESS...          gives the device these in any Wi-Fi it joins
 //! pin NUMBER               what the board does with a pin
-//! pack VERSION             a new firmware, whose publisher it trusts from now on
+//! trust KEY                what `cable publishers add` does
+//! pack VERSION             a new firmware, signed by somebody it does not know
 //! firmware                 the version that runs
 //! ```
 
@@ -20,7 +21,7 @@ use std::{
 
 use evolos_cable::{key, rights};
 use evolos_device::{Function, Kind, Owner, Publisher, Request};
-use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, Place, SCREEN, firmware_file, publisher};
+use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, Place, SCREEN, firmware_file};
 
 const LIGHT: u8 = 8;
 
@@ -88,13 +89,14 @@ fn main() {
                 Some(false) => "low".into(),
                 None => "free".into(),
             },
-            ["pack", version] => {
+            ["trust", publisher] => {
                 device.over_cable(Request::Trust(Publisher {
-                    key: publisher(1),
-                    name: "somebody".try_into().expect("a short name"),
+                    key: key(publisher).expect("a key"),
+                    name: "EvolOS".try_into().expect("a short name"),
                 }));
-                write_hex(&firmware_file(version, 1))
+                "done".into()
             }
+            ["pack", version] => write_hex(&firmware_file(version, 1)),
             ["firmware"] => device.board.firmware().into(),
             _ => panic!("unknown line: {line}"),
         };

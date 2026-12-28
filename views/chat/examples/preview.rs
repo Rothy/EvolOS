@@ -300,7 +300,7 @@ fn cloud(cloud: Cloud, name: &str) -> RemoteModel {
 }
 
 fn start(app: &mut App) {
-    let device = "PCI devices, device memory (can reach all memory, no IOMMU yet)";
+    let device = "PCI devices, device memory (its devices can reach all memory)";
     let ask = "see the list of cells, ask to end cells and to switch off";
     let screen = "draw on the screen";
     let cards = "see which network cards exist";

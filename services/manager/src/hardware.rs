@@ -211,6 +211,8 @@ pub struct About<'a> {
     /// The names the maker gave them. Empty if unknown.
     pub model: &'a str,
     pub board: &'a str,
+    /// Which memory they reach.
+    pub devices: &'a str,
 }
 
 impl About<'_> {
@@ -226,6 +228,7 @@ impl About<'_> {
             ("Screen", &computer.screen),
             ("Firmware", &computer.firmware),
             ("Secure Boot", &computer.secure_boot),
+            ("Devices", self.devices),
         ];
         let known = facts.iter().filter(|(_, value)| !value.is_empty());
         known
@@ -381,6 +384,7 @@ mod tests {
             computer: &computer,
             model: "Maker Book 5",
             board: "",
+            devices: "can reach all memory",
         };
         let is_new = hardware.update(&about, now);
         is_new.then(|| hardware.text().unwrap().to_string())
@@ -407,7 +411,7 @@ mod tests {
             report(&mut hardware, LATER).unwrap(),
             "EvolOS hardware report 1\n\
              \nThis PC\nEvolOS: 0.2.0\nModel: Maker Book 5\nProcessor: Some CPU, 4 cores\n\
-             Memory: 8192 MB\n\
+             Memory: 8192 MB\nDevices: can reach all memory\n\
              \nNo driver yet\n\
              Sound: Intel, 8086:a348, class 040300, revision 10, subsystem 1462:7b98, PCI 00:1f.3\n\
              Webcam: HD Cam, 046d:082d, class 0e0100, USB 1-3.2\n\

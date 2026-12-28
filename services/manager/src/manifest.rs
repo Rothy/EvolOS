@@ -10,7 +10,7 @@ pub enum Grant {
     Screen,
     /// The devices that match and that no other driver matches better.
     Device(&'static [Match]),
-    /// Memory for devices. Without an IOMMU, such a device can reach all memory.
+    /// Memory for devices. If the PC cannot limit them, they reach all memory.
     Dma,
     ModelFile,
     /// The list of network cards.
@@ -34,11 +34,12 @@ pub enum Grant {
 
 impl Grant {
     /// Shown to the user, so it names the risk.
-    pub const fn description(self) -> &'static str {
+    pub const fn description(self, limits_devices: bool) -> &'static str {
         match self {
             Grant::Screen => "draw on the screen",
             Grant::Device(matches) => matches[0].description(),
-            Grant::Dma => "device memory (can reach all memory, no IOMMU yet)",
+            Grant::Dma if limits_devices => "device memory (its devices reach nothing else)",
+            Grant::Dma => "device memory (its devices can reach all memory)",
             Grant::ModelFile => "read the model file",
             Grant::NetworkCards => "see the list of network cards",
             Grant::SavedFiles => "save where EvolOS runs from (can write to USB disks)",
@@ -680,6 +681,12 @@ mod tests {
             objects + for_devices_and_changes <= MAX_OBJECTS,
             "{objects}"
         );
+    }
+
+    #[test]
+    fn the_right_to_device_memory_names_the_risk() {
+        assert!(Grant::Dma.description(false).contains("all memory"));
+        assert!(Grant::Dma.description(true).contains("nothing else"));
     }
 
     #[test]

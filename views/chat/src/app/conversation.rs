@@ -6,6 +6,7 @@ mod tests;
 use super::{Action, App, Author, Effect, Message, Model, View};
 use crate::{
     devices::Ordered,
+    line::without_frame,
     made::Built,
     wish::{self, sentence},
 };
@@ -360,7 +361,8 @@ impl App {
                 before += &wish::about_views(&names);
             }
         }
-        before += &self.look_at_view(in_words);
+        // It has names from devices and answers from views.
+        before = without_frame(&before) + &self.look_at_view(in_words);
         if let Some(context) = wish::context(&text, &self.setup, Some(&before), in_words) {
             self.tell_facts(&context);
         }

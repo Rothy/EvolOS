@@ -1,0 +1,245 @@
+//! Writes pictures of the view, to check its look without starting EvolOS:
+//! `cargo run -p evolos-automation-view --example preview --target <your PC> -- <folder>`
+
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use evolos_automation_view::{Action, Automation, Paired};
+use evolos_elements::{
+    font::Fonts,
+    paint::{Picture, Rect},
+};
+use evolos_protocol::{
+    AutomationEvent, AutomationRequest, ControlProblem, DevicesState, Harm, Thing, ThingId,
+    ThingKind,
+};
+
+const NOW: Duration = Duration::from_secs(4000);
+const USUAL: (i32, i32) = (1366, 768);
+/// Shows all of it at once.
+const TALL: (i32, i32) = (1366, 1400);
+const SMALL: (i32, i32) = (640, 480);
+
+fn thing(name: &str, from: &str, room: &str, reported: Option<bool>) -> Thing {
+    let mut owner = [0; 16];
+    for (at, byte) in from.bytes().enumerate() {
+        owner[at % 16] ^= byte;
+    }
+    Thing {
+        id: ThingId {
+            owner,
+            name: name.into(),
+        },
+        kind: ThingKind::Output,
+        about: String::new(),
+        harm: Harm::Harmless,
+        from: from.into(),
+        room: (!room.is_empty()).then(|| room.into()),
+        desired: None,
+        reported,
+        changed_elsewhere: None,
+        is_reached: true,
+        may_switch: true,
+    }
+}
+
+fn contact(thing: Thing) -> Thing {
+    Thing {
+        kind: ThingKind::Contact,
+        may_switch: false,
+        ..thing
+    }
+}
+
+fn about(about: &str, thing: Thing) -> Thing {
+    Thing {
+        about: about.into(),
+        ..thing
+    }
+}
+
+/// Each state that a thing can have.
+fn home() -> Automation {
+    let mut view = Automation::default();
+    view.tick(NOW);
+    view.connected();
+    view.set_paired(Paired::Accepted);
+    view.event(AutomationEvent::Devices(DevicesState::Active));
+    let (on, off) = (Some(true), Some(false));
+    let window = contact(thing("window", "Kitchen board", "Kitchen", off));
+    let all = [
+        about(
+            "above the sink",
+            thing("lamp", "Kitchen board", "Kitchen", on),
+        ),
+        about(
+            "extractor hood",
+            thing("fan", "Kitchen board", "Kitchen", off),
+        ),
+        about("left of the door", window),
+        Thing {
+            changed_elsewhere: Some(NOW - Duration::from_secs(300)),
+            ..thing("garden light", "Shed", "Garden", on)
+        },
+        Thing {
+            desired: on,
+            ..about("for the pond", thing("pump", "Shed", "Garden", off))
+        },
+        thing("valve", "Greenhouse", "Garden", None),
+        contact(thing("gate", "Shed", "Garden", on)),
+        about(
+            "under the bench",
+            thing("heater", "Workshop", "Workshop", off),
+        ),
+        Thing {
+            is_reached: false,
+            ..contact(thing("water level", "Cellar", "Cellar", None))
+        },
+        Thing {
+            is_reached: false,
+            ..about(
+                "beside the boiler",
+                thing("drain", "Cellar", "Cellar", None),
+            )
+        },
+        Thing {
+            may_switch: false,
+            ..thing("bell", "Hall", "", on)
+        },
+    ];
+    for one in all {
+        view.event(AutomationEvent::Thing(one));
+    }
+    view
+}
+
+/// Many things in many rooms.
+fn fill(view: &mut Automation, count: usize) {
+    const ROOMS: [&str; 6] = ["Office", "Hall", "Lab", "Roof", "Storage", "Meeting room"];
+    const WHAT: [&str; 4] = ["ceiling light", "window", "blind", "socket"];
+    for at in 0..count {
+        let what = WHAT[at % WHAT.len()];
+        let room = format!("{} {}", ROOMS[at / 8 % ROOMS.len()], at / 48 + 1);
+        let from = format!("Board {}", at / 8 + 1);
+        let reported = (at % 5 != 3).then_some(at % 3 == 0);
+        let one = thing(
+            &format!("{what} {}", at % 8 / 4 + 1),
+            &from,
+            &room,
+            reported,
+        );
+        let one = if what == "window" { contact(one) } else { one };
+        view.event(AutomationEvent::Thing(one));
+    }
+}
+
+fn save(view: &mut Automation, folder: &Path, name: &str, (width, height): (i32, i32)) {
+    let mut fonts = Fonts::new();
+    view.view(&mut fonts, (width, height));
+    let items = view.view(&mut fonts, (width, height));
+    let mut picture = Picture::new(width, height);
+    picture.paint(&items, Rect::new(0, 0, width, height), &mut fonts);
+    let mut data = format!("P6 {width} {height} 255\n").into_bytes();
+    for pixel in picture.pixels {
+        data.extend_from_slice(&pixel.to_be_bytes()[1..]);
+    }
+    std::fs::write(folder.join(format!("{name}.ppm")), data).expect("the picture");
+}
+
+/// Presses the switch of the thing that the search finds.
+fn switch(view: &mut Automation, on: bool) -> u32 {
+    // The numbers count from one.
+    for number in 1..12 {
+        view.act(Action::Switch(number, on));
+        if let [AutomationRequest::Switch { id, .. }] = view.take_effects()[..] {
+            return id;
+        }
+    }
+    panic!("nothing can be switched");
+}
+
+fn save_empty(folder: &Path) {
+    let mut view = Automation::default();
+    save(&mut view, folder, "10-starting", USUAL);
+    view.connected();
+    save(&mut view, folder, "11-waiting", USUAL);
+    view.event(AutomationEvent::Devices(DevicesState::Active));
+    for (name, paired) in [
+        ("12-no-devices", Paired::Nothing),
+        ("13-nothing-accepted", Paired::NothingAccepted),
+        ("14-nothing-to-switch", Paired::Accepted),
+    ] {
+        view.set_paired(paired);
+        save(&mut view, folder, name, USUAL);
+        save(&mut view, folder, &format!("{name}-tiny"), (320, 200));
+    }
+    view.event(AutomationEvent::Devices(DevicesState::Passive));
+    save(&mut view, folder, "15-passive-empty", USUAL);
+}
+
+fn main() {
+    let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
+    std::fs::create_dir_all(&folder).expect("the folder");
+    save_empty(&folder);
+    let mut view = home();
+    save(&mut view, &folder, "1-home", TALL);
+    save(&mut view, &folder, "1-home-usual", USUAL);
+    save(&mut view, &folder, "1-home-wide", (1920, 1080));
+    save(&mut view, &folder, "1-home-800", (800, 1300));
+    save(&mut view, &folder, "1-home-small", SMALL);
+    save(&mut view, &folder, "1-home-narrow", (400, 1400));
+
+    let id = switch(&mut view, false);
+    save(&mut view, &folder, "2-switching", TALL);
+    view.event(AutomationEvent::Waiting { id });
+    save(&mut view, &folder, "3-waits", TALL);
+    let problem = ControlProblem::Unreachable;
+    view.event(AutomationEvent::Failed { id, problem });
+    save(&mut view, &folder, "4-problem", TALL);
+    save(&mut view, &folder, "4-problem-narrow", (400, 1400));
+
+    let mut view = home();
+    switch(&mut view, false);
+    view.connected();
+    save(&mut view, &folder, "5-lost", USUAL);
+    let mut view = home();
+    view.event(AutomationEvent::Devices(DevicesState::Missing));
+    save(&mut view, &folder, "6-missing", USUAL);
+    let mut view = Automation::default();
+    view.connected();
+    view.event(AutomationEvent::Devices(DevicesState::Passive));
+    for (name, room) in [("lamp", "Kitchen"), ("fan", "Kitchen"), ("pump", "Garden")] {
+        view.event(AutomationEvent::Thing(Thing {
+            is_reached: false,
+            may_switch: false,
+            ..thing(name, "Board", room, None)
+        }));
+    }
+    save(&mut view, &folder, "7-passive", USUAL);
+
+    let mut view = home();
+    fill(&mut view, 400);
+    save(&mut view, &folder, "8-many", USUAL);
+    let mut fonts = Fonts::new();
+    for letter in "office light".chars() {
+        view.write(&mut fonts, letter);
+    }
+    save(&mut view, &folder, "8-search", USUAL);
+    for letter in "xyz".chars() {
+        view.write(&mut fonts, letter);
+    }
+    save(&mut view, &folder, "8-nothing-fits", USUAL);
+
+    let mut view = home();
+    fill(&mut view, 8000);
+    let start = Instant::now();
+    view.view(&mut fonts, USUAL);
+    println!("8000 things: {:?} to sort them", start.elapsed());
+    let start = Instant::now();
+    for _ in 0..20 {
+        view.view(&mut fonts, USUAL);
+    }
+    println!("8000 things: {:?} for each picture", start.elapsed() / 20);
+}

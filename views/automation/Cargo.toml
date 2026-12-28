@@ -7,6 +7,7 @@ publish = false
 description = "Shows the things that automations use"
 
 [dependencies]
+evolos-actions = { path = "../../sdk/actions" }
 evolos-elements = { path = "../../elements" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-setup = { path = "../setup" }

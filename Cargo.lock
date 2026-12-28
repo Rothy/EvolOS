@@ -1520,6 +1520,7 @@ dependencies = [
 name = "evolos-automation-view"
 version = "0.1.0"
 dependencies = [
+ "evolos-actions",
  "evolos-elements",
  "evolos-protocol",
  "evolos-setup",

@@ -1,0 +1,501 @@
+use std::{collections::BTreeSet, time::Duration};
+
+use evolos_actions::Layout;
+use evolos_elements::{
+    font::Fonts,
+    paint::{Rect, Shape},
+};
+use evolos_protocol::{
+    AutomationEvent, AutomationRequest, ControlProblem, DevicesState, Harm, Key, MAX_THINGS, Thing,
+    ThingId, ThingKind, keys,
+};
+
+use crate::{Action, Automation, Paired, words::in_order};
+
+const SIZE: (i32, i32) = (1366, 768);
+const NARROW: (i32, i32) = (480, 640);
+
+fn id(name: &str) -> ThingId {
+    ThingId {
+        owner: [1; 16],
+        name: name.into(),
+    }
+}
+
+fn thing(name: &str, room: Option<&str>, reported: Option<bool>) -> Thing {
+    Thing {
+        id: id(name),
+        kind: ThingKind::Output,
+        about: String::new(),
+        harm: Harm::Harmless,
+        from: "Workshop".into(),
+        room: room.map(String::from),
+        desired: None,
+        reported,
+        changed_elsewhere: None,
+        is_reached: true,
+        may_switch: true,
+    }
+}
+
+fn with(things: impl IntoIterator<Item = Thing>) -> Automation {
+    let mut view = Automation::default();
+    view.tick(Duration::from_secs(1000));
+    view.connected();
+    view.event(AutomationEvent::Devices(DevicesState::Active));
+    for one in things {
+        view.event(AutomationEvent::Thing(one));
+    }
+    view
+}
+
+/// Everything that is written on the screen.
+fn texts(view: &mut Automation, size: (i32, i32)) -> Vec<String> {
+    let items = view.view(&mut Fonts::new(), size).into_iter();
+    let texts = items.filter_map(|item| match item.shape {
+        Shape::Text { text, .. } => Some(text),
+        _ => None,
+    });
+    texts.collect()
+}
+
+fn says(view: &mut Automation, text: &str) -> bool {
+    // A paragraph has many pieces.
+    let all: String = texts(view, (1366, 3000)).join(" ");
+    let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+    words(&all).contains(text)
+}
+
+fn switches(view: &mut Automation) -> Vec<Action> {
+    view.view(&mut Fonts::new(), SIZE);
+    let actions = view.stops.iter().map(|stop| stop.action);
+    actions
+        .filter(|one| matches!(one, Action::Switch(..)))
+        .collect()
+}
+
+fn press(view: &mut Automation, usage: u8) -> Option<Action> {
+    let key = Key {
+        usage,
+        ..Key::default()
+    };
+    let action = view.key(&mut Fonts::new(), key, Layout::Us);
+    if let Some(action) = action {
+        view.act(action);
+    }
+    view.view(&mut Fonts::new(), SIZE);
+    action
+}
+
+fn write(view: &mut Automation, text: &str) {
+    for letter in text.chars() {
+        view.write(&mut Fonts::new(), letter);
+    }
+}
+
+/// What the list shows, from the top.
+fn names(view: &Automation) -> Vec<String> {
+    let rooms = view.sorted().into_iter();
+    let numbers = rooms.flat_map(|room| room.things);
+    numbers.map(|one| view.things[&one].name.clone()).collect()
+}
+
+/// Presses the first switch and returns the number of the wish.
+fn wish(view: &mut Automation) -> u32 {
+    let action = switches(view)[0];
+    view.act(action);
+    match view.take_effects()[..] {
+        [AutomationRequest::Switch { id, .. }] => id,
+        ref other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn things_are_sorted_by_room_and_then_by_name() {
+    let mut view = with([
+        thing("lamp 10", Some("Kitchen"), Some(true)),
+        thing("spare", None, Some(true)),
+        thing("lamp 2", Some("kitchen"), Some(true)),
+        thing("pump", Some("Cellar"), Some(true)),
+    ]);
+    let names = ["Cellar", "pump", "Kitchen", "lamp 2", "lamp 10"];
+    let names = names.iter().chain(&["Without a room", "spare"]);
+    let shown = texts(&mut view, SIZE);
+    let places: Vec<_> = names
+        .map(|name| shown.iter().position(|text| text == name).expect(name))
+        .collect();
+    assert!(places.is_sorted(), "{shown:?}");
+    assert!(in_order("Lamp 2") < in_order("lamp 010"));
+    // A room can change.
+    view.event(AutomationEvent::Thing(thing("pump", None, Some(true))));
+    assert!(!says(&mut view, "Cellar"));
+}
+
+#[test]
+fn a_switch_asks_for_what_is_not_measured() {
+    let mut view = with([thing("lamp", None, Some(false))]);
+    let [action @ Action::Switch(number, true)] = switches(&mut view)[..] else {
+        panic!("one switch");
+    };
+    view.act(action);
+    let asked = view.take_effects();
+    let [AutomationRequest::Switch { id, thing: of, on }] = &asked[..] else {
+        panic!("{asked:?}");
+    };
+    assert_eq!((of, *on), (&self::id("lamp"), true));
+    assert!(says(&mut view, "Switching on"));
+    assert_eq!(
+        switches(&mut view),
+        [Action::Switch(number, true)],
+        "a wish is no state"
+    );
+    view.act(action);
+    assert_eq!(view.take_effects(), [], "one wish after the other");
+
+    view.event(AutomationEvent::Thing(thing("lamp", None, Some(true))));
+    view.event(AutomationEvent::Switched { id: *id, on: true });
+    assert!(!view.is_waiting() && !says(&mut view, "Switching on"));
+    assert_eq!(switches(&mut view), [Action::Switch(number, false)]);
+}
+
+#[test]
+fn what_is_not_known_is_never_shown_as_off() {
+    let mut view = with([thing("lamp", None, None)]);
+    let both = switches(&mut view);
+    assert!(matches!(
+        both[..],
+        [Action::Switch(_, false), Action::Switch(_, true)]
+    ));
+    assert!(says(&mut view, "There is no measurement now"));
+    let away = Thing {
+        is_reached: false,
+        ..thing("lamp", None, None)
+    };
+    view.event(AutomationEvent::Thing(away));
+    assert!(switches(&mut view).is_empty());
+    assert!(says(&mut view, "Not known") && says(&mut view, "The device is not reached"));
+}
+
+#[test]
+fn only_an_output_with_the_right_can_be_switched() {
+    let contact = Thing {
+        kind: ThingKind::Contact,
+        ..thing("window", None, Some(true))
+    };
+    let forbidden = Thing {
+        may_switch: false,
+        ..thing("lamp", None, Some(true))
+    };
+    let mut view = with([contact, forbidden]);
+    assert!(switches(&mut view).is_empty());
+    assert!(says(&mut view, "The page of the device says why"));
+    for number in 0..5 {
+        view.act(Action::Switch(number, true));
+    }
+    assert_eq!(view.take_effects(), []);
+}
+
+#[test]
+fn a_difference_is_said_calmly() {
+    let now = Duration::from_secs(1000);
+    let changed = |ago| Thing {
+        changed_elsewhere: Some(now - Duration::from_secs(ago)),
+        ..thing("lamp", None, Some(true))
+    };
+    for (one, text) in [
+        (changed(5), "Noticed just now"),
+        (changed(60), "Noticed 1 minute ago"),
+        (changed(300), "Noticed 5 minutes ago"),
+        (
+            Thing {
+                desired: Some(false),
+                ..thing("lamp", None, Some(true))
+            },
+            "It should be off, but it is measured on",
+        ),
+        (
+            Thing {
+                desired: Some(true),
+                ..thing("lamp", None, Some(false))
+            },
+            "It should be on, but it is measured off",
+        ),
+    ] {
+        assert!(says(&mut with([one]), text), "{text}");
+    }
+    let future = Thing {
+        changed_elsewhere: Some(Duration::MAX),
+        ..changed(0)
+    };
+    assert!(says(&mut with([future]), "Noticed just now"));
+}
+
+#[test]
+fn a_problem_stays_until_something_is_measured_or_wanted_again() {
+    use ControlProblem::*;
+    let all = [
+        (Unknown, "does not exist"),
+        (NotAnOutput, "only be read"),
+        (NotAllowed, "may not switch"),
+        (Declined, "Nobody agreed"),
+        (Unreachable, "was not reached"),
+        (Unconfirmed, "nobody knows whether"),
+        (Busy, "Try again"),
+        (Passive, "active manager"),
+        (Refused, "refused"),
+    ];
+    for (problem, text) in all {
+        let mut view = with([thing("lamp", None, Some(false))]);
+        let id = wish(&mut view);
+        view.event(AutomationEvent::Failed { id, problem });
+        assert!(says(&mut view, text), "{text}");
+        view.event(AutomationEvent::Thing(thing("lamp", None, Some(false))));
+        assert!(says(&mut view, text), "nothing new was measured");
+        view.event(AutomationEvent::Thing(thing("lamp", None, Some(true))));
+        assert!(!says(&mut view, text));
+    }
+    let mut view = with([thing("lamp", None, Some(false))]);
+    let id = wish(&mut view);
+    let problem = ControlProblem::Declined;
+    view.event(AutomationEvent::Failed { id, problem });
+    wish(&mut view);
+    assert!(!says(&mut view, "Nobody agreed"));
+}
+
+#[test]
+fn nobody_claims_to_know_what_became_of_a_lost_wish() {
+    let mut view = with([thing("lamp", None, Some(false))]);
+    let id = wish(&mut view);
+    view.lost();
+    assert!(!view.is_waiting() && says(&mut view, "Nobody knows whether this was switched: lamp."));
+    view.connected();
+    view.event(AutomationEvent::Devices(DevicesState::Active));
+    view.event(AutomationEvent::Thing(thing("lamp", None, Some(false))));
+    assert!(says(&mut view, "Nobody knows"));
+    assert!(!view.may_ask(&self::id("lamp"), true));
+    view.event(AutomationEvent::Switched { id, on: true });
+    assert_eq!(view.take_effects(), [], "nothing is repeated");
+    assert_ne!(wish(&mut view), id, "an old answer cannot fit a new wish");
+    assert!(!says(&mut view, "Nobody knows"));
+}
+
+#[test]
+fn a_question_belongs_to_one_wish_that_is_new() {
+    let mut view = with([
+        thing("heater", None, Some(false)),
+        thing("lamp", None, Some(false)),
+    ]);
+    let (heater, lamp) = (id("heater"), id("lamp"));
+    assert!(!view.may_ask(&heater, true), "nobody wanted anything");
+    let number = wish(&mut view);
+    assert!(!view.may_ask(&lamp, true) && !view.may_ask(&heater, false));
+    let other = ThingId {
+        owner: [2; 16],
+        ..heater.clone()
+    };
+    assert!(!view.may_ask(&other, true), "the same name elsewhere");
+    assert!(view.may_ask(&heater, true));
+    assert!(!view.may_ask(&heater, true), "one question for each wish");
+
+    view.event(AutomationEvent::Waiting { id: number });
+    assert!(says(&mut view, "Waits for your answer"));
+    view.end_question(&heater);
+    assert!(says(&mut view, "Switching on"));
+    view.event(AutomationEvent::Waiting { id: number });
+    assert!(says(&mut view, "Switching on"), "it was late");
+
+    view.event(AutomationEvent::Switched {
+        id: number,
+        on: true,
+    });
+    wish(&mut view);
+    view.tick(Duration::from_secs(1031));
+    assert!(!view.may_ask(&heater, true), "that was long ago");
+}
+
+#[test]
+fn whatever_arrives_is_shown_or_ignored() {
+    let long = "x".repeat(900);
+    let mut view = with([
+        Thing {
+            about: format!("{long}\n\u{7}"),
+            from: long.clone(),
+            ..thing("lamp\u{1b}\n", Some(&long), None)
+        },
+        thing(&long, None, None),
+        Thing {
+            kind: ThingKind::Contact,
+            ..thing("", Some(""), Some(true))
+        },
+    ]);
+    assert_eq!(view.things.len(), 2, "no name is so long");
+    for id in [0, 1, u32::MAX] {
+        view.event(AutomationEvent::Waiting { id });
+        view.event(AutomationEvent::Switched { id, on: true });
+        let problem = ControlProblem::Busy;
+        view.event(AutomationEvent::Failed { id, problem });
+    }
+    view.event(AutomationEvent::Gone(id("nobody")));
+    for size in [SIZE, NARROW, (320, 200), (30, 20), (0, 0)] {
+        for text in texts(&mut view, size) {
+            assert!(!text.contains(char::is_control), "{text:?}");
+        }
+    }
+}
+
+#[test]
+fn a_home_has_only_so_many_things() {
+    let mut view = with((0..MAX_THINGS + 3).map(|at| thing(&format!("{at}"), None, None)));
+    assert_eq!(view.things.len(), MAX_THINGS);
+    view.event(AutomationEvent::Gone(id("7")));
+    view.event(AutomationEvent::Thing(thing("new", None, None)));
+    assert_eq!(view.things.len(), MAX_THINGS);
+    view.event(AutomationEvent::Thing(thing("8", None, Some(true))));
+    assert_eq!(view.things.len(), MAX_THINGS, "a known one can change");
+}
+
+#[test]
+fn a_thing_that_is_gone_is_not_switched_by_a_late_click() {
+    let mut view = with([thing("lamp", None, Some(false))]);
+    let old = switches(&mut view)[0];
+    view.event(AutomationEvent::Gone(id("lamp")));
+    view.event(AutomationEvent::Thing(thing("heater", None, Some(false))));
+    view.act(old);
+    assert_eq!(view.take_effects(), []);
+}
+
+#[test]
+fn the_search_finds_every_word() {
+    let mut view = with([
+        Thing {
+            about: "above the sink".into(),
+            ..thing("lamp", Some("Kitchen"), Some(true))
+        },
+        Thing {
+            from: "Heating".into(),
+            ..thing("pump", Some("Cellar"), Some(true))
+        },
+        Thing {
+            kind: ThingKind::Contact,
+            ..thing("window", Some("Kitchen"), Some(true))
+        },
+    ]);
+    for (text, found) in [
+        ("lamp", 1),
+        ("SINK lamp", 1),
+        ("kitchen", 2),
+        ("contact", 1),
+        ("heating", 1),
+        ("output workshop", 1),
+        ("lamp nowhere", 0),
+        ("  ", 3),
+    ] {
+        view.search.clear();
+        write(&mut view, text);
+        assert_eq!(names(&view).len(), found, "{text}");
+    }
+    write(&mut view, "nothing like that");
+    assert!(says(&mut view, "Nothing fits"));
+}
+
+#[test]
+fn an_empty_view_says_what_to_do() {
+    let mut view = Automation::default();
+    assert!(says(&mut view, "Automation is starting"));
+    let shows = |view: &mut Automation, action| {
+        view.view(&mut Fonts::new(), SIZE);
+        view.stops.iter().any(|stop| stop.action == action)
+    };
+    assert!(shows(&mut view, Action::ShowCells));
+    view.connected();
+    assert!(says(&mut view, "Waiting for your devices"));
+    assert!(shows(&mut view, Action::ShowCells));
+    view.event(AutomationEvent::Devices(DevicesState::Active));
+    for (paired, text) in [
+        (Paired::Nothing, "pair it"),
+        (Paired::NothingAccepted, "Use these functions"),
+        (Paired::Accepted, "no outputs"),
+    ] {
+        view.set_paired(paired);
+        assert!(says(&mut view, text));
+        assert!(shows(&mut view, Action::ShowDevices));
+    }
+    view.event(AutomationEvent::Devices(DevicesState::Passive));
+    assert!(says(&mut view, "active manager"));
+    write(&mut view, "x");
+    assert!(
+        !shows(&mut view, Action::Search),
+        "there is nothing to find"
+    );
+}
+
+#[test]
+fn only_the_active_manager_switches() {
+    let mut view = with([thing("lamp", None, Some(false))]);
+    let action = switches(&mut view)[0];
+    for state in [DevicesState::Passive, DevicesState::Missing] {
+        view.event(AutomationEvent::Devices(state));
+        assert!(switches(&mut view).is_empty());
+        view.act(action);
+        assert_eq!(view.take_effects(), []);
+        assert!(!says(&mut view, "The device is not reached"));
+    }
+}
+
+#[test]
+fn everything_works_with_the_keyboard() {
+    let names: Vec<String> = (0..40).map(|at| format!("lamp {at}")).collect();
+    let mut view = with(names.iter().map(|name| thing(name, None, Some(false))));
+    view.view(&mut Fonts::new(), SIZE);
+    assert_eq!(press(&mut view, keys::TAB), None);
+    assert_eq!(view.focus, Some(Action::Search));
+    let mut seen = BTreeSet::new();
+    for _ in 0..40 {
+        press(&mut view, keys::DOWN);
+        let Some(focus @ Action::Switch(number, true)) = view.focus else {
+            panic!("{:?}", view.focus);
+        };
+        let hit = view.hits.iter().find(|(_, action)| *action == focus);
+        assert!(hit.is_some_and(|(area, _)| area.height > 30), "in sight");
+        seen.insert(number);
+    }
+    assert_eq!(seen.len(), 40);
+    let focus = view.focus;
+    assert_eq!(press(&mut view, keys::SPACE), focus);
+    assert_eq!(view.take_effects().len(), 1);
+    assert_eq!(view.focus, focus, "it waits there");
+    view.event(AutomationEvent::Thing(thing("lamp 39", None, Some(true))));
+    view.view(&mut Fonts::new(), SIZE);
+    assert!(matches!(view.focus, Some(Action::Switch(_, false))));
+    press(&mut view, keys::A);
+    assert_eq!(view.focus, Some(Action::Search), "who writes means it");
+    press(&mut view, keys::ENTER);
+    assert!(matches!(view.focus, Some(Action::Switch(..))));
+    assert_eq!(press(&mut view, keys::ESCAPE), Some(Action::Close));
+}
+
+#[test]
+fn a_click_needs_both_ends_at_the_same_place() {
+    let mut view = with([thing("lamp", None, Some(false))]);
+    let action = switches(&mut view)[0];
+    let hit = view.hits.iter().find(|(_, one)| *one == action);
+    let Rect { x, y, .. } = hit.unwrap().0;
+    let mut fonts = Fonts::new();
+    let place = (x + 3, y + 3);
+    assert_eq!(view.point(&mut fonts, place, true), None);
+    assert_eq!(view.point(&mut fonts, place, false), Some(action));
+    view.point(&mut fonts, place, true);
+    // A card came between. Its click must not count here later.
+    view.let_go();
+    assert_eq!(view.point(&mut fonts, place, false), None);
+}
+
+#[test]
+fn the_view_says_what_a_switch_does_to_a_rule() {
+    let mut view = with([thing("lamp", None, Some(false))]);
+    assert!(says(
+        &mut view,
+        "stops that rule until the device starts again"
+    ));
+    assert!(says(&mut view, "EvolOS switches nothing here by itself"));
+}

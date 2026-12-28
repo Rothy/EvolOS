@@ -123,7 +123,7 @@ impl Device {
     /// Asks what it runs now, unless it has something to do.
     pub fn ask_about(&mut self, now: Duration) -> Outcome {
         let mut outcome = Outcome::default();
-        if self.has_line && self.jobs.is_empty() {
+        if self.has_line && self.is_idle() {
             self.add(None, Wish::About, now);
             self.go_on(&mut outcome, now);
         }

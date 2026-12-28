@@ -177,6 +177,21 @@ pub fn wait(handles: &[&Handle], limit: Option<Duration>) -> Result<usize, api::
 const PIN: u8 = 8;
 const PLACE: &str = "192.168.1.40:48630";
 
+/// A light, and others that Automation does not switch.
+fn outputs(others: u8) -> Vec<Function> {
+    let names = (0..others).map(|at| (format!("fan {at}"), PIN + 1 + at));
+    let all = [("light".into(), PIN)].into_iter().chain(names);
+    let all = all.map(|(name, pin)| Function {
+        name: name.as_str().try_into().unwrap(),
+        pin,
+        kind: Kind::Output {
+            active_low: false,
+            safe: false,
+        },
+    });
+    all.collect()
+}
+
 /// The cell, and everybody who talks to it.
 struct Machine {
     cell: Option<JoinHandle<()>>,
@@ -197,6 +212,8 @@ struct Machine {
     /// Automation does not read any more.
     is_stuck: bool,
     light: Option<ThingId>,
+    /// Wishes of [`Machine::live`] without an answer.
+    open: usize,
     /// Firmware on the stick.
     file: Vec<u8>,
 }
@@ -204,6 +221,10 @@ struct Machine {
 impl Machine {
     /// With one device that has a light, and everybody is connected.
     fn new(harm: Harm) -> Machine {
+        Machine::with_others(harm, 0)
+    }
+
+    fn with_others(harm: Harm, others: u8) -> Machine {
         let shared = Arc::<Mutex<Kernel>>::default();
         KERNEL.set(shared.clone());
         let (here, there) = Handle::channel();
@@ -212,14 +233,7 @@ impl Machine {
         std::mem::forget(here);
         let (sleeps, sleeps_here) = mpsc::channel();
         let (wakes_here, wakes) = mpsc::channel();
-        let light = Function {
-            name: "light".try_into().unwrap(),
-            pin: PIN,
-            kind: Kind::Output {
-                active_low: false,
-                safe: false,
-            },
-        };
+        let functions = outputs(others);
         let mut machine = Machine {
             cell: None,
             sleeps: sleeps_here,
@@ -230,12 +244,13 @@ impl Machine {
             storage: None,
             network: None,
             control: None,
-            device: FakeDevice::new(std::slice::from_ref(&light)),
+            device: FakeDevice::new(&functions),
             sockets: BTreeMap::new(),
             told: Vec::new(),
             heard: Vec::new(),
             is_stuck: false,
             light: None,
+            open: 0,
             file: firmware_file("0.8.0", 1),
         };
         let list = machine.list();
@@ -262,10 +277,7 @@ impl Machine {
             device,
             rights: Rights::ALL,
         });
-        machine.ask(&DevicesRequest::Accept {
-            device,
-            functions: vec![light],
-        });
+        machine.ask(&DevicesRequest::Accept { device, functions });
         machine.ask(&DevicesRequest::Say {
             device,
             function: "light".into(),
@@ -436,6 +448,48 @@ impl Machine {
         self.settle();
     }
 
+    /// Each answer takes a moment, as in a Wi-Fi. An Automation without rest wants
+    /// the next thing as soon as it has an answer. Returns how often it switched.
+    fn live(&mut self, seconds: u64, is_restless: bool) -> u32 {
+        let end = now() + Duration::from_secs(seconds);
+        let mut switched = 0;
+        while now() < end {
+            kernel(|kernel| kernel.now += Duration::from_millis(100));
+            self.turn();
+            self.answer();
+            for event in std::mem::take(&mut self.heard) {
+                match event {
+                    ControlEvent::Switched { .. } => switched += 1,
+                    ControlEvent::Failed { .. } => {}
+                    _ => continue,
+                }
+                self.open -= 1;
+            }
+            while is_restless && self.open < MAX_WISHES {
+                self.open += 1;
+                let thing = self.light.clone().unwrap();
+                let request = ControlRequest::Switch {
+                    id: 9,
+                    thing,
+                    on: false,
+                };
+                self.control.as_mut().unwrap().send(&request).unwrap();
+            }
+        }
+        switched
+    }
+
+    /// The last state of each output on the page of the device.
+    fn states(&self) -> BTreeMap<u8, Option<bool>> {
+        let states = self.told.iter().filter_map(|event| match event {
+            DevicesEvent::Function {
+                index, function, ..
+            } => Some((*index, function.on)),
+            _ => None,
+        });
+        states.collect()
+    }
+
     fn is_on(&self) -> bool {
         self.device.board.pin(PIN) == Some(true)
     }
@@ -545,38 +599,10 @@ fn an_automation_without_rest_does_not_keep_new_firmware_away() {
     for is_restless in [false, true] {
         let mut machine = Machine::new(Harm::Harmless);
         let device = machine.device.key();
-        let (mut open, mut switched) = (0, 0);
-        let begin = now();
-        let mut is_wanted = false;
-        while now() < begin + Duration::from_secs(120) {
-            // An answer takes a moment, as in a Wi-Fi.
-            kernel(|kernel| kernel.now += Duration::from_millis(100));
-            machine.turn();
-            machine.answer();
-            for event in std::mem::take(&mut machine.heard) {
-                match event {
-                    ControlEvent::Switched { .. } => switched += 1,
-                    ControlEvent::Failed { .. } => {}
-                    _ => continue,
-                }
-                open -= 1;
-            }
-            while is_restless && open < MAX_WISHES {
-                open += 1;
-                let thing = machine.light.clone().unwrap();
-                let request = ControlRequest::Switch {
-                    id: 9,
-                    thing,
-                    on: false,
-                };
-                machine.control.as_mut().unwrap().send(&request).unwrap();
-            }
-            if !is_wanted && now() > begin + Duration::from_secs(1) {
-                is_wanted = true;
-                let update = DevicesRequest::Update { id: 8, device };
-                machine.chat.as_mut().unwrap().send(&update).unwrap();
-            }
-        }
+        let mut switched = machine.live(1, is_restless);
+        let update = DevicesRequest::Update { id: 8, device };
+        machine.chat.as_mut().unwrap().send(&update).unwrap();
+        switched += machine.live(120, is_restless);
         let mut told = machine.told.iter().rev();
         let update = told.find_map(|event| match event {
             DevicesEvent::Device(info) => Some(&info.update),
@@ -588,4 +614,33 @@ fn an_automation_without_rest_does_not_keep_new_firmware_away() {
             "restless: {is_restless}, switched {switched} times, {update:?}"
         );
     }
+}
+
+/// The device connects again while its page is open, and Automation never rests.
+#[test]
+fn an_automation_without_rest_does_not_keep_the_news_away() {
+    const OTHERS: u8 = 12;
+    let mut machine = Machine::with_others(Harm::Harmless, OTHERS);
+    let device = machine.device.key();
+    machine.ask(&DevicesRequest::Watch(Some(device)));
+    machine.live(1, true);
+    machine.sockets.clear();
+    machine.told.clear();
+    machine.network = Some(machine.connect(Service::DeviceConnections));
+    let switched = machine.live(12, true);
+    assert!(switched > 20, "it goes on as well: {switched}");
+    let all_off: BTreeMap<u8, Option<bool>> = (0..=OTHERS).map(|at| (at, Some(false))).collect();
+    assert_eq!(machine.states(), all_off, "what EvolOS asks first");
+
+    // Somebody else switches the last one.
+    let name = format!("fan {}", OTHERS - 1);
+    let name = name.as_str().try_into().unwrap();
+    let on = true;
+    machine.device.over_cable(Request::Switch { name, on });
+    machine.told.clear();
+    machine.live(20, true);
+    assert_eq!(machine.states().get(&OTHERS), Some(&Some(true)));
+    let is_page = |event: &&DevicesEvent| matches!(event, DevicesEvent::Details { .. });
+    let rounds = machine.told.iter().filter(is_page).count();
+    assert!(rounds >= 2, "the open page changed {rounds} times");
 }

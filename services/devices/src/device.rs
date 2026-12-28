@@ -156,6 +156,12 @@ struct Job {
     deadline: Duration,
 }
 
+impl Job {
+    fn is_of_automation(&self) -> bool {
+        matches!(self.id, Some(Asker::Control(_)))
+    }
+}
+
 /// The request on its way. There is one at a time.
 struct Sent {
     number: u16,
@@ -192,6 +198,8 @@ pub struct Device {
     last_contact: Option<Duration>,
     jobs: VecDeque<Job>,
     sent: Option<Sent>,
+    /// The last turn went to a wish of Automation.
+    served_automation: bool,
     number: u16,
     about: Option<About>,
     network: Option<NetworkStatus>,
@@ -275,6 +283,7 @@ impl Device {
             last_contact: None,
             jobs: VecDeque::new(),
             sent: None,
+            served_automation: false,
             number: 0,
             about: None,
             network: None,
@@ -494,7 +503,7 @@ impl Device {
     /// Asks for the news, unless it has something to do anyway.
     pub fn look(&mut self, now: Duration) -> Outcome {
         let mut outcome = Outcome::default();
-        if self.has_line && self.jobs.is_empty() {
+        if self.has_line && self.is_idle() {
             self.add(None, Wish::Look, now);
             self.go_on(&mut outcome, now);
         }
@@ -503,6 +512,11 @@ impl Device {
 
     pub fn is_busy(&self) -> bool {
         !self.jobs.is_empty() || self.sending.is_some() || self.is_awaited
+    }
+
+    /// Whether nothing is to do except for Automation, whose wishes may never end.
+    fn is_idle(&self) -> bool {
+        self.jobs.iter().all(Job::is_of_automation)
     }
 
     /// Whether a person or a model waits for it.
@@ -622,7 +636,7 @@ impl Device {
 
     /// Asks for everything on the open page.
     fn ask_news(&mut self, now: Duration) {
-        let is_idle = self.has_line && self.jobs.is_empty();
+        let is_idle = self.has_line && self.is_idle();
         let Some(watch) = self
             .watch
             .as_mut()
@@ -764,6 +778,7 @@ impl Device {
         while self.sent.is_none() {
             self.send_on(now);
             self.claim(now);
+            self.take_turns(now);
             let Some(job) = self.jobs.front() else {
                 return;
             };
@@ -780,12 +795,38 @@ impl Device {
                 return;
             }
             let is_look = job.wish.needs_functions();
+            let is_of_automation = job.is_of_automation();
             let request = if is_look {
                 Request::Functions
             } else {
                 request(&job.wish)
             };
+            self.served_automation = is_of_automation;
             self.send(request, is_look, outcome);
+        }
+    }
+
+    /// After each wish of Automation, something else gets a turn. Otherwise an
+    /// Automation without rest keeps new firmware and all news away.
+    fn take_turns(&mut self, now: Duration) {
+        if !self.has_line {
+            return;
+        }
+        let is_next = self.jobs.front().is_some_and(Job::is_of_automation);
+        if self.served_automation
+            && is_next
+            && let Some(at) = self.jobs.iter().position(|job| !job.is_of_automation())
+            && let Some(job) = self.jobs.remove(at)
+        {
+            self.jobs.push_front(job);
+        }
+        // Nobody waits for what the service asks by itself, so only the time that
+        // the device needs counts.
+        if let Some(job) = self.jobs.front_mut()
+            && job.id.is_none()
+            && !job.wish.is_about_neighbors()
+        {
+            job.deadline = now + patience(&job.wish);
         }
     }
 
@@ -812,7 +853,7 @@ impl Device {
         }
         self.go_on(&mut outcome, now);
         // The page changes once for each round, not with every value.
-        if self.jobs.is_empty()
+        if self.is_idle()
             && let Some(watch) = &mut self.watch
             && core::mem::take(&mut watch.is_new)
         {
@@ -1090,8 +1131,9 @@ impl Device {
 
     pub fn deadline(&self) -> Option<Duration> {
         let job = self.jobs.front().map(|job| job.deadline);
-        let watch = self.watch.as_ref().filter(|_| self.has_line);
-        job.or(watch.map(|watch| watch.due))
+        let is_idle = self.has_line && self.is_idle();
+        let watch = self.watch.as_ref().filter(|_| is_idle);
+        job.into_iter().chain(watch.map(|watch| watch.due)).min()
     }
 
     pub fn say(&mut self, name: &str, said: Said) -> bool {

@@ -693,6 +693,21 @@ fn a_flood_of_wishes_is_refused_and_waits_for_its_answers() {
     assert_eq!(answers, [ControlEvent::Switched { id: 78, on: false }]);
 }
 
+/// Each wish is one more request, but the device has answered to none of them.
+#[test]
+fn a_device_that_got_silent_does_not_look_connected_because_of_wishes() {
+    let mut home = Home::with_control(1);
+    home.things[0].device.is_silent = |_| true;
+    for id in 0..15 {
+        home.wish(id, home.light(0), true);
+        home.seconds(1);
+        home.hear_answers();
+    }
+    let is_lost =
+        |event: &DevicesEvent| matches!(event, DevicesEvent::Device(info) if !info.is_connected);
+    assert!(home.events.iter().any(is_lost));
+}
+
 #[test]
 fn a_device_that_is_away_is_unreachable() {
     let mut home = Home::with_control(1);

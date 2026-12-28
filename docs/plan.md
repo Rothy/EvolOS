@@ -58,12 +58,18 @@ Classic systems usually run programs with the rights of the logged-in user. That
 | ARM64/AArch64, documented board | Second architecture | P2; own boot/HAL port |
 | Raspberry Pi | ARM test platform, mainly with a remote model | P2; depends on board and firmware; Ethernet before Wi-Fi |
 | RISC-V | Long-term architecture port | P3 |
-| Android smartphones | Research goal for selected unlockable devices | P3; bootloader, proprietary firmware, modem, camera, GPU, power management |
-| iPhone and Apple silicon Macs | Long-term research, no early commitment | Strong boot and hardware restrictions |
+| Tablets with an Intel or AMD processor | First tablets, [used by touch](https://github.com/Rothy/EvolOS/issues/35) | P2; probably without a port, but touch and Wi-Fi may need drivers |
+| Android smartphones and tablets | Research goal for selected unlockable devices | P3; bootloader, proprietary firmware, modem, camera, GPU, power management |
+| iPad, 6th generation (2018) | Research goal, because others have shown that another system can start on it | P3; needs ARM64, and a computer with a cable for each cold start |
+| iPhone, other iPads and Apple silicon Macs | Long-term research, no early commitment | Strong boot and hardware restrictions |
 | ESP32 and other microcontrollers | EvolOS Embedded instead of full EvolOS, e.g. for sensors, switches, a display or a microphone | [Own small firmware](adr/0029-evolos-embedded.md) that pairs with an EvolOS device; no local LLM and no equivalent cell isolation |
 | PowerPC Macs | Optional later port | Not an initial priority |
 
 **Important:** Rust supports many CPU targets, but a working kernel and drivers must be developed separately for each architecture and often for each board. We make no blanket compatibility claims.
+
+**Two systems, two names.** EvolOS is the same system on a PC, a tablet and a phone. There is no version of its own for touch or for a processor. What differs is the image, which contains only the drivers and cells for its device. Only EvolOS Embedded has a name of its own, because it is a system of its own.
+
+**No tinkering.** Another device is plugged into a PC with EvolOS, which recognizes it, says honestly what is possible, installs after a person agreed, and helps to develop what is missing. This works in part for microcontrollers and is the condition for [tablets](https://github.com/Rothy/EvolOS/issues/36) too.
 
 ## 4. Reference architecture
 
@@ -180,6 +186,7 @@ Before that, EvolOS needs three things: connections that others open to it, a wa
 - **Data service without AI:** It can read, write, version and record provenance. AI cells receive only limited access and do not decide on deletion by themselves.
 - **Encryption:** User data should leave the device only in encrypted form, so that the storage provider cannot read it. Destinations approved by the user, such as remote LLMs, must be handled separately.
 - **Devices:** Each device can be blocked individually. This cannot bring back data that has already been decrypted or copied.
+- **Users are optional:** EvolOS works without a user. An owner can [switch on user mode](https://github.com/Rothy/EvolOS/issues/30) or require it. Then each user has an own encrypted space with an own file of keys, opened by a [paired device](https://github.com/Rothy/EvolOS/issues/33) or a [phone](https://github.com/Rothy/EvolOS/issues/34) instead of a password every day. Not built yet.
 - **Backup:** A cache is not a backup. Primary storage needs an independent second copy.
 
 ### 4.7 Abilities and views instead of apps
@@ -204,6 +211,8 @@ Why the blocks are cut this way, and which of them get a cell, is in [ADR 0006](
 - **Activation:** *Once* (only for this task), *for this document or project* or *permanently*. Afterwards the cell and its rights are removed; the verified code may stay in the cache for offline use.
 - **Open data:** Documents do not belong to a subject. They are stored in open, versioned formats and remain readable without the ability that was used. Unknown content is preserved and not silently deleted.
 - **Isolation:** Each ability runs in its own cell and sees only the data handed to it. A spell checker, for example, needs neither network access nor access to other documents.
+- **Websites are views too:** There is no browser. A website fills the screen, stays in the menu like any other view, and has the line to the AI below it. Its engine runs in a cell without rights behind a contract of its own, so it can be replaced ([ADR 0036](adr/0036-web-pages-as-views.md)). JavaScript works if a person allows it for a page. Logins and forms are next, see [issue 19](https://github.com/Rothy/EvolOS/issues/19).
+- **One interface for keyboard, mouse and touch:** It follows what is there at the moment. Without a keyboard, one appears on the screen. The elements take care of it, not each view. Not built yet, see [issue 35](https://github.com/Rothy/EvolOS/issues/35).
 - **Servers:** Mail, game and other servers run permanently in the background and offer services over open protocols. They are operated through abilities and views. So there are mail servers and mail abilities, but no closed mail program in the style of Outlook.
 - **Apps as the exception:** Games, special software and programs that cannot yet be split up sensibly remain possible as a standalone `app`. They also run in cells and store user data in open formats where possible. What others could reuse should gradually become an ability, until no app is needed for it. Games and other 3D applications are the long-term test of whether EvolOS can run everything, see [Later](#later-proposals-not-approved).
 
@@ -472,7 +481,7 @@ The rules for coding agents are in [AGENTS.md](../AGENTS.md).
 - Exact kernel/userspace process model, IPC, ABI, capability representation and update/recovery design.
 - Criteria for replacing our own kernel with an alternative such as seL4.
 - Cells: granularity of rights, rules for user confirmations, presentation of data provenance and use of mini VMs.
-- Login and keys: derivation from a login, separate device keys or a combination; recovery after a forgotten password or the loss of all devices. A solution without a mandatory account is a requirement.
+- Login and keys: how a paired device or a phone delivers a part of the key, and how the file of keys is written safely. The direction is in [issue 30](https://github.com/Rothy/EvolOS/issues/30): a long random passphrase opens the space and is the way back after the loss of all devices. A solution without a mandatory account is a requirement.
 - Data storage: synchronization protocol, first backend and search over encrypted data.
 - Limits between the model sizes XS to XL, based on benchmarks, and who maintains and signs the list of recommended models.
 - Network/TLS/crypto libraries and porting strategy.

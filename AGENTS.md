@@ -17,6 +17,7 @@ Build and test commands, sign-off and pull request rules are in [CONTRIBUTING.md
 9. Everything saved in the repository is in English: code, comments, documentation and texts for users. Only translations and search words may be in other languages. Keep each fact in one place and link to it.
 10. Keep the [handbook](sdk/handbook/README.md) current: the AI in EvolOS answers from it. A commit that changes what a person can do, see or write also changes its topic, or adds one. Before you commit, search the topics for what you changed.
 11. Texts for users are short, confident and true. Say what EvolOS can do, and build the interface so that it explains itself. They have to be translatable: write whole sentences, never put them together from pieces, and keep them in one place in the file. [ADR 0045](docs/adr/0045-texts-and-origin.md) decides on files for them, which are not built yet, with a context for each text.
+12. When something that a person can see works, take a screenshot for the [wiki](https://github.com/Rothy/EvolOS/wiki), best from EvolOS running in QEMU or on a real PC. Say where it ran, and show no private data such as a Wi-Fi name, an address or a key. Add it to the pull request or give it to the person you work for, not to the repository.
 
 ## Limits
 

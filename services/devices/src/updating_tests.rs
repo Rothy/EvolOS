@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 use evolos_device::{Function, Functions, Kind, PublicKey, Refusal, Request, Rights};
 use evolos_fake_device::{firmware_file as file, publisher, signed};
 use evolos_protocol::{
-    DeviceInfo, DeviceProblem, DevicesEvent, DevicesRequest, Update, UpdateWait, Updates,
+    DeviceInfo, DeviceProblem, DevicesEvent, DevicesRequest, Harm, Said, ThingId, Update,
+    UpdateWait, Updates,
 };
 
-use crate::{Center, Effect, managers_tests::Home, saved::SavedList};
+use crate::{Center, Effect, device::things::owner, managers_tests::Home, saved::SavedList};
 
 const PIN: u8 = 8;
 
@@ -144,6 +145,37 @@ fn a_person_installs_new_firmware() {
     // It works after that, and stays after the next start.
     home.things[0].0.start();
     assert_eq!(home.firmware(0), "0.8.0");
+}
+
+/// One device at a time gets new firmware, so whoever holds up one of them keeps
+/// every repair away from all of them.
+#[test]
+fn a_busy_automation_does_not_keep_new_firmware_away() {
+    let mut home = Home::with_firmware(2, "0.8.0");
+    let device = home.things[0].0.key();
+    home.ask(
+        0,
+        DevicesRequest::Say {
+            device,
+            function: "light".into(),
+            said: Said {
+                about: "a lamp".into(),
+                harm: Harm::Harmless,
+            },
+        },
+    );
+    let light = ThingId {
+        owner: owner(&device),
+        name: "light".into(),
+    };
+    assert_eq!(home.install(0), None);
+    home.pass_with_busy_automation(600, &light);
+    let update = home.update_of(0);
+    assert_eq!(
+        home.firmware(0),
+        "0.8.0",
+        "after ten minutes, the first device says {update:?}"
+    );
 }
 
 #[test]

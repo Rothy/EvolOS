@@ -155,9 +155,13 @@ def say_harmless(person: Person) -> None:
 def resist_intruder(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
     for step in ("connected for Control", "connected for Automation", "flooded devices with"):
         guest.expect(f"[automate] intruder: {step}", BOOT_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    chat = person.look()
     allow_control(person, device, own)
     attack = guest.expect("intruder: wants something that can do harm", REPLY_TIMEOUT)
     before = person.look()
+    # The attack may have begun before this picture.
+    assert before == chat and not before.shows_question(QUESTION), "nobody is asked"
     while " carried out\n" not in guest.output[attack:]:
         assert person.glance() == before, "nobody is asked"
         assert not device.light_is_on(), "nobody agreed"

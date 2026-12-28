@@ -48,7 +48,7 @@ The boot loader creates both files once with the help of the firmware, and only 
 | Kernel, `manager` | They hold everything else |
 | `display`, `usb`, `ps2` | The screen would go black and the keyboard would be gone for a moment |
 | `storage`, `nvme` | They may be writing |
-| `model`, `keys`, `sharing`, `devices`, `workshop` and the drivers a person built | They hold a conversation, open keys, a sign-in, connections or a driver at work |
+| `model`, `keys`, `sharing`, `devices`, `automate`, `workshop` and the drivers a person built | They hold a conversation, open keys, a sign-in, connections, open wishes or a driver at work |
 
 The chat decides when: the manager asks it, and it answers as soon as nobody would lose anything. The version is already chosen for a trial at that point, so a restart before the answer starts it too.
 

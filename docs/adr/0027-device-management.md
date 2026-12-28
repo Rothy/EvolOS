@@ -82,9 +82,9 @@ It alone holds the private key of EvolOS and speaks Noise. The chat never sees t
 
 The network connects this cell only to the home network and only to the port of EvolOS Embedded. So a flaw in it leads neither into the internet nor to other servers at home. The picker cannot reach devices.
 
-The device listens with TCP on port 48630 and holds two connections. Connecting and the first request together may take five seconds, so the service asks at once. The device ends a connection after 30 seconds without a message, so the service asks for the state before that. The first packets after a device joined its Wi-Fi can get lost, so one failed try means nothing.
+The device listens with TCP on port 48630 and holds [four connections](0050-devices-talk-directly.md#consequences). Connecting and the first request together may take five seconds, so the service asks at once. The device ends a connection after 30 seconds without a message, so the service asks for the state before that. The first packets after a device joined its Wi-Fi can get lost, so one failed try means nothing.
 
-The network service holds eight connections for everything, so EvolOS cannot stay connected to hundreds of devices. The service visits them in turn with a few connections, asks for the state and ends the connection. At most six are connected at a time. A device that a person or the chat uses goes first. In the queue of a device, the chat comes first, then the wishes of Automation and introductions in the order they came, then the questions of EvolOS itself. An order waits up to eight seconds for its connection, because one try can get lost. "Connected" in the list therefore means that the last visit worked.
+The network service holds eight connections for everything, so EvolOS cannot stay connected to hundreds of devices. The service visits them in turn with a few connections, asks for the state and ends the connection. At most six are connected at a time. A device that a person or the chat uses goes first. In the queue of a device, the chat comes first. The rest [takes turns](0056-automation-beside-devices.md#what-is-built). An order waits up to eight seconds for its connection, because one try can get lost. "Connected" in the list therefore means that the last visit worked.
 
 ### The key is the identity, an address is only a hint
 

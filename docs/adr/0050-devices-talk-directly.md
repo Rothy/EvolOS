@@ -16,7 +16,7 @@ A button on one device should switch a lamp on another one, also while EvolOS is
 
 **They use the same messages and the same encryption** as [EvolOS and a device](0030-pairing.md). An address only says where to look, and IPv6 comes first. The key decides.
 
-**The desired state goes to the device, the reported one comes back.** Both keep the last twelve changes with the time, who wanted it, and what the pin did. EvolOS gets them later if it was off.
+**The desired state goes to the device, the reported one comes back.** Both keep the last twelve changes with the time, who wanted it, and what the pin did. They are there for an EvolOS that was off. So far, only the [tool on a PC](../../embedded/README.md#devices-that-use-each-other) reads them.
 
 **Only the newest wish is sent.** If the other device does not answer, the old wishes are forgotten and not sent late. The pauses between two tries grow from a quarter of a second to five seconds.
 
@@ -68,6 +68,7 @@ Built on 2026-12-28, in [`services/devices`](../../services/devices/src/introduc
 
 - Keeping the connection open between two wishes. It would save the time for the keys, but it takes one of the four places on the other device.
 - When a wish ends. [ADR 0048](0048-home-automation.md) says that a wish from elsewhere has a sender and an end. The sender is there, but a wish stops the rule of the output until a person lets the rule go on.
+- Reading in EvolOS what a device did while EvolOS was off.
 - Writing the rule in EvolOS, together with the introduction.
 - Whether the first device really reaches the other one. EvolOS knows only that both have their part. The first device knows more once a rule runs, but EvolOS does not ask for it yet.
 - Finding a device again if its IPv4 address changed and the router blocks IPv6. EvolOS sends the new address only if the first device knows no IPv6 address of the other one.

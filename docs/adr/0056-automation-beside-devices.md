@@ -125,7 +125,7 @@ Only step 1, on 2026-12-28.
 
 **The chat shows such a question only for what the person just wanted.** It must be exactly the switch that they used in this view in the last 30 seconds, and it can be asked once. The chat answers every other question with no and shows no card. The names on the card come from device management. So an Automation that somebody took over cannot tire a person with questions or show them a wrong name.
 
-**At most four wishes are open at device management,** for all devices together (`MAX_WISHES`). More are refused as busy. Device management has six connections to devices, so the chat always gets one. In the queue of a device, the chat comes first. Then come the wishes of Automation and the [introductions](0050-devices-talk-directly.md#how-evolos-introduces-them) in the order they came, and then the questions of EvolOS itself.
+**At most four wishes are open at device management,** for all devices together (`MAX_WISHES`). More are refused as busy. Device management has six connections to devices, so the chat always gets one. In the queue of a device, the chat comes first. Then come the wishes of Automation and the [introductions](0050-devices-talk-directly.md#how-evolos-introduces-them) in the order they came, and then the questions of EvolOS itself. After each wish of Automation, something else that waits gets a turn, so that wishes without end do not keep new firmware or an introduction away.
 
 **If Automation crashes, device management goes on.** Its open question is taken back, and what no device has heard yet does not happen. The devices and the orders in the chat stay as they are.
 

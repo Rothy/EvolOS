@@ -1,7 +1,11 @@
 //! A line in a small home network.
 
 use super::*;
-use crate::router::{INTERNET, MODELS, Router, TIMES};
+use crate::{
+    Allowed, Sites,
+    lines::Network,
+    router::{INTERNET, MODELS, Router, TIMES},
+};
 use alloc::collections::BTreeSet;
 use evolos_protocol::{MAX_TEXT, TIME_SERVERS};
 use smoltcp::{
@@ -13,7 +17,7 @@ const OWN: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
 const STEP: Duration = Duration::from_millis(50);
 
 struct Home {
-    network: Line,
+    network: Network,
     router: Router,
     now: Duration,
     seen: Vec<NetworkStage>,
@@ -21,7 +25,7 @@ struct Home {
 
 impl Home {
     fn new(router: Router) -> Home {
-        let mut network = Line::new(OWN, Addressing::Automatic, 42, Duration::ZERO);
+        let mut network = Network::single(OWN, 42);
         network.set_cable(true, Duration::ZERO);
         Home {
             network,
@@ -36,11 +40,11 @@ impl Home {
         while self.now < end {
             self.now += STEP;
             self.network.poll(self.now);
-            for frame in self.network.take_frames() {
+            for frame in self.network.frames() {
                 self.router.receive(frame);
             }
             for frame in self.router.poll(self.now) {
-                self.network.receive(frame);
+                self.network.hear(frame);
             }
             let stage = self.state().stage;
             if self.seen.last() != Some(&stage) {
@@ -55,7 +59,7 @@ impl Home {
     }
 
     fn state(&self) -> NetworkState {
-        self.network.state(None, self.now)
+        self.network.states(self.now).remove(0)
     }
 }
 
@@ -116,6 +120,7 @@ fn without_dhcp_a_person_can_set_the_address() {
     let router = Router::ADDRESS.octets();
     home.network.set(
         fixed([192, 168, 1, 77], Some(router), Some(router)),
+        None,
         home.now,
     );
     assert_eq!(home.seconds(5), NetworkStage::Online);
@@ -125,7 +130,7 @@ fn without_dhcp_a_person_can_set_the_address() {
         Ipv4Addr::new(192, 168, 1, 77)
     );
 
-    home.network.set(Addressing::Automatic, home.now);
+    home.network.set(Addressing::Automatic, None, home.now);
     assert_eq!(home.state().address, None);
     assert_eq!(home.seconds(20), NetworkStage::NoAddress);
     home.router.assigns = true;
@@ -138,9 +143,12 @@ fn unusable_settings_change_nothing() {
     home.seconds(10);
     let before = home.state();
     home.network
-        .set(fixed([192, 168, 1, 255], None, None), home.now);
-    home.network
-        .set(fixed([192, 168, 1, 5], Some([10, 0, 0, 1]), None), home.now);
+        .set(fixed([192, 168, 1, 255], None, None), None, home.now);
+    home.network.set(
+        fixed([192, 168, 1, 5], Some([10, 0, 0, 1]), None),
+        None,
+        home.now,
+    );
     assert_eq!(home.state(), before);
 }
 
@@ -151,7 +159,7 @@ fn a_new_cable_starts_over() {
     home.network.set_cable(false, home.now);
     assert_eq!(home.seconds(1), NetworkStage::NoCable);
     assert_eq!(home.state().address, None);
-    assert_eq!(home.network.take_frames(), Vec::<Vec<u8>>::new());
+    assert_eq!(home.network.frames(), Vec::<Vec<u8>>::new());
     home.network.set_cable(true, home.now);
     assert_eq!(home.state().stage, NetworkStage::Asking);
     assert_eq!(home.seconds(10), NetworkStage::Online);
@@ -162,7 +170,7 @@ fn a_fixed_address_survives_the_cable() {
     let mut home = Home::new(Router::default());
     let router = Router::ADDRESS.octets();
     let settings = fixed([192, 168, 1, 77], Some(router), Some(router));
-    home.network.set(settings, home.now);
+    home.network.set(settings, None, home.now);
     home.network.set_cable(false, home.now);
     home.network.set_cable(true, home.now);
     assert_eq!(home.seconds(5), NetworkStage::Online);
@@ -174,18 +182,20 @@ fn every_gap_on_the_way_has_a_name() {
     let router = Router::ADDRESS.octets();
     let mut home = Home::new(Router::default());
     home.network
-        .set(fixed([192, 168, 1, 77], None, None), home.now);
+        .set(fixed([192, 168, 1, 77], None, None), None, home.now);
     assert_eq!(home.seconds(2), NetworkStage::NoRouter);
     home.network.set(
         fixed([192, 168, 1, 77], Some([192, 168, 1, 9]), None),
+        None,
         home.now,
     );
     assert_eq!(home.seconds(5), NetworkStage::RouterSilent);
     home.network
-        .set(fixed([192, 168, 1, 77], Some(router), None), home.now);
+        .set(fixed([192, 168, 1, 77], Some(router), None), None, home.now);
     assert_eq!(home.seconds(2), NetworkStage::NamesFail);
     home.network.set(
         fixed([192, 168, 1, 77], Some(router), Some([192, 168, 1, 9])),
+        None,
         home.now,
     );
     assert_eq!(home.seconds(10), NetworkStage::NamesFail);
@@ -266,7 +276,7 @@ fn a_device_needs_no_router_that_assigns_addresses() {
     home.router.assigns = true;
     assert_eq!(home.seconds(20), NetworkStage::Online);
     let settings = fixed([192, 168, 1, 77], None, None);
-    home.network.set(settings, home.now);
+    home.network.set(settings, None, home.now);
     assert_eq!(device_events(&mut home, 5), []);
 
     home.network.set_cable(false, home.now);
@@ -286,7 +296,7 @@ fn a_connection_with_ipv4_ends_with_its_address() {
     let opened = [ConnectionEvent::Opened { id: 1 }];
     assert_eq!(device_events(&mut home, 1), opened);
     let settings = fixed([192, 168, 1, 77], None, None);
-    home.network.set(settings, home.now);
+    home.network.set(settings, None, home.now);
     let closed = [ConnectionEvent::Closed { id: 1 }];
     assert_eq!(device_events(&mut home, 1), closed);
 }
@@ -828,7 +838,7 @@ fn broken_frames_do_no_harm() {
             frame[14] = 0x45;
             frame[23] = [1, 6, 17][length / 3 % 3];
         }
-        home.network.receive(frame);
+        home.network.hear(frame);
         home.network.poll(home.now);
     }
     home.network.check(home.now);
@@ -840,9 +850,9 @@ fn nobody_can_fill_the_memory() {
     let mut home = Home::new(Router::default());
     home.seconds(10);
     for _ in 0..10_000 {
-        home.network.receive(vec![0; 1514]);
+        home.network.hear(vec![0; 1514]);
     }
-    assert!(home.network.frames.waiting() <= 256);
+    assert!(home.network.all[0].line.frames.waiting() <= 256);
 }
 
 #[test]

@@ -584,6 +584,7 @@ mod tests {
             address: None,
             router: None,
             names: None,
+            speed: Some(1000),
             problem: None,
         };
         let no_address = NetworkState {
@@ -607,12 +608,12 @@ mod tests {
             |state: &NetworkState, question: &str, good: &dyn Fn(Answer, &str) -> bool| {
                 forget(&mut session);
                 let mut setup = Setup::default();
-                setup.network = Some(state.clone());
+                setup.network = vec![state.clone()];
                 let text = ask_with(&mut session, question, &setup, None, false);
-                let answer = wish::read(&text, question, Some(state), Layout::Us);
+                let answer = wish::read(&text, question, std::slice::from_ref(state), Layout::Us);
                 all += 1;
                 if good(
-                    wish::read(&text, question, Some(state), Layout::Us),
+                    wish::read(&text, question, std::slice::from_ref(state), Layout::Us),
                     &text.to_lowercase(),
                 ) {
                     right += 1;
@@ -892,7 +893,7 @@ mod tests {
             let setup = Setup::default();
             let answer = ask_with(&mut session, question, &setup, did.as_deref(), in_words);
             println!("{question} => {answer}");
-            let read = wish::read(&answer, question, None, Layout::Us);
+            let read = wish::read(&answer, question, &[], Layout::Us);
             did = match read {
                 Answer::Call(call) => Some(wish::did(question, &wish::sentence(call, true))),
                 _ => None,

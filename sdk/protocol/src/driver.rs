@@ -1,10 +1,10 @@
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 
 use crate::{
-    FrameEvent, FrameJoin, FrameRequest, FromManager, InputEvent, Link, MANAGER, ROUND, Service,
-    ToManager, VERSION, WindowEvent, split_frame,
+    CardState, FrameEvent, FrameJoin, FrameRequest, FromManager, InputEvent, Link, MANAGER,
+    MAX_LINES, ROUND, Service, ToManager, VERSION, WindowEvent, split_frame,
 };
 
 /// The part every driver of an input device has in common: its connections to
@@ -110,6 +110,9 @@ pub trait Ethernet {
     fn address(&self) -> [u8; 6];
     /// Asked in every round.
     fn has_cable(&mut self) -> bool;
+    /// In megabits per second. Asked in every round after
+    /// [`Ethernet::has_cable`].
+    fn speed(&mut self) -> Option<u32>;
     /// The card met an error it cannot leave without a reset. Asked in every
     /// round.
     fn has_stopped(&mut self, time: Duration) -> bool;
@@ -118,13 +121,21 @@ pub trait Ethernet {
     fn send(&mut self, frame: &[u8]) -> Result<bool, Broken>;
 }
 
+const BREAKS: &str = "breaks the rules";
 const POLL: Duration = Duration::from_millis(4);
 /// How long a driver that gives up waits for somebody to tell.
 const LAST_WORDS: Duration = Duration::from_secs(5);
 /// Frames to pass on before looking at requests again.
 const FRAMES_PER_ROUND: usize = 64;
 
-/// The part every driver of a network card has in common.
+/// What became of a card. The reason continues the sentence "The card ...".
+pub struct Started<C> {
+    pub vendor: u16,
+    pub device: u16,
+    pub card: Result<C, String>,
+}
+
+/// The part every driver of network cards has in common.
 pub struct NetworkDriver {
     manager: Link<ToManager, FromManager>,
     network: Option<Network>,
@@ -133,9 +144,41 @@ pub struct NetworkDriver {
 /// The connection to the network.
 struct Network {
     link: Link<FrameEvent, FrameRequest>,
-    join: FrameJoin,
-    /// The last state of the cable it knows.
-    cable: Option<bool>,
+    joins: [FrameJoin; MAX_LINES],
+    /// What it knows about each card.
+    states: [Option<CardState>; MAX_LINES],
+    /// How many faults it knows.
+    faults: usize,
+}
+
+/// A card that works.
+struct Working<C> {
+    number: u8,
+    vendor: u16,
+    device: u16,
+    card: C,
+}
+
+impl<C: Ethernet> Working<C> {
+    fn state(&mut self) -> CardState {
+        CardState {
+            card: self.number,
+            vendor: self.vendor,
+            device: self.device,
+            address: self.card.address(),
+            cable: self.card.has_cable(),
+            speed: self.card.speed(),
+        }
+    }
+
+    fn fault(&self, reason: &str) -> FrameEvent {
+        FrameEvent::Fault {
+            card: self.number,
+            vendor: self.vendor,
+            device: self.device,
+            reason: reason.into(),
+        }
+    }
 }
 
 impl Default for NetworkDriver {
@@ -167,8 +210,9 @@ impl NetworkDriver {
                 ) => {
                     self.network = Some(Network {
                         link: Link::new(channel),
-                        join: FrameJoin::default(),
-                        cable: None,
+                        joins: Default::default(),
+                        states: Default::default(),
+                        faults: 0,
                     });
                 }
                 other => return Some(other),
@@ -176,15 +220,15 @@ impl NetworkDriver {
         }
     }
 
-    /// Tells the network why the card does not work, and ends the cell. The
-    /// reason continues the sentence "the card ...".
-    pub fn fail(mut self, reason: &str) -> ! {
+    /// Tells the network which cards do not work, and ends the cell.
+    fn fail(mut self, faults: &[FrameEvent]) -> ! {
         let end = now() + LAST_WORDS;
         while now() < end {
             while self.next_grant().is_some() {}
-            if let Some(Network { link, .. }) = &mut self.network
-                && link.send(&FrameEvent::Fault(reason.into())) != Err(Error::Full)
+            if let Some(network) = &mut self.network
+                && network.tell(faults) != Err(Error::Full)
             {
+                let link = &mut network.link;
                 while link.flush().is_ok() && link.is_behind() && now() < end {
                     evolos_cell::sleep(POLL);
                 }
@@ -192,27 +236,60 @@ impl NetworkDriver {
             }
             let _ = wait(&[self.manager.handle()], Some(POLL));
         }
-        panic!("the card {reason}");
+        panic!("{faults:?}");
     }
 
-    /// Passes frames on in both directions. A card that stops ends the cell,
-    /// and the manager starts it again.
-    pub fn run(mut self, mut card: impl Ethernet) -> ! {
-        let [a, b, c, d, e, f] = card.address();
-        log!("network card {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
+    /// Passes frames on in both directions, for each card on its own. A card
+    /// that stops ends the cell, and the manager starts it again. Returns only
+    /// if there is no card.
+    pub fn run(mut self, started: Vec<Started<impl Ethernet>>) {
+        let mut cards = Vec::new();
+        let mut faults = Vec::new();
+        for (number, one) in (0..).zip(started.into_iter().take(MAX_LINES)) {
+            let (vendor, device) = (one.vendor, one.device);
+            match one.card {
+                Ok(card) => {
+                    let [a, b, c, d, e, f] = card.address();
+                    log!("network card {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
+                    cards.push(Working {
+                        number,
+                        vendor,
+                        device,
+                        card,
+                    });
+                }
+                Err(reason) => {
+                    log!("the card {vendor:04x}:{device:04x} {reason}");
+                    faults.push(FrameEvent::Fault {
+                        card: number,
+                        vendor,
+                        device,
+                        reason,
+                    });
+                }
+            }
+        }
+        if cards.is_empty() {
+            if !faults.is_empty() {
+                self.fail(&faults);
+            }
+            return;
+        }
         loop {
             while self.next_grant().is_some() {}
-            if card.has_stopped(now()) {
-                self.fail("has stopped");
+            let time = now();
+            for one in &mut cards {
+                if one.card.has_stopped(time) {
+                    let fault = one.fault("has stopped");
+                    self.fail(&[fault]);
+                }
             }
-            match self
-                .network
-                .as_mut()
-                .map(|network| network.serve(&mut card))
-            {
-                None | Some(Ok(())) => {}
-                Some(Err(Problem::Card)) => self.fail("breaks the rules"),
-                Some(Err(Problem::Network)) => self.network = None,
+            if let Some(network) = &mut self.network {
+                match network.serve(&mut cards, &faults) {
+                    Ok(()) => {}
+                    Err(Problem::Card(fault)) => self.fail(&[fault]),
+                    Err(Problem::Network) => self.network = None,
+                }
             }
             let manager = self.manager.handle();
             let _ = match &self.network {
@@ -224,14 +301,8 @@ impl NetworkDriver {
 }
 
 enum Problem {
-    Card,
+    Card(FrameEvent),
     Network,
-}
-
-impl From<Broken> for Problem {
-    fn from(_: Broken) -> Self {
-        Problem::Card
-    }
 }
 
 impl From<Error> for Problem {
@@ -241,31 +312,63 @@ impl From<Error> for Problem {
 }
 
 impl Network {
-    fn serve(&mut self, card: &mut impl Ethernet) -> Result<(), Problem> {
-        let link = &mut self.link;
-        let (address, cable) = (card.address(), card.has_cable());
-        if self.cable != Some(cable) {
-            match link.send(&FrameEvent::State { address, cable }) {
-                Ok(()) => self.cable = Some(cable),
-                Err(Error::Full) => {}
-                Err(error) => return Err(error.into()),
+    fn tell(&mut self, faults: &[FrameEvent]) -> Result<(), Error> {
+        while let Some(fault) = faults.get(self.faults) {
+            self.link.send(fault)?;
+            self.faults += 1;
+        }
+        Ok(())
+    }
+
+    fn serve(
+        &mut self,
+        cards: &mut [Working<impl Ethernet>],
+        faults: &[FrameEvent],
+    ) -> Result<(), Problem> {
+        match self.tell(faults) {
+            Ok(()) | Err(Error::Full) => {}
+            Err(error) => return Err(error.into()),
+        }
+        for one in cards.iter_mut() {
+            let state = one.state();
+            let known = &mut self.states[usize::from(one.number)];
+            if *known != Some(state) {
+                match self.link.send(&FrameEvent::State(state)) {
+                    Ok(()) => *known = Some(state),
+                    Err(Error::Full) => {}
+                    Err(error) => return Err(error.into()),
+                }
             }
         }
-        link.flush()?;
+        self.link.flush()?;
         for _ in 0..ROUND {
-            let Some((FrameRequest::Frame(part), _)) = link.receive()? else {
+            let Some((FrameRequest::Frame { card, part }, _)) = self.link.receive()? else {
                 break;
             };
-            if let Some(frame) = self.join.add(part) {
-                card.send(&frame)?;
+            let Some(one) = cards.iter_mut().find(|one| one.number == card) else {
+                continue;
+            };
+            if let Some(frame) = self.joins[usize::from(card)].add(part) {
+                let sent = one.card.send(&frame);
+                sent.map_err(|Broken| Problem::Card(one.fault(BREAKS)))?;
             }
         }
+        for one in cards {
+            self.pass_on(one)?;
+        }
+        Ok(())
+    }
+
+    /// Gives the network what this card received.
+    fn pass_on(&mut self, one: &mut Working<impl Ethernet>) -> Result<(), Problem> {
+        let card = one.number;
         for _ in 0..FRAMES_PER_ROUND {
-            let Some(frame) = card.receive()? else {
+            let frame = one.card.receive();
+            let Some(frame) = frame.map_err(|Broken| Problem::Card(one.fault(BREAKS)))? else {
                 break;
             };
             for part in split_frame(&frame) {
-                match link.send(&FrameEvent::Frame(part)) {
+                match self.link.send(&FrameEvent::Frame { card, part }) {
                     // The network is too slow. It asks again for what it misses.
                     Err(Error::Full) => break,
                     result => result?,

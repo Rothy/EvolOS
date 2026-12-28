@@ -55,7 +55,7 @@ pub use devices::{
     unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
-pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
+pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver, Started};
 pub use driver_list::{DriverNews, DriverProblem, DriverWish, ListedDriver};
 pub use frames::{FrameJoin, split_frame};
 pub use hardware::{
@@ -106,7 +106,7 @@ pub use workshop::{
     WorkshopEvent, WorkshopRequest, WorkshopState,
 };
 
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.
@@ -121,6 +121,12 @@ pub const MAX_FRAME: usize = 1514;
 /// Most network cards the manager reports.
 pub const MAX_CARDS: usize = 100;
 
+/// Most network cards that work at the same time, and most of one driver.
+pub const MAX_LINES: usize = 4;
+
+/// Most bytes of [`NetworkState::problem`].
+pub const MAX_PROBLEM: usize = 160;
+
 /// What two connected cells talk about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Service {
@@ -133,7 +139,7 @@ pub enum Service {
     /// The driver of a network card sends [`FrameEvent`], the network answers
     /// with [`FrameRequest`].
     Frames,
-    /// The network sends [`NetworkState`], the program answers with
+    /// The network sends a list of [`NetworkState`], the program answers with
     /// [`NetworkRequest`].
     Network,
     /// Like [`Service::Model`], but always the model on this PC.
@@ -267,8 +273,11 @@ pub enum FromManager {
         index: u8,
         cell: CellInfo,
     },
-    /// Comes with memory of a VirtIO device that holds this structure.
+    /// Comes with memory of a VirtIO device that holds this structure. The
+    /// structures of a device follow each other, [`VirtioPart::Common`] first.
     Virtio {
+        vendor: u16,
+        device: u16,
         part: VirtioPart,
         offset: u32,
     },
@@ -743,21 +752,39 @@ pub struct FramePart {
     pub data: Vec<u8>,
 }
 
+/// A card that works. A driver counts its cards from 0 on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardState {
+    pub card: u8,
+    pub vendor: u16,
+    pub device: u16,
+    pub address: [u8; 6],
+    pub cable: bool,
+    /// In megabits per second, if the card knows it. A wireless card tells what
+    /// it really achieves, in coarse steps.
+    pub speed: Option<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FrameEvent {
-    /// Sent first and after every change.
-    State {
-        address: [u8; 6],
-        cable: bool,
+    /// Sent first for each card and after every change.
+    State(CardState),
+    Frame {
+        card: u8,
+        part: FramePart,
     },
-    Frame(FramePart),
-    /// The driver gives up. Continues the sentence "The card ...".
-    Fault(String),
+    /// This card does not work. The reason continues the sentence "The card ...".
+    Fault {
+        card: u8,
+        vendor: u16,
+        device: u16,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FrameRequest {
-    Frame(FramePart),
+    Frame { card: u8, part: FramePart },
 }
 
 /// How far the way into the internet works. Each step needs the ones before.
@@ -781,6 +808,8 @@ pub enum NetworkStage {
     Online,
 }
 
+/// One line into the network. The network sends a list of at least one and at
+/// most [`MAX_LINES`]. New connections prefer the first one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkState {
     pub stage: NetworkStage,
@@ -792,6 +821,8 @@ pub struct NetworkState {
     pub address: Option<Address>,
     pub router: Option<Ipv4Addr>,
     pub names: Option<Ipv4Addr>,
+    /// In megabits per second.
+    pub speed: Option<u32>,
     /// Why the driver gave up. Continues the sentence "The card ...".
     pub problem: Option<String>,
 }
@@ -807,7 +838,12 @@ pub struct Address {
 pub enum NetworkRequest {
     /// Tries again whether the internet can be reached.
     Check,
-    Set(Addressing),
+    /// A fixed address belongs to one card, the others get theirs from the
+    /// network. Without a card, the first one that works gets it.
+    Set {
+        addressing: Addressing,
+        card: Option<[u8; 6]>,
+    },
     /// Looks for servers with models close to this PC, once. Other cells learn
     /// what it finds with [`ConnectionEvent::Found`].
     Search,
@@ -884,6 +920,31 @@ mod tests {
             assert!(before.iter().all(|part| join.add(part, false).is_none()));
             assert_eq!(join.add(last, true).as_ref(), Some(&text));
         }
+    }
+
+    #[test]
+    fn the_states_of_all_lines_fit_into_a_message() {
+        let state = NetworkState {
+            stage: NetworkStage::RouterSilent,
+            card: Some(NetworkCard {
+                vendor: u16::MAX,
+                device: u16::MAX,
+                wireless: true,
+                has_driver: true,
+            }),
+            hardware_address: Some([255; 6]),
+            automatic: true,
+            address: Some(Address {
+                ip: Ipv4Addr::BROADCAST,
+                prefix: 32,
+            }),
+            router: Some(Ipv4Addr::BROADCAST),
+            names: Some(Ipv4Addr::BROADCAST),
+            speed: Some(u32::MAX),
+            problem: Some("x".repeat(MAX_PROBLEM)),
+        };
+        let states = vec![state; MAX_LINES];
+        assert!(link::encode(&states).len() <= MAX_MESSAGE);
     }
 
     #[test]

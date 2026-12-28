@@ -235,7 +235,7 @@ fn a_full_chat_accepts_nothing() {
 #[test]
 fn the_model_explains_the_network_and_proposes() {
     let mut app = started();
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     enter(&mut app, "Am I online?");
     let mut expected = facts(0, &app, "Am I online?");
     expected.push(say(0, "Am I online?"));
@@ -254,7 +254,13 @@ fn the_model_explains_the_network_and_proposes() {
     let call = Call::SetAddress(usual());
     assert_eq!(app.question, Some(Question::Call(call)));
     click(&mut app, Action::Run(call));
-    assert_eq!(caused(&mut app), [set(usual())]);
+    assert_eq!(
+        caused(&mut app),
+        [Effect::Setup(Request::Network(NetworkRequest::Set {
+            addressing: usual(),
+            card: online().hardware_address,
+        }))]
+    );
 }
 
 #[test]
@@ -318,7 +324,7 @@ fn the_model_sets_the_time_zone() {
 #[test]
 fn the_model_checks_the_network() {
     let mut app = started();
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     let check = r#"{"name": "check_network", "arguments": {}}"#;
     exchange(&mut app, "No page loads", check, End::Finished);
     let expected = Effect::Setup(Request::Network(NetworkRequest::Check));

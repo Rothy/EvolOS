@@ -1,7 +1,7 @@
 //! Several EvolOS in one home network without a router.
 
 use super::{Line, link_local};
-use crate::Side;
+use crate::{Side, lines::Network};
 use core::{
     net::{Ipv4Addr, SocketAddr},
     time::Duration,
@@ -31,7 +31,7 @@ fn four_of(who: u8) -> SocketAddr {
 }
 
 struct Home {
-    all: Vec<Line>,
+    all: Vec<Network>,
     now: Duration,
     /// Frames that carry UDP to the port of multicast DNS.
     said: usize,
@@ -49,7 +49,8 @@ impl Home {
                 router: None,
                 names: None,
             };
-            let mut one = Line::new(hardware(who), addressing, who.into(), Duration::ZERO);
+            let mut one = Network::single(hardware(who), who.into());
+            one.set(addressing, None, Duration::ZERO);
             one.set_cable(true, Duration::ZERO);
             one
         };
@@ -62,7 +63,7 @@ impl Home {
         home
     }
 
-    fn one(&mut self, who: u8) -> &mut Line {
+    fn one(&mut self, who: u8) -> &mut Network {
         &mut self.all[usize::from(who) - 1]
     }
 
@@ -72,16 +73,17 @@ impl Home {
             self.now += STEP;
             for at in 0..self.all.len() {
                 self.all[at].poll(self.now);
-                for frame in self.all[at].take_frames() {
+                for frame in self.all[at].frames() {
                     let port = 5353u16.to_be_bytes();
                     let is_said = frame.get(36..38) == Some(&port[..])
                         || frame[12..14] == [0x86, 0xDD] && frame.get(56..58) == Some(&port[..]);
                     self.said += usize::from(is_said);
                     // Like a card that lets through all groups.
                     for (_, other) in self.all.iter_mut().enumerate().filter(|(it, _)| *it != at) {
-                        let is_for_it = frame[0] & 1 == 1 || frame[..6] == other.hardware_address;
+                        let is_for_it =
+                            frame[0] & 1 == 1 || frame[..6] == other.all[0].line.hardware_address;
                         if is_for_it {
-                            other.receive(frame.clone());
+                            other.hear(frame.clone());
                         }
                     }
                 }
@@ -135,8 +137,8 @@ fn data(id: u32, data: &[u8]) -> Event {
     Event::Connection(ConnectionEvent::Data { id, data })
 }
 
-fn is_open(network: &mut Line) -> bool {
-    let sockets = network.sockets.set.iter();
+fn is_open(network: &Network) -> bool {
+    let sockets = network.all[0].line.sockets.set.iter();
     sockets
         .filter(|(_, socket)| match socket {
             smoltcp::socket::Socket::Tcp(socket) => socket.is_open(),
@@ -192,10 +194,10 @@ fn many_questions_get_few_answers() {
         home.now += STEP;
         home.all[0].poll(home.now);
         for at in [1, 0] {
-            for frame in home.all[at].take_frames() {
+            for frame in home.all[at].frames() {
                 let is_answer = at == 0 && frame.len() > 120;
                 home.said += usize::from(is_answer);
-                home.all[1 - at].receive(frame);
+                home.all[1 - at].hear(frame);
             }
         }
     }
@@ -284,6 +286,7 @@ fn whoever_comes_from_the_internet_is_not_let_in() {
                 router,
                 names,
             },
+            None,
             now,
         );
     }
@@ -293,12 +296,13 @@ fn whoever_comes_from_the_internet_is_not_let_in() {
         interface,
         sockets,
         ..
-    } = home.one(2);
+    } = &mut home.one(2).all[0].line;
     let to = "203.0.113.1:48631".parse().unwrap();
     units.connections.open(1, to, interface, sockets, now);
     home.pass(2);
     assert_eq!(home.events(1), []);
-    assert_eq!(home.events(2).last(), Some(&closed(1)));
+    let events = home.one(2).all[0].line.take(Side::Units, usize::MAX);
+    assert_eq!(events.last(), Some(&closed(1)));
 }
 
 #[test]
@@ -354,6 +358,7 @@ fn after_a_new_address_the_unit_is_found_there() {
             router,
             names,
         },
+        None,
         now,
     );
     let found = home.find(2);

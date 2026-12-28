@@ -53,7 +53,7 @@ impl Screen {
     pub(crate) fn full() -> Self {
         let mut screen = Screen::new();
         let setup = &mut screen.setup;
-        setup.network = Some(online());
+        setup.network = vec![online()];
         setup.computer.memory_mib = 8000;
         setup.models_connected();
         for event in events(three()) {
@@ -343,7 +343,10 @@ fn settings_survive_a_restart() {
     setup.take_effects();
     setup.network_connected();
     setup.models_connected();
-    let set = Effect::Network(NetworkRequest::Set(address));
+    let set = Effect::Network(NetworkRequest::Set {
+        addressing: address,
+        card: online().hardware_address,
+    });
     let both = using(&["qwen3:30b", "gemma3:4b"]);
     assert_eq!(setup.take_effects(), [set, allow(), both]);
 

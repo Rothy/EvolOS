@@ -43,7 +43,7 @@ pub fn context(question: &str, setup: &Setup, did: Option<&str>, in_words: bool)
         text += &facts;
     }
     if network::is_meant(question) {
-        text += &network::facts(setup.network.as_ref());
+        text += &network::facts(&setup.network);
     }
     if in_words {
         text += "Answer in words. I do not want a tool.\n";
@@ -92,13 +92,13 @@ fn depends_on_time(question: &str) -> bool {
 }
 
 /// Reads an answer to this question. No value that the model made up counts.
-pub fn read(answer: &str, question: &str, state: Option<&NetworkState>, current: Layout) -> Answer {
+pub fn read(answer: &str, question: &str, lines: &[NetworkState], current: Layout) -> Answer {
     let Answer::Call(call) = actions::read(answer) else {
         return actions::read(answer);
     };
     let known = match call {
         Call::SetAddress(addressing) => {
-            network::without_inventions(addressing, question, state).map(Call::SetAddress)
+            network::without_inventions(addressing, question, lines).map(Call::SetAddress)
         }
         Call::FindModels(computer) => Some(Call::FindModels(models::without_inventions(
             computer, question,
@@ -184,6 +184,7 @@ pub(crate) mod tests {
             }),
             router: Some([192, 168, 1, 1].into()),
             names: None,
+            speed: None,
             problem: None,
         }
     }
@@ -202,7 +203,7 @@ pub(crate) mod tests {
     #[test]
     fn a_question_brings_what_the_model_needs() {
         let mut setup = Setup::default();
-        setup.network = Some(online());
+        setup.network = vec![online()];
         setup.layout = Layout::German;
         assert_eq!(context("What can I do today?", &setup, None, false), None);
         setup.clock.event(time());
@@ -265,7 +266,7 @@ pub(crate) mod tests {
         for topic in handbook::topics() {
             for text in topic.text.split('`').skip(1).step_by(2) {
                 let mut app = started();
-                app.setup.network = Some(online());
+                app.setup.network = vec![online()];
                 // So that every layout and zone is another one.
                 let other = if text.ends_with("US") {
                     Layout::German
@@ -314,29 +315,29 @@ pub(crate) mod tests {
 
     #[test]
     fn invented_values_do_not_count() {
-        let read = |answer: &str, question: &str, state: Option<&NetworkState>| {
+        let read = |answer: &str, question: &str, state: &[NetworkState]| {
             read(answer, question, state, Layout::Us)
         };
         let ask = "Give me 192.168.1.50, the router is 192.168.1.1";
-        assert!(matches!(read(ADDRESS, ask, None), Answer::Call(_)));
+        assert!(matches!(read(ADDRESS, ask, &[]), Answer::Call(_)));
         assert!(matches!(
-            read(ADDRESS, "Keep my address", Some(&online())),
+            read(ADDRESS, "Keep my address", &[online()]),
             Answer::Call(_)
         ));
         for question in ["Fix my network", "I want the IP 192.168.1.50"] {
-            assert_eq!(read(ADDRESS, question, None), Answer::Unusable);
+            assert_eq!(read(ADDRESS, question, &[]), Answer::Unusable);
         }
         let us = r#"{"name": "set_keyboard", "arguments": {"layout": "us"}}"#;
         let german = Answer::Call(Call::SetKeyboard(Layout::German));
         for question in ["I have a German keyboard", "Keyboard umschalten"] {
-            assert_eq!(read(us, question, None), german, "{question}");
+            assert_eq!(read(us, question, &[]), german, "{question}");
         }
         let find = r#"{"name": "find_models", "arguments": {"computer": "192.168.1.1"}}"#;
         let everywhere = Answer::Call(Call::FindModels(None));
-        assert_eq!(read(find, "Find models in my network", None), everywhere);
-        assert_eq!(read("{}", "Write some JSON", None), Answer::Words);
+        assert_eq!(read(find, "Find models in my network", &[]), everywhere);
+        assert_eq!(read("{}", "Write some JSON", &[]), Answer::Words);
         assert_eq!(
-            read(RESTART, "Please restart", None),
+            read(RESTART, "Please restart", &[]),
             Answer::Call(Call::Restart)
         );
         let berlin = Call::SetTimeZone(named("Berlin"));

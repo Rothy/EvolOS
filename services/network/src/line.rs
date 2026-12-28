@@ -1,13 +1,13 @@
 //! One line into the network: its address, router, neighbours and connections.
 
-use alloc::{vec, vec::Vec};
+use alloc::{string::String, vec, vec::Vec};
 use core::{
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV4},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     time::Duration,
 };
 use evolos_protocol::{
     Address, Addressing, Announcement, ConnectionEvent, NetworkCard, NetworkStage, NetworkState,
-    TimeServerEvent, UNIT_PORT, UnitConnectionEvent,
+    TimeServerEvent, UnitConnectionEvent,
 };
 use smoltcp::{
     iface::{Config, Interface, SocketHandle},
@@ -16,12 +16,13 @@ use smoltcp::{
 };
 
 use crate::{
-    Allowed, PATIENCE, Side, Sites, arp,
+    PATIENCE, Side, arp,
     check::Check,
-    connections::{Connections, is_place, is_place_of_device},
+    choice::Reach,
+    connections::Connections,
     frames::Frames,
     instant,
-    internet::{Internet, is_known},
+    internet::Internet,
     search::Search,
     sockets::Sockets,
     times::Times,
@@ -32,10 +33,20 @@ const FIRST_REPEAT: Duration = Duration::from_secs(5);
 const LAST_REPEAT: Duration = Duration::from_secs(300);
 /// How often to look at the time while something is being tried.
 const BUSY: Duration = Duration::from_millis(100);
-const IDLE: Duration = Duration::from_secs(1);
+pub const IDLE: Duration = Duration::from_secs(1);
 /// For answers of models at home.
 pub const RECEIVE: usize = 16 << 10;
 pub const CONNECT_LIMIT: Duration = Duration::from_secs(3);
+/// A doubt costs a check, so there is not another one before this.
+const DOUBT_PAUSE: Duration = Duration::from_secs(30);
+
+/// Where a connection leads.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    Address(SocketAddr),
+    /// Name of a server in the internet.
+    Name(String),
+}
 
 pub struct Line {
     interface: Interface,
@@ -57,6 +68,11 @@ pub struct Line {
     /// Since when there is no address.
     waiting_since: Duration,
     result: Option<NetworkStage>,
+    /// The last check that ended reached the internet.
+    is_proven: bool,
+    /// A connection into the internet failed here, so it is checked again.
+    is_doubted: bool,
+    doubted_at: Option<Duration>,
     next_check: Option<Duration>,
     pause: Duration,
 }
@@ -95,13 +111,9 @@ pub fn link_local([a, b, c, d, e, f]: [u8; 6]) -> Ipv6Addr {
 }
 
 impl Line {
-    /// Starts without a cable. `seed` makes ports and transactions hard to guess.
-    pub fn new(
-        hardware_address: [u8; 6],
-        addressing: Addressing,
-        seed: u64,
-        now: Duration,
-    ) -> Line {
+    /// Starts without a cable. `number` is one that no other line has, `seed`
+    /// makes ports and transactions hard to guess.
+    pub fn new(hardware_address: [u8; 6], number: u8, seed: u64, now: Duration) -> Line {
         let mut frames = Frames::default();
         let mut config = Config::new(EthernetAddress(hardware_address).into());
         config.random_seed = seed;
@@ -123,17 +135,20 @@ impl Line {
             check,
             home: Connections::new(RECEIVE, CONNECT_LIMIT),
             devices: Connections::new(RECEIVE, CONNECT_LIMIT),
-            units: Units::new(),
+            units: Units::new(number),
             internet: Internet::new(names),
             sites: Internet::new(names),
             times: Times::new(names),
             search: None,
             hardware_address,
             cable: false,
-            addressing,
+            addressing: Addressing::Automatic,
             lease: None,
             waiting_since: now,
             result: None,
+            is_proven: false,
+            is_doubted: false,
+            doubted_at: None,
             next_check: None,
             pause: FIRST_REPEAT,
         }
@@ -149,12 +164,58 @@ impl Line {
         }
     }
 
-    /// Settings that no computer can use are ignored.
     pub fn set(&mut self, addressing: Addressing, now: Duration) {
-        if addressing.is_usable() {
-            self.addressing = addressing;
-            self.restart(now);
+        self.addressing = addressing;
+        self.restart(now);
+    }
+
+    pub fn addressing(&self) -> Addressing {
+        self.addressing
+    }
+
+    pub fn hardware_address(&self) -> [u8; 6] {
+        self.hardware_address
+    }
+
+    pub fn has_cable(&self) -> bool {
+        self.cable
+    }
+
+    pub fn lease(&self) -> Option<Lease> {
+        self.lease
+    }
+
+    pub fn reach(&self) -> Reach {
+        match (self.cable, self.lease) {
+            (false, _) => Reach::Nothing,
+            (true, None) => Reach::Cable,
+            (true, Some(_)) if self.is_proven => Reach::Internet,
+            (true, Some(_)) => Reach::Network,
         }
+    }
+
+    pub fn is_doubted(&self) -> bool {
+        self.is_doubted
+    }
+
+    /// A connection into the internet failed here. Checks the way again, while
+    /// everything else goes on.
+    pub fn doubt(&mut self, now: Duration) {
+        let is_new = self.doubted_at.is_none_or(|time| now >= time + DOUBT_PAUSE);
+        if self.is_proven && is_new && !self.check.is_running() {
+            self.is_doubted = true;
+            self.doubted_at = Some(now);
+            self.pause = FIRST_REPEAT;
+            self.next_check = Some(now);
+        }
+    }
+
+    /// The own addresses, valid or not.
+    pub fn own(&self) -> impl Iterator<Item = IpAddr> + use<> {
+        let Places { six, four } = self.places();
+        [Some(six.into()), four.map(Into::into)]
+            .into_iter()
+            .flatten()
     }
 
     /// Checks the way into the internet again.
@@ -192,6 +253,7 @@ impl Line {
         self.units.moved(now);
         self.forget_time();
         self.lease = lease;
+        (self.is_proven, self.is_doubted) = (false, false);
         let own = Ipv6Cidr::new(link_local(self.hardware_address), 64);
         self.interface.update_ip_addrs(|addresses| {
             addresses.clear();
@@ -238,25 +300,48 @@ impl Line {
         }
     }
 
-    pub fn open(&mut self, id: u32, to: SocketAddrV4, allowed: &Allowed, now: Duration) {
-        if self.lease.is_none() || !allowed.contains(to) {
-            return self.home.refuse(id);
+    /// Opens a connection. Whether it is allowed is known before.
+    pub fn open(&mut self, side: Side, id: u32, to: &Place, now: Duration) {
+        let offline = ConnectionEvent::Offline { id };
+        let (interface, sockets) = (&mut self.interface, &mut self.sockets);
+        match to {
+            Place::Name(server) => {
+                let way = match side {
+                    Side::Sites => &mut self.sites,
+                    _ => &mut self.internet,
+                };
+                match self.lease.map(|lease| lease.names) {
+                    Some(Some(names)) => way.open(id, server, names, interface, sockets, now),
+                    Some(None) => way.connections.refuse(id),
+                    None => way.connections.tell(offline),
+                }
+            }
+            Place::Address(to) => {
+                // With IPv6, nobody has to assign addresses.
+                let is_ready = self.cable && (to.is_ipv6() || self.lease.is_some());
+                let connections = self.connections(side);
+                if !is_ready {
+                    return connections.tell(offline);
+                }
+                let (interface, sockets) = (&mut self.interface, &mut self.sockets);
+                let connections = match side {
+                    Side::Devices => &mut self.devices,
+                    Side::Units => &mut self.units.connections,
+                    _ => &mut self.home,
+                };
+                connections.open(id, *to, interface, sockets, now);
+            }
         }
-        self.home
-            .open(id, to.into(), &mut self.interface, &mut self.sockets, now);
     }
 
-    /// Opens a connection to a device with EvolOS. With IPv6, it needs nobody
-    /// who assigns addresses.
-    pub fn open_device(&mut self, id: u32, to: SocketAddr, now: Duration) {
-        if !self.cable || to.is_ipv4() && self.lease.is_none() {
-            return self.devices.tell(ConnectionEvent::Offline { id });
+    fn connections(&mut self, side: Side) -> &mut Connections {
+        match side {
+            Side::Home => &mut self.home,
+            Side::Devices => &mut self.devices,
+            Side::Units => &mut self.units.connections,
+            Side::Internet => &mut self.internet.connections,
+            Side::Sites => &mut self.sites.connections,
         }
-        if !is_place_of_device(to) {
-            return self.devices.refuse(id);
-        }
-        self.devices
-            .open(id, to, &mut self.interface, &mut self.sockets, now);
     }
 
     fn places(&self) -> Places {
@@ -278,51 +363,6 @@ impl Line {
         self.units.find(now);
         if !self.cable {
             self.units.stop_search();
-        }
-    }
-
-    /// Opens a connection to another manager.
-    pub fn open_unit(&mut self, id: u32, to: SocketAddr, now: Duration) {
-        let connections = &mut self.units.connections;
-        if !self.cable || to.is_ipv4() && self.lease.is_none() {
-            return connections.tell(ConnectionEvent::Offline { id });
-        }
-        if !is_place(to, UNIT_PORT) {
-            return connections.refuse(id);
-        }
-        connections.open(id, to, &mut self.interface, &mut self.sockets, now);
-    }
-
-    pub fn take_unit_events(&mut self, most: usize) -> Vec<UnitConnectionEvent> {
-        self.units.take_events(&mut self.sockets, most)
-    }
-
-    /// Opens an encrypted connection to a server in the internet, if EvolOS
-    /// knows it.
-    pub fn open_internet(&mut self, id: u32, server: &str, now: Duration) {
-        self.open_name(Side::Internet, id, server, is_known(server), now);
-    }
-
-    /// The same for a server of a web page, if a person agreed to it.
-    pub fn open_site(&mut self, id: u32, server: &str, sites: &Sites, now: Duration) {
-        self.open_name(Side::Sites, id, server, sites.contains(server), now);
-    }
-
-    fn open_name(&mut self, side: Side, id: u32, server: &str, is_allowed: bool, now: Duration) {
-        let Line {
-            internet,
-            sites,
-            interface,
-            sockets,
-            ..
-        } = self;
-        let way = if side == Side::Sites { sites } else { internet };
-        let Some(lease) = self.lease else {
-            return way.connections.tell(ConnectionEvent::Offline { id });
-        };
-        match lease.names.filter(|_| is_allowed) {
-            Some(names) => way.open(id, server, names, interface, sockets, now),
-            None => way.connections.refuse(id),
         }
     }
 
@@ -365,17 +405,18 @@ impl Line {
         }
     }
 
-    /// What happened to the connections, at most this many messages. For
-    /// [`Side::Units`], there is [`Line::take_unit_events`].
-    pub fn take_events(&mut self, side: Side, most: usize) -> Vec<ConnectionEvent> {
+    /// What happened on this side, at most this many messages.
+    pub fn take(&mut self, side: Side, most: usize) -> Vec<UnitConnectionEvent> {
+        let sockets = &mut self.sockets;
         let connections = match side {
             Side::Home => &mut self.home,
             Side::Devices => &mut self.devices,
-            Side::Units => return Vec::new(),
+            Side::Units => return self.units.take_events(sockets, most),
             Side::Internet => &mut self.internet.connections,
             Side::Sites => &mut self.sites.connections,
         };
-        connections.take_events(&mut self.sockets, most)
+        let events = connections.take_events(sockets, most).into_iter();
+        events.map(UnitConnectionEvent::Connection).collect()
     }
 
     /// Sends a packet to a time server, unless that one was asked just now.
@@ -415,8 +456,8 @@ impl Line {
         self.frames.take_outgoing()
     }
 
-    /// Does everything that is due.
-    pub fn poll(&mut self, now: Duration) {
+    /// Does everything that is due. `own` are the addresses of all lines.
+    pub fn poll(&mut self, own: &[IpAddr], now: Duration) {
         if !self.cable {
             self.frames.clear();
             self.sockets.clean();
@@ -429,7 +470,7 @@ impl Line {
         self.devices.poll(&mut self.sockets, now);
         let places = self.places();
         self.units
-            .poll(places, &mut self.interface, &mut self.sockets, now);
+            .poll(places, own, &mut self.interface, &mut self.sockets, now);
         if let Some(lease) = self.lease {
             self.use_lease(&lease, now);
         }
@@ -452,6 +493,13 @@ impl Line {
         );
         if let Some(stage) = result {
             self.result = Some(stage);
+            self.is_proven = stage == NetworkStage::Online;
+            if self.is_doubted && stage == NetworkStage::RouterSilent {
+                // Nothing gets through, so nobody has to wait for a timeout.
+                self.disconnect(Side::Internet);
+                self.disconnect(Side::Sites);
+            }
+            self.is_doubted = false;
             if stage != NetworkStage::Online {
                 self.next_check = Some(now + self.pause);
                 self.pause = (self.pause * 2).min(LAST_REPEAT);
@@ -524,7 +572,7 @@ impl Line {
             .map_or(limit, |delay| limit.min(delay.into()))
     }
 
-    pub fn state(&self, card: Option<NetworkCard>, now: Duration) -> NetworkState {
+    pub fn state(&self, card: NetworkCard, speed: Option<u32>, now: Duration) -> NetworkState {
         let stage = if !self.cable {
             NetworkStage::NoCable
         } else if self.lease.is_some() {
@@ -536,12 +584,13 @@ impl Line {
         };
         NetworkState {
             stage,
-            card,
+            card: Some(card),
             hardware_address: Some(self.hardware_address),
             automatic: self.addressing == Addressing::Automatic,
             address: self.lease.map(|lease| lease.address),
             router: self.lease.and_then(|lease| lease.router),
             names: self.lease.and_then(|lease| lease.names),
+            speed: speed.filter(|_| self.cable),
             problem: None,
         }
     }

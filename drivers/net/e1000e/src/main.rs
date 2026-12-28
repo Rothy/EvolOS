@@ -4,24 +4,25 @@
 
 extern crate alloc;
 
-use alloc::string::String;
+use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_cell::{Registers, Shared, wait};
 use evolos_e1000e::{Family, card::Card, ring::BYTES};
-use evolos_protocol::{Ethernet, FromManager, NetworkDriver};
+use evolos_protocol::{Ethernet, FromManager, MAX_LINES, NetworkDriver, Started};
 
 evolos_cell::main!(main, heap: 2 << 20);
 
 const PAGES: usize = BYTES.div_ceil(4096);
 
-/// Collects what the manager gives. Without a card the result is `None`.
-fn start(driver: &mut NetworkDriver) -> Option<Result<impl Ethernet + use<>, String>> {
-    let mut card = None;
+/// Starts every card the manager gives.
+fn start(driver: &mut NetworkDriver) -> Vec<Started<impl Ethernet + use<>>> {
+    let mut cards = Vec::new();
     let dma = loop {
         match driver.next_grant() {
-            Some((FromManager::PciDevice { device, .. }, Some(memory))) => {
-                // Of several cards, the first one is used.
-                card = card.or(Family::of(device).map(|family| (family, memory)));
+            Some((FromManager::PciDevice { vendor, device }, Some(memory))) => {
+                if let Some(family) = Family::of(device).filter(|_| cards.len() < MAX_LINES) {
+                    cards.push((vendor, device, family, memory));
+                }
             }
             Some((FromManager::Dma, Some(dma))) => break dma,
             Some(_) => {}
@@ -30,18 +31,21 @@ fn start(driver: &mut NetworkDriver) -> Option<Result<impl Ethernet + use<>, Str
             }
         }
     };
-    let (family, memory) = card?;
-    let registers: Registers<'static> = Registers::map(&memory).expect("registers");
-    let memory = [(); 2].map(|()| Shared::new(&dma, PAGES).expect("memory for frames"));
-    let pause = |time: Duration| evolos_cell::sleep(time);
-    Some(Card::start(registers, family, memory, pause))
+    let start = |(vendor, device, family, memory)| {
+        let registers: Registers<'static> = Registers::map(&memory).expect("registers");
+        let memory = [(); 2].map(|()| Shared::new(&dma, PAGES).expect("memory for frames"));
+        let pause = |time: Duration| evolos_cell::sleep(time);
+        Started {
+            vendor,
+            device,
+            card: Card::start(registers, family, memory, pause),
+        }
+    };
+    cards.into_iter().map(start).collect()
 }
 
 fn main() {
     let mut driver = NetworkDriver::default();
-    match start(&mut driver) {
-        Some(Ok(card)) => driver.run(card),
-        Some(Err(reason)) => driver.fail(&reason),
-        None => {}
-    }
+    let cards = start(&mut driver);
+    driver.run(cards);
 }

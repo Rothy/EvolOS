@@ -71,6 +71,7 @@ pub mod status {
     pub const LINK: u32 = 1 << 1;
     pub const SPEED: u32 = 3 << 6;
     pub const SPEED_10: u32 = 0;
+    pub const SPEED_100: u32 = 1 << 6;
     pub const SPEED_1000: u32 = 2 << 6;
     pub const INIT_DONE: u32 = 1 << 9;
     pub const PHY_WAS_RESET: u32 = 1 << 10;

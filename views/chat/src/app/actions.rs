@@ -444,7 +444,7 @@ mod tests {
         let check = [Effect::Setup(Request::Network(NetworkRequest::Check))];
         click(&mut app, Action::Open(Section::Network));
         assert!(is_open(&app, Section::Network));
-        app.setup.network = Some(online());
+        app.setup.network = vec![online()];
         app.change(Change::CheckNetwork);
         assert_eq!(app.take_effects(), check);
         press(&mut app, keys::ESCAPE);
@@ -497,7 +497,7 @@ mod tests {
     #[test]
     fn a_computer_is_asked_by_hand() {
         let mut app = started();
-        app.setup.network = Some(online());
+        app.setup.network = vec![online()];
         enter(&mut app, models::EXAMPLE);
         assert_eq!(app.take_effects(), [], "nobody is there to ask");
         assert!(is_open(&app, Section::Model));

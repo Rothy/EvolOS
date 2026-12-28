@@ -249,7 +249,7 @@ mod tests {
     #[test]
     fn a_newer_view_answers_a_waiting_wish() {
         let mut app = started();
-        app.setup.network = Some(online());
+        app.setup.network = vec![online()];
         send(&mut app, "i need a flibber");
         assert_eq!(fetches(&mut app), [], "nothing can fetch");
         answer(&mut app, NONE);
@@ -291,7 +291,7 @@ mod tests {
     #[test]
     fn a_wish_is_only_asked_again_if_something_new_fits() {
         let mut app = started();
-        app.setup.network = Some(online());
+        app.setup.network = vec![online()];
         app.fetcher_connected();
         send(&mut app, "i need a tip splitter");
         answer(&mut app, NONE);
@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn a_newer_view_waits_until_the_model_chose() {
         let mut app = started();
-        app.setup.network = Some(online());
+        app.setup.network = vec![online()];
         app.fetcher_connected();
         send(&mut app, "i need a flibber");
         asked(&mut app);
@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn a_catalog_for_other_versions_is_fetched_once() {
         let mut app = started();
-        app.setup.network = Some(online());
+        app.setup.network = vec![online()];
         app.fetcher_connected();
         send(&mut app, "i need a flibber");
         fetches(&mut app);
@@ -407,7 +407,7 @@ mod tests {
         ];
         for fault in faults {
             let mut app = started();
-            app.setup.network = Some(online());
+            app.setup.network = vec![online()];
             app.fetcher_connected();
             send(&mut app, "i need a flibber");
             assert_eq!(fetches(&mut app).len(), 1);

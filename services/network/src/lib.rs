@@ -6,10 +6,12 @@ extern crate alloc;
 
 mod arp;
 mod check;
+mod choice;
 mod connections;
 mod frames;
 mod internet;
 mod line;
+mod lines;
 mod mdns;
 #[cfg(test)]
 mod router;
@@ -21,15 +23,14 @@ mod units;
 
 pub use connections::Allowed;
 pub use internet::is_known;
-pub use line::Line;
+pub use lines::{LineId, Network};
 pub use sites::Sites;
 
 use alloc::string::String;
 use core::time::Duration;
-use evolos_protocol::{NetworkCard, NetworkStage, NetworkState};
+use evolos_protocol::{MAX_PROBLEM, NetworkCard, NetworkStage, NetworkState};
 use smoltcp::time::Instant;
 
-const LONGEST_PROBLEM: usize = 80;
 /// How long the network may take to assign an address before the user should
 /// look into it.
 const PATIENCE: Duration = Duration::from_secs(8);
@@ -61,20 +62,22 @@ pub(crate) fn instant(now: Duration) -> Instant {
     Instant::from_micros(now.as_micros() as i64)
 }
 
-/// The state while no driver works. `waited` tells for how long, `problem` what
-/// the last driver said.
-pub fn without_driver(
-    cards: &[NetworkCard],
-    waited: Duration,
-    problem: Option<&str>,
-) -> NetworkState {
-    let card = card_in_use(cards);
-    let may_start = waited < PATIENCE && problem.is_none();
+/// The state while no driver says anything. `waited` tells for how long.
+fn without_driver(cards: &[NetworkCard], waited: Duration) -> NetworkState {
+    let card = first_card(cards);
     let stage = match card {
         None => NetworkStage::NoCard,
-        Some(card) if card.has_driver && may_start => NetworkStage::Starting,
+        Some(card) if card.has_driver && waited < PATIENCE => NetworkStage::Starting,
         Some(_) => NetworkStage::NoDriver,
     };
+    without_line(stage, card, None)
+}
+
+fn without_line(
+    stage: NetworkStage,
+    card: Option<NetworkCard>,
+    problem: Option<String>,
+) -> NetworkState {
     NetworkState {
         stage,
         card,
@@ -83,18 +86,25 @@ pub fn without_driver(
         address: None,
         router: None,
         names: None,
-        problem: problem.map(readable),
+        speed: None,
+        problem,
     }
 }
 
 /// Text of a driver, made fit to show.
 fn readable(text: &str) -> String {
-    let letters = text.chars().filter(|letter| !letter.is_control());
-    letters.take(LONGEST_PROBLEM).collect()
+    let mut fit = String::new();
+    for letter in text.chars().filter(|letter| !letter.is_control()) {
+        if fit.len() + letter.len_utf8() > MAX_PROBLEM {
+            break;
+        }
+        fit.push(letter);
+    }
+    fit
 }
 
 /// The first card with a driver, or else one with a cable.
-pub fn card_in_use(cards: &[NetworkCard]) -> Option<NetworkCard> {
+fn first_card(cards: &[NetworkCard]) -> Option<NetworkCard> {
     let with_driver = cards.iter().find(|card| card.has_driver);
     let with_cable = || cards.iter().find(|card| !card.wireless);
     with_driver
@@ -116,7 +126,7 @@ mod tests {
             has_driver,
         };
         let stage = |cards: &[NetworkCard], seconds| {
-            let state = without_driver(cards, Duration::from_secs(seconds), None);
+            let state = without_driver(cards, Duration::from_secs(seconds));
             (state.stage, state.card.map(|card| card.device))
         };
         assert_eq!(stage(&[], 0), (NetworkStage::NoCard, None));
@@ -129,18 +139,10 @@ mod tests {
     }
 
     #[test]
-    fn a_driver_that_gives_up_is_reported_at_once() {
-        let card = NetworkCard {
-            vendor: 1,
-            device: 3,
-            wireless: false,
-            has_driver: true,
-        };
-        let state = without_driver(&[card], Duration::ZERO, Some("does not reset"));
-        assert_eq!(state.stage, NetworkStage::NoDriver);
-        assert_eq!(state.problem.as_deref(), Some("does not reset"));
+    fn the_text_of_a_driver_is_made_readable() {
+        assert_eq!(readable("does not reset"), "does not reset");
         let long = "a\nb\u{1b}".repeat(1000);
-        let state = without_driver(&[card], Duration::ZERO, Some(&long));
-        assert_eq!(state.problem, Some("ab".repeat(LONGEST_PROBLEM / 2)));
+        assert_eq!(readable(&long), "ab".repeat(MAX_PROBLEM / 2));
+        assert_eq!(readable(&"\u{1F600}".repeat(1000)).len(), MAX_PROBLEM);
     }
 }

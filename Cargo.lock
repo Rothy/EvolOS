@@ -1509,6 +1509,23 @@ name = "evolos-api"
 version = "0.2.0"
 
 [[package]]
+name = "evolos-automate"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+]
+
+[[package]]
+name = "evolos-automation-view"
+version = "0.1.0"
+dependencies = [
+ "evolos-elements",
+ "evolos-protocol",
+ "evolos-setup",
+]
+
+[[package]]
 name = "evolos-boot"
 version = "0.2.0"
 dependencies = [

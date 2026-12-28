@@ -399,7 +399,9 @@ impl Devices {
                 | DevicesRequest::Switch { id, .. }
                 | DevicesRequest::Describe { id, .. }
                 | DevicesRequest::Setup { id, .. }
-                | DevicesRequest::Update { id, .. } => failed(id, DeviceProblem::Passive),
+                | DevicesRequest::Update { id, .. }
+                | DevicesRequest::Introduce { id, .. }
+                | DevicesRequest::EndIntroduction { id, .. } => failed(id, DeviceProblem::Passive),
                 // Only the active manager changes something. The view does not
                 // offer it.
                 _ => Vec::new(),
@@ -494,6 +496,10 @@ impl Devices {
             DevicesRequest::Setup { id, device, setup } => {
                 self.wish(id, device, Wish::Setup(setup), now)
             }
+            DevicesRequest::Introduce { id, .. } | DevicesRequest::EndIntroduction { id, .. } => {
+                failed(id, DeviceProblem::UnknownIntroduction)
+            }
+            DevicesRequest::Answer { .. } => Vec::new(),
             DevicesRequest::Updates { device, updates } => {
                 self.choose_updates(device, updates);
                 self.with(device, |_| shown())

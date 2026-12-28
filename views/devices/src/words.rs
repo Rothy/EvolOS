@@ -78,6 +78,11 @@ pub fn explain(problem: &DeviceProblem) -> String {
             "This device never gets new firmware. You can change that on its page.".into()
         }
         DeviceProblem::BadFile => "The file on the stick is damaged or changed.".into(),
+        DeviceProblem::OldFirmware => "This device needs newer firmware for it.".into(),
+        DeviceProblem::SameDevice => "Choose two different devices.".into(),
+        DeviceProblem::UnknownIntroduction => {
+            "The devices do not know each other any more.".into()
+        }
         DeviceProblem::Refused(_) => "The device refused this. Nothing was changed.".into(),
         DeviceProblem::Nonsense => {
             "The device answered something that makes no sense, so its state is not known.".into()

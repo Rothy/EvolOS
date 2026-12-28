@@ -282,6 +282,71 @@ pub enum DevicesRequest {
         id: u32,
         device: PublicKey,
     },
+    /// Lets a device use an output of another one, also while EvolOS is off, see
+    /// docs/adr/0050-devices-talk-directly.md. Only after a person agreed to
+    /// exactly this, also to the harm that the output can do.
+    /// [`DevicesEvent::Done`] means that both devices have taken it.
+    Introduce {
+        id: u32,
+        introduction: Introduction,
+    },
+    /// Ends it. [`DevicesEvent::Done`] means that EvolOS wants it to end. A
+    /// device that cannot be reached hears of it later, and
+    /// [`IntroductionState::Ending`] says so until then.
+    EndIntroduction {
+        id: u32,
+        asks: PublicKey,
+        /// As in [`Introduction::name`].
+        name: String,
+    },
+    /// What a person said to the [`DevicesEvent::Question`] with this number.
+    Answer {
+        number: u32,
+        agreed: bool,
+    },
+}
+
+/// One device may use one output of another one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Introduction {
+    /// The device that wants something, such as the one with the button.
+    pub asks: PublicKey,
+    /// What the output is called there. Its rules use this name. No function
+    /// and no other introduction of that device has it.
+    pub name: String,
+    /// The device that does it, such as the one with the lamp.
+    pub acts: PublicKey,
+    /// The output, as that device calls it.
+    pub function: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntroductionInfo {
+    pub introduction: Introduction,
+    pub state: IntroductionState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IntroductionState {
+    /// Not both devices have taken it yet.
+    Beginning,
+    /// Both devices had it when they were asked last. It does nothing by itself:
+    /// a rule on the first device has to use it.
+    Known,
+    /// One of the devices does not have it any more, for example because
+    /// somebody changed it with a cable.
+    Lost,
+    /// These devices still have to hear that it is over.
+    Ending { asks: bool, acts: bool },
+}
+
+/// Automation wants something that can do harm.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Question {
+    pub number: u32,
+    pub device: PublicKey,
+    pub function: String,
+    pub on: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -428,6 +493,16 @@ pub enum DevicesEvent {
         /// How many more there were.
         more: u16,
     },
+    /// Sent for each introduction after all devices, and after every change.
+    Introduced(IntroductionInfo),
+    /// Both devices have heard that it is over, or nobody can tell them any more.
+    IntroductionEnded {
+        asks: PublicKey,
+        name: String,
+    },
+    /// A person has to decide this. There is one at a time, and `None` means that
+    /// nobody waits for an answer any more.
+    Question(Option<Question>),
 }
 
 /// Names in one [`DevicesEvent::Overruled`].
@@ -709,4 +784,9 @@ pub enum DeviceProblem {
     NeverUpdates,
     /// The file with the firmware cannot be read.
     BadFile,
+    /// The firmware of this device is too old for it.
+    OldFirmware,
+    /// A device cannot be introduced to itself.
+    SameDevice,
+    UnknownIntroduction,
 }

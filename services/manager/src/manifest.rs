@@ -315,6 +315,14 @@ const SERVICES: &[Manifest] = &[
         essential: false,
     },
     Manifest {
+        name: "automate",
+        file: "AUTOMATE.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 16 * MIB,
+        grants: &[],
+        essential: false,
+    },
+    Manifest {
         name: "workshop",
         file: "WORKSHOP.ELF",
         priority: Priority::Interactive,
@@ -567,6 +575,14 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::DeviceList,
     },
     Connection {
+        cells: ["automate", "devices"],
+        service: Service::Control,
+    },
+    Connection {
+        cells: ["chat", "automate"],
+        service: Service::Automation,
+    },
+    Connection {
         cells: ["chat", "workshop"],
         service: Service::Workshop,
     },
@@ -723,7 +739,7 @@ mod tests {
             chat,
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
-                "sharing", "keys", "devices", "workshop", "updates", "web", "install"
+                "sharing", "keys", "devices", "automate", "workshop", "updates", "web", "install"
             ]
         );
     }
@@ -801,11 +817,23 @@ mod tests {
         let devices = CELLS.iter().find(|cell| cell.name == "devices").unwrap();
         assert!(devices.grants.is_empty() && !devices.essential);
         let around: Vec<_> = neighbours("devices").collect();
-        assert_eq!(around, ["chat", "network", "storage", "usb"]);
+        assert_eq!(around, ["chat", "network", "storage", "automate", "usb"]);
         let mut ports = CONNECTIONS
             .iter()
             .filter(|it| it.service == Service::Serial);
         assert!(ports.all(|it| it.cells == ["usb", "devices"]));
+    }
+
+    #[test]
+    fn automation_reaches_devices_only_through_device_management() {
+        let automate = CELLS.iter().find(|cell| cell.name == "automate").unwrap();
+        assert!(automate.grants.is_empty() && !automate.essential);
+        let around: Vec<_> = neighbours("automate").collect();
+        assert_eq!(around, ["devices", "chat"]);
+        let between = |it: &&Connection| it.cells == ["automate", "devices"];
+        let mut all = CONNECTIONS.iter().filter(between);
+        assert_eq!(all.next().unwrap().service, Service::Control);
+        assert!(all.next().is_none());
     }
 
     #[test]

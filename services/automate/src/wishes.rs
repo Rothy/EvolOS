@@ -15,7 +15,8 @@ pub struct Wish {
     pub asked: Option<u32>,
     pub thing: ThingId,
     pub on: bool,
-    is_waiting: bool,
+    /// For the answer of a person, as far as Automation knows.
+    pub is_waiting: bool,
     /// Something was measured since it was sent.
     pub has_news: bool,
 }
@@ -76,11 +77,13 @@ impl Wishes {
         Some(wish)
     }
 
-    /// Only what was sent can have an answer.
+    /// Only what was sent can have an answer. After it, nobody is asked any more.
     pub fn end(&mut self, number: u32) -> Option<Wish> {
         let mut all = self.all.iter();
         let index = all.position(|wish| wish.number == Some(number))?;
-        Some(self.all.remove(index))
+        let mut wish = self.all.remove(index);
+        wish.is_waiting = false;
+        Some(wish)
     }
 
     pub fn end_sent(&mut self) -> Vec<Wish> {

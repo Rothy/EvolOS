@@ -869,3 +869,27 @@ fn what_waited_for_a_person_is_not_desired() {
     let heater = &home.things[&self::id("heater")];
     assert_eq!((heater.desired, heater.reported), (None, Some(false)));
 }
+
+#[test]
+fn a_wish_after_a_yes_can_have_arrived() {
+    let mut home = Home::with(&["heater"]);
+    let id = home.want(1, "heater", true);
+    home.tell(ControlEvent::Waiting { id });
+    // Device management asks the device only after a yes.
+    home.fail(id, ControlProblem::Unconfirmed);
+    assert_eq!(home.states("heater"), (ON, OFF, false));
+
+    // What was desired before stays without a yes.
+    let id = home.want(2, "heater", false);
+    home.tell(ControlEvent::Waiting { id });
+    home.heard.clear();
+    home.automation.devices_lost(home.time);
+    home.start_devices(&["heater"], OFF);
+    let problem = ControlProblem::Unconfirmed;
+    let failed = AutomationEvent::Failed { id: 2, problem };
+    assert!(
+        home.heard.contains(&failed),
+        "the chat still gets an answer"
+    );
+    assert_eq!(home.states("heater"), (ON, OFF, false));
+}

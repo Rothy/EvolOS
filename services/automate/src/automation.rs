@@ -301,7 +301,8 @@ impl Automation {
         if let Some(kept) = self.things.get_mut(&wish.thing) {
             let before = kept.thing.clone();
             // Nothing else reached the device, so what was desired before stays.
-            if problem == ControlProblem::Unconfirmed {
+            // Automation never hears of a yes, only what came of it.
+            if problem == ControlProblem::Unconfirmed && !wish.is_waiting {
                 kept.wanted(wish.on, None);
             }
             if !is_open {

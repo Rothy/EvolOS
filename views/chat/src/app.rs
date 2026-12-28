@@ -715,6 +715,14 @@ impl App {
         }
     }
 
+    /// Leads back to a view that was open before. That one still leads to where it
+    /// came from.
+    fn go_back(&mut self, view: View) {
+        let before = (self.before_devices, self.before_automation);
+        self.show(view);
+        (self.before_devices, self.before_automation) = before;
+    }
+
     /// Does what the user chose in Setup.
     pub fn change(&mut self, change: Change) {
         match change {
@@ -722,7 +730,7 @@ impl App {
             Change::Driver(index) => self.open_driver(index),
             Change::Finish | Change::Close => {
                 self.setup.act(change);
-                self.show(self.before_setup);
+                self.go_back(self.before_setup);
             }
             _ => self.setup.act(change),
         }
@@ -731,7 +739,7 @@ impl App {
     /// Does what the user chose in the view of the devices.
     pub fn change_device(&mut self, change: DeviceChange) {
         match change {
-            DeviceChange::Close => self.show(self.before_devices),
+            DeviceChange::Close => self.go_back(self.before_devices),
             DeviceChange::Build(index) => {
                 if let Some(device) = self.devices.without_driver(index).cloned() {
                     self.open_workshop(device);
@@ -756,7 +764,7 @@ impl App {
     pub fn change_thing(&mut self, change: ThingChange) {
         self.automation.act(change);
         match change {
-            ThingChange::Close => self.show(self.before_automation),
+            ThingChange::Close => self.go_back(self.before_automation),
             ThingChange::ShowDevices => self.show_devices(""),
             ThingChange::ShowCells => self.act(Action::ToggleCells),
             ThingChange::Search | ThingChange::Switch(..) => {}

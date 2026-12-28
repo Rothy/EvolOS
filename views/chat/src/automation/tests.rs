@@ -7,9 +7,10 @@ use evolos_automation_view::Action as ThingChange;
 use evolos_device::{Function, Kind};
 use evolos_elements::paint::Shape;
 use evolos_protocol::{
-    AutomationRequest, DeviceInfo, DevicesState, FunctionInfo, Said, Thing, ThingId, ThingKind,
-    WindowEvent, keys,
+    AutomationRequest, DeviceInfo, DevicesState, End, FunctionInfo, Said, Thing, ThingId,
+    ThingKind, WindowEvent, keys,
 };
+use evolos_setup::{Action as Change, Section};
 use std::vec;
 
 pub(super) const HALL: PublicKey = PublicKey([3; 32]);
@@ -403,6 +404,51 @@ fn the_list_leads_to_the_devices_and_back() {
     let mut app = at_home();
     app.change_thing(ThingChange::ShowDevices);
     assert_eq!(app.view, View::Devices);
+    press(&mut app, keys::ESCAPE);
+    assert_eq!(app.view, View::Automation);
+    press(&mut app, keys::ESCAPE);
+    assert_eq!(app.view, View::Chat);
+}
+
+/// From a view that the person made, over the list and the devices, and back.
+#[test]
+fn the_way_back_from_the_devices_does_not_forget_the_view_before() {
+    const VIEW: &str = r#"{"title":"Counter","content":[{"text":"Hello"}]}"#;
+    let mut app = started();
+    exchange(&mut app, "I need a flibber", VIEW, End::Finished);
+    app.view();
+    let made = app.view;
+    assert!(matches!(made, View::Made(_)));
+    app.act(Action::OpenAutomation);
+    app.change_thing(ThingChange::ShowDevices);
+    press(&mut app, keys::ESCAPE);
+    assert_eq!(app.view, View::Automation);
+    press(&mut app, keys::ESCAPE);
+    assert_eq!(app.view, made);
+
+    // The setup, opened over each of them, changes nothing.
+    app.act(Action::OpenAutomation);
+    app.act(Action::Open(Section::Zone));
+    app.change(Change::Close);
+    assert_eq!(app.view, View::Automation);
+    app.change_thing(ThingChange::ShowDevices);
+    app.act(Action::Open(Section::Zone));
+    app.change(Change::Close);
+    for view in [View::Devices, View::Automation, made] {
+        assert_eq!(app.view, view);
+        press(&mut app, keys::ESCAPE);
+    }
+}
+
+/// The list leads to the devices, and the menu from there to the list again.
+#[test]
+fn the_list_and_the_devices_do_not_lead_to_each_other_for_ever() {
+    let mut app = at_home();
+    for _ in 0..3 {
+        app.change_thing(ThingChange::ShowDevices);
+        app.act(Action::OpenAutomation);
+    }
+    app.change_thing(ThingChange::ShowDevices);
     press(&mut app, keys::ESCAPE);
     assert_eq!(app.view, View::Automation);
     press(&mut app, keys::ESCAPE);

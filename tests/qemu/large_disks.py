@@ -19,7 +19,7 @@ USED = 1 << 63
 PLACE = 0x00FFFFFFFFFFFE00
 # Where the installer begins its partition, and what holds all files of the test.
 START = 2048
-SYSTEM_BYTES = 128 << 20
+SYSTEM_BYTES = 256 << 20
 SECONDS_TO_WRITE = 60
 FILES = b"photos of the family " * 5000
 

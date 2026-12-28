@@ -171,7 +171,17 @@ struct Sent {
 struct Known {
     function: Function,
     said: Said,
+    /// As the page shows it: measured while somebody can see what happens.
     on: Option<bool>,
+    /// The same with the time, but kept until the next visit. Only for
+    /// Automation, which says how old it is.
+    last: Option<(bool, Duration)>,
+}
+
+impl Known {
+    fn forget(&mut self) {
+        (self.on, self.last) = (None, None);
+    }
 }
 
 pub struct Device {
@@ -481,7 +491,7 @@ impl Device {
     pub fn left(&mut self) -> Outcome {
         self.has_line = false;
         self.sent = None;
-        self.forget_states();
+        self.stop_seeing();
         Outcome {
             is_changed: true,
             ..Outcome::default()
@@ -494,6 +504,7 @@ impl Device {
         let is_changed = self.is_connected || self.is_refused != is_refused;
         (self.is_connected, self.is_refused) = (false, is_refused);
         self.picture = None;
+        self.forget_states();
         Outcome {
             is_changed,
             ..Outcome::default()
@@ -524,10 +535,16 @@ impl Device {
         self.sending.is_some() || self.jobs.iter().any(|job| job.id.is_some())
     }
 
-    /// Nobody sees any more what happens to the pins.
-    fn forget_states(&mut self) {
+    /// Nobody sees any more what happens to the pins, until the next visit.
+    fn stop_seeing(&mut self) {
         self.has_looked = false;
         self.known.iter_mut().for_each(|known| known.on = None);
+    }
+
+    /// Nobody knows when the next visit will be.
+    fn forget_states(&mut self) {
+        self.has_looked = false;
+        self.known.iter_mut().for_each(Known::forget);
     }
 
     fn end_jobs(&mut self, outcome: &mut Outcome) {
@@ -573,7 +590,7 @@ impl Device {
         let is_new = rights.observe && !self.rights.observe;
         self.rights = rights;
         if !rights.observe {
-            self.known.iter_mut().for_each(|known| known.on = None);
+            self.known.iter_mut().for_each(Known::forget);
             self.network = None;
             self.parts.clear();
         }
@@ -937,7 +954,7 @@ impl Device {
                 outcome.is_changed = true;
             }
             (Wish::Read(function) | Wish::Switch { function, .. }, Reply::State { on }) => {
-                self.set_state(&function, Some(on), outcome);
+                self.set_state(&function, Some((on, now)), outcome);
                 outcome.measured(job.id, on);
             }
             (Wish::Describe(functions), Reply::Described(cautions)) => {
@@ -1016,7 +1033,10 @@ impl Device {
             (Wish::Picture(_), Reply::Refused(_)) => self.show_picture(None),
             // An older firmware, or a device without a bus.
             (Wish::Search, Reply::Refused(_)) => self.parts.clear(),
-            (_, Reply::Refused(refusal)) => {
+            (wish, Reply::Refused(refusal)) => {
+                if matches!(wish, Wish::Read(_)) {
+                    self.forget_state(&wish, outcome);
+                }
                 outcome.fail(job.id, DeviceProblem::Refused(refusal));
             }
             (wish, _) => {
@@ -1095,11 +1115,13 @@ impl Device {
             }));
     }
 
-    fn set_state(&mut self, name: &str, on: Option<bool>, outcome: &mut Outcome) {
+    fn set_state(&mut self, name: &str, measured: Option<(bool, Duration)>, outcome: &mut Outcome) {
         let mut all = self.known.iter_mut();
         if let Some(known) = all.find(|known| is_same(&known.function.name, name)) {
-            outcome.is_changed |= known.on != on;
-            known.on = on;
+            let on = measured.map(|(on, _)| on);
+            let is_gone = measured.is_none() && known.last.is_some();
+            outcome.is_changed |= known.on != on || is_gone;
+            (known.on, known.last) = (on, measured);
         }
     }
 
@@ -1179,6 +1201,7 @@ impl Device {
                     function: function.clone(),
                     said,
                     on: None,
+                    last: None,
                 }
             })
             .collect();

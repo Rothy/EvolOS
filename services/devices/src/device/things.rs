@@ -35,10 +35,13 @@ impl Device {
     pub fn things(&self, is_active: bool) -> Vec<DeviceThing> {
         let mut tags = self.tags.iter();
         let room = tags.find(|tag| is_room(tag)).map(|tag| tag.value.clone());
-        let knows_states = is_active && self.rights.observe;
+        // If the functions are others now, nobody reads these any more.
+        let knows_states =
+            is_active && self.is_connected && self.rights.observe && self.changed.is_none();
         let can_switch = is_active && self.rights.control && self.changed.is_none();
         let things = self.known.iter().filter_map(|known| {
             let kind = thing_kind(&known.function.kind)?;
+            let last = known.last.filter(|_| knows_states);
             Some(DeviceThing {
                 id: ThingId {
                     owner: self.owner,
@@ -49,8 +52,8 @@ impl Device {
                 harm: known.said.harm,
                 device: self.name.clone(),
                 room: room.clone(),
-                on: known.on.filter(|_| knows_states),
-                measured: None,
+                on: last.map(|(on, _)| on),
+                measured: last.map(|(_, at)| at).filter(|_| known.on.is_none()),
                 is_reached: is_active && self.is_connected,
                 may_switch: can_switch && kind == ThingKind::Output,
             })

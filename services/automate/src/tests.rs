@@ -290,6 +290,68 @@ fn an_unknown_state_is_no_change() {
     assert_eq!(home.states("light"), (None, OFF, true));
 }
 
+/// Measured at the last visit, and nobody knows whether it is still so.
+fn old(on: bool, at: u64) -> ControlEvent {
+    let measured = Some(Duration::from_secs(at));
+    ControlEvent::Thing(DeviceThing {
+        measured,
+        ..output("light", Some(on))
+    })
+}
+
+#[test]
+fn an_old_state_is_shown_with_its_time_and_is_never_a_change() {
+    let mut home = Home::with(&["light"]);
+    home.switch("light", true);
+    // From before the wish, or from after it: only the next visit knows it.
+    for on in [true, false, true] {
+        assert_eq!(home.tell(old(on, 7)), None);
+        assert_eq!(home.states("light"), (ON, Some(on), false));
+        let light = &home.things[&id("light")];
+        assert_eq!(light.measured, Some(Duration::from_secs(7)));
+    }
+    home.tell(old(false, 8));
+    assert_eq!(home.measure("light", OFF), Some(Note::ChangedElsewhere));
+    assert_eq!(home.states("light"), (None, OFF, true));
+    assert_eq!(home.things[&id("light")].measured, None);
+}
+
+#[test]
+fn an_old_state_says_nothing_about_a_wish() {
+    // Nobody knows whether this wish worked, and the state is older.
+    let mut home = Home::with(&["light"]);
+    let number = home.want(1, "light", true);
+    home.fail(number, ControlProblem::Unconfirmed);
+    home.tell(old(true, 1));
+    home.measure("light", OFF);
+    assert_eq!(home.states("light"), (ON, OFF, false), "a fault");
+
+    // It arrives while the wish is open.
+    let mut home = Home::with(&["light"]);
+    let number = home.want(1, "light", true);
+    home.tell(old(false, 1));
+    let answer = ControlEvent::Switched {
+        id: number,
+        on: true,
+    };
+    assert_eq!(home.tell(answer), Some(Note::Measured(true)));
+    assert_eq!(home.states("light"), (ON, OFF, false));
+    // The same if a wish for it ends without anything new.
+    let number = home.want(2, "light", false);
+    home.fail(number, ControlProblem::Declined);
+    assert_eq!(home.states("light"), (ON, OFF, false));
+}
+
+#[test]
+fn no_time_is_left_if_device_management_is_gone() {
+    let mut home = Home::with(&["light"]);
+    home.tell(old(true, 3));
+    home.automation.devices_lost(home.time);
+    home.go_on();
+    let light = &home.things[&id("light")];
+    assert_eq!((light.reported, light.measured), (None, None));
+}
+
 #[test]
 fn nothing_is_compared_while_a_wish_is_open() {
     let mut home = Home::with(&["light"]);

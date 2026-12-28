@@ -199,7 +199,7 @@ impl Automation {
             self.has_ignored = true;
             return is_first.then_some(Note::Ignored);
         }
-        if told.on.is_some() {
+        if told.on.is_some() && told.measured.is_none() {
             self.wishes.measured(&id);
         }
         let Some(kept) = self.things.get_mut(&id) else {

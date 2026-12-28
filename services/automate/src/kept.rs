@@ -54,7 +54,7 @@ impl Kept {
     /// Nobody measures it now, but what is desired stays.
     pub fn lose(&mut self) {
         self.is_named = false;
-        self.thing.reported = None;
+        (self.thing.reported, self.thing.measured) = (None, None);
         self.thing.is_reached = false;
         self.thing.may_switch = false;
     }
@@ -66,10 +66,13 @@ impl Kept {
         self.is_confirmed = measured == Some(on);
     }
 
-    /// Compares only what was measured, so not being reached is no change. What
-    /// never was as desired is a fault, and nobody else has to do with it. True
+    /// Compares only what is measured now. Not being reached is no change, and an
+    /// old state can be from before the last wish. What never was as desired is a fault, and nobody else has to do with it. True
     /// if it was changed elsewhere.
     pub fn compare(&mut self, now: Duration) -> bool {
+        if self.thing.measured.is_some() {
+            return false;
+        }
         let (Some(desired), Some(reported)) = (self.thing.desired, self.thing.reported) else {
             return false;
         };

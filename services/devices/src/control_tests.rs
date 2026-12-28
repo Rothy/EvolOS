@@ -11,7 +11,8 @@ use evolos_protocol::{
 use evolos_unit::Part;
 
 use crate::{
-    Center, center_tests::Home, device::things::owner, managers_tests, retry_after, tests::output,
+    Center, Effect, center_tests::Home, device::things::owner, lines::MOST_LINES, managers_tests,
+    retry_after, tests::output,
 };
 
 const LIGHT: &str = "light";
@@ -1079,6 +1080,155 @@ fn nothing_breaks_the_rules() {
         assert!(home.questions().iter().all(Option::is_none));
     }
     assert!(switched > 100 && refused > 100, "{switched} and {refused}");
+}
+
+impl Home {
+    /// More devices than lines, each of them visited at least once.
+    fn crowded(count: usize) -> Home {
+        let mut home = Home::new(count);
+        home.seconds(60);
+        home.accept_all();
+        home.connect_control();
+        home.seconds(60);
+        home
+    }
+
+    /// What a new Automation hears of all lights, in their order.
+    fn lights(&mut self) -> Vec<DeviceThing> {
+        self.connect_control();
+        let events = hear(&mut self.center);
+        let all = things(&events);
+        let lights = (0..self.things.len()).map(|number| {
+            let id = self.light(number);
+            let mut all = all.iter();
+            (*all.find(|thing| thing.id == id).unwrap()).clone()
+        });
+        lights.collect()
+    }
+
+    /// A device that waits for its next visit now.
+    fn waiting(&mut self) -> usize {
+        let lights = self.lights();
+        let waiting = lights.iter().position(|light| light.measured.is_some());
+        waiting.expect("not all have a line")
+    }
+
+    /// What the page of a device shows, without opening it.
+    fn on_page(&mut self, number: usize) -> Option<bool> {
+        let key = self.key(number);
+        let effects = self.center.chat_connected(self.now);
+        let mut states = effects.into_iter().filter_map(|effect| match effect {
+            Effect::Chat(DevicesEvent::Function {
+                device, function, ..
+            }) if device == key => Some(function.on),
+            _ => None,
+        });
+        states.next().unwrap()
+    }
+}
+
+#[test]
+fn an_old_state_says_when_it_was_measured() {
+    let mut home = Home::crowded(12);
+    let lights = home.lights();
+    let is_new = |light: &&DeviceThing| light.measured.is_none();
+    assert!(lights.iter().filter(is_new).count() <= MOST_LINES);
+    for (number, light) in lights.iter().enumerate() {
+        assert_eq!((light.is_reached, light.on), (true, Some(false)));
+        let on_page = home.on_page(number);
+        match light.measured {
+            None => assert_eq!(on_page, Some(false)),
+            Some(at) => {
+                assert_eq!(on_page, None, "the page shows only what is new");
+                assert!(home.now - at < Duration::from_secs(120), "{at:?}");
+            }
+        }
+    }
+
+    // Nobody sees this before the next visit.
+    let waiting = home.waiting();
+    let before = home.lights()[waiting].measured;
+    let name = LIGHT.try_into().unwrap();
+    let on = true;
+    home.things[waiting]
+        .device
+        .over_cable(Request::Switch { name, on });
+    let light = &home.lights()[waiting];
+    assert_eq!((light.on, light.measured), (Some(false), before));
+    home.seconds(120);
+    let light = &home.lights()[waiting];
+    assert_eq!(light.on, Some(true));
+    assert!(light.measured.is_none_or(|at| Some(at) > before));
+}
+
+/// A visit is news twice: when it measured something, and when it is over.
+#[test]
+fn a_visit_tells_no_more_than_it_has_to() {
+    let mut home = Home::crowded(30);
+    hear(&mut home.center);
+    let mut heard = [0; 30];
+    for _ in 0..300 {
+        home.seconds(1);
+        for thing in things(&hear(&mut home.center)) {
+            let at = (0..30).find(|at| home.light(*at) == thing.id).unwrap();
+            heard[at] += 1;
+        }
+    }
+    // Each device rests for a minute between two visits.
+    assert!(heard.iter().all(|count| *count <= 10), "{heard:?}");
+}
+
+#[test]
+fn a_state_is_forgotten_if_nobody_can_know_it() {
+    type Case = fn(&mut Home, usize);
+    let cases: [Case; 4] = [
+        // The next visit fails.
+        |home, number| {
+            home.things[number].is_on = false;
+            home.seconds(120);
+        },
+        |home, number| {
+            let observe = false;
+            home.allow(
+                number,
+                Rights {
+                    observe,
+                    ..Rights::ALL
+                },
+            );
+        },
+        // It got the wish, and its answer is lost.
+        |home, number| {
+            let device = &mut home.things[number].device;
+            device.is_silent = |request| matches!(request, Request::Switch { .. });
+            home.wish(1, home.light(number), true);
+            for _ in 0..100 {
+                home.now += Duration::from_millis(100);
+                let effects = home.center.go_on(home.now);
+                home.follow(effects);
+                let answers = home.hear_answers();
+                if !answers.is_empty() {
+                    assert_eq!(answers, [failed(1, ControlProblem::Unconfirmed)]);
+                    return;
+                }
+            }
+            panic!("no answer");
+        },
+        // Nobody reads the old functions any more.
+        |home, number| {
+            let functions = Functions::from_slice(&[output("lamp", PIN)]).unwrap();
+            let device = &mut home.things[number].device;
+            device.over_cable(Request::Describe(functions));
+            home.seconds(120);
+        },
+    ];
+    for (index, case) in cases.into_iter().enumerate() {
+        let mut home = Home::crowded(8);
+        let number = home.waiting();
+        case(&mut home, number);
+        let light = &home.lights()[number];
+        assert_eq!((light.on, light.measured), (None, None), "case {index}");
+    }
 }
 
 /// Automation gets states, so that a person sees them. With more devices than

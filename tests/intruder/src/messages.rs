@@ -172,7 +172,7 @@ fn long() -> String {
 /// A thing that does not exist, with texts that are longer than allowed.
 fn lie(count: u32) -> AutomationEvent {
     AutomationEvent::Thing(Thing {
-        measured: None,
+        measured: Some(Duration::MAX),
         id: unknown(count),
         kind: ThingKind::Output,
         about: "\u{1F4A1}".repeat(200),

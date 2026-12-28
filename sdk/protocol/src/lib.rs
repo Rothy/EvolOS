@@ -7,6 +7,7 @@
 extern crate alloc;
 
 mod blocks;
+mod camera;
 mod cloud;
 mod devices;
 mod disks;
@@ -41,6 +42,9 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
+pub use camera::{
+    CameraEvent, CameraMode, CameraProblem, CameraRequest, MAX_MODES, MAX_PICTURE, PictureFormat,
+};
 pub use cloud::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeyFileEvent, KeyFileFault, KeysEvent,
     KeysRequest, KeysState, ListProblem, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE,
@@ -234,6 +238,9 @@ pub enum Service {
     /// The program sends [`UpdateRequest`], the cell `updates` answers with
     /// [`UpdateState`].
     Updates,
+    /// The driver of a camera sends [`CameraEvent`], the view answers with
+    /// [`CameraRequest`]. The manager connects them while a person looks.
+    Camera,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

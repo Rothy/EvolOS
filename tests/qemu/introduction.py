@@ -62,8 +62,8 @@ def use_light_of_other(
     assert hall.call(both) and balcony.light_is_on() and not hall.light_is_on()
 
     balcony.is_on = False
-    for _ in ["All devices", "Tags", "parts", LIGHT, "Add a connection", "End"]:
-        person.press("tab")
+    # The focus is where the dialog was opened, and that is just below End.
+    person.press("shift-tab")
     person.press("ret")
     person.look()
     person.press("tab")

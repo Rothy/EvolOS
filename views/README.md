@@ -2,7 +2,7 @@
 
 A view is what you see for a task. It arranges [elements](../elements/README.md), in the one style of the computer, and connects them to [abilities](../abilities).
 
-[`chat`](chat) is the first view and the home of EvolOS. [`setup`](setup) is EvolOS Setup, where you set the keyboard, the time zone, the language model and the network, and see your hardware. It opens at the first start and through the gear at the top right. [`devices`](devices) is the list of your devices, with a page for each of them. [`automation`](automation) is one list of all that they can switch and sense, sorted by room. [`workshop`](workshop) leads from a USB device without a driver to a program for it. All of these run in the cell of the chat. You can change them like every other part.
+[`chat`](chat) is the first view and the home of EvolOS. [`setup`](setup) is EvolOS Setup, where you set the keyboard, the time zone, the language model and the network, and see your hardware. It opens at the first start and through the gear at the top right. [`devices`](devices) is the list of your devices, with a page for each of them. [`automation`](automation) is one list of all their outputs and contacts, sorted by room. [`workshop`](workshop) leads from a USB device without a driver to a program for it. All of these run in the cell of the chat. You can change them like every other part.
 
 | You want to change | Place |
 |---|---|

@@ -33,7 +33,7 @@ A button on one device should switch a lamp on another one, also while EvolOS is
 Built on 2026-12-28, in [`services/devices`](../../services/devices/src/introducing.rs) and on the [page of a device](../../views/devices/src/together.rs).
 
 1. A person selects **Use something of another device** on the page of the device that wants something. They choose the other device, one of its outputs, and a name for it here.
-2. One consent says what it means: the first device can then switch this output at any time, without asking anybody and also while EvolOS is off. It warns if the output can do harm, or if nobody has said yet whether it can.
+2. One consent says what it means: the first device can then switch this output by itself, without asking anybody and also while EvolOS is off. A rule on the other device for this output then stops until that device starts again. It warns if the output can do harm, or if nobody has said yet whether it can.
 3. EvolOS looks at what the first device uses already. Then the other device gets the permit, and after that the first one gets the target. If the target fails, EvolOS takes the permit back.
 
 - **What it needs on both devices:** the right "develop", a connection, and firmware 0.6.4. A person must have accepted the functions of both. Only the active manager of a [unit](0051-units.md) does it, and one introduction after the other.
@@ -44,7 +44,7 @@ Built on 2026-12-28, in [`services/devices`](../../services/devices/src/introduc
 - **If a device is removed from EvolOS,** its introductions end too. EvolOS tells the device that is still in the list. The removed one hears nothing.
 - **If EvolOS restarts in the middle of an introduction,** it ends it on both devices, because nobody waits for it any more.
 
-**Tested only on a PC.** The tests of `services/devices` run the code of the firmware on boards that exist only in memory. They lose answers and connections in each step, restart EvolOS in each state and change the active manager. The page was tested with messages that we wrote. EvolOS has not introduced two devices in QEMU, on real boards or on a real PC yet.
+**Tested only on a PC, not with real devices.** The tests of `services/devices` run the code of the firmware on boards that exist only in memory. They lose answers and connections in each step, restart EvolOS in each state and change the active manager. The page was tested with messages that we wrote. In QEMU, a person introduces two fake devices that run the code of the firmware, one uses the light of the other, and the end arrives also at a device that was away. There, the test passes the bytes between the two devices on by itself. EvolOS has not introduced two devices on real boards or on a real PC yet.
 
 ## Alternatives
 

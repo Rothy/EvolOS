@@ -25,7 +25,7 @@ An update is the most dangerous thing that EvolOS does to a device. A person who
 
 **Only a higher version is offered.** Versions are three numbers, and each of them is compared as a number.
 
-**One device after the other.** The next one gets its turn when the one before runs the new firmware, went back or refused. If a device does not come back within ten minutes, EvolOS says so and does not go on by itself. A person can still start another one.
+**One device after the other.** The next one gets its turn when the one before runs the new firmware, went back or refused. Loading ends after ten minutes without progress, and after an hour in any case, so a device cannot hold up the others. If a device does not come back within ten minutes, EvolOS says so and does not go on by itself. A person can still start another one.
 
 **By itself means carefully:**
 

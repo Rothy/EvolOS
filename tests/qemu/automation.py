@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -21,6 +22,8 @@ BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
 # The card about something that nobody has described.
 QUESTION = (440, 246)
+# Seconds after its picture in which nobody can agree to the card.
+TOO_EARLY = 0.5
 # Bytes in one.
 KEY = 32
 # What the hostile cell logs of each message that it receives.
@@ -82,7 +85,7 @@ def switch_thing(guest: Guest, person: Person, device: FakeDevice, own: str) -> 
     person.press("ret")  # The focus is still on the switch.
     guest.expect("[automate] measured off", REPLY_TIMEOUT, log)
     assert not device.light_is_on()
-    assert "a person is asked" not in guest.output[log:], "it is harmless"
+    assert "the chat gets a question" not in guest.output[log:], "it is harmless"
     before = person.look()
     person.press("esc")
 
@@ -124,9 +127,10 @@ def press_switch(guest: Guest, person: Person, device: FakeDevice) -> None:
     that, the focus is on the switch again."""
     log = len(guest.output)
     person.press("ret")
-    guest.expect("[devices] automation: a person is asked", REPLY_TIMEOUT, log)
+    guest.expect("[devices] automation: the chat gets a question", REPLY_TIMEOUT, log)
     person.wait("the card", lambda now: now.shows_question(QUESTION))
     person.look()
+    time.sleep(TOO_EARLY)
     assert not device.light_is_on(), "nobody agreed yet"
 
 

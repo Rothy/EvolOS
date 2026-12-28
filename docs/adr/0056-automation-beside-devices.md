@@ -104,7 +104,7 @@ An automation is made in the chat. The AI gets the things, groups and automation
 
 | | What | Issue | State |
 |---|---|---|---|
-| 1 | Automation as a part of its own, with one list of things | [#70](https://github.com/Rothy/EvolOS/issues/70) | Built, tested only on a PC |
+| 1 | Automation as a part of its own, with one list of things | [#70](https://github.com/Rothy/EvolOS/issues/70) | Built, tested on a PC and in QEMU, not with real devices |
 | 2 | One standard for active and passive | [#71](https://github.com/Rothy/EvolOS/issues/71) | The library exists, but works for only one part so far |
 | 3 | Taking in and removing: never, manually, automatically | [#73](https://github.com/Rothy/EvolOS/issues/73) | Not built |
 | 4 | Groups | [#74](https://github.com/Rothy/EvolOS/issues/74) | Not built |
@@ -131,6 +131,8 @@ Only step 1, on 2026-12-28.
 
 **Changed elsewhere is not a fault.** If something else is measured later than what Automation wanted, the list says "Changed, but not from here" and when EvolOS noticed it. If a wish did not happen at all, the list says what it should be and what is measured.
 
+**An old state says so.** If a state was measured more than a minute ago, the list says when. Without the right "observe", it says only what the device measured after a switch.
+
 ### What the first step leaves out
 
 - Everything in the steps 2 to 6. All accepted outputs and contacts are on the list, nobody chooses. The list shows no measured values such as a temperature.
@@ -147,8 +149,9 @@ It could switch every output that a person called harmless, on each device with 
 ### How far it is tested
 
 - On a PC, device management was tested with the code of real devices on boards that exist only in memory. This includes a flood of wishes and an Automation that reads nothing. The list, the view and the card were tested with messages that we wrote.
-- [`intruder`](../../tests/intruder/src/main.rs) is a cell that takes the place of Automation in EvolOS, lies, floods its channels, logs all it receives and crashes. It compiles, but no test starts it yet.
-- **All parts together have not run in EvolOS yet:** not in QEMU, not on a real PC and not with a real device.
+- [`intruder`](../../tests/intruder/src/main.rs) is a cell that takes the place of Automation in EvolOS, lies, floods its channels, logs all it receives and crashes. In QEMU, none of its wishes was carried out, nobody saw a card, and it got no key.
+- In QEMU, a person switches the light of a fake device from the list, after a no and a yes, and again after Automation was ended.
+- **Not tested:** a real PC and real devices.
 
 ## Alternatives
 

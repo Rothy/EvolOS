@@ -98,7 +98,7 @@ A cell is a program with its own memory. It reaches everything else through **ha
 - The model on this PC ends an answer after 1024 tokens, or when it has used half of the free room, so there is room for more questions. The description of a view may take 1500, because it does not stay in the conversation.
 - The USB driver starts a device, a hub or a whole controller again when it makes trouble. After six times in a row it ignores the device until you plug it in again.
 
-[`probe`](../tests/probe) is a cell that tries to break out. It is part of the [checks](testing.md). [`intruder`](../tests/intruder) is one that takes the place of `automate` and lies to its neighbors. It compiles, but no test starts it yet.
+[`probe`](../tests/probe) is a cell that tries to break out. It is part of the [checks](testing.md). [`intruder`](../tests/intruder) is one that takes the place of `automate` and lies to its neighbors. The boot test starts it.
 
 ## Known limits
 
@@ -112,7 +112,7 @@ EvolOS is a prototype. Please do not protect real data with it.
 - **USB:** Hubs up to five levels deep. Devices with USB 3 speeds, such as many sticks, only directly at the PC. Disks up to 2 TB with blocks of 512 bytes. The driver asks the controller regularly instead of waiting for an interrupt. Serial ports work with the USB standard for them and with the chips CP210x, FTDI and CH340. So far, the driver was tried only with an FTDI chip that QEMU emulates.
 - **Drivers from the workshop and the signed list** cannot offer EvolOS a keyboard, a mouse or a disk, and four of them run at the same time. EvolOS cannot judge requests that a manufacturer made up, so a wrong program can damage its device. Both ways were tried only with a card reader that QEMU emulates, the workshop with answers that we wrote.
 - **The list of the hardware** knows devices on PCI and USB. Others, such as many touchpads, are missing.
-- **The list of things and introducing devices are new.** They were tested only on a PC, with fake devices that run the code of the real firmware. They have not run in QEMU, on a real PC or with real devices yet.
+- **The list of things and introducing devices are new.** They were tested in QEMU, with fake devices that run the code of the real firmware. They have not run on a real PC or with real devices yet.
 - **Automation** has no rules, no groups and no other systems yet, and shows no measured values such as a temperature. Switching an output there stops the rule that the device has for it, until the device starts again. What is desired is not saved.
 - **Introductions** switch nothing without a rule on the first device, and EvolOS cannot write rules yet. EvolOS does not know a permit that somebody gave a device with another tool. A list of devices with introductions can be read only by this version of EvolOS and newer ones.
 - **Processors:** x86-64 with a constant clock. Not with 57 bit addresses. Encrypted connections need secure random numbers from the processor. Intel processors from before 2012 have none, and EvolOS does not trust those of AMD processors from before Zen (2017). There, it loads no models and no newer catalog from the internet, uses none in the cloud, and shares nothing. The chat with the included model works without them.

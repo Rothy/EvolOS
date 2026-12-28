@@ -744,7 +744,7 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.ask("show devices")
     person.wait("the devices", lambda now: now != before)
     person.look()
-    choose(1, "Source")  # Build a driver
+    choose(2, "Source")  # Build a driver
     assert not server.conversations, "nobody agreed yet"
     choose(1, "Found")  # Look in FreeBSD
     # The certificate of this GitHub is not real, so its file does not count.

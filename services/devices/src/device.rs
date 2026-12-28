@@ -511,10 +511,12 @@ impl Device {
         }
     }
 
-    /// Asks for the news, unless it has something to do anyway.
+    /// Asks for the news, unless it has something to do anyway. New firmware can
+    /// take long, and the states must not get old meanwhile.
     pub fn look(&mut self, now: Duration) -> Outcome {
         let mut outcome = Outcome::default();
-        if self.has_line && self.is_idle() {
+        let can_wait = |job: &Job| job.is_of_automation() || job.wish.is_update();
+        if self.has_line && self.jobs.iter().all(can_wait) {
             self.add(None, Wish::Look, now);
             self.go_on(&mut outcome, now);
         }
@@ -522,7 +524,7 @@ impl Device {
     }
 
     pub fn is_busy(&self) -> bool {
-        !self.jobs.is_empty() || self.sending.is_some() || self.is_awaited
+        !self.jobs.is_empty() || self.is_updating()
     }
 
     /// Whether nothing is to do except for Automation, whose wishes may never end.
@@ -838,10 +840,12 @@ impl Device {
             self.jobs.push_front(job);
         }
         // Nobody waits for what the service asks by itself, so only the time that
-        // the device needs counts.
+        // the device needs counts. A person can wait for an introduction, but not
+        // on a device that gets new firmware.
+        let is_updating = self.is_updating();
         if let Some(job) = self.jobs.front_mut()
             && job.id.is_none()
-            && !job.wish.is_about_neighbors()
+            && (is_updating || !job.wish.is_about_neighbors())
         {
             job.deadline = now + patience(&job.wish);
         }

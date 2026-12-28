@@ -69,6 +69,11 @@ impl Device {
         self.is_connected
     }
 
+    /// Whether it gets new firmware or starts with it.
+    pub fn is_updating(&self) -> bool {
+        self.sending.is_some() || self.is_awaited
+    }
+
     /// What has to happen before nothing would go out because of a restart.
     pub fn waits_until_off(&self) -> Option<UpdateWait> {
         let is_output = |known: &&Known| matches!(known.function.kind, Kind::Output { .. });

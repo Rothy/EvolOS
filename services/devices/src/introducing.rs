@@ -507,9 +507,9 @@ impl Devices {
 
     fn next_by_itself(&self, device: &Device) -> Option<Wish> {
         let end = self.introducing.next_end(device.key);
-        // Only an end needs no right.
+        // Only an end needs no right and does not wait for new firmware.
         end.or_else(|| {
-            device.rights.develop.then_some(())?;
+            (device.rights.develop && !device.is_updating()).then_some(())?;
             let look = self.introducing.next_look(device.key);
             look.or_else(|| self.next_address(device.key))
         })

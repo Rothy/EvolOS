@@ -121,14 +121,9 @@ impl Device {
     }
 
     /// From when on it can be asked something for which nobody waits. `None`
-    /// while it has no line, has to say first what it is, or gets new firmware.
+    /// while it has no line or has to say first what it is.
     pub fn is_free_from(&self) -> Option<Duration> {
-        let is_free = self.has_line
-            && self.has_looked
-            && !self.claims
-            && self.sending.is_none()
-            && !self.is_awaited
-            && !self.is_asked();
+        let is_free = self.has_line && self.has_looked && !self.claims && !self.is_asked();
         is_free.then_some(self.asking.due)
     }
 

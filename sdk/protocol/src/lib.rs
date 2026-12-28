@@ -21,6 +21,7 @@ mod library;
 mod link;
 mod model_files;
 mod models;
+mod seed;
 mod serial;
 mod settings;
 mod sharing;
@@ -75,6 +76,7 @@ pub use models::{
     ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME,
     MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, SMALL_MODEL, Server, billions,
 };
+pub use seed::Seed;
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
@@ -322,6 +324,8 @@ pub enum FromManager {
     },
     /// For the chat.
     Driver(DriverNews),
+    /// Comes before any channel. `None` if only the processor can help.
+    Random(Option<Seed>),
 }
 
 /// How to find the files that EvolOS may write.

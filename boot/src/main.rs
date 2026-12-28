@@ -12,6 +12,7 @@ mod console;
 mod cpu;
 mod heap;
 mod machine;
+mod random;
 mod saved;
 mod version;
 
@@ -134,6 +135,7 @@ fn main() -> Status {
     let mut info = format!("version {}\n", version.name());
     info += &boot_info(screen, processors.len(), &names, &modules, &missing);
     info += &about_model;
+    info += &random::line();
     match saved::prepare(&about(&names)) {
         Ok(line) => info += &line,
         Err(reason) => println!("nothing can be saved: {reason}"),

@@ -20,6 +20,8 @@ pub enum Grant {
     /// The report about all devices.
     Hardware,
     Date,
+    /// A seed for numbers that nobody can guess, if the processor makes none.
+    Random,
     /// Facts about the PC and the list of cells.
     Overview,
     /// Asking the manager to end cells and to switch off.
@@ -44,6 +46,7 @@ impl Grant {
             Grant::SavedFiles => "save where EvolOS runs from (can write to USB disks)",
             Grant::Hardware => "see the list of devices",
             Grant::Date => "know the date",
+            Grant::Random => "get random numbers",
             Grant::Overview => "see the list of cells",
             Grant::Control => "ask to end cells and to switch off",
             Grant::Loan => "use the one USB device you chose",
@@ -260,7 +263,7 @@ const SERVICES: &[Manifest] = &[
         file: "FETCHER.ELF",
         priority: Priority::Interactive,
         memory_limit: 16 * MIB,
-        grants: &[Grant::Date],
+        grants: &[Grant::Date, Grant::Random],
         essential: false,
     },
     Manifest {
@@ -311,7 +314,7 @@ const SERVICES: &[Manifest] = &[
         file: "DEVICES.ELF",
         priority: Priority::Interactive,
         memory_limit: 32 * MIB,
-        grants: &[],
+        grants: &[Grant::Random],
         essential: false,
     },
     Manifest {
@@ -337,7 +340,7 @@ const SERVICES: &[Manifest] = &[
         file: "FETCHER.ELF",
         priority: Priority::Interactive,
         memory_limit: 16 * MIB,
-        grants: &[Grant::Date],
+        grants: &[Grant::Date, Grant::Random],
         essential: false,
     },
     view(0),
@@ -729,8 +732,9 @@ mod tests {
     }
 
     #[test]
-    fn the_fetcher_and_the_clock_only_know_the_date() {
+    fn the_fetcher_and_the_clock_know_little() {
         assert_eq!(holders(Grant::Date), ["fetcher", "clock", "web"]);
+        assert_eq!(holders(Grant::Random), ["fetcher", "devices", "web"]);
         let around: [(&str, &[&str]); 3] = [
             (
                 "fetcher",
@@ -743,7 +747,11 @@ mod tests {
         ];
         for (name, all) in around {
             let cell = CELLS.iter().find(|cell| cell.name == name).unwrap();
-            assert_eq!(cell.grants, [Grant::Date]);
+            let expected: &[Grant] = match name {
+                "clock" => &[Grant::Date],
+                _ => &[Grant::Date, Grant::Random],
+            };
+            assert_eq!(cell.grants, expected);
             assert!(!cell.essential);
             assert_eq!(neighbours(name).collect::<Vec<_>>(), all);
         }
@@ -799,7 +807,8 @@ mod tests {
     #[test]
     fn the_devices_only_reach_the_home_network_and_what_is_plugged_in() {
         let devices = CELLS.iter().find(|cell| cell.name == "devices").unwrap();
-        assert!(devices.grants.is_empty() && !devices.essential);
+        assert_eq!(devices.grants, [Grant::Random]);
+        assert!(!devices.essential);
         let around: Vec<_> = neighbours("devices").collect();
         assert_eq!(around, ["chat", "network", "storage", "usb"]);
         let mut ports = CONNECTIONS

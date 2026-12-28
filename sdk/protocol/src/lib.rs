@@ -21,6 +21,7 @@ mod library;
 mod link;
 mod model_files;
 mod models;
+mod radio;
 mod seed;
 mod serial;
 mod settings;
@@ -34,6 +35,7 @@ mod versions;
 mod view;
 mod views;
 mod web;
+mod wifi;
 mod workshop;
 
 use alloc::{string::String, vec::Vec};
@@ -76,6 +78,7 @@ pub use models::{
     ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME,
     MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, SMALL_MODEL, Server, billions,
 };
+pub use radio::{MAX_NETWORK_NAME, RadioEvent, RadioKey, RadioKeyKind, RadioRequest, Station};
 pub use seed::Seed;
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
@@ -101,6 +104,10 @@ pub use versions::{PIECE, StoreRequest};
 pub use view::{FromView, MAX_LINK_TEXT, MAX_VIEW, MOST_VIEWS, ToView, ViewKind};
 pub use views::{ViewsEvent, ViewsRequest};
 pub use web::{MAX_KIND, WebEvent, WebRequest, is_in_site, is_site};
+pub use wifi::{
+    MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, Safety, WifiEvent, WifiKey,
+    WifiKeysEvent, WifiNetwork, WifiProblem, WifiRequest, WifiState,
+};
 pub use workshop::{
     MAX_SOURCE, MAX_WORDS, Paper, SOURCE_FILE, SourceEvent, SourceRequest, Step, TrialEvent,
     WorkshopEvent, WorkshopRequest, WorkshopState,
@@ -233,6 +240,14 @@ pub enum Service {
     /// The program sends [`UpdateRequest`], the cell `updates` answers with
     /// [`UpdateState`].
     Updates,
+    /// The cell `wifi` sends [`RadioRequest`], the driver of a Wi-Fi card
+    /// answers with [`RadioEvent`].
+    Radio,
+    /// The program sends [`WifiRequest`], the cell `wifi` answers with
+    /// [`WifiEvent`].
+    Wifi,
+    /// The keys send [`WifiKeysEvent`] to the cell `wifi`.
+    WifiKeys,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

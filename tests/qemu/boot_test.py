@@ -1460,8 +1460,8 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
         other = Person(second, folder)
         both = (person, other)
         for one in both:
+            one.guest.expect("[storage] saved the list of devices", BOOT_TIMEOUT)
             one.finish_setup()
-            one.guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT)
             one.guest.expect("[network] Online", REPLY_TIMEOUT)
             one.look()
         person.ask("start a unit")

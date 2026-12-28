@@ -214,7 +214,8 @@ impl Center {
             effects.extend(self.follow(steps, now));
         }
         let visits = self.visits();
-        let outputs = self.devices.go_on_updating(visits, now);
+        let mut outputs = self.devices.go_on_updating(visits, now);
+        outputs.extend(self.devices.go_on_introducing(visits, now));
         if !outputs.is_empty() {
             self.changed();
             effects.extend(self.follow_all(outputs, now));

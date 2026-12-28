@@ -101,6 +101,10 @@ impl Updating {
         self.asked = old.asked.take();
     }
 
+    pub fn has_turn(&self, device: PublicKey) -> bool {
+        self.turn.as_ref().is_some_and(|turn| turn.device == device)
+    }
+
     /// The storage has started again and knows of no question.
     pub fn storage_connected(&mut self) {
         self.asked = None;
@@ -416,9 +420,12 @@ impl Devices {
         if !is_free {
             return;
         }
+        // It would start again in the middle.
+        let can_start = |device: &&Device| !self.introducing.is_running_on(device.key);
         let by_person = |device: &&Device| device.is_queued && device.is_connected();
-        let next = self.all.iter().find(by_person).or_else(|| {
-            let mut all = self.all.iter();
+        let mut all = self.all.iter().filter(can_start);
+        let next = all.find(by_person).or_else(|| {
+            let mut all = self.all.iter().filter(can_start);
             all.find(|device| {
                 device.updates == Updates::Automatic && self.waits(device) == Some(None)
             })
@@ -636,7 +643,7 @@ fn sign(firmware: &Firmware, publisher: &Publisher) -> Offer {
 }
 
 /// To compare versions such as "0.10.0". Others have no order.
-fn number(version: &str) -> Option<[u32; 3]> {
+pub fn number(version: &str) -> Option<[u32; 3]> {
     let mut parts = version.split('.');
     let mut next = || parts.next()?.parse().ok();
     let number = [next()?, next()?, next()?];

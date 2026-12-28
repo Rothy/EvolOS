@@ -1,13 +1,14 @@
 //! One paired device: what it said, and what a person said about it.
 
+pub mod introducing;
 pub mod leading;
 pub mod updating;
 
 use alloc::{boxed::Box, collections::VecDeque, rc::Rc, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 use evolos_device::{
-    About, Function, Functions, Kind, Link, MAX_NAME, Managers, NetworkStatus, PICTURE_PART,
-    Picture, PublicKey, Refusal, Reply, Request, Right, Rights,
+    About, Function, Functions, Kind, Link, MAX_NAME, Managers, Name, NetworkStatus, PICTURE_PART,
+    Permit, Picture, PublicKey, Refusal, Reply, Request, Right, Rights, Target,
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent, FIRST_RIGHTS,
@@ -16,6 +17,7 @@ use evolos_protocol::{
 };
 
 use crate::{pairing::places, saved::SavedDevice};
+use introducing::Asking;
 use leading::Lead;
 use updating::{Image, Sending, part, patience};
 
@@ -66,6 +68,14 @@ pub enum Wish {
     Offer(Rc<Image>, usize),
     Part(Rc<Image>, u32),
     Install,
+    /// Who may use its outputs.
+    Permits,
+    Permit(Permit),
+    Forbid(Permit),
+    /// Which outputs of others it uses.
+    Targets,
+    SetTarget(Box<Target>),
+    RemoveTarget(Name),
 }
 
 impl Wish {
@@ -86,6 +96,11 @@ impl Wish {
                 | Wish::Offer(..)
                 | Wish::Part(..)
                 | Wish::Install
+                | Wish::Permits
+                | Wish::Forbid(_)
+                | Wish::Targets
+                | Wish::SetTarget(_)
+                | Wish::RemoveTarget(_)
         )
     }
 }
@@ -184,6 +199,7 @@ pub struct Device {
     pub is_awaited: bool,
     sending: Option<Sending>,
     sent_firmware: Option<Result<(), DeviceProblem>>,
+    asking: Asking,
 }
 
 /// What came out of a step.
@@ -244,6 +260,7 @@ impl Device {
             is_awaited: false,
             sending: None,
             sent_firmware: None,
+            asking: Asking::default(),
         };
         for &address in addresses.iter().rev() {
             device.reached_at(address);
@@ -388,6 +405,7 @@ impl Device {
         (self.is_connected, self.has_line) = (true, true);
         self.is_refused = false;
         self.knows_firmware = false;
+        self.asking.connected();
         self.claims = self.lead.is_some();
         self.reached_at(address);
         self.last_contact = Some(now);
@@ -467,13 +485,13 @@ impl Device {
     fn end_jobs(&mut self, outcome: &mut Outcome) {
         let sent = self.sent.take();
         let (mut is_first, mut installs) = (true, false);
-        for job in self.jobs.drain(..) {
+        for job in core::mem::take(&mut self.jobs) {
             let has_left = is_first && sent.as_ref().is_some_and(|sent| !sent.is_look);
             if has_left && job.wish == Wish::Install {
                 // It starts again at once, so the answer can get lost.
                 installs = true;
             }
-            outcome.fail(job.id, given_up(&job.wish, has_left));
+            self.fail(&job, given_up(&job.wish, has_left), outcome);
             is_first = false;
         }
         if installs {
@@ -520,6 +538,7 @@ impl Device {
         } else {
             LONGER
         };
+        let is_wanted = id.is_some() || wish.is_about_neighbors();
         let job = Job {
             id,
             wish,
@@ -533,7 +552,7 @@ impl Device {
             .skip(first)
             .position(|job| job.id.is_none());
         match own {
-            Some(place) if id.is_some() => self.jobs.insert(first + place, job),
+            Some(place) if is_wanted => self.jobs.insert(first + place, job),
             _ => self.jobs.push_back(job),
         }
     }
@@ -641,6 +660,18 @@ impl Device {
             | Wish::Managers
             | Wish::Lead(_)
             | Wish::SetManagers(_) => return Ok(()),
+            // An end needs no right, because it only takes something away.
+            Wish::Permits | Wish::Targets | Wish::Forbid(_) | Wish::RemoveTarget(_) => {
+                return Ok(());
+            }
+            Wish::SetTarget(_) => {
+                needs(Right::Develop)?;
+                return self.can_be_introduced();
+            }
+            Wish::Permit(_) => {
+                needs(Right::Develop)?;
+                self.can_be_introduced()?;
+            }
             Wish::Offer(..) | Wish::Part(..) | Wish::Install => return needs(Right::Develop),
             Wish::Read(_) => needs(Right::Observe)?,
             Wish::Network | Wish::Search | Wish::Measure(_) | Wish::Picture(_) => {
@@ -675,6 +706,7 @@ impl Device {
                     .then_some(())
                     .ok_or(DeviceProblem::Consent)
             }
+            Wish::Permit(permit) => self.output(&permit.function).map(|_| ()),
             _ => Ok(()),
         }
     }
@@ -695,13 +727,12 @@ impl Device {
                 return;
             };
             if let Err(problem) = self.check(&job.wish) {
-                outcome.fail(job.id, problem);
-                self.jobs.pop_front();
+                self.fail_first(problem, outcome);
                 continue;
             }
             if now >= job.deadline {
-                outcome.fail(job.id, given_up(&job.wish, false));
-                self.jobs.pop_front();
+                let problem = given_up(&job.wish, false);
+                self.fail_first(problem, outcome);
                 continue;
             }
             if !self.has_line {
@@ -762,7 +793,11 @@ impl Device {
                 let before = self.changed.take();
                 self.changed = (!is_same).then_some(functions);
                 self.has_looked = true;
-                outcome.is_changed |= self.changed != before;
+                if self.changed != before {
+                    outcome.is_changed = true;
+                    // Whoever changed them can have taken a permit along.
+                    self.asking.is_new();
+                }
                 None
             }
             Reply::Refused(refusal) => Some(DeviceProblem::Refused(refusal)),
@@ -773,10 +808,10 @@ impl Device {
         };
         // The person may have taken a right back in the meantime.
         if let Some(problem) = problem.or_else(|| self.check(&job.wish).err()) {
-            return outcome.fail(job.id, problem);
+            return self.fail(&job, problem, outcome);
         }
         if now >= job.deadline {
-            return outcome.fail(job.id, given_up(&job.wish, false));
+            return self.fail(&job, given_up(&job.wish, false), outcome);
         }
         if job.wish == Wish::Look {
             return self.read_all(now);
@@ -826,6 +861,7 @@ impl Device {
             }
             (Wish::Describe(functions), Reply::Described(cautions)) => {
                 self.accept(&functions);
+                self.asking.is_new();
                 outcome.is_changed = true;
                 let cautions = cautions.into_iter().collect();
                 self.refresh(now);
@@ -892,6 +928,7 @@ impl Device {
                 Reply::Refused(refusal),
             ) => self.not_managed(&wish, refusal, now, outcome),
             (wish, reply) if wish.is_update() => self.took(&wish, reply, now),
+            (wish, reply) if wish.is_about_neighbors() => self.told_neighbors(&wish, reply),
             (Wish::Picture(start), Reply::Picture(part)) => self.drawn(start, part, now),
             // No screen, or an older firmware.
             (Wish::Picture(_), Reply::Refused(_)) => self.show_picture(None),
@@ -1003,7 +1040,7 @@ impl Device {
             if job.wish == Wish::Install {
                 self.end_sending(Ok(()));
             }
-            outcome.fail(job.id, given_up(&job.wish, !sent.is_look));
+            self.fail(&job, given_up(&job.wish, !sent.is_look), &mut outcome);
         }
         self.ask_news(now);
         self.go_on(&mut outcome, now);
@@ -1081,7 +1118,15 @@ impl Device {
 /// Only a wish that changes something can leave a doubt behind.
 fn given_up(wish: &Wish, has_left: bool) -> DeviceProblem {
     match wish {
-        Wish::Switch { .. } | Wish::Describe(_) | Wish::Setup(_) if has_left => {
+        Wish::Switch { .. }
+        | Wish::Describe(_)
+        | Wish::Setup(_)
+        | Wish::Permit(_)
+        | Wish::Forbid(_)
+        | Wish::SetTarget(_)
+        | Wish::RemoveTarget(_)
+            if has_left =>
+        {
             DeviceProblem::Unconfirmed
         }
         _ => DeviceProblem::Unreachable,
@@ -1116,10 +1161,16 @@ fn request(wish: &Wish) -> Request {
         Wish::Offer(image, which) => Request::Update(image.offers[*which].clone()),
         Wish::Part(image, start) => part(image, *start),
         Wish::Install => Request::Install,
+        Wish::Permits => Request::Permits,
+        Wish::Permit(permit) => Request::Permit(permit.clone()),
+        Wish::Forbid(permit) => Request::Forbid(permit.clone()),
+        Wish::Targets => Request::Targets,
+        Wish::SetTarget(target) => Request::SetTarget((**target).clone()),
+        Wish::RemoveTarget(name) => Request::RemoveTarget(name.clone()),
     }
 }
 
-fn is_same(one: &str, other: &str) -> bool {
+pub fn is_same(one: &str, other: &str) -> bool {
     one.eq_ignore_ascii_case(other)
 }
 

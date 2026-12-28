@@ -1,6 +1,6 @@
 //! Walks the way into the internet step by step: router, names, connection.
 
-use crate::{Lease, arp, frames::Frames, sockets::FIRST_PORT};
+use crate::{arp, frames::Frames, line::Lease, sockets::FIRST_PORT};
 use alloc::vec;
 use core::{net::Ipv4Addr, time::Duration};
 use evolos_protocol::NetworkStage;

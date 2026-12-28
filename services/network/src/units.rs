@@ -14,8 +14,8 @@ use smoltcp::{
 };
 
 use crate::{
-    CONNECT_LIMIT, RECEIVE,
     connections::{Connections, is_place},
+    line::{CONNECT_LIMIT, RECEIVE},
     mdns::{self, Packet},
     sockets::Sockets,
 };

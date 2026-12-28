@@ -1,6 +1,7 @@
 //! Several EvolOS in one home network without a router.
 
-use crate::{Network, Side, link_local};
+use super::{Line, link_local};
+use crate::Side;
 use core::{
     net::{Ipv4Addr, SocketAddr},
     time::Duration,
@@ -30,7 +31,7 @@ fn four_of(who: u8) -> SocketAddr {
 }
 
 struct Home {
-    all: Vec<Network>,
+    all: Vec<Line>,
     now: Duration,
     /// Frames that carry UDP to the port of multicast DNS.
     said: usize,
@@ -48,7 +49,7 @@ impl Home {
                 router: None,
                 names: None,
             };
-            let mut one = Network::new(hardware(who), addressing, who.into(), Duration::ZERO);
+            let mut one = Line::new(hardware(who), addressing, who.into(), Duration::ZERO);
             one.set_cable(true, Duration::ZERO);
             one
         };
@@ -61,7 +62,7 @@ impl Home {
         home
     }
 
-    fn one(&mut self, who: u8) -> &mut Network {
+    fn one(&mut self, who: u8) -> &mut Line {
         &mut self.all[usize::from(who) - 1]
     }
 
@@ -134,7 +135,7 @@ fn data(id: u32, data: &[u8]) -> Event {
     Event::Connection(ConnectionEvent::Data { id, data })
 }
 
-fn is_open(network: &mut Network) -> bool {
+fn is_open(network: &mut Line) -> bool {
     let sockets = network.sockets.set.iter();
     sockets
         .filter(|(_, socket)| match socket {
@@ -287,7 +288,7 @@ fn whoever_comes_from_the_internet_is_not_let_in() {
         );
     }
     home.pass(1);
-    let Network {
+    let Line {
         units,
         interface,
         sockets,

@@ -11,7 +11,7 @@ extern crate alloc;
 use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, random, wait};
-use evolos_network::{Allowed, Network, Side, Sites, card_in_use, is_known, without_driver};
+use evolos_network::{Allowed, Line, Side, Sites, card_in_use, is_known, without_driver};
 use evolos_protocol::{
     Addressing, Announcement, ConnectionEvent, ConnectionRequest, DeviceConnectionRequest,
     FrameEvent, FrameJoin, FrameRequest, FromManager, InternetRequest, Link, MANAGER, NetworkCard,
@@ -55,7 +55,7 @@ struct Cell {
     told_online: bool,
     allowed: Allowed,
     sites: Sites,
-    network: Option<Network>,
+    network: Option<Line>,
     addressing: Addressing,
     without_driver_since: Duration,
     /// Why the last driver gave up.
@@ -207,7 +207,7 @@ impl Cell {
                     let (addressing, announced) = (self.addressing, &self.announced);
                     self.problem = None;
                     let start = || {
-                        let mut network = Network::new(address, addressing, random(), time);
+                        let mut network = Line::new(address, addressing, random(), time);
                         network.announce(announced.clone(), time);
                         network
                     };
@@ -500,7 +500,7 @@ impl Cell {
     }
 
     fn is_online(&self) -> bool {
-        self.network.as_ref().is_some_and(Network::is_online)
+        self.network.as_ref().is_some_and(Line::is_online)
     }
 
     fn state(&self) -> NetworkState {

@@ -1,0 +1,211 @@
+"""A person pairs devices with EvolOS Embedded, changes their setup, updates and
+switches them."""
+
+from __future__ import annotations
+
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from build import ROOT, find_cargo, host_target
+from fake_device import ADDRESS as DEVICE
+from fake_device import ADDRESS_6 as DEVICE_6
+from fake_device import LIGHT, FakeDevice
+from fake_device import PORT as DEVICE_PORT
+from fake_network import FakeNetwork
+from fat32 import read_saved, write_image
+from qemu import Guest
+
+if TYPE_CHECKING:
+    from boot_test import Person
+
+BOOT_TIMEOUT = 300
+REPLY_TIMEOUT = 60
+FAILED = ROOT / "target" / "boot-test-failed.png"
+# For the chip of the fake device.
+NEW_FIRMWARE = "FAKE.EFW"
+
+
+def use_device(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    start_paired(guest, person, network, switch_light)
+
+
+def install_firmware(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """The signed file lies on the stick, and a person installs it."""
+    file = person.shot.parent / "stick" / "EVOLOS" / NEW_FIRMWARE
+    file.write_bytes(network.device.pack("0.8.0"))
+    start_paired(guest, person, network, update_device)
+
+
+def start_paired(guest: Guest, person: Person, network: FakeNetwork, then: Callable) -> None:
+    """Pairs like tools/pair.py: with the files of a stick that was used once."""
+    guest.expect("[devices] found 0 devices", BOOT_TIMEOUT)
+    person.finish_setup()
+    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT)
+    person.shut_down()
+    guest.stop()
+
+    folder = person.shot.parent
+    image, saved, device = folder / "stick.img", folder / "kept" / "SAVED", network.device
+    assert read_saved(image, saved)
+    own = pair(saved)
+    # As pairing over USB does it: the device takes what this EvolOS signs.
+    device.trust(pair(saved, "publisher"))
+    assert "Added" in pair(saved, "Balcony", device.key, f"{DEVICE}:{DEVICE_PORT}")
+    write_image(folder / "stick", image, saved)
+    guest = Guest(image, folder, devices=network.devices(), keeps=True)
+    try:
+        then(guest, type(person)(guest, folder), device, own)
+    except Exception:
+        print(guest.output[-6000:])
+        if guest.is_running():
+            guest.screenshot(FAILED)
+        raise
+    finally:
+        guest.stop()
+
+
+def pair(saved: Path, *arguments: str) -> str:
+    cargo = [find_cargo(), "run", "--quiet", "--locked", "--target", host_target()]
+    command = [*cargo, "--package", "evolos-devices", "--example", "pair", "--"]
+    file = str(saved / "DEVICES.DAT")
+    return subprocess.run([*command, file, *arguments], cwd=ROOT, check=True, capture_output=True, encoding="utf-8").stdout.strip()
+
+
+def update_device(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
+    guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    device.own(own, "observe,control,develop")
+    person.wait("a visit", lambda _: device.visits > 0)
+    before = person.look()
+    person.ask("update balcony")
+    person.wait("the page of the device", lambda now: now != before)
+    person.look()
+    for _ in ["All devices", "Use these functions"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    # Without the right to change the setup, nothing can be installed.
+    for _ in ["All devices", "Tags", "parts", LIGHT, "Observe", "Control", "Change the setup"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    assert device.firmware() == "0.7.0", "nobody agreed yet"
+    for _ in ["Change the name", "Change the Wi-Fi", "Never", "When I say so", "By itself", "Install"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    person.wait("the new firmware", lambda _: device.firmware() == "0.8.0")
+    before, visits = person.look(), device.visits
+    person.wait("a visit after the restart", lambda _: device.visits > visits)
+    person.wait("the new version on the page", lambda now: now != before)
+    person.look()
+    # Back to the list, and to the chat.
+    for _ in range(2):
+        person.press("esc")
+    person.shut_down()
+
+
+def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
+    guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
+    # The device does not know this EvolOS yet, so it tells nothing.
+    person.wait("the chat", lambda now: not now.shows_setup())
+    person.look()
+    assert device.visits == 0
+    device.own(own, "observe,control,develop")
+    person.wait("a visit", lambda _: device.visits > 0)
+
+    # Until a person has seen the functions and gives the right, nothing happens.
+    before = person.look()
+    person.ask("show devices")
+    person.wait("the devices", lambda now: now != before)
+    person.look()
+    person.ask("balc")  # Finds it and opens it.
+    person.look()
+    for _ in ["All devices", "Use these functions"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    for _ in ["All devices", "Tags", "parts", LIGHT, "Observe", "Control"]:
+        person.press("tab")
+    person.press("ret")
+    person.look()
+    connect_fan(person, device)
+    person.guest.key("esc")
+    person.wait("the list", lambda _: True)
+    person.look()
+    person.guest.key("esc")
+    person.look()
+
+    log = len(guest.output)
+    person.ask(f"turn on the {LIGHT}")
+    person.look()
+    assert not device.light_is_on(), "nobody agreed yet"
+    person.use_card(1)
+    guest.expect("[devices] measured on", REPLY_TIMEOUT, log)
+    assert device.light_is_on()
+    person.shut_down()
+
+
+def connect_fan(person: Person, device: FakeDevice) -> None:
+    """Changes the setup of the device on its page."""
+    person.press("tab")
+    person.press("ret")  # Change the setup
+    person.look()
+    for _ in ["Control", "Observe", "Add a connection"]:
+        person.press("shift-tab")
+    person.press("ret")
+    person.look()
+    person.type("fan")
+    for _ in ["Switch", "Contact", "I2C bus", "Pin"]:
+        person.press("tab")
+    person.type("5")
+    assert not device.is_used(5)
+    person.press("ret")
+    person.wait("the fan at its pin", lambda _: device.is_used(5))
+    person.look()
+
+
+def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """Only the port is known at first. After pairing, the cable carries nothing more."""
+    log = guest.expect("waits for a person", BOOT_TIMEOUT)
+    person.finish_setup()
+    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT)
+    before = person.look()
+    person.ask("show devices")
+    person.wait("the devices", lambda now: now != before)
+    person.look()
+    person.press("tab")
+    person.press("ret")  # Find out
+    guest.expect(": EvolOS Embedded", REPLY_TIMEOUT, log)
+    person.look()
+    person.press("tab")
+    person.press("ret")  # Pair
+    person.look()
+    person.type("balcony")
+    person.press("tab")
+    person.type("home")
+    person.press("tab")
+    person.type("a long password")
+    assert network.device.visits == 0
+    person.press("ret")
+    guest.expect("[devices] paired a device", REPLY_TIMEOUT, log)
+    person.wait("a visit over the network", lambda _: network.device.visits > 0)
+    assert (DEVICE_6, DEVICE_PORT) in network.targets, "it uses IPv6"
+    assert (DEVICE, DEVICE_PORT) not in network.targets, "and needs no IPv4"
+    person.look()
+    person.guest.key("esc")
+    person.look()
+    person.guest.key("esc")
+    person.look()
+    person.ask("start a unit")
+    person.look()
+    log = len(guest.output)
+    person.type("home")
+    person.press("ret")
+    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT, log)
+    person.look()
+    person.guest.key("esc")
+    person.look()
+    person.shut_down()

@@ -22,12 +22,12 @@ from fat32 import write_image  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
 from qemu import Guest  # noqa: E402
 from release import PURPOSE, sign  # noqa: E402
-from versions import LIST_FILE  # noqa: E402
+from versions import LIST_FILE, current  # noqa: E402
 
 BOOT_TIMEOUT = 300
 # A new version has to run without a crash for half a minute.
 TRIAL_TIMEOUT = 120
-NUMBER, OLD = versions.current()
+NUMBER, OLD = current()
 NEW, NEWEST = "9.0.0", "9.1.0"
 COPIED = "good copied\n"
 RELEASES = "/Rothy/EvolOS/releases"

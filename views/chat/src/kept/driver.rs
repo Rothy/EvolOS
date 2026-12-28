@@ -4,6 +4,7 @@
 use super::{Views, record::one_line};
 use crate::share::Share;
 use alloc::{format, string::String, vec::Vec};
+use evolos_devices_view::Origin;
 use evolos_driver_files::SharedDriver;
 use evolos_protocol::TriedDevice;
 
@@ -12,13 +13,6 @@ const VERSION: &str = "evolos driver 1";
 
 /// The numbers of the manufacturer and of the product.
 pub(crate) type Ids = (u16, u16);
-
-/// Where a driver from the signed list comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Origin {
-    pub publisher: String,
-    pub version: u32,
-}
 
 pub(crate) struct KeptDriver {
     pub driver: SharedDriver,
@@ -46,9 +40,10 @@ impl Views {
         all.find(|it| it.ids() == ids).map(|it| &it.driver)
     }
 
-    pub(crate) fn is_listed(&self, ids: Ids) -> bool {
+    /// Where the driver comes from, if it is from the signed list.
+    pub(crate) fn origin_of(&self, ids: Ids) -> Option<&Origin> {
         let mut all = self.drivers.iter();
-        all.any(|it| it.ids() == ids && it.origin.is_some())
+        all.find(|it| it.ids() == ids)?.origin.as_ref()
     }
 
     pub(crate) fn share_of(&self, ids: Ids) -> Option<&Share> {
@@ -301,7 +296,7 @@ mod tests {
 
         views.keep_driver(driver(1, "own()"));
         write_to(&mut stick, views.take_requests());
-        assert!(!from(&stick).is_listed((0x08E6, 1)));
+        assert_eq!(from(&stick).origin_of((0x08E6, 1)), None);
     }
 
     #[test]

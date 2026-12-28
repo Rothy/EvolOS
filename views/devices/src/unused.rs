@@ -11,6 +11,7 @@ use evolos_protocol::UsbDevice;
 use crate::{
     Action, Devices,
     drivers::{DriverState, title},
+    listed::AtKept,
     plugged::draw_card,
 };
 
@@ -70,9 +71,11 @@ impl Devices {
         };
         let label = match kept {
             _ if is_begun => "Go on",
-            Some(kept) if kept.publisher.is_none() => "Build again",
+            Some(kept) if kept.origin.is_none() => "Build again",
             _ => "Build a driver",
         };
+        let newer = kept.zip(state);
+        let newer = newer.and_then(|(kept, state)| self.listed.at_kept(index, kept, state));
         let mut buttons = Vec::new();
         buttons.extend(listed.button.filter(|_| state.is_none()));
         if state.is_some_and(DriverState::can_start) {
@@ -87,7 +90,14 @@ impl Devices {
         let mut text = format!("{ids}. {text}");
         if let Some(kept) = kept {
             buttons.extend(kept.share_and_remove());
-            text = kept.with_note(text);
+            text = match newer {
+                Some(AtKept::Instead(newer)) => format!("{ids}. {newer}"),
+                Some(AtKept::Also(newer, button)) => {
+                    buttons.splice(0..0, button);
+                    format!("{} {newer}", kept.with_note(text))
+                }
+                None => kept.with_note(text),
+            };
         }
         draw_card(scene, at, &title, &text, &buttons)
     }

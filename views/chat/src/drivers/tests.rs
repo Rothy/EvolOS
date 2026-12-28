@@ -35,7 +35,7 @@ fn go_to(app: &mut App, step: Step, device: &UsbDevice) {
     }));
 }
 
-fn cell(app: &mut App, number: usize, state: CellState) {
+pub(crate) fn cell(app: &mut App, number: usize, state: CellState) {
     app.manager(FromManager::Cell {
         index: OTHERS + number as u8,
         cell: CellInfo {

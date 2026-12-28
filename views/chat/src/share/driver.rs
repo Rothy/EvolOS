@@ -108,7 +108,7 @@ impl App {
 
     /// What the card of a device offers, if its driver can be shared.
     pub(crate) fn driver_button(&self, ids: Ids) -> Option<&'static str> {
-        if self.kept.is_listed(ids) {
+        if self.kept.origin_of(ids).is_some() {
             return None;
         }
         let label = match self.kept.share_of(ids) {

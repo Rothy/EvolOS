@@ -48,6 +48,15 @@ impl Drivers {
         }
     }
 
+    pub(crate) fn forget_ids(&mut self, ids: Ids) {
+        self.forget(|run| run.ids == ids);
+    }
+
+    pub(crate) fn states(&self, ids: Ids) -> impl Iterator<Item = DriverState> {
+        let runs = self.runs.iter().flatten();
+        runs.filter(move |run| run.ids == ids).map(|run| run.state)
+    }
+
     pub(crate) fn begin_trial(&mut self, place: &[u8]) {
         self.forget(|run| run.place == place);
         self.trial = Some(place.into());
@@ -75,9 +84,14 @@ impl App {
             self.effects.push(Effect::Run {
                 number,
                 place: device.place.clone(),
-                program: driver.program.clone(),
+                program: self
+                    .listed
+                    .tried_program(ids(device))
+                    .unwrap_or(&driver.program)
+                    .clone(),
             });
         }
+        self.check_newer();
         self.show_drivers();
     }
 
@@ -106,7 +120,7 @@ impl App {
         let kept = self.kept.drivers().iter();
         let kept = kept.map(|it| KeptDriver {
             device: it.driver.device.clone(),
-            publisher: it.origin.as_ref().map(|it| it.publisher.clone()),
+            origin: it.origin.clone(),
             note: it.share.as_ref().and_then(Share::note),
             share: self.driver_button(it.ids()),
         });
@@ -131,12 +145,20 @@ impl App {
             return;
         };
         if let Some(run) = &mut self.drivers.runs[number] {
-            run.state = match state {
+            let state = match state {
                 CellState::Running => DriverState::Running,
                 CellState::Failed => DriverState::Failed,
                 _ => DriverState::Ended,
             };
+            let ids = run.ids;
+            let is_tried = self.listed.tried_program(ids).is_some();
+            if is_tried && run.state == DriverState::Starting && state == DriverState::Ended {
+                // That was the old version, which makes room for the new one.
+                return;
+            }
+            run.state = state;
             self.show_drivers();
+            self.newer_changed(ids, state);
         }
     }
 

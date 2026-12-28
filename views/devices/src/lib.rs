@@ -29,7 +29,7 @@ mod unused;
 mod view;
 mod words;
 
-pub use drivers::{DriverState, KeptDriver};
+pub use drivers::{DriverState, KeptDriver, Origin};
 pub use listed::Search;
 pub use setup::{Choose, Sort};
 pub use state::{Action, Devices, Field, Known, Show};

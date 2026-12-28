@@ -473,6 +473,8 @@ impl App {
     pub fn rest(&self) -> Option<Duration> {
         // The lists say how long ago something was.
         let has_times = matches!(self.view, View::Devices | View::Automation);
+        // A wish without an answer ends after a while, also behind another view.
+        let has_times = has_times || self.automation.is_waiting();
         let of_devices = has_times.then_some(Duration::from_secs(30));
         let rests = [
             self.setup.clock.rest(),

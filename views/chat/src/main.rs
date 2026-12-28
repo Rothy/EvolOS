@@ -17,7 +17,10 @@ use evolos_cell::{
     api::{Error, Rights},
     log, now, wait,
 };
-use evolos_chat::app::{App, Effect, input::Moves};
+use evolos_chat::{
+    app::{App, Effect, input::Moves},
+    turn::Turn,
+};
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
     Area, AutomationEvent, AutomationRequest, DevicesEvent, DevicesRequest, DriverNews, FetchEvent,
@@ -466,7 +469,8 @@ impl Chat {
     }
 
     fn serve_devices(&mut self) {
-        for _ in 0..ROUND {
+        let mut turn = Turn::begin(now());
+        while turn.goes_on(now()) {
             let Some(devices) = &mut self.devices else {
                 return;
             };
@@ -482,7 +486,8 @@ impl Chat {
     }
 
     fn serve_automation(&mut self) {
-        for _ in 0..ROUND {
+        let mut turn = Turn::begin(now());
+        while turn.goes_on(now()) {
             let Some(automation) = &mut self.automation else {
                 return;
             };

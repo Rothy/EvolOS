@@ -1,11 +1,17 @@
 //! What a person did before the card was on the screen, or on a card that is gone,
-//! must switch nothing.
+//! must switch nothing. And no other cell may take away the mouse.
 
 use super::tests::*;
 use super::*;
-use crate::app::{View, tests::*};
+use crate::{
+    app::{View, tests::*},
+    turn::Turn,
+};
 use evolos_automation_view::Action as ThingChange;
-use evolos_protocol::{AutomationRequest, ViewKind, WindowEvent, keys};
+use evolos_protocol::{
+    AutomationRequest, FromManager, ROUND, Thing, ToManager, ViewKind, WindowEvent, keys,
+};
+use std::{format, time::Instant, vec};
 
 const NO: (u32, bool) = (5, false);
 const YES: (u32, bool) = (5, true);
@@ -275,4 +281,98 @@ fn a_view_in_its_own_cell_does_not_wait_for_the_end_of_a_click() {
     point(&mut app, there, true);
     point(&mut app, there, false);
     assert!(shows(&mut app, "Now 2"), "the next click counts");
+}
+
+/// A cell that never stops sends one thing after the other.
+fn flood(number: usize) -> AutomationEvent {
+    let room = format!("room {}", number % 97);
+    AutomationEvent::Thing(Thing {
+        about: format!("text {number}"),
+        room: Some(room),
+        ..thing(&format!("thing {}", number % 3000))
+    })
+}
+
+/// As the main program does it, with a cell that always has more to say.
+struct Flooded {
+    app: App,
+    start: Instant,
+    sent: usize,
+    effects: Vec<Effect>,
+}
+
+impl Flooded {
+    fn round(&mut self, event: Option<WindowEvent>) {
+        self.app
+            .tick(Duration::from_secs(100) + self.start.elapsed());
+        event.into_iter().for_each(|event| self.app.window(event));
+        let (start, before) = (Instant::now(), self.sent);
+        let mut turn = Turn::begin(start.elapsed());
+        while turn.goes_on(start.elapsed()) {
+            self.app.automation(flood(self.sent));
+            self.sent += 1;
+        }
+        assert!((1..=ROUND).contains(&(self.sent - before)));
+        self.effects.extend(self.app.take_effects());
+        self.app.view();
+        self.app.window(WindowEvent::Shown);
+    }
+
+    fn click(&mut self, action: Action) {
+        let (x, y) = place_of(&self.app, action);
+        for pressed in [false, true, false] {
+            let (x, y) = (x as u32, y as u32);
+            self.round(Some(WindowEvent::Pointer { x, y, pressed }));
+        }
+    }
+}
+
+#[test]
+fn a_flooding_automation_can_be_ended_from_the_chat() {
+    let mut app = at_home();
+    let cell = evolos_protocol::CellInfo {
+        name: "automate".into(),
+        state: evolos_protocol::CellState::Running,
+        restarts: 0,
+        rights: "none".into(),
+        talks_to: "devices, chat".into(),
+    };
+    app.manager(FromManager::Cell { index: 3, cell });
+    app.view();
+    let mut flooded = Flooded {
+        app,
+        start: Instant::now(),
+        sent: 0,
+        effects: vec![],
+    };
+    // The list is open while it grows.
+    (0..100).for_each(|_| flooded.round(None));
+    assert_eq!(flooded.app.view, View::Automation);
+    flooded.round(Some(WindowEvent::Key(evolos_protocol::Key {
+        usage: keys::ESCAPE,
+        ..Default::default()
+    })));
+    assert_eq!(flooded.app.view, View::Chat);
+    flooded.click(Action::ToggleCells);
+    flooded.click(Action::SelectCell(3));
+    flooded.click(Action::EndCell(3));
+    let end = Effect::Manager(ToManager::EndCell(3));
+    assert!(flooded.effects.contains(&end), "{:?}", flooded.effects);
+    flooded.app.automation_lost();
+    assert!(!flooded.app.automation.is_waiting());
+}
+
+/// The wish of a person ends after a while, also if nothing else wakes the chat.
+#[test]
+fn the_chat_wakes_while_a_wish_waits() {
+    let mut app = at_home();
+    app.change_thing(ThingChange::Switch(1, true));
+    let effects = app.take_effects();
+    let is_wish = |it: &Effect| matches!(it, Effect::Automation(AutomationRequest::Switch { .. }));
+    assert!(effects.iter().any(is_wish));
+    app.show(View::Chat);
+    assert!(
+        app.rest()
+            .is_some_and(|rest| rest <= Duration::from_secs(30))
+    );
 }

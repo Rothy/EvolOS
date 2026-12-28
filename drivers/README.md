@@ -87,4 +87,6 @@ version = 2                             # higher with each change of the program
 interface = 1                           # what the program needs of EvolOS
 ```
 
+EvolOS offers a higher version to everybody who has a lower one for the same device, and goes back to that one if the new version ends in its first ten seconds.
+
 Interface 1 is everything in the table of [functions](#a-driver-as-a-program). An EvolOS that offers less than a driver needs does not load it.

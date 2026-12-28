@@ -984,14 +984,15 @@ def own_address(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert network.senders == {"0.0.0.0", second}, network.senders
 
 
-def with_limits(scene: Callable) -> Callable:
-    """Plays it on a PC with VT-d. No driver may ask for more than it was given."""
+def with_limits(scene: Callable, crashes: bool = False) -> Callable:
+    """Plays it on a PC with VT-d. Devices ask for nothing else, unless their
+    driver crashes while they are busy."""
 
     def play_limited(guest: Guest, person: Person, *around: object) -> None:
         guest.expect("devices reach only the memory of their drivers", BOOT_TIMEOUT)
         scene(guest, person, *around)
         refused = re.findall(r"device \S+ may not .*", guest.output)
-        assert not refused, refused
+        assert crashes or not refused, refused
 
     return play_limited
 
@@ -1636,6 +1637,12 @@ def connect_fan(person: Person, device: FakeDevice) -> None:
     person.look()
 
 
+USB = (
+    "-device", "usb-kbd",
+    "-device", "usb-mouse",
+    "-chardev", "null,id=machine",
+    "-device", "usb-serial,chardev=machine,always-plugged=on",
+)
 VT_D = ("-device", "intel-iommu,intremap=on")
 # A virtual card ignores VT-d otherwise.
 OBEDIENT = tuple(
@@ -1783,12 +1790,13 @@ SCENES = [
         "answers, and goes on after crashes of the USB driver and the chat",
         talking,
         {"answer": LIST},
-        (
-            "-device", "usb-kbd",
-            "-device", "usb-mouse",
-            "-chardev", "null,id=machine",
-            "-device", "usb-serial,chardev=machine,always-plugged=on",
-        ),
+        USB,
+    ),
+    (
+        "goes on after the same crashes while VT-d limits the devices",
+        with_limits(talking, crashes=True),
+        {"answer": LIST},
+        USB + VT_D,
     ),
     (
         "lets the model switch off only if a person agrees",

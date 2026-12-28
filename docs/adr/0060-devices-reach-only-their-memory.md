@@ -50,7 +50,7 @@ The PC stays without the limit if one unit does not offer what is needed: a queu
 
 ### Faults
 
-An attempt to reach other memory goes to the log, with the device and the address, once per device and direction. It is looked for once a second, without an interrupt.
+An attempt to reach other memory goes to the log, with the device and the address, once per device and direction. It is looked for once a second, without an interrupt. After a crash of a driver, one such line is normal: the device was still busy, and its old memory is closed.
 
 ## Alternatives
 

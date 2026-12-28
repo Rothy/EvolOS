@@ -232,9 +232,9 @@ fn with_screen() -> Fake {
 fn the_screen_shows_what_the_sensor_measures() {
     let mut bus = with_screen();
     let mut parts = Parts::default();
-    parts.work(&mut bus, "Kitchen");
+    parts.work(&mut bus, "Kitchen", 0);
     assert_eq!(parts.values(0x5F).unwrap().len(), 0);
-    parts.work(&mut bus, "Kitchen");
+    parts.work(&mut bus, "Kitchen", 0);
     let values = parts.values(0x5F).unwrap();
     let texts: Vec<_> = values.iter().map(Value::to_string).collect();
     assert_eq!(texts, ["20.0 °C", "55.0 %"]);
@@ -258,13 +258,13 @@ fn the_screen_shows_what_the_sensor_measures() {
 
     // Nothing new, nothing sent.
     bus.written.clear();
-    parts.work(&mut bus, "Kitchen");
+    parts.work(&mut bus, "Kitchen", 0);
     assert_eq!(bus.written, []);
     assert_eq!(parts.picture().unwrap().1, turn);
 
     // Another temperature, another picture.
     bus.parts[0].1[0x2B] = 1;
-    parts.work(&mut bus, "Kitchen");
+    parts.work(&mut bus, "Kitchen", 0);
     assert_ne!(seen(&bus), picture);
     assert_ne!(parts.picture().unwrap().1, turn);
 }
@@ -273,15 +273,15 @@ fn the_screen_shows_what_the_sensor_measures() {
 fn a_part_that_goes_is_forgotten_and_starts_again() {
     let mut bus = with_screen();
     let mut parts = Parts::default();
-    parts.work(&mut bus, "");
+    parts.work(&mut bus, "", 0);
     let gone = std::mem::take(&mut bus.parts);
-    parts.work(&mut bus, "another");
+    parts.work(&mut bus, "another", 0);
     assert!(!parts.works(0x5F) && !parts.works(0x3C));
     assert!(parts.picture().is_none());
     bus.parts = gone;
     bus.written.clear();
     for _ in 0..SEARCH {
-        parts.work(&mut bus, "another");
+        parts.work(&mut bus, "another", 0);
     }
     assert!(parts.works(0x5F) && parts.works(0x3C));
     assert!(seen(&bus).iter().any(|line| line.trim() != ""));
@@ -292,7 +292,7 @@ fn long_names_and_no_values_fit() {
     for title in ["", "a name with 24 characters", "Küche"] {
         let mut bus = bus(&[(0x3C, &[])]);
         let mut parts = Parts::default();
-        parts.work(&mut bus, title);
+        parts.work(&mut bus, title, 0);
         println!("{}", seen(&bus).join("\n"));
         assert!(parts.works(0x3C));
     }
@@ -336,8 +336,8 @@ fn light_movement_and_magnetism_are_measured() {
         ),
     ]);
     let mut parts = Parts::default();
-    parts.work(&mut bus, "");
-    parts.work(&mut bus, "");
+    parts.work(&mut bus, "", 0);
+    parts.work(&mut bus, "", 0);
     assert_eq!(values(&parts, 0x23), ["light 100.0 lx"]);
     assert_eq!(
         values(&parts, 0x68),
@@ -373,8 +373,8 @@ fn the_brightest_light_and_the_strongest_field_are_no_problem() {
         (0x0E, &[(0x07, 0xC4), (0x01, 0x80)]),
     ]);
     let mut parts = Parts::default();
-    parts.work(&mut bus, "");
-    parts.work(&mut bus, "");
+    parts.work(&mut bus, "", 0);
+    parts.work(&mut bus, "", 0);
     assert_eq!(values(&parts, 0x23), ["light 54612.5 lx"]);
     assert_eq!(values(&parts, 0x0E)[0], "magnetism x -3276.8 µT");
 }
@@ -514,17 +514,71 @@ fn an_fbm320_with_impossible_numbers_does_no_harm() {
 fn a_sensor_that_measures_nothing_new_loses_its_old_values() {
     let mut bus = with_screen();
     let mut parts = Parts::default();
-    parts.work(&mut bus, "");
-    parts.work(&mut bus, "");
+    parts.work(&mut bus, "", 0);
+    parts.work(&mut bus, "", 0);
     assert_eq!(parts.values(0x5F).unwrap().len(), 2);
     let (_, registers) = bus.parts.iter_mut().find(|part| part.0 == 0x5F).unwrap();
     registers[0x27] = 0;
     for _ in 1..MAX_SILENT {
-        parts.work(&mut bus, "");
+        parts.work(&mut bus, "", 0);
         assert_eq!(parts.values(0x5F).unwrap().len(), 2);
     }
-    parts.work(&mut bus, "");
+    parts.work(&mut bus, "", 0);
     assert!(parts.values(0x5F).is_none_or(|values| values.is_empty()));
     // A screen never measures anything.
     assert!(parts.works(ssd1306::ADDRESS));
+}
+
+#[test]
+fn a_part_that_went_away_is_still_known() {
+    let mut bus = with_screen();
+    let mut parts = Parts::default();
+    parts.work(&mut bus, "", 100);
+    let health = |parts: &Parts, address: u8| {
+        let mut all = parts.health().iter();
+        let one = all.find(|one| one.known.address == address)?;
+        Some((one.works, one.measured, one.since, one.losses))
+    };
+    // The sensor runs, but has not measured yet.
+    assert_eq!(health(&parts, 0x5F), None);
+    assert_eq!(health(&parts, 0x3C), Some((true, None, 100, 0)));
+    parts.work(&mut bus, "", 101);
+    parts.work(&mut bus, "", 102);
+    assert_eq!(health(&parts, 0x5F), Some((true, Some(102), 101, 0)));
+
+    let gone = std::mem::take(&mut bus.parts);
+    for now in 103..120 {
+        parts.work(&mut bus, "", now);
+    }
+    assert_eq!(health(&parts, 0x5F), Some((false, Some(102), 103, 1)));
+    assert_eq!(health(&parts, 0x3C), Some((false, None, 103, 1)));
+
+    bus.parts = gone;
+    let mut now = 120;
+    while !health(&parts, 0x5F).unwrap().0 {
+        assert!(now < 120 + 2 * SEARCH);
+        parts.work(&mut bus, "", now);
+        now += 1;
+    }
+    let back = now - 1;
+    assert_eq!(health(&parts, 0x5F), Some((true, Some(back), back, 1)));
+    assert!(health(&parts, 0x3C).unwrap().0);
+}
+
+#[test]
+fn a_stuck_sensor_goes_away_once() {
+    let mut bus = with_screen();
+    let mut parts = Parts::default();
+    parts.work(&mut bus, "", 0);
+    parts.work(&mut bus, "", 1);
+    let (_, registers) = bus.parts.iter_mut().find(|part| part.0 == 0x5F).unwrap();
+    registers[0x27] = 0;
+    for now in 2..100 {
+        parts.work(&mut bus, "", now);
+    }
+    let sensor = parts.health().iter().find(|one| one.known.address == 0x5F);
+    let sensor = sensor.unwrap();
+    assert!(!sensor.works);
+    assert_eq!((sensor.measured, sensor.losses), (Some(1), 1));
+    assert_eq!(sensor.since, 1 + u32::from(MAX_SILENT));
 }

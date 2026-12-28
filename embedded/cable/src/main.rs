@@ -17,7 +17,7 @@ use std::{
 };
 
 use evolos_cable::{
-    about, description, events, key, list, listed, looked, managers, network, owners, part,
+    about, description, events, health, key, list, listed, looked, managers, network, owners, part,
     permits, picture, publishers, refusal, rights, rule, rules, status, targets, task,
 };
 use evolos_device::{
@@ -67,6 +67,7 @@ cable [--port PORT | --device NAME] COMMAND
   managers            which EvolOS manage the device together, and which one leads
   lead NUMBER         lead from now on, if this PC is one of them
   parts               what is on the bus, and what it measures
+  health              since when each part works or is gone
   screen              what the device shows on its screen
   wifi                how the device is connected
   wifi join NETWORK   try another network, and keep it if it works
@@ -194,6 +195,7 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
             function: named(function)?,
         }),
         ["events"] => Request::Events(0),
+        ["health"] => Request::Health,
         ["parts"] => return open()?.parts(),
         ["screen"] => return open()?.screen(),
         ["pair", name] => return open()?.pair(&named(name)?),
@@ -363,6 +365,7 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
         Reply::Permits(list) => permits(list),
         Reply::Targets(list) => targets(list),
         Reply::Events(list) => events(list),
+        Reply::Health(all) => health(all),
         Reply::Managers(list) => managers(list),
         Reply::Network(status) => network(status),
         Reply::Renamed => "Saved.".into(),

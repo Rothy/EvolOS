@@ -23,7 +23,9 @@ pub use network::{
     Access, Addresses, Change, Link, NetworkName, NetworkProblem, NetworkStatus, Password,
 };
 pub use owner::{MAX_OWNERS, Owner, Owners, PublicKey, Right, Rights};
-pub use part::{Found, MAX_PARTS, MAX_VALUES, PICTURE_PART, Part, Picture, Value, Values};
+pub use part::{
+    AllHealth, Found, Health, MAX_PARTS, MAX_VALUES, PICTURE_PART, Part, Picture, Value, Values,
+};
 pub use rule::{By, Desired, MAX_RULES, Rule, Rules, Status, Stopped, TIMES, When};
 pub use update::{Firmware, LastUpdate, MAX_PUBLISHERS, Offer, PART, Publisher, Publishers};
 
@@ -162,6 +164,9 @@ pub enum Request {
     SetManagers(Managers),
     /// The manager who asks wants to lead with this number.
     Lead(u32),
+    /// How each part on the bus is doing that worked since the device started.
+    /// Firmware before 0.8.0 does not understand it.
+    Health,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +204,7 @@ pub enum Reply {
     /// The oldest first.
     Events(Events),
     Managers(Managers),
+    Health(AllHealth),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

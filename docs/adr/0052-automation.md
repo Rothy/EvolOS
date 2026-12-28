@@ -1,6 +1,6 @@
 # ADR 0052: An automation begins with what a person wants, not with a rule
 
-- **Status:** Proposed. The points marked with a date were decided by the maintainer.
+- **Status:** Proposed. The points marked with a date were decided by the maintainer. [ADR 0056](0056-automation-beside-devices.md) says where automations live. What is called a dashboard here is a [view](0058-views-on-devices.md)
 - **Date:** 2026-12-27
 
 ## Context
@@ -76,7 +76,7 @@ This makes plugging in work on a weak PC too. What the AI builds can become a re
 - An alert ends by itself when its reason is gone.
 - If somebody always closes an alert without doing anything, EvolOS asks whether it should stop.
 
-### The dashboard builds itself
+### The view builds itself
 
 **It consists of the cards of the automations and things.** What needs a person is at the top, then what is used often, then the rest by room. Nobody has to arrange anything. Whoever wants another one says so: "Only the ground floor, large, for the wall." This becomes a [view](0026-views-in-parts.md) of the same cards.
 
@@ -88,17 +88,17 @@ The rules from [ADR 0046](0046-desired-and-reported.md) and [ADR 0048](0048-home
 
 ### Where it runs
 
-An automation belongs to EvolOS or to its [unit](0051-units.md), and moves with the active manager. EvolOS puts each part as low as possible: on the device itself, then between devices, then on the PC. The card says what still works if the PC is off.
+An automation belongs to EvolOS or to its [unit](0051-units.md), and moves with the [active one for automation](0056-automation-beside-devices.md#active-and-passive-once-for-all). EvolOS puts each part as low as possible: on the device itself, then between devices, then on the PC. The card says what still works if the PC is off.
 
 ## Steps
 
 | | What | Needs |
 |---|---|---|
 | 1 | The form of an automation: purpose, things, parts, proof, card, alert. Checked by fixed code and tested without devices | Nothing |
-| 2 | Plug in and see: a card for every sensor on a device, and a dashboard that builds itself | Step 1 |
+| 2 | Plug in and see: a card for every sensor on a device, and a view that builds itself | Step 1 |
 | 3 | The first three recipes, with one question each: watch a temperature, a lamp with a button, an output for a limited time | Step 2, [rules in EvolOS](https://github.com/Rothy/EvolOS/issues/47) |
 | 4 | Alerts with their three levels, and the check of the purpose | Step 2 |
-| 5 | A larger model builds automations from the same parts, and changes the dashboard | [Issue 47](https://github.com/Rothy/EvolOS/issues/47), [issue 48](https://github.com/Rothy/EvolOS/issues/48) |
+| 5 | A larger model builds automations from the same parts, and changes the view | [Issue 47](https://github.com/Rothy/EvolOS/issues/47), [issue 48](https://github.com/Rothy/EvolOS/issues/48) |
 | 6 | Things of other centers in the same form | [Issue 46](https://github.com/Rothy/EvolOS/issues/46) |
 
 **How we know that it is good:** somebody who does not know EvolOS plugs in a prepared sensor, and within two minutes and without help sees its value and has chosen what it is for. We watch and count where they stop.

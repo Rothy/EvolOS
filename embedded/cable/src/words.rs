@@ -1,7 +1,7 @@
 //! What a device says, in words for people.
 
 use evolos_device::{
-    About, Change, Functions, Kept, Kind, LastUpdate, Link, MAX_RULES, NetworkProblem,
+    About, Change, Functions, Health, Kept, Kind, LastUpdate, Link, MAX_RULES, NetworkProblem,
     NetworkStatus, Part, Problem, Refusal, Right, Start, Task, Value,
 };
 
@@ -77,6 +77,26 @@ pub fn part(part: &Part, values: &[Value]) -> String {
         "{} (address 0x{:02X}{sure}): {state}",
         part.name, part.address
     )
+}
+
+pub fn health(all: &[Health]) -> String {
+    if all.is_empty() {
+        return "No part has worked since the device started.".into();
+    }
+    let lines: Vec<_> = all
+        .iter()
+        .map(|one| {
+            let state = if one.works { "works" } else { "gone" };
+            let age = one
+                .age
+                .map_or(String::new(), |age| format!(", last new value {age} s ago"));
+            format!(
+                "{} (address 0x{:02X}): {state} for {} s{age}, times it went away: {}",
+                one.name, one.address, one.since, one.losses
+            )
+        })
+        .collect();
+    lines.join("\n")
 }
 
 fn value(value: &Value) -> String {

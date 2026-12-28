@@ -12,6 +12,7 @@ use evolos_manager::{
     pci,
 };
 use evolos_protocol::FromManager;
+use evolos_random::Seeds;
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
 
 use crate::{ENDPOINT, Manager, cell_message};
@@ -109,6 +110,10 @@ impl Manager {
                 Some(seconds) => self.tell(index, FromManager::Date { seconds }),
                 None => Ok(()),
             },
+            Grant::Random => {
+                let seed = self.seeds.as_mut().map(Seeds::another);
+                self.tell(index, FromManager::Random(seed))
+            }
             Grant::Updates => self.introduce_updates(index),
             Grant::Hardware | Grant::Control | Grant::Loan => Ok(()),
         }

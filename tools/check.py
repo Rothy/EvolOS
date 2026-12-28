@@ -11,7 +11,7 @@ import blitz  # noqa: E402
 from build import CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MADE, MODEL, ROOT, find_cargo, host_target  # noqa: E402
 from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
-HOST = ("actions", "cell", "handbook", "protocol", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "workshop-view", "secure", "unit", "embedded", "parts", "recognize", "cable", "fake-device", INTERPRETER, *CELLS)
+HOST = ("actions", "cell", "handbook", "protocol", "random", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "workshop-view", "secure", "unit", "embedded", "parts", "recognize", "cable", "fake-device", INTERPRETER, *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
 SCRIPTS = ("blitz_test.py", "shared_test.py", "release_test.py", "drivers_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py", "qemu/update_test.py")
 

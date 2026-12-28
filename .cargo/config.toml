@@ -12,10 +12,11 @@ rustflags = [
     # Cells start at 512 GB, which needs position independent addressing.
     "-Crelocation-model=pic",
     "-Clink-args=--no-pie --image-base=0x8000000000 -z separate-code",
+    # Cells have no system to ask for random numbers. `sdk/random` answers.
+    '--cfg=getrandom_backend="custom"',
 ]
 
-# Random numbers come from the processor. Cells have no system to ask.
-[target.'cfg(target_arch = "x86_64")']
+[target.'cfg(all(target_arch = "x86_64", not(target_env = "musl")))']
 rustflags = ['--cfg=getrandom_backend="rdrand"']
 
 [target.xtensa-esp32-none-elf]

@@ -1,0 +1,15 @@
+[package]
+name = "evolos-random"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Random numbers that nobody can guess, for cells"
+
+[dependencies]
+chacha20 = { version = "0.10.2", default-features = false, features = ["rng"] }
+evolos-cell = { path = "../cell" }
+evolos-protocol = { path = "../protocol" }
+getrandom = "0.4.4"
+rdrand = "0.9.0"
+sha2 = { version = "0.11.3", default-features = false }

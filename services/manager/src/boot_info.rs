@@ -5,8 +5,10 @@ use alloc::{
     string::{String, ToString},
     vec::Vec,
 };
+use core::fmt;
 use evolos_cell::api::PAGE;
 use evolos_protocol::{Computer, RunningModel, SavedFiles, Screen, StartProblem, is_offer_id};
+use evolos_random::Seeds;
 use evolos_release::{Place, read_options};
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -28,6 +30,33 @@ pub struct BootInfo {
     pub version: Option<VersionPlace>,
     /// The number and the name of the version whose trial failed.
     pub failed: Option<(u32, String)>,
+    pub random: FirmwareRandom,
+}
+
+/// What the firmware answered when it was asked for random numbers. Empty if it
+/// was not asked or has none.
+#[derive(Default, PartialEq, Eq)]
+pub struct FirmwareRandom(Vec<u8>);
+
+impl FirmwareRandom {
+    fn read(text: &str) -> FirmwareRandom {
+        let parts = text.as_bytes().chunks(32);
+        let parts = parts.map(|part| random_number(str::from_utf8(part).ok()?));
+        let parts: Option<Vec<[u8; 16]>> = parts.collect();
+        FirmwareRandom(parts.unwrap_or_default().concat())
+    }
+
+    /// `extra` does not count as secure.
+    pub fn seeds(&self, extra: u64) -> Option<Seeds> {
+        Seeds::new(&self.0, extra)
+    }
+}
+
+/// Says nothing about the numbers, wherever this is printed.
+impl fmt::Debug for FirmwareRandom {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{} bytes", self.0.len())
+    }
 }
 
 /// Which version runs.
@@ -67,6 +96,7 @@ impl BootInfo {
                     info.missing.push((name.to_string(), reason.to_string()));
                 }
                 "date" => info.date = seconds(value),
+                "random" => info.random = FirmwareRandom::read(value),
                 "saved" => info.saved_files = saved_files(value),
                 "running" if is_offer_id(value) => info.running_model.id = Some(value.to_string()),
                 "refused" => info.running_model.problem = start_problem(value),
@@ -304,6 +334,26 @@ mod tests {
             "refused other a",
         ] {
             assert_eq!(read(broken), RunningModel::default(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn the_random_numbers_of_the_firmware_are_understood() {
+        let bytes: Vec<u8> = (0..128).collect();
+        let text: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let info = BootInfo::read(&format!("random {text}"));
+        assert_eq!(info.random, FirmwareRandom(bytes));
+        assert!(info.random.seeds(0).is_some());
+        assert_eq!(format!("{:?}", info.random), "128 bytes");
+        for broken in [
+            "",
+            "random ",
+            "random 00",
+            &format!("random {text}0"),
+            "random \u{e4}",
+        ] {
+            let random = BootInfo::read(broken).random;
+            assert!(random.seeds(0).is_none(), "{broken}");
         }
     }
 

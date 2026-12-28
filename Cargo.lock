@@ -255,6 +255,7 @@ dependencies = [
  "cfg-if",
  "cipher",
  "cpufeatures",
+ "rand_core 0.10.1",
  "zeroize",
 ]
 
@@ -1607,11 +1608,11 @@ dependencies = [
  "evolos-embedded",
  "evolos-fake-device",
  "evolos-protocol",
+ "evolos-random",
  "evolos-recognize",
  "evolos-saved",
  "evolos-secure",
  "evolos-unit",
- "getrandom 0.4.4",
  "postcard",
  "serde",
  "sha2",
@@ -1727,7 +1728,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
- "getrandom 0.4.4",
+ "evolos-random",
  "rustls",
  "rustls-rustcrypto",
  "serde",
@@ -1814,6 +1815,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
+ "evolos-random",
  "evolos-release",
  "evolos-saved",
  "serde",
@@ -1905,6 +1907,18 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
+]
+
+[[package]]
+name = "evolos-random"
+version = "0.1.0"
+dependencies = [
+ "chacha20",
+ "evolos-cell",
+ "evolos-protocol",
+ "getrandom 0.4.4",
+ "rdrand",
+ "sha2",
 ]
 
 [[package]]
@@ -2857,6 +2871,16 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "rdrand"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84448986e59427c795b929d8dbe12d176275c7d0887ee48098c35b7206f51bae"
+dependencies = [
+ "libc",
+ "rand_core 0.10.1",
+]
 
 [[package]]
 name = "regex-automata"

@@ -41,6 +41,7 @@ use evolos_protocol::{
     CellInfo, CellState, ChosenDisk, FromManager, Link, MAX_CARDS, NetworkCard, ROUND,
     RunningModel, ToManager, VERSION, parts,
 };
+use evolos_random::Seeds;
 use evolos_release::LIST_FILE;
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
 use listed_drivers::ListedDrivers;
@@ -167,6 +168,8 @@ struct Manager {
     dma: Handle,
     power: Handle,
     info: BootInfo,
+    /// `None` if only the processor can help.
+    seeds: Option<Seeds>,
     modules: BTreeMap<String, Handle>,
     /// The texts of drivers, by the number of the cell.
     programs: BTreeMap<usize, Handle>,
@@ -191,6 +194,10 @@ struct Manager {
 fn main() {
     let boot_info = text(&Handle::given(first::BOOT_INFO)).expect("boot information");
     let info = BootInfo::read(&boot_info);
+    let seeds = info.random.seeds(evolos_cell::random());
+    if seeds.is_some() {
+        log!("random numbers come from the firmware");
+    }
     let modules: BTreeMap<_, _> = info
         .modules
         .iter()
@@ -222,6 +229,7 @@ fn main() {
         dma: Handle::given(first::DMA),
         power: Handle::given(first::POWER),
         info,
+        seeds,
         modules,
         programs: BTreeMap::new(),
         resources: found.resources,

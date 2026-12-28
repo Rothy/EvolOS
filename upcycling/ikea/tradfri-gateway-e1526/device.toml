@@ -1,0 +1,25 @@
+name = "IKEA Trådfri gateway E1526"
+way = "open"
+state = "analysis"
+next = "Sharp photos of both sides of the board, to find out where the test points lead"
+voltage = 5
+
+[[part]]
+what = "Zigbee"
+name = "Silicon Labs EFR32MG1P132, directly on the board"
+evidence = "likely"
+
+[[part]]
+what = "Main chip and Wi-Fi"
+name = "Murata Type 1GC with a Cypress BCM43907"
+evidence = "likely"
+
+[[part]]
+what = "Flash"
+name = "Chip with 8 pins beside the main chip"
+evidence = "likely"
+
+[[part]]
+what = "Network"
+name = "Chip between the main chip and the Zigbee chip"
+evidence = "unknown"

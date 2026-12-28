@@ -8,11 +8,9 @@ import threading
 import time
 
 import fake_time
-from fake_device import ADDRESS as DEVICE
 from fake_device import ADDRESS_6 as DEVICE_6
 from fake_device import FakeDevice
 from fake_github import FakeGitHub
-from fake_models import ADDRESS as SERVER
 from fake_models import ModelServer
 from frames import ACK, ICMP_6, RST, SYN, TCP, UDP, ipv4, ipv6, packed, tcp, udp
 
@@ -38,6 +36,7 @@ class FakeNetwork:
         assigns: bool = True,
         server: ModelServer | None = None,
         device: FakeDevice | None = None,
+        second_device: FakeDevice | None = None,
         clock: str | None = None,
         has_random: bool = True,
         more: tuple[str, ...] = (),
@@ -47,9 +46,11 @@ class FakeNetwork:
         self.card = card
         self.assigns = assigns
         self.server = server
+        # Only this one has IPv6 and can have a cable.
         self.device = device
-        others = {SERVER: server, DEVICE: device}
-        self.others = {packed(address): other for address, other in others.items() if other}
+        self.all_devices = tuple(one for one in (device, second_device) if one)
+        others = (*((server,) if server else ()), *self.all_devices)
+        self.others = {packed(other.address): other for other in others}
         # The date at which the clock of the PC starts.
         self.clock = clock
         # Whether the processor of the PC offers random numbers.
@@ -102,8 +103,8 @@ class FakeNetwork:
         for server in (self.github, *self.others.values()):
             if server.sent_again:
                 print(f"{server.address}: {server.sent_again} of {server.sent} packets sent again")
-        if self.device:
-            self.device.stop()
+        for device in self.all_devices:
+            device.stop()
 
     def _send(self, frame: bytes) -> None:
         self.socket.sendto(frame, ("127.0.0.1", self.port))
@@ -196,7 +197,7 @@ class FakeNetwork:
         elif protocol == TCP and target == own:
             self.targets.add((DEVICE_6, int.from_bytes(content[2:4])))
             # The server only knows IPv4. The rest of the message is the same.
-            for answer in self.device.receive(ipv4(TCP, bytes(4), packed(DEVICE), content)):
+            for answer in self.device.receive(ipv4(TCP, bytes(4), packed(self.device.address), content)):
                 send(guest, self.guest, TCP, answer[20:])
 
     def _note(self, packet: bytes) -> tuple[int, int]:

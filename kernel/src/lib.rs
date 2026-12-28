@@ -6,6 +6,8 @@
 extern crate alloc;
 
 mod calls;
+pub mod device_tables;
+pub mod dmar;
 pub mod elf;
 pub mod frames;
 pub mod paging;
@@ -76,6 +78,11 @@ pub trait Machine {
     /// False for normal memory and for devices the kernel keeps to itself.
     fn is_device_memory(&self, address: u64, bytes: u64) -> bool;
 
+    /// Takes everything from these devices. From now on they reach only what
+    /// is added to the new domain. `Denied` if this computer cannot do that.
+    fn domain_create(&mut self, devices: &[u16]) -> Result<u16, Error>;
+    /// Must be removed again if it fails.
+    fn domain_add(&mut self, domain: u16, extent: Extent) -> bool;
     fn context_create(&mut self, entry: u64, stack: u64, argument: u64) -> Self::Context;
     fn context_result(&self, context: &mut Self::Context, value: u64);
     /// Saves the extended registers of the calling processor.

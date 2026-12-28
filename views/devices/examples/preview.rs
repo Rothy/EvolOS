@@ -19,8 +19,9 @@ use evolos_elements::{
 use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, SCREEN};
 use evolos_protocol::{
     ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem,
-    DevicesEvent, DevicesRequest, FunctionInfo, Harm, JoinProblem, Joining, ManagerInfo, Offers,
-    PartInfo, Plugged, PluggedState, Said, UnitInfo, Update, UpdateWait, Updates, read_tags,
+    DevicesEvent, DevicesRequest, FunctionInfo, Harm, Introduction, IntroductionInfo,
+    IntroductionState, JoinProblem, Joining, ManagerInfo, Offers, PartInfo, Plugged, PluggedState,
+    Said, UnitInfo, Update, UpdateWait, Updates, read_tags,
 };
 
 const NOW: Duration = Duration::from_secs(4000);
@@ -100,15 +101,8 @@ fn info(
     }
 }
 
-fn home() -> Devices {
-    let mut view = Devices::default();
-    view.tick(NOW);
-    let control = Rights {
-        observe: true,
-        control: true,
-        develop: false,
-    };
-    let workshop = vec![
+fn at_the_workshop() -> Vec<FunctionInfo> {
+    vec![
         function(
             "garden light",
             8,
@@ -134,7 +128,18 @@ fn home() -> Devices {
             "",
             Harm::Unknown,
         ),
-    ];
+    ]
+}
+
+fn home() -> Devices {
+    let mut view = Devices::default();
+    view.tick(NOW);
+    let control = Rights {
+        observe: true,
+        control: true,
+        develop: false,
+    };
+    let workshop = at_the_workshop();
     device(
         &mut view,
         info(1, "Workshop", Some(4), true, Rights::ALL),
@@ -437,6 +442,141 @@ fn save_firmware(folder: &Path) {
     }
 }
 
+/// Device 1 can use an output of others, and one of them uses its heater.
+fn introduce(view: &mut Devices, states: [IntroductionState; 3]) {
+    let one = |asks, name: &str, acts, function: &str| Introduction {
+        asks: PublicKey([asks; 32]),
+        name: name.into(),
+        acts: PublicKey([acts; 32]),
+        function: function.into(),
+    };
+    let all = [
+        one(1, "ceiling lamp", 4, "ceiling lamp"),
+        one(1, "far pump", 5, "pump"),
+        one(4, "warm", 1, "heater"),
+    ];
+    for (introduction, state) in all.into_iter().zip(states) {
+        view.event(DevicesEvent::Introduced(IntroductionInfo {
+            introduction,
+            state,
+        }));
+    }
+}
+
+/// Devices that can work together, one for each reason why some cannot.
+fn neighbors() -> Devices {
+    let mut view = home();
+    let new = |info: DeviceInfo| DeviceInfo {
+        firmware: "0.8.0".into(),
+        ..info
+    };
+    let output = |name, about, harm| function(name, 4, SAFE_OFF, Some(false), about, harm);
+    let mut workshop = at_the_workshop();
+    workshop.truncate(3);
+    let one = new(info(1, "Workshop", Some(4), true, Rights::ALL));
+    device(&mut view, one, workshop);
+    let hall = vec![
+        output("ceiling lamp", "lamp above the stairs", Harm::Harmless),
+        output("door opener", "lock of the front door", Harm::Possible),
+        output("spare", "", Harm::Unknown),
+    ];
+    let one = new(info(4, "Hall", Some(4), true, Rights::ALL));
+    device(&mut view, one, hall);
+    let pump = vec![output("pump", "rain water", Harm::Possible)];
+    let one = new(info(5, "Garden", Some(900), false, Rights::ALL));
+    device(&mut view, one, pump);
+    let fan = vec![output("fan", "", Harm::Harmless)];
+    let one = info(6, "Attic", Some(4), true, Rights::ALL);
+    device(&mut view, one, fan);
+    view
+}
+
+fn save_together(folder: &Path) {
+    use IntroductionState::{Beginning, Ending, Known, Lost};
+    const PAGE: (i32, i32) = (1366, 1300);
+    const NARROW: (i32, i32) = (420, 2300);
+    const PHONE: (i32, i32) = (420, 768);
+    let usual = (1366, 768);
+    let key = PublicKey([1; 32]);
+    let both = |view: &mut Devices, name: &str, wide| {
+        save(view, folder, name, wide);
+        let narrow = if wide == PAGE { NARROW } else { PHONE };
+        save(view, folder, &format!("{name}-small"), narrow);
+    };
+    let mut view = neighbors();
+    view.act(Action::Open(key));
+    both(&mut view, "51-together-nothing", PAGE);
+    view.act(Action::AskUse);
+    both(&mut view, "52-together-device", usual);
+    view.act(Action::UseDevice(PublicKey([4; 32])));
+    both(&mut view, "53-together-output", usual);
+    for (place, name) in ["harmless", "harmful", "unknown"].iter().enumerate() {
+        view.act(Action::UseOutput(place));
+        both(&mut view, &format!("54-together-{name}"), usual);
+        view.act(Action::StepBack);
+    }
+    view.act(Action::UseOutput(1));
+    view.act(Action::Agree);
+    both(&mut view, "55-together-waits", usual);
+    let Some(&DevicesRequest::Introduce { id, .. }) = view.take_effects().last() else {
+        panic!("no wish");
+    };
+    view.event(DevicesEvent::NotIntroduced {
+        id,
+        device: Some(PublicKey([4; 32])),
+        problem: DeviceProblem::Unreachable,
+    });
+    both(&mut view, "56-together-not-reached", usual);
+    view.act(Action::Cancel);
+    let ending = Ending {
+        asks: false,
+        acts: true,
+    };
+    introduce(&mut view, [Known, ending, Lost]);
+    both(&mut view, "57-together-some", PAGE);
+    view.act(Action::EndUse(0));
+    both(&mut view, "58-together-end", usual);
+    view.act(Action::RepairUse(2));
+    both(&mut view, "59-together-again", usual);
+    view.act(Action::Remove);
+    both(&mut view, "60-together-remove", usual);
+    view.act(Action::Cancel);
+    let first = Ending {
+        asks: true,
+        acts: false,
+    };
+    introduce(&mut view, [first, Beginning, ending]);
+    view.event(DevicesEvent::Removed(PublicKey([4; 32])));
+    both(&mut view, "61-together-removed", PAGE);
+    let rights = Rights {
+        develop: false,
+        ..Rights::ALL
+    };
+    let one = info(1, "Workshop", Some(4), true, rights);
+    device(&mut view, one, at_the_workshop());
+    both(&mut view, "62-together-no-right", PAGE);
+    view.event(unit(true));
+    both(&mut view, "63-together-passive", usual);
+
+    let mut view = neighbors();
+    for number in 1..60 {
+        let name = format!("Office lamp {number}");
+        let one = DeviceInfo {
+            firmware: "0.8.0".into(),
+            ..info(number + 10, &name, Some(4), number % 9 != 0, Rights::ALL)
+        };
+        let lamp = function("light", 4, SAFE_OFF, Some(false), "", Harm::Harmless);
+        device(&mut view, one, vec![lamp]);
+    }
+    view.act(Action::Open(key));
+    view.act(Action::AskUse);
+    both(&mut view, "64-together-many", usual);
+    for letter in "lamp 12".chars() {
+        view.write(&mut Fonts::new(), letter);
+    }
+    both(&mut view, "65-together-found", usual);
+}
+
 fn save_unit(folder: &Path) {
     let usual = (1366, 768);
     let mut view = Devices::default();
@@ -522,6 +662,7 @@ fn main() {
     view.act(Action::Open(PublicKey(key)));
     save(&mut view, &folder, "9-computer", usual);
     save_firmware(&folder);
+    save_together(&folder);
 
     let mut view = Devices::default();
     fill(&mut view, 500);

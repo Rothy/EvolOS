@@ -1,6 +1,6 @@
 # ADR 0048: EvolOS is the center of the home and connects the others
 
-- **Status:** Accepted. [ADR 0052](0052-automation.md) replaces how rules and dashboards are made, and comes first
+- **Status:** Accepted. [ADR 0052](0052-automation.md) replaces how rules and dashboards are made, and comes first. [ADR 0056](0056-automation-beside-devices.md) proposes one cell for each adapter and choices for taking things in. What is called a dashboard here is a [view](0058-views-on-devices.md)
 - **Date:** 2026-12-27
 
 ## Context

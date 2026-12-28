@@ -59,6 +59,19 @@ pub(crate) const fn explain(problem: ControlProblem) -> &'static str {
     }
 }
 
+/// The cell with the things ended before it could answer.
+pub(crate) fn explain_lost(problem: ControlProblem, names: &str) -> String {
+    match problem {
+        ControlProblem::Declined => format!(
+            "Automation started again. Nobody agreed to switch this, so nothing happened: {names}."
+        ),
+        _ => format!(
+            "Automation started again before it had an answer. Nobody knows whether this was \
+             switched: {names}."
+        ),
+    }
+}
+
 /// How long ago this was, if it is worth a word.
 fn long_ago(then: Duration, now: Duration) -> Option<String> {
     let seconds = now.saturating_sub(then).as_secs();

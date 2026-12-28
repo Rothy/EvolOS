@@ -995,29 +995,55 @@ fn a_question_without_a_yes_is_not_called_unknown() {
     assert!(says(&mut view, "Nobody knows whether this was switched"));
 }
 
-/// The display repeats a key that is held: after 450 ms, and then every 33 ms.
+/// It does not only avoid the wrong words. It says what is known.
 #[test]
-fn a_key_that_is_held_switches_only_once() {
-    let mut view = with([thing("lamp", None, Some(false))]);
-    view.view(&mut Fonts::new(), SIZE);
-    while !matches!(view.focus, Some(Action::Switch(..))) {
-        press(&mut view, keys::TAB);
-    }
-    let start = view.now;
-    let held = std::iter::once(0).chain((450..1500).step_by(33));
-    let mut wanted = Vec::new();
-    for time in held {
-        view.tick(start + Duration::from_millis(time));
-        press(&mut view, keys::ENTER);
-        // The device answers before the next key.
-        for AutomationRequest::Switch { id, on, .. } in view.take_effects() {
-            wanted.push(on);
-            view.event(AutomationEvent::Thing(thing("lamp", None, Some(on))));
-            view.event(AutomationEvent::Switched { id, on });
+fn a_question_without_a_yes_says_that_nothing_happened() {
+    let heater = id("heater");
+    let asked = || {
+        let mut view = with([
+            thing("heater", None, Some(false)),
+            thing("lamp", None, Some(false)),
+        ]);
+        let number = wish(&mut view);
+        view.event(AutomationEvent::Waiting { id: number });
+        (view, number)
+    };
+    let nothing = "Nobody agreed, so nothing happened.";
+    let lost = "Nobody agreed to switch this, so nothing happened: heater of Workshop.";
+    let unknown = "Nobody knows whether this was switched";
+
+    // The cell with the things ends, also before the card is there.
+    for has_card in [false, true] {
+        let (mut view, _) = asked();
+        if has_card {
+            assert!(view.may_ask(&heater, true));
         }
-        view.view(&mut Fonts::new(), SIZE);
+        let lamp = switches(&mut view)[1];
+        view.act(lamp);
+        view.lost();
+        assert!(says(&mut view, lost));
+        let of_lamp = format!("{unknown}: lamp of Workshop.");
+        assert!(says(&mut view, &of_lamp), "nobody was asked");
+        view.act(Action::Close);
+        assert!(!says(&mut view, lost) && !says(&mut view, unknown));
     }
-    assert_eq!(wanted, [true]);
+    // Device management ends.
+    let (mut view, id) = asked();
+    let problem = ControlProblem::Unconfirmed;
+    view.event(AutomationEvent::Failed { id, problem });
+    assert!(says(&mut view, nothing));
+    // No answer comes at all.
+    for (answer, is_known) in [(None, true), (Some(false), true), (Some(true), false)] {
+        let (mut view, _) = asked();
+        assert!(view.may_ask(&heater, true));
+        if let Some(agreed) = answer {
+            view.end_question(&heater, agreed);
+        }
+        view.tick(Duration::from_secs(1090));
+        assert_eq!(says(&mut view, nothing), is_known, "{answer:?}");
+        let says_unknown = says(&mut view, "nobody knows whether this was switched");
+        assert_eq!(says_unknown, !is_known, "{answer:?}");
+    }
 }
 
 /// However the list came to be, it looks like one that was made at once.

@@ -96,8 +96,9 @@ pub struct Automation {
     pub(crate) paired: Paired,
     pub(crate) wishes: Vec<Wish>,
     last_id: u32,
-    /// The names of things whose wishes were lost with the cell.
-    pub(crate) unanswered: Vec<String>,
+    /// The names of things whose wishes were lost with the cell, and what is known
+    /// about these.
+    pub(crate) unanswered: Vec<(ControlProblem, String)>,
     pub(crate) now: Duration,
     effects: Vec<AutomationRequest>,
 
@@ -149,11 +150,7 @@ impl Automation {
         self.now = now;
         while let Some(place) = self.wishes.iter().position(|wish| wish.is_late(now)) {
             let wish = self.wishes.remove(place);
-            let problem = match wish.agreed {
-                Some(false) => ControlProblem::Declined,
-                _ => ControlProblem::Unconfirmed,
-            };
-            self.fail(wish.number, problem);
+            self.fail(wish.number, wish.without_answer());
         }
     }
 
@@ -171,9 +168,11 @@ impl Automation {
     pub fn lost(&mut self) {
         self.is_there = false;
         self.devices = DevicesState::Missing;
-        let names = self.wishes.iter().map(|wish| wish.number);
-        let names = names.filter_map(|number| self.things.get(number));
-        self.unanswered.extend(names.map(full_name));
+        let lost = self.wishes.iter().filter_map(|wish| {
+            let one = self.things.get(wish.number)?;
+            Some((wish.without_answer(), full_name(one)))
+        });
+        self.unanswered.extend(lost);
         self.wishes.clear();
         self.effects.clear();
         self.things.clear();
@@ -200,6 +199,10 @@ impl Automation {
             AutomationEvent::Switched { id, on } => self.switched(id, on),
             AutomationEvent::Failed { id, problem } => {
                 if let Some(wish) = self.end_wish(id) {
+                    let problem = match problem {
+                        ControlProblem::Unconfirmed => wish.without_answer(),
+                        _ => problem,
+                    };
                     self.fail(wish.number, problem);
                 }
             }
@@ -458,5 +461,15 @@ impl Automation {
 impl Wish {
     fn is_late(&self, now: Duration) -> bool {
         now.saturating_sub(self.went_on) >= PATIENCE
+    }
+
+    /// What is known if no answer comes any more. Nothing goes to a device before the
+    /// person has agreed.
+    fn without_answer(&self) -> ControlProblem {
+        if (self.was_asked || self.waits) && self.agreed != Some(true) {
+            ControlProblem::Declined
+        } else {
+            ControlProblem::Unconfirmed
+        }
     }
 }

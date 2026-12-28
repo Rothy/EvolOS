@@ -17,13 +17,13 @@ use evolos_elements::{
         MARGIN, MUTED, NEAR, RADIUS, ROW, SMALL, STROKE, SWITCH, TEXT,
     },
 };
-use evolos_protocol::{DevicesState, ThingKind};
+use evolos_protocol::{ControlProblem, DevicesState, ThingKind};
 
 use crate::{
     rooms::Room,
     state::{Action, Automation, Paired},
     things::Kept,
-    words::{age, answered, explain, fault, kind_name, origin, state_name},
+    words::{age, answered, explain, explain_lost, fault, kind_name, origin, state_name},
 };
 
 type Scene<'a> = AnyScene<'a, Action>;
@@ -195,15 +195,16 @@ impl Automation {
 
     /// The cell with the things ended before it could answer.
     fn draw_unanswered(&self, scene: &mut Scene, at: At) -> i32 {
-        if self.unanswered.is_empty() {
-            return 0;
+        let mut flow = Flow::new(at);
+        for problem in [ControlProblem::Unconfirmed, ControlProblem::Declined] {
+            let lost = self.unanswered.iter().filter(|(one, _)| *one == problem);
+            let names: Vec<&str> = lost.map(|(_, name)| name.as_str()).collect();
+            if !names.is_empty() {
+                let text = explain_lost(problem, &names.join(", "));
+                flow.add(|at| scene.alert(at, Tone::Warning, "", &text));
+            }
         }
-        let names = self.unanswered.join(", ");
-        let text = alloc::format!(
-            "Automation started again before it had an answer. Nobody knows whether this was \
-             switched: {names}."
-        );
-        scene.alert(at, Tone::Warning, "", &text)
+        flow.height()
     }
 
     fn draw_rooms(&self, scene: &mut Scene, at: At) -> i32 {

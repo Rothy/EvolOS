@@ -22,6 +22,9 @@ mod setup;
 mod state;
 #[cfg(test)]
 mod tests;
+mod together;
+#[cfg(test)]
+mod together_tests;
 mod unit;
 #[cfg(test)]
 mod unit_tests;

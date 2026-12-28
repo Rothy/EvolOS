@@ -12,8 +12,8 @@ use evolos_elements::{
 };
 use evolos_protocol::{
     Changing, DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo,
-    Harm, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UnitInfo, Updates,
-    UsbDevice, add_tag, keys, read_tags, tags_text,
+    Harm, IntroductionInfo, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag,
+    UnitInfo, Updates, UsbDevice, add_tag, keys, read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
@@ -48,6 +48,8 @@ pub enum Field {
     Clock,
     /// The name of the unit, or of another EvolOS in it.
     Unit,
+    /// Finds a device to work with.
+    Find,
 }
 
 /// Which devices the list shows.
@@ -94,6 +96,18 @@ pub enum Action {
     Details(usize),
     /// Opens the dialog for one more function.
     AddFunction,
+    /// Opens the dialog for using an output of another device.
+    AskUse,
+    /// Chooses the device with the output.
+    UseDevice(PublicKey),
+    /// Chooses the output at this place of that device.
+    UseOutput(usize),
+    /// To the choice before.
+    StepBack,
+    /// Asks whether to set up again what a device lost.
+    RepairUse(usize),
+    /// Asks whether a device should no longer use an output.
+    EndUse(usize),
     /// Opens the unit, or the dialog that starts one.
     AskUnit,
     EndUnit,
@@ -192,6 +206,10 @@ pub(crate) enum Question {
     Changing,
     /// One of the device, or a new one.
     Function(Option<usize>),
+    /// What the open device should use of another one.
+    Use,
+    /// Whether to end that.
+    EndUse,
     /// The device at this port.
     Pair(u32),
     /// The kept driver for these numbers.
@@ -228,6 +246,8 @@ pub struct Known<'a> {
 
 pub struct Devices {
     pub(crate) all: Vec<Device>,
+    /// Which device can use an output of which other one.
+    pub(crate) introductions: Vec<IntroductionInfo>,
     pub(crate) unit: Option<UnitInfo>,
     /// Units in the network, with their numbers.
     pub(crate) units: Vec<([u8; 16], String)>,
@@ -296,6 +316,7 @@ impl Default for Devices {
     fn default() -> Self {
         Devices {
             all: Vec::new(),
+            introductions: Vec::new(),
             unit: None,
             units: Vec::new(),
             finds_units: false,
@@ -357,6 +378,7 @@ impl Devices {
     /// The service is gone. A new one sends its list again.
     pub fn lost(&mut self) {
         self.all.clear();
+        self.introductions.clear();
         self.unit = None;
         self.units.clear();
         self.finds_units = false;
@@ -426,7 +448,9 @@ impl Devices {
                 }
             }
             DevicesEvent::Removed(key) => {
+                let name = self.device(key).map(|device| device.info.name.clone());
                 self.all.retain(|device| device.info.key != key);
+                self.introductions_without(key, name);
                 if self.selected == Some(key) {
                     self.select(None);
                 }
@@ -488,10 +512,15 @@ impl Devices {
                 }
                 return is_own;
             }
-            DevicesEvent::Introduced(_)
-            | DevicesEvent::IntroductionEnded(_)
-            | DevicesEvent::NotIntroduced { .. }
-            | DevicesEvent::Question(_) => {}
+            DevicesEvent::Introduced(info) => self.show_introduction(info),
+            DevicesEvent::IntroductionEnded(ended) => self.introduction_ended(&ended),
+            DevicesEvent::NotIntroduced {
+                id,
+                device,
+                problem,
+            } => return self.not_introduced(id, device, &problem),
+            // The chat asks it.
+            DevicesEvent::Question(_) => {}
             DevicesEvent::Failed { id, problem } => {
                 self.say_after.take_if(|(one, _)| *one == id);
                 return self.answered(id, Some(explain(&problem)));
@@ -531,7 +560,7 @@ impl Devices {
         }
     }
 
-    fn answered(&mut self, id: u32, problem: Option<String>) -> bool {
+    pub(crate) fn answered(&mut self, id: u32, problem: Option<String>) -> bool {
         let Some(place) = self.waiting.iter().position(|&(one, _)| one == id) else {
             return false;
         };
@@ -552,6 +581,10 @@ impl Devices {
 
     fn find(&mut self, key: PublicKey) -> Option<&mut Device> {
         self.all.iter_mut().find(|device| device.info.key == key)
+    }
+
+    pub(crate) fn device(&self, key: PublicKey) -> Option<&Device> {
+        self.all.iter().find(|device| device.info.key == key)
     }
 
     pub(crate) fn current(&self) -> Option<&Device> {
@@ -629,7 +662,7 @@ impl Device {
     }
 
     /// Whether the word is in anything that a person knows about it.
-    fn has(&self, word: &str) -> bool {
+    pub(crate) fn has(&self, word: &str) -> bool {
         let info = &self.info;
         let own = [&info.name, &info.chip, &info.firmware].map(String::as_str);
         let functions = self.functions.iter().flat_map(|one| {
@@ -770,6 +803,14 @@ impl Devices {
             Action::AskNetwork => return self.ask_network(),
             Action::Details(place) => return self.ask_function(Some(place)),
             Action::AddFunction => return self.ask_function(None),
+            Action::AskUse => return self.ask_use(),
+            Action::UseDevice(key) => return self.use_device(key),
+            Action::UseOutput(place) => return self.use_output(place),
+            Action::StepBack => return self.step_back(),
+            Action::RepairUse(place) => return self.ask_repair(place),
+            Action::EndUse(place) => return self.ask_end_use(place),
+            Action::Agree if self.question == Some(Question::Use) => return self.introduce(),
+            Action::Agree if self.question == Some(Question::EndUse) => return self.end_use(),
             Action::Choose(choice) => return self.draft.choose(choice),
             Action::Save => return self.save(),
             Action::RemoveFunction => return self.remove_function(),
@@ -818,6 +859,12 @@ impl Devices {
             | Action::ShareDriver(..)
             | Action::Details(_)
             | Action::AddFunction
+            | Action::AskUse
+            | Action::UseDevice(_)
+            | Action::UseOutput(_)
+            | Action::StepBack
+            | Action::RepairUse(_)
+            | Action::EndUse(_)
             | Action::Choose(_)
             | Action::Save
             | Action::RemoveFunction
@@ -1016,6 +1063,12 @@ impl Devices {
                     }
                     Field::Tags if self.question.is_some() => Some(Action::Agree),
                     Field::Tags => Some(Action::SaveTags),
+                    Field::Find => self.first_candidate(),
+                    // Only the button itself allows it.
+                    Field::Name if self.question == Some(Question::Use) => {
+                        self.focus = Some(Action::Agree);
+                        None
+                    }
                     _ => Some(Action::Save),
                 };
             }
@@ -1042,6 +1095,7 @@ impl Devices {
             Field::Clock => &mut self.draft.clock,
             Field::Unit => &mut self.draft.unit,
             Field::Tags => &mut self.tags,
+            Field::Find => &mut self.draft.uses.search,
         }
     }
 
@@ -1063,8 +1117,10 @@ impl Devices {
         };
         self.focus = Some(Action::Write(field));
         self.editor(field).edit(fonts, edit);
-        if field == Field::Search {
-            self.list = Scroll::default();
+        match field {
+            Field::Search => self.list = Scroll::default(),
+            Field::Find => self.dialog = Scroll::default(),
+            _ => {}
         }
     }
 

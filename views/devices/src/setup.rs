@@ -27,12 +27,13 @@ use crate::{
     Action, Devices, Field,
     plugged::draw_pair,
     state::{Device, Question, is_output},
+    together::Choice as Uses,
     words::wiring,
 };
 
 type Scene<'a> = AnyScene<'a, Action>;
 
-const NAME_RULE: &str = "Use up to 24 letters, digits, spaces, - and _.";
+pub(crate) const NAME_RULE: &str = "Use up to 24 letters, digits, spaces, - and _.";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Sort {
@@ -71,6 +72,7 @@ pub(crate) struct Draft {
     pub saving: Option<u32>,
     /// How far pairing is.
     pub step: &'static str,
+    pub uses: Uses,
 }
 
 impl Default for Draft {
@@ -91,6 +93,7 @@ impl Default for Draft {
             problem: String::new(),
             saving: None,
             step: "",
+            uses: Uses::default(),
         }
     }
 }

@@ -1,0 +1,698 @@
+use std::time::Duration;
+
+use evolos_actions::Layout;
+use evolos_device::{Function, Kind, PublicKey, Refusal, Right, Rights};
+use evolos_elements::{font::Fonts, paint::Shape};
+use evolos_protocol::{
+    Contact, DeviceInfo, DeviceKind, DeviceProblem, DevicesEvent, DevicesRequest, FunctionInfo,
+    Harm, Introduction, IntroductionInfo, IntroductionState, Key, ManagerInfo, Offers, Said,
+    Standing, UnitInfo, Update, Updates, keys,
+};
+
+use crate::{
+    Action, Devices, Field,
+    state::Question,
+    tests::{SIZE, actions},
+};
+
+const BUTTON: PublicKey = PublicKey([1; 32]);
+const LAMP: PublicKey = PublicKey([2; 32]);
+const GONE: PublicKey = PublicKey([3; 32]);
+/// So high that nothing scrolls.
+const PAGE: (i32, i32) = (1366, 2400);
+
+fn info(key: PublicKey, name: &str) -> DeviceInfo {
+    DeviceInfo {
+        key,
+        kind: DeviceKind::Embedded,
+        offers: Offers { functions: true },
+        tags: vec![],
+        name: name.into(),
+        rights: Rights::ALL,
+        is_connected: true,
+        is_refused: false,
+        address: None,
+        last_contact: Some(Duration::ZERO),
+        chip: "Fake".into(),
+        firmware: "0.8.0".into(),
+        functions: 0,
+        standing: Standing::Unknown,
+        updates: Updates::Manual,
+        update: Update::Nothing,
+    }
+}
+
+fn add(view: &mut Devices, info: DeviceInfo, functions: &[(&str, Kind, Harm)]) {
+    let device = info.key;
+    view.event(DevicesEvent::Device(info));
+    for (index, &(name, kind, harm)) in functions.iter().enumerate() {
+        let function = Function {
+            name: name.try_into().unwrap(),
+            pin: 4 + index as u8,
+            kind,
+        };
+        let about = format!("about {name}");
+        let (index, on) = (index as u8, None);
+        view.event(DevicesEvent::Function {
+            device,
+            index,
+            function: FunctionInfo {
+                function,
+                said: Said { about, harm },
+                on,
+            },
+        });
+    }
+}
+
+const OUTPUT: Kind = Kind::Output {
+    active_low: false,
+    safe: false,
+};
+const INPUT: Kind = Kind::Input {
+    active_low: false,
+    pull: evolos_device::Pull::Up,
+};
+const OUTPUTS: [(&str, Kind, Harm); 4] = [
+    ("door", INPUT, Harm::Unknown),
+    ("light", OUTPUT, Harm::Harmless),
+    ("heater", OUTPUT, Harm::Possible),
+    ("new", OUTPUT, Harm::Unknown),
+];
+
+/// The page of a device with a button, and another one with outputs.
+fn two() -> Devices {
+    let mut view = Devices::default();
+    let own = [("button", INPUT, Harm::Unknown)];
+    add(&mut view, info(BUTTON, "Hall"), &own);
+    add(&mut view, info(LAMP, "Kitchen"), &OUTPUTS);
+    view.act(Action::Open(BUTTON));
+    view.take_effects();
+    view
+}
+
+fn introduction(function: &str, name: &str) -> Introduction {
+    Introduction {
+        asks: BUTTON,
+        name: name.into(),
+        acts: LAMP,
+        function: function.into(),
+    }
+}
+
+fn told(view: &mut Devices, introduction: &Introduction, state: IntroductionState) {
+    let introduction = introduction.clone();
+    let info = IntroductionInfo {
+        introduction,
+        state,
+    };
+    view.event(DevicesEvent::Introduced(info));
+}
+
+fn text(view: &mut Devices, size: (i32, i32)) -> String {
+    let items = view.view(&mut Fonts::new(), size);
+    let texts = items.into_iter().filter_map(|item| match item.shape {
+        Shape::Text { text, .. } => Some(text.to_string()),
+        _ => None,
+    });
+    // A sentence can be on several lines.
+    let all: Vec<String> = texts.collect();
+    all.join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn press(view: &mut Devices, usage: u8) -> Option<Action> {
+    let mut fonts = Fonts::new();
+    view.view(&mut fonts, SIZE);
+    let key = Key {
+        usage,
+        ..Key::default()
+    };
+    let action = view.key(&mut fonts, key, Layout::Us);
+    if let Some(action) = action {
+        view.act(action);
+    }
+    action
+}
+
+fn introduce(view: &mut Devices) -> (u32, Introduction) {
+    view.act(Action::Agree);
+    let mut effects = view.take_effects();
+    match (effects.pop(), effects.pop()) {
+        (Some(DevicesRequest::Introduce { id, introduction }), None) => (id, introduction),
+        other => panic!("{other:?}, {}", view.draft.problem),
+    }
+}
+
+/// Opens the consent for an output of the other device.
+fn choose(view: &mut Devices, place: usize) {
+    view.act(Action::AskUse);
+    view.act(Action::UseDevice(LAMP));
+    view.act(Action::UseOutput(place));
+}
+
+#[test]
+fn a_person_introduces_two_devices() {
+    let mut view = two();
+    choose(&mut view, 1);
+    assert_eq!(view.focus, Some(Action::Cancel), "Enter alone does nothing");
+    let shown = text(&mut view, SIZE);
+    for part in [
+        "Let Hall use light?",
+        "switch light of Kitchen by itself, without asking anybody",
+        "while EvolOS is off",
+        "Nothing happens until Hall has a rule",
+        "The output then stays as it is",
+    ] {
+        assert!(shown.contains(part), "{part} is missing in {shown}");
+    }
+    let (id, wanted) = introduce(&mut view);
+    assert_eq!(wanted, introduction("light", "light"));
+    view.act(Action::Agree);
+    assert_eq!(view.take_effects(), [], "only once");
+    assert!(!actions(&mut view, SIZE).contains(&Action::Agree));
+
+    told(&mut view, &wanted, IntroductionState::Beginning);
+    assert_eq!(view.question, Some(Question::Use), "it waits");
+    told(&mut view, &wanted, IntroductionState::Known);
+    assert!(view.event(DevicesEvent::Done { id }));
+    assert_eq!(view.question, None);
+    assert_eq!(view.introductions.len(), 1);
+    let shown = text(&mut view, PAGE);
+    assert!(shown.contains("Hall can use light of Kitchen."), "{shown}");
+    assert!(shown.contains("It takes a rule on Hall"), "{shown}");
+    view.act(Action::Open(LAMP));
+    let shown = text(&mut view, PAGE);
+    assert!(shown.contains("Hall can use light of Kitchen."), "{shown}");
+}
+
+#[test]
+fn the_keyboard_is_enough() {
+    let mut view = two();
+    let tab_to = |view: &mut Devices, action| {
+        for _ in 0..100 {
+            if view.focus == Some(action) {
+                return;
+            }
+            press(view, keys::TAB);
+        }
+        panic!("{action:?} was not reached");
+    };
+    for action in [
+        Action::AskUse,
+        Action::UseDevice(LAMP),
+        Action::UseOutput(1),
+        Action::Write(Field::Name),
+    ] {
+        tab_to(&mut view, action);
+        press(&mut view, keys::ENTER);
+    }
+    assert_eq!(view.take_effects(), [], "Enter in the name allows nothing");
+    assert_eq!(view.focus, Some(Action::Agree));
+    press(&mut view, keys::ENTER);
+    let effects = view.take_effects();
+    let is_wish = matches!(effects[..], [DevicesRequest::Introduce { .. }]);
+    assert!(is_wish, "{effects:?}");
+    press(&mut view, keys::ESCAPE);
+    assert_eq!((view.question, view.selected), (None, Some(BUTTON)));
+}
+
+#[test]
+fn what_can_do_harm_is_said_before() {
+    let mut texts = Vec::new();
+    for (place, wanted) in [
+        (1, None),
+        (2, Some("You said that this can do harm")),
+        (3, Some("Can this do harm?")),
+    ] {
+        let mut view = two();
+        choose(&mut view, place);
+        let shown = text(&mut view, SIZE);
+        assert_eq!(shown.contains(" harm"), wanted.is_some(), "{shown}");
+        assert!(wanted.is_none_or(|wanted| shown.contains(wanted)));
+        texts.push(shown);
+    }
+    let mut view = two();
+    view.act(Action::AskUse);
+    view.act(Action::UseDevice(LAMP));
+    view.act(Action::UseOutput(0));
+    assert_eq!(view.draft.problem, "");
+    assert!(
+        !actions(&mut view, SIZE).contains(&Action::Agree),
+        "an input"
+    );
+}
+
+#[test]
+fn a_name_has_to_be_free_on_the_device() {
+    let mut view = two();
+    let own = [("light", OUTPUT, Harm::Harmless)];
+    add(&mut view, info(BUTTON, "Hall"), &own);
+    choose(&mut view, 1);
+    assert_eq!(view.draft.name.text(), "Kitchen light");
+    for (name, problem) in [
+        ("LIGHT", "has this name already"),
+        ("  ", "Use up to 24"),
+        ("a/b", "Use up to 24"),
+    ] {
+        view.draft.name.set(name);
+        view.act(Action::Agree);
+        assert!(view.draft.problem.contains(problem), "{name}");
+        assert_eq!(view.take_effects(), []);
+    }
+    view.draft.name.set(" far light ");
+    let (_, wanted) = introduce(&mut view);
+    assert_eq!(wanted.name, "far light");
+    view.act(Action::Cancel);
+
+    // The name of another output that the device uses is taken, too.
+    told(&mut view, &wanted, IntroductionState::Known);
+    choose(&mut view, 2);
+    view.draft.name.set("Far Light");
+    view.act(Action::Agree);
+    assert!(view.draft.problem.contains("has this name already"));
+}
+
+#[test]
+fn long_names_still_get_a_suggestion() {
+    let long = "a light with a long name";
+    assert_eq!(long.len(), 24);
+    let mut view = two();
+    add(
+        &mut view,
+        info(BUTTON, "Hall"),
+        &[(long, OUTPUT, Harm::Harmless)],
+    );
+    add(
+        &mut view,
+        info(LAMP, "Kitchen"),
+        &[(long, OUTPUT, Harm::Harmless)],
+    );
+    choose(&mut view, 0);
+    assert_eq!(view.draft.name.text(), "a light with a long na 2");
+    let (_, wanted) = introduce(&mut view);
+    assert_eq!(wanted.function, long);
+}
+
+/// Each reason has its own text, and nothing is offered that cannot work.
+#[test]
+fn the_page_says_why_it_is_not_possible() {
+    let develop = Rights {
+        develop: false,
+        ..Rights::ALL
+    };
+    let version = || "0.9.0".into();
+    type Change<'a> = &'a dyn Fn(&mut DeviceInfo);
+    let changes: [(&str, Change); 6] = [
+        ("Turn on \"Change the setup\" for", &|one| {
+            one.rights = develop
+        }),
+        ("is not connected", &|one| one.is_connected = false),
+        ("does not accept this EvolOS", &|one| {
+            (one.is_connected, one.is_refused) = (false, true);
+        }),
+        ("needs firmware 0.6.4 or newer", &|one| {
+            one.firmware = "0.6.3".into();
+        }),
+        ("gets new firmware now", &|one| {
+            let version = version();
+            one.update = Update::Starting { version };
+        }),
+        // Not told: the version comes with the first contact.
+        ("", &|one| one.firmware = String::new()),
+    ];
+    for (reason, change) in changes {
+        let is_fine = reason.is_empty();
+        let mut view = two();
+        let mut hall = info(BUTTON, "Hall");
+        change(&mut hall);
+        add(&mut view, hall, &[]);
+        assert_eq!(actions(&mut view, PAGE).contains(&Action::AskUse), is_fine);
+        assert!(text(&mut view, PAGE).contains(reason), "{reason}");
+        view.act(Action::AskUse);
+        assert_eq!(view.question.is_some(), is_fine, "{reason}");
+
+        // The same at the other device.
+        let mut view = two();
+        let mut kitchen = info(LAMP, "Kitchen");
+        change(&mut kitchen);
+        choose(&mut view, 1);
+        add(&mut view, kitchen, &OUTPUTS);
+        view.act(Action::Agree);
+        assert_eq!(view.take_effects().len(), usize::from(is_fine));
+        assert!(view.draft.problem.contains(reason), "{reason}");
+        view.act(Action::Cancel);
+        view.act(Action::AskUse);
+        let can = actions(&mut view, SIZE).contains(&Action::UseDevice(LAMP));
+        assert_eq!(can, is_fine, "{reason}");
+        view.act(Action::UseDevice(LAMP));
+        view.act(Action::UseOutput(1));
+        assert_eq!(view.draft.name.text().is_empty(), !is_fine, "{reason}");
+    }
+}
+
+#[test]
+fn functions_have_to_be_accepted_first() {
+    for key in [BUTTON, LAMP] {
+        let mut view = two();
+        view.event(DevicesEvent::Changed {
+            device: key,
+            functions: vec![Function {
+                name: "other".try_into().unwrap(),
+                pin: 3,
+                kind: OUTPUT,
+            }],
+        });
+        if key == BUTTON {
+            assert!(text(&mut view, PAGE).contains("Look at the functions of Hall"));
+        }
+        view.act(Action::AskUse);
+        assert!(!actions(&mut view, SIZE).contains(&Action::UseDevice(LAMP)));
+    }
+}
+
+#[test]
+fn a_device_has_room_for_only_a_few() {
+    let mut view = two();
+    let ending = IntroductionState::Ending {
+        asks: false,
+        acts: true,
+    };
+    for (index, state) in [
+        IntroductionState::Known,
+        IntroductionState::Lost,
+        ending,
+        IntroductionState::Known,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(
+            actions(&mut view, PAGE).contains(&Action::AskUse),
+            "{index}"
+        );
+        let mut one = introduction(&format!("light {index}"), &format!("far {index}"));
+        one.acts = PublicKey([20 + index as u8; 32]);
+        add(
+            &mut view,
+            info(one.acts, &format!("Room {index}")),
+            &OUTPUTS,
+        );
+        told(&mut view, &one, state);
+    }
+    assert!(!actions(&mut view, PAGE).contains(&Action::AskUse));
+    assert!(text(&mut view, PAGE).contains("has no room for more"));
+
+    // The other side: four times, by anybody.
+    let mut view = two();
+    for index in 0..4 {
+        view.act(Action::AskUse);
+        assert!(actions(&mut view, SIZE).contains(&Action::UseDevice(LAMP)));
+        view.act(Action::Cancel);
+        let mut one = introduction("light", "far");
+        one.asks = PublicKey([20 + index; 32]);
+        told(&mut view, &one, IntroductionState::Known);
+    }
+    view.act(Action::AskUse);
+    assert!(!actions(&mut view, SIZE).contains(&Action::UseDevice(LAMP)));
+}
+
+#[test]
+fn an_output_is_used_only_once() {
+    let mut view = two();
+    let wanted = introduction("light", "lamp");
+    told(&mut view, &wanted, IntroductionState::Known);
+    choose(&mut view, 1);
+    assert!(text(&mut view, SIZE).contains("Hall can use this already"));
+    let shown = actions(&mut view, SIZE);
+    assert!(!shown.contains(&Action::UseOutput(1)) && shown.contains(&Action::UseOutput(2)));
+    assert!(!shown.contains(&Action::Agree));
+}
+
+#[test]
+fn the_device_with_the_problem_has_its_name() {
+    let problems = [
+        (DeviceProblem::Unreachable, "Kitchen is not connected"),
+        (DeviceProblem::OldFirmware, "Kitchen needs firmware"),
+        (
+            DeviceProblem::Missing(Right::Develop),
+            "Turn on \"Change the setup\" for Kitchen",
+        ),
+        (
+            DeviceProblem::Refused(Refusal::TooManyPermits),
+            "Kitchen can let others use its outputs 4 times",
+        ),
+        (DeviceProblem::Refused(Refusal::Key), "Kitchen refused this"),
+    ];
+    let mut view = two();
+    choose(&mut view, 1);
+    for (problem, wanted) in problems {
+        let (id, _) = introduce(&mut view);
+        assert!(view.event(DevicesEvent::NotIntroduced {
+            id,
+            device: Some(LAMP),
+            problem,
+        }));
+        assert_eq!(view.question, Some(Question::Use), "to try it again");
+        assert!(
+            view.draft.problem.contains(wanted),
+            "{}",
+            view.draft.problem
+        );
+    }
+    // Whoever has closed the dialog reads it on the page.
+    let (id, _) = introduce(&mut view);
+    view.act(Action::Cancel);
+    let problem = DeviceProblem::Busy;
+    let device = None;
+    view.event(DevicesEvent::NotIntroduced {
+        id,
+        device,
+        problem: problem.clone(),
+    });
+    let said = view.all[0].problem.clone().unwrap_or_default();
+    assert!(said.contains("two other devices"), "{said}");
+    let of_somebody_else = DevicesEvent::NotIntroduced {
+        id: 5,
+        device,
+        problem,
+    };
+    assert!(!view.event(of_somebody_else));
+}
+
+#[test]
+fn it_ends_only_after_a_question() {
+    let mut view = two();
+    let wanted = introduction("heater", "warm");
+    told(&mut view, &wanted, IntroductionState::Known);
+    for page in [BUTTON, LAMP] {
+        view.act(Action::Open(page));
+        assert!(actions(&mut view, PAGE).contains(&Action::EndUse(0)));
+        view.act(Action::EndUse(0));
+        assert_eq!(view.focus, Some(Action::Cancel));
+        let shown = text(&mut view, SIZE);
+        assert!(shown.contains("The output stays as it is then"), "{shown}");
+        view.act(Action::Cancel);
+        assert_eq!(view.take_effects(), []);
+    }
+    view.act(Action::EndUse(0));
+    view.act(Action::Agree);
+    let effects = view.take_effects();
+    let [DevicesRequest::EndIntroduction { id, introduction }] = &effects[..] else {
+        panic!("{effects:?}");
+    };
+    assert_eq!((introduction, view.question), (&wanted, None));
+    let ending = IntroductionState::Ending {
+        asks: true,
+        acts: false,
+    };
+    told(&mut view, &wanted, ending);
+    assert!(view.event(DevicesEvent::Done { id: *id }));
+    let shown = text(&mut view, PAGE);
+    assert!(shown.contains("as soon as EvolOS reaches Hall."), "{shown}");
+    assert!(!actions(&mut view, PAGE).contains(&Action::EndUse(0)));
+    view.act(Action::EndUse(0));
+    assert_eq!(view.question, None, "it ends already");
+    view.event(DevicesEvent::IntroductionEnded(wanted));
+    assert!(view.introductions.is_empty());
+}
+
+#[test]
+fn what_was_lost_is_set_up_again_as_it_was() {
+    let mut view = two();
+    let wanted = introduction("light", "lamp");
+    told(&mut view, &wanted, IntroductionState::Known);
+    view.act(Action::RepairUse(0));
+    assert_eq!(view.question, None, "nothing is lost");
+    told(&mut view, &wanted, IntroductionState::Lost);
+    for page in [BUTTON, LAMP] {
+        view.act(Action::Open(page));
+        assert!(actions(&mut view, PAGE).contains(&Action::RepairUse(0)));
+        view.act(Action::RepairUse(0));
+        assert_eq!(view.take_effects(), [], "only after a yes");
+        let shown = actions(&mut view, SIZE);
+        assert!(!shown.contains(&Action::Write(Field::Name)));
+        assert!(!shown.contains(&Action::StepBack));
+        let (id, again) = introduce(&mut view);
+        assert_eq!(again, wanted);
+        view.event(DevicesEvent::Done { id });
+        assert_eq!(view.question, None);
+    }
+    view.act(Action::RepairUse(0));
+    view.event(DevicesEvent::IntroductionEnded(wanted));
+    assert_eq!(view.question, None, "there is nothing to set up again");
+}
+
+#[test]
+fn a_removed_device_is_called_that() {
+    let mut view = two();
+    add(&mut view, info(GONE, "Garage"), &OUTPUTS);
+    let mut used = introduction("light", "lamp");
+    used.asks = GONE;
+    let mut uses = introduction("heater", "warm");
+    (uses.asks, uses.acts) = (LAMP, GONE);
+    let nobody = Introduction {
+        acts: BUTTON,
+        ..used.clone()
+    };
+    for one in [&used, &uses, &nobody] {
+        told(&mut view, one, IntroductionState::Known);
+    }
+    view.act(Action::Open(GONE));
+    view.act(Action::Remove);
+    let shown = text(&mut view, SIZE);
+    assert!(shown.contains("every output stays as it is"), "{shown}");
+    let (asks, acts) = (false, true);
+    told(&mut view, &used, IntroductionState::Ending { asks, acts });
+    view.event(DevicesEvent::Removed(GONE));
+    view.act(Action::Open(LAMP));
+    let shown = text(&mut view, PAGE);
+    for part in [
+        "A device that was removed can use light of Kitchen.",
+        "as soon as EvolOS reaches Kitchen.",
+        "Kitchen can use heater of a device that was removed.",
+    ] {
+        assert!(shown.contains(part), "{part} is missing in {shown}");
+    }
+    // Once both are gone, no page shows it any more.
+    view.event(DevicesEvent::Removed(BUTTON));
+    assert_eq!(view.introductions.len(), 2);
+    view.act(Action::Remove);
+    view.act(Action::Cancel);
+    view.lost();
+    assert!(view.introductions.is_empty());
+}
+
+#[test]
+fn the_dialog_notices_that_a_device_was_removed() {
+    let mut view = two();
+    choose(&mut view, 1);
+    view.event(DevicesEvent::Removed(LAMP));
+    assert_eq!(view.question, Some(Question::Use));
+    assert_eq!(view.draft.problem, "Kitchen was removed from the list.");
+    assert!(text(&mut view, SIZE).contains("No other device has an output"));
+    view.act(Action::Agree);
+    assert_eq!(view.take_effects(), []);
+    view.event(DevicesEvent::Removed(BUTTON));
+    assert_eq!((view.question, view.selected), (None, None));
+
+    // Without one of these, the question is the short one.
+    let mut view = two();
+    view.act(Action::Remove);
+    assert!(!text(&mut view, SIZE).contains("every output"));
+}
+
+#[test]
+fn a_passive_manager_only_shows_it() {
+    let mut view = two();
+    let wanted = introduction("light", "lamp");
+    told(&mut view, &wanted, IntroductionState::Lost);
+    let manager = |number: u8| ManagerInfo {
+        key: PublicKey([number; 32]),
+        name: String::new(),
+        is_active: number == 8,
+        is_me: number == 9,
+        contact: Contact::None,
+        has_all: true,
+        cannot_save: false,
+        known: None,
+    };
+    view.event(DevicesEvent::Unit(Some(UnitInfo {
+        name: "Home".into(),
+        managers: [manager(8), manager(9)].into(),
+    })));
+    assert!(text(&mut view, PAGE).contains("and calls it lamp"));
+    assert_eq!(actions(&mut view, PAGE), [Action::Back, Action::Close]);
+    for action in [Action::AskUse, Action::RepairUse(0), Action::EndUse(0)] {
+        view.act(action);
+        assert_eq!(view.question, None, "{action:?}");
+    }
+}
+
+/// With hundreds of devices, the search finds rooms and what is connected.
+#[test]
+fn one_of_many_devices_is_found() {
+    let mut view = two();
+    for index in 0..300_u16 {
+        let mut key = [7; 32];
+        key[..2].copy_from_slice(&index.to_le_bytes());
+        let mut one = info(PublicKey(key), &format!("Room {index}"));
+        one.is_connected = index % 2 == 0;
+        // The others only measure.
+        let kind = if index % 3 == 0 { OUTPUT } else { INPUT };
+        let name = if index == 6 { "fountain" } else { "thing" };
+        add(&mut view, one, &[(name, kind, Harm::Harmless)]);
+    }
+    view.act(Action::AskUse);
+    assert_eq!(view.focus, Some(Action::Write(Field::Find)));
+    let devices = |view: &mut Devices| {
+        let shown = actions(view, SIZE).into_iter();
+        let devices = shown.filter(|one| matches!(one, Action::UseDevice(_)));
+        devices.collect::<Vec<_>>()
+    };
+    assert_eq!(devices(&mut view).len(), 1 + 50, "those that work now");
+    assert_eq!(devices(&mut view)[0], Action::UseDevice(LAMP), "in order");
+    for letter in "fount".chars() {
+        view.write(&mut Fonts::new(), letter);
+    }
+    let found = devices(&mut view);
+    assert_eq!(found.len(), 1);
+    assert_eq!(press(&mut view, keys::ENTER), Some(found[0]));
+    view.act(Action::StepBack);
+    assert_eq!(view.focus, Some(found[0]), "back where it was");
+    view.act(Action::Write(Field::Find));
+    view.write(&mut Fonts::new(), 'x');
+    assert_eq!(press(&mut view, keys::ENTER), None);
+    assert!(text(&mut view, SIZE).contains("Nothing fits"));
+}
+
+#[test]
+fn everything_can_be_used_on_every_screen() {
+    for size in [(1920, 1080), SIZE, (640, 480), (320, 200), (1, 1)] {
+        let mut view = two();
+        told(
+            &mut view,
+            &introduction("new", "n"),
+            IntroductionState::Lost,
+        );
+        let expect = |view: &mut Devices, wanted: &[Action]| {
+            let shown = actions(view, size);
+            for action in wanted {
+                assert!(shown.contains(action), "{action:?} at {size:?}");
+            }
+        };
+        let (again, end) = (Action::RepairUse(0), Action::EndUse(0));
+        expect(&mut view, &[again, end, Action::AskUse]);
+        view.act(Action::AskUse);
+        expect(&mut view, &[Action::UseDevice(LAMP), Action::Cancel]);
+        view.act(Action::UseDevice(LAMP));
+        expect(&mut view, &[Action::UseOutput(2), Action::StepBack]);
+        view.act(Action::UseOutput(2));
+        let consent = [Action::Write(Field::Name), Action::Agree, Action::StepBack];
+        expect(&mut view, &consent);
+        view.act(Action::StepBack);
+        assert_eq!(view.focus, Some(Action::UseOutput(2)));
+    }
+}

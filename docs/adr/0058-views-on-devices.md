@@ -1,6 +1,6 @@
 # ADR 0058: Views are made in Automation and shown on other devices
 
-- **Status:** Proposed. The points marked with a date were decided by the maintainer.
+- **Status:** Accepted by the maintainer on 2026-12-28. Not built yet
 - **Date:** 2026-12-28
 
 ## Context
@@ -30,7 +30,7 @@ A view can also be assigned to a group of devices. What [ADR 0052](0052-automati
 
 - **It comes back by itself.** If it crashes, it starts again. If the network is gone, it says so and shows how old its values are.
 - **It can do only what it shows.** It switches the things that it names and nothing else.
-- **Proposal: there is always a way out for whoever manages it,** and not for others: from Automation at any time, and at the device itself for the case that the network is gone. The second way needs a proof, such as the passphrase of the device. Without it, a wrong setting would lock a screen on the wall forever.
+- **There is always a way out for whoever manages it,** and not for others: from Automation at any time, and at the device itself for the case that the network is gone. The second way needs a proof, such as the passphrase of the device. Without it, a wrong setting would lock a screen on the wall forever.
 
 This is an exception to [ADR 0036](0036-web-pages-as-views.md), where Escape always leads out of a view. It holds only for forced views.
 
@@ -53,6 +53,5 @@ The view and the states of the things in it, over the encrypted connection of th
 
 ## Open
 
-- Whether the way out is wanted like this.
 - What the proof at the device is, as long as there are [no users](https://github.com/Rothy/EvolOS/issues/30).
 - Whether a forced view may use sound or wake the screen.

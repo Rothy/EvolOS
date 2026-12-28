@@ -1,6 +1,6 @@
 # ADR 0057: Automations are shown as a net
 
-- **Status:** Proposed. The points marked with a date were decided by the maintainer.
+- **Status:** Accepted by the maintainer on 2026-12-28. Not built yet
 - **Date:** 2026-12-28
 
 ## Context
@@ -16,7 +16,7 @@ The maintainer decided on 2026-12-28 that automations are shown as a net, simila
 - The connections say what happens, where there is room.
 - Whatever cannot be reached is red at once.
 
-The rest is a proposal for how it stays easy to read.
+The rest says how it stays easy to read.
 
 ## Decision
 

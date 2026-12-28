@@ -121,5 +121,5 @@ jobs:
         if: failure()
         with:
           name: screen
-          path: target/boot-test-failed.png
+          path: target/boot-test-failed*.png
           if-no-files-found: ignore

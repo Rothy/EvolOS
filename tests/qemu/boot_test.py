@@ -34,7 +34,7 @@ from fat32 import read_saved, write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
-from qemu import Guest, key_name, vt_d  # noqa: E402
+from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
 
 BOOT_TIMEOUT = 300
@@ -1702,7 +1702,7 @@ SCENES = [
         "does the same if the firmware may use a processor that nobody trusts",
         without_random,
         None,
-        lambda: FakeNetwork(more=(*FIRMWARE_RANDOM, "-cpu", "max")),
+        lambda: FakeNetwork(more=(*FIRMWARE_RANDOM, *OLD_AMD)),
     ),
     (
         "connects with random numbers of the firmware if the processor has none",

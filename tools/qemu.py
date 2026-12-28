@@ -25,6 +25,8 @@ DRIVE = "if=none,format=raw,cache=unsafe"
 # Without hardware acceleration, QEMU plays an AMD processor from before Zen.
 # EvolOS does not trust the random numbers of those, so this makes it a Zen.
 EMULATED = "max,family=23"
+# From before Zen.
+OLD_AMD = ("-cpu", "max,family=21")
 # From 10.2 on, QEMU sleeps through finished reads if it waits with io_uring, so
 # the firmware cannot read the stick: https://gitlab.com/qemu-project/qemu/-/issues/4581
 # This filter for system calls refuses io_uring_setup (425) with EPERM. QEMU then uses epoll.
@@ -149,6 +151,9 @@ class Guest:
         keeps: bool = False,
     ):
         accelerator = os.environ.get("EVOLOS_ACCEL", "tcg")
+        # With acceleration, the guest would get the processor of this PC.
+        if OLD_AMD[1] in devices:
+            accelerator = "tcg"
         self.has_stick = True
         self.command = lambda: [
             *command(

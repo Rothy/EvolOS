@@ -70,8 +70,9 @@ fn main() {
         let effects = cell.center.go_on(now());
         cell.follow(effects);
         cell.save();
-        cell.tell_chat();
+        // Automation can turn out to be gone, and then its question has to go too.
         cell.tell_control();
+        cell.tell_chat();
         cell.sleep();
     }
 }

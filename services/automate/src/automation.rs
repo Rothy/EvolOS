@@ -20,6 +20,8 @@ use crate::{
     wishes::{Wish, Wishes},
 };
 
+/// What could not be saved is tried again after this time.
+const AGAIN: Duration = Duration::from_secs(60);
 /// Things that come together are one line in the log.
 const QUIET: Duration = Duration::from_secs(1);
 
@@ -29,6 +31,7 @@ pub struct Automation {
     wishes: Wishes,
     memory: Memory,
     watching: Watching,
+    save_again: Option<Duration>,
     /// What device management said about itself on this channel.
     is_active: Option<bool>,
     is_complete: bool,
@@ -57,8 +60,13 @@ impl Automation {
 
     /// The things stay, with what is desired.
     pub fn devices_lost(&mut self, now: Duration) {
+        self.watching.disconnected(now);
+        self.lose_devices(now);
+    }
+
+    fn lose_devices(&mut self, now: Duration) {
         self.memory.disconnected();
-        self.watching.disconnected();
+        self.save_again = None;
         for (id, kept) in &mut self.things {
             let before = kept.thing.clone();
             kept.lose();
@@ -100,17 +108,20 @@ impl Automation {
     }
 
     /// Whether this device has sensors that a person accepted.
-    pub fn bus(&mut self, owner: [u8; 16], is_accepted: bool) {
-        self.watching.bus(owner, is_accepted);
+    pub fn bus(&mut self, owner: [u8; 16], is_accepted: bool, now: Duration) {
+        self.watching.bus(owner, is_accepted, now);
     }
 
     /// Device management has saved the oldest state that it was given, or it could not.
     pub fn saved(&mut self, is_saved: bool, now: Duration) -> Option<Note> {
         let answers = self.watching.kept(is_saved, now);
+        if !is_saved {
+            self.save_again = Some(now + AGAIN);
+        }
         if answers == 0 {
             return None;
         }
-        // It may be saved in spite of that, and has to go again.
+        // The watch may know more by now than when it was sent.
         self.memory.changed();
         Some(if is_saved {
             Note::Watches(self.watching.known().len())
@@ -122,6 +133,9 @@ impl Automation {
     /// What only time brings: how many things there are, once their number has changed
     /// and it is quiet, or how many sensors need a person.
     pub fn look(&mut self, now: Duration) -> Option<Note> {
+        if self.save_again.take_if(|at| now >= *at).is_some() {
+            self.memory.not_kept();
+        }
         self.count(now)
             .or_else(|| self.watching.look(now).map(Note::Needs))
     }
@@ -138,8 +152,8 @@ impl Automation {
 
     /// When [`Automation::look`] has something to do.
     pub fn deadline(&self) -> Option<Duration> {
-        let times = self.count_at.into_iter().chain(self.watching.deadline());
-        times.min()
+        let times = [self.count_at, self.save_again, self.watching.deadline()];
+        times.into_iter().flatten().min()
     }
 
     fn hear(&mut self, event: ControlEvent, now: Duration) -> Option<Note> {
@@ -158,7 +172,7 @@ impl Automation {
                 self.memory.waiting.clear();
                 self.memory.changed();
                 self.forget_unnamed();
-                self.watching.complete();
+                self.watching.complete(now);
                 self.note_state(before)
             }
             ControlEvent::Thing(told) => self.learn(told, now),
@@ -184,7 +198,8 @@ impl Automation {
             ControlEvent::State { data, last } => self.remember(&data, last, now),
             ControlEvent::Away => {
                 let before = self.state();
-                self.devices_lost(now);
+                self.watching.away(now);
+                self.lose_devices(now);
                 self.note_state(before)
             }
         }

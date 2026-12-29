@@ -44,8 +44,11 @@ pub enum Watched {
     /// Nothing was measured yet, but it is too early to worry.
     New,
     /// It was never well so far, such as a freezer that is still warm. Nobody
-    /// wants an alert for a sensor that is still on the table.
-    Settling,
+    /// wants an alert for a sensor that is still on the table, but it must not stay
+    /// that way for long.
+    Settling {
+        since: Duration,
+    },
     Well,
     /// Beyond the limit, but not for long enough.
     Beyond {

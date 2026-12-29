@@ -59,7 +59,7 @@ impl Home {
     }
 
     fn measure(&mut self, owner: u8, value: i32, minute: u64) {
-        self.watching.bus([owner; 16], true);
+        self.watching.bus([owner; 16], true, at(minute));
         self.watching
             .learn(measured(owner, value, minute), at(minute));
         self.listen(minute);
@@ -168,8 +168,8 @@ fn a_sensor_that_never_comes_back_is_noticed() {
     // After a restart, its device stays away.
     let mut home = Home::default();
     home.watching.remember(purposes.clone(), at(0));
-    home.watching.bus([1; 16], true);
-    home.watching.complete();
+    home.watching.bus([1; 16], true, at(0));
+    home.watching.complete(at(0));
     home.listen(0);
     let sensor = home.sensor(1);
     assert_eq!(
@@ -183,14 +183,14 @@ fn a_sensor_that_never_comes_back_is_noticed() {
     // It was removed while EvolOS was off.
     let mut home = Home::default();
     home.watching.remember(purposes, at(0));
-    home.watching.complete();
+    home.watching.complete(at(0));
     home.listen(0);
     assert_eq!(home.sensor(1).watched, Watched::Gone);
     // Somebody pairs it again.
-    home.watching.bus([1; 16], true);
+    home.watching.bus([1; 16], true, at(0));
     home.listen(0);
     assert_eq!(home.sensor(1).watched, Watched::New);
-    home.watching.bus([1; 16], false);
+    home.watching.bus([1; 16], false, at(0));
     home.listen(0);
     assert_eq!(home.sensor(1).watched, Watched::Gone);
 }
@@ -201,9 +201,9 @@ fn a_sensor_without_a_purpose_stays_while_its_device_does() {
     for owner in [1, 2] {
         home.measure(owner, COLD, 0);
     }
-    home.watching.disconnected();
-    home.watching.bus([1; 16], true);
-    home.watching.complete();
+    home.watching.disconnected(at(0));
+    home.watching.bus([1; 16], true, at(0));
+    home.watching.complete(at(0));
     home.listen(0);
     assert_eq!(home.chat.len(), 1, "it is only read later");
     assert_eq!(home.sensor(1).from, "Board 1");
@@ -267,10 +267,10 @@ fn a_break_of_the_line_does_not_begin_the_time_again() {
     for minute in 1..=15 {
         home.measure(1, WARM, minute);
     }
-    home.watching.disconnected();
+    home.watching.disconnected(at(0));
     home.watching.remember(purposes, at(16));
-    home.watching.bus([1; 16], true);
-    home.watching.complete();
+    home.watching.bus([1; 16], true, at(0));
+    home.watching.complete(at(0));
     for minute in 16..=21 {
         home.measure(1, WARM, minute);
     }
@@ -284,11 +284,11 @@ fn an_answer_in_a_break_is_not_saved() {
     let sensor = id(1, "5F:temperature");
     assert!(home.watching.choose(3, sensor, Some(Use::Fridge)));
     home.watching.sent();
-    home.watching.disconnected();
+    home.watching.disconnected(at(0));
     home.listen(0);
     assert_eq!(home.answers, [(3, false)]);
     assert_eq!(home.watching.kept(true, at(0)), 0, "an answer to nothing");
-    home.watching.complete();
+    home.watching.complete(at(0));
     home.listen(0);
     assert!(home.chat.is_empty(), "its device was not named again");
 }
@@ -340,10 +340,184 @@ fn there_is_an_end_to_everything() {
         .take(MOST_PURPOSES + 1)
         .cloned()
         .collect();
+    let first = ids[0].clone();
     for (at, id) in ids.into_iter().enumerate() {
         let is_taken = home.watching.choose(at as u32, id, Some(Use::Room));
         assert_eq!(is_taken, at < MOST_PURPOSES);
+        home.watching.sent();
+        home.watching.kept(true, at_start());
     }
+    // One that is there can still be another one.
+    let mut change = || home.watching.choose(0, first.clone(), Some(Use::Fridge));
+    let taken = (0..100).filter(|_| change()).count();
+    assert_eq!(taken, MOST_ANSWERS);
+    for number in 0..MAX_SENSORS as u32 + 5 {
+        let mut owner = [0xEE; 16];
+        owner[..4].copy_from_slice(&number.to_le_bytes());
+        home.watching.bus(owner, true, at_start());
+    }
+    assert_eq!(home.watching.owners.len(), MAX_SENSORS);
+    let mut told = measured(1, COLD, 0);
+    told.id.name = "x".repeat(MAX_NAME + 1);
+    home.watching.all.clear();
+    home.watching.learn(told, at_start());
+    assert!(home.watching.all.is_empty());
+}
+
+fn at_start() -> Duration {
+    at(0)
+}
+
+#[test]
+fn the_same_answer_again_does_not_end_an_alert() {
+    let mut home = Home::default();
+    home.measure(1, COLD, 0);
+    home.choose(1, Use::Freezer, 0);
+    for minute in 1..=21 {
+        home.measure(1, WARM, minute);
+    }
+    home.choose(1, Use::Freezer, 21);
+    assert_eq!(home.sensor(1).watched, Watched::Alert { since: at(1) });
+    let mut purposes = home.watching.purposes().into_values();
+    assert!(purposes.all(|one| one.has_settled));
+    home.choose(1, Use::Fridge, 21);
+    assert_eq!(home.sensor(1).what_for, Some(Use::Fridge));
+}
+
+#[test]
+fn a_dead_sensor_is_noticed_beside_one_that_drops_out_now_and_then() {
+    let mut home = Home::default();
+    for owner in [1, 2] {
+        home.measure(owner, COLD, 0);
+        home.choose(owner, Use::Freezer, 0);
+    }
+    let lose = |home: &mut Home, owner, minute| {
+        let told = Measured {
+            is_reached: false,
+            ..measured(owner, COLD, 0)
+        };
+        home.watching.learn(told, at(minute));
+    };
+    lose(&mut home, 1, 1);
+    for round in 1..4 {
+        lose(&mut home, 2, round * 20);
+        home.measure(2, COLD, round * 20 + 1);
+    }
+    assert_eq!(home.sensor(1).watched, Watched::Silent { since: at(0) });
+}
+
+#[test]
+fn a_device_that_is_paired_again_gets_its_time() {
+    let mut home = Home::default();
+    home.measure(1, COLD, 0);
+    home.choose(1, Use::Freezer, 0);
+    home.watching.bus([1; 16], false, at(1));
+    home.watching.bus([1; 16], true, at(120));
+    home.listen(120);
+    assert_eq!(home.sensor(1).watched, Watched::Well);
+    home.listen(150);
+    assert_eq!(home.sensor(1).watched, Watched::Silent { since: at(120) });
+}
+
+#[test]
+fn without_device_management_no_sensor_is_to_blame() {
+    let mut home = Home::default();
+    home.measure(1, COLD, 0);
+    home.choose(1, Use::Freezer, 0);
+    home.watching.disconnected(at(1));
+    home.listen(90);
+    assert_eq!(home.sensor(1).watched, Watched::Away { since: at(1) });
+    home.watching.bus([1; 16], true, at(90));
+    home.watching.complete(at(90));
+    home.listen(90);
+    assert_eq!(home.sensor(1).watched, Watched::Well);
+}
+
+#[test]
+fn what_is_chosen_while_nothing_is_reached_waits_for_that() {
+    let mut home = Home::default();
+    for owner in [1, 2] {
+        let told = Measured {
+            is_reached: false,
+            ..measured(owner, COLD, 0)
+        };
+        home.watching.bus([owner; 16], true, at(0));
+        home.watching.learn(told, at(0));
+    }
+    home.choose(1, Use::Freezer, 0);
+    assert_eq!(home.sensor(1).watched, Watched::Away { since: at(0) });
+}
+
+#[test]
+fn a_late_answer_belongs_to_the_state_that_it_was_for() {
+    let mut home = Home::default();
+    home.measure(1, COLD, 0);
+    let sensor = id(1, "5F:temperature");
+    let choose = |home: &mut Home, asked, what_for| {
+        assert!(home.watching.choose(asked, sensor.clone(), Some(what_for)));
+        home.watching.sent();
+    };
+    choose(&mut home, 1, Use::Room);
+    home.watching.away(at(0));
+    choose(&mut home, 2, Use::Freezer);
+    home.watching.kept(true, at(0));
+    home.listen(0);
+    assert_eq!(home.answers, [(1, false)]);
+    assert_eq!(home.sensor(1).what_for, None);
+    // On a new channel, nobody answers what came before.
+    home.watching.disconnected(at(0));
+    choose(&mut home, 3, Use::Freezer);
+    home.watching.kept(true, at(0));
+    home.listen(0);
+    assert_eq!(home.answers, [(1, false), (2, false), (3, true)]);
+}
+
+#[test]
+fn the_card_shows_the_value_that_is_watched() {
+    let mut home = Home::default();
+    home.measure(1, COLD, 0);
+    home.choose(1, Use::Freezer, 0);
+    home.measure(1, WARM, 5);
+    home.watching.learn(measured(1, COLD, 2), at(6));
+    home.listen(6);
+    assert_eq!(home.sensor(1).thousandths, Some(WARM));
+}
+
+#[test]
+fn an_old_value_says_so_also_without_a_purpose() {
+    let mut home = Home::default();
+    home.measure(1, 21_000, 0);
+    home.listen(29);
+    assert_eq!(home.sensor(1).watched, Watched::Well);
+    home.listen(30);
+    assert_eq!(home.sensor(1).watched, Watched::Silent { since: at(0) });
+}
+
+#[test]
+fn how_many_need_a_person_is_said_once() {
+    let mut home = Home::default();
+    for owner in [1, 2] {
+        home.measure(owner, COLD, 0);
+    }
+    home.choose(1, Use::Freezer, 0);
+    home.choose(2, Use::Outside, 0);
+    assert_eq!(home.watching.look(at(29)), None);
+    assert_eq!(home.watching.look(at(30)), Some(1), "one is only shown");
+    assert_eq!(home.watching.look(at(31)), None);
+    home.watching.quiet(&id(1, "5F:temperature"), true);
+    assert_eq!(home.watching.look(at(32)), Some(0));
+}
+
+#[test]
+fn the_names_of_devices_stay_short() {
+    let mut home = Home::default();
+    let mut told = measured(1, COLD, 0);
+    told.device = "x".repeat(5000);
+    home.watching.learn(told, at(0));
+    assert!(
+        home.watching
+            .choose(1, id(1, "5F:temperature"), Some(Use::Room))
+    );
     assert!(
         home.watching
             .purposes()

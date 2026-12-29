@@ -6,8 +6,9 @@ use evolos_protocol::Proof;
 
 /// Thousandths of a degree. A room does not get warmer by this in a moment.
 const RISE: i32 = 1_000;
-/// Values come about every half minute, and a sensor in a case is slow.
-const PATIENCE: Duration = Duration::from_secs(5 * 60);
+/// Values come about every half minute, but only every five minutes in a large home.
+/// A sensor in a case is slow too.
+const PATIENCE: Duration = Duration::from_secs(12 * 60);
 
 #[derive(Clone, Debug)]
 pub struct Trial {
@@ -77,11 +78,11 @@ mod tests {
     #[test]
     fn without_a_rise_nothing_is_proven() {
         let mut trial = Trial::new(21_000, at(0));
-        assert_eq!(trial.learn(21_999, at(299)), Proof::Waiting);
-        assert_eq!(trial.look(at(300)), Proof::NotProven);
-        assert_eq!(trial.learn(30_000, at(301)), Proof::NotProven, "too late");
-        assert_eq!(trial.shown(at(599)), Some(Proof::NotProven));
-        assert_eq!(trial.shown(at(600)), None);
+        assert_eq!(trial.learn(21_999, at(719)), Proof::Waiting);
+        assert_eq!(trial.look(at(720)), Proof::NotProven);
+        assert_eq!(trial.learn(30_000, at(721)), Proof::NotProven, "too late");
+        assert_eq!(trial.shown(at(1439)), Some(Proof::NotProven));
+        assert_eq!(trial.shown(at(1440)), None);
     }
 
     #[test]

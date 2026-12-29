@@ -16,6 +16,10 @@ use crate::{kept::short, memory::Purposes, proof::Trial, purpose::Purpose, watch
 pub const MOST_PURPOSES: usize = 200;
 /// How often time alone can change something, such as a sensor that is silent.
 const LOOK: Duration = Duration::from_secs(10);
+/// Answers that wait to be saved. A person never gives more at once.
+const MOST_ANSWERS: usize = 32;
+/// A value that nobody watches is an old one after this time.
+const OLD: Duration = Duration::from_secs(30 * 60);
 /// It measures only how warm its own chip is.
 const OWN_WARMTH: &str = "MPU6050";
 /// Made to measure the air around it.
@@ -71,6 +75,8 @@ pub struct Watching {
     /// Devices with sensors that a person accepted, as named on this channel.
     owners: BTreeSet<[u8; 16]>,
     is_complete: bool,
+    /// Device management itself cannot be reached.
+    is_lost: bool,
 }
 
 impl One {
@@ -81,6 +87,14 @@ impl One {
             watch: None,
             trial: None,
             shown: None,
+        }
+    }
+
+    fn is_back(&mut self, now: Duration) {
+        if core::mem::take(&mut self.is_gone)
+            && let Some(watch) = &mut self.watch
+        {
+            watch.renew(now);
         }
     }
 
@@ -99,11 +113,19 @@ impl One {
         }
     }
 
+    fn unwatched(&self, now: Duration) -> Watched {
+        let measured = self.told.as_ref().and_then(|told| told.measured);
+        match measured {
+            Some(since) if now.saturating_sub(since) >= OLD => Watched::Silent { since },
+            _ => Watched::Well,
+        }
+    }
+
     fn sensor(&mut self, id: &ThingId, is_asked: bool, now: Duration) -> Sensor {
         let watched = match &mut self.watch {
             Some(_) if self.is_gone => Watched::Gone,
             Some(watch) => watch.state(now),
-            None => Watched::Well,
+            None => self.unwatched(now),
         };
         let purpose = self.watch.as_ref().map(Watch::purpose);
         let told = self.told.as_ref();
@@ -128,22 +150,34 @@ impl One {
 
 /// What device management says.
 impl Watching {
-    /// Nothing is known to be new any more, but the values stay until then.
-    pub fn disconnected(&mut self) {
-        self.owners.clear();
-        self.is_complete = false;
+    /// Nothing is known to be new any more, but the values stay until then. Nobody
+    /// answers on this channel any more.
+    pub fn disconnected(&mut self, now: Duration) {
+        self.away(now);
         self.sent.clear();
+    }
+
+    /// Everything comes again on the same channel. There, each state that was sent
+    /// still gets its answer.
+    pub fn away(&mut self, now: Duration) {
         // Perhaps it is saved. Then it comes back with the state.
         for answer in core::mem::take(&mut self.answers) {
             self.not_saved(answer.asked);
         }
+        self.sent.iter_mut().for_each(|count| *count = 0);
+        self.owners.clear();
+        self.is_complete = false;
+        self.is_lost = true;
+        self.reach(now);
         self.touch_all();
     }
 
     /// Every device with sensors was named. Its sensors come with the first visit,
     /// which can be much later.
-    pub fn complete(&mut self) {
+    pub fn complete(&mut self, now: Duration) {
         self.is_complete = true;
+        self.is_lost = false;
+        self.reach(now);
         let lost = self
             .all
             .keys()
@@ -153,14 +187,16 @@ impl Watching {
     }
 
     /// A device has sensors, or none any more.
-    pub fn bus(&mut self, owner: [u8; 16], is_accepted: bool) {
+    pub fn bus(&mut self, owner: [u8; 16], is_accepted: bool, now: Duration) {
         if is_accepted {
-            self.owners.insert(owner);
-            for one in self.of(owner) {
-                if let Some(one) = self.all.get_mut(&one) {
-                    one.is_gone = false;
+            if self.owners.len() < MAX_SENSORS {
+                self.owners.insert(owner);
+            }
+            for id in self.of(owner) {
+                if let Some(one) = self.all.get_mut(&id) {
+                    one.is_back(now);
                 }
-                self.changed.insert(one);
+                self.changed.insert(id);
             }
         } else if self.owners.remove(&owner) || self.is_complete {
             for id in self.of(owner) {
@@ -190,13 +226,22 @@ impl Watching {
             ..told
         };
         let one = self.all.entry(id.clone()).or_insert_with(One::new);
-        one.is_gone = false;
+        one.is_back(now);
+        let mut told = told;
         let mut is_news = false;
         if let Some(value) = told.thousandths {
             if let Some(watch) = &mut one.watch {
                 let before = watch.purpose().has_settled;
-                watch.learn(value, told.measured, now);
+                let counts = watch.learn(value, told.measured, now);
                 is_news = watch.purpose().has_settled != before;
+                // The card shows the value that is watched.
+                if let Some(last) = one
+                    .told
+                    .as_ref()
+                    .filter(|last| !counts && last.thousandths.is_some())
+                {
+                    (told.thousandths, told.measured) = (last.thousandths, last.measured);
+                }
             }
             let last = one.told.as_ref().and_then(|last| last.measured);
             if let Some(trial) = &mut one.trial
@@ -205,9 +250,14 @@ impl Watching {
                 trial.learn(value, now);
             }
         }
+        let is_first = one.told.is_none();
         one.told = Some(told);
         self.reach(now);
-        self.touch(&id);
+        if is_first {
+            self.touch(&id);
+        } else {
+            self.changed.insert(id);
+        }
         is_news
     }
 
@@ -232,7 +282,7 @@ impl Watching {
             owners.insert(owner);
             is_reached |= one;
         }
-        let is_reached = is_reached || owners.len() < 2;
+        let is_reached = !self.is_lost && (is_reached || owners.len() < 2);
         for one in self.all.values_mut() {
             if let Some(watch) = &mut one.watch {
                 watch.reach(is_reached, now);
@@ -326,15 +376,23 @@ impl Watching {
         };
         let has_limit = purpose.limit.is_some();
         let one = self.all.entry(id.clone()).or_insert_with(One::new);
-        let mut watch = Watch::new(purpose, now);
-        one.trial = None;
-        if let Some(told) = &one.told
-            && let Some(value) = told.thousandths
-        {
-            watch.learn(value, told.measured, now);
-            one.trial = has_limit.then(|| Trial::new(value, now));
-        }
-        one.watch = Some(watch);
+        let value = one
+            .told
+            .as_ref()
+            .and_then(|told| Some((told.thousandths?, told.measured)));
+        // The same answer again must not end an alert.
+        let known = one
+            .watch
+            .take_if(|watch| is_same(watch.purpose(), &purpose));
+        one.watch = Some(known.unwrap_or_else(|| {
+            let mut watch = Watch::new(purpose, now);
+            if let Some((value, measured)) = value {
+                watch.learn(value, measured, now);
+            }
+            watch
+        }));
+        let value = value.filter(|_| has_limit);
+        one.trial = value.map(|(value, _)| Trial::new(value, now));
         one.is_gone = self.is_complete && !self.owners.contains(&id.owner);
         self.reach(now);
         self.touch(&id);
@@ -347,12 +405,9 @@ impl Watching {
         for id in old {
             let known = self.all.get(&id).and_then(|one| one.watch.as_ref());
             let known = known.map(Watch::purpose);
-            let is_same = |new: &Purpose| {
-                known.is_some_and(|old| (old.what_for, old.limit) == (new.what_for, new.limit))
-            };
             match new.remove(&id) {
                 // Its watch goes on, or every break would begin its time again.
-                Some(purpose) if is_same(&purpose) => {
+                Some(purpose) if known.is_some_and(|known| is_same(known, &purpose)) => {
                     if let Some(watch) = self.all.get_mut(&id).and_then(|one| one.watch.as_mut()) {
                         watch.settle(purpose.has_settled);
                         watch.set_quiet(purpose.is_quiet);
@@ -380,7 +435,11 @@ impl Watching {
 impl Watching {
     /// False if it cannot be. Then the answer is on its way already.
     pub fn choose(&mut self, asked: u32, sensor: ThingId, what_for: Option<Use>) -> bool {
-        let count = self.purposes().len();
+        let count = if self.answers.len() < MOST_ANSWERS {
+            self.purposes().len()
+        } else {
+            MOST_PURPOSES
+        };
         let one = self.all.get(&sensor);
         let has_purpose = one.is_some_and(|one| one.watch.is_some());
         let is_there = one.is_some_and(|one| !one.is_gone && one.rank().is_some());
@@ -390,16 +449,21 @@ impl Watching {
             told.or_else(|| Some(&one.watch.as_ref()?.purpose().from))
         });
         let from = from.cloned();
-        let is_possible = match what_for {
-            Some(_) => is_there && has_room && from.is_some(),
-            None => has_purpose,
-        };
+        let is_possible = self.answers.len() < MOST_ANSWERS
+            && match what_for {
+                Some(_) => is_there && has_room && from.is_some(),
+                None => has_purpose,
+            };
         if !is_possible {
             self.not_saved(asked);
             return false;
         }
         let from = from.unwrap_or_default();
-        let purpose = what_for.map(|what_for| Purpose::new(sensor.clone(), from, what_for));
+        let known = one.and_then(|one| Some(one.watch.as_ref()?.purpose().clone()));
+        let purpose = what_for.map(|what_for| {
+            let new = Purpose::new(sensor.clone(), from, what_for);
+            known.filter(|known| is_same(known, &new)).unwrap_or(new)
+        });
         self.answers.push(Answer {
             asked,
             sensor,
@@ -458,9 +522,9 @@ impl Watching {
         let mut need = 0;
         for (id, one) in &mut self.all {
             if let Some(watch) = &mut one.watch {
-                need += usize::from(!one.is_gone && needs_a_person(watch, now));
-                self.changed.insert(id.clone());
+                need += usize::from(needs_a_person(watch, one.is_gone, now));
             }
+            self.changed.insert(id.clone());
         }
         let is_new = need != core::mem::replace(&mut self.need, need);
         is_new.then_some(need)
@@ -487,8 +551,7 @@ impl Watching {
 
     /// When [`Watching::look`] has something to do.
     pub fn deadline(&self) -> Option<Duration> {
-        let is_watching = self.all.values().any(|one| one.watch.is_some());
-        is_watching.then(|| self.look_at.unwrap_or_default())
+        (!self.all.is_empty()).then(|| self.look_at.unwrap_or_default())
     }
 
     /// The one value of a device that a person is asked about.
@@ -521,10 +584,18 @@ impl Watching {
 }
 
 /// As the alerts of the view. A sensor that is only looked at is never one.
-fn needs_a_person(watch: &mut Watch, now: Duration) -> bool {
+fn needs_a_person(watch: &mut Watch, is_gone: bool, now: Duration) -> bool {
     let has_alerts = watch.purpose().limit.is_some() && !watch.purpose().is_quiet;
-    let watched = watch.state(now);
-    has_alerts && matches!(watched, Watched::Alert { .. } | Watched::Silent { .. })
+    let is_wrong = matches!(
+        watch.state(now),
+        Watched::Alert { .. } | Watched::Silent { .. } | Watched::Unproven
+    );
+    has_alerts && (is_gone || is_wrong)
+}
+
+/// For the same thing, so what was noticed until now still counts.
+fn is_same(one: &Purpose, other: &Purpose) -> bool {
+    (one.what_for, one.limit) == (other.what_for, other.limit)
 }
 
 #[cfg(test)]

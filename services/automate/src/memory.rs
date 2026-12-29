@@ -69,6 +69,8 @@ pub struct Memory {
     kept: Saved,
     /// The channel is new, and it has not said what it still has.
     is_unsure: bool,
+    /// It was not saved, so it has to go again, even if it is the same.
+    is_lost: bool,
     /// There may be something else to save than that.
     is_stale: bool,
     is_foreign: bool,
@@ -138,6 +140,11 @@ impl Memory {
         self.is_stale = true;
     }
 
+    /// Device management could not save the last one.
+    pub fn not_kept(&mut self) {
+        (self.is_lost, self.is_stale) = (true, true);
+    }
+
     /// Whether [`Memory::keep`] has something to compare.
     pub fn is_stale(&self) -> bool {
         self.is_stale && !self.is_foreign && self.arriving.is_empty()
@@ -158,7 +165,8 @@ impl Memory {
         while new.notes.len() > room_for_notes(new.purposes.len()) {
             new.notes.pop_last();
         }
-        if new == self.kept && !is_awaited {
+        let is_lost = core::mem::take(&mut self.is_lost);
+        if new == self.kept && !is_awaited && !is_lost {
             return false;
         }
         let data = write(&new);

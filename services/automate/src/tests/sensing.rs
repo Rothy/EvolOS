@@ -31,7 +31,7 @@ impl Home {
         if let Some(state) = state {
             self.remember(state);
         }
-        self.automation.bus(BOARD, true);
+        self.automation.bus(BOARD, true, self.time);
         self.tell(ControlEvent::Complete);
         self.sense(COLD);
     }
@@ -71,6 +71,12 @@ impl Home {
         let note = notes.fold(None, Option::or);
         self.go_on();
         note
+    }
+
+    fn wait_a_minute(&mut self) {
+        self.time += Duration::from_secs(60);
+        self.automation.look(self.time);
+        self.go_on();
     }
 
     fn what_for(&self) -> Option<Use> {
@@ -124,10 +130,15 @@ fn what_could_not_be_saved_does_not_count() {
     home.kept.clear();
     assert_eq!(home.save(false), Some(Note::NotSaved));
     assert_eq!((home.answers(), home.what_for()), (vec![(1, false)], None));
-    // Perhaps a part of it was saved, so it goes again without that.
+    // Perhaps it was saved in spite of that, so it goes again without the answer.
     let state = home.kept_once();
     assert_eq!(home.save(false), None);
-    assert!(home.kept.is_empty(), "it does not try for ever");
+    assert!(home.kept.is_empty(), "it does not try all the time");
+    home.wait_a_minute();
+    assert_eq!(home.kept_once(), state, "but again after a while");
+    assert_eq!(home.save(true), None);
+    home.wait_a_minute();
+    assert!(home.kept.is_empty());
     let home = Home::with_sensor(Some(&state));
     assert_eq!(home.what_for(), None);
 }
@@ -183,6 +194,70 @@ fn an_automation_that_was_ended_does_not_come_back() {
     assert_eq!(home.what_for(), None);
 }
 
+/// From the first cold value on, whatever becomes of the PC.
+#[test]
+fn a_freezer_that_was_cold_once_is_watched_after_a_power_cut() {
+    let mut home = Home::with_sensor(None);
+    home.sense(21_000);
+    home.choose(1, Some(Use::Freezer));
+    home.save(true);
+    home.kept.clear();
+    home.sense(COLD);
+    let state = home.kept_once();
+    home.sense(COLD);
+    assert!(home.kept.is_empty(), "once is enough");
+
+    let mut home = Home::empty();
+    home.automation.devices_connected(home.time);
+    home.tell(ControlEvent::Active(true));
+    home.remember(&state);
+    home.automation.bus(BOARD, true, home.time);
+    home.tell(ControlEvent::Complete);
+    for _ in 0..=20 * 60 {
+        home.sense(WARM);
+    }
+    let watched = home.sensors[&sensor()].watched;
+    assert!(matches!(watched, Watched::Alert { .. }), "{watched:?}");
+}
+
+/// Another EvolOS has saved it, while the own watch goes on.
+#[test]
+fn what_somebody_else_knows_about_a_sensor_counts_here_too() {
+    let mut other = Home::with_sensor(Some(&freezer_is_watched()));
+    let request = AutomationRequest::Quiet {
+        sensor: sensor(),
+        is_quiet: true,
+    };
+    other.automation.chat(request, other.time);
+    other.go_on();
+    let state = other.kept.pop().unwrap();
+
+    let mut home = Home::empty();
+    home.automation.devices_connected(home.time);
+    home.tell(ControlEvent::Active(true));
+    home.automation.bus(BOARD, true, home.time);
+    home.tell(ControlEvent::Complete);
+    home.sense(WARM);
+    home.choose(1, Some(Use::Freezer));
+    home.save(true);
+    assert!(matches!(
+        home.sensors[&sensor()].watched,
+        Watched::Settling { .. }
+    ));
+    home.automation.devices_lost(home.time);
+    home.unsaved = 0;
+    home.tell(ControlEvent::Active(true));
+    home.remember(&state);
+    home.automation.bus(BOARD, true, home.time);
+    home.tell(ControlEvent::Complete);
+    home.sense(WARM);
+    let sensor = &home.sensors[&sensor()];
+    assert!(
+        sensor.is_quiet && matches!(sensor.watched, Watched::Beyond { .. }),
+        "{sensor:?}"
+    );
+}
+
 #[test]
 fn a_state_that_comes_late_takes_nothing_away() {
     let mut home = Home::with_sensor(None);
@@ -233,8 +308,8 @@ fn every_choice_gets_one_answer_in_any_order() {
                 2 => _ = home.tell(ControlEvent::Active(false)),
                 3 => _ = home.tell(ControlEvent::Active(true)),
                 4 => _ = home.remember(&state),
-                5 => home.automation.bus(BOARD, false),
-                6 => home.automation.bus(BOARD, true),
+                5 => home.automation.bus(BOARD, false, home.time),
+                6 => home.automation.bus(BOARD, true, home.time),
                 7 | 8 => _ = home.save(random & 1 == 0),
                 9 => home.automation.sensor_gone(&sensor()),
                 10 | 11 => home.sense(WARM),

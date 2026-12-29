@@ -41,6 +41,7 @@ class FakeNetwork:
         more: tuple[str, ...] = (),
         internet: type[FakeGitHub] = FakeGitHub,
         neighbor: "FakeNetwork | None" = None,
+        third: "FakeNetwork | None" = None,
         number: int = 76,
         name: str = "net",
     ):
@@ -61,15 +62,15 @@ class FakeNetwork:
         self.has_random = has_random
         # Devices that have nothing to do with the network.
         self.more = more
-        # The guest there is in the same network and has other addresses.
-        self.neighbor = neighbor
+        # The guests there are in the same network and have other addresses.
+        self.neighbors = [one for one in (neighbor, third) if one]
         self.assigned = f"192.168.{number}.15"
         self.guest_mac = "52:54:00:12:34:56"
-        if neighbor:
-            neighbor.neighbor = self
-            neighbor.assigned = "192.168.76.16"
-            neighbor.guest_mac = "52:54:00:12:34:57"
-        # What the guest sent to its neighbor.
+        for place, one in enumerate(self.neighbors, 1):
+            one.neighbors = [self, *(other for other in self.neighbors if other is not one)]
+            one.assigned = f"192.168.76.{15 + place}"
+            one.guest_mac = f"52:54:00:12:34:{56 + place}"
+        # What the guest sent to its neighbors.
         self.passed: list[bytes] = []
         self.github = internet(ANSWER)
         self.has_internet = True
@@ -109,6 +110,10 @@ class FakeNetwork:
                 print(f"{server.address}: {server.sent_again} of {server.sent} packets sent again")
         for device in self.all_devices:
             device.stop()
+
+    @property
+    def neighbor(self) -> "FakeNetwork":
+        return self.neighbors[0]
 
     def _send(self, frame: bytes) -> None:
         self.socket.sendto(frame, ("127.0.0.1", self.port))
@@ -150,9 +155,10 @@ class FakeNetwork:
             except OSError:
                 return
             self.guest = frame[6:12]
-            if self.neighbor and frame[:6] != self.mac:
+            if self.neighbors and frame[:6] != self.mac:
                 self.passed.append(frame)
-                self.neighbor._send(frame)
+                for neighbor in self.neighbors:
+                    neighbor._send(frame)
             kind = int.from_bytes(frame[12:14])
             if kind == IPV6:
                 if self.device and self.device.is_on:

@@ -40,8 +40,10 @@ from no_screen import NO_SCREEN, without_screen  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
+from remote import operate_other_computers  # noqa: E402
+from stranger import gets_no_answer  # noqa: E402
 from two_lines import TwoLines, in_one_network, in_two_networks  # noqa: E402
-from units import let_in, neighbor, start_unit, take_over, to_the_chat  # noqa: E402
+from units import finish_first_start, let_in, neighbor, start_unit, take_over, to_the_chat  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
 
 BOOT_TIMEOUT = 300
@@ -96,7 +98,10 @@ CHOSEN = "chosen.gguf"
 TO_THE_SECOND_DISK = ["tab", "tab", "tab", "tab", "ret"]
 # From the models that "find models" opens.
 TO_THE_OTHER_KEYS = ["ret", "ret"]
-WITH_AN_ID = {f"/EVOLOS     /SAVED      /{name}" for name in ("SETTINGSDAT", "DEVICES DAT", "AUTOMATEDAT")}
+WITH_AN_ID = {
+    f"/EVOLOS     /SAVED      /{name}"
+    for name in ("SETTINGSDAT", "DEVICES DAT", "AUTOMATEDAT", "UNIT    DAT")
+}
 HARDWARE = "/EVOLOS     /SAVED      /HARDWARETXT"
 # The firmware has a driver for this source and offers its numbers.
 FIRMWARE_RANDOM = ("-device", "virtio-rng-pci")
@@ -1648,14 +1653,9 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
     folder.mkdir()
     image = folder / "stick.img"
     write_image(person.shot.parent / "stick", image)
-    with neighbor(image, folder, network) as second:
+    with neighbor(image, folder, network.neighbor) as second:
         other = Person(second, folder)
-        both = (person, other)
-        for one in both:
-            one.guest.expect("[storage] saved the list of devices", BOOT_TIMEOUT)
-            one.finish_setup()
-            one.guest.expect("[network] Online", REPLY_TIMEOUT)
-            one.look()
+        finish_first_start(person, other)
         start_unit(person)
         person.press("tab")
         person.press("ret")  # The unit
@@ -1665,10 +1665,12 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
         assert b"kitchen" in image.read_bytes(), "the copy is on its stick"
 
     log = guest.expect("other managers: 1, connected: 0", REPLY_TIMEOUT)
-    with neighbor(image, folder, network) as second:
+    with neighbor(image, folder, network.neighbor) as second:
         second.expect("connected: 1, up to date: 1", BOOT_TIMEOUT)
         guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
-        assert "others can connect" not in second.output, "nobody can call a passive one"
+        assert "others can connect" not in second.output, "a passive one announces nothing"
+        second.expect("[network] members can call: true", REPLY_TIMEOUT)
+        gets_no_answer(network.neighbor)
         other = Person(second, folder)
         other.look()
         log, there = len(guest.output), len(second.output)
@@ -1684,7 +1686,7 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
     log = guest.expect("other managers: 1, connected: 0", REPLY_TIMEOUT, log)
     to_the_chat(person)
     take_over(person)
-    with neighbor(image, folder, network) as second:
+    with neighbor(image, folder, network.neighbor) as second:
         second.expect("another manager has taken over", BOOT_TIMEOUT)
         second.expect("connected: 1, up to date: 1", REPLY_TIMEOUT)
         guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
@@ -1868,6 +1870,12 @@ SCENES = [
         join_a_unit,
         None,
         lambda: FakeNetwork(neighbor=FakeNetwork("e1000e")),
+    ),
+    (
+        "restarts another computer from every one of the unit, also if its chat hangs",
+        operate_other_computers,
+        None,
+        lambda: FakeNetwork(neighbor=FakeNetwork("e1000e"), third=FakeNetwork()),
     ),
     (
         "runs Automation on another computer and switches a light of the first one",

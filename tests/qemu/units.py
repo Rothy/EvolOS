@@ -1,4 +1,7 @@
-"""Two computers in one home: a person starts a unit, and lets the other one in."""
+"""Several computers in one home: a person starts a unit, and lets the others in.
+
+The keys on the way through the chat are also in views/chat/src/remote/whole_tests.rs,
+which needs no QEMU."""
 
 from __future__ import annotations
 
@@ -14,24 +17,37 @@ from qemu import Guest
 if TYPE_CHECKING:
     from boot_test import Person
 
+BOOT_TIMEOUT = 300
 REPLY_TIMEOUT = 60
 # In the middle of the dialog that asks for them.
 DIGITS = (740, 440, 1180, 560)
 # In elements/src/style.rs.
 TEXT = b"\xe9\xf1\xec"
+CHOICE_SAVED = "[storage] saved what is kept about the unit"
 
 
 @contextlib.contextmanager
 def neighbor(image: Path, folder: Path, network: FakeNetwork) -> Iterator[Guest]:
-    """The second computer. If something fails, it can be the one that shows why."""
-    second = Guest(image, folder, devices=network.neighbor.devices(), keeps=True)
+    """Another computer in this network, with a folder of its own. If something fails,
+    it can be the one that shows why."""
+    guest = Guest(image, folder, devices=network.devices(), keeps=True)
     try:
-        yield second
+        yield guest
     except Exception:
-        report(second, folder, FAILED.with_stem(f"{FAILED.stem}-second"))
+        report(guest, folder, FAILED.with_stem(f"{FAILED.stem}-{folder.name}"))
         raise
     finally:
-        second.stop()
+        guest.stop()
+
+
+def finish_first_start(*people: Person) -> None:
+    """Nobody has used these computers before."""
+    for one in people:
+        one.guest.expect("[storage] saved the list of devices", BOOT_TIMEOUT)
+        one.finish_setup()
+    for one in people:
+        one.guest.expect("[network] Online", REPLY_TIMEOUT)
+        one.look()
 
 
 def start_unit(person: Person) -> None:
@@ -44,16 +60,20 @@ def start_unit(person: Person) -> None:
     person.look()
 
 
-def let_in(person: Person, other: Person) -> None:
-    """Begins in the open unit. The other one joins as "kitchen", and both show the
-    unit at the end."""
+def let_in(
+    person: Person, other: Person, name: str = "kitchen", others: int = 1, always: bool = False
+) -> None:
+    """Begins in the open unit, which has so many others then. All may do always or
+    never something at the new one, and at the first one too. Both show the unit at the
+    end."""
     guest, second = person.guest, other.guest
     both = (person, other)
     person.look()
-    person.press("shift-tab")
-    person.press("ret")  # Let another EvolOS join
+    for _ in ["What the others may do here", "Let another EvolOS join"]:
+        person.press("shift-tab")
+    person.press("ret")
     person.look()
-    person.type("kitchen")
+    person.type(name)
     person.press("ret")
     guest.expect("[devices] joining: Allowed", REPLY_TIMEOUT)
 
@@ -68,12 +88,40 @@ def let_in(person: Person, other: Person) -> None:
     shown = [one.look().part(*DIGITS) for one in both]
     assert shown[0] == shown[1], "the same digits"
     assert TEXT in shown[0], "there are digits"
+    log, there = len(guest.output), len(second.output)
     for one in both:
         one.press("tab")
         one.guest.key("ret")
-    for one in both:
-        one.guest.expect("[devices] joining: Joined", REPLY_TIMEOUT)
-    guest.expect("other managers: 1, connected: 1, up to date: 1", REPLY_TIMEOUT)
+    guest.expect("[devices] joining: Joined", REPLY_TIMEOUT, log)
+    second.expect("[devices] joining: Joined", REPLY_TIMEOUT, there)
+    all_there = f"other managers: {others}, connected: {others}, up to date: {others}"
+    guest.expect(all_there, REPLY_TIMEOUT, log)
+    # The first computer asks its person only once.
+    if others == 1:
+        say_what_others_may_do(person, always, log)
+    say_what_others_may_do(other, always, there)
+
+
+def say_what_others_may_do(person: Person, always: bool, log: int) -> None:
+    """The question opens by itself after joining, and leads to the unit."""
+    before = person.look()
+    if always:
+        select_always(person)
+    else:
+        person.press("esc")  # Whoever closes it has chosen never.
+    assert person.look() != before
+    # Otherwise it would come again after a power cut.
+    person.guest.expect(CHOICE_SAVED, REPLY_TIMEOUT, log)
+
+
+def select_always(person: Person) -> None:
+    """Whoever may operate this computer may also see its screen."""
+    for _ in ["Never", "Ask here", "Always"]:
+        person.press("tab")
+    person.press("ret")
+    for _ in ["Ask here", "Never", "Save"]:
+        person.press("shift-tab")
+    person.press("ret")
 
 
 def to_the_chat(person: Person) -> None:

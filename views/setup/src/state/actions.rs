@@ -219,10 +219,7 @@ impl Setup {
             Action::Unlock if self.can_unlock() => {
                 let passphrase = self.passphrase.text();
                 self.passphrase.clear();
-                self.keys.is_opening = true;
-                self.keys.is_wrong = false;
-                self.effects
-                    .push(Effect::Keys(KeysRequest::Open(passphrase)));
+                self.try_passphrase(passphrase);
             }
             Action::LookAgain if self.can_look() => {
                 self.focus = None;
@@ -256,8 +253,14 @@ impl Setup {
     }
 
     pub(crate) fn can_unlock(&self) -> bool {
-        let is_ready = self.keys.state == KeysState::Locked && !self.keys.is_opening;
-        is_ready && !self.passphrase.letters().is_empty()
+        self.keys.can_try() && !self.passphrase.letters().is_empty()
+    }
+
+    pub fn try_passphrase(&mut self, passphrase: alloc::string::String) {
+        self.keys.is_opening = true;
+        self.keys.is_wrong = false;
+        let open = KeysRequest::Open(passphrase);
+        self.effects.push(Effect::Keys(open));
     }
 
     pub(crate) fn can_look(&self) -> bool {

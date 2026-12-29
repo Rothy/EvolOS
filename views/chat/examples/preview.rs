@@ -445,6 +445,29 @@ fn other_models(all: &mut Pictures) {
     all.lower_end("others", OLD);
 }
 
+/// What a PC with keys asks before everything else.
+fn unlock(all: &mut Pictures) {
+    let state = |all: &mut Pictures, state| {
+        all.app.setup.keys(KeysEvent::State(state));
+        all.app.tick(Duration::ZERO);
+    };
+    state(all, KeysState::Locked);
+    for size in [WIDE, USUAL, SMALL, TINY] {
+        all.save(&format!("unlock-{}", size.0), size);
+    }
+    all.type_text("correct horse");
+    all.save("unlock-typed", USUAL);
+    all.app.window(WindowEvent::Key(Key {
+        usage: keys::ENTER,
+        ..Key::default()
+    }));
+    all.save("unlock-opening", USUAL);
+    all.app.setup.keys(KeysEvent::WrongPassphrase);
+    state(all, KeysState::Locked);
+    all.save("unlock-wrong", USUAL);
+    all.save("unlock-wrong-small", SMALL);
+}
+
 fn cloud_models(all: &mut Pictures) {
     let state = |all: &mut Pictures, state, name: &str| {
         all.app.setup.keys(KeysEvent::State(state));
@@ -920,12 +943,15 @@ fn chat(all: &mut Pictures) {
 
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
-    let app = App::new();
+    let app = App::at_start();
     let mut all = Pictures {
         app,
         folder,
         chat: 0,
     };
+    start(&mut all.app);
+    unlock(&mut all);
+    all.app = App::new();
     start(&mut all.app);
     first_start(&mut all);
     zones(&mut all);

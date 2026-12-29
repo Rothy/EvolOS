@@ -24,7 +24,7 @@ mod view;
 mod wifi;
 
 pub use sharing::{Consent, Consents, Part};
-pub use state::Setup;
+pub use state::{LONGEST_PASSPHRASE, Setup};
 pub use view::{Known, OwnModel, layout_name};
 
 use alloc::{format, string::String};

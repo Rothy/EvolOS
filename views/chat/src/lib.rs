@@ -15,6 +15,7 @@ mod listed;
 mod made;
 mod share;
 mod shelf;
+mod unlock;
 mod view;
 pub mod web;
 pub mod wish;

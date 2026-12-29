@@ -204,6 +204,10 @@ class Picture:
         """The open section is as high as the screen."""
         return self.color(self.width // 2, 3) == RAISED
 
+    def shows_lock(self) -> bool:
+        """The question for the passphrase at the start has no header."""
+        return TEXT not in self.header() and self.answer_lines() > 0
+
     def shows_panel(self) -> bool:
         return self.color(self.width - 3, self.height - 3) == RAISED and not self.shows_setup()
 
@@ -288,6 +292,12 @@ class Person:
         self.wait("EvolOS Setup", Picture.shows_setup)
         self.press("ret")
         self.wait("the chat", lambda now: not now.shows_setup())
+
+    def continue_without_keys(self) -> None:
+        self.wait("the question for the passphrase", Picture.shows_lock)
+        self.press("tab")
+        self.guest.key("ret")
+        self.wait("what comes afterwards", lambda now: not now.shows_lock())
 
     def move(self, x: int, y: int) -> None:
         self.guest.point(x / SCREEN[0], y / SCREEN[1])
@@ -1065,10 +1075,66 @@ def in_pieces(text: str) -> list[str]:
     return [text[at : at + 400] for at in range(0, len(text), 400)]
 
 
+def ask_for_passphrase(guest: Guest, person: Person, image: Path) -> None:
+    """The first start of a stick that has keys already."""
+    guest.expect("[keys] the keys are Locked", BOOT_TIMEOUT)
+    log = guest.expect("[storage] found 0 settings", BOOT_TIMEOUT)
+    person.wait("the question for the passphrase", Picture.shows_lock)
+    person.press("shift-tab")  # To the layout of the keyboard.
+    person.press("ret")
+    guest.expect("[storage] saved 1 settings", REPLY_TIMEOUT, log)
+    person.type("correct horse\n")
+    guest.expect("[keys] the passphrase is wrong", REPLY_TIMEOUT, log)
+    assert person.look().shows_lock()
+    type_passphrase(person)
+    guest.expect("[keys] the keys are Open", REPLY_TIMEOUT, log)
+    # Now everything comes that would have been there without keys.
+    person.finish_setup()
+    guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
+    assert "horse" not in guest.output, "a secret is in the log"
+    guest.stop()
+
+
+def ask_at_every_start(guest: Guest, person: Person, image: Path) -> None:
+    log = guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    person.wait("the question for the passphrase", Picture.shows_lock)
+    type_passphrase(person)
+    guest.expect("[keys] the keys are Open", REPLY_TIMEOUT, log)
+    wait_without_setup(person)
+    guest.stop()
+
+
+def start_without_keys(guest: Guest, person: Person, image: Path) -> None:
+    guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    person.wait("the question for the passphrase", Picture.shows_lock)
+    person.type("forgotten")
+    person.press("tab")  # To the button that tries it.
+    person.press("tab")
+    guest.key("ret")
+    wait_without_setup(person)
+    assert "[keys] the keys are Open" not in guest.output
+    person.check_typing()
+    # A crash of the chat does not ask again.
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("chat")
+    guest.expect("start chat", REPLY_TIMEOUT, log)
+    wait_without_setup(person)
+    person.shut_down()
+
+
+def type_passphrase(person: Person) -> None:
+    """On a German keyboard."""
+    person.type("correct horse ")
+    person.press("apostrophe")  # An "ä".
+    person.press("ret")
+
+
 def model_in_the_cloud(guest: Guest, person: Person, network: FakeNetwork) -> None:
     guest.expect("model ready", BOOT_TIMEOUT)
     guest.expect("[network] Online", BOOT_TIMEOUT)
     log = guest.expect("[keys] the keys are Locked", BOOT_TIMEOUT)
+    person.continue_without_keys()
     person.finish_setup()
     person.ask("switch keyboard to german")
     person.ask("find models")
@@ -1080,9 +1146,7 @@ def model_in_the_cloud(guest: Guest, person: Person, network: FakeNetwork) -> No
     guest.expect("[keys] the passphrase is wrong", REPLY_TIMEOUT, log)
     log = guest.expect("[keys] the keys are Locked", REPLY_TIMEOUT, log)
     person.look()
-    person.type("correct horse ")
-    person.press("apostrophe")  # An "ä" on this keyboard.
-    person.press("ret")
+    type_passphrase(person)
     log = guest.expect("[keys] the models of the projects are Looking", REPLY_TIMEOUT, log)
     log = guest.expect("[keys] the keys are Open", REPLY_TIMEOUT, log)
     # Nobody here can prove to be Microsoft, so nobody gets a key.
@@ -1321,6 +1385,7 @@ def agree_to_install(guest: Guest, person: Person) -> int:
 def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
     stick = person.shot.with_name("stick.img")
     guest.expect("[storage] found 0 settings", BOOT_TIMEOUT)
+    person.continue_without_keys()
     person.finish_setup()
     person.look()
     log = len(guest.output)
@@ -1335,6 +1400,7 @@ def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
 
     guest.cut_power(has_stick=True)
     guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    person.continue_without_keys()
     wait_without_setup(person)
     agree_to_install(guest, person)
     disks.wait_for_writes(1)
@@ -1345,6 +1411,7 @@ def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
 
     guest.cut_power(has_stick=True)
     guest.expect("[storage] found 2 settings", BOOT_TIMEOUT)
+    person.continue_without_keys()
     wait_without_setup(person)
     log = agree_to_install(guest, person)
     guest.expect("[install] installation: Ok(())", BOOT_TIMEOUT, log)
@@ -1368,6 +1435,7 @@ def install(guest: Guest, person: Person, disks: LargeDisks) -> None:
     guest.cut_power(has_stick=False)
     log = guest.expect("is open for what you save", BOOT_TIMEOUT)
     log = guest.expect("[storage] found 2 settings", REPLY_TIMEOUT, log)
+    person.continue_without_keys()
     switch_to_us(person)
     guest.expect("[storage] saved 2 settings", REPLY_TIMEOUT, log)
     guest.stop()
@@ -1389,6 +1457,7 @@ def take_keys(guest: Guest, person: Person, disks: LargeDisks, copy: Path) -> No
 
     guest.cut_power(has_stick=False)
     log = guest.expect("[keys] the keys are Locked", BOOT_TIMEOUT)
+    person.continue_without_keys()
     wait_without_setup(person)
     guest.plug_stick(stick)
     guest.expect("a stick has other keys", REPLY_TIMEOUT, log)
@@ -2074,6 +2143,12 @@ SCENES = [
         (),
     ),
     (
+        "asks for the passphrase of the keys before everything else, and goes on without it",
+        (ask_for_passphrase, ask_at_every_start, start_without_keys),
+        None,
+        (),
+    ),
+    (
         "shows what is on NVMe disks and changes nothing there",
         read_disks,
         None,
@@ -2226,7 +2301,8 @@ def run(*parts: str) -> None:
             keys.unlink(missing_ok=True)
             if scene is driver_as_program:
                 (folder / "stick" / "EVOLOS" / "PS2.ELF").unlink()
-            if scene in (model_in_the_cloud, install):
+            is_first = isinstance(scene, tuple) and ask_for_passphrase in scene
+            if is_first or scene in (model_in_the_cloud, install):
                 shutil.copyfile(KEYS, keys)
             if isinstance(scene, tuple) and {open_page, allow_scripts} & set(scene):
                 trust_test_sites(folder / "stick")

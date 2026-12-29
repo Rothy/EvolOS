@@ -19,6 +19,10 @@ pub struct Keys {
 }
 
 impl Keys {
+    pub fn can_try(&self) -> bool {
+        self.state == KeysState::Locked && !self.is_opening
+    }
+
     /// Returns whether an attempt to open them is over.
     pub fn event(&mut self, event: &KeysEvent) -> bool {
         match *event {

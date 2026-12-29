@@ -36,6 +36,7 @@ use crate::{
     made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
+    unlock::Unlock,
     web::Web,
     workshop::Errand,
 };
@@ -239,6 +240,8 @@ pub struct App {
     /// Where Setup leads back to.
     before_setup: View,
     pub setup: Setup,
+    /// Comes before every view.
+    pub(crate) unlock: Unlock,
     /// Where the devices lead back to.
     pub(crate) before_devices: View,
     pub(crate) devices: Devices,
@@ -329,6 +332,15 @@ impl Default for App {
 }
 
 impl App {
+    /// At the start of the PC. If there are keys, it first asks for their
+    /// passphrase.
+    pub fn at_start() -> Self {
+        App {
+            unlock: Unlock::waiting(),
+            ..App::new()
+        }
+    }
+
     pub fn new() -> Self {
         App {
             fonts: Fonts::new(),
@@ -338,6 +350,7 @@ impl App {
             view: View::default(),
             before_setup: View::default(),
             setup: Setup::default(),
+            unlock: Unlock::default(),
             before_devices: View::default(),
             devices: Devices::default(),
             workshop: Workshop::default(),
@@ -429,12 +442,14 @@ impl App {
             || !self.ordered.is_empty()
             || self.setup.loads_models()
             || self.is_sending();
-        !is_busy && !(chat && self.is_used())
+        // A new chat would not ask for the passphrase again.
+        !is_busy && !(chat && (self.is_used() || self.unlock.is_open()))
     }
 
     /// Has to come before `view`, with the steady clock.
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
+        self.follow_keys();
         self.setup.clock.tick(now);
         self.devices.tick(now);
         self.check_newer();
@@ -451,6 +466,7 @@ impl App {
             self.rest_of_steps(),
             self.rest_of_building(),
             self.rest_of_newer(),
+            self.unlock.rest(self.now),
             of_devices,
         ];
         rests.into_iter().flatten().min()
@@ -625,7 +641,7 @@ impl App {
     }
 
     /// The user is doing something here.
-    fn is_used(&self) -> bool {
+    pub(crate) fn is_used(&self) -> bool {
         !self.editor.letters().is_empty()
             || !self.messages.is_empty()
             || !self.open.is_empty()

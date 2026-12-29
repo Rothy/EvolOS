@@ -40,7 +40,7 @@ use crate::{
 pub(crate) const FEW_ZONES: usize = 5;
 
 /// In letters. Each has at most four bytes.
-const LONGEST_PASSPHRASE: usize = 200;
+pub const LONGEST_PASSPHRASE: usize = 200;
 const _: () = assert!(LONGEST_PASSPHRASE * 4 <= MAX_PASSPHRASE);
 
 /// Asked on a card above everything else.
@@ -75,7 +75,7 @@ pub struct Setup {
     /// Number of the last probe.
     probes: u32,
     pub models: Models,
-    pub(crate) keys: Keys,
+    pub keys: Keys,
     pub(crate) other_keys: OtherKeys,
     pub(crate) library: Library,
     pub(crate) disks: Vec<DiskInfo>,

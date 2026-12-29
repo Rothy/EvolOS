@@ -8,6 +8,8 @@ extern crate alloc;
 
 #[cfg(test)]
 mod again_tests;
+#[cfg_attr(not(test), expect(dead_code, reason = "nobody sends it yet"))]
+mod apart;
 mod center;
 #[cfg(test)]
 mod center_tests;

@@ -13,7 +13,8 @@ impl Contribution {
         let fence = fence(files.iter().map(|file| &*file.text));
         for file in &files {
             if file.name == "program.js" {
-                evolos_driver::check_usb(&file.text).map_err(|_| SharingProblem::Driver)?;
+                evolos_driver::check_for(driver.device.bus, &file.text)
+                    .map_err(|_| SharingProblem::Driver)?;
             }
             let language = file.name.rsplit('.').next().unwrap_or_default();
             body += &format!("## `{}`\n\n", file.name);
@@ -28,11 +29,12 @@ impl Contribution {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use evolos_protocol::{MAX_ISSUE, TriedDevice};
+    use evolos_protocol::{Bus, MAX_ISSUE, TriedDevice};
 
     fn driver() -> SharedDriver {
         SharedDriver {
             device: TriedDevice {
+                bus: Bus::Usb,
                 vendor: 0x04b8,
                 product: 0x0202,
                 name: "Receipt Printer".into(),

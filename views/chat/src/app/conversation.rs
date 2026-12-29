@@ -6,6 +6,7 @@ mod tests;
 use super::{Action, App, Author, Effect, Message, Model, View};
 use crate::{
     devices::Ordered,
+    line::without_frame,
     made::Built,
     wish::{self, sentence},
 };
@@ -184,7 +185,7 @@ impl App {
             message.text.clear();
             return;
         }
-        let (network, layout) = (self.setup.network.as_ref(), self.setup.layout);
+        let (network, layout) = (&self.setup.network, self.setup.layout);
         let call = match wish::read(&message.text, &self.asked, network, layout) {
             Answer::Words => return,
             // The card that is open was there first.
@@ -353,6 +354,9 @@ impl App {
         if !in_words && let Some(facts) = self.device_facts(&text) {
             before += &facts;
         }
+        if !in_words && let Some(facts) = self.camera_facts(&text) {
+            before += &facts;
+        }
         if !in_words {
             let wall = self.setup.clock.on_the_wall();
             let names = self.kept.names_for(&text, wall);
@@ -360,7 +364,8 @@ impl App {
                 before += &wish::about_views(&names);
             }
         }
-        before += &self.look_at_view(in_words);
+        // It has names from devices and answers from views.
+        before = without_frame(&before) + &self.look_at_view(in_words);
         if let Some(context) = wish::context(&text, &self.setup, Some(&before), in_words) {
             self.tell_facts(&context);
         }
@@ -405,6 +410,8 @@ impl App {
         self.builds = false;
         self.before_setup = View::Chat;
         self.before_devices = View::Chat;
+        self.before_automation = View::Chat;
+        self.answer_automation(false);
         // Their results no longer have a place in the conversation.
         self.ordered.iter_mut().for_each(Ordered::leave_message);
         self.answers_order = None;

@@ -4,21 +4,12 @@
 use super::{Views, record::one_line};
 use crate::share::Share;
 use alloc::{format, string::String, vec::Vec};
+use evolos_devices_view::Origin;
 use evolos_driver_files::SharedDriver;
-use evolos_protocol::TriedDevice;
+use evolos_protocol::{Bus, DeviceIds, TriedDevice};
 
 /// Another version gets another number and is left alone.
 const VERSION: &str = "evolos driver 1";
-
-/// The numbers of the manufacturer and of the product.
-pub(crate) type Ids = (u16, u16);
-
-/// Where a driver from the signed list comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Origin {
-    pub publisher: String,
-    pub version: u32,
-}
 
 pub(crate) struct KeptDriver {
     pub driver: SharedDriver,
@@ -31,8 +22,8 @@ pub(crate) struct KeptDriver {
 }
 
 impl KeptDriver {
-    pub fn ids(&self) -> Ids {
-        (self.driver.device.vendor, self.driver.device.product)
+    pub fn ids(&self) -> DeviceIds {
+        self.driver.device.ids()
     }
 }
 
@@ -41,22 +32,23 @@ impl Views {
         &self.drivers
     }
 
-    pub fn driver_for(&self, ids: Ids) -> Option<&SharedDriver> {
+    pub fn driver_for(&self, ids: DeviceIds) -> Option<&SharedDriver> {
         let mut all = self.drivers.iter();
         all.find(|it| it.ids() == ids).map(|it| &it.driver)
     }
 
-    pub(crate) fn is_listed(&self, ids: Ids) -> bool {
+    /// Where the driver comes from, if it is from the signed list.
+    pub(crate) fn origin_of(&self, ids: DeviceIds) -> Option<&Origin> {
         let mut all = self.drivers.iter();
-        all.any(|it| it.ids() == ids && it.origin.is_some())
+        all.find(|it| it.ids() == ids)?.origin.as_ref()
     }
 
-    pub(crate) fn share_of(&self, ids: Ids) -> Option<&Share> {
+    pub(crate) fn share_of(&self, ids: DeviceIds) -> Option<&Share> {
         let mut all = self.drivers.iter();
         all.find(|it| it.ids() == ids)?.share.as_ref()
     }
 
-    pub(crate) fn set_share(&mut self, ids: Ids, share: Share) {
+    pub(crate) fn set_share(&mut self, ids: DeviceIds, share: Share) {
         if let Some(kept) = self.drivers.iter_mut().find(|it| it.ids() == ids) {
             kept.share = Some(share);
         }
@@ -99,7 +91,7 @@ impl Views {
         }
     }
 
-    pub fn remove_driver(&mut self, ids: Ids) {
+    pub fn remove_driver(&mut self, ids: DeviceIds) {
         let of_it = self.drivers.iter().filter(|it| it.ids() == ids);
         self.freed.extend(of_it.filter_map(|it| it.place));
         self.drivers.retain(|it| it.ids() != ids);
@@ -135,8 +127,9 @@ pub(super) fn write(kept: &KeptDriver) -> Vec<u8> {
     let device = &driver.device;
     let (documents, description) = (&driver.documents, &driver.description);
     let mut text = format!(
-        "{VERSION}\nname {}\nusb {:04x} {:04x}\nlengths {} {} {}\n",
+        "{VERSION}\nname {}\n{} {:04x} {:04x}\nlengths {} {} {}\n",
         device.name,
+        device.bus.name(),
         device.vendor,
         device.product,
         documents.len(),
@@ -172,7 +165,10 @@ pub(super) fn read(data: &[u8]) -> Option<(SharedDriver, Option<Origin>)> {
         let mut values = value.split(' ');
         match key {
             "name" => device.name = one_line(value),
-            "usb" => {
+            "usb" | "pci" => {
+                if key == "pci" {
+                    device.bus = Bus::Pci;
+                }
                 let mut id = || u16::from_str_radix(values.next()?, 16).ok();
                 (device.vendor, device.product) = (id()?, id()?);
             }
@@ -217,6 +213,7 @@ mod tests {
     fn driver(product: u16, program: &str) -> SharedDriver {
         SharedDriver {
             device: TriedDevice {
+                bus: Bus::Usb,
                 vendor: 0x08E6,
                 product,
                 name: "Reader ü".into(),
@@ -262,23 +259,45 @@ mod tests {
         write_to(&mut stick, views.take_requests());
         let mut views = from(&stick);
         assert!(views.foreign.is_empty());
-        assert_eq!(views.driver_for((0x08E6, 1)), Some(&driver(1, "first()")));
-        assert_eq!(views.driver_for((0x08E6, 3)), None);
+        assert_eq!(
+            views.driver_for(DeviceIds::usb(0x08E6, 1)),
+            Some(&driver(1, "first()"))
+        );
+        assert_eq!(views.driver_for(DeviceIds::usb(0x08E6, 3)), None);
 
         views.keep_driver(driver(1, "second()"));
         write_to(&mut stick, views.take_requests());
         let mut views = from(&stick);
-        assert_eq!(views.driver_for((0x08E6, 1)), Some(&driver(1, "second()")));
+        assert_eq!(
+            views.driver_for(DeviceIds::usb(0x08E6, 1)),
+            Some(&driver(1, "second()"))
+        );
         assert_eq!(views.drivers().len(), 2);
 
-        views.remove_driver((0x08E6, 1));
+        views.remove_driver(DeviceIds::usb(0x08E6, 1));
         let requests = views.take_requests();
         assert_eq!(requests.len(), 1);
         write_to(&mut stick, requests);
         assert!(stick[0].is_empty());
         let views = from(&stick);
-        assert_eq!(views.driver_for((0x08E6, 1)), None);
-        assert!(views.driver_for((0x08E6, 2)).is_some());
+        assert_eq!(views.driver_for(DeviceIds::usb(0x08E6, 1)), None);
+        assert!(views.driver_for(DeviceIds::usb(0x08E6, 2)).is_some());
+    }
+
+    #[test]
+    fn the_same_numbers_on_another_bus_are_another_device() {
+        let mut stick = vec![Vec::new(); MAX_VIEWS];
+        let mut views = from(&stick);
+        let mut card = driver(1, "card()");
+        card.device.bus = Bus::Pci;
+        views.keep_driver(driver(1, "reader()"));
+        views.keep_driver(card.clone());
+        write_to(&mut stick, views.take_requests());
+        let mut views = from(&stick);
+        assert_eq!(views.drivers().len(), 2);
+        assert_eq!(views.driver_for(card.device.ids()), Some(&card));
+        views.remove_driver(card.device.ids());
+        assert!(views.driver_for(DeviceIds::usb(0x08E6, 1)).is_some());
     }
 
     #[test]
@@ -301,7 +320,7 @@ mod tests {
 
         views.keep_driver(driver(1, "own()"));
         write_to(&mut stick, views.take_requests());
-        assert!(!from(&stick).is_listed((0x08E6, 1)));
+        assert_eq!(from(&stick).origin_of(DeviceIds::usb(0x08E6, 1)), None);
     }
 
     #[test]
@@ -313,7 +332,7 @@ mod tests {
         write_to(&mut stick, views.take_requests());
         views.connected();
         views.keep_driver(driver(1, "second()"));
-        views.remove_driver((0x08E6, 2));
+        views.remove_driver(DeviceIds::usb(0x08E6, 2));
         for place in [0, 1] {
             let data = stick[usize::from(place)].clone();
             let last = true;
@@ -323,7 +342,10 @@ mod tests {
         assert_eq!(views.drivers().len(), 1);
         write_to(&mut stick, views.take_requests());
         let views = from(&stick);
-        assert_eq!(views.driver_for((0x08E6, 1)), Some(&driver(1, "second()")));
+        assert_eq!(
+            views.driver_for(DeviceIds::usb(0x08E6, 1)),
+            Some(&driver(1, "second()"))
+        );
         assert_eq!(views.drivers().len(), 1);
     }
 
@@ -344,13 +366,13 @@ mod tests {
         views.keep_driver(driver(1, "go()"));
         assert_eq!(views.sorted(None).len(), MAX_VIEWS - 1);
         write_to(&mut stick, views.take_requests());
-        assert!(from(&stick).driver_for((0x08E6, 1)).is_some());
+        assert!(from(&stick).driver_for(DeviceIds::usb(0x08E6, 1)).is_some());
         assert_eq!(views.take_too_large(), None);
 
         views.keep_driver(driver(1, &"x".repeat(MAX_VIEW)));
         assert_eq!(views.take_requests(), []);
         assert_eq!(views.take_too_large().unwrap(), "Reader ü");
-        assert!(views.driver_for((0x08E6, 1)).is_some());
+        assert!(views.driver_for(DeviceIds::usb(0x08E6, 1)).is_some());
     }
 
     #[test]

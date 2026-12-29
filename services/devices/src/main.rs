@@ -1,5 +1,5 @@
 //! Holds the list of paired devices and the key of this EvolOS, talks to them
-//! and finds out what is plugged in. It has no rights: the network carries its
+//! and finds out what is plugged in. It only gets random numbers: the network carries its
 //! encrypted messages, and the driver opens the ports.
 #![no_std]
 #![no_main]
@@ -10,12 +10,12 @@ use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_device::PublicKey;
-use evolos_devices::{Center, Effect, Pairing, Ports, Progress, Told, Wanted};
+use evolos_devices::{Center, Effect, Pairing, Ports, Progress, Told, Wanted, retry_after};
 use evolos_protocol::{
-    ConnectionEvent, Contact, DeviceConnectionRequest, DeviceListEvent, DeviceListRequest,
-    DevicesEvent, DevicesRequest, FromManager, Joining, Link, MANAGER, PairingProblem,
-    PluggedState, ROUND, SerialEvent, SerialRequest, Service, ToManager, UnitConnectionEvent,
-    UnitConnectionRequest, VERSION,
+    ConnectionEvent, Contact, ControlEvent, ControlRequest, DeviceConnectionRequest,
+    DeviceListEvent, DeviceListRequest, DevicesEvent, DevicesRequest, FromManager, Joining, Link,
+    MANAGER, PairingProblem, PluggedState, ROUND, SerialEvent, SerialRequest, Service, ToManager,
+    UnitConnectionEvent, UnitConnectionRequest, VERSION,
 };
 
 evolos_cell::main!(main, heap: 24 << 20);
@@ -38,11 +38,15 @@ struct Cell {
     network: Option<Link<DeviceConnectionRequest, ConnectionEvent>>,
     /// To the network as well, for the other managers of the unit.
     units: Option<Link<UnitConnectionRequest, UnitConnectionEvent>>,
+    /// To Automation. It gets nothing from the queue of the chat.
+    control: Option<Link<ControlEvent, ControlRequest>>,
+    /// Since when it does not read.
+    control_behind: Option<Duration>,
 }
 
 fn main() {
     let mut cell = Cell {
-        center: Center::new(|bytes| getrandom::fill(bytes).is_ok()),
+        center: Center::new(evolos_random::fill),
         manager: Link::new(Handle::given(MANAGER)),
         chat: None,
         events: VecDeque::new(),
@@ -52,6 +56,8 @@ fn main() {
         driver: None,
         network: None,
         units: None,
+        control: None,
+        control_behind: None,
     };
     loop {
         cell.serve_manager();
@@ -60,9 +66,12 @@ fn main() {
         cell.serve_chat();
         cell.serve_network();
         cell.serve_units();
+        cell.serve_control();
         let effects = cell.center.go_on(now());
         cell.follow(effects);
         cell.save();
+        // Automation can turn out to be gone, and then its question has to go too.
+        cell.tell_control();
         cell.tell_chat();
         cell.sleep();
     }
@@ -75,6 +84,10 @@ impl Cell {
             let Some((message, handle)) = message else {
                 break;
             };
+            if let FromManager::Random(seed) = message {
+                evolos_random::use_seed(seed);
+                continue;
+            }
             let (
                 FromManager::Connect {
                     service,
@@ -104,6 +117,13 @@ impl Cell {
                     let effects = self.center.units_connected(now());
                     self.follow(effects);
                 }
+                Service::Control => {
+                    log!("automation: connected");
+                    self.control = Some(Link::new(channel));
+                    self.control_behind = None;
+                    let effects = self.center.control_connected();
+                    self.follow(effects);
+                }
                 Service::Serial => {
                     self.lose_driver();
                     let told = self.ports.disconnected();
@@ -123,7 +143,7 @@ impl Cell {
                         Ok(true) => {
                             log!("found {} devices", self.center.devices.count());
                             if !self.center.has_key() {
-                                log!("this processor offers no secure random numbers");
+                                log!("this PC offers no secure random numbers");
                             }
                             self.show_all();
                         }
@@ -378,6 +398,55 @@ impl Cell {
         self.follow(effects);
     }
 
+    fn serve_control(&mut self) {
+        for _ in 0..ROUND {
+            if !self.center.hears_control() {
+                break;
+            }
+            match self.control.as_mut().map(Link::receive) {
+                Some(Ok(Some((request, _)))) => {
+                    let effects = self.center.control(request, now());
+                    self.follow(effects);
+                    self.tell_control();
+                }
+                Some(Err(_)) => self.lose_control(),
+                _ => break,
+            }
+        }
+    }
+
+    fn lose_control(&mut self) {
+        log!("automation: gone");
+        self.control = None;
+        self.control_behind = None;
+        let effects = self.center.control_lost();
+        self.follow(effects);
+    }
+
+    /// The rest waits in the list of devices, so it takes no memory twice.
+    fn tell_control(&mut self) {
+        let Some(control) = &mut self.control else {
+            return;
+        };
+        let mut result = control.flush();
+        if !control.is_behind() {
+            self.control_behind = None;
+        }
+        while result.is_ok()
+            && !control.is_behind()
+            && let Some(event) = self.center.next_control()
+        {
+            note_control(&event);
+            result = control.send(&event);
+        }
+        if control.is_behind() {
+            self.control_behind.get_or_insert_with(now);
+        }
+        if result.is_err() {
+            self.lose_control();
+        }
+    }
+
     fn follow(&mut self, effects: Vec<Effect>) {
         let mut is_lost = false;
         let mut are_units_lost = false;
@@ -449,6 +518,8 @@ impl Cell {
         handles.extend(self.storage.as_ref().map(Link::handle));
         handles.extend(self.driver.as_ref().map(Link::handle));
         handles.extend(self.chat.as_ref().filter(|_| !is_telling).map(Link::handle));
+        let hears = self.center.hears_control();
+        handles.extend(self.control.as_ref().filter(|_| hears).map(Link::handle));
         let limit = if is_telling || is_saving || is_sending {
             Some(RETRY)
         } else {
@@ -456,7 +527,10 @@ impl Cell {
             let pairing = self.pairing.as_ref().map(Pairing::deadline);
             let all = [self.center.deadline(now()), ports, pairing];
             let deadline = all.into_iter().flatten().min();
-            deadline.map(|deadline| deadline.saturating_sub(now()))
+            let limit = deadline.map(|deadline| deadline.saturating_sub(now()));
+            let behind = self.control_behind;
+            let retry = behind.map(|since| retry_after(now().saturating_sub(since)));
+            limit.into_iter().chain(retry).min()
         };
         match wait(&handles, limit) {
             Ok(_) | Err(Error::TimedOut) => {}
@@ -518,6 +592,26 @@ fn note(event: &DevicesEvent) {
         DevicesEvent::Joining(joining) => log!("joining: {joining:?}"),
         DevicesEvent::Changing(changing) => log!("changing the active manager: {changing:?}"),
         DevicesEvent::Overruled { .. } => log!("another manager has taken over"),
+        DevicesEvent::Introduced(info) => log!("introduction: {:?}", info.state),
+        DevicesEvent::IntroductionEnded(_) => log!("an introduction ended"),
+        DevicesEvent::NotIntroduced { problem, .. } => log!("not introduced: {problem:?}"),
+        // The chat can say no by itself, without showing it to anybody.
+        DevicesEvent::Question(Some(_)) => log!("automation: the chat gets a question"),
+        DevicesEvent::Question(None) => log!("automation: the question is over"),
         _ => {}
+    }
+}
+
+fn note_control(event: &ControlEvent) {
+    match event {
+        ControlEvent::Active(true) => log!("automation: the devices are here"),
+        ControlEvent::Active(false) => log!("automation: another manager has the devices"),
+        ControlEvent::Complete => log!("automation: knows all things"),
+        ControlEvent::Waiting { .. } => log!("automation: waits for an answer"),
+        ControlEvent::Switched { on, .. } => {
+            log!("automation: measured {}", if *on { "on" } else { "off" });
+        }
+        ControlEvent::Failed { problem, .. } => log!("automation: failed: {problem:?}"),
+        ControlEvent::Thing(_) | ControlEvent::Gone(_) => {}
     }
 }

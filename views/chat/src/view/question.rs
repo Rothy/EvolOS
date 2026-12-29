@@ -25,6 +25,9 @@ impl App {
         if matches!(question, Question::Share | Question::SignIn) {
             return self.draw_sharing(scene, question);
         }
+        if question == Question::Automation {
+            return self.draw_automation_question(scene);
+        }
         scene.fill(whole, 0, VEIL);
         let width = 440.min(whole.width - 2 * MARGIN).max(1);
         let facts = match question {
@@ -126,6 +129,11 @@ impl App {
                     Call::OpenSettings => ("Open the settings?", "", use_it),
                     Call::ShowHardware => ("Show the hardware?", "", use_it),
                     Call::ShowDevices => ("Show your devices?", "", use_it),
+                    Call::ShowCamera => (
+                        "Open the camera?",
+                        "Only you see the picture. Nothing is stored or sent.",
+                        (Action::Run(call), "Open camera", Look::Strong),
+                    ),
                     Call::ReadDevice(_) => ("Measure this?", "", use_it),
                     Call::SwitchDevice(_, true) => (
                         "Switch this on?",
@@ -157,7 +165,7 @@ impl App {
                 let agree = (Action::Agree, label, Look::Strong);
                 (&of_sites[..], &about_sites[..], vec![agree, cancel])
             }
-            Question::Share | Question::SignIn => return,
+            Question::Share | Question::SignIn | Question::Automation => return,
         };
         let place = (left, card.y + 20);
         scene.text(place, HEADING, Face::Bold, TEXT, title);

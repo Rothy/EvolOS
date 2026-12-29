@@ -16,12 +16,27 @@ pub const BYTES: usize = BUFFERS + COUNT * BUFFER;
 /// Shorter frames are not allowed on the cable.
 const SHORTEST: usize = 60;
 
+/// What the cards that use these rings do not have in common.
+pub struct Layout {
+    /// Status bits of a damaged frame.
+    pub damaged: u32,
+    /// Bits that the command to send a frame needs in addition.
+    pub command: u32,
+    /// The first bit of the length where the card wants it a second time.
+    pub total: Option<u32>,
+}
+
+pub const EXTENDED: Layout = Layout {
+    damaged: 0x9700_0000,
+    command: 0,
+    total: None,
+};
+
 mod received {
     pub const STATUS: usize = 8;
     pub const LENGTH: usize = 12;
     pub const DONE: u32 = 1 << 0;
     pub const IS_LAST: u32 = 1 << 1;
-    pub const ERRORS: u32 = 0x9700_0000;
 }
 
 mod sent {
@@ -45,15 +60,17 @@ fn announce(registers: &impl Memory, memory: &impl DeviceMemory, base: usize) {
 
 pub struct Receiving<M> {
     memory: M,
+    layout: &'static Layout,
     next: usize,
     /// The start of the current frame is lost.
     is_partial: bool,
 }
 
 impl<M: DeviceMemory> Receiving<M> {
-    pub fn new(memory: M, registers: &impl Memory) -> Self {
+    pub fn new(memory: M, registers: &impl Memory, layout: &'static Layout) -> Self {
         let ring = Receiving {
             memory,
+            layout,
             next: 0,
             is_partial: false,
         };
@@ -92,7 +109,7 @@ impl<M: DeviceMemory> Receiving<M> {
             let is_last = status & received::IS_LAST != 0;
             let is_good = is_last
                 && !self.is_partial
-                && status & received::ERRORS == 0
+                && status & self.layout.damaged == 0
                 && (1..=MAX_FRAME).contains(&length);
             self.is_partial = !is_last;
             let frame = is_good.then(|| self.copy(slot, length));
@@ -121,19 +138,21 @@ impl<M: DeviceMemory> Receiving<M> {
 
 pub struct Sending<M> {
     memory: M,
+    layout: &'static Layout,
     next: usize,
     /// The first frame that the card has not reported as sent.
     waiting: usize,
 }
 
 impl<M: DeviceMemory> Sending<M> {
-    pub fn new(memory: M, registers: &impl Memory) -> Self {
+    pub fn new(memory: M, registers: &impl Memory, layout: &'static Layout) -> Self {
         for slot in 0..COUNT {
             memory.write(slot * ENTRY + sent::STATUS, sent::DONE);
         }
         announce(registers, &memory, TDBAL);
         Sending {
             memory,
+            layout,
             next: 0,
             waiting: 0,
         }
@@ -170,10 +189,12 @@ impl<M: DeviceMemory> Sending<M> {
             self.memory.write(start + offset, u32::from_le_bytes(word));
         }
         let entry = slot * ENTRY;
-        let command = sent::IS_LAST | sent::ADD_CHECKSUM | sent::REPORT | length as u32;
+        let command = sent::IS_LAST | sent::ADD_CHECKSUM | sent::REPORT | self.layout.command;
+        let total = self.layout.total.map_or(0, |bit| (length as u32) << bit);
         self.memory.write(entry, self.memory.bus() + start as u64);
-        self.memory.write(entry + sent::STATUS, 0u32);
-        self.memory.write(entry + sent::COMMAND, command);
+        self.memory.write(entry + sent::STATUS, total);
+        self.memory
+            .write(entry + sent::COMMAND, command | length as u32);
         fence(Ordering::SeqCst);
         registers.write(TDT, next as u32);
         self.next = next;
@@ -244,7 +265,7 @@ pub mod tests {
 
     fn receiving() -> (Device, Receiving<Ram>) {
         let device = Device::new();
-        let ring = Receiving::new(device.memory.clone(), &device.registers);
+        let ring = Receiving::new(device.memory.clone(), &device.registers, &EXTENDED);
         assert!(!device.deliver_frame(&[1]));
         ring.open(&device.registers);
         (device, ring)
@@ -252,7 +273,7 @@ pub mod tests {
 
     fn sending() -> (Device, Sending<Ram>) {
         let device = Device::new();
-        let ring = Sending::new(device.memory.clone(), &device.registers);
+        let ring = Sending::new(device.memory.clone(), &device.registers, &EXTENDED);
         (device, ring)
     }
 

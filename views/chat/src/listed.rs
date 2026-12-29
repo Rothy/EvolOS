@@ -1,18 +1,21 @@
 //! Drivers from the signed list. The manager looks for them and checks them, the
 //! person agrees, and then EvolOS keeps them like the ones that a person built.
 
+mod newer;
+
 use alloc::{string::String, vec::Vec};
-use evolos_devices_view::Search;
+use evolos_devices_view::{Origin, Search};
 use evolos_driver_files::SharedDriver;
 use evolos_protocol::{
-    DriverNews, DriverProblem, DriverWish, ListedDriver, ToManager, TriedDevice, UpdateState,
+    Bus, DeviceIds, DriverNews, DriverProblem, DriverWish, ListedDriver, ToManager, TriedDevice,
+    UpdateState, UsbDevice,
 };
 
 use crate::{
     app::{App, Effect, View},
-    drivers::{CANNOT_SAVE, ids},
-    kept::{Ids, Origin},
+    drivers::CANNOT_SAVE,
 };
+use newer::Trial;
 
 #[derive(Default)]
 pub(crate) struct ListedDrivers {
@@ -20,7 +23,7 @@ pub(crate) struct ListedDrivers {
     offers: Vec<ListedDriver>,
     arriving: Vec<ListedDriver>,
     /// The devices that were there when it looked last.
-    searched: Vec<Ids>,
+    searched: Vec<DeviceIds>,
 }
 
 #[derive(Default)]
@@ -35,6 +38,18 @@ enum State {
     Failed(DriverProblem),
     Loading(ListedDriver),
     NotLoaded(ListedDriver, DriverProblem),
+    /// Runs instead of an older version, and is not kept yet.
+    Trying(Trial),
+    WentBack(ListedDriver),
+}
+
+impl State {
+    fn is_busy(&self) -> bool {
+        matches!(
+            self,
+            State::Looking { .. } | State::Loading(_) | State::Trying(_)
+        )
+    }
 }
 
 impl App {
@@ -50,7 +65,7 @@ impl App {
 
     pub(crate) fn look_for_driver(&mut self) {
         match &mut self.listed.state {
-            State::Loading(_) => {}
+            State::Loading(_) | State::Trying(_) => {}
             State::Looking { is_asked } => *is_asked = true,
             _ => self.look(true),
         }
@@ -60,16 +75,17 @@ impl App {
     /// If the person wants EvolOS to look for something new without being asked,
     /// it does so once for each device, as soon as the person opens the devices.
     pub(crate) fn look_by_itself(&mut self) {
-        let unused = self.devices.all_unused().iter().map(ids);
-        let is_new = |it: &Ids| !self.listed.searched.contains(it);
+        let unused = self.devices.all_unused().iter().map(UsbDevice::ids);
+        // The list has only drivers for USB.
+        let unused = unused.filter(|it| it.bus == Bus::Usb);
+        let is_new = |it: &DeviceIds| !self.listed.searched.contains(it);
         let mut missing = unused.filter(|it| self.kept.driver_for(*it).is_none());
         let has_new = missing.any(|it| is_new(&it));
         if has_new && matches!(self.listed.state, State::Done) {
             self.listed.state = State::Ready;
         }
-        let is_busy = matches!(self.listed.state, State::Looking { .. } | State::Loading(_));
         if has_new
-            && !is_busy
+            && !self.listed.state.is_busy()
             && self.view == View::Devices
             && self.setup.looks_by_itself()
             && self.setup.may_get_drivers()
@@ -91,7 +107,10 @@ impl App {
     }
 
     pub(crate) fn load_driver(&mut self, driver: ListedDriver) {
-        if matches!(self.listed.state, State::Looking { .. } | State::Loading(_)) {
+        if matches!(self.listed.state, State::Trying(_)) {
+            return;
+        }
+        if self.listed.state.is_busy() {
             self.listed.state = State::NotLoaded(driver, DriverProblem::Busy);
         } else {
             let (name, version) = (driver.name.clone(), driver.version);
@@ -111,7 +130,7 @@ impl App {
                     self.listed.state = State::Done;
                     self.listed.offers = core::mem::take(&mut self.listed.arriving);
                     let unused = self.devices.all_unused().iter();
-                    self.listed.searched = unused.map(ids).collect();
+                    self.listed.searched = unused.map(UsbDevice::ids).collect();
                 }
             }
             DriverNews::Failed(problem) => {
@@ -138,36 +157,45 @@ impl App {
             }
         };
         self.listed.state = State::Done;
-        let wanted = (driver.vendor, driver.product);
+        let wanted = driver.ids();
+        let mut unused = self.devices.all_unused().iter();
+        let device = unused.find(|it| it.ids() == wanted);
+        let name = device.map(|it| it.name.clone()).filter(|it| !it.is_empty());
+        let shared = SharedDriver {
+            device: TriedDevice {
+                bus: Bus::Usb,
+                vendor: driver.vendor,
+                product: driver.product,
+                name: name.unwrap_or_else(|| driver.name.clone()),
+                works: driver.tested.is_some(),
+            },
+            documents: String::new(),
+            description: String::new(),
+            guesses: String::new(),
+            program: program.into(),
+        };
+        let old = self.kept.origin_of(wanted);
+        if old.is_some_and(|old| old.is_older_than(&driver)) {
+            return self.try_newer(driver, shared);
+        }
         // Meanwhile the person can have built one.
         if self.kept.driver_for(wanted).is_none() {
-            let mut unused = self.devices.all_unused().iter();
-            let device = unused.find(|it| ids(it) == wanted);
-            let name = device.map(|it| it.name.clone()).filter(|it| !it.is_empty());
             let origin = Origin {
                 publisher: driver.publisher,
                 version: driver.version,
             };
-            let driver = SharedDriver {
-                device: TriedDevice {
-                    vendor: driver.vendor,
-                    product: driver.product,
-                    name: name.unwrap_or(driver.name),
-                    works: driver.tested.is_some(),
-                },
-                documents: String::new(),
-                description: String::new(),
-                guesses: String::new(),
-                program: program.into(),
-            };
-            self.kept.keep_listed_driver(driver, origin);
-            self.save_views();
-            if self.kept.cannot_save() {
-                self.hint = Some((CANNOT_SAVE.into(), true));
-            }
+            self.keep_listed(shared, origin);
             self.start_drivers();
         }
         self.show_listed();
+    }
+
+    fn keep_listed(&mut self, driver: SharedDriver, origin: Origin) {
+        self.kept.keep_listed_driver(driver, origin);
+        self.save_views();
+        if self.kept.cannot_save() {
+            self.hint = Some((CANNOT_SAVE.into(), true));
+        }
     }
 
     fn show_listed(&mut self) {
@@ -177,17 +205,17 @@ impl App {
             State::Looking { is_asked: true } => Search::Looking,
             State::Done => Search::Done,
             State::Failed(problem) => Search::Failed(*problem),
-            State::Loading(driver) => Search::Loading(driver.vendor, driver.product),
-            State::NotLoaded(driver, problem) => {
-                Search::NotLoaded(driver.vendor, driver.product, *problem)
-            }
+            State::Loading(driver) => Search::Loading(driver.ids()),
+            State::NotLoaded(driver, problem) => Search::NotLoaded(driver.ids(), *problem),
+            State::Trying(Trial { offer, .. }) => Search::Trying(offer.ids()),
+            State::WentBack(driver) => Search::WentBack(driver.ids()),
         };
         self.devices.show_listed(search, self.listed.offers.clone());
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         app::tests::{caused, started},
@@ -196,20 +224,19 @@ mod tests {
     };
     use evolos_devices_view::Action as Change;
     use evolos_protocol::{
-        FromManager, SettingsEvent, SettingsRequest, UpdateMode, UpdateRequest, UsbDevice,
-        ViewsEvent,
+        FromManager, SettingsEvent, SettingsRequest, UpdateMode, UpdateRequest, ViewsEvent,
     };
     use evolos_setup::{Action as SetupAction, Effect as Request};
 
-    const IDS: Ids = (0x08E6, 1);
+    pub(super) const IDS: DeviceIds = DeviceIds::usb(0x08E6, 1);
 
-    fn offer() -> ListedDriver {
+    pub(super) fn offer() -> ListedDriver {
         ListedDriver {
             name: "reader".into(),
             version: 2,
             publisher: "EvolOS".into(),
-            vendor: IDS.0,
-            product: IDS.1,
+            vendor: IDS.vendor,
+            product: IDS.product,
             bytes: 4,
             tested: Some("0.1.0".into()),
             needs_newer: false,
@@ -225,7 +252,7 @@ mod tests {
         Effect::Manager(ToManager::Driver(DriverWish::Load { name, version }))
     }
 
-    fn with(mode: UpdateMode) -> (App, UsbDevice) {
+    pub(super) fn with(mode: UpdateMode) -> (App, UsbDevice) {
         let mut app = ready();
         app.setup.act(SetupAction::Update(mode));
         app.updates(UpdateState::Unknown);
@@ -235,7 +262,7 @@ mod tests {
         (app, reader)
     }
 
-    fn news(app: &mut App, news: DriverNews) {
+    pub(super) fn news(app: &mut App, news: DriverNews) {
         app.manager(FromManager::Driver(news));
     }
 
@@ -245,7 +272,7 @@ mod tests {
     }
 
     /// The person chose the driver, and the manager got the wish.
-    fn loading() -> (App, UsbDevice) {
+    pub(super) fn loading() -> (App, UsbDevice) {
         let (mut app, reader) = with(UpdateMode::Manual);
         app.show(View::Devices);
         app.change_device(Change::LookForDriver(0));
@@ -286,7 +313,7 @@ mod tests {
         assert_eq!(runs(&effects), [(0, 2, "go()")]);
         let kept = saved(effects);
         assert_eq!(kept.len(), 1);
-        assert!(shows(&mut app, "It comes from EvolOS."));
+        assert!(shows(&mut app, "It is version 2 from EvolOS."));
         assert_eq!(app.driver_button(IDS), None, "everybody has it already");
         app.driver_loaded("again()");
         assert_eq!(caused(&mut app), [], "nobody asked for it");
@@ -302,10 +329,10 @@ mod tests {
         plug(&mut app, &[reader]);
         assert_eq!(runs(&caused(&mut app)), [(0, 2, "go()")]);
         app.show(View::Devices);
-        assert!(shows(&mut app, "It comes from EvolOS."));
+        assert!(shows(&mut app, "It is version 2 from EvolOS."));
         assert_eq!(app.driver_button(IDS), None);
 
-        app.change_device(Change::RemoveDriver(IDS.0, IDS.1));
+        app.change_device(Change::RemoveDriver(IDS));
         app.change_device(Change::Agree);
         assert!(caused(&mut app).contains(&stop(0)));
         assert!(app.kept.driver_for(IDS).is_none());
@@ -385,7 +412,7 @@ mod tests {
         app.driver_loaded("go()");
         let kept = app.kept.driver_for(IDS).unwrap();
         assert_eq!(kept.program, "own()");
-        assert!(!shows(&mut app, "It comes from EvolOS."));
+        assert!(!shows(&mut app, "It is version 2 from EvolOS."));
     }
 
     #[test]

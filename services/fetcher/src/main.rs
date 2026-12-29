@@ -1,7 +1,7 @@
 //! Fetches files from the internet for other cells, sends something to GitHub
 //! for one of them, and asks models on the internet for another one. A second cell
 //! with this program only fetches the files of web pages. It reads what strangers
-//! send, so it holds no rights except to know the date.
+//! send, so it only knows the date and gets random numbers.
 #![no_std]
 #![no_main]
 
@@ -15,6 +15,7 @@ use evolos_protocol::{
     CloudPlace, ConnectionEvent, FromManager, InternetRequest, Link, MANAGER, PostPlace, ROUND,
     Service, TimeEvent, TimeRequest, TimeSource, ToManager, VERSION,
 };
+use evolos_random::{is_secure, use_seed};
 use rustls::{
     RootCertStore,
     pki_types::{CertificateDer, pem::PemObject},
@@ -123,7 +124,6 @@ struct Cell {
     network: Option<Link<InternetRequest, ConnectionEvent>>,
     is_network_lost: bool,
     clock: Option<Link<TimeRequest, TimeEvent>>,
-    has_random: bool,
     date: Option<u64>,
     agreed_date: Option<u64>,
     /// Of the last program.
@@ -131,17 +131,12 @@ struct Cell {
 }
 
 fn main() {
-    let has_random = getrandom::u64().is_ok();
-    if !has_random {
-        log!("this processor offers no secure random numbers");
-    }
     let mut cell = Cell {
         manager: Link::new(Handle::given(MANAGER)),
         programs: Vec::new(),
         network: None,
         is_network_lost: false,
         clock: None,
-        has_random,
         date: None,
         agreed_date: None,
         series: 0,
@@ -184,6 +179,12 @@ impl Cell {
                     self.date = Some(seconds);
                     self.tell_all(&Input::Date(seconds));
                 }
+                (FromManager::Random(seed), _) => {
+                    use_seed(seed);
+                    if !is_secure() {
+                        log!("this PC offers no secure random numbers");
+                    }
+                }
                 (FromManager::Connect { service, version }, Some(channel))
                     if version == VERSION =>
                 {
@@ -217,7 +218,7 @@ impl Cell {
         }
         self.series = self.series.wrapping_add(1);
         self.programs.push(Box::new(Program::<J> {
-            worker: Worker::new(roots(), self.has_random, self.series),
+            worker: Worker::new(roots(), is_secure(), self.series),
             link: Link::new(channel),
             is_lost: false,
         }));

@@ -11,6 +11,11 @@
 //! trust KEY                what `cable publishers add` does
 //! pack VERSION             a new firmware, signed by somebody it does not know
 //! firmware                 the version that runs
+//! permits                  which devices may use what here
+//! targets                  which outputs of other devices it uses
+//! rule OUTPUT              a rule wants this output on
+//! call                     where its rules want something, and what to send there
+//! hear [BYTES]             the answer. Returns what to send next, or `done`
 //! ```
 
 use std::{
@@ -20,7 +25,7 @@ use std::{
 };
 
 use evolos_cable::{key, rights};
-use evolos_device::{Function, Kind, Owner, Publisher, Request};
+use evolos_device::{Function, Kind, Owner, Publisher, Reply, Request, Rule, TIMES, When};
 use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, Place, SCREEN, firmware_file};
 
 const LIGHT: u8 = 8;
@@ -98,10 +103,53 @@ fn main() {
             }
             ["pack", version] => write_hex(&firmware_file(version, 1)),
             ["firmware"] => device.board.firmware().into(),
+            ["permits"] => match device.over_cable(Request::Permits) {
+                Reply::Permits(all) => listed(
+                    all.iter()
+                        .map(|one| format!("{} {}", one.key, one.function)),
+                ),
+                other => panic!("{other:?}"),
+            },
+            ["targets"] => match device.over_cable(Request::Targets) {
+                Reply::Targets(all) => listed(all.iter().map(|one| {
+                    let places: Vec<_> = one.places().map(|place| place.to_string()).collect();
+                    let (places, function) = (places.join(","), &one.function);
+                    format!("{} {places} {function} as {}", one.key, one.name)
+                })),
+                other => panic!("{other:?}"),
+            },
+            ["rule", ref output @ ..] => {
+                device.over_cable(Request::SetRule(Rule {
+                    output: output.join(" ").as_str().try_into().expect("a short name"),
+                    runs: true,
+                    when: When::Repeat {
+                        on: *TIMES.end(),
+                        off: *TIMES.start(),
+                    },
+                    longest: None,
+                }));
+                "done".into()
+            }
+            ["call"] => match device.call() {
+                Some((places, first)) => {
+                    let places: Vec<_> = places.iter().map(IpAddr::to_string).collect();
+                    format!("{} {}", places.join(","), write_hex(&first))
+                }
+                None => "quiet".into(),
+            },
+            ["hear", ref bytes @ ..] => {
+                let bytes = bytes.first().map(|bytes| read_hex(bytes));
+                let next = device.hear(bytes.as_deref());
+                next.map_or("done".into(), |next| write_hex(&next))
+            }
             _ => panic!("unknown line: {line}"),
         };
         println!("{answer}");
     }
+}
+
+fn listed(all: impl Iterator<Item = String>) -> String {
+    all.collect::<Vec<_>>().join("; ")
 }
 
 fn write_hex(bytes: &[u8]) -> String {

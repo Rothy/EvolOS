@@ -1,0 +1,97 @@
+//! One thing on the list, and whether it is still as Automation left it.
+
+use alloc::{borrow::ToOwned, string::String};
+use core::time::Duration;
+use evolos_device::MAX_NAME;
+use evolos_protocol::{DeviceThing, MAX_SAID, MAX_TAG, Thing, ThingKind};
+
+pub struct Kept {
+    pub thing: Thing,
+    /// What is desired was measured at least once.
+    is_confirmed: bool,
+    /// Device management named it on this channel.
+    pub is_named: bool,
+    /// The chat knows it.
+    pub is_told: bool,
+}
+
+impl Kept {
+    pub fn new(told: DeviceThing) -> Kept {
+        Kept {
+            thing: Thing {
+                id: told.id,
+                kind: told.kind,
+                about: short(told.about, 4 * MAX_SAID),
+                harm: told.harm,
+                from: short(told.device, MAX_NAME),
+                room: told.room.map(|room| short(room, MAX_TAG)),
+                desired: None,
+                reported: told.on,
+                measured: told.measured,
+                changed_elsewhere: None,
+                is_reached: told.is_reached,
+                may_switch: told.may_switch,
+            },
+            is_confirmed: false,
+            is_named: true,
+            is_told: false,
+        }
+    }
+
+    /// Takes the news and keeps what only Automation knows.
+    pub fn learn(&mut self, told: DeviceThing) {
+        let mut new = Kept::new(told);
+        new.is_told = self.is_told;
+        // Nobody wants anything from a contact.
+        if new.thing.kind == ThingKind::Output {
+            new.thing.desired = self.thing.desired;
+            new.thing.changed_elsewhere = self.thing.changed_elsewhere;
+            new.is_confirmed = self.is_confirmed;
+        }
+        *self = new;
+    }
+
+    /// Nobody measures it now, but what is desired stays.
+    pub fn lose(&mut self) {
+        self.is_named = false;
+        (self.thing.reported, self.thing.measured) = (None, None);
+        self.thing.is_reached = false;
+        self.thing.may_switch = false;
+    }
+
+    /// A wish came as far as the device. `measured` is what it said after that.
+    pub fn wanted(&mut self, on: bool, measured: Option<bool>) {
+        self.thing.desired = Some(on);
+        self.thing.changed_elsewhere = None;
+        self.is_confirmed = measured == Some(on);
+    }
+
+    /// Compares only what is measured now. Not being reached is no change, and an
+    /// old state can be from before the last wish. What never was as desired is a fault, and nobody else has to do with it. True
+    /// if it was changed elsewhere.
+    pub fn compare(&mut self, now: Duration) -> bool {
+        if self.thing.measured.is_some() {
+            return false;
+        }
+        let (Some(desired), Some(reported)) = (self.thing.desired, self.thing.reported) else {
+            return false;
+        };
+        if desired == reported {
+            self.is_confirmed = true;
+        } else if self.is_confirmed {
+            self.is_confirmed = false;
+            self.thing.desired = None;
+            self.thing.changed_elsewhere = Some(now);
+            return true;
+        }
+        false
+    }
+}
+
+/// The start of a text that is longer than allowed. The rest is given back.
+fn short(text: String, bytes: usize) -> String {
+    if text.len() <= bytes {
+        return text;
+    }
+    text[..text.floor_char_boundary(bytes)].to_owned()
+}

@@ -79,7 +79,7 @@ impl App {
                 scene.finish()
             }
             View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
-            View::Setup | View::Devices | View::Workshop => {
+            View::Setup | View::Devices | View::Automation | View::Workshop => {
                 let mut items = self.draw_system(&mut fonts, size);
                 let mut scene = self.scene(&mut fonts, whole);
                 self.draw_line(&mut scene, &places);
@@ -97,6 +97,7 @@ impl App {
         }
         self.fonts = fonts;
         (self.hits, self.stops) = (drawn.hits, drawn.stops);
+        self.drawn_question = self.question;
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
         self.focus = self.focus.filter(|&focus| is_there(focus));
         drawn.items
@@ -117,6 +118,10 @@ impl App {
                 // Sharing goes on while the list is open.
                 self.show_drivers();
                 self.devices.view(fonts, size)
+            }
+            View::Automation => {
+                self.automation.set_paired(self.paired());
+                self.automation.view(fonts, size)
             }
             View::Workshop => {
                 self.name_strong_model();
@@ -277,7 +282,7 @@ impl App {
             return gear.x;
         }
 
-        let (network, color) = match &self.setup.network {
+        let (network, color) = match self.setup.network.first() {
             None => ("Network", MUTED),
             Some(state) => {
                 let color = match network::mood(state.stage) {

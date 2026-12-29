@@ -29,6 +29,8 @@ pub enum Icon {
     Folder,
     Tag,
     Chat,
+    /// Turned on.
+    Switch,
     /// The corners of a full screen.
     Corners,
     Cookie,
@@ -57,7 +59,7 @@ enum Stroke {
 use Stroke::{Arc, Dot, Line, Ring, WideLine, WideRing};
 
 impl Icon {
-    pub const ALL: [Icon; 26] = [
+    pub const ALL: [Icon; 27] = [
         Icon::Gear,
         Icon::Power,
         Icon::Close,
@@ -82,6 +84,7 @@ impl Icon {
         Icon::Folder,
         Icon::Tag,
         Icon::Chat,
+        Icon::Switch,
         Icon::Corners,
         Icon::Cookie,
     ];
@@ -208,6 +211,13 @@ impl Icon {
                 Dot(12.6, 6.8),
                 Dot(7.4, 12.8),
                 Dot(12.8, 12.4),
+            ],
+            Icon::Switch => &[
+                Line([6.5, 5.0, 13.5, 5.0]),
+                Line([6.5, 15.0, 13.5, 15.0]),
+                Arc([6.5, 10.0, 5.0], 1.571, 4.712),
+                Arc([13.5, 10.0, 5.0], -1.571, 1.571),
+                WideRing([13.5, 10.0, 1.0]),
             ],
             Icon::Corners => &[
                 Line([3.0, 8.0, 3.0, 3.0]),

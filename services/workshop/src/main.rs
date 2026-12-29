@@ -9,8 +9,8 @@ use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 use evolos_protocol::{
-    FetchEvent, FetchRequest, FromManager, Link, MANAGER, ROUND, Service, SourceEvent,
-    SourceRequest, ToManager, TrialEvent, VERSION, WorkshopEvent, WorkshopRequest,
+    FetchEvent, FetchRequest, FromManager, Link, MANAGER, ROUND, Service, ToManager, TrialEvent,
+    VERSION, WorkshopEvent, WorkshopRequest,
 };
 use evolos_workshop::{Input, Output, Workshop};
 
@@ -23,7 +23,6 @@ struct Cell {
     manager: Link<ToManager, FromManager>,
     chat: Option<Link<WorkshopEvent, WorkshopRequest>>,
     fetcher: Option<Link<FetchRequest, FetchEvent>>,
-    storage: Option<Link<SourceRequest, SourceEvent>>,
     trial: Option<Link<(), TrialEvent>>,
 }
 
@@ -33,14 +32,12 @@ fn main() {
         manager: Link::new(Handle::given(MANAGER)),
         chat: None,
         fetcher: None,
-        storage: None,
         trial: None,
     };
     loop {
         cell.serve_manager();
         cell.serve_chat();
         cell.serve_fetcher();
-        cell.serve_storage();
         cell.serve_trial();
         cell.handle(Input::Nothing);
         cell.sleep();
@@ -72,10 +69,6 @@ impl Cell {
                 Service::Files => {
                     self.lose_fetcher();
                     self.fetcher = Some(Link::new(channel));
-                }
-                Service::Source => {
-                    self.lose_storage();
-                    self.storage = Some(Link::new(channel));
                 }
                 Service::Trial => {
                     self.lose_trial();
@@ -115,19 +108,6 @@ impl Cell {
         }
     }
 
-    fn serve_storage(&mut self) {
-        if self.storage.as_mut().is_some_and(|it| it.flush().is_err()) {
-            self.lose_storage();
-        }
-        for _ in 0..ROUND {
-            match self.storage.as_mut().map(Link::receive) {
-                Some(Ok(Some((event, _)))) => self.handle(Input::Storage(event)),
-                Some(Err(_)) => self.lose_storage(),
-                _ => break,
-            }
-        }
-    }
-
     fn serve_trial(&mut self) {
         for _ in 0..ROUND {
             // What the driver says waits until the workshop knows of the try.
@@ -145,12 +125,6 @@ impl Cell {
     fn lose_fetcher(&mut self) {
         if self.fetcher.take().is_some() {
             self.handle(Input::FetcherLost);
-        }
-    }
-
-    fn lose_storage(&mut self) {
-        if self.storage.take().is_some() {
-            self.handle(Input::StorageLost);
         }
     }
 
@@ -176,12 +150,6 @@ impl Cell {
                         lost = Some(Input::FetcherLost);
                     }
                 }
-                Output::Storage(request) => {
-                    let storage = self.storage.as_mut();
-                    if storage.is_none_or(|it| it.send(&request).is_err()) {
-                        lost = Some(Input::StorageLost);
-                    }
-                }
                 Output::ForgetTrial => self.trial = None,
             }
         }
@@ -198,15 +166,12 @@ impl Cell {
         let is_chat_behind = self.is_chat_behind();
         let mut handles = Vec::from([self.manager.handle()]);
         handles.extend(self.fetcher.as_ref().map(Link::handle));
-        handles.extend(self.storage.as_ref().map(Link::handle));
         if !is_chat_behind {
             handles.extend(self.chat.as_ref().map(Link::handle));
             let trial = self.trial.as_ref().filter(|_| self.workshop.is_trying());
             handles.extend(trial.map(Link::handle));
         }
-        let is_behind = is_chat_behind
-            || self.fetcher.as_ref().is_some_and(Link::is_behind)
-            || self.storage.as_ref().is_some_and(Link::is_behind);
+        let is_behind = is_chat_behind || self.fetcher.as_ref().is_some_and(Link::is_behind);
         let deadline = self.workshop.deadline();
         let mut limit = deadline.map(|deadline| deadline.saturating_sub(now()));
         if is_behind {

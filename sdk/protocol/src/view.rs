@@ -19,6 +19,8 @@ pub const MAX_LINK_TEXT: usize = 160;
 pub enum ViewKind {
     Page,
     Made,
+    /// The live picture of a camera, which the view hears of by itself.
+    Camera,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

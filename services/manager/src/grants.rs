@@ -1,6 +1,10 @@
 //! Gives a cell that starts what its manifest grants, and nothing else.
 
-use alloc::{collections::btree_map::Entry, format};
+use alloc::{
+    collections::{BTreeSet, btree_map::Entry},
+    format,
+    vec::Vec,
+};
 use evolos_cell::{
     Handle,
     api::{Error, Rights},
@@ -12,9 +16,10 @@ use evolos_manager::{
     pci,
 };
 use evolos_protocol::FromManager;
+use evolos_random::Seeds;
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
 
-use crate::{ENDPOINT, Manager, cell_message};
+use crate::{ENDPOINT, Manager};
 
 impl Manager {
     pub fn give_program(&mut self, index: usize, driver: &Driver) -> Result<(), Error> {
@@ -67,7 +72,13 @@ impl Manager {
                 Ok(())
             }
             Grant::Dma => {
-                let authority = self.dma.duplicate(Rights::ALL)?;
+                let authority = if self.info.limits_devices {
+                    let own = self.resources.iter().filter(|known| known.cell == index);
+                    let devices: BTreeSet<u16> = own.map(|known| known.device).collect();
+                    self.dma.dma_for(&Vec::from_iter(devices))?
+                } else {
+                    self.dma.duplicate(Rights::ALL)?
+                };
                 self.give(index, FromManager::Dma, authority, Rights::MANAGE)
             }
             Grant::ModelFile => {
@@ -91,6 +102,18 @@ impl Manager {
                     self.tell(index, FromManager::NoModelFile(reason))
                 }
             }
+            Grant::DeviceFiles(names) => {
+                for name in names {
+                    // The driver says which one it misses.
+                    let Some(file) = self.modules.get(*name) else {
+                        continue;
+                    };
+                    let file = file.duplicate(Rights::ALL)?;
+                    let name = (*name).into();
+                    self.give(index, FromManager::DeviceFile { name }, file, Rights::READ)?;
+                }
+                Ok(())
+            }
             Grant::NetworkCards => {
                 self.tell(index, FromManager::NetworkCards(self.network_cards.clone()))
             }
@@ -102,13 +125,17 @@ impl Manager {
             Grant::Overview => {
                 self.tell(index, FromManager::Computer(self.info.computer.clone()))?;
                 (0..CELLS.len())
-                    .try_for_each(|other| self.tell(index, cell_message(other, &self.cells)))?;
+                    .try_for_each(|other| self.tell(index, self.cell_message(other)))?;
                 self.ask_to_replace(index)
             }
             Grant::Date => match self.info.date {
                 Some(seconds) => self.tell(index, FromManager::Date { seconds }),
                 None => Ok(()),
             },
+            Grant::Random => {
+                let seed = self.seeds.as_mut().map(Seeds::another);
+                self.tell(index, FromManager::Random(seed))
+            }
             Grant::Updates => self.introduce_updates(index),
             Grant::Hardware | Grant::Control | Grant::Loan => Ok(()),
         }

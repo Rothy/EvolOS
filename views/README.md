@@ -2,7 +2,7 @@
 
 A view is what you see for a task. It arranges [elements](../elements/README.md), in the one style of the computer, and connects them to [abilities](../abilities).
 
-[`chat`](chat) is the first view and the home of EvolOS. [`setup`](setup) is EvolOS Setup, where you set the keyboard, the time zone, the language model and the network, and see your hardware. It opens at the first start and through the gear at the top right. Both run in the same cell. You can change them like every other part.
+[`chat`](chat) is the first view and the home of EvolOS. [`setup`](setup) is EvolOS Setup, where you set the keyboard, the time zone, the language model and the network, and see your hardware. It opens at the first start and through the gear at the top right. [`devices`](devices) is the list of your devices, with a page for each of them. [`automation`](automation) is one list of all their outputs and contacts, sorted by room. [`workshop`](workshop) leads from a USB device without a driver to a program for it. All of these run in the cell of the chat. You can change them like every other part.
 
 | You want to change | Place |
 |---|---|
@@ -16,6 +16,9 @@ A view is what you see for a task. It arranges [elements](../elements/README.md)
 | How the chat builds, opens and changes views | [`chat/src/made.rs`](chat/src/made.rs) |
 | How the chat opens web pages | [`chat/src/web.rs`](chat/src/web.rs) |
 | How the chat shows what another cell draws | [`chat/src/hosted.rs`](chat/src/hosted.rs) |
+| What the page of a device shows | [`devices/src/view.rs`](devices/src/view.rs), about devices that work together [`devices/src/together/view.rs`](devices/src/together/view.rs) |
+| What the list of things shows | [`automation/src/view.rs`](automation/src/view.rs) |
+| The question before Automation switches something | [`chat/src/automation.rs`](chat/src/automation.rs) |
 | How a web page looks | [`page`](page/README.md) |
 | Which ready-made views there are, or a new one | [`catalog`](catalog/README.md) |
 | What a section of Setup shows | [`setup/src/sections.rs`](setup/src/sections.rs) |
@@ -33,6 +36,6 @@ The views here are programs. A language model can also describe a view in data, 
 
 You can share such a view with everybody, from EvolOS or by adding it to the [`catalog`](catalog/README.md). It needs no programming. A small model picks a view from there and fills in the details, instead of building one.
 
-A web page can be a view too. [`page`](page/README.md) shows it in a cell of its own.
+A web page can be a view too. [`page`](page/README.md) shows it in a cell of its own. So does [`camera`](camera) with the picture of a camera, which is on only while you look at it.
 
-Why: [ADR 0006](../docs/adr/0006-abilities-elements-views.md), [ADR 0020](../docs/adr/0020-views-by-the-model.md), [ADR 0022](../docs/adr/0022-ready-made-views.md), [ADR 0026](../docs/adr/0026-views-in-parts.md) and [ADR 0036](../docs/adr/0036-web-pages-as-views.md).
+Why: [ADR 0006](../docs/adr/0006-abilities-elements-views.md), [ADR 0020](../docs/adr/0020-views-by-the-model.md), [ADR 0022](../docs/adr/0022-ready-made-views.md), [ADR 0026](../docs/adr/0026-views-in-parts.md), [ADR 0036](../docs/adr/0036-web-pages-as-views.md) and [ADR 0063](../docs/adr/0063-cameras.md).

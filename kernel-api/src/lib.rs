@@ -14,15 +14,16 @@ pub const SYSCALL_VECTOR: u8 = 0x80;
 pub const PAGE: u64 = 4096;
 pub const MAX_MESSAGE: usize = 1024;
 pub const MAX_QUEUE: usize = 32;
-pub const MAX_WAIT: usize = 64;
+pub const MAX_WAIT: usize = 96;
 pub const MAX_HANDLES: usize = 256;
 /// Objects a cell has created and that still exist, wherever their handles are.
 /// Together with the queue limits this bounds the memory of the kernel itself.
-pub const MAX_OBJECTS: usize = 256;
+pub const MAX_OBJECTS: usize = 384;
 /// Channels in the whole system.
 pub const MAX_CHANNELS: usize = 256;
 pub const MAX_THREADS: usize = 32;
 pub const MAX_MAPPINGS: usize = 256;
+pub const MAX_DEVICES: usize = 64;
 pub const MAX_NAME: usize = 32;
 pub const MAX_LOG: usize = 256;
 
@@ -102,6 +103,10 @@ numbered! {
         DmaCreate = 24,
         /// `(power, PowerAction)`
         Power = 25,
+        /// `(dma, u32[], count)` An authority like `dma`, but only these devices
+        /// reach its memory, and nothing else. A device is its bus, device and
+        /// function as on PCI. `Denied` if this computer cannot limit devices.
+        DmaLimit = 26,
     }
 }
 

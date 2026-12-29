@@ -5,6 +5,8 @@
 use alloc::string::String;
 use serde::{Deserialize, Serialize};
 
+use crate::DeviceIds;
+
 /// From the chat to the manager, which works on one at a time.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DriverWish {
@@ -45,6 +47,12 @@ pub struct ListedDriver {
     pub tested: Option<String>,
     /// Only a newer EvolOS can run it.
     pub needs_newer: bool,
+}
+
+impl ListedDriver {
+    pub const fn ids(&self) -> DeviceIds {
+        DeviceIds::usb(self.vendor, self.product)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

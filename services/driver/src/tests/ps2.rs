@@ -11,6 +11,7 @@ const RIGHTS: Rights = Rights {
     memory: false,
     input: true,
     usb: None,
+    network: false,
 };
 
 /// A controller with a keyboard and a mouse.
@@ -138,6 +139,8 @@ impl Outside for Controller {
     fn answer(&mut self, _: Duration) -> Result<Option<UsbEvent>, String> {
         Ok(None)
     }
+
+    fn packets(&mut self, _: u8, _: &[u16], _: &mut dyn FnMut(Option<&[u8]>)) {}
 }
 
 fn started(controller: Controller) -> (Driver, Rc<RefCell<Controller>>, bool) {

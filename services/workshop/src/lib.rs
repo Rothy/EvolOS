@@ -1,6 +1,6 @@
-//! Leads from a USB device without a driver to one that a person tried. It
-//! reaches no device, starts nothing and asks no model itself: others do that
-//! after the person agreed.
+//! Leads from a device without a driver to one that a person tried. The
+//! person agrees once, then it goes on by itself. It reaches no device, starts
+//! nothing and asks no model itself: others do that for it.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
@@ -14,9 +14,8 @@ mod tests;
 use alloc::{format, string::String, vec::Vec};
 use core::{mem, time::Duration};
 use evolos_protocol::{
-    End, FetchEvent, FetchRequest, MAX_CORRECTIONS, MAX_ENDPOINTS, MAX_SOURCE, Paper, SOURCE_FILE,
-    SourceEvent, SourceRequest, Step, TrialEvent, UsbDevice, WorkshopEvent, WorkshopRequest,
-    WorkshopState, parts,
+    Bus, End, FetchEvent, FetchRequest, MAX_ENDPOINTS, MAX_WORDS, Paper, Step, TrialEvent,
+    UsbDevice, WorkshopEvent, WorkshopRequest, WorkshopState, parts,
 };
 
 use loading::{Loading, Progress};
@@ -25,17 +24,25 @@ use questions::{Known, end_of, start_of};
 /// The longest answer of a model.
 const LONGEST_ANSWER: usize = 72 << 10;
 const LONGEST_DESCRIPTION: usize = 16 << 10;
+const LONGEST_REVIEW: usize = 8 << 10;
 const LONGEST_LOG: usize = 8 << 10;
+/// More than a few sentences are no question.
+const LONGEST_WORDS: usize = 500;
+/// How often the model may correct a program before the person has to agree.
+const CORRECTIONS: u8 = 3;
 /// How long the manager may take to start a driver.
 const START: Duration = Duration::from_secs(10);
 /// A driver can write faster than anybody reads.
 const LOG_PAUSE: Duration = Duration::from_millis(250);
 
-const PAPERS: [Paper; 6] = [
+const PAPERS: [Paper; 9] = [
+    Paper::Question,
     Paper::Files,
     Paper::Description,
+    Paper::Check,
     Paper::Program,
     Paper::Guesses,
+    Paper::Review,
     Paper::Log,
     Paper::Problem,
 ];
@@ -45,8 +52,6 @@ pub enum Input {
     Chat(WorkshopRequest),
     FetcherLost,
     Fetcher(FetchEvent),
-    StorageLost,
-    Storage(SourceEvent),
     /// A driver runs and can tell what happens.
     TrialConnected,
     TrialLost,
@@ -59,9 +64,21 @@ pub enum Input {
 pub enum Output {
     Chat(WorkshopEvent),
     Fetcher(FetchRequest),
-    Storage(SourceRequest),
     /// What this driver says does not matter any more.
     ForgetTrial,
+}
+
+/// What lies behind on the way to a driver.
+#[derive(Default)]
+struct Done {
+    search: bool,
+    /// The reviewer wants another description. It can only ask for one.
+    doubt: bool,
+    revision: bool,
+    check: bool,
+    /// The program has a mistake.
+    mistake: bool,
+    review: bool,
 }
 
 #[derive(Default)]
@@ -72,13 +89,15 @@ pub struct Workshop {
     /// The last state that the chat knows.
     told: Option<WorkshopState>,
     known: Known,
+    question: String,
+    problem: String,
+    done: Done,
     /// The files that the model named.
     named: Vec<String>,
     files: String,
     guesses: String,
     answer: String,
     loading: Option<Loading>,
-    is_reading_stick: bool,
     ids: u32,
     has_trial: bool,
     /// When the driver on trial has to be there.
@@ -93,26 +112,18 @@ impl Workshop {
         match input {
             Input::ChatConnected => self.chat_connected(),
             Input::Chat(request) => self.request(request),
-            Input::FetcherLost if self.loading.is_some() => {
-                self.not_loaded("The file was not loaded. Try again.");
-            }
+            Input::FetcherLost if self.loading.is_some() => self.not_loaded(),
             Input::Fetcher(event) => self.fetched(event),
-            Input::StorageLost if self.is_reading_stick => self.no_file("Try again."),
-            Input::Storage(event) if self.is_reading_stick => self.read_stick(event),
             Input::TrialConnected => {
                 self.has_trial = true;
                 self.due = None;
             }
             Input::TrialLost => self.trial_lost(),
             Input::Trial(event) if self.is_trying() => self.trial(event),
-            Input::FetcherLost
-            | Input::StorageLost
-            | Input::Storage(_)
-            | Input::Trial(_)
-            | Input::Nothing => {}
+            Input::FetcherLost | Input::Trial(_) | Input::Nothing => {}
         }
         if self.due.is_some_and(|due| due <= now) {
-            self.end_trial(Step::Program, "The driver could not be started. Try again.");
+            self.stuck("The driver could not be started.");
         }
         if self.log_due.is_some_and(|due| due <= now) {
             self.tell_log();
@@ -132,7 +143,7 @@ impl Workshop {
 
     /// Only then it matters what the driver says.
     pub fn is_trying(&self) -> bool {
-        matches!(self.state.step, Step::Trying | Step::Works)
+        self.state.step.is_trying()
     }
 
     // What the chat sees.
@@ -158,8 +169,11 @@ impl Workshop {
             Paper::Description => &mut self.known.description,
             Paper::Program => &mut self.known.program,
             Paper::Guesses => &mut self.guesses,
+            Paper::Review => &mut self.known.review,
             Paper::Log => &mut self.known.log,
-            Paper::Problem => &mut self.known.problem,
+            Paper::Problem => &mut self.problem,
+            Paper::Question => &mut self.question,
+            Paper::Check => &mut self.known.check,
         }
     }
 
@@ -193,48 +207,27 @@ impl Workshop {
     fn request(&mut self, request: WorkshopRequest) {
         let step = self.state.step;
         match request {
-            WorkshopRequest::Begin(device) if !step.is_asking() && !self.is_reading_stick => {
-                self.begin(device);
-            }
-            WorkshopRequest::Find if self.can_choose() => {
-                self.ask(Step::Finding, questions::find(&self.known.device));
-            }
-            WorkshopRequest::Load if step == Step::Found => self.load(),
-            WorkshopRequest::UseFile if self.can_choose() => {
-                self.is_reading_stick = true;
-                self.known.source.clear();
-                self.outputs.push(Output::Storage(SourceRequest::Read));
-                self.go_to(Step::Loading);
-            }
-            WorkshopRequest::Describe if matches!(step, Step::Ready | Step::Description) => {
-                self.ask(Step::Describing, questions::describe(&self.known));
-            }
-            WorkshopRequest::Write { corrections } if step == Step::Description => {
-                self.state.corrections = corrections.min(MAX_CORRECTIONS);
-                self.ask(Step::Writing, questions::write(&self.known));
-            }
-            WorkshopRequest::Try if step == Step::Program => self.try_it(),
-            WorkshopRequest::Works if step == Step::Trying => self.go_to(Step::Works),
-            WorkshopRequest::DoesNotWork
-                if matches!(step, Step::Trying | Step::Program | Step::Works) =>
+            WorkshopRequest::Begin(device) if !step.is_asking() => self.begin(device),
+            WorkshopRequest::Build { words }
+                if step == Step::Question
+                    || step == Step::Impossible && !words.trim().is_empty() =>
             {
-                let problem = match (step, self.known.problem.is_empty()) {
-                    (Step::Program, false) => self.known.problem.clone(),
-                    (Step::Program, true) => {
-                        "A person read the program and does not agree with it. Check it against \
-                         the description and the documents."
-                            .into()
-                    }
-                    _ => "The program runs, but the person says that the device does not do what \
-                          it should."
-                        .into(),
-                };
-                self.correct(&problem);
+                self.build(&words);
             }
-            WorkshopRequest::More { corrections } if step == Step::Stuck => {
-                self.state.corrections = corrections.min(MAX_CORRECTIONS);
-                let problem = self.known.problem.clone();
-                self.correct(&problem);
+            WorkshopRequest::GoOn if step == Step::Stuck => self.agreed(),
+            WorkshopRequest::Works if step == Step::Runs => self.go_to(Step::Works),
+            WorkshopRequest::DoesNotWork { words } if matches!(step, Step::Runs | Step::Works) => {
+                let words = words_of(&words);
+                let mut mistake = String::from(
+                    "The program runs, but the owner says that the device does not do what it \
+                     should.",
+                );
+                if !words.is_empty() {
+                    mistake += &format!(" In their words: {words}");
+                }
+                self.tell_log();
+                self.is_wrong(&mistake);
+                self.agreed();
             }
             WorkshopRequest::Stop => self.stop(),
             WorkshopRequest::Answer(text) if step.is_asking() => {
@@ -246,12 +239,73 @@ impl Workshop {
         }
     }
 
-    /// The documents can still change.
-    fn can_choose(&self) -> bool {
-        matches!(
-            self.state.step,
-            Step::Source | Step::Found | Step::Ready | Step::Description
-        )
+    /// The person wants it. This also allows new corrections.
+    fn agreed(&mut self) {
+        self.state.corrections = CORRECTIONS;
+        self.put(Paper::Problem, "");
+        self.go_on();
+    }
+
+    fn build(&mut self, words: &str) {
+        let answer = match words_of(words) {
+            "" => "The owner said yes.".into(),
+            words => format!("The owner answered: {words}"),
+        };
+        self.known.goal = format!("{}\n{answer}", self.question);
+        self.known.obstacle = None;
+        self.done = Done {
+            search: self.done.search,
+            ..Done::default()
+        };
+        for paper in [Paper::Description, Paper::Check] {
+            self.put(paper, "");
+        }
+        self.agreed();
+    }
+
+    /// Does the next thing that is missing on the way to a driver that runs.
+    fn go_on(&mut self) {
+        let (known, done) = (&self.known, &self.done);
+        let has_source = !known.source.is_empty();
+        if known.goal.is_empty() {
+            self.ask(Step::Guessing, questions::guess(&known.device));
+        } else if !has_source && !done.search {
+            self.ask(Step::Finding, questions::find(known));
+        } else if !has_source && !self.named.is_empty() {
+            self.load();
+        } else if known.description.is_empty() || done.doubt {
+            self.ask(Step::Describing, questions::describe(known));
+        } else if !done.check {
+            self.ask(Step::Checking, questions::check(known));
+        } else if let Some(obstacle) = known.obstacle.clone() {
+            self.is_impossible(&obstacle);
+        } else if known.program.is_empty() {
+            self.ask(Step::Writing, questions::write(known));
+        } else if done.mistake {
+            self.correct();
+        } else if !done.review {
+            self.ask(Step::Reviewing, questions::review(known));
+        } else {
+            self.try_it();
+        }
+    }
+
+    fn is_impossible(&mut self, obstacle: &str) {
+        let obstacle = match obstacle {
+            "" => "EvolOS cannot do yet what this device needs.",
+            known => known,
+        };
+        self.put(Paper::Problem, obstacle);
+        self.go_to(Step::Impossible);
+    }
+
+    /// Only the person can let it go on.
+    fn stuck(&mut self, problem: &str) {
+        if self.is_trying() {
+            self.tell_log();
+        }
+        self.put(Paper::Problem, problem);
+        self.go_to(Step::Stuck);
     }
 
     fn go_to(&mut self, step: Step) {
@@ -271,9 +325,16 @@ impl Workshop {
             device: device.clone(),
             ..Known::default()
         };
+        self.done = Done::default();
         self.named.clear();
-        self.files.clear();
-        self.guesses.clear();
+        for text in [
+            &mut self.files,
+            &mut self.guesses,
+            &mut self.question,
+            &mut self.problem,
+        ] {
+            text.clear();
+        }
         self.log_due = None;
         for paper in PAPERS {
             self.show(paper);
@@ -282,20 +343,18 @@ impl Workshop {
             device,
             ..WorkshopState::default()
         };
-        self.go_to(Step::Source);
+        self.go_on();
     }
 
     /// Ends what others do for the workshop. An answer of a model ends with
     /// [`WorkshopRequest::Answered`].
     fn stop(&mut self) {
-        match self.state.step {
-            // The stick is faster than any person.
-            Step::Loading if self.loading.is_some() => {
-                self.outputs.push(Output::Fetcher(FetchRequest::Stop));
-                self.not_loaded("");
-            }
-            Step::Trying | Step::Works => self.go_to(Step::Program),
-            _ => {}
+        let is_loading = self.loading.take().is_some();
+        if is_loading {
+            self.outputs.push(Output::Fetcher(FetchRequest::Stop));
+        }
+        if is_loading || self.is_trying() {
+            self.stuck("");
         }
     }
 
@@ -314,62 +373,48 @@ impl Workshop {
 
     fn answered(&mut self, end: End) {
         let answer = mem::take(&mut self.answer);
-        let problem = match end {
-            End::Finished => None,
-            End::Stopped => Some(""),
-            End::TooLong | End::Full => Some("The answer of the model was too long. Try again."),
-            End::Interrupted => Some("The model did not finish its answer. Try again."),
-            End::Unable => Some(
-                "No strong model answered. Choose one in the setup, on another computer or in \
-                 the cloud. A small one would only guess.",
-            ),
-        };
-        match (self.state.step, problem) {
-            (Step::Finding, None) => self.found(&answer),
-            (Step::Describing, None) => self.described(&answer),
-            (_, None) => self.written(&answer),
-            (Step::Finding, Some(problem)) => {
-                self.put(Paper::Problem, problem);
-                self.go_to(self.before_source());
+        self.stuck(match end {
+            End::Finished if answer.trim().is_empty() => "The model gave no answer.",
+            End::Finished => return self.read(&answer),
+            End::Stopped => "",
+            End::TooLong | End::Full => "The answer of the model was too long.",
+            End::Interrupted => "The model did not finish its answer.",
+            End::Unable => {
+                "No strong model answered. Choose one on another computer or in the cloud. A \
+                 small one would only guess."
             }
-            (Step::Describing, Some(problem)) => {
-                self.put(Paper::Problem, problem);
-                let is_new = self.known.description.is_empty();
-                self.go_to(if is_new {
-                    Step::Ready
-                } else {
-                    Step::Description
-                });
+        });
+    }
+
+    fn read(&mut self, answer: &str) {
+        match self.state.step {
+            Step::Guessing => self.guessed(answer),
+            Step::Finding => {
+                self.named = answers::files(answer);
+                self.done.search = true;
+                self.go_on();
             }
-            (_, Some(problem)) if self.known.program.is_empty() => {
-                self.put(Paper::Problem, problem);
-                self.go_to(Step::Description);
-            }
-            // The last problem is what the next correction is about. A number
-            // above 0 says that the model did not finish this one.
-            (_, Some(_)) => {
-                self.state.corrections += 1;
-                self.go_to(Step::Stuck);
+            Step::Describing => self.described(answer),
+            Step::Checking => self.checked(answer),
+            Step::Reviewing => self.reviewed(answer),
+            _ => self.written(answer),
+        }
+    }
+
+    fn guessed(&mut self, answer: &str) {
+        let (guess, obstacle) = answers::decision(answer);
+        self.put(Paper::Question, &answers::plain(guess, LONGEST_WORDS));
+        match obstacle {
+            Some(obstacle) => self.is_impossible(&obstacle),
+            None if self.question.is_empty() => self.stuck("The model did not say what it is."),
+            None => {
+                self.put(Paper::Problem, "");
+                self.go_to(Step::Question);
             }
         }
     }
 
-    // Documents.
-
-    fn found(&mut self, answer: &str) {
-        self.named = answers::files(answer);
-        if self.named.is_empty() {
-            let problem = "The model knows no file of FreeBSD for this device. Put a document \
-                           about it on the stick.";
-            self.put(Paper::Problem, problem);
-            return self.go_to(self.before_source());
-        }
-        self.known.source.clear();
-        self.state.source = 0;
-        self.put(Paper::Problem, "");
-        self.put(Paper::Files, &self.named.join("\n"));
-        self.go_to(Step::Found);
-    }
+    // Files of FreeBSD. They help, but the model can also work without them.
 
     fn load(&mut self) {
         let Some((loading, first)) = Loading::new(&self.named, self.ids) else {
@@ -397,105 +442,115 @@ impl Workshop {
                 self.outputs.push(Output::Fetcher(FetchRequest::Stop));
                 self.has_source(source, &files);
             }
-            Progress::Failed(problem) => {
+            Progress::Failed => {
                 self.outputs.push(Output::Fetcher(FetchRequest::Stop));
-                self.not_loaded(&problem);
+                self.not_loaded();
             }
         }
     }
 
-    fn read_stick(&mut self, event: SourceEvent) {
-        match event {
-            SourceEvent::Part { text, last } => {
-                if self.known.source.len() + text.len() > MAX_SOURCE {
-                    return self.no_file("It is too long.");
-                }
-                self.known.source += &text;
-                if last {
-                    let source = mem::take(&mut self.known.source);
-                    match answers::refusal(&source) {
-                        Some(problem) => self.no_file(&problem),
-                        None if source.trim().is_empty() => self.no_file("It is empty."),
-                        None => self.has_source(source, SOURCE_FILE),
-                    }
-                }
-            }
-            SourceEvent::Missing => self.no_file("There is no such file in the folder EVOLOS."),
-            SourceEvent::TooLong => self.no_file("It may have 64 KiB at most."),
-            SourceEvent::Unreadable => self.no_file("It could not be read as plain text."),
-        }
-    }
-
-    fn no_file(&mut self, reason: &str) {
-        self.not_loaded(&format!(
-            "{SOURCE_FILE} on the stick was not used. {reason}"
-        ));
-    }
-
-    fn not_loaded(&mut self, problem: &str) {
-        self.known.source.clear();
-        self.state.source = 0;
-        self.loading = None;
-        self.is_reading_stick = false;
-        self.put(Paper::Files, &self.named.join("\n"));
-        self.put(Paper::Problem, problem);
-        self.go_to(self.before_source());
-    }
-
-    fn before_source(&self) -> Step {
-        match (self.known.source.is_empty(), self.named.is_empty()) {
-            (false, _) => Step::Ready,
-            (true, false) => Step::Found,
-            (true, true) => Step::Source,
-        }
+    fn not_loaded(&mut self) {
+        self.named.clear();
+        self.has_source(String::new(), "");
     }
 
     fn has_source(&mut self, source: String, files: &str) {
         self.state.source = source.len() as u32;
         self.known.source = source;
         self.loading = None;
-        self.is_reading_stick = false;
         self.put(Paper::Files, files);
-        self.put(Paper::Description, "");
+        self.go_on();
+    }
+
+    // The description.
+
+    fn described(&mut self, answer: &str) {
+        let (text, obstacle) = answers::decision(answer);
+        self.known.obstacle = obstacle;
+        // Without a word, the reason is all there is.
+        let text = match start_of(text, LONGEST_DESCRIPTION) {
+            "" => answer.trim(),
+            text => text,
+        };
+        self.put(Paper::Description, start_of(text, LONGEST_DESCRIPTION));
+        if self.known.description.is_empty() {
+            return self.stuck("The model did not describe the device.");
+        }
         self.put(Paper::Problem, "");
-        self.go_to(Step::Ready);
+        self.done.doubt = false;
+        self.go_on();
+    }
+
+    /// The second description counts, whatever the reviewer says. The program
+    /// gets a review of its own.
+    fn checked(&mut self, answer: &str) {
+        let Some((is_fine, text)) = answers::review(answer) else {
+            return self.stuck("The reviewer gave no clear answer.");
+        };
+        self.put(Paper::Check, start_of(text, LONGEST_REVIEW));
+        if is_fine || self.done.revision {
+            self.done.check = true;
+        } else {
+            self.done.doubt = true;
+            self.done.revision = true;
+        }
+        self.go_on();
     }
 
     // The program.
 
-    fn described(&mut self, answer: &str) {
-        let answer = start_of(answer.trim(), LONGEST_DESCRIPTION);
-        if answer.is_empty() {
-            return self.answered(End::Interrupted);
-        }
-        self.put(Paper::Description, answer);
-        self.put(Paper::Problem, "");
-        self.go_to(Step::Description);
-    }
-
     fn written(&mut self, answer: &str) {
         let program = answers::program(answer);
         self.put(Paper::Program, program);
-        let documents = questions::about(&self.known.device) + &self.known.source;
-        let guesses = answers::guesses(program, &documents).join(", ");
+        self.put(Paper::Review, "");
+        self.done.mistake = false;
+        self.done.review = false;
+        let question = answers::before_program(answer);
+        let question = match answers::plain(question, LONGEST_WORDS) {
+            none if none.is_empty() => "Does the device do what it should?".into(),
+            question => question,
+        };
+        self.put(Paper::Question, &question);
+        let guesses = if self.known.source.is_empty() {
+            String::new()
+        } else {
+            let files = questions::about(&self.known.device) + &self.known.source;
+            answers::guesses(program, &files).join(", ")
+        };
         self.put(Paper::Guesses, &guesses);
-        match evolos_driver::check_usb(program) {
-            Ok(()) => {
-                self.put(Paper::Problem, "");
-                self.go_to(Step::Program);
-            }
-            Err(mistake) => {
-                self.put(Paper::Log, "");
-                self.correct(&format!("EvolOS cannot run the program. {mistake}"));
-            }
+        let bus = self.known.device.ids().bus;
+        if let Err(mistake) = evolos_driver::check_for(bus, program) {
+            self.put(Paper::Log, "");
+            self.is_wrong(&format!("EvolOS cannot run the program. {mistake}"));
         }
+        self.go_on();
     }
 
-    /// Costs one correction.
-    fn correct(&mut self, problem: &str) {
-        self.put(Paper::Problem, problem);
+    /// No program starts without it.
+    fn reviewed(&mut self, answer: &str) {
+        let Some((is_fine, text)) = answers::review(answer) else {
+            return self.stuck("The reviewer gave no clear answer.");
+        };
+        self.put(Paper::Review, start_of(text, LONGEST_REVIEW));
+        self.done.review = is_fine;
+        if !is_fine {
+            self.put(Paper::Log, "");
+            self.is_wrong("The reviewer does not agree with the program.");
+        }
+        self.go_on();
+    }
+
+    fn is_wrong(&mut self, mistake: &str) {
+        self.known.mistake = mistake.into();
+        self.done.mistake = true;
+    }
+
+    fn correct(&mut self) {
         let Some(left) = self.state.corrections.checked_sub(1) else {
-            return self.go_to(Step::Stuck);
+            let mistake = &self.known.mistake;
+            return self.stuck(&format!(
+                "The model did not get it right in {CORRECTIONS} corrections. {mistake}"
+            ));
         };
         self.state.corrections = left;
         self.ask(Step::Writing, questions::correct(&self.known));
@@ -512,7 +567,11 @@ impl Workshop {
     fn trial(&mut self, event: TrialEvent) {
         match event {
             TrialEvent::Log(line) => self.add_line(&line),
-            TrialEvent::Started => self.add_line("(start is done)"),
+            TrialEvent::Started => {
+                if self.state.step == Step::Trying {
+                    self.go_to(Step::Runs);
+                }
+            }
             TrialEvent::NoDevice => self.failed(
                 "The function start returned false, so the program says that this is not its \
                  device. It is the right one.",
@@ -520,10 +579,9 @@ impl Workshop {
             TrialEvent::Failed(problem) => {
                 self.failed(&format!("The program ended with a mistake. {problem}"));
             }
-            TrialEvent::Gone => self.end_trial(
-                Step::Program,
-                "The device is gone or did not answer at all. Plug it in again, then try again.",
-            ),
+            TrialEvent::Gone => {
+                self.stuck("The device is gone or did not answer at all. Plug it in again.");
+            }
         }
     }
 
@@ -537,27 +595,30 @@ impl Workshop {
         self.log_due.get_or_insert(self.now + LOG_PAUSE);
     }
 
-    fn failed(&mut self, problem: &str) {
+    fn failed(&mut self, mistake: &str) {
         self.tell_log();
-        // It ran for a while, so only the person can say what this means.
+        self.is_wrong(mistake);
+        // It ran for a while, so nobody expects that it changes by itself.
         if self.state.step == Step::Works {
-            return self.end_trial(Step::Program, problem);
+            return self.stuck(mistake);
         }
-        self.correct(problem);
-    }
-
-    fn end_trial(&mut self, step: Step, problem: &str) {
-        self.tell_log();
-        self.put(Paper::Problem, problem);
-        self.go_to(step);
+        self.go_on();
     }
 
     fn trial_lost(&mut self) {
         self.has_trial = false;
         if self.is_trying() {
-            let problem = "The driver ended without a message. Check that the device is still \
-                           plugged in, then try again.";
-            self.end_trial(Step::Program, problem);
+            self.stuck(match self.known.device.ids().bus {
+                Bus::Usb => {
+                    "The driver ended without a message. Check that the device is plugged in."
+                }
+                Bus::Pci => "The driver ended without a message.",
+            });
         }
     }
+}
+
+fn words_of(text: &str) -> &str {
+    let text = text.trim();
+    &text[..text.floor_char_boundary(MAX_WORDS)]
 }

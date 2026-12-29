@@ -6,8 +6,11 @@
 
 extern crate alloc;
 
+mod automation;
 mod blocks;
+mod camera;
 mod cloud;
+mod control;
 mod devices;
 mod disks;
 mod driver;
@@ -21,6 +24,8 @@ mod library;
 mod link;
 mod model_files;
 mod models;
+mod radio;
+mod seed;
 mod serial;
 mod settings;
 mod sharing;
@@ -33,32 +38,41 @@ mod versions;
 mod view;
 mod views;
 mod web;
+mod wifi;
 mod workshop;
 
 use alloc::{string::String, vec::Vec};
 use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
+pub use automation::{AutomationEvent, AutomationRequest, DevicesState, MAX_THINGS, Thing};
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
+pub use camera::{
+    CameraEvent, CameraMode, CameraProblem, CameraRequest, MAX_MODES, MAX_PICTURE, PictureFormat,
+};
 pub use cloud::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeyFileEvent, KeyFileFault, KeysEvent,
     KeysRequest, KeysState, ListProblem, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE,
     MISTRAL_SERVER, ModelList, has_room, is_cloud, is_project,
 };
+pub use control::{
+    ControlEvent, ControlProblem, ControlRequest, DeviceThing, MAX_WISHES, ThingId, ThingKind,
+};
 pub use devices::{
     Board, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind,
     DeviceListEvent, DeviceListRequest, DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest,
-    FIRST_RIGHTS, FunctionInfo, Harm, JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST,
-    MAX_MANAGERS, MAX_SAID, MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep,
-    PartInfo, Plugged, PluggedState, Said, Standing, UnitInfo, Update, UpdateWait, Updates,
-    unit_name,
+    FIRST_RIGHTS, FunctionInfo, Harm, Introduction, IntroductionInfo, IntroductionState,
+    JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST, MAX_MANAGERS, MAX_SAID,
+    MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep, PartInfo, Plugged,
+    PluggedState, Question, Said, Standing, UnitInfo, Update, UpdateWait, Updates, unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
-pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
+pub use driver::{Broken, CardLink, Ethernet, InputDriver, NetworkDriver, Started};
 pub use driver_list::{DriverNews, DriverProblem, DriverWish, ListedDriver};
 pub use frames::{FrameJoin, split_frame};
 pub use hardware::{
-    MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, TextJoin, UsbDevice, maker,
+    Bus, DeviceIds, MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, PciRange, TextJoin,
+    UsbDevice, maker, pci_port,
 };
 pub use install::{InstallEvent, InstallProblem};
 pub use internet::{FetchEvent, FetchProblem, FetchRequest, InternetRequest};
@@ -75,6 +89,8 @@ pub use models::{
     ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME,
     MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, SMALL_MODEL, Server, billions,
 };
+pub use radio::{MAX_NETWORK_NAME, RadioEvent, RadioKey, RadioKeyKind, RadioRequest, Station};
+pub use seed::Seed;
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
@@ -93,7 +109,8 @@ pub use updates::{
     UpdateRequest, UpdateState,
 };
 pub use usb::{
-    MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest,
+    LOST, MAX_ENDPOINTS, MAX_TRANSFER, MAX_USB, STREAM_MEMORY, STREAM_PACKET, STREAM_PARTS,
+    UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest, packets,
 };
 pub use versions::{PIECE, StoreRequest};
 pub use view::{FromView, MAX_LINK_TEXT, MAX_VIEW, MOST_VIEWS, ToView, ViewKind};
@@ -101,12 +118,15 @@ pub use views::{ViewsEvent, ViewsRequest};
 pub use web::{
     MAX_CONTENT, MAX_CONTENT_KIND, MAX_COOKIES, MAX_KIND, WebEvent, WebRequest, is_in_site, is_site,
 };
+pub use wifi::{
+    MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, Safety, WifiEvent, WifiKey,
+    WifiKeysEvent, WifiNetwork, WifiProblem, WifiRequest, WifiState,
+};
 pub use workshop::{
-    MAX_CORRECTIONS, MAX_SOURCE, Paper, SOURCE_FILE, SourceEvent, SourceRequest, Step, TrialEvent,
-    WorkshopEvent, WorkshopRequest, WorkshopState,
+    MAX_SOURCE, MAX_WORDS, Paper, Step, TrialEvent, WorkshopEvent, WorkshopRequest, WorkshopState,
 };
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 7;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.
@@ -121,6 +141,12 @@ pub const MAX_FRAME: usize = 1514;
 /// Most network cards the manager reports.
 pub const MAX_CARDS: usize = 100;
 
+/// Most network cards that work at the same time, and most of one driver.
+pub const MAX_LINES: usize = 4;
+
+/// Most bytes of [`NetworkState::problem`].
+pub const MAX_PROBLEM: usize = 160;
+
 /// What two connected cells talk about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Service {
@@ -133,7 +159,7 @@ pub enum Service {
     /// The driver of a network card sends [`FrameEvent`], the network answers
     /// with [`FrameRequest`].
     Frames,
-    /// The network sends [`NetworkState`], the program answers with
+    /// The network sends a list of [`NetworkState`], the program answers with
     /// [`NetworkRequest`].
     Network,
     /// Like [`Service::Model`], but always the model on this PC.
@@ -212,9 +238,6 @@ pub enum Service {
     /// The program sends [`WorkshopRequest`], the workshop answers with
     /// [`WorkshopEvent`].
     Workshop,
-    /// The workshop sends [`SourceRequest`], the storage answers with
-    /// [`SourceEvent`].
-    Source,
     /// The cell `devices` sends [`UnitConnectionRequest`], the network answers
     /// with [`UnitConnectionEvent`].
     UnitConnections,
@@ -233,6 +256,23 @@ pub enum Service {
     /// The program sends [`UpdateRequest`], the cell `updates` answers with
     /// [`UpdateState`].
     Updates,
+    /// The cell `automate` sends [`ControlRequest`], the cell `devices` answers with
+    /// [`ControlEvent`].
+    Control,
+    /// The program sends [`AutomationRequest`], the cell `automate` answers
+    /// with [`AutomationEvent`].
+    Automation,
+    /// The driver of a camera sends [`CameraEvent`], the view answers with
+    /// [`CameraRequest`]. The manager connects them while a person looks.
+    Camera,
+    /// The cell `wifi` sends [`RadioRequest`], the driver of a Wi-Fi card
+    /// answers with [`RadioEvent`].
+    Radio,
+    /// The program sends [`WifiRequest`], the cell `wifi` answers with
+    /// [`WifiEvent`].
+    Wifi,
+    /// The keys send [`WifiKeysEvent`] to the cell `wifi`.
+    WifiKeys,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -267,8 +307,11 @@ pub enum FromManager {
         index: u8,
         cell: CellInfo,
     },
-    /// Comes with memory of a VirtIO device that holds this structure.
+    /// Comes with memory of a VirtIO device that holds this structure. The
+    /// structures of a device follow each other, [`VirtioPart::Common`] first.
     Virtio {
+        vendor: u16,
+        device: u16,
         part: VirtioPart,
         offset: u32,
     },
@@ -324,6 +367,13 @@ pub enum FromManager {
     },
     /// For the chat.
     Driver(DriverNews),
+    /// Comes before any channel. `None` if only the processor can help.
+    Random(Option<Seed>),
+    /// Comes with a file from the stick that a device needs, before
+    /// [`FromManager::Dma`].
+    DeviceFile {
+        name: String,
+    },
 }
 
 /// How to find the files that EvolOS may write.
@@ -424,6 +474,12 @@ pub enum ToManager {
     /// The answer to [`FromManager::MayReplace`], as soon as it is true.
     Replace,
     Driver(DriverWish),
+    /// Like [`ToManager::OpenView`], for the camera with this place among the USB
+    /// devices. A person opened it. The last camera goes off.
+    OpenCamera {
+        place: u8,
+        device: Vec<u8>,
+    },
 }
 
 /// The cells for the drivers that a person keeps.
@@ -741,21 +797,39 @@ pub struct FramePart {
     pub data: Vec<u8>,
 }
 
+/// A card that works. A driver counts its cards from 0 on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardState {
+    pub card: u8,
+    pub vendor: u16,
+    pub device: u16,
+    pub address: [u8; 6],
+    pub cable: bool,
+    /// In megabits per second, if the card knows it. A wireless card tells what
+    /// it really achieves, in coarse steps.
+    pub speed: Option<u32>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FrameEvent {
-    /// Sent first and after every change.
-    State {
-        address: [u8; 6],
-        cable: bool,
+    /// Sent first for each card and after every change.
+    State(CardState),
+    Frame {
+        card: u8,
+        part: FramePart,
     },
-    Frame(FramePart),
-    /// The driver gives up. Continues the sentence "The card ...".
-    Fault(String),
+    /// This card does not work. The reason continues the sentence "The card ...".
+    Fault {
+        card: u8,
+        vendor: u16,
+        device: u16,
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FrameRequest {
-    Frame(FramePart),
+    Frame { card: u8, part: FramePart },
 }
 
 /// How far the way into the internet works. Each step needs the ones before.
@@ -779,6 +853,8 @@ pub enum NetworkStage {
     Online,
 }
 
+/// One line into the network. The network sends a list of at least one and at
+/// most [`MAX_LINES`]. New connections prefer the first one.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NetworkState {
     pub stage: NetworkStage,
@@ -790,6 +866,8 @@ pub struct NetworkState {
     pub address: Option<Address>,
     pub router: Option<Ipv4Addr>,
     pub names: Option<Ipv4Addr>,
+    /// In megabits per second.
+    pub speed: Option<u32>,
     /// Why the driver gave up. Continues the sentence "The card ...".
     pub problem: Option<String>,
 }
@@ -805,7 +883,12 @@ pub struct Address {
 pub enum NetworkRequest {
     /// Tries again whether the internet can be reached.
     Check,
-    Set(Addressing),
+    /// A fixed address belongs to one card, the others get theirs from the
+    /// network. Without a card, the first one that works gets it.
+    Set {
+        addressing: Addressing,
+        card: Option<[u8; 6]>,
+    },
     /// Looks for servers with models close to this PC, once. Other cells learn
     /// what it finds with [`ConnectionEvent::Found`].
     Search,
@@ -882,6 +965,31 @@ mod tests {
             assert!(before.iter().all(|part| join.add(part, false).is_none()));
             assert_eq!(join.add(last, true).as_ref(), Some(&text));
         }
+    }
+
+    #[test]
+    fn the_states_of_all_lines_fit_into_a_message() {
+        let state = NetworkState {
+            stage: NetworkStage::RouterSilent,
+            card: Some(NetworkCard {
+                vendor: u16::MAX,
+                device: u16::MAX,
+                wireless: true,
+                has_driver: true,
+            }),
+            hardware_address: Some([255; 6]),
+            automatic: true,
+            address: Some(Address {
+                ip: Ipv4Addr::BROADCAST,
+                prefix: 32,
+            }),
+            router: Some(Ipv4Addr::BROADCAST),
+            names: Some(Ipv4Addr::BROADCAST),
+            speed: Some(u32::MAX),
+            problem: Some("x".repeat(MAX_PROBLEM)),
+        };
+        let states = vec![state; MAX_LINES];
+        assert!(link::encode(&states).len() <= MAX_MESSAGE);
     }
 
     #[test]
@@ -1015,6 +1123,10 @@ mod tests {
                 };
                 MAX_ENDPOINTS
             ],
+            pci: Some(PciRange {
+                bar: u8::MAX,
+                bytes: u32::MAX,
+            }),
         };
         let state = WorkshopEvent::State(WorkshopState {
             step: Step::Works,
@@ -1039,6 +1151,12 @@ mod tests {
             length: u16::MAX,
         };
         assert!(link::encode(&control).len() <= MAX_MESSAGE);
+        let packets = UsbEvent::Packets {
+            endpoint: u8::MAX,
+            part: u8::MAX,
+            lengths: vec![LOST; 256],
+        };
+        assert!(link::encode(&packets).len() <= MAX_MESSAGE);
         let function = evolos_device::Function {
             name: "x"
                 .repeat(evolos_device::MAX_NAME)
@@ -1058,6 +1176,38 @@ mod tests {
             functions: functions.clone(),
         };
         assert!(link::encode(&describe).len() <= MAX_MESSAGE);
+        let introduced = DevicesEvent::Introduced(IntroductionInfo {
+            introduction: Introduction {
+                asks: evolos_device::PublicKey([u8::MAX; 32]),
+                name: "x".repeat(evolos_device::MAX_NAME),
+                acts: evolos_device::PublicKey([u8::MAX; 32]),
+                function: "x".repeat(evolos_device::MAX_NAME),
+            },
+            state: IntroductionState::Ending {
+                asks: true,
+                acts: true,
+            },
+        });
+        assert!(link::encode(&introduced).len() <= MAX_MESSAGE);
+        let thing = AutomationEvent::Thing(Thing {
+            id: ThingId {
+                owner: [u8::MAX; 16],
+                name: "x".repeat(evolos_device::MAX_NAME),
+            },
+            kind: ThingKind::Contact,
+            // A character can have four bytes.
+            about: "\u{1F4A1}".repeat(MAX_SAID),
+            harm: Harm::Possible,
+            from: "x".repeat(evolos_device::MAX_NAME),
+            room: Some("x".repeat(MAX_TAG)),
+            desired: Some(true),
+            reported: Some(true),
+            measured: Some(core::time::Duration::MAX),
+            changed_elsewhere: Some(core::time::Duration::MAX),
+            is_reached: true,
+            may_switch: true,
+        });
+        assert!(link::encode(&thing).len() <= MAX_MESSAGE);
         let changed = DevicesEvent::Changed {
             device: evolos_device::PublicKey([u8::MAX; 32]),
             functions,

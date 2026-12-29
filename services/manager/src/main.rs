@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+mod cameras;
 mod grants;
 mod inner_disks;
 mod listed_drivers;
@@ -28,19 +29,20 @@ use evolos_cell::{
 };
 use evolos_manager::{
     boot_info::BootInfo,
-    hardware::{About, Hardware},
+    hardware::{About, Hardware, pci_kind},
     manifest::{
         CELLS, CONNECTIONS, Driver, Grant, INSTALLER, INTERPRETER, Match, PROGRAM_MEMORY, TRIAL,
         driver_for, neighbours, program,
     },
-    pci::{self, Configuration},
+    pci::{self, Configuration, lending::Lendable},
     policy::Policy,
     switch,
 };
 use evolos_protocol::{
     CellInfo, CellState, ChosenDisk, FromManager, Link, MAX_CARDS, NetworkCard, ROUND,
-    RunningModel, ToManager, VERSION, parts,
+    RunningModel, Service, ToManager, VERSION, parts,
 };
+use evolos_random::Seeds;
 use evolos_release::LIST_FILE;
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
 use listed_drivers::ListedDrivers;
@@ -73,6 +75,8 @@ impl Configuration for Ports {
 #[derive(Clone)]
 struct Resource {
     cell: usize,
+    /// Bus, device and function.
+    device: u16,
     message: FromManager,
     registers: pci::Registers,
 }
@@ -85,15 +89,17 @@ struct Found {
     devices: Vec<(pci::Device, Option<&'static str>)>,
     /// Their drivers will not see them.
     unusable: Vec<pci::Device>,
+    lendable: Vec<Lendable>,
 }
 
-fn find_devices(pci: &mut impl Configuration) -> Found {
+fn find_devices(pci: &mut impl Configuration, limits_devices: bool) -> Found {
     let mut found = Found::default();
     let Found {
         resources,
         network_cards: cards,
         devices,
         unusable,
+        lendable,
     } = &mut found;
     for device in pci::devices(pci) {
         let driver = driver_for(&device);
@@ -107,9 +113,11 @@ fn find_devices(pci: &mut impl Configuration) -> Found {
                 has_driver: driver.is_some(),
             });
         }
+        let number = (device.address >> 8) as u16;
         let mut add = |cell, message, registers| {
             resources.push(Resource {
                 cell,
+                device: number,
                 message,
                 registers,
             });
@@ -122,6 +130,8 @@ fn find_devices(pci: &mut impl Configuration) -> Found {
                 }
                 for structure in structures.into_iter().flatten() {
                     let message = FromManager::Virtio {
+                        vendor: device.vendor,
+                        device: device.device,
                         part: structure.part,
                         offset: structure.offset,
                     };
@@ -141,6 +151,11 @@ fn find_devices(pci: &mut impl Configuration) -> Found {
             }
             None => {}
         }
+    }
+    if limits_devices {
+        let all: Vec<_> = devices.iter().map(|(device, _)| *device).collect();
+        let waiting = devices.iter().filter(|(_, driver)| driver.is_none());
+        *lendable = pci::lending::lendable(pci, &all, waiting.map(|(device, _)| *device));
     }
     found
 }
@@ -167,6 +182,8 @@ struct Manager {
     dma: Handle,
     power: Handle,
     info: BootInfo,
+    /// `None` if only the processor can help.
+    seeds: Option<Seeds>,
     modules: BTreeMap<String, Handle>,
     /// The texts of drivers, by the number of the cell.
     programs: BTreeMap<usize, Handle>,
@@ -176,6 +193,13 @@ struct Manager {
     cells: Vec<Cell>,
     /// The devices of the drivers that a model wrote, by the number of the cell.
     loans: BTreeMap<usize, own_drivers::Loan>,
+    /// Those of them that serve the network, each with the place of its card
+    /// among the network cards.
+    own_cards: BTreeMap<usize, usize>,
+    /// PCI devices for such drivers. Empty if nothing limits them.
+    lendable: Vec<Lendable>,
+    /// When the last PCI device that came back is reset.
+    is_reset: Duration,
     /// Name and size of the disk inside the PC that EvolOS started from.
     start_disk: Option<(String, u64)>,
     /// What to do, at this time at the latest.
@@ -191,6 +215,10 @@ struct Manager {
 fn main() {
     let boot_info = text(&Handle::given(first::BOOT_INFO)).expect("boot information");
     let info = BootInfo::read(&boot_info);
+    let seeds = info.random.seeds(evolos_cell::random());
+    if seeds.is_some() {
+        log!("random numbers come from the firmware");
+    }
     let modules: BTreeMap<_, _> = info
         .modules
         .iter()
@@ -200,7 +228,7 @@ fn main() {
     let hardware = Handle::given(first::HARDWARE);
     let found = hardware
         .ports(0xCF8, 8)
-        .map(|ports| find_devices(&mut Ports(ports)))
+        .map(|ports| find_devices(&mut Ports(ports), info.limits_devices))
         .unwrap_or_default();
 
     let mut report = Hardware::new(found.devices, now());
@@ -209,6 +237,9 @@ fn main() {
         log!("{problem}");
         report.problem(CELLS.len(), &problem, now());
     }
+    let offered = found.lendable.iter();
+    let offered = offered.map(|known| known.about(pci_kind(known.device.class)));
+    report.offer(offered.collect());
 
     let list = modules.get(LIST_FILE).and_then(|list| text(list).ok());
     let list = list.unwrap_or_default();
@@ -222,12 +253,16 @@ fn main() {
         dma: Handle::given(first::DMA),
         power: Handle::given(first::POWER),
         info,
+        seeds,
         modules,
         programs: BTreeMap::new(),
         resources: found.resources,
         network_cards: found.network_cards,
         report,
         loans: BTreeMap::new(),
+        own_cards: BTreeMap::new(),
+        lendable: found.lendable,
+        is_reset: Duration::ZERO,
         start_disk: None,
         chosen_disk: None,
         switching_off: None,
@@ -365,6 +400,7 @@ impl Manager {
             computer: &self.info.computer,
             model: &self.info.model,
             board: &self.info.board,
+            devices: &self.info.devices(),
         };
         if !self.report.update(&about, now()) {
             return;
@@ -408,18 +444,29 @@ impl Manager {
                 .iter()
                 .position(|cell| cell.name == connection.cells[1 - side])
                 .expect("checked by a test");
-            if self.cells[other].link.is_none() {
-                continue;
-            }
-            let message = FromManager::Connect {
-                service: connection.service,
-                version: VERSION,
-            };
-            let (mine, theirs) = Handle::channel()?;
-            self.give(index, message.clone(), mine, ENDPOINT)?;
-            // A neighbour that is just ending gets a new channel later.
-            let _ = self.give(other, message, theirs, ENDPOINT);
+            self.introduce(index, other, connection.service)?;
         }
+        if index == own_drivers::network() {
+            for card in self.own_cards.keys().copied().collect::<Vec<_>>() {
+                self.introduce(index, card, Service::Frames)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Creates a new channel between two cells, if the other one runs.
+    fn introduce(&mut self, index: usize, other: usize, service: Service) -> Result<(), Error> {
+        if self.cells[other].link.is_none() {
+            return Ok(());
+        }
+        let message = FromManager::Connect {
+            service,
+            version: VERSION,
+        };
+        let (mine, theirs) = Handle::channel()?;
+        self.give(index, message.clone(), mine, ENDPOINT)?;
+        // A neighbour that is just ending gets a new channel later.
+        let _ = self.give(other, message, theirs, ENDPOINT);
         Ok(())
     }
 
@@ -529,6 +576,9 @@ impl Manager {
                     }
                 }
                 ToManager::OpenView { place, kind } => self.open_view(place, kind, memory),
+                ToManager::OpenCamera { place, device } => {
+                    self.open_camera(place, device, memory);
+                }
                 ToManager::CloseView { place } => self.close_view(place),
                 ToManager::Install(chosen) => self.install(chosen),
                 ToManager::OpenStart(chosen) => self.open_start(chosen),
@@ -680,30 +730,32 @@ impl Manager {
         self.cells[index].state = state;
         for (other, manifest) in CELLS.iter().enumerate() {
             if manifest.grants.contains(&Grant::Overview) {
-                let _ = self.tell(other, cell_message(index, &self.cells));
+                let _ = self.tell(other, self.cell_message(index));
             }
         }
     }
-}
 
-fn cell_message(index: usize, cells: &[Cell]) -> FromManager {
-    let manifest = &CELLS[index];
-    let join = |parts: Vec<&str>| {
-        if parts.is_empty() {
-            "none".to_string()
-        } else {
-            parts.join(", ")
+    fn cell_message(&self, index: usize) -> FromManager {
+        let manifest = &CELLS[index];
+        let join = |parts: Vec<&str>| {
+            if parts.is_empty() {
+                "none".to_string()
+            } else {
+                parts.join(", ")
+            }
+        };
+        let limits_devices = self.info.limits_devices;
+        let grants = manifest.grants.iter();
+        let rights = grants.map(|grant| grant.description(limits_devices));
+        FromManager::Cell {
+            index: index as u8,
+            cell: CellInfo {
+                name: manifest.name.into(),
+                state: self.cells[index].state,
+                restarts: self.cells[index].restarts,
+                rights: join(rights.collect()),
+                talks_to: join(neighbours(manifest.name).collect()),
+            },
         }
-    };
-    let grants = manifest.grants.iter().map(|grant| grant.description());
-    FromManager::Cell {
-        index: index as u8,
-        cell: CellInfo {
-            name: manifest.name.into(),
-            state: cells[index].state,
-            restarts: cells[index].restarts,
-            rights: join(grants.collect()),
-            talks_to: join(neighbours(manifest.name).collect()),
-        },
     }
 }

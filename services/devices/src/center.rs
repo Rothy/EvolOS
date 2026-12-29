@@ -5,13 +5,15 @@ use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_protocol::{
-    ConnectionEvent, DeviceConnectionRequest, DeviceListRequest, DevicesEvent, DevicesRequest,
-    PairingProblem, Saving, UnitConnectionEvent, UnitConnectionRequest,
+    ConnectionEvent, ControlEvent, ControlRequest, DeviceConnectionRequest, DeviceListRequest,
+    DevicesEvent, DevicesRequest, PairingProblem, Saving, UnitConnectionEvent,
+    UnitConnectionRequest,
 };
 use evolos_secure::{Identity, Random};
 use evolos_unit::{Act, Managers, News, Order, Unreadable};
 
 use crate::{
+    control::Control,
     devices::{Devices, Input, NotAdded, Output},
     lines::{Lines, Step},
     pairing::Paired,
@@ -30,6 +32,8 @@ pub struct Center {
     pub on_stick: OnStick,
     lines: Lines,
     managers: Managers<Devices>,
+    /// For Automation.
+    control: Control,
     /// Other managers may need a newer list.
     may_share: bool,
     random: Random,
@@ -44,6 +48,7 @@ impl Center {
             on_stick: OnStick::default(),
             lines: Lines::new(random),
             managers: Managers::new(random),
+            control: Control::default(),
             may_share: true,
             random,
             me: None,
@@ -64,6 +69,7 @@ impl Center {
             }
             let key = self.devices.private_key();
             self.me = key.map(Identity::from_private);
+            self.control.loaded();
         }
         Ok(is_new)
     }
@@ -112,16 +118,23 @@ impl Center {
             NotAdded::Name | NotAdded::Known => PairingProblem::Name,
         })?;
         self.changed();
-        Ok(Self::chat_only(outputs))
+        Ok(self.told(outputs))
     }
 
     /// Nothing is sent to a device by these.
-    fn chat_only(outputs: Vec<Output>) -> Vec<Effect> {
-        let events = outputs.into_iter().filter_map(|output| match output {
-            Output::Chat(event) => Some(Effect::Chat(event)),
-            Output::Send { .. } | Output::Disconnect(_) => None,
-        });
-        events.collect()
+    fn told(&mut self, outputs: Vec<Output>) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for output in outputs {
+            match output {
+                Output::Chat(event) => {
+                    self.control.heard(&event);
+                    effects.push(Effect::Chat(event));
+                }
+                Output::Control { number, result } => self.control.answered(number, result),
+                Output::Send { .. } | Output::Disconnect(_) => {}
+            }
+        }
+        effects
     }
 
     /// Whether this EvolOS can prove who it is.
@@ -144,7 +157,44 @@ impl Center {
     pub fn chat_connected(&mut self, now: Duration) -> Vec<Effect> {
         let acts = self.managers.chat_connected();
         self.act(acts);
-        self.follow(Vec::from([Step::Device(Input::ChatConnected)]), now)
+        let mut effects = self.follow(Vec::from([Step::Device(Input::ChatConnected)]), now);
+        // It needs the device in its list to show what this is about.
+        let question = self.control.question();
+        effects.extend(self.told(question.into_iter().collect()));
+        effects
+    }
+
+    pub fn control_connected(&mut self) -> Vec<Effect> {
+        let outputs = self.control.connected(&mut self.devices);
+        self.told(outputs)
+    }
+
+    pub fn control_lost(&mut self) -> Vec<Effect> {
+        let outputs = self.control.lost(&mut self.devices);
+        self.told(outputs)
+    }
+
+    /// Whether Automation may ask for more.
+    pub fn hears_control(&self) -> bool {
+        self.control.hears()
+    }
+
+    /// The next message for Automation, while it reads.
+    pub fn next_control(&mut self) -> Option<ControlEvent> {
+        self.control.next(&self.devices)
+    }
+
+    /// A wish of Automation. It changes nothing in the list.
+    pub fn control(&mut self, request: ControlRequest, now: Duration) -> Vec<Effect> {
+        let outputs = self.control.wish(request, &mut self.devices, now);
+        let mut effects = self.follow_all(outputs, now);
+        effects.extend(self.settle(now));
+        effects
+    }
+
+    fn settle(&mut self, now: Duration) -> Vec<Effect> {
+        let outputs = self.control.settle(&self.devices, now);
+        self.told(outputs)
     }
 
     pub fn units_connected(&mut self, now: Duration) -> Vec<Effect> {
@@ -172,13 +222,25 @@ impl Center {
             match act {
                 Act::Network(request) => effects.push(Effect::Units(request)),
                 Act::News(news) => effects.push(Effect::Chat(event(news))),
-                Act::Changed(outputs) => effects.extend(Self::chat_only(outputs)),
+                Act::Changed(outputs) => effects.extend(self.told(outputs)),
             }
         }
         effects
     }
 
     pub fn chat(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
+        let mut effects = match request {
+            DevicesRequest::Answer { number, agreed } => {
+                let outputs = self.control.answer(number, agreed, &mut self.devices, now);
+                self.follow_all(outputs, now)
+            }
+            request => self.asked(request, now),
+        };
+        effects.extend(self.settle(now));
+        effects
+    }
+
+    fn asked(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
         self.changed();
         if let Some(order) = order(&request) {
             let me = self.me.as_ref();
@@ -200,7 +262,9 @@ impl Center {
             return Vec::new();
         };
         let steps = self.lines.event(event, me, now);
-        self.follow(steps, now)
+        let mut effects = self.follow(steps, now);
+        effects.extend(self.settle(now));
+        effects
     }
 
     /// Does what is due.
@@ -214,7 +278,8 @@ impl Center {
             effects.extend(self.follow(steps, now));
         }
         let visits = self.visits();
-        let outputs = self.devices.go_on_updating(visits, now);
+        let mut outputs = self.devices.go_on_updating(visits, now);
+        outputs.extend(self.devices.go_on_introducing(visits, now));
         if !outputs.is_empty() {
             self.changed();
             effects.extend(self.follow_all(outputs, now));
@@ -235,6 +300,7 @@ impl Center {
             self.changed();
         }
         effects.extend(self.act(acts));
+        effects.extend(self.settle(now));
         effects
     }
 
@@ -244,7 +310,8 @@ impl Center {
             .then(|| self.lines.deadline(&self.devices, now))
             .flatten();
         let managers = self.managers.deadline(&self.devices, now);
-        let all = [self.devices.deadline(), lines, managers];
+        let control = self.control.deadline();
+        let all = [self.devices.deadline(), lines, managers, control];
         all.into_iter().flatten().min()
     }
 
@@ -287,8 +354,8 @@ impl Center {
 
     fn carry(&mut self, output: Output, effects: &mut Vec<Effect>, now: Duration) -> Vec<Step> {
         match output {
-            Output::Chat(event) => {
-                effects.push(Effect::Chat(event));
+            output @ (Output::Chat(_) | Output::Control { .. }) => {
+                effects.extend(self.told(Vec::from([output])));
                 Vec::new()
             }
             Output::Send {

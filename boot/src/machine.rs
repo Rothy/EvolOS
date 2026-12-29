@@ -6,7 +6,7 @@ use core::{
     fmt,
     sync::atomic::{AtomicBool, Ordering},
 };
-use evolos_api::{PAGE, PowerAction, SYSCALL_VECTOR};
+use evolos_api::{Error, PAGE, PowerAction, SYSCALL_VECTOR};
 use evolos_kernel::{
     Caching, Extent, Kernel, Machine, Memory, Next, elf,
     frames::{Frames, LARGE_PAGE},
@@ -17,7 +17,9 @@ use crate::{
     apic,
     console::{self, println},
     cpu::{self, ExtendedState, Lock, Registers},
-    heap, version,
+    heap,
+    iommu::Iommu,
+    version,
 };
 
 /// Address space of a cell. Everything below belongs to the kernel.
@@ -63,6 +65,7 @@ pub struct X86 {
     /// Address ranges of devices the kernel keeps to itself.
     pub reserved: Vec<(u64, u64)>,
     pub physical_end: u64,
+    pub iommu: Option<Iommu>,
 }
 
 fn clear(address: u64, bytes: u64) {
@@ -348,6 +351,29 @@ impl Machine for X86 {
                 .any(|&(start, stop)| address < stop && start < end)
     }
 
+    fn domain_create(&mut self, devices: &[u16]) -> Result<u16, Error> {
+        let iommu = self.iommu.as_mut().ok_or(Error::Denied)?;
+        iommu
+            .create(devices, &mut self.frames)
+            .ok_or(Error::NoMemory)
+    }
+
+    fn domain_add(&mut self, domain: u16, extent: Extent) -> bool {
+        let iommu = self.iommu.as_mut();
+        iommu.is_some_and(|iommu| iommu.add(domain, extent, &mut self.frames))
+    }
+
+    fn domain_remove(&mut self, domain: u16, extent: Extent) -> bool {
+        let iommu = self.iommu.as_mut();
+        iommu.is_some_and(|iommu| iommu.remove(domain, extent))
+    }
+
+    fn domain_end(&mut self, domain: u16) {
+        if let Some(iommu) = &mut self.iommu {
+            iommu.end(domain, &mut self.frames);
+        }
+    }
+
     fn context_create(&mut self, entry: u64, stack: u64, argument: u64) -> Context {
         Context {
             extended: ExtendedState::new(),
@@ -397,6 +423,15 @@ impl Machine for X86 {
     fn first_cell_ended(&mut self) {
         panic!("the first cell has ended");
     }
+}
+
+/// Writes to the log what devices have tried since the last time.
+fn log_faults(machine: &mut X86) {
+    let Some(mut iommu) = machine.iommu.take() else {
+        return;
+    };
+    iommu.look_for_faults(|fault| machine.log(format_args!("{fault}")));
+    machine.iommu = Some(iommu);
 }
 
 struct Shared(UnsafeCell<Option<Kernel<X86>>>);
@@ -497,6 +532,9 @@ pub extern "sysv64" fn enter(saved: *mut Registers, cpu: usize) -> ! {
     let from_cell = !in_kernel && kernel.enter(cpu);
     if vector == TIMER {
         kernel.tick(cpu);
+        if cpu == 0 {
+            log_faults(&mut kernel.machine);
+        }
     }
     if from_cell {
         if let Some(context) = kernel.context(cpu) {

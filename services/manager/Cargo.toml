@@ -13,6 +13,7 @@ test = false
 [dependencies]
 evolos-cell = { path = "../../sdk/cell" }
 evolos-protocol = { path = "../../sdk/protocol" }
+evolos-random = { path = "../../sdk/random" }
 evolos-release = { path = "../../sdk/release", features = ["signatures"] }
 evolos-saved = { path = "../../sdk/saved" }
 

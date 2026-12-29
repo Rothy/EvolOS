@@ -22,10 +22,10 @@ const PIN: u8 = 8;
 /// As in the firmware: how many connections one device has.
 const PLACES: usize = 2;
 
-struct Thing {
-    device: FakeDevice,
+pub(crate) struct Thing {
+    pub device: FakeDevice,
     address: SocketAddr,
-    is_on: bool,
+    pub is_on: bool,
 }
 
 impl Thing {
@@ -39,24 +39,24 @@ impl Thing {
 }
 
 /// One end of a connection, on the side of the device.
-struct Socket {
+pub(crate) struct Socket {
     thing: usize,
     place: Place,
 }
 
-struct Home {
-    center: Center,
-    things: Vec<Thing>,
+pub(crate) struct Home {
+    pub center: Center,
+    pub things: Vec<Thing>,
     sockets: BTreeMap<u32, Socket>,
-    now: Duration,
-    events: Vec<DevicesEvent>,
+    pub now: Duration,
+    pub events: Vec<DevicesEvent>,
     /// Everything that EvolOS gave to the network.
     sent: Vec<Vec<u8>>,
     most_sockets: usize,
 }
 
 impl Home {
-    fn new(count: usize) -> Home {
+    pub fn new(count: usize) -> Home {
         let mut center = Center::new(random);
         assert_eq!(center.loaded(&[], true), Ok(true));
         assert!(center.has_key());
@@ -99,7 +99,7 @@ impl Home {
             }));
     }
 
-    fn follow(&mut self, effects: Vec<Effect>) {
+    pub fn follow(&mut self, effects: Vec<Effect>) {
         let mut effects = std::collections::VecDeque::from(effects);
         while let Some(effect) = effects.pop_front() {
             match effect {
@@ -164,12 +164,12 @@ impl Home {
         data.collect()
     }
 
-    fn chat(&mut self, request: DevicesRequest) {
+    pub fn chat(&mut self, request: DevicesRequest) {
         let effects = self.center.chat(request, self.now);
         self.follow(effects);
     }
 
-    fn seconds(&mut self, seconds: u64) {
+    pub fn seconds(&mut self, seconds: u64) {
         let end = self.now + Duration::from_secs(seconds);
         let mut steps = 0;
         loop {
@@ -188,7 +188,7 @@ impl Home {
         self.follow(effects);
     }
 
-    fn pull_out(&mut self, number: usize) {
+    pub fn pull_out(&mut self, number: usize) {
         self.things[number].is_on = false;
         let lost = |(id, socket): (&u32, &Socket)| (socket.thing == number).then_some(*id);
         let ids: Vec<u32> = self.sockets.iter().filter_map(lost).collect();
@@ -200,7 +200,7 @@ impl Home {
         }
     }
 
-    fn switch(&mut self, number: usize, on: bool) {
+    pub fn switch(&mut self, number: usize, on: bool) {
         self.events.clear();
         let device = self.things[number].device.key();
         self.chat(DevicesRequest::Switch {
@@ -212,11 +212,11 @@ impl Home {
         });
     }
 
-    fn is_on(&self, number: usize) -> bool {
+    pub fn is_on(&self, number: usize) -> bool {
         self.things[number].device.board.pin(PIN) == Some(true)
     }
 
-    fn outcome(&self) -> Option<&DevicesEvent> {
+    pub fn outcome(&self) -> Option<&DevicesEvent> {
         let mut all = self.events.iter();
         all.find(|event| {
             matches!(
@@ -233,7 +233,7 @@ impl Home {
         }
     }
 
-    fn infos(&mut self) -> Vec<DeviceInfo> {
+    pub fn infos(&mut self) -> Vec<DeviceInfo> {
         let effects = self.center.chat_connected(self.now);
         let infos = effects.into_iter().filter_map(|effect| match effect {
             Effect::Chat(DevicesEvent::Device(info)) => Some(info),
@@ -242,7 +242,7 @@ impl Home {
         infos.collect()
     }
 
-    fn accept_all(&mut self) {
+    pub fn accept_all(&mut self) {
         for thing in 0..self.things.len() {
             let device = self.things[thing].device.key();
             self.chat(DevicesRequest::Accept {

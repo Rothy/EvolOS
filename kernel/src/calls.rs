@@ -1,9 +1,9 @@
 use alloc::{string::String, vec, vec::Vec};
 use core::mem::{offset_of, size_of};
 use evolos_api::{
-    CHANNEL_COST, Call, Error, ExitReason, MAX_CHANNELS, MAX_HANDLES, MAX_LOG, MAX_MAPPINGS,
-    MAX_MESSAGE, MAX_NAME, MAX_QUEUE, MAX_THREADS, MAX_WAIT, PAGE, PowerAction, Priority, Rights,
-    SpawnRequest,
+    CHANNEL_COST, Call, Error, ExitReason, MAX_CHANNELS, MAX_DEVICES, MAX_HANDLES, MAX_LOG,
+    MAX_MAPPINGS, MAX_MESSAGE, MAX_NAME, MAX_QUEUE, MAX_THREADS, MAX_WAIT, PAGE, PowerAction,
+    Priority, Rights, SpawnRequest,
 };
 
 use crate::{
@@ -65,7 +65,7 @@ impl<M: Machine> Kernel<M> {
             Call::Send => return self.send(cell, a, [b, c], d, Rights(e as u32)),
             Call::Receive => return self.receive(cell, a, b, c, d),
             Call::Wait => return self.wait(cpu, cell, a, b, c),
-            Call::MemoryCreate => return self.memory_create(cell, a, false),
+            Call::MemoryCreate => return self.memory_create(cell, a, None),
             Call::MemoryMap => return self.memory_map(cell, a, b != 0),
             Call::MemorySize => {
                 let handle = self.handle(cell, a, Rights::NONE)?;
@@ -76,7 +76,7 @@ impl<M: Machine> Kernel<M> {
                 let Object::Memory(memory) = &mut self.objects[handle.object].object else {
                     return Err(Error::WrongType);
                 };
-                if !memory.for_devices {
+                if memory.authority.is_none() {
                     return Err(Error::Denied);
                 }
                 memory.exposed = true;
@@ -175,8 +175,21 @@ impl<M: Machine> Kernel<M> {
                 self.machine.port_write(port, c, d);
             }
             Call::DmaCreate => {
-                self.authority(cell, a, |object| matches!(object, Object::Dma))?;
-                return self.memory_create(cell, b, true);
+                self.authority(cell, a, |object| matches!(object, Object::Dma(_)))?;
+                let authority = self.handle(cell, a, Rights::MANAGE)?.object;
+                return self.memory_create(cell, b, Some(authority));
+            }
+            Call::DmaLimit => {
+                self.authority(cell, a, |object| matches!(object, Object::Dma(None)))?;
+                let devices = self
+                    .copy_numbers(cell, b, c, MAX_DEVICES)?
+                    .into_iter()
+                    .map(|device| u16::try_from(device).map_err(|_| Error::BadArgument))
+                    .collect::<Result<Vec<u16>, Error>>()?;
+                let charge = self.charge(cell, 0)?;
+                let domain = self.machine.domain_create(&devices);
+                let domain = domain.inspect_err(|_| self.refund(charge))?;
+                return self.give_new(cell, Object::Dma(Some(domain)), charge);
             }
             Call::Power => {
                 self.authority(cell, a, |object| matches!(object, Object::Power))?;
@@ -479,25 +492,38 @@ impl<M: Machine> Kernel<M> {
         Ok(0)
     }
 
-    fn memory_create(&mut self, cell: Id, bytes: u64, for_devices: bool) -> Result<u64, Error> {
+    fn memory_create(&mut self, cell: Id, bytes: u64, authority: Option<Id>) -> Result<u64, Error> {
         let bytes = bytes
             .checked_next_multiple_of(PAGE)
             .filter(|&bytes| bytes > 0)
             .ok_or(Error::BadArgument)?;
         let charge = self.charge(cell, bytes)?;
-        let Some(extents) = self.machine.frames_allocate(bytes, for_devices) else {
+        let frames = self.machine.frames_allocate(bytes, authority.is_some());
+        let Some(extents) = frames else {
             self.refund(charge);
             return Err(Error::NoMemory);
+        };
+        if let Some(authority) = authority {
+            self.objects[authority].references += 1;
+        }
+        let is_reached = match self.domain(authority) {
+            Some(domain) => self.machine.domain_add(domain, extents[0]),
+            None => true,
         };
         let memory = Memory {
             extents,
             bytes,
             caching: Caching::Normal,
             owned: true,
-            for_devices,
+            authority,
             exposed: false,
         };
-        self.give_new(cell, Object::Memory(memory), charge)
+        let number = self.give_new(cell, Object::Memory(memory), charge)?;
+        if !is_reached {
+            self.take_back(cell, [number, 0]);
+            return Err(Error::NoMemory);
+        }
+        Ok(number)
     }
 
     fn memory_map(&mut self, cell: Id, number: u64, writable: bool) -> Result<u64, Error> {

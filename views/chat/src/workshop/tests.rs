@@ -4,7 +4,7 @@ use evolos_devices_view::Action as DeviceChange;
 use evolos_protocol::{
     Cloud, FromManager, ModelEvent, Paper, RemoteModel, Server, WindowEvent, WorkshopState, keys,
 };
-use std::vec;
+use std::{slice, vec};
 
 fn device() -> UsbDevice {
     UsbDevice {
@@ -79,7 +79,7 @@ fn a_device_without_a_driver_leads_there_and_back() {
     assert_eq!(app.view, View::Workshop);
     let begin = tell(WorkshopRequest::Begin(device()));
     assert!(caused(&mut app).contains(&begin));
-    go_to(&mut app, Step::Source);
+    go_to(&mut app, Step::Stuck);
     app.window(WindowEvent::Wheel(-3));
     app.view();
     press(&mut app, keys::TAB);
@@ -169,9 +169,9 @@ fn every_question_ends() {
 }
 
 #[test]
-fn a_program_gets_the_place_of_the_device() {
+fn a_program_starts_by_itself_at_the_place_of_the_device() {
     let mut app = started();
-    go_to(&mut app, Step::Program);
+    go_to(&mut app, Step::Question);
     app.workshop(WorkshopEvent::Paper {
         paper: Paper::Program,
         text: "go()".into(),
@@ -181,21 +181,70 @@ fn a_program_gets_the_place_of_the_device() {
         place: vec![1, place],
         program: "go()".into(),
     };
-    app.change_workshop(Change::Try);
-    let try_it = tell(WorkshopRequest::Try);
-    assert_eq!(caused(&mut app), [try_it.clone(), attempt(2)]);
+    app.change_workshop(Change::Yes);
+    let words = String::new();
+    assert_eq!(
+        caused(&mut app),
+        [tell(WorkshopRequest::Build {
+            words: words.clone()
+        })]
+    );
+    go_to(&mut app, Step::Trying);
+    assert_eq!(caused(&mut app), [attempt(2)]);
+    go_to(&mut app, Step::Runs);
     let elsewhere = UsbDevice {
         place: vec![1, 5],
         ..device()
     };
     app.manager(FromManager::Unused(Some(elsewhere)));
     app.manager(FromManager::AllUnused);
-    app.change_workshop(Change::Try);
-    assert_eq!(caused(&mut app), [try_it, attempt(5)]);
-    go_to(&mut app, Step::Trying);
-    app.workshop_lost();
+    app.change_workshop(Change::DoesNotWork);
+    assert_eq!(
+        caused(&mut app),
+        [tell(WorkshopRequest::DoesNotWork { words })]
+    );
     let end = Effect::Manager(ToManager::EndDriver);
+    go_to(&mut app, Step::Writing);
+    assert_eq!(caused(&mut app), slice::from_ref(&end));
+    go_to(&mut app, Step::Trying);
+    assert_eq!(caused(&mut app), [attempt(5)]);
+    app.workshop_lost();
     assert_eq!(caused(&mut app), [end]);
+}
+
+#[test]
+fn a_person_elsewhere_hears_only_what_needs_them() {
+    let mut app = started();
+    for step in [Step::Guessing, Step::Writing, Step::Trying, Step::Works] {
+        go_to(&mut app, step);
+        assert!(!app.status().0.contains("needs you"), "{step:?}");
+    }
+    for step in [Step::Question, Step::Impossible, Step::Runs, Step::Stuck] {
+        app.hint = None;
+        go_to(&mut app, step);
+        assert!(app.status().0.contains("needs you"), "{step:?}");
+        app.hint = None;
+        go_to(&mut app, step);
+        assert!(!app.status().0.contains("needs you"), "only once");
+    }
+    app.view = View::Workshop;
+    app.hint = None;
+    go_to(&mut app, Step::Runs);
+    assert!(app.hint.is_none());
+}
+
+#[test]
+fn the_work_goes_on_when_a_model_is_chosen() {
+    let mut app = started();
+    go_to(&mut app, Step::Stuck);
+    app.change_workshop(Change::ChooseModel);
+    assert_eq!(app.view, View::Setup);
+    assert!(!caused(&mut app).contains(&tell(WorkshopRequest::GoOn)));
+    app.setup.models.restore(RemoteModel {
+        server: Server::Cloud(Cloud::Mistral),
+        name: "large".into(),
+    });
+    assert!(caused(&mut app).contains(&tell(WorkshopRequest::GoOn)));
 }
 
 #[test]
@@ -206,7 +255,7 @@ fn the_name_is_that_of_a_strong_model() {
     };
     let mut app = started();
     app.view = View::Workshop;
-    go_to(&mut app, Step::Source);
+    go_to(&mut app, Step::Question);
     for name in ["tiny-3b", "large"] {
         app.setup.models.restore(model(name));
     }

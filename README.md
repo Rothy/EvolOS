@@ -6,9 +6,9 @@ Every feature you never use still needs updates and can have security holes. Evo
 
 Plug in a USB stick, start the PC, chat. There is no Windows and no Linux underneath, but our own microkernel written in Rust. Every driver and even the AI runs isolated from the rest. On an office PC with a processor from 2017, which Windows 11 does not officially support, the AI answers at about 12 tokens per second, without any network.
 
-![A chat in EvolOS. The panel on the right shows the cells and what the model cell may do](docs/images/chat.png)
+![A chat in EvolOS. The panel on the right shows the cells and how they are connected](docs/images/chat.png)
 
-*Real screenshot, taken in QEMU. The panel shows the only right the AI has: to read its own model file.*
+*Real screenshot, taken in QEMU. Every part of EvolOS runs in a cell of its own, also the AI.*
 
 [Try it](#try-it) · [Start from a USB stick](docs/usb-stick.md) · [How it works today](docs/architecture.md) · [Full plan](docs/plan.md) · [Contribute](CONTRIBUTING.md)
 
@@ -64,7 +64,10 @@ This is how everything should work here: each task starts with no rights and get
 | Chat with an AI model on the device, without a network | Works on a real PC, about 12 tokens per second |
 | Screen, and a USB driver for keyboard and mouse, each in its own cell | Works on a real PC, even when plugged in while running |
 | Network that finds its address, checks the internet connection and says what is wrong | Works on a real PC, faults tested in QEMU |
+| [Several network cards at the same time](docs/adr/0064-several-lines-at-once.md): new connections prefer the faster one and use another one if it fails | Works in QEMU |
 | Driver for [25 Intel network cards](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |
+| Driver for [14 Intel network cards with 2.5 gigabits](drivers/net/igc/driver.toml), the I225 and I226 | Ready to try, tested only with a simulated card |
+| Wi-Fi with WPA2 and WPA3, and a driver for [Intel cards](drivers/net/iwx/driver.toml) from the AX200 to the AX211 | Ready to try, tested only against a simulated card and network |
 | Driver for NVMe disks: shows size and partitions | Works on a real PC with a Samsung disk (`144d:a804`) |
 | [Installing on an NVMe disk](docs/usb-stick.md#install-evolos-on-a-disk) after a clear yes, starting without the stick, and [updates](docs/adr/0049-updates.md) from GitHub | Works on a real PC, power cuts and going back tested in QEMU |
 | Settings that stay on the stick, even after a power cut | Works on a real PC, power cuts tested in QEMU |
@@ -78,7 +81,8 @@ This is how everything should work here: each task starts with no rights and get
 | A crashed cell starts again while the others go on | Works in QEMU |
 | Encrypted connection to GitHub | Works in QEMU with the real GitHub |
 | Microcontrollers with [EvolOS Embedded](embedded/README.md): [paired over USB](docs/testing.md#manage-a-device), then used over the home network | Works in QEMU, also with a real ESP32-C3 and ESP32 |
-| A strong AI model writes a driver for a USB device, and you [approve each step](docs/adr/0035-workshop-for-drivers.md). What works [stays with its device](docs/adr/0037-drivers-that-stay.md), and others can load it from a [signed list](docs/adr/0054-drivers-from-a-signed-list.md) | Works in QEMU with prepared answers and a list for tests, ready to try with a real model and device |
+| A strong AI model [writes a driver](docs/adr/0035-workshop-for-drivers.md) for a USB device, or [with VT-d for some PCI devices](docs/adr/0065-own-drivers-for-pci-devices.md) such as network cards, after one yes, and a [reviewer](docs/adr/0062-reviewer-for-drivers.md) checks it before it starts. What works [stays with its device](docs/adr/0037-drivers-that-stay.md), and others can load it from a [signed list](docs/adr/0054-drivers-from-a-signed-list.md) | Works in QEMU, also with a program that a real model wrote, ready to try with a real device |
+| The live picture of a [USB camera](docs/adr/0063-cameras.md), on only while you look at it. If one does not follow the standard, a model can [write its driver](docs/adr/0067-own-drivers-for-cameras.md) | Works in QEMU with cameras that we wrote ourselves, not tried with a real one |
 | Driver for PS/2 keyboards | Works in QEMU |
 
 The real PCs are an HP and a Lenovo ThinkCentre M710q, both with an Intel Core i5-7400T and 8 GB of memory. They start from a USB stick, with Secure Boot off. [Tell us about yours](CONTRIBUTING.md#ideas-and-questions).
@@ -87,7 +91,7 @@ The real PCs are an HP and a Lenovo ThinkCentre M710q, both with an Intel Core i
 
 **Built with AI, and open about it.** AI coding agents write most of the code. A person directs them, decides and answers for the result. The language model runs on an engine that started as [NightRun](vendor/nightrun/README.md).
 
-**Not proven yet.** Nobody has audited the kernel independently, and a driver that was taken over could still [reach all memory](docs/architecture.md#known-limits). Please do not protect real data with EvolOS. If you know kernels, [your review](https://github.com/Rothy/EvolOS/issues/3) helps most.
+**Not proven yet.** Nobody has audited the kernel independently, and on many PCs, a driver that was taken over could still [reach all memory](docs/architecture.md#known-limits). Please do not protect real data with EvolOS. If you know kernels, [your review](https://github.com/Rothy/EvolOS/issues/3) helps most.
 
 ## Try it
 

@@ -187,6 +187,7 @@ impl App {
         match origin {
             Origin::Message(message) => self.messages[message].text = text,
             Origin::Kept(id) => self.kept.set_text(id, text),
+            Origin::Camera => {}
         }
     }
 
@@ -396,7 +397,7 @@ impl App {
         };
         let waits = match self.view {
             View::Chat => true,
-            View::Setup | View::Devices | View::Workshop => false,
+            View::Setup | View::Devices | View::Automation | View::Workshop => false,
             View::Made(origin) => view.of == Some(origin),
         };
         if waits && self.editor.is_blank() && self.question.is_none() && self.shown.is_none() {

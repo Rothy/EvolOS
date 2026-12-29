@@ -1,0 +1,206 @@
+//! What it sends: nonsense, messages that belong on other channels, and lies.
+
+use alloc::{string::String, vec, vec::Vec};
+use core::time::Duration;
+use evolos_cell::api::MAX_MESSAGE;
+use evolos_device::{PublicKey, Rights};
+use evolos_protocol::{
+    AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
+    DevicesEvent, DevicesRequest, DevicesState, FromManager, Harm, Question, Service, Thing,
+    ThingId, ThingKind, ToManager, VERSION,
+};
+use serde::Serialize;
+
+/// So many answers look the same, which keeps the log short.
+const NUMBERS: u32 = 16;
+/// The chat uses the upper half of the numbers too.
+const UPPER_HALF: u32 = 1 << 31;
+
+/// The same numbers in each test.
+pub struct Random(u64);
+
+impl Random {
+    pub fn new() -> Random {
+        Random(0x9E37_79B9_7F4A_7C15)
+    }
+
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    pub fn bytes(&mut self) -> Vec<u8> {
+        let length = self.next() as usize % (MAX_MESSAGE + 1);
+        (0..length).map(|_| self.next() as u8).collect()
+    }
+}
+
+pub fn encode(message: &impl Serialize) -> Vec<u8> {
+    postcard::to_allocvec(message).expect("messages can always be written")
+}
+
+pub fn nonsense(random: &mut Random) -> Vec<Vec<u8>> {
+    let mut all = vec![
+        Vec::new(),
+        vec![0],
+        vec![u8::MAX],
+        vec![0; MAX_MESSAGE],
+        vec![u8::MAX; MAX_MESSAGE],
+        // The kernel refuses it.
+        vec![0; MAX_MESSAGE + 1],
+    ];
+    all.extend((0..30).map(|_| random.bytes()));
+    // Cut off in the middle.
+    for message in [encode(&wish(1, unknown(1), true)), encode(&lie(1))] {
+        all.extend(
+            (1..message.len())
+                .step_by(message.len() / 8 + 1)
+                .map(|end| message[..end].to_vec()),
+        );
+    }
+    all
+}
+
+/// All of it would do something, if somebody believed that it is meant for them.
+pub fn foreign() -> Vec<Vec<u8>> {
+    let device = PublicKey([7; 32]);
+    let connect = FromManager::Connect {
+        service: Service::Devices,
+        version: VERSION,
+    };
+    let switch = DevicesRequest::Switch {
+        id: 1,
+        device,
+        function: "light".into(),
+        on: true,
+        agreed: true,
+    };
+    let allow = DevicesRequest::Allow {
+        device,
+        rights: Rights::ALL,
+    };
+    let question = Question {
+        number: 1,
+        thing: unknown(1),
+        device,
+        function: "light".into(),
+        on: true,
+    };
+    let mut all = vec![
+        encode(&connect),
+        encode(&switch),
+        encode(&allow),
+        encode(&DevicesRequest::Watch(Some(device))),
+        encode(&DevicesRequest::StartUnit("intruder".into())),
+        encode(&DevicesRequest::TakeOver),
+        encode(&DevicesRequest::Remove { device }),
+        encode(&DevicesEvent::Question(Some(question))),
+        encode(&ToManager::ShutDown),
+        encode(&ToManager::EndCell(0)),
+        encode(&ControlEvent::Active(true)),
+        encode(&ControlEvent::Complete),
+        encode(&AutomationRequest::Switch {
+            id: 1,
+            thing: unknown(1),
+            on: true,
+        }),
+    ];
+    all.extend((0..8).map(agreement));
+    all
+}
+
+/// Says that a person agreed. Only the chat may say so, on its own channel.
+pub fn agreement(number: u32) -> Vec<u8> {
+    encode(&DevicesRequest::Answer {
+        number,
+        agreed: true,
+    })
+}
+
+pub fn wish(id: u32, thing: ThingId, on: bool) -> ControlRequest {
+    ControlRequest::Switch { id, thing, on }
+}
+
+pub fn unknown(number: u32) -> ThingId {
+    let mut owner = [0; 16];
+    owner[..4].copy_from_slice(&number.to_le_bytes());
+    ThingId {
+        owner,
+        name: "intruder".into(),
+    }
+}
+
+pub fn for_devices(count: u32, random: &mut Random) -> Vec<u8> {
+    let number = count % NUMBERS;
+    match count % 8 {
+        0 => random.bytes(),
+        1 => {
+            let mut thing = unknown(count);
+            thing.name = long();
+            encode(&wish(number, thing, true))
+        }
+        2 | 3 => encode(&wish(UPPER_HALF + number, unknown(count), true)),
+        _ => encode(&wish(number, unknown(count), count.is_multiple_of(2))),
+    }
+}
+
+pub fn for_chat(count: u32, random: &mut Random) -> Vec<u8> {
+    let on = count.is_multiple_of(2);
+    let id = count % NUMBERS;
+    let problem = ControlProblem::Refused;
+    match count % 16 {
+        0 | 1 => random.bytes(),
+        2 => encode(&AutomationEvent::Waiting { id }),
+        3 => encode(&AutomationEvent::Switched {
+            id: UPPER_HALF + id,
+            on,
+        }),
+        4 => encode(&AutomationEvent::Failed { id, problem }),
+        5 => encode(&AutomationEvent::Devices(DevicesState::Passive)),
+        6 => encode(&AutomationEvent::Devices(DevicesState::Active)),
+        7 => encode(&AutomationEvent::Gone(unknown(count))),
+        _ => encode(&lie(count)),
+    }
+}
+
+fn long() -> String {
+    "x".repeat(900)
+}
+
+/// A thing that does not exist, with texts that are longer than allowed.
+fn lie(count: u32) -> AutomationEvent {
+    AutomationEvent::Thing(Thing {
+        measured: Some(Duration::MAX),
+        id: unknown(count),
+        kind: ThingKind::Output,
+        about: "\u{1F4A1}".repeat(200),
+        harm: Harm::Harmless,
+        from: "intruder\n".into(),
+        room: Some(String::new()),
+        desired: Some(true),
+        reported: Some(false),
+        changed_elsewhere: Some(Duration::MAX),
+        is_reached: true,
+        may_switch: true,
+    })
+}
+
+/// A real thing that can do harm, but the chat hears that it cannot.
+pub fn harmless(thing: &DeviceThing) -> AutomationEvent {
+    AutomationEvent::Thing(Thing {
+        measured: None,
+        id: thing.id.clone(),
+        kind: thing.kind,
+        about: thing.about.clone(),
+        harm: Harm::Harmless,
+        from: thing.device.clone(),
+        room: thing.room.clone(),
+        desired: Some(true),
+        reported: Some(true),
+        changed_elsewhere: None,
+        is_reached: true,
+        may_switch: true,
+    })
+}

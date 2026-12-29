@@ -98,7 +98,8 @@ impl Input {
                     if usage == keys::CAPS_LOCK {
                         self.caps_lock = !self.caps_lock;
                     } else {
-                        self.repeat = Some((id, usage, now + REPEAT_DELAY));
+                        let due = now + REPEAT_DELAY;
+                        self.repeat = (!happens_once(usage)).then_some((id, usage, due));
                         events.push(self.key(usage));
                     }
                 }
@@ -173,6 +174,12 @@ fn is_modifier(usage: u8) -> bool {
     usage >= keys::LEFT_CONTROL
 }
 
+/// These keys agree, decline and switch. Held too long, they would answer a card
+/// that has just opened, or switch a lamp on and off.
+fn happens_once(usage: u8) -> bool {
+    matches!(usage, keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE)
+}
+
 fn moved(place: u32, steps: i16, size: u32) -> u32 {
     let steps = i32::from(steps);
     let fast = (steps.abs() - FAST).max(0) * steps.signum();
@@ -243,6 +250,22 @@ mod tests {
         assert_eq!(input.repeat(later), None);
         release(&mut input, 1, keys::A);
         assert_eq!(input.next_repeat(), None);
+    }
+
+    #[test]
+    fn a_held_key_that_decides_something_happens_once() {
+        let mut input = Input::new(100, 100);
+        for usage in [keys::ENTER, keys::KEYPAD_ENTER, keys::SPACE] {
+            press(&mut input, 1, keys::A);
+            assert_eq!(key(&press(&mut input, 1, usage)[0]).usage, usage);
+            assert_eq!(input.next_repeat(), None, "the letter ends too");
+            assert_eq!(input.repeat(NOW + Duration::from_secs(9)), None);
+            assert_eq!(press(&mut input, 1, usage), []);
+            release(&mut input, 1, usage);
+            assert_eq!(press(&mut input, 1, usage).len(), 1, "pressed again");
+            release(&mut input, 1, usage);
+            release(&mut input, 1, keys::A);
+        }
     }
 
     #[test]

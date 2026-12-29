@@ -5,7 +5,6 @@ import contextlib
 import re
 import shutil
 import struct
-import subprocess
 import sys
 import tempfile
 import time
@@ -17,25 +16,29 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests" / "fat32")]
 
 import fake_time  # noqa: E402
+from automation import replace_automation, use_automation, with_intruder  # noqa: E402
 from build import CELLS as ALL_CELLS  # noqa: E402
-from build import build_system, find_cargo, host_target  # noqa: E402
+from build import build_system  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
+from devices import NEW_FIRMWARE, install_firmware, pair_over_usb, start_paired, switch_light, use_device  # noqa: E402
+from fake_camera import FakeCamera  # noqa: E402
+import fake_odd_camera  # noqa: E402
 from fake_disks import SECRET, FakeDisks  # noqa: E402
 import fake_driver  # noqa: E402
+import fake_pci_driver  # noqa: E402
 from fake_models import ADDRESS as SERVER  # noqa: E402
-from fake_device import ADDRESS as DEVICE  # noqa: E402
-from fake_device import ADDRESS_6 as DEVICE_6  # noqa: E402
-from fake_device import LIGHT, FakeDevice  # noqa: E402
-from fake_device import PORT as DEVICE_PORT  # noqa: E402
+from fake_device import SECOND_ADDRESS, FakeDevice  # noqa: E402
 from fake_models import ModelServer  # noqa: E402
 from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fake_site import FakeSite  # noqa: E402
-from fat32 import read_saved, write_image  # noqa: E402
+from fat32 import write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
 from page_login import sign_in, sign_in_again  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
-from qemu import Guest, key_name  # noqa: E402
+from introduction import introduce_devices  # noqa: E402
+from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
+from two_lines import TwoLines, in_one_network, in_two_networks  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
 
 BOOT_TIMEOUT = 300
@@ -95,8 +98,8 @@ TO_THE_SECOND_DISK = ["tab", "tab", "tab", "tab", "ret"]
 TO_THE_OTHER_KEYS = ["ret", "ret"]
 WITH_AN_ID = {"/EVOLOS     /SAVED      /SETTINGSDAT", "/EVOLOS     /SAVED      /DEVICES DAT"}
 HARDWARE = "/EVOLOS     /SAVED      /HARDWARETXT"
-# For the chip of the fake device.
-NEW_FIRMWARE = "FAKE.EFW"
+# The firmware has a driver for this source and offers its numbers.
+FIRMWARE_RANDOM = ("-device", "virtio-rng-pci")
 INCLUDED = "the model that came with EvolOS"
 # The included model has to fit, or a person cannot choose it.
 MEMORY_TO_CHOOSE = 2560
@@ -129,8 +132,10 @@ ENDLESS = ["Again", " and again,", " and on,"]
 # In the order of the panel. The manager does not show itself.
 CELLS = [name for name in ALL_CELLS if name != "manager"]
 # These have no program of their own. The cells of views are only there while one is open.
-at = CELLS.index("install")
-CELLS[at : at + 1] = ["web", "install", "trial"]
+CELLS.insert(CELLS.index("wifi"), "web")
+at = CELLS.index("install") + 1
+CELLS.insert(at, "trial")
+WITH_OWN_DRIVER = [*CELLS[: at + 1], "driver 1", *CELLS[at + 1 :]]
 # The driver of each network card that QEMU can emulate.
 DRIVERS = {"virtio-net-pci": "virtnet", "e1000e": "e1000e"}
 
@@ -364,17 +369,17 @@ class Person:
         self.wait("the cells", Picture.shows_panel)
         self.look()
 
-    def choose_cell(self, name: str) -> None:
+    def choose_cell(self, name: str, cells: list[str] = CELLS) -> None:
         """Expects the panel as it opens."""
-        way = CELLS.index(name) - CELLS.index("chat")
+        way = cells.index(name) - cells.index("chat")
         for _ in range(abs(way)):
             self.press("tab" if way > 0 else "shift-tab")
         self.press("ret")
         self.look()
 
-    def restart_cell(self, name: str) -> None:
-        self.choose_cell(name)
-        for _ in range(len(CELLS) - CELLS.index(name)):
+    def restart_cell(self, name: str, cells: list[str] = CELLS) -> None:
+        self.choose_cell(name, cells)
+        for _ in range(len(cells) - cells.index(name)):
             self.press("tab")
         self.guest.key("ret")
 
@@ -727,19 +732,146 @@ def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert not network.github.names
 
 
+def shows_camera(red: int, green: int, blue: int) -> Callable[[Picture], bool]:
+    """Looks at one place, which has another color in each of the two pictures."""
+    expected = (red, green, blue)
+    return lambda now: all(abs(a - b) < 12 for a, b in zip(now.color(1350, 312), expected))
+
+
+DAY, NIGHT = shows_camera(255, 227, 120), shows_camera(33, 33, 69)
+
+
+def is_off(camera: FakeCamera) -> None:
+    deadline = time.monotonic() + REPLY_TIMEOUT
+    while camera.is_on:
+        assert time.monotonic() < deadline, "the camera stays on"
+        time.sleep(0.1)
+
+
+def see_camera(guest: Guest, person: Person, camera: FakeCamera) -> None:
+    """The camera is on only while a person sees its picture."""
+
+    def open_in_chat() -> None:
+        person.ask("open the camera")
+
+    def open_in_list() -> None:
+        person.ask("show hardware")
+        person.wait("EvolOS Setup", Picture.shows_setup)
+        person.press("right")
+        person.look()
+        person.press("ret")
+
+    if camera.is_bulk:
+        first, second = shows_camera(0, 0, 255), shows_camera(255, 255, 0)
+    else:
+        first, second = DAY, NIGHT
+    person.finish_setup()
+    for count, open_camera in enumerate((open_in_chat, open_in_list), 1):
+        assert (camera.starts, camera.is_on) == (count - 1, False), "nobody looks"
+        open_camera()
+        person.wait("the first picture", lambda now: now.shows_view() and first(now))
+        camera.picture = 1
+        person.wait("the second picture", second)
+        camera.picture = 0
+        person.wait("the first picture again", first)
+        person.look()
+        assert (camera.starts, camera.is_on) == (count, True)
+        guest.key("esc")
+        person.wait("the chat", lambda now: not now.shows_view() and not first(now))
+        is_off(camera)
+    person.look()
+    person.shut_down()
+
+
+def build_camera_driver(guest: Guest, person: Person, network: fake_odd_camera.CameraNetwork) -> None:
+    """The first program describes the packets wrongly. The log of the try tells the model."""
+    server, camera = network.server, network.camera
+    choose_strong_model(guest, person, server)
+    server.conversations.clear()
+    it = fake_odd_camera
+    programs = [fake_driver.in_block("This is the driver.", program) for program in (it.BROKEN, it.PROGRAM)]
+    versions = [answer for program in programs for answer in (program, it.REVIEW)]
+    answers = [it.GUESS, it.FILES, it.DESCRIPTION, it.CHECK, *versions]
+    server.first = [in_pieces(answer) for answer in answers]
+    log = len(guest.output)
+
+    person.ask("show hardware")
+    person.wait("EvolOS Setup", Picture.shows_setup)
+    person.press("right")
+    person.press("ret")  # Build a driver
+    log = guest.expect("[workshop] Question\n", REPLY_TIMEOUT, log)
+    person.look()
+    assert camera.starts == 0, "nobody agreed yet"
+    person.press("tab")
+    person.press("tab")
+    person.press("ret")  # Yes, build the driver
+    log = guest.expect("[workshop] Runs\n", REPLY_TIMEOUT, log)
+    asked = [conversation[-1][1] for conversation in server.conversations]
+    assert len(asked) == 8
+    assert "camera.modes(list)" in asked[4]
+    assert "no whole picture came" in asked[6] and "a5 00 00 00 ff d8" in asked[6].lower(), asked[6]
+    assert (camera.starts, camera.is_on) == (2, False), "on only for the two tries"
+    person.look()
+
+    person.press("tab")
+    person.press("tab")
+    person.press("ret")  # Open camera
+    person.wait("the picture", lambda now: now.shows_view() and DAY(now))
+    camera.picture = 1
+    person.wait("the second picture", NIGHT)
+    camera.picture = 0
+    person.wait("the picture again", DAY)
+    person.look()
+    guest.key("esc")
+    person.wait("the workshop", lambda now: not DAY(now))
+    is_off(camera)
+    person.look()
+    person.press("tab")  # The focus is still on the button for the camera.
+    person.press("ret")  # Yes, it works
+    guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
+    person.wait("the question", lambda now: now.shows_question(DRIVER_QUESTION))
+    guest.key("ret")  # Do not share.
+    person.wait("the workshop", lambda now: not now.shows_question(DRIVER_QUESTION))
+    guest.key("esc")
+    person.look()
+    guest.key("esc")
+    person.look()
+    person.shut_down()
+
+
+def see_own_camera(guest: Guest, person: Person, network: fake_odd_camera.CameraNetwork) -> None:
+    """The driver starts with the PC, but the camera only when a person opens it."""
+    camera = network.camera
+    guest.expect("on loan to a driver", BOOT_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    for count in (1, 2):
+        assert (camera.starts, camera.is_on) == (count - 1, False), "nobody looks"
+        person.ask("open the camera")
+        person.wait("the picture", lambda now: now.shows_view() and DAY(now))
+        person.look()
+        assert (camera.starts, camera.is_on) == (count, True)
+        guest.key("esc")
+        person.wait("the chat", lambda now: not now.shows_view() and not DAY(now))
+        is_off(camera)
+    person.look()
+    person.shut_down()
+    assert "[camera]" not in guest.output, "the own driver is enough"
+
+
 def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
-    """A person approves each step, and the first program of the model is wrong."""
+    """A person says yes once. The first program is wrong, so the model corrects it alone."""
     server = network.server
     choose_strong_model(guest, person, server)
     server.conversations.clear()
     broken = fake_driver.in_block("This is the driver.", fake_driver.BROKEN)
-    better = fake_driver.in_block("The question was one byte too short.", fake_driver.PROGRAM)
-    answers = [fake_driver.FILES, fake_driver.DESCRIPTION, broken, better, better]
+    better = fake_driver.in_block("Does the log show an empty slot?", fake_driver.PROGRAM)
+    versions = [answer for version in (broken, better, better) for answer in (version, fake_driver.REVIEW)]
+    answers = [fake_driver.GUESS, fake_driver.FILES, fake_driver.DESCRIPTION, fake_driver.CHECK, *versions]
     server.first = [in_pieces(answer) for answer in answers]
     log = len(guest.output)
 
     def choose(place: int, step: str) -> None:
-        """Presses the button at this place, and waits for the next step."""
+        """Presses the button at this place, and waits for this step."""
         nonlocal log
         for _ in range(place):
             person.press("tab")
@@ -750,31 +882,23 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.ask("show hardware")
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.press("right")
-    choose(0, "Source")  # Build a driver
-    assert not server.conversations, "nobody agreed yet"
-    choose(1, "Found")  # Look in FreeBSD
-    # The certificate of this GitHub is not real, so its file does not count.
-    choose(1, "Found")
-    choose(3, "Ready")  # Use my document
-    choose(1, "Description")
-    person.press("tab")
-    person.press("ret")  # One correction is enough.
-    choose(3, "Program")
+    choose(0, "Question")  # Build a driver
+    assert len(server.conversations) == 1
     assert "on loan" not in guest.output, "nobody agreed yet"
-    asked = [conversation[-1][1] for conversation in server.conversations]
-    assert len(asked) == 3
-    assert "08e6:4433" in asked[0] and fake_driver.DOCUMENT not in asked[0]
-    assert fake_driver.DOCUMENT in asked[1] and fake_driver.DOCUMENT in asked[2]
-
-    choose(1, "Program")  # Try it. The model corrects it at once.
-    correction = server.conversations[-1][-1][1]
-    assert len(server.conversations) == 4
-    assert fake_driver.BROKEN.strip() in correction
-    assert "The reader refuses the question." in correction
-    choose(1, "Trying")
+    choose(2, "Runs")  # Yes, build the driver
     kept = log
+    asked = [conversation[-1][1] for conversation in server.conversations]
+    assert len(asked) == 8
+    assert all("08e6:4433" in question for question in asked)
+    assert "[workshop] Loading" in guest.output
+    assert all(len(conversation) == 1 for conversation in server.conversations), "each is new"
+    assert "you review it" in asked[3] and "you review it" in asked[5]
+    assert fake_driver.BROKEN.strip() in asked[5]
+    assert fake_driver.BROKEN.strip() in asked[6]
+    assert "The reader refuses the question." in asked[6]
+
     network.github.names.clear()
-    choose(1, "Works")
+    choose(2, "Works")  # Yes, it works
     guest.expect("[storage] saved a view", REPLY_TIMEOUT, kept)
     assert "[workshop] Stuck" not in guest.output
     person.wait("the question", lambda now: now.shows_question(DRIVER_QUESTION))
@@ -785,17 +909,19 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
     person.wait("the workshop", lambda now: not now.shows_question(DRIVER_QUESTION))
     assert (network.github.names, network.github.requests) == (["github.com"], [])
-    choose(2, "Stuck")  # It stopped working
-    assert len(server.conversations) == 4, "no correction is left"
-    choose(4, "Program")  # Allow one more.
-    assert "The slot is empty." in server.conversations[-1][-1][1]
-    guest.key("esc")
-    person.look()
+    person.press("tab")
+    person.type("It misses my card")
+    choose(0, "Runs")
+    assert len(server.conversations) == 10
+    correction = server.conversations[-2][-1][1]
+    assert "The slot is empty." in correction and "It misses my card" in correction
+    choose(4, "Stuck")  # Stop
     # The version that worked takes the device again.
     guest.expect("[driver 1] The slot is empty.", REPLY_TIMEOUT, kept)
     guest.key("esc")
     person.look()
-    assert len(server.conversations) == 5
+    guest.key("esc")
+    person.look()
     person.shut_down()
 
 
@@ -810,7 +936,7 @@ def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.look()
     person.press("tab")
     person.press("ret")  # Build again
-    guest.expect("[workshop] Source", REPLY_TIMEOUT, log)
+    guest.expect("[workshop] Question", REPLY_TIMEOUT, log)
     person.look()
     guest.key("esc")
     person.look()
@@ -835,6 +961,102 @@ def without_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> No
     person.wait("the chat", lambda now: not now.shows_setup())
     person.shut_down()
     assert "[driver 1]" not in guest.output
+
+
+def build_pci_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """The first program lets its device reach for the memory of others, and gets nothing."""
+    server = network.server
+    choose_strong_model(guest, person, server)
+    server.conversations.clear()
+    programs = (fake_pci_driver.ESCAPES, fake_pci_driver.PROGRAM)
+    versions = [
+        answer
+        for program in programs
+        for answer in (fake_driver.in_block("This is the driver.", program), fake_pci_driver.REVIEW)
+    ]
+    answers = [
+        fake_pci_driver.GUESS,
+        fake_pci_driver.FILES,
+        fake_pci_driver.DESCRIPTION,
+        fake_pci_driver.CHECK,
+        *versions,
+    ]
+    server.first = [in_pieces(answer) for answer in answers]
+    log = len(guest.output)
+
+    person.ask("show hardware")
+    person.wait("EvolOS Setup", Picture.shows_setup)
+    person.press("right")
+    person.press("ret")  # Build a driver
+    log = guest.expect("[workshop] Question\n", REPLY_TIMEOUT, log)
+    person.look()
+    assert not refused_by_vt_d(guest), "nobody uses it yet"
+    person.press("tab")
+    person.press("tab")
+    person.press("ret")  # Yes, build the driver
+    log = guest.expect("[workshop] Runs\n", REPLY_TIMEOUT, log)
+    person.look()
+    asked = [conversation[-1][1] for conversation in server.conversations]
+    assert len(asked) == 8
+    assert all(f"PCI device {fake_pci_driver.IDS}" in question for question in asked)
+    assert "The card sent something else." in asked[6]
+
+    person.press("tab")
+    person.press("tab")
+    person.press("ret")  # Yes, it works
+    guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
+    person.wait("the question", lambda now: now.shows_question(DRIVER_QUESTION))
+    guest.key("ret")  # Do not share.
+    person.wait("the workshop", lambda now: not now.shows_question(DRIVER_QUESTION))
+    guest.key("esc")
+    person.look()
+    guest.key("esc")
+    person.look()
+    person.shut_down()
+    refused = refused_by_vt_d(guest)
+    assert refused and all(f"may not read at {fake_pci_driver.OUTSIDE}" in line for line in refused), refused
+
+
+def use_pci_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """The own driver starts with the PC, but the card that has a driver goes first."""
+    guest.expect("[driver 1] The card sends and receives.", BOOT_TIMEOUT)
+    assert f"[driver 1] Address {fake_pci_driver.ADDRESS}" in guest.output
+    guest.expect("[network] Online", REPLY_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    before = person.look()
+    person.ask("show devices")
+    person.wait("the devices", lambda now: now != before)
+    person.look()
+    guest.key("esc")
+    person.shut_down()
+
+
+def go_online_with_pci_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """No other card is there. The network and the driver start a second time."""
+    guest.expect("[driver 1] The card sends and receives.", BOOT_TIMEOUT)
+    log = guest.expect("[network] Online", REPLY_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    before = person.look()
+    person.ask("show network")
+    person.wait("the network", lambda now: now != before)
+    person.look()
+    guest.key("esc")
+    for name, states in [("network", ["Online"]), ("driver 1", ["NoDriver", "Online"])]:
+        person.wait("the chat", lambda now: not now.shows_setup() and not now.shows_panel())
+        person.open_cells()
+        person.restart_cell(name, WITH_OWN_DRIVER)
+        for state in states:
+            log = guest.expect(f"[network] {state}", REPLY_TIMEOUT, log)
+        guest.key("esc")
+    person.shut_down()
+
+
+def pci_driver_networks() -> Iterator[FakeNetwork]:
+    """The card without a driver is a second one at first, and the only one at last."""
+    for _ in ["builds it", "keeps it"]:
+        more = VT_D + OBEDIENT + fake_pci_driver.DEVICE
+        yield FakeNetwork(server=ModelServer(REMOTE_LIST), more=more)
+    yield FakeNetwork(card="rtl8139", server=ModelServer(REMOTE_LIST), more=VT_D)
 
 
 def in_pieces(text: str) -> list[str]:
@@ -947,9 +1169,26 @@ def wrong_clock(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert (network.github.names, network.github.requests) == (["github.com"], [])
 
 
+def with_firmware_random(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """Encrypted connections work without the processor, to the internet and to a device."""
+
+    def connect(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
+        guest.expect("[manager] random numbers come from the firmware", BOOT_TIMEOUT)
+        log = guest.expect("[network] Online", BOOT_TIMEOUT)
+        person.wait("the chat", lambda now: not now.shows_setup())
+        person.type("check network\n")
+        # It gets this far only if the connection is encrypted.
+        guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
+        person.close_setup()
+        switch_light(guest, person, device, own)
+        assert "no secure random numbers" not in guest.output
+
+    start_paired(guest, person, network, connect)
+
+
 def without_random(guest: Guest, person: Person, network: FakeNetwork) -> None:
     """An encrypted connection needs numbers that nobody can guess."""
-    guest.expect("[fetcher] this processor offers no secure random numbers", BOOT_TIMEOUT)
+    guest.expect("[fetcher] this PC offers no secure random numbers", BOOT_TIMEOUT)
     log = guest.expect("[network] Online", BOOT_TIMEOUT)
     person.finish_setup()
     person.type("check network\n")
@@ -983,6 +1222,51 @@ def own_address(guest: Guest, person: Person, network: FakeNetwork) -> None:
     log = guest.expect("start network", REPLY_TIMEOUT, log)
     guest.expect("[network] Online", REPLY_TIMEOUT, log)
     assert network.senders == {"0.0.0.0", second}, network.senders
+
+
+def refused_by_vt_d(guest: Guest) -> list[str]:
+    return re.findall(r"device \S+ may not .*", guest.output)
+
+
+def without_wifi_card(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """QEMU has none that EvolOS knows, so this is all that can be seen here."""
+    guest.expect("[wifi] no Wi-Fi card", BOOT_TIMEOUT)
+    guest.expect("[network] Online", BOOT_TIMEOUT)
+    person.finish_setup()
+    person.ask("show network")
+    person.wait("EvolOS Setup", Picture.shows_setup)
+    section = person.look()
+    person.close_setup()
+    person.ask("join wifi")
+    person.wait("the same section", lambda now: now == section)
+    person.close_setup()
+
+    person.look()
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("wifi")
+    log = guest.expect("start wifi", REPLY_TIMEOUT, log)
+    log = guest.expect("[wifi] no Wi-Fi card", REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.look()
+    person.ask("check network")
+    guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
+    person.close_setup()
+    assert "[network] NoCable" not in guest.output, "the cable stays in use"
+    person.shut_down()
+
+
+def with_limits(scene: Callable, crashes: bool = False) -> Callable:
+    """Plays it on a PC with VT-d. Devices ask for nothing else, unless their
+    driver crashes while they are busy."""
+
+    def play_limited(guest: Guest, person: Person, *around: object) -> None:
+        guest.expect("devices reach only the memory of their drivers", BOOT_TIMEOUT)
+        scene(guest, person, *around)
+        refused = refused_by_vt_d(guest)
+        assert crashes or not refused, refused
+
+    return play_limited
 
 
 def read_disks(guest: Guest, person: Person, disks: FakeDisks) -> None:
@@ -1330,171 +1614,6 @@ def with_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
     guest.stop()
 
 
-def use_device(guest: Guest, person: Person, network: FakeNetwork) -> None:
-    start_paired(guest, person, network, switch_light)
-
-
-def install_firmware(guest: Guest, person: Person, network: FakeNetwork) -> None:
-    """The signed file lies on the stick, and a person installs it."""
-    file = person.shot.parent / "stick" / "EVOLOS" / NEW_FIRMWARE
-    file.write_bytes(network.device.pack("0.8.0"))
-    start_paired(guest, person, network, update_device)
-
-
-def start_paired(guest: Guest, person: Person, network: FakeNetwork, then: Callable) -> None:
-    """Pairs like tools/pair.py: with the files of a stick that was used once."""
-    guest.expect("[devices] found 0 devices", BOOT_TIMEOUT)
-    person.finish_setup()
-    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT)
-    person.shut_down()
-    guest.stop()
-
-    folder = person.shot.parent
-    image, saved, device = folder / "stick.img", folder / "kept" / "SAVED", network.device
-    assert read_saved(image, saved)
-    own = pair(saved)
-    # As pairing over USB does it: the device takes what this EvolOS signs.
-    device.trust(pair(saved, "publisher"))
-    assert "Added" in pair(saved, "Balcony", device.key, f"{DEVICE}:{DEVICE_PORT}")
-    write_image(folder / "stick", image, saved)
-    guest = Guest(image, folder, devices=network.devices(), keeps=True)
-    try:
-        then(guest, Person(guest, folder), device, own)
-    except Exception:
-        print(guest.output[-6000:])
-        if guest.is_running():
-            guest.screenshot(FAILED)
-        raise
-    finally:
-        guest.stop()
-
-
-def pair(saved: Path, *arguments: str) -> str:
-    cargo = [find_cargo(), "run", "--quiet", "--locked", "--target", host_target()]
-    command = [*cargo, "--package", "evolos-devices", "--example", "pair", "--"]
-    file = str(saved / "DEVICES.DAT")
-    return subprocess.run([*command, file, *arguments], cwd=ROOT, check=True, capture_output=True, encoding="utf-8").stdout.strip()
-
-
-def update_device(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
-    guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
-    device.own(own, "observe,control,develop")
-    person.wait("a visit", lambda _: device.visits > 0)
-    before = person.look()
-    person.ask("update balcony")
-    person.wait("the page of the device", lambda now: now != before)
-    person.look()
-    for _ in ["All devices", "Use these functions"]:
-        person.press("tab")
-    person.press("ret")
-    person.look()
-    # Without the right to change the setup, nothing can be installed.
-    for _ in ["All devices", "Tags", "parts", LIGHT, "Observe", "Control", "Change the setup"]:
-        person.press("tab")
-    person.press("ret")
-    person.look()
-    assert device.firmware() == "0.7.0", "nobody agreed yet"
-    for _ in ["Change the name", "Change the Wi-Fi", "Never", "When I say so", "By itself", "Install"]:
-        person.press("tab")
-    person.press("ret")
-    person.look()
-    person.wait("the new firmware", lambda _: device.firmware() == "0.8.0")
-    before, visits = person.look(), device.visits
-    person.wait("a visit after the restart", lambda _: device.visits > visits)
-    person.wait("the new version on the page", lambda now: now != before)
-    person.look()
-    # Back to the list, and to the chat.
-    for _ in range(2):
-        person.press("esc")
-    person.shut_down()
-
-
-def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
-    guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
-    # The device does not know this EvolOS yet, so it tells nothing.
-    person.wait("the chat", lambda now: not now.shows_setup())
-    person.look()
-    assert device.visits == 0
-    device.own(own, "observe,control,develop")
-    person.wait("a visit", lambda _: device.visits > 0)
-
-    # Until a person has seen the functions and gives the right, nothing happens.
-    before = person.look()
-    person.ask("show devices")
-    person.wait("the devices", lambda now: now != before)
-    person.look()
-    person.ask("balc")  # Finds it and opens it.
-    person.look()
-    for _ in ["All devices", "Use these functions"]:
-        person.press("tab")
-    person.press("ret")
-    person.look()
-    for _ in ["All devices", "Tags", "parts", LIGHT, "Observe", "Control"]:
-        person.press("tab")
-    person.press("ret")
-    person.look()
-    connect_fan(person, device)
-    person.guest.key("esc")
-    person.wait("the list", lambda _: True)
-    person.look()
-    person.guest.key("esc")
-    person.look()
-
-    log = len(guest.output)
-    person.ask(f"turn on the {LIGHT}")
-    person.look()
-    assert not device.light_is_on(), "nobody agreed yet"
-    person.use_card(1)
-    guest.expect("[devices] measured on", REPLY_TIMEOUT, log)
-    assert device.light_is_on()
-    person.shut_down()
-
-
-def pair_over_usb(guest: Guest, person: Person, network: FakeNetwork) -> None:
-    """Only the port is known at first. After pairing, the cable carries nothing more."""
-    log = guest.expect("waits for a person", BOOT_TIMEOUT)
-    person.finish_setup()
-    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT)
-    before = person.look()
-    person.ask("show devices")
-    person.wait("the devices", lambda now: now != before)
-    person.look()
-    person.press("tab")
-    person.press("ret")  # Find out
-    guest.expect(": EvolOS Embedded", REPLY_TIMEOUT, log)
-    person.look()
-    person.press("tab")
-    person.press("ret")  # Pair
-    person.look()
-    person.type("balcony")
-    person.press("tab")
-    person.type("home")
-    person.press("tab")
-    person.type("a long password")
-    assert network.device.visits == 0
-    person.press("ret")
-    guest.expect("[devices] paired a device", REPLY_TIMEOUT, log)
-    person.wait("a visit over the network", lambda _: network.device.visits > 0)
-    assert (DEVICE_6, DEVICE_PORT) in network.targets, "it uses IPv6"
-    assert (DEVICE, DEVICE_PORT) not in network.targets, "and needs no IPv4"
-    person.look()
-    person.guest.key("esc")
-    person.look()
-    person.guest.key("esc")
-    person.look()
-    person.ask("start a unit")
-    person.look()
-    log = len(guest.output)
-    person.type("home")
-    person.press("ret")
-    guest.expect("[storage] saved the list of devices", REPLY_TIMEOUT, log)
-    person.look()
-    person.guest.key("esc")
-    person.look()
-    person.shut_down()
-
-
 @contextlib.contextmanager
 def neighbor(image: Path, folder: Path, network: FakeNetwork) -> Iterator[Guest]:
     """The second computer. If something fails, it can be the one that shows why."""
@@ -1606,24 +1725,19 @@ def take_over(person: Person) -> None:
     person.guest.expect("changing the active manager: Done", REPLY_TIMEOUT, log)
 
 
-def connect_fan(person: Person, device: FakeDevice) -> None:
-    """Changes the setup of the device on its page."""
-    person.press("tab")
-    person.press("ret")  # Change the setup
-    person.look()
-    for _ in ["Control", "Observe", "Add a connection"]:
-        person.press("shift-tab")
-    person.press("ret")
-    person.look()
-    person.type("fan")
-    for _ in ["Switch", "Contact", "I2C bus", "Pin"]:
-        person.press("tab")
-    person.type("5")
-    assert not device.is_used(5)
-    person.press("ret")
-    person.wait("the fan at its pin", lambda _: device.is_used(5))
-    person.look()
-
+USB = (
+    "-device", "usb-kbd",
+    "-device", "usb-mouse",
+    "-chardev", "null,id=machine",
+    "-device", "usb-serial,chardev=machine,always-plugged=on",
+)
+VT_D = vt_d()
+# A virtual card ignores VT-d otherwise.
+OBEDIENT = tuple(
+    part
+    for option in ("disable-legacy=on", "iommu_platform=on")
+    for part in ("-global", f"virtio-net-pci.{option}")
+)
 
 # Several parts use the same stick one after another, and it keeps what they write.
 SCENES = [
@@ -1642,6 +1756,18 @@ SCENES = [
         lambda: FakeNetwork("e1000e"),
     ),
     (
+        "uses two lines at the same time, and passes nothing from one to the other",
+        in_two_networks,
+        None,
+        TwoLines,
+    ),
+    (
+        "makes no loop with two lines into the same network",
+        in_one_network,
+        None,
+        lambda: TwoLines(is_one_network=True),
+    ),
+    (
         "believes time servers if the clock of the PC cannot be right",
         wrong_clock,
         None,
@@ -1654,10 +1780,28 @@ SCENES = [
         lambda: FakeNetwork(has_random=False),
     ),
     (
+        "does the same if the firmware may use a processor that nobody trusts",
+        without_random,
+        None,
+        lambda: FakeNetwork(more=(*FIRMWARE_RANDOM, *OLD_AMD)),
+    ),
+    (
+        "connects with random numbers of the firmware if the processor has none",
+        with_firmware_random,
+        None,
+        lambda: FakeNetwork(device=FakeDevice(), has_random=False, more=FIRMWARE_RANDOM),
+    ),
+    (
         "uses its own address only after a person agrees",
         own_address,
         None,
         lambda: FakeNetwork(assigns=False),
+    ),
+    (
+        "stays online by cable without a Wi-Fi card, also if the cell for Wi-Fi restarts",
+        without_wifi_card,
+        None,
+        FakeNetwork,
     ),
     (
         "lets a stronger model in the network answer, and answers alone without it",
@@ -1678,10 +1822,23 @@ SCENES = [
         lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=("-device", "usb-tablet")),
     ),
     (
-        "builds a driver with a stronger model in approved steps, keeps it and removes it",
+        "builds a driver with a stronger model after one yes, keeps it and removes it",
         (build_driver, use_own_driver, without_own_driver),
         {"answer": LIST},
-        lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=fake_driver.DEVICE),
+        # Without VT-d, nobody may build a driver for the PCI device.
+        lambda: FakeNetwork(
+            server=ModelServer(REMOTE_LIST), more=fake_driver.DEVICE + fake_pci_driver.DEVICE
+        ),
+    ),
+    (
+        "builds a driver for a PCI device that reaches only its own memory, and goes online with it",
+        (
+            with_limits(build_pci_driver, crashes=True),
+            with_limits(use_pci_driver),
+            with_limits(go_online_with_pci_driver),
+        ),
+        {"answer": LIST},
+        pci_driver_networks().__next__,
     ),
     (
         "opens the keys with a passphrase, and shows them to nobody but the real provider",
@@ -1714,6 +1871,26 @@ SCENES = [
         lambda: FakeNetwork("e1000e", device=FakeDevice(has_cable=True)),
     ),
     (
+        "switches a device over Automation after a person agrees, also when that starts again",
+        use_automation,
+        None,
+        lambda: FakeNetwork(device=FakeDevice()),
+    ),
+    (
+        "is safe from an Automation that somebody has taken over",
+        with_intruder,
+        None,
+        lambda: FakeNetwork(device=FakeDevice()),
+    ),
+    (
+        "lets a device use the light of another one, and ends that also if one is away",
+        introduce_devices,
+        None,
+        lambda: FakeNetwork(
+            device=FakeDevice(), second_device=FakeDevice(address=SECOND_ADDRESS)
+        ),
+    ),
+    (
         "joins the unit of another computer, keeps a copy of its list, and takes over",
         join_a_unit,
         None,
@@ -1737,6 +1914,42 @@ SCENES = [
         FakeDisks,
     ),
     (
+        "reads disks and USB while VT-d limits the devices",
+        with_limits(read_disks),
+        None,
+        lambda: FakeDisks(more=VT_D),
+    ),
+    (
+        "finds the way into the internet while VT-d limits a network card of Intel",
+        with_limits(into_the_internet),
+        None,
+        lambda: FakeNetwork("e1000e", more=VT_D),
+    ),
+    (
+        "finds the way into the internet while VT-d limits a virtual network card",
+        with_limits(into_the_internet),
+        None,
+        lambda: FakeNetwork(more=VT_D + OBEDIENT),
+    ),
+    (
+        "shows the picture of a USB camera, and only while a person looks",
+        see_camera,
+        None,
+        FakeCamera,
+    ),
+    (
+        "shows the picture of a USB camera that sends in bulk",
+        see_camera,
+        None,
+        lambda: FakeCamera(is_bulk=True),
+    ),
+    (
+        "builds a driver for a camera that does not follow the standard, and shows its picture",
+        (build_camera_driver, see_own_camera),
+        {"answer": LIST},
+        lambda: fake_odd_camera.CameraNetwork(ModelServer(REMOTE_LIST)),
+    ),
+    (
         "installs itself only on the disk that a person chose, and starts from there",
         install,
         None,
@@ -1746,12 +1959,13 @@ SCENES = [
         "answers, and goes on after crashes of the USB driver and the chat",
         talking,
         {"answer": LIST},
-        (
-            "-device", "usb-kbd",
-            "-device", "usb-mouse",
-            "-chardev", "null,id=machine",
-            "-device", "usb-serial,chardev=machine,always-plugged=on",
-        ),
+        USB,
+    ),
+    (
+        "goes on after the same crashes while VT-d limits the devices",
+        with_limits(talking, crashes=True),
+        {"answer": LIST},
+        USB + VT_D,
     ),
     (
         "lets the model switch off only if a person agrees",
@@ -1856,11 +2070,9 @@ def run(*parts: str) -> None:
                 shutil.copyfile(KEYS, keys)
             if isinstance(scene, tuple) and {open_page, allow_scripts, sign_in} & set(scene):
                 trust_test_sites(folder / "stick")
+            if scene is with_intruder:
+                replace_automation(folder / "stick")
             (folder / "stick" / "EVOLOS" / NEW_FIRMWARE).unlink(missing_ok=True)
-            document = folder / "stick" / "EVOLOS" / "SOURCE.TXT"
-            document.unlink(missing_ok=True)
-            if isinstance(scene, tuple) and build_driver in scene:
-                document.write_text(fake_driver.DOCUMENT, encoding="utf-8", newline="\n")
             image = folder / "stick.img"
             write_image(folder / "stick", image)
             if callable(devices):

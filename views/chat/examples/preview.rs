@@ -3,18 +3,21 @@
 //! `cargo run -p evolos-chat --example preview --target <your PC> -- <folder>`
 
 use evolos_actions::{Call, Layout};
+use evolos_automation_view::Action as ThingChange;
 use evolos_chat::app::{Action, App};
 use evolos_device::{Function, Kind, PublicKey, Rights};
 use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
-    Address, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceInfo, DeviceKind,
-    DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, InnerDisk,
-    InstallEvent, Key, KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem,
-    ListProblem, ModelEvent, ModelList, ModelOffer, ModelState, ModelsEvent, NetworkCard,
-    NetworkStage, NetworkState, Offers, Paper, RemoteModel, Said, Saving, Server, SettingsEvent,
-    SharingEvent, SharingProblem, SignIn, Speed, Step, TimeEvent, TimeSource, UpdateProblem,
-    UpdateState, UsbDevice, UsbEndpoint, UsbKind, WindowEvent, WorkshopEvent, WorkshopState, keys,
+    Address, AutomationEvent, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceIds,
+    DeviceInfo, DeviceKind, DevicesEvent, DevicesState, DiskContent, DiskInfo, End, FromManager,
+    FunctionInfo, Harm, InnerDisk, InstallEvent, Key, KeyFileFault, KeysEvent, KeysState,
+    LibraryEvent, LibraryProblem, ListProblem, ModelEvent, ModelList, ModelOffer, ModelState,
+    ModelsEvent, NetworkCard, NetworkStage, NetworkState, Offers, Paper, Question, RemoteModel,
+    Safety, Said, Saving, Server, SettingsEvent, SharingEvent, SharingProblem, SignIn, Speed, Step,
+    Tag, Thing, ThingId, ThingKind, TimeEvent, TimeSource, UpdateProblem, UpdateState, UsbDevice,
+    UsbEndpoint, UsbKind, WifiEvent, WifiNetwork, WifiProblem, WifiState, WindowEvent,
+    WorkshopEvent, WorkshopState, keys,
 };
 use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
@@ -30,6 +33,7 @@ Memory: 8064 MB
 Screen: 1920 x 1080
 Firmware: UEFI 2.5, Example
 Secure Boot: off
+Devices: can reach all memory: this PC has no Intel VT-d, or it is off in the firmware
 
 No driver yet
 Sound: Intel, 8086:a348, class 040300, revision 10, subsystem 1462:7b98, PCI 00:1f.3
@@ -49,7 +53,7 @@ have to do all of this alone.";
 
 const DESCRIPTION: &str = "# Card reader (CCID)\n\nThe reader takes messages of 10 bytes over \
 bulk endpoint 0x02 and answers over 0x82.\n\n- `0x65` PC_to_RDR_GetSlotStatus asks for the slot \
-[SOURCE.TXT line 412]\n- `0x81` RDR_to_PC_SlotStatus is the answer [SOURCE.TXT line 530]\n\nIt \
+[CCID 1.1, 6.1.4]\n- `0x81` RDR_to_PC_SlotStatus is the answer [CCID 1.1, 6.2.2]\n\nIt \
 reports a card with the lowest two bits of byte 7.";
 
 const VIEW: &str = include_str!("../../made/examples/every-element.json");
@@ -281,6 +285,7 @@ fn network() -> NetworkState {
         }),
         router: Some(Ipv4Addr::new(192, 168, 1, 1)),
         names: Some(Ipv4Addr::new(192, 168, 1, 1)),
+        speed: Some(1000),
         problem: None,
     }
 }
@@ -300,7 +305,7 @@ fn cloud(cloud: Cloud, name: &str) -> RemoteModel {
 }
 
 fn start(app: &mut App) {
-    let device = "PCI devices, device memory (can reach all memory, no IOMMU yet)";
+    let device = "PCI devices, device memory (its devices can reach all memory)";
     let ask = "see the list of cells, ask to end cells and to switch off";
     let screen = "draw on the screen";
     let cards = "see which network cards exist";
@@ -352,7 +357,7 @@ fn first_start(all: &mut Pictures) {
         chat: 0,
         left: 100,
     });
-    all.app.setup.network = Some(network());
+    all.app.setup.network = vec![network()];
     all.app.setup.models_connected();
     all.time(TimeSource::Computer);
     all.app.manager(FromManager::Hardware {
@@ -531,15 +536,33 @@ fn devices(all: &mut Pictures) {
     let mut state = network();
     state.stage = NetworkStage::RouterSilent;
     state.automatic = false;
-    all.app.setup.network = Some(state.clone());
+    all.app.setup.network = vec![state.clone()];
     all.save("network-fixed", USUAL);
+    let mut slow = network();
+    slow.hardware_address = Some([0x52, 0x54, 0, 0x12, 0x34, 0x57]);
+    slow.address = Some(Address {
+        ip: Ipv4Addr::new(10, 0, 0, 7),
+        prefix: 24,
+    });
+    slow.router = Some(Ipv4Addr::new(10, 0, 0, 1));
+    (slow.names, slow.speed) = (slow.router, Some(100));
+    all.app.setup.network = vec![network(), slow.clone()];
+    for size in SIZES {
+        all.save(&format!("network-two-{}", size.0), size);
+    }
+    slow.stage = NetworkStage::NoCable;
+    (slow.address, slow.router, slow.names, slow.speed) = (None, None, None, None);
+    all.app.setup.network = vec![network(), slow];
+    all.save("network-two-one-cable", USUAL);
     state.stage = NetworkStage::NoDriver;
     (state.address, state.router, state.names) = (None, None, None);
+    state.speed = None;
     state.problem = Some("gets no answer from its cable port".into());
-    all.app.setup.network = Some(state);
+    all.app.setup.network = vec![state];
     all.save("network-problem", SMALL);
-    all.app.setup.network = Some(network());
+    all.app.setup.network = vec![network()];
 
+    wifi(all);
     all.section(Section::Sharing, "sharing", OLD);
     all.save("sharing-small", SMALL);
     updates(all);
@@ -582,6 +605,100 @@ fn devices(all: &mut Pictures) {
     all.app.installer(InstallEvent::Done);
     all.save("installed", OLD);
     all.save("installed-small", SMALL);
+}
+
+fn wifi(all: &mut Pictures) {
+    let network = |name: &str, signal, safety| WifiNetwork {
+        name: name.into(),
+        signal,
+        safety,
+        known: false,
+    };
+    let mut networks = vec![
+        network("Lighthouse", -48, Safety::Wpa3),
+        network("Harbour", -66, Safety::Wpa2),
+        network("Cafe on the corner", -70, Safety::Open),
+        network("Old router", -75, Safety::Broken),
+        network("Office", -80, Safety::Company),
+    ];
+    networks[1].known = true;
+    let tell = |all: &mut Pictures, state| {
+        let looking = false;
+        all.app.setup.wifi(WifiEvent::State { state, looking });
+    };
+    let mut offline = all.app.setup.network.remove(0);
+    let online = offline.clone();
+    offline.stage = NetworkStage::NoCable;
+    offline.speed = None;
+    (offline.address, offline.router, offline.names) = (None, None, None);
+    let wireless = |card: NetworkCard| NetworkCard {
+        wireless: true,
+        ..card
+    };
+    offline.card = offline.card.map(wireless);
+    all.app.setup.network = vec![offline.clone()];
+    tell(all, WifiState::Idle);
+    let last = true;
+    all.app.setup.wifi(WifiEvent::Networks { networks, last });
+    all.section(Section::Network, "wifi", USUAL);
+    all.save("wifi-old", OLD);
+    all.save("wifi-small", SMALL);
+    all.app.change(Change::ChooseWifi(0));
+    all.type_text("not a real one");
+    all.save("wifi-password", USUAL);
+    for (name, size) in [("wifi-password-small", SMALL), ("wifi-password-tiny", TINY)] {
+        all.app.change(Change::ChooseWifi(0));
+        all.save(name, size);
+        all.app.change(Change::ChooseWifi(0));
+        all.save(name, size);
+        all.type_text("not a real one");
+        all.save(name, size);
+    }
+    let name = String::from("Lighthouse");
+    all.app.change(Change::JoinWifi);
+    all.save("wifi-joining", USUAL);
+    let problem = WifiProblem::WrongPassword;
+    tell(all, WifiState::Failed { name, problem });
+    all.save("wifi-wrong", USUAL);
+    let name = String::from("Lighthouse");
+    let problem = WifiProblem::NoAnswer;
+    all.app.change(Change::ChooseWifi(3));
+    tell(all, WifiState::Failed { name, problem });
+    all.save("wifi-failed", OLD);
+    all.app.change(Change::ChooseWifi(2));
+    all.save("wifi-open", OLD);
+    all.save("wifi-open-small", SMALL);
+    all.app.change(Change::Cancel);
+    let joined = WifiState::Joined {
+        name: "Lighthouse".into(),
+        signal: -48,
+        safety: Safety::Wpa3,
+    };
+    tell(all, joined);
+    let card = online.card.map(wireless);
+    let speed = Some(25);
+    let mut wireless = NetworkState {
+        card,
+        speed,
+        ..online.clone()
+    };
+    all.app.setup.network = vec![wireless.clone()];
+    all.save("wifi-joined", USUAL);
+    wireless.address = wireless.address.map(|address| Address {
+        ip: Ipv4Addr::new(192, 168, 1, 77),
+        ..address
+    });
+    all.app.setup.network = vec![online.clone(), wireless];
+    all.save("wifi-and-cable", OLD);
+    let unplugged = NetworkState {
+        card: online.card,
+        ..offline.clone()
+    };
+    all.app.setup.network = vec![unplugged, offline];
+    tell(all, WifiState::Idle);
+    all.save("wifi-no-cable", USUAL);
+    all.app.setup.wifi_lost();
+    all.app.setup.network = vec![online];
 }
 
 fn views(all: &mut Pictures) {
@@ -669,7 +786,7 @@ fn line(all: &mut Pictures) {
 
 fn sharing(all: &mut Pictures) {
     all.app.sharing_connected();
-    all.app.setup.network = Some(network());
+    all.app.setup.network = vec![network()];
     let build = |all: &mut Pictures| {
         all.app.act(Action::Build);
         all.enter("Everything on one page");
@@ -711,7 +828,7 @@ fn sharing(all: &mut Pictures) {
 
 fn parts(all: &mut Pictures) {
     all.app.sharing_connected();
-    all.app.setup.network = Some(network());
+    all.app.setup.network = vec![network()];
     all.app.act(Action::Build);
     all.enter("Build me a Klondike Solitaire");
     all.answer(SOLITAIRE);
@@ -859,59 +976,83 @@ fn workshop(all: &mut Pictures) {
     all.enter("show devices");
     all.save("workshop-devices", USUAL);
     all.app.change_device(DeviceChange::Build(0));
-    let papers = [
-        (Paper::Files, "sys/dev/usb/uccid.c\nsys/dev/usb/uccid.h"),
-        (Paper::Description, DESCRIPTION),
-        (
-            Paper::Program,
-            include_str!("../../../services/workshop/src/example.js"),
-        ),
-        (Paper::Guesses, "0x6F, 300"),
-        (
-            Paper::Log,
-            "start: the reader has 1 slot\nround, line 12: there is no function \"reed\"",
-        ),
-    ];
-    for (paper, text) in papers {
-        let (text, first) = (text.into(), true);
-        all.app
-            .workshop(WorkshopEvent::Paper { paper, text, first });
-    }
-    let steps = [
-        ("source", Step::Source),
-        ("found", Step::Found),
-        ("ready", Step::Ready),
-        ("description", Step::Description),
-        ("writing", Step::Writing),
-        ("program", Step::Program),
-        ("trying", Step::Trying),
-        ("stuck", Step::Stuck),
-        ("works", Step::Works),
-    ];
-    for (name, step) in steps {
-        let model = remote("192.168.1.30:11434", "qwen3-coder:30b");
-        if step == Step::Found {
-            all.app.setup.models.restore(model);
-        }
-        all.app.workshop(WorkshopEvent::State(WorkshopState {
+    let state = |step| {
+        WorkshopEvent::State(WorkshopState {
             step,
             device: device.clone(),
             source: 31_000,
-            corrections: 0,
-        }));
+            corrections: 3,
+        })
+    };
+    let paper = |paper, text: &str| {
+        let (text, first) = (text.into(), true);
+        WorkshopEvent::Paper { paper, text, first }
+    };
+    let guess = "I think this is a reader for chip cards, such as a health card or a signature card. EvolOS could tell when a card is there and read its number. Is that right?";
+    let ask = "Put a card into the reader. Does the log show that it is there, and is it gone when you take it out?";
+    let steps = [
+        ("no-model", Step::Stuck),
+        ("guessing", Step::Guessing),
+        ("question", Step::Question),
+        ("impossible", Step::Impossible),
+        ("describing", Step::Describing),
+        ("checking", Step::Checking),
+        ("writing", Step::Writing),
+        ("stuck", Step::Stuck),
+        ("runs", Step::Runs),
+        ("works", Step::Works),
+    ];
+    for (name, step) in steps {
+        let problem = match name {
+            "no-model" => {
+                "No strong model answered. Choose one on another computer or in the cloud. A                  small one would only guess."
+            }
+            "impossible" => {
+                "The camera sends its picture with a kind of transfer that EvolOS does not have yet, and there is no place that could show it."
+            }
+            "stuck" => {
+                "The model did not get it right in 3 corrections. The program ended with a mistake. round, line 12: there is no function \"reed\""
+            }
+            _ => "",
+        };
+        if step == Step::Guessing {
+            let model = remote("192.168.1.30:11434", "qwen3-coder:30b");
+            all.app.setup.models.restore(model);
+        }
+        if step == Step::Writing {
+            all.app.workshop(paper(Paper::Description, DESCRIPTION));
+        }
+        if name == "stuck" {
+            let program = include_str!("../../../services/workshop/src/example.js");
+            all.app.workshop(paper(Paper::Program, program));
+            all.app.workshop(paper(Paper::Review, "Nothing found."));
+            let log = "start: the reader has 1 slot
+round: a card is there";
+            all.app.workshop(paper(Paper::Log, log));
+        }
+        let question = if step == Step::Runs { ask } else { guess };
+        all.app.workshop(paper(Paper::Question, question));
+        all.app.workshop(paper(Paper::Problem, problem));
+        all.app.workshop(state(step));
         all.save(&format!("workshop-{name}"), USUAL);
         all.save(&format!("workshop-{name}-small"), SMALL);
         all.save(&format!("workshop-{name}-tiny"), TINY);
-        if step == Step::Trying {
-            all.app.change_workshop(WorkshopChange::Works);
+        match step {
+            Step::Question => all.app.change_workshop(WorkshopChange::Yes),
+            Step::Runs => all.app.change_workshop(WorkshopChange::Works),
+            Step::Works => {
+                all.app.change_workshop(WorkshopChange::ShowWork);
+                all.save("workshop-work", USUAL);
+            }
+            _ => {}
         }
     }
     all.app.change_workshop(WorkshopChange::Close);
     all.save("drivers", USUAL);
-    share_driver(all, (device.vendor, device.product));
+    share_driver(all, device.ids());
     // The next one takes the workshop, and the first crashes in its own cell.
     all.app.workshop(WorkshopEvent::State(WorkshopState {
-        step: Step::Source,
+        step: Step::Question,
         device: other,
         ..WorkshopState::default()
     }));
@@ -923,16 +1064,15 @@ fn workshop(all: &mut Pictures) {
             name: DRIVER_CELLS[0].into(),
             state: CellState::Failed,
             restarts: 0,
-            rights: "use the one USB device that you chose".into(),
+            rights: "use the one device that you chose, a network card for the network".into(),
             talks_to: "none".into(),
         },
     });
     all.save("drivers-crashed", USUAL);
     all.save("drivers-crashed-small", SMALL);
     all.save("drivers-crashed-tiny", TINY);
-    let ids = (device.vendor, device.product);
     all.app
-        .change_device(DeviceChange::RemoveDriver(ids.0, ids.1));
+        .change_device(DeviceChange::RemoveDriver(device.ids()));
     all.save("drivers-remove", USUAL);
     all.app.change_device(DeviceChange::Cancel);
     all.app.manager(FromManager::Unused(None));
@@ -942,12 +1082,11 @@ fn workshop(all: &mut Pictures) {
     all.app.change_device(DeviceChange::Close);
 }
 
-fn share_driver(all: &mut Pictures, (vendor, product): (u16, u16)) {
-    let before = all.app.setup.network.replace(network());
+fn share_driver(all: &mut Pictures, ids: DeviceIds) {
+    let before = core::mem::replace(&mut all.app.setup.network, vec![network()]);
     all.app.sharing_connected();
     all.save("drivers-kept", USUAL);
-    all.app
-        .change_device(DeviceChange::ShareDriver(vendor, product));
+    all.app.change_device(DeviceChange::ShareDriver(ids));
     for size in SIZES.into_iter().chain([TINY]) {
         all.save(&format!("share-driver-{}", size.0), size);
     }
@@ -965,6 +1104,55 @@ fn share_driver(all: &mut Pictures, (vendor, product): (u16, u16)) {
 }
 
 /// A paired device, and the question before something is switched.
+/// The heater as a thing, and the card before it is switched on.
+fn automation(all: &mut Pictures, device: PublicKey) {
+    let id = ThingId {
+        owner: [1; 16],
+        name: "heater".into(),
+    };
+    all.app.act(Action::OpenAutomation);
+    all.save("automation-missing", OLD);
+    all.app.automation_connected();
+    all.app
+        .automation(AutomationEvent::Devices(DevicesState::Active));
+    all.app.automation(AutomationEvent::Thing(Thing {
+        measured: None,
+        id: id.clone(),
+        kind: ThingKind::Output,
+        about: "Radiator beside the door".into(),
+        harm: Harm::Possible,
+        from: "Balcony".into(),
+        room: Some("Living room".into()),
+        desired: None,
+        reported: Some(false),
+        changed_elsewhere: None,
+        is_reached: true,
+        may_switch: true,
+    }));
+    for size in [USUAL, SMALL, TINY] {
+        all.save(&format!("automation-{}", size.0), size);
+    }
+    all.app.act(Action::ShowViews);
+    all.save("automation-menu", OLD);
+    all.app.act(Action::OpenAutomation);
+    all.app.change_thing(ThingChange::Switch(1, true));
+    all.app.device(DevicesEvent::Question(Some(Question {
+        number: 1,
+        thing: id,
+        device,
+        function: "heater".into(),
+        on: true,
+    })));
+    all.app.tick(Duration::ZERO);
+    for size in [USUAL, SMALL, (400, 700), TINY] {
+        all.save(&format!("automation-card-{}", size.0), size);
+    }
+    all.app.act(Action::Cancel);
+    all.save("automation-declined", OLD);
+    all.app.change_thing(ThingChange::Close);
+    all.app.automation_lost();
+}
+
 fn own_devices(all: &mut Pictures) {
     let device = PublicKey([1; 32]);
     all.app.device(DevicesEvent::Device(DeviceInfo {
@@ -972,7 +1160,7 @@ fn own_devices(all: &mut Pictures) {
         kind: DeviceKind::Embedded,
         offers: Offers { functions: true },
         name: "Balcony".into(),
-        tags: Vec::new(),
+        tags: Tag::read("Room: Living room").into_iter().collect(),
         rights: Rights::ALL,
         is_connected: true,
         is_refused: false,
@@ -1014,5 +1202,6 @@ fn own_devices(all: &mut Pictures) {
         all.app.act(Action::Cancel);
     }
     all.app.change_device(evolos_devices_view::Action::Close);
+    automation(all, device);
     all.app.device(DevicesEvent::Removed(device));
 }

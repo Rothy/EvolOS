@@ -1,0 +1,111 @@
+name = "iwx"
+memory_mib = 16
+rights = ["device", "device-memory"]
+provides = ["frames", "radio"]
+files = [
+    "IWXCC.FW",
+    "IWXQUB.FW",
+    "IWXQUC.FW",
+    "IWXQUZ.FW",
+    "IWXTY.FW",
+    "IWXTYP.FW",
+    "IWXSO.FW",
+    "IWXSOP.FW",
+    "IWXSOHR.FW",
+]
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "2723"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "02f0"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "06f0"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "a0f0"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "34f0"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "3df0"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "4df0"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "43f0"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "2725"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "2726"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "51f0"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "51f1"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "54f0"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "7a70"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "7af0"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "7f70"
+status = "untested"

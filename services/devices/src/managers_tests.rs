@@ -2,7 +2,7 @@
 //! fail, and somebody in it who wants to do harm.
 
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     net::SocketAddr,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
@@ -11,9 +11,10 @@ use std::{
 use evolos_device::PublicKey;
 use evolos_fake_device::{FakeDevice, Place};
 use evolos_protocol::{
-    Announcement, ConnectionEvent, Contact, DeviceConnectionRequest, DeviceListRequest,
-    DeviceProblem, DevicesEvent, DevicesRequest, FIRST_ACCEPTED, JoinProblem, Joining, ManagerInfo,
-    UNIT_PORT, UnitConnectionEvent, UnitConnectionRequest, UnitInfo,
+    Announcement, ConnectionEvent, Contact, ControlEvent, ControlRequest, DeviceConnectionRequest,
+    DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_ACCEPTED, JoinProblem,
+    Joining, MAX_WISHES, ManagerInfo, ThingId, UNIT_PORT, UnitConnectionEvent,
+    UnitConnectionRequest, UnitInfo,
 };
 
 use crate::{
@@ -120,7 +121,7 @@ impl Home {
         self.follow(at, effects);
     }
 
-    fn follow(&mut self, at: usize, effects: Vec<Effect>) {
+    pub fn follow(&mut self, at: usize, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
                 Effect::Chat(event) => self.pcs[at].events.push(event),
@@ -319,6 +320,61 @@ impl Home {
         }
     }
 
+    /// Like [`Home::pass`] for the first PC, with an Automation that always wants to
+    /// switch this again as soon as it has an answer. An answer of the device takes
+    /// time, so there are at most 400 in a second.
+    pub fn pass_with_busy_automation(&mut self, seconds: u64, thing: &ThingId) {
+        let end = self.now + Duration::from_secs(seconds);
+        let mut open = 0;
+        let mut on = false;
+        let mut waiting = VecDeque::from(self.pcs[0].center.control_connected());
+        while self.now < end {
+            self.now += STEP;
+            waiting.extend(self.pcs[0].center.go_on(self.now));
+            self.read_files(0);
+            let mut answers = 0;
+            while answers < 100 {
+                let center = &mut self.pcs[0].center;
+                while let Some(event) = center.next_control() {
+                    let is_end = matches!(
+                        event,
+                        ControlEvent::Switched { .. } | ControlEvent::Failed { .. }
+                    );
+                    open -= usize::from(is_end);
+                }
+                while open < MAX_WISHES && center.hears_control() {
+                    on = !on;
+                    open += 1;
+                    let thing = thing.clone();
+                    let wish = ControlRequest::Switch { id: 1, thing, on };
+                    waiting.extend(center.control(wish, self.now));
+                }
+                let Some(effect) = waiting.pop_front() else {
+                    break;
+                };
+                let Effect::Network(DeviceConnectionRequest::Send { id, data }) = effect else {
+                    self.follow(0, vec![effect]);
+                    continue;
+                };
+                let Some((of, place)) = self.sockets.get_mut(&(0, id)) else {
+                    continue;
+                };
+                answers += 1;
+                let of = *of;
+                if let Some(data) = self.things[of].0.arrived(place, &data) {
+                    let has_restarted = self.things[of].0.start_if_wanted();
+                    let event = ConnectionEvent::Data { id, data };
+                    waiting.extend(self.pcs[0].center.network(event, self.now));
+                    if has_restarted {
+                        self.sockets.remove(&(0, id));
+                        let event = ConnectionEvent::Closed { id };
+                        waiting.extend(self.pcs[0].center.network(event, self.now));
+                    }
+                }
+            }
+        }
+    }
+
     pub fn switch_off(&mut self, at: usize) {
         for id in self.pcs[at].lines.keys().copied().collect::<Vec<u32>>() {
             if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
@@ -332,8 +388,25 @@ impl Home {
     /// With what is on its stick.
     pub fn switch_on(&mut self, at: usize) {
         let list = self.pcs[at].center.devices.save();
-        self.pcs[at] = pc(&list);
+        self.switch_on_with(at, &list);
+    }
+
+    pub fn switch_on_with(&mut self, at: usize, list: &[u8]) {
+        self.pcs[at] = pc(list);
         self.start(at);
+    }
+
+    /// The device has no power any more, or moves to this address.
+    pub fn move_thing(&mut self, thing: usize, to: Option<SocketAddr>) {
+        let nowhere = SocketAddr::from(([0, 0, 0, 0], thing as u16));
+        self.things[thing].1 = to.unwrap_or(nowhere);
+        let gone = self.sockets.extract_if(.., |_, (of, _)| *of == thing);
+        let gone: Vec<(usize, u32)> = gone.map(|(line, _)| line).collect();
+        for (at, id) in gone {
+            let event = ConnectionEvent::Closed { id };
+            let effects = self.pcs[at].center.network(event, self.now);
+            self.follow(at, effects);
+        }
     }
 
     fn joining(&mut self, at: usize) -> Vec<Joining> {

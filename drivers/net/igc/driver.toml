@@ -1,0 +1,88 @@
+name = "igc"
+memory_mib = 8
+rights = ["device", "device-memory"]
+provides = ["frames"]
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15f2"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15f3"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15f7"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "15f8"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "3100"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "3101"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "5502"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "0d9f"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "125b"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "125c"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "125d"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "125e"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "3102"
+status = "untested"
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "5503"
+status = "untested"

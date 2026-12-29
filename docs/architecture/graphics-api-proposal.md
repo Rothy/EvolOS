@@ -78,7 +78,7 @@ Others have brought Mesa to small systems. [Redox](https://www.redox-os.org/news
 | Kernel | Steady timing for picture and sound | Three fixed priorities, switched every 4 ms, no deadlines |
 | Kernel | Executable memory for shaders translated on the processor | Not possible, see [how the code runs](wasm-runtime-proposal.md#how-the-code-runs) |
 | Kernel and drivers | Waiting for an interrupt of a device | No call for it. Drivers ask regularly |
-| Kernel and drivers | IOMMU, so that a GPU reaches only the memory it was given | Not used. A driver for such a device could reach all memory |
+| Kernel and drivers | IOMMU, so that a GPU reaches only the memory it was given | Only [VT-d from Intel](../adr/0060-devices-reach-only-their-memory.md), tried only in QEMU. Elsewhere, a driver for such a device could reach all memory |
 | Kernel and drivers | Large memory for devices, also in pieces and above 4 GB | One contiguous piece below 4 GB |
 | IPC | Finished pictures without copying, and a signal when they are ready | The display already shares the memory of a window and reports when a picture is shown. One picture at a time |
 | Drivers | A common interface for GPU drivers | Only a common one for input devices. The screen uses what the firmware has set up |

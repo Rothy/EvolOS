@@ -1,7 +1,7 @@
 //! A home network for the tests: a router that assigns addresses, knows names
 //! and also plays the internet behind it.
 
-use crate::{frames::Frames, instant, times};
+use crate::{frames::Frames, instant, line::link_local, times};
 use alloc::collections::{BTreeMap, BTreeSet};
 use core::{
     net::{Ipv4Addr, Ipv6Addr, SocketAddrV4},
@@ -32,6 +32,8 @@ pub const MODELS: SocketAddrV4 = SocketAddrV4::new(Router::ADDRESS, 11434);
 
 pub struct Router {
     pub is_on: bool,
+    /// Its own address in this network.
+    pub own: Ipv4Addr,
     /// Whether the server ends its connections.
     pub closes: bool,
     /// Whose addresses somebody asked for.
@@ -46,6 +48,8 @@ pub struct Router {
     pub answer: Ipv4Addr,
     pub addresses: BTreeMap<String, Ipv4Addr>,
     pub given: Ipv4Addr,
+    /// Other addresses than that, by card.
+    pub clients: BTreeMap<[u8; 6], Ipv4Addr>,
     /// How often somebody tried to connect.
     pub connections: usize,
     pub interface: Interface,
@@ -53,7 +57,9 @@ pub struct Router {
     pub sockets: SocketSet<'static>,
     pub dhcp: SocketHandle,
     pub names: SocketHandle,
+    /// The first of them.
     pub server: SocketHandle,
+    pub servers: [SocketHandle; 4],
     /// On the port of time servers and on the next one.
     pub times: [SocketHandle; 2],
 }
@@ -94,9 +100,11 @@ impl Router {
         } else if !device.is_open() {
             device.listen(evolos_device::PORT).unwrap();
         }
-        let server = self.sockets.get_mut::<tcp::Socket>(self.server);
-        if !server.is_open() {
-            server.listen((INTERNET, 443)).unwrap();
+        for server in self.servers {
+            let server = self.sockets.get_mut::<tcp::Socket>(server);
+            if !server.is_open() {
+                server.listen((INTERNET, 443)).unwrap();
+            }
         }
         self.interface
             .poll(time, &mut self.frames, &mut self.sockets);
@@ -129,22 +137,23 @@ impl Router {
             if !self.assigns {
                 continue;
             }
+            let given = self.clients.get(&question.client_hardware_address.0);
             let answer = DhcpRepr {
                 message_type: match question.message_type {
                     DhcpMessageType::Discover => DhcpMessageType::Offer,
                     _ => DhcpMessageType::Ack,
                 },
                 client_ip: Ipv4Addr::UNSPECIFIED,
-                your_ip: self.given,
-                server_ip: Self::ADDRESS,
-                router: Some(Self::ADDRESS),
+                your_ip: *given.unwrap_or(&self.given),
+                server_ip: self.own,
+                router: Some(self.own),
                 subnet_mask: Some(Ipv4Addr::new(255, 255, 255, 0)),
                 broadcast: true,
                 requested_ip: None,
                 client_identifier: None,
-                server_identifier: Some(Self::ADDRESS),
+                server_identifier: Some(self.own),
                 parameter_request_list: None,
-                dns_servers: Some([Self::ADDRESS].into_iter().collect()),
+                dns_servers: Some([self.own].into_iter().collect()),
                 max_size: None,
                 lease_duration: Some(86400),
                 ..question
@@ -185,19 +194,22 @@ impl Router {
 
 impl Default for Router {
     fn default() -> Router {
+        Router::new([2, 0, 0, 0, 0, 1], Self::ADDRESS, Self::GIVEN)
+    }
+}
+
+impl Router {
+    pub fn new(hardware_address: [u8; 6], own: Ipv4Addr, given: Ipv4Addr) -> Router {
         let mut frames = Frames::default();
-        let config = Config::new(EthernetAddress([2, 0, 0, 0, 0, 1]).into());
+        let config = Config::new(EthernetAddress(hardware_address).into());
         let mut interface = Interface::new(config, &mut frames, instant(Duration::ZERO));
         interface.update_ip_addrs(|addresses| {
             let servers = TIMES.map(|address| (address, 32));
-            for (address, prefix) in [(Self::ADDRESS, 24), (INTERNET, 32)]
-                .into_iter()
-                .chain(servers)
-            {
+            for (address, prefix) in [(own, 24), (INTERNET, 32)].into_iter().chain(servers) {
                 let cidr = IpCidr::Ipv4(Ipv4Cidr::new(address, prefix));
                 addresses.push(cidr).unwrap();
             }
-            let own = Ipv6Cidr::new(Self::DEVICE, 64);
+            let own = Ipv6Cidr::new(link_local(hardware_address), 64);
             addresses.push(IpCidr::Ipv6(own)).unwrap();
         });
         let mut sockets = SocketSet::new(vec![]);
@@ -211,12 +223,13 @@ impl Default for Router {
         let (dhcp, names) = (port(67), port(53));
         let times = [port(times::PORT), port(times::PORT + 1)];
         let buffer = || tcp::SocketBuffer::new(vec![0; 512]);
-        let server = sockets.add(tcp::Socket::new(buffer(), buffer()));
+        let servers = [(); 4].map(|()| sockets.add(tcp::Socket::new(buffer(), buffer())));
         let buffer = || tcp::SocketBuffer::new(vec![0; 8192]);
         let models = sockets.add(tcp::Socket::new(buffer(), buffer()));
         let device = sockets.add(tcp::Socket::new(buffer(), buffer()));
         Router {
             is_on: true,
+            own,
             closes: false,
             questions: BTreeSet::new(),
             models,
@@ -230,14 +243,16 @@ impl Default for Router {
                 .into_iter()
                 .zip(TIMES)
                 .collect(),
-            given: Self::GIVEN,
+            given,
+            clients: BTreeMap::new(),
             connections: 0,
             interface,
             frames,
             sockets,
             dhcp,
             names,
-            server,
+            server: servers[0],
+            servers,
             times,
         }
     }

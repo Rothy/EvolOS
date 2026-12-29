@@ -1,5 +1,5 @@
-//! The network: talks to the driver of the card, tells the chat how far the way
-//! into the internet works, connects the picker with models the user chose, the
+//! The network: talks to the drivers of all cards, tells the chat how far the ways
+//! into the internet work, connects the picker with models the user chose, the
 //! devices cell with devices and other managers at home, the fetcher and the
 //! clock with a few servers in the internet, and the cell for web pages with the
 //! sites a person agreed to.
@@ -8,46 +8,49 @@
 
 extern crate alloc;
 
-use alloc::{string::String, vec::Vec};
+use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, random, wait};
-use evolos_network::{Allowed, Network, Side, Sites, card_in_use, is_known, without_driver};
+use evolos_network::{Allowed, LineId, Network, Side, Sites, is_known};
 use evolos_protocol::{
-    Addressing, Announcement, ConnectionEvent, ConnectionRequest, DeviceConnectionRequest,
-    FrameEvent, FrameJoin, FrameRequest, FromManager, InternetRequest, Link, MANAGER, NetworkCard,
-    NetworkRequest, NetworkState, ROUND, Service, TimeServerEvent, TimeServerRequest, ToManager,
+    CardState, ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, FrameEvent, FrameJoin,
+    FrameRequest, FromManager, InternetRequest, Link, MANAGER, MAX_LINES, NetworkRequest,
+    NetworkState, ROUND, Service, TimeServerEvent, TimeServerRequest, ToManager,
     UnitConnectionEvent, UnitConnectionRequest, VERSION, split_frame,
 };
 
 use serde::{Serialize, de::DeserializeOwned};
 
-evolos_cell::main!(main, heap: 8 << 20);
+evolos_cell::main!(main, heap: 12 << 20);
 
 /// Frames are more urgent and more numerous than other messages.
 const FRAMES_PER_ROUND: usize = 4 * ROUND;
 const RETRY: Duration = Duration::from_millis(1);
 
 struct Driver {
+    /// No other driver had it before.
+    number: u32,
     link: Link<FrameRequest, FrameEvent>,
-    join: FrameJoin,
+    /// One for each of its cards.
+    joins: [FrameJoin; MAX_LINES],
 }
 
 struct View {
-    link: Link<NetworkState, NetworkRequest>,
+    link: Link<Vec<NetworkState>, NetworkRequest>,
     /// What it knows already.
-    told: Option<NetworkState>,
+    told: Vec<NetworkState>,
 }
 
 struct Cell {
     manager: Link<ToManager, FromManager>,
-    cards: Vec<NetworkCard>,
-    driver: Option<Driver>,
+    drivers: Vec<Driver>,
+    /// How many drivers there were.
+    count: u32,
+    network: Network,
     view: Option<View>,
     picker: Option<Link<ConnectionEvent, ConnectionRequest>>,
     devices: Option<Link<ConnectionEvent, DeviceConnectionRequest>>,
     units: Option<Link<UnitConnectionEvent, UnitConnectionRequest>>,
-    /// Outlives a driver that has to start again.
-    announced: Option<Announcement>,
     fetcher: Option<Link<ConnectionEvent, InternetRequest>>,
     web: Option<Link<ConnectionEvent, InternetRequest>>,
     clock: Option<Link<TimeServerEvent, TimeServerRequest>>,
@@ -55,39 +58,28 @@ struct Cell {
     told_online: bool,
     allowed: Allowed,
     sites: Sites,
-    network: Option<Network>,
-    addressing: Addressing,
-    without_driver_since: Duration,
-    /// Why the last driver gave up.
-    problem: Option<String>,
 }
 
 fn main() {
     let mut cell = Cell {
         manager: Link::new(Handle::given(MANAGER)),
-        cards: Vec::new(),
-        driver: None,
+        drivers: Vec::new(),
+        count: 0,
+        network: Network::new(now()),
         view: None,
         picker: None,
         devices: None,
         units: None,
-        announced: None,
         fetcher: None,
         web: None,
         clock: None,
         told_online: false,
         allowed: Allowed::default(),
         sites: Sites::default(),
-        network: None,
-        addressing: Addressing::Automatic,
-        without_driver_since: now(),
-        problem: None,
     };
     loop {
         cell.serve_manager();
-        if cell.read_driver().is_err() {
-            cell.lose_driver();
-        }
+        cell.read_drivers();
         // The user allows a server before another cell hears of it, so whatever
         // that cell asked for until now has been allowed by the next step.
         let requests = read(&mut cell.picker);
@@ -108,7 +100,7 @@ fn main() {
         }
         if cell.serve_units().is_err() {
             cell.units = None;
-            cell.forget_units();
+            cell.forget(Side::Units);
         }
         let for_fetcher = read(&mut cell.fetcher);
         if for_fetcher
@@ -127,12 +119,57 @@ fn main() {
         }
         if cell.serve_clock().is_err() {
             cell.clock = None;
-            cell.forget_time();
+            cell.network.forget_time();
         }
-        if cell.serve_driver().is_err() {
-            cell.lose_driver();
-        }
+        cell.serve_drivers();
         cell.sleep();
+    }
+}
+
+impl Driver {
+    fn read(&mut self, network: &mut Network) -> Result<(), Error> {
+        let driver = self.number;
+        for _ in 0..FRAMES_PER_ROUND {
+            let Some((event, _)) = self.link.receive()? else {
+                break;
+            };
+            match event {
+                FrameEvent::State(state) => {
+                    let CardState { card, .. } = state;
+                    if usize::from(card) < MAX_LINES {
+                        network.set_card(LineId { driver, card }, &state, random(), now());
+                    }
+                }
+                FrameEvent::Frame { card, part } => {
+                    let join = self.joins.get_mut(usize::from(card));
+                    if let Some(frame) = join.and_then(|join| join.add(part)) {
+                        network.receive(LineId { driver, card }, frame);
+                    }
+                }
+                FrameEvent::Fault {
+                    card,
+                    vendor,
+                    device,
+                    reason,
+                } => network.fail(LineId { driver, card }, Some((vendor, device)), &reason),
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, frames: &[(LineId, Vec<u8>)]) -> Result<(), Error> {
+        self.link.flush()?;
+        let own = frames.iter().filter(|(id, _)| id.driver == self.number);
+        for (LineId { card, .. }, frame) in own {
+            for part in split_frame(frame) {
+                match self.link.send(&FrameRequest::Frame { card: *card, part }) {
+                    // Lost frames are normal in networks. They are sent again.
+                    Err(Error::Full) => break,
+                    result => result?,
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -140,18 +177,18 @@ impl Cell {
     fn serve_manager(&mut self) {
         while let Some((message, handle)) = self.manager.receive().expect("the manager is gone") {
             match (message, handle) {
-                (FromManager::NetworkCards(cards), _) => self.cards = cards,
+                (FromManager::NetworkCards(cards), _) => self.network.set_cards(cards),
                 (FromManager::Connect { service, version }, Some(channel))
                     if version == VERSION =>
                 {
                     match service {
                         Service::Frames => {
-                            self.lose_network();
-                            self.without_driver_since = now();
-                            self.driver = Some(Driver {
+                            self.drivers.push(Driver {
+                                number: self.count,
                                 link: Link::new(channel),
-                                join: FrameJoin::default(),
+                                joins: Default::default(),
                             });
+                            self.count += 1;
                         }
                         Service::Network => {
                             // Whoever asked the user is gone, and so is the answer.
@@ -159,7 +196,7 @@ impl Cell {
                             self.sites = Sites::default();
                             self.view = Some(View {
                                 link: Link::new(channel),
-                                told: None,
+                                told: Vec::new(),
                             });
                         }
                         Service::Connections => {
@@ -171,7 +208,7 @@ impl Cell {
                             self.devices = Some(Link::new(channel));
                         }
                         Service::UnitConnections => {
-                            self.forget_units();
+                            self.forget(Side::Units);
                             self.units = Some(Link::new(channel));
                         }
                         Service::Internet => {
@@ -183,7 +220,7 @@ impl Cell {
                             self.web = Some(Link::new(channel));
                         }
                         Service::TimeServers => {
-                            self.forget_time();
+                            self.network.forget_time();
                             self.told_online = false;
                             self.clock = Some(Link::new(channel));
                         }
@@ -195,127 +232,43 @@ impl Cell {
         }
     }
 
-    fn read_driver(&mut self) -> Result<(), Error> {
-        let Some(Driver { link, join }) = &mut self.driver else {
-            return Ok(());
-        };
-        for _ in 0..FRAMES_PER_ROUND {
-            let time = now();
-            match link.receive()? {
-                None => break,
-                Some((FrameEvent::State { address, cable }, _)) => {
-                    let (addressing, announced) = (self.addressing, &self.announced);
-                    self.problem = None;
-                    let start = || {
-                        let mut network = Network::new(address, addressing, random(), time);
-                        network.announce(announced.clone(), time);
-                        network
-                    };
-                    let network = self.network.get_or_insert_with(start);
-                    network.set_cable(cable, time);
-                }
-                Some((FrameEvent::Frame(part), _)) => {
-                    if let (Some(frame), Some(network)) = (join.add(part), &mut self.network) {
-                        network.receive(frame);
-                    }
-                }
-                Some((FrameEvent::Fault(reason), _)) => {
-                    self.problem = Some(reason);
-                    self.lose_network();
-                    return Ok(());
-                }
+    fn read_drivers(&mut self) {
+        let network = &mut self.network;
+        self.drivers.retain_mut(|driver| {
+            let is_there = driver.read(network).is_ok();
+            if !is_there {
+                network.remove_driver(driver.number, now());
             }
-        }
-        Ok(())
+            is_there
+        });
     }
 
     /// Does what is due and sends the frames for it.
-    fn serve_driver(&mut self) -> Result<(), Error> {
-        let Some(Driver { link, .. }) = &mut self.driver else {
-            return Ok(());
-        };
-        link.flush()?;
-        let Some(network) = &mut self.network else {
-            return Ok(());
-        };
+    fn serve_drivers(&mut self) {
+        let network = &mut self.network;
         network.poll(now());
-        for frame in network.take_frames() {
-            for part in split_frame(&frame) {
-                match link.send(&FrameRequest::Frame(part)) {
-                    // Lost frames are normal in networks. They are sent again.
-                    Err(Error::Full) => break,
-                    result => result?,
-                }
+        let frames = network.take_frames();
+        self.drivers.retain_mut(|driver| {
+            let is_there = driver.write(&frames).is_ok();
+            if !is_there {
+                network.remove_driver(driver.number, now());
             }
-        }
-        Ok(())
+            is_there
+        });
     }
 
-    fn lose_driver(&mut self) {
-        self.driver = None;
-        self.lose_network();
-        self.without_driver_since = now();
-    }
-
-    /// Ends the connections of a cell that is gone.
+    /// Ends the connections of a cell that is gone. Without a cell that knows the
+    /// unit, no port is open.
     fn forget(&mut self, side: Side) {
-        if let Some(network) = &mut self.network {
-            network.disconnect(side);
-            network.take_events(side, usize::MAX);
-        }
-    }
-
-    /// Without a cell that knows the unit, no port is open.
-    fn forget_units(&mut self) {
-        self.announced = None;
-        if let Some(network) = &mut self.network {
-            network.disconnect(Side::Units);
-            network.take_unit_events(usize::MAX);
-        }
-    }
-
-    fn forget_time(&mut self) {
-        if let Some(network) = &mut self.network {
-            network.forget_time();
-        }
-    }
-
-    /// Tells the other cells that their connections are over.
-    fn lose_network(&mut self) {
-        let Some(mut network) = self.network.take() else {
-            return;
-        };
-        for side in Side::ALL {
-            network.disconnect(side);
-        }
-        tell(
-            &mut self.picker,
-            network.take_events(Side::Home, usize::MAX),
-        );
-        tell(
-            &mut self.devices,
-            network.take_events(Side::Devices, usize::MAX),
-        );
-        tell(
-            &mut self.fetcher,
-            network.take_events(Side::Internet, usize::MAX),
-        );
-        tell(&mut self.units, network.take_unit_events(usize::MAX));
-        tell(&mut self.web, network.take_events(Side::Sites, usize::MAX));
+        self.network.disconnect(side);
+        self.network.take_events(side, usize::MAX);
     }
 
     fn serve_picker(&mut self, requests: Vec<ConnectionRequest>) -> Result<(), Error> {
         let Some(link) = &mut self.picker else {
             return Ok(());
         };
-        let Some(network) = &mut self.network else {
-            for request in requests {
-                if let ConnectionRequest::Open { id, .. } = request {
-                    link.send(&ConnectionEvent::Closed { id })?;
-                }
-            }
-            return Ok(());
-        };
+        let network = &mut self.network;
         for request in requests {
             match request {
                 ConnectionRequest::Open { id, to } => network.open(id, to, &self.allowed, now()),
@@ -349,14 +302,7 @@ impl Cell {
         let Some(link) = &mut self.devices else {
             return Ok(());
         };
-        let Some(network) = &mut self.network else {
-            for request in requests {
-                if let DeviceConnectionRequest::Open { id, .. } = request {
-                    link.send(&ConnectionEvent::Offline { id })?;
-                }
-            }
-            return Ok(());
-        };
+        let network = &mut self.network;
         for request in requests {
             match request {
                 DeviceConnectionRequest::Open { id, to } => network.open_device(id, to, now()),
@@ -384,21 +330,8 @@ impl Cell {
         let Some(link) = &mut self.units else {
             return Ok(());
         };
+        let network = &mut self.network;
         for request in requests {
-            if let UnitConnectionRequest::Announce(unit) = &request {
-                self.announced = unit.clone();
-            }
-            let Some(network) = &mut self.network else {
-                match request {
-                    UnitConnectionRequest::Open { id, .. } => {
-                        let offline = ConnectionEvent::Offline { id };
-                        link.send(&UnitConnectionEvent::Connection(offline))?;
-                    }
-                    UnitConnectionRequest::Find => link.send(&UnitConnectionEvent::Searched)?,
-                    _ => {}
-                }
-                continue;
-            };
             match request {
                 UnitConnectionRequest::Announce(unit) => {
                     log!("others can connect: {}", unit.is_some());
@@ -410,9 +343,6 @@ impl Cell {
                 UnitConnectionRequest::Close { id } => network.close(Side::Units, id),
             }
         }
-        let Some(network) = &mut self.network else {
-            return Ok(());
-        };
         network.poll(now());
         while !link.is_behind() {
             let events = network.take_unit_events(ROUND);
@@ -434,14 +364,7 @@ impl Cell {
         let Some(link) = link else {
             return Ok(());
         };
-        let Some(network) = &mut self.network else {
-            for request in requests {
-                if let InternetRequest::Open { id, .. } = request {
-                    link.send(&ConnectionEvent::Offline { id })?;
-                }
-            }
-            return Ok(());
-        };
+        let network = &mut self.network;
         for request in requests {
             match request {
                 InternetRequest::Open { id, server } if side == Side::Sites => {
@@ -474,7 +397,7 @@ impl Cell {
     }
 
     fn serve_clock(&mut self) -> Result<(), Error> {
-        let is_online = self.is_online();
+        let is_online = self.network.is_online();
         let requests = read(&mut self.clock)?;
         let Some(link) = &mut self.clock else {
             return Ok(());
@@ -486,9 +409,7 @@ impl Cell {
             link.send(&TimeServerEvent::Online(is_online))?;
             self.told_online = is_online;
         }
-        let Some(network) = &mut self.network else {
-            return Ok(());
-        };
+        let network = &mut self.network;
         for TimeServerRequest::Ask { server, packet } in requests {
             network.ask_time(server, packet, now());
         }
@@ -499,23 +420,8 @@ impl Cell {
         Ok(())
     }
 
-    fn is_online(&self) -> bool {
-        self.network.as_ref().is_some_and(Network::is_online)
-    }
-
-    fn state(&self) -> NetworkState {
-        let time = now();
-        match &self.network {
-            Some(network) => network.state(card_in_use(&self.cards), time),
-            None => {
-                let waited = time.saturating_sub(self.without_driver_since);
-                without_driver(&self.cards, waited, self.problem.as_deref())
-            }
-        }
-    }
-
     fn serve_view(&mut self) -> Result<(), Error> {
-        let state = self.state();
+        let states = self.network.states(now());
         let Some(view) = &mut self.view else {
             return Ok(());
         };
@@ -524,38 +430,23 @@ impl Cell {
                 break;
             };
             match request {
-                NetworkRequest::Check => {
-                    if let Some(network) = &mut self.network {
-                        network.check(now());
-                    }
+                NetworkRequest::Check => self.network.check(now()),
+                NetworkRequest::Set { addressing, card } if addressing.is_usable() => {
+                    self.network.set(addressing, card, now());
                 }
-                NetworkRequest::Set(addressing) if addressing.is_usable() => {
-                    self.addressing = addressing;
-                    if let Some(network) = &mut self.network {
-                        network.set(addressing, now());
-                    }
-                }
-                NetworkRequest::Set(_) => log!("ignored settings that cannot work"),
+                NetworkRequest::Set { .. } => log!("ignored settings that cannot work"),
                 NetworkRequest::Allow(server) => self.allowed.add(server),
                 NetworkRequest::AllowSite(site) => self.sites.add(site),
                 NetworkRequest::ForgetSites => self.sites = Sites::default(),
-                NetworkRequest::Search => match (&mut self.network, &mut self.picker) {
-                    (Some(network), _) => network.search(now()),
-                    (None, Some(picker)) => {
-                        let _ = picker.send(&ConnectionEvent::Searched);
-                    }
-                    _ => {}
-                },
+                NetworkRequest::Search => self.network.search(now()),
             }
         }
         view.link.flush()?;
-        if view.told.as_ref() != Some(&state) {
-            match view.link.send(&state) {
+        if view.told != states {
+            match view.link.send(&states) {
                 Ok(()) => {
-                    if view.told.as_ref().map(|told| told.stage) != Some(state.stage) {
-                        log!("{:?}", state.stage);
-                    }
-                    view.told = Some(state);
+                    report(&view.told, &states);
+                    view.told = states;
                 }
                 Err(Error::Full) => {}
                 Err(error) => return Err(error),
@@ -565,12 +456,9 @@ impl Cell {
     }
 
     fn sleep(&mut self) {
-        let mut limit = match &mut self.network {
-            Some(network) => network.time_to_wait(now()),
-            None => Duration::from_secs(1),
-        };
+        let mut limit = self.network.time_to_wait(now());
         let mut handles = alloc::vec![self.manager.handle()];
-        if let Some(driver) = &self.driver {
+        for driver in &self.drivers {
             handles.push(driver.link.handle());
             if driver.link.is_behind() {
                 limit = limit.min(RETRY);
@@ -578,7 +466,7 @@ impl Cell {
         }
         if let Some(view) = &self.view {
             handles.push(view.link.handle());
-            if view.link.is_behind() || view.told != Some(self.state()) {
+            if view.link.is_behind() || view.told != self.network.states(now()) {
                 limit = limit.min(RETRY);
             }
         }
@@ -614,7 +502,7 @@ impl Cell {
         }
         if let Some(clock) = &self.clock {
             handles.push(clock.handle());
-            if clock.is_behind() || self.told_online != self.is_online() {
+            if clock.is_behind() || self.told_online != self.network.is_online() {
                 limit = limit.min(RETRY);
             }
         }
@@ -640,11 +528,33 @@ fn read<S: Serialize, R: DeserializeOwned>(link: &mut Option<Link<S, R>>) -> Res
     Ok(requests)
 }
 
-fn tell<S: Serialize, R: DeserializeOwned>(link: &mut Option<Link<S, R>>, events: Vec<S>) {
-    let is_lost = link
-        .as_mut()
-        .is_some_and(|link| events.iter().any(|event| link.send(event).is_err()));
-    if is_lost {
-        *link = None;
+/// Writes down what changed. With a single line, its stage says everything.
+fn report(before: &[NetworkState], after: &[NetworkState]) {
+    let stage = |states: &[NetworkState]| states.first().map(|state| state.stage);
+    if let Some(first) = after.first()
+        && stage(before) != Some(first.stage)
+    {
+        log!("{:?}", first.stage);
+    }
+    if after.len() < 2 {
+        return;
+    }
+    // The first line had no name as long as it was alone.
+    let was_alone = before.len() < 2;
+    for state in after {
+        let is_same = |one: &&NetworkState| one.hardware_address == state.hardware_address;
+        let is_new =
+            was_alone || before.iter().find(is_same).map(|one| one.stage) != Some(state.stage);
+        if let Some([.., a, b]) = state.hardware_address
+            && is_new
+        {
+            log!("line {a:02x}:{b:02x}: {:?}", state.stage);
+        }
+    }
+    let first = |states: &[NetworkState]| states.first().and_then(|one| one.hardware_address);
+    if let Some([.., a, b]) = first(after)
+        && first(before) != first(after)
+    {
+        log!("new connections prefer line {a:02x}:{b:02x}");
     }
 }

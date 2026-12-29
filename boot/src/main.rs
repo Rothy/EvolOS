@@ -6,12 +6,15 @@
 
 extern crate alloc;
 
+mod about;
 mod acpi;
 mod apic;
 mod console;
 mod cpu;
 mod heap;
+mod iommu;
 mod machine;
+mod random;
 mod saved;
 mod version;
 
@@ -26,7 +29,6 @@ use evolos_kernel::{
     Caching, Extent, Kernel, Memory,
     frames::{Frames, LARGE_PAGE},
     paging::{self, NOT_EXECUTABLE, WRITABLE},
-    smbios::{self, Names},
 };
 use evolos_saved::{CHOSEN_MODULE, INCLUDED_MODELS};
 use uefi::{
@@ -37,12 +39,14 @@ use uefi::{
         console::gop::{GraphicsOutput, PixelFormat},
         media::file::{Directory, File, FileAttribute, FileInfo, FileMode, RegularFile},
     },
-    runtime::{self, ResetType, VariableVendor},
+    runtime::{self, ResetType},
     system,
     table::cfg::ConfigTableEntry,
 };
 
+use acpi::Controllers;
 use console::{Screen, println};
+use iommu::Iommu;
 use machine::{Processor, X86};
 use version::Version;
 
@@ -130,11 +134,12 @@ fn main() -> Status {
         }
     }
 
-    let names = names();
+    let names = about::names();
     let mut info = format!("version {}\n", version.name());
-    info += &boot_info(screen, processors.len(), &names, &modules, &missing);
+    info += &about::first_lines(screen, processors.len(), &names, &modules, &missing);
     info += &about_model;
-    match saved::prepare(&about(&names)) {
+    info += &random::line();
+    match saved::prepare(&about::report(&names)) {
         Ok(line) => info += &line,
         Err(reason) => println!("nothing can be saved: {reason}"),
     }
@@ -142,7 +147,6 @@ fn main() -> Status {
         Ok(lines) => info += &lines,
         Err(reason) => println!("no room for updates: {reason}"),
     }
-    let info = module("boot info", info.as_bytes());
     let wake_page = boot::allocate_pages(
         AllocateType::MaxAddress(0x9_F000),
         MemoryType::LOADER_CODE,
@@ -161,7 +165,7 @@ fn main() -> Status {
             screen,
             modules,
             info,
-            &controllers.devices,
+            &controllers,
             processors,
             wake_page,
         )
@@ -276,9 +280,9 @@ fn load_modules(version: &Version) -> Option<(Vec<Module>, Vec<String>, String)>
         state
     };
     // A model can fill all of the memory, so the cells come first.
-    let is_cell = |file: &FileInfo| version.is_copied() && name(file).ends_with(".ELF");
-    for cell in files.iter().filter(|file| is_cell(file)) {
-        add(&mut modules, cell);
+    let is_part = |file: &FileInfo| version.is_copied() && version.has_part(&name(file));
+    for part in files.iter().filter(|file| is_part(file)) {
+        add(&mut modules, part);
     }
     let (chosen, mut lines) = load_chosen_model();
     let is_chosen = chosen.is_some();
@@ -309,7 +313,7 @@ fn load_chosen_model() -> (Option<Module>, String) {
     };
     let reason = match file {
         None => "missing",
-        Some((model, _)) if !model.fits(memory_bytes()) => "memory",
+        Some((model, _)) if !model.fits(about::memory_bytes()) => "memory",
         Some((model, file)) => match load_file(file, 0, model.bytes.into(), &id) {
             Ok(memory) => {
                 let module = Module::new(CHOSEN_MODULE, memory);
@@ -381,145 +385,6 @@ fn find_acpi() -> Option<u64> {
     })
 }
 
-/// The first cell reads this text, see `evolos_api::first`.
-fn boot_info(
-    screen: Option<Screen>,
-    processors: usize,
-    names: &Names,
-    modules: &[Module],
-    missing: &[String],
-) -> String {
-    let mut text = format!(
-        "cpu {}\ncores {processors}\nmemory {}\nfirmware {} (UEFI {})\nsecure-boot {}\n",
-        cpu_name().trim(),
-        memory_bytes(),
-        system::firmware_vendor(),
-        system::uefi_revision(),
-        secure_boot(),
-    );
-    if let Some(screen) = screen {
-        let order = if screen.blue_first { "bgr" } else { "rgb" };
-        text += &format!(
-            "screen {} {} {} {} {order}\n",
-            screen.address, screen.width, screen.height, screen.stride
-        );
-    }
-    if let Ok(time) = uefi::runtime::get_time() {
-        text += &format!(
-            "date {} {} {} {} {} {}\n",
-            time.year(),
-            time.month(),
-            time.day(),
-            time.hour(),
-            time.minute(),
-            time.second()
-        );
-    }
-    for (key, name) in [("model", &names.model), ("board", &names.board)] {
-        if !name.is_empty() {
-            text += &format!("{key} {name}\n");
-        }
-    }
-    for module in modules {
-        text += &format!("module {}\n", module.name);
-    }
-    for file in missing {
-        text += &format!("missing {file}\n");
-    }
-    text
-}
-
-/// Lines for the hardware report, until the manager writes the whole one.
-fn about(names: &Names) -> String {
-    let memory = format!("{} MB", memory_bytes() >> 20);
-    let facts = [
-        ("Model", &*names.model),
-        ("Board", &names.board),
-        ("Processor", cpu_name().trim()),
-        ("Memory", &memory),
-    ]
-    .map(|(name, value)| (name, String::from(value)));
-    let known = facts.iter().filter(|(_, value)| !value.is_empty());
-    known
-        .map(|(name, value)| format!("{name}: {value}\n"))
-        .collect()
-}
-
-/// Some firmware has two tables, and one of them can be empty.
-fn names() -> Names {
-    [
-        ConfigTableEntry::SMBIOS3_GUID,
-        ConfigTableEntry::SMBIOS_GUID,
-    ]
-    .into_iter()
-    .filter_map(|guid| {
-        system::with_config_table(|tables| {
-            let table = tables.iter().find(|table| table.guid == guid)?;
-            Some(table.address.cast::<u8>()).filter(|address| !address.is_null())
-        })
-    })
-    .filter_map(|entry| {
-        // SAFETY: The firmware gives the address of its entry point and of the
-        // table behind it, and its memory is mapped.
-        unsafe {
-            let entry = core::slice::from_raw_parts(entry, smbios::ENTRY_BYTES);
-            let (address, bytes) = smbios::table(entry)?;
-            let table = core::slice::from_raw_parts(address as *const u8, bytes as usize);
-            Some(Names::read(table))
-        }
-    })
-    .find(|names| *names != Names::default())
-    .unwrap_or_default()
-}
-
-fn cpu_name() -> String {
-    if __cpuid(0x8000_0000).eax < 0x8000_0004 {
-        return String::from("unknown");
-    }
-    (0x8000_0002..=0x8000_0004)
-        .map(__cpuid)
-        .flat_map(|part| [part.eax, part.ebx, part.ecx, part.edx])
-        .flat_map(u32::to_le_bytes)
-        .filter(|&byte| byte != 0)
-        .map(char::from)
-        .collect()
-}
-
-fn memory_bytes() -> u64 {
-    let Ok(map) = boot::memory_map(MemoryType::LOADER_DATA) else {
-        return 0;
-    };
-    let pages: u64 = map
-        .entries()
-        .filter(|entry| is_memory(entry.ty))
-        .map(|entry| entry.page_count)
-        .sum();
-    pages * PAGE
-}
-
-fn is_memory(kind: MemoryType) -> bool {
-    !matches!(
-        kind,
-        MemoryType::RESERVED
-            | MemoryType::UNUSABLE
-            | MemoryType::MMIO
-            | MemoryType::MMIO_PORT_SPACE
-    )
-}
-
-fn secure_boot() -> &'static str {
-    let mut buffer = [0u8; 1];
-    match runtime::get_variable(
-        cstr16!("SecureBoot"),
-        &VariableVendor::GLOBAL_VARIABLE,
-        &mut buffer,
-    ) {
-        Ok((value, _)) if value.first() == Some(&1) => "on",
-        Ok(_) => "off",
-        Err(_) => "not available",
-    }
-}
-
 // After the firmware
 
 /// # Safety
@@ -528,8 +393,8 @@ unsafe fn take_over(
     map: &MemoryMapOwned,
     screen: Option<Screen>,
     modules: Vec<Module>,
-    info: Module,
-    device_controllers: &[u64],
+    mut info: String,
+    controllers: &Controllers,
     processors: Vec<u32>,
     wake_page: Option<u64>,
 ) -> ! {
@@ -544,7 +409,7 @@ unsafe fn take_over(
         .map(|(start, end)| (start.max(1 << 20), end.min(MAP_END)))
         .filter(|(start, end)| start < end)
         .collect();
-    let memory = ranges(is_memory);
+    let memory = ranges(about::is_memory);
     // Cells can still use a screen that lies higher.
     let screen = screen.filter(|screen| screen.address + screen.bytes() <= MAP_END);
     if screen.is_none() {
@@ -561,10 +426,14 @@ unsafe fn take_over(
         });
     }
 
+    let dmar = iommu::find(controllers.dmar, &memory, &data);
+    let units = dmar.as_ref().map_or(&[][..], |dmar| &dmar.units);
+    let uncached: Vec<_> = units.iter().copied().chain([UNCACHED]).collect();
+
     // SAFETY: The frames are free and visible, as the firmware mapped all
     // memory at its own address and that mapping is still active.
     unsafe {
-        let root = kernel_map(&mut frames, &data, &memory, screen);
+        let root = kernel_map(&mut frames, &data, &memory, &uncached, screen);
         let interrupts = new_page(&mut frames);
         cpu::write_interrupt_table(interrupts);
         let processors: Vec<Processor> = processors
@@ -586,17 +455,22 @@ unsafe fn take_over(
 
         cpu::activate(processors[0].pages, interrupts, root);
         apic::mask_old_controller();
-        for &address in device_controllers {
+        for &address in &controllers.devices {
             apic::mask_devices(address);
         }
         apic::activate();
 
         let mut reserved = vec![(apic::registers(), apic::registers() + PAGE)];
         reserved.extend(
-            device_controllers
+            controllers
+                .devices
                 .iter()
                 .map(|&start| (start, start + PAGE)),
         );
+        reserved.extend(units);
+        let iommu = dmar.and_then(|dmar| Iommu::switch_on(&dmar, &mut frames));
+        info += &about_devices(&iommu);
+        let info = boot_info_memory(&mut frames, &info);
         let count = processors.len();
         let x86 = X86 {
             frames,
@@ -604,6 +478,7 @@ unsafe fn take_over(
             memory,
             reserved,
             physical_end: 1 << (__cpuid(0x8000_0008).eax & 0xFF).min(52),
+            iommu: iommu.ok(),
         };
         machine::run(Kernel::new(x86, count), |kernel| {
             if let Some(page) = wake_page {
@@ -612,6 +487,40 @@ unsafe fn take_over(
             start_first_cell(kernel, modules, info);
         })
     }
+}
+
+/// Says it in the log and returns the line for the first cell.
+fn about_devices(iommu: &Result<Iommu, &str>) -> String {
+    match iommu {
+        Ok(iommu) => {
+            println!("devices reach only the memory of their drivers");
+            if !iommu.limits_interrupts {
+                println!("devices can still interrupt the processor");
+            }
+            "devices limited\n".into()
+        }
+        Err(reason) => {
+            println!("devices can reach all memory: {reason}");
+            format!("devices free {reason}\n")
+        }
+    }
+}
+
+/// # Safety
+/// As for [`new_page`].
+unsafe fn boot_info_memory(frames: &mut Frames, text: &str) -> Memory {
+    let bytes = text.len() as u64;
+    let all = bytes.next_multiple_of(PAGE);
+    let place = frames
+        .allocate_for_device(all)
+        .expect("not enough memory")
+        .address;
+    // SAFETY: Guaranteed by the caller. Cells see whole pages.
+    unsafe {
+        (place as *mut u8).write_bytes(0, all as usize);
+        (place as *mut u8).copy_from_nonoverlapping(text.as_ptr(), text.len());
+    }
+    Memory::fixed(place, bytes, Caching::Normal)
 }
 
 /// # Safety
@@ -636,6 +545,7 @@ unsafe fn kernel_map(
     frames: &mut Frames,
     data: &[(u64, u64)],
     memory: &[(u64, u64)],
+    uncached: &[(u64, u64)],
     screen: Option<Screen>,
 ) -> u64 {
     let screen = screen.map_or((0, 0), |screen| {
@@ -643,7 +553,8 @@ unsafe fn kernel_map(
     });
     let end = memory
         .iter()
-        .chain([&screen, &UNCACHED])
+        .chain(uncached)
+        .chain([&screen])
         .map(|&(_, end)| end)
         .max()
         .unwrap_or(0)
@@ -653,7 +564,7 @@ unsafe fn kernel_map(
         let root = new_page(frames);
         for page in (0..end).step_by(LARGE_PAGE as usize) {
             let page_end = page + LARGE_PAGE;
-            let overlaps = |(start, end): (u64, u64)| page < end && start < page_end;
+            let overlaps = |&(start, end): &(u64, u64)| page < end && start < page_end;
             let mut flags = WRITABLE;
             if data
                 .iter()
@@ -661,9 +572,9 @@ unsafe fn kernel_map(
             {
                 flags |= NOT_EXECUTABLE;
             }
-            if overlaps(screen) {
+            if overlaps(&screen) {
                 flags |= paging::cache_flags(Caching::WriteCombining);
-            } else if overlaps(UNCACHED) {
+            } else if uncached.iter().any(overlaps) {
                 flags |= paging::cache_flags(Caching::Device);
             }
             paging::map(root, page, page, LARGE_PAGE, flags, &mut || {
@@ -751,7 +662,7 @@ extern "sysv64" fn processor_main(cpu: usize, pages: u64) -> ! {
     machine::join(cpu)
 }
 
-fn start_first_cell(kernel: &mut Kernel<X86>, modules: Vec<Module>, info: Module) {
+fn start_first_cell(kernel: &mut Kernel<X86>, modules: Vec<Module>, info: Memory) {
     let memory = |module: &Module| Memory::fixed(module.address, module.bytes, Caching::Normal);
     let program = modules
         .iter()
@@ -764,7 +675,7 @@ fn start_first_cell(kernel: &mut Kernel<X86>, modules: Vec<Module>, info: Module
         None => memory(module),
     };
     let modules = modules.iter().map(module);
-    let handles = [memory(&info)].into_iter().chain(modules).collect();
+    let handles = [info].into_iter().chain(modules).collect();
     kernel
         .start("manager", program, FIRST_CELL_MEMORY, handles)
         .unwrap_or_else(|_| panic!("{FIRST_CELL} is not a valid program"));

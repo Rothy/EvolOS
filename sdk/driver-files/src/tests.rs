@@ -3,6 +3,7 @@ use super::*;
 fn tester() -> SharedDriver {
     SharedDriver {
         device: TriedDevice {
+            bus: Bus::Usb,
             vendor: 0x08e6,
             product: 0x4433,
             name: "Acme Card Reader".into(),
@@ -49,6 +50,31 @@ fn a_driver_becomes_four_files() {
 }
 
 #[test]
+fn a_camera_needs_an_evolos_that_knows_cameras() {
+    let mut driver = tester();
+    driver.program = "function start() { camera.modes([]); }\nfunction begin() {}\n".into();
+    let manifest = file(&driver, "driver.toml");
+    assert!(
+        manifest.contains("provides = []\ninterface = 2\n\n[[match]]"),
+        "{manifest}"
+    );
+}
+
+#[test]
+fn a_driver_for_pci_also_has_memory_for_its_device() {
+    let mut driver = tester();
+    driver.device.bus = Bus::Pci;
+    driver.device.name = String::new();
+    assert_eq!(
+        file(&driver, "driver.toml"),
+        "name = \"pci-device\"\nmemory_mib = 16\nrights = [\"device\", \"device-memory\"]\n\
+         provides = []\n\n[[match]]\nbus = \"pci\"\nvendor = \"08e6\"\ndevice = \"4433\"\n\
+         status = \"tested\""
+    );
+    assert_eq!(driver.title(), "PCI device (08e6:4433)");
+}
+
+#[test]
 fn only_a_person_makes_it_tested() {
     let mut driver = tester();
     driver.device.works = false;
@@ -81,18 +107,31 @@ fn the_parts_come_together_again() {
 }
 
 #[test]
-fn a_driver_without_sources_has_no_files() {
+fn a_driver_without_a_description_has_no_files() {
     let refused = |change: fn(&mut SharedDriver)| {
         let mut driver = tester();
         change(&mut driver);
         driver.files().err()
     };
     let problem = Some(SharingProblem::Driver);
-    assert_eq!(refused(|it| it.documents.clear()), problem);
-    assert_eq!(refused(|it| it.documents = " \n\u{200b}\n".into()), problem);
     assert_eq!(refused(|it| it.description = "\n".into()), problem);
     assert_eq!(refused(|it| it.program.clear()), problem);
     assert_eq!(refused(|it| it.device = TriedDevice::default()), problem);
+}
+
+#[test]
+fn a_model_can_have_worked_from_what_it_knows() {
+    for documents in ["", " \n\u{200b}\n"] {
+        let driver = SharedDriver {
+            documents: documents.into(),
+            guesses: String::new(),
+            ..tester()
+        };
+        let files = driver.files().unwrap();
+        let start = "# Sources\n\nA model wrote the program in the workshop of EvolOS from what it \
+                     knows, without documents.\n\n## How the device works\n\n";
+        assert!(files.iter().any(|file| file.text.starts_with(start)));
+    }
 }
 
 #[test]
@@ -127,10 +166,8 @@ fn nothing_is_hidden() {
 }
 
 #[test]
-fn a_file_of_the_person_asks_for_its_title() {
+fn only_a_plain_path_leads_to_freebsd() {
     let mut driver = tester();
-    driver.documents = SOURCE_FILE.into();
-    assert!(file(&driver, "SOURCES.md").contains("- `SOURCE.TXT`, a file of the person. "));
     driver.documents = "sys/dev/a.c](https://example.com)".into();
     assert!(!file(&driver, "SOURCES.md").contains("freebsd"));
 }
@@ -151,6 +188,6 @@ fn every_device_gives_a_good_name() {
             "abcdefghijklmnopqrstuvwxyzabcde",
         ),
     ] {
-        assert_eq!(name_from(device), name);
+        assert_eq!(name_from(device, "usb"), name);
     }
 }

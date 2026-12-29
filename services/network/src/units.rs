@@ -14,8 +14,8 @@ use smoltcp::{
 };
 
 use crate::{
-    CONNECT_LIMIT, RECEIVE,
     connections::{Connections, is_place},
+    line::{CONNECT_LIMIT, RECEIVE},
     mdns::{self, Packet},
     sockets::Sockets,
 };
@@ -65,9 +65,9 @@ pub struct Units {
 }
 
 impl Units {
-    pub fn new() -> Units {
+    pub fn new(line: u8) -> Units {
         Units {
-            connections: Connections::new(RECEIVE, CONNECT_LIMIT),
+            connections: Connections::new(RECEIVE, CONNECT_LIMIT).numbered(line),
             own: None,
             search: None,
             socket: None,
@@ -112,7 +112,9 @@ impl Units {
         }
     }
 
+    /// Each search ends with one [`UnitConnectionEvent::Searched`].
     pub fn find(&mut self, now: Duration) {
+        self.stop_search();
         self.search = Some(Search {
             since: now,
             asked: 0,
@@ -131,16 +133,18 @@ impl Units {
         self.search.is_some()
     }
 
+    /// `own` are the addresses of all lines.
     pub fn poll(
         &mut self,
         places: Places,
+        own: &[IpAddr],
         interface: &mut Interface,
         sockets: &mut Sockets,
         now: Duration,
     ) {
         self.connections.poll(sockets, now);
         self.open_or_close(interface, sockets);
-        self.hear(places, sockets, now);
+        self.hear(own, sockets, now);
         if let Some(search) = &mut self.search {
             let is_due = |time: &Duration| now >= search.since + *time;
             if QUESTIONS.get(search.asked).is_some_and(is_due) {
@@ -182,7 +186,7 @@ impl Units {
         }
     }
 
-    fn hear(&mut self, places: Places, sockets: &mut Sockets, now: Duration) {
+    fn hear(&mut self, own: &[IpAddr], sockets: &mut Sockets, now: Duration) {
         let Some(socket) = self.socket else {
             return;
         };
@@ -194,9 +198,9 @@ impl Units {
             // Only where the packet really came from. An address inside it
             // could lead anywhere.
             let at = SocketAddr::new(IpAddr::from(addr), UNIT_PORT);
-            // Some networks send back what was said here.
-            let is_own = at.ip() == places.six || places.four.is_some_and(|four| at.ip() == four);
-            if is_own || !is_place(at, UNIT_PORT) {
+            // Some networks send back what was said here, and another line can
+            // lead into the same network.
+            if own.contains(&at.ip()) || !is_place(at, UNIT_PORT) {
                 continue;
             }
             match (mdns::read(packet), &mut self.own, &mut self.search) {

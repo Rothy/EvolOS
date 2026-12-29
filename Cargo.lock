@@ -1656,6 +1656,7 @@ dependencies = [
  "evolos-protocol",
  "evolos-saved",
  "evolos-setup",
+ "evolos-tasks-view",
  "evolos-view-parts",
  "evolos-views",
  "evolos-workshop-view",
@@ -2168,6 +2169,16 @@ dependencies = [
  "evolos-saved",
  "postcard",
  "serde",
+]
+
+[[package]]
+name = "evolos-tasks-view"
+version = "0.1.0"
+dependencies = [
+ "evolos-elements",
+ "evolos-protocol",
+ "evolos-setup",
+ "evolos-zones",
 ]
 
 [[package]]

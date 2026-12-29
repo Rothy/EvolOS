@@ -26,6 +26,7 @@ evolos-view-parts = { path = "../../sdk/parts" }
 evolos-protocol = { path = "../../sdk/protocol" }
 evolos-saved = { path = "../../sdk/saved" }
 evolos-setup = { path = "../setup" }
+evolos-tasks-view = { path = "../tasks" }
 evolos-views = { path = "../../sdk/views" }
 evolos-workshop-view = { path = "../workshop" }
 libm = "0.2.16"

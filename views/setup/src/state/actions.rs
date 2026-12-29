@@ -112,11 +112,11 @@ impl Setup {
     pub(crate) fn ask(&mut self, question: Question) {
         self.question = Some(question);
         self.dialog = Scroll::default();
-        self.focus = Some(Action::Cancel);
+        self.asked_at = self.focus.replace(Action::Cancel);
     }
 
-    /// What `Finish`, `Close`, `Run` and `Driver` mean beyond this view is up to the
-    /// program around it.
+    /// What `Finish`, `Close`, `Run` and most actions for a device mean beyond
+    /// this view is up to the program around it.
     pub fn act(&mut self, action: Action) {
         let offer = |place: usize| self.library.offers().get(place);
         let id = |place| offer(place).map(|offer| offer.id.clone());
@@ -125,6 +125,7 @@ impl Setup {
                 if self.section != section {
                     self.section = section;
                     self.jumps = true;
+                    self.passphrase.clear();
                     self.wifi.close();
                     self.enter_wifi();
                 }
@@ -134,7 +135,15 @@ impl Setup {
                 self.is_finished = true;
                 self.effects.extend(self.settings.finished());
             }
-            Action::Close | Action::Run(_) | Action::Driver(_) => {}
+            Action::Close
+            | Action::Run(_)
+            | Action::OpenCamera(_)
+            | Action::Build(_)
+            | Action::StartAgain(_)
+            | Action::LookForDriver(_) => {}
+            Action::LoadDriver(index) => self.ask_to_load(index),
+            Action::ShareDriver(ids) => self.share_driver(ids),
+            Action::RemoveDriver(ids) => self.ask(Question::RemoveDriver(ids)),
             Action::Write(_) => self.focus = Some(action),
             Action::Zone(place) => {
                 if let Some(zone) = ZONES.get(place) {
@@ -219,10 +228,7 @@ impl Setup {
             Action::Unlock if self.can_unlock() => {
                 let passphrase = self.passphrase.text();
                 self.passphrase.clear();
-                self.keys.is_opening = true;
-                self.keys.is_wrong = false;
-                self.effects
-                    .push(Effect::Keys(KeysRequest::Open(passphrase)));
+                self.try_passphrase(passphrase);
             }
             Action::LookAgain if self.can_look() => {
                 self.focus = None;
@@ -232,6 +238,7 @@ impl Setup {
             Action::CheckNetwork => self.check_network(),
             Action::ChooseWifi(place) => self.choose_wifi(place),
             Action::JoinWifi => self.join_chosen_wifi(),
+            Action::MakeKeys => self.make_keys(),
             Action::LookForWifi => self.look_for_wifi(),
             Action::LeaveWifi => self.effects.push(Effect::Wifi(WifiRequest::Leave)),
             Action::Agree => {
@@ -245,19 +252,27 @@ impl Setup {
                     Some(Question::Install(disk)) => self.install(disk),
                     Some(Question::CopyKeys(stick)) => self.copy_keys(stick),
                     Some(Question::OpenNetwork(name)) => self.join_wifi(name, WifiKey::Nothing),
+                    Some(Question::RemoveDriver(ids)) => self.remove_driver(ids),
+                    Some(Question::LoadDriver(ids)) => self.agree_to_load(ids),
                     None => {}
                 }
             }
             Action::Cancel => {
                 self.question = None;
-                self.focus = None;
+                self.focus = self.asked_at.take();
             }
         }
     }
 
     pub(crate) fn can_unlock(&self) -> bool {
-        let is_ready = self.keys.state == KeysState::Locked && !self.keys.is_opening;
-        is_ready && !self.passphrase.letters().is_empty()
+        self.keys.can_try() && !self.passphrase.letters().is_empty()
+    }
+
+    pub fn try_passphrase(&mut self, passphrase: alloc::string::String) {
+        self.keys.is_opening = true;
+        self.keys.is_wrong = false;
+        let open = KeysRequest::Open(passphrase);
+        self.effects.push(Effect::Keys(open));
     }
 
     pub(crate) fn can_look(&self) -> bool {
@@ -614,6 +629,21 @@ mod tests {
     }
 
     #[test]
+    fn whoever_says_no_goes_on_where_they_were() {
+        let mut screen = Screen::full();
+        screen.open(Section::Model);
+        screen.setup.focus = Some(Action::Recommended);
+        for no in [keys::ENTER, keys::ESCAPE] {
+            screen.press(keys::ENTER);
+            assert!(screen.setup.question.is_some());
+            screen.press(no);
+            assert_eq!(screen.setup.question, None);
+            screen.draw();
+            assert_eq!(screen.setup.focus, Some(Action::Recommended));
+        }
+    }
+
+    #[test]
     fn the_passphrase_stays_nowhere() {
         let mut screen = Screen::full();
         opened(&mut screen, &[], KeysState::Locked);
@@ -760,6 +790,12 @@ mod tests {
                 Action::JoinWifi,
                 Action::LookForWifi,
                 Action::LeaveWifi,
+                Action::OpenCamera(place),
+                Action::Build(place),
+                Action::StartAgain(place),
+                Action::LookForDriver(place),
+                Action::LoadDriver(place),
+                Action::MakeKeys,
                 Action::Cancel,
             ] {
                 screen.setup.act(action);

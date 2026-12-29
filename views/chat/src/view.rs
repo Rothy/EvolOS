@@ -65,6 +65,9 @@ impl App {
     }
 
     pub(crate) fn draw(&mut self) -> Vec<Item> {
+        if self.unlock.is_open() {
+            return self.draw_unlock();
+        }
         for open in &mut self.open {
             open.content.begin_drawing();
         }
@@ -107,6 +110,10 @@ impl App {
     pub(crate) fn draw_system(&mut self, fonts: &mut Fonts, size: (i32, i32)) -> Vec<Item> {
         match self.view {
             View::Setup => {
+                if self.is_at_hardware() {
+                    // Sharing goes on while the list is open.
+                    self.show_drivers();
+                }
                 let known = Known {
                     cells: &self.cells,
                     model: own_model(&self.model, &self.model_name),
@@ -114,11 +121,7 @@ impl App {
                 };
                 self.setup.view(fonts, size, &known)
             }
-            View::Devices => {
-                // Sharing goes on while the list is open.
-                self.show_drivers();
-                self.devices.view(fonts, size)
-            }
+            View::Devices => self.devices.view(fonts, size),
             View::Automation => {
                 self.automation.set_paired(self.paired());
                 self.automation.view(fonts, size)

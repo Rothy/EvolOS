@@ -9,8 +9,8 @@ use alloc::{
 use core::time::Duration;
 use evolos_protocol::{
     FrameJoin, MAX_NETWORK_NAME, MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, RadioEvent,
-    RadioRequest, Safety, WifiEvent, WifiKey, WifiKeysEvent, WifiNetwork, WifiProblem, WifiRequest,
-    WifiState,
+    RadioRequest, Safety, WifiEvent, WifiKey, WifiKeysEvent, WifiKeysRequest, WifiNetwork,
+    WifiProblem, WifiRequest, WifiState,
 };
 use zeroize::Zeroizing;
 
@@ -37,6 +37,7 @@ pub enum Input {
     Person(WifiRequest),
     RadioLost,
     Radio(RadioEvent),
+    KeysConnected,
     Keys(WifiKeysEvent),
 }
 
@@ -44,6 +45,7 @@ pub enum Input {
 pub enum Output {
     Person(WifiEvent),
     Radio(RadioRequest),
+    Keys(WifiKeysRequest),
 }
 
 /// A network that the person chose since the start, or has in the file.
@@ -147,6 +149,7 @@ impl Wifi {
             // A driver that told of a fault ends after that.
             Input::RadioLost => self.lose_card(),
             Input::Radio(event) => self.radio(event, now),
+            Input::KeysConnected => self.keep_all(),
             Input::Keys(event) => self.keys(event, now),
         }
     }
@@ -373,6 +376,9 @@ impl Wifi {
             in_file,
             ..attempt.known
         };
+        if attempt.by_person {
+            self.out.extend(keep(&attempt.name, &known));
+        }
         self.known.insert(attempt.name.clone(), known);
         self.is_list_old = true;
         self.failed = None;
@@ -425,6 +431,13 @@ impl Wifi {
         let Some(secret) = new_secret(password) else {
             return;
         };
+        // The file now has what the person typed.
+        if let Some(known) = self.known.get_mut(&name)
+            && known.secret.as_ref() == Some(&secret)
+        {
+            known.in_file = true;
+            return;
+        }
         let has_room = self.known.len() < MAX_NETWORKS && name.len() <= MAX_NETWORK_NAME;
         if has_room && !self.known.contains_key(&name) {
             let known = Known {
@@ -435,6 +448,13 @@ impl Wifi {
             self.known.insert(name, known);
             self.next_look = now;
         }
+    }
+
+    /// Whoever keeps the passwords is new and knows none that was typed.
+    fn keep_all(&mut self) {
+        let known = self.known.iter().filter(|(_, it)| !it.is_wrong);
+        self.out
+            .extend(known.filter_map(|(name, known)| keep(name, known)));
     }
 
     /// Ends what is there and what is tried.
@@ -550,6 +570,14 @@ impl Wifi {
             None => WifiState::Idle,
         }
     }
+}
+
+fn keep(name: &str, known: &Known) -> Option<Output> {
+    let secret = known.secret.as_ref().filter(|_| !known.in_file)?;
+    Some(Output::Keys(WifiKeysRequest::Keep {
+        name: name.into(),
+        password: secret.as_str().into(),
+    }))
 }
 
 fn new_secret(password: String) -> Option<Secret> {

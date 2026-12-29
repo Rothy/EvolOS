@@ -99,7 +99,6 @@ jobs:
           It was built and passed all checks. EvolOS showed a page with exactly this commit. Before it goes to everybody, a maintainer looks at:
 
           - [ ] The changes of Blitz and the new packages in \`Cargo.lock\`.
-          - [ ] The checks of this pull request. They start with **Approve workflows to run**.
           END
           gh api "repos/$GITHUB_REPOSITORY/pulls" --silent \
             -f title="Move Blitz to ${AFTER:0:12}" \

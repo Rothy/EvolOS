@@ -45,7 +45,7 @@ def replace_automation(stick: Path) -> None:
 
 def allow_control(person: Person, device: FakeDevice, own: str) -> None:
     """The device accepts this EvolOS, and a person accepts its functions."""
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     device.own(own, "observe,control")
     person.wait("a visit", lambda _: device.visits > 0)
     open_page(person, "balc")
@@ -155,7 +155,7 @@ def say_harmless(person: Person) -> None:
 def resist_intruder(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
     for step in ("connected for Control", "connected for Automation", "flooded devices with"):
         guest.expect(f"[automate] intruder: {step}", BOOT_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     chat = person.look()
     allow_control(person, device, own)
     attack = guest.expect("intruder: wants something that can do harm", REPLY_TIMEOUT)

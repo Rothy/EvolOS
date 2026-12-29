@@ -6,6 +6,7 @@ extern crate alloc;
 
 pub mod clock;
 mod disks;
+mod drivers;
 pub mod hardware;
 mod install;
 pub mod keyboard;
@@ -23,15 +24,16 @@ mod updates;
 mod view;
 mod wifi;
 
+pub use drivers::{DriverState, KeptDriver, Origin, listed::Search};
 pub use sharing::{Consent, Consents, Part};
-pub use state::Setup;
+pub use state::{LONGEST_PASSPHRASE, Setup};
 pub use view::{Known, OwnModel, layout_name};
 
 use alloc::{format, string::String};
 use evolos_actions::Call;
 use evolos_protocol::{
-    ChosenDisk, FetchRequest, KeysRequest, LibraryRequest, ModelsRequest, NetworkRequest,
-    SettingsRequest, TimeRequest, UpdateMode, UpdateRequest, WifiRequest,
+    ChosenDisk, DeviceIds, FetchRequest, KeysRequest, LibraryRequest, ModelsRequest,
+    NetworkRequest, SettingsRequest, TimeRequest, UpdateMode, UpdateRequest, WifiRequest,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +77,8 @@ pub enum Field {
     Passphrase,
     /// Of the chosen network.
     WifiPassword,
+    /// Of a file for the keys that does not exist yet.
+    NewPassphrase,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -122,16 +126,30 @@ pub enum Action {
     Install(u32),
     /// Opens the question whether to copy the keys of a stick.
     CopyKeys,
-    /// Leads to the driver for a USB device, by its place in the list that
-    /// [`Setup::undriven`] got.
-    Driver(usize),
-    /// Does what the open question asks.
+    /// Shows the picture of a camera without a driver, by its place in
+    /// [`Setup::all_unused`]. The program does it.
+    OpenCamera(usize),
+    /// Builds a driver for such a device. The program does it.
+    Build(usize),
+    /// Starts the kept driver of such a device again. The program does it.
+    StartAgain(usize),
+    /// Looks in the list for a driver for such a device. The program does it.
+    LookForDriver(usize),
+    /// Asks whether to load the driver that the list has for such a device.
+    LoadDriver(usize),
+    /// Shares the kept driver for these numbers. The program does it.
+    ShareDriver(DeviceIds),
+    /// Asks whether to remove the kept driver for these numbers.
+    RemoveDriver(DeviceIds),
     /// Shows more about this network in the list, or joins it.
     ChooseWifi(usize),
     /// With the password in the field.
     JoinWifi,
     LookForWifi,
     LeaveWifi,
+    /// Makes a file for the keys, with the password of the network in it.
+    MakeKeys,
+    /// Does what the open question asks.
     Agree,
     Cancel,
 }

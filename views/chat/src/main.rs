@@ -93,7 +93,7 @@ struct Chat {
 
 fn main() {
     let mut chat = Chat {
-        app: App::new(),
+        app: App::at_start(),
         manager: Link::new(Handle::given(MANAGER)),
         window: None,
         moves: Moves::default(),

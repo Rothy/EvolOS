@@ -18,6 +18,9 @@ pub(crate) const MODES: [(UpdateMode, &str, &str); 3] = [
     (UpdateMode::Automatic, "Automatic", "automatic"),
 ];
 
+/// A program cannot see that a screen shows nothing.
+const DARK: &str = "If the screen stays dark after the update, switch the PC off within half a minute and on again. It then starts the version from before.";
+
 #[derive(Default)]
 pub struct Updates {
     pub(crate) mode: UpdateMode,
@@ -50,6 +53,14 @@ impl Updates {
     /// Without this, a choice would change nothing.
     fn is_possible(&self) -> bool {
         !matches!(self.state, Some(UpdateState::NoKey | UpdateState::NoRoom))
+    }
+
+    fn leads_to_a_restart(&self) -> bool {
+        use UpdateState::{Available, Loading, NextStart};
+        matches!(
+            self.state,
+            Some(Available { .. } | Loading { .. } | NextStart { .. })
+        )
     }
 
     fn can_look(&self) -> bool {
@@ -256,6 +267,9 @@ impl Setup {
             _ if updates.can_look() => (Action::FindUpdate, "Look for a new version"),
             _ => return,
         };
+        if updates.leads_to_a_restart() {
+            flow.near(|at| scene.note(at, DARK));
+        }
         let button = Button::new(Some(action), label, Look::Outlined);
         flow.add(|at| scene.buttons(at, &[button]));
     }
@@ -274,10 +288,11 @@ impl Setup {
 mod tests {
     use super::*;
     use crate::{
-        Section,
+        Known, OwnModel, Section,
         state::tests::{Screen, strange, walk},
     };
     use alloc::vec::Vec;
+    use evolos_elements::font::Fonts;
     use evolos_protocol::{SettingsEvent, SettingsRequest};
 
     fn at_updates(state: UpdateState) -> Screen {
@@ -418,6 +433,28 @@ mod tests {
         screen.setup.updates(UpdateState::NextStart { version });
         assert!(screen.is_shown(Action::Run(Call::Restart)));
         assert!(!screen.is_shown(Action::FindUpdate));
+    }
+
+    #[test]
+    fn a_person_knows_the_way_back_before_the_restart() {
+        for state in all("0.3.0") {
+            let is_before = matches!(
+                state,
+                UpdateState::Available { .. }
+                    | UpdateState::Loading { .. }
+                    | UpdateState::NextStart { .. }
+            );
+            let mut setup = Setup::default();
+            setup.updates(state);
+            setup.open(Section::Updates);
+            let known = Known {
+                cells: &[],
+                model: OwnModel::Missing,
+                has_keyboard: true,
+            };
+            let items = setup.view(&mut Fonts::new(), (1366, 768), &known);
+            assert_eq!(format!("{items:?}").contains("stays dark"), is_before);
+        }
     }
 
     #[test]

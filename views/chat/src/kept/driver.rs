@@ -4,9 +4,9 @@
 use super::{Views, record::one_line};
 use crate::share::Share;
 use alloc::{format, string::String, vec::Vec};
-use evolos_devices_view::Origin;
 use evolos_driver_files::SharedDriver;
 use evolos_protocol::{Bus, DeviceIds, TriedDevice};
+use evolos_setup::Origin;
 
 /// Another version gets another number and is left alone.
 const VERSION: &str = "evolos driver 1";

@@ -191,6 +191,8 @@ struct Room {
     states: Vec<WifiState>,
     networks: Vec<WifiNetwork>,
     is_complete: bool,
+    /// The passwords that go into the file with the keys.
+    kept: Vec<String>,
 }
 
 impl Room {
@@ -206,6 +208,7 @@ impl Room {
             states: Vec::new(),
             networks: Vec::new(),
             is_complete: true,
+            kept: Vec::new(),
         };
         room.tell(Input::Radio(RadioEvent::Card { address: OWN }));
         room
@@ -229,6 +232,10 @@ impl Room {
                             self.air.log.push(event.clone());
                             self.wifi.handle(Input::Radio(event), self.now);
                         }
+                    }
+                    Output::Keys(WifiKeysRequest::Keep { name, password }) => {
+                        assert_eq!(name, "Home");
+                        self.kept.push(password);
                     }
                     Output::Person(WifiEvent::State { state, .. }) => self.states.push(state),
                     Output::Person(WifiEvent::Networks { networks, last }) => {
@@ -464,6 +471,48 @@ fn the_file_with_the_keys_is_enough() {
     room.file(PASSWORD);
     assert!(room.is_joined(Safety::Wpa3));
     assert!(scans < 5, "it does not go on with a wrong password");
+}
+
+#[test]
+fn a_typed_password_goes_into_the_file() {
+    let mut room = Room::new(Some(Login::Password));
+    room.join_with("wrong horse");
+    assert!(room.kept.is_empty(), "only one that works");
+    room.join_with(PASSWORD);
+    assert_eq!(room.kept, [PASSWORD]);
+    room.tell(Input::Keys(WifiKeysEvent::Clear));
+    assert!(room.networks[0].known, "the file does not have it yet");
+    room.tell(Input::KeysConnected);
+    assert_eq!(room.kept, [PASSWORD; 2], "another cell knows none");
+
+    room.file(PASSWORD);
+    room.tell(Input::KeysConnected);
+    room.join_with(PASSWORD);
+    room.join(WifiKey::Known);
+    assert_eq!(room.kept, [PASSWORD; 2], "the file has it");
+    room.tell(Input::Keys(WifiKeysEvent::Clear));
+    assert!(!room.networks[0].known);
+}
+
+#[test]
+fn a_typed_password_wins_over_the_file() {
+    let mut room = Room::new(Some(Login::Password));
+    room.join_with(PASSWORD);
+    room.file("old horse");
+    room.tell(Input::KeysConnected);
+    assert_eq!(room.kept, [PASSWORD; 2]);
+    room.farewell(false);
+    room.pass(100);
+    assert!(room.is_joined(Safety::Wpa2));
+    assert_eq!(room.kept, [PASSWORD; 2], "nobody typed it again");
+}
+
+#[test]
+fn an_open_network_has_nothing_to_keep() {
+    let mut room = Room::new(None);
+    room.join(WifiKey::Nothing);
+    room.tell(Input::KeysConnected);
+    assert!(room.is_joined(Safety::Open) && room.kept.is_empty());
 }
 
 #[test]

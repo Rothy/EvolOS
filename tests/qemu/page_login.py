@@ -68,6 +68,7 @@ def sign_in_again(guest: Guest, person: Person, network: FakeNetwork) -> None:
     """The choice stays after a restart, but the login does not."""
     guest.expect("[storage] found 1 views", BOOT_TIMEOUT)
     guest.expect("[clock] time from the network", BOOT_TIMEOUT)
+    person.wait_for_chat()
     person.click(*EVOLOS)
     person.wait("the menu", lambda now: now.shows_menu())
     person.click(*FIRST_VIEW)

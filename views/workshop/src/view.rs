@@ -187,7 +187,7 @@ impl Workshop {
         }
         if step == Step::Empty {
             flow.add(|at| scene.heading(at, 1, "The workshop is empty"));
-            let text = "Choose a device under Devices to build a driver for it.";
+            let text = "Choose a device under Hardware in Setup to build a driver for it.";
             flow.add(|at| scene.body(at, text));
             return flow.height();
         }
@@ -232,7 +232,7 @@ impl Workshop {
             Step::Works => {
                 flow.near(|at| draw_stages(scene, at, step));
                 flow.apart(|at| scene.heading(at, 2, "The driver works"));
-                let text = "EvolOS keeps it and starts it with the device. Under Devices you can \
+                let text = "EvolOS keeps it and starts it with the device. Under Hardware in Setup you can \
                             build it again or remove it.";
                 flow.add(|at| scene.body(at, text));
                 self.draw_log(scene, &mut flow, "What it reports");
@@ -317,8 +317,15 @@ impl Workshop {
              and {MOST_QUESTIONS} at most, each of up to {TOKENS} tokens."
         );
         flow.add(|at| scene.note(at, &text));
-        let text = "The driver gets this device and nothing else. A wrong order could still \
-                    damage the device.";
+        let range = self.state.device.pci;
+        let text = if range.is_some_and(|range| range.reaches_all_memory) {
+            "A wrong order could damage the device, and on this PC, a mistake in the driver can \
+             reach all memory. If the settings of the firmware offer Intel VT-d, it is safer to \
+             turn it on first."
+        } else {
+            "The driver gets this device and nothing else. A wrong order could still damage the \
+             device."
+        };
         flow.near(|at| scene.note(at, text));
     }
 

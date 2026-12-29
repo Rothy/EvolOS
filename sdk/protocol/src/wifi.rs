@@ -141,6 +141,19 @@ impl fmt::Debug for WifiKeysEvent {
     }
 }
 
+/// The cell with the keys keeps what works.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WifiKeysRequest {
+    /// A person typed this password, and it opened the network.
+    Keep { name: String, password: String },
+}
+
+impl fmt::Debug for WifiKeysRequest {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Keep")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,6 +172,11 @@ mod tests {
             password: "secret".into(),
         };
         assert_eq!(std::format!("{known:?}"), "Network");
+        let keep = WifiKeysRequest::Keep {
+            name: "Home".into(),
+            password: "secret".into(),
+        };
+        assert_eq!(std::format!("{keep:?}"), "Keep");
     }
 
     #[test]

@@ -1,9 +1,9 @@
 use super::*;
 use crate::app::tests::*;
-use evolos_devices_view::Action as DeviceChange;
 use evolos_protocol::{
     CellInfo, FromManager, ViewsEvent, ViewsRequest, WorkshopEvent, WorkshopState,
 };
+use evolos_setup::Action as SetupChange;
 use std::{vec, vec::Vec};
 
 pub(crate) fn device(product: u16, port: u8) -> UsbDevice {
@@ -196,7 +196,7 @@ fn a_driver_that_crashes_waits_for_the_person() {
     }
     plug(&mut app, std::slice::from_ref(&reader));
     assert_eq!(runs(&caused(&mut app)), []);
-    app.change_device(DeviceChange::StartAgain(0));
+    app.change(SetupChange::StartAgain(0));
     assert_eq!(runs(&caused(&mut app)), [(0, 2, "go()")]);
     cell(&mut app, 0, CellState::Failed);
     assert!(
@@ -214,14 +214,14 @@ fn a_removed_driver_ends_and_leaves_the_stick() {
     plug(&mut app, std::slice::from_ref(&reader));
     build(&mut app, &reader, "go()");
     caused(&mut app);
-    let remove = DeviceChange::RemoveDriver(DeviceIds::usb(0x08E6, 1));
-    app.change_device(remove);
-    app.change_device(DeviceChange::Cancel);
+    let remove = SetupChange::RemoveDriver(DeviceIds::usb(0x08E6, 1));
+    app.change(remove);
+    app.change(SetupChange::Cancel);
     assert_eq!(caused(&mut app), []);
 
     // It is still in the cell of the workshop.
-    app.change_device(remove);
-    app.change_device(DeviceChange::Agree);
+    app.change(remove);
+    app.change(SetupChange::Agree);
     let effects = caused(&mut app);
     assert!(effects.contains(&Effect::Manager(ToManager::EndDriver)));
     assert_eq!(
@@ -233,8 +233,8 @@ fn a_removed_driver_ends_and_leaves_the_stick() {
     app.workshop_lost();
     cell(&mut app, 0, CellState::Running);
     caused(&mut app);
-    app.change_device(remove);
-    app.change_device(DeviceChange::Agree);
+    app.change(remove);
+    app.change(SetupChange::Agree);
     let effects = caused(&mut app);
     assert!(effects.contains(&stop(0)));
     assert_eq!(saved(effects), [(0, vec![])]);

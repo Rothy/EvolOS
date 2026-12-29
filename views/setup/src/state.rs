@@ -14,9 +14,9 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{
-    Addressing, Computer, DiskInfo, FetchEvent, FetchRequest, KeysEvent, KeysState, LibraryEvent,
-    MAX_PASSPHRASE, ModelList, ModelOffer, ModelsEvent, NetworkRequest, NetworkStage, NetworkState,
-    RemoteModel, Saving, SettingsEvent, TextJoin,
+    Addressing, Computer, DeviceIds, DiskInfo, FetchEvent, FetchRequest, KeysEvent, KeysState,
+    LibraryEvent, MAX_PASSPHRASE, ModelList, ModelOffer, ModelsEvent, NetworkRequest, NetworkStage,
+    NetworkState, RemoteModel, Saving, SettingsEvent, TextJoin,
 };
 use evolos_zones::{ZONES, Zone, search};
 
@@ -24,7 +24,7 @@ use crate::{
     Action, Consents, Effect, Field, Section,
     clock::Clock,
     disks,
-    hardware::Undriven,
+    drivers::Drivers,
     install::Installation,
     keys::Keys,
     library::Library,
@@ -40,7 +40,7 @@ use crate::{
 pub(crate) const FEW_ZONES: usize = 5;
 
 /// In letters. Each has at most four bytes.
-const LONGEST_PASSPHRASE: usize = 200;
+pub const LONGEST_PASSPHRASE: usize = 200;
 const _: () = assert!(LONGEST_PASSPHRASE * 4 <= MAX_PASSPHRASE);
 
 /// Asked on a card above everything else.
@@ -56,6 +56,10 @@ pub(crate) enum Question {
     CopyKeys(u32),
     /// Whether to join this network, where everybody nearby can listen.
     OpenNetwork(String),
+    /// Whether to remove the kept driver for these numbers.
+    RemoveDriver(DeviceIds),
+    /// Whether to load the driver of the list for these numbers.
+    LoadDriver(DeviceIds),
 }
 
 pub struct Setup {
@@ -65,7 +69,7 @@ pub struct Setup {
     pub(crate) hardware: Option<String>,
     hardware_parts: TextJoin,
     pub(crate) is_hardware_saved: bool,
-    pub(crate) undriven: Vec<Undriven>,
+    pub(crate) drivers: Drivers,
     /// One state for each line, the preferred one first.
     pub network: Vec<NetworkState>,
     /// What the user chose. A new network cell has to be told.
@@ -75,7 +79,7 @@ pub struct Setup {
     /// Number of the last probe.
     probes: u32,
     pub models: Models,
-    pub(crate) keys: Keys,
+    pub keys: Keys,
     pub(crate) other_keys: OtherKeys,
     pub(crate) library: Library,
     pub(crate) disks: Vec<DiskInfo>,
@@ -91,6 +95,8 @@ pub struct Setup {
 
     pub(crate) section: Section,
     pub(crate) question: Option<Question>,
+    /// Where a person goes on who says no to the question.
+    pub(crate) asked_at: Option<Action>,
     /// Id of the model in the list with its details.
     pub(crate) shown: Option<String>,
     pub(crate) shows_all_zones: bool,
@@ -142,7 +148,7 @@ impl Default for Setup {
             hardware: None,
             hardware_parts: TextJoin::default(),
             is_hardware_saved: false,
-            undriven: Vec::new(),
+            drivers: Drivers::default(),
             network: Vec::new(),
             addressing: None,
             can_fetch: false,
@@ -162,6 +168,7 @@ impl Default for Setup {
             cannot_save: false,
             section: Section::Keyboard,
             question: None,
+            asked_at: None,
             shown: None,
             shows_all_zones: false,
             is_computer_wrong: false,
@@ -204,14 +211,6 @@ impl Setup {
         }
     }
 
-    /// USB devices that need a driver from the person.
-    pub fn undriven(&mut self, devices: Vec<Undriven>) {
-        if self.undriven != devices {
-            self.undriven = devices;
-            self.forget_numbers();
-        }
-    }
-
     pub fn network_connected(&mut self) {
         if let Some((addressing, card)) = self.addressing {
             self.ask_network(NetworkRequest::Set { addressing, card });
@@ -239,10 +238,12 @@ impl Setup {
     pub fn keys_lost(&mut self) {
         self.keys = Keys::default();
         self.opened(Vec::new());
+        self.ask_for_keys(false);
     }
 
     pub fn keys(&mut self, event: KeysEvent) {
         let was_looking = self.keys.list == ModelList::Looking;
+        let is_state = matches!(event, KeysEvent::State(_));
         let is_tried = self.keys.event(&event);
         let is_listed = was_looking && self.keys.list != ModelList::Looking;
         if let KeysEvent::Models(models) = event {
@@ -256,6 +257,9 @@ impl Setup {
                 (_, Some(&(index, _))) => Some(Action::UseModel(index)),
                 _ => self.can_look().then_some(Action::LookAgain),
             };
+        }
+        if is_state {
+            self.ask_for_keys(is_tried);
         }
     }
 
@@ -444,10 +448,10 @@ impl Setup {
         self.focus = Some(Action::Write(Field::Zone));
     }
 
-    /// The numbers of the models mean others now, so nothing may be chosen by
-    /// one. Everything else stays: the list can arrive while somebody writes
+    /// The numbers of the models or devices mean others now, so nothing may be
+    /// chosen by one. Everything else stays: the list can arrive while somebody writes
     /// or is about to press Enter.
-    fn forget_numbers(&mut self) {
+    pub(crate) fn forget_numbers(&mut self) {
         let keeps = |action: &Action| {
             !matches!(
                 action,
@@ -457,10 +461,15 @@ impl Setup {
                     | Action::Remove(_)
                     | Action::UseModel(_)
                     | Action::RemoveModel(_)
-                    | Action::Driver(_)
+                    | Action::OpenCamera(_)
+                    | Action::Build(_)
+                    | Action::StartAgain(_)
+                    | Action::LookForDriver(_)
+                    | Action::LoadDriver(_)
             )
         };
         self.focus = self.focus.filter(keeps);
+        self.asked_at = self.asked_at.filter(keeps);
         self.hover = self.hover.filter(keeps);
         self.pressed = self.pressed.filter(keeps);
         self.hits.clear();

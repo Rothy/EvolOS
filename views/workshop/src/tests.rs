@@ -1,7 +1,8 @@
 use evolos_actions::Layout;
 use evolos_elements::{font::Fonts, paint::Shape};
 use evolos_protocol::{
-    Key, MAX_WORDS, Paper, Step, UsbDevice, WorkshopEvent, WorkshopRequest, WorkshopState, keys,
+    Key, MAX_WORDS, Paper, PciRange, Step, UsbDevice, WorkshopEvent, WorkshopRequest,
+    WorkshopState, keys,
 };
 
 use crate::{Action, Order, Workshop};
@@ -80,6 +81,30 @@ fn press(view: &mut Workshop, usage: u8) -> Option<Action> {
         ..Key::default()
     };
     view.key(fonts, key, Layout::default())
+}
+
+#[test]
+fn a_hint_tells_when_a_mistake_could_reach_all_memory() {
+    let mut view = at(Step::Question);
+    let buttons = actions(&mut view);
+    for (range, warns) in [(None, false), (Some(false), false), (Some(true), true)] {
+        view.event(WorkshopEvent::State(WorkshopState {
+            step: Step::Question,
+            device: UsbDevice {
+                pci: range.map(|reaches_all_memory| PciRange {
+                    reaches_all_memory,
+                    ..PciRange::default()
+                }),
+                ..device(1)
+            },
+            source: 30_000,
+            corrections: 0,
+        }));
+        let shown = words(&mut view, SIZE);
+        assert_eq!(shown.contains("Intel VT-d"), warns);
+        assert_ne!(shown.contains("nothing else"), warns);
+        assert_eq!(actions(&mut view), buttons, "it asks nothing more");
+    }
 }
 
 #[test]

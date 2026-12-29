@@ -31,10 +31,9 @@ use alloc::{
 use core::time::Duration;
 use evolos_protocol::{
     BLOCK, BlockEvent, ChosenDisk, DeviceListEvent, DeviceListRequest, DiskContent, DiskInfo,
-    InnerDisk, KeyFileEvent, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE,
-    ModelFileRequest, ModelFilesEvent, ModelFilesRequest, PhotosEvent, PhotosRequest, RunningModel,
-    SavedFiles, Saving, SettingsEvent, SettingsRequest, ToManager, ViewsEvent, ViewsRequest,
-    is_offer_id,
+    InnerDisk, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE, ModelFileRequest,
+    ModelFilesEvent, ModelFilesRequest, PhotosEvent, PhotosRequest, RunningModel, SavedFiles,
+    Saving, SettingsEvent, SettingsRequest, ToManager, ViewsEvent, ViewsRequest, is_offer_id,
 };
 use evolos_saved::{CHOICE, ModelFile, SETTINGS};
 
@@ -47,6 +46,7 @@ pub use model_reader::Answer;
 use model_reader::ModelReader;
 /// The setting for a model that is not complete yet.
 pub use models::NOTE as UNFINISHED_MODEL;
+use models::new_keys::Asker;
 use models::{Home, Models, NOTE, OLD_KEYS, Settings, is_own};
 use other_keys::OtherKeys;
 use photos::{Photos, Place};
@@ -135,6 +135,20 @@ impl<D: Disk> Disk for Watched<D> {
     }
 }
 
+impl<D: Disk> Disk for &mut D {
+    fn read(&mut self, block: u64) -> Option<Vec<u8>> {
+        (**self).read(block)
+    }
+
+    fn write(&mut self, block: u64, data: &[u8]) -> Option<()> {
+        (**self).write(block, data)
+    }
+
+    fn flush(&mut self) -> Option<()> {
+        (**self).flush()
+    }
+}
+
 #[derive(Default)]
 pub struct Storage {
     /// `None` until the manager has spoken.
@@ -156,6 +170,7 @@ pub struct Storage {
     models: Models,
     model_reader: ModelReader,
     key_file: KeyFile,
+    changed_keys: keys::Changed,
     other_keys: OtherKeys,
     photos: Photos,
     views: Views,
@@ -304,7 +319,7 @@ impl Storage {
             SettingsRequest::Set { name, value } => (name, value),
             SettingsRequest::CopyKeys { disk } => {
                 match self.other_keys.content(disk) {
-                    Some(content) => self.models.replace_keys(content),
+                    Some(content) => self.models.replace_keys(Asker::Person, content),
                     None => self.events.push(SettingsEvent::KeysCopied(false)),
                 }
                 return;
@@ -470,15 +485,6 @@ impl Storage {
         }
     }
 
-    pub fn keys_connected(&mut self) {
-        self.key_file.read_again();
-    }
-
-    /// For the cell with the keys.
-    pub fn take_key_events(&mut self) -> Vec<KeyFileEvent> {
-        self.key_file.take_events()
-    }
-
     pub fn photos_request(&mut self, request: PhotosRequest) {
         self.photos.request(request);
     }
@@ -576,10 +582,7 @@ impl Storage {
             (models, None) => models.close(),
             _ => {}
         }
-        if let Some(are_copied) = self.models.take_keys_answer() {
-            self.events.push(SettingsEvent::KeysCopied(are_copied));
-            self.key_file.read_again();
-        }
+        self.tell_of_keys();
     }
 
     pub fn model_deadline(&self, can_send: bool) -> Option<Duration> {
@@ -822,7 +825,7 @@ mod tests {
         report::tests::{add_file, content as report_on},
     };
     use alloc::vec;
-    use evolos_protocol::{MAX_KEY_FILE, MAX_TEXT};
+    use evolos_protocol::{KeyFileEvent, MAX_KEY_FILE, MAX_TEXT};
     use evolos_saved::{REPORT_HEADER, fill_report};
 
     const MAX_CONTENT: usize = SETTINGS.most;

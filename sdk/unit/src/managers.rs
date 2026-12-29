@@ -8,6 +8,7 @@ mod copies;
 mod direct;
 mod joining;
 mod leading;
+mod listening;
 mod parts;
 mod places;
 
@@ -18,14 +19,14 @@ use evolos_protocol::{
     Announcement, Changing, ConnectionEvent, Contact, FIRST_ACCEPTED, JoinProblem, Joining,
     MAX_LOST, RemoteRefusal, UnitConnectionEvent, UnitConnectionRequest, UnitInfo, unit_name,
 };
-use evolos_secure::{Call, FIRST, Identity, Meeting, Met, Random, SECOND, Step, accept};
+use evolos_secure::{Call, FIRST, Identity, Meeting, Met, Random, SECOND, Step};
 
 use crate::{
     direct::{Answer, Call as Question, Place},
     follower::PartName,
     seat::Part,
     talk::{Arrived, Arriving, Heard, Leaving, Secured, Talk, frame, take_frame},
-    unit::{Unit, Version},
+    unit::Version,
 };
 use direct::{DIRECT, Direct};
 use leading::{Callee, Handover};
@@ -609,22 +610,6 @@ impl<P: Part> Managers<P> {
         }
     }
 
-    /// Only another manager of this unit gets an answer. Everybody else hears nothing.
-    fn accept(
-        &mut self,
-        id: u32,
-        first: &[u8],
-        unit: Option<&Unit>,
-        me: &Identity,
-    ) -> Option<Secured> {
-        let first = <&[u8; FIRST]>::try_from(first).ok()?;
-        let unit = unit?;
-        let is_other = |key: &[u8; 32]| key != me.public() && unit.members.knows(PublicKey(*key));
-        let (connection, other, answer) = accept(me, first, self.random, is_other).ok()?;
-        self.send(id, [frame(&answer)]);
-        Some(Secured::new(connection, PublicKey(other)))
-    }
-
     /// The active manager proves who it is.
     fn answered(
         &mut self,
@@ -736,46 +721,6 @@ impl<P: Part> Managers<P> {
                 .extend((!is_first).then_some(Act::News(News::Unit(unit))));
         }
         self.acts()
-    }
-
-    /// Only the active manager can be found. All others can be called too, but only
-    /// directly.
-    fn announce(&mut self, part: &mut P) {
-        let is_member = part.seat().unit().is_some();
-        if is_member && !self.listens {
-            // Before the announcement ends. Otherwise it would take all lines with it.
-            self.listens = true;
-            self.network(UnitConnectionRequest::Listen(true));
-        }
-        let unit = part.seat_mut().own_unit().map(|unit| Announcement {
-            id: unit.members.id,
-            name: unit.members.name.clone(),
-            number: unit.role.version.number,
-        });
-        if self.announced != unit {
-            if unit.is_none() {
-                self.permission = None;
-                self.end_lines_of_others();
-            }
-            self.announced = unit.clone();
-            self.network(UnitConnectionRequest::Announce(unit));
-        }
-        if !is_member && self.listens {
-            self.listens = false;
-            self.network(UnitConnectionRequest::Listen(false));
-        }
-    }
-
-    /// Nobody follows this EvolOS any more. Whoever has not said yet what it wants can
-    /// still ask directly.
-    fn end_lines_of_others(&mut self) {
-        let is_over = |line: &Line| {
-            line.id >= FIRST_ACCEPTED && !line.is_direct() && !matches!(line.state, State::Called)
-        };
-        for line in self.lines.extract_if(.., |line| is_over(line)) {
-            let close = UnitConnectionRequest::Close { id: line.id };
-            self.acts.push(Act::Network(close));
-        }
     }
 
     /// When [`Managers::go_on`] has something to do at the latest.

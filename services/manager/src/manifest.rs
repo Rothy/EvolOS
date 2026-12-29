@@ -704,7 +704,10 @@ mod tests {
 
     #[test]
     fn dangerous_rights_stay_where_they_belong() {
-        assert_eq!(holders(Grant::Dma), ["nvme", "e1000e", "virtnet", "usb"]);
+        assert_eq!(
+            holders(Grant::Dma),
+            ["nvme", "e1000e", "igc", "virtnet", "usb"]
+        );
         assert_eq!(
             holders_of(|grant| matches!(grant, Grant::Device(_))),
             drivers()
@@ -930,7 +933,7 @@ mod tests {
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
             [
-                "chat", "picker", "fetcher", "clock", "devices", "web", "e1000e", "virtnet"
+                "chat", "picker", "fetcher", "clock", "devices", "web", "e1000e", "igc", "virtnet"
             ]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
@@ -969,6 +972,9 @@ mod tests {
                 Some("e1000e")
             );
         }
+        for id in [0x15F2, 0x5502, 0x125C] {
+            assert_eq!(name_of_driver(device(0x8086, id, 0x02_0000)), Some("igc"));
+        }
         assert_eq!(name_of_driver(device(0x1AF4, 0x1042, 0x01_0000)), None);
         assert_eq!(name_of_driver(device(0x8086, 0x1041, 0x02_0000)), None);
         assert_eq!(name_of_driver(device(0x8086, 0x1000, 0x02_0000)), None);
@@ -986,7 +992,7 @@ mod tests {
         assert_eq!(unneeded[1..5], VIEW_CELLS);
         assert_eq!(unneeded[5..7], ["install", "trial"]);
         assert_eq!(unneeded[7..11], DRIVER_CELLS);
-        assert_eq!(unneeded[11..], ["nvme", "e1000e", "virtnet", "usb"]);
+        assert_eq!(unneeded[11..], ["nvme", "e1000e", "igc", "virtnet", "usb"]);
         let waits_for_a_person =
             |cell: &Manifest| cell.is_for_a_person() || VIEW_CELLS.contains(&cell.name);
         let is_right = |cell: &Manifest| cell.is_needed(true) != waits_for_a_person(cell);

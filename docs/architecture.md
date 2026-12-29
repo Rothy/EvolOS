@@ -22,6 +22,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
                                  |    |        |     |
     virtnet ---- network --------+----+--------+-----+
      or e1000e
+     or igc
 
     chat, picker, storage, fetcher ---- keys
     chat, storage, network, usb ------- devices
@@ -51,6 +52,7 @@ This page describes what exists. Where we want to go is in the [plan](plan.md), 
 | [`nvme`](../drivers/disk/nvme) | Driver for NVMe disks, which most newer SSDs are. It writes only to a disk that the manager opened | NVMe controllers, device memory |
 | [`virtnet`](../drivers/net/virtio) | Driver for the network card of a virtual machine | This card, device memory |
 | [`e1000e`](../drivers/net/e1000e) | Driver for network cards of Intel, such as the I219 on many mainboards | This card, device memory |
+| [`igc`](../drivers/net/igc) | Driver for the network cards I225 and I226 of Intel with 2.5 gigabits | This card, device memory |
 | [`network`](../services/network) | Gets an address for each card, finds out how far its way into the internet works and opens connections over the [best line](adr/0064-several-lines-at-once.md): for the picker to servers the user named or searched for, for `devices` to devices and other managers at home, each on one fixed port, for the fetcher to GitHub, Hugging Face, Mistral and Microsoft Foundry. It also carries packets between the clock and time servers. Only while there is a [unit](adr/0051-units.md) to announce, others at home can connect, on one port | See the list of network cards |
 | [`fetcher`](../services/fetcher) | Gets files from GitHub and Hugging Face, encrypted with TLS 1.3, and passes them on piece by piece. It also sends to fixed places: for `sharing` to three at GitHub, for `keys` to the two providers of models, and for nobody else. The `clock` tells it the time in case that of the PC cannot be right | Know the date, get random numbers |
 | `web` | The same program as `fetcher`, only for web pages. Reaches no server but the sites that the person agreed to | Know the date, get random numbers |

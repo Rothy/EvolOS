@@ -45,7 +45,7 @@ from page_script import allow_scripts, find_scripts  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
 from two_lines import TwoLines, in_one_network, in_two_networks  # noqa: E402
-from units import let_in, neighbor, start_unit, take_over, to_the_chat  # noqa: E402
+from units import let_in, neighbor, second_stick, start_unit, take_over, to_the_chat  # noqa: E402
 from web_page import end_view, find_page, open_page, trust_test_sites  # noqa: E402
 
 BOOT_TIMEOUT = 300
@@ -1757,10 +1757,7 @@ def with_a_damaged_file(guest: Guest, person: Person, image: Path) -> None:
 def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
     """Two computers find each other, two people compare the digits, and the second
     one keeps a copy, also after a restart."""
-    folder = person.shot.parent / "second"
-    folder.mkdir()
-    image = folder / "stick.img"
-    write_image(person.shot.parent / "stick", image)
+    folder, image = second_stick(person)
     with neighbor(image, folder, network) as second:
         other = Person(second, folder)
         both = (person, other)

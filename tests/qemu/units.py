@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import contextlib
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from failed import FAILED, report
 from fake_network import FakeNetwork
+from fat32 import write_image
 from qemu import Guest
 
 if TYPE_CHECKING:
@@ -19,6 +21,16 @@ REPLY_TIMEOUT = 60
 DIGITS = (740, 440, 1180, 560)
 # In elements/src/style.rs.
 TEXT = b"\xe9\xf1\xec"
+
+
+def second_stick(person: Person) -> tuple[Path, Path]:
+    """A new folder for the second computer, and a stick in it like the one of the
+    first. Several scenes with two computers can follow each other."""
+    here = person.shot.parent
+    folder = Path(tempfile.mkdtemp(prefix="second-", dir=here))
+    image = folder / "stick.img"
+    write_image(here / "stick", image)
+    return folder, image
 
 
 @contextlib.contextmanager

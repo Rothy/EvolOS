@@ -17,6 +17,7 @@ pub struct OnStick {
     automation: Kept,
     /// The same as `is_loaded`, for what Automation has to remember.
     is_automation_loaded: bool,
+    unit: OfUnit,
     /// `Seat::changes` when it was compared last. `None` if it has to be.
     compared: Option<u32>,
 }
@@ -29,6 +30,7 @@ impl Default for OnStick {
             may_differ: false,
             automation: Kept::new(AUTOMATE),
             is_automation_loaded: false,
+            unit: OfUnit::default(),
             compared: None,
         }
     }
@@ -142,31 +144,55 @@ impl OnStick {
     }
 }
 
-/// The third file. Not built yet: nothing is read or saved, and no manager may do
-/// anything here.
+/// The third file. The file itself is not built yet: nothing is read or saved, so
+/// a choice lasts only until the next start.
+#[derive(Default)]
+struct OfUnit {
+    /// The unit of this EvolOS. `None` until the list was read.
+    id: Option<Option<[u8; 16]>>,
+    choice: Option<RemoteChoice>,
+    has_said: bool,
+}
+
 impl OnStick {
     /// The unit to which this EvolOS belongs, or that there is none. Only after the
-    /// list was read, and again after each change. What was kept for another unit is
-    /// gone then, also the choice, so whoever joins again is asked again.
+    /// list was read, and again after each change. The same one again does nothing.
+    ///
+    /// The first call says to which unit the file has to belong. If it belongs to
+    /// another one, nothing in it counts. Without a unit it stays as it is: a newer
+    /// EvolOS can have written it for a computer that is only operated. Each later
+    /// call with another unit means that somebody left or joined, and then
+    /// everything in the file is gone. So whoever joins again is asked again.
     pub fn set_unit(&mut self, id: Option<[u8; 16]>) {
-        let _ = id;
+        if self.unit.id.replace(id) != Some(id) {
+            self.unit.choice = None;
+        }
     }
 
     /// Takes a part of what the stick has. Returns whether all of it is here for the
     /// first time. False: more of it follows, or only the storage has started
     /// again. After an error, the file stays as it is, and the choice is never.
-    pub fn receive_unit(&mut self, data: &[u8], last: bool) -> Result<bool, Unreadable> {
-        let _ = (data, last);
-        Ok(false)
+    pub fn receive_unit(&mut self, _data: &[u8], last: bool) -> Result<bool, Unreadable> {
+        let is_new = last && !self.unit.has_said;
+        self.unit.has_said |= last;
+        Ok(is_new)
     }
 
-    /// What became of the last [`DeviceListRequest::SaveUnit`].
+    /// What became of the last [`DeviceListRequest::SaveUnit`]. `Fails` comes also
+    /// without one, if there is no such file.
     pub fn unit_saved(&mut self, saving: Saving) {
-        let _ = saving;
+        self.unit.has_said |= saving == Saving::Fails;
     }
 
-    /// Whether a choice survives a restart. False until the stick has said what it
-    /// has, if that cannot be read, and while the stick takes nothing.
+    /// Whether the stick has said what it has, also if that is nothing or cannot be
+    /// read. Before that, [`OnStick::choice`] can be `None` although a person has
+    /// chosen, so nobody may be asked yet.
+    pub fn knows_choice(&self) -> bool {
+        self.unit.has_said
+    }
+
+    /// Whether a new choice survives a restart. False until the stick has said what
+    /// it has, if that cannot be read, and while the stick takes nothing.
     pub fn can_save_unit(&self) -> bool {
         false
     }
@@ -174,13 +200,16 @@ impl OnStick {
     /// What a person chose for this unit. `None` means never, and that nobody was
     /// asked yet.
     pub fn choice(&self) -> Option<RemoteChoice> {
-        None
+        self.unit.choice
     }
 
     /// A person chose it for this unit. [`OnStick::next_request`] saves it. Counts
-    /// until the next start also if it cannot be saved.
+    /// until the next start also if it cannot be saved, and wins over what the stick
+    /// says later. Without a unit, nothing happens.
     pub fn choose(&mut self, choice: RemoteChoice) {
-        let _ = choice;
+        if let Some(Some(_)) = self.unit.id {
+            self.unit.choice = Some(choice);
+        }
     }
 }
 
@@ -251,6 +280,7 @@ impl Kept {
 mod tests {
     use super::*;
     use evolos_device::PublicKey;
+    use evolos_protocol::Choice;
 
     const KITCHEN: PublicKey = PublicKey([2; 32]);
     const ATTIC: PublicKey = PublicKey([3; 32]);
@@ -322,6 +352,43 @@ mod tests {
     }
 
     const NOTHING: [Vec<u8>; 0] = [];
+
+    /// What device management relies on, however the file is written.
+    #[test]
+    fn a_choice_counts_only_for_the_unit_where_it_was_made() {
+        let always = RemoteChoice::new(Choice::Always, Choice::Always);
+        let mut stick = OnStick::default();
+        stick.choose(always);
+        assert_eq!(stick.choice(), None, "nobody knows the unit yet");
+        stick.set_unit(None);
+        stick.choose(always);
+        assert_eq!(stick.choice(), None, "there is nothing to choose");
+        for next in [Some([8; 16]), None] {
+            stick.set_unit(Some([7; 16]));
+            assert_eq!(stick.choice(), None);
+            stick.choose(always);
+            stick.set_unit(Some([7; 16]));
+            assert_eq!(stick.choice(), Some(always));
+            stick.set_unit(next);
+            assert_eq!(stick.choice(), None, "left for {next:?}");
+        }
+    }
+
+    #[test]
+    fn nobody_is_asked_before_the_stick_has_said_what_it_has() {
+        let mut stick = OnStick::default();
+        stick.set_unit(Some([7; 16]));
+        assert!(!stick.knows_choice());
+        // Nothing is in a new file.
+        assert_eq!(stick.receive_unit(&[], true), Ok(true));
+        assert!(stick.knows_choice());
+        // Only the storage has started again.
+        assert_eq!(stick.receive_unit(&[], true), Ok(false));
+        // There is no such file.
+        let mut stick = OnStick::default();
+        stick.unit_saved(Saving::Fails);
+        assert!(stick.knows_choice() && !stick.can_save_unit());
+    }
 
     #[test]
     fn a_change_is_saved_and_comes_back() {

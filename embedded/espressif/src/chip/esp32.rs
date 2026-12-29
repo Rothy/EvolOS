@@ -1,7 +1,7 @@
 //! What only the ESP32 has. The sources are in `SOURCES.md`.
 
-use esp_hal::{Blocking, rtc_cntl::SocResetReason, uart::Uart};
-use evolos_device::{Start, Task};
+use esp_hal::{Blocking, peripherals::RMT_CH1, rtc_cntl::SocResetReason, uart::Uart};
+use evolos_device::{Start, Task, Voltage};
 use evolos_embedded::PinUse;
 
 pub const NAME: &str = "ESP32";
@@ -44,4 +44,20 @@ pub fn start(reason: SocResetReason) -> Start {
         SysBrownOut => Start::LowVoltage,
         _ => Start::Other,
     }
+}
+
+/// # Safety
+/// Nothing else may use this channel.
+pub unsafe fn pulse_channel() -> RMT_CH1<'static> {
+    // SAFETY: as above.
+    unsafe { RMT_CH1::steal() }
+}
+
+/// Not built yet. The pins that measure are 32 to 39, and nobody has compared
+/// this chip with a meter.
+///
+/// # Safety
+/// None is needed.
+pub unsafe fn voltage(_: u8) -> Option<Voltage> {
+    None
 }

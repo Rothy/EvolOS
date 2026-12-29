@@ -114,6 +114,13 @@ fn key(usage: u8, shift: bool) -> ToView {
     }
 }
 
+fn letter(letter: char) -> ToView {
+    ToView::Key {
+        key: Key::default(),
+        letter: Some(letter),
+    }
+}
+
 fn drawn(says: &[FromView]) -> Option<(u32, u32, u32)> {
     says.iter().find_map(|message| match message {
         FromView::Drawn { area, .. } => Some((area.y, area.width, area.height)),
@@ -205,18 +212,27 @@ fn only_files_over_https_are_asked_for() {
 }
 
 #[test]
-fn a_link_is_told_and_a_form_is_not() {
+fn links_and_forms_are_told() {
     let page = "<style>body { margin: 0 } a, button { display: block; height: 40px }</style>\
         <a href='/next?a=1#b'>Next</a><a href='javascript:x'>No</a>\
         <a href='mailto:a@page.test'>No</a>\
-        <form action='/login' method=post><input name=a value=b><button>Send</button></form>\
-        <form action='/find'><button>Find</button></form>";
+        <form action='/login' method=post><input name=a value=b><button>Send</button></form>";
     let mut window = Window::with(page);
     window.draw();
     assert_eq!(window.click(10, 10), opened("https://page.test/next?a=1#b"));
+    let mut sent = Vec::new();
     for y in (45..300).step_by(10) {
-        assert_eq!(window.click(10, y), [], "at {y}");
+        let says = window.click(10, y);
+        if !says.is_empty() {
+            sent.push(says);
+        }
     }
+    let send = FromView::Send {
+        address: "https://page.test/login".into(),
+        kind: "application/x-www-form-urlencoded".into(),
+    };
+    sent.dedup();
+    assert_eq!(sent, [[FromView::Content(b"a=b".to_vec()), send]]);
 }
 
 #[test]
@@ -237,6 +253,114 @@ fn keys_reach_every_link_and_leave_at_the_end() {
     assert_eq!(window.key(keys::ESCAPE), []);
     assert!(is_unused(&window.key(keys::ESCAPE)));
     assert!(is_unused(&window.key(keys::A)));
+}
+
+const SEARCH: &str = "<style>body { margin: 0 } input, button { display: block; height: 40px; \
+    width: 300px; box-sizing: border-box; margin: 0 }</style>\
+    <form action='/find?old=1'><input name=q><input type=hidden name=l value=de>\
+    <button name=go value=1>Find</button></form><p style='height: 2000px'>Far</p>";
+
+#[test]
+fn a_person_writes_into_a_field_and_searches() {
+    let mut window = Window::with(SEARCH);
+    window.draw();
+    assert!(is_unused(&window.say(letter('x'))), "no field is chosen");
+    window.click(10, 10);
+    window.draw();
+    let empty = window.memory.clone();
+    for next in "Käxse & @1".chars() {
+        assert_eq!(window.say(letter(next)), []);
+    }
+    window.draw();
+    assert!(window.memory != empty, "the letters can be seen");
+    for _ in 0..7 {
+        assert_eq!(window.key(keys::LEFT), []);
+    }
+    assert_eq!(window.key(keys::BACKSPACE), []);
+    let found = "https://page.test/find?q=K%C3%A4se+%26+%401&l=de&go=1";
+    assert_eq!(window.key(keys::ENTER), opened(found));
+    assert_eq!(window.click(10, 50), opened(found));
+}
+
+#[test]
+fn a_search_uses_the_letters_of_its_page() {
+    let mut window = Window::new();
+    let says = window.say(ToView::Open {
+        address: ADDRESS.into(),
+        scripts: false,
+    });
+    let old = SEARCH.replace("Find", "Gl\u{fc}ck");
+    let old: Vec<u8> = old.chars().map(|it| it as u8).collect();
+    window.answer(load(&says, "/"), &old);
+    window.draw();
+    window.click(10, 10);
+    for next in "Käse€".chars() {
+        window.say(letter(next));
+    }
+    let found = "https://page.test/find?q=K%E4se%26%238364%3B&l=de&go=1";
+    assert_eq!(window.key(keys::ENTER), opened(found));
+}
+
+#[test]
+fn a_form_that_is_too_large_says_so_with_one_byte_too_many() {
+    let page = format!(
+        "<style>* {{ margin: 0 }} button {{ width: 200px; height: 50px }}</style><form method=post>\
+         <button>Go</button><input type=hidden name=a value={}></form>",
+        "x".repeat(2 * MAX_CONTENT)
+    );
+    let mut window = Window::with(&page);
+    window.draw();
+    let says = window.click(10, 10);
+    let sizes = says.iter().map(|it| match it {
+        FromView::Content(data) => data.len(),
+        _ => 0,
+    });
+    assert_eq!(sizes.sum::<usize>(), MAX_CONTENT + 1);
+    assert!(matches!(says.last(), Some(FromView::Send { .. })));
+}
+
+#[test]
+fn a_field_keeps_only_the_keys_it_needs() {
+    let mut window = Window::with(SEARCH);
+    window.draw();
+    assert_eq!(window.key(keys::TAB), []);
+    window.say(letter('a'));
+    window.say(letter('b'));
+    let with = |usage, control, alt_graph, letter| ToView::Key {
+        key: Key {
+            usage,
+            control,
+            alt_graph,
+            ..Key::default()
+        },
+        letter,
+    };
+    assert!(is_unused(&window.say(with(
+        keys::Z,
+        true,
+        false,
+        Some('x')
+    ))));
+    assert!(is_unused(&window.say(key(keys::F1, false))));
+    assert_eq!(window.say(with(keys::A, true, false, Some('a'))), []);
+    assert_eq!(window.say(with(keys::A, false, true, Some('€'))), []);
+    assert_eq!(window.say(with(keys::A, true, true, Some('@'))), []);
+    let found = "https://page.test/find?q=%E2%82%AC%40&l=de&go=1";
+    assert_eq!(window.key(keys::ENTER), opened(found));
+    assert_eq!(window.key(keys::ESCAPE), []);
+    assert!(is_unused(&window.say(letter('x'))), "the field was left");
+}
+
+#[test]
+fn the_ai_does_not_get_what_stands_in_a_field() {
+    let mut window = Window::with("<p>Name</p><input type=password name=a>");
+    window.draw();
+    window.key(keys::TAB);
+    for next in "secret".chars() {
+        window.say(letter(next));
+    }
+    let says = window.say(ToView::Read);
+    assert_eq!(says, [FromView::Text("Name".into()), FromView::WasRead]);
 }
 
 #[test]

@@ -60,6 +60,7 @@ impl App {
             _ => (String::new(), String::new()),
         };
         let is_for_files = self.web.asked.as_ref().is_some_and(Asked::is_for_files);
+        let is_to_send = self.web.asked.as_ref().is_some_and(Asked::is_to_send);
         let height = if question == Question::Sites {
             let text = scene.measure(|scene| {
                 let place = (0, 0);
@@ -156,7 +157,11 @@ impl App {
                 (title, text, vec![button, cancel])
             }
             Question::Sites => {
-                let label = if is_for_files { "Load them" } else { "Open" };
+                let label = match (is_for_files, is_to_send) {
+                    (true, _) => "Load them",
+                    (_, true) => "Send",
+                    _ => "Open",
+                };
                 let agree = (Action::Agree, label, Look::Strong);
                 (&of_sites[..], &about_sites[..], vec![agree, cancel])
             }

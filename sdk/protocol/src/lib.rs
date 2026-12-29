@@ -122,7 +122,9 @@ pub use usb::{
 pub use versions::{PIECE, StoreRequest};
 pub use view::{FromView, MAX_LINK_TEXT, MAX_VIEW, MOST_VIEWS, ToView, ViewKind};
 pub use views::{ViewsEvent, ViewsRequest};
-pub use web::{MAX_KIND, WebEvent, WebRequest, is_in_site, is_site};
+pub use web::{
+    MAX_CONTENT, MAX_CONTENT_KIND, MAX_COOKIES, MAX_KIND, WebEvent, WebRequest, is_in_site, is_site,
+};
 pub use wifi::{
     MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, Safety, WifiEvent, WifiKey,
     WifiKeysEvent, WifiNetwork, WifiProblem, WifiRequest, WifiState,

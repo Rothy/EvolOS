@@ -77,6 +77,51 @@ impl Place {
     }
 }
 
+/// What a request for a web page carries besides the address.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Load {
+    /// Empty if there is no content.
+    pub kind: String,
+    pub origin: String,
+    pub cookies: String,
+    pub content: Vec<u8>,
+}
+
+impl Load {
+    pub fn has_content(&self) -> bool {
+        !self.kind.is_empty()
+    }
+
+    /// `None` if a part could change the request.
+    pub fn request(&self, place: &Place) -> Option<Vec<u8>> {
+        let is_line = |text: &str| !text.chars().any(char::is_control);
+        let is_told = self.has_content() || self.content.is_empty();
+        if !(is_told && is_line(&self.kind) && is_line(&self.origin) && is_line(&self.cookies)) {
+            return None;
+        }
+        let Place { server, path } = place;
+        let method = if self.has_content() { "POST" } else { "GET" };
+        let mut request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: {server}\r\nUser-Agent: EvolOS\r\n\
+             Accept-Encoding: identity\r\n"
+        );
+        if !self.cookies.is_empty() {
+            request += &format!("Cookie: {}\r\n", self.cookies);
+        }
+        if self.has_content() {
+            if !self.origin.is_empty() {
+                request += &format!("Origin: {}\r\n", self.origin);
+            }
+            let (kind, size) = (&self.kind, self.content.len());
+            request += &format!("Content-Type: {kind}\r\nContent-Length: {size}\r\n");
+        }
+        request += "Connection: close\r\n\r\n";
+        let mut request = request.into_bytes();
+        request.extend_from_slice(&self.content);
+        Some(request)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Head {
     /// So many bytes follow, from this place in the file to its end.
@@ -220,22 +265,40 @@ pub enum Found {
         body: Body,
     },
     /// The whole address, whatever it leads to.
-    Moved(String),
+    Moved {
+        address: String,
+        /// The request goes there as it was, with its content.
+        is_same: bool,
+    },
     Refused(u16),
 }
 
+/// The cookies in the start of an answer, if it is complete.
+pub fn cookies(answer: &[u8]) -> Vec<String> {
+    let Ok(Some(start)) = Start::read(answer) else {
+        return Vec::new();
+    };
+    let fields = start.fields.iter();
+    fields
+        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+        .map(|(_, value)| value.trim().to_string())
+        .collect()
+}
+
 /// Reads the start of an answer to a request for `place`. Says also where the
-/// file begins. `None` if more has to come first.
+/// file begins. `None` if more has to come first. After a form, a page can also
+/// say what was wrong with it.
 pub fn found(
     answer: &[u8],
     place: &Place,
     most: usize,
+    is_after_form: bool,
 ) -> Result<Option<(Found, usize)>, Malformed> {
     let Some(start) = Start::read(answer)? else {
         return Ok(None);
     };
     let found = match start.status {
-        200 => {
+        status if status == 200 || is_after_form && matches!(status, 201 | 400..=499) => {
             let kind = start.field("content-type")?.unwrap_or("");
             let kind = kind.split(';').next().unwrap_or("").trim();
             let is_good = kind.len() <= MAX_KIND && kind.bytes().all(|it| it.is_ascii_graphic());
@@ -246,7 +309,10 @@ pub fn found(
         301 | 302 | 303 | 307 | 308 => {
             let address = start.field("location")?;
             let address = address.and_then(|address| place.towards(address));
-            Found::Moved(address.ok_or(Malformed)?)
+            Found::Moved {
+                address: address.ok_or(Malformed)?,
+                is_same: matches!(start.status, 307 | 308),
+            }
         }
         other => Found::Refused(other),
     };
@@ -508,7 +574,7 @@ mod tests {
         let place = Place::parse("https://a.b/c/d?e=/f").unwrap();
         let read = |fields: &str| {
             let answer = format!("HTTP/1.1 {fields}\r\n\r\n");
-            let found = found(answer.as_bytes(), &place, 9)?.ok_or(Malformed)?;
+            let found = found(answer.as_bytes(), &place, 9, false)?.ok_or(Malformed)?;
             assert_eq!(found.1, answer.len());
             Ok(found.0)
         };
@@ -537,7 +603,10 @@ mod tests {
             ("z?i", "https://a.b/c/z?i"),
             ("?z", "https://a.b/c/d?z"),
         ] {
-            let moved = Found::Moved(address.into());
+            let moved = Found::Moved {
+                address: address.into(),
+                is_same: false,
+            };
             let fields = format!("301 Moved\r\nLocation: {location}");
             assert_eq!(read(&fields), Ok(moved), "{location}");
         }

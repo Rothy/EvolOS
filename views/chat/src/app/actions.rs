@@ -141,6 +141,7 @@ impl App {
             Action::PreviousPage => self.previous_page(),
             Action::AskForFiles => self.ask_for_files(),
             Action::ToggleScripts => self.toggle_scripts(),
+            Action::ToggleCookies => self.toggle_cookies(),
         }
     }
 

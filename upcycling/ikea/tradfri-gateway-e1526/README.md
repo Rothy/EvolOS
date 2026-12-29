@@ -18,4 +18,4 @@ A round board with two computers: a module with Wi-Fi that runs the gateway, and
 
 ## Next
 
-Find out where the contacts on the back lead, with a meter and without power. Unplug it before you open it. The [analysis](ANALYSIS.md) has a plan and what an AI found about the chips.
+Find out where the contacts on the back lead, with a meter and without power. Unplug it before you open it. After that, the [helper](../../../embedded/README.md#the-helper-for-old-devices) can measure the contacts and listen. The [analysis](ANALYSIS.md) has a plan and what an AI found about the chips.

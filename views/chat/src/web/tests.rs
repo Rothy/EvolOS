@@ -453,8 +453,10 @@ fn another_site_does_not_get_the_scripts_of_the_page() {
     let mut app = with_page();
     click(&mut app, Action::ToggleScripts);
     caused(&mut app);
+    app.view_event(0, load(2, "https://example.com/"));
     app.view_event(0, link("https://example.com/b"));
     assert_eq!(scripts(&mut app), Some(true), "the same site");
+    app.view_event(0, load(3, "https://example.com/b"));
     app.view_event(0, link("https://other.example/"));
     click(&mut app, Action::Agree);
     assert_eq!(scripts(&mut app), Some(false));
@@ -494,4 +496,499 @@ fn a_page_that_scripts_end_comes_back_without_them() {
         [0; 0],
         "scripts are not the reason"
     );
+}
+
+fn sends(app: &mut App, address: &str) {
+    app.view_event(0, FromView::Content(b"name=me&".to_vec()));
+    app.view_event(0, FromView::Content(b"word=x".to_vec()));
+    app.view_event(
+        0,
+        FromView::Send {
+            address: address.into(),
+            kind: "text/plain".into(),
+        },
+    );
+}
+
+fn requests(app: &mut App) -> Vec<WebRequest> {
+    let effects = caused(app).into_iter();
+    let requests = effects.filter_map(|effect| match effect {
+        Effect::Web(0, request) => Some(request),
+        _ => None,
+    });
+    requests.collect()
+}
+
+fn begin(id: u32, address: &str, kind: &str) -> WebRequest {
+    WebRequest::Begin {
+        id,
+        address: address.into(),
+        kind: kind.into(),
+    }
+}
+
+fn cookie(id: u32, text: &str) -> WebEvent {
+    WebEvent::Cookie {
+        id,
+        text: text.into(),
+        has_more: false,
+    }
+}
+
+/// The answer to the open request is a page.
+fn answers(app: &mut App, id: u32) {
+    let kind = "text/html".into();
+    app.web(0, WebEvent::Found { id, kind });
+    app.web(0, WebEvent::Done { id });
+    paint(app, 0);
+    app.view();
+}
+
+const LOGIN: &str = "https://example.com/login";
+
+#[test]
+fn a_person_signs_in_and_stays_so() {
+    let mut app = with_page();
+    click(&mut app, Action::ToggleCookies);
+    caused(&mut app);
+    app.view();
+    app.view_event(0, load(2, "https://example.com/"));
+    requests(&mut app);
+    answers(&mut app, 2);
+
+    sends(&mut app, LOGIN);
+    app.view_event(0, load(3, LOGIN));
+    let sent = [
+        begin(3, LOGIN, "text/plain"),
+        WebRequest::Origin("https://example.com".into()),
+        WebRequest::Content(b"name=me&word=x".to_vec()),
+        WebRequest::Send,
+    ];
+    assert_eq!(requests(&mut app), sent);
+    let home = "https://example.com/home";
+    app.web(0, cookie(3, "id=7; Path=/; HttpOnly; Secure"));
+    app.web(
+        0,
+        WebEvent::Moved {
+            id: 3,
+            address: home.into(),
+        },
+    );
+    let with_cookie = |id, address| {
+        [
+            begin(id, address, ""),
+            WebRequest::Cookies("id=7".into()),
+            WebRequest::Send,
+        ]
+    };
+    assert_eq!(requests(&mut app), with_cookie(4, home), "only once");
+    answers(&mut app, 4);
+    assert!(app.shows_page(|page| page.shown() == "example.com/home"));
+
+    // To load it again sends nothing twice.
+    app.open_again();
+    caused(&mut app);
+    app.view_event(0, load(4, home));
+    assert_eq!(requests(&mut app), with_cookie(5, home));
+    answers(&mut app, 5);
+
+    // Another site gets nothing, and the cookies are still there afterwards.
+    app.view_event(0, link("https://other.example/"));
+    click(&mut app, Action::Agree);
+    assert!(app.shows_page(|page| !page.has_cookies()));
+    caused(&mut app);
+    app.view();
+    arrives(&mut app, 6, 5, "https://other.example/", "Other");
+    app.view_event(0, load(6, "https://example.com/picture"));
+    let picture = get(7, "https://example.com/picture");
+    assert!(caused(&mut app).contains(&picture));
+    app.web(0, WebEvent::Done { id: 7 });
+    app.previous_page();
+    caused(&mut app);
+    app.view_event(0, load(7, home));
+    assert_eq!(requests(&mut app), with_cookie(8, home));
+    answers(&mut app, 8);
+
+    // Without the switch, they are gone.
+    click(&mut app, Action::ToggleCookies);
+    app.view();
+    click(&mut app, Action::ToggleCookies);
+    caused(&mut app);
+    app.view_event(0, load(8, home));
+    let address = home.into();
+    assert_eq!(requests(&mut app), [WebRequest::Get { id: 9, address }]);
+}
+
+#[test]
+fn a_page_without_the_switch_keeps_nothing_and_says_so() {
+    let mut app = with_page();
+    sends(&mut app, LOGIN);
+    app.view_event(0, load(2, LOGIN));
+    caused(&mut app);
+    app.web(0, cookie(2, "id=7"));
+    answers(&mut app, 2);
+    assert!(app.shows_page(|page| page.misses_cookies && !page.has_cookies()));
+    app.open_again();
+    caused(&mut app);
+    app.view_event(0, load(3, LOGIN));
+    let address = LOGIN.into();
+    assert_eq!(requests(&mut app), [WebRequest::Get { id: 3, address }]);
+    assert!(app.shows_page(|page| !page.misses_cookies));
+    let id = app.kept.called("example").unwrap();
+    assert!(!app.kept.get(id).unwrap().has_cookies);
+    click(&mut app, Action::ToggleCookies);
+    assert!(app.kept.get(id).unwrap().has_cookies);
+}
+
+#[test]
+fn what_a_person_enters_goes_to_another_site_only_after_a_question() {
+    let mut app = with_page();
+    caused(&mut app);
+    let address = "https://other.example/buy";
+    sends(&mut app, address);
+    assert_eq!(app.question, Some(Question::Sites));
+    let (title, _) = app.web.asked.as_ref().unwrap().words();
+    assert_eq!(title, "Send it to other.example?");
+    assert_eq!(caused(&mut app), []);
+    press(&mut app, keys::ENTER);
+    assert_eq!((app.question, &app.web.asked), (None, &None));
+    assert!(app.shows_page(|page| page.shown() == "example.com"));
+
+    sends(&mut app, address);
+    click(&mut app, Action::Agree);
+    caused(&mut app);
+    app.view_event(0, load(2, address));
+    let sent = requests(&mut app);
+    assert_eq!(sent[0], begin(2, address, "text/plain"));
+    assert!(sent.contains(&WebRequest::Content(b"name=me&word=x".to_vec())));
+
+    // It sends the person on, and nothing goes out twice.
+    let next = "https://third.example/";
+    app.web(
+        0,
+        WebEvent::Again {
+            id: 2,
+            address: next.into(),
+        },
+    );
+    app.view();
+    click(&mut app, Action::FollowMove);
+    caused(&mut app);
+    app.view_event(0, load(3, next));
+    let address = next.into();
+    assert_eq!(requests(&mut app), [WebRequest::Get { id: 3, address }]);
+}
+
+#[test]
+fn a_form_of_another_site_does_not_use_the_login() {
+    let mut app = with_page();
+    click(&mut app, Action::ToggleCookies);
+    caused(&mut app);
+    app.view();
+    arrives(&mut app, 2, 2, "https://example.com/", "Example");
+    app.view_event(0, load(3, "https://example.com/a"));
+    caused(&mut app);
+    app.web(0, cookie(3, "id=7; Path=/"));
+    app.web(0, cookie(3, "all=8; Path=/; SameSite=None"));
+    app.web(0, WebEvent::Done { id: 3 });
+    app.view_event(0, link("https://other.example/"));
+    click(&mut app, Action::Agree);
+    caused(&mut app);
+    app.view();
+    arrives(&mut app, 4, 4, "https://other.example/", "Other");
+    sends(&mut app, LOGIN);
+    assert_eq!(
+        app.question,
+        Some(Question::Sites),
+        "{LOGIN} is elsewhere now"
+    );
+    click(&mut app, Action::Agree);
+    caused(&mut app);
+    app.view_event(0, load(5, LOGIN));
+    let sent = requests(&mut app);
+    assert!(
+        sent.contains(&WebRequest::Cookies("all=8".into())),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn scripts_see_only_what_is_for_them() {
+    let mut app = with_page();
+    click(&mut app, Action::ToggleCookies);
+    caused(&mut app);
+    app.view();
+    arrives(&mut app, 2, 2, "https://example.com/", "Example");
+    app.view_event(0, load(3, "https://example.com/a"));
+    caused(&mut app);
+    app.web(0, cookie(3, "id=7; HttpOnly"));
+    app.web(0, cookie(3, "color=red"));
+    app.web(0, WebEvent::Done { id: 3 });
+    let shown = |app: &mut App| {
+        let told = told(&caused(app), 0).into_iter();
+        let shown = told.filter_map(|message| match message {
+            ToView::Cookies { text, is_last } => Some((text, is_last)),
+            _ => None,
+        });
+        shown.collect::<Vec<_>>()
+    };
+    app.view_event(0, FromView::Cookie("color=blue".into()));
+    assert_eq!(shown(&mut app), [], "the page has no scripts");
+    app.view();
+    click(&mut app, Action::ToggleScripts);
+    app.view_event(0, load(4, "https://example.com/"));
+    assert_eq!(shown(&mut app), [("color=red".into(), true)]);
+    app.view_event(0, FromView::Cookie("color=green".into()));
+    assert_eq!(shown(&mut app), [("color=green".into(), true)]);
+    app.view_event(0, FromView::Cookie("id=8".into()));
+    assert_eq!(shown(&mut app), []);
+}
+
+fn moved(id: u32, address: &str) -> WebEvent {
+    WebEvent::Moved {
+        id,
+        address: address.into(),
+    }
+}
+
+/// Signed in at example.com, with scripts, and with a second site agreed to.
+fn signed_in() -> App {
+    let mut app = with_page();
+    app.open
+        .last_mut()
+        .unwrap()
+        .page
+        .as_mut()
+        .unwrap()
+        .allow(&["other.example".into()]);
+    click(&mut app, Action::ToggleCookies);
+    app.view();
+    click(&mut app, Action::ToggleScripts);
+    caused(&mut app);
+    app.view();
+    app.view_event(0, load(2, "https://example.com/"));
+    caused(&mut app);
+    app.web(0, cookie(2, "id=7; Path=/"));
+    answers(&mut app, 2);
+    caused(&mut app);
+    app
+}
+
+#[test]
+fn a_page_that_moves_to_another_site_is_a_page_of_that_site() {
+    let mut app = signed_in();
+    app.view_event(0, link("https://example.com/out"));
+    app.view_event(0, load(3, "https://example.com/out"));
+    caused(&mut app);
+    app.web(0, moved(3, "https://other.example/in"));
+    let effects = caused(&mut app);
+    assert_eq!(opened(&effects), [0], "in a cell of its own");
+    let told = told(&effects, 0);
+    let open = ToView::Open {
+        address: "https://other.example/in".into(),
+        scripts: false,
+    };
+    assert_eq!(told[0], open);
+    assert!(!told.iter().any(|it| matches!(it, ToView::Cookies { .. })));
+    assert!(app.shows_page(|page| page.shown() == "other.example/in" && !page.has_cookies()));
+    app.view_event(0, load(1, "https://other.example/in"));
+    let address = "https://other.example/in".into();
+    assert_eq!(requests(&mut app), [WebRequest::Get { id: 4, address }]);
+
+    // Sites that send a page to each other in circles come to an end.
+    for round in 4..40 {
+        let next =
+            ["https://other.example/in", "https://example.com/out"][(round as usize + 1) % 2];
+        app.web(0, moved(round, next));
+        caused(&mut app);
+        app.view_event(0, load(1, next));
+        if requests(&mut app).is_empty() {
+            assert!(round > 6);
+            return;
+        }
+    }
+    panic!("it never ends");
+}
+
+#[test]
+fn what_was_entered_stays_with_its_site_if_the_server_moves_it() {
+    let mut app = signed_in();
+    sends(&mut app, LOGIN);
+    app.view_event(0, load(3, LOGIN));
+    caused(&mut app);
+    let address = "https://other.example/in".into();
+    app.web(0, WebEvent::Again { id: 3, address });
+    assert_eq!(requests(&mut app), []);
+    let failed = |page: &Page| matches!(page.state, State::Failed(Failure::Moved(_)));
+    assert!(app.shows_page(failed));
+}
+
+#[test]
+fn files_from_a_site_are_no_reason_to_send_something_there() {
+    let mut app = signed_in();
+    sends(&mut app, "https://other.example/in");
+    assert_eq!(app.question, Some(Question::Sites));
+    click(&mut app, Action::Agree);
+    assert!(app.shows_page(|page| page.shown() == "other.example/in"));
+}
+
+#[test]
+fn late_words_of_the_last_page_count_for_nothing() {
+    let mut app = signed_in();
+    sends(&mut app, LOGIN);
+    sends(&mut app, "https://example.com/transfer");
+    app.view_event(0, link("https://example.com/b"));
+    app.view_event(0, FromView::Cookie("id=8".into()));
+    app.view_event(0, load(3, LOGIN));
+    let sent = requests(&mut app);
+    assert_eq!(sent[0], begin(3, LOGIN, "text/plain"));
+    assert!(
+        sent.contains(&WebRequest::Cookies("id=7".into())),
+        "{sent:?}"
+    );
+    assert!(sent.contains(&WebRequest::Content(b"name=me&word=x".to_vec())));
+}
+
+#[test]
+fn cookies_that_are_off_below_a_site_are_off_for_good() {
+    let mut app = signed_in();
+    let pay = "https://pay.example.com/";
+    app.view_event(0, link(pay));
+    caused(&mut app);
+    app.view();
+    app.view_event(0, load(1, pay));
+    caused(&mut app);
+    answers(&mut app, 3);
+    click(&mut app, Action::ToggleCookies);
+    assert!(app.shows_page(|page| !page.has_cookies()));
+    let id = app.kept.called("example").unwrap();
+    assert!(!app.kept.get(id).unwrap().has_cookies);
+    assert!(app.kept.get(id).unwrap().has_scripts);
+}
+
+#[test]
+fn a_view_sends_only_what_a_form_can_be() {
+    for kind in [
+        "",
+        "application/json",
+        "text/plain\r\nHost: x",
+        "multipart/form-data; boundary=a b",
+    ] {
+        let mut app = signed_in();
+        app.view_event(0, FromView::Content(b"POST / HTTP/1.1".to_vec()));
+        let (address, kind) = (LOGIN.into(), kind.into());
+        app.view_event(0, FromView::Send { address, kind });
+        assert!(app.shows_page(|page| page.shown() == "example.com"));
+    }
+    let mut app = signed_in();
+    for _ in 0..=evolos_protocol::MAX_CONTENT / 800 {
+        app.view_event(0, FromView::Content(vec![7; 800]));
+    }
+    sends(&mut app, LOGIN);
+    assert!(app.shows_page(|page| page.has_too_much && page.shown() == "example.com"));
+    sends(&mut app, LOGIN);
+    assert!(app.shows_page(|page| page.shown() == "example.com/login"));
+}
+
+#[test]
+fn a_login_lasts_as_long_as_the_server_says_in_every_zone() {
+    let mut app = signed_in();
+    app.setup.clock.zone = evolos_zones::ZONES
+        .iter()
+        .find(|it| it.name.ends_with("Berlin"))
+        .unwrap();
+    app.view_event(0, load(3, "https://example.com/a"));
+    caused(&mut app);
+    // The clock of these tests stands at 2026-12-24 15:04 in UTC.
+    app.web(
+        0,
+        cookie(3, "short=1; Path=/; Expires=Thu, 24 Dec 2026 15:34:00 GMT"),
+    );
+    app.web(
+        0,
+        cookie(3, "over=1; Path=/; Expires=Thu, 24 Dec 2026 15:03:00 GMT"),
+    );
+    app.web(0, WebEvent::Done { id: 3 });
+    app.view_event(0, load(4, "https://example.com/b"));
+    let sent = requests(&mut app);
+    assert!(
+        sent.contains(&WebRequest::Cookies("id=7; short=1".into())),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn a_page_that_signs_in_elsewhere_can_start_again() {
+    let mut app = connected();
+    opens(&mut app, "mail.example");
+    let page = app.open.last_mut().unwrap().page.as_mut().unwrap();
+    page.allow(&["login.example".into()]);
+    caused(&mut app);
+    app.view();
+    let (start, once) = ("https://mail.example/", "https://login.example/?once=1");
+    let goes_there = |app: &mut App, file: u32| {
+        app.view_event(0, load(1, start));
+        caused(app);
+        app.web(0, cookie(file, "state=5; Path=/"));
+        app.web(0, moved(file, once));
+        caused(app);
+        app.view();
+        app.view_event(0, load(1, once));
+        caused(app);
+        answers(app, file + 1);
+        app.view_event(0, FromView::Title("Sign in".into()));
+    };
+    goes_there(&mut app, 1);
+    assert!(
+        app.kept.called("mail").is_some(),
+        "it is not called after the login"
+    );
+    let mut file = 3;
+    // More often than sites may send it on without the person.
+    for _ in 0..12 {
+        app.open_from_start();
+        assert!(app.shows_page(|page| page.address == start && !page.can_go_back()));
+        caused(&mut app);
+        goes_there(&mut app, file);
+        file += 2;
+    }
+
+    click(&mut app, Action::ToggleCookies);
+    assert!(app.shows_page(Page::has_cookies));
+    caused(&mut app);
+    goes_there(&mut app, file);
+    assert!(app.shows_page(Page::has_cookies), "it counts for both");
+    app.view_event(0, link(start));
+    caused(&mut app);
+    app.view();
+    app.view_event(0, load(1, start));
+    let sent = requests(&mut app);
+    assert!(
+        sent.contains(&WebRequest::Cookies("state=5".into())),
+        "{sent:?}"
+    );
+    answers(&mut app, file + 2);
+    click(&mut app, Action::ToggleCookies);
+    assert!(app.shows_page(|page| !page.has_cookies()));
+}
+
+#[test]
+fn a_form_goes_on_to_where_the_same_login_counts() {
+    let mut app = signed_in();
+    app.view_event(0, load(3, "https://example.com/a"));
+    caused(&mut app);
+    app.web(0, cookie(3, "all=1; Domain=example.com; Path=/"));
+    app.web(0, WebEvent::Done { id: 3 });
+    sends(&mut app, LOGIN);
+    app.view_event(0, load(4, LOGIN));
+    caused(&mut app);
+    let next = "https://login.example.com/in";
+    let address = next.into();
+    app.web(0, WebEvent::Again { id: 4, address });
+    caused(&mut app);
+    app.view_event(0, load(1, next));
+    let sent = requests(&mut app);
+    assert_eq!(sent[0], begin(5, next, "text/plain"));
+    assert!(sent.contains(&WebRequest::Cookies("all=1".into())));
+    assert!(sent.contains(&WebRequest::Content(b"name=me&word=x".to_vec())));
 }

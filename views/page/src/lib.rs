@@ -2,6 +2,7 @@
 //! program with the window does not know what draws the page.
 
 mod fonts;
+mod forms;
 mod page;
 mod reading;
 mod scripts;

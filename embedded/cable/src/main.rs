@@ -1,6 +1,7 @@
 //! Talks to a device with EvolOS Embedded over USB, and over the network
 //! once it is paired.
 
+mod contacts;
 mod hidden;
 mod known;
 mod memory;
@@ -17,8 +18,9 @@ use std::{
 };
 
 use evolos_cable::{
-    about, description, events, health, key, list, listed, looked, managers, network, owners, part,
-    permits, picture, publishers, refusal, rights, rule, rules, status, targets, task,
+    about, description, events, health, heard, key, list, listed, looked, managers, measuring_pin,
+    network, owners, part, permits, picture, publishers, refusal, rights, rule, rules, speed,
+    status, targets, task, voltage,
 };
 use evolos_device::{
     Access, Change, Functions, Kind, LastUpdate, Link, Managers, Name, NetworkStatus, Owner, PART,
@@ -69,6 +71,13 @@ cable [--port PORT | --device NAME] COMMAND
   parts               what is on the bus, and what it measures
   health              since when each part works or is gone
   screen              what the device shows on its screen
+  voltage [PIN]       the voltage at a contact of an unknown board, until you
+                      press Ctrl+C. Needs two resistors, see
+                      embedded/README.md
+  listen [SPEED]      what the serial port of an unknown board says. Finds the
+                      speed by itself. Only for contacts up to 3.3 V, so
+                      measure first
+  listen end          let go of the wire
   wifi                how the device is connected
   wifi join NETWORK   try another network, and keep it if it works
   wifi leave          forget the network and its password
@@ -198,6 +207,15 @@ fn run(port: Option<String>, device: Option<String>, arguments: &[&str]) -> Resu
         ["health"] => Request::Health,
         ["parts"] => return open()?.parts(),
         ["screen"] => return open()?.screen(),
+        ["voltage", pin @ ..] => {
+            let pin = measuring_pin(pin)?;
+            return open()?.voltages(pin);
+        }
+        ["listen", "end"] => Request::Listen(None),
+        ["listen", words @ ..] => {
+            let speed = speed(words)?;
+            return open()?.listen(speed);
+        }
         ["pair", name] => return open()?.pair(&named(name)?),
         ["update", file] => return update(&open, file),
         ["pack", file, folder] => return pack::pack(file, folder),
@@ -372,6 +390,10 @@ fn answer(request: &Request, reply: &Reply) -> Result<String, String> {
         Reply::Owners { key, owners: list } => owners(key.as_ref(), list),
         Reply::Publishers(list) => publishers(list),
         Reply::Next(_) | Reply::Installing => "Started.".into(),
+        Reply::Voltage(measured) => voltage(*measured),
+        Reply::Listening(true) => "The device listens.".into(),
+        Reply::Listening(false) => "The device listens no longer.".into(),
+        Reply::Heard(new) => heard(&new.text),
         // `parts` and `screen` ask for these and show them themselves.
         Reply::Found(_) | Reply::Measured(_) | Reply::Picture(_) => "Done.".into(),
         Reply::Forgotten => {

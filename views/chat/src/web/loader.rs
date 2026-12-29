@@ -1,11 +1,24 @@
 //! Shares the connections for web pages between the open ones.
 
-use alloc::{collections::VecDeque, string::String, vec::Vec};
-use evolos_protocol::{FetchProblem, WebEvent, WebRequest};
+use alloc::{collections::VecDeque, rc::Rc, string::String, vec::Vec};
+use evolos_protocol::{FetchProblem, MAX_TEXT, WebEvent, WebRequest};
+
+use super::cookies::origin;
 
 pub const LOADERS: usize = 4;
 /// Servers that send in circles.
 const MOST_MOVES: u32 = 5;
+/// Longer ones are not kept anyway.
+const LONGEST_COOKIE: usize = 5000;
+
+/// What a person sends with a form.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Content {
+    pub kind: String,
+    pub data: Vec<u8>,
+    /// The page that the form is on.
+    pub from: String,
+}
 
 /// A file that a view wants.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +28,7 @@ pub(crate) struct File {
     /// How the view calls it.
     pub id: u32,
     pub address: String,
+    pub content: Option<Rc<Content>>,
     moves: u32,
     /// What came of it before this news.
     pub bytes: usize,
@@ -26,6 +40,7 @@ impl File {
             view,
             id,
             address,
+            content: None,
             moves: 0,
             bytes: 0,
         }
@@ -34,10 +49,16 @@ impl File {
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum News {
-    Found { kind: String },
+    Found {
+        kind: String,
+    },
     Data(Vec<u8>),
     Done,
+    /// The server wants it to be kept.
+    Cookie(String),
     Moved(String),
+    /// Like the one before, but the content goes there too.
+    Again(String),
     Failed(FetchProblem),
 }
 
@@ -46,6 +67,8 @@ struct Loader {
     is_connected: bool,
     /// With the number that the loader knows it by.
     file: Option<(u32, File)>,
+    /// What came of a cookie.
+    cookie: String,
 }
 
 #[derive(Default)]
@@ -75,7 +98,7 @@ impl Loaders {
     }
 
     /// Gives waiting files to connections without work.
-    pub fn start(&mut self) -> Vec<(usize, WebRequest)> {
+    pub fn start(&mut self, cookies: impl Fn(&File) -> String) -> Vec<(usize, WebRequest)> {
         let mut requests = Vec::new();
         for (index, loader) in self.loaders.iter_mut().enumerate() {
             if loader.is_connected
@@ -83,9 +106,10 @@ impl Loaders {
                 && let Some(file) = self.waiting.pop_front()
             {
                 self.last = self.last.wrapping_add(1);
-                let (id, address) = (self.last, file.address.clone());
-                loader.file = Some((id, file));
-                requests.push((index, WebRequest::Get { id, address }));
+                let parts = parts(self.last, &file, &cookies(&file));
+                requests.extend(parts.into_iter().map(|part| (index, part)));
+                loader.cookie.clear();
+                loader.file = Some((self.last, file));
             }
         }
         requests
@@ -99,12 +123,24 @@ impl Loaders {
             WebEvent::Done { id } => (id, News::Done),
             WebEvent::Moved { id, address } => (id, News::Moved(address)),
             WebEvent::Failed { id, problem } => (id, News::Failed(problem)),
+            WebEvent::Again { id, address } => (id, News::Again(address)),
+            WebEvent::Cookie { id, text, has_more } => {
+                let loader = self.loaders.get_mut(index)?;
+                loader.file.as_ref().filter(|(asked, _)| *asked == id)?;
+                if loader.cookie.len() <= LONGEST_COOKIE {
+                    loader.cookie += &text;
+                }
+                if has_more {
+                    return None;
+                }
+                (id, News::Cookie(core::mem::take(&mut loader.cookie)))
+            }
         };
         let loader = self.loaders.get_mut(index)?;
         let (_, waiting) = loader.file.as_mut().filter(|(asked, _)| *asked == id)?;
         let file = waiting.clone();
         match &news {
-            News::Found { .. } => {}
+            News::Found { .. } | News::Cookie(_) => {}
             News::Data(data) => waiting.bytes += data.len(),
             _ => loader.file = None,
         }
@@ -143,6 +179,30 @@ impl Loaders {
     }
 }
 
+/// How a loader hears of a file.
+fn parts(id: u32, file: &File, cookies: &str) -> Vec<WebRequest> {
+    let address = file.address.clone();
+    if file.content.is_none() && cookies.is_empty() {
+        return [WebRequest::Get { id, address }].into();
+    }
+    let content = file.content.as_deref();
+    let kind = content.map_or(String::new(), |content| content.kind.clone());
+    let mut parts = Vec::from([WebRequest::Begin { id, address, kind }]);
+    let mut rest = cookies;
+    while !rest.is_empty() {
+        let (text, others) = rest.split_at(rest.floor_char_boundary(MAX_TEXT));
+        parts.push(WebRequest::Cookies(text.into()));
+        rest = others;
+    }
+    if let Some(content) = content {
+        parts.push(WebRequest::Origin(origin(&content.from)));
+        let data = content.data.chunks(MAX_TEXT);
+        parts.extend(data.map(|data| WebRequest::Content(data.to_vec())));
+    }
+    parts.push(WebRequest::Send);
+    parts
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -161,11 +221,14 @@ mod tests {
     fn files_wait_for_a_free_connection() {
         let mut loaders = Loaders::default();
         (1..=3).for_each(|id| loaders.want(file(7, id)));
-        assert_eq!(loaders.start(), []);
+        assert_eq!(loaders.start(|_| String::new()), []);
         assert_eq!(loaders.connected(0), None);
         loaders.connected(2);
-        assert_eq!(loaders.start(), [(0, get(1, 1)), (2, get(2, 2))]);
-        assert_eq!(loaders.start(), []);
+        assert_eq!(
+            loaders.start(|_| String::new()),
+            [(0, get(1, 1)), (2, get(2, 2))]
+        );
+        assert_eq!(loaders.start(|_| String::new()), []);
         assert_eq!((loaders.view_of(2), loaders.view_of(1)), (Some(7), None));
         let data = WebEvent::Data {
             id: 1,
@@ -180,7 +243,7 @@ mod tests {
             ..file(7, 1)
         };
         assert_eq!(done, Some((whole, News::Done)));
-        assert_eq!(loaders.start(), [(0, get(3, 3))]);
+        assert_eq!(loaders.start(|_| String::new()), [(0, get(3, 3))]);
         assert_eq!(loaders.event(9, WebEvent::Done { id: 1 }), None);
     }
 
@@ -189,11 +252,11 @@ mod tests {
         let mut loaders = Loaders::default();
         loaders.connected(1);
         loaders.want(file(1, 1));
-        loaders.start();
+        loaders.start(|_| String::new());
         let failed = Some((file(1, 1), News::Failed(FetchProblem::Broken)));
         assert_eq!(loaders.connected(1), failed);
         loaders.want(file(1, 2));
-        assert_eq!(loaders.start().len(), 1);
+        assert_eq!(loaders.start(|_| String::new()).len(), 1);
         assert!(loaders.lost(1).is_some() && loaders.lost(1).is_none());
     }
 
@@ -203,12 +266,12 @@ mod tests {
         loaders.connected(0);
         (1..=2).for_each(|view| loaders.want(file(view, view)));
         loaders.want(file(1, 3));
-        loaders.start();
+        loaders.start(|_| String::new());
         let stopped = loaders.forget(|file| file.view == 1);
         assert_eq!(stopped, [(0, WebRequest::Stop)]);
         assert_eq!(loaders.event(0, WebEvent::Done { id: 1 }), None);
-        assert_eq!(loaders.start(), [(0, get(2, 2))]);
-        assert_eq!(loaders.start(), []);
+        assert_eq!(loaders.start(|_| String::new()), [(0, get(2, 2))]);
+        assert_eq!(loaders.start(|_| String::new()), []);
     }
 
     #[test]
@@ -217,7 +280,7 @@ mod tests {
         loaders.connected(0);
         loaders.want(file(1, 1));
         for round in 0..=MOST_MOVES {
-            loaders.start();
+            loaders.start(|_| String::new());
             let address = "https://example.com/1".into();
             let moved = WebEvent::Moved {
                 id: round + 1,
@@ -229,5 +292,45 @@ mod tests {
             let is_followed = loaders.follow(file, address).is_ok();
             assert_eq!(is_followed, round < MOST_MOVES);
         }
+    }
+
+    #[test]
+    fn a_form_and_cookies_go_in_parts() {
+        let mut loaders = Loaders::default();
+        loaders.connected(0);
+        let content = Content {
+            kind: "text/plain".into(),
+            data: vec![7; MAX_TEXT + 1],
+            from: "https://example.com/form".into(),
+        };
+        loaders.want(File {
+            content: Some(content.into()),
+            ..file(1, 1)
+        });
+        let requests = loaders.start(|file| format!("of={}", file.id)).into_iter();
+        let requests: Vec<WebRequest> = requests.map(|(_, request)| request).collect();
+        let begin = WebRequest::Begin {
+            id: 1,
+            address: "https://example.com/1".into(),
+            kind: "text/plain".into(),
+        };
+        let parts = [
+            begin,
+            WebRequest::Cookies("of=1".into()),
+            WebRequest::Origin("https://example.com".into()),
+            WebRequest::Content(vec![7; MAX_TEXT]),
+            WebRequest::Content(vec![7]),
+            WebRequest::Send,
+        ];
+        assert_eq!(requests, parts);
+        let cookie = |text: &str, has_more| WebEvent::Cookie {
+            id: 1,
+            text: text.into(),
+            has_more,
+        };
+        assert_eq!(loaders.event(0, cookie("a=", true)), None);
+        let news = loaders.event(0, cookie("1", false)).map(|(_, news)| news);
+        assert_eq!(news, Some(News::Cookie("a=1".into())));
+        assert!(loaders.event(0, WebEvent::Done { id: 1 }).is_some());
     }
 }

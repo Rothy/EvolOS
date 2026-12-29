@@ -29,6 +29,7 @@ blitz-traits = { path = "../../target/page/blitz/packages/blitz-traits", default
 blitz-vibey-script = { path = "../../target/page/blitz/packages/blitz-vibey-script" }
 data-url = "0.3"
 evolos-protocol = { path = "../../sdk/protocol" }
+keyboard-types = "0.8"
 parley = { version = "0.14", default-features = false }
 peniko = "0.6.0"
 web-time = "1.1.0"

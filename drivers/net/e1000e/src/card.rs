@@ -3,7 +3,7 @@
 use crate::{
     Family, chipset, i82574,
     registers::*,
-    ring::{Receiving, Sending},
+    ring::{EXTENDED, Receiving, Sending},
 };
 use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
@@ -97,7 +97,7 @@ impl<R: Memory, P: Fn(Duration), M: DeviceMemory> Card<R, P, M> {
         }
 
         let [receive, send] = memory;
-        let sending = Sending::new(send, &card.registers);
+        let sending = Sending::new(send, &card.registers, &EXTENDED);
         card.write(TIPG, FRAME_GAPS);
         card.write(TIDV, REPORT_DELAY);
         card.write(TADV, REPORT_DELAY);
@@ -118,7 +118,7 @@ impl<R: Memory, P: Fn(Duration), M: DeviceMemory> Card<R, P, M> {
         card.write(RADV, 0);
         card.change(RFCTL, 0, rfctl::EXTENDED);
         card.change(RXCSUM, 7 << 8, 0);
-        let receiving = Receiving::new(receive, &card.registers);
+        let receiving = Receiving::new(receive, &card.registers, &EXTENDED);
         let accepted = rctl::MULTICAST | rctl::BROADCAST;
         card.write(RCTL, rctl::ENABLE | accepted | rctl::STRIP_CHECKSUM);
         receiving.open(&card.registers);

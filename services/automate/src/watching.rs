@@ -58,6 +58,8 @@ pub struct Watching {
     /// learns new ones, which can have the same name.
     gone: BTreeSet<ThingId>,
     look_at: Option<Duration>,
+    /// How many sensors the log knows.
+    counted: usize,
     /// How many sensors needed a person at the last look.
     need: usize,
     /// Devices with sensors that a person accepted, as named on this channel.
@@ -498,6 +500,12 @@ impl Watching {
     /// What was asked for is still saved, but nobody waits for the answer.
     pub fn chat_lost(&mut self) {
         self.for_chat.clear();
+    }
+
+    /// How many there are, if that is another number than the last time.
+    pub fn count(&mut self) -> Option<usize> {
+        let count = self.all.len();
+        (core::mem::replace(&mut self.counted, count) != count).then_some(count)
     }
 
     /// Time alone can have changed something. Returns how many sensors need a person,

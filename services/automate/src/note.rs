@@ -18,6 +18,8 @@ pub enum Note {
     /// From how many things something was wanted before Automation ran here, and how
     /// many sensors are for something.
     Remembers(usize, usize),
+    /// How many values devices measure.
+    Sensors(usize),
     /// Somebody said what a sensor is for, and that is saved. How many there are.
     Watches(usize),
     /// What somebody said about a sensor could not be saved.
@@ -49,6 +51,7 @@ impl fmt::Display for Note {
             Note::Remembers(things, sensors) => {
                 write!(f, "knows what was wanted: {things}, and sensors: {sensors}")
             }
+            Note::Sensors(count) => write!(f, "sensors: {count}"),
             Note::Watches(count) => write!(f, "watches sensors: {count}"),
             Note::NotSaved => f.write_str("what a sensor is for was not saved"),
             Note::Needs(count) => write!(f, "sensors that need a person: {count}"),

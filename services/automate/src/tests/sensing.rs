@@ -282,6 +282,7 @@ fn a_freezer_that_thaws_is_told_without_another_event() {
     for _ in 0..=20 * 60 {
         home.sense(WARM);
     }
+    assert_eq!(home.automation.look(home.time), Some(Note::Sensors(1)));
     let mut notes = Vec::new();
     // No chat, and nobody says anything any more. It must not stay awake for that.
     home.automation.chat_lost(home.time);

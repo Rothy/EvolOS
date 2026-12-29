@@ -47,8 +47,7 @@ def say_what_it_is_for(guest: Guest, person: Person, device: FakeDevice, own: st
     open_page(person, "balc")
     accept_functions(person)
     close_page(person)
-    visits = device.visits
-    person.wait("the first value", lambda _: device.visits > visits + 1)
+    guest.expect("[automate] sensors: 3", REPLY_TIMEOUT)
 
     show_things(person)
     for _ in ["Search", "Freezer"]:

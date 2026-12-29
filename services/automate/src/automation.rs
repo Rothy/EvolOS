@@ -121,6 +121,7 @@ impl Automation {
             self.memory.not_kept();
         }
         self.count(now)
+            .or_else(|| self.watching.count().map(Note::Sensors))
             .or_else(|| self.watching.look(now).map(Note::Needs))
     }
 

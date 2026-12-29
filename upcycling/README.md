@@ -23,6 +23,7 @@ The folder is `MAKER/MODEL`, in small letters with `-`.
 | `README.md` | What is possible, how it goes, and the next step |
 | `device.toml` | The facts, so that programs can read them too |
 | `SOURCES.md` | Where each fact comes from |
+| `ANALYSIS.md` | What an AI found out, with its name, the date and links. It says what nobody has checked |
 | `REPORT.md` | Only what a person tried on a real device, with the date |
 
 If a model exists in several versions, each one gets a folder inside. Then run `python tools/upcycling.py`, which checks the files and writes the table above.

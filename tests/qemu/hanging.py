@@ -19,7 +19,8 @@ REPLY_TIMEOUT = 60
 HANG_TIMEOUT = 150
 # In tests/stuck/src/main.rs, one for each start.
 COLORS = (b"\x20\x80\x40", b"\x20\x40\xa0", b"\x90\x30\xa0", b"\xa0\x60\x20")
-MIDDLE = (960, 540)
+# The pointer lies in the middle.
+PLACE = (480, 270)
 SILENT = re.compile(r"\] \[manager\] (?:chat|display) does not answer")
 
 
@@ -33,7 +34,7 @@ def hanging_chat(guest: Guest, person: Person) -> None:
     log = guest.expect("[chat] stuck: answers after its work", REPLY_TIMEOUT)
     assert not SILENT.search(guest.output), "a chat that works for long does not hang"
     for start, color in enumerate(COLORS, 1):
-        person.wait("the picture of this start", lambda now: now.color(*MIDDLE) == color)
+        person.wait("the picture of this start", lambda now: now.color(*PLACE) == color)
         log = guest.expect("[chat] stuck: hangs from now on", REPLY_TIMEOUT, log)
         if start < len(COLORS):
             log = guest.expect("chat does not answer, so it starts again", HANG_TIMEOUT, log)
@@ -42,7 +43,7 @@ def hanging_chat(guest: Guest, person: Person) -> None:
     guest.do("device_add usb-kbd,id=late")
     guest.expect(": keyboard", REPLY_TIMEOUT, log)
     assert guest.is_running()
-    assert person.glance().color(*MIDDLE) == COLORS[-1]
+    assert person.glance().color(*PLACE) == COLORS[-1]
     assert len(re.findall(r"\bstart chat\n", guest.output)) == len(COLORS)
     assert "[manager] display does not answer" not in guest.output
 

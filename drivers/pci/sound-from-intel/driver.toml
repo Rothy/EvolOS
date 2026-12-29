@@ -1,0 +1,10 @@
+name = "sound-from-intel"
+memory_mib = 16
+rights = ["device", "device-memory"]
+provides = []
+
+[[match]]
+bus = "pci"
+vendor = "8086"
+device = "a2f0"
+status = "tested"

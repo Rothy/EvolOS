@@ -6,6 +6,7 @@ mod hostile;
 mod moving;
 mod old;
 mod sleeping;
+mod whole;
 
 use std::{
     cell::Cell,

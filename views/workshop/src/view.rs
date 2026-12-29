@@ -317,8 +317,15 @@ impl Workshop {
              and {MOST_QUESTIONS} at most, each of up to {TOKENS} tokens."
         );
         flow.add(|at| scene.note(at, &text));
-        let text = "The driver gets this device and nothing else. A wrong order could still \
-                    damage the device.";
+        let range = self.state.device.pci;
+        let text = if range.is_some_and(|range| range.reaches_all_memory) {
+            "A wrong order could damage the device, and on this PC, a mistake in the driver can \
+             reach all memory. If the settings of the firmware offer Intel VT-d, it is safer to \
+             turn it on first."
+        } else {
+            "The driver gets this device and nothing else. A wrong order could still damage the \
+             device."
+        };
         flow.near(|at| scene.note(at, text));
     }
 

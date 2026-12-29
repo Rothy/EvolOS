@@ -37,7 +37,7 @@ const USB: Words = Words {
 };
 const PCI: Words = Words {
     functions: include_str!("pci.md"),
-    can: "It reads and sets the registers in one memory range of one PCI device, and the device \
+    can: "It reads and sets the registers in one range of one PCI device, and the device \
           reads and writes memory that the driver takes for it.",
     cannot: "Interrupts, so the driver looks at the device about 200 times in a second. That is \
              too slow for smooth sound.",
@@ -255,7 +255,8 @@ pub fn review(known: &Known) -> String {
                 with the function it is in. Leave out style and praise. If there is none, write: \
                 Nothing found.\n\
                 The last line of your answer is one word, FAIL or PASS. Write FAIL if the program \
-                could harm the device for good or surely cannot work. Write PASS if trying it is \
+                could harm the device for good, could send it to memory that the program did not \
+                take, or surely cannot work. Write PASS if trying it is \
                 safe, even if you are not sure that it works. An uncertain number in a request \
                 that only reads is no reason for FAIL.";
     let papers = [
@@ -306,10 +307,19 @@ pub fn about(device: &UsbDevice) -> String {
         text += &format!("\nClass, subclass and protocol: {}", classes.join(", "));
     }
     if let Some(range) = device.pci {
+        let kind = if range.are_ports {
+            "I/O ports"
+        } else {
+            "memory range"
+        };
         text += &format!(
-            "\nIts registers are in memory range {} (BAR{0}), which has {} bytes",
+            "\nIts registers are in {kind} {} (BAR{0}), which has {} bytes",
             range.bar, range.bytes
         );
+        if range.reaches_all_memory {
+            text += "\nNothing on this PC keeps the device from the memory of other programs, so \
+                     every address that it gets has to be right";
+        }
     }
     for endpoint in &device.endpoints {
         let kind = match endpoint.kind {
@@ -374,7 +384,11 @@ pub(crate) mod tests {
             product: 0x8139,
             classes: vec![0x02_0000],
             name: "Network card from Realtek".into(),
-            pci: Some(PciRange { bar: 1, bytes: 256 }),
+            pci: Some(PciRange {
+                bar: 1,
+                bytes: 256,
+                ..PciRange::default()
+            }),
             ..UsbDevice::default()
         }
     }
@@ -415,6 +429,22 @@ pub(crate) mod tests {
             assert!(question.contains("registers.read8(place)") && question.contains("Taboo"));
         }
         assert!(all[4].contains("Sound controllers") && !all[4].contains("GET_PORT_STATUS"));
+    }
+
+    #[test]
+    fn the_model_learns_how_the_device_is_reached() {
+        const DANGER: &str = "keeps the device from the memory of other programs";
+        let mut device = card();
+        assert!(!about(&device).contains(DANGER));
+        device.pci = Some(PciRange {
+            bar: 0,
+            bytes: 8,
+            are_ports: true,
+            reaches_all_memory: true,
+        });
+        let text = about(&device);
+        assert!(text.contains("in I/O ports 0 (BAR0), which has 8 bytes"));
+        assert!(text.contains(DANGER));
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 - **Status:** Proposed. The maintainer asked for drivers for PCI devices on 2026-12-28
 - **Date:** 2026-12-29
+- **Changed by:** [ADR 0069](0069-drivers-for-pci-without-vt-d.md). VT-d is no longer a condition, and more kinds of devices are offered
 - **Builds on:** [ADR 0037](0037-drivers-that-stay.md), [ADR 0060](0060-devices-reach-only-their-memory.md), [ADR 0062](0062-reviewer-for-drivers.md), [ADR 0064](0064-several-lines-at-once.md)
 
 ## Context
@@ -16,7 +17,7 @@ In English: why can I build a driver for one device only and not for the others?
 
 **The way is the same as for USB:** one question, one yes, a reviewer, and then the driver runs. The person sees no difference, except that the list of the hardware has more buttons.
 
-**Only with VT-d.** If VT-d does not limit the devices, no PCI device is offered, and the page of the hardware says in one sentence what to do about it. The manager checks this and not the page, so nothing else can ask for it.
+**Only with VT-d** (until [ADR 0069](0069-drivers-for-pci-without-vt-d.md)). If VT-d does not limit the devices, no PCI device is offered, and the page of the hardware says in one sentence what to do about it. The manager checks this and not the page, so nothing else can ask for it.
 
 ### What the program gets
 
@@ -40,6 +41,8 @@ When the driver is stopped or removed, the manager first takes the way to the me
 If the device knows a reset, it gets one, and the next driver waits until it is over. A device without a reset keeps its last state, but reaches nothing. The next driver has to reset it through its registers, which the rules for the model ask for.
 
 ### Which devices are offered
+
+[ADR 0069](0069-drivers-for-pci-without-vt-d.md) replaced this list.
 
 | Offered | Not offered |
 |---|---|

@@ -44,7 +44,7 @@ The firmware can name memory that a device needs even without a driver, such as 
 
 ### PCs that cannot do it
 
-Without VT-d, or with VT-d off in the firmware, everything works as before. The list of the hardware says that devices can reach all memory and why, and so does the list of rights of each driver. EvolOS never claims a limit that is not there.
+Without VT-d, or with VT-d off in the firmware, everything works as before. The list of the hardware says that devices can reach all memory and why, and so does the list of rights of each driver. EvolOS never claims a limit that is not there. Building a driver for a PCI device is possible without it too, after a hint ([ADR 0069](0069-drivers-for-pci-without-vt-d.md)).
 
 The PC stays without the limit if one unit does not offer what is needed: a queue for commands, tables with three or four levels, registers where they belong. **All units or none,** so that nobody has to ask which device is covered.
 

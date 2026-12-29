@@ -61,12 +61,17 @@ impl DeviceIds {
     }
 }
 
-/// The registers of a PCI device that its driver gets.
+/// What the driver of a PCI device gets.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PciRange {
-    /// Which of its six memory ranges it is, from 0.
+    /// Which of its six ranges with registers it is, from 0.
     pub bar: u8,
     pub bytes: u32,
+    /// The registers are I/O ports and not memory.
+    pub are_ports: bool,
+    /// Nothing keeps the device from memory that is not its own, because the PC
+    /// has no VT-d or it is off.
+    pub reaches_all_memory: bool,
 }
 
 /// What a driver tells the manager about a device at its controller, whether
@@ -113,7 +118,9 @@ impl UsbDevice {
 
     /// Whether EvolOS can use it for its network with a driver from the workshop.
     pub fn is_network_card(&self) -> bool {
-        self.pci.is_some() && self.classes.iter().any(|class| class >> 16 == 0x02)
+        // Joining a Wi-Fi network needs more than frames.
+        let is_card = |class: &u32| class >> 16 == 0x02 && class >> 8 != 0x0280;
+        self.pci.is_some() && self.classes.iter().any(is_card)
     }
 
     /// Its place as the hardware report writes it, such as "USB 1-3.2".
@@ -185,6 +192,23 @@ mod tests {
         assert!(camera(vec![0x0E_0201]));
         assert!(!camera(vec![CONTROL, SOUND]));
         assert!(!camera(vec![]));
+    }
+
+    #[test]
+    fn only_a_card_with_a_cable_serves_the_network() {
+        for (class, pci, serves) in [
+            (0x02_0000, Some(PciRange::default()), true),
+            (0x02_8000, Some(PciRange::default()), false),
+            (0x04_0300, Some(PciRange::default()), false),
+            (0x02_0000, None, false),
+        ] {
+            let device = UsbDevice {
+                classes: vec![class],
+                pci,
+                ..UsbDevice::default()
+            };
+            assert_eq!(device.is_network_card(), serves, "{class:06x}");
+        }
     }
 
     #[test]

@@ -586,7 +586,7 @@ fn a_pci_device_gets_an_own_driver_but_none_from_the_list() {
         place: vec![0, 1, 8],
         vendor: 8,
         product: 1,
-        pci: Some(evolos_protocol::PciRange { bar: 1, bytes: 256 }),
+        pci: Some(evolos_protocol::PciRange::default()),
         ..UsbDevice::default()
     };
     let mut view = Devices::default();

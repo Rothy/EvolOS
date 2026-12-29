@@ -88,6 +88,7 @@ impl App {
             Action::OpenAutomation => self.show(View::Automation),
             Action::ShowAlert => {
                 self.automation.see_alert();
+                self.automation.show_alerts();
                 self.show(View::Automation);
             }
             Action::SeeAlert => self.automation.see_alert(),

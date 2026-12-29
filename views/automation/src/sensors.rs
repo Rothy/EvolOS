@@ -49,7 +49,11 @@ impl Group<'_> {
         match self.main {
             Some((_, sensor)) => match sensor.watched {
                 Watched::Alert { .. } => 0,
-                Watched::Silent { .. } | Watched::Gone if sensor.limit.is_some() => 1,
+                Watched::Silent { .. } | Watched::Gone | Watched::Unproven
+                    if sensor.limit.is_some() =>
+                {
+                    1
+                }
                 _ if sensor.what_for.is_none() => 2,
                 _ => 3,
             },
@@ -73,6 +77,11 @@ impl Sensors {
         };
     }
 
+    pub fn find(&self, id: &ThingId) -> Option<(u32, &Sensor)> {
+        let (number, sensor) = self.all.get(id)?;
+        Some((*number, sensor))
+    }
+
     pub fn get(&self, number: u32) -> Option<&Sensor> {
         let mut all = self.all.values();
         all.find(|(one, _)| *one == number)
@@ -94,7 +103,11 @@ impl Sensors {
             room: sensor.room.as_deref().map(texts),
             ..sensor
         };
-        if let Some((_, known)) = self.all.get_mut(&sensor.id) {
+        if let Some((number, known)) = self.all.get_mut(&sensor.id) {
+            // It was saved after all, or somebody else said something.
+            if known.what_for != sensor.what_for {
+                self.not_saved.take_if(|one| one == number);
+            }
             *known = sensor;
         } else if self.all.len() < MAX_SENSORS {
             self.last_number = self.last_number.wrapping_add(1);
@@ -200,6 +213,11 @@ impl Sensors {
     pub fn change(&mut self, number: u32) {
         self.changing = (self.changing != Some(number)).then_some(number);
         self.not_saved = None;
+    }
+
+    /// Nobody wants to say something else any more.
+    pub fn leave(&mut self) {
+        self.changing = None;
     }
 
     pub fn is_changing(&self, number: u32) -> bool {

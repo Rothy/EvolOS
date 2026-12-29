@@ -81,13 +81,31 @@ fn it_goes_once_somebody_has_seen_it_or_it_is_over() {
     let mut app = alarmed(Action::OpenChat);
     app.automation(freezer(Watched::Well));
     app.view();
-    assert!(!has(&app, Action::SeeAlert), "nobody had to do anything");
+    let title = app.alert_to_show().unwrap().title;
+    assert_eq!(title, "The freezer was too warm: Board");
+    click(&mut app, Action::SeeAlert);
+    assert_eq!(app.alert_to_show(), None);
 }
 
 #[test]
-fn the_card_says_it_already() {
-    let app = alarmed(Action::OpenAutomation);
-    assert!(!has(&app, Action::ShowAlert));
+fn a_search_cannot_hide_it() {
+    let mut app = alarmed(Action::OpenAutomation);
+    press(&mut app, keys::TAB);
+    write(&mut app, "xyz");
+    app.view();
+    click(&mut app, Action::ShowAlert);
+    assert!(app.view == View::Automation && !has(&app, Action::ShowAlert));
+}
+
+/// Nothing happens in the chat, and nobody has set the clock.
+#[test]
+fn it_comes_also_if_only_time_passes() {
+    let mut app = at_home();
+    app.act(Action::OpenChat);
+    app.automation(freezer(Watched::Away {
+        since: Duration::ZERO,
+    }));
+    assert!(app.rest().is_some());
 }
 
 #[test]

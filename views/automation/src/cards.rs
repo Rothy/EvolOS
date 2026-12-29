@@ -7,9 +7,10 @@ use evolos_elements::{
     flow::{At, Flow},
     scene::{Button, Look},
 };
-use evolos_protocol::{DevicesState, Limit, Proof, Sensor, Side, Use, Watched};
+use evolos_protocol::{DevicesState, Proof, Sensor, Use, Watched};
 
 use crate::{
+    alerts::SETTLES,
     sensors::Group,
     state::{Action, Automation},
     view::Scene,
@@ -29,7 +30,7 @@ const HOLD: &str = "Hold the sensor in your hand. EvolOS waits until the value r
 const PROVEN: &str = "It works. The value rose in your hand.";
 const NOT_PROVEN: &str = "The value did not rise. Hold the sensor itself, not its case, and try \
                           again.";
-const NOT_SAVED: &str = "This could not be saved, so nothing has changed. Try again.";
+const NOT_SAVED: &str = "EvolOS could not save this. Select it once more.";
 const QUIET: &str = "You turned the alerts off. This card still says how it goes.";
 const ONLY_HERE: &str = "You see it on the screen of this EvolOS, and only while it is on.";
 
@@ -52,11 +53,29 @@ impl Automation {
         let mut flow = Flow::new(at);
         if let Some((number, sensor)) = group.main {
             flow.near(|at| scene.heading(at, 1, &value(sensor)));
-            flow.add(|at| self.draw_purpose(scene, at, number, sensor));
+            if let Some(ago) = self.old(sensor).filter(|_| sensor.what_for.is_none()) {
+                flow.near(|at| scene.note(at, &format!("Measured {ago} ago")));
+            }
+            // Another EvolOS watches it, and is asked there.
+            if self.devices != DevicesState::Passive {
+                flow.add(|at| self.draw_purpose(scene, at, number, sensor));
+            }
         }
-        let others: Vec<String> = group.others.iter().map(|one| named(one)).collect();
+        let others = group.others.iter().map(|one| match self.old(one) {
+            Some(ago) => format!("{} ({ago} ago)", named(one)),
+            None => named(one),
+        });
+        let others: Vec<String> = others.collect();
         flow.add(|at| scene.note(at, &others.join(", ")));
         flow.height()
+    }
+
+    /// How long ago an old value was measured.
+    fn old(&self, sensor: &Sensor) -> Option<String> {
+        match sensor.watched {
+            Watched::Silent { since } => long_ago(since, self.now),
+            _ => None,
+        }
     }
 
     fn draw_purpose(&self, scene: &mut Scene, at: At, number: u32, sensor: &Sensor) -> i32 {
@@ -75,6 +94,7 @@ impl Automation {
             );
             if is_changing {
                 let back = (!is_saving).then_some(Action::Change(number));
+                answers.push(button(Action::End(number), "Stop watching this"));
                 answers.push(Button::new(back, "Leave it as it is", Look::Quiet));
             }
             flow.near(|at| scene.buttons(at, &answers));
@@ -125,15 +145,17 @@ impl Automation {
 
     /// What a person should know about how it goes. If all is well, the value says
     /// enough.
-    fn watched(&self, sensor: &Sensor) -> Option<(Tone, &'static str, String)> {
+    pub(crate) fn watched(&self, sensor: &Sensor) -> Option<(Tone, &'static str, String)> {
         let ago = |since| long_ago(since, self.now);
         let what_for = sensor.what_for?;
         Some(match sensor.watched {
             Watched::Well => return None,
             Watched::New => (Tone::Info, "", "The first value is on its way.".into()),
             // One thing after the other: the sensor is in the hand now.
-            Watched::Settling if sensor.proof == Some(Proof::Waiting) => return None,
-            Watched::Settling => (Tone::Info, "", settling(what_for).into()),
+            Watched::Settling { .. } if sensor.proof == Some(Proof::Waiting) => return None,
+            Watched::Settling { since } => {
+                settling(what_for, self.now.saturating_sub(since) >= SETTLES)
+            }
             Watched::Beyond { since } => {
                 let text = match ago(since) {
                     Some(time) => format!("{} This began {time} ago.", beyond(what_for)),
@@ -169,7 +191,9 @@ impl Automation {
             Watched::Gone => (
                 Tone::Warning,
                 "Nobody watches this any more",
-                "Its device was removed. Pair it again, or remove this card.".into(),
+                "Its device was removed, or nobody accepted its new functions. Look at the page \
+                 of the device, or remove this card."
+                    .into(),
             ),
             Watched::Away { .. } => (
                 Tone::Warning,
@@ -187,7 +211,7 @@ fn fits(sensor: &Sensor, word: &str) -> bool {
     texts.into_iter().any(|text| has_letters(text, word))
 }
 
-fn name(what_for: Use) -> &'static str {
+pub(crate) fn name(what_for: Use) -> &'static str {
     let found = ANSWERS.iter().find(|(one, _)| *one == what_for);
     found.map_or("", |(_, label)| label)
 }
@@ -200,53 +224,80 @@ fn title(group: &Group) -> String {
     called(group.main.map_or(one, |(_, sensor)| sensor))
 }
 
-pub(crate) fn called(sensor: &Sensor) -> String {
+fn called(sensor: &Sensor) -> String {
     match sensor.what_for {
         Some(Use::Other) | None => sensor.from.clone(),
         Some(what_for) => format!("{}: {}", name(what_for), sensor.from),
     }
 }
 
+/// Only while it is true.
 fn promise(sensor: &Sensor) -> Option<String> {
-    let Limit {
-        side, at, lasts, ..
-    } = sensor.limit?;
-    let (limit, minutes) = (number(at), lasts / 60);
-    let unit = &sensor.unit;
-    let begin = match sensor.what_for? {
-        Use::Freezer => "EvolOS tells you before the freezer thaws",
-        Use::Fridge => "EvolOS tells you when the fridge gets too warm",
-        Use::Room => "EvolOS tells you before it freezes in here",
-        Use::Outside | Use::Other => return None,
+    let is_kept = match sensor.watched {
+        Watched::New | Watched::Well | Watched::Beyond { .. } | Watched::Alert { .. } => true,
+        // The person has just said it, and hears next how it begins.
+        Watched::Settling { .. } => sensor.proof == Some(Proof::Waiting),
+        _ => false,
     };
-    Some(match side {
-        Side::Above => format!("{begin}: above {limit} {unit} for {minutes} minutes."),
-        Side::Below => format!("{begin}: below {limit} {unit} for {minutes} minutes."),
+    let limit = sensor.limit.filter(|_| is_kept)?;
+    let (at, unit, minutes) = (number(limit.at), &sensor.unit, limit.lasts / 60);
+    Some(match sensor.what_for? {
+        Use::Freezer => format!(
+            "EvolOS tells you before the freezer thaws: above {at} {unit} for {minutes} minutes."
+        ),
+        Use::Fridge => format!(
+            "EvolOS tells you when the fridge gets too warm: above {at} {unit} for {minutes} \
+             minutes."
+        ),
+        Use::Room => format!(
+            "EvolOS tells you before it freezes in here: below {at} {unit} for {minutes} minutes."
+        ),
+        Use::Outside | Use::Other => return None,
     })
 }
 
-const fn settling(what_for: Use) -> &'static str {
-    match what_for {
-        Use::Freezer | Use::Fridge => {
-            "Put the sensor in its place. EvolOS begins to watch once it is cold there."
-        }
-        Use::Room | Use::Outside | Use::Other => {
-            "Put the sensor in its place. EvolOS begins to watch once it is warm there."
-        }
-    }
+const fn is_cold(what_for: Use) -> bool {
+    matches!(what_for, Use::Freezer | Use::Fridge)
+}
+
+/// It is not watched yet.
+fn settling(what_for: Use, is_long: bool) -> (Tone, &'static str, String) {
+    let (tone, title, text) = match (is_cold(what_for), is_long) {
+        (true, false) => (
+            Tone::Info,
+            "",
+            "Put the sensor in its place. EvolOS begins to watch once it is cold there.",
+        ),
+        (false, false) => (
+            Tone::Info,
+            "",
+            "Put the sensor in its place. EvolOS begins to watch once it is warm there.",
+        ),
+        (true, true) => (
+            Tone::Warning,
+            "It is still not cold",
+            "EvolOS watches this only once it was cold there. Is the sensor in its place, and is \
+             it cold inside?",
+        ),
+        (false, true) => (
+            Tone::Warning,
+            "It is still not warm",
+            "EvolOS watches this only once it was warm there. Is the sensor in its place?",
+        ),
+    };
+    (tone, title, text.into())
 }
 
 const fn beyond(what_for: Use) -> &'static str {
-    match what_for {
-        Use::Freezer | Use::Fridge => "It is warmer than it should be, perhaps only for a moment.",
-        Use::Room | Use::Outside | Use::Other => {
-            "It is colder than it should be, perhaps only for a moment."
-        }
+    if is_cold(what_for) {
+        "It is warmer than it should be, perhaps only for a moment."
+    } else {
+        "It is colder than it should be, perhaps only for a moment."
     }
 }
 
 /// What happened, and what to do.
-pub(crate) const fn reason(what_for: Use) -> (&'static str, &'static str) {
+const fn reason(what_for: Use) -> (&'static str, &'static str) {
     match what_for {
         Use::Freezer => (
             "The freezer is getting warm",

@@ -358,11 +358,15 @@ fn save_sensors(folder: &Path) {
         ("30-new", new.clone()),
         (
             "31-hold",
-            freezer(21_400, Watched::Settling, Some(Proof::Waiting)),
+            freezer(
+                21_400,
+                Watched::Settling { since: NOW },
+                Some(Proof::Waiting),
+            ),
         ),
         (
             "32-proven",
-            freezer(23_100, Watched::Settling, Some(Proof::Works)),
+            freezer(23_100, Watched::Settling { since: NOW }, Some(Proof::Works)),
         ),
         ("33-well", freezer(-18_000, Watched::Well, None)),
         ("34-alert", freezer(-9_300, Watched::Alert { since }, None)),

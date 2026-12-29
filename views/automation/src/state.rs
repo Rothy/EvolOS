@@ -17,7 +17,7 @@ use evolos_protocol::{
 use evolos_setup::keyboard;
 
 use crate::{
-    alerts::Cause,
+    alerts::{Over, Seen},
     apart::Runs,
     rooms::Shown,
     sensors::Sensors,
@@ -106,7 +106,9 @@ pub struct Automation {
     pub(crate) things: Things,
     pub(crate) sensors: Sensors,
     /// The alerts that a person has seen, while their reason lasts.
-    pub(crate) seen: Vec<Cause>,
+    pub(crate) seen: Vec<Seen>,
+    /// The alerts that ended before a person saw them.
+    pub(crate) over: Vec<Over>,
     /// `None` after a change, until somebody looks at the list.
     pub(crate) shown: Option<Shown>,
     pub(crate) devices: DevicesState,
@@ -143,6 +145,7 @@ impl Default for Automation {
             things: Things::default(),
             sensors: Sensors::default(),
             seen: Vec::new(),
+            over: Vec::new(),
             shown: None,
             devices: DevicesState::Missing,
             is_there: false,
@@ -209,6 +212,7 @@ impl Automation {
         self.effects.clear();
         self.things.clear();
         self.sensors.clear();
+        self.over.clear();
         self.shown = None;
     }
 
@@ -236,6 +240,7 @@ impl Automation {
             }
             AutomationEvent::Switched { id, on } => self.switched(id, on),
             AutomationEvent::Sensor(sensor) => {
+                self.follow_alert(&sensor);
                 self.sensors.learn(sensor);
                 self.forget_seen();
             }
@@ -404,6 +409,12 @@ impl Automation {
         if let Some(one) = self.things.get_mut(number) {
             (one.problem, one.answer) = (None, None);
         }
+    }
+
+    pub(crate) fn clear_search(&mut self) {
+        self.search = Editor::new(MAX_SEARCH);
+        self.list = Scroll::default();
+        self.shown = None;
     }
 
     pub fn wheel(&mut self, steps: i32) {

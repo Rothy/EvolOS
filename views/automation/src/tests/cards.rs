@@ -109,17 +109,23 @@ fn nothing_is_promised_before_it_is_saved() {
     assert!(says(&mut view, "Saving") && !says(&mut view, "EvolOS tells you"));
 
     view.event(AutomationEvent::NotChosen { id });
-    assert!(says(&mut view, "This could not be saved") && !view.is_waiting());
+    assert!(says(&mut view, "EvolOS could not save this") && !view.is_waiting());
 
     let id = choose(&mut view, Use::Freezer);
-    view.event(AutomationEvent::Sensor(freezer(1, Watched::Settling)));
+    let settling = freezer(1, Watched::Settling { since: NOW });
+    view.event(AutomationEvent::Sensor(Sensor {
+        proof: Some(Proof::Waiting),
+        ..settling.clone()
+    }));
     view.event(AutomationEvent::Chosen { id });
     assert!(says(&mut view, "Freezer: Board 1"));
     let promise = "EvolOS tells you before the freezer thaws: above -12 °C for 20 minutes.";
     assert!(says(&mut view, promise));
     assert!(says(&mut view, "only while it is on"));
+    view.event(AutomationEvent::Sensor(settling));
     assert!(says(&mut view, "begins to watch once it is cold there"));
-    assert!(!says(&mut view, "could not be saved"));
+    assert!(!says(&mut view, promise), "not yet");
+    assert!(!says(&mut view, "could not save"));
 }
 
 #[test]
@@ -129,7 +135,7 @@ fn an_answer_that_never_comes_is_a_failure() {
     view.tick(NOW + Duration::from_secs(89));
     assert!(view.is_waiting());
     view.tick(NOW + Duration::from_secs(90));
-    assert!(!view.is_waiting() && says(&mut view, "This could not be saved"));
+    assert!(!view.is_waiting() && says(&mut view, "EvolOS could not save this"));
 }
 
 #[test]
@@ -150,6 +156,68 @@ fn a_person_can_change_their_mind_and_change_it_back() {
     view.event(AutomationEvent::Chosen { id });
     assert!(!says(&mut view, "What is this for?"), "nobody asks again");
     assert!(!says(&mut view, "EvolOS tells you"));
+}
+
+#[test]
+fn an_answer_that_was_saved_after_all_is_no_failure() {
+    let mut view = measuring([sensor(1, "temperature", 21_400)]);
+    choose(&mut view, Use::Freezer);
+    view.tick(NOW + Duration::from_secs(90));
+    assert!(says(&mut view, "EvolOS could not save this"));
+    view.event(AutomationEvent::Sensor(freezer(1, Watched::Well)));
+    assert!(!says(&mut view, "EvolOS could not save this"));
+}
+
+#[test]
+fn a_sensor_that_moved_can_be_let_go() {
+    let mut view = measuring([freezer(1, Watched::Silent { since: NOW })]);
+    let find = |view: &mut Automation, is_it: fn(&Action) -> bool| {
+        let action = actions(view).into_iter().find(is_it).unwrap();
+        view.act(action);
+    };
+    find(&mut view, |one| matches!(one, Action::Change(_)));
+    find(&mut view, |one| matches!(one, Action::End(_)));
+    let effects = view.take_effects();
+    assert!(
+        matches!(
+            effects[..],
+            [AutomationRequest::Choose { what_for: None, .. }]
+        ),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn nothing_is_promised_that_is_not_kept() {
+    for watched in [
+        Watched::Settling { since: NOW },
+        Watched::Silent { since: NOW },
+        Watched::Away { since: NOW },
+        Watched::Unproven,
+        Watched::Gone,
+    ] {
+        let mut view = measuring([freezer(1, watched)]);
+        assert!(!says(&mut view, "EvolOS tells you"), "{watched:?}");
+    }
+}
+
+#[test]
+fn an_old_value_says_how_old_it_is() {
+    let since = NOW - Duration::from_secs(2 * 60 * 60);
+    let old = |what| Sensor {
+        watched: Watched::Silent { since },
+        ..sensor(1, what, 21_000)
+    };
+    let mut view = measuring([old("temperature"), old("humidity")]);
+    assert!(says(&mut view, "Measured 2 hours ago"));
+    assert!(says(&mut view, "humidity 21 % (2 hours ago)"));
+}
+
+#[test]
+fn a_copy_shows_values_and_asks_nothing() {
+    let mut view = measuring([sensor(1, "temperature", 21_000)]);
+    view.event(AutomationEvent::Devices(DevicesState::Passive));
+    assert!(says(&mut view, "21 °C") && !says(&mut view, "What is this for?"));
 }
 
 #[test]
@@ -175,7 +243,7 @@ fn what_needs_a_person_is_at_the_top() {
 
 #[test]
 fn a_test_says_what_to_do_and_what_came_of_it() {
-    let mut view = measuring([freezer(1, Watched::Settling)]);
+    let mut view = measuring([freezer(1, Watched::Settling { since: NOW })]);
     let prove = actions(&mut view)[0];
     view.act(prove);
     let effects = view.take_effects();
@@ -187,7 +255,7 @@ fn a_test_says_what_to_do_and_what_came_of_it() {
     ] {
         view.event(AutomationEvent::Sensor(Sensor {
             proof: Some(proof),
-            ..freezer(1, Watched::Settling)
+            ..freezer(1, Watched::Settling { since: NOW })
         }));
         assert!(says(&mut view, text), "{text}");
         let in_place = says(&mut view, "Put the sensor in its place");

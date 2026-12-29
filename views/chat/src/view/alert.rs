@@ -11,16 +11,17 @@ use evolos_elements::{
 };
 
 use super::{HEADER, Scene};
-use crate::app::{Action, App, View};
+use crate::app::{Action, App};
 
 const WIDTH: i32 = 560;
 const PADDING: i32 = 2 * NEAR;
 
 impl App {
-    /// The card says the same, and a question has to be answered first.
+    /// Also above the cards, because a search or a long list can hide the one that
+    /// says it. A question has to be answered first.
     pub(crate) fn alert_to_show(&self) -> Option<Alert> {
-        let is_there = self.view == View::Automation || self.question.is_some();
-        self.automation.alert().filter(|_| !is_there)
+        let alert = self.automation.alert();
+        alert.filter(|_| self.question.is_none())
     }
 }
 

@@ -19,9 +19,7 @@ pub fn show(all: &mut Pictures) {
         server: Server::Cloud(Cloud::Claude),
         name: "claude-sonnet-5-6".into(),
     });
-    all.app.change_analysis(Action::WantToShare);
     save(all, "start");
-    all.app.change_analysis(Action::WantToShare);
     all.app.change_analysis(Action::Begin);
 
     go_to(all, AnalysisStep::Thinking, "gateway");

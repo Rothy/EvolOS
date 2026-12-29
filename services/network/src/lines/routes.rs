@@ -276,6 +276,8 @@ impl Network {
                     event
                 })
             }
+            // Its `Opened` follows and decides.
+            Event::CameFrom { .. } => Some(event),
             Event::Searched | Event::Connection(ConnectionEvent::Searched) => {
                 let is_it = |search: &(Side, LineId)| *search == (side, line);
                 let place = self.searches.iter().position(is_it)?;

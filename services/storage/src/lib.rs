@@ -528,6 +528,8 @@ impl Storage {
             DeviceListRequest::SaveAutomation { data, last } => {
                 self.device_files.save_automation(data, last);
             }
+            // Not built yet, so `SavingUnit` never says that it is saved.
+            DeviceListRequest::SaveUnit { .. } => {}
         }
     }
 

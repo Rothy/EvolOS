@@ -13,7 +13,10 @@ use evolos_device::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{Saving, Tag, ThingId};
+use crate::{
+    PcOrder, PcSays, PcState, RemoteAnswer, RemoteChoice, RemoteQuestion, RemoteRefusal, Saving,
+    Tag, ThingId, UpdateRequest,
+};
 
 /// Many homes and offices have hundreds.
 pub const MAX_DEVICES: usize = 500;
@@ -47,6 +50,13 @@ pub enum DeviceListEvent {
         last: bool,
     },
     SavingAutomation(Saving),
+    /// The same as `Automation`, for what [`DeviceListRequest::SaveUnit`] saved. Comes
+    /// after it.
+    Unit {
+        data: Vec<u8>,
+        last: bool,
+    },
+    SavingUnit(Saving),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +74,12 @@ pub enum DeviceListRequest {
     /// Who runs Automation, and what it has to remember. It has a file of its
     /// own, so an older EvolOS can still read the list.
     SaveAutomation {
+        data: Vec<u8>,
+        last: bool,
+    },
+    /// What only this computer keeps about its unit, such as what the managers may
+    /// do here. It has a file of its own for the same reason.
+    SaveUnit {
         data: Vec<u8>,
         last: bool,
     },
@@ -325,6 +341,30 @@ pub enum DevicesRequest {
     /// stay where they are. Only a person may cause it, and only on the active
     /// manager. See docs/adr/0056-automation-beside-devices.md
     RunAutomation(PublicKey),
+    /// What the managers of the unit may do at this computer from now on, see
+    /// docs/adr/0073-operate-another-evolos.md. A person here chose it. Whoever
+    /// closes the question chose never. Without a unit, nothing happens. The answer
+    /// is [`DevicesEvent::Remote`].
+    AllowRemote(RemoteChoice),
+    /// How this computer is. From the chat of each computer, right after it is
+    /// connected and after each change. The time since the start is no change.
+    MyState(PcState),
+    /// The page of this other computer is open. Asks it now and every ten seconds,
+    /// until `None` comes. Each answer is a [`DevicesEvent::Pc`]. A new service has
+    /// to be told again.
+    WatchPc(Option<PublicKey>),
+    /// A person wants this from another computer of the unit. Works on every
+    /// manager. The answer is a [`DevicesEvent::Ordered`].
+    OrderPc {
+        to: PublicKey,
+        order: PcOrder,
+    },
+    /// The answer to the [`DevicesEvent::RemoteQuestion`] or the
+    /// [`DevicesEvent::Restart`] with this number.
+    AnswerRemote {
+        number: u32,
+        answer: RemoteAnswer,
+    },
 }
 
 /// One device may use one output of another one.
@@ -533,6 +573,46 @@ pub enum DevicesEvent {
     /// A person has to decide this. There is one at a time, and `None` means that
     /// nobody waits for an answer any more.
     Question(Option<Question>),
+    /// What the managers of the unit may do at this computer. As long as there is a
+    /// unit, it follows each [`DevicesEvent::Unit`], and it comes after every
+    /// [`DevicesRequest::AllowRemote`].
+    Remote {
+        choice: RemoteChoice,
+        /// False: nobody here has chosen yet, so it is never. The chat asks once, as
+        /// soon as there is another manager.
+        was_asked: bool,
+        /// False: the choice is lost with a restart, and then it is never again.
+        can_save: bool,
+    },
+    /// What another computer says about itself, after a
+    /// [`DevicesRequest::WatchPc`]. [`RemoteRefusal::Unreachable`] comes at once if
+    /// no manager has told yet where it is.
+    Pc {
+        key: PublicKey,
+        says: Result<PcSays, RemoteRefusal>,
+    },
+    /// A manager wants something here, and a person has to decide it. There is one
+    /// at a time. `None`: nobody waits for an answer any more. The chat says
+    /// [`RemoteAnswer::Seen`] when it shows the card.
+    RemoteQuestion(Option<RemoteQuestion>),
+    /// A manager may do this here. The chat hands it on to the cell `updates`.
+    Update(UpdateRequest),
+    /// A manager may restart this computer. The chat says [`RemoteAnswer::Seen`] at
+    /// once, tells the person, and restarts after so many seconds in the way of its
+    /// own menu. Without `Seen`, the cell `devices` restarts the computer by itself.
+    Restart {
+        number: u32,
+        /// The name of the manager in the unit, empty for the one that started it.
+        from: String,
+        seconds: u16,
+    },
+    /// What became of a [`DevicesRequest::OrderPc`]. `Ok` means that the other
+    /// computer does it now. A card there can take a minute.
+    Ordered {
+        to: PublicKey,
+        order: PcOrder,
+        result: Result<(), RemoteRefusal>,
+    },
 }
 
 /// Names in one [`DevicesEvent::Overruled`].

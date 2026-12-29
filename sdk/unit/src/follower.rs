@@ -18,6 +18,9 @@ const VERSION: u8 = 1;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PartName {
     Automation,
+    /// Who can be operated, and where they are. It has no [`Follower`], only messages
+    /// from the active manager to the others: `AboutComputers`.
+    Computers,
 }
 
 /// What the active manager keeps of such a part, and what all others have a

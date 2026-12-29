@@ -172,6 +172,10 @@ impl Cell {
                 Some(Ok(Some((DeviceListEvent::SavingAutomation(saving), _)))) => {
                     self.center.automation_saved(saving);
                 }
+                Some(Ok(Some((
+                    DeviceListEvent::Unit { .. } | DeviceListEvent::SavingUnit(_),
+                    _,
+                )))) => {}
                 Some(Err(_)) => self.storage = None,
                 _ => break,
             }

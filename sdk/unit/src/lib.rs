@@ -12,6 +12,7 @@
 
 extern crate alloc;
 
+mod direct;
 mod follower;
 mod managers;
 mod seat;
@@ -20,6 +21,7 @@ mod talk;
 mod tests;
 mod unit;
 
+pub use direct::{AboutComputers, Answer, Belongs, Call, LEVEL, MOST_PLACES, NoPlace, Place};
 pub use follower::{Follower, PartName};
 pub use managers::{Act, Managers, News, Order};
 pub use seat::{Part, Seat, Seen, Unreadable};

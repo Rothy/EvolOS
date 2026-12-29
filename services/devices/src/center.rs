@@ -365,7 +365,11 @@ impl Center {
                 }
                 Act::Message { part, from, data } => match part {
                     PartName::Automation => effects.extend(self.message(from, &data, now)),
+                    // The library uses it by itself.
+                    PartName::Computers => {}
                 },
+                // See `remote`.
+                Act::Asked { .. } | Act::Gone { .. } | Act::Answered { .. } => {}
             }
         }
         effects

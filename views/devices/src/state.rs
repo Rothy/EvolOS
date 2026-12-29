@@ -538,8 +538,15 @@ impl Devices {
                 device,
                 problem,
             } => return self.not_introduced(id, device, &problem),
-            // The chat asks it.
-            DevicesEvent::Question(_) => {}
+            // The chat asks it, and does what a manager wants here.
+            DevicesEvent::Question(_)
+            | DevicesEvent::RemoteQuestion(_)
+            | DevicesEvent::Update(_)
+            | DevicesEvent::Restart { .. } => {}
+            // Not shown yet.
+            DevicesEvent::Remote { .. }
+            | DevicesEvent::Pc { .. }
+            | DevicesEvent::Ordered { .. } => {}
             DevicesEvent::Failed { id, problem } => {
                 self.say_after.take_if(|(one, _)| *one == id);
                 return self.answered(id, Some(explain(&problem)));

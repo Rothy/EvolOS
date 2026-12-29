@@ -326,6 +326,8 @@ impl Home {
                     }
                 }
             }
+            // Nobody can be called yet without announcing a unit.
+            UnitConnectionRequest::Listen(_) => {}
             UnitConnectionRequest::Close { id } => {
                 if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
                     self.pcs[other].lines.remove(&there);

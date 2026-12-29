@@ -5,6 +5,7 @@
 //! cell carries the bytes, and all of them are encrypted.
 
 mod copies;
+mod direct;
 mod joining;
 mod leading;
 mod parts;
@@ -14,11 +15,12 @@ use core::{net::SocketAddr, time::Duration};
 use evolos_device::PublicKey;
 use evolos_protocol::{
     Announcement, Changing, ConnectionEvent, Contact, FIRST_ACCEPTED, JoinProblem, Joining,
-    MAX_LOST, UnitConnectionEvent, UnitConnectionRequest, UnitInfo, unit_name,
+    MAX_LOST, RemoteRefusal, UnitConnectionEvent, UnitConnectionRequest, UnitInfo, unit_name,
 };
 use evolos_secure::{Call, FIRST, Identity, Meeting, Met, Random, SECOND, Step, accept};
 
 use crate::{
+    direct::{Answer, Call as Question},
     follower::PartName,
     seat::Part,
     talk::{Arrived, Arriving, Heard, Leaving, Secured, Talk, frame, take_frame},
@@ -96,6 +98,27 @@ pub enum Act<T> {
         part: PartName,
         from: PublicKey,
         data: Vec<u8>,
+    },
+    /// A manager of the unit calls this EvolOS and has proved who it is. It waits for
+    /// [`Managers::answer`] with the same number.
+    Asked {
+        id: u32,
+        from: PublicKey,
+        call: Question,
+    },
+    /// Whoever asked is gone or not in the unit any more, and the last answer was not
+    /// given yet. From now on, nothing may happen because of this question.
+    Gone {
+        id: u32,
+    },
+    /// To a [`Managers::call`]. After `Ok` with [`Answer::Asks`], one more follows. `Err`
+    /// is what this side found out: [`RemoteRefusal::Unreachable`],
+    /// [`RemoteRefusal::TooOld`] or [`RemoteRefusal::NotNow`]. Whether the answer fits
+    /// the question is not checked here.
+    Answered {
+        id: u32,
+        from: PublicKey,
+        answer: Result<Answer, RemoteRefusal>,
     },
 }
 
@@ -294,6 +317,8 @@ impl<P: Part> Managers<P> {
                     part.seat_mut().run_on(key);
                 }
             }
+            // It runs nowhere.
+            Order::Run(PartName::Computers, _) => {}
             // The active one cannot leave.
             Order::Leave => {}
         }
@@ -384,7 +409,7 @@ impl<P: Part> Managers<P> {
                     self.lost(at, part, now);
                 }
             }
-            UnitConnectionEvent::Connection(_) => {}
+            UnitConnectionEvent::Connection(_) | UnitConnectionEvent::CameFrom { .. } => {}
         }
         self.settle_parts(part);
         self.acts()

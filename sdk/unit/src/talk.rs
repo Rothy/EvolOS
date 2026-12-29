@@ -287,7 +287,7 @@ mod tests {
             Vec::from(here.connection.write(plain, &mut sent).unwrap())
         };
         // Another kind of message, another part, and one with more behind it.
-        for plain in [&[99, 1, 2][..], &[13, 1, 0], &[2, 0]] {
+        for plain in [&[99, 1, 2][..], &[13, 99, 0], &[2, 0]] {
             assert_eq!(there.read(&send(plain)), Heard::Unknown);
         }
         assert_eq!(there.read(&send(&[2])), Heard::Talk(Talk::Newest));

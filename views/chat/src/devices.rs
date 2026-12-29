@@ -47,6 +47,10 @@ impl App {
         self.note_device(&event);
         let (id, result) = match &event {
             DevicesEvent::Question(question) => return self.ask_for_automation(question.clone()),
+            // See `remote`.
+            DevicesEvent::RemoteQuestion(_)
+            | DevicesEvent::Update(_)
+            | DevicesEvent::Restart { .. } => return,
             DevicesEvent::State { id, on } => (*id, Ok(*on)),
             DevicesEvent::Failed { id, problem } => (*id, Err(explain(problem))),
             _ => {

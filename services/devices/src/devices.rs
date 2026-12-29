@@ -439,7 +439,13 @@ impl Devices {
             | DevicesRequest::LeaveUnit
             | DevicesRequest::ChangeActive(_)
             | DevicesRequest::TakeOver
-            | DevicesRequest::RunAutomation(_) => Vec::new(),
+            | DevicesRequest::RunAutomation(_)
+            // See `remote`.
+            | DevicesRequest::AllowRemote(_)
+            | DevicesRequest::MyState(_)
+            | DevicesRequest::WatchPc(_)
+            | DevicesRequest::OrderPc { .. }
+            | DevicesRequest::AnswerRemote { .. } => Vec::new(),
             DevicesRequest::RenameUnit(name) => {
                 if let Some(unit) = self.seat.own_unit() {
                     unit.members.rename(&name);

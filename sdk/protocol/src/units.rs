@@ -3,11 +3,12 @@
 
 use crate::ConnectionEvent;
 use alloc::{string::String, vec::Vec};
-use core::net::SocketAddr;
+use core::net::{IpAddr, SocketAddr};
 use serde::{Deserialize, Serialize};
 
-/// The only port of EvolOS that others can connect to, while it announces a
-/// unit. It is next to the one of EvolOS Embedded.
+/// The only port of EvolOS that others can connect to, and only after
+/// [`UnitConnectionRequest::Announce`] or [`UnitConnectionRequest::Listen`]. It is
+/// next to the one of EvolOS Embedded.
 pub const UNIT_PORT: u16 = 48631;
 
 /// Connections that others opened have numbers from this one on. The program
@@ -26,7 +27,8 @@ pub struct Announcement {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UnitConnectionRequest {
     /// Tells the home network about this unit and accepts connections, until
-    /// `None` comes. That also ends the connections others opened.
+    /// `None` comes. That also ends the connections others opened, except after
+    /// [`UnitConnectionRequest::Listen`].
     Announce(Option<Announcement>),
     /// Looks for units for a few seconds.
     Find,
@@ -43,6 +45,11 @@ pub enum UnitConnectionRequest {
     Close {
         id: u32,
     },
+    /// With `true`, accepts connections also without announcing anything, until
+    /// `false` comes. `Announce(None)` then only ends the announcement, and what
+    /// others opened stays. `false` ends that too, unless a unit is announced. A new
+    /// network cell has to be told again.
+    Listen(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,4 +62,8 @@ pub enum UnitConnectionEvent {
     /// `Opened` with a number from [`FIRST_ACCEPTED`] on means that somebody
     /// else opened the connection.
     Connection(ConnectionEvent),
+    /// Where the connection with this number comes from. Right before its `Opened`,
+    /// and only if somebody else opened it. If no `Opened` follows, it means
+    /// nothing.
+    CameFrom { id: u32, at: IpAddr },
 }

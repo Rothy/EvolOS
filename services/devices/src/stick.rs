@@ -1,8 +1,9 @@
-//! Keeps two files on the stick the same as what is here: the list, and who runs
-//! Automation. The storage writes them and does not read them.
+//! Keeps three files on the stick the same as what is here: the list, who runs
+//! Automation, and what this computer keeps about its unit for itself. The storage
+//! writes them and does not read them.
 
 use alloc::vec::Vec;
-use evolos_protocol::{DeviceListRequest, MAX_TEXT, Saving};
+use evolos_protocol::{DeviceListRequest, MAX_TEXT, RemoteChoice, Saving};
 use evolos_saved::{AUTOMATE, DEVICES, Layout};
 use evolos_unit::{Follower, Part, Unreadable};
 
@@ -141,6 +142,48 @@ impl OnStick {
     }
 }
 
+/// The third file. Not built yet: nothing is read or saved, and no manager may do
+/// anything here.
+impl OnStick {
+    /// The unit to which this EvolOS belongs, or that there is none. Only after the
+    /// list was read, and again after each change. What was kept for another unit is
+    /// gone then, also the choice, so whoever joins again is asked again.
+    pub fn set_unit(&mut self, id: Option<[u8; 16]>) {
+        let _ = id;
+    }
+
+    /// Takes a part of what the stick has. Returns whether all of it is here for the
+    /// first time. False: more of it follows, or only the storage has started
+    /// again. After an error, the file stays as it is, and the choice is never.
+    pub fn receive_unit(&mut self, data: &[u8], last: bool) -> Result<bool, Unreadable> {
+        let _ = (data, last);
+        Ok(false)
+    }
+
+    /// What became of the last [`DeviceListRequest::SaveUnit`].
+    pub fn unit_saved(&mut self, saving: Saving) {
+        let _ = saving;
+    }
+
+    /// Whether a choice survives a restart. False until the stick has said what it
+    /// has, if that cannot be read, and while the stick takes nothing.
+    pub fn can_save_unit(&self) -> bool {
+        false
+    }
+
+    /// What a person chose for this unit. `None` means never, and that nobody was
+    /// asked yet.
+    pub fn choice(&self) -> Option<RemoteChoice> {
+        None
+    }
+
+    /// A person chose it for this unit. [`OnStick::next_request`] saves it. Counts
+    /// until the next start also if it cannot be saved.
+    pub fn choose(&mut self, choice: RemoteChoice) {
+        let _ = choice;
+    }
+}
+
 /// One of the files. Only its bytes matter here.
 struct Kept {
     /// Most bytes of it.
@@ -241,7 +284,9 @@ mod tests {
                 DeviceListRequest::SaveAutomation { data, last } => {
                     (data, last, &mut other, &mut others)
                 }
-                DeviceListRequest::Firmware { .. } => panic!("nobody wants it"),
+                DeviceListRequest::Firmware { .. } | DeviceListRequest::SaveUnit { .. } => {
+                    panic!("nobody wants it")
+                }
             };
             assert!(data.len() <= MAX_TEXT);
             whole.extend(data);

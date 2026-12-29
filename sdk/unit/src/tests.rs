@@ -384,6 +384,9 @@ impl Home {
                 Act::News(news) => self.pcs[pc].news.push(news),
                 Act::Changed(text) => assert_eq!(text, self.pcs[pc].note.text),
                 Act::Message { from, data, .. } => self.pcs[pc].messages.push((from, data)),
+                Act::Asked { .. } | Act::Gone { .. } | Act::Answered { .. } => {
+                    panic!("nobody calls another one directly")
+                }
             }
         }
     }
@@ -440,6 +443,8 @@ impl Home {
                     self.tell(other, connection(ConnectionEvent::Data { id, data }));
                 }
             }
+            // Nobody can be called yet without announcing a unit.
+            UnitConnectionRequest::Listen(_) => {}
             UnitConnectionRequest::Close { id } => {
                 let other = self.other_end(pc, id);
                 self.lines.retain(|line| !line.contains(&(pc, id)));

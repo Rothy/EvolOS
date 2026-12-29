@@ -40,6 +40,7 @@ mod pairing;
 #[cfg(test)]
 mod pairing_tests;
 mod plugged;
+mod remote;
 mod saved;
 mod stick;
 #[cfg(test)]
@@ -48,6 +49,7 @@ mod talk {
 }
 #[cfg(test)]
 mod tests;
+mod unit_file;
 #[cfg(test)]
 mod unit_tests;
 mod updating;

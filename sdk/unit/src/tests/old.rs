@@ -265,6 +265,8 @@ impl Old {
                 self.lines.retain(|line| line.id != id);
             }
             UnitConnectionEvent::Connection(event) => panic!("{event:?}"),
+            // Its network does not say it.
+            UnitConnectionEvent::CameFrom { .. } => {}
         }
         core::mem::take(&mut self.acts)
     }

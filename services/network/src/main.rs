@@ -344,6 +344,8 @@ impl Cell {
                 UnitConnectionRequest::Open { id, to } => network.open_unit(id, to, now()),
                 UnitConnectionRequest::Send { id, data } => network.send(Side::Units, id, data),
                 UnitConnectionRequest::Close { id } => network.close(Side::Units, id),
+                // Not built yet.
+                UnitConnectionRequest::Listen(_) => {}
             }
         }
         network.poll(now());

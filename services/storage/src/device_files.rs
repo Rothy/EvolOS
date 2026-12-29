@@ -399,7 +399,9 @@ pub(crate) mod tests {
                 }
                 DeviceListEvent::Saving(state) => Heard::Saving(state),
                 DeviceListEvent::SavingAutomation(state) => Heard::SavingAutomation(state),
-                DeviceListEvent::Firmware { .. } => panic!("nobody asked for it"),
+                DeviceListEvent::Firmware { .. }
+                | DeviceListEvent::Unit { .. }
+                | DeviceListEvent::SavingUnit(_) => panic!("nobody asked for it"),
             });
         }
         all

@@ -123,6 +123,7 @@ fn all_that_is_sent_can_be_read_before() {
 #[test]
 fn the_device_tells_what_became_of_it() {
     let mut app = declined();
+    app.setup.consents.set(Part::Driver, Consent::Ask);
     press_share(&mut app);
     click(&mut app, Action::Share);
     app.sharing(SharingEvent::State(SignIn::Code("WDJB-MJHT".into())));

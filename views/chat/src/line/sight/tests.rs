@@ -81,6 +81,7 @@ fn it_reads_the_views_of_evolos_too() {
             "The list with the outputs and contacts of my devices is open.",
         ),
         (View::Workshop, "The workshop for drivers is open."),
+        (View::Analysis, "The view for old devices is open."),
     ] {
         for is_far in [false, true] {
             let mut app = at(view);

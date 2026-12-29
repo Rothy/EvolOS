@@ -67,8 +67,8 @@ impl App {
 
     /// Asks the model as soon as it is free.
     pub(crate) fn go_on_errand(&mut self) {
-        if !self.errand.is_complete || self.errand.is_asked {
-            return;
+        if !self.errand.is_complete || self.is_on_errand() {
+            return self.go_on_lookup();
         }
         match self.model {
             Model::Ready => {
@@ -91,13 +91,22 @@ impl App {
         }
     }
 
+    /// Whether the model works for the workshop or for the analysis.
+    pub(crate) fn is_on_errand(&self) -> bool {
+        self.errand.is_asked || self.lookup.is_asked
+    }
+
     fn forget_question(&mut self) -> String {
         self.errand.is_complete = false;
         mem::take(&mut self.errand.question)
     }
 
-    /// Whether these words of the model are for the workshop.
-    pub(crate) fn give_to_workshop(&mut self, text: &str) -> bool {
+    /// Whether these words of the model are not for the conversation.
+    pub(crate) fn give_to_errand(&mut self, text: &str) -> bool {
+        self.give_to_workshop(text) || self.give_to_analysis(text)
+    }
+
+    fn give_to_workshop(&mut self, text: &str) -> bool {
         if self.errand.is_asked {
             self.workshop.add_written(text.len());
             let answer = WorkshopRequest::Answer(text.into());
@@ -106,13 +115,13 @@ impl App {
         self.errand.is_asked
     }
 
-    /// Returns whether the model worked for the workshop.
+    /// Returns whether the model did not work for the conversation.
     pub(crate) fn end_errand(&mut self, end: End) -> bool {
         let was_asked = mem::take(&mut self.errand.is_asked);
         if was_asked {
             self.answer_workshop(end);
         }
-        was_asked
+        was_asked || self.end_lookup(end)
     }
 
     fn answer_workshop(&mut self, end: End) {

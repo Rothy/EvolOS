@@ -2,6 +2,7 @@
 
 mod driver;
 mod offer;
+mod old_device;
 mod page;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -20,6 +21,7 @@ use evolos_setup::{Consent, Part};
 use evolos_view_parts::Parts;
 use evolos_views::shareable;
 use offer::Offer;
+use old_device::OldDeviceOffer;
 pub(crate) use page::Page;
 
 use crate::{
@@ -52,6 +54,10 @@ pub(crate) struct Sharing {
     offers: Vec<Offer>,
     /// In the question instead of views.
     driver: Option<DriverOffer>,
+    /// In the question instead of views.
+    old_device_offer: Option<OldDeviceOffer>,
+    /// The last text about an old device that the person was asked about.
+    old_device: Option<(String, Share)>,
     page: Page,
     /// Where the user was before this page.
     before: Vec<(Page, Scroll)>,
@@ -62,8 +68,9 @@ pub(crate) struct Sharing {
 
 impl Sharing {
     /// The person said no, so nothing of it stays in the question.
-    pub(crate) fn forget_driver(&mut self) {
+    pub(crate) fn forget_offer(&mut self) {
         self.driver = None;
+        self.old_device_offer = None;
     }
 }
 
@@ -113,6 +120,8 @@ impl App {
         let views = views.filter_map(|view| view.share.as_ref());
         let drivers = self.kept.drivers().iter();
         let all = views.chain(drivers.filter_map(|it| it.share.as_ref()));
+        let old_device = self.sharing.old_device.iter().map(|(_, share)| share);
+        let all = all.chain(old_device);
         all.filter(|share| matches!(share, Share::Sent(_))).count()
     }
 
@@ -123,7 +132,9 @@ impl App {
     fn all_shares(&mut self) -> impl Iterator<Item = &mut Share> {
         let views = self.messages.iter_mut().filter_map(|it| it.view.as_mut());
         let views = views.filter_map(|view| view.share.as_mut());
-        views.chain(self.kept.driver_shares())
+        let old_device = self.sharing.old_device.iter_mut();
+        let old_device = old_device.map(|(_, share)| share);
+        views.chain(self.kept.driver_shares()).chain(old_device)
     }
 
     fn sent(&mut self, id: u32, result: &Share) {
@@ -248,6 +259,7 @@ impl App {
     fn ask_to_share_these(&mut self, offers: Vec<Offer>, driver: Option<DriverOffer>) {
         self.sharing.offers = offers;
         self.sharing.driver = driver;
+        self.sharing.old_device_offer = None;
         self.sharing.page = Page::default();
         self.sharing.before.clear();
         self.sharing.scroll = Scroll::default();
@@ -260,7 +272,7 @@ impl App {
     }
 
     fn can_give_away(&self) -> bool {
-        if self.sharing.driver.is_some() {
+        if self.sharing.driver.is_some() || self.sharing.old_device_offer.is_some() {
             return true;
         }
         let mut offers = self.sharing.offers.iter();
@@ -278,6 +290,9 @@ impl App {
         }
         if let Some(driver) = self.sharing.driver.take() {
             self.give_driver_away(&driver);
+        }
+        if let Some(offer) = self.sharing.old_device_offer.take() {
+            self.give_old_device_away(offer);
         }
         self.sharing.scroll = Scroll::default();
         self.question = Some(Question::SignIn);
@@ -391,6 +406,7 @@ fn sentence(problem: SharingProblem) -> String {
         SharingProblem::Unconfirmed => "GitHub did not confirm it",
         SharingProblem::TooLong => "it is longer than GitHub takes",
         SharingProblem::Driver => "EvolOS cannot send this driver",
+        SharingProblem::OldDevice => "EvolOS cannot send this text",
     }
     .into()
 }

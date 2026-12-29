@@ -22,7 +22,7 @@ use rustls::{
 };
 use serde::{Serialize, de::DeserializeOwned};
 
-evolos_cell::main!(main, heap: 8 << 20);
+evolos_cell::main!(main, heap: 12 << 20);
 
 const RETRY: Duration = Duration::from_millis(1);
 /// More only come if the manager has gone mad.
@@ -194,7 +194,8 @@ impl Cell {
                         Service::CloudPosts => self.add::<Post<CloudPlace>>(channel),
                         Service::Web => self.add::<WebFile>(channel),
                         Service::Internet | Service::Sites => {
-                            self.network = Some(Link::new(channel));
+                            // A question with a photo is encrypted at once.
+                            self.network = Some(Link::new_long(channel));
                             self.is_network_lost = false;
                             self.tell_all(&Input::NetworkConnected);
                         }

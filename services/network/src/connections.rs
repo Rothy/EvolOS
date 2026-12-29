@@ -215,6 +215,12 @@ impl Connections {
         }
     }
 
+    /// Whether whoever sends should wait, before a connection has to end.
+    pub fn is_busy(&self) -> bool {
+        let mut all = self.all.iter();
+        all.any(|connection| connection.waiting.len() > MOST_WAITING / 2)
+    }
+
     pub fn close(&mut self, id: u32, sockets: &mut Sockets) {
         self.all.retain(|connection| {
             if connection.id == id {

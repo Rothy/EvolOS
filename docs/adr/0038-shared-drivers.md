@@ -35,6 +35,6 @@ The [workshop](0035-workshop-for-drivers.md) ends with a program that works with
 ## Consequences
 
 - "Tested" is the word of a person who signed for it. No machine can check it.
-- EvolOS asks right after the person said that it works, because the device is still at hand then. Under [Hardware](0068-hardware-and-devices.md), a button does the same later. Only a driver that EvolOS keeps can be shared from there, so all of them are confirmed.
+- EvolOS asks right after the person said that it works, because the device is still at hand then. Under [Hardware](0072-hardware-and-devices.md), a button does the same later. Only a driver that EvolOS keeps can be shared from there, so all of them are confirmed.
 - The question lists the four files and opens each one. With "Always", nothing is asked, unless a file looks like it has something personal in it.
 - A merged driver is no part of EvolOS. People load it from the signed list.

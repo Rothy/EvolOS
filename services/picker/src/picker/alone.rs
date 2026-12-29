@@ -1,11 +1,12 @@
 //! Questions that stand alone, such as those of the workshop. The conversation
 //! does not know about them.
 
-use alloc::{collections::VecDeque, string::String};
+use alloc::{collections::VecDeque, string::String, vec::Vec};
 use core::mem;
+use evolos_protocol::MAX_PHOTO;
 
 use super::{Picker, Turn};
-use crate::speech::Dialect;
+use crate::{claude, speech::Dialect};
 
 /// A question with documents about a device. More does not fit into a post.
 pub const LONGEST_ALONE: usize = 96 << 10;
@@ -16,17 +17,25 @@ pub const LONGEST_ALONE_ANSWER: usize = 72 << 10;
 #[derive(Default)]
 pub(super) struct Draft {
     text: String,
+    /// Only a model that sees and searches the web can answer.
+    needs_eyes: bool,
+    photo: Vec<u8>,
     is_too_long: bool,
 }
 
 pub(super) struct Alone {
     question: String,
+    needs_eyes: bool,
+    photo: Vec<u8>,
     written: usize,
 }
 
 impl Alone {
     pub(super) fn write(&self, dialect: Dialect, model: &str) -> String {
-        dialect.question(model, &[("user", &self.question)], None)
+        match self.needs_eyes {
+            true => claude::question_with_eyes(model, &self.question, &self.photo),
+            false => dialect.question(model, &[("user", &self.question)], None),
+        }
     }
 
     /// Returns whether so much more still fits into the answer.
@@ -37,6 +46,24 @@ impl Alone {
 }
 
 impl Picker {
+    pub(super) fn needs_eyes(&mut self) {
+        if self.turn.is_none() {
+            self.alone.needs_eyes = true;
+        }
+    }
+
+    pub(super) fn add_photo(&mut self, data: &[u8]) {
+        if self.turn.is_some() {
+            return;
+        }
+        let draft = &mut self.alone;
+        if draft.needs_eyes && draft.photo.len() + data.len() <= MAX_PHOTO {
+            draft.photo.extend_from_slice(data);
+        } else {
+            draft.is_too_long = true;
+        }
+    }
+
     pub(super) fn add_alone(&mut self, text: &str, last: bool) {
         if self.turn.is_some() {
             return;
@@ -54,14 +81,24 @@ impl Picker {
 
     /// Only strong models are asked. A small one would guess.
     fn ask_alone(&mut self) {
-        let Draft { text, is_too_long } = mem::take(&mut self.alone);
+        let Draft {
+            text,
+            needs_eyes,
+            photo,
+            is_too_long,
+        } = mem::take(&mut self.alone);
         let mut others = VecDeque::new();
         if !is_too_long {
-            let strong = self.chosen.iter().filter(|model| model.is_strong());
+            let strong = self.chosen.iter().filter(|model| match needs_eyes {
+                true => model.sees_and_searches(),
+                false => model.is_strong(),
+            });
             others.extend(strong.cloned());
         }
         let alone = Alone {
             question: text,
+            needs_eyes,
+            photo,
             written: 0,
         };
         self.turn = Some(Turn {

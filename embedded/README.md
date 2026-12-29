@@ -9,6 +9,7 @@ A small firmware of our own for microcontrollers. What is connected to a device 
 | [`core/`](core) | What a device does on every chip, without any hardware. Tested on your PC |
 | [`parts/`](parts) | Drivers for sensors and screens, for every chip and board |
 | [`espressif/`](espressif) | The firmware for chips of this manufacturer. What differs between them is one file per chip in [`src/chip/`](espressif/src/chip) |
+| [`ti/`](ti) | The first steps on a processor of Texas Instruments, for [old devices](../upcycling/README.md). Not tried on a real device yet |
 | [`recognize/`](recognize) | Says [what is connected](#what-is-connected) to a USB port |
 | [`cable/`](cable) | The tool for the development PC |
 | [`../sdk/device/`](../sdk/device) | The messages between both |

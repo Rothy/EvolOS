@@ -81,6 +81,8 @@ fn questions_about_this_computer_find_their_topic() {
         ("Wie öffne ich die Kamera?", "camera"),
         ("Can you build a driver for my scanner?", "build-a-driver"),
         ("Wie kann ich einen Treiber bauen?", "build-a-driver"),
+        ("What can I do with an old device?", "old-devices"),
+        ("Kann ich mein altes Gerät wiederverwenden?", "old-devices"),
         ("How do I load a driver for my scanner?", "load-a-driver"),
         ("Kann ich einen Treiber installieren?", "load-a-driver"),
         ("How do I install EvolOS on my hard disk?", "stick"),

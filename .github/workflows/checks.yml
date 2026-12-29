@@ -102,7 +102,7 @@ jobs:
         run: |
           rustup toolchain install
           sudo apt-get update
-          sudo apt-get install -y qemu-system-x86 ovmf
+          sudo apt-get install -y qemu-system-x86 qemu-system-arm ovmf
       - name: Set up the Rust compiler for the ESP32
         if: matrix.part == 'rest'
         run: |

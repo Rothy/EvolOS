@@ -67,6 +67,7 @@ impl App {
             WindowEvent::Wheel(steps) if self.is_at_devices() => self.devices.wheel(steps),
             WindowEvent::Wheel(steps) if self.is_at_automation() => self.automation.wheel(steps),
             WindowEvent::Wheel(steps) if self.is_in_workshop() => self.workshop.wheel(steps),
+            WindowEvent::Wheel(steps) if self.is_in_analysis() => self.analysis.wheel(steps),
             WindowEvent::Wheel(steps) if self.question.is_some() => {
                 self.sharing.scroll.wheel(steps);
             }
@@ -180,6 +181,11 @@ impl App {
                     self.change_workshop(change);
                 }
             }
+            View::Analysis => {
+                if let Some(change) = self.analysis.point(place, button) {
+                    self.change_analysis(change);
+                }
+            }
             View::Made(_) => {
                 if self.on_screen(|view| view.point(place, button)) == Some(true) {
                     self.focus = None;
@@ -232,6 +238,17 @@ impl App {
             let layout = self.setup.layout;
             if let Some(change) = self.workshop.key(&mut self.fonts, key, layout) {
                 self.change_workshop(change);
+            }
+            return;
+        }
+        if self.is_in_analysis() {
+            if let Some(change) = self.analysis.key(key) {
+                self.change_analysis(change);
+            } else if self.is_letter(key) {
+                // The view asks for words, so nobody has to look for the field.
+                self.leave_focus();
+                self.focus = self.field();
+                self.edit(key);
             }
             return;
         }
@@ -323,6 +340,11 @@ impl App {
                 self.scroll.show(&stop);
             }
         }
+    }
+
+    fn is_letter(&self, key: Key) -> bool {
+        let edit = keyboard::edit(self.setup.layout, key);
+        key.usage != keys::SPACE && matches!(edit, Some(Edit::Insert(_)))
     }
 
     pub(crate) fn edit(&mut self, key: Key) {

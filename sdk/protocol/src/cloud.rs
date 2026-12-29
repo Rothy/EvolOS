@@ -262,7 +262,7 @@ impl fmt::Debug for KeyFileRequest {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CloudRequest {
     /// Ends the question before. `size` bytes of JSON follow as
-    /// [`CloudRequest::Data`], at most [`crate::MAX_POST`].
+    /// [`CloudRequest::Data`], at most [`crate::MAX_POST_WITH_PHOTO`].
     Ask {
         id: u32,
         model: RemoteModel,

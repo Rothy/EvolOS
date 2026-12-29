@@ -1,4 +1,4 @@
-# ADR 0068: Hardware is in Setup, Devices are those with a name
+# ADR 0072: Hardware is in Setup, Devices are those with a name
 
 - **Status:** Proposed. The maintainer asked for it on 2026-12-29 and has not reviewed how it is built
 - **Date:** 2026-12-29

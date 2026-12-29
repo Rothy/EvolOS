@@ -4,7 +4,7 @@ use super::{Action, App, Effect, Question, STARTERS, View};
 use crate::{
     made::Origin,
     share::Page,
-    web,
+    upcycling, web,
     wish::{self, sentence},
 };
 use alloc::{
@@ -38,7 +38,7 @@ impl App {
                     _ => {}
                 }
                 self.web.asked = None;
-                self.sharing.forget_driver();
+                self.sharing.forget_offer();
                 self.focus = None;
             }
             Action::Starter(index) => {
@@ -242,6 +242,9 @@ impl App {
                 Ok(_) => {}
                 Err(problem) => self.hint = Some((problem, true)),
             }
+        } else if let Some(device) = upcycling::wish(&text) {
+            self.editor.clear();
+            self.open_analysis(device);
         } else if let Some(action) = command(&text) {
             self.editor.clear();
             self.act(action);
@@ -299,6 +302,11 @@ impl App {
         } else if let Some(view) = self.kept.meant(&text) {
             self.editor.clear();
             self.open_kept(view);
+        } else if self.tells_analysis(&text) {
+            self.editor.clear();
+        } else if self.is_analysis_busy() && !self.editor.is_blank() {
+            let hint = "The model is not done yet. Say it as soon as it has an answer.";
+            self.hint = Some((hint.into(), false));
         } else if self.can_send() {
             self.editor.clear();
             let text = text.trim().to_string();

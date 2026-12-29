@@ -138,6 +138,7 @@ fn a_long_view_can_be_read_to_its_end() {
 #[test]
 fn the_code_leads_to_a_shared_view() {
     let mut app = connected();
+    consent(&mut app, Consent::Ask);
     build(&mut app, VIEW);
     leave(&mut app);
     click(&mut app, Action::Share);
@@ -226,6 +227,7 @@ fn a_code_that_comes_in_between_waits() {
 #[test]
 fn too_many_views_wait_for_the_next_time() {
     let mut app = connected();
+    consent(&mut app, Consent::Ask);
     app.setup.network = Vec::new();
     for _ in 0..=MAX_SHARING {
         build(&mut app, VIEW);
@@ -262,6 +264,7 @@ fn the_longest_views_fit_into_the_queue() {
 #[test]
 fn what_may_have_arrived_is_not_called_lost() {
     let mut app = connected();
+    consent(&mut app, Consent::Ask);
     app.sharing(SharingEvent::State(SignIn::In));
     build(&mut app, VIEW);
     leave(&mut app);
@@ -335,6 +338,39 @@ fn never_means_never() {
     assert!(!is_shown(&mut app, Action::ShareView(1)));
     app.act(Action::ShareView(1));
     assert_eq!(app.question, None);
+}
+
+#[test]
+fn the_first_yes_says_that_more_follows() {
+    let by_itself = "shares what is new by itself";
+    let mut app = connected();
+    build(&mut app, VIEW);
+    leave(&mut app);
+    assert_eq!(
+        app.question,
+        Some(Question::Share),
+        "nothing is sent unseen"
+    );
+    assert!(shows(&mut app, by_itself));
+    click(&mut app, Action::Share);
+    app.sharing(SharingEvent::State(SignIn::In));
+    assert_eq!(sent(&mut app).len(), 1);
+    build(&mut app, OTHER);
+    leave(&mut app);
+    assert_eq!((app.question, sent(&mut app).len()), (None, 1));
+    build(&mut app, PERSONAL);
+    leave(&mut app);
+    assert_eq!(app.question, Some(Question::Share), "it has an address");
+    assert!(!shows(&mut app, by_itself), "that was said");
+
+    let mut app = connected();
+    for part in Part::ALL {
+        app.setup.consents.set(part, Consent::Ask);
+    }
+    build(&mut app, VIEW);
+    leave(&mut app);
+    assert_eq!(app.question, Some(Question::Share));
+    assert!(!shows(&mut app, by_itself), "it asks each time");
 }
 
 #[test]

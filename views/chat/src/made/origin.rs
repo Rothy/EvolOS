@@ -37,6 +37,7 @@ impl App {
         }
         self.save_views();
         self.start_drivers();
+        self.restore_analysis();
     }
 
     pub(crate) fn save_views(&mut self) {

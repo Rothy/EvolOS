@@ -32,8 +32,10 @@ impl App {
                 self.focus = Some(Action::Cancel);
             }
             Action::Cancel => {
-                if self.question.take() == Some(Question::SignIn) {
-                    self.stop_sharing();
+                match self.question.take() {
+                    Some(Question::SignIn) => self.stop_sharing(),
+                    Some(Question::Automation) => self.answer_automation(false),
+                    _ => {}
                 }
                 self.web.asked = None;
                 self.sharing.forget_offer();
@@ -83,6 +85,7 @@ impl App {
             Action::OpenChat if self.view == View::Chat => self.act(Action::ClosePanel),
             Action::OpenChat => self.leave_view(),
             Action::OpenDevices => self.show_devices(""),
+            Action::OpenAutomation => self.show(View::Automation),
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
             Action::OpenModels => self.open(Section::Model),
@@ -126,6 +129,12 @@ impl App {
             Action::ShowPart(offer, part) => self.show_page(Page::Part(offer, part)),
             Action::BackToOffers => _ = self.leave_page(),
             Action::Share => self.share(),
+            Action::Agree if self.is_card_new() => {}
+            Action::Agree if self.question == Some(Question::Automation) => {
+                self.question = None;
+                self.focus = None;
+                self.answer_automation(true);
+            }
             Action::Agree => self.agree(),
             Action::OpenAgain => self.open_again(),
             Action::FollowMove => self.follow_move(),
@@ -343,6 +352,15 @@ fn command(text: &str) -> Option<Action> {
         "hardware" | "show hardware" | "show devices" | "show drivers" | "about this pc" => {
             Some(Action::Run(Call::ShowHardware))
         }
+        "automation"
+        | "show automation"
+        | "open automation"
+        | "my automation"
+        | "show my automation"
+        | "automations"
+        | "show automations"
+        | "my automations"
+        | "show my automations" => Some(Action::OpenAutomation),
         "network" | "show network" | "wifi" | "wi fi" | "wlan" | "show wifi" | "show networks"
         | "connect to wifi" | "join wifi" => Some(Action::Open(Section::Network)),
         "models" | "show models" => Some(Action::Open(Section::Model)),

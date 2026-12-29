@@ -17,6 +17,8 @@ members = [
     "services/*",
     "start",
     "tests/device",
+    "tests/devices",
+    "tests/intruder",
     "tests/probe",
     "vendor/nightrun/*",
     "views/*",

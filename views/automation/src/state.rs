@@ -1,0 +1,475 @@
+//! What the view knows and what a person does in it, without drawing it.
+
+use alloc::{string::String, vec::Vec};
+use core::{mem::take, time::Duration};
+use evolos_actions::Layout;
+use evolos_elements::{
+    editor::{Edit, Editor},
+    flow::{Scroll, Stop, is_at_end, next_stop},
+    font::Fonts,
+    paint::Rect,
+    scene::hit_at,
+};
+use evolos_protocol::{
+    AutomationEvent, AutomationRequest, ControlProblem, DevicesState, Key, ThingId, ThingKind, keys,
+};
+use evolos_setup::keyboard;
+
+use crate::{
+    rooms::Shown,
+    things::{Answer, Kept, Things},
+    words::full_name,
+};
+
+/// Letters in the search.
+const MAX_SEARCH: usize = 40;
+/// A question belongs to what a person wanted just now, not long ago.
+const JUST: Duration = Duration::from_secs(30);
+/// Longer than device management needs for a question or for a device that does not
+/// answer. A cell that hangs would otherwise hold back a new version of EvolOS.
+const PATIENCE: Duration = Duration::from_secs(90);
+
+/// A thing is named by the number that it has in this view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Close,
+    Search,
+    Switch(u32, bool),
+    /// Opens the devices. The program does it.
+    ShowDevices,
+    /// Opens the cells. The program does it.
+    ShowCells,
+}
+
+impl Action {
+    fn number(self) -> Option<u32> {
+        match self {
+            Action::Switch(number, _) => Some(number),
+            _ => None,
+        }
+    }
+
+    /// What is at the same place once it has worked.
+    fn turned(self) -> Option<Action> {
+        match self {
+            Action::Switch(number, on) => Some(Action::Switch(number, !on)),
+            _ => None,
+        }
+    }
+}
+
+/// What the program knows about the devices of this EvolOS.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Paired {
+    #[default]
+    Nothing,
+    /// There are some, but nothing is connected to them.
+    NothingConnected,
+    /// Their functions wait for a person who accepts them.
+    NothingAccepted,
+    Accepted,
+}
+
+/// Something that a person wanted and that has no answer yet.
+pub(crate) struct Wish {
+    id: u32,
+    pub number: u32,
+    pub on: bool,
+    at: Duration,
+    /// When it last went on, as far as this program can see.
+    went_on: Duration,
+    /// Device management has asked the person about it.
+    was_asked: bool,
+    /// The person has to answer.
+    pub waits: bool,
+    /// What the person said, or `false` if they said nothing in time.
+    pub agreed: Option<bool>,
+}
+
+pub struct Automation {
+    pub(crate) things: Things,
+    /// `None` after a change, until somebody looks at the list.
+    pub(crate) shown: Option<Shown>,
+    pub(crate) devices: DevicesState,
+    /// The cell with the things is there.
+    pub(crate) is_there: bool,
+    pub(crate) paired: Paired,
+    pub(crate) wishes: Vec<Wish>,
+    last_id: u32,
+    /// The names of things whose wishes were lost with the cell, and what is known
+    /// about these.
+    pub(crate) unanswered: Vec<(ControlProblem, String)>,
+    pub(crate) now: Duration,
+    effects: Vec<AutomationRequest>,
+
+    pub(crate) search: Editor,
+    pub(crate) focus: Option<Action>,
+    /// What the person went to. The focus differs from it if a measurement has
+    /// turned the switch below it. Enter must not do the opposite then.
+    meant: Option<Action>,
+    /// What the person did with Enter. Once it has worked, they mean the way back.
+    did: Option<Action>,
+    pub(crate) hover: Option<Action>,
+    pub(crate) pressed: Option<Action>,
+    button: bool,
+    pub(crate) hits: Vec<(Rect, Action)>,
+    pub(crate) stops: Vec<Stop<Action>>,
+    pub(crate) list: Scroll,
+}
+
+impl Default for Automation {
+    fn default() -> Self {
+        Automation {
+            things: Things::default(),
+            shown: None,
+            devices: DevicesState::Missing,
+            is_there: false,
+            paired: Paired::Nothing,
+            wishes: Vec::new(),
+            last_id: 0,
+            unanswered: Vec::new(),
+            now: Duration::ZERO,
+            effects: Vec::new(),
+            search: Editor::new(MAX_SEARCH),
+            focus: None,
+            meant: None,
+            did: None,
+            hover: None,
+            pressed: None,
+            button: false,
+            hits: Vec::new(),
+            stops: Vec::new(),
+            list: Scroll::default(),
+        }
+    }
+}
+
+/// What the cells say.
+impl Automation {
+    pub fn tick(&mut self, now: Duration) {
+        self.now = now;
+        while let Some(place) = self.wishes.iter().position(|wish| wish.is_late(now)) {
+            let wish = self.wishes.remove(place);
+            self.fail(wish.number, wish.without_answer());
+        }
+    }
+
+    pub fn set_paired(&mut self, paired: Paired) {
+        self.paired = paired;
+    }
+
+    /// A new cell sends everything again.
+    pub fn connected(&mut self) {
+        self.lost();
+        self.is_there = true;
+    }
+
+    /// The cell is gone, and with it every answer.
+    pub fn lost(&mut self) {
+        self.is_there = false;
+        self.devices = DevicesState::Missing;
+        let lost = self.wishes.iter().filter_map(|wish| {
+            let one = self.things.get(wish.number)?;
+            Some((wish.without_answer(), full_name(one)))
+        });
+        self.unanswered.extend(lost);
+        self.wishes.clear();
+        self.effects.clear();
+        self.things.clear();
+        self.shown = None;
+    }
+
+    pub fn event(&mut self, event: AutomationEvent) {
+        match event {
+            AutomationEvent::Devices(state) => self.devices = state,
+            AutomationEvent::Thing(thing) => {
+                let has_changed = self.things.learn(thing);
+                self.follow(has_changed);
+            }
+            AutomationEvent::Gone(id) => {
+                let has_changed = self.things.remove(&id);
+                self.follow(has_changed);
+            }
+            AutomationEvent::Waiting { id } => {
+                let wish = self.wishes.iter_mut().find(|wish| wish.id == id);
+                if let Some(wish) = wish.filter(|wish| wish.agreed.is_none()) {
+                    wish.waits = true;
+                }
+            }
+            AutomationEvent::Switched { id, on } => self.switched(id, on),
+            AutomationEvent::Failed { id, problem } => {
+                if let Some(wish) = self.end_wish(id) {
+                    let problem = match problem {
+                        ControlProblem::Unconfirmed => wish.without_answer(),
+                        _ => problem,
+                    };
+                    self.fail(wish.number, problem);
+                }
+            }
+        }
+    }
+}
+
+/// Things, wishes and their questions.
+impl Automation {
+    /// The list is another one now, perhaps without what somebody wanted.
+    fn follow(&mut self, has_changed: bool) {
+        if has_changed {
+            self.shown = None;
+            let things = &self.things;
+            self.wishes.retain(|wish| things.get(wish.number).is_some());
+        }
+    }
+
+    fn end_wish(&mut self, id: u32) -> Option<Wish> {
+        let place = self.wishes.iter().position(|wish| wish.id == id)?;
+        Some(self.wishes.remove(place))
+    }
+
+    /// The state itself arrives with the thing, but only with the right to see it.
+    fn switched(&mut self, id: u32, on: bool) {
+        let now = self.now;
+        let Some(wish) = self.end_wish(id) else {
+            return;
+        };
+        let one = self.things.get_mut(wish.number);
+        if let Some(one) = one.filter(|one| one.reported.is_none()) {
+            one.answer = Some(Answer {
+                wanted: wish.on,
+                measured: on,
+                at: now,
+            });
+        }
+    }
+
+    fn fail(&mut self, number: u32, problem: ControlProblem) {
+        let is_same = |did: &mut Action| did.number() == Some(number);
+        self.did.take_if(is_same);
+        if let Some(one) = self.things.get_mut(number) {
+            one.problem = Some(problem);
+        }
+    }
+
+    pub(crate) fn wish_for(&self, number: u32) -> Option<&Wish> {
+        self.wishes.iter().find(|wish| wish.number == number)
+    }
+
+    /// Whether a person waits for an answer.
+    pub fn is_waiting(&self) -> bool {
+        !self.wishes.is_empty()
+    }
+
+    /// Whether the person wanted exactly this just now. A wish can have only one
+    /// question, so a second one gets no.
+    pub fn may_ask(&mut self, thing: &ThingId, on: bool) -> bool {
+        let (number, now) = (self.things.number_of(thing), self.now);
+        let mut wishes = self.wishes.iter_mut();
+        let wish = wishes.find(|wish| {
+            let is_new = !wish.was_asked && now.saturating_sub(wish.at) <= JUST;
+            Some(wish.number) == number && wish.on == on && is_new
+        });
+        if let Some(wish) = wish {
+            (wish.was_asked, wish.went_on) = (true, now);
+            return true;
+        }
+        false
+    }
+
+    /// The question about this thing is over. Without an answer, nobody agreed.
+    pub fn end_question(&mut self, thing: &ThingId, agreed: bool) {
+        let (number, now) = (self.things.number_of(thing), self.now);
+        for wish in &mut self.wishes {
+            if Some(wish.number) == number && wish.was_asked {
+                (wish.waits, wish.agreed) = (false, Some(agreed));
+                wish.went_on = now;
+            }
+        }
+    }
+
+    pub(crate) fn may_switch(&self, one: &Kept) -> bool {
+        let is_active = self.devices == DevicesState::Active;
+        is_active && one.kind == ThingKind::Output && one.is_reached && one.may_switch
+    }
+}
+
+/// What a person does. The program around it carries out what these return.
+impl Automation {
+    pub fn take_effects(&mut self) -> Vec<AutomationRequest> {
+        take(&mut self.effects)
+    }
+
+    /// What `Close` and the other views mean is up to the program around it.
+    pub fn act(&mut self, action: Action) {
+        match action {
+            Action::Search => self.go(Some(action)),
+            Action::Switch(number, on) => self.switch(number, on),
+            Action::Close => self.unanswered.clear(),
+            Action::ShowDevices | Action::ShowCells => {}
+        }
+    }
+
+    fn switch(&mut self, number: u32, on: bool) {
+        let Some(one) = self.things.get(number) else {
+            return;
+        };
+        // One wish after the other, or nobody knows which one an answer means.
+        if self.wish_for(number).is_some() || !self.may_switch(one) {
+            return;
+        }
+        let Some(thing) = self.things.id_of(number).cloned() else {
+            return;
+        };
+        self.last_id = self.last_id.wrapping_add(1);
+        let id = self.last_id;
+        self.wishes.push(Wish {
+            id,
+            number,
+            on,
+            at: self.now,
+            went_on: self.now,
+            was_asked: false,
+            waits: false,
+            agreed: None,
+        });
+        self.effects
+            .push(AutomationRequest::Switch { id, thing, on });
+        self.unanswered.clear();
+        let action = Some(Action::Switch(number, on));
+        self.did = action.filter(|_| self.focus == action);
+        if let Some(one) = self.things.get_mut(number) {
+            (one.problem, one.answer) = (None, None);
+        }
+    }
+
+    pub fn wheel(&mut self, steps: i32) {
+        self.list.wheel(steps);
+    }
+
+    pub fn point(&mut self, fonts: &mut Fonts, place: (i32, i32), button: bool) -> Option<Action> {
+        let hit = hit_at(&self.hits, place);
+        self.hover = hit;
+        let was_pressed = core::mem::replace(&mut self.button, button);
+        if button && !was_pressed {
+            self.pressed = hit;
+        }
+        if button || !was_pressed {
+            return None;
+        }
+        let action = self.pressed.take().filter(|&action| hit == Some(action))?;
+        self.go(None);
+        if action == Action::Search {
+            self.go(Some(action));
+            self.search.point(fonts, place);
+            return None;
+        }
+        Some(action)
+    }
+
+    /// Something above the view gets the pointer now, also the end of a click.
+    pub fn let_go(&mut self) {
+        (self.button, self.pressed, self.hover) = (false, None, None);
+    }
+
+    pub fn key(&mut self, fonts: &mut Fonts, key: Key, layout: Layout) -> Option<Action> {
+        let writes = self.focus == Some(Action::Search);
+        match key.usage {
+            keys::ESCAPE => return Some(Action::Close),
+            keys::TAB => self.move_focus(!key.shift),
+            keys::PAGE_UP | keys::PAGE_DOWN => self.list.page(key.usage == keys::PAGE_DOWN),
+            keys::UP | keys::DOWN => self.move_focus(key.usage == keys::DOWN),
+            // From the search to what it found.
+            keys::ENTER | keys::KEYPAD_ENTER if writes => self.move_focus(true),
+            keys::LEFT | keys::RIGHT if !writes => self.move_focus(key.usage == keys::RIGHT),
+            keys::ENTER | keys::KEYPAD_ENTER | keys::SPACE if !writes => return self.enter(),
+            _ => {
+                if let Some(edit) = keyboard::edit(layout, key) {
+                    self.edit(fonts, edit);
+                }
+            }
+        }
+        None
+    }
+
+    pub fn write(&mut self, fonts: &mut Fonts, letter: char) {
+        self.edit(fonts, Edit::Insert(letter));
+    }
+
+    /// Whoever just begins to write means the search.
+    fn edit(&mut self, fonts: &mut Fonts, edit: Edit) {
+        let writes = self.focus == Some(Action::Search);
+        let begins = matches!(edit, Edit::Insert(_)) && !self.things.is_empty();
+        if !writes && !begins {
+            return;
+        }
+        self.go(Some(Action::Search));
+        self.search.edit(fonts, edit);
+        self.shown = None;
+        self.list = Scroll::default();
+    }
+
+    /// Whether the Tab key would leave the view.
+    pub fn is_at_end(&self, forward: bool) -> bool {
+        is_at_end(&self.stops, self.focus, forward)
+    }
+
+    /// Something around the view has the focus now.
+    pub fn leave_focus(&mut self) {
+        self.go(None);
+    }
+
+    pub fn move_focus(&mut self, forward: bool) {
+        if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
+            self.go(Some(stop.action));
+            self.list.show(&stop);
+        }
+    }
+
+    /// The person puts the focus here.
+    fn go(&mut self, focus: Option<Action>) {
+        (self.focus, self.meant, self.did) = (focus, focus, None);
+    }
+
+    /// If the switch has turned below the focus, the first Enter only says that the
+    /// person has seen it.
+    fn enter(&mut self) -> Option<Action> {
+        if self.focus == self.meant {
+            return self.focus;
+        }
+        self.meant = self.focus;
+        None
+    }
+
+    /// Keeps the focus at the same thing if its switch is another one now. Returns
+    /// whether it changed.
+    pub(crate) fn settle_focus(&mut self) -> bool {
+        let is_there = |focus: &Action| self.stops.iter().any(|stop| stop.action == *focus);
+        let turned = self.focus.and_then(Action::turned);
+        let places = [self.meant, self.focus, turned];
+        let found = places.into_iter().flatten().find(is_there);
+        if found == self.focus {
+            return false;
+        }
+        self.focus = found;
+        if found.is_none() || (self.did.is_some() && self.did == self.meant) {
+            // What the person wanted has worked, so they know that it turned.
+            (self.meant, self.did) = (found, None);
+        }
+        true
+    }
+}
+
+impl Wish {
+    fn is_late(&self, now: Duration) -> bool {
+        now.saturating_sub(self.went_on) >= PATIENCE
+    }
+
+    /// What is known if no answer comes any more. Nothing goes to a device before the
+    /// person has agreed.
+    fn without_answer(&self) -> ControlProblem {
+        if (self.was_asked || self.waits) && self.agreed != Some(true) {
+            ControlProblem::Declined
+        } else {
+            ControlProblem::Unconfirmed
+        }
+    }
+}

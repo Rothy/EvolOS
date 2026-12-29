@@ -5,6 +5,7 @@
 extern crate alloc;
 
 pub mod app;
+mod automation;
 mod camera;
 mod devices;
 mod drivers;
@@ -15,6 +16,7 @@ mod listed;
 mod made;
 mod share;
 mod shelf;
+pub mod turn;
 mod upcycling;
 mod view;
 pub mod web;

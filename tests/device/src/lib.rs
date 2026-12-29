@@ -1,6 +1,7 @@
 //! The code of a real device on a board that exists only in memory. The tests
 //! use it, so they never agree with a wrong copy of its rules.
 
+mod calling;
 mod firmware;
 
 use std::{cell::RefCell, collections::BTreeMap, rc::Rc, time::Instant};
@@ -13,6 +14,7 @@ use evolos_device::{
 use evolos_embedded::{Asker, Board, Entry, Facts, MAX_KEPT, Node, PinUse, SLOTS, Wires};
 use evolos_secure::{Connection, EXTRA, FIRST, accept};
 
+pub use calling::Calling;
 pub use firmware::{firmware_file, publisher, signed};
 
 struct World {
@@ -275,6 +277,8 @@ pub struct FakeDevice {
     pub node: Node<FakeBoard>,
     pub board: FakeBoard,
     cable: Receiver,
+    /// To another device, one at a time as in the firmware.
+    pub calling: Option<Calling>,
     /// Of which requests the answers get lost.
     pub is_silent: fn(&Request) -> bool,
     /// Every new firmware crashes on this device.
@@ -290,6 +294,7 @@ impl FakeDevice {
             node,
             board,
             cable: Receiver::new(),
+            calling: None,
             is_silent: |_| false,
             is_broken: false,
         };

@@ -1,6 +1,6 @@
 //! What the view knows and what a person does in it, without drawing it.
 
-use alloc::{boxed::Box, format, string::String, vec::Vec};
+use alloc::{boxed::Box, collections::BTreeMap, format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_actions::{Layout, is_written_in};
 use evolos_device::{Function, Kind, PublicKey, Right};
@@ -12,8 +12,8 @@ use evolos_elements::{
 };
 use evolos_protocol::{
     Changing, DeviceDetails, DeviceIds, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest,
-    FunctionInfo, Harm, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag, UnitInfo,
-    Updates, UsbDevice, add_tag, keys, read_tags, tags_text,
+    FunctionInfo, Harm, IntroductionInfo, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said,
+    Tag, UnitInfo, Updates, UsbDevice, add_tag, keys, read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
@@ -48,6 +48,8 @@ pub enum Field {
     Clock,
     /// The name of the unit, or of another EvolOS in it.
     Unit,
+    /// Finds a device to work with.
+    Find,
 }
 
 /// Which devices the list shows.
@@ -61,7 +63,8 @@ pub enum Show {
     NotReached,
 }
 
-/// A function is named by its place in the list of its device.
+/// A function is named by its place in the list of its device, and an introduction
+/// by the number that it has in this view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Close,
@@ -94,6 +97,18 @@ pub enum Action {
     Details(usize),
     /// Opens the dialog for one more function.
     AddFunction,
+    /// Opens the dialog for using an output of another device.
+    AskUse,
+    /// Chooses the device with the output.
+    UseDevice(PublicKey),
+    /// Chooses the output at this place of that device.
+    UseOutput(usize),
+    /// To the choice before.
+    StepBack,
+    /// Asks whether to set up again what a device lost.
+    RepairUse(u32),
+    /// Asks whether a device should no longer use an output.
+    EndUse(u32),
     /// Opens the unit, or the dialog that starts one.
     AskUnit,
     EndUnit,
@@ -162,6 +177,11 @@ impl Action {
             Action::Choose(Choose::ActiveLow(on)) => Action::Choose(Choose::ActiveLow(!on)),
             Action::LookForDriver(index) => Action::LoadDriver(index),
             Action::Choose(Choose::Safe(on)) => Action::Choose(Choose::Safe(!on)),
+            // Its buttons go, and these are next to them.
+            Action::RepairUse(number) => Action::EndUse(number),
+            Action::EndUse(_) => Action::AskUse,
+            // The field for the tags is closed.
+            Action::Write(Field::Tags) | Action::SaveTags | Action::Cancel => Action::EditTags,
             _ => return None,
         })
     }
@@ -194,6 +214,10 @@ pub(crate) enum Question {
     Changing,
     /// One of the device, or a new one.
     Function(Option<usize>),
+    /// What the open device should use of another one.
+    Use,
+    /// Whether to end that.
+    EndUse,
     /// The device at this port.
     Pair(u32),
     /// The kept driver for these numbers.
@@ -230,6 +254,9 @@ pub struct Known<'a> {
 
 pub struct Devices {
     pub(crate) all: Vec<Device>,
+    /// Which device can use an output of which other one. No number comes twice.
+    pub(crate) introductions: BTreeMap<u32, IntroductionInfo>,
+    pub(crate) next_introduction: u32,
     pub(crate) unit: Option<UnitInfo>,
     /// Units in the network, with their numbers.
     pub(crate) units: Vec<([u8; 16], String)>,
@@ -283,6 +310,8 @@ pub struct Devices {
     pub(crate) effects: Vec<DevicesRequest>,
 
     pub(crate) focus: Option<Action>,
+    /// What opened the dialog.
+    pub(crate) opener: Option<Action>,
     pub(crate) hover: Option<Action>,
     pub(crate) pressed: Option<Action>,
     button: bool,
@@ -298,6 +327,8 @@ impl Default for Devices {
     fn default() -> Self {
         Devices {
             all: Vec::new(),
+            introductions: BTreeMap::new(),
+            next_introduction: 0,
             unit: None,
             units: Vec::new(),
             finds_units: false,
@@ -335,6 +366,7 @@ impl Default for Devices {
             next: Self::FIRST,
             effects: Vec::new(),
             focus: None,
+            opener: None,
             hover: None,
             pressed: None,
             button: false,
@@ -359,6 +391,7 @@ impl Devices {
     /// The service is gone. A new one sends its list again.
     pub fn lost(&mut self) {
         self.all.clear();
+        self.introductions.clear();
         self.unit = None;
         self.units.clear();
         self.finds_units = false;
@@ -428,7 +461,9 @@ impl Devices {
                 }
             }
             DevicesEvent::Removed(key) => {
+                let name = self.device(key).map(|device| device.info.name.clone());
                 self.all.retain(|device| device.info.key != key);
+                self.introductions_without(key, name);
                 if self.selected == Some(key) {
                     self.select(None);
                 }
@@ -490,6 +525,15 @@ impl Devices {
                 }
                 return is_own;
             }
+            DevicesEvent::Introduced(info) => self.show_introduction(info),
+            DevicesEvent::IntroductionEnded(ended) => self.introduction_ended(&ended),
+            DevicesEvent::NotIntroduced {
+                id,
+                device,
+                problem,
+            } => return self.not_introduced(id, device, &problem),
+            // The chat asks it.
+            DevicesEvent::Question(_) => {}
             DevicesEvent::Failed { id, problem } => {
                 self.say_after.take_if(|(one, _)| *one == id);
                 return self.answered(id, Some(explain(&problem)));
@@ -529,7 +573,7 @@ impl Devices {
         }
     }
 
-    fn answered(&mut self, id: u32, problem: Option<String>) -> bool {
+    pub(crate) fn answered(&mut self, id: u32, problem: Option<String>) -> bool {
         let Some(place) = self.waiting.iter().position(|&(one, _)| one == id) else {
             return false;
         };
@@ -552,6 +596,10 @@ impl Devices {
         self.all.iter_mut().find(|device| device.info.key == key)
     }
 
+    pub(crate) fn device(&self, key: PublicKey) -> Option<&Device> {
+        self.all.iter().find(|device| device.info.key == key)
+    }
+
     pub(crate) fn current(&self) -> Option<&Device> {
         let mut all = self.all.iter();
         all.find(|device| Some(device.info.key) == self.selected)
@@ -560,6 +608,7 @@ impl Devices {
     fn select(&mut self, key: Option<PublicKey>) {
         self.selected = key;
         self.close_dialog();
+        self.focus = None;
         self.edits_tags = false;
         self.scroll = Scroll::default();
     }
@@ -627,7 +676,7 @@ impl Device {
     }
 
     /// Whether the word is in anything that a person knows about it.
-    fn has(&self, word: &str) -> bool {
+    pub(crate) fn has(&self, word: &str) -> bool {
         let info = &self.info;
         let own = [&info.name, &info.chip, &info.firmware].map(String::as_str);
         let functions = self.functions.iter().flat_map(|one| {
@@ -665,6 +714,9 @@ impl Devices {
 
     /// What `Close` means is up to the program around it.
     pub fn act(&mut self, action: Action) {
+        if self.question.is_none() {
+            self.opener = Some(action);
+        }
         match action {
             Action::Open(key) if self.find(key).is_some() => return self.select(Some(key)),
             Action::Back => {
@@ -740,7 +792,9 @@ impl Devices {
                 return self.ask(Question::RemoveDriver(ids));
             }
             Action::Cancel => {
-                self.close_dialog();
+                if self.question.is_some() {
+                    self.close_dialog();
+                }
                 self.edits_tags = false;
                 return;
             }
@@ -768,6 +822,14 @@ impl Devices {
             Action::AskNetwork => return self.ask_network(),
             Action::Details(place) => return self.ask_function(Some(place)),
             Action::AddFunction => return self.ask_function(None),
+            Action::AskUse => return self.ask_use(),
+            Action::UseDevice(key) => return self.use_device(key),
+            Action::UseOutput(place) => return self.use_output(place),
+            Action::StepBack => return self.step_back(),
+            Action::RepairUse(number) => return self.ask_repair(number),
+            Action::EndUse(number) => return self.ask_end_use(number),
+            Action::Agree if self.question == Some(Question::Use) => return self.introduce(),
+            Action::Agree if self.question == Some(Question::EndUse) => return self.end_use(),
             Action::Choose(choice) => return self.draft.choose(choice),
             Action::Save => return self.save(),
             Action::RemoveFunction => return self.remove_function(),
@@ -817,6 +879,12 @@ impl Devices {
             | Action::ShareDriver(..)
             | Action::Details(_)
             | Action::AddFunction
+            | Action::AskUse
+            | Action::UseDevice(_)
+            | Action::UseOutput(_)
+            | Action::StepBack
+            | Action::RepairUse(_)
+            | Action::EndUse(_)
             | Action::Choose(_)
             | Action::Save
             | Action::RemoveFunction
@@ -863,8 +931,9 @@ impl Devices {
             }
             Action::Remove => self.ask(Question::Remove),
             Action::Agree => {
-                self.focus = None;
-                match self.question.take() {
+                let question = self.question;
+                self.close_dialog();
+                match question {
                     Some(Question::Switch(place, on)) => self.switch(place, on),
                     Some(Question::Remove) => {
                         self.effects.push(DevicesRequest::Remove { device: key });
@@ -910,8 +979,7 @@ impl Devices {
             }
         }
         self.effects.extend(wishes);
-        self.question = None;
-        self.focus = None;
+        self.close_dialog();
     }
 
     pub(crate) fn ask(&mut self, question: Question) {
@@ -1015,6 +1083,12 @@ impl Devices {
                     }
                     Field::Tags if self.question.is_some() => Some(Action::Agree),
                     Field::Tags => Some(Action::SaveTags),
+                    Field::Find => self.first_candidate(),
+                    // Only the button itself allows it.
+                    Field::Name if self.question == Some(Question::Use) => {
+                        self.focus = Some(Action::Agree);
+                        None
+                    }
                     _ => Some(Action::Save),
                 };
             }
@@ -1041,6 +1115,7 @@ impl Devices {
             Field::Clock => &mut self.draft.clock,
             Field::Unit => &mut self.draft.unit,
             Field::Tags => &mut self.tags,
+            Field::Find => &mut self.draft.uses.search,
         }
     }
 
@@ -1062,8 +1137,10 @@ impl Devices {
         };
         self.focus = Some(Action::Write(field));
         self.editor(field).edit(fonts, edit);
-        if field == Field::Search {
-            self.list = Scroll::default();
+        match field {
+            Field::Search => self.list = Scroll::default(),
+            Field::Find => self.dialog = Scroll::default(),
+            _ => {}
         }
     }
 

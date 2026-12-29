@@ -13,8 +13,10 @@ test = false
 [dependencies]
 evolos-analysis-view = { path = "../analysis" }
 evolos-actions = { path = "../../sdk/actions" }
+evolos-automation-view = { path = "../automation" }
 evolos-catalog = { path = "../catalog" }
 evolos-cell = { path = "../../sdk/cell" }
+evolos-device = { path = "../../sdk/device" }
 evolos-devices-view = { path = "../devices" }
 evolos-driver-files = { path = "../../sdk/driver-files" }
 evolos-elements = { path = "../../elements" }
@@ -29,5 +31,5 @@ evolos-workshop-view = { path = "../workshop" }
 libm = "0.2.16"
 
 [dev-dependencies]
-evolos-device = { path = "../../sdk/device" }
+linked_list_allocator = { version = "0.10.6", default-features = false }
 evolos-zones = { path = "../../abilities/time/zones" }

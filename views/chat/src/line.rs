@@ -17,6 +17,7 @@ use crate::{
     app::{Action, App, View},
     view::{HEADER, PANEL},
 };
+pub(crate) use sight::without_frame;
 pub(crate) use steps::Steps;
 
 /// How high it is while it is closed.
@@ -60,7 +61,7 @@ impl App {
             View::Chat => false,
             // The first start leads through a few steps, one after the other.
             View::Setup => self.setup.is_finished,
-            View::Devices | View::Workshop | View::Analysis => true,
+            View::Devices | View::Automation | View::Workshop | View::Analysis => true,
             View::Made(_) => !self.line.is_full && !self.is_covered(),
         }
     }
@@ -218,6 +219,7 @@ impl App {
             View::Chat => {}
             View::Setup => self.setup.leave_focus(),
             View::Devices => self.devices.leave_focus(),
+            View::Automation => self.automation.leave_focus(),
             View::Workshop => self.workshop.leave_focus(),
             View::Analysis => self.analysis.leave_focus(),
             View::Made(_) => _ = self.on_screen(|view| view.leave()),
@@ -230,6 +232,7 @@ impl App {
             View::Chat => true,
             View::Setup => self.setup.is_at_end(forward),
             View::Devices => self.devices.is_at_end(forward),
+            View::Automation => self.automation.is_at_end(forward),
             View::Workshop => self.workshop.is_at_end(forward),
             View::Analysis => self.analysis.is_at_end(forward),
             View::Made(_) => self.on_screen(|view| view.step(forward)) != Some(true),
@@ -241,6 +244,7 @@ impl App {
         match self.view {
             View::Setup => self.setup.move_focus(forward),
             View::Devices => self.devices.move_focus(forward),
+            View::Automation => self.automation.move_focus(forward),
             View::Workshop => self.workshop.move_focus(forward),
             View::Analysis => self.analysis.move_focus(forward),
             View::Chat | View::Made(_) => {}

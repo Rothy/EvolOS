@@ -1,13 +1,18 @@
 //! One paired device: what it said, and what a person said about it.
 
+pub mod introducing;
 pub mod leading;
+pub mod things;
 pub mod updating;
 
 use alloc::{boxed::Box, collections::VecDeque, rc::Rc, string::String, vec::Vec};
-use core::{net::SocketAddr, time::Duration};
+use core::{
+    net::{IpAddr, SocketAddr},
+    time::Duration,
+};
 use evolos_device::{
-    About, Function, Functions, Kind, Link, MAX_NAME, Managers, NetworkStatus, PICTURE_PART,
-    Picture, PublicKey, Refusal, Reply, Request, Right, Rights,
+    About, Function, Functions, Kind, Link, MAX_NAME, Managers, Name, NetworkStatus, PICTURE_PART,
+    Permit, Picture, PublicKey, Refusal, Reply, Request, Right, Rights, Target,
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent, FIRST_RIGHTS,
@@ -16,6 +21,7 @@ use evolos_protocol::{
 };
 
 use crate::{pairing::places, saved::SavedDevice};
+use introducing::Asking;
 use leading::Lead;
 use updating::{Image, Sending, part, patience};
 
@@ -66,6 +72,14 @@ pub enum Wish {
     Offer(Rc<Image>, usize),
     Part(Rc<Image>, u32),
     Install,
+    /// Who may use its outputs.
+    Permits,
+    Permit(Permit),
+    Forbid(Permit),
+    /// Which outputs of others it uses.
+    Targets,
+    SetTarget(Box<Target>),
+    RemoveTarget(Name),
 }
 
 impl Wish {
@@ -86,6 +100,11 @@ impl Wish {
                 | Wish::Offer(..)
                 | Wish::Part(..)
                 | Wish::Install
+                | Wish::Permits
+                | Wish::Forbid(_)
+                | Wish::Targets
+                | Wish::SetTarget(_)
+                | Wish::RemoveTarget(_)
         )
     }
 }
@@ -116,11 +135,34 @@ impl Shown {
     }
 }
 
+/// Who wants something, with their number for it. The numbers of the chat and
+/// those of Automation can be the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asker {
+    Chat(u32),
+    Control(u32),
+}
+
+impl Asker {
+    fn chat(self) -> Option<u32> {
+        match self {
+            Asker::Chat(id) => Some(id),
+            Asker::Control(_) => None,
+        }
+    }
+}
+
 struct Job {
     /// `None` if the service itself wants to know.
-    id: Option<u32>,
+    id: Option<Asker>,
     wish: Wish,
     deadline: Duration,
+}
+
+impl Job {
+    fn is_of_automation(&self) -> bool {
+        matches!(self.id, Some(Asker::Control(_)))
+    }
 }
 
 /// The request on its way. There is one at a time.
@@ -132,11 +174,23 @@ struct Sent {
 struct Known {
     function: Function,
     said: Said,
+    /// As the page shows it: measured while somebody can see what happens.
     on: Option<bool>,
+    /// The same with the time, but kept until the next visit. Only for
+    /// Automation, which says how old it is.
+    last: Option<(bool, Duration)>,
+}
+
+impl Known {
+    fn forget(&mut self) {
+        (self.on, self.last) = (None, None);
+    }
 }
 
 pub struct Device {
     pub key: PublicKey,
+    /// What Automation calls it.
+    pub owner: [u8; 16],
     pub name: String,
     pub rights: Rights,
     tags: Vec<Tag>,
@@ -155,8 +209,12 @@ pub struct Device {
     /// Requests can be sent now.
     has_line: bool,
     last_contact: Option<Duration>,
+    /// Where the last visit reached it.
+    reached: Option<IpAddr>,
     jobs: VecDeque<Job>,
     sent: Option<Sent>,
+    /// The last turn went to a wish of Automation.
+    served_automation: bool,
     number: u16,
     about: Option<About>,
     network: Option<NetworkStatus>,
@@ -184,12 +242,15 @@ pub struct Device {
     pub is_awaited: bool,
     sending: Option<Sending>,
     sent_firmware: Option<Result<(), DeviceProblem>>,
+    asking: Asking,
 }
 
 /// What came out of a step.
 #[derive(Default)]
 pub struct Outcome {
     pub events: Vec<DevicesEvent>,
+    /// What became of wishes of Automation: what was measured, or why not.
+    pub control: Vec<(u32, Result<bool, DeviceProblem>)>,
     pub send: Option<(u16, Request)>,
     /// What the list shows is different now.
     pub is_changed: bool,
@@ -200,9 +261,20 @@ pub struct Outcome {
 }
 
 impl Outcome {
-    fn fail(&mut self, id: Option<u32>, problem: DeviceProblem) {
-        self.events
-            .extend(id.map(|id| DevicesEvent::Failed { id, problem }));
+    fn fail(&mut self, id: Option<Asker>, problem: DeviceProblem) {
+        match id {
+            Some(Asker::Chat(id)) => self.events.push(DevicesEvent::Failed { id, problem }),
+            Some(Asker::Control(number)) => self.control.push((number, Err(problem))),
+            None => {}
+        }
+    }
+
+    fn measured(&mut self, id: Option<Asker>, on: bool) {
+        match id {
+            Some(Asker::Chat(id)) => self.events.push(DevicesEvent::State { id, on }),
+            Some(Asker::Control(number)) => self.control.push((number, Ok(on))),
+            None => {}
+        }
     }
 }
 
@@ -210,6 +282,7 @@ impl Device {
     pub fn new(key: PublicKey, name: String, addresses: &[SocketAddr]) -> Self {
         let mut device = Self {
             key,
+            owner: things::owner(&key),
             name,
             rights: FIRST_RIGHTS,
             tags: Vec::new(),
@@ -223,8 +296,10 @@ impl Device {
             is_refused: false,
             has_line: false,
             last_contact: None,
+            reached: None,
             jobs: VecDeque::new(),
             sent: None,
+            served_automation: false,
             number: 0,
             about: None,
             network: None,
@@ -244,6 +319,7 @@ impl Device {
             is_awaited: false,
             sending: None,
             sent_firmware: None,
+            asking: Asking::default(),
         };
         for &address in addresses.iter().rev() {
             device.reached_at(address);
@@ -388,8 +464,10 @@ impl Device {
         (self.is_connected, self.has_line) = (true, true);
         self.is_refused = false;
         self.knows_firmware = false;
+        self.asking.connected();
         self.claims = self.lead.is_some();
         self.reached_at(address);
+        self.reached = Some(address.ip().to_canonical());
         self.last_contact = Some(now);
         outcome.is_changed = true;
         // Its network, to learn where else it can be reached.
@@ -420,7 +498,7 @@ impl Device {
     pub fn left(&mut self) -> Outcome {
         self.has_line = false;
         self.sent = None;
-        self.forget_states();
+        self.stop_seeing();
         Outcome {
             is_changed: true,
             ..Outcome::default()
@@ -433,16 +511,19 @@ impl Device {
         let is_changed = self.is_connected || self.is_refused != is_refused;
         (self.is_connected, self.is_refused) = (false, is_refused);
         self.picture = None;
+        self.forget_states();
         Outcome {
             is_changed,
             ..Outcome::default()
         }
     }
 
-    /// Asks for the news, unless it has something to do anyway.
+    /// Asks for the news, unless it has something to do anyway. New firmware can
+    /// take long, and the states must not get old meanwhile.
     pub fn look(&mut self, now: Duration) -> Outcome {
         let mut outcome = Outcome::default();
-        if self.has_line && self.jobs.is_empty() {
+        let can_wait = |job: &Job| job.is_of_automation() || job.wish.is_update();
+        if self.has_line && self.jobs.iter().all(can_wait) {
             self.add(None, Wish::Look, now);
             self.go_on(&mut outcome, now);
         }
@@ -450,7 +531,12 @@ impl Device {
     }
 
     pub fn is_busy(&self) -> bool {
-        !self.jobs.is_empty() || self.sending.is_some() || self.is_awaited
+        !self.jobs.is_empty() || self.is_updating()
+    }
+
+    /// Whether nothing is to do except for Automation, whose wishes may never end.
+    fn is_idle(&self) -> bool {
+        self.jobs.iter().all(Job::is_of_automation)
     }
 
     /// Whether a person or a model waits for it.
@@ -458,22 +544,28 @@ impl Device {
         self.sending.is_some() || self.jobs.iter().any(|job| job.id.is_some())
     }
 
-    /// Nobody sees any more what happens to the pins.
-    fn forget_states(&mut self) {
+    /// Nobody sees any more what happens to the pins, until the next visit.
+    fn stop_seeing(&mut self) {
         self.has_looked = false;
         self.known.iter_mut().for_each(|known| known.on = None);
+    }
+
+    /// Nobody knows when the next visit will be.
+    fn forget_states(&mut self) {
+        self.has_looked = false;
+        self.known.iter_mut().for_each(Known::forget);
     }
 
     fn end_jobs(&mut self, outcome: &mut Outcome) {
         let sent = self.sent.take();
         let (mut is_first, mut installs) = (true, false);
-        for job in self.jobs.drain(..) {
+        for job in core::mem::take(&mut self.jobs) {
             let has_left = is_first && sent.as_ref().is_some_and(|sent| !sent.is_look);
             if has_left && job.wish == Wish::Install {
                 // It starts again at once, so the answer can get lost.
                 installs = true;
             }
-            outcome.fail(job.id, given_up(&job.wish, has_left));
+            self.fail(&job, given_up(&job.wish, has_left), outcome);
             is_first = false;
         }
         if installs {
@@ -482,13 +574,18 @@ impl Device {
     }
 
     pub fn wish(&mut self, id: u32, wish: Wish, now: Duration) -> Outcome {
+        self.ask(Asker::Chat(id), wish, now)
+    }
+
+    pub fn ask(&mut self, asker: Asker, wish: Wish, now: Duration) -> Outcome {
+        let id = Some(asker);
         let mut outcome = Outcome::default();
         if let Err(problem) = self.check(&wish) {
-            outcome.fail(Some(id), problem);
+            outcome.fail(id, problem);
         } else if self.jobs.len() >= MOST_JOBS {
-            outcome.fail(Some(id), DeviceProblem::Busy);
+            outcome.fail(id, DeviceProblem::Busy);
         } else {
-            self.add(Some(id), wish, now);
+            self.add(id, wish, now);
             self.go_on(&mut outcome, now);
         }
         outcome
@@ -502,7 +599,7 @@ impl Device {
         let is_new = rights.observe && !self.rights.observe;
         self.rights = rights;
         if !rights.observe {
-            self.known.iter_mut().for_each(|known| known.on = None);
+            self.known.iter_mut().for_each(Known::forget);
             self.network = None;
             self.parts.clear();
         }
@@ -514,7 +611,7 @@ impl Device {
         outcome
     }
 
-    fn add(&mut self, id: Option<u32>, wish: Wish, now: Duration) {
+    fn add(&mut self, id: Option<Asker>, wish: Wish, now: Duration) {
         let patience = if self.has_line {
             patience(&wish)
         } else {
@@ -525,16 +622,19 @@ impl Device {
             wish,
             deadline: now + patience,
         };
-        // Nobody waits for what the service asks by itself.
+        // The chat comes before all others, and nobody waits for what the service
+        // asks by itself.
+        let rank = |job: &Job| match job.id {
+            Some(Asker::Chat(_)) => 0,
+            Some(Asker::Control(_)) => 1,
+            None if job.wish.is_about_neighbors() => 1,
+            None => 2,
+        };
         let first = usize::from(self.sent.is_some());
-        let own = self
-            .jobs
-            .iter()
-            .skip(first)
-            .position(|job| job.id.is_none());
-        match own {
-            Some(place) if id.is_some() => self.jobs.insert(first + place, job),
-            _ => self.jobs.push_back(job),
+        let mut waiting = self.jobs.iter().skip(first);
+        match waiting.position(|other| rank(other) > rank(&job)) {
+            Some(place) => self.jobs.insert(first + place, job),
+            None => self.jobs.push_back(job),
         }
     }
 
@@ -562,7 +662,7 @@ impl Device {
 
     /// Asks for everything on the open page.
     fn ask_news(&mut self, now: Duration) {
-        let is_idle = self.has_line && self.jobs.is_empty();
+        let is_idle = self.has_line && self.is_idle();
         let Some(watch) = self
             .watch
             .as_mut()
@@ -641,6 +741,18 @@ impl Device {
             | Wish::Managers
             | Wish::Lead(_)
             | Wish::SetManagers(_) => return Ok(()),
+            // An end needs no right, because it only takes something away.
+            Wish::Permits | Wish::Targets | Wish::Forbid(_) | Wish::RemoveTarget(_) => {
+                return Ok(());
+            }
+            Wish::SetTarget(_) => {
+                needs(Right::Develop)?;
+                return self.can_be_introduced();
+            }
+            Wish::Permit(_) => {
+                needs(Right::Develop)?;
+                self.can_be_introduced()?;
+            }
             Wish::Offer(..) | Wish::Part(..) | Wish::Install => return needs(Right::Develop),
             Wish::Read(_) => needs(Right::Observe)?,
             Wish::Network | Wish::Search | Wish::Measure(_) | Wish::Picture(_) => {
@@ -675,6 +787,7 @@ impl Device {
                     .then_some(())
                     .ok_or(DeviceProblem::Consent)
             }
+            Wish::Permit(permit) => self.output(&permit.function).map(|_| ()),
             _ => Ok(()),
         }
     }
@@ -691,29 +804,57 @@ impl Device {
         while self.sent.is_none() {
             self.send_on(now);
             self.claim(now);
+            self.take_turns(now);
             let Some(job) = self.jobs.front() else {
                 return;
             };
             if let Err(problem) = self.check(&job.wish) {
-                outcome.fail(job.id, problem);
-                self.jobs.pop_front();
+                self.fail_first(problem, outcome);
                 continue;
             }
             if now >= job.deadline {
-                outcome.fail(job.id, given_up(&job.wish, false));
-                self.jobs.pop_front();
+                let problem = given_up(&job.wish, false);
+                self.fail_first(problem, outcome);
                 continue;
             }
             if !self.has_line {
                 return;
             }
             let is_look = job.wish.needs_functions();
+            let is_of_automation = job.is_of_automation();
             let request = if is_look {
                 Request::Functions
             } else {
                 request(&job.wish)
             };
+            self.served_automation = is_of_automation;
             self.send(request, is_look, outcome);
+        }
+    }
+
+    /// After each wish of Automation, something else gets a turn. Otherwise an
+    /// Automation without rest keeps new firmware and all news away.
+    fn take_turns(&mut self, now: Duration) {
+        if !self.has_line {
+            return;
+        }
+        let is_next = self.jobs.front().is_some_and(Job::is_of_automation);
+        if self.served_automation
+            && is_next
+            && let Some(at) = self.jobs.iter().position(|job| !job.is_of_automation())
+            && let Some(job) = self.jobs.remove(at)
+        {
+            self.jobs.push_front(job);
+        }
+        // Nobody waits for what the service asks by itself, so only the time that
+        // the device needs counts. A person can wait for an introduction, but not
+        // on a device that gets new firmware.
+        let is_updating = self.is_updating();
+        if let Some(job) = self.jobs.front_mut()
+            && job.id.is_none()
+            && (is_updating || !job.wish.is_about_neighbors())
+        {
+            job.deadline = now + patience(&job.wish);
         }
     }
 
@@ -740,7 +881,7 @@ impl Device {
         }
         self.go_on(&mut outcome, now);
         // The page changes once for each round, not with every value.
-        if self.jobs.is_empty()
+        if self.is_idle()
             && let Some(watch) = &mut self.watch
             && core::mem::take(&mut watch.is_new)
         {
@@ -762,7 +903,11 @@ impl Device {
                 let before = self.changed.take();
                 self.changed = (!is_same).then_some(functions);
                 self.has_looked = true;
-                outcome.is_changed |= self.changed != before;
+                if self.changed != before {
+                    outcome.is_changed = true;
+                    // Whoever changed them can have taken a permit along.
+                    self.asking.is_new();
+                }
                 None
             }
             Reply::Refused(refusal) => Some(DeviceProblem::Refused(refusal)),
@@ -773,10 +918,10 @@ impl Device {
         };
         // The person may have taken a right back in the meantime.
         if let Some(problem) = problem.or_else(|| self.check(&job.wish).err()) {
-            return outcome.fail(job.id, problem);
+            return self.fail(&job, problem, outcome);
         }
         if now >= job.deadline {
-            return outcome.fail(job.id, given_up(&job.wish, false));
+            return self.fail(&job, given_up(&job.wish, false), outcome);
         }
         if job.wish == Wish::Look {
             return self.read_all(now);
@@ -820,16 +965,17 @@ impl Device {
                 outcome.is_changed = true;
             }
             (Wish::Read(function) | Wish::Switch { function, .. }, Reply::State { on }) => {
-                self.set_state(&function, Some(on), outcome);
-                let state = job.id.map(|id| DevicesEvent::State { id, on });
-                outcome.events.extend(state);
+                self.set_state(&function, Some((on, now)), outcome);
+                outcome.measured(job.id, on);
             }
             (Wish::Describe(functions), Reply::Described(cautions)) => {
                 self.accept(&functions);
+                self.asking.is_new();
                 outcome.is_changed = true;
                 let cautions = cautions.into_iter().collect();
                 self.refresh(now);
-                let described = job.id.map(|id| DevicesEvent::Described { id, cautions });
+                let id = job.id.and_then(Asker::chat);
+                let described = id.map(|id| DevicesEvent::Described { id, cautions });
                 outcome.events.extend(described);
             }
             (Wish::Network, Reply::Network(status)) => {
@@ -875,9 +1021,9 @@ impl Device {
             }
             (Wish::Setup(DeviceSetup::Rename(_)), Reply::Renamed)
             | (Wish::Setup(DeviceSetup::Join(_)), Reply::Network(_)) => {
-                outcome
-                    .events
-                    .extend(job.id.map(|id| DevicesEvent::Done { id }));
+                let id = job.id.and_then(Asker::chat);
+                let done = id.map(|id| DevicesEvent::Done { id });
+                outcome.events.extend(done);
                 self.refresh(now);
             }
             (Wish::Owners, Reply::Owners { owners, .. }) => {
@@ -892,12 +1038,16 @@ impl Device {
                 Reply::Refused(refusal),
             ) => self.not_managed(&wish, refusal, now, outcome),
             (wish, reply) if wish.is_update() => self.took(&wish, reply, now),
+            (wish, reply) if wish.is_about_neighbors() => self.told_neighbors(&wish, reply),
             (Wish::Picture(start), Reply::Picture(part)) => self.drawn(start, part, now),
             // No screen, or an older firmware.
             (Wish::Picture(_), Reply::Refused(_)) => self.show_picture(None),
             // An older firmware, or a device without a bus.
             (Wish::Search, Reply::Refused(_)) => self.parts.clear(),
-            (_, Reply::Refused(refusal)) => {
+            (wish, Reply::Refused(refusal)) => {
+                if matches!(wish, Wish::Read(_)) {
+                    self.forget_state(&wish, outcome);
+                }
                 outcome.fail(job.id, DeviceProblem::Refused(refusal));
             }
             (wish, _) => {
@@ -976,11 +1126,13 @@ impl Device {
             }));
     }
 
-    fn set_state(&mut self, name: &str, on: Option<bool>, outcome: &mut Outcome) {
+    fn set_state(&mut self, name: &str, measured: Option<(bool, Duration)>, outcome: &mut Outcome) {
         let mut all = self.known.iter_mut();
         if let Some(known) = all.find(|known| is_same(&known.function.name, name)) {
-            outcome.is_changed |= known.on != on;
-            known.on = on;
+            let on = measured.map(|(on, _)| on);
+            let is_gone = measured.is_none() && known.last.is_some();
+            outcome.is_changed |= known.on != on || is_gone;
+            (known.on, known.last) = (on, measured);
         }
     }
 
@@ -1003,7 +1155,7 @@ impl Device {
             if job.wish == Wish::Install {
                 self.end_sending(Ok(()));
             }
-            outcome.fail(job.id, given_up(&job.wish, !sent.is_look));
+            self.fail(&job, given_up(&job.wish, !sent.is_look), &mut outcome);
         }
         self.ask_news(now);
         self.go_on(&mut outcome, now);
@@ -1012,8 +1164,9 @@ impl Device {
 
     pub fn deadline(&self) -> Option<Duration> {
         let job = self.jobs.front().map(|job| job.deadline);
-        let watch = self.watch.as_ref().filter(|_| self.has_line);
-        job.or(watch.map(|watch| watch.due))
+        let is_idle = self.has_line && self.is_idle();
+        let watch = self.watch.as_ref().filter(|_| is_idle);
+        job.into_iter().chain(watch.map(|watch| watch.due)).min()
     }
 
     pub fn say(&mut self, name: &str, said: Said) -> bool {
@@ -1059,6 +1212,7 @@ impl Device {
                     function: function.clone(),
                     said,
                     on: None,
+                    last: None,
                 }
             })
             .collect();
@@ -1081,7 +1235,15 @@ impl Device {
 /// Only a wish that changes something can leave a doubt behind.
 fn given_up(wish: &Wish, has_left: bool) -> DeviceProblem {
     match wish {
-        Wish::Switch { .. } | Wish::Describe(_) | Wish::Setup(_) if has_left => {
+        Wish::Switch { .. }
+        | Wish::Describe(_)
+        | Wish::Setup(_)
+        | Wish::Permit(_)
+        | Wish::Forbid(_)
+        | Wish::SetTarget(_)
+        | Wish::RemoveTarget(_)
+            if has_left =>
+        {
             DeviceProblem::Unconfirmed
         }
         _ => DeviceProblem::Unreachable,
@@ -1116,10 +1278,16 @@ fn request(wish: &Wish) -> Request {
         Wish::Offer(image, which) => Request::Update(image.offers[*which].clone()),
         Wish::Part(image, start) => part(image, *start),
         Wish::Install => Request::Install,
+        Wish::Permits => Request::Permits,
+        Wish::Permit(permit) => Request::Permit(permit.clone()),
+        Wish::Forbid(permit) => Request::Forbid(permit.clone()),
+        Wish::Targets => Request::Targets,
+        Wish::SetTarget(target) => Request::SetTarget((**target).clone()),
+        Wish::RemoveTarget(name) => Request::RemoveTarget(name.clone()),
     }
 }
 
-fn is_same(one: &str, other: &str) -> bool {
+pub fn is_same(one: &str, other: &str) -> bool {
     one.eq_ignore_ascii_case(other)
 }
 

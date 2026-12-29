@@ -58,28 +58,33 @@ So one EvolOS hands them out:
 
 ### A cell of its own
 
-The new cell `devices` in `services/devices` keeps the list, holds the connections and checks every request. It gets no right from the manager, only four channels:
+The new cell `devices` in `services/devices` keeps the list, holds the connections and checks every request. It gets no right from the manager, only channels:
 
 ```text
     chat ---- devices ---- network ---- device
-                 |
-              storage
+      |        |   |
+      |        |   +------ storage, usb
+      |        |
+      +---- automate
 ```
 
 | Channel | Content |
 |---|---|
 | `Devices`, with the chat | Requests of the user, and what the list shows |
 | `DeviceConnections`, with the network | Open, send and close, like the connections of the picker |
+| `UnitConnections`, with the network | The other managers of a [unit](0051-units.md) |
 | `DeviceList`, with the storage | What has to survive a restart |
+| `Serial`, with the USB driver | What is [plugged in](0032-devices-over-usb.md) |
+| `Control`, with [Automation](0056-automation-beside-devices.md#what-is-built) | Names and states of outputs and contacts, and wishes to switch. No key and no address |
 | Manager | As for every cell |
 
 It alone holds the private key of EvolOS and speaks Noise. The chat never sees the key, and the network sees only encrypted bytes.
 
 The network connects this cell only to the home network and only to the port of EvolOS Embedded. So a flaw in it leads neither into the internet nor to other servers at home. The picker cannot reach devices.
 
-The device listens with TCP on port 48630 and holds two connections. Connecting and the first request together may take five seconds, so the service asks at once. The device ends a connection after 30 seconds without a message, so the service asks for the state before that. The first packets after a device joined its Wi-Fi can get lost, so one failed try means nothing.
+The device listens with TCP on port 48630 and holds [four connections](0050-devices-talk-directly.md#consequences). Connecting and the first request together may take five seconds, so the service asks at once. The device ends a connection after 30 seconds without a message, so the service asks for the state before that. The first packets after a device joined its Wi-Fi can get lost, so one failed try means nothing.
 
-The network service holds eight connections for everything, so EvolOS cannot stay connected to hundreds of devices. The service visits them in turn with a few connections, asks for the state and ends the connection. At most six are connected at a time. A device that a person or the chat uses goes first. An order waits up to eight seconds for its connection, because one try can get lost. "Connected" in the list therefore means that the last visit worked.
+The network service holds eight connections for everything, so EvolOS cannot stay connected to hundreds of devices. The service visits them in turn with a few connections, asks for the state and ends the connection. At most six are connected at a time. A device that a person or the chat uses goes first. In the queue of a device, the chat comes first. The rest [takes turns](0056-automation-beside-devices.md#what-is-built). An order waits up to eight seconds for its connection, because one try can get lost. "Connected" in the list therefore means that the last visit worked.
 
 ### The key is the identity, an address is only a hint
 
@@ -126,7 +131,7 @@ Until then, these three apply:
 |---|---|
 | Observe | Reading the state of functions and of its network |
 | Control | Switching |
-| Develop | Describing what is connected, changing its name and network, later firmware |
+| Develop | Describing what is connected, changing its name and network, [new firmware](0055-firmware-from-evolos.md), [introducing it to another device](0050-devices-talk-directly.md#how-evolos-introduces-them) |
 
 - None includes another. Whoever has only Control can switch and sees the state in the answer, but reads nothing else.
 - Every owner may ask what the device is and which functions it has. Without that, EvolOS could not notice that a function changed.
@@ -167,6 +172,12 @@ EvolOS already calls the parts of the PC devices, in `show_hardware`. The descri
 
 So the small model decides only between a few finished choices, and without a device it reads nothing more than today. The names of functions go to a model on another computer only if the user approved that computer.
 
+### What Automation may ask
+
+[Automation](0056-automation-beside-devices.md) is a cell of its own and has no way to a device. It can only ask this service to switch an output. The same rules hold as for the chat: the right to control, and functions that a person accepted.
+
+If nobody called the output harmless, the service asks the person itself, through the chat. It does not believe Automation that somebody agreed. How it works in detail and how far it is tested is in [ADR 0056](0056-automation-beside-devices.md#what-is-built).
+
 ### The view
 
 `views/devices` runs in the cell of the chat, like Setup. It opens by an order. Before a device is paired or plugged in, "show devices" still means the parts of this PC. A way from Setup is still missing. It has two parts: a list to find a device, and a page for each device.
@@ -204,6 +215,12 @@ With the right to develop, a person can change on the page what is connected, th
 - What is written stays in the dialog until the device has taken it, so a refused pin can be corrected.
 - **The Wi-Fi password** goes only to the device, over the encrypted connection. No cell saves it and no message of the device contains it. The device goes back to the old Wi-Fi if the new one does not work. EvolOS cannot know whether it reaches the device in the new one, so the dialog warns of that.
 - The name in EvolOS can be changed without this right, because it is only here. With it, the device gets the same name.
+
+### Together with other devices
+
+A device can use an output of another one directly, also while EvolOS is off. A person introduces the two on the page of the device that wants something. The page lists what this device uses of others and what others use of it, and can end each of them. It needs the right to develop on both devices. [ADR 0050](0050-devices-talk-directly.md#how-evolos-introduces-them) says how it works, what happens at the end and how far it is tested.
+
+### Removing a device
 
 Removing asks first. It deletes the key of the device here, and the text explains that the device itself forgets its owner only over the cable.
 

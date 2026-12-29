@@ -12,8 +12,8 @@ const CELLAR: PublicKey = PublicKey([2; 32]);
 const LIGHT_ON: &str =
     r#"{"name": "switch_device", "arguments": {"function": "garden light", "state": "on"}}"#;
 
-fn add(app: &mut App, key: PublicKey, name: &str, functions: &[(&str, Harm)]) {
-    app.device(DevicesEvent::Device(DeviceInfo {
+pub fn info(key: PublicKey, name: &str) -> DeviceInfo {
+    DeviceInfo {
         key,
         kind: DeviceKind::Embedded,
         offers: Offers { functions: true },
@@ -26,10 +26,17 @@ fn add(app: &mut App, key: PublicKey, name: &str, functions: &[(&str, Harm)]) {
         last_contact: None,
         chip: "Fake".into(),
         firmware: "1".into(),
-        functions: functions.len() as u8,
+        functions: 0,
         standing: evolos_protocol::Standing::Unknown,
         updates: evolos_protocol::Updates::Manual,
         update: evolos_protocol::Update::Nothing,
+    }
+}
+
+fn add(app: &mut App, key: PublicKey, name: &str, functions: &[(&str, Harm)]) {
+    app.device(DevicesEvent::Device(DeviceInfo {
+        functions: functions.len() as u8,
+        ..info(key, name)
     }));
     for (index, (name, harm)) in functions.iter().enumerate() {
         app.device(DevicesEvent::Function {

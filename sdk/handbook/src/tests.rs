@@ -57,6 +57,10 @@ fn questions_about_this_computer_find_their_topic() {
         ("How do I set a static IP?", "network"),
         ("How do I pair a device?", "devices"),
         ("Wie kann ich ein Gerät koppeln?", "devices"),
+        ("Where do I see all my switches?", "automation"),
+        ("Wo sehe ich alle Kontakte?", "automation"),
+        ("Can one device switch another device?", "devices-together"),
+        ("Wie kann ich zwei Geräte verbinden?", "devices-together"),
         ("How do I start a unit?", "units"),
         ("What is an active manager?", "units"),
         ("How can a second EvolOS join my unit?", "join-a-unit"),
@@ -152,4 +156,14 @@ fn models_get_no_markdown() {
     let facts = facts("How do I change the keyboard layout?").unwrap();
     assert!(facts.contains("select Keyboard.") && facts.contains("\"Switch the keyboard to US\""));
     assert!(!facts.contains("**") && !facts.contains('`') && !facts.contains("Search"));
+}
+
+/// The AI answers from here, so what a person can do on a page has to be here.
+#[test]
+fn it_says_how_two_devices_work_together() {
+    let question = "How can a button on one device switch a lamp on another device?";
+    let found = find(question);
+    let says = |topic: &Topic| topic.text.contains("Use something of another device");
+    assert!(found.iter().any(says), "found {:?}", names(question));
+    assert!(topics().any(|topic| says(&topic)), "no topic at all");
 }

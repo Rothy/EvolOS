@@ -20,6 +20,8 @@ const WITH_UNIT: u8 = 3;
 const WITH_UPDATES: u8 = 4;
 /// The same, and then the key that signs firmware for the devices of a unit.
 const WITH_PUBLISHER: u8 = 5;
+/// The same, but with that key or without one, and then the introductions.
+const WITH_INTRODUCTIONS: u8 = 6;
 
 #[derive(Serialize, Deserialize)]
 pub struct SavedDevice {
@@ -45,6 +47,9 @@ pub struct SavedList {
     /// because the devices learn a new one only over the cable.
     #[serde(skip)]
     pub publisher: Option<[u8; 32]>,
+    /// Behind all of it, and only if there are any.
+    #[serde(skip)]
+    pub introductions: Vec<SavedIntroduction>,
 }
 
 /// About new firmware for the devices.
@@ -58,11 +63,31 @@ pub struct SavedUpdates {
     pub trying: Option<(PublicKey, String)>,
 }
 
+/// One device may use one output of another one.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedIntroduction {
+    pub asks: PublicKey,
+    pub name: String,
+    pub acts: PublicKey,
+    pub function: String,
+    pub state: SavedState,
+}
+
+/// Not the one of the messages, because the order counts on every stick.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SavedState {
+    Beginning,
+    Known,
+    Lost,
+    Ending { asks: bool, acts: bool },
+}
+
 impl SavedList {
     pub fn write(&self, unit: Option<&Unit>) -> Vec<u8> {
         const FINE: &str = "a list can always be written";
         let has_updates = self.updates != SavedUpdates::default();
         let version = match unit {
+            _ if !self.introductions.is_empty() => WITH_INTRODUCTIONS,
             _ if self.publisher.is_some() => WITH_PUBLISHER,
             _ if has_updates => WITH_UPDATES,
             Some(_) => WITH_UNIT,
@@ -70,7 +95,10 @@ impl SavedList {
         };
         let mut data = Vec::from([version]);
         data.extend(postcard::to_allocvec(self).expect(FINE));
-        if let Some(publisher) = &self.publisher {
+        if !self.introductions.is_empty() {
+            let more = (unit, &self.updates, &self.publisher, &self.introductions);
+            data.extend(postcard::to_allocvec(&more).expect(FINE));
+        } else if let Some(publisher) = &self.publisher {
             let more = (unit, &self.updates, publisher);
             data.extend(postcard::to_allocvec(&more).expect(FINE));
         } else if has_updates {
@@ -93,6 +121,7 @@ impl SavedList {
                     devices: Vec::new(),
                     updates: SavedUpdates::default(),
                     publisher: None,
+                    introductions: Vec::new(),
                 };
                 Ok((list, None))
             }
@@ -114,20 +143,24 @@ impl SavedList {
                 }
                 Ok((list, Some(unit)))
             }
-            Some((version @ (&WITH_UPDATES | &WITH_PUBLISHER), data)) => {
+            Some((version @ (&WITH_UPDATES | &WITH_PUBLISHER | &WITH_INTRODUCTIONS), data)) => {
                 let (list, more) = postcard::take_from_bytes(data).map_err(|_| Unreadable)?;
                 let mut list: SavedList = list;
-                let (unit, updates) = if *version == WITH_UPDATES {
-                    whole::<(Option<Unit>, SavedUpdates)>(more)?
-                } else {
-                    let (unit, updates, publisher) = whole(more)?;
-                    list.publisher = Some(publisher);
-                    (unit, updates)
-                };
+                let unit: Option<Unit>;
+                match *version {
+                    WITH_UPDATES => (unit, list.updates) = whole(more)?,
+                    WITH_PUBLISHER => {
+                        let publisher;
+                        (unit, list.updates, publisher) = whole(more)?;
+                        list.publisher = Some(publisher);
+                    }
+                    _ => {
+                        (unit, list.updates, list.publisher, list.introductions) = whole(more)?;
+                    }
+                }
                 if unit.as_ref().is_some_and(|unit| !unit.is_valid()) {
                     return Err(Unreadable);
                 }
-                list.updates = updates;
                 Ok((list, unit))
             }
             Some(_) => Err(Unreadable),

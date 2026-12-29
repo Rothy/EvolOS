@@ -1,14 +1,21 @@
 //! New firmware from the stick, with the code of real devices.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
-use evolos_device::{Function, Functions, Kind, PublicKey, Refusal, Request, Rights};
+use evolos_device::{
+    About, Function, Functions, Kept, Kind, LastUpdate, PublicKey, Refusal, Reply, Request, Rights,
+    Start,
+};
 use evolos_fake_device::{firmware_file as file, publisher, signed};
 use evolos_protocol::{
-    DeviceInfo, DeviceProblem, DevicesEvent, DevicesRequest, Update, UpdateWait, Updates,
+    DeviceInfo, DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, Harm, Said,
+    ThingId, Update, UpdateWait, Updates,
 };
 
-use crate::{Center, Effect, managers_tests::Home, saved::SavedList};
+use crate::{
+    Center, Devices, Effect, Input, Output, device::things::owner, managers_tests::Home,
+    saved::SavedList, tests::address,
+};
 
 const PIN: u8 = 8;
 
@@ -144,6 +151,37 @@ fn a_person_installs_new_firmware() {
     // It works after that, and stays after the next start.
     home.things[0].0.start();
     assert_eq!(home.firmware(0), "0.8.0");
+}
+
+/// One device at a time gets new firmware, so whoever holds up one of them keeps
+/// every repair away from all of them.
+#[test]
+fn a_busy_automation_does_not_keep_new_firmware_away() {
+    let mut home = Home::with_firmware(2, "0.8.0");
+    let device = home.things[0].0.key();
+    home.ask(
+        0,
+        DevicesRequest::Say {
+            device,
+            function: "light".into(),
+            said: Said {
+                about: "a lamp".into(),
+                harm: Harm::Harmless,
+            },
+        },
+    );
+    let light = ThingId {
+        owner: owner(&device),
+        name: "light".into(),
+    };
+    assert_eq!(home.install(0), None);
+    home.pass_with_busy_automation(600, &light);
+    let update = home.update_of(0);
+    assert_eq!(
+        home.firmware(0),
+        "0.8.0",
+        "after ten minutes, the first device says {update:?}"
+    );
 }
 
 #[test]
@@ -457,6 +495,177 @@ fn a_device_that_does_not_come_back_is_reported() {
     home.things[0].1 = place;
     home.pass(60);
     assert_eq!(home.update_of(0), Update::Nothing);
+}
+
+#[test]
+fn a_device_that_goes_in_the_middle_lets_the_next_one_have_its_turn() {
+    let mut home = Home::with_firmware(2, "0.8.0");
+    home.things[0].0.is_silent = |request| matches!(request, Request::Part { start: 1024, .. });
+    assert_eq!(home.install(0), None);
+    home.pass(2);
+    home.things[0].1 = address("192.168.9.9:1");
+    assert_eq!(home.install(1), None);
+    home.connect_things(0);
+    home.pass(9 * 60);
+    assert!(matches!(home.update_of(0), Update::Sending { .. }));
+    assert_eq!(home.firmware(1), "0.7.0");
+    home.pass(2 * 60);
+    let failed = Update::Failed {
+        version: "0.8.0".into(),
+        problem: DeviceProblem::Unreachable,
+    };
+    assert_eq!(home.update_of(0), failed);
+    assert_eq!(home.firmware(1), "0.8.0");
+}
+
+/// Two devices that say what the test wants, and a stick that can hang. A person
+/// wants new firmware on both.
+struct Made {
+    devices: Devices,
+    now: Duration,
+    waiting: Vec<(PublicKey, u16, Request)>,
+    file: Vec<u8>,
+    /// The stick gives nothing after so many bytes.
+    has: usize,
+}
+
+const FIRST: PublicKey = PublicKey([1; 32]);
+const SECOND: PublicKey = PublicKey([2; 32]);
+
+impl Made {
+    fn new(has: usize) -> Made {
+        let mut made = Made {
+            devices: Devices::default(),
+            now: Duration::from_secs(100),
+            waiting: Vec::new(),
+            file: file("0.8.0", 1),
+            has,
+        };
+        let address = address("192.168.1.40:48630");
+        for (device, name) in [(FIRST, "one"), (SECOND, "two")] {
+            made.devices.add(device, name, &[address]).unwrap();
+            let rights = Rights::ALL;
+            made.input(Input::Chat(DevicesRequest::Allow { device, rights }));
+            made.input(Input::Connected { device, address });
+        }
+        made.pass(60);
+        for device in [FIRST, SECOND] {
+            made.input(Input::Chat(DevicesRequest::Update { id: 1, device }));
+        }
+        made.pass(4);
+        assert!(made.devices.updating.has_turn(FIRST));
+        made
+    }
+
+    fn input(&mut self, input: Input) {
+        let outputs = self.devices.handle(input, self.now);
+        self.follow(outputs);
+    }
+
+    fn follow(&mut self, outputs: Vec<Output>) {
+        for output in outputs {
+            if let Output::Send {
+                device,
+                number,
+                request,
+            } = output
+            {
+                self.waiting.push((device, number, *request));
+            }
+        }
+    }
+
+    fn pass(&mut self, seconds: u64) {
+        let end = self.now + Duration::from_secs(seconds);
+        while self.now < end {
+            self.now += Duration::from_secs(1);
+            for (device, number, request) in std::mem::take(&mut self.waiting) {
+                let reply = Box::new(made_up(&request));
+                self.input(Input::Reply {
+                    device,
+                    number,
+                    reply,
+                });
+            }
+            self.read_file();
+            self.input(Input::Nothing);
+            let outputs = self.devices.go_on_updating(true, self.now);
+            self.follow(outputs);
+        }
+    }
+
+    fn read_file(&mut self) {
+        while let Some(DeviceListRequest::Firmware { start, .. }) =
+            self.devices.updating.next_request()
+        {
+            if start as usize >= self.has {
+                return;
+            }
+            self.give_file(start);
+        }
+    }
+
+    fn give_file(&mut self, start: u32) {
+        let part = self.file[start as usize..].chunks(512).next().unwrap();
+        let length = self.file.len() as u32;
+        self.devices.file_arrived("Fake", start, length, part);
+    }
+
+    fn problem_of(&self, key: PublicKey) -> Option<DeviceProblem> {
+        let device = self.devices.all.iter().find(|one| one.key == key).unwrap();
+        let problem = device.not_installed.as_ref();
+        problem.map(|(_, problem)| problem.clone())
+    }
+}
+
+/// It takes one byte of the firmware at a time.
+fn made_up(request: &Request) -> Reply {
+    match request {
+        Request::About => Reply::About(About {
+            name: evolos_device::Name::new(),
+            chip: "Fake".try_into().unwrap(),
+            firmware: "0.7.0".try_into().unwrap(),
+            id: [0; 6],
+            uptime_seconds: 1,
+            free_memory: 1,
+            start: Start::Power,
+            description: Kept::Nothing,
+            update: LastUpdate::Fine,
+        }),
+        Request::Functions => Reply::Functions(Functions::new()),
+        Request::Update(_) => Reply::Next(1),
+        Request::Part { start, .. } => Reply::Next(start + 1),
+        _ => Reply::Refused(Refusal::NotUnderstood),
+    }
+}
+
+#[test]
+fn a_device_that_takes_a_byte_at_a_time_does_not_hold_up_the_others() {
+    let mut made = Made::new(usize::MAX);
+    made.pass(50 * 60);
+    assert!(made.devices.updating.has_turn(FIRST), "it goes on");
+    made.pass(11 * 60);
+    assert_eq!(made.problem_of(FIRST), Some(DeviceProblem::Unreachable));
+    assert!(made.devices.updating.has_turn(SECOND));
+}
+
+#[test]
+fn a_stick_that_hangs_does_not_hold_the_turn() {
+    let mut made = Made::new(1024);
+    made.pass(9 * 60);
+    assert!(made.devices.updating.has_turn(FIRST));
+    made.pass(2 * 60);
+    assert_eq!(made.problem_of(FIRST), Some(DeviceProblem::BadFile));
+    assert!(made.devices.updating.has_turn(SECOND));
+
+    // The answer to the first device comes now, and says nothing for the second.
+    made.has = usize::MAX;
+    made.give_file(1024);
+    made.pass(5);
+    let mut all = made.devices.all.iter();
+    let second = all.find(|one| one.key == SECOND).unwrap();
+    assert!(second.sent_bytes() > 0);
+    assert_eq!(made.problem_of(SECOND), None);
 }
 
 #[test]

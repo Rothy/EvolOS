@@ -1561,6 +1561,25 @@ name = "evolos-api"
 version = "0.2.0"
 
 [[package]]
+name = "evolos-automate"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-device",
+ "evolos-protocol",
+]
+
+[[package]]
+name = "evolos-automation-view"
+version = "0.1.0"
+dependencies = [
+ "evolos-actions",
+ "evolos-elements",
+ "evolos-protocol",
+ "evolos-setup",
+]
+
+[[package]]
 name = "evolos-boot"
 version = "0.2.0"
 dependencies = [
@@ -1621,6 +1640,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-actions",
  "evolos-analysis-view",
+ "evolos-automation-view",
  "evolos-catalog",
  "evolos-cell",
  "evolos-device",
@@ -1637,6 +1657,7 @@ dependencies = [
  "evolos-workshop-view",
  "evolos-zones",
  "libm",
+ "linked_list_allocator",
 ]
 
 [[package]]
@@ -1676,6 +1697,22 @@ dependencies = [
  "postcard",
  "serde",
  "sha2",
+]
+
+[[package]]
+name = "evolos-devices-cell"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-device",
+ "evolos-devices",
+ "evolos-fake-device",
+ "evolos-protocol",
+ "evolos-random",
+ "evolos-secure",
+ "getrandom 0.4.4",
+ "postcard",
+ "serde",
 ]
 
 [[package]]
@@ -1820,6 +1857,17 @@ dependencies = [
  "evolos-protocol",
  "evolos-saved",
  "evolos-storage",
+]
+
+[[package]]
+name = "evolos-intruder"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-device",
+ "evolos-protocol",
+ "postcard",
+ "serde",
 ]
 
 [[package]]

@@ -50,6 +50,9 @@ const RIGHTS: [Right; 3] = [Right::Observe, Right::Control, Right::Develop];
 
 impl Devices {
     pub fn view(&mut self, fonts: &mut Fonts, (width, height): (i32, i32)) -> Vec<Item> {
+        if self.question.is_none() {
+            self.opener = None;
+        }
         let whole = Rect::new(0, 0, width, height);
         let items = self.draw(fonts, whole);
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
@@ -356,6 +359,9 @@ impl Devices {
                     });
                 }
             }
+            if info.kind == DeviceKind::Embedded {
+                flow.apart(|at| self.draw_together(scene, at, device));
+            }
             flow.apart(|at| {
                 let weights: &[u32] = if at.width >= WIDE { &[1, 1] } else { &[1] };
                 let mut row = Row::new(at, weights);
@@ -395,6 +401,7 @@ impl Devices {
             .map(|(name, value)| (*name, value.as_str()))
             .collect();
         flow.add(|at| scene.facts(at, &facts));
+        flow.apart(|at| self.draw_together(scene, at, device));
     }
 
     fn state(&self, device: &Device) -> (&'static str, u32) {
@@ -605,6 +612,7 @@ impl Devices {
             Some(Question::TakeOver) => return self.draw_take_over(scene),
             Some(Question::Changing) => return self.draw_changing(scene),
             Some(Question::MoreTags) => return self.draw_more_tags(scene),
+            Some(Question::Use) => return self.draw_use_dialog(scene),
             Some(
                 question @ (Question::Name
                 | Question::Network
@@ -624,6 +632,10 @@ impl Devices {
                 let (title, text) = self.remove_driver_text(ids);
                 (title, text, "Remove driver")
             }
+            (Some(Question::EndUse), _) => {
+                let (title, text) = self.end_use_text();
+                (title, text, "End")
+            }
             (Some(Question::Switch(place, on)), Some(device)) => {
                 let name = device.functions.get(place).map(|one| &one.function.name);
                 let name = name.map_or("", |name| name.as_str());
@@ -636,9 +648,7 @@ impl Devices {
             }
             (Some(Question::Remove), Some(device)) => (
                 format!("Remove {}?", device.info.name),
-                "EvolOS forgets this device and cannot use it any more. The device still knows \
-                 this EvolOS until you remove it there with a cable."
-                    .into(),
+                self.remove_text(device),
                 "Remove device",
             ),
             _ => return,

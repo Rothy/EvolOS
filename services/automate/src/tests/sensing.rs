@@ -1,9 +1,8 @@
 //! What a sensor is for, from the answer of a person until after a restart.
 
-use evolos_protocol::{Use, Watched};
+use evolos_protocol::{DeviceSensor, Use, Watched};
 
 use super::*;
-use crate::watching::Measured;
 
 const BOARD: [u8; 16] = [9; 16];
 const COLD: i32 = -18_000;
@@ -31,16 +30,17 @@ impl Home {
         if let Some(state) = state {
             self.remember(state);
         }
-        self.automation.bus(BOARD, true, self.time);
+        self.name_bus(true);
         self.tell(ControlEvent::Complete);
         self.sense(COLD);
     }
 
     fn sense(&mut self, value: i32) {
         self.time += Duration::from_secs(1);
-        let told = Measured {
+        let told = DeviceSensor {
             id: sensor(),
             part: "HTS221".into(),
+            is_certain: true,
             what: "temperature".into(),
             unit: "°C".into(),
             thousandths: Some(value),
@@ -49,8 +49,14 @@ impl Home {
             room: None,
             is_reached: true,
         };
-        self.automation.sensor(told, self.time);
+        self.automation
+            .devices(ControlEvent::Sensor(told), self.time);
         self.go_on();
+    }
+
+    fn name_bus(&mut self, is_accepted: bool) {
+        let owner = BOARD;
+        self.tell(ControlEvent::Bus { owner, is_accepted });
     }
 
     fn choose(&mut self, id: u32, what_for: Option<Use>) -> Option<Note> {
@@ -211,7 +217,7 @@ fn a_freezer_that_was_cold_once_is_watched_after_a_power_cut() {
     home.automation.devices_connected(home.time);
     home.tell(ControlEvent::Active(true));
     home.remember(&state);
-    home.automation.bus(BOARD, true, home.time);
+    home.name_bus(true);
     home.tell(ControlEvent::Complete);
     for _ in 0..=20 * 60 {
         home.sense(WARM);
@@ -235,7 +241,7 @@ fn what_somebody_else_knows_about_a_sensor_counts_here_too() {
     let mut home = Home::empty();
     home.automation.devices_connected(home.time);
     home.tell(ControlEvent::Active(true));
-    home.automation.bus(BOARD, true, home.time);
+    home.name_bus(true);
     home.tell(ControlEvent::Complete);
     home.sense(WARM);
     home.choose(1, Some(Use::Freezer));
@@ -248,7 +254,7 @@ fn what_somebody_else_knows_about_a_sensor_counts_here_too() {
     home.unsaved = 0;
     home.tell(ControlEvent::Active(true));
     home.remember(&state);
-    home.automation.bus(BOARD, true, home.time);
+    home.name_bus(true);
     home.tell(ControlEvent::Complete);
     home.sense(WARM);
     let sensor = &home.sensors[&sensor()];
@@ -308,10 +314,10 @@ fn every_choice_gets_one_answer_in_any_order() {
                 2 => _ = home.tell(ControlEvent::Active(false)),
                 3 => _ = home.tell(ControlEvent::Active(true)),
                 4 => _ = home.remember(&state),
-                5 => home.automation.bus(BOARD, false, home.time),
-                6 => home.automation.bus(BOARD, true, home.time),
+                5 => home.name_bus(false),
+                6 => home.name_bus(true),
                 7 | 8 => _ = home.save(random & 1 == 0),
-                9 => home.automation.sensor_gone(&sensor()),
+                9 => _ = home.tell(ControlEvent::SensorGone(sensor())),
                 10 | 11 => home.sense(WARM),
                 kind => {
                     asked.push(step);

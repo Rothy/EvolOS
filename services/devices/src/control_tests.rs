@@ -1,6 +1,8 @@
 //! Device management against an Automation that is slow, broken or taken over,
 //! with the code of real devices at the other end.
 
+mod sensors;
+
 use std::{collections::BTreeMap, time::Duration};
 
 use evolos_device::{Function, Functions, Kind, MAX_FUNCTIONS, PublicKey, Pull, Request, Rights};
@@ -112,6 +114,11 @@ impl Home {
             owner: owner(&self.key(number)),
             name: LIGHT.into(),
         }
+    }
+
+    fn has_bus(&self, number: usize, is_accepted: bool) -> ControlEvent {
+        let owner = owner(&self.key(number));
+        ControlEvent::Bus { owner, is_accepted }
     }
 
     fn wish(&mut self, id: u32, thing: ThingId, on: bool) {
@@ -260,7 +267,11 @@ fn automation_gets_what_a_person_accepted() {
     };
     assert_eq!(
         events,
-        [ControlEvent::Thing(light), ControlEvent::Thing(window)],
+        [
+            ControlEvent::Thing(light),
+            ControlEvent::Thing(window),
+            home.has_bus(0, true)
+        ],
         "a bus is no thing"
     );
 }

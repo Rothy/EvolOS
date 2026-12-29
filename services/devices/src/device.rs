@@ -2,6 +2,7 @@
 
 pub mod introducing;
 pub mod leading;
+pub mod sensing;
 pub mod things;
 pub mod updating;
 
@@ -12,17 +13,18 @@ use core::{
 };
 use evolos_device::{
     About, Function, Functions, Kind, Link, MAX_NAME, Managers, Name, NetworkStatus, PICTURE_PART,
-    Permit, Picture, PublicKey, Refusal, Reply, Request, Right, Rights, Target,
+    Permit, Picture, PublicKey, Refusal, Reply, Request, Right, Rights, Target, Values,
 };
 use evolos_protocol::{
     DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent, FIRST_RIGHTS,
-    FunctionInfo, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Standing, Tag, Update, Updates,
-    add_tag,
+    FunctionInfo, MAX_SAID, MAX_TAGS, Offers, PartInfo, Said, Standing, Tag, ThingId, Update,
+    Updates, add_tag,
 };
 
 use crate::{pairing::places, saved::SavedDevice};
 use introducing::Asking;
 use leading::Lead;
+use sensing::Sensing;
 use updating::{Image, Sending, part, patience};
 
 /// Where to look for a device, the best place first: the one that worked last,
@@ -56,6 +58,8 @@ pub enum Wish {
     Network,
     /// What is on the bus.
     Search,
+    /// How old the values of its parts are.
+    Health,
     Measure(u8),
     /// What its screen shows, from this byte.
     Picture(u16),
@@ -94,6 +98,7 @@ impl Wish {
                 | Wish::Lead(_)
                 | Wish::SetManagers(_)
                 | Wish::Search
+                | Wish::Health
                 | Wish::Measure(_)
                 | Wish::Picture(_)
                 | Wish::Setup(_)
@@ -162,6 +167,11 @@ struct Job {
 impl Job {
     fn is_of_automation(&self) -> bool {
         matches!(self.id, Some(Asker::Control(_)))
+    }
+
+    /// New firmware can take long, and the states must not get old meanwhile.
+    fn can_wait(&self) -> bool {
+        self.is_of_automation() || self.wish.is_update()
     }
 }
 
@@ -243,6 +253,7 @@ pub struct Device {
     sending: Option<Sending>,
     sent_firmware: Option<Result<(), DeviceProblem>>,
     asking: Asking,
+    sensing: Sensing,
 }
 
 /// What came out of a step.
@@ -254,6 +265,8 @@ pub struct Outcome {
     pub send: Option<(u16, Request)>,
     /// What the list shows is different now.
     pub is_changed: bool,
+    /// Something was measured for Automation.
+    pub has_measured: bool,
     /// The device knows this EvolOS with this higher number.
     pub number: Option<u32>,
     /// The device obeys another manager.
@@ -320,6 +333,7 @@ impl Device {
             sending: None,
             sent_firmware: None,
             asking: Asking::default(),
+            sensing: Sensing::default(),
         };
         for &address in addresses.iter().rev() {
             device.reached_at(address);
@@ -490,6 +504,7 @@ impl Device {
         (self.picture, self.coming) = (None, None);
         self.forget_states();
         self.end_jobs(&mut outcome);
+        self.stop_round();
         self.go_on(&mut outcome, now);
         outcome
     }
@@ -499,6 +514,7 @@ impl Device {
         self.has_line = false;
         self.sent = None;
         self.stop_seeing();
+        self.stop_round();
         Outcome {
             is_changed: true,
             ..Outcome::default()
@@ -518,12 +534,10 @@ impl Device {
         }
     }
 
-    /// Asks for the news, unless it has something to do anyway. New firmware can
-    /// take long, and the states must not get old meanwhile.
+    /// Asks for the news, unless it has something to do anyway.
     pub fn look(&mut self, now: Duration) -> Outcome {
         let mut outcome = Outcome::default();
-        let can_wait = |job: &Job| job.is_of_automation() || job.wish.is_update();
-        if self.has_line && self.jobs.iter().all(can_wait) {
+        if self.has_line && self.jobs.iter().all(Job::can_wait) {
             self.add(None, Wish::Look, now);
             self.go_on(&mut outcome, now);
         }
@@ -602,6 +616,7 @@ impl Device {
             self.known.iter_mut().for_each(Known::forget);
             self.network = None;
             self.parts.clear();
+            self.sensing.forget();
         }
         self.refresh(now);
         if is_new && self.has_line {
@@ -688,8 +703,7 @@ impl Device {
             if searches && has_bus {
                 wishes.push(Wish::Search);
             }
-            let working = self.parts.iter().filter(|one| one.part.works);
-            wishes.extend(working.map(|one| Wish::Measure(one.part.address)));
+            wishes.extend(self.measure(|_| true));
             if !self.parts.is_empty() {
                 wishes.push(Wish::Picture(0));
             }
@@ -755,7 +769,7 @@ impl Device {
             }
             Wish::Offer(..) | Wish::Part(..) | Wish::Install => return needs(Right::Develop),
             Wish::Read(_) => needs(Right::Observe)?,
-            Wish::Network | Wish::Search | Wish::Measure(_) | Wish::Picture(_) => {
+            Wish::Network | Wish::Search | Wish::Health | Wish::Measure(_) | Wish::Picture(_) => {
                 return needs(Right::Observe);
             }
             Wish::Setup(setup) => {
@@ -880,6 +894,7 @@ impl Device {
             self.answered(job, reply, now, &mut outcome);
         }
         self.go_on(&mut outcome, now);
+        self.end_round(now);
         // The page changes once for each round, not with every value.
         if self.is_idle()
             && let Some(watch) = &mut self.watch
@@ -924,7 +939,8 @@ impl Device {
             return self.fail(&job, given_up(&job.wish, false), outcome);
         }
         if job.wish == Wish::Look {
-            return self.read_all(now);
+            self.read_all(now);
+            return self.compared(now);
         }
         let request = request(&job.wish);
         self.jobs.push_front(job);
@@ -955,6 +971,11 @@ impl Device {
         if matches!(reply, Reply::Refused(Refusal::NotLeading { .. })) && job.id.is_some() {
             // Somebody else took over since the last question.
             self.claims = self.lead.is_some();
+        }
+        // The person may have taken the right back in the meantime.
+        let is_missing = Err(DeviceProblem::Missing(Right::Observe));
+        if job.id.is_none() && self.check(&job.wish) == is_missing {
+            return;
         }
         match (job.wish, reply) {
             (Wish::About, Reply::About(about)) => {
@@ -999,20 +1020,15 @@ impl Device {
                     })
                     .collect();
                 // Without waiting for the next round.
-                let working = self.parts.iter().filter(|one| one.part.works);
-                let new: Vec<u8> = working
-                    .filter(|one| one.values.is_empty())
-                    .map(|one| one.part.address)
-                    .collect();
-                for address in new {
-                    self.add(None, Wish::Measure(address), now);
-                }
-                if self.picture.is_none() && !self.parts.is_empty() {
+                self.found_parts(now, outcome);
+                if self.watch.is_some() && self.picture.is_none() && !self.parts.is_empty() {
                     self.add(None, Wish::Picture(0), now);
                 }
                 self.is_news();
             }
+            (Wish::Health, Reply::Health(health)) => self.told_health(&health, now),
             (Wish::Measure(address), Reply::Measured(values)) => {
+                self.sensed(address, &values, now, outcome);
                 let mut parts = self.parts.iter_mut();
                 if let Some(one) = parts.find(|one| one.part.address == address) {
                     one.values = values.into_iter().collect();
@@ -1043,7 +1059,14 @@ impl Device {
             // No screen, or an older firmware.
             (Wish::Picture(_), Reply::Refused(_)) => self.show_picture(None),
             // An older firmware, or a device without a bus.
-            (Wish::Search, Reply::Refused(_)) => self.parts.clear(),
+            (Wish::Search, Reply::Refused(_)) => {
+                self.parts.clear();
+                self.found_parts(now, outcome);
+            }
+            // The part does not answer any more.
+            (Wish::Measure(address), Reply::Refused(_)) => {
+                self.sensed(address, &Values::new(), now, outcome);
+            }
             (wish, Reply::Refused(refusal)) => {
                 if matches!(wish, Wish::Read(_)) {
                     self.forget_state(&wish, outcome);
@@ -1157,7 +1180,9 @@ impl Device {
             }
             self.fail(&job, given_up(&job.wish, !sent.is_look), &mut outcome);
         }
+        self.end_round(now);
         self.ask_news(now);
+        self.ask_parts(now);
         self.go_on(&mut outcome, now);
         outcome
     }
@@ -1166,7 +1191,9 @@ impl Device {
         let job = self.jobs.front().map(|job| job.deadline);
         let is_idle = self.has_line && self.is_idle();
         let watch = self.watch.as_ref().filter(|_| is_idle);
-        job.into_iter().chain(watch.map(|watch| watch.due)).min()
+        let watch = watch.map(|watch| watch.due);
+        let all = [job, watch, self.sensing_deadline()];
+        all.into_iter().flatten().min()
     }
 
     pub fn say(&mut self, name: &str, said: Said) -> bool {
@@ -1201,6 +1228,7 @@ impl Device {
 
     /// What a person said stays only with a function that is still the same.
     fn accept(&mut self, functions: &Functions) {
+        let bus = self.bus().cloned();
         let mut before = core::mem::take(&mut self.known);
         self.known = functions
             .iter()
@@ -1216,6 +1244,7 @@ impl Device {
                 }
             })
             .collect();
+        self.bus_accepted(bus.as_ref());
     }
 
     fn is_known(&self, functions: &Functions) -> bool {
@@ -1269,6 +1298,7 @@ fn request(wish: &Wish) -> Request {
         Wish::Lead(number) => Request::Lead(*number),
         Wish::SetManagers(managers) => Request::SetManagers((**managers).clone()),
         Wish::Search => Request::Search,
+        Wish::Health => Request::Health,
         Wish::Measure(address) => Request::Measure(*address),
         Wish::Picture(start) => Request::Picture { start: *start },
         Wish::Setup(DeviceSetup::Rename(name)) => {

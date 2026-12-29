@@ -22,5 +22,5 @@ pub use note::Note;
 pub use proof::Trial;
 pub use purpose::{Fault, Purpose};
 pub use watch::Watch;
-pub use watching::{MOST_PURPOSES, Measured, Watching};
+pub use watching::{MOST_PURPOSES, Watching};
 pub use wishes::MOST_WISHES;

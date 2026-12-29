@@ -183,6 +183,7 @@ impl Center {
                     effects.push(Effect::Chat(event));
                 }
                 Output::Control { number, result } => self.automation.answered(number, result),
+                Output::Measured(device) => self.automation.measured(device),
                 Output::Send { .. } | Output::Disconnect(_) => {}
             }
         }
@@ -512,7 +513,7 @@ impl Center {
 
     fn carry(&mut self, output: Output, effects: &mut Vec<Effect>, now: Duration) -> Vec<Step> {
         match output {
-            output @ (Output::Chat(_) | Output::Control { .. }) => {
+            output @ (Output::Chat(_) | Output::Control { .. } | Output::Measured(_)) => {
                 effects.extend(self.told(Vec::from([output])));
                 Vec::new()
             }

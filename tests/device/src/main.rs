@@ -13,6 +13,7 @@
 //! bare                     takes everything off the board, so that it is a new
 //!                          ESP32-C3 at the cable. Returns the file for it
 //! apply PIN MILLIVOLTS     holds a pin at this voltage
+//! temperature THOUSANDTHS  a thermometer on the bus measures this
 //! firmware                 the version that runs
 //! permits                  which devices may use what here
 //! targets                  which outputs of other devices it uses
@@ -30,7 +31,7 @@ use std::{
 use evolos_cable::{key, rights};
 use evolos_device::{Function, Kind, Owner, Publisher, Reply, Request, Rule, TIMES, When};
 use evolos_fake_device::{
-    BareBoard, FakeDevice, LIGHT_SENSOR, Place, SCREEN, firmware_file, signed,
+    BareBoard, FakeDevice, LIGHT_SENSOR, Place, SCREEN, THERMOMETER, firmware_file, signed,
 };
 
 const LIGHT: u8 = 8;
@@ -115,6 +116,12 @@ fn main() {
                 let pin = pin.parse().expect("a pin");
                 let millivolts = millivolts.parse().expect("millivolts");
                 device.board.apply(pin, millivolts);
+                "done".into()
+            }
+            ["temperature", degrees] => {
+                device.board.unplug(THERMOMETER);
+                device.board.plug(THERMOMETER);
+                device.board.warm(degrees.parse().expect("a number"));
                 "done".into()
             }
             ["wifi", ref places @ ..] => {

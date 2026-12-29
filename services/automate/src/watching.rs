@@ -8,7 +8,9 @@ use alloc::{
 };
 use core::time::Duration;
 use evolos_device::MAX_NAME;
-use evolos_protocol::{AutomationEvent, MAX_SENSORS, MAX_TAG, Sensor, ThingId, Use, Watched};
+use evolos_protocol::{
+    AutomationEvent, DeviceSensor, MAX_SENSORS, MAX_TAG, Sensor, ThingId, Use, Watched,
+};
 
 use crate::{kept::short, memory::Purposes, proof::Trial, purpose::Purpose, watch::Watch};
 
@@ -25,23 +27,9 @@ const OWN_WARMTH: &str = "MPU6050";
 /// Made to measure the air around it.
 const BEST: &str = "HTS221";
 
-/// What device management says about one value.
-#[derive(Clone, Debug)]
-pub struct Measured {
-    pub id: ThingId,
-    pub part: String,
-    pub what: String,
-    pub unit: String,
-    pub thousandths: Option<i32>,
-    pub measured: Option<Duration>,
-    pub device: String,
-    pub room: Option<String>,
-    pub is_reached: bool,
-}
-
 struct One {
     /// `None` until device management named it since the last start.
-    told: Option<Measured>,
+    told: Option<DeviceSensor>,
     is_gone: bool,
     watch: Option<Watch>,
     trial: Option<Trial>,
@@ -211,13 +199,13 @@ impl Watching {
     }
 
     /// Returns whether there is something new to save.
-    pub fn learn(&mut self, told: Measured, now: Duration) -> bool {
+    pub fn learn(&mut self, told: DeviceSensor, now: Duration) -> bool {
         let id = told.id.clone();
         let is_known = self.all.contains_key(&id);
         if id.name.len() > MAX_NAME || (!is_known && self.all.len() >= MAX_SENSORS) {
             return false;
         }
-        let told = Measured {
+        let told = DeviceSensor {
             part: short(told.part, MAX_NAME),
             what: short(told.what, MAX_NAME),
             unit: short(told.unit, MAX_NAME),

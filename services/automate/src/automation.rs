@@ -16,7 +16,7 @@ use crate::{
     Note,
     kept::Kept,
     memory::{Memory, Saved, Wanted},
-    watching::{Measured, Watching},
+    watching::Watching,
     wishes::{Wish, Wishes},
 };
 
@@ -94,22 +94,6 @@ impl Automation {
             self.count_at = Some(now + QUIET);
         }
         note
-    }
-
-    /// One value of a sensor.
-    pub fn sensor(&mut self, told: Measured, now: Duration) {
-        if self.watching.learn(told, now) {
-            self.memory.changed();
-        }
-    }
-
-    pub fn sensor_gone(&mut self, id: &ThingId) {
-        self.watching.gone(id);
-    }
-
-    /// Whether this device has sensors that a person accepted.
-    pub fn bus(&mut self, owner: [u8; 16], is_accepted: bool, now: Duration) {
-        self.watching.bus(owner, is_accepted, now);
     }
 
     /// Device management has saved the oldest state that it was given, or it could not.
@@ -201,6 +185,21 @@ impl Automation {
                 self.watching.away(now);
                 self.lose_devices(now);
                 self.note_state(before)
+            }
+            ControlEvent::Sensor(told) => {
+                // Whether something has settled is worth saving.
+                if self.watching.learn(told, now) {
+                    self.memory.changed();
+                }
+                None
+            }
+            ControlEvent::SensorGone(id) => {
+                self.watching.gone(&id);
+                None
+            }
+            ControlEvent::Bus { owner, is_accepted } => {
+                self.watching.bus(owner, is_accepted, now);
+                None
             }
         }
     }

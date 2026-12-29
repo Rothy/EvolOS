@@ -18,10 +18,11 @@ fn id(owner: u8, name: &str) -> ThingId {
     }
 }
 
-fn measured(owner: u8, value: i32, minute: u64) -> Measured {
-    Measured {
+fn measured(owner: u8, value: i32, minute: u64) -> DeviceSensor {
+    DeviceSensor {
         id: id(owner, "5F:temperature"),
         part: BEST.into(),
+        is_certain: true,
         what: "temperature".into(),
         unit: "°C".into(),
         thousandths: Some(value),
@@ -135,7 +136,7 @@ fn each_state_answers_only_what_it_contains() {
 #[test]
 fn a_board_is_asked_about_its_best_value() {
     let mut home = Home::default();
-    let other = |name: &str, part: &str| Measured {
+    let other = |name: &str, part: &str| DeviceSensor {
         id: id(1, name),
         part: part.into(),
         ..measured(1, 30_000, 0)
@@ -244,7 +245,7 @@ fn a_lost_network_is_no_fault_of_forty_devices() {
         home.measure(0, WARM, minute);
     }
     for owner in 0..40 {
-        let told = Measured {
+        let told = DeviceSensor {
             is_reached: false,
             ..measured(owner, if owner == 0 { WARM } else { COLD }, 0)
         };
@@ -392,7 +393,7 @@ fn a_dead_sensor_is_noticed_beside_one_that_drops_out_now_and_then() {
         home.choose(owner, Use::Freezer, 0);
     }
     let lose = |home: &mut Home, owner, minute| {
-        let told = Measured {
+        let told = DeviceSensor {
             is_reached: false,
             ..measured(owner, COLD, 0)
         };
@@ -437,7 +438,7 @@ fn without_device_management_no_sensor_is_to_blame() {
 fn what_is_chosen_while_nothing_is_reached_waits_for_that() {
     let mut home = Home::default();
     for owner in [1, 2] {
-        let told = Measured {
+        let told = DeviceSensor {
             is_reached: false,
             ..measured(owner, COLD, 0)
         };

@@ -6,7 +6,7 @@ use super::*;
 use crate::{
     follower::Follower,
     seat::Seat,
-    talk::{KNOWS_PARTS, PART, WINDOW},
+    talk::{KNOWS_PARTS, MOST_MESSAGE, PART, WINDOW},
 };
 
 /// What has arrived in `Part`s.
@@ -148,6 +148,37 @@ impl<P: Part> Managers<P> {
             _ => false,
         });
         found.map(|line| line.id)
+    }
+
+    /// For the part with this name on another EvolOS, at most [`MOST_MESSAGE`]
+    /// bytes. Without a [`Managers::way`], nothing is sent.
+    pub fn send_message(
+        &mut self,
+        part: PartName,
+        to: PublicKey,
+        data: &[u8],
+    ) -> Vec<Act<P::Told>> {
+        if let Some(id) = self.way(to)
+            && data.len() <= MOST_MESSAGE
+        {
+            self.write(id, &Talk::Message(part, data.into()));
+        }
+        self.acts()
+    }
+
+    /// Also in the moment in which the active manager changes, a message counts
+    /// only between this one and the active one.
+    pub(super) fn hear_message(
+        &mut self,
+        (id, open): (u32, &Open),
+        (name, data): (PartName, Vec<u8>),
+        part: &P,
+    ) {
+        let from = open.secured.other;
+        if open.parts.copy.is_some() && is_with_active(part.seat(), id, from) {
+            let part = name;
+            self.acts.push(Act::Message { part, from, data });
+        }
     }
 }
 

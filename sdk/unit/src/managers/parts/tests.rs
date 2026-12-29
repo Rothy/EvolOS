@@ -332,3 +332,166 @@ fn an_unreadable_copy_is_dropped_and_there_is_no_way() {
     assert_eq!(home.states(), [b"off", b"off"]);
     assert!(home.pcs[1].managers.way(key).is_some());
 }
+
+const AUTOMATION: PartName = PartName::Automation;
+
+impl Home {
+    fn message(&mut self, from: usize, to: usize, data: &[u8]) {
+        let key = self.key(to);
+        let managers = &mut self.pcs[from].managers;
+        let acts = managers.send_message(AUTOMATION, key, data);
+        assert_eq!(acts.is_empty(), managers.way(key).is_none());
+        self.carry(from, acts);
+        self.deliver();
+    }
+
+    fn messages(&mut self, pc: usize) -> Vec<(PublicKey, Vec<u8>)> {
+        core::mem::take(&mut self.pcs[pc].messages)
+    }
+
+    /// On the active manager, as soon as its view of the others is up to date.
+    fn run_on(&mut self, active: usize, pc: usize) {
+        self.order(active, Order::Run(AUTOMATION, self.key(pc)));
+    }
+
+    /// Who runs it, as each of them sees it.
+    fn runs(&self) -> Vec<usize> {
+        let who = |pc: &Pc| {
+            let key = pc.note.seat.runs_on().unwrap();
+            let mut all = 0..self.pcs.len();
+            all.find(|pc| self.key(*pc) == key).unwrap()
+        };
+        self.pcs.iter().map(who).collect()
+    }
+}
+
+#[test]
+fn messages_go_both_ways_in_their_order() {
+    let mut home = Home::ready(3);
+    let longest = [0xFF; crate::MOST_MESSAGE];
+    for (from, to) in [(0, 1), (1, 0), (2, 0)] {
+        home.message(from, to, b"1");
+        home.message(from, to, &longest);
+        home.message(from, to, b"");
+        let from = home.key(from);
+        let expected = [b"1".to_vec(), longest.to_vec(), Vec::new()];
+        assert_eq!(home.messages(to), expected.map(|data| (from, data)));
+    }
+    assert!(home.are_connected(0, 1) && home.are_connected(0, 2));
+}
+
+#[test]
+fn what_is_too_long_or_has_no_way_is_not_sent() {
+    let mut home = Home::ready(3);
+    let key = home.key(1);
+    let too_long = [0; crate::MOST_MESSAGE + 1];
+    let managers = &mut home.pcs[0].managers;
+    assert!(managers.send_message(AUTOMATION, key, &too_long).is_empty());
+    home.message(1, 2, b"passive");
+    home.turn_off(1);
+    home.message(0, 1, b"gone");
+    assert!((0..3).all(|pc| home.messages(pc).is_empty()));
+}
+
+/// A new line begins without a way, so nothing of the old one goes on.
+#[test]
+fn each_line_has_its_own_way() {
+    let mut home = Home::ready(2);
+    let key = home.key(1);
+    let way = |home: &Home| home.pcs[0].managers.way(key);
+    let before = way(&home);
+    assert!(before.is_some());
+    home.pass(60);
+    assert_eq!(way(&home), before);
+    home.keep(0, b"on");
+    home.pass(4);
+    assert_eq!(way(&home), before);
+    home.turn_off(1);
+    assert_eq!(way(&home), None);
+    home.turn_on(1);
+    home.pass(20);
+    assert!(way(&home).is_some() && way(&home) != before);
+}
+
+#[test]
+fn before_the_first_copy_no_message_counts() {
+    let mut home = Home::together(2);
+    let message = bytes(&Talk::Message(AUTOMATION, b"early".into()));
+    for (from, to) in [(0, 1), (1, 0)] {
+        home.send_bytes(from, to, &message);
+        assert!(home.messages(to).is_empty() && home.are_connected(0, 1));
+    }
+}
+
+/// Between a change and the end of the old lines, a message can still arrive.
+#[test]
+fn after_a_change_the_old_lines_have_no_way() {
+    let mut home = Home::ready(3);
+    home.order(0, Order::ChangeActive(home.key(1)));
+    let message = bytes(&Talk::Message(AUTOMATION, b"late".into()));
+    while home.active() != [(1, 2)] {
+        home.go_on(0);
+        home.deliver_next();
+        if home.active().contains(&(1, 2)) {
+            assert_eq!(home.pcs[1].managers.way(home.key(0)), None);
+        }
+    }
+    let key = home.key(2);
+    assert_eq!(home.pcs[0].managers.way(key), None);
+    assert!(home.are_connected(0, 2), "until it goes on");
+    home.send_bytes(2, 0, &message);
+    assert!(home.messages(0).is_empty());
+}
+
+#[test]
+fn a_person_moves_it_and_all_know() {
+    let mut home = Home::ready(3);
+    home.keep(0, b"on");
+    home.pass(4);
+    for (to, number) in [(1, 1), (2, 2), (0, 3)] {
+        home.run_on(0, to);
+        // Never two at once: this one stops first.
+        assert!(!home.pcs[0].note.seat.runs_here() || to == 0);
+        home.pass(4);
+        assert_eq!(home.runs(), [to; 3]);
+        assert_eq!(home.states(), [b"on"; 3]);
+        assert!((0..3).all(|pc| home.follower(pc).number() == number));
+    }
+    assert_eq!(home.active(), [(0, 1)]);
+}
+
+#[test]
+fn only_a_person_at_the_active_manager_moves_it_and_only_if_it_works() {
+    let refuses = |home: &mut Home, active: usize, to: PublicKey| {
+        let before = home.follower(active);
+        home.order(active, Order::Run(AUTOMATION, to));
+        assert_eq!(home.follower(active), before);
+        home.pass(4);
+        assert_eq!(home.runs(), alloc::vec![0; home.pcs.len()]);
+    };
+    let mut home = Home::ready(3);
+    let [active, other, third] = [0, 1, 2].map(|pc| home.key(pc));
+    for to in [active, other, third] {
+        refuses(&mut home, 1, to);
+    }
+    refuses(&mut home, 0, PublicKey([9; 32]));
+    refuses(&mut home, 0, active);
+    home.pcs[0].note.seat.set_cannot_keep(true);
+    refuses(&mut home, 0, other);
+    home.pcs[0].note.seat.set_cannot_keep(false);
+    // It does not have the newest list yet.
+    home.write(0, "bread");
+    home.go_on(0);
+    refuses(&mut home, 0, other);
+    // During a handover.
+    home.order(0, Order::ChangeActive(third));
+    home.order(0, Order::Run(AUTOMATION, other));
+    assert_eq!(home.follower(0).number(), 0);
+    home.pass(40);
+    assert_eq!(home.runs(), [2; 3]);
+    // It is away.
+    let mut home = Home::ready(2);
+    home.turn_off(1);
+    home.order(0, Order::Run(AUTOMATION, home.key(1)));
+    assert_eq!(home.runs(), [0, 0]);
+}

@@ -289,25 +289,16 @@ impl<P: Part> Managers<P> {
             }
             Order::ChangeActive(key) => self.change_active(key, part, now),
             Order::TakeOver => self.take_over(part, now),
-            // Built in the next step.
-            Order::Run(..) => {}
+            Order::Run(PartName::Automation, key) => {
+                if part.seat().can_run_on(key) {
+                    part.seat_mut().run_on(key);
+                }
+            }
             // The active one cannot leave.
             Order::Leave => {}
         }
         self.settle_parts(part);
         self.acts()
-    }
-
-    /// For the part with this name on another EvolOS, at most
-    /// [`crate::MOST_MESSAGE`] bytes. Without a [`Managers::way`], nothing is sent.
-    pub fn send_message(
-        &mut self,
-        _part: PartName,
-        _to: PublicKey,
-        _data: &[u8],
-    ) -> Vec<Act<P::Told>> {
-        // Built in the next step.
-        Vec::new()
     }
 
     fn find(&mut self) {

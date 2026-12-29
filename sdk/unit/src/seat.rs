@@ -410,7 +410,7 @@ impl Seat {
     }
 
     /// Whether a person can move it to this member now.
-    fn can_run_on(&self, key: PublicKey) -> bool {
+    pub(crate) fn can_run_on(&self, key: PublicKey) -> bool {
         let Some(unit) = self.unit.as_ref().filter(|_| !self.is_fixed()) else {
             return false;
         };

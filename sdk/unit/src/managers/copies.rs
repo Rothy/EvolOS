@@ -94,6 +94,10 @@ impl<P: Part> Managers<P> {
                 return true;
             }
             Some(Talk::Leads(number)) if is_active => self.step_down(other, number, part, now),
+            Some(Talk::Message(name, data)) => {
+                self.hear_message((id, &open), (name, data), part);
+                true
+            }
             Some(Talk::NotNow(problem)) => {
                 self.not_now(other, problem, part);
                 true

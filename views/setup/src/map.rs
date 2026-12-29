@@ -86,6 +86,46 @@ pub fn map_height(cells: &[CellInfo]) -> i32 {
     most.unwrap_or(0) as i32 * CELL_ROW
 }
 
+/// A channel or another connection. Dashes are for what does not belong to EvolOS.
+pub fn draw_line<A: Copy + PartialEq>(
+    scene: &mut Scene<A>,
+    from: (i32, i32),
+    to: (i32, i32),
+    (width, color): (i32, u32),
+    is_dashed: bool,
+) {
+    const DASH: i32 = 8;
+    if !is_dashed {
+        return scene.line(from, to, width, color);
+    }
+    let across = (to.0 - from.0, to.1 - from.1);
+    let length = across.0.unsigned_abs().max(across.1.unsigned_abs()) as i32;
+    let at = |along: i32| {
+        let part = |from: i32, across: i32| {
+            from + (i64::from(across) * i64::from(along) / i64::from(length.max(1))) as i32
+        };
+        (part(from.0, across.0), part(from.1, across.1))
+    };
+    for start in (0..length).step_by(2 * DASH as usize) {
+        scene.line(at(start), at((start + DASH).min(length)), width, color);
+    }
+}
+
+/// Full if it works, and otherwise a ring around its ground.
+pub fn draw_dot<A: Copy + PartialEq>(
+    scene: &mut Scene<A>,
+    (x, y): (i32, i32),
+    radius: i32,
+    color: u32,
+    ring: Option<u32>,
+) {
+    let dot = Rect::new(x - radius, y - radius, 2 * radius, 2 * radius);
+    scene.fill(dot, radius, ring.unwrap_or(color));
+    if ring.is_some() {
+        scene.outline(dot, radius, color, 2);
+    }
+}
+
 /// The number of the chosen cell, and what choosing another one does.
 pub type Choice<A> = (usize, fn(usize) -> A);
 
@@ -135,7 +175,7 @@ pub fn draw_map<A: Copy + PartialEq>(
                 let connected = runs(cell) && runs(&cells[other]);
                 let color = if connected { EDGE } else { LINE };
                 let width = if radius > 4 { 2 } else { 1 };
-                scene.line(from, to, width, color);
+                draw_line(scene, from, to, (width, color), false);
             }
         }
     }
@@ -143,7 +183,6 @@ pub fn draw_map<A: Copy + PartialEq>(
         let &Some((x, y)) = place else {
             continue;
         };
-        let dot = Rect::new(x - radius, y - radius, 2 * radius, 2 * radius);
         if large {
             let name = scene.fonts.width(SMALL.style(Face::Regular), &cell.name) as i32;
             let place = (x - name / 2, y + radius + 6);
@@ -154,12 +193,12 @@ pub fn draw_map<A: Copy + PartialEq>(
         }
         let color = state_color(cell.state);
         if runs(cell) {
-            scene.fill(dot, radius, color);
+            draw_dot(scene, (x, y), radius, color, None);
         } else if large {
             let ground = if marked[index] { RAISED_MORE } else { RAISED };
-            scene.fill(dot, radius, ground);
-            scene.outline(dot, radius, color, 2);
+            draw_dot(scene, (x, y), radius, color, Some(ground));
         } else if cell.state == CellState::Failed {
+            let dot = Rect::new(x - radius, y - radius, 2 * radius, 2 * radius);
             scene.outline(dot, radius, color, 1);
         }
     }

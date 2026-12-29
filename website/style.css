@@ -1,0 +1,86 @@
+/* The look of the website. Colors and type come from elements/src/style.rs. */
+@font-face { font-family: Atkinson; src: url(/fonts/AtkinsonHyperlegibleNext-Regular.ttf); font-weight: 400; font-display: swap; }
+@font-face { font-family: Atkinson; src: url(/fonts/AtkinsonHyperlegibleNext-Bold.ttf); font-weight: 700; font-display: swap; }
+@font-face { font-family: AtkinsonMono; src: url(/fonts/AtkinsonHyperlegibleMono-Regular.ttf); font-display: swap; }
+
+:root {
+  --ground: #0f1f1e; --raised: #18302d; --raised-more: #213f3b; --line: #2c4a46; --edge: #62887f;
+  --text: #e9f1ec; --muted: #9db5ae; --living: #6fd3b5; --pink: #f2879b; --on-pink: #2a1016; --amber: #f2c14e;
+  --paper: #f3f8f5; --ink: #14302b; --ink-muted: #48645d; --ink-link: #0b6451; --ink-line: #c9dad3;
+  --bs-font-sans-serif: Atkinson, system-ui, sans-serif;
+  --bs-font-monospace: AtkinsonMono, ui-monospace, monospace;
+  --bs-body-font-size: 1.125rem; --bs-body-line-height: 1.6;
+}
+body { background: var(--raised); color: var(--text); }
+.container { max-width: 1080px; }
+h1, h2, h3, h4 { font-weight: 700; line-height: 1.2; text-wrap: balance; }
+img { max-width: 100%; height: auto; }
+:focus-visible { outline: 3px solid var(--pink); outline-offset: 3px; }
+
+.skip { position: absolute; z-index: 2; background: var(--pink); color: var(--on-pink); padding: .5rem 1rem; }
+.bar { background: var(--ground); border-bottom: 1px solid var(--line); }
+.bar nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem 2rem; padding-block: .6rem; }
+.bar a, footer a { color: var(--text); text-decoration: none; }
+.bar a:hover, footer a:hover { text-decoration: underline; text-underline-offset: .3em; }
+.bar ul, footer ul { display: flex; flex-wrap: wrap; gap: .25rem 1.4rem; list-style: none; margin: 0; padding: 0; font-size: 1rem; }
+.bar li a, footer li a { display: inline-block; padding-block: .3rem; }
+.bar [aria-current] { color: var(--living); }
+.brand { display: flex; align-items: center; gap: .6rem; font-weight: 700; font-size: 1.25rem; }
+
+.btn { --bs-btn-padding-x: 1.4rem; --bs-btn-padding-y: .7rem; --bs-btn-border-radius: 12px; --bs-btn-font-size: 1.125rem; }
+.btn-primary { --bs-btn-bg: var(--pink); --bs-btn-color: var(--on-pink); --bs-btn-border-color: var(--pink); --bs-btn-font-weight: 700;
+  --bs-btn-hover-bg: #f7a3b3; --bs-btn-hover-color: var(--on-pink); --bs-btn-hover-border-color: #f7a3b3;
+  --bs-btn-active-bg: #f7a3b3; --bs-btn-active-color: var(--on-pink); --bs-btn-active-border-color: #f7a3b3; }
+.btn-outline-light { --bs-btn-border-color: var(--edge); }
+
+.hero { background: var(--ground); padding-block: clamp(2.5rem, 7vw, 5.5rem) 0; }
+.hero h1 { font-size: clamp(2.5rem, 7vw, 5rem); letter-spacing: -.025em; line-height: 1.02; max-width: 13ch; }
+.hero p { max-width: 58ch; font-size: 1.25rem; }
+.hero .actions { display: flex; flex-wrap: wrap; gap: .8rem; margin-block: 2rem 3rem; }
+.hero figure { margin: 0; }
+.hero img { display: block; border: 1px solid var(--line); border-radius: 14px; }
+figcaption, .origin { color: var(--muted); font-size: 1rem; padding-block: .8rem 1.5rem; }
+
+.talk { padding-block: 3rem 2rem; }
+.talk section { margin-bottom: clamp(3.5rem, 8vw, 6rem); }
+.talk h2 { text-align: right; margin-bottom: 1.8rem; }
+.talk h2 span { display: inline-block; text-align: left; background: var(--raised-more); border: 1px solid var(--line); border-radius: 22px 22px 5px 22px;
+  padding: .75rem 1.4rem; font-size: clamp(1.35rem, 3vw, 1.9rem); max-width: 26ch; }
+.answer p, .answer .devices { max-width: 62ch; }
+.answer strong { color: #fff; font-size: 1.2em; }
+.answer a { color: var(--living); text-underline-offset: .25em; }
+.answer img { border-radius: 14px; border: 1px solid var(--line); margin-block: .75rem; }
+.answer p:has(> img) { max-width: none; }
+
+.devices { list-style: none; padding: 0; }
+.devices li { padding-block: 1rem; border-top: 1px solid var(--line); }
+.devices li > a { font-weight: 700; margin-right: .5rem; }
+.devices p { margin: .2rem 0 0; }
+.state { display: inline-block; border-radius: 6px; padding: .05rem .55rem; font-size: 1rem; background: var(--raised-more); color: var(--text); }
+.state-ready-to-try { background: var(--amber); color: #2b2004; }
+.state-works { background: var(--living); color: #0c2a22; }
+
+.reading { background: var(--paper); color: var(--ink); }
+.reading .breadcrumb { margin: 0; padding-block: 1.2rem 0; font-size: 1rem; --bs-breadcrumb-divider-color: var(--ink-muted); --bs-breadcrumb-item-active-color: var(--ink-muted); }
+.reading .breadcrumb a, .reading article a { color: var(--ink-link); text-underline-offset: .2em; }
+article { padding-block: 1.5rem 5rem; overflow-wrap: break-word; }
+article h1 { font-size: clamp(2.1rem, 5vw, 3.4rem); letter-spacing: -.02em; margin-bottom: 1.5rem; }
+article h2 { font-size: 1.8rem; margin-top: 3rem; }
+article h3 { font-size: 1.3rem; margin-top: 2rem; }
+article > p, article > ul, article > ol, article > dl, article > blockquote { max-width: 70ch; }
+article > p:has(> img) { max-width: none; margin-top: 2.5rem; }
+article img { border-radius: 14px; }
+article hr { margin-block: 2.5rem; color: var(--ink-muted); }
+article small { color: var(--ink-muted); font-size: 1rem; }
+article .table { --bs-table-bg: transparent; --bs-table-color: var(--ink); --bs-table-border-color: var(--ink-line); font-size: 1rem; }
+article .devices li { border-color: var(--ink-line); }
+article code { color: var(--ink); background: #e0ece6; border-radius: 5px; padding: .1em .35em; }
+article pre { background: var(--raised); color: var(--text); border-radius: 12px; padding: 1.1rem 1.3rem; }
+article pre code { background: none; color: inherit; padding: 0; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1.5rem; }
+.facts dd { margin: 0; }
+.safety { border-left: 5px solid var(--amber); padding-left: 1rem; font-weight: 700; }
+
+footer { background: var(--ground); color: var(--muted); padding-block: 2.5rem; font-size: 1rem; }
+footer p { margin: 1.5rem 0 0; }
+footer p a { text-decoration: underline; }

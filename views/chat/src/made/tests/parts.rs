@@ -47,6 +47,18 @@ fn built(description: &str) -> App {
     app
 }
 
+#[test]
+fn trying_a_view_is_no_silence() {
+    let mut app = wished();
+    let signs = std::rc::Rc::new(core::cell::Cell::new(0));
+    let count = signs.clone();
+    app.when_at_work(move || count.set(count.get() + 1));
+    begins(&mut app, Format::Parts);
+    assert_eq!(signs.get(), 0);
+    answer(&mut app, BOXES, End::Finished);
+    assert!(signs.get() > 10, "{}", signs.get());
+}
+
 fn later(app: &mut App, seconds: f64) {
     app.tick(app.now + Duration::from_secs_f64(seconds));
     app.view();

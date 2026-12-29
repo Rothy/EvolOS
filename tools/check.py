@@ -8,12 +8,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import blitz  # noqa: E402
+import connector2  # noqa: E402
 from build import CAMERA, CELL_TARGET, CELLS, INTERPRETER, KERNEL_TARGET, MADE, MODEL, ROOT, find_cargo, host_target  # noqa: E402
 from embedded import CHIPS, cargo as firmware, has_compiler  # noqa: E402
 
-HOST = ("actions", "cell", "handbook", "protocol", "random", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "automation-view", "workshop-view", "secure", "unit", "embedded", "parts", "recognize", "cable", "fake-device", "devices-cell", INTERPRETER, *CAMERA, *CELLS)
+HOST = ("actions", "cell", "handbook", "protocol", "random", "release", "saved", "search", "zones", "setup", "kernel", "api", "elements", "views", "script", "view-parts", "driver-files", "made", "catalog", "device", "devices-view", "automation-view", "workshop-view", "analysis-view", "secure", "unit", "embedded", "parts", "recognize", "cable", "fake-device", "ti", "devices-cell", INTERPRETER, *CAMERA, *CELLS)
 VENDORED = ("nr-tensor", "nr-token", "nr-model")
-SCRIPTS = ("blitz_test.py", "shared_test.py", "release_test.py", "drivers_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py", "qemu/update_test.py")
+SCRIPTS = ("upcycling_test.py", "connector2_test.py", "blitz_test.py", "shared_test.py", "release_test.py", "drivers_test.py", "fat32/files_test.py", "qemu/probe_test.py", "qemu/boot_test.py", "qemu/update_test.py")
 
 
 def packages(names: tuple[str, ...]) -> list[str]:
@@ -40,12 +41,13 @@ def main() -> None:
     # Together, they would share the features of their libraries.
     for program in ("start", "boot"):
         clippy(KERNEL_TARGET, "--release", *packages((program,)))
-    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, MADE, *CAMERA, "probe", "intruder")))
+    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, MADE, *CAMERA, "probe", "flood", "intruder", "stuck")))
     for chip in CHIPS:
         if has_compiler(chip):
             firmware(chip, "clippy", "--no-deps", "--", "-D", "warnings")
         else:
             print(f"Without the Rust compiler of the manufacturer, the firmware for the {chip} is not checked.", flush=True)
+    clippy(connector2.TARGET, "--release", *packages(("ti",)))
     clippy(host, "--bins", *packages(("cable", "fake-device")))
     clippy(host, "--lib", "--tests", "--examples", *packages(HOST))
     cargo("test", "--locked", "--target", host, "--lib", "--test", "*", *packages(HOST))

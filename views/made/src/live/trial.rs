@@ -43,8 +43,10 @@ enum Deed {
     Wait,
 }
 
-struct Trial {
+struct Trial<'a> {
     live: Live,
+    /// Hears about each step.
+    at_work: &'a dyn Fn(),
     problems: Vec<Problem>,
     random: u64,
     /// Steps that may be spent.
@@ -57,8 +59,15 @@ impl Live {
     /// Opens the view, draws it, presses and drags everything once and lets
     /// time pass. Nothing of it stays.
     pub fn trial(view: &Checked) -> Result<(), Vec<Problem>> {
+        Live::trial_while(view, &|| {})
+    }
+
+    /// On a slow PC, that can take minutes, so it calls `at_work` before each step.
+    pub fn trial_while(view: &Checked, at_work: &dyn Fn()) -> Result<(), Vec<Problem>> {
+        at_work();
         let mut trial = Trial {
             live: Live::new(view.clone(), NOW, SEED),
+            at_work,
             problems: Vec::new(),
             random: SEED,
             most: STEPS / 2,
@@ -74,7 +83,7 @@ impl Live {
     }
 }
 
-impl Trial {
+impl Trial<'_> {
     fn symbols(&mut self, view: &Checked) {
         let parts = view.parts();
         let processes = ("processes".to_string(), &parts.processes);
@@ -216,6 +225,7 @@ impl Trial {
         if self.is_tired() {
             return;
         }
+        (self.at_work)();
         let live = &mut self.live;
         match deed {
             Deed::Event(event) => live.handle(event),

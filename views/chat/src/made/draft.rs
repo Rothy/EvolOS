@@ -79,13 +79,14 @@ impl Draft {
         }
     }
 
-    /// The answer is complete. Puts it into the view, and tries that.
-    pub fn finish(&mut self, text: &mut String) {
+    /// The answer is complete. Puts it into the view, and tries that. This can take
+    /// long, so it calls `at_work` between the steps.
+    pub fn finish(&mut self, text: &mut String, at_work: &dyn Fn()) {
         self.problems = match self.before.changed_by(text) {
             Ok(parts) => {
                 *text = parts.write();
                 self.before = parts;
-                self.test(true).err().unwrap_or_default()
+                self.test(Some(at_work)).err().unwrap_or_default()
             }
             Err(problem) => Vec::from([problem]),
         };
@@ -96,7 +97,7 @@ impl Draft {
         self.problems = match Parts::read(text) {
             Ok(parts) => {
                 self.before = parts;
-                self.test(false).err().unwrap_or_default()
+                self.test(None).err().unwrap_or_default()
             }
             Err(problem) => Vec::from([problem]),
         };
@@ -110,14 +111,11 @@ impl Draft {
         }
     }
 
-    fn test(&mut self, with_trial: bool) -> Result<(), Vec<Problem>> {
+    /// Uses the view as well, if it can say so meanwhile.
+    fn test(&mut self, at_work: Option<&dyn Fn()>) -> Result<(), Vec<Problem>> {
         let view = evolos_view_parts::check(&self.before)?;
         self.title = view.title().into();
-        if with_trial {
-            Live::trial(&view)
-        } else {
-            Ok(())
-        }
+        at_work.map_or(Ok(()), |at_work| Live::trial_while(&view, at_work))
     }
 
     /// Why there is no view, for the user.

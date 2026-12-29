@@ -289,7 +289,7 @@ impl App {
         let Some(view) = answer.view.as_mut().filter(|it| it.draft.is_in_parts()) else {
             return false;
         };
-        view.draft.finish(&mut answer.text);
+        view.draft.finish(&mut answer.text, &self.at_work);
         if view.draft.problems.is_empty() || view.answers_instead {
             return false;
         }
@@ -397,7 +397,9 @@ impl App {
         };
         let waits = match self.view {
             View::Chat => true,
-            View::Setup | View::Devices | View::Automation | View::Workshop => false,
+            View::Setup | View::Devices | View::Automation | View::Workshop | View::Analysis => {
+                false
+            }
             View::Made(origin) => view.of == Some(origin),
         };
         if waits && self.editor.is_blank() && self.question.is_none() && self.shown.is_none() {

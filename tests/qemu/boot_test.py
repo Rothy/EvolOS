@@ -34,7 +34,9 @@ from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fake_site import FakeSite  # noqa: E402
 from fat32 import write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
+from hanging import SILENT, deaf_chat, hanging_chat, replace_chat  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
+from no_screen import NO_SCREEN, without_screen  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
@@ -62,9 +64,9 @@ BIG = 150
 CLOCK = 120
 QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
-SHARE_QUESTION = (560, 362)
+SHARE_QUESTION = (560, 412)
 PARTS_QUESTION = (560, 1040)
-DRIVER_QUESTION = (560, 613)
+DRIVER_QUESTION = (560, 663)
 SCREEN = (1920, 1080)
 BACK = (230, 28)
 EVOLOS = (78, 28)
@@ -426,6 +428,30 @@ def driver_as_program(guest: Guest, person: Person) -> None:
     guest.expect(prepared, REPLY_TIMEOUT, log)
     guest.key("esc")
     person.wait("the chat after a restart of the driver", lambda now: now == before)
+    person.shut_down()
+
+
+def second_life(guest: Guest, person: Person) -> None:
+    """Nobody here can pretend to be Claude, so the way ends where it needs a model."""
+    guest.expect("MODEL.GGU is missing", BOOT_TIMEOUT)
+    person.finish_setup()
+    chat = person.look()
+    person.ask("upcycle my old gateway")
+    person.wait("the view for old devices", lambda now: now != chat)
+    view = person.look()
+    person.press("tab")
+    person.press("ret")  # Choose a model
+    person.close_setup()
+    assert person.look() == view, "the way back leads to the device"
+    guest.key("esc")
+    person.wait("the chat", lambda now: now == chat)
+
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("analysis")
+    guest.expect("start analysis", REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.wait("the chat after a restart of the analysis", lambda now: now == chat)
     person.shut_down()
 
 
@@ -1537,11 +1563,14 @@ def saved_records(data: bytes) -> tuple[set[bytes], list[tuple[int, bytes]]]:
     return ids, found
 
 
-def choose_model(folder: Path, model: Path) -> None:
+def save_settings(folder: Path, settings: str) -> None:
     folder.mkdir()
+    (folder / "SETTINGS.DAT").write_bytes(saved_record(1, settings).ljust(SAVED_BYTES, b"\0"))
+
+
+def choose_model(folder: Path, model: Path) -> None:
+    save_settings(folder, CHOICE.format(size=model.stat().st_size, memory=1))
     shutil.copyfile(model, folder / "MODEL1.GGU")
-    choice = CHOICE.format(size=model.stat().st_size, memory=1)
-    (folder / "SETTINGS.DAT").write_bytes(saved_record(1, choice).ljust(SAVED_BYTES, b"\0"))
 
 
 def change_choice(image: Path, counter: int, size: int, memory: int) -> None:
@@ -1683,6 +1712,10 @@ OBEDIENT = tuple(
 SCENES = [
     ("starts, types and shuts down without a model", without_model, None, ()),
     ("does the same with a driver that is a program", driver_as_program, None, ()),
+    ("runs without a screen, and hears the keyboard", without_screen, None, NO_SCREEN),
+    ("starts a chat that hangs again, but not for ever", hanging_chat, None, ()),
+    ("does the same with a chat that reads nothing", deaf_chat, None, ()),
+    ("asks for a model that can see before it looks at an old device", second_life, None, ()),
     (
         "finds the way into the internet again after every fault",
         into_the_internet,
@@ -1964,9 +1997,15 @@ SCENES = [
 ]
 
 
+# The program in the place of the chat.
+REPLACED_CHAT = {hanging_chat: "stuck", deaf_chat: "flood"}
+
+
 def play(name: str, scene: Callable, guest: Guest, folder: Path, *more: object) -> None:
     try:
         scene(guest, Person(guest, folder), *more)
+        if scene not in REPLACED_CHAT:
+            assert not SILENT.search(guest.output), "nothing hangs"
     except Exception as error:
         report(guest, folder, FAILED)
         sys.exit(f"ERROR: {name}: {error!r}")
@@ -2002,6 +2041,11 @@ def run(*parts: str) -> None:
                 shutil.copyfile(KEYS, keys)
             if isinstance(scene, tuple) and {open_page, allow_scripts} & set(scene):
                 trust_test_sites(folder / "stick")
+            if scene is without_screen:
+                # Nobody would see that Setup is open.
+                save_settings(saved, "setup finished\n")
+            if scene in REPLACED_CHAT:
+                replace_chat(folder / "stick", REPLACED_CHAT[scene])
             if scene is with_intruder:
                 replace_automation(folder / "stick")
             (folder / "stick" / "EVOLOS" / NEW_FIRMWARE).unlink(missing_ok=True)

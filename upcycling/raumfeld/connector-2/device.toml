@@ -1,0 +1,34 @@
+name = "Raumfeld Connector 2"
+way = "on it"
+state = "ready to try"
+next = "A person starts it from the stick and says what the two lights do"
+
+[[part]]
+what = "Processor"
+name = "TI AM335x, ARM Cortex-A8"
+evidence = "likely"
+
+[[part]]
+what = "Memory"
+name = "256 MB, and 256 MB of flash"
+evidence = "likely"
+
+[[part]]
+what = "Network"
+name = "Atheros AR8030, 100 Mbit"
+evidence = "likely"
+
+[[part]]
+what = "Wi-Fi"
+name = "Marvell SD8787"
+evidence = "likely"
+
+[[part]]
+what = "Sound"
+name = "Cirrus CS4271, and AK4104 for the optical output"
+evidence = "likely"
+
+[[part]]
+what = "Bootloader"
+name = "U-Boot 2014.07, checks no signature"
+evidence = "likely"

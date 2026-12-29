@@ -171,6 +171,10 @@ impl Display {
                     Service::Window => self.open_window(channel),
                     _ => {}
                 },
+                (FromManager::Check(number), _) => {
+                    let alive = ToManager::Alive(number);
+                    self.manager.send(&alive).expect("the manager is gone");
+                }
                 _ => {}
             }
         }

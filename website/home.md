@@ -1,0 +1,57 @@
+# The AI-centric operating system
+
+Only what you need, instead of one size fits all. An open AI model that you can replace runs on the PC you already have, without a cloud and without an account.
+
+## Can my old PC run this?
+
+**Probably, if it has 4 GB of memory.** It needs a 64-bit processor from Intel or AMD and UEFI. On an office PC with a processor from 2017, which Windows 11 does not officially support, the AI answers at about 12 tokens per second, without any network.
+
+EvolOS starts from a USB stick and leaves your disks alone until you install it. [What your PC needs](docs/usb-stick.md#what-you-need)
+
+## Is it a Linux?
+
+**No.** Neither Windows nor Linux is underneath, but our own microkernel written in Rust. Every driver and even the AI runs in a cell of its own. If one crashes, it starts again and the others go on.
+
+![The map of cells. The cell for USB is selected and shows its rights](wiki:cells.png)
+
+[See what protects you](/security/)
+
+## I need Solitaire.
+
+**Then say so.** EvolOS has no store with thousands of apps. You say what you need, and the AI fills in a ready-made tool or builds a new one. It stays until you remove it.
+
+![Solitaire in EvolOS](wiki:solitaire.png)
+
+[More pictures](/tour/)
+
+## Who reads what I write?
+
+**Nobody, as long as you use the model on your PC.** If you choose a stronger model in your home or in the cloud, the line below the input says where your words go.
+
+![A chat with a model in the cloud. Below the input it says that what you write goes over the internet](wiki:cloud.png)
+
+## What about the old gadget in my drawer?
+
+**Maybe it has a second life.** Each device gets a page that says what is inside, what is possible and what somebody has really tried.
+
+{{devices}}
+
+[Upcycling with EvolOS](/upcycling/)
+
+## And my lamps and sensors?
+
+**A small board tells EvolOS what it can do.** Plug it in, give it a name, then ask for it in the chat. Before something can do harm, such as a heater, EvolOS asks you.
+
+![The page of a real board with temperature, humidity, light, pressure and acceleration, and its small screen](wiki:device-page.png)
+
+[Boards](/embedded/), [many devices](/device-management/) and [whole places](/places/)
+
+## Is it finished?
+
+**No, it is an early prototype.** Please do not protect real data with it yet. We say for each part whether it runs on a real PC or only in our tests. [What works today](/status/)
+
+AI coding agents write most of the code. A person directs them, decides and answers for the result.
+
+## How can I help?
+
+**Start it on an old PC and tell us what happened.** That helps most now. You need no programming for it. [Start from a USB stick](docs/usb-stick.md), then [send your report](https://github.com/Rothy/EvolOS/issues/new?template=hardware.yml).

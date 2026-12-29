@@ -190,8 +190,14 @@ impl Manager {
                 let computer = self.info.computer.clone();
                 let _ = self.tell(index, FromManager::Computer(computer));
             }
+            // It may have hung only because of what a neighbor said.
+            let health = &mut self.cells[index].health;
+            health.forget();
+            let was_given_up = health.is_given_up();
             // What a person opened goes on with its old program.
-            if manifest.speaks_for_the_version() && other.programs.contains_key(manifest.file) {
+            let is_new =
+                manifest.speaks_for_the_version() && other.programs.contains_key(manifest.file);
+            if is_new || was_given_up {
                 // How often the other one crashed says nothing about this one.
                 self.cells[index].crashes = Policy::CRASHES;
                 if self.cells[index].state == CellState::Restarting {

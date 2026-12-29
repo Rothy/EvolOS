@@ -1,0 +1,16 @@
+[package]
+name = "evolos-stuck"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Test cell that takes the place of the chat and hangs"
+
+[[bin]]
+name = "stuck"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-protocol = { path = "../../sdk/protocol" }

@@ -61,7 +61,7 @@ impl App {
             View::Chat => false,
             // The first start leads through a few steps, one after the other.
             View::Setup => self.setup.is_finished,
-            View::Devices | View::Automation | View::Workshop => true,
+            View::Devices | View::Automation | View::Workshop | View::Analysis => true,
             View::Made(_) => !self.line.is_full && !self.is_covered(),
         }
     }
@@ -204,10 +204,7 @@ impl App {
     }
 
     pub(crate) fn is_in_system_view(&self) -> bool {
-        let is_one = matches!(
-            self.view,
-            View::Setup | View::Devices | View::Automation | View::Workshop
-        );
+        let is_one = !matches!(self.view, View::Chat | View::Made(_));
         is_one && self.question.is_none()
     }
 
@@ -224,6 +221,7 @@ impl App {
             View::Devices => self.devices.leave_focus(),
             View::Automation => self.automation.leave_focus(),
             View::Workshop => self.workshop.leave_focus(),
+            View::Analysis => self.analysis.leave_focus(),
             View::Made(_) => _ = self.on_screen(|view| view.leave()),
         }
     }
@@ -236,6 +234,7 @@ impl App {
             View::Devices => self.devices.is_at_end(forward),
             View::Automation => self.automation.is_at_end(forward),
             View::Workshop => self.workshop.is_at_end(forward),
+            View::Analysis => self.analysis.is_at_end(forward),
             View::Made(_) => self.on_screen(|view| view.step(forward)) != Some(true),
         };
         if is_at_end {
@@ -247,6 +246,7 @@ impl App {
             View::Devices => self.devices.move_focus(forward),
             View::Automation => self.automation.move_focus(forward),
             View::Workshop => self.workshop.move_focus(forward),
+            View::Analysis => self.analysis.move_focus(forward),
             View::Chat | View::Made(_) => {}
         }
         true

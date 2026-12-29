@@ -11,6 +11,7 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+evolos-analysis-view = { path = "../analysis" }
 evolos-actions = { path = "../../sdk/actions" }
 evolos-automation-view = { path = "../automation" }
 evolos-catalog = { path = "../catalog" }

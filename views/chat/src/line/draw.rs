@@ -100,6 +100,10 @@ impl App {
         let is_camera = self.view == View::Made(Origin::Camera);
         let placeholder = if changes {
             "What should change?"
+        } else if self.is_analysis_asking() {
+            "Write your answer"
+        } else if self.view == View::Analysis {
+            "Say something about your device"
         } else if is_camera {
             "Write a message"
         } else {
@@ -124,7 +128,12 @@ impl App {
             // Where the words go, or what became of them.
             let inner = width - 2 * INSET;
             let height = scene.measure(|scene| small(scene, (0, 0), inner)) + 2 * NEAR;
-            let y = (mine.y - NEAR - height).max(places.view.y);
+            // The buttons of the analysis stay free.
+            let foot = match self.view {
+                View::Analysis => self.analysis.foot,
+                _ => 0,
+            };
+            let y = (mine.y - foot - NEAR - height).max(places.view.y);
             let card = Rect::new(left, y, width, height);
             scene.hit(card, Action::Nothing);
             scene.fill(card, RADIUS, RAISED);

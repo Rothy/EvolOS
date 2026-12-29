@@ -336,6 +336,7 @@ mod tests {
             "SHARING.ELF",
             "DEVICES.ELF",
             "WORKSHOP.ELF",
+            "ANALYSIS.ELF",
             "WIFI.ELF",
             "USB.ELF",
             "NVME.ELF",

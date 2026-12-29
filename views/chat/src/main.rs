@@ -1,7 +1,7 @@
 //! The desktop. It has no access to hardware, only channels to the display,
 //! the picker of models, the network, Wi-Fi, the fetcher, the storage, the clock, the
 //! library of models, the sharing cell, the keys cell, the devices cell, the
-//! cell with the things for automations, the workshop, the installer, the cell for updates, the manager, the loaders of
+//! cell with the things for automations, the workshop, the analysis, the installer, the cell for updates, the manager, the loaders of
 //! web pages and the cells of the open views.
 #![no_std]
 #![no_main]
@@ -10,8 +10,11 @@ extern crate alloc;
 
 mod cells;
 
-use alloc::vec::Vec;
-use core::time::Duration;
+use alloc::{rc::Rc, vec::Vec};
+use core::{
+    cell::{Cell, RefCell},
+    time::Duration,
+};
 use evolos_cell::{
     Handle,
     api::{Error, Rights},
@@ -23,13 +26,13 @@ use evolos_chat::{
 };
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
-    Area, AutomationEvent, AutomationRequest, DevicesEvent, DevicesRequest, DriverNews, FetchEvent,
-    FetchRequest, FromManager, InstallEvent, KeysEvent, KeysRequest, LibraryEvent, LibraryRequest,
-    Link, MANAGER, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest,
-    NetworkState, ROUND, Service, SettingsEvent, SettingsRequest, SharingEvent, SharingRequest,
-    TimeEvent, TimeRequest, ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent,
-    ViewsRequest, WifiEvent, WifiRequest, WindowEvent, WindowRequest, WorkshopEvent,
-    WorkshopRequest,
+    AnalysisEvent, AnalysisRequest, Area, AutomationEvent, AutomationRequest, DevicesEvent,
+    DevicesRequest, DriverNews, FetchEvent, FetchRequest, FromManager, InstallEvent, KeysEvent,
+    KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest,
+    ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service, SettingsEvent,
+    SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest, ToManager,
+    UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest, WifiEvent, WifiRequest,
+    WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -51,6 +54,7 @@ type Views = Link<ViewsRequest, ViewsEvent>;
 type Devices = Link<DevicesRequest, DevicesEvent>;
 type Automation = Link<AutomationRequest, AutomationEvent>;
 type Workshop = Link<WorkshopRequest, WorkshopEvent>;
+type Analysis = Link<AnalysisRequest, AnalysisEvent>;
 type Updates = Link<UpdateRequest, UpdateState>;
 type Installer = Link<(), InstallEvent>;
 
@@ -66,6 +70,8 @@ struct Window {
 struct Chat {
     app: App,
     manager: Link<ToManager, FromManager>,
+    /// The last question of the manager that was answered.
+    answered: Rc<Cell<u32>>,
     window: Option<Window>,
     moves: Moves,
     /// Everything that a person did before this time has arrived.
@@ -84,6 +90,7 @@ struct Chat {
     devices: Option<Devices>,
     automation: Option<Automation>,
     workshop: Option<Workshop>,
+    analysis: Option<Analysis>,
     updates: Option<Updates>,
     installer: Option<Installer>,
     cells: Cells,
@@ -93,6 +100,7 @@ fn main() {
     let mut chat = Chat {
         app: App::new(),
         manager: Link::new(Handle::given(MANAGER)),
+        answered: Rc::default(),
         window: None,
         moves: Moves::default(),
         heard: Duration::ZERO,
@@ -110,10 +118,12 @@ fn main() {
         devices: None,
         automation: None,
         workshop: None,
+        analysis: None,
         updates: None,
         installer: None,
         cells: Cells::default(),
     };
+    chat.app.when_at_work(chat.sign());
     loop {
         // Events count from now on, not from before the sleep.
         chat.app.tick(now());
@@ -133,6 +143,7 @@ fn main() {
         chat.serve_devices();
         chat.serve_automation();
         chat.serve_workshop();
+        chat.serve_analysis();
         chat.serve_updates();
         chat.serve_installer();
         chat.cells.serve(&mut chat.app);
@@ -146,6 +157,24 @@ fn main() {
 }
 
 impl Chat {
+    /// Tells the manager in the middle of long work that this cell does not hang.
+    fn sign(&self) -> impl Fn() + 'static {
+        const BETWEEN: Duration = Duration::from_secs(1);
+        let manager = self.manager.handle().duplicate(Rights::WRITE);
+        let manager = manager.expect("a second way to the manager");
+        let manager = RefCell::new(Link::<ToManager, FromManager>::new(manager));
+        let answered = Rc::clone(&self.answered);
+        let last = Cell::new(Duration::ZERO);
+        move || {
+            if now() >= last.get() + BETWEEN {
+                last.set(now());
+                // The next one comes soon.
+                let alive = ToManager::Alive(answered.get());
+                let _ = manager.borrow_mut().send(&alive);
+            }
+        }
+    }
+
     fn sleep(&mut self) {
         let mut handles = Vec::from([self.manager.handle()]);
         handles.extend(self.window.as_ref().map(|window| window.link.handle()));
@@ -163,6 +192,7 @@ impl Chat {
         handles.extend(self.devices.as_ref().map(Link::handle));
         handles.extend(self.automation.as_ref().map(Link::handle));
         handles.extend(self.workshop.as_ref().map(Link::handle));
+        handles.extend(self.analysis.as_ref().map(Link::handle));
         handles.extend(self.updates.as_ref().map(Link::handle));
         handles.extend(self.installer.as_ref().map(Link::handle));
         handles.extend(self.cells.handles(&self.app));
@@ -181,6 +211,7 @@ impl Chat {
             || self.devices.as_ref().is_some_and(Link::is_behind)
             || self.automation.as_ref().is_some_and(Link::is_behind)
             || self.workshop.as_ref().is_some_and(Link::is_behind)
+            || self.analysis.as_ref().is_some_and(Link::is_behind)
             || self.updates.as_ref().is_some_and(Link::is_behind)
             || self.installer.as_ref().is_some_and(Link::is_behind)
             || self.cells.is_behind();
@@ -225,7 +256,8 @@ impl Chat {
                         });
                     }
                     Service::Model => {
-                        self.model = Some(Link::new(channel));
+                        // A photo is many messages at once.
+                        self.model = Some(Link::new_long(channel));
                         self.app.model_connected();
                     }
                     Service::Models => {
@@ -277,6 +309,10 @@ impl Chat {
                         self.workshop = Some(Link::new(channel));
                         self.app.workshop_lost();
                     }
+                    Service::Analysis => {
+                        self.analysis = Some(Link::new(channel));
+                        self.app.analysis_connected();
+                    }
                     Service::Updates => {
                         self.updates = Some(Link::new(channel));
                         self.app.setup.updates_connected();
@@ -288,6 +324,11 @@ impl Chat {
                     Service::Web => self.cells.web_connected(&mut self.app, channel),
                     _ => {}
                 },
+                (FromManager::Check(number), _) => {
+                    let alive = ToManager::Alive(number);
+                    self.manager.send(&alive).expect("the manager is gone");
+                    self.answered.set(number);
+                }
                 (FromManager::Driver(DriverNews::Loaded { bytes }), Some(memory)) => {
                     // The manager writes there again only for the next wish.
                     let program = evolos_cell::text(&memory).unwrap_or_default();
@@ -545,6 +586,22 @@ impl Chat {
         }
     }
 
+    fn serve_analysis(&mut self) {
+        for _ in 0..ROUND {
+            let Some(analysis) = &mut self.analysis else {
+                return;
+            };
+            match analysis.flush().and_then(|()| analysis.receive()) {
+                Ok(Some((event, _))) => self.app.analysis(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.analysis = None;
+                    self.app.analysis_lost();
+                }
+            }
+        }
+    }
+
     fn serve_updates(&mut self) {
         for _ in 0..ROUND {
             let Some(updates) = &mut self.updates else {
@@ -685,6 +742,16 @@ impl Chat {
                     if !matches!(sent, Some(Ok(()))) {
                         self.workshop = None;
                         self.app.workshop_lost();
+                    }
+                }
+                Effect::Analysis(request) => {
+                    let sent = self
+                        .analysis
+                        .as_mut()
+                        .map(|analysis| analysis.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.analysis = None;
+                        self.app.analysis_lost();
                     }
                 }
                 Effect::Try { place, program } => match copy(&program) {

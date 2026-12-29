@@ -4,4 +4,4 @@
 >
 > Covers: Sharing
 
-When you leave a new tool that the AI built, or say that a new driver works, EvolOS asks whether to share it with everybody. Of a tool, choose what you give away. **Show** opens each text. You sign in with a code on your phone and a free GitHub account, and your GitHub name stands next to it. People check it first. A driver can also be shared later, under Devices with **Share**. In EvolOS Setup under **Sharing**, choose **Always**, **Ask me** or **Never** for each kind.
+New tools and drivers that the AI built help everybody, so sharing is on. After each start, EvolOS asks the first time you leave a new tool. **Show** opens each text. You sign in with a code on your phone and a free GitHub account. Your GitHub name stands next to it. Then it shares by itself until you switch off, and asks if an address or phone number may be in it. People check it first. In EvolOS Setup under **Sharing**, choose **Always**, **Ask me** or **Never** for each kind.

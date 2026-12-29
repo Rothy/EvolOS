@@ -118,6 +118,9 @@ impl BootInfo {
                 _ => {}
             }
         }
+        if info.screen.is_none() {
+            info.computer.screen = "none, drawing into memory".into();
+        }
         info
     }
 
@@ -224,6 +227,15 @@ fn seconds(value: &str) -> Option<u64> {
     let days = year * 365 + year / 4 - year / 100 + year / 400 + (month * 153 + 2) / 5 + day - 1;
     Some((((days - BEFORE_1970) * 24 + hour) * 60 + minute) * 60 + second)
 }
+
+/// What the display draws into if the firmware offers no picture. Nobody sees it,
+/// but everything else works as on any other PC.
+pub const SCREEN_IN_MEMORY: Screen = Screen {
+    width: 1920,
+    height: 1080,
+    stride: 1920,
+    blue_first: true,
+};
 
 /// Whole pages the pixels of the screen lie in.
 pub fn screen_bytes(screen: Screen) -> u64 {
@@ -420,10 +432,24 @@ mod tests {
         }
     }
 
+    /// The cell of the display may use 64 MiB, for this and for the window.
+    #[test]
+    fn a_screen_in_memory_is_as_large_as_others() {
+        let screen = SCREEN_IN_MEMORY;
+        let line = format!(
+            "screen 4096 {} {} {} bgr",
+            screen.width, screen.height, screen.stride
+        );
+        assert_eq!(BootInfo::read(&line).screen, Some((4096, screen)));
+        assert!(2 * screen_bytes(screen) < 32 << 20);
+    }
+
     #[test]
     fn a_broken_screen_is_no_screen() {
         for line in ["", "1 2 3", "1 0 9 9 rgb", "1 9 9 8 rgb", "x 9 9 9 rgb"] {
-            assert_eq!(BootInfo::read(&format!("screen {line}")).screen, None);
+            let info = BootInfo::read(&format!("screen {line}"));
+            assert_eq!(info.screen, None);
+            assert_eq!(info.computer.screen, "none, drawing into memory");
         }
     }
 }

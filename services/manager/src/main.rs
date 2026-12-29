@@ -5,6 +5,7 @@
 
 extern crate alloc;
 
+mod answers;
 mod cameras;
 mod grants;
 mod inner_disks;
@@ -30,6 +31,7 @@ use evolos_cell::{
 use evolos_manager::{
     boot_info::BootInfo,
     hardware::{About, Hardware, pci_kind},
+    health::Health,
     manifest::{
         CELLS, CONNECTIONS, Driver, Grant, INSTALLER, INTERPRETER, Match, PROGRAM_MEMORY, TRIAL,
         driver_for, neighbours, program,
@@ -166,6 +168,8 @@ struct Cell {
     crashes: Policy,
     /// Restarts that the user asked for.
     requests: Policy,
+    /// Whether it hangs. Only for cells without which nobody can use the PC.
+    health: Health,
     /// When to start it.
     due: Option<Duration>,
     /// The user ended it, which is no crash.
@@ -273,6 +277,7 @@ fn main() {
                 restarts: 0,
                 crashes: Policy::CRASHES,
                 requests: Policy::REQUESTS,
+                health: Health::default(),
                 due: Some(Duration::ZERO),
                 ended_by_request: false,
                 needs_notice: false,
@@ -291,6 +296,7 @@ fn main() {
         for index in 0..CELLS.len() {
             manager.serve(index);
             manager.check_ending(index);
+            manager.check_health(index);
         }
         manager.update_report();
     }
@@ -308,7 +314,9 @@ impl Manager {
         let due = due.filter(|_| is_on);
         let switching_off = self.switching_off.map(|(_, end)| end);
         let versions = self.versions.due().filter(|_| is_on);
+        let health = self.cells.iter().filter_map(|cell| cell.health.due());
         let due = due
+            .chain(health.filter(|_| is_on))
             .chain(self.report.due())
             .chain(switching_off)
             .chain(versions)
@@ -344,8 +352,14 @@ impl Manager {
                 let cell = &mut self.cells[index];
                 cell.crashes.started(time);
                 cell.requests.started(time);
+                cell.ended_by_request = false;
                 match self.start(index) {
-                    Ok(()) => self.set_state(index, CellState::Running),
+                    Ok(()) => {
+                        if CELLS[index].essential {
+                            self.cells[index].health.started(now());
+                        }
+                        self.set_state(index, CellState::Running);
+                    }
                     Err(error) => {
                         log!("cannot start {}: {error:?}", CELLS[index].name);
                         let cell = &mut self.cells[index];
@@ -494,7 +508,10 @@ impl Manager {
 
     /// A cell that does not read the messages of the manager hangs.
     fn end_if_stuck(&mut self, index: usize, result: Result<(), Error>) -> Result<(), Error> {
-        if result == Err(Error::Full) {
+        if result == Err(Error::Full) && CELLS[index].essential {
+            // As a crash, the sixth one in a row would stop the PC.
+            self.misses_a_message(index);
+        } else if result == Err(Error::Full) {
             log!("{} does not answer", CELLS[index].name);
             if let Some(cell) = &self.cells[index].handle {
                 let _ = cell.kill();
@@ -534,6 +551,7 @@ impl Manager {
                 | ToManager::Stored(_) => grants.contains(&Grant::SavedFiles),
                 ToManager::ModelFailed(_) => grants.contains(&Grant::ModelFile),
                 ToManager::Update(_) => grants.contains(&Grant::Updates),
+                ToManager::Alive(_) => CELLS[index].essential,
                 _ => grants.contains(&Grant::Control),
             };
             if !is_allowed {
@@ -558,6 +576,7 @@ impl Manager {
                         let _ = self.tell(index, FromManager::SwitchOff);
                     }
                 }
+                ToManager::Alive(number) => self.answered(index, number),
                 ToManager::Replace => self.take_over(),
                 ToManager::Driver(wish) => self.driver_wish(wish),
                 ToManager::ShutDown => self.switch_off(PowerAction::Shutdown),
@@ -675,6 +694,7 @@ impl Manager {
         cell.handle = None;
         cell.link = None;
         cell.needs_notice = false;
+        cell.health.ended();
         self.report.forget(index, now());
         self.end_views_of(index);
         if CELLS[index].grants.contains(&Grant::Updates) {

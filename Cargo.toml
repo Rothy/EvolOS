@@ -18,8 +18,10 @@ members = [
     "start",
     "tests/device",
     "tests/devices",
+    "tests/flood",
     "tests/intruder",
     "tests/probe",
+    "tests/stuck",
     "vendor/nightrun/*",
     "views/*",
 ]
@@ -58,6 +60,13 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.aes]
+opt-level = 3
+
+# A person waits while the photos become smaller.
+[profile.release.package.evolos-analysis]
+opt-level = 3
+
+[profile.release.package.jpeg-encoder]
 opt-level = 3
 
 # The random kernel test checks every invariant after every step.

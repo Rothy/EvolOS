@@ -18,6 +18,9 @@ mod control;
 mod control_tests;
 mod device;
 mod devices;
+mod installing;
+#[cfg(test)]
+mod installing_tests;
 mod introducing;
 #[cfg(test)]
 mod introducing_tests;
@@ -33,6 +36,9 @@ mod pairing;
 #[cfg(test)]
 mod pairing_tests;
 mod plugged;
+mod probing;
+#[cfg(test)]
+mod probing_tests;
 mod saved;
 mod stick;
 #[cfg(test)]
@@ -52,7 +58,9 @@ pub use evolos_unit::Unreadable;
 pub use center::{Center, Effect};
 pub use control::retry_after;
 pub use devices::{Devices, Input, NotAdded, Output};
+pub use installing::{Done, FirmwareFile, Installing, Place};
 pub use list_file::{Change, ListFile};
 pub use pairing::{Paired, Pairing, Progress, Wanted};
 pub use plugged::{Ports, Told};
+pub use probing::{Found, Probing};
 pub use stick::OnStick;

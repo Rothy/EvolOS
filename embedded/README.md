@@ -17,7 +17,7 @@ A small firmware of our own for microcontrollers. What is connected to a device 
 
 ## Try it
 
-You need a board with an ESP32-C3 or an ESP32, a USB cable that carries data, and [`espflash`](https://github.com/esp-rs/espflash/releases) on the `PATH` or its path in the environment variable `ESPFLASH`. **Installing replaces what is on the board.**
+You need a board with an ESP32-C3 or an ESP32, and a USB cable that carries data. The tool downloads [`espflash`](https://github.com/esp-rs/espflash/releases), unless it is on the `PATH` or its path is in the environment variable `ESPFLASH`. **Installing replaces what is on the board.**
 
 ```text
 python tools/embedded.py esp32c3
@@ -113,6 +113,8 @@ Why it works this way: [ADR 0031](../docs/adr/0031-parts-on-a-bus.md).
 
 A board with an ESP32-C3 helps to find out what the contacts of an unknown board do. It measures voltages and listens to serial ports, and it never sends. It needs EvolOS Embedded 0.9.0 and no description. Why: [ADR 0071](../docs/adr/0071-one-helper-for-old-devices.md).
 
+**EvolOS makes it for you.** Write `upcycle` and the name of your old device. If the AI wants to measure something and you have no helper, plug in an ESP32-C3 with 4 MB and select **Make it my helper**. This replaces what is on the board. Then the page shows each value while you touch a contact, and the AI goes on with it. The commands below do the same from a development PC.
+
 **Never use it on a device with mains voltage inside, and never on more than 13 V.** The helper is connected to your PC, so a mistake can reach the PC too.
 
 ```text
@@ -147,7 +149,7 @@ cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- listen
 - `voltage` cannot tell the ground from a contact that leads nowhere. Both show 0.0 V.
 - The ESP32 can listen, but not measure yet.
 
-**Tried on 2026-12-29** on an ESP32-C3 Super Mini without any wires: it takes the update over the cable, measures, listens, and refuses pins that are in use. Nobody has compared a voltage with a meter or listened to another device yet.
+**Tried on 2026-12-29** on an ESP32-C3 Super Mini without any wires: it takes the update over the cable, measures, listens, and refuses pins that are in use. Nobody has compared a voltage with a meter or listened to another device yet. EvolOS has made a helper only in QEMU, from a board that is a program.
 
 ## Rules
 

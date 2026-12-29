@@ -28,3 +28,4 @@ sha2 = { version = "0.11.3", default-features = false }
 evolos-cable = { path = "../../embedded/cable" }
 evolos-fake-device = { path = "../../tests/device" }
 evolos-embedded = { path = "../../embedded/core" }
+evolos-recognize = { path = "../../embedded/recognize", features = ["fake"] }

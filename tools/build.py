@@ -77,11 +77,21 @@ def compile_cell(program: str, for_test: dict[str, str] | None = None) -> Path:
     return blitz.build()
 
 
-def build_system(folder: Path, model: Path | None = MODEL, for_test: dict[str, str] | None = None) -> None:
-    """Fills a folder with everything a stick needs. It works without a model too."""
+def build_system(
+    folder: Path,
+    model: Path | None = MODEL,
+    for_test: dict[str, str] | None = None,
+    has_embedded: bool = True,
+) -> None:
+    """Fills a folder with everything a stick needs. It works without a model too, and without the firmware
+    for microcontrollers, which tests do not need."""
     cells = {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER, PAGE, MADE, *CAMERA)}
     build_folder(folder, cells, for_test)
     firmware = place(folder / "EVOLOS")
+    if has_embedded:
+        import embedded
+
+        firmware += embedded.place(folder / "EVOLOS")
     if gets_updates(build_environment(for_test)):
         write_list(folder / "EVOLOS", [KERNEL, *cells, *firmware])
     else:

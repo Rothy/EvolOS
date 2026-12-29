@@ -60,5 +60,5 @@ Both boards got their old memory back and ran as before.
 
 ## Open
 
-- Saving, installing and going back from EvolOS. The tool on a PC can do it.
+- Saving and going back from EvolOS. The tool on a PC can do it. EvolOS can [install on an ESP32-C3](0071-one-helper-for-old-devices.md#making-the-helper), without a way back.
 - Chips from other makers, such as the RP2040.

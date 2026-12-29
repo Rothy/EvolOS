@@ -34,6 +34,7 @@ from fake_site import FakeSite  # noqa: E402
 from fat32 import write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
+from old_devices import NEW_BOARD, make_helper  # noqa: E402
 from page_login import sign_in, sign_in_again  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
@@ -1896,6 +1897,12 @@ SCENES = [
         lambda: FakeNetwork("e1000e", device=FakeDevice(has_cable=True)),
     ),
     (
+        "makes a helper from a new board over USB, and measures an old device with it",
+        make_helper,
+        None,
+        lambda: FakeNetwork(device=FakeDevice(has_cable=True)),
+    ),
+    (
         "switches a device over Automation after a person agrees, also when that starts again",
         use_automation,
         None,
@@ -2079,7 +2086,7 @@ def run(*parts: str) -> None:
             if chain:
                 model = folder / "chain.gguf"
                 write_gguf(model, **chain)
-            build_system(folder / "stick", model)
+            build_system(folder / "stick", model, has_embedded=False)
             saved = folder / "stick" / "EVOLOS" / "SAVED"
             shutil.rmtree(saved, ignore_errors=True)
             memory = 1024
@@ -2097,7 +2104,8 @@ def run(*parts: str) -> None:
                 trust_test_sites(folder / "stick")
             if scene is with_intruder:
                 replace_automation(folder / "stick")
-            (folder / "stick" / "EVOLOS" / NEW_FIRMWARE).unlink(missing_ok=True)
+            for file in (NEW_FIRMWARE, NEW_BOARD):
+                (folder / "stick" / "EVOLOS" / file).unlink(missing_ok=True)
             image = folder / "stick.img"
             write_image(folder / "stick", image)
             if callable(devices):

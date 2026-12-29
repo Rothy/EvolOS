@@ -10,6 +10,9 @@
 //! pin NUMBER               what the board does with a pin
 //! trust KEY                what `cable publishers add` does
 //! pack VERSION             a new firmware, signed by somebody it does not know
+//! bare                     takes everything off the board, so that it is a new
+//!                          ESP32-C3 at the cable. Returns the file for it
+//! apply PIN MILLIVOLTS     holds a pin at this voltage
 //! firmware                 the version that runs
 //! permits                  which devices may use what here
 //! targets                  which outputs of other devices it uses
@@ -26,9 +29,14 @@ use std::{
 
 use evolos_cable::{key, rights};
 use evolos_device::{Function, Kind, Owner, Publisher, Reply, Request, Rule, TIMES, When};
-use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, Place, SCREEN, firmware_file};
+use evolos_fake_device::{
+    BareBoard, FakeDevice, LIGHT_SENSOR, Place, SCREEN, firmware_file, signed,
+};
 
 const LIGHT: u8 = 8;
+/// What a new board gets.
+const CHIP: &str = "ESP32-C3";
+const VERSION: &str = "0.9.0";
 
 fn main() {
     let light = Function {
@@ -50,6 +58,9 @@ fn main() {
     let mut addresses: Vec<IpAddr> = Vec::new();
     let mut joined = device.node.network().0;
     let mut places: BTreeMap<String, Place> = BTreeMap::new();
+    let mut bare: Option<BareBoard> = None;
+    // More than one piece of the memory.
+    let firmware: Vec<u8> = (0..100_000).map(|byte| (byte / 3) as u8).collect();
     for line in stdin().lock().lines().map_while(Result::ok) {
         device.node.work();
         device.node.run();
@@ -83,7 +94,29 @@ fn main() {
                     }
                 }
             }
-            ["cable", bytes] => write_hex(&device.arrived_by_cable(&read_hex(bytes))),
+            ["cable", bytes] => {
+                let bytes = read_hex(bytes);
+                let answer = bare.as_mut().map(|bare| bare.arrived(&bytes, &firmware));
+                if let Some(Some(answer)) = answer {
+                    write_hex(&answer)
+                } else {
+                    if bare.take().is_some() {
+                        device.board.set_chip(CHIP);
+                        device.board.set_firmware(VERSION);
+                    }
+                    write_hex(&device.arrived_by_cable(&bytes))
+                }
+            }
+            ["bare"] => {
+                bare = Some(BareBoard::default());
+                write_hex(&signed(CHIP, VERSION, 1, &firmware))
+            }
+            ["apply", pin, millivolts] => {
+                let pin = pin.parse().expect("a pin");
+                let millivolts = millivolts.parse().expect("millivolts");
+                device.board.apply(pin, millivolts);
+                "done".into()
+            }
             ["wifi", ref places @ ..] => {
                 let places = places.iter().map(|place| place.parse());
                 addresses = places.collect::<Result<_, _>>().expect("addresses");

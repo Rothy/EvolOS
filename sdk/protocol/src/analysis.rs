@@ -2,6 +2,7 @@
 //! shows it and carries the questions to a model that can see.
 
 use alloc::{string::String, vec::Vec};
+use evolos_device::Voltage;
 use serde::{Deserialize, Serialize};
 
 use crate::End;
@@ -14,6 +15,8 @@ pub const MAX_PHOTO_FILE: usize = 12 << 20;
 pub const MAX_PHOTOS: usize = 24;
 /// Longest text of a person, and longest text that a person gets to read.
 pub const MAX_REMARK: usize = 400;
+/// Longest text of a serial port that goes to a model.
+pub const MAX_HEARD: usize = 2400;
 /// The folder for photos in the folder of EvolOS.
 pub const PHOTO_FOLDER: &str = "PHOTOS";
 
@@ -42,6 +45,15 @@ pub enum AnalysisRequest {
     /// Part of what [`AnalysisEvent::Keep`] once said. Goes on from there if
     /// there is no device yet.
     Restore {
+        text: String,
+        last: bool,
+    },
+    /// The helper measured this at the contact, and the person took the value.
+    Measured(Voltage),
+    /// Part of what the helper heard. The person has read it and agreed that a
+    /// model reads it too. At most [`MAX_HEARD`] in all.
+    Heard {
+        speed: u32,
         text: String,
         last: bool,
     },
@@ -114,6 +126,10 @@ pub enum AnalysisStep {
     Failed,
     /// The person answers a question in words.
     Question,
+    /// The helper measures the voltage at a contact.
+    Measure,
+    /// The helper listens at a contact that was measured before.
+    Listen,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

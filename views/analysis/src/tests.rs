@@ -7,7 +7,7 @@ use evolos_protocol::{
 use crate::{Action, Analysis, Order};
 
 const SIZE: (i32, i32) = (1366, 768);
-const STEPS: [Step; 8] = [
+const STEPS: [Step; 10] = [
     Step::Empty,
     Step::Thinking,
     Step::Photo,
@@ -16,6 +16,8 @@ const STEPS: [Step; 8] = [
     Step::End,
     Step::Failed,
     Step::Question,
+    Step::Measure,
+    Step::Listen,
 ];
 
 fn go_to(view: &mut Analysis, step: Step) {

@@ -37,6 +37,7 @@ impl Ordered {
 impl App {
     pub fn devices_lost(&mut self) {
         self.devices.lost();
+        self.helpers_lost();
         self.forget_devices_of_questions();
         for order in core::mem::take(&mut self.ordered) {
             self.report(&order, explain(&DeviceProblem::Unconfirmed), true);
@@ -44,6 +45,9 @@ impl App {
     }
 
     pub fn device(&mut self, event: DevicesEvent) {
+        if self.note_helper(&event) {
+            return;
+        }
         self.note_device(&event);
         let (id, result) = match &event {
             DevicesEvent::Question(question) => return self.ask_for_automation(question.clone()),
@@ -75,6 +79,10 @@ impl App {
         let DevicesEvent::Plugged(plugged) = event else {
             return;
         };
+        if self.asks_for_helper() {
+            // The page itself says what the board is good for.
+            return;
+        }
         let text = match &plugged.state {
             PluggedState::Embedded { .. } => {
                 "A device is connected by USB. Write \"show devices\" to pair it."

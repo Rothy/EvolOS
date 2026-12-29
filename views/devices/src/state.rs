@@ -534,6 +534,8 @@ impl Devices {
             } => return self.not_introduced(id, device, &problem),
             // The chat asks it.
             DevicesEvent::Question(_) => {}
+            // The analysis shows it.
+            DevicesEvent::Probed { .. } | DevicesEvent::Installing { .. } => {}
             DevicesEvent::Failed { id, problem } => {
                 self.say_after.take_if(|(one, _)| *one == id);
                 return self.answered(id, Some(explain(&problem)));

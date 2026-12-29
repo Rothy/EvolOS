@@ -21,7 +21,7 @@ use evolos_protocol::{AnalysisStep as Step, Effort, PHOTO_FOLDER, Way};
 
 use crate::{Action, Analysis, pictures::EDGE};
 
-type Scene<'a> = AnyScene<'a, Action>;
+pub(crate) type Scene<'a> = AnyScene<'a, Action>;
 
 const COLUMN: i32 = 760;
 const STRIP: i32 = 60;
@@ -108,6 +108,11 @@ impl Analysis {
                 other(Action::DidNotWork, "It did not work"),
                 another,
             ]),
+            Step::Measure | Step::Listen => {
+                let mut all = self.helper_buttons();
+                all.push(another);
+                all
+            }
             Step::End => Vec::from([strong(Action::Close, "Close"), another]),
             Step::Failed => Vec::from([strong(Action::Again, "Try again"), another]),
         }
@@ -257,6 +262,7 @@ impl Analysis {
                 flow.add(|at| scene.note(at, "Write your answer below and press Enter."));
                 flow.add(|at| self.draw_safety(scene, at));
             }
+            Step::Measure | Step::Listen => self.draw_helper(scene, &mut flow),
             Step::End => flow.add(|at| scene.heading(at, 2, "That was it")),
             Step::Failed => {
                 flow.add(|at| scene.alert(at, Tone::Warning, "", &self.problem));

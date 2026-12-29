@@ -187,12 +187,21 @@ impl App {
             Change::Close => self.show(View::Chat),
             Change::ChooseModel => self.open(Section::Model),
             Change::Share => self.share_old_device(),
+            Change::OtherHelper | Change::ProbeAgain | Change::MakeHelper | Change::LookAtSpare => {
+                self.change_helper(change)
+            }
             _ => {}
         }
     }
 
     pub(crate) fn is_in_analysis(&self) -> bool {
         self.view == View::Analysis && self.question.is_none()
+    }
+
+    /// Whether the person sees the page that measures or listens.
+    pub(crate) fn asks_for_helper(&self) -> bool {
+        let step = self.analysis.step();
+        self.view == View::Analysis && matches!(step, AnalysisStep::Measure | AnalysisStep::Listen)
     }
 
     /// Whether what the person wrote is for the analysis, which is open.
@@ -242,5 +251,6 @@ pub(crate) fn wish(text: &str) -> Option<&str> {
     Some(device.trim())
 }
 
+pub(crate) mod helper;
 #[cfg(test)]
 mod tests;

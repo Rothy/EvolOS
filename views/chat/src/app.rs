@@ -39,7 +39,7 @@ use crate::{
     made::{Built, Open, Origin},
     share::Sharing,
     shelf::Shelf,
-    upcycling::Lookup,
+    upcycling::{Lookup, helper::Helpers},
     web::Web,
     workshop::Errand,
 };
@@ -268,6 +268,7 @@ pub struct App {
     pub(crate) errand: Errand,
     pub(crate) analysis: Analysis,
     pub(crate) lookup: Lookup,
+    pub(crate) helpers: Helpers,
     /// Orders for devices without an answer yet.
     pub(crate) ordered: Vec<Ordered>,
     /// Counts the orders.
@@ -374,6 +375,7 @@ impl App {
             workshop: Workshop::default(),
             analysis: Analysis::default(),
             lookup: Lookup::default(),
+            helpers: Helpers::default(),
             drivers: Drivers::default(),
             camera: None,
             listed: ListedDrivers::default(),
@@ -439,6 +441,7 @@ impl App {
         #[cfg(test)]
         self.run_guests();
         self.orders_of_analysis();
+        self.use_helper();
         let mut effects = self.effects_of_workshop();
         let of_setup = self.setup.take_effects();
         if of_setup.iter().any(|it| matches!(it, Request::Fetch(_))) {

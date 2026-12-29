@@ -65,6 +65,7 @@ An update is the most dangerous thing that EvolOS does to a device. A person who
 
 ## Open
 
+- Each version of EvolOS now brings `ESP32C3.EFW` along, for [new helpers](0071-one-helper-for-old-devices.md#making-the-helper). Updates over the network still read the folder on the stick. After an update of EvolOS over the internet, both can differ. They should use the same file.
 - Getting firmware from the internet, and how EvolOS checks then where it comes from. The idea for [versions of EvolOS](https://github.com/Rothy/EvolOS/issues/67) could work for it too.
 - Building firmware in EvolOS.
 - A time of day for updates.

@@ -18,7 +18,7 @@ mod update;
 
 pub use helper::{
     ABOVE, BELOW, Contact, Ear, HEARD_PART, Heard, LISTENING_PIN, MEASURING_PIN, MOST_MILLIVOLTS,
-    SPEEDS, Voltage,
+    SPEEDS, Voltage, readable,
 };
 pub use manager::{MAX_STEP, Managers};
 pub use neighbor::{

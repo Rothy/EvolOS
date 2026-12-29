@@ -1,6 +1,7 @@
 //! The code of a real device on a board that exists only in memory. The tests
 //! use it, so they never agree with a wrong copy of its rules.
 
+mod bare;
 mod calling;
 mod firmware;
 
@@ -15,6 +16,7 @@ use evolos_device::{
 use evolos_embedded::{Asker, Board, Entry, Facts, Log, MAX_KEPT, Node, PinUse, SLOTS, Wires};
 use evolos_secure::{Connection, EXTRA, FIRST, accept};
 
+pub use bare::BareBoard;
 pub use calling::Calling;
 pub use firmware::{firmware_file, publisher, signed};
 
@@ -29,6 +31,7 @@ struct World {
     talk: Log<1000>,
     ear: Option<Ear>,
     has_bus: bool,
+    chip: &'static str,
     firmware: &'static str,
     started: Instant,
     /// In seconds. `None` counts since the start of the test.
@@ -117,6 +120,7 @@ impl Default for FakeBoard {
                 talk: Log::new(),
                 ear: None,
                 has_bus: false,
+                chip: "Fake",
                 firmware: "0.7.0",
                 started: Instant::now(),
                 uptime: None,
@@ -165,6 +169,11 @@ impl FakeBoard {
         let running = world.running;
         world.installed[running] = version;
         world.firmware = version;
+    }
+
+    /// From now on, it says that it has this chip.
+    pub fn set_chip(&self, chip: &'static str) {
+        self.0.borrow_mut().chip = chip;
     }
 
     /// How long the device says that it runs.
@@ -253,7 +262,7 @@ impl Board for FakeBoard {
 
     fn facts(&self) -> Facts {
         Facts {
-            chip: "Fake",
+            chip: self.0.borrow().chip,
             firmware: self.0.borrow().firmware,
             id: [1; 6],
             uptime_seconds: self.0.borrow().uptime.unwrap_or(1),

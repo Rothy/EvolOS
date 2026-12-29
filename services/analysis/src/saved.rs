@@ -26,6 +26,8 @@ struct Saved {
     ways: Vec<Way>,
     notes: String,
     history: Vec<String>,
+    #[serde(default)]
+    can_listen: bool,
 }
 
 pub fn write(analysis: &Analysis) -> String {
@@ -47,6 +49,7 @@ pub fn write(analysis: &Analysis) -> String {
         ways: analysis.ways.clone(),
         notes: analysis.notes.clone(),
         history: analysis.history[analysis.history.len() - count..].into(),
+        can_listen: analysis.can_listen,
     };
     serde_json::to_string(&saved).unwrap_or_default()
 }
@@ -85,6 +88,7 @@ pub fn read(text: &str) -> Option<Analysis> {
         ways: ways.take(MOST_WAYS).collect(),
         notes: saved.notes,
         history: saved.history,
+        can_listen: saved.can_listen,
         ..Analysis::default()
     })
 }

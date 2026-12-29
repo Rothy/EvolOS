@@ -11,6 +11,7 @@ embedded-hal = "1.0.0"
 evolos-cable = { path = "../../embedded/cable" }
 evolos-device = { path = "../../sdk/device" }
 evolos-embedded = { path = "../../embedded/core" }
+evolos-recognize = { path = "../../embedded/recognize", features = ["fake"] }
 evolos-secure = { path = "../../sdk/secure" }
 getrandom = "0.4.4"
 sha2 = "0.11.3"

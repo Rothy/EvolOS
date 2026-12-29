@@ -10,10 +10,12 @@ use core::time::Duration;
 use evolos_protocol::{
     Board, DevicesEvent, MAX_SERIAL, Plugged, PluggedState, SerialEvent, SerialRequest,
 };
-use evolos_recognize::{Adapter, Answer, Firmware, Look, SPEED, Todo, adapter};
+use evolos_recognize::{Adapter, Answer, Firmware, Look, MEMORY, SPEED, Todo, adapter};
+
+use crate::installing::Place;
 
 /// How often a look needs to know the time.
-const STEP: Duration = Duration::from_millis(5);
+pub const STEP: Duration = Duration::from_millis(5);
 /// More ports than any PC has. A device that claims to have more is ignored.
 const MAX_PORTS: usize = 64;
 
@@ -65,6 +67,29 @@ impl Ports {
             port.look.is_none() && matches!(port.state, PluggedState::Embedded { .. })
         };
         self.all.get(&number).is_some_and(is_ready)
+    }
+
+    /// What can get EvolOS Embedded there. `None` if nothing can.
+    pub fn place(&self, number: u32) -> Option<Place> {
+        let port = self.all.get(&number).filter(|port| port.look.is_none())?;
+        let (chip, runs) = match &port.state {
+            PluggedState::Board(board) => {
+                let has_room = board.memory.is_some_and(|memory| memory >= MEMORY);
+                let is_open = !board.is_locked && !board.is_encrypted;
+                (board.is_supported && is_open && has_room).then_some((&board.chip, None))?
+            }
+            PluggedState::Embedded { chip, firmware, .. } => (chip, Some(firmware.clone())),
+            // It cannot say which chip it has. Before the first piece, the chip
+            // has to say it itself.
+            PluggedState::OtherVersion => (&String::from("ESP32-C3"), None),
+            _ => return None,
+        };
+        Some(Place {
+            port: number,
+            adapter: port.adapter,
+            chip: chip.clone(),
+            runs,
+        })
     }
 
     /// A person wants to know what is there. It may start again by that.
@@ -170,25 +195,26 @@ impl Port {
             return;
         };
         let progress = look.next(now, arrived);
-        for todo in progress.todo {
-            match todo {
-                Todo::Send(bytes) => {
-                    let parts = bytes.chunks(MAX_SERIAL).map(Vec::from);
-                    let parts = parts.map(|bytes| SerialRequest::Write { port, bytes });
-                    told.driver.extend(parts);
-                }
-                Todo::Speed(speed) => told.driver.push(SerialRequest::Open { port, speed }),
-                Todo::Lines { dtr, rts } => {
-                    told.driver.push(SerialRequest::SetLines { port, dtr, rts });
-                }
-            }
-        }
+        to_driver(port, progress.todo, &mut told.driver);
         if let Some(answer) = progress.answer {
             self.look = None;
             self.is_open = false;
             self.state = state(answer);
             told.driver.push(SerialRequest::Close { port });
             told.chat.push(self.event(port));
+        }
+    }
+}
+
+pub fn to_driver(port: u32, all: Vec<Todo>, driver: &mut Vec<SerialRequest>) {
+    for todo in all {
+        match todo {
+            Todo::Send(bytes) => {
+                let parts = bytes.chunks(MAX_SERIAL).map(Vec::from);
+                driver.extend(parts.map(|bytes| SerialRequest::Write { port, bytes }));
+            }
+            Todo::Speed(speed) => driver.push(SerialRequest::Open { port, speed }),
+            Todo::Lines { dtr, rts } => driver.push(SerialRequest::SetLines { port, dtr, rts }),
         }
     }
 }

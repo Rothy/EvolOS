@@ -55,6 +55,8 @@ enum RawStep {
     Choice,
     Task,
     Question,
+    Measure,
+    Listen,
     End,
 }
 
@@ -105,6 +107,8 @@ pub fn read(text: &str) -> Option<Answer> {
             RawStep::Choice => AnalysisStep::Choice,
             RawStep::Task => AnalysisStep::Task,
             RawStep::Question => AnalysisStep::Question,
+            RawStep::Measure => AnalysisStep::Measure,
+            RawStep::Listen => AnalysisStep::Listen,
             RawStep::End => AnalysisStep::End,
         },
         task: line(&raw.task, MAX_REMARK),
@@ -114,6 +118,10 @@ pub fn read(text: &str) -> Option<Answer> {
     let leads_on = match answer.step {
         AnalysisStep::Photo | AnalysisStep::Task | AnalysisStep::Question => {
             !answer.task.is_empty()
+        }
+        // Nobody touches a contact in something dangerous.
+        AnalysisStep::Measure | AnalysisStep::Listen => {
+            !answer.task.is_empty() && !answer.stays_closed
         }
         AnalysisStep::Choice => !answer.ways.is_empty(),
         _ => !answer.say.is_empty(),

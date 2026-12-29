@@ -516,7 +516,10 @@ impl Devices {
                 self.end_introduction(id, &introduction)
             }
             // See `Control`.
-            DevicesRequest::Answer { .. } => Vec::new(),
+            DevicesRequest::Answer { .. }
+            | DevicesRequest::Probe { .. }
+            | DevicesRequest::StopProbe
+            | DevicesRequest::Install { .. } => Vec::new(),
             DevicesRequest::Updates { device, updates } => {
                 self.choose_updates(device, updates);
                 self.with(device, |_| shown())

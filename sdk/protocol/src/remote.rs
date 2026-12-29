@@ -158,7 +158,8 @@ pub struct PcSays {
     /// What its EvolOS can do for managers, `LEVEL` in `sdk/unit`.
     pub level: u8,
     pub choice: RemoteChoice,
-    /// `None` if this EvolOS cannot read it. Everything else works.
+    /// `None` if its chat has not said it since the start, or if this EvolOS cannot
+    /// read it. Everything else works.
     pub state: Option<PcState>,
 }
 

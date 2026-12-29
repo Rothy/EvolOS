@@ -382,9 +382,15 @@ fn whoever_loses_the_wifi_is_warned() {
 }
 
 #[test]
-fn a_computer_from_another_time_can_still_be_operated() {
+fn a_computer_that_does_not_say_how_it_is_can_still_be_operated() {
+    // Its chat hangs since the start, or its version is another one.
     let mut view = at(FIRST, says(KITCHEN, Choice::Always, None));
-    assert!(text(&mut view).contains("this EvolOS cannot show how it is"));
+    let shown = text(&mut view);
+    assert!(
+        shown.contains("This computer does not say how it is."),
+        "{shown}"
+    );
+    assert!(!shown.contains("All parts work."), "nobody knows that");
     assert!(has(&mut view, INSTALL) && has(&mut view, RESTART));
 }
 

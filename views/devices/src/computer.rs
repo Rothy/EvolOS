@@ -417,8 +417,8 @@ fn described(says: &PcSays) -> String {
     let version = &says.version;
     let Some(state) = &says.state else {
         return format!(
-            "Version {version}. It is so different from the version here that this EvolOS cannot \
-             show how it is."
+            "Version {version}. This computer does not say how it is. It may still be starting, its \
+             chat may hang, or its version may be very different from the one here."
         );
     };
     let time = span(state.seconds.into());

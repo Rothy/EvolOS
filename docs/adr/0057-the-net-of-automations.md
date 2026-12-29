@@ -1,6 +1,6 @@
 # ADR 0057: Automations are shown as a net
 
-- **Status:** Accepted by the maintainer on 2026-12-28. Not built yet
+- **Status:** Accepted by the maintainer on 2026-12-28. A [first version](#what-is-built) is built
 - **Date:** 2026-12-28
 
 ## Context
@@ -75,6 +75,17 @@ One action and at most one addition. Everything else appears when a person selec
 ### Where it is changed
 
 The net shows, and the [chat](0056-automation-beside-devices.md#the-ai-knows-what-is-there) changes. Below the net is the [line to the AI](0039-a-line-in-every-view.md), and it knows what is selected: "ten minutes later" is enough. The proposal appears in the net before a person agrees, so that everybody sees what will change.
+
+## What is built
+
+Since 2026-12-29, [`net`](../../views/automation/src/net.rs) shows the net in the view of Automation, behind the button "Show the net".
+
+- **It has only the automations that exist,** which are those of [sensors](0052-automation.md#plug-it-in-it-works). The parts for clock times, sun, events, tasks and the rules of other systems are there and tested with invented automations, but nothing fills them yet.
+- **In the whole net, each room can be read alone.** A start or a person that belongs to several rooms stands in each of them. Beside one selected thing, a start is there once.
+- **A room is what opens.** From far away, it shows its name, how many things it has and what is wrong. If the whole net can be read at once, all rooms are open from the beginning.
+- **Not built:** groups, the line to the AI that knows what is selected, and a proposal in the net.
+
+Placing 1000 things in 125 rooms took about 10 ms on a development PC, and drawing them about 50 ms. With 300 things, all names of the rooms can be read on a usual screen, and with 1000 only in small letters. It was not tried on a slow PC.
 
 ## Alternatives
 

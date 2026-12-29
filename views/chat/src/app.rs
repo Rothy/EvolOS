@@ -851,7 +851,8 @@ impl App {
             | ThingChange::Change(_)
             | ThingChange::Prove(_)
             | ThingChange::End(_)
-            | ThingChange::Quiet(..) => {}
+            | ThingChange::Quiet(..)
+            | ThingChange::Net(_) => {}
         }
     }
 

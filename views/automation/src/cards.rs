@@ -187,7 +187,7 @@ fn fits(sensor: &Sensor, word: &str) -> bool {
     texts.into_iter().any(|text| has_letters(text, word))
 }
 
-fn name(what_for: Use) -> &'static str {
+pub(crate) fn name(what_for: Use) -> &'static str {
     let found = ANSWERS.iter().find(|(one, _)| *one == what_for);
     found.map_or("", |(_, label)| label)
 }
@@ -207,7 +207,7 @@ pub(crate) fn called(sensor: &Sensor) -> String {
     }
 }
 
-fn promise(sensor: &Sensor) -> Option<String> {
+pub(crate) fn promise(sensor: &Sensor) -> Option<String> {
     let Limit {
         side, at, lasts, ..
     } = sensor.limit?;
@@ -267,7 +267,7 @@ fn named(sensor: &Sensor) -> String {
     format!("{} {}", sensor.what, value(sensor))
 }
 
-fn value(sensor: &Sensor) -> String {
+pub(crate) fn value(sensor: &Sensor) -> String {
     match sensor.thousandths {
         Some(value) => format!("{} {}", number(value), sensor.unit),
         None => "no value".into(),
@@ -275,7 +275,7 @@ fn value(sensor: &Sensor) -> String {
 }
 
 /// With one digit after the point, or none if it is a zero.
-fn number(thousandths: i32) -> String {
+pub(crate) fn number(thousandths: i32) -> String {
     let tenths = (thousandths.unsigned_abs() + 50) / 100;
     let minus = if thousandths < 0 && tenths > 0 {
         "-"

@@ -10,6 +10,7 @@ extern crate alloc;
 mod alerts;
 mod apart;
 mod cards;
+pub mod net;
 mod rooms;
 mod sensors;
 mod state;

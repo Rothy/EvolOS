@@ -19,6 +19,7 @@ use evolos_setup::keyboard;
 use crate::{
     alerts::Cause,
     apart::Runs,
+    net::{NetView, Step},
     rooms::Shown,
     sensors::Sensors,
     things::{Answer, Kept, Things},
@@ -55,6 +56,8 @@ pub enum Action {
     ShowCells,
     /// Automation runs on this EvolOS again. The program does it.
     RunHere,
+    /// The automations as a net.
+    Net(Step),
 }
 
 impl Action {
@@ -135,6 +138,7 @@ pub struct Automation {
     pub(crate) hits: Vec<(Rect, Action)>,
     pub(crate) stops: Vec<Stop<Action>>,
     pub(crate) list: Scroll,
+    pub(crate) net: NetView,
 }
 
 impl Default for Automation {
@@ -163,6 +167,7 @@ impl Default for Automation {
             hits: Vec::new(),
             stops: Vec::new(),
             list: Scroll::default(),
+            net: NetView::default(),
         }
     }
 }
@@ -209,6 +214,7 @@ impl Automation {
         self.effects.clear();
         self.things.clear();
         self.sensors.clear();
+        self.net.changed();
         self.shown = None;
     }
 
@@ -237,10 +243,12 @@ impl Automation {
             AutomationEvent::Switched { id, on } => self.switched(id, on),
             AutomationEvent::Sensor(sensor) => {
                 self.sensors.learn(sensor);
+                self.net.changed();
                 self.forget_seen();
             }
             AutomationEvent::SensorGone(id) => {
                 self.sensors.remove(&id);
+                self.net.changed();
                 self.forget_seen();
             }
             AutomationEvent::Chosen { id } => self.sensors.chosen(id, true),
@@ -368,7 +376,11 @@ impl Automation {
             }
             Action::Change(number) => self.sensors.change(number),
             Action::Prove(number) => self.effects.extend(self.sensors.prove(number)),
-            Action::Close => self.unanswered.clear(),
+            Action::Close => {
+                self.unanswered.clear();
+                self.net.close();
+            }
+            Action::Net(step) => self.step(step),
             Action::ShowDevices | Action::ShowCells | Action::RunHere => {}
         }
     }
@@ -407,6 +419,9 @@ impl Automation {
     }
 
     pub fn wheel(&mut self, steps: i32) {
+        if self.is_net_shown() {
+            return self.net.wheel(steps);
+        }
         self.list.wheel(steps);
     }
 
@@ -416,6 +431,9 @@ impl Automation {
         let was_pressed = core::mem::replace(&mut self.button, button);
         if button && !was_pressed {
             self.pressed = hit;
+        }
+        if self.is_net_shown() && self.net.point(place, button, !was_pressed) {
+            self.pressed = None;
         }
         if button || !was_pressed {
             return None;
@@ -433,9 +451,13 @@ impl Automation {
     /// Something above the view gets the pointer now, also the end of a click.
     pub fn let_go(&mut self) {
         (self.button, self.pressed, self.hover) = (false, None, None);
+        self.net.let_go();
     }
 
     pub fn key(&mut self, fonts: &mut Fonts, key: Key, layout: Layout) -> Option<Action> {
+        if self.is_net_shown() {
+            return self.key_in_net(key, layout);
+        }
         let writes = self.focus == Some(Action::Search);
         match key.usage {
             keys::ESCAPE => return Some(Action::Close),
@@ -456,6 +478,9 @@ impl Automation {
     }
 
     pub fn write(&mut self, fonts: &mut Fonts, letter: char) {
+        if self.is_net_shown() {
+            return self.letter_in_net(letter);
+        }
         self.edit(fonts, Edit::Insert(letter));
     }
 
@@ -485,18 +510,22 @@ impl Automation {
     pub fn move_focus(&mut self, forward: bool) {
         if let Some(stop) = next_stop(&self.stops, self.focus, forward) {
             self.go(Some(stop.action));
-            self.list.show(&stop);
+            if self.is_net_shown() {
+                self.net.show(&stop);
+            } else {
+                self.list.show(&stop);
+            }
         }
     }
 
     /// The person puts the focus here.
-    fn go(&mut self, focus: Option<Action>) {
+    pub(crate) fn go(&mut self, focus: Option<Action>) {
         (self.focus, self.meant, self.did) = (focus, focus, None);
     }
 
     /// If the switch has turned below the focus, the first Enter only says that the
     /// person has seen it.
-    fn enter(&mut self) -> Option<Action> {
+    pub(crate) fn enter(&mut self) -> Option<Action> {
         if self.focus == self.meant {
             return self.focus;
         }

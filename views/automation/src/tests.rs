@@ -1,5 +1,5 @@
 mod alerts;
-mod cards;
+pub(crate) mod cards;
 
 use std::{collections::BTreeSet, time::Duration};
 
@@ -15,7 +15,7 @@ use evolos_protocol::{
 
 use crate::{Action, Automation, Paired, Return, Runs, things::MAX_TEXTS, words::in_order};
 
-const SIZE: (i32, i32) = (1366, 768);
+pub(crate) const SIZE: (i32, i32) = (1366, 768);
 const NARROW: (i32, i32) = (480, 640);
 
 fn id(name: &str) -> ThingId {
@@ -54,7 +54,7 @@ fn with(things: impl IntoIterator<Item = Thing>) -> Automation {
 }
 
 /// Everything that is written on the screen.
-fn texts(view: &mut Automation, size: (i32, i32)) -> Vec<String> {
+pub(crate) fn texts(view: &mut Automation, size: (i32, i32)) -> Vec<String> {
     let items = view.view(&mut Fonts::new(), size).into_iter();
     let texts = items.filter_map(|item| match item.shape {
         Shape::Text { text, .. } => Some(text),
@@ -63,7 +63,7 @@ fn texts(view: &mut Automation, size: (i32, i32)) -> Vec<String> {
     texts.collect()
 }
 
-fn says(view: &mut Automation, text: &str) -> bool {
+pub(crate) fn says(view: &mut Automation, text: &str) -> bool {
     // A paragraph has many pieces.
     let all: String = texts(view, (1366, 3000)).join(" ");
     let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -78,7 +78,7 @@ fn switches(view: &mut Automation) -> Vec<Action> {
         .collect()
 }
 
-fn press(view: &mut Automation, usage: u8) -> Option<Action> {
+pub(crate) fn press(view: &mut Automation, usage: u8) -> Option<Action> {
     let key = Key {
         usage,
         ..Key::default()

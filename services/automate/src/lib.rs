@@ -18,7 +18,7 @@ mod wishes;
 
 pub use automation::Automation;
 pub use note::Note;
-pub use proof::{Proof, Trial};
-pub use purpose::{Fault, Limit, Purpose, Side, Use};
-pub use watch::{State, Watch};
+pub use proof::Trial;
+pub use purpose::{Fault, Purpose};
+pub use watch::Watch;
 pub use wishes::MOST_WISHES;

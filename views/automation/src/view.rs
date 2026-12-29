@@ -67,7 +67,7 @@ impl Automation {
         let mut scene = Scene::new(fonts, whole);
         (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         scene.fill(whole, 0, GROUND);
-        if self.things.is_empty() {
+        if self.is_empty() {
             self.draw_nothing(&mut scene, whole);
         } else {
             self.draw_list(&mut scene, whole);
@@ -162,15 +162,19 @@ impl Automation {
         let mut scroll = take(&mut self.list);
         scene.scroll(area, width, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
-            flow.add(|at| self.draw_intro(scene, at));
-            flow.add(|at| self.draw_rooms(scene, at));
+            flow.add(|at| self.draw_alerts(scene, at));
+            flow.add(|at| self.draw_cards(scene, at));
+            if !self.things.is_empty() {
+                flow.add(|at| self.draw_intro(scene, at));
+                flow.add(|at| self.draw_rooms(scene, at));
+            }
             flow.height()
         });
         self.list = scroll;
     }
 
-    /// What holds for all of them.
-    fn draw_intro(&self, scene: &mut Scene, at: At) -> i32 {
+    /// What is wrong with all of them.
+    fn draw_alerts(&self, scene: &mut Scene, at: At) -> i32 {
         let mut flow = Flow::new(at);
         flow.add(|at| self.draw_unanswered(scene, at));
         let alert = match self.devices {
@@ -197,6 +201,12 @@ impl Automation {
             let text = "There is more than this list can show. Some things are missing here.";
             flow.add(|at| scene.alert(at, Tone::Warning, "", text));
         }
+        flow.height()
+    }
+
+    /// What holds for all outputs and contacts.
+    fn draw_intro(&self, scene: &mut Scene, at: At) -> i32 {
+        let mut flow = Flow::new(at);
         flow.add(|at| scene.note(at, INTRO));
         if self.devices == DevicesState::Active {
             flow.near(|at| scene.note(at, RULES));

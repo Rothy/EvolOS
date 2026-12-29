@@ -5,10 +5,12 @@ use alloc::string::String;
 use core::time::Duration;
 use serde::{Deserialize, Serialize};
 
-use crate::{ControlProblem, Harm, MAX_DEVICES, ThingId, ThingKind};
+use crate::{ControlProblem, Harm, MAX_DEVICES, Sensor, ThingId, ThingKind, Use};
 
 /// Whoever receives more ignores them.
 pub const MAX_THINGS: usize = MAX_DEVICES * evolos_device::MAX_FUNCTIONS;
+/// The same for measured values.
+pub const MAX_SENSORS: usize = MAX_DEVICES * evolos_device::MAX_PARTS;
 
 /// A number belongs to one wish on one channel and comes back with its answer. A
 /// new channel ends all of them.
@@ -16,6 +18,16 @@ pub const MAX_THINGS: usize = MAX_DEVICES * evolos_device::MAX_FUNCTIONS;
 pub enum AutomationRequest {
     /// A person or an order in the chat wants this.
     Switch { id: u32, thing: ThingId, on: bool },
+    /// A person said what this sensor is for. `None` ends its automation, and the
+    /// question is there again.
+    Choose {
+        id: u32,
+        sensor: ThingId,
+        what_for: Option<Use>,
+    },
+    /// A person holds this sensor in the hand now. Its next state says what comes
+    /// of it.
+    Prove(ThingId),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -36,6 +48,17 @@ pub enum AutomationEvent {
     Failed {
         id: u32,
         problem: ControlProblem,
+    },
+    /// Sent for each sensor at the beginning, and after every change.
+    Sensor(Sensor),
+    SensorGone(ThingId),
+    /// What a person chose is saved. Nothing is promised before that.
+    Chosen {
+        id: u32,
+    },
+    /// It is not saved, so nothing has changed.
+    NotChosen {
+        id: u32,
     },
 }
 

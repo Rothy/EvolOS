@@ -2,19 +2,12 @@
 //! the hand, and the value has to rise.
 
 use core::time::Duration;
+use evolos_protocol::Proof;
 
 /// Thousandths of a degree. A room does not get warmer by this in a moment.
 const RISE: i32 = 1_000;
 /// Values come about every half minute, and a sensor in a case is slow.
 const PATIENCE: Duration = Duration::from_secs(5 * 60);
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Proof {
-    Waiting,
-    Works,
-    /// The time is over. It says nothing about why.
-    NotProven,
-}
 
 #[derive(Clone, Debug)]
 pub struct Trial {

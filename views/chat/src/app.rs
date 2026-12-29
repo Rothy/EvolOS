@@ -840,7 +840,11 @@ impl App {
             ThingChange::ShowDevices => self.show_devices(""),
             ThingChange::ShowCells => self.act(Action::ToggleCells),
             ThingChange::RunHere => self.run_automation_here(),
-            ThingChange::Search | ThingChange::Switch(..) => {}
+            ThingChange::Search
+            | ThingChange::Switch(..)
+            | ThingChange::Choose(..)
+            | ThingChange::Change(_)
+            | ThingChange::Prove(_) => {}
         }
     }
 

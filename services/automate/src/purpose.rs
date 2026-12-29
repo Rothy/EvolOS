@@ -2,7 +2,7 @@
 //! purpose, the numbers come with it. See docs/adr/0052-automation.md
 
 use core::{ops::RangeInclusive, time::Duration};
-use evolos_protocol::ThingId;
+use evolos_protocol::{Limit, Side, ThingId, Use};
 use serde::{Deserialize, Serialize};
 
 const MINUTE: u32 = 60;
@@ -13,16 +13,6 @@ const LASTS: RangeInclusive<u32> = MINUTE..=24 * 60 * MINUTE;
 /// What sensors for a home can measure, in thousandths of a degree.
 const DEGREES: RangeInclusive<i32> = -100_000..=150_000;
 
-/// The answers to "What is this for?" about a temperature. Part of what is saved,
-/// so new ones stand at the end.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Use {
-    Freezer,
-    Fridge,
-    Room,
-    Outside,
-}
-
 /// One automation. It lives and dies as a whole.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Purpose {
@@ -32,25 +22,6 @@ pub struct Purpose {
     pub limit: Option<Limit>,
     /// Seconds without a new value after which it does not work any more.
     pub silence: u32,
-}
-
-/// When a value is a reason to speak up. All values are thousandths of the unit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Limit {
-    pub side: Side,
-    /// Beyond this value, something is wrong.
-    pub at: i32,
-    /// From here on, all is well again. Apart from `at`, so that a value that
-    /// trembles around the limit does not speak up again and again.
-    pub well: i32,
-    /// Seconds beyond the limit until somebody hears of it.
-    pub lasts: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Side {
-    Above,
-    Below,
 }
 
 /// Why something is no automation.
@@ -78,7 +49,7 @@ impl Purpose {
             Use::Fridge => Some(limit(Side::Above, 10_000, 8_000, 30)),
             // Pipes freeze soon after that.
             Use::Room => Some(limit(Side::Below, 5_000, 7_000, 20)),
-            Use::Outside => None,
+            Use::Outside | Use::Other => None,
         };
         Purpose {
             sensor,
@@ -93,7 +64,7 @@ impl Purpose {
         if !SILENCE.contains(&self.silence) {
             return Err(Fault::Time);
         }
-        self.limit.map_or(Ok(()), |limit| limit.check())
+        self.limit.map_or(Ok(()), |limit| check(&limit))
     }
 
     pub fn silence(&self) -> Duration {
@@ -101,36 +72,30 @@ impl Purpose {
     }
 }
 
-impl Limit {
-    fn check(&self) -> Result<(), Fault> {
-        if !DEGREES.contains(&self.at) || !DEGREES.contains(&self.well) {
-            return Err(Fault::Value);
-        }
-        if self.is_beyond(self.well) || self.at == self.well {
-            return Err(Fault::Order);
-        }
-        if !LASTS.contains(&self.lasts) {
-            return Err(Fault::Time);
-        }
-        Ok(())
+fn check(limit: &Limit) -> Result<(), Fault> {
+    if !DEGREES.contains(&limit.at) || !DEGREES.contains(&limit.well) {
+        return Err(Fault::Value);
     }
-
-    pub fn is_beyond(&self, value: i32) -> bool {
-        match self.side {
-            Side::Above => value > self.at,
-            Side::Below => value < self.at,
-        }
+    if is_beyond(limit, limit.well) || limit.at == limit.well {
+        return Err(Fault::Order);
     }
-
-    pub fn is_well(&self, value: i32) -> bool {
-        match self.side {
-            Side::Above => value <= self.well,
-            Side::Below => value >= self.well,
-        }
+    if !LASTS.contains(&limit.lasts) {
+        return Err(Fault::Time);
     }
+    Ok(())
+}
 
-    pub fn lasts(&self) -> Duration {
-        Duration::from_secs(self.lasts.into())
+pub fn is_beyond(limit: &Limit, value: i32) -> bool {
+    match limit.side {
+        Side::Above => value > limit.at,
+        Side::Below => value < limit.at,
+    }
+}
+
+pub fn is_well(limit: &Limit, value: i32) -> bool {
+    match limit.side {
+        Side::Above => value <= limit.well,
+        Side::Below => value >= limit.well,
     }
 }
 
@@ -148,7 +113,13 @@ mod tests {
 
     #[test]
     fn each_answer_gives_an_automation_that_passes_the_check() {
-        for what_for in [Use::Freezer, Use::Fridge, Use::Room, Use::Outside] {
+        for what_for in [
+            Use::Freezer,
+            Use::Fridge,
+            Use::Room,
+            Use::Outside,
+            Use::Other,
+        ] {
             assert_eq!(purpose(what_for).check(), Ok(()), "{what_for:?}");
         }
         assert_eq!(purpose(Use::Outside).limit, None, "only shown");

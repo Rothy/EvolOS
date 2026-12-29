@@ -2,42 +2,9 @@
 //! No model takes part, and all times are on the steady clock.
 
 use core::time::Duration;
+use evolos_protocol::Watched;
 
-use crate::purpose::Purpose;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum State {
-    /// Nothing was measured yet, but it is too early to worry.
-    New,
-    /// It was never well so far, such as a freezer that is still warm. Nobody
-    /// wants an alert for a sensor that is still on the table.
-    Settling,
-    Well,
-    /// Beyond the limit, but not for long enough.
-    Beyond {
-        since: Duration,
-    },
-    /// A person has to do something.
-    Alert {
-        since: Duration,
-    },
-    /// No new value for too long, so the purpose is not kept. A person has to
-    /// hear of it.
-    Silent {
-        since: Duration,
-    },
-    /// There are values, but nobody knows how old they are.
-    Unproven,
-    /// EvolOS does not reach any device. That is one cause of its own and says
-    /// nothing about this sensor.
-    Away,
-}
-
-impl State {
-    pub fn needs_a_person(self) -> bool {
-        matches!(self, State::Alert { .. } | State::Silent { .. })
-    }
-}
+use crate::purpose::{Purpose, is_beyond, is_well};
 
 #[derive(Clone, Debug)]
 pub struct Watch {
@@ -97,11 +64,11 @@ impl Watch {
         let Some(limit) = self.purpose.limit else {
             return;
         };
-        if limit.is_well(value) {
+        if is_well(&limit, value) {
             self.has_settled = true;
             self.is_alert = false;
         }
-        if limit.is_beyond(value) {
+        if is_beyond(&limit, value) {
             self.beyond.get_or_insert(measured.unwrap_or(now));
         } else if !self.is_alert {
             self.beyond = None;
@@ -117,32 +84,32 @@ impl Watch {
         self.is_away = !is_reached;
     }
 
-    pub fn state(&mut self, now: Duration) -> State {
+    pub fn state(&mut self, now: Duration) -> Watched {
         if self.has_settled
             && let (Some(limit), Some(since)) = (self.purpose.limit, self.beyond)
             // Only a value can say it. If none came since then, it is silent.
-            && (self.is_alert || self.last(now).saturating_sub(since) >= limit.lasts())
+            && (self.is_alert || self.last(now).saturating_sub(since) >= Duration::from_secs(limit.lasts.into()))
         {
             self.is_alert = true;
-            return State::Alert { since };
+            return Watched::Alert { since };
         }
         if self.is_away {
-            return State::Away;
+            return Watched::Away;
         }
         if now.saturating_sub(self.alive) >= self.purpose.silence() {
             let is_unproven = self.value.is_some() && self.measured.is_none();
             return if is_unproven {
-                State::Unproven
+                Watched::Unproven
             } else {
-                State::Silent { since: self.alive }
+                Watched::Silent { since: self.alive }
             };
         }
         match (self.value, self.purpose.limit, self.beyond) {
-            (None, ..) => State::New,
-            (Some(_), None, _) => State::Well,
-            (Some(_), Some(_), _) if !self.has_settled => State::Settling,
-            (Some(_), Some(_), Some(since)) => State::Beyond { since },
-            (Some(_), Some(_), None) => State::Well,
+            (None, ..) => Watched::New,
+            (Some(_), None, _) => Watched::Well,
+            (Some(_), Some(_), _) if !self.has_settled => Watched::Settling,
+            (Some(_), Some(_), Some(since)) => Watched::Beyond { since },
+            (Some(_), Some(_), None) => Watched::Well,
         }
     }
 
@@ -155,13 +122,16 @@ impl Watch {
 
 #[cfg(test)]
 mod tests {
-    use evolos_protocol::ThingId;
+    use evolos_protocol::{ThingId, Use};
 
     use super::*;
-    use crate::purpose::Use;
 
     const COLD: i32 = -18_000;
     const WARM: i32 = -5_000;
+
+    fn needs_a_person(watched: Watched) -> bool {
+        matches!(watched, Watched::Alert { .. } | Watched::Silent { .. })
+    }
 
     fn at(minutes: u64) -> Duration {
         Duration::from_secs(minutes * 60)
@@ -185,15 +155,15 @@ mod tests {
     #[test]
     fn a_warm_freezer_speaks_up_only_after_it_was_cold() {
         let mut watch = watch(Use::Freezer, false);
-        assert_eq!(watch.state(at(0)), State::New);
+        assert_eq!(watch.state(at(0)), Watched::New);
         measure(&mut watch, 21_000, 0..120);
-        assert_eq!(watch.state(at(119)), State::Settling);
+        assert_eq!(watch.state(at(119)), Watched::Settling);
         measure(&mut watch, COLD, 120..130);
-        assert_eq!(watch.state(at(129)), State::Well);
+        assert_eq!(watch.state(at(129)), Watched::Well);
         measure(&mut watch, WARM, 130..150);
-        assert_eq!(watch.state(at(149)), State::Beyond { since: at(130) });
+        assert_eq!(watch.state(at(149)), Watched::Beyond { since: at(130) });
         measure(&mut watch, WARM, 150..151);
-        assert_eq!(watch.state(at(150)), State::Alert { since: at(130) });
+        assert_eq!(watch.state(at(150)), Watched::Alert { since: at(130) });
     }
 
     #[test]
@@ -201,22 +171,22 @@ mod tests {
         let mut watch = watch(Use::Freezer, true);
         for hour in 0..5 {
             measure(&mut watch, WARM, hour * 60..hour * 60 + 19);
-            assert!(!watch.state(at(hour * 60 + 18)).needs_a_person());
+            assert!(!needs_a_person(watch.state(at(hour * 60 + 18))));
             measure(&mut watch, COLD, hour * 60 + 19..hour * 60 + 60);
         }
-        assert_eq!(watch.state(at(299)), State::Well);
+        assert_eq!(watch.state(at(299)), Watched::Well);
     }
 
     #[test]
     fn an_alert_ends_by_itself_and_does_not_tremble() {
         let mut watch = watch(Use::Freezer, true);
         measure(&mut watch, WARM, 0..21);
-        assert_eq!(watch.state(at(20)), State::Alert { since: at(0) });
+        assert_eq!(watch.state(at(20)), Watched::Alert { since: at(0) });
         // Below the limit, but not well yet.
         measure(&mut watch, -13_000, 21..30);
-        assert_eq!(watch.state(at(29)), State::Alert { since: at(0) });
+        assert_eq!(watch.state(at(29)), Watched::Alert { since: at(0) });
         measure(&mut watch, COLD, 30..31);
-        assert_eq!(watch.state(at(30)), State::Well);
+        assert_eq!(watch.state(at(30)), Watched::Well);
     }
 
     #[test]
@@ -226,20 +196,20 @@ mod tests {
         assert!(before.has_settled());
         let mut after = watch(Use::Freezer, before.has_settled());
         measure(&mut after, WARM, 0..21);
-        assert!(after.state(at(20)).needs_a_person());
+        assert!(needs_a_person(after.state(at(20))));
     }
 
     #[test]
     fn silence_is_noticed_also_before_the_first_value() {
         let mut never = watch(Use::Freezer, false);
-        assert_eq!(never.state(at(29)), State::New);
-        assert_eq!(never.state(at(30)), State::Silent { since: at(0) });
+        assert_eq!(never.state(at(29)), Watched::New);
+        assert_eq!(never.state(at(30)), Watched::Silent { since: at(0) });
         let mut watch = watch(Use::Outside, false);
         measure(&mut watch, 3_000, 0..10);
-        assert_eq!(watch.state(at(38)), State::Well);
-        assert_eq!(watch.state(at(39)), State::Silent { since: at(9) });
+        assert_eq!(watch.state(at(38)), Watched::Well);
+        assert_eq!(watch.state(at(39)), Watched::Silent { since: at(9) });
         measure(&mut watch, 3_000, 40..41);
-        assert_eq!(watch.state(at(40)), State::Well);
+        assert_eq!(watch.state(at(40)), Watched::Well);
     }
 
     #[test]
@@ -248,15 +218,15 @@ mod tests {
         for minute in 0..=30 {
             watch.learn(COLD, Some(at(0)), at(minute));
         }
-        assert_eq!(watch.state(at(30)), State::Silent { since: at(0) });
+        assert_eq!(watch.state(at(30)), Watched::Silent { since: at(0) });
     }
 
     #[test]
     fn one_warm_value_and_then_nothing_is_silence_and_no_thaw() {
         let mut watch = watch(Use::Freezer, true);
         measure(&mut watch, WARM, 0..1);
-        assert_eq!(watch.state(at(25)), State::Beyond { since: at(0) });
-        assert_eq!(watch.state(at(30)), State::Silent { since: at(0) });
+        assert_eq!(watch.state(at(25)), Watched::Beyond { since: at(0) });
+        assert_eq!(watch.state(at(30)), Watched::Silent { since: at(0) });
     }
 
     #[test]
@@ -266,11 +236,11 @@ mod tests {
             watch.learn(COLD, None, at(minute));
         }
         assert_eq!(watch.value(), Some(COLD));
-        assert_eq!(watch.state(at(39)), State::Unproven);
+        assert_eq!(watch.state(at(39)), Watched::Unproven);
         for minute in 40..61 {
             watch.learn(WARM, None, at(minute));
         }
-        assert_eq!(watch.state(at(60)), State::Alert { since: at(40) });
+        assert_eq!(watch.state(at(60)), Watched::Alert { since: at(40) });
     }
 
     #[test]
@@ -278,10 +248,10 @@ mod tests {
         let mut watch = watch(Use::Freezer, true);
         measure(&mut watch, COLD, 0..1);
         watch.reach(false, at(1));
-        assert_eq!(watch.state(at(600)), State::Away);
+        assert_eq!(watch.state(at(600)), Watched::Away);
         watch.reach(true, at(600));
-        assert_eq!(watch.state(at(629)), State::Well);
-        assert_eq!(watch.state(at(630)), State::Silent { since: at(600) });
+        assert_eq!(watch.state(at(629)), Watched::Well);
+        assert_eq!(watch.state(at(630)), Watched::Silent { since: at(600) });
     }
 
     #[test]
@@ -289,7 +259,7 @@ mod tests {
         let mut watch = watch(Use::Freezer, true);
         watch.learn(COLD, Some(at(1_000_000)), at(0));
         measure(&mut watch, WARM, 1..22);
-        assert_eq!(watch.state(at(21)), State::Alert { since: at(1) });
+        assert_eq!(watch.state(at(21)), Watched::Alert { since: at(1) });
     }
 
     #[test]
@@ -297,6 +267,6 @@ mod tests {
         let mut watch = watch(Use::Room, false);
         measure(&mut watch, 20_000, 0..5);
         measure(&mut watch, 3_000, 5..26);
-        assert_eq!(watch.state(at(25)), State::Alert { since: at(5) });
+        assert_eq!(watch.state(at(25)), Watched::Alert { since: at(5) });
     }
 }

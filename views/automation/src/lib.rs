@@ -8,7 +8,9 @@
 extern crate alloc;
 
 mod apart;
+mod cards;
 mod rooms;
+mod sensors;
 mod state;
 #[cfg(test)]
 mod tests;

@@ -11,13 +11,15 @@ use evolos_elements::{
     scene::hit_at,
 };
 use evolos_protocol::{
-    AutomationEvent, AutomationRequest, ControlProblem, DevicesState, Key, ThingId, ThingKind, keys,
+    AutomationEvent, AutomationRequest, ControlProblem, DevicesState, Key, ThingId, ThingKind, Use,
+    keys,
 };
 use evolos_setup::keyboard;
 
 use crate::{
     apart::Runs,
     rooms::Shown,
+    sensors::Sensors,
     things::{Answer, Kept, Things},
     words::full_name,
 };
@@ -36,6 +38,12 @@ pub enum Action {
     Close,
     Search,
     Switch(u32, bool),
+    /// The person says what a sensor is for.
+    Choose(u32, Use),
+    /// Asks once more what a sensor is for, or leaves it.
+    Change(u32),
+    /// The person holds a sensor in the hand.
+    Prove(u32),
     /// Opens the devices. The program does it.
     ShowDevices,
     /// Opens the cells. The program does it.
@@ -91,6 +99,7 @@ pub(crate) struct Wish {
 
 pub struct Automation {
     pub(crate) things: Things,
+    pub(crate) sensors: Sensors,
     /// `None` after a change, until somebody looks at the list.
     pub(crate) shown: Option<Shown>,
     pub(crate) devices: DevicesState,
@@ -125,6 +134,7 @@ impl Default for Automation {
     fn default() -> Self {
         Automation {
             things: Things::default(),
+            sensors: Sensors::default(),
             shown: None,
             devices: DevicesState::Missing,
             is_there: false,
@@ -153,6 +163,7 @@ impl Default for Automation {
 impl Automation {
     pub fn tick(&mut self, now: Duration) {
         self.now = now;
+        self.sensors.tick(now);
         while let Some(place) = self.wishes.iter().position(|wish| wish.is_late(now)) {
             let wish = self.wishes.remove(place);
             self.fail(wish.number, wish.without_answer());
@@ -189,6 +200,7 @@ impl Automation {
         self.wishes.clear();
         self.effects.clear();
         self.things.clear();
+        self.sensors.clear();
         self.shown = None;
     }
 
@@ -215,6 +227,10 @@ impl Automation {
                 }
             }
             AutomationEvent::Switched { id, on } => self.switched(id, on),
+            AutomationEvent::Sensor(sensor) => self.sensors.learn(sensor),
+            AutomationEvent::SensorGone(id) => self.sensors.remove(&id),
+            AutomationEvent::Chosen { id } => self.sensors.chosen(id, true),
+            AutomationEvent::NotChosen { id } => self.sensors.chosen(id, false),
             AutomationEvent::Failed { id, problem } => {
                 if let Some(wish) = self.end_wish(id) {
                     let problem = match problem {
@@ -274,7 +290,7 @@ impl Automation {
 
     /// Whether a person waits for an answer.
     pub fn is_waiting(&self) -> bool {
-        !self.wishes.is_empty()
+        !self.wishes.is_empty() || self.sensors.is_waiting()
     }
 
     /// Whether the person wanted exactly this just now. A wish can have only one
@@ -304,6 +320,10 @@ impl Automation {
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.things.is_empty() && self.sensors.is_empty()
+    }
+
     pub(crate) fn may_switch(&self, one: &Kept) -> bool {
         let is_active = self.devices == DevicesState::Active;
         is_active && one.kind == ThingKind::Output && one.is_reached && one.may_switch
@@ -321,6 +341,12 @@ impl Automation {
         match action {
             Action::Search => self.go(Some(action)),
             Action::Switch(number, on) => self.switch(number, on),
+            Action::Choose(number, what_for) => {
+                let wish = self.sensors.choose(number, what_for, self.now);
+                self.effects.extend(wish);
+            }
+            Action::Change(number) => self.sensors.change(number),
+            Action::Prove(number) => self.effects.extend(self.sensors.prove(number)),
             Action::Close => self.unanswered.clear(),
             Action::ShowDevices | Action::ShowCells | Action::RunHere => {}
         }
@@ -415,7 +441,7 @@ impl Automation {
     /// Whoever just begins to write means the search.
     fn edit(&mut self, fonts: &mut Fonts, edit: Edit) {
         let writes = self.focus == Some(Action::Search);
-        let begins = matches!(edit, Edit::Insert(_)) && !self.things.is_empty();
+        let begins = matches!(edit, Edit::Insert(_)) && !self.is_empty();
         if !writes && !begins {
             return;
         }

@@ -187,7 +187,15 @@ impl Automation {
     }
 
     pub fn chat(&mut self, request: AutomationRequest) -> Option<Note> {
-        let AutomationRequest::Switch { id, thing, on } = request;
+        let (id, thing, on) = match request {
+            AutomationRequest::Switch { id, thing, on } => (id, thing, on),
+            // Device management tells no values yet, so there is nothing to choose.
+            AutomationRequest::Choose { id, sensor, .. } => {
+                self.answer(Some(id), sensor, |id| AutomationEvent::NotChosen { id });
+                return None;
+            }
+            AutomationRequest::Prove(_) => return None,
+        };
         let kind = self.things.get(&thing).map(|kept| kept.thing.kind);
         let problem = match (self.state(), kind) {
             (DevicesState::Missing, _) => ControlProblem::Unreachable,

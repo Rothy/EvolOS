@@ -12,8 +12,8 @@ use evolos_elements::{
     paint::{Picture, Rect},
 };
 use evolos_protocol::{
-    AutomationEvent, AutomationRequest, Contact, ControlProblem, DevicesState, Harm, Thing,
-    ThingId, ThingKind,
+    AutomationEvent, AutomationRequest, Contact, ControlProblem, DevicesState, Harm, Limit, Proof,
+    Sensor, Side, Thing, ThingId, ThingKind, Use, Watched,
 };
 
 const NOW: Duration = Duration::from_secs(4000);
@@ -315,10 +315,82 @@ fn save_apart(folder: &Path) {
     save(&mut empty, folder, "20-pair-there", USUAL);
 }
 
+fn sensor(from: &str, what: &str, unit: &str, thousandths: i32) -> Sensor {
+    Sensor {
+        id: thing(what, from, "", None).id,
+        what: what.into(),
+        unit: unit.into(),
+        thousandths: Some(thousandths),
+        from: from.into(),
+        room: None,
+        is_asked: what == "temperature",
+        what_for: None,
+        limit: None,
+        watched: Watched::Well,
+        proof: None,
+    }
+}
+
+/// From plugging a sensor in to an alert.
+fn save_sensors(folder: &Path) {
+    let others = [
+        sensor("Small screen", "humidity", "%", 48_249),
+        sensor("Small screen", "light", "lx", 312_000),
+        sensor("Small screen", "pressure", "hPa", 1_013_200),
+    ];
+    let new = sensor("Small screen", "temperature", "°C", 21_400);
+    let freezer = |value, watched, proof| Sensor {
+        thousandths: Some(value),
+        what_for: Some(Use::Freezer),
+        limit: Some(Limit {
+            side: Side::Above,
+            at: -12_000,
+            well: -14_000,
+            lasts: 1200,
+        }),
+        watched,
+        proof,
+        ..new.clone()
+    };
+    let since = NOW - Duration::from_secs(1500);
+    let states = [
+        ("30-new", new.clone()),
+        (
+            "31-hold",
+            freezer(21_400, Watched::Settling, Some(Proof::Waiting)),
+        ),
+        (
+            "32-proven",
+            freezer(23_100, Watched::Settling, Some(Proof::Works)),
+        ),
+        ("33-well", freezer(-18_000, Watched::Well, None)),
+        ("34-alert", freezer(-9_300, Watched::Alert { since }, None)),
+        (
+            "35-silent",
+            freezer(-18_000, Watched::Silent { since }, None),
+        ),
+    ];
+    for (name, main) in states {
+        let mut view = Automation::default();
+        view.tick(NOW);
+        view.connected();
+        view.event(AutomationEvent::Devices(DevicesState::Active));
+        for one in others.iter().cloned().chain([main.clone()]) {
+            view.event(AutomationEvent::Sensor(one));
+        }
+        save(&mut view, folder, name, USUAL);
+        save(&mut view, folder, &format!("{name}-narrow"), (400, 700));
+        let mut view = home();
+        view.event(AutomationEvent::Sensor(main));
+        save(&mut view, folder, &format!("{name}-home"), USUAL);
+    }
+}
+
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
     std::fs::create_dir_all(&folder).expect("the folder");
     save_empty(&folder);
+    save_sensors(&folder);
     let mut view = home();
     save(&mut view, &folder, "1-home", TALL);
     save(&mut view, &folder, "1-home-usual", USUAL);

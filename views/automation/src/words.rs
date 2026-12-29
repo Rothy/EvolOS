@@ -73,7 +73,7 @@ pub(crate) fn explain_lost(problem: ControlProblem, names: &str) -> String {
 }
 
 /// How long ago this was, if it is worth a word.
-fn long_ago(then: Duration, now: Duration) -> Option<String> {
+pub(crate) fn long_ago(then: Duration, now: Duration) -> Option<String> {
     let seconds = now.saturating_sub(then).as_secs();
     (seconds >= 60).then(|| span(seconds))
 }

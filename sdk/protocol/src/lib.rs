@@ -25,6 +25,7 @@ mod library;
 mod link;
 mod model_files;
 mod models;
+mod purpose;
 mod radio;
 mod seed;
 mod serial;
@@ -51,7 +52,9 @@ pub use analysis::{
     MAX_PHOTO, MAX_PHOTO_FILE, MAX_PHOTOS, MAX_REMARK, PHOTO_FOLDER, PhotosEvent, PhotosRequest,
     Way,
 };
-pub use automation::{AutomationEvent, AutomationRequest, DevicesState, MAX_THINGS, Thing};
+pub use automation::{
+    AutomationEvent, AutomationRequest, DevicesState, MAX_SENSORS, MAX_THINGS, Thing,
+};
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
 pub use camera::{
     CameraEvent, CameraMode, CameraProblem, CameraRequest, MAX_MODES, MAX_PICTURE, PictureFormat,
@@ -98,6 +101,7 @@ pub use models::{
     ConnectionEvent, ConnectionRequest, DeviceConnectionRequest, MAX_CHOSEN, MAX_MODEL_NAME,
     MODEL_PORTS, ModelsEvent, ModelsRequest, RemoteModel, SMALL_MODEL, Server, billions,
 };
+pub use purpose::{Limit, Proof, Sensor, Side, Use, Watched};
 pub use radio::{MAX_NETWORK_NAME, RadioEvent, RadioKey, RadioKeyKind, RadioRequest, Station};
 pub use seed::Seed;
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};

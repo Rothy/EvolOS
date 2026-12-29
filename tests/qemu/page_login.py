@@ -26,14 +26,15 @@ def wants_cookies(now: Picture) -> bool:
     return is_club(now) and AMBER in now.part(0, 0, now.width // 2, HEADER)
 
 
-def enter(person: Person) -> None:
-    """Goes through the form with the keyboard, up to its button."""
+def enter(person: Person, over_button: bool = False) -> None:
+    """Fills in the form with the keyboard, and sends it from the last field or over its button."""
     person.click(*NAME)
     person.type("me")
     person.press("tab")
     person.type("pea")
     person.look()
-    person.press("tab")
+    if over_button:
+        person.press("tab")
     person.press("ret")
 
 
@@ -49,7 +50,7 @@ def sign_in(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.wait("the form", is_club)
     person.look()
 
-    enter(person)
+    enter(person, over_button=True)
     person.wait("the hint about cookies", wants_cookies)
     person.look()
     assert site.visits[-2:] == ["example.com/login", "example.com/members"]

@@ -1,4 +1,4 @@
 # The engine for web pages. `python tools/blitz.py update` moves it to the newest commit of the branch.
 repository = "https://github.com/Rothy/blitz.git"
 branch = "evolos"
-commit = "0ed27ee7a4a9f0c73862a6d531153d4f582990b1"
+commit = "203df0c5099f706106bdfe8e3b6f0d95559f4821"

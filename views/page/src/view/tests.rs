@@ -277,9 +277,9 @@ fn a_person_writes_into_a_field_and_searches() {
         assert_eq!(window.key(keys::LEFT), []);
     }
     assert_eq!(window.key(keys::BACKSPACE), []);
-    let found = "https://page.test/find?q=K%C3%A4se+%26+%401&l=de";
+    let found = "https://page.test/find?q=K%C3%A4se+%26+%401&l=de&go=1";
     assert_eq!(window.key(keys::ENTER), opened(found));
-    assert_eq!(window.click(10, 50), opened(&format!("{found}&go=1")));
+    assert_eq!(window.click(10, 50), opened(found));
 }
 
 #[test]
@@ -297,7 +297,7 @@ fn a_search_uses_the_letters_of_its_page() {
     for next in "Käse€".chars() {
         window.say(letter(next));
     }
-    let found = "https://page.test/find?q=K%E4se%26%238364%3B&l=de";
+    let found = "https://page.test/find?q=K%E4se%26%238364%3B&l=de&go=1";
     assert_eq!(window.key(keys::ENTER), opened(found));
 }
 
@@ -345,7 +345,7 @@ fn a_field_keeps_only_the_keys_it_needs() {
     assert_eq!(window.say(with(keys::A, true, false, Some('a'))), []);
     assert_eq!(window.say(with(keys::A, false, true, Some('€'))), []);
     assert_eq!(window.say(with(keys::A, true, true, Some('@'))), []);
-    let found = "https://page.test/find?q=%E2%82%AC%40&l=de";
+    let found = "https://page.test/find?q=%E2%82%AC%40&l=de&go=1";
     assert_eq!(window.key(keys::ENTER), opened(found));
     assert_eq!(window.key(keys::ESCAPE), []);
     assert!(is_unused(&window.say(letter('x'))), "the field was left");

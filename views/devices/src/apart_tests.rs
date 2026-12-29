@@ -9,8 +9,11 @@ const KITCHEN: PublicKey = PublicKey([2; 32]);
 const OFFICE: PublicKey = PublicKey([3; 32]);
 const SIZE: (i32, i32) = (1366, 768);
 const SMALL: (i32, i32) = (400, 480);
-const NEWEST: &str = "Automation can run there once both have the newest version of EvolOS and \
-                      this one can save it on its stick.";
+const NEWEST: &str = "Automation cannot run there right now. If this stays for more than a minute, \
+                      one of the two needs the newest version of EvolOS, or this one cannot save \
+                      it on its stick.";
+const NOT_BACK: &str = "Automation cannot run here again right now. If this stays for more than a \
+                        minute, this EvolOS cannot save it on its stick.";
 
 /// The cellar is active. All are connected and have the list.
 fn unit(me: PublicKey, runs: PublicKey) -> UnitInfo {
@@ -181,7 +184,7 @@ fn a_stick_that_fails_keeps_automation_where_it_is() {
     unit.managers[0].can_run_automation = false;
     let mut view = with(unit);
     view.act(Action::AskManager(KITCHEN));
-    assert!(says(&mut view, "can save that on its stick"));
+    assert!(says(&mut view, NOT_BACK));
     assert!(!has(&mut view, Action::RunHere, SIZE));
     view.act(Action::RunHere);
     assert_eq!(view.take_effects(), []);
@@ -245,4 +248,84 @@ fn whoever_removes_an_evolos_learns_that_automation_comes_back() {
     let view = with(unit(CELLAR, KITCHEN));
     assert!(view.remove_manager_text(KITCHEN).1.contains(text));
     assert!(!view.remove_manager_text(OFFICE).1.contains(text));
+}
+
+/// The kitchen took over the devices, and Automation came along.
+fn after_a_change(me: PublicKey) -> UnitInfo {
+    let mut unit = unit(me, KITCHEN);
+    for one in &mut unit.managers {
+        one.is_active = one.key == KITCHEN;
+        one.can_run_automation = false;
+    }
+    unit
+}
+
+/// What the page of another EvolOS and its questions say is only true on the active
+/// manager.
+#[test]
+fn a_page_ends_once_the_devices_are_managed_there() {
+    for question in [
+        Action::AskManager(KITCHEN),
+        Action::AskRunThere(KITCHEN),
+        Action::AskRemoveManager(KITCHEN),
+    ] {
+        let mut view = with(unit(CELLAR, CELLAR));
+        view.act(question);
+        show(&mut view, unit(CELLAR, CELLAR));
+        assert_ne!(view.question, Some(Question::Unit), "nothing changed");
+        show(&mut view, after_a_change(CELLAR));
+        assert_eq!(view.question, Some(Question::Unit), "{question:?}");
+        assert!(says(&mut view, "This EvolOS is a passive manager."));
+        assert!(!says(&mut view, "Automation"), "nobody separated it");
+        view.act(Action::Agree);
+        assert_eq!(view.take_effects(), []);
+    }
+}
+
+#[test]
+fn a_page_ends_once_its_evolos_left_the_unit() {
+    for question in [
+        Action::AskManager(KITCHEN),
+        Action::AskRunThere(KITCHEN),
+        Action::AskRemoveManager(KITCHEN),
+    ] {
+        let mut view = with(unit(CELLAR, CELLAR));
+        view.act(question);
+        let mut without = unit(CELLAR, CELLAR);
+        without.managers.retain(|one| one.key != KITCHEN);
+        show(&mut view, without);
+        assert_eq!(view.question, Some(Question::Unit), "{question:?}");
+        assert!(!says(&mut view, "Kitchen"));
+        view.act(Action::Cancel);
+        show(&mut view, unit(CELLAR, CELLAR));
+        assert_eq!(view.question, None, "nobody asks it again");
+
+        view.act(question);
+        view.event(DevicesEvent::Unit(None));
+        assert_eq!(view.question, None, "there is no unit to show");
+    }
+}
+
+/// While the devices change hands, nobody can move Automation. Neither the stick nor
+/// the version is at fault then, and the view cannot tell the reasons apart.
+#[test]
+fn a_reason_that_may_pass_in_a_moment_says_so() {
+    let fixed = |runs| {
+        let mut unit = unit(CELLAR, runs);
+        for one in &mut unit.managers {
+            one.can_run_automation = false;
+        }
+        unit
+    };
+    for (runs, text) in [(CELLAR, NEWEST), (KITCHEN, NOT_BACK)] {
+        let mut view = with(fixed(runs));
+        view.act(Action::AskManager(KITCHEN));
+        assert!(says(&mut view, text), "{text}");
+    }
+    let mut view = with(unit(CELLAR, CELLAR));
+    view.act(Action::AskRunThere(KITCHEN));
+    assert!(!says(&mut view, NEWEST));
+    show(&mut view, fixed(CELLAR));
+    assert!(!has(&mut view, Action::Agree, SIZE));
+    assert!(says(&mut view, NEWEST), "the question says why, too");
 }

@@ -85,6 +85,24 @@ impl Devices {
                     "This PC offers no secure random numbers, so it cannot start a unit.".into();
             }
         }
+        if self.is_about_old_manager() {
+            self.close_dialog();
+            if self.unit.is_some() {
+                self.ask_unit();
+            }
+        }
+    }
+
+    /// Whether the open dialog is about a manager that is active now or not in the
+    /// unit any more, or this EvolOS cannot change it any more.
+    fn is_about_old_manager(&self) -> bool {
+        let Some(Question::Manager(key) | Question::RunThere(key) | Question::RemoveManager(key)) =
+            self.question
+        else {
+            return false;
+        };
+        let one = self.manager(|one| one.key == key && !one.is_active);
+        self.is_passive() || one.is_none()
     }
 
     pub(crate) fn unit_button(&self) -> Button<'_, Action> {

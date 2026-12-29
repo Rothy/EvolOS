@@ -16,9 +16,13 @@ use crate::{Action, Devices, state::Question, unit::manager_name};
 type Scene<'a> = AnyScene<'a, Action>;
 
 const RUNS_THERE: &str = "Automation runs there and uses the devices of this EvolOS.";
-const NOT_THERE: &str = "Automation can run there once both have the newest version of EvolOS and \
-                         this one can save it on its stick.";
-const NOT_HERE: &str = "Automation can run here again once this EvolOS can save that on its stick.";
+/// Nobody can move it while the devices change hands either, and the service does not
+/// say which reason it is.
+const NOT_THERE: &str = "Automation cannot run there right now. If this stays for more than a \
+                         minute, one of the two needs the newest version of EvolOS, or this one \
+                         cannot save it on its stick.";
+const NOT_HERE: &str = "Automation cannot run here again right now. If this stays for more than a \
+                        minute, this EvolOS cannot save it on its stick.";
 
 impl Devices {
     /// The unit of this EvolOS, if it is in one.
@@ -99,6 +103,8 @@ impl Devices {
                 if is_away {
                     let text = format!("{name} is not connected any more.");
                     flow.add(|at| scene.alert(at, Tone::Warning, "", &text));
+                } else if agree.is_none() {
+                    flow.add(|at| scene.note(at, NOT_THERE));
                 }
                 flow.add(|at| {
                     let buttons = [

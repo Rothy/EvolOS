@@ -386,6 +386,8 @@ fn save_apart(folder: &Path) {
         unit.managers[1].can_run_automation = false;
     }
     view.event(old);
+    save(&mut view, folder, "68-run-there-not-now", usual);
+    save(&mut view, folder, "68-run-there-not-now-small", small);
     view.act(Action::AskManager(kitchen));
     save(&mut view, folder, "69-run-there-old", usual);
     view.event(apart(false));

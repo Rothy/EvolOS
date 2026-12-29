@@ -528,8 +528,7 @@ impl Storage {
             DeviceListRequest::SaveAutomation { data, last } => {
                 self.device_files.save_automation(data, last);
             }
-            // Not built yet, so `SavingUnit` never says that it is saved.
-            DeviceListRequest::SaveUnit { .. } => {}
+            DeviceListRequest::SaveUnit { data, last } => self.device_files.save_unit(data, last),
         }
     }
 
@@ -1279,7 +1278,7 @@ mod tests {
     }
 
     #[test]
-    fn the_cell_devices_has_two_files() {
+    fn the_cell_devices_has_three_files() {
         let mut shelf = Shelf([(1, device_files::tests::new_stick())].into());
         for (state, before) in [(&b"on"[..], &b""[..]), (b"off", b"on")] {
             let mut storage = Storage::default();
@@ -1297,6 +1296,10 @@ mod tests {
                     data: before.into(),
                     last: true,
                 },
+                DeviceListEvent::Unit {
+                    data: before.into(),
+                    last: true,
+                },
             ];
             assert_eq!(heard.collect::<Vec<_>>(), expected);
             let notes = storage.take_notes();
@@ -1305,12 +1308,17 @@ mod tests {
                     .iter()
                     .any(|note| note == "read the state of automation")
             );
-            storage.device_list_request(DeviceListRequest::SaveAutomation {
-                data: state.into(),
-                last: true,
-            });
+            let (data, last) = (Vec::from(state), true);
+            let request = DeviceListRequest::SaveUnit {
+                data: data.clone(),
+                last,
+            };
+            storage.device_list_request(request);
+            storage.device_list_request(DeviceListRequest::SaveAutomation { data, last });
             work_on(&mut storage, &mut shelf);
             let done = DeviceListEvent::SavingAutomation(Saving::Done);
+            assert_eq!(storage.next_device_list_event(), Some(done));
+            let done = DeviceListEvent::SavingUnit(Saving::Done);
             assert_eq!(storage.next_device_list_event(), Some(done));
             let notes = storage.take_notes();
             assert!(

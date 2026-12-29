@@ -10,7 +10,7 @@ use evolos_protocol::{
     UnitConnectionRequest,
 };
 use evolos_secure::{Identity, Random};
-use evolos_unit::{Act, Managers, News, Order, Unreadable};
+use evolos_unit::{Act, Managers, News, Order, PartName, Unreadable};
 
 use crate::{
     control::Control,
@@ -223,6 +223,8 @@ impl Center {
                 Act::Network(request) => effects.push(Effect::Units(request)),
                 Act::News(news) => effects.push(Effect::Chat(event(news))),
                 Act::Changed(outputs) => effects.extend(self.told(outputs)),
+                // Built in the next step.
+                Act::Message { .. } => {}
             }
         }
         effects
@@ -380,6 +382,7 @@ fn order(request: &DevicesRequest) -> Option<Order> {
         DevicesRequest::LeaveUnit => Order::Leave,
         DevicesRequest::ChangeActive(key) => Order::ChangeActive(*key),
         DevicesRequest::TakeOver => Order::TakeOver,
+        DevicesRequest::RunAutomation(key) => Order::Run(PartName::Automation, *key),
         _ => return None,
     })
 }

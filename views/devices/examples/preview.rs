@@ -338,6 +338,8 @@ fn unit(is_passive: bool) -> DevicesEvent {
         has_all: true,
         cannot_save: false,
         known: Some(4 - u16::from(number)),
+        runs_automation: number == 1,
+        can_run_automation: false,
     };
     let managers = Vec::from([
         manager(1, "", Contact::Connected),

@@ -38,7 +38,11 @@ impl<P: Part> Managers<P> {
         now: Duration,
     ) -> bool {
         let other = open.secured.other;
-        let talk = open.secured.read(message);
+        let talk = match open.secured.read(message) {
+            Heard::Talk(talk) => Some(talk),
+            // An unknown one will be skipped. Built in the next step.
+            Heard::Unknown | Heard::Broken => None,
+        };
         let is_active = id >= FIRST_ACCEPTED;
         let is_fine = match talk {
             Some(Talk::Have {
@@ -65,9 +69,7 @@ impl<P: Part> Managers<P> {
                 true
             }
             Some(Talk::Leave) if is_active => {
-                if let Some(unit) = part.seat_mut().own_unit() {
-                    unit.remove(other);
-                }
+                part.seat_mut().remove(other);
                 false
             }
             Some(Talk::AskLead) if is_active => {

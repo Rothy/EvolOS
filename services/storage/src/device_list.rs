@@ -197,7 +197,7 @@ mod tests {
                     }
                 }
                 DeviceListEvent::Saving(state) => saving.push(state),
-                DeviceListEvent::Firmware { .. } => panic!("no list"),
+                _ => panic!("no list"),
             }
         }
         (whole, saving)

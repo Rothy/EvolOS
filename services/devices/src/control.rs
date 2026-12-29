@@ -178,7 +178,10 @@ impl Control {
         devices: &mut Devices,
         now: Duration,
     ) -> Vec<Output> {
-        let ControlRequest::Switch { id, thing, on } = request;
+        let ControlRequest::Switch { id, thing, on } = request else {
+            // Built in the next step.
+            return Vec::new();
+        };
         let mut all = devices.all.iter();
         let device = all.find(|one| one.owner == thing.owner && one.has_thing(&thing.name));
         let device = match device {

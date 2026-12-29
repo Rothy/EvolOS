@@ -1307,6 +1307,8 @@ fn a_passive_manager_only_shows() {
         has_all: true,
         cannot_save: false,
         known: None,
+        runs_automation: number == 1,
+        can_run_automation: false,
     };
     view.event(DevicesEvent::Unit(Some(UnitInfo {
         name: "Home".into(),

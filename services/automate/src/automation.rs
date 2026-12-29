@@ -130,6 +130,8 @@ impl Automation {
                 self.failed(wish, problem, now);
                 Some(Note::NotSwitched(problem))
             }
+            // Built in the next step.
+            ControlEvent::State { .. } | ControlEvent::Away => None,
         }
     }
 

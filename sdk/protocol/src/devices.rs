@@ -39,6 +39,13 @@ pub enum DeviceListEvent {
         length: u32,
         data: Vec<u8>,
     },
+    /// The same as `Content`, for what [`DeviceListRequest::SaveAutomation`]
+    /// saved. Always comes after the list, also if there is nothing.
+    Automation {
+        data: Vec<u8>,
+        last: bool,
+    },
+    SavingAutomation(Saving),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +59,12 @@ pub enum DeviceListRequest {
     Firmware {
         chip: String,
         start: u32,
+    },
+    /// Who runs Automation, and what it has to remember. It has a file of its
+    /// own, so an older EvolOS can still read the list.
+    SaveAutomation {
+        data: Vec<u8>,
+        last: bool,
     },
 }
 
@@ -307,6 +320,10 @@ pub enum DevicesRequest {
         number: u32,
         agreed: bool,
     },
+    /// Automation runs on this EvolOS of the unit from now on, and the devices
+    /// stay where they are. Only a person may cause it, and only on the active
+    /// manager. See docs/adr/0056-automation-beside-devices.md
+    RunAutomation(PublicKey),
 }
 
 /// One device may use one output of another one.
@@ -550,6 +567,11 @@ pub struct ManagerInfo {
     pub cannot_save: bool,
     /// How many devices of the list accept it. `None` if nobody has asked them.
     pub known: Option<u16>,
+    /// Exactly one of the unit has this.
+    pub runs_automation: bool,
+    /// A person can move Automation there now with
+    /// [`DevicesRequest::RunAutomation`]. Only the active manager says it.
+    pub can_run_automation: bool,
 }
 
 /// Between this EvolOS and another manager.

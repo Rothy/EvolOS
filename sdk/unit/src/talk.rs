@@ -6,7 +6,7 @@ use evolos_protocol::{ChangeProblem, MAX_TEXT};
 use evolos_secure::{Connection, EXTRA};
 use serde::{Deserialize, Serialize};
 
-use crate::unit::Version;
+use crate::{follower::PartName, unit::Version};
 
 /// A message has to fit into one of the network cell.
 pub const MAX_FRAME: usize = MAX_TEXT - 2;
@@ -15,6 +15,19 @@ pub const PART: usize = 700;
 /// After so many parts, the sender waits. The network cell keeps only a few of
 /// them for a slow network.
 pub const WINDOW: usize = 64;
+/// Most bytes in a [`Talk::Message`]. With what is around them, they fit into
+/// [`MAX_FRAME`].
+pub const MOST_MESSAGE: usize = 770;
+
+/// No unit has this version. A passive manager says it once on each line, in a
+/// [`Talk::Have`] right before its first real one, and means that it knows such
+/// parts as [`crate::Follower`]. An older active manager only takes it for a list
+/// that is not the newest.
+pub const KNOWS_PARTS: Version = Version {
+    number: 0,
+    counter: 0,
+    stamp: 1,
+};
 
 /// New ones only at the end.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,6 +59,22 @@ pub enum Talk {
     Lead(Version),
     /// It is, and this is its number.
     Leads(u32),
+    /// A [`crate::Follower`] follows in `Part`s, with this many bytes. Only from the
+    /// active manager, and only to one that said [`KNOWS_PARTS`].
+    Copy(PartName, u32),
+    /// From one EvolOS to the other for a part. This library does not look into
+    /// it.
+    Message(PartName, Vec<u8>),
+}
+
+/// What a message turned out to be.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Heard {
+    Talk(Talk),
+    /// It comes from the other side, but only a newer EvolOS understands it.
+    Unknown,
+    /// Changed, repeated or lost on its way. Nothing after it can be read.
+    Broken,
 }
 
 /// Two bytes with the length come first.
@@ -91,12 +120,14 @@ impl Secured {
         frame(self.connection.write(&plain, &mut sent).unwrap_or(&[]))
     }
 
-    pub fn read(&mut self, message: &[u8]) -> Option<Talk> {
+    pub fn read(&mut self, message: &[u8]) -> Heard {
         let mut plain = vec![0; message.len()];
-        let plain = self.connection.read(message, &mut plain).ok()?;
-        match postcard::take_from_bytes(plain) {
-            Ok((talk, [])) => Some(talk),
-            _ => None,
+        match self.connection.read(message, &mut plain) {
+            Ok(plain) => match postcard::take_from_bytes(plain) {
+                Ok((talk, [])) => Heard::Talk(talk),
+                _ => Heard::Unknown,
+            },
+            Err(_) => Heard::Broken,
         }
     }
 }
@@ -167,5 +198,97 @@ impl Arriving {
         } else {
             Arrived::Part
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use evolos_secure::{Call, Identity, accept};
+
+    fn random(bytes: &mut [u8]) -> bool {
+        getrandom::fill(bytes).is_ok()
+    }
+
+    /// Both ends of one line.
+    fn line() -> (Secured, Secured) {
+        let [one, other] = [(); 2].map(|()| Identity::new(random).ok().unwrap());
+        let (call, first) = Call::new(&one, other.public(), random).ok().unwrap();
+        let accepted = accept(&other, &first, random, |_| true);
+        let (there, _, second) = accepted.ok().unwrap();
+        let here = call.answered(&second).ok().unwrap();
+        (
+            Secured::new(here, PublicKey(*other.public())),
+            Secured::new(there, PublicKey(*one.public())),
+        )
+    }
+
+    /// Two EvolOS with different versions talk to each other.
+    #[test]
+    fn the_bytes_stay_as_they_are() {
+        let version = Version {
+            number: 5,
+            counter: 3,
+            stamp: 9,
+        };
+        let have = |version| Talk::Have {
+            version,
+            cannot_save: true,
+        };
+        let all: [(Talk, &[u8]); 16] = [
+            (Talk::Agreed, &[0]),
+            (have(Some(version)), &[1, 1, 5, 3, 9, 1]),
+            (have(None), &[1, 0, 1]),
+            (have(Some(KNOWS_PARTS)), &[1, 1, 0, 0, 1, 1]),
+            (Talk::Newest, &[2]),
+            (Talk::List(300), &[3, 0xAC, 2]),
+            (Talk::Part(vec![7, 8]), &[4, 2, 7, 8]),
+            (Talk::More, &[5]),
+            (Talk::Leave, &[6]),
+            (Talk::Known(Some(4)), &[7, 1, 4]),
+            (Talk::AskLead, &[8]),
+            (Talk::NotNow(ChangeProblem::NotReady), &[9, 1]),
+            (Talk::Lead(version), &[10, 5, 3, 9]),
+            (Talk::Leads(6), &[11, 6]),
+            (Talk::Copy(PartName::Automation, 300), &[12, 0, 0xAC, 2]),
+            (
+                Talk::Message(PartName::Automation, vec![7, 8]),
+                &[13, 0, 2, 7, 8],
+            ),
+        ];
+        for (talk, bytes) in all {
+            assert_eq!(postcard::to_allocvec(&talk).unwrap(), bytes, "{talk:?}");
+        }
+    }
+
+    #[test]
+    fn the_longest_messages_fit_into_a_frame() {
+        let (mut here, mut there) = line();
+        for talk in [
+            Talk::Message(PartName::Automation, vec![0xFF; MOST_MESSAGE]),
+            Talk::Part(vec![0xFF; PART]),
+        ] {
+            let mut sent = here.write(&talk);
+            assert!(sent.len() <= 2 + MAX_FRAME);
+            let message = take_frame(&mut sent).ok().unwrap().unwrap();
+            assert_eq!(there.read(&message), Heard::Talk(talk));
+        }
+    }
+
+    #[test]
+    fn a_newer_message_is_not_a_broken_one() {
+        let (mut here, mut there) = line();
+        let mut send = |plain: &[u8]| {
+            let mut sent = vec![0; plain.len() + EXTRA];
+            Vec::from(here.connection.write(plain, &mut sent).unwrap())
+        };
+        // Another kind of message, another part, and one with more behind it.
+        for plain in [&[99, 1, 2][..], &[13, 1, 0], &[2, 0]] {
+            assert_eq!(there.read(&send(plain)), Heard::Unknown);
+        }
+        assert_eq!(there.read(&send(&[2])), Heard::Talk(Talk::Newest));
+        let mut changed = send(&[2]);
+        changed[0] ^= 1;
+        assert_eq!(there.read(&changed), Heard::Broken);
     }
 }

@@ -5,10 +5,14 @@
 //! A part only says what its state is, see [`Part`]. Who belongs to the unit,
 //! who is active, and how the copies travel is the same for all parts and
 //! written only here.
+//!
+//! A [`Follower`] is a part without a role of its own. It runs where the devices
+//! are managed, until a person moves it to another member.
 #![cfg_attr(not(test), no_std)]
 
 extern crate alloc;
 
+mod follower;
 mod managers;
 mod seat;
 mod talk;
@@ -16,7 +20,8 @@ mod talk;
 mod tests;
 mod unit;
 
+pub use follower::{Follower, PartName};
 pub use managers::{Act, Managers, News, Order};
 pub use seat::{Part, Seat, Seen, Unreadable};
-pub use talk::{PART, WINDOW};
+pub use talk::{KNOWS_PARTS, MOST_MESSAGE, PART, WINDOW};
 pub use unit::{FirstUnit, Member, Members, Role, Unit, Version};

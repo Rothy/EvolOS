@@ -18,8 +18,9 @@ use evolos_protocol::{
 use evolos_secure::{Call, FIRST, Identity, Meeting, Met, Random, SECOND, Step, accept};
 
 use crate::{
+    follower::PartName,
     seat::Part,
-    talk::{Arrived, Arriving, Leaving, Secured, Talk, frame, take_frame},
+    talk::{Arrived, Arriving, Heard, Leaving, Secured, Talk, frame, take_frame},
     unit::Version,
 };
 use leading::{Callee, Handover};
@@ -58,6 +59,8 @@ pub enum Order {
     Leave,
     ChangeActive(PublicKey),
     TakeOver,
+    /// Only for the active manager: this member runs the part from now on.
+    Run(PartName, PublicKey),
 }
 
 /// What a person should see.
@@ -86,6 +89,12 @@ pub enum Act<T> {
     News(News),
     /// The state of the part is another one now.
     Changed(T),
+    /// For the part with this name, from the same part on another EvolOS.
+    Message {
+        part: PartName,
+        from: PublicKey,
+        data: Vec<u8>,
+    },
 }
 
 struct Line {
@@ -265,8 +274,8 @@ impl<P: Part> Managers<P> {
             Order::SameDigits => self.same_digits(part, now),
             Order::StopJoining => self.stop_joining(),
             Order::Remove(key) => {
-                if let Some(unit) = part.seat_mut().own_unit() {
-                    unit.remove(key);
+                if part.seat_mut().own_unit().is_some() {
+                    part.seat_mut().remove(key);
                     self.end_with(key);
                 }
             }
@@ -276,10 +285,31 @@ impl<P: Part> Managers<P> {
             }
             Order::ChangeActive(key) => self.change_active(key, part, now),
             Order::TakeOver => self.take_over(part, now),
+            // Built in the next step.
+            Order::Run(..) => {}
             // The active one cannot leave.
             Order::Leave => {}
         }
         self.acts()
+    }
+
+    /// The number of the line on which messages for parts reach this manager now.
+    /// Another number is another line, and what was on its way before is gone.
+    pub fn way(&self, _to: PublicKey) -> Option<u32> {
+        // Built in the next step.
+        None
+    }
+
+    /// For the part with this name on another EvolOS, at most
+    /// [`crate::MOST_MESSAGE`] bytes. Without a [`Managers::way`], nothing is sent.
+    pub fn send_message(
+        &mut self,
+        _part: PartName,
+        _to: PublicKey,
+        _data: &[u8],
+    ) -> Vec<Act<P::Told>> {
+        // Built in the next step.
+        Vec::new()
     }
 
     fn find(&mut self) {

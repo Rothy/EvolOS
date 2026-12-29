@@ -186,7 +186,7 @@ impl<P: Part> Managers<P> {
     ) -> bool {
         let is_called = id >= FIRST_ACCEPTED;
         match secured.read(message) {
-            Some(Talk::Agreed) if is_called && !there => {
+            Heard::Talk(Talk::Agreed) if is_called && !there => {
                 let there = true;
                 let state = State::Comparing {
                     secured,
@@ -200,7 +200,7 @@ impl<P: Part> Managers<P> {
                 true
             }
             // Before the person here has agreed, nobody can send a list.
-            Some(Talk::List(size)) if !is_called && here => {
+            Heard::Talk(Talk::List(size)) if !is_called && here => {
                 let mut open = Open::new(secured, true, now);
                 open.arriving = Arriving::new(size, P::MOST);
                 let is_fine = open.arriving.is_some();

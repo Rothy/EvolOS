@@ -4,8 +4,11 @@
 //! No message contains a key, an address or a password, not even a public key.
 //! Whoever takes over Automation learns names and states, and can switch only
 //! what a person called harmless on a device with the right to control.
+//!
+//! These messages also travel between two EvolOS, which can have different
+//! versions. So everything here keeps its form, and new ones stand at the end.
 
-use alloc::string::String;
+use alloc::{string::String, vec::Vec};
 use core::time::Duration;
 use serde::{Deserialize, Serialize};
 
@@ -67,6 +70,11 @@ pub enum ControlRequest {
     /// What can do harm waits until a person agreed. Device management asks
     /// them itself and believes nobody else about it.
     Switch { id: u32, thing: ThingId, on: bool },
+    /// What Automation has to remember, as a whole and in parts of at most
+    /// [`crate::MAX_TEXT`] bytes. Only while it is active and after
+    /// [`ControlEvent::Complete`]. Nobody but Automation reads it, and there is no
+    /// answer.
+    Keep { data: Vec<u8>, last: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -95,6 +103,15 @@ pub enum ControlEvent {
         id: u32,
         problem: ControlProblem,
     },
+    /// The last [`ControlRequest::Keep`], from this EvolOS or from another one.
+    /// Comes right after `Active(true)`, and not at all if there is none.
+    State {
+        data: Vec<u8>,
+        last: bool,
+    },
+    /// Another EvolOS has the devices and cannot be reached. After that,
+    /// everything comes once more, as on a new channel.
+    Away,
 }
 
 /// Why something was not switched.

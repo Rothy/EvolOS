@@ -28,6 +28,8 @@ fn manager(number: u8, name: &str) -> ManagerInfo {
         has_all: true,
         cannot_save: false,
         known: None,
+        runs_automation: number == 1,
+        can_run_automation: false,
     }
 }
 

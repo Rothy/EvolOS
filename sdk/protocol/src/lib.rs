@@ -1027,6 +1027,24 @@ mod tests {
             last: true,
         };
         assert!(link::encode(&file).len() <= MAX_MESSAGE);
+        let (data, last) = (vec![0xFF; MAX_TEXT], true);
+        let state = ControlEvent::State {
+            data: data.clone(),
+            last,
+        };
+        assert!(link::encode(&state).len() <= MAX_MESSAGE);
+        let keep = ControlRequest::Keep {
+            data: data.clone(),
+            last,
+        };
+        assert!(link::encode(&keep).len() <= MAX_MESSAGE);
+        let saved = DeviceListEvent::Automation {
+            data: data.clone(),
+            last,
+        };
+        assert!(link::encode(&saved).len() <= MAX_MESSAGE);
+        let save = DeviceListRequest::SaveAutomation { data, last };
+        assert!(link::encode(&save).len() <= MAX_MESSAGE);
         let data = ConnectionEvent::Data {
             id: u32::MAX,
             data: vec![0xFF; MAX_TEXT],

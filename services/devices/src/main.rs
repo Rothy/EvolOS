@@ -164,6 +164,11 @@ impl Cell {
                     },
                     _,
                 )))) => self.center.firmware(&chip, start, length, &data),
+                // Built in the next step.
+                Some(Ok(Some((
+                    DeviceListEvent::Automation { .. } | DeviceListEvent::SavingAutomation(_),
+                    _,
+                )))) => {}
                 Some(Err(_)) => self.storage = None,
                 _ => break,
             }
@@ -612,6 +617,9 @@ fn note_control(event: &ControlEvent) {
             log!("automation: measured {}", if *on { "on" } else { "off" });
         }
         ControlEvent::Failed { problem, .. } => log!("automation: failed: {problem:?}"),
-        ControlEvent::Thing(_) | ControlEvent::Gone(_) => {}
+        ControlEvent::Thing(_)
+        | ControlEvent::Gone(_)
+        | ControlEvent::State { .. }
+        | ControlEvent::Away => {}
     }
 }

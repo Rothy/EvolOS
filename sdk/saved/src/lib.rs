@@ -49,6 +49,14 @@ pub const DEVICES: Layout = Layout {
     most: (2 << 20) - BLOCK,
 };
 
+/// Who runs Automation in a unit, and what it has to remember. Not in the list of
+/// devices, because an older EvolOS has to be able to read that one again.
+pub const AUTOMATE: Layout = Layout {
+    name: "AUTOMATE.DAT",
+    half: 512 << 10,
+    most: 64 << 10,
+};
+
 /// The devices in the PC as text that anybody can read. Behind it are spaces.
 pub const REPORT: &str = "HARDWARE.TXT";
 pub const REPORT_BYTES: usize = 32 << 10;

@@ -468,6 +468,8 @@ impl Storage {
         match request {
             DeviceListRequest::Save { data, last } => self.device_list.save(data, last),
             DeviceListRequest::Firmware { chip, start } => self.firmware.request(chip, start),
+            // Built in the next step.
+            DeviceListRequest::SaveAutomation { .. } => {}
         }
     }
 

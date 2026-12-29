@@ -208,6 +208,7 @@ impl Home {
                 Act::Network(request) => self.network(pc, request),
                 Act::News(news) => self.pcs[pc].news.push(news),
                 Act::Changed(text) => assert_eq!(text, self.pcs[pc].note.text),
+                Act::Message { .. } => {}
             }
         }
     }

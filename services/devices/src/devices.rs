@@ -104,18 +104,18 @@ impl Devices {
     pub fn load(&mut self, data: &[u8]) -> Result<(), Unreadable> {
         let (saved, unit) = SavedList::read(data)?;
         let private_key = saved.private_key;
-        *self = Devices::from_saved(saved, unit);
+        *self = Devices {
+            seat: self.seat.with_unit(unit),
+            ..Devices::from_saved(saved)
+        };
         if let Some(key) = private_key {
             self.set_private_key(key);
         }
         Ok(())
     }
 
-    fn from_saved(saved: SavedList, unit: Option<Unit>) -> Devices {
-        let mut new = Devices {
-            seat: Seat::new(unit),
-            ..Devices::default()
-        };
+    fn from_saved(saved: SavedList) -> Devices {
+        let mut new = Devices::default();
         let chosen = &saved.updates.chosen;
         for device in saved.devices {
             let updates = chosen.iter().find(|(key, _)| *key == device.key);
@@ -438,7 +438,8 @@ impl Devices {
             | DevicesRequest::RemoveManager(_)
             | DevicesRequest::LeaveUnit
             | DevicesRequest::ChangeActive(_)
-            | DevicesRequest::TakeOver => Vec::new(),
+            | DevicesRequest::TakeOver
+            | DevicesRequest::RunAutomation(_) => Vec::new(),
             DevicesRequest::RenameUnit(name) => {
                 if let Some(unit) = self.seat.own_unit() {
                     unit.members.rename(&name);
@@ -626,7 +627,7 @@ impl Part for Devices {
         let new = Devices {
             private_key: self.private_key,
             seat: self.seat.with_copy(unit),
-            ..Devices::from_saved(saved, None)
+            ..Devices::from_saved(saved)
         };
         let mut old = core::mem::replace(self, new);
         self.updating.take_files(&mut old.updating);

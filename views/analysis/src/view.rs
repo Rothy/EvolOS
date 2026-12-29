@@ -167,7 +167,7 @@ impl Analysis {
         if self.sharing.is_possible {
             let label = "Share the results with everybody";
             let action = Some(Action::WantToShare);
-            flow.apart(|at| scene.checkbox(at, label, self.wants_to_share, action));
+            flow.apart(|at| scene.checkbox(at, label, self.wants_to_share(), action));
             let text = "The next person with this device does not have to begin again. You read \
                         everything before it is sent. Your photos are not part of it.";
             flow.near(|at| scene.note(at, text));

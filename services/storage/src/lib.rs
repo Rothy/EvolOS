@@ -49,7 +49,7 @@ use model_reader::ModelReader;
 pub use models::NOTE as UNFINISHED_MODEL;
 use models::{Home, Models, NOTE, OLD_KEYS, Settings, is_own};
 use other_keys::OtherKeys;
-use photos::Photos;
+use photos::{Photos, Place};
 use start_disk::StartDisk;
 pub use versions::Job;
 use versions::Versions;
@@ -185,13 +185,18 @@ pub struct Storage {
 
 impl Storage {
     pub fn take_events(&mut self) -> Vec<SettingsEvent> {
-        let is_inside = self.open.as_ref().is_some_and(|open| open.is_inside);
+        let is_inside = self.is_inside();
         let news = self.other_keys.compare(self.key_file.content(), is_inside);
         if let Some(Some(_)) = news {
             self.note("a stick has other keys".into());
         }
         self.events.extend(news.map(SettingsEvent::OtherKeys));
         core::mem::take(&mut self.events)
+    }
+
+    /// Whether EvolOS runs from a disk in the PC.
+    fn is_inside(&self) -> bool {
+        self.open.as_ref().is_some_and(|open| open.is_inside)
     }
 
     /// What is on the disks.
@@ -270,6 +275,8 @@ impl Storage {
                 self.start.take_if(|start| *start == disk);
                 self.start_disk.remove(disk);
                 self.other_keys.remove(disk);
+                let is_inside = self.is_inside();
+                self.photos.remove(disk, is_inside);
                 if self.known.remove(&disk).is_some() {
                     self.events.push(SettingsEvent::DiskGone { number: disk });
                 }
@@ -341,8 +348,16 @@ impl Storage {
                 let disk = disks.disk(open.disk, open.blocks);
                 let line = self.key_file.work(disk, files.start, now);
                 self.notes.extend(line);
-                let disk = disks.disk(open.disk, open.blocks);
-                self.photos.work(disk, files.start);
+                match self.photos.other(open.is_inside) {
+                    Some(other) => {
+                        let disk = disks.disk(other.disk, other.blocks);
+                        self.photos.work(disk, other.start);
+                    }
+                    None => {
+                        let disk = disks.disk(open.disk, open.blocks);
+                        self.photos.work(disk, files.start);
+                    }
+                }
                 let disk = disks.disk(open.disk, open.blocks);
                 let line = self.views.work(disk, files, now);
                 self.notes.extend(line);
@@ -403,6 +418,8 @@ impl Storage {
         let is_outside = waiting.inside.is_none() && content.is_some();
         let keys = layout.as_ref().filter(|_| is_outside);
         let keys = keys.and_then(|layout| other_keys::find(&mut device, &layout.partitions));
+        let photos = layout.as_ref().filter(|_| is_outside);
+        let photos = photos.and_then(|layout| photos::find(&mut device, &layout.partitions));
         drop(device);
         if content.is_none()
             && let Some(attempt) = waiting.attempt.next(now)
@@ -442,6 +459,15 @@ impl Storage {
         self.events.push(SettingsEvent::Disk(info.clone()));
         self.known.insert(disk, info);
         self.other_keys.found(disk, keys);
+        if let Some(start) = photos {
+            let place = Place {
+                disk,
+                blocks,
+                start,
+            };
+            let is_inside = self.is_inside();
+            self.photos.found(place, is_inside);
+        }
     }
 
     pub fn keys_connected(&mut self) {

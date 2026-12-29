@@ -414,7 +414,7 @@ The order is not strict. The local model of phase 4 came before the network of p
 - Store protocol, manifest schema, signatures, several sources, offline cache, conflict resolution and trust policy.
 - Service catalog from at least two stores; as a first proof, a small subject "text" with an open format, two abilities and a view assembled from them.
 - AI builder as a **separate**, isolated development service; first demo with a simple VirtIO device or a harmless WASM application.
-- **Done:** Search for, verify, install and roll back a package from a chosen store; a generated package is shared only after tests and explicit approval. An ability requested via chat is activated once and then removed along with its rights; the document remains readable. The same ability works in two different views. Two implementations of the same contract are interchangeable.
+- **Done:** Search for, verify, install and roll back a package from a chosen store; a generated package is shared only after tests and as the person [allows](adr/0024-sharing.md#sharing-is-on-at-first). An ability requested via chat is activated once and then removed along with its rights; the document remains readable. The same ability works in two different views. Two implementations of the same contract are interchangeable.
 
 ### Phase 7: Physical hardware and other architectures
 

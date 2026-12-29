@@ -53,6 +53,15 @@ impl Kind {
     }
 }
 
+/// Where a file system can begin. A stick without a table begins with it.
+pub fn starts(partitions: &[Partition]) -> Vec<u64> {
+    let mut starts: Vec<u64> = partitions.iter().map(|it| it.start).collect();
+    if starts.is_empty() {
+        starts.push(0);
+    }
+    starts
+}
+
 pub struct Partition {
     pub kind: Kind,
     /// An old PC starts from it.

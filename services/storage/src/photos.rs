@@ -10,15 +10,27 @@ use evolos_protocol::{
     PhotosRequest,
 };
 
-use crate::fat::{Chain, Disk, Entry, Shape};
+use crate::{
+    fat::{Chain, Disk, Entry, Shape},
+    partitions::{Partition, starts},
+};
 
 /// More are not looked at. Some of them may be no photos.
 const MOST: usize = MAX_PHOTOS * 2;
 /// The letters of a name with its ending do not take more.
 const LONGEST_HEAD: usize = 32;
 
+/// A stick with photos, next to the disk that EvolOS runs from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub disk: u32,
+    pub blocks: u64,
+    pub start: u64,
+}
+
 #[derive(Default)]
 pub struct Photos {
+    other: Option<Place>,
     request: Option<PhotosRequest>,
     /// Those that were not asked for yet.
     rest: VecDeque<(String, Entry)>,
@@ -37,7 +49,46 @@ struct Open {
     left: usize,
 }
 
+/// Where photos are on a disk.
+pub fn find(disk: &mut impl Disk, partitions: &[Partition]) -> Option<u64> {
+    starts(partitions).into_iter().find(|&start| {
+        let shape = Shape::read(disk, start);
+        let photos = shape.and_then(|shape| photos(disk, shape));
+        photos.is_some_and(|photos| !photos.is_empty())
+    })
+}
+
+fn photos(disk: &mut impl Disk, shape: Shape) -> Option<VecDeque<(String, Entry)>> {
+    let files = shape.files(disk, &["EVOLOS", PHOTO_FOLDER], MOST)?;
+    let photos = files.into_iter().filter(|(name, _)| is_photo(name));
+    Some(photos.collect())
+}
+
 impl Photos {
+    /// The stick that came last counts, if EvolOS runs from a disk inside the PC.
+    /// Nobody can put photos there with another PC.
+    pub fn other(&self, is_inside: bool) -> Option<Place> {
+        self.other.filter(|_| is_inside)
+    }
+
+    pub fn found(&mut self, place: Place, is_inside: bool) {
+        self.other = Some(place);
+        self.changed(is_inside);
+    }
+
+    pub fn remove(&mut self, disk: u32, is_inside: bool) {
+        if self.other.take_if(|other| other.disk == disk).is_some() {
+            self.changed(is_inside);
+        }
+    }
+
+    /// What was read so far says nothing about the other disk.
+    fn changed(&mut self, is_inside: bool) {
+        if is_inside {
+            self.no_stick();
+        }
+    }
+
     pub fn request(&mut self, request: PhotosRequest) {
         self.events.clear();
         self.open = None;
@@ -96,9 +147,7 @@ impl Photos {
     fn begin(&mut self, disk: &mut impl Disk, start: u64, request: PhotosRequest) -> Option<()> {
         let shape = Shape::read(disk, start)?;
         if request == PhotosRequest::First {
-            let files = shape.files(disk, &["EVOLOS", PHOTO_FOLDER], MOST)?;
-            let photos = files.into_iter().filter(|(name, _)| is_photo(name));
-            self.rest = photos.collect();
+            self.rest = photos(disk, shape)?;
         }
         let Some((name, entry)) = self.rest.pop_front() else {
             self.events.push_back(PhotosEvent::End);
@@ -145,8 +194,13 @@ fn is_photo(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fat::tests::{START, Stick, add_folder, stick};
+    use crate::{
+        fat::tests::{START, Stick, add_folder, stick},
+        models::tests::{in_pieces, volume},
+        other_keys::tests::Pc,
+    };
     use alloc::vec;
+    use evolos_protocol::BlockEvent;
 
     const PLACES: [u32; 3] = [30_000, 31_000, 32_000];
     const SIZES: [usize; 3] = [200_000, 1, 1024];
@@ -228,6 +282,57 @@ mod tests {
                 (vec![], PhotosEvent::End)
             );
         }
+    }
+
+    /// What the first request brings, and whether it could be read.
+    fn first(pc: &mut Pc) -> PhotosEvent {
+        pc.storage.photos_request(PhotosRequest::First);
+        pc.heard();
+        pc.storage.next_photos_event().expect("no answer")
+    }
+
+    fn is_photo_a(event: &PhotosEvent) -> bool {
+        matches!(event, PhotosEvent::Part { name, .. } if name == "A.JPG")
+    }
+
+    #[test]
+    fn an_installed_evolos_takes_the_photos_of_a_stick() {
+        let mut pc = Pc::new(volume(in_pieces));
+        pc.heard();
+        assert_eq!(first(&mut pc), PhotosEvent::End, "none are on the disk");
+        let mut outside = with_photos();
+        outside
+            .blocks
+            .insert(0, volume(in_pieces).blocks[&0].clone());
+        pc.plug(2, outside);
+        pc.heard();
+        assert!(is_photo_a(&first(&mut pc)));
+        assert_eq!(pc.disks[&2].writes, 0);
+
+        // It is pulled out in the middle.
+        pc.storage.disk(BlockEvent::Gone { disk: 2 });
+        assert_eq!(pc.storage.next_photos_event(), Some(PhotosEvent::NoStick));
+        pc.storage.photos_request(PhotosRequest::Next);
+        pc.heard();
+        assert_eq!(pc.storage.next_photos_event(), Some(PhotosEvent::End));
+        assert_eq!(first(&mut pc), PhotosEvent::End);
+    }
+
+    #[test]
+    fn who_starts_from_a_stick_uses_the_photos_there() {
+        let mut photos = Photos::default();
+        let place = Place {
+            disk: 2,
+            blocks: 100,
+            start: START,
+        };
+        photos.found(place, false);
+        assert_eq!(photos.other(false), None);
+        assert_eq!(photos.other(true), Some(place));
+        photos.remove(3, true);
+        assert_eq!(photos.other(true), Some(place));
+        photos.remove(2, true);
+        assert_eq!(photos.other(true), None);
     }
 
     #[test]

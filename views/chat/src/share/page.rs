@@ -14,7 +14,7 @@ use evolos_elements::{
     style::{BUTTON, GROUND, HEADING, INSET, MUTED, RADIUS, SMALL, TEXT, TITLE},
 };
 use evolos_protocol::{SIGN_IN_ADDRESS, SignIn};
-use evolos_setup::Consents;
+use evolos_setup::{Consent, Consents, Part as Kinds};
 use evolos_view_parts::Kind;
 
 use super::offer::{Offer, Part};
@@ -35,6 +35,8 @@ pub(super) const PERSONAL: &str = "There may be an address or a phone number in 
 const LICENSE: &str = "By sharing, you say: I may pass this on and share it under the GPL 3 or \
                        later, as the Developer Certificate of Origin says \
                        (developercertificate.org).";
+const FROM_NOW_ON: &str = "Until this PC is switched off, EvolOS then shares what is new by itself. \
+                           You can change that in EvolOS Setup under Sharing.";
 
 /// What the question about sharing shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -114,6 +116,15 @@ impl App {
         });
     }
 
+    /// Whether this yes counts for more than the question shows.
+    fn is_sharing_from_now_on(&self) -> bool {
+        let consents = &self.setup.consents;
+        let is_always = Kinds::ALL
+            .iter()
+            .any(|&part| consents.of(part) == Consent::Always);
+        self.sharing.sign_in != SignIn::In && is_always
+    }
+
     pub(super) fn draw_answers(&self, scene: &mut Scene, at: At, sent: &str) -> i32 {
         let mut sent = sent.to_string();
         if self.sharing.sign_in != SignIn::In {
@@ -122,6 +133,9 @@ impl App {
         let mut flow = Flow::new(at);
         flow.add(|at| scene.note(at, &sent));
         flow.near(|at| scene.note(at, LICENSE));
+        if self.is_sharing_from_now_on() {
+            flow.near(|at| scene.note(at, FROM_NOW_ON));
+        }
         if self.is_too_long() {
             let text = "That is longer than GitHub takes. Leave something out.";
             flow.add(|at| scene.body(at, text));

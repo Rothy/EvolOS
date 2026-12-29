@@ -187,11 +187,13 @@ impl Setup {
     }
 
     fn draw_sharing(&self, scene: &mut Scene, flow: &mut Flow) {
-        let text = "When EvolOS builds something new for you, you can give it to everybody. We \
-                    check it, and then every EvolOS can use it.";
+        let text = "When EvolOS builds something new for you, it helps everybody. So EvolOS \
+                    shares it, unless you choose something else here. People check it first.";
         flow.add(|at| scene.body(at, text));
-        let text = "Only the part itself and your name at GitHub are sent, never your chat. You \
-                    share it under the license of EvolOS, GPL 3 or later.";
+        let text = "Only the part itself and your name at GitHub are sent, never your chat. \
+                    EvolOS still asks if you are not signed in there, and if an address or a \
+                    phone number may be in it. You share it under the license of EvolOS, GPL 3 \
+                    or later.";
         flow.near(|at| scene.note(at, text));
         for part in Part::ALL {
             let choices = Consent::ALL

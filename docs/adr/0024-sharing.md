@@ -12,7 +12,7 @@ A contribution needs somebody who answers for it, a check, and a maintainer who 
 
 ## Decision
 
-**Each kind of part has its own setting: always, ask or never.** The kinds are views, elements, processes and logic, abilities and drivers. All of them start with "ask". Today EvolOS only builds views. The others are there so that nobody is surprised by a new default later.
+**Each kind of part has its own setting: always, ask or never.** The kinds are views, elements, processes and logic, abilities and drivers. All of them start with "always", see [below](#sharing-is-on-at-first).
 
 **What the model built gets a flag, and EvolOS asks when the person leaves it.** Right after building, nobody knows yet whether it is any good. The question lists everything with a flag, and shows on request the whole view. EvolOS takes out letters that nobody can see. "Not now" is final for the question, the button below the view stays. A ready-made view that the model only filled in has no flag, because everybody has it already.
 
@@ -29,6 +29,20 @@ A contribution needs somebody who answers for it, a check, and a maintainer who 
 **The fetcher sends to three fixed places and to no other.** Whoever asks names the place and not an address, and only `sharing` is connected to this service. The chat and the library still can only fetch.
 
 **A contribution arrives as an issue and becomes a pull request.** A workflow takes the view out of the issue, checks it with the same code as every entry of the catalog and opens a pull request with the person as the author. What the issue says is only data: no part of it is run as a command, and the job that may write runs no code. A maintainer reads, corrects and merges it.
+
+### Sharing is on at first
+
+Until 2026-12-29, all kinds started with "ask". The maintainer changed that:
+
+> "sharing mit der community ist bei uns grundsätzlich erstmal immer an -ausser es sind private Daten oder so. Abwer wenn es der Community hilft, dann an."
+
+In English: with us, sharing with the community is always on at first, unless it is private data or the like. If it helps the community, it is on.
+
+- **This is the rule for everything that EvolOS shares, also later.** Something new that helps others starts with sharing on. The person can switch it off.
+- **Nothing leaves the PC before a first yes.** After each start nobody is signed in, so EvolOS shows the first part and asks. The question says that EvolOS then shares new parts by itself until the PC is switched off.
+- **What a person chose before stays.** Only the default is another one.
+- **Private data stays out.** Chats, wishes, photos, settings and everything about the PC are never part of it. What an AI wrote freely, such as the notes about an [old device](0068-upcycling.md#what-is-shared), is always shown in full first.
+- **The check for private data is simple.** It finds e-mail addresses and phone numbers, but no names and no places. A view with the names of friends in it could be shared without another question. A better check is open.
 
 ## Consequences
 

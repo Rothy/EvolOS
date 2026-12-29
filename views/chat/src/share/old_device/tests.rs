@@ -22,7 +22,7 @@ fn begun(wants_to_share: bool) -> App {
     });
     write(&mut app, "upcycle my gateway\n");
     assert!(shows(&mut app, "Share the results with everybody"));
-    if wants_to_share {
+    if !wants_to_share {
         app.change_analysis(Change::WantToShare);
     }
     app.change_analysis(Change::Begin);
@@ -60,7 +60,7 @@ fn sent(app: &mut App) -> Vec<(u32, String)> {
 }
 
 #[test]
-fn who_wants_to_share_is_asked_when_they_leave() {
+fn the_person_reads_everything_before_it_is_shared() {
     let mut app = begun(true);
     found(&mut app, NOTES, AnalysisStep::Photo);
     assert_eq!(app.question, None, "it is not over yet");
@@ -94,7 +94,7 @@ fn who_wants_to_share_is_asked_when_they_leave() {
 }
 
 #[test]
-fn nobody_else_is_asked() {
+fn who_said_no_is_not_asked() {
     let mut app = begun(false);
     found(&mut app, NOTES, AnalysisStep::End);
     app.change_analysis(Change::Close);

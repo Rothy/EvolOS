@@ -303,7 +303,7 @@ mod tests {
         }
         screen.click(Action::Share(Part::View, Consent::Never));
         assert_eq!(screen.setup.consents.of(Part::View), Consent::Never);
-        assert_eq!(screen.setup.consents.of(Part::Driver), Consent::Ask);
+        assert_eq!(screen.setup.consents.of(Part::Driver), Consent::Always);
         let saved = SettingsRequest::Set {
             name: "share.view".into(),
             value: "never".into(),

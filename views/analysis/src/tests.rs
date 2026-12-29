@@ -95,7 +95,7 @@ fn told(view: &mut Analysis, action: Action) -> Vec<Order> {
 }
 
 #[test]
-fn each_device_is_shared_only_if_the_person_said_so() {
+fn each_device_is_shared_unless_the_person_says_no() {
     let mut view = at(Step::Empty);
     let sharing = |view: &mut Analysis| view.set_sharing(true, Some("Share"), None);
     assert!(
@@ -104,15 +104,17 @@ fn each_device_is_shared_only_if_the_person_said_so() {
     );
     sharing(&mut view);
     assert!(actions(&mut view).contains(&Action::WantToShare));
-    view.act(Action::WantToShare);
     assert!(view.wants_to_share() && view.results().is_none());
+    view.act(Action::WantToShare);
+    assert!(!view.wants_to_share());
     go_to(&mut view, Step::Thinking);
     assert_eq!(view.results(), None, "it still thinks");
     go_to(&mut view, Step::Task);
     assert_eq!(view.results(), Some(("Small gateway", "Chip X1, likely")));
     assert!(actions(&mut view).contains(&Action::Share));
+    assert!(!view.wants_to_share(), "a no stays");
     go_to(&mut view, Step::Empty);
-    assert!(!view.wants_to_share());
+    assert!(view.wants_to_share(), "the next device");
 }
 
 #[test]

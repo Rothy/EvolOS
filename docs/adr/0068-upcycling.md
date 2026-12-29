@@ -36,7 +36,7 @@ If nothing is known about a device, EvolOS begins an analysis instead of saying 
 
 **The AI does the work, not the person. Decided.** The person sees results in short sentences and is asked for help only where hands and eyes are needed. What the AI knows about chips and contacts is behind "Details". There, each statement is proven, likely or unknown, and names its source. A contact on a photo stays a guess until a person has measured it.
 
-It needs a model that can see and search. So far, that is only Claude in the cloud. It reads photos from the folder `EVOLOS\PHOTOS` on the stick, because a phone shows the small letters on a chip better than most webcams. It does not use the [picture of a camera](0063-cameras.md) yet.
+It needs a model that can see and search. So far, that is only Claude in the cloud. It reads photos from the folder `EVOLOS\PHOTOS` on the stick, because a phone shows the small letters on a chip better than most webcams. An EvolOS that is installed on a PC takes them from a stick that is plugged in. It does not use the [picture of a camera](0063-cameras.md) yet.
 
 How it is built:
 
@@ -44,7 +44,7 @@ How it is built:
 - **It makes each photo new.** So the place, the time and all other data in the file stay on the PC. A photo leaves the PC only when the person selects it.
 - **The rules for safety are in the program and not only in the question to the model.** The warning about mains voltage is on every page that asks for something. An answer that does not say whether the device has to stay closed counts as none.
 - **What others know comes first.** The folders of [`upcycling/`](../../upcycling) are part of `analysis`. If the words of the person fit a device there, the model reads its folder with the first question. So nobody begins again, no server learns which device a person has, and photos still have to confirm that it is the same version. New folders arrive with the next version of EvolOS.
-- **An analysis stays.** After each answer, the chat puts it next to the views on the stick, without the photos. Only `analysis` knows what the text means. One device at a time.
+- **An analysis stays.** After each answer, the chat puts it next to the views, without the photos. They are on the disk that EvolOS runs from: the stick, or the disk in the PC after installing. Only `analysis` knows what the text means. One device at a time.
 - **Words are enough where they are enough.** For a question such as which tools a person has, there is a page of its own with the field for the answer, and no photo.
 - **The model remembers nothing.** Each question brings its own notes and what happened so far. So a conversation in the chat and an analysis do not mix.
 
@@ -56,7 +56,7 @@ How it is built:
 
 In English: perhaps the first step should ask whether the person wants to share the results with the community, which saves everybody time the next time.
 
-It is a box to tick, and it is empty at first. A tick sends nothing by itself: when the person leaves the device or is done, EvolOS shows every letter of the text and asks. Whoever did not tick it finds the button **Share** in the analysis. The text is the name of the device and the notes of the AI. It goes the way of [views and drivers](0024-sharing.md), as an issue in the name of the person. No program turns it into a folder yet, so a maintainer reads it and does that. The setting for sharing has no kind of its own for this, because the box asks each time.
+It is a box, and it is ticked at first, because [sharing is on](0024-sharing.md#sharing-is-on-at-first) unless something is private. A tick sends nothing by itself: when the person leaves the device or is done, EvolOS shows every letter of the text and asks. Whoever removes the tick is not asked and still finds the button **Share** in the analysis. The text is the name of the device and the notes of the AI. It goes the way of [views and drivers](0024-sharing.md), as an issue in the name of the person. No program turns it into a folder yet, so a maintainer reads it and does that. The setting for sharing has no kind of its own for this, because the box asks each time.
 
 **Each device gets a folder in [`upcycling/`](../../upcycling), and the photos are not in it. Decided.** They are public in the storage of the website, and the folder only links to them. So the repository stays small.
 

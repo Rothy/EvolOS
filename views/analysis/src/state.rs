@@ -82,8 +82,8 @@ pub struct Analysis {
     /// The model that is asked, empty if none can see and search.
     pub(crate) model: String,
     pub(crate) has_details: bool,
-    /// The person said so before the AI began.
-    pub(crate) wants_to_share: bool,
+    /// The person does not want to share what the AI finds out.
+    pub(crate) keeps_results: bool,
     pub(crate) sharing: Sharing,
     /// The height of the bar with the buttons, 0 if they scroll with the rest.
     pub foot: i32,
@@ -114,7 +114,7 @@ impl Analysis {
     }
 
     pub fn wants_to_share(&self) -> bool {
-        self.wants_to_share
+        !self.keeps_results
     }
 
     pub fn set_sharing(
@@ -166,8 +166,8 @@ impl Analysis {
                 self.has_begun |=
                     !matches!(state.step, Step::Empty | Step::Thinking | Step::Failed);
                 self.has_begun &= state.step != Step::Empty;
-                // For the next device, the person decides again.
-                self.wants_to_share &= state.step != Step::Empty || self.state.step == Step::Empty;
+                // The next device is shared again, unless the person says no.
+                self.keeps_results &= state.step != Step::Empty || self.state.step == Step::Empty;
                 self.state = state;
             }
             AnalysisEvent::Said(text) => {
@@ -207,7 +207,7 @@ impl Analysis {
         self.pictures = old.pictures;
         self.pictures.clear();
         (self.model, self.wish) = (old.model, old.wish);
-        self.wants_to_share = old.wants_to_share;
+        self.keeps_results = old.keeps_results;
     }
 
     pub fn set_model(&mut self, name: String) {
@@ -237,7 +237,7 @@ impl Analysis {
                 return;
             }
             Action::WantToShare => {
-                self.wants_to_share = !self.wants_to_share;
+                self.keeps_results = !self.keeps_results;
                 return;
             }
             Action::Share => return,

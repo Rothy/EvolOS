@@ -15,6 +15,7 @@ use evolos_protocol::{
 use crate::{
     Note,
     kept::Kept,
+    memory::{MOST_NOTES, Memory},
     wishes::{Wish, Wishes},
 };
 
@@ -25,6 +26,7 @@ const QUIET: Duration = Duration::from_secs(1);
 pub struct Automation {
     things: BTreeMap<ThingId, Kept>,
     wishes: Wishes,
+    memory: Memory,
     /// What device management said about itself on this channel.
     is_active: Option<bool>,
     is_complete: bool,
@@ -53,8 +55,7 @@ impl Automation {
 
     /// The things stay, with what is desired.
     pub fn devices_lost(&mut self, now: Duration) {
-        self.is_active = None;
-        self.is_complete = false;
+        self.memory.disconnected();
         for (id, kept) in &mut self.things {
             let before = kept.thing.clone();
             kept.lose();
@@ -68,6 +69,9 @@ impl Automation {
         for wish in self.wishes.end_unsent() {
             self.failed(wish, ControlProblem::Unreachable, now);
         }
+        // Not before that, because a passive one takes no notes.
+        self.is_active = None;
+        self.is_complete = false;
     }
 
     pub fn devices(&mut self, event: ControlEvent, now: Duration) -> Option<Note> {
@@ -102,11 +106,16 @@ impl Automation {
             ControlEvent::Active(is_active) => {
                 let before = self.state();
                 self.is_active = Some(is_active);
+                if !is_active {
+                    self.forget_wanted();
+                }
                 self.note_state(before)
             }
             ControlEvent::Complete => {
                 let before = self.state();
                 self.is_complete = true;
+                self.memory.waiting.clear();
+                self.memory.changed();
                 self.forget_unnamed();
                 self.note_state(before)
             }
@@ -130,13 +139,30 @@ impl Automation {
                 self.failed(wish, problem, now);
                 Some(Note::NotSwitched(problem))
             }
-            // Built in the next step.
-            ControlEvent::State { .. } | ControlEvent::Away => None,
+            ControlEvent::State { data, last } => self.remember(&data, last),
+            ControlEvent::Away => {
+                let before = self.state();
+                self.devices_lost(now);
+                self.note_state(before)
+            }
         }
     }
 
+    /// The parts of one state follow each other directly.
     pub fn next_for_devices(&mut self) -> Option<ControlRequest> {
-        self.wishes.next()
+        if !self.memory.is_leaving() {
+            if let Some(wish) = self.wishes.next() {
+                return Some(wish);
+            }
+            self.keep();
+        }
+        self.memory.next()
+    }
+
+    /// More parts of a state have to follow. Without them, device management would
+    /// take the next one for the rest of it.
+    pub fn is_keeping(&self) -> bool {
+        self.memory.is_leaving()
     }
 
     /// A new channel. The chat on it knows nothing yet.
@@ -228,6 +254,57 @@ impl Automation {
         (state != before).then_some(Note::Devices(state, self.things.len()))
     }
 
+    /// Asks for nothing. What was wanted is only compared with what is measured next.
+    fn remember(&mut self, data: &[u8], last: bool) -> Option<Note> {
+        if self.is_active != Some(true) {
+            return None;
+        }
+        let notes = self.memory.receive(data, last)?;
+        let note = match &notes {
+            Ok(notes) => Note::Remembers(notes.len()),
+            Err(_) => Note::CannotRemember,
+        };
+        let mut notes = notes.unwrap_or_default();
+        for (id, kept) in &mut self.things {
+            let before = kept.thing.desired;
+            kept.remember(notes.remove(id));
+            if kept.thing.desired != before {
+                self.changed.insert(id.clone());
+            }
+        }
+        self.memory.waiting = notes;
+        self.memory.changed();
+        Some(note)
+    }
+
+    /// Another EvolOS has the devices, and what was left here says nothing any more.
+    fn forget_wanted(&mut self) {
+        self.memory.forget();
+        for (id, kept) in &mut self.things {
+            let before = kept.thing.clone();
+            kept.remember(None);
+            kept.thing.changed_elsewhere = None;
+            if kept.thing != before {
+                self.changed.insert(id.clone());
+            }
+        }
+    }
+
+    /// Only while active, because the notes of the active one count for all.
+    fn keep(&mut self) {
+        if self.state() != DevicesState::Active || !self.memory.is_stale() {
+            return;
+        }
+        let known = self.things.iter();
+        let known = known.filter_map(|(id, kept)| Some((id, kept.wanted()?)));
+        let mut notes = self.memory.waiting.clone();
+        notes.extend(known.map(|(id, wanted)| (id.clone(), wanted)));
+        while notes.len() > MOST_NOTES {
+            notes.pop_last();
+        }
+        self.memory.keep(notes);
+    }
+
     fn learn(&mut self, told: DeviceThing, now: Duration) -> Option<Note> {
         let id = told.id.clone();
         if !self.has_room(&id) {
@@ -239,13 +316,22 @@ impl Automation {
             self.wishes.measured(&id);
         }
         let Some(kept) = self.things.get_mut(&id) else {
-            self.things.insert(id.clone(), Kept::new(told));
+            let mut kept = Kept::new(told);
+            if let Some(wanted) = self.memory.waiting.remove(&id) {
+                kept.remember(Some(wanted));
+                self.memory.changed();
+            }
+            let is_elsewhere = !self.wishes.is_open(&id) && kept.compare(now);
+            self.things.insert(id.clone(), kept);
             self.changed.insert(id);
-            return None;
+            return is_elsewhere.then_some(Note::ChangedElsewhere);
         };
-        let before = kept.thing.clone();
+        let (before, wanted) = (kept.thing.clone(), kept.wanted());
         kept.learn(told);
         let is_elsewhere = !self.wishes.is_open(&id) && kept.compare(now);
+        if kept.wanted() != wanted {
+            self.memory.changed();
+        }
         if kept.thing != before {
             self.changed.insert(id);
         }
@@ -271,6 +357,8 @@ impl Automation {
     }
 
     fn forget(&mut self, id: &ThingId) {
+        self.memory.waiting.remove(id);
+        self.memory.changed();
         self.changed.remove(id);
         if self.things.remove(id).is_some_and(|kept| kept.is_told) {
             self.gone.insert(id.clone());
@@ -279,8 +367,12 @@ impl Automation {
 
     fn switched(&mut self, wish: Wish, on: bool, now: Duration) -> Note {
         let is_open = self.wishes.is_open(&wish.thing);
+        let is_passive = self.is_active == Some(false);
         if let Some(kept) = self.things.get_mut(&wish.thing) {
-            kept.wanted(wish.on, Some(on));
+            if !is_passive {
+                kept.want(wish.on, Some(on));
+                self.memory.changed();
+            }
             // Without news, the last state can be from before the wish.
             if !is_open && wish.has_news {
                 kept.compare(now);
@@ -300,16 +392,18 @@ impl Automation {
 
     fn failed(&mut self, wish: Wish, problem: ControlProblem, now: Duration) {
         let is_open = self.wishes.is_open(&wish.thing);
+        let is_passive = self.is_active == Some(false);
         if let Some(kept) = self.things.get_mut(&wish.thing) {
             let before = kept.thing.clone();
             // Nothing else reached the device, so what was desired before stays.
             // Automation never hears of a yes, only what came of it.
-            if problem == ControlProblem::Unconfirmed && !wish.is_waiting {
-                kept.wanted(wish.on, None);
+            if problem == ControlProblem::Unconfirmed && !wish.is_waiting && !is_passive {
+                kept.want(wish.on, None);
             }
             if !is_open {
                 kept.compare(now);
             }
+            self.memory.changed();
             if kept.thing != before {
                 self.changed.insert(wish.thing.clone());
             }

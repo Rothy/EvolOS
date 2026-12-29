@@ -5,6 +5,8 @@ use core::time::Duration;
 use evolos_device::MAX_NAME;
 use evolos_protocol::{DeviceThing, MAX_SAID, MAX_TAG, Thing, ThingKind};
 
+use crate::memory::Wanted;
+
 pub struct Kept {
     pub thing: Thing,
     /// What is desired was measured at least once.
@@ -60,10 +62,30 @@ impl Kept {
     }
 
     /// A wish came as far as the device. `measured` is what it said after that.
-    pub fn wanted(&mut self, on: bool, measured: Option<bool>) {
+    pub fn want(&mut self, on: bool, measured: Option<bool>) {
         self.thing.desired = Some(on);
         self.thing.changed_elsewhere = None;
         self.is_confirmed = measured == Some(on);
+    }
+
+    /// What stays after a restart.
+    pub fn wanted(&self) -> Option<Wanted> {
+        let on = self.thing.desired?;
+        Some(Wanted {
+            on,
+            was_measured: self.is_confirmed,
+        })
+    }
+
+    /// Takes this in place of what it knows about it.
+    pub fn remember(&mut self, wanted: Option<Wanted>) {
+        // Nobody wants anything from a contact.
+        let wanted = wanted.filter(|_| self.thing.kind == ThingKind::Output);
+        self.thing.desired = wanted.map(|wanted| wanted.on);
+        self.is_confirmed = wanted.is_some_and(|wanted| wanted.was_measured);
+        if wanted.is_some() {
+            self.thing.changed_elsewhere = None;
+        }
     }
 
     /// Compares only what is measured now. Not being reached is no change, and an

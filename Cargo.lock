@@ -1546,6 +1546,8 @@ dependencies = [
  "evolos-cell",
  "evolos-device",
  "evolos-protocol",
+ "postcard",
+ "serde",
 ]
 
 [[package]]

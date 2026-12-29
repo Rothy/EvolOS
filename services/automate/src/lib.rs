@@ -7,6 +7,7 @@ extern crate alloc;
 
 mod automation;
 mod kept;
+mod memory;
 mod note;
 #[cfg(test)]
 mod tests;

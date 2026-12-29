@@ -1,9 +1,12 @@
+mod remembering;
+
 use super::*;
 use core::time::Duration;
 use evolos_device::MAX_NAME;
 use evolos_protocol::{
     AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
-    DevicesState, Harm, MAX_SAID, MAX_TAG, MAX_THINGS, MAX_WISHES, Thing, ThingId, ThingKind,
+    DevicesState, Harm, MAX_SAID, MAX_TAG, MAX_TEXT, MAX_THINGS, MAX_WISHES, Thing, ThingId,
+    ThingKind,
 };
 use std::{collections::BTreeMap, format, string::String, vec, vec::Vec};
 
@@ -18,6 +21,10 @@ struct Home {
     heard: Vec<AutomationEvent>,
     /// What device management was asked for.
     asked: Vec<(u32, String, bool)>,
+    /// What it had to keep, each one as a whole.
+    kept: Vec<Vec<u8>>,
+    /// The parts of the next one.
+    keeping: Vec<u8>,
 }
 
 fn id(name: &str) -> ThingId {
@@ -51,6 +58,8 @@ impl Home {
             things: BTreeMap::new(),
             heard: Vec::new(),
             asked: Vec::new(),
+            kept: Vec::new(),
+            keeping: Vec::new(),
         };
         home.connect_chat();
         home
@@ -81,10 +90,18 @@ impl Home {
     }
 
     fn go_on(&mut self) {
-        while let Some(ControlRequest::Switch { id, thing, on }) =
-            self.automation.next_for_devices()
-        {
-            self.asked.push((id, thing.name, on));
+        while let Some(request) = self.automation.next_for_devices() {
+            match request {
+                ControlRequest::Switch { id, thing, on } => {
+                    self.asked.push((id, thing.name, on));
+                }
+                ControlRequest::Keep { data, last } => {
+                    self.keeping.extend(data);
+                    if last {
+                        self.kept.push(core::mem::take(&mut self.keeping));
+                    }
+                }
+            }
         }
         while let Some(event) = self.automation.next_for_chat() {
             match &event {

@@ -15,6 +15,10 @@ pub enum Note {
     NotAsWanted,
     NotSwitched(ControlProblem),
     ChangedElsewhere,
+    /// From how many things something was wanted before Automation ran here.
+    Remembers(usize),
+    /// What was wanted before is damaged, or another version wrote it.
+    CannotRemember,
     /// It is longer than allowed, or there are too many.
     Ignored,
 }
@@ -35,6 +39,8 @@ impl fmt::Display for Note {
             Note::NotAsWanted => f.write_str("measured something else than wanted"),
             Note::NotSwitched(problem) => write!(f, "not switched: {problem:?}"),
             Note::ChangedElsewhere => f.write_str("something was changed elsewhere"),
+            Note::Remembers(count) => write!(f, "knows what was wanted: {count}"),
+            Note::CannotRemember => f.write_str("cannot read what was wanted"),
             Note::Ignored => f.write_str("ignored a thing"),
         }
     }

@@ -108,8 +108,9 @@ impl Cell {
             return;
         };
         let mut result = devices.flush();
+        // A state is never cut in two, and all of it has room in the link.
         while result.is_ok()
-            && !devices.is_behind()
+            && (!devices.is_behind() || self.automation.is_keeping())
             && let Some(request) = self.automation.next_for_devices()
         {
             result = devices.send(&request);

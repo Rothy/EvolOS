@@ -32,6 +32,8 @@ struct Visit {
     asked: Option<u32>,
     /// Of its state.
     parts: Parts,
+    /// The last one is here, and the other EvolOS does not know that yet.
+    has_state: bool,
 }
 
 impl Guest {
@@ -79,6 +81,7 @@ impl Guest {
                     on_way: 0,
                     asked: None,
                     parts: Parts::default(),
+                    has_state: false,
                 });
             }
             return Vec::new();
@@ -100,6 +103,7 @@ impl Guest {
                 if let Some(state) = visit.parts.add(&data, last) {
                     keeper.add(state);
                 }
+                visit.has_state |= last;
                 Vec::new()
             }
             ToLeader::Heard { stream, count } if stream == visit.stream => {
@@ -134,6 +138,9 @@ impl Guest {
         let outputs = self.control.settle(devices, now);
         results.outputs.extend(without_questions(outputs));
         let stream = visit.stream;
+        if core::mem::take(&mut visit.has_state) {
+            results.say(to, &FromLeader::Taken { stream });
+        }
         let question = self.control.question();
         let number = question.as_ref().map(|question| question.number);
         // The person sees the names and the harm of the list there.
@@ -161,7 +168,7 @@ impl Guest {
 
     pub fn deadline(&self) -> Option<Duration> {
         let visit = self.visit.as_ref()?;
-        if visit.on_way < ON_WAY && self.control.has_news() {
+        if visit.has_state || visit.on_way < ON_WAY && self.control.has_news() {
             return Some(Duration::ZERO);
         }
         self.control.deadline()

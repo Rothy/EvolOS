@@ -22,6 +22,9 @@ pub struct Host {
     visit: Option<Visit>,
     /// The other one has answered.
     is_served: bool,
+    /// It has not said yet that the last state has arrived. Another one would wait
+    /// behind it, and too many of them end the line.
+    is_state_on_way: bool,
     /// The numbers of the wishes without an answer.
     open: Vec<u32>,
     /// Events that Automation took, and the other one does not know it yet.
@@ -78,12 +81,13 @@ impl Host {
         }
     }
 
-    /// Whether the other one takes what Automation has to remember.
-    pub fn is_served(&self) -> bool {
-        self.is_served
+    /// Whether the other one takes what Automation has to remember now.
+    pub fn takes_state(&self) -> bool {
+        self.is_served && !self.is_state_on_way
     }
 
-    pub fn send_state(&self, to: PublicKey, state: &[u8], results: &mut Results) {
+    pub fn send_state(&mut self, to: PublicKey, state: &[u8], results: &mut Results) {
+        self.is_state_on_way = true;
         for (data, last) in in_parts(state, PART) {
             let stream = self.stream;
             results.say(to, &ToLeader::State { stream, data, last });
@@ -156,6 +160,10 @@ impl Host {
             {
                 self.asked = question;
                 Vec::from([shown(self.asked.clone())])
+            }
+            FromLeader::Taken { stream } if stream == self.stream => {
+                self.is_state_on_way = false;
+                Vec::new()
             }
             _ => Vec::new(),
         }

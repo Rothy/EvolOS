@@ -30,7 +30,7 @@ pub enum ToLeader {
         on: bool,
     },
     /// What Automation has to remember, as a whole and in pieces of at most
-    /// [`evolos_unit::PART`] bytes.
+    /// [`evolos_unit::PART`] bytes. The next one waits for [`FromLeader::Taken`].
     State {
         stream: u32,
         data: Vec<u8>,
@@ -62,6 +62,8 @@ pub enum FromLeader {
         stream: u32,
         question: Option<Question>,
     },
+    /// The last piece of a [`ToLeader::State`] has arrived.
+    Taken { stream: u32 },
 }
 
 #[cfg(test)]
@@ -69,7 +71,9 @@ mod tests {
     use super::*;
     use alloc::vec;
     use evolos_device::{MAX_NAME, PublicKey};
-    use evolos_protocol::{ControlProblem, DeviceThing, Harm, MAX_SAID, MAX_TAG, ThingKind};
+    use evolos_protocol::{
+        ControlProblem, DeviceThing, Harm, MAX_SAID, MAX_TAG, MAX_WISHES, ThingKind,
+    };
     use evolos_unit::{Follower, MOST_MESSAGE, PART, WINDOW};
     use std::fmt::Debug;
 
@@ -178,6 +182,7 @@ mod tests {
             };
             check(&event, &[&[0, 5, 4, 1], bytes]);
         }
+        check(&FromLeader::Taken { stream: 300 }, &[&[2, 0xAC, 2]]);
         let ask = |question| FromLeader::Question {
             stream: 5,
             question,
@@ -293,6 +298,11 @@ mod tests {
         let list_and_copy = 2 * WINDOW * sent(PART);
         let events = usize::from(ON_WAY) * sent(306);
         assert!(list_and_copy + events < MOST_WAITING);
+        // To the active manager: one state, what was taken of the events, and the
+        // wishes with the answer of a person.
+        let state = Follower::MOST_STATE.div_ceil(PART) * sent(709);
+        let others = (usize::from(ON_WAY) + 2 * MAX_WISHES) * sent(53);
+        assert!(state + others < MOST_WAITING / 2);
     }
 
     #[test]

@@ -455,7 +455,7 @@ impl Automation {
             self.host.begin(leader, visit, results);
         }
         self.host.go_on(leader, results);
-        if self.host.is_served()
+        if self.host.takes_state()
             && let Some(state) = self.keeper.due(now, TO_THE_LEADER)
         {
             self.host.send_state(leader, &state, results);
@@ -465,7 +465,7 @@ impl Automation {
     /// When [`Automation::keep`] or [`Automation::go_on`] has something to do.
     pub fn deadline(&self) -> Option<Duration> {
         let can_keep = match self.place {
-            Some(Place::Through(_)) => self.host.is_served(),
+            Some(Place::Through(_)) => self.host.takes_state(),
             _ => true,
         };
         let keeper = self.keeper.deadline().filter(|_| can_keep);

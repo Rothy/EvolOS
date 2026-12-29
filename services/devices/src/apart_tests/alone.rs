@@ -130,7 +130,7 @@ impl Alone {
         let said = self.wish(stream, id, thing);
         let mut questions = said.iter().filter_map(|message| match message {
             FromLeader::Question { question, .. } => question.as_ref(),
-            FromLeader::Event { .. } => None,
+            FromLeader::Event { .. } | FromLeader::Taken { .. } => None,
         });
         questions.next().expect("a question").number
     }
@@ -423,6 +423,7 @@ fn a_member_sends_a_state_every_two_seconds_and_only_if_somebody_listens() {
             alone.apart.keep(1, &[second, number]);
         }
         sent.extend(to_leader(alone.pass(1)));
+        alone.send(&FromLeader::Taken { stream });
     }
     let is_state = |message: &&ToLeader| matches!(message, ToLeader::State { .. });
     let count = sent.iter().filter(is_state).count();
@@ -436,6 +437,30 @@ fn a_member_sends_a_state_every_two_seconds_and_only_if_somebody_listens() {
     let expected = parts.iter().zip(lasts);
     let expected: Vec<_> = expected.map(|(part, last)| state(1, part, last)).collect();
     assert_eq!(sent, expected);
+}
+
+/// It waits in the network until it has left. More of them would end the line.
+#[test]
+fn a_state_waits_until_the_last_one_has_arrived() {
+    let mut alone = Alone::member();
+    alone.send(&event(1, ControlEvent::Active(true)));
+    let mut sent = Vec::new();
+    for second in 0..20 {
+        alone.apart.keep(1, &[second]);
+        sent.extend(to_leader(alone.pass(1)));
+    }
+    let is_state = |message: &&ToLeader| matches!(message, ToLeader::State { .. });
+    assert_eq!(sent.iter().filter(is_state).count(), 1);
+    // It only looks at the clock again once the other one has said so.
+    let now = alone.apart.home.now_of(1);
+    let deadline = |alone: &mut Alone| alone.apart.center(1).deadline(now).unwrap();
+    assert!(deadline(&mut alone) > now);
+    for stream in [0, 2] {
+        assert!(alone.send(&FromLeader::Taken { stream }).is_empty());
+    }
+    let newest = state(1, &written(&[19]), true);
+    let sent = alone.send(&FromLeader::Taken { stream: 1 });
+    assert_eq!(to_leader(sent), [newest]);
 }
 
 #[test]

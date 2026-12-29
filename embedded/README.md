@@ -145,6 +145,8 @@ A button on one device can switch a lamp on another one, without EvolOS and with
 
 The first line introduces them: the device "Button" may switch the output `light` of "Kitchen", and calls it `lamp`. The second one is a normal [rule](#rules).
 
+EvolOS can introduce them too: open the page of the device that should switch, and choose *Use something of another device*. *End* on the same page ends it on both. The rule still needs this tool.
+
 - `state lamp` says what the button wants and what the lamp really does, or that it does not answer.
 - `events` shows the last twelve changes of a device, also those from while you were away.
 - **The other device may use this one function and nothing else.** `permits` lists who may, and `forbid` ends it. `targets` and `disconnect` are for the other side.

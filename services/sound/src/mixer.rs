@@ -4,9 +4,9 @@ use crate::{FRAME, melody::melody};
 use evolos_cell::Memory;
 use evolos_protocol::{SOUND_FRAMES, SOUND_RATE, SoundEvent, SoundRequest};
 
-/// Frames that are mixed before a person hears them. The driver keeps about 2000
+/// Frames that are mixed before a person hears them. The driver keeps about 3840
 /// of them in the device, and the rest is for a mixer that is late.
-pub const AHEAD: u64 = 3840;
+pub const AHEAD: u64 = 5760;
 /// A new volume arrives over so many frames, because a jump clicks.
 const TURN: f32 = SOUND_RATE as f32 / 100.0;
 /// Progress in frames that is worth a message.
@@ -305,9 +305,9 @@ mod tests {
         assert_eq!(mixer.mix(sources, &target), None);
         mixer.played(960);
         assert_eq!(mixer.mix(sources, &target), Some((AHEAD + 960, true)));
+        mixer.played(2000);
+        assert_eq!(mixer.mix(sources, &target), Some((AHEAD + 2000, true)));
         mixer.played(AHEAD);
-        assert_eq!(mixer.mix(sources, &target), Some((AHEAD * 2, true)));
-        mixer.played(AHEAD * 2);
         // The first one ends.
         assert_eq!(mixer.mix(sources, &target), Some((8000, false)));
         assert_eq!(mixer.mix(sources, &target), None);
@@ -368,17 +368,17 @@ mod tests {
         let mut mixer = loud();
         mixer.mix(&mut [&mut one], &target);
         mixer.set_volume(50);
-        mixer.played(1920);
+        mixer.played(1000);
         mixer.mix(&mut [&mut one], &target);
         mixer.mute(true);
-        mixer.played(AHEAD);
+        mixer.played(2000);
         mixer.mix(&mut [&mut one], &target);
-        for frame in 1000..AHEAD as usize * 2 - 1 {
+        for frame in 1000..AHEAD as usize + 1999 {
             let step = left(&target, frame) - left(&target, frame + 1);
             assert!((0..=25).contains(&step), "{frame}: {step}");
         }
-        assert_eq!(left(&target, AHEAD as usize + 1919), 2500);
-        assert_eq!(left(&target, AHEAD as usize * 2 - 1), 0);
+        assert_eq!(left(&target, AHEAD as usize + 999), 2500);
+        assert_eq!(left(&target, AHEAD as usize + 1999), 0);
     }
 
     #[test]
@@ -420,7 +420,7 @@ mod tests {
             rounds += 1;
         }
         assert!(
-            !mixer.plays_melody() && (20..60).contains(&rounds),
+            !mixer.plays_melody() && (15..60).contains(&rounds),
             "{rounds}"
         );
     }

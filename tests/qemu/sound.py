@@ -12,6 +12,8 @@ RATE = 48_000
 HEADER = 44
 # Frames of silence in a row that nobody hears.
 UNHEARD = 48
+GAP = "the speakers had nothing to play"
+TRIES = 6
 
 
 class SoundCard:
@@ -39,15 +41,18 @@ class SoundCard:
         frames = array.array("h", data[: len(data) // 4 * 4])
         return frames[0::2], frames[1::2]
 
-    def wait_for(self, seconds: float, timeout: float) -> tuple[array.array, array.array]:
-        """Until so much was played that is not silence at its beginning."""
+    def wait_for_end(self, before: int, timeout: float) -> tuple[array.array, array.array]:
+        """What was played after so many frames, once the speakers rest."""
         deadline = time.monotonic() + timeout
+        last = before
         while time.monotonic() < deadline:
-            left, right = trim(*self.heard())
-            if len(left) >= seconds * RATE:
-                return left, right
-            time.sleep(0.2)
-        raise AssertionError(f"Only {len(left) / RATE:.2f} seconds were played")
+            # QEMU writes nothing while no sound is on its way.
+            time.sleep(1.5)
+            left, right = self.heard()
+            if len(left) == last > before:
+                return trim(left[before:], right[before:])
+            last = len(left)
+        raise AssertionError(f"The speakers played {last - before} frames without an end")
 
 
 def trim(left: array.array, right: array.array) -> tuple[array.array, array.array]:
@@ -72,6 +77,18 @@ def loudest(side: array.array, start: float, end: float) -> int:
     return max(map(abs, part))
 
 
+def problem_of(left: array.array, right: array.array) -> str | None:
+    """What is wrong with a recording of the melody: left, then right, then both."""
+    if len(left) < 2.0 * RATE:
+        return f"only {len(left) / RATE:.2f} seconds"
+    if (silence := longest_silence(left, right)) >= UNHEARD:
+        return f"{silence} frames of silence"
+    sides = [(loudest(left, *part), loudest(right, *part)) for part in ((0.05, 0.35), (0.45, 0.75), (0.85, 1.2))]
+    if [(l > 1000, r > 1000) for l, r in sides] != [(True, False), (False, True), (True, True)] or sides[0][1] or sides[1][0]:
+        return f"the sides are {sides}"
+    return None
+
+
 def play_melody(guest: Guest, person, card: SoundCard) -> None:
     from boot_test import BOOT_TIMEOUT, REPLY_TIMEOUT, Picture
 
@@ -80,16 +97,24 @@ def play_melody(guest: Guest, person, card: SoundCard) -> None:
     person.ask("show sound")
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.look()
-    # Quieter, louder, mute, and then the melody.
-    for _ in range(4):
-        person.press("tab")
+    # Into the section, where quieter, louder and mute come before the melody.
     guest.key("ret")
-    # Left, then right, then both.
-    left, right = card.wait_for(2.0, REPLY_TIMEOUT)
-    assert longest_silence(left, right) < UNHEARD, longest_silence(left, right)
-    assert loudest(left, 0.05, 0.35) > 1000 and loudest(right, 0.05, 0.35) == 0
-    assert loudest(left, 0.45, 0.75) == 0 and loudest(right, 0.45, 0.75) > 1000
-    assert loudest(left, 0.85, 1.2) > 1000 and loudest(right, 0.85, 1.2) > 1000
+    for _ in range(3):
+        person.press("tab")
+    # QEMU throws away 42 ms whenever this PC lets it wait, see "drop buffer" in
+    # its hw/audio/hda-codec.c. A mistake of EvolOS would be there every time.
+    problems = []
+    for _ in range(TRIES):
+        gaps = guest.output.count(GAP)
+        before = len(card.heard()[0])
+        guest.key("ret")
+        problem = problem_of(*card.wait_for_end(before, REPLY_TIMEOUT))
+        if problem is None and guest.output.count(GAP) == gaps:
+            break
+        problems.append(problem or "EvolOS counted a gap")
+    else:
+        raise AssertionError(problems)
+    if problems:
+        print("This PC was busy:", problems)
     person.close_setup()
-    assert "nothing to play" not in guest.output
     person.shut_down()

@@ -139,7 +139,8 @@ impl Outlets {
 }
 
 /// How far ahead of the device sound is written, so that a late driver is no gap.
-pub const AHEAD: u64 = 1920;
+/// QEMU also takes up to 42 ms at once.
+pub const AHEAD: u64 = 3840;
 /// The device reads a little ahead of the position that it tells.
 const BEHIND: u64 = 256;
 /// Frames in a second.
@@ -377,7 +378,7 @@ mod tests {
             .unwrap();
         let mut time = 0;
         let mut heard = Vec::new();
-        for late in [240, 3000, 240, 7000, 240, 240] {
+        for late in [240, 5000, 240, 8000, 240, 240] {
             heard.extend(device.borrow_mut().play(late as usize));
             time += late;
             player.go_on(&mut controller, after(time), 1 << 20, true, sound);
@@ -387,13 +388,13 @@ mod tests {
         let is_sound = |it: &&u32| **it != 0;
         let all: Vec<u32> = heard.iter().filter(is_sound).copied().collect();
         assert!(all.iter().copied().eq((0..all.len() as u64).map(sound)));
-        assert!(heard.len() - all.len() > 6000);
+        assert!(heard.len() - all.len() > 5000);
         // Whole rounds of the device are counted as well.
         let before = player.heard();
         device.borrow_mut().play(30_000);
         player.go_on(&mut controller, after(time + 30_000), 1 << 20, true, sound);
         assert_eq!((player.gaps(), player.played), (3, time + 30_000));
-        assert!(player.heard() - before < 3000);
+        assert!(player.heard() - before <= AHEAD);
     }
 
     #[test]

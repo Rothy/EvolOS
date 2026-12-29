@@ -21,7 +21,7 @@ Start with what changed since the last review.
 | Topic | Question |
 |---|---|
 | Claims | Is every sentence in the README and in `docs/` true today, and is there a test, a source or a report for it? |
-| Tests | Do the checks on GitHub pass? Does `python tools/check.py` pass the way the documentation describes it? |
+| Tests | Did all checks pass on GitHub last night? Do not start them, neither there nor with `tools/check.py`. |
 | Security | Does each cell have only the rights it needs? Does every gap appear in the known limits? |
 | Kernel | Is each `unsafe` block explained? Is there a test for each new rule? Who has reviewed it? |
 | Origin | Are sources, licenses, work of others and the use of AI named? |

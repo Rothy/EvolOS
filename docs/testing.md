@@ -5,7 +5,7 @@ You do not need a second PC. EvolOS boots in QEMU, a virtual machine, from a vir
 | Level | When | How |
 |---|---|---|
 | Affected tests | After every change | See [below](#which-tests-to-run) |
-| All checks | At milestones, and before a pull request | `python tools/check.py` |
+| All checks | Once each night, for `main` | GitHub starts them by itself |
 | Virtual machine by hand | When the screen or the input changes | `python tools/run.py` |
 | Real PC | After larger steps, and for firmware, USB or graphics changes | [USB stick guide](usb-stick.md) |
 
@@ -21,7 +21,7 @@ The tools find QEMU on the `PATH` or in `C:\Program Files\qemu`. For any other l
 
 ## Which tests to run
 
-All checks take about half an hour. So after a change, only run what it affects:
+All checks together take more than an hour. So nobody runs them for a change, however large it is. Run what it affects, on your PC:
 
 - **The format:** `cargo fmt --all --check`
 - **Lints and tests** of the changed packages and of those that use them, on your PC. For the chat on Windows, for example:
@@ -33,13 +33,19 @@ All checks take about half an hour. So after a change, only run what it affects:
 
 - **The scenes in QEMU** that use what you changed, by a part of their name: `python tests/qemu/boot_test.py "builds a driver"`
 
-A milestone is a new version for the stick, a finished large package, or a change to the kernel, the boot loader or the protocol between the cells. All checks have to pass then. Each night, GitHub runs them for `main`, so a mistake in an unexpected place shows the next morning. It comes before new work.
+After a change to the kernel, the boot loader or the protocol between the cells, that is more scenes, but still not all of them. A new version needs the [update test](../tests/qemu/update_test.py) too.
 
-The real model takes an hour more. Test it with `python tools/check.py --model` if the model, its instructions or the list of actions change.
+Once each night, GitHub runs all checks for `main` if it has new commits. A mistake in an unexpected place shows the next morning, and it comes before new work. Then repair it with the one test that failed. The next night shows the rest.
+
+The real model takes about an hour. Test it only if the model, its instructions or the list of actions change, on Windows for example with:
+
+```text
+cargo test --release --lib -p evolos-model --target x86_64-pc-windows-gnu -- --ignored --test-threads=1
+```
 
 ## What the checks do
 
-`tools/check.py` runs these steps and stops at the first error. GitHub runs the same script for every pull request, and each night for `main` if it has new commits. A maintainer can also start it by hand under *Actions*. A push alone starts nothing there.
+`tools/check.py` runs these steps and stops at the first error. GitHub runs it each night for `main` if it has new commits, in two parts at the same time: `--part boot` is the boot test, and `--part rest` is everything else. Neither a push nor a pull request starts it, and nobody can start it by hand. The weekly update of the engine for web pages runs it once more for its own change.
 
 1. **Format and lints** for the kernel, the cells and the firmware for microcontrollers.
 2. **Tests on your PC** for everything that needs no hardware: rights and memory of the kernel, USB descriptors, NVMe commands, partitions, the network, the time, saving, keyboard layouts, text layout, the conversation, what a [microcontroller](../embedded/README.md) does and more. With `--model`, the real model in `models/MODEL.GGU` has to answer too. The [cell for web pages](../views/page/README.md) has packages of its own and is checked apart from the rest. Its first build takes about ten minutes, and it is only built again when something in it changes. `blitz_test.py` checks that an update finds the right commit of its engine.

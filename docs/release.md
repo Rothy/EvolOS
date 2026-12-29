@@ -16,7 +16,7 @@ For maintainers. A PC takes a new version only with the signature of a key it kn
 
 ## Each time
 
-1. Raise `number` and `version` in [`release.toml`](../release.toml), run all checks and commit. A PC takes only a version with a higher number than its own.
+1. Raise `number` and `version` in [`release.toml`](../release.toml), run the [tests that the changes affect](testing.md#which-tests-to-run) and the update test, and commit. A PC takes only a version with a higher number than its own.
 2. Build, sign and upload it as a draft that only maintainers see. `ssh-keygen` asks for your passphrase, and the program never sees it.
 
    ```

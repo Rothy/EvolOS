@@ -22,6 +22,7 @@ from build import build_system, find_cargo, host_target  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
 from fake_disks import SECRET, FakeDisks  # noqa: E402
 import fake_driver  # noqa: E402
+import fake_pci_driver  # noqa: E402
 from fake_models import ADDRESS as SERVER  # noqa: E402
 from fake_device import ADDRESS as DEVICE  # noqa: E402
 from fake_device import ADDRESS_6 as DEVICE_6  # noqa: E402
@@ -833,6 +834,72 @@ def without_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> No
     assert "[driver 1]" not in guest.output
 
 
+def build_pci_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """The first program lets its device reach for the memory of others, and gets nothing."""
+    server = network.server
+    choose_strong_model(guest, person, server)
+    server.conversations.clear()
+    programs = (fake_pci_driver.ESCAPES, fake_pci_driver.PROGRAM)
+    versions = [
+        answer
+        for program in programs
+        for answer in (fake_driver.in_block("This is the driver.", program), fake_pci_driver.REVIEW)
+    ]
+    answers = [
+        fake_pci_driver.GUESS,
+        fake_pci_driver.FILES,
+        fake_pci_driver.DESCRIPTION,
+        fake_pci_driver.CHECK,
+        *versions,
+    ]
+    server.first = [in_pieces(answer) for answer in answers]
+    log = len(guest.output)
+
+    person.ask("show hardware")
+    person.wait("EvolOS Setup", Picture.shows_setup)
+    person.press("right")
+    person.press("ret")  # Build a driver
+    log = guest.expect("[workshop] Question\n", REPLY_TIMEOUT, log)
+    person.look()
+    assert not refused_by_vt_d(guest), "nobody uses it yet"
+    person.press("tab")
+    person.press("tab")
+    person.press("ret")  # Yes, build the driver
+    log = guest.expect("[workshop] Runs\n", REPLY_TIMEOUT, log)
+    person.look()
+    asked = [conversation[-1][1] for conversation in server.conversations]
+    assert len(asked) == 8
+    assert all(f"PCI device {fake_pci_driver.IDS}" in question for question in asked)
+    assert "The card sent something else." in asked[6]
+
+    person.press("tab")
+    person.press("tab")
+    person.press("ret")  # Yes, it works
+    guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
+    person.wait("the question", lambda now: now.shows_question(DRIVER_QUESTION))
+    guest.key("ret")  # Do not share.
+    person.wait("the workshop", lambda now: not now.shows_question(DRIVER_QUESTION))
+    guest.key("esc")
+    person.look()
+    guest.key("esc")
+    person.look()
+    person.shut_down()
+    refused = refused_by_vt_d(guest)
+    assert refused and all(f"may not read at {fake_pci_driver.OUTSIDE}" in line for line in refused), refused
+
+
+def use_pci_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    guest.expect("[driver 1] The card sends and receives.", BOOT_TIMEOUT)
+    assert f"[driver 1] Address {fake_pci_driver.ADDRESS}" in guest.output
+    person.wait("the chat", lambda now: not now.shows_setup())
+    before = person.look()
+    person.ask("show devices")
+    person.wait("the devices", lambda now: now != before)
+    person.look()
+    guest.key("esc")
+    person.shut_down()
+
+
 def in_pieces(text: str) -> list[str]:
     return [text[at : at + 400] for at in range(0, len(text), 400)]
 
@@ -998,6 +1065,10 @@ def own_address(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert network.senders == {"0.0.0.0", second}, network.senders
 
 
+def refused_by_vt_d(guest: Guest) -> list[str]:
+    return re.findall(r"device \S+ may not .*", guest.output)
+
+
 def with_limits(scene: Callable, crashes: bool = False) -> Callable:
     """Plays it on a PC with VT-d. Devices ask for nothing else, unless their
     driver crashes while they are busy."""
@@ -1005,7 +1076,7 @@ def with_limits(scene: Callable, crashes: bool = False) -> Callable:
     def play_limited(guest: Guest, person: Person, *around: object) -> None:
         guest.expect("devices reach only the memory of their drivers", BOOT_TIMEOUT)
         scene(guest, person, *around)
-        refused = re.findall(r"device \S+ may not .*", guest.output)
+        refused = refused_by_vt_d(guest)
         assert crashes or not refused, refused
 
     return play_limited
@@ -1733,7 +1804,18 @@ SCENES = [
         "builds a driver with a stronger model after one yes, keeps it and removes it",
         (build_driver, use_own_driver, without_own_driver),
         {"answer": LIST},
-        lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=fake_driver.DEVICE),
+        # Without VT-d, nobody may build a driver for the PCI device.
+        lambda: FakeNetwork(
+            server=ModelServer(REMOTE_LIST), more=fake_driver.DEVICE + fake_pci_driver.DEVICE
+        ),
+    ),
+    (
+        "builds a driver for a PCI device that reaches only its own memory, and keeps it",
+        (with_limits(build_pci_driver, crashes=True), with_limits(use_pci_driver)),
+        {"answer": LIST},
+        lambda: FakeNetwork(
+            server=ModelServer(REMOTE_LIST), more=VT_D + OBEDIENT + fake_pci_driver.DEVICE
+        ),
     ),
     (
         "opens the keys with a passphrase, and shows them to nobody but the real provider",

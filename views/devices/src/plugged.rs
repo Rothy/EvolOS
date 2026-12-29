@@ -1,8 +1,9 @@
-//! What is connected to this PC by USB, and how it becomes a paired device.
+//! What is connected to this PC, and how a device at USB becomes a paired one.
 
 use alloc::{
     format,
     string::{String, ToString},
+    vec::Vec,
 };
 use evolos_device::MAX_NAME;
 use evolos_elements::{
@@ -123,10 +124,10 @@ impl Devices {
 
     /// Whether there is anything to see: a paired device, or something at USB.
     pub fn has_any(&self) -> bool {
-        self.unit.is_some() || !self.is_empty() || self.has_usb() || self.has_kept_alone()
+        self.unit.is_some() || !self.is_empty() || self.has_any_here() || self.has_kept_alone()
     }
 
-    pub(crate) fn has_usb(&self) -> bool {
+    pub(crate) fn has_any_here(&self) -> bool {
         !self.plugged.is_empty() || !self.unused.is_empty()
     }
 }
@@ -174,18 +175,29 @@ fn not_paired(problem: &PairingProblem) -> String {
 
 /// How it looks.
 impl Devices {
-    /// Everything at USB, above the list.
+    /// Everything at this PC, above the list.
     pub(crate) fn draw_plugged(&self, scene: &mut Scene, at: At) -> i32 {
         let mut flow = Flow::new(at);
-        if !self.has_usb() {
+        if !self.has_any_here() {
             return self.draw_kept(scene, at);
         }
-        flow.add(|at| scene.heading(at, 3, "Connected by USB"));
+        let unused = self.unused.iter().enumerate();
+        let (built_in, at_usb): (Vec<_>, Vec<_>) =
+            unused.partition(|(_, device)| device.pci.is_some());
+        if !self.plugged.is_empty() || !at_usb.is_empty() {
+            flow.add(|at| scene.heading(at, 3, "Connected by USB"));
+        }
         for one in &self.plugged {
             let device = self.paired_at(one.port);
             flow.near(|at| draw_one(scene, at, one, device));
         }
-        for index in 0..self.unused.len() {
+        for (index, _) in at_usb {
+            flow.near(|at| self.draw_unused(scene, at, index));
+        }
+        if !built_in.is_empty() {
+            flow.apart(|at| scene.heading(at, 3, "Built into this PC"));
+        }
+        for (index, _) in built_in {
             flow.near(|at| self.draw_unused(scene, at, index));
         }
         if self.has_kept_alone() {

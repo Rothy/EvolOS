@@ -668,8 +668,18 @@ impl Setup {
     }
 
     fn draw_missing(&self, scene: &mut Scene, flow: &mut Flow, lines: &[(&str, &str)]) {
-        let text = "For a USB device, EvolOS can build a driver together with you. Drivers for \
-                    all others come with updates.";
+        let limits = self
+            .hardware
+            .as_deref()
+            .is_some_and(hardware::limits_devices);
+        let text = if limits {
+            "EvolOS can build a driver together with you for USB devices and for some PCI devices. \
+             Drivers for all others come with updates."
+        } else {
+            "EvolOS can build a driver together with you for USB devices. For PCI devices, turn on \
+             Intel VT-d in the firmware of this PC, because they can reach all memory without it. \
+             Drivers for all others come with updates."
+        };
         flow.near(|at| scene.note(at, text));
         let entry = |&(title, detail)| {
             let device = self.undriven_at(detail);

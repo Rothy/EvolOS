@@ -12,7 +12,7 @@ mod usb;
 use alloc::{boxed::Box, format, rc::Rc, string::String, vec::Vec};
 use calls::{Calls, State};
 use core::{cell::RefCell, time::Duration};
-use evolos_protocol::{InputEvent, UsbEndpoint, UsbEvent, UsbRequest};
+use evolos_protocol::{Bus, InputEvent, UsbEndpoint, UsbEvent, UsbRequest};
 use evolos_script::{Budget, Expression, Fault, Host, Kind, Machine, Program, Value, is_built_in};
 
 pub const LONGEST_PROGRAM: usize = 64 << 10;
@@ -156,9 +156,14 @@ fn parse(source: &str) -> Result<Program, String> {
     })
 }
 
-/// Finds the mistakes in the driver of a USB device that show without running it.
-pub fn check_usb(source: &str) -> Result<(), String> {
-    check(&parse(source)?, &["time", "log", "usb"])
+/// Finds the mistakes that show without running it, in a driver from the
+/// workshop for a device on this bus.
+pub fn check_for(bus: Bus, source: &str) -> Result<(), String> {
+    let abilities: &[&str] = match bus {
+        Bus::Usb => &["time", "log", "usb"],
+        Bus::Pci => &["time", "log", "registers", "memory"],
+    };
+    check(&parse(source)?, abilities)
 }
 
 /// Finds missing names before anything reaches the device.

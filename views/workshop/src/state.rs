@@ -142,8 +142,7 @@ impl Workshop {
 
     /// The same device can come back at another place.
     pub fn is_about(&self, device: &UsbDevice) -> bool {
-        let ids = |it: &UsbDevice| (it.vendor, it.product);
-        self.state.step != Step::Empty && ids(&self.state.device) == ids(device)
+        self.state.step != Step::Empty && self.state.device.ids() == device.ids()
     }
 
     pub fn step(&self) -> Step {

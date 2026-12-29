@@ -1,15 +1,36 @@
 //! Starts drivers that a model wrote. The cell of each gets the program and one
-//! USB device on loan, the one on trial also a way to the workshop.
+//! device on loan, the one on trial also a way to the workshop.
 
 use alloc::vec::Vec;
-use evolos_cell::{Handle, Spawn, api::Error, api::Rights, log, now};
-use evolos_manager::manifest::{CELLS, KEPT, TRIAL};
+use core::time::Duration;
+use evolos_cell::{
+    Handle, Spawn,
+    api::{Error, PAGE, Rights},
+    log, now, wait,
+};
+use evolos_manager::{
+    manifest::{CELLS, KEPT, TRIAL},
+    pci::lending::Lendable,
+};
 use evolos_protocol::{CellState, DRIVER_CELLS, FromManager, Link, MAX_SOURCE, Service, VERSION};
 
-use crate::{ENDPOINT, Manager};
+use crate::{ENDPOINT, Manager, Ports};
 
-/// The device on loan: the cell of its controller and its place there.
+/// The device on loan: who lends it and its place there. For USB it is the cell
+/// of its controller, for PCI the manager.
 pub type Loan = (usize, Vec<u8>);
+
+const MANAGER: usize = CELLS.len();
+/// Source: PCI Express Base Specification, function level reset.
+const RESET: Duration = Duration::from_millis(100);
+/// Source: PCI Power Management Specification, from D3 to D0.
+const WAKING: Duration = Duration::from_millis(10);
+
+fn pause(time: Duration) {
+    if !time.is_zero() {
+        let _ = wait(&[], Some(time));
+    }
+}
 
 /// The cell that the chat means by this number.
 pub fn kept(number: u8) -> Option<usize> {
@@ -29,7 +50,7 @@ impl Manager {
         if self.switching_off.is_some() {
             return;
         }
-        if self.report.owner(&place).is_none() {
+        if self.owner(&place).is_none() {
             // Told in any case, because the chat waits for an answer.
             return self.set_state(index, CellState::NotNeeded);
         }
@@ -49,7 +70,7 @@ impl Manager {
         program: Option<Handle>,
     ) -> Result<(), Error> {
         let program = program.ok_or(Error::BadArgument)?;
-        let owner = self.report.owner(&place).ok_or(Error::BadArgument)?;
+        let owner = self.owner(&place).ok_or(Error::BadArgument)?;
         let is_too_long = program.size()? > MAX_SOURCE as u64;
         let interpreter = self.modules.get(CELLS[index].file);
         let image = interpreter.filter(|_| !is_too_long);
@@ -65,16 +86,19 @@ impl Manager {
         self.cells[index].handle = Some(cell);
         self.cells[index].link = Some(Link::new(own));
         self.connect(index)?;
-        let (device, driver) = Handle::channel()?;
-        let lend = FromManager::Lend {
-            place: place.clone(),
-        };
-        self.give(owner, lend, device, ENDPOINT)?;
-        let connect = FromManager::Connect {
-            service: Service::Usb,
-            version: VERSION,
-        };
-        self.give(index, connect, driver, ENDPOINT)?;
+        // From here on it has to come back, whatever happens.
+        self.loans.insert(index, (owner, place.clone()));
+        if owner == MANAGER {
+            self.lend_pci(index, &place)?;
+        } else {
+            let (device, driver) = Handle::channel()?;
+            self.give(owner, FromManager::Lend { place }, device, ENDPOINT)?;
+            let connect = FromManager::Connect {
+                service: Service::Usb,
+                version: VERSION,
+            };
+            self.give(index, connect, driver, ENDPOINT)?;
+        }
         // It may offer nothing. A keyboard could press the keys that agree.
         let provides = Vec::new();
         self.give(
@@ -83,12 +107,56 @@ impl Manager {
             program,
             Rights::READ,
         )?;
-        self.loans.insert(index, (owner, place));
         self.set_state(index, CellState::Running);
         Ok(())
     }
 
+    fn owner(&self, place: &[u8]) -> Option<usize> {
+        let mut pci = self.lendable.iter();
+        if pci.any(|known| known.place() == *place) {
+            return Some(MANAGER);
+        }
+        self.report.owner(place)
+    }
+
+    fn lend_pci(&mut self, index: usize, place: &[u8]) -> Result<(), Error> {
+        let mut all = self.lendable.iter();
+        let device = all.find(|known| known.place() == *place);
+        let device: Lendable = device.cloned().ok_or(Error::BadArgument)?;
+        let mut pci = Ports(self.hardware.ports(0xCF8, 8)?);
+        pause(self.is_reset.saturating_sub(now()));
+        if device.wake(&mut pci) {
+            pause(WAKING);
+        }
+        let bytes = device.registers.bytes.next_multiple_of(PAGE);
+        let address = device.registers.address;
+        let registers = self.hardware.device_memory(address, bytes, false)?;
+        let authority = self.dma.dma_for(&[device.number()])?;
+        // Only now it reaches nothing but the memory of this program.
+        device.switch_on(&mut pci);
+        let about = FromManager::PciDevice {
+            vendor: device.device.vendor,
+            device: device.device.device,
+        };
+        self.give(index, about, registers, ENDPOINT)?;
+        self.give(index, FromManager::Dma, authority, Rights::MANAGE)
+    }
+
+    fn take_back(&mut self, index: usize) {
+        let Some((_, place)) = self.loans.remove(&index) else {
+            return;
+        };
+        let mut all = self.lendable.iter();
+        let device = all.find(|known| known.place() == *place);
+        if let (Some(device), Ok(ports)) = (device, self.hardware.ports(0xCF8, 8))
+            && device.take_back(&mut Ports(ports))
+        {
+            self.is_reset = now() + RESET;
+        }
+    }
+
     pub fn end_driver(&mut self, index: usize) {
+        self.take_back(index);
         self.cells[index].link = None;
         if let Some(cell) = self.cells[index].handle.take() {
             let _ = cell.kill();
@@ -97,7 +165,7 @@ impl Manager {
     }
 
     pub fn driver_ended(&mut self, index: usize, state: CellState) {
-        self.loans.remove(&index);
+        self.take_back(index);
         self.cells[index].due = None;
         self.cells[index].ended_by_request = false;
         if self.cells[index].state != state {

@@ -96,7 +96,7 @@ fn main() {
         let mut driver: Driver =
             toml::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
         driver.program = Some(file.with_file_name("program.js")).filter(|file| file.exists());
-        if !is_for_usb(&driver) {
+        if !is_shared(&driver, &file) {
             write_driver(&mut code, &driver);
         }
     }
@@ -113,19 +113,27 @@ fn folders(path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// People load such a program from the signed list, so it is no part of EvolOS.
-fn is_for_usb(driver: &Driver) -> bool {
-    let ids = driver
-        .r#match
-        .iter()
-        .filter_map(|entry| match &entry.device {
-            Device::Usb { vendor, device } => Some((hex(vendor, 4), hex(device, 4))),
-            _ => None,
-        });
-    let count = ids.count();
+/// A program for a device on USB or PCI belongs to the people who have it, so it
+/// is no part of EvolOS.
+fn is_shared(driver: &Driver, file: &Path) -> bool {
+    let is_there = |entry: &Match| match &entry.device {
+        Device::Usb { vendor, device } => Some((hex(vendor, 4), hex(device, 4))),
+        Device::Pci {
+            class: None,
+            vendor: Some(vendor),
+            device: Some(device),
+        } if is_in_folder(file, "pci") => Some((hex(vendor, 4), hex(device, 4))),
+        _ => None,
+    };
+    let count = driver.r#match.iter().filter_map(is_there).count();
+    let rights: &[Right] = if is_in_folder(file, "pci") {
+        &[Right::Device, Right::DeviceMemory]
+    } else {
+        &[Right::Device]
+    };
     let is_fine = driver.program.is_some()
         && driver.provides.is_empty()
-        && driver.rights == [Right::Device]
+        && driver.rights == rights
         && driver.r#match.len() == count;
     assert!(count == 0 || is_fine, "{} asks for too much", driver.name);
     let numbers = [driver.version, driver.interface];
@@ -137,6 +145,11 @@ fn is_for_usb(driver: &Driver) -> bool {
     );
     assert!(!numbers.contains(&Some(0)), "{} begins with 1", driver.name);
     count > 0
+}
+
+fn is_in_folder(file: &Path, name: &str) -> bool {
+    let folder = file.ancestors().nth(2).and_then(Path::file_name);
+    folder.is_some_and(|folder| folder == name)
 }
 
 fn hex(text: &str, digits: usize) -> u32 {

@@ -59,7 +59,8 @@ pub use driver::{Broken, Ethernet, InputDriver, NetworkDriver};
 pub use driver_list::{DriverNews, DriverProblem, DriverWish, ListedDriver};
 pub use frames::{FrameJoin, split_frame};
 pub use hardware::{
-    MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, TextJoin, UsbDevice, maker,
+    Bus, DeviceIds, MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_PLACE, PciRange, TextJoin,
+    UsbDevice, maker, pci_port,
 };
 pub use install::{InstallEvent, InstallProblem};
 pub use internet::{FetchEvent, FetchProblem, FetchRequest, InternetRequest};
@@ -1013,6 +1014,10 @@ mod tests {
                 };
                 MAX_ENDPOINTS
             ],
+            pci: Some(PciRange {
+                bar: u8::MAX,
+                bytes: u32::MAX,
+            }),
         };
         let state = WorkshopEvent::State(WorkshopState {
             step: Step::Works,

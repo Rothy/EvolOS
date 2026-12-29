@@ -416,7 +416,10 @@ fn draw_stages(scene: &mut Scene, at: At, step: Step) -> i32 {
 fn title(device: &UsbDevice) -> String {
     let name = device.name.replace(char::is_control, " ");
     match name.trim() {
-        "" => format!("USB device {:04x}:{:04x}", device.vendor, device.product),
+        "" => {
+            let bus = device.ids().bus.name().to_uppercase();
+            format!("{bus} device {:04x}:{:04x}", device.vendor, device.product)
+        }
         name => name.into(),
     }
 }

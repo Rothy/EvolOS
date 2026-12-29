@@ -3,6 +3,7 @@ use super::*;
 fn tester() -> SharedDriver {
     SharedDriver {
         device: TriedDevice {
+            bus: Bus::Usb,
             vendor: 0x08e6,
             product: 0x4433,
             name: "Acme Card Reader".into(),
@@ -46,6 +47,20 @@ fn a_driver_becomes_four_files() {
          confirmed that it works."
     );
     assert_eq!(driver.title(), "Acme Card Reader (08e6:4433)");
+}
+
+#[test]
+fn a_driver_for_pci_also_has_memory_for_its_device() {
+    let mut driver = tester();
+    driver.device.bus = Bus::Pci;
+    driver.device.name = String::new();
+    assert_eq!(
+        file(&driver, "driver.toml"),
+        "name = \"pci-device\"\nmemory_mib = 16\nrights = [\"device\", \"device-memory\"]\n\
+         provides = []\n\n[[match]]\nbus = \"pci\"\nvendor = \"08e6\"\ndevice = \"4433\"\n\
+         status = \"tested\""
+    );
+    assert_eq!(driver.title(), "PCI device (08e6:4433)");
 }
 
 #[test]
@@ -162,6 +177,6 @@ fn every_device_gives_a_good_name() {
             "abcdefghijklmnopqrstuvwxyzabcde",
         ),
     ] {
-        assert_eq!(name_from(device), name);
+        assert_eq!(name_from(device, "usb"), name);
     }
 }

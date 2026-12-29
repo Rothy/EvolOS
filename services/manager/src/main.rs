@@ -28,12 +28,12 @@ use evolos_cell::{
 };
 use evolos_manager::{
     boot_info::BootInfo,
-    hardware::{About, Hardware},
+    hardware::{About, Hardware, pci_kind},
     manifest::{
         CELLS, CONNECTIONS, Driver, Grant, INSTALLER, INTERPRETER, Match, PROGRAM_MEMORY, TRIAL,
         driver_for, neighbours, program,
     },
-    pci::{self, Configuration},
+    pci::{self, Configuration, lending::Lendable},
     policy::Policy,
     switch,
 };
@@ -88,15 +88,17 @@ struct Found {
     devices: Vec<(pci::Device, Option<&'static str>)>,
     /// Their drivers will not see them.
     unusable: Vec<pci::Device>,
+    lendable: Vec<Lendable>,
 }
 
-fn find_devices(pci: &mut impl Configuration) -> Found {
+fn find_devices(pci: &mut impl Configuration, limits_devices: bool) -> Found {
     let mut found = Found::default();
     let Found {
         resources,
         network_cards: cards,
         devices,
         unusable,
+        lendable,
     } = &mut found;
     for device in pci::devices(pci) {
         let driver = driver_for(&device);
@@ -147,6 +149,11 @@ fn find_devices(pci: &mut impl Configuration) -> Found {
             None => {}
         }
     }
+    if limits_devices {
+        let all: Vec<_> = devices.iter().map(|(device, _)| *device).collect();
+        let waiting = devices.iter().filter(|(_, driver)| driver.is_none());
+        *lendable = pci::lending::lendable(pci, &all, waiting.map(|(device, _)| *device));
+    }
     found
 }
 
@@ -183,6 +190,10 @@ struct Manager {
     cells: Vec<Cell>,
     /// The devices of the drivers that a model wrote, by the number of the cell.
     loans: BTreeMap<usize, own_drivers::Loan>,
+    /// PCI devices for such drivers. Empty if nothing limits them.
+    lendable: Vec<Lendable>,
+    /// When the last PCI device that came back is reset.
+    is_reset: Duration,
     /// Name and size of the disk inside the PC that EvolOS started from.
     start_disk: Option<(String, u64)>,
     /// What to do, at this time at the latest.
@@ -211,7 +222,7 @@ fn main() {
     let hardware = Handle::given(first::HARDWARE);
     let found = hardware
         .ports(0xCF8, 8)
-        .map(|ports| find_devices(&mut Ports(ports)))
+        .map(|ports| find_devices(&mut Ports(ports), info.limits_devices))
         .unwrap_or_default();
 
     let mut report = Hardware::new(found.devices, now());
@@ -220,6 +231,9 @@ fn main() {
         log!("{problem}");
         report.problem(CELLS.len(), &problem, now());
     }
+    let offered = found.lendable.iter();
+    let offered = offered.map(|known| known.about(pci_kind(known.device.class)));
+    report.offer(offered.collect());
 
     let list = modules.get(LIST_FILE).and_then(|list| text(list).ok());
     let list = list.unwrap_or_default();
@@ -240,6 +254,8 @@ fn main() {
         network_cards: found.network_cards,
         report,
         loans: BTreeMap::new(),
+        lendable: found.lendable,
+        is_reset: Duration::ZERO,
         start_disk: None,
         chosen_disk: None,
         switching_off: None,

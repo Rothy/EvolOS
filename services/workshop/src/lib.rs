@@ -1,4 +1,4 @@
-//! Leads from a USB device without a driver to one that a person tried. The
+//! Leads from a device without a driver to one that a person tried. The
 //! person agrees once, then it goes on by itself. It reaches no device, starts
 //! nothing and asks no model itself: others do that for it.
 #![cfg_attr(not(test), no_std)]
@@ -14,8 +14,8 @@ mod tests;
 use alloc::{format, string::String, vec::Vec};
 use core::{mem, time::Duration};
 use evolos_protocol::{
-    End, FetchEvent, FetchRequest, MAX_ENDPOINTS, MAX_WORDS, Paper, Step, TrialEvent, UsbDevice,
-    WorkshopEvent, WorkshopRequest, WorkshopState, parts,
+    Bus, End, FetchEvent, FetchRequest, MAX_ENDPOINTS, MAX_WORDS, Paper, Step, TrialEvent,
+    UsbDevice, WorkshopEvent, WorkshopRequest, WorkshopState, parts,
 };
 
 use loading::{Loading, Progress};
@@ -518,7 +518,8 @@ impl Workshop {
             answers::guesses(program, &files).join(", ")
         };
         self.put(Paper::Guesses, &guesses);
-        if let Err(mistake) = evolos_driver::check_usb(program) {
+        let bus = self.known.device.ids().bus;
+        if let Err(mistake) = evolos_driver::check_for(bus, program) {
             self.put(Paper::Log, "");
             self.is_wrong(&format!("EvolOS cannot run the program. {mistake}"));
         }
@@ -607,7 +608,12 @@ impl Workshop {
     fn trial_lost(&mut self) {
         self.has_trial = false;
         if self.is_trying() {
-            self.stuck("The driver ended without a message. Check that the device is plugged in.");
+            self.stuck(match self.known.device.ids().bus {
+                Bus::Usb => {
+                    "The driver ended without a message. Check that the device is plugged in."
+                }
+                Bus::Pci => "The driver ended without a message.",
+            });
         }
     }
 }

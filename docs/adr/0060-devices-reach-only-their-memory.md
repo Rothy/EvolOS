@@ -79,4 +79,4 @@ An attempt to reach other memory goes to the log, with the device and the addres
 - Tried only in QEMU. The first start on a real PC has to show whether the screen, USB, disk and network go on.
 - QEMU lets interrupts of the old kind pass, although the specification says that they are blocked. So only the new kind is tested.
 - AMD-Vi.
-- Drivers from the shared list for devices on PCI. The build goes on refusing them. With this limit it can be the next step, but not on PCs without it.
+- Drivers from the shared list for devices on PCI. With this limit it can be the next step, but not on PCs without it. [ADR 0065](0065-own-drivers-for-pci-devices.md) begins with drivers that a person has built.

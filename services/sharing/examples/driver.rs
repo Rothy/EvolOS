@@ -2,10 +2,10 @@
 //!
 //! `cargo run --example driver -p evolos-sharing --target x86_64-pc-windows-gnu -- FILE`
 //!
-//! `untested` and `alone`, without documents, can follow the file.
+//! `untested`, `pci` and `alone`, without documents, can follow the file.
 
 use evolos_driver_files::SharedDriver;
-use evolos_protocol::TriedDevice;
+use evolos_protocol::{Bus, TriedDevice};
 
 fn main() {
     let mut arguments = std::env::args().skip(1);
@@ -16,6 +16,7 @@ fn main() {
     let guesses = "0x20, 500";
     let driver = SharedDriver {
         device: TriedDevice {
+            bus: if has("pci") { Bus::Pci } else { Bus::Usb },
             vendor: 0x04b8,
             product: 0x0202,
             name: "Receipt Printer".into(),

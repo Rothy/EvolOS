@@ -14,7 +14,7 @@ use evolos_protocol::{
 };
 use std::{vec, vec::Vec};
 
-const IDS: Ids = (0x08E6, 1);
+const IDS: DeviceIds = DeviceIds::usb(0x08E6, 1);
 
 fn connected() -> (App, UsbDevice) {
     let mut app = ready();
@@ -49,7 +49,7 @@ fn can_share(app: &mut App) -> bool {
 }
 
 fn press_share(app: &mut App) {
-    app.change_device(Change::ShareDriver(IDS.0, IDS.1));
+    app.change_device(Change::ShareDriver(IDS));
 }
 
 /// With a driver that works and a person who did not want to share it yet.

@@ -1,5 +1,5 @@
 //! Units of managers in the home network: finds them, tells about the own one
-//! and lets others connect to it.
+//! and lets others connect to this computer.
 
 use alloc::{collections::VecDeque, vec::Vec};
 use core::{
@@ -58,6 +58,8 @@ struct Search {
 pub struct Units {
     pub connections: Connections,
     own: Option<Own>,
+    /// Others can connect also without an announcement.
+    is_listening: bool,
     search: Option<Search>,
     /// Open only while there is something to tell or to find.
     socket: Option<SocketHandle>,
@@ -69,6 +71,7 @@ impl Units {
         Units {
             connections: Connections::new(RECEIVE, CONNECT_LIMIT).numbered(line),
             own: None,
+            is_listening: false,
             search: None,
             socket: None,
             events: VecDeque::new(),
@@ -91,17 +94,26 @@ impl Units {
                 mdns::answer(&own.unit, places.six, four, true)
             });
         }
-        match unit {
-            Some(unit) => {
-                self.own = Some(Own {
-                    unit,
-                    due: Some(now),
-                    left: 2,
-                    told: None,
-                });
-                self.connections.listen(UNIT_PORT, sockets);
-            }
-            None => self.connections.stop_listening(sockets),
+        self.own = unit.map(|unit| Own {
+            unit,
+            due: Some(now),
+            left: 2,
+            told: None,
+        });
+        self.open_or_close_port(sockets);
+    }
+
+    pub fn listen(&mut self, is_wanted: bool, sockets: &mut Sockets) {
+        self.is_listening = is_wanted;
+        self.open_or_close_port(sockets);
+    }
+
+    /// Closing it also ends what others opened.
+    fn open_or_close_port(&mut self, sockets: &mut Sockets) {
+        if self.own.is_some() || self.is_listening {
+            self.connections.listen(UNIT_PORT, sockets);
+        } else {
+            self.connections.stop_listening(sockets);
         }
     }
 
@@ -143,6 +155,10 @@ impl Units {
         now: Duration,
     ) {
         self.connections.poll(sockets, now);
+        // These events leave before all those of the connections.
+        let callers = self.connections.take_callers().into_iter();
+        self.events
+            .extend(callers.map(|(id, at)| UnitConnectionEvent::CameFrom { id, at }));
         self.open_or_close(interface, sockets);
         self.hear(own, sockets, now);
         if let Some(search) = &mut self.search {

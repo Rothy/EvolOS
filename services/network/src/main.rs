@@ -344,9 +344,10 @@ impl Cell {
                 UnitConnectionRequest::Open { id, to } => network.open_unit(id, to, now()),
                 UnitConnectionRequest::Send { id, data } => network.send(Side::Units, id, data),
                 UnitConnectionRequest::Close { id } => network.close(Side::Units, id),
-                // Not built yet. The log will say "members can call: true", because
-                // "others can connect" stays for a unit that is announced.
-                UnitConnectionRequest::Listen(_) => {}
+                UnitConnectionRequest::Listen(is_wanted) => {
+                    log!("members can call: {is_wanted}");
+                    network.listen(is_wanted);
+                }
             }
         }
         network.poll(now());

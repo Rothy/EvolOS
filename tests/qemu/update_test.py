@@ -517,7 +517,7 @@ def a_newer_driver_replaces_the_old_one(stick: Stick) -> None:
         owner.wait("the page", lambda now: now != question)
         owner.look()
         assert not network.github.requests, "nobody agreed yet"
-        owner.press("tab")
+        # The focus is on the same button again.
         owner.press_for("ret", "right", "ret", text="a driver from the list is loaded")
         log = guest.expect("The reader refuses the question.", REPLY_TIMEOUT, log)
         guest.expect(READER_RUNS, REPLY_TIMEOUT, log)

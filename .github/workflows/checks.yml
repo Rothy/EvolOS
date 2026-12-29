@@ -103,6 +103,10 @@ jobs:
           rustup toolchain install
           sudo apt-get update
           sudo apt-get install -y qemu-system-x86 qemu-system-arm ovmf
+      - name: Set up the Markdown reader for the website
+        if: matrix.part == 'rest'
+        # Ubuntu protects its own Python packages, but this computer is thrown away.
+        run: python3 -m pip install --break-system-packages --requirement website/requirements.txt
       - name: Set up the Rust compiler for the ESP32
         if: matrix.part == 'rest'
         run: |

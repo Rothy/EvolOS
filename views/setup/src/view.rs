@@ -341,7 +341,7 @@ impl Setup {
                 (None, OwnModel::Starting) => "Starting".into(),
                 (None, OwnModel::Missing) => "None".into(),
             },
-            Section::Network => match &self.network {
+            Section::Network => match self.network.first() {
                 Some(state) => network::label(state.stage).into(),
                 None => "Starting".into(),
             },

@@ -282,6 +282,7 @@ fn network() -> NetworkState {
         }),
         router: Some(Ipv4Addr::new(192, 168, 1, 1)),
         names: Some(Ipv4Addr::new(192, 168, 1, 1)),
+        speed: Some(1000),
         problem: None,
     }
 }
@@ -353,7 +354,7 @@ fn first_start(all: &mut Pictures) {
         chat: 0,
         left: 100,
     });
-    all.app.setup.network = Some(network());
+    all.app.setup.network = vec![network()];
     all.app.setup.models_connected();
     all.time(TimeSource::Computer);
     all.app.manager(FromManager::Hardware {
@@ -532,14 +533,31 @@ fn devices(all: &mut Pictures) {
     let mut state = network();
     state.stage = NetworkStage::RouterSilent;
     state.automatic = false;
-    all.app.setup.network = Some(state.clone());
+    all.app.setup.network = vec![state.clone()];
     all.save("network-fixed", USUAL);
+    let mut slow = network();
+    slow.hardware_address = Some([0x52, 0x54, 0, 0x12, 0x34, 0x57]);
+    slow.address = Some(Address {
+        ip: Ipv4Addr::new(10, 0, 0, 7),
+        prefix: 24,
+    });
+    slow.router = Some(Ipv4Addr::new(10, 0, 0, 1));
+    (slow.names, slow.speed) = (slow.router, Some(100));
+    all.app.setup.network = vec![network(), slow.clone()];
+    for size in SIZES {
+        all.save(&format!("network-two-{}", size.0), size);
+    }
+    slow.stage = NetworkStage::NoCable;
+    (slow.address, slow.router, slow.names, slow.speed) = (None, None, None, None);
+    all.app.setup.network = vec![network(), slow];
+    all.save("network-two-one-cable", USUAL);
     state.stage = NetworkStage::NoDriver;
     (state.address, state.router, state.names) = (None, None, None);
+    state.speed = None;
     state.problem = Some("gets no answer from its cable port".into());
-    all.app.setup.network = Some(state);
+    all.app.setup.network = vec![state];
     all.save("network-problem", SMALL);
-    all.app.setup.network = Some(network());
+    all.app.setup.network = vec![network()];
 
     all.section(Section::Sharing, "sharing", OLD);
     all.save("sharing-small", SMALL);
@@ -670,7 +688,7 @@ fn line(all: &mut Pictures) {
 
 fn sharing(all: &mut Pictures) {
     all.app.sharing_connected();
-    all.app.setup.network = Some(network());
+    all.app.setup.network = vec![network()];
     let build = |all: &mut Pictures| {
         all.app.act(Action::Build);
         all.enter("Everything on one page");
@@ -712,7 +730,7 @@ fn sharing(all: &mut Pictures) {
 
 fn parts(all: &mut Pictures) {
     all.app.sharing_connected();
-    all.app.setup.network = Some(network());
+    all.app.setup.network = vec![network()];
     all.app.act(Action::Build);
     all.enter("Build me a Klondike Solitaire");
     all.answer(SOLITAIRE);
@@ -968,7 +986,7 @@ round: a card is there";
 }
 
 fn share_driver(all: &mut Pictures, (vendor, product): (u16, u16)) {
-    let before = all.app.setup.network.replace(network());
+    let before = core::mem::replace(&mut all.app.setup.network, vec![network()]);
     all.app.sharing_connected();
     all.save("drivers-kept", USUAL);
     all.app

@@ -2,9 +2,12 @@
 #![no_std]
 #![no_main]
 
+extern crate alloc;
+
+use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_cell::{Memory, Registers, Shared, Word, wait};
-use evolos_protocol::{FromManager, NetworkDriver, VirtioPart};
+use evolos_protocol::{FromManager, MAX_LINES, NetworkDriver, Started, VirtioPart};
 use evolos_virtnet::{
     card::{Card, Structures},
     queue::BYTES,
@@ -30,23 +33,46 @@ impl Memory for Structure {
     }
 }
 
-/// Collects what the manager gives. Without a device the result is `None`.
-fn start(driver: &mut NetworkDriver) -> Option<Result<Card<Structure, Shared>, &'static str>> {
-    let (mut common, mut notify, mut device) = (None, None, None);
+/// What the manager gave of one card so far.
+struct Given {
+    vendor: u16,
+    device: u16,
+    common: Structure,
+    notify: Option<(Structure, u32)>,
+    about: Option<Structure>,
+}
+
+/// Starts every card the manager gives.
+fn start(driver: &mut NetworkDriver) -> Vec<Started<Card<Structure, Shared>>> {
+    let mut cards: Vec<Given> = Vec::new();
     let dma = loop {
         match driver.next_grant() {
-            Some((FromManager::Virtio { part, offset }, Some(memory))) => {
-                let structure = Some(Structure {
+            Some((
+                FromManager::Virtio {
+                    vendor,
+                    device,
+                    part,
+                    offset,
+                },
+                Some(memory),
+            )) => {
+                let structure = Structure {
                     registers: Registers::map(&memory).expect("registers"),
                     start: offset as usize,
-                });
-                // Of several cards, the first one is used.
-                match part {
-                    VirtioPart::Common => common = common.or(structure),
-                    VirtioPart::Notify { multiplier } => {
-                        notify = notify.or(structure.map(|structure| (structure, multiplier)));
+                };
+                match (part, cards.last_mut()) {
+                    (VirtioPart::Common, _) => cards.push(Given {
+                        vendor,
+                        device,
+                        common: structure,
+                        notify: None,
+                        about: None,
+                    }),
+                    (VirtioPart::Notify { multiplier }, Some(card)) => {
+                        card.notify = Some((structure, multiplier));
                     }
-                    VirtioPart::Device => device = device.or(structure),
+                    (VirtioPart::Device, Some(card)) => card.about = Some(structure),
+                    (_, None) => {}
                 }
             }
             Some((FromManager::Dma, Some(dma))) => break dma,
@@ -56,23 +82,31 @@ fn start(driver: &mut NetworkDriver) -> Option<Result<Card<Structure, Shared>, &
             }
         }
     };
-    let (notify, multiplier) = notify?;
-    let structures = Structures {
-        common: common?,
-        notify,
-        multiplier,
-        device: device?,
+    let start = |card: Given| {
+        let (notify, multiplier) = card.notify?;
+        let structures = Structures {
+            common: card.common,
+            notify,
+            multiplier,
+            device: card.about?,
+        };
+        let memory = [(); 2].map(|()| Shared::new(&dma, PAGES).expect("memory for frames"));
+        let pause = || evolos_cell::sleep(Duration::from_millis(1));
+        Some(Started {
+            vendor: card.vendor,
+            device: card.device,
+            card: Card::start(structures, memory, pause).map_err(Into::into),
+        })
     };
-    let memory = [(); 2].map(|()| Shared::new(&dma, PAGES).expect("memory for frames"));
-    let pause = || evolos_cell::sleep(Duration::from_millis(1));
-    Some(Card::start(structures, memory, pause))
+    cards
+        .into_iter()
+        .take(MAX_LINES)
+        .filter_map(start)
+        .collect()
 }
 
 fn main() {
     let mut driver = NetworkDriver::default();
-    match start(&mut driver) {
-        Some(Ok(card)) => driver.run(card),
-        Some(Err(reason)) => driver.fail(reason),
-        None => {}
-    }
+    let cards = start(&mut driver);
+    driver.run(cards);
 }

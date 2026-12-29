@@ -18,7 +18,7 @@ const IDS: Ids = (0x08E6, 1);
 
 fn connected() -> (App, UsbDevice) {
     let mut app = ready();
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     app.sharing_connected();
     let reader = device(1, 2);
     plug(&mut app, std::slice::from_ref(&reader));
@@ -177,7 +177,7 @@ fn a_person_decides_once_for_all_drivers() {
 #[test]
 fn nothing_is_asked_that_cannot_be_done() {
     let (mut app, reader) = connected();
-    app.setup.network = None;
+    app.setup.network = Vec::new();
     build(&mut app, &reader, "first()");
     app.show(View::Devices);
     assert_eq!(app.question, None);

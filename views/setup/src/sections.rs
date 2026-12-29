@@ -594,7 +594,7 @@ impl Setup {
     }
 
     fn draw_network(&self, scene: &mut Scene, flow: &mut Flow) {
-        let Some(state) = &self.network else {
+        let Some(state) = self.network.first() else {
             flow.add(|at| scene.body(at, "The network is starting."));
             return;
         };
@@ -604,21 +604,34 @@ impl Setup {
             Mood::Busy => Tone::Info,
             Mood::Problem => Tone::Warning,
         };
-        let advice = network::advice(state).unwrap_or_default();
+        let has_several = self.network.len() > 1;
+        let advice = network::together(&self.network).map(String::from);
+        let advice = advice
+            .or_else(|| network::advice(state))
+            .unwrap_or_default();
         flow.add(|at| scene.alert(at, tone, network::headline(state), &advice));
-        let details = network::details(state);
-        let mut facts: Vec<(&str, &str)> = details
-            .iter()
-            .map(|(name, value)| (*name, value.as_str()))
-            .collect();
-        facts.extend(self.probe.map(|probe| ("GitHub", network::probe(probe))));
-        flow.add(|at| scene.facts(at, &facts));
+        for (place, state) in self.network.iter().enumerate() {
+            let mut facts = Vec::new();
+            if has_several {
+                let title = network::title(state);
+                flow.apart(|at| scene.heading(at, 3, &title));
+                facts.push(("State", network::state(state)));
+                facts.extend((place == 0).then_some(("Preferred", "Yes, for new connections")));
+            }
+            let mut details = network::details(state);
+            // The title has it.
+            details.retain(|(name, _)| !(has_several && *name == "Speed"));
+            facts.extend(details.iter().map(|(name, value)| (*name, value.as_str())));
+            let probe = self.probe.filter(|_| place == 0);
+            facts.extend(probe.map(|probe| ("GitHub", network::probe(probe))));
+            flow.add(|at| scene.facts(at, &facts));
+        }
         if !self.can_check() {
             return;
         }
         let automatic = Action::Run(Call::SetAddress(Addressing::Automatic));
         let mut buttons = Vec::from([outlined(Some(Action::CheckNetwork), "Check again")]);
-        if !state.automatic {
+        if self.network.iter().any(|line| !line.automatic) {
             buttons.push(outlined(Some(automatic), "Automatic address"));
         }
         flow.add(|at| scene.buttons(at, &buttons));

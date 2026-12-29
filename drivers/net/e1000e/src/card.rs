@@ -154,6 +154,16 @@ impl<R: Memory, P: Fn(Duration), M: DeviceMemory> Ethernet for Card<R, P, M> {
         has_cable
     }
 
+    fn speed(&mut self) -> Option<u32> {
+        match self.connection & (status::LINK | status::SPEED) {
+            connection if connection & status::LINK == 0 => None,
+            connection if connection == status::LINK | status::SPEED_10 => Some(10),
+            connection if connection == status::LINK | status::SPEED_100 => Some(100),
+            // The card describes this speed in two ways.
+            _ => Some(1000),
+        }
+    }
+
     fn has_stopped(&mut self, time: Duration) -> bool {
         let receiving = self.hardware.read(RCTL);
         if receiving == u32::MAX || receiving & rctl::ENABLE == 0 {
@@ -406,17 +416,18 @@ mod tests {
         let mut card = card.unwrap();
         assert!(!card.has_cable());
         let full = status::LINK | status::FULL_DUPLEX;
-        for (connection, gap, pointers) in [
-            (full | status::SPEED_1000, 0x08, 0x18 << 2),
-            (full | 1 << 6, 0x0C, 0xC023),
-            (full | status::SPEED_10, 0x0C, 0xC023),
-            (status::LINK | status::SPEED_10, 0xFF, 0xC023),
-            (status::LINK | 1 << 6, 0x08, 0xC023),
+        for (connection, speed, gap, pointers) in [
+            (full | status::SPEED_1000, 1000, 0x08, 0x18 << 2),
+            (full | status::SPEED_100, 100, 0x0C, 0xC023),
+            (full | status::SPEED_10, 10, 0x0C, 0xC023),
+            (status::LINK | status::SPEED_10, 10, 0xFF, 0xC023),
+            (status::LINK | status::SPEED_100, 100, 0x08, 0xC023),
         ] {
             fake.set_phy(phy::POINTER_GAP, 0);
             fake.set_phy(phy::ENERGY_EFFICIENT, 0x6001);
             fake.connect(connection);
             assert!(card.has_cable());
+            assert_eq!(card.speed(), Some(speed));
             assert_eq!(fake.get(TIPG), FRAME_GAPS & !0x3FF | gap);
             assert_eq!(fake.phy(phy::POINTER_GAP), pointers);
             assert_eq!(fake.phy(phy::ENERGY_EFFICIENT), 1);
@@ -426,6 +437,7 @@ mod tests {
         }
         fake.connect(0);
         assert!(!card.has_cable());
+        assert_eq!(card.speed(), None);
         fake.connect(u32::MAX);
         assert!(!card.has_cable());
     }

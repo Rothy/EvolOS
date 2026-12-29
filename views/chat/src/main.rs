@@ -35,7 +35,7 @@ evolos_cell::main!(main, heap: 48 << 20);
 
 type Model = Link<ModelRequest, ModelEvent>;
 type Models = Link<ModelsRequest, ModelsEvent>;
-type Network = Link<NetworkRequest, NetworkState>;
+type Network = Link<NetworkRequest, Vec<NetworkState>>;
 type Files = Link<FetchRequest, FetchEvent>;
 type Settings = Link<SettingsRequest, SettingsEvent>;
 type Clock = Link<TimeRequest, TimeEvent>;
@@ -326,7 +326,7 @@ impl Chat {
                 return;
             };
             match network.flush().and_then(|()| network.receive()) {
-                Ok(Some((state, _))) => self.app.setup.network = Some(state),
+                Ok(Some((lines, _))) => self.app.setup.network = lines,
                 Ok(None) => return,
                 Err(_) => {
                     self.network = None;

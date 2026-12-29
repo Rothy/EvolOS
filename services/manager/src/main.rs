@@ -127,6 +127,8 @@ fn find_devices(pci: &mut impl Configuration) -> Found {
                 }
                 for structure in structures.into_iter().flatten() {
                     let message = FromManager::Virtio {
+                        vendor: device.vendor,
+                        device: device.device,
                         part: structure.part,
                         offset: structure.offset,
                     };

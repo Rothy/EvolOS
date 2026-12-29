@@ -149,7 +149,7 @@ cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- listen
 - `voltage` cannot tell the ground from a contact that leads nowhere. Both show 0.0 V.
 - The ESP32 can listen, but not measure yet.
 
-**Tried on 2026-12-29** on an ESP32-C3 Super Mini without any wires: it takes the update over the cable, measures, listens, and refuses pins that are in use. Nobody has compared a voltage with a meter or listened to another device yet. EvolOS has made a helper only in QEMU, from a board that is a program.
+**Tried on 2026-12-29** on an ESP32-C3 Super Mini without any wires: it takes the update over the cable, measures, listens, and refuses pins that are in use. Nobody has compared a voltage with a meter or listened to another device yet. EvolOS has made a helper only in QEMU, from a board that is a program. The same content, written with the tool on a PC, starts and measures on a real ESP32-C3.
 
 ## Rules
 

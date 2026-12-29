@@ -51,8 +51,9 @@ figcaption, .origin { color: var(--muted); font-size: 1rem; padding-block: .8rem
 .talk h2 { text-align: right; margin-bottom: 1.8rem; }
 .talk h2 span { display: inline-block; text-align: left; background: var(--raised-more); border: 1px solid var(--line); border-radius: 22px 22px 5px 22px;
   padding: .75rem 1.4rem; font-size: clamp(1.35rem, 3vw, 1.9rem); max-width: 26ch; }
-.answer p, .answer .devices { max-width: 62ch; }
-.answer strong { color: #fff; font-size: 1.2em; }
+.answer p, .answer ul { max-width: 62ch; }
+.answer li { margin-bottom: .4rem; }
+.answer p:first-child strong { color: #fff; font-size: 1.2em; }
 .answer a { color: var(--living); text-underline-offset: .25em; }
 .answer img { border-radius: 14px; border: 1px solid var(--line); margin-block: .75rem; }
 .answer p:has(> img) { max-width: none; }

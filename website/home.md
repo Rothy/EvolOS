@@ -16,6 +16,16 @@ EvolOS starts from a USB stick and leaves your disks alone until you install it.
 
 [See what protects you](/security/)
 
+## What does AI-centric mean?
+
+**The AI takes the place of the old desktop.** You say what you want, instead of looking for the right program, window or setting. The whole computer can use the AI: the chat, the tools it builds for you, the settings, even the search for a missing driver. It proposes, and fixed rules decide what may happen.
+
+You choose where the AI runs, and you can change it at any time:
+
+- **On this PC.** It works without any network.
+- **In your home network.** A stronger computer shares its model, for example with Ollama.
+- **In the cloud.** You use a service such as Mistral or Microsoft Foundry with your own key.
+
 ## I need Solitaire.
 
 **Then say so.** EvolOS has no store with thousands of apps. You say what you need, and the AI fills in a ready-made tool or builds a new one. It stays until you remove it.

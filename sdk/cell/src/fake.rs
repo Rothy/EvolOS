@@ -45,4 +45,6 @@ impl DeviceMemory for Ram {
     fn bus(&self) -> u64 {
         self.bus
     }
+
+    fn flush(&self, _offset: usize, _bytes: usize) {}
 }

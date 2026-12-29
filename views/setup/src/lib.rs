@@ -19,6 +19,7 @@ mod other_keys;
 mod sections;
 mod settings;
 mod sharing;
+mod sound;
 mod state;
 mod updates;
 mod view;
@@ -32,7 +33,7 @@ pub use view::{Known, OwnModel, layout_name};
 use alloc::{format, string::String};
 use evolos_actions::Call;
 use evolos_protocol::{
-    ChosenDisk, DeviceIds, FetchRequest, KeysRequest, LibraryRequest, ModelsRequest,
+    ChosenDisk, DeviceIds, FetchRequest, KeysRequest, LibraryRequest, MixerRequest, ModelsRequest,
     NetworkRequest, SettingsRequest, TimeRequest, UpdateMode, UpdateRequest, WifiRequest,
 };
 
@@ -43,6 +44,7 @@ pub enum Section {
     Model,
     Network,
     Hardware,
+    Sound,
     /// What may be given away of what EvolOS builds.
     Sharing,
     /// Where EvolOS runs.
@@ -53,12 +55,13 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 9] = [
+    pub const ALL: [Section; 10] = [
         Section::Keyboard,
         Section::Zone,
         Section::Model,
         Section::Network,
         Section::Hardware,
+        Section::Sound,
         Section::Sharing,
         Section::Place,
         Section::Updates,
@@ -122,6 +125,11 @@ pub enum Action {
     FindUpdate,
     InstallUpdate,
     StopUpdate,
+    /// Louder or quieter by one step.
+    Volume(bool),
+    /// Mutes everything, or ends that.
+    Mute,
+    TrySound,
     /// Opens the question whether to erase the disk with this number.
     Install(u32),
     /// Opens the question whether to copy the keys of a stick.
@@ -165,6 +173,7 @@ pub enum Effect {
     Time(TimeRequest),
     Keys(KeysRequest),
     Updates(UpdateRequest),
+    Sound(MixerRequest),
     /// A person agreed to erase this disk.
     Install(ChosenDisk),
 }

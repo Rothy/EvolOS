@@ -269,6 +269,10 @@ impl Machine {
                 .send(&DeviceListEvent::Content { data, last })
                 .unwrap();
         }
+        // It comes after the list, and there is nothing in it yet.
+        let (data, last) = (Vec::new(), true);
+        let nothing = DeviceListEvent::Automation { data, last };
+        machine.storage.as_mut().unwrap().send(&nothing).unwrap();
         machine.chat = Some(machine.connect(Service::Devices));
         machine.network = Some(machine.connect(Service::DeviceConnections));
         machine.pass(1);

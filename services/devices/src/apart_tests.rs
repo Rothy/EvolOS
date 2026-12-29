@@ -13,26 +13,23 @@ use std::{
 use evolos_device::{MAX_FUNCTIONS, PublicKey, Request};
 use evolos_fake_device::random;
 use evolos_protocol::{
-    ControlEvent, ControlProblem, ControlRequest, DeviceThing, DevicesEvent, DevicesRequest,
-    FIRST_ACCEPTED, Harm, MAX_DEVICES, MAX_TEXT, MAX_WISHES, Question, Said, Saving, ThingId,
+    ControlEvent, ControlProblem, ControlRequest, DeviceThing, DevicesEvent, DevicesRequest, Harm,
+    MAX_DEVICES, MAX_TEXT, MAX_WISHES, Question, Said, Saving, ThingId,
 };
-use evolos_unit::{Follower, Part, Unit};
+use evolos_unit::{Part, Unit};
 
 use crate::{
     Center, Effect, apart::ON_WAY, control_tests::full_center, device::things::owner,
     managers_tests::Home, tests::load,
 };
 
-/// Whether `sdk/unit` carries the copies and the messages. Until then, this file
-/// does it on the lines that are there. The tests are the same for both.
-const HAS_LIBRARY: bool = false;
-
 const LIGHT: &str = "light";
 const PIN: u8 = 8;
 const STEP: Duration = Duration::from_millis(250);
 const WAY: u32 = 70;
 
-/// In place of the messages between two EvolOS.
+/// In place of the messages between two EvolOS, to say word for word what one of
+/// them would never say, or to look at each one.
 #[derive(Default)]
 pub struct FakeLine {
     ways: Vec<(PublicKey, u32)>,
@@ -114,11 +111,6 @@ impl Mind {
 struct Apart {
     home: Home,
     minds: Vec<Mind>,
-    /// For the library: the lines with a copy, by the active manager and its number
-    /// of the line, and which copy.
-    copies: BTreeMap<(usize, u32), u32>,
-    /// The line breaks after so many more messages of this PC.
-    breaks: Option<(usize, usize)>,
 }
 
 impl Apart {
@@ -126,8 +118,6 @@ impl Apart {
         let mut apart = Apart {
             home: Home::with_pcs_and_things(pcs, things, true),
             minds: (0..pcs).map(|_| Mind::default()).collect(),
-            copies: BTreeMap::new(),
-            breaks: None,
         };
         for at in 0..pcs {
             apart.start(at);
@@ -167,9 +157,6 @@ impl Apart {
 
     /// The cell `automate` there is new.
     fn start(&mut self, at: usize) {
-        if !HAS_LIBRARY {
-            self.center(at).fake.get_or_insert_default();
-        }
         self.minds[at] = Mind::default();
         let effects = self.center(at).control_connected();
         self.home.follow(at, effects);
@@ -209,7 +196,6 @@ impl Apart {
                     is_quiet &= !self.listen(at);
                 }
             }
-            is_quiet &= HAS_LIBRARY || !self.carry();
             if is_quiet {
                 return;
             }
@@ -217,116 +203,11 @@ impl Apart {
         panic!("it never rests");
     }
 
-    /// What the library will do.
-    fn carry(&mut self) -> bool {
-        let mut is_new = false;
-        let count = self.minds.len();
-        let pcs = &mut self.home.pcs;
-        let has_line = |pcs: &[crate::managers_tests::Pc], at: usize, id| {
-            pcs[at].is_on && !pcs[at].center.devices.is_passive() && pcs[at].lines.contains_key(&id)
-        };
-        self.copies.retain(|(at, id), _| has_line(pcs, *at, *id));
-        for at in 0..count {
-            let lines = pcs[at].lines.clone().into_iter();
-            for (id, (other, _)) in lines.filter(|(id, _)| *id >= FIRST_ACCEPTED) {
-                if !has_line(pcs, at, id) {
-                    continue;
-                }
-                let me = pcs[at].center.own_key().unwrap();
-                let key = pcs[other].center.own_key().unwrap();
-                let seat = pcs[at].center.devices.seat_mut();
-                let version = seat.unit().map(|unit| unit.role.version);
-                let has = seat.seen(key).has;
-                let changes = seat.changes();
-                let copy = seat.follower().map(Follower::write);
-                if has.is_some()
-                    && has == version
-                    && self.copies.get(&(at, id)) != Some(&changes)
-                    && let Some(copy) = copy
-                {
-                    let seat = pcs[other].center.devices.seat_mut();
-                    if seat.copy_follower(&copy, me).is_ok() {
-                        self.copies.insert((at, id), changes);
-                        is_new = true;
-                    }
-                }
-            }
-        }
-        for pc in &mut *pcs {
-            pc.center.fake.get_or_insert_default().ways.clear();
-        }
-        for (at, id) in self.copies.keys() {
-            let (other, there) = pcs[*at].lines[id];
-            let me = pcs[*at].center.own_key().unwrap();
-            let key = pcs[other].center.own_key().unwrap();
-            let unit = pcs[other].center.devices.unit();
-            if unit.is_some_and(|unit| unit.role.active == me) {
-                let mut add = |at: usize, way| {
-                    let fake = pcs[at].center.fake.as_mut();
-                    fake.unwrap().ways.push(way);
-                };
-                add(*at, (key, *id));
-                add(other, (me, there));
-            }
-        }
-        for at in 0..count {
-            let fake = self.center(at).fake.as_mut();
-            for (to, data) in core::mem::take(&mut fake.unwrap().said) {
-                is_new = true;
-                self.deliver(at, to, &data);
-            }
-        }
-        is_new
-    }
-
-    fn deliver(&mut self, at: usize, to: PublicKey, data: &[u8]) {
-        let other = (0..self.minds.len()).find(|other| self.home.own_key(*other) == to);
-        let other = other.expect("a member");
-        let mut lines = self.home.pcs[at].lines.iter();
-        let line = lines.find(|(_, (there, _))| *there == other);
-        let Some(id) = line.map(|(id, _)| *id) else {
-            return;
-        };
-        if let Some((who, count)) = &mut self.breaks
-            && *who == at
-        {
-            if *count == 0 {
-                self.breaks = None;
-                self.home.cut(at, id);
-                return;
-            }
-            *count -= 1;
-        }
-        let from = self.home.own_key(at);
-        let now = self.home.now_of(other);
-        let effects = self.center(other).message(from, data, now);
-        self.home.follow(other, effects);
-    }
-
-    /// Only what is on its way already arrives.
-    fn arrive(&mut self) {
-        while !HAS_LIBRARY && self.carry() {}
-    }
-
     /// One PC does what there is to do, and the others get to know it.
     fn go_on(&mut self, at: usize) {
         let now = self.home.now_of(at);
         let effects = self.center(at).go_on(now);
         self.home.follow(at, effects);
-        self.arrive();
-    }
-
-    fn break_after(&mut self, at: usize, count: usize) {
-        if HAS_LIBRARY {
-            self.home.breaks = Some((at, count));
-        } else {
-            self.breaks = Some((at, count));
-        }
-    }
-
-    /// Whether there were fewer messages than that. From now on, it does not break.
-    fn never_broke(&mut self) -> bool {
-        self.breaks.take().is_some() || self.home.breaks.take().is_some()
     }
 
     fn pass(&mut self, seconds: u64) {
@@ -345,11 +226,7 @@ impl Apart {
     /// A person at the first one wants the second one to run Automation.
     fn run_on(&mut self, at: usize, who: usize) {
         let key = self.home.own_key(who);
-        self.home.ask(at, DevicesRequest::RunAutomation(key));
-        if !HAS_LIBRARY {
-            self.center(at).devices.seat_mut().run_on(key);
-        }
-        self.settle();
+        self.ask(at, DevicesRequest::RunAutomation(key));
     }
 
     fn light(&self, thing: usize) -> ThingId {
@@ -499,7 +376,6 @@ fn whoever_separates_nothing_gets_no_notes_and_the_devices_take_it_along() {
 /// What waits for the stick goes along, because the library sends the newest copy
 /// before it hands over.
 #[test]
-#[ignore = "only the library waits for the copy"]
 fn the_next_active_manager_gets_the_last_notes() {
     let mut apart = Apart::new(2, 1);
     apart.keep(0, b"first");
@@ -698,7 +574,6 @@ fn a_fourth_wish_gets_its_answer_too() {
                 on: true,
             },
         );
-        apart.arrive();
         apart.go_on(0);
     }
     assert!(!apart.center(1).hears_control());
@@ -720,14 +595,14 @@ fn a_line_that_breaks_at_any_moment_leaves_nothing_open() {
             let mut apart = Apart::with_harm(2, 1);
             apart.home.things[0].0.is_silent = count_switches;
             SWITCHED.set(0);
-            apart.break_after(from, count);
+            apart.home.breaks = Some((from, count));
             apart.wish(1, 1, 0, true);
             for question in apart.questions(1).into_iter().flatten() {
                 apart.answer(1, question.number, true);
             }
             apart.keep(1, b"notes");
             apart.pass(80);
-            let was_whole = apart.never_broke();
+            let was_whole = apart.home.breaks.take().is_some();
             let ends = apart.minds[1].ends();
             assert_eq!(ends.len(), 1, "{from} {count}: {ends:?}");
             assert!(SWITCHED.get() <= 1, "{from} {count}");
@@ -1215,8 +1090,6 @@ fn without_a_record_everything_else_works() {
     let mut apart = Apart {
         home,
         minds: (0..2).map(|_| Mind::default()).collect(),
-        copies: BTreeMap::new(),
-        breaks: None,
     };
     apart.start(0);
     apart.start(1);
@@ -1241,9 +1114,7 @@ fn without_a_record_everything_else_works() {
     assert!(!apart.is_on(0));
 }
 
-/// Needs all of `OnStick`: what is on the stick stays if it cannot be read.
 #[test]
-#[ignore = "the stick does not read and save the record yet"]
 fn a_record_that_cannot_be_read_stays_on_the_stick() {
     use evolos_protocol::DeviceListRequest;
     for is_readable in [true, false] {

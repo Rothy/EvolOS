@@ -92,7 +92,7 @@ fn a_password_goes_into_an_open_file() {
     let done = world.give(answer(true));
     let home = network("Home", "secret");
     assert_eq!(done.keeping, Some(Keeping::Saved));
-    assert_eq!(done.networks, [home.clone()]);
+    assert_eq!(done.networks, std::slice::from_ref(&home));
     assert_eq!(networks_in(&file, PASSPHRASE), [home]);
 
     let after = world.give(Input::File(KeyFileEvent::Missing));

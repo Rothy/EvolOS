@@ -2,7 +2,7 @@
 //! and does not read it.
 
 use alloc::vec::Vec;
-use evolos_protocol::{DeviceListRequest, MAX_TEXT};
+use evolos_protocol::{DeviceListRequest, MAX_TEXT, Saving};
 use evolos_saved::DEVICES;
 use evolos_unit::Unreadable;
 
@@ -60,7 +60,33 @@ impl OnStick {
         Ok(true)
     }
 
-    /// Something may be different from what is on the stick.
+    /// Takes a part of what the stick has for Automation, and gives all of it to
+    /// the seat of the devices. Returns whether the seat has it now for the first
+    /// time. False: more of it follows, or only the storage has started again.
+    ///
+    /// Unreadable as well if the list could not be read: without the unit, nobody
+    /// knows whether a name in it still counts. Then the stick keeps what it has,
+    /// and the seat learns that nothing can be saved.
+    ///
+    /// Built in the next step, does nothing so far.
+    pub fn receive_automation(
+        &mut self,
+        _data: &[u8],
+        _last: bool,
+        _devices: &mut Devices,
+    ) -> Result<bool, Unreadable> {
+        Ok(false)
+    }
+
+    /// What became of the last [`DeviceListRequest::SaveAutomation`]. Tells the
+    /// seat whether it can be saved. What could not be read stays on the stick, so
+    /// after that, `Done` changes nothing.
+    ///
+    /// Built in the next step, does nothing so far.
+    pub fn automation_saved(&mut self, _saving: Saving, _devices: &mut Devices) {}
+
+    /// The list may be different from what is on the stick. Automation needs no
+    /// such call, because `Seat::changes` says it.
     pub fn changed(&mut self) {
         self.may_differ = true;
     }

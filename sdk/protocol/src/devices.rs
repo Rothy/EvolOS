@@ -40,7 +40,8 @@ pub enum DeviceListEvent {
         data: Vec<u8>,
     },
     /// The same as `Content`, for what [`DeviceListRequest::SaveAutomation`]
-    /// saved. Always comes after the list, also if there is nothing.
+    /// saved. Comes after the list, also if there is nothing. If the stick fails,
+    /// only `SavingAutomation` comes.
     Automation {
         data: Vec<u8>,
         last: bool,

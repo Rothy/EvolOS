@@ -178,6 +178,14 @@ impl Things {
         self.all.get_mut(&number)
     }
 
+    /// This EvolOS can switch again, so nobody has to go to another one any more.
+    pub fn forget_passive(&mut self) {
+        for one in self.all.values_mut() {
+            one.problem
+                .take_if(|problem| *problem == ControlProblem::Passive);
+        }
+    }
+
     pub fn number_of(&self, id: &ThingId) -> Option<u32> {
         self.numbers.get(id).copied()
     }

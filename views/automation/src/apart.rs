@@ -31,7 +31,8 @@ pub enum Runs {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Return {
     Now,
-    /// The stick here would forget it with a restart.
+    /// The devices change hands just now, or the stick here would forget it with a
+    /// restart.
     NotYet,
     /// Only the active manager can change it.
     OnActive,
@@ -55,8 +56,8 @@ impl Return {
                  here again."
             }
             Return::NotYet => {
-                "See and switch your things there. Automation can run here again once this EvolOS \
-                 can save that on its stick."
+                "See and switch your things there. Automation cannot run here again right now. If \
+                 this stays for more than a minute, this EvolOS cannot save it on its stick."
             }
             Return::OnActive => {
                 "See and switch your things there. To change that, open the unit on the active \

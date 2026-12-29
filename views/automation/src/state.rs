@@ -164,7 +164,11 @@ impl Automation {
     }
 
     pub fn set_runs(&mut self, runs: Runs) {
+        let was_elsewhere = matches!(self.runs, Runs::Elsewhere { .. });
         self.runs = runs;
+        if was_elsewhere && !matches!(self.runs, Runs::Elsewhere { .. }) {
+            self.things.forget_passive();
+        }
     }
 
     /// A new cell sends everything again.
@@ -190,7 +194,12 @@ impl Automation {
 
     pub fn event(&mut self, event: AutomationEvent) {
         match event {
-            AutomationEvent::Devices(state) => self.devices = state,
+            AutomationEvent::Devices(state) => {
+                self.devices = state;
+                if state == DevicesState::Active {
+                    self.things.forget_passive();
+                }
+            }
             AutomationEvent::Thing(thing) => {
                 let has_changed = self.things.learn(thing);
                 self.follow(has_changed);

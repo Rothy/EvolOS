@@ -1153,7 +1153,11 @@ fn the_active_manager_says_where_automation_runs_and_takes_it_back() {
 fn it_does_not_come_back_while_the_stick_would_forget_that() {
     for mut view in two_views(DevicesState::Passive) {
         view.set_runs(elsewhere(Return::NotYet));
-        assert!(says(&mut view, "can save that on its stick"));
+        assert!(says(
+            &mut view,
+            "See and switch your things there. Automation cannot run here again right now. If \
+             this stays for more than a minute, this EvolOS cannot save it on its stick."
+        ));
         assert!(!has(&mut view, Action::RunHere, SIZE));
     }
 }
@@ -1245,4 +1249,46 @@ fn a_late_wish_is_told_where_to_go() {
     view.set_runs(elsewhere(Return::Now));
     assert!(says(&mut view, "so nothing happened. Switch this there"));
     assert!(!says(&mut view, "active manager"));
+}
+
+/// The note said where to go. Once this EvolOS can switch again, that is wrong.
+#[test]
+fn a_late_wish_is_forgotten_once_automation_is_back() {
+    let problem = ControlProblem::Passive;
+    let note = "so nothing happened. Switch this there";
+    let old_note = "Do this on the active manager";
+    let with = || {
+        // Without the right "Observe", no measurement ever takes the note away.
+        let mut view = with([thing("lamp", None, None)]);
+        let id = wish(&mut view);
+        view.event(AutomationEvent::Failed { id, problem });
+        view.event(AutomationEvent::Devices(DevicesState::Passive));
+        view
+    };
+    let manager = "Cellar".into();
+    for runs in [Runs::Here, Runs::With { manager }] {
+        for state in [DevicesState::Active, DevicesState::Missing] {
+            let mut view = with();
+            view.set_runs(elsewhere(Return::NotYet));
+            assert!(says(&mut view, note));
+            view.set_runs(elsewhere(Return::Now));
+            assert!(says(&mut view, note), "it is still there");
+            view.set_runs(runs.clone());
+            view.event(AutomationEvent::Devices(state));
+            assert!(!says(&mut view, note) && !says(&mut view, old_note));
+        }
+    }
+    // Nobody separated anything, and this EvolOS takes over the devices.
+    let mut view = with();
+    assert!(says(&mut view, old_note));
+    view.event(AutomationEvent::Devices(DevicesState::Active));
+    assert!(!says(&mut view, old_note));
+    // Another problem has nothing to do with it.
+    let id = wish(&mut view);
+    let problem = ControlProblem::Refused;
+    view.event(AutomationEvent::Failed { id, problem });
+    view.event(AutomationEvent::Devices(DevicesState::Active));
+    view.set_runs(elsewhere(Return::Now));
+    view.set_runs(Runs::Here);
+    assert!(says(&mut view, "The device refused this"));
 }

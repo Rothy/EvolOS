@@ -23,8 +23,8 @@ use alloc::{
 use core::{mem, net::SocketAddrV4, time::Duration};
 use evolos_protocol::{
     CloudEvent, CloudRequest, ConnectionEvent, ConnectionRequest, End, Format, MAX_CHOSEN,
-    MAX_POST, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, PostEvent,
-    RemoteModel, SMALL_MODEL, Server, Speed, billions, parts,
+    MAX_POST, MAX_POST_WITH_PHOTO, MAX_TEXT, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest,
+    PostEvent, RemoteModel, SMALL_MODEL, Server, Speed, billions, parts,
 };
 use evolos_views::{Offers, about_open_view};
 
@@ -434,6 +434,16 @@ impl Picker {
                     self.add_alone(&text, last);
                 }
             }
+            ModelRequest::Search { chat } => {
+                if chat == self.chat {
+                    self.needs_eyes();
+                }
+            }
+            ModelRequest::See { chat, data } => {
+                if chat == self.chat {
+                    self.add_photo(&data);
+                }
+            }
             ModelRequest::Stop => match self.remote() {
                 Some(_) => self.finish_remote(End::Stopped),
                 // Its answer says when it is over.
@@ -604,7 +614,11 @@ impl Picker {
                 (http::post(to, openai::CHAT, &json), CONNECT_LIMIT)
             }
             Server::Cloud(_) => {
-                if json.len() > MAX_POST {
+                let most = match turn.alone {
+                    Some(_) => MAX_POST_WITH_PHOTO,
+                    None => MAX_POST,
+                };
+                if json.len() > most {
                     return self.ask_next();
                 }
                 let ask = CloudRequest::Ask {

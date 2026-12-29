@@ -3,6 +3,7 @@
 mod driver;
 pub(crate) mod menu;
 mod name;
+mod old_device;
 mod page;
 mod record;
 
@@ -56,7 +57,8 @@ pub(crate) struct Views {
     views: Vec<Kept>,
     last_id: u32,
     drivers: Vec<KeptDriver>,
-    /// Held a driver that the person removed.
+    analysis: Option<old_device::KeptAnalysis>,
+    /// Held a driver or an analysis that the person removed.
     freed: Vec<u8>,
     arriving: Vec<u8>,
     /// Hold something that a newer EvolOS wrote.
@@ -78,6 +80,7 @@ impl Default for Views {
             views: vec![setup],
             last_id: SETUP,
             drivers: Vec::new(),
+            analysis: None,
             freed: Vec::new(),
             arriving: Vec::new(),
             foreign: Vec::new(),
@@ -123,6 +126,9 @@ impl Views {
     fn arrived(&mut self, place: u8, data: &[u8]) {
         if let Some((driver, origin)) = driver::read(data) {
             return self.driver_arrived(place, driver, origin);
+        }
+        if let Some(text) = old_device::read(data) {
+            return self.analysis_arrived(place, text);
         }
         let Some(mut new) = record::read(data) else {
             self.foreign.push(place);
@@ -249,7 +255,8 @@ impl Views {
     }
 
     fn has_room(&self) -> bool {
-        self.own().count() + self.drivers.len() + self.foreign.len() < MAX_VIEWS
+        let others = self.drivers.len() + self.foreign.len() + self.analysis.iter().count();
+        self.own().count() + others < MAX_VIEWS
     }
 
     /// Forgets the view that is used least.
@@ -296,13 +303,26 @@ impl Views {
             self.drivers[index].place = Some(place);
             requests.extend(in_parts(place, &data));
         }
+        let free = self.free_place();
+        if let Some(analysis) = self.analysis.as_mut().filter(|it| !it.is_saved) {
+            analysis.is_saved = true;
+            let data = old_device::write(analysis);
+            let place = analysis.place.or(free);
+            if let Some(place) = place.filter(|_| data.len() <= MAX_VIEW) {
+                analysis.place = Some(place);
+                requests.extend(in_parts(place, &data));
+            } else {
+                self.too_large = Some("Old device".into());
+            }
+        }
         requests
     }
 
     fn free_place(&self) -> Option<u8> {
         (0..MAX_VIEWS as u8).find(|place| {
             let views = self.views.iter().map(|view| view.place);
-            let mut used = views.chain(self.drivers.iter().map(|driver| driver.place));
+            let used = views.chain(self.drivers.iter().map(|driver| driver.place));
+            let mut used = used.chain(self.analysis.iter().map(|it| it.place));
             !used.any(|used| used == Some(*place)) && !self.foreign.contains(place)
         })
     }

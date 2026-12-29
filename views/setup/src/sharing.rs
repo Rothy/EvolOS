@@ -43,8 +43,9 @@ impl Part {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Consent {
-    Always,
+    /// What helps everybody is shared, unless the user says otherwise.
     #[default]
+    Always,
     Ask,
     Never,
 }
@@ -98,21 +99,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nothing_is_given_away_without_asking_until_somebody_wants_it() {
+    fn all_parts_are_shared_until_somebody_says_otherwise() {
         let mut consents = Consents::default();
         for part in Part::ALL {
-            assert_eq!(consents.of(part), Consent::Ask);
+            assert_eq!(consents.of(part), Consent::Always);
         }
-        assert_eq!(consents.summary(), "Ask me");
+        assert_eq!(consents.summary(), "Always");
         for (place, part) in Part::ALL.into_iter().enumerate() {
             consents.set(part, Consent::Never);
             assert_eq!(consents.of(part), Consent::Never);
             for later in &Part::ALL[place + 1..] {
-                assert_eq!(consents.of(*later), Consent::Ask, "only one changes");
+                assert_eq!(consents.of(*later), Consent::Always, "only one changes");
             }
         }
         assert_eq!(consents.summary(), "Never");
-        consents.set(Part::View, Consent::Always);
+        consents.set(Part::View, Consent::Ask);
         assert_eq!(consents.summary(), "Depends on the part");
     }
 }

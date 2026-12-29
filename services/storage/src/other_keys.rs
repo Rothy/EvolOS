@@ -6,7 +6,7 @@ use evolos_protocol::{KEY_FILE, MAX_KEY_FILE};
 
 use crate::{
     fat::{Disk, read_file},
-    partitions::Partition,
+    partitions::{Partition, starts},
 };
 
 /// Every file of KeePassXC begins with it. Source: KeePass, "KDBX File Format
@@ -22,11 +22,7 @@ pub struct OtherKeys {
 }
 
 pub fn find(disk: &mut impl Disk, partitions: &[Partition]) -> Option<Vec<u8>> {
-    let mut starts: Vec<u64> = partitions.iter().map(|it| it.start).collect();
-    if starts.is_empty() {
-        starts.push(0);
-    }
-    let mut files = starts
+    let mut files = starts(partitions)
         .into_iter()
         .filter_map(|start| read_file(disk, start, KEY_FILE, MAX_KEY_FILE)?.ok());
     files.find(|content| content.starts_with(&MARK))
@@ -68,7 +64,7 @@ impl OtherKeys {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{
         Disks, Storage,
@@ -81,7 +77,7 @@ mod tests {
     use core::time::Duration;
     use evolos_protocol::{BlockEvent, InnerDisk, SettingsEvent, SettingsRequest};
 
-    const INNER: u32 = 1;
+    pub(crate) const INNER: u32 = 1;
 
     fn file(bytes: usize) -> Vec<u8> {
         let mut file = MARK.to_vec();
@@ -98,9 +94,9 @@ mod tests {
     }
 
     #[derive(Default)]
-    struct Pc {
-        disks: BTreeMap<u32, Stick>,
-        storage: Storage,
+    pub(crate) struct Pc {
+        pub(crate) disks: BTreeMap<u32, Stick>,
+        pub(crate) storage: Storage,
         time: Duration,
     }
 
@@ -113,7 +109,7 @@ mod tests {
     }
 
     impl Pc {
-        fn new(inner: Stick) -> Self {
+        pub(crate) fn new(inner: Stick) -> Self {
             let mut pc = Pc::default();
             pc.storage.user_connected();
             pc.storage.files(Some(FILES));
@@ -121,7 +117,7 @@ mod tests {
             pc
         }
 
-        fn plug(&mut self, disk: u32, stick: Stick) {
+        pub(crate) fn plug(&mut self, disk: u32, stick: Stick) {
             self.disks.insert(disk, stick);
             self.storage.disk(BlockEvent::Disk {
                 disk,
@@ -141,7 +137,7 @@ mod tests {
         }
 
         /// What the person hears about keys until nothing is left to do.
-        fn heard(&mut self) -> Vec<SettingsEvent> {
+        pub(crate) fn heard(&mut self) -> Vec<SettingsEvent> {
             let mut heard = vec![];
             for _ in 0..3000 {
                 self.time += Duration::from_secs(1);

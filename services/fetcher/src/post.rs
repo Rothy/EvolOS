@@ -7,7 +7,7 @@ use crate::{
 };
 use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
-use evolos_protocol::{FetchProblem, MAX_POST, MAX_TEXT, PostEvent, PostRequest};
+use evolos_protocol::{FetchProblem, MAX_TEXT, PostEvent, PostRequest};
 use places::Place;
 
 mod places;
@@ -108,8 +108,7 @@ impl<P: Place> Job for Post<P> {
 
 impl<P: Place> Poster<P> {
     fn post(&mut self, id: u32, place: P, key: String, size: usize, now: Duration) {
-        let most = if place.only_answers() { 0 } else { MAX_POST };
-        let is_good = is_right(&place, &key) && size <= most;
+        let is_good = is_right(&place, &key) && size <= place.most_question();
         let checked = match is_good {
             true => self.check(now),
             false => Err(FetchProblem::Address),

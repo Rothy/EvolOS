@@ -16,8 +16,8 @@ use evolos_cell::{
 use evolos_protocol::{
     BLOCK, BlockEvent, BlockRequest, DeviceListEvent, DeviceListRequest, FromManager, KeyFileEvent,
     Link, MANAGER, MANY_BLOCKS, ModelFileEvent, ModelFileRequest, ModelFilesEvent,
-    ModelFilesRequest, PIECE, ROUND, Service, SettingsEvent, SettingsRequest, StoreRequest,
-    TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
+    ModelFilesRequest, PIECE, PhotosEvent, PhotosRequest, ROUND, Service, SettingsEvent,
+    SettingsRequest, StoreRequest, TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
 };
 use evolos_storage::{Answer, Disks, Job, Storage, fat::Disk, numbers::Numbers};
 
@@ -58,6 +58,7 @@ type User = Option<Link<SettingsEvent, SettingsRequest>>;
 type Library = Option<Link<ModelFilesEvent, ModelFilesRequest>>;
 /// The cell with the keys asks nothing.
 type Keys = Option<Link<KeyFileEvent, ()>>;
+type Photos = Option<Link<PhotosEvent, PhotosRequest>>;
 type Views = Option<Link<ViewsEvent, ViewsRequest>>;
 type Devices = Option<Link<DeviceListEvent, DeviceListRequest>>;
 type Model = Option<Link<ModelFileEvent, ModelFileRequest>>;
@@ -68,6 +69,7 @@ struct Served {
     user: User,
     library: Library,
     keys: Keys,
+    photos: Photos,
     views: Views,
     devices: Devices,
     model: Model,
@@ -130,6 +132,7 @@ fn main() {
                         served.keys = Some(Link::new(channel));
                         storage.keys_connected();
                     }
+                    Service::Photos => served.photos = Some(Link::new(channel)),
                     Service::Views => {
                         served.views = Some(Link::new(channel));
                         storage.views_connected();
@@ -165,6 +168,11 @@ fn main() {
                 _ => break,
             }
         }
+        match served.photos.as_mut().map(Link::receive) {
+            Some(Ok(Some((request, _)))) => storage.photos_request(request),
+            Some(Err(_)) => served.photos = None,
+            _ => {}
+        }
         blocks.receive();
         for event in blocks.news.drain(..) {
             storage.disk(event);
@@ -174,6 +182,7 @@ fn main() {
         storage.look_around(&mut blocks, now());
         tell(&mut served.user, &mut storage);
         hand_on(&mut served.keys, &mut storage);
+        tell_photos(&mut served.photos, &mut storage);
         serve_views(&mut served.views, &mut storage);
         tell_devices(&mut served.devices, &mut storage);
         serve(&mut served.library, &mut storage, &mut blocks);
@@ -255,6 +264,18 @@ fn serve_views(views: &mut Views, storage: &mut Storage) {
     }
 }
 
+/// As with the list of devices, a photo is much longer than the channel.
+fn tell_photos(photos: &mut Photos, storage: &mut Storage) {
+    photos.take_if(|photos| photos.flush().is_err());
+    while let Some(link) = photos.as_mut().filter(|link| !link.is_behind())
+        && let Some(event) = storage.next_photos_event()
+    {
+        if link.send(&event).is_err() {
+            *photos = None;
+        }
+    }
+}
+
 /// The list can be long, so no more leaves than the channel takes.
 fn tell_devices(devices: &mut Devices, storage: &mut Storage) {
     devices.take_if(|devices| devices.flush().is_err());
@@ -300,6 +321,7 @@ fn sleep(
         user,
         library,
         keys,
+        photos,
         views,
         devices,
         model,
@@ -308,6 +330,7 @@ fn sleep(
     let mut handles = Vec::from([manager.handle()]);
     handles.extend(user.as_ref().map(Link::handle));
     handles.extend(keys.as_ref().map(Link::handle));
+    handles.extend(photos.as_ref().map(Link::handle));
     handles.extend(views.as_ref().map(Link::handle));
     handles.extend(devices.as_ref().map(Link::handle));
     handles.extend(model.as_ref().map(Link::handle));
@@ -326,6 +349,7 @@ fn sleep(
         || user.as_ref().is_some_and(Link::is_behind)
         || is_behind(library)
         || keys.as_ref().is_some_and(Link::is_behind)
+        || photos.as_ref().is_some_and(Link::is_behind)
         || views.as_ref().is_some_and(Link::is_behind)
         || devices.as_ref().is_some_and(Link::is_behind)
         || model.as_ref().is_some_and(Link::is_behind)

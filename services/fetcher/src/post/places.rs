@@ -3,7 +3,9 @@
 
 use alloc::{borrow::Cow, format, string::String};
 use core::time::Duration;
-use evolos_protocol::{Cloud, CloudPlace, MAX_POST, MISTRAL_SERVER, PostPlace, is_project};
+use evolos_protocol::{
+    Cloud, CloudPlace, MAX_POST, MAX_POST_WITH_PHOTO, MISTRAL_SERVER, PostPlace, is_project,
+};
 
 pub trait Place {
     /// Most bytes in an answer.
@@ -18,6 +20,10 @@ pub trait Place {
     /// Whether it gives something out and gets nothing but the key.
     fn only_answers(&self) -> bool {
         false
+    }
+    /// Most bytes that it gets.
+    fn most_question(&self) -> usize {
+        MAX_POST
     }
     /// Server, path and fields.
     fn head(&self, key: &str) -> (&str, Cow<'static, str>, String);
@@ -80,6 +86,14 @@ impl Place for CloudPlace {
 
     fn only_answers(&self) -> bool {
         matches!(self, CloudPlace::Models { .. })
+    }
+
+    fn most_question(&self) -> usize {
+        match self {
+            CloudPlace::Models { .. } => 0,
+            CloudPlace::Claude { .. } => MAX_POST_WITH_PHOTO,
+            _ => MAX_POST,
+        }
     }
 
     fn head(&self, key: &str) -> (&str, Cow<'static, str>, String) {

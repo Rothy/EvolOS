@@ -1,0 +1,40 @@
+name = "IKEA Trådfri gateway E1526"
+way = "open"
+state = "analysis"
+next = "Measure where the contacts on the back lead"
+voltage = 5
+
+[[part]]
+what = "Board"
+name = "Polybus_5C, as printed on it"
+evidence = "proven"
+
+[[part]]
+what = "Main module with Wi-Fi"
+name = "Murata Type 1GC"
+evidence = "proven"
+
+[[part]]
+what = "Processor in the module"
+name = "Cypress CYW43907, Cortex-R4 with 320 MHz and 2 MB of memory"
+evidence = "proven"
+
+[[part]]
+what = "Zigbee"
+name = "Silicon Labs EFR32MG1P132GI, directly on the board"
+evidence = "proven"
+
+[[part]]
+what = "Network"
+name = "Broadcom BCM5241"
+evidence = "proven"
+
+[[part]]
+what = "Flash"
+name = "ISSI IS25CQ032, 4 MB"
+evidence = "proven"
+
+[[part]]
+what = "Contacts on the back"
+name = "10 flat ones, and some round ones"
+evidence = "unknown"

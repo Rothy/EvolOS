@@ -6,6 +6,7 @@
 
 extern crate alloc;
 
+mod analysis;
 mod automation;
 mod blocks;
 mod camera;
@@ -45,6 +46,10 @@ use alloc::{string::String, vec::Vec};
 use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
+pub use analysis::{
+    AnalysisEvent, AnalysisRequest, AnalysisState, AnalysisStep, Effort, Finding, MAX_PHOTO,
+    MAX_PHOTO_FILE, MAX_PHOTOS, MAX_REMARK, PHOTO_FOLDER, PhotosEvent, PhotosRequest, Way,
+};
 pub use automation::{AutomationEvent, AutomationRequest, DevicesState, MAX_THINGS, Thing};
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
 pub use camera::{
@@ -94,8 +99,9 @@ pub use seed::Seed;
 pub use serial::{MAX_SERIAL, MAX_WRITES, SerialEvent, SerialRequest};
 pub use settings::{MAX_SETTING_NAME, MAX_SETTING_VALUE, Saving, SettingsEvent, SettingsRequest};
 pub use sharing::{
-    DriverPart, MAX_ISSUE, MAX_POST, MAX_SHARING, PostEvent, PostPlace, PostRequest,
-    SIGN_IN_ADDRESS, SharingEvent, SharingProblem, SharingRequest, SignIn, TriedDevice,
+    DriverPart, MAX_ISSUE, MAX_POST, MAX_POST_WITH_PHOTO, MAX_SHARING, PostEvent, PostPlace,
+    PostRequest, SIGN_IN_ADDRESS, SharingEvent, SharingProblem, SharingRequest, SignIn,
+    TriedDevice,
 };
 pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
 pub use time::{
@@ -273,6 +279,12 @@ pub enum Service {
     Wifi,
     /// The keys send [`WifiKeysEvent`] to the cell `wifi`.
     WifiKeys,
+    /// The program sends [`AnalysisRequest`], the cell `analysis` answers with
+    /// [`AnalysisEvent`].
+    Analysis,
+    /// The cell `analysis` sends [`PhotosRequest`], the storage answers with
+    /// [`PhotosEvent`].
+    Photos,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -696,6 +708,16 @@ pub enum ModelRequest {
         chat: u32,
         text: String,
         last: bool,
+    },
+    /// Comes before `Ask`: only a model answers that can see and that can search
+    /// the web, and it may do both.
+    Search {
+        chat: u32,
+    },
+    /// Comes after `Search`: part of a photo. Several belong together.
+    See {
+        chat: u32,
+        data: Vec<u8>,
     },
 }
 

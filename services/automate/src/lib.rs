@@ -9,10 +9,16 @@ mod automation;
 mod kept;
 mod memory;
 mod note;
+mod proof;
+mod purpose;
 #[cfg(test)]
 mod tests;
+mod watch;
 mod wishes;
 
 pub use automation::Automation;
 pub use note::Note;
+pub use proof::{Proof, Trial};
+pub use purpose::{Fault, Limit, Purpose, Side, Use};
+pub use watch::{State, Watch};
 pub use wishes::MOST_WISHES;

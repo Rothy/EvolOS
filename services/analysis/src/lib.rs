@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod answer;
+mod helper;
 mod known;
 pub mod photo;
 mod question;
@@ -68,6 +69,10 @@ pub struct Analysis {
     answer: String,
     /// What the program kept, until all of it is here.
     arriving: String,
+    /// What the helper heard, until all of it is here.
+    heard: String,
+    /// The last contact that was measured takes the wire for listening.
+    can_listen: bool,
     /// The model already got a second chance to write in the right form.
     was_unreadable: bool,
 }
@@ -208,6 +213,10 @@ impl Analysis {
                     self.task
                 ));
             }
+            AnalysisRequest::Measured(voltage) if step == Step::Measure => self.measured(voltage),
+            AnalysisRequest::Heard { speed, text, last } if step == Step::Listen => {
+                self.hear(speed, &text, last);
+            }
             AnalysisRequest::Again if step == Step::Failed => self.ask_again(),
             AnalysisRequest::Clear if step != Step::Thinking => {
                 self.outputs.clear();
@@ -304,7 +313,7 @@ impl Analysis {
     fn answered(&mut self, end: End) {
         let text = mem::take(&mut self.answer);
         let problem = match end {
-            End::Finished => match answer::read(&text) {
+            End::Finished => match answer::read(&text).filter(|it| self.is_allowed(it)) {
                 Some(answer) => return self.follow(answer),
                 None if !self.was_unreadable => {
                     self.was_unreadable = true;
@@ -333,7 +342,10 @@ impl Analysis {
         if !answer.notes.is_empty() {
             self.notes = answer.notes;
         }
-        self.state.step = answer.step;
+        self.heard.clear();
+        // Only what comes right after measuring is about the same contact.
+        self.can_listen &= answer.step == AnalysisStep::Listen;
+        self.state.step = self.careful(answer.step);
         if !answer.name.is_empty() {
             self.state.name = answer.name;
         }
@@ -341,7 +353,7 @@ impl Analysis {
         self.state.stays_closed |= answer.stays_closed;
         self.tell_answer();
         self.keep(&saved::write(self));
-        if answer.step == AnalysisStep::Photo && !self.has_looked {
+        if self.state.step == AnalysisStep::Photo && !self.has_looked {
             self.look();
         }
     }

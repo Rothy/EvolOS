@@ -80,6 +80,16 @@ pub struct Heard {
     pub faults: u32,
 }
 
+/// Text from an unknown device. It can hold anything, so only letters, tabs and
+/// new lines are left.
+pub fn readable(text: &[u8]) -> impl Iterator<Item = char> {
+    text.iter().filter_map(|&byte| match byte {
+        b'\n' | b'\t' | b' '..=b'~' => Some(char::from(byte)),
+        b'\r' => None,
+        _ => Some('·'),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -9,7 +9,7 @@ use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};
 use evolos_device::{
     Access, Caution, Function, NetworkProblem, NetworkStatus, Part, PublicKey, Refusal, Right,
-    Rights, Start, Value,
+    Rights, Start, Value, Voltage,
 };
 use serde::{Deserialize, Serialize};
 
@@ -321,10 +321,94 @@ pub enum DevicesRequest {
         number: u32,
         agreed: bool,
     },
+    /// Uses the device at this port as the helper, until
+    /// [`DevicesRequest::StopProbe`] or another one. The answers are
+    /// [`DevicesEvent::Probed`]. It only measures and listens.
+    Probe {
+        id: u32,
+        port: u32,
+        probe: Probe,
+    },
+    StopProbe,
+    /// Puts EvolOS Embedded on the board at this port and replaces what is on
+    /// it. A person agreed to that. The answers are
+    /// [`DevicesEvent::Installing`]. It cannot be stopped, because a board with
+    /// half of it does not work.
+    Install {
+        id: u32,
+        port: u32,
+    },
     /// Automation runs on this EvolOS of the unit from now on, and the devices
     /// stay where they are. Only a person may cause it, and only on the active
     /// manager. See docs/adr/0056-automation-beside-devices.md
     RunAutomation(PublicKey),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BoardStep {
+    Writing {
+        percent: u8,
+    },
+    /// All of it is there, and the board starts.
+    Starting,
+    /// The end. What is there now comes as [`DevicesEvent::Plugged`].
+    Done,
+    /// The end.
+    Failed(BoardProblem),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum BoardProblem {
+    /// This EvolOS has no firmware for this chip, or the file is damaged.
+    NoFile,
+    /// The board has the same version already, or a newer one.
+    NotNewer,
+    /// Its chip is another one, is locked or has too little memory.
+    Unfit,
+    /// Somebody else uses the port, or nothing is there.
+    Busy,
+    Silent,
+    Unplugged,
+    /// The chip did not take a piece. The board does not work until somebody
+    /// installs it again.
+    Stopped,
+}
+
+/// What the helper does on a board that nobody knows yet, see
+/// docs/adr/0071-one-helper-for-old-devices.md.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Probe {
+    Voltage,
+    /// To a serial port. The helper finds its speed.
+    Listen,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Probed {
+    /// Comes again and again, so a person sees what a contact does.
+    Voltage(Voltage),
+    /// From now on, it hears what the board says.
+    Listening,
+    /// What came since the last one, without anything but letters.
+    Heard {
+        speed: u32,
+        text: String,
+        /// Some of it was no letter at this speed.
+        is_unclear: bool,
+    },
+    /// The end.
+    Failed(ProbeProblem),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ProbeProblem {
+    Unplugged,
+    Silent,
+    /// Its firmware cannot do this yet.
+    TooOld,
+    Refused(Refusal),
+    /// Somebody else uses the port, or there is no device.
+    Busy,
 }
 
 /// One device may use one output of another one.
@@ -533,6 +617,17 @@ pub enum DevicesEvent {
     /// A person has to decide this. There is one at a time, and `None` means that
     /// nobody waits for an answer any more.
     Question(Option<Question>),
+    /// What the helper found out for the [`DevicesRequest::Probe`] with this
+    /// number.
+    Probed {
+        id: u32,
+        probed: Probed,
+    },
+    /// How far the [`DevicesRequest::Install`] with this number is.
+    Installing {
+        id: u32,
+        step: BoardStep,
+    },
 }
 
 /// Names in one [`DevicesEvent::Overruled`].

@@ -5,10 +5,12 @@
 
 extern crate alloc;
 
+mod helper;
 mod pictures;
 mod state;
 #[cfg(test)]
 mod tests;
 mod view;
 
+pub use helper::Spare;
 pub use state::{Action, Analysis, Order};

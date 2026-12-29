@@ -1,9 +1,6 @@
 use std::{collections::VecDeque, time::Duration};
 
-use crate::{
-    tests::{BRIDGE, Board},
-    *,
-};
+use crate::{fake::Board, tests::BRIDGE, *};
 
 const MEMORY: usize = 1 << 20;
 

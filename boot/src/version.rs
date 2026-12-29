@@ -93,7 +93,9 @@ impl Version {
     /// as a cell or as something a cell needs. The kernel is not meant.
     pub fn has_part(&self, name: &str) -> bool {
         let is_listed = |(list, _): &(List, String)| list.file(name).is_some();
-        let is_cell = name.ends_with(".ELF") || name.ends_with(".FW");
+        let is_cell = [".ELF", ".FW", ".EFW"]
+            .iter()
+            .any(|end| name.ends_with(end));
         is_cell || (name != KERNEL && self.list.as_ref().is_some_and(is_listed))
     }
 

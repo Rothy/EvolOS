@@ -1,6 +1,6 @@
 //! What the helper measures and hears, in words for people.
 
-use evolos_device::{MEASURING_PIN, SPEEDS, Voltage};
+use evolos_device::{MEASURING_PIN, SPEEDS, Voltage, readable};
 
 /// Less than this is the ground or noise, in millivolts.
 const NOTHING: u32 = 100;
@@ -55,15 +55,9 @@ pub fn speeds() -> String {
     format!("The speed has to be one of these: {all}.")
 }
 
-/// Text from an unknown device. It must not control the terminal, so only
-/// letters, tabs and new lines are left.
+/// Text from an unknown device. It must not control the terminal.
 pub fn heard(text: &[u8]) -> String {
-    let shown = text.iter().filter_map(|&byte| match byte {
-        b'\n' | b'\t' | b' '..=b'~' => Some(char::from(byte)),
-        b'\r' => None,
-        _ => Some('·'),
-    });
-    shown.collect()
+    readable(text).collect()
 }
 
 #[cfg(test)]

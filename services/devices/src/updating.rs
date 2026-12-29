@@ -639,7 +639,7 @@ impl Devices {
 
 /// The version in a file for this chip. `None` if it is none, or if its
 /// publisher did not sign exactly this.
-fn version(chip: &str, length: u32, data: &[u8]) -> Option<String> {
+pub(crate) fn version(chip: &str, length: u32, data: &[u8]) -> Option<String> {
     let offer = package::read_head(data, length)?.offer;
     let mark = offer.signature.concat();
     let is_real = is_signed(
@@ -655,7 +655,7 @@ fn version(chip: &str, length: u32, data: &[u8]) -> Option<String> {
 
 /// `None` if the file is damaged. The device checks all of it again. This
 /// EvolOS vouches for what is on its own stick, so it signs it too.
-fn image(mut file: Vec<u8>, publisher: Option<&Publisher>) -> Option<Image> {
+pub(crate) fn image(mut file: Vec<u8>, publisher: Option<&Publisher>) -> Option<Image> {
     let package = package::read_head(&file, file.len() as u32)?;
     let content = file.split_off(package.start as usize);
     let hash: [u8; 32] = Sha256::digest(&content).into();

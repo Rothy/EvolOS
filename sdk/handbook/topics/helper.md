@@ -2,4 +2,4 @@
 
 > Search: generalhelfer, helper old devices, measure contacts, measure voltage, listen serial port, usb serial adapter, find baud rate, kontakte messen, spannung messen, serielle schnittstelle abhören
 
-An ESP32-C3 with EvolOS Embedded 0.9.0 can measure a voltage of up to 13 V with two resistors, and listen to a serial port of up to 3.3 V. It never sends. So you find out what the contacts of an old device do. Today you use it from a development PC, not from EvolOS yet. How to connect it is in embedded/README.md at github.com/Rothy/EvolOS. Never use it on a device with mains voltage inside.
+A helper is an ESP32-C3 that measures up to 13 V with two resistors, and listens to a serial port of up to 3.3 V. It never sends. EvolOS makes it for you: write `upcycle` with the name of your device. When the AI wants to measure, plug a board into USB and select **Make it my helper**. This replaces what is on the board. Then touch the contact that EvolOS names, and the AI reads the value. Never use it on a device with mains voltage inside.

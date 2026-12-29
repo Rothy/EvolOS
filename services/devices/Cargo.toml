@@ -29,3 +29,4 @@ evolos-automate = { path = "../automate" }
 evolos-cable = { path = "../../embedded/cable" }
 evolos-fake-device = { path = "../../tests/device" }
 evolos-embedded = { path = "../../embedded/core" }
+evolos-recognize = { path = "../../embedded/recognize", features = ["fake"] }

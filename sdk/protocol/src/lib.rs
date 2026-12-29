@@ -47,8 +47,9 @@ use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
 pub use analysis::{
-    AnalysisEvent, AnalysisRequest, AnalysisState, AnalysisStep, Effort, Finding, MAX_PHOTO,
-    MAX_PHOTO_FILE, MAX_PHOTOS, MAX_REMARK, PHOTO_FOLDER, PhotosEvent, PhotosRequest, Way,
+    AnalysisEvent, AnalysisRequest, AnalysisState, AnalysisStep, Effort, Finding, MAX_HEARD,
+    MAX_PHOTO, MAX_PHOTO_FILE, MAX_PHOTOS, MAX_REMARK, PHOTO_FOLDER, PhotosEvent, PhotosRequest,
+    Way,
 };
 pub use automation::{AutomationEvent, AutomationRequest, DevicesState, MAX_THINGS, Thing};
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
@@ -66,12 +67,13 @@ pub use control::{
     ThingKind,
 };
 pub use devices::{
-    Board, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind,
-    DeviceListEvent, DeviceListRequest, DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest,
-    FIRST_RIGHTS, FunctionInfo, Harm, Introduction, IntroductionInfo, IntroductionState,
-    JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST, MAX_MANAGERS, MAX_SAID,
-    MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep, PartInfo, Plugged,
-    PluggedState, Question, Said, Standing, UnitInfo, Update, UpdateWait, Updates, unit_name,
+    Board, BoardProblem, BoardStep, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo,
+    DeviceKind, DeviceListEvent, DeviceListRequest, DeviceProblem, DeviceSetup, DevicesEvent,
+    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Introduction, IntroductionInfo,
+    IntroductionState, JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST, MAX_MANAGERS,
+    MAX_SAID, MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep, PartInfo, Plugged,
+    PluggedState, Probe, ProbeProblem, Probed, Question, Said, Standing, UnitInfo, Update,
+    UpdateWait, Updates, unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, CardLink, Ethernet, InputDriver, NetworkDriver, Started};

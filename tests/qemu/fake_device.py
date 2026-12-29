@@ -91,6 +91,13 @@ class FakeDevice(FakeServer):
     def firmware(self) -> str:
         return self._do("firmware")
 
+    def make_bare(self) -> bytes:
+        """From now on, it is a new board at the cable. Returns the signed firmware for it."""
+        return bytes.fromhex(self._do("bare"))
+
+    def apply(self, pin: int, millivolts: int) -> None:
+        assert self._do(f"apply {pin} {millivolts}") == "done"
+
     def is_used(self, pin: int) -> bool:
         return self._do(f"pin {pin}") != "free"
 

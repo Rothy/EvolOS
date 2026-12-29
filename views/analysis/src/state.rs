@@ -12,7 +12,7 @@ use evolos_protocol::{
     Way, keys,
 };
 
-use crate::pictures::Pictures;
+use crate::{helper::Helper, pictures::Pictures};
 
 /// Pixels for each press of an arrow key.
 const LINE: i32 = 52;
@@ -36,6 +36,18 @@ pub enum Action {
     Choose(u8),
     Done,
     DidNotWork,
+    /// Gives the model what the helper shows.
+    Take,
+    HeardNothing,
+    CannotReach,
+    /// The person cannot have a helper, so the model finds another way.
+    NoBoard,
+    /// The program looks for another device that helps.
+    OtherHelper,
+    ProbeAgain,
+    /// The board at USB gets EvolOS Embedded, or a newer one.
+    MakeHelper,
+    LookAtSpare,
     Again,
     Stop,
     /// Makes room for another device.
@@ -73,6 +85,7 @@ pub struct Analysis {
     pub(crate) findings: Vec<Finding>,
     pub(crate) ways: Vec<Way>,
     pub(crate) pictures: Pictures,
+    pub(crate) helper: Helper,
     /// The photo that the model looks at.
     pub(crate) shown: Option<u8>,
     /// The model has answered before.
@@ -159,6 +172,7 @@ impl Analysis {
             AnalysisEvent::State(state) => {
                 if state.step != self.state.step {
                     self.leave_page();
+                    self.helper.forget();
                 }
                 if state.step != Step::Thinking {
                     self.shown = None;
@@ -208,6 +222,8 @@ impl Analysis {
         self.pictures.clear();
         (self.model, self.wish) = (old.model, old.wish);
         self.keeps_results = old.keeps_results;
+        self.helper = old.helper;
+        self.helper.forget();
     }
 
     pub fn set_model(&mut self, name: String) {
@@ -218,7 +234,7 @@ impl Analysis {
         mem::take(&mut self.orders)
     }
 
-    fn tell(&mut self, request: AnalysisRequest) {
+    pub(crate) fn tell(&mut self, request: AnalysisRequest) {
         self.orders.push(Order::Tell(request));
     }
 
@@ -258,6 +274,14 @@ impl Analysis {
                 self.tell(AnalysisRequest::Show(index));
             }
             Action::CannotShow => self.say_words("I cannot take this photo."),
+            Action::Take => self.take_probe(),
+            Action::HeardNothing => {
+                self.say_words("I started the device again. It says nothing here.")
+            }
+            Action::CannotReach => self.say_words("I cannot reach this contact."),
+            Action::NoBoard => self.say_words("I have no board for the helper."),
+            Action::OtherHelper | Action::ProbeAgain => self.helper.forget(),
+            Action::MakeHelper | Action::LookAtSpare => {}
             Action::DidNotWork => self.say_words("I tried it. It did not work."),
             Action::Choose(index) => self.tell(AnalysisRequest::Choose(index)),
             Action::Done => self.tell(AnalysisRequest::Done),

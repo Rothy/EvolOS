@@ -320,7 +320,7 @@ const SERVICES: &[Manifest] = &[
         file: "DEVICES.ELF",
         priority: Priority::Interactive,
         memory_limit: 32 * MIB,
-        grants: &[Grant::Random],
+        grants: &[Grant::Random, Grant::DeviceFiles(&["ESP32C3.EFW"])],
         essential: false,
     },
     Manifest {
@@ -895,7 +895,13 @@ mod tests {
         let around: Vec<_> = neighbours("iwx").collect();
         assert_eq!(around, ["network", "wifi"]);
         let readers = holders_of(|grant| matches!(grant, Grant::DeviceFiles(_)));
-        assert_eq!(readers, ["iwx"]);
+        assert_eq!(readers, ["devices", "iwx"]);
+        // Neither can read the files of the other.
+        let iwx = CELLS.iter().find(|cell| cell.name == "iwx").unwrap();
+        assert!(iwx.grants.iter().all(|grant| match grant {
+            Grant::DeviceFiles(names) => names.iter().all(|name| !name.ends_with(".EFW")),
+            _ => true,
+        }));
         for (service, cells) in [
             (Service::Radio, ["iwx", "wifi"]),
             (Service::Wifi, ["chat", "wifi"]),
@@ -919,7 +925,9 @@ mod tests {
     #[test]
     fn the_devices_only_reach_the_home_network_and_what_is_plugged_in() {
         let devices = CELLS.iter().find(|cell| cell.name == "devices").unwrap();
-        assert_eq!(devices.grants, [Grant::Random]);
+        // The firmware for new boards is the only file it can read.
+        let firmware = Grant::DeviceFiles(&["ESP32C3.EFW"]);
+        assert_eq!(devices.grants, [Grant::Random, firmware]);
         assert!(!devices.essential);
         let around: Vec<_> = neighbours("devices").collect();
         assert_eq!(around, ["chat", "network", "storage", "automate", "usb"]);

@@ -1,8 +1,12 @@
 //! The way of an old gateway to its second life.
 
 use evolos_analysis_view::Action;
+use evolos_chat::app::Effect;
+use evolos_device::Voltage;
 use evolos_protocol::{
-    AnalysisEvent, AnalysisState, AnalysisStep, Cloud, Effort, Finding, RemoteModel, Server, Way,
+    AnalysisEvent, AnalysisState, AnalysisStep, Board, BoardProblem, BoardStep, Cloud,
+    DevicesEvent, DevicesRequest, Effort, Finding, Plugged, PluggedState, ProbeProblem, Probed,
+    RemoteModel, Server, Way,
 };
 
 use crate::{Pictures, SMALL, TINY, USUAL, WIDE};
@@ -100,6 +104,7 @@ pub fn show(all: &mut Pictures) {
     all.app.change_analysis(Action::Share);
     save(all, "share");
     all.app.act(evolos_chat::app::Action::Cancel);
+    measure(all);
     say(all, "Your gateway works again, and it belongs to you.");
     go_to(all, AnalysisStep::End, "IKEA gateway for lamps");
     save(all, "end");
@@ -108,6 +113,98 @@ pub fn show(all: &mut Pictures) {
     go_to(all, AnalysisStep::Failed, "IKEA gateway for lamps");
     save(all, "failed");
     all.app.change_analysis(Action::Close);
+}
+
+/// The helper at USB measures and listens.
+fn measure(all: &mut Pictures) {
+    say(all, "You are close. Now we find out where it talks.");
+    let task = "Hold the black wire to the metal around the network socket. Then touch the third \
+                contact from the left with the measuring wire.";
+    all.app.analysis(AnalysisEvent::Task(task.into()));
+    find(all, [true, true, true]);
+    note(all);
+    go_to(all, AnalysisStep::Measure, "IKEA gateway for lamps");
+    save(all, "no-helper");
+    let mut board = Board {
+        chip: "ESP32-C3".into(),
+        is_supported: true,
+        id: None,
+        memory: Some(4 << 20),
+        is_locked: false,
+        is_encrypted: false,
+        has_firmware: Some(true),
+        firmware: "Arduino program".into(),
+    };
+    plug(all, 4, PluggedState::Board(board.clone()));
+    save(all, "make-helper");
+    all.app.change_analysis(Action::MakeHelper);
+    let effects = all.app.take_effects().into_iter();
+    let ids = effects.filter_map(|effect| match effect {
+        Effect::Devices(DevicesRequest::Install { id, .. }) => Some(id),
+        _ => None,
+    });
+    for id in ids {
+        let step = BoardStep::Writing { percent: 42 };
+        all.app.device(DevicesEvent::Installing { id, step });
+        save(all, "making-helper");
+        let step = BoardStep::Failed(BoardProblem::Unplugged);
+        all.app.device(DevicesEvent::Installing { id, step });
+        board.has_firmware = Some(false);
+        plug(all, 4, PluggedState::Board(board.clone()));
+        save(all, "helper-unplugged");
+    }
+    for (port, name) in [(4, "Probe"), (5, "Lamp")] {
+        let state = PluggedState::Embedded {
+            name: name.into(),
+            chip: "ESP32-C3".into(),
+            firmware: "0.9.0".into(),
+            id: [port as u8; 6],
+        };
+        plug(all, port, state);
+    }
+    save(all, "measure-wait");
+    let id = probe(all);
+    let (low, mean, high) = (593, 595, 597);
+    let probed = Probed::Voltage(Voltage { low, mean, high });
+    all.app.device(DevicesEvent::Probed { id, probed });
+    save(all, "measure");
+
+    say(all, "3.3 V, that fits. We listen to this contact.");
+    let task = "Leave the black wire where it is. Touch the same contact with the listening wire.";
+    all.app.analysis(AnalysisEvent::Task(task.into()));
+    find(all, [true, true, true]);
+    note(all);
+    go_to(all, AnalysisStep::Listen, "IKEA gateway for lamps");
+    save(all, "listen-wait");
+    let id = probe(all);
+    let text = "Boot 1.4.2\nflash ok, 2 images\nstart image 1\nradio ready\nnetwork: waiting \
+                for the cable\n";
+    let probed = Probed::Heard {
+        speed: 115_200,
+        text: text.into(),
+        is_unclear: false,
+    };
+    all.app.device(DevicesEvent::Probed { id, probed });
+    save(all, "listen");
+    let probed = Probed::Failed(ProbeProblem::Silent);
+    all.app.device(DevicesEvent::Probed { id, probed });
+    save(all, "helper-silent");
+}
+
+fn plug(all: &mut Pictures, port: u32, state: PluggedState) {
+    let name = "USB".into();
+    let plugged = Plugged { port, name, state };
+    all.app.device(DevicesEvent::Plugged(plugged));
+}
+
+/// The number of the last order to the helper.
+fn probe(all: &mut Pictures) -> u32 {
+    let orders = all.app.take_effects().into_iter();
+    let mut ids = orders.filter_map(|effect| match effect {
+        Effect::Devices(DevicesRequest::Probe { id, .. }) => Some(id),
+        _ => None,
+    });
+    ids.next_back().expect("the helper has to begin")
 }
 
 fn save(all: &mut Pictures, name: &str) {

@@ -200,7 +200,7 @@ impl Center {
     }
 
     /// To Automation on another EvolOS.
-    fn say(&mut self, to: PublicKey, message: &[u8]) -> Vec<Effect> {
+    pub(crate) fn say(&mut self, to: PublicKey, message: &[u8]) -> Vec<Effect> {
         #[cfg(test)]
         if let Some(fake) = &mut self.fake {
             fake.said.push((to, message.into()));

@@ -2,7 +2,7 @@
 //! fail, and somebody in it who wants to do harm.
 
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     net::SocketAddr,
     sync::atomic::{AtomicU64, Ordering},
     time::Duration,
@@ -60,6 +60,8 @@ pub(crate) struct Home {
     pub things: Vec<(FakeDevice, SocketAddr)>,
     /// Firmware on the stick of every PC, by the kind of chip.
     pub files: BTreeMap<String, Vec<u8>>,
+    /// These got a message, so their cell wakes up.
+    pub woken: BTreeSet<usize>,
     /// Of each PC to the devices, with the number of the line.
     sockets: BTreeMap<(usize, u32), (usize, Place)>,
 }
@@ -106,6 +108,7 @@ impl Home {
             is_split: false,
             things: Vec::new(),
             files: BTreeMap::new(),
+            woken: BTreeSet::new(),
             sockets: BTreeMap::new(),
         };
         for at in 0..count {
@@ -193,6 +196,7 @@ impl Home {
                 return;
             }
         };
+        self.woken.insert(at);
         let now = self.now_of(at);
         let effects = self.pcs[at].center.network(event, now);
         self.follow(at, effects);
@@ -207,6 +211,7 @@ impl Home {
             events.extend(gone.map(|((at, id), _)| (at, ConnectionEvent::Closed { id })));
         }
         for (at, event) in events {
+            self.woken.insert(at);
             let now = self.now_of(at);
             let effects = self.pcs[at].center.network(event, now);
             self.follow(at, effects);
@@ -239,12 +244,14 @@ impl Home {
     }
 
     pub fn ask(&mut self, at: usize, request: DevicesRequest) {
+        self.woken.insert(at);
         let now = self.now_of(at);
         let effects = self.pcs[at].center.chat(request, now);
         self.follow(at, effects);
     }
 
     fn tell(&mut self, at: usize, event: UnitConnectionEvent) {
+        self.woken.insert(at);
         let now = self.now_of(at);
         let effects = self.pcs[at].center.units(event, now);
         self.follow(at, effects);
@@ -424,12 +431,21 @@ impl Home {
     }
 
     pub fn switch_on_with(&mut self, at: usize, list: &[u8]) {
-        let old = &self.pcs[at];
-        let record = old.center.devices.seat().follower();
-        let record = record.map(Follower::write).unwrap_or_default();
+        let record = self.record(at);
+        self.switch_on_from(at, list, &record);
+    }
+
+    /// What the stick has for Automation.
+    pub fn record(&self, at: usize) -> Vec<u8> {
+        let record = self.pcs[at].center.devices.seat().follower();
+        record.map(Follower::write).unwrap_or_default()
+    }
+
+    /// With both files of its stick.
+    pub fn switch_on_from(&mut self, at: usize, list: &[u8], record: &[u8]) {
         self.pcs[at] = Pc {
-            ahead: old.ahead,
-            ..pc(list, &record)
+            ahead: self.pcs[at].ahead,
+            ..pc(list, record)
         };
         self.start(at);
     }

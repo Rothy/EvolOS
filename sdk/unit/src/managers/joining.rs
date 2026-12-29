@@ -219,3 +219,46 @@ impl<P: Part> Managers<P> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::Home;
+
+    /// Until both people have agreed, it can be anybody, so nothing is skipped.
+    #[test]
+    fn an_unknown_message_ends_the_comparison() {
+        for (from, to) in [(0, 1), (1, 0)] {
+            for has_agreed in [false, true] {
+                let mut home = Home::founded(2);
+                home.compare(1);
+                if has_agreed {
+                    home.order(to, Order::SameDigits);
+                }
+                let mut lines = home.pcs[from].managers.lines.iter_mut();
+                let sent = lines.find_map(|line| match &mut line.state {
+                    State::Comparing { secured, .. } => {
+                        Some((line.id, secured.encrypt(&[99, 1, 2])))
+                    }
+                    _ => None,
+                });
+                let (id, data) = sent.unwrap();
+                let send = UnitConnectionRequest::Send { id, data };
+                home.carry(from, Vec::from([Act::Network(send)]));
+                home.deliver();
+                for pc in &home.pcs {
+                    assert!(pc.managers.lines.is_empty());
+                    let failed = |news: &News| matches!(news, News::Joining(Joining::Failed(_)));
+                    assert!(pc.news.iter().any(failed));
+                }
+                for pc in [0, 1] {
+                    home.order(pc, Order::SameDigits);
+                }
+                home.pass(4);
+                assert_eq!(home.texts(), ["milk", ""]);
+                let unit = home.pcs[0].note.seat.unit().unwrap();
+                assert_eq!(unit.members.all.len(), 1);
+            }
+        }
+    }
+}

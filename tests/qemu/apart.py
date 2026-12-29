@@ -31,6 +31,7 @@ IS_USED = "[devices] automation: another EvolOS uses the devices here"
 NOT_HERE = "[automate] things: 1, used by another EvolOS"
 READY = "[automate] things: 1, ready"
 SAVED = "[storage] saved the state of automation"
+MOVED = "changing the active manager"
 QUESTION = "[devices] automation: the chat gets a question"
 
 
@@ -56,6 +57,7 @@ def use_other_devices(
         switch_from_there(person, other, device)
         # The second computer loses its power while the card is open.
         press_switch(second, other, device, is_on=True)
+        assert MOVED not in second.output, "the devices never moved"
         log = len(guest.output)
     log = guest.expect(ALONE, REPLY_TIMEOUT, log)
     assert device.light_is_on(), "nobody agreed"
@@ -75,6 +77,7 @@ def use_other_devices(
         second.expect(READY, REPLY_TIMEOUT)
         type(person)(second, folder).look()
         assert QUESTION not in second.output, "it only compares"
+        assert MOVED not in second.output
         assert not device.light_is_on(), "the light stays as the person wanted it last"
         log = len(guest.output)
     guest.expect(ALONE, REPLY_TIMEOUT, log)
@@ -86,8 +89,9 @@ def use_other_devices(
         second.expect(NOT_HERE, REPLY_TIMEOUT)
         type(person)(second, folder).look()
         assert READY not in second.output and QUESTION not in second.output
+        assert MOVED not in second.output
         assert device.light_is_on(), "it switches nothing"
-    assert "changing the active manager" not in guest.output, "the devices never moved"
+    assert MOVED not in guest.output, "the devices never moved"
     check_packets(network, device)
     person.shut_down()
 

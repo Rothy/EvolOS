@@ -17,6 +17,14 @@ wiki = "Computers"
 picture = "install-question.png"
 
 [[page]]
+address = "embedded"
+name = "Embedded"
+title = "EvolOS Embedded: firmware for ESP32 boards and their sensors"
+description = "A small board that knows its own sensors and outputs. Pair it over USB, then use it in the home network without a cloud."
+wiki = "Embedded"
+picture = "device-page.png"
+
+[[page]]
 address = "upcycling"
 name = "Upcycling"
 title = "Upcycling old devices: a second life for PCs and gadgets"
@@ -26,28 +34,27 @@ picture = "device-usb.png"
 devices = true
 
 [[page]]
-address = "embedded"
-name = "Embedded"
-title = "EvolOS Embedded: firmware for ESP32 boards and their sensors"
-description = "A small board that knows its own sensors and outputs. Pair it over USB, then use it in the home network without a cloud."
-wiki = "Embedded"
-picture = "device-page.png"
+address = "features"
+name = "Features"
+title = "Features of EvolOS: automation and device management"
+description = "What EvolOS does with your devices: see and switch their outputs, and keep an overview of many boards by place and room."
+index = true
 
 [[page]]
-address = "device-management"
+address = "features/automation"
+name = "Automation"
+title = "Automation with EvolOS: a home that asks before it acts"
+description = "Say what you want in the chat. EvolOS knows what can do harm, such as a heater, and asks before it switches it."
+wiki = "Places"
+picture = "device-question.png"
+
+[[page]]
+address = "features/device-management"
 name = "Device management"
 title = "Device management with EvolOS: from three devices to three hundred"
 description = "One list for all microcontrollers with EvolOS Embedded, sorted by place and room, with a copy on a second computer."
 wiki = "Device-management"
 picture = "devices.png"
-
-[[page]]
-address = "places"
-name = "Places"
-title = "Homes and buildings with EvolOS: it asks before it acts"
-description = "Say what you want in the chat. EvolOS knows what can do harm, such as a heater, and asks before it switches it."
-wiki = "Places"
-picture = "device-question.png"
 
 [[page]]
 address = "security"
@@ -78,6 +85,7 @@ name = "Documentation"
 title = "EvolOS documentation"
 description = "Guides for starting EvolOS from a USB stick, for its architecture, for microcontrollers and for taking part."
 index = true
+note = "Why things are the way they are is in the [decisions](docs/adr)."
 
 [[page]]
 address = "docs/usb-stick"

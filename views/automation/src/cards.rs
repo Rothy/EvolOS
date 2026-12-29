@@ -239,7 +239,12 @@ fn promise(sensor: &Sensor) -> Option<String> {
         Watched::Settling { .. } => sensor.proof == Some(Proof::Waiting),
         _ => false,
     };
-    let limit = sensor.limit.filter(|_| is_kept)?;
+    plan(sensor).filter(|_| is_kept)
+}
+
+/// What is told and when, whether or not it is watched now.
+pub(crate) fn plan(sensor: &Sensor) -> Option<String> {
+    let limit = sensor.limit?;
     let (at, unit, minutes) = (number(limit.at), &sensor.unit, limit.lasts / 60);
     Some(match sensor.what_for? {
         Use::Freezer => format!(
@@ -318,7 +323,7 @@ fn named(sensor: &Sensor) -> String {
     format!("{} {}", sensor.what, value(sensor))
 }
 
-fn value(sensor: &Sensor) -> String {
+pub(crate) fn value(sensor: &Sensor) -> String {
     match sensor.thousandths {
         Some(value) => format!("{} {}", number(value), sensor.unit),
         None => "no value".into(),
@@ -326,7 +331,7 @@ fn value(sensor: &Sensor) -> String {
 }
 
 /// With one digit after the point, or none if it is a zero.
-fn number(thousandths: i32) -> String {
+pub(crate) fn number(thousandths: i32) -> String {
     let tenths = (thousandths.unsigned_abs() + 50) / 100;
     let minus = if thousandths < 0 && tenths > 0 {
         "-"

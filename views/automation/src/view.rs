@@ -14,13 +14,14 @@ use evolos_elements::{
     select::Choice,
     style::{
         AMBER, APART, BESIDE, BODY, BUTTON, DOT, EDGE, GAP, GROUND, HEADING, INSET, LINE, LIVING,
-        MARGIN, MUTED, NEAR, RADIUS, ROW, SMALL, STROKE, SWITCH, TEXT,
+        MARGIN, MUTED, NEAR, RADIUS, ROW, SMALL, STROKE, SWITCH, TEXT, TITLE,
     },
 };
 use evolos_protocol::{ControlProblem, DevicesState, ThingKind};
 
 use crate::{
     apart::{MOVED, NOT_ALLOWED, Runs},
+    net::{SHOW, Step},
     rooms::Room,
     state::{Action, Automation, Paired},
     things::Kept,
@@ -67,7 +68,9 @@ impl Automation {
         let mut scene = Scene::new(fonts, whole);
         (scene.focus, scene.hover, scene.pressed) = (self.focus, self.hover, self.pressed);
         scene.fill(whole, 0, GROUND);
-        if self.is_empty() {
+        if self.is_net_shown() {
+            self.draw_net(&mut scene, whole);
+        } else if self.is_empty() {
             self.draw_nothing(&mut scene, whole);
         } else {
             self.draw_list(&mut scene, whole);
@@ -148,6 +151,18 @@ impl Automation {
         let mut search = take(&mut self.search);
         let mut head = Flow::new(at);
         head.add(|at| scene.heading(at, 1, "Automation"));
+        let show = Button::new(Some(Action::Net(Step::Open)), SHOW, Look::Outlined);
+        let own = scene.width_of(&show);
+        // Beside the title, but not below the button that closes the view.
+        let title = scene.fonts.width(TITLE.style(Face::Bold), "Automation") as i32 + GAP;
+        let right = (at.x + width).min(whole.width - STRIP);
+        let mut place = Rect::new(right - own, at.y, own, BUTTON);
+        if at.x + title > place.x {
+            head.near(|at| {
+                place = Rect::new(at.x, at.y, own.min(at.width), BUTTON);
+                BUTTON
+            });
+        }
         head.add(|at| {
             let field = Field {
                 placeholder: "Search by name, room or device",
@@ -171,6 +186,8 @@ impl Automation {
             flow.height()
         });
         self.list = scroll;
+        // The keyboard comes to it after the list, like to the button that closes.
+        scene.shortened_button(place, &show);
     }
 
     /// What is wrong with all of them.

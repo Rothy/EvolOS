@@ -6,15 +6,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use evolos_automation_view::{Action, Automation, Paired, Return, Runs};
+use evolos_actions::Layout;
+use evolos_automation_view::{
+    Action, Automation, Paired, Return, Runs,
+    net::{Addition, Away, Days, Does, Link, Net, Node, Pause, Start, State, Step, What},
+};
 use evolos_elements::{
     font::Fonts,
     paint::{Picture, Rect},
 };
 use evolos_protocol::{
-    AutomationEvent, AutomationRequest, Contact, ControlProblem, DevicesState, Harm, Limit, Proof,
-    Sensor, Side, Thing, ThingId, ThingKind, Use, Watched,
+    AutomationEvent, AutomationRequest, Contact, ControlProblem, DevicesState, Harm, Key, Limit,
+    Proof, Sensor, Side, Thing, ThingId, ThingKind, Use, Watched, keys,
 };
+
+#[path = "../src/net/example.rs"]
+mod example;
 
 const NOW: Duration = Duration::from_secs(4000);
 const USUAL: (i32, i32) = (1366, 768);
@@ -391,11 +398,129 @@ fn save_sensors(folder: &Path) {
     }
 }
 
+fn press(view: &mut Automation, usage: u8) {
+    let key = Key {
+        usage,
+        ..Key::default()
+    };
+    let mut fonts = Fonts::new();
+    view.view(&mut fonts, USUAL);
+    if let Some(action) = view.key(&mut fonts, key, Layout::Us) {
+        view.act(action);
+    }
+    view.view(&mut fonts, USUAL);
+}
+
+/// Invented automations, because only those of sensors exist so far.
+fn save_net(folder: &Path) {
+    let started = || {
+        let mut view = Automation::default();
+        view.tick(example::NOW);
+        view.set_clock(Some(example::WALL));
+        view
+    };
+    let (garden, pump) = example::garden();
+    let mut view = started();
+    view.show_net(garden.clone());
+    save(&mut view, folder, "40-net-garden", USUAL);
+    view.act(Action::Net(Step::Select(pump)));
+    save(&mut view, folder, "41-net-pump", USUAL);
+    save(&mut view, folder, "41-net-pump-1024", (1024, 700));
+    save(&mut view, folder, "41-net-pump-wide", (1920, 1080));
+    save(&mut view, folder, "41-net-pump-small", SMALL);
+    save(&mut view, folder, "41-net-pump-narrow", (400, 1700));
+    for _ in 0..3 {
+        press(&mut view, keys::DOWN);
+    }
+    press(&mut view, keys::RIGHT);
+    press(&mut view, keys::ENTER);
+    save(&mut view, folder, "42-net-explained", USUAL);
+    let mut away = garden;
+    away.away.push(Away {
+        system: None,
+        since: Some(example::SINCE),
+    });
+    view.show_net(away);
+    view.act(Action::Net(Step::Select(pump)));
+    save(&mut view, folder, "43-net-away", USUAL);
+
+    for count in [50, 300, 1000] {
+        let mut view = started();
+        let net = example::many(count);
+        let begin = Instant::now();
+        view.show_net(net);
+        println!("net of {count} things: {:?} to arrange it", begin.elapsed());
+        save(
+            &mut view,
+            folder,
+            &format!("44-net-{count}-narrow"),
+            (400, 1000),
+        );
+        let mut fonts = Fonts::new();
+        let mut picture = Picture::new(USUAL.0, USUAL.1);
+        for name in ["far", "open", "close"] {
+            // The first time, the letters are drawn too.
+            let items = view.view(&mut fonts, USUAL);
+            picture.paint(&items, Rect::new(0, 0, USUAL.0, USUAL.1), &mut fonts);
+            let begin = Instant::now();
+            let items = view.view(&mut fonts, USUAL);
+            let arranged = begin.elapsed();
+            picture.paint(&items, Rect::new(0, 0, USUAL.0, USUAL.1), &mut fonts);
+            let all = begin.elapsed();
+            println!("net of {count} things, {name}: {arranged:?}, {all:?} with the pixels");
+            save(&mut view, folder, &format!("45-net-{count}-{name}"), USUAL);
+            match name {
+                "far" => view.act(Action::Net(Step::Room(1))),
+                _ => (0..3).for_each(|_| view.act(Action::Net(Step::Closer))),
+            }
+        }
+    }
+    let mut view = started();
+    view.connected();
+    view.event(AutomationEvent::Devices(DevicesState::Active));
+    save_net_of_sensors(folder, &mut view);
+}
+
+/// What exists today.
+fn save_net_of_sensors(folder: &Path, view: &mut Automation) {
+    let since = example::SINCE;
+    let all = [
+        ("Small screen", "Kitchen", -18_000, Watched::Well),
+        ("Blue board", "Cellar", -9_300, Watched::Alert { since }),
+        ("Old board", "Cellar", -17_500, Watched::Silent { since }),
+    ];
+    for (number, (from, room, value, watched)) in all.into_iter().enumerate() {
+        view.event(AutomationEvent::Sensor(Sensor {
+            room: Some(room.into()),
+            what_for: Some(Use::Freezer),
+            limit: Some(Limit {
+                side: Side::Above,
+                at: -12_000,
+                well: -14_000,
+                lasts: 1200,
+            }),
+            watched,
+            ..sensor(from, "temperature", "°C", value)
+        }));
+        save(view, folder, &format!("46-net-button-{number}"), USUAL);
+        view.act(Action::Net(Step::Open));
+        save(view, folder, &format!("47-net-sensors-{number}"), USUAL);
+        save(
+            view,
+            folder,
+            &format!("47-net-sensors-{number}-narrow"),
+            (400, 900),
+        );
+        view.act(Action::Net(Step::ToList));
+    }
+}
+
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
     std::fs::create_dir_all(&folder).expect("the folder");
     save_empty(&folder);
     save_sensors(&folder);
+    save_net(&folder);
     let mut view = home();
     save(&mut view, &folder, "1-home", TALL);
     save(&mut view, &folder, "1-home-usual", USUAL);

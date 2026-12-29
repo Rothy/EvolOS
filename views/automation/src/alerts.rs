@@ -5,7 +5,12 @@ use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_protocol::{Sensor, Use, Watched};
 
-use crate::{cards::name, state::Automation, words::long_ago};
+use crate::{
+    cards::name,
+    net::Step,
+    state::{Action, Automation},
+    words::long_ago,
+};
 
 /// A router that starts again is no reason. Without any device for so long,
 /// nothing is watched any more.
@@ -218,6 +223,9 @@ impl Automation {
 
     /// Brings the cards that need a person to the top of the screen.
     pub fn show_alerts(&mut self) {
+        if self.is_net_shown() {
+            self.act(Action::Net(Step::ToList));
+        }
         self.clear_search();
         self.sensors.leave();
     }

@@ -149,7 +149,11 @@ fn a_search_does_not_hide_the_card_of_an_alert() {
     write(&mut view, "xyz");
     assert!(!says(&mut view, "Board 1"));
     view.show_alerts();
-    assert!(says(&mut view, "Board 1"));
+    assert!(says(&mut view, "Remove this card"));
+    view.act(Action::Net(crate::net::Step::Open));
+    assert!(!says(&mut view, "Remove this card"), "this is the net");
+    view.show_alerts();
+    assert!(says(&mut view, "Remove this card"));
 }
 
 #[test]

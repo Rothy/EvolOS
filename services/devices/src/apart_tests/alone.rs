@@ -8,15 +8,15 @@ use crate::apart::{FromLeader, ToLeader};
 
 /// An EvolOS with devices or without them, and what the other side of its line
 /// says, word for word.
-struct Alone {
-    apart: Apart,
+pub(super) struct Alone {
+    pub(super) apart: Apart,
     at: usize,
     other: PublicKey,
 }
 
 impl Alone {
     /// The first PC with the devices. The second one has the role, the third not.
-    fn leader() -> Alone {
+    pub(super) fn leader() -> Alone {
         let mut apart = Apart::new(3, 2);
         for thing in 0..2 {
             apart.say(thing, "a heater", Harm::Possible);
@@ -39,7 +39,7 @@ impl Alone {
     }
 
     /// The second PC runs Automation, and the first one has the devices.
-    fn member() -> Alone {
+    pub(super) fn member() -> Alone {
         let mut apart = Apart::new(2, 1);
         let [leader, kitchen] = [0, 1].map(|at| apart.home.own_key(at));
         apart.center(0).devices.seat_mut().run_on(kitchen);
@@ -60,7 +60,7 @@ impl Alone {
         alone
     }
 
-    fn fake(&mut self) -> &mut FakeLine {
+    pub(super) fn fake(&mut self) -> &mut FakeLine {
         let at = self.at;
         self.apart.center(at).fake.as_mut().unwrap()
     }
@@ -71,7 +71,7 @@ impl Alone {
         seat.follower().unwrap().number()
     }
 
-    fn go_on(&mut self) -> Vec<Vec<u8>> {
+    pub(super) fn go_on(&mut self) -> Vec<Vec<u8>> {
         let at = self.at;
         let now = self.apart.home.now_of(at);
         for _ in 0..3 {
@@ -90,17 +90,17 @@ impl Alone {
         self.go_on()
     }
 
-    fn send(&mut self, message: &impl Serialize) -> Vec<Vec<u8>> {
+    pub(super) fn send(&mut self, message: &impl Serialize) -> Vec<Vec<u8>> {
         let data = postcard::to_allocvec(message).unwrap();
         self.send_bytes(self.other, &data)
     }
 
-    fn pass(&mut self, seconds: u64) -> Vec<Vec<u8>> {
+    pub(super) fn pass(&mut self, seconds: u64) -> Vec<Vec<u8>> {
         self.apart.home.now += Duration::from_secs(seconds);
         self.go_on()
     }
 
-    fn begin(&mut self, stream: u32) -> Vec<FromLeader> {
+    pub(super) fn begin(&mut self, stream: u32) -> Vec<FromLeader> {
         let number = self.number();
         from_leader(self.send(&ToLeader::Begin { number, stream }))
     }
@@ -116,7 +116,7 @@ impl Alone {
         }))
     }
 
-    fn answer(&mut self, stream: u32, number: u32) -> Vec<FromLeader> {
+    pub(super) fn answer(&mut self, stream: u32, number: u32) -> Vec<FromLeader> {
         let agreed = true;
         from_leader(self.send(&ToLeader::Answer {
             stream,
@@ -126,7 +126,7 @@ impl Alone {
     }
 
     /// The number of the question in these messages.
-    fn asked(&mut self, stream: u32, id: u32, thing: usize) -> u32 {
+    pub(super) fn asked(&mut self, stream: u32, id: u32, thing: usize) -> u32 {
         let said = self.wish(stream, id, thing);
         let mut questions = said.iter().filter_map(|message| match message {
             FromLeader::Question { question, .. } => question.as_ref(),

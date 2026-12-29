@@ -1,6 +1,6 @@
 //! What Automation sees of a device, and what becomes of its wishes there.
 
-use alloc::vec::Vec;
+use alloc::{string::String, vec::Vec};
 use evolos_device::{Function, Kind, PublicKey, Rights};
 use evolos_protocol::{DeviceProblem, DeviceThing, Said, Tag, ThingId, ThingKind};
 use sha2::{Digest, Sha256};
@@ -33,8 +33,7 @@ impl Device {
     /// One for each function in their order. A bus is none, because it is neither
     /// on nor off. A passive manager only has a copy, so it knows no states.
     pub fn things(&self, is_active: bool) -> Vec<DeviceThing> {
-        let mut tags = self.tags.iter();
-        let room = tags.find(|tag| is_room(tag)).map(|tag| tag.value.clone());
+        let room = self.room();
         // If the functions are others now, nobody reads these any more.
         let knows_states =
             is_active && self.is_connected && self.rights.observe && self.changed.is_none();
@@ -59,6 +58,11 @@ impl Device {
             })
         });
         things.collect()
+    }
+
+    pub(super) fn room(&self) -> Option<String> {
+        let mut tags = self.tags.iter();
+        tags.find(|tag| is_room(tag)).map(|tag| tag.value.clone())
     }
 
     pub fn has_thing(&self, name: &str) -> bool {

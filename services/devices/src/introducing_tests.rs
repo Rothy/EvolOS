@@ -1529,7 +1529,7 @@ impl Made {
                 match output {
                     Output::Control { .. } => unreachable!("Automation wants nothing here"),
                     Output::Chat(event) => self.events.push(event),
-                    Output::Disconnect(_) => {}
+                    Output::Disconnect(_) | Output::Measured(_) => {}
                     Output::Send {
                         device,
                         number,

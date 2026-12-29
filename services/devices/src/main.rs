@@ -784,6 +784,9 @@ fn note_control(event: &ControlEvent, is_through: bool) {
         ControlEvent::Failed { problem, .. } => log!("automation: failed: {problem:?}"),
         ControlEvent::Thing(_)
         | ControlEvent::Gone(_)
+        | ControlEvent::Sensor(_)
+        | ControlEvent::SensorGone(_)
+        | ControlEvent::Bus { .. }
         | ControlEvent::State { .. }
         | ControlEvent::Away => {}
     }

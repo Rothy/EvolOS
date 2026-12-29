@@ -8,6 +8,8 @@
 //! There are two of them if Automation on another EvolOS uses the devices here. The
 //! numbers of their wishes say whose they are.
 
+mod sensors;
+
 use alloc::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     vec::Vec,
@@ -26,6 +28,7 @@ use crate::{
     },
     devices::{Devices, Output},
 };
+use sensors::Sensors;
 
 /// How long a question waits for a person.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -67,6 +70,9 @@ pub struct Control {
     stale: BTreeSet<[u8; 32]>,
     /// What is new about the last devices that were compared.
     ready: VecDeque<ControlEvent>,
+    sensors: Sensors,
+    /// The other EvolOS is an older one and does not know them.
+    pub without_sensors: bool,
     wishes: Vec<Open>,
     /// What devices answered to wishes.
     results: Vec<(u32, Result<bool, DeviceProblem>)>,
@@ -150,6 +156,7 @@ impl Control {
             && !(self.is_complete
                 && self.stale.is_empty()
                 && self.ready.is_empty()
+                && (self.without_sensors || self.sensors.is_quiet())
                 && self.answers.is_empty())
     }
 
@@ -161,14 +168,23 @@ impl Control {
         match event {
             DevicesEvent::Device(info) => {
                 self.stale.insert(info.key.0);
+                self.sensors.changed(info.key);
             }
             DevicesEvent::Removed(key) => {
                 self.stale.remove(&key.0);
                 let gone = self.told.remove(&owner(key)).unwrap_or_default();
                 let gone = gone.into_iter().map(|thing| ControlEvent::Gone(thing.id));
                 self.ready.extend(gone);
+                self.ready.extend(self.sensors.removed(*key));
             }
             _ => {}
+        }
+    }
+
+    /// The sensors of this device have something new.
+    pub fn measured(&mut self, device: PublicKey) {
+        if self.is_connected {
+            self.sensors.changed(device);
         }
     }
 
@@ -184,6 +200,7 @@ impl Control {
         if self.is_active != Some(is_active) {
             self.is_active = Some(is_active);
             self.stale = devices.keys().map(|key| key.0).collect();
+            self.sensors.all_changed(devices);
             return Some(ControlEvent::Active(is_active));
         }
         loop {
@@ -198,6 +215,10 @@ impl Control {
                 }
             } else if let Some(key) = self.stale.pop_first() {
                 self.compare(PublicKey(key), devices, is_active);
+            } else if !self.without_sensors
+                && let Some(event) = self.sensors.next(devices, is_active, self.is_complete)
+            {
+                return Some(event);
             } else if !core::mem::replace(&mut self.is_complete, true) {
                 return Some(ControlEvent::Complete);
             } else {

@@ -64,8 +64,8 @@ pub use cloud::{
     has_room, is_cloud, is_project,
 };
 pub use control::{
-    ControlEvent, ControlProblem, ControlRequest, DeviceThing, MAX_WISHES, STATE_FORM, ThingId,
-    ThingKind,
+    ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, MAX_WISHES,
+    STATE_FORM, ThingId, ThingKind,
 };
 pub use devices::{
     Board, BoardProblem, BoardStep, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo,

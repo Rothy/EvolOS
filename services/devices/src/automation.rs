@@ -371,6 +371,12 @@ impl Automation {
         self.guest.heard(event);
     }
 
+    /// The sensors of this device have something new.
+    pub fn measured(&mut self, device: PublicKey) {
+        self.control.measured(device);
+        self.guest.measured(device);
+    }
+
     /// What a device answered to a wish.
     pub fn answered(&mut self, number: u32, result: Result<bool, DeviceProblem>) {
         if Control::is_of_another(number) {

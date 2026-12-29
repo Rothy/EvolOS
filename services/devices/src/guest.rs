@@ -20,6 +20,8 @@ pub struct Guest {
     /// The numbers of its wishes go on, so an old answer never fits.
     control: Control,
     visit: Option<Visit>,
+    /// The line and the visit of the last [`ToLeader::Sensors`].
+    knows_sensors: Option<(u32, u32)>,
 }
 
 /// From one [`ToLeader::Begin`] to the next one, and on one line.
@@ -41,6 +43,7 @@ impl Guest {
         Guest {
             control: Control::for_another(),
             visit: None,
+            knows_sensors: None,
         }
     }
 
@@ -53,6 +56,10 @@ impl Guest {
 
     pub fn heard(&mut self, event: &DevicesEvent) {
         self.control.heard(event);
+    }
+
+    pub fn measured(&mut self, device: PublicKey) {
+        self.control.measured(device);
     }
 
     pub fn answered(&mut self, number: u32, result: Result<bool, DeviceProblem>) {
@@ -69,12 +76,18 @@ impl Guest {
         devices: &mut Devices,
         now: Duration,
     ) -> Vec<Output> {
+        if let ToLeader::Sensors { stream } = message {
+            self.knows_sensors = Some((line, stream));
+            return Vec::new();
+        }
         if let ToLeader::Begin { number, stream } = message {
             // With another one, a newer record is on its way to it.
             let newest = devices.seat().follower().map(|record| record.number());
             if newest == Some(number) {
                 self.end(devices);
                 self.control.connected(devices);
+                let knows_sensors = self.knows_sensors.take() == Some((line, stream));
+                self.control.without_sensors = !knows_sensors;
                 self.visit = Some(Visit {
                     line,
                     stream,

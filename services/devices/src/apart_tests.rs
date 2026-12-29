@@ -844,9 +844,11 @@ fn whatever_happens_only_one_automation_switches() {
                         let question = shown[asked].clone().unwrap();
                         // Mostly the person who sees it.
                         let at = if chance.below(3) > 0 { asked } else { at };
-                        let is_own = shown[at].as_ref() == Some(&question);
-                        if is_own {
-                            let thing = usize::from(question.thing == apart.light(1));
+                        // Two EvolOS can count to the same number. Whoever has a
+                        // question with it agrees to that one.
+                        let own = shown[at].as_ref();
+                        if let Some(own) = own.filter(|own| own.number == question.number) {
+                            let thing = usize::from(own.thing == apart.light(1));
                             may_be_on[thing] = true;
                         }
                         apart.answer(at, question.number, true);

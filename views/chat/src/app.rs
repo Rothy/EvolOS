@@ -145,6 +145,8 @@ pub enum Action {
     AskForFiles,
     /// Lets the open page run its scripts, or no longer.
     ToggleScripts,
+    /// Lets the open page keep cookies, or forgets them.
+    ToggleCookies,
 }
 
 /// What fills the screen.

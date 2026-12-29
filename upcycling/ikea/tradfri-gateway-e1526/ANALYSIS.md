@@ -30,7 +30,7 @@ Murata Type 1GC with a Cypress CYW43907, now Infineon: Cortex-R4 with 320 MHz, W
 
 1. Use an adapter with 3.3 V, for example with an FT2232H.
 2. Copy the flash twice and compare both, before anything is written. This is the way back.
-3. Find ground with a meter and without power. Then only listen on the serial port while the device starts.
+3. Find ground with a meter and without power. Then only listen on the serial port while the device starts. The [helper](../../../embedded/README.md#the-helper-for-old-devices) can do both, with power: the metal around the micro USB socket is likely the ground.
 4. Look for JTAG, and find out whether the chip answers.
 5. Load a first program into memory that switches a light and writes to the serial port.
 6. Write the drivers: timer, serial port, flash, network and Wi-Fi. For Wi-Fi, check whether we may pass on what the manufacturer loads into the radio.

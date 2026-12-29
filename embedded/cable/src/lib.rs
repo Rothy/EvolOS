@@ -1,6 +1,7 @@
 //! What the tool for the cable reads and says, without the cable itself.
 
 mod description;
+mod helper;
 mod image;
 mod looked;
 mod managers;
@@ -10,6 +11,7 @@ mod rules;
 mod words;
 
 pub use description::{description, listed};
+pub use helper::{heard, measuring_pin, speed, speeds, voltage};
 pub use image::firmware;
 pub use looked::looked;
 pub use managers::{list, managers};

@@ -7,6 +7,7 @@ mod board;
 mod cable;
 mod chip;
 mod connection;
+mod ear;
 mod radio;
 
 use core::cell::RefCell;
@@ -72,7 +73,11 @@ async fn main(spawner: Spawner) -> ! {
 
     // The libraries need the ones before it.
     let first = FIRST.init_with(|| InterruptExecutor::new(chip.FROM_CPU_INTR2));
-    cable::start(first.start(Priority::Priority2), chip::cable!(chip));
+    let spawner_of_first = first.start(Priority::Priority2);
+    cable::start(spawner_of_first, chip::cable!(chip));
+    // SAFETY: Nothing else in this program uses these, and the node wishes only
+    // for pins that nothing else needs.
+    unsafe { ear::start(spawner_of_first) };
 
     let radio = WifiController::new(chip.WIFI, ControllerConfig::default())
         .expect("nothing else uses the radio");

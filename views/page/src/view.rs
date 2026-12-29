@@ -3,12 +3,16 @@
 use std::{collections::VecDeque, iter, mem, sync::Arc, time::Duration};
 
 use blitz_traits::net::Url;
-use evolos_protocol::{Area, FromView, Key, MAX_LINK_TEXT, MAX_TEXT, MAX_VIEW, ToView, keys};
+use evolos_protocol::{
+    Area, FromView, Key, MAX_CONTENT, MAX_LINK_TEXT, MAX_TEXT, MAX_VIEW, ToView, keys,
+};
+use keyboard_types::{Key as Meaning, NamedKey};
 
 use crate::{
     ENGINE,
-    page::Page,
-    wishes::{Wishes, letters},
+    forms::Content,
+    page::{Page, Writing},
+    wishes::{Chosen, Wishes, letters},
 };
 
 /// How often a page that moves is drawn.
@@ -89,6 +93,42 @@ fn pieces(text: &str, most: usize) -> impl Iterator<Item = &str> {
     })
 }
 
+/// What a key does in a field. The others keep their meaning for the page.
+fn writing(key: Key, letter: Option<char>) -> Option<Writing> {
+    let named = match key.usage {
+        keys::ENTER | keys::KEYPAD_ENTER => Some(NamedKey::Enter),
+        keys::BACKSPACE => Some(NamedKey::Backspace),
+        keys::DELETE => Some(NamedKey::Delete),
+        keys::LEFT => Some(NamedKey::ArrowLeft),
+        keys::RIGHT => Some(NamedKey::ArrowRight),
+        keys::UP => Some(NamedKey::ArrowUp),
+        keys::DOWN => Some(NamedKey::ArrowDown),
+        keys::HOME => Some(NamedKey::Home),
+        keys::END => Some(NamedKey::End),
+        _ => None,
+    };
+    // With the right Alt key, some keyboards also hold Control.
+    let is_order = (key.control || key.alt) && !key.alt_graph;
+    let meaning = match (named, letter) {
+        (Some(_), _) if key.alt || key.alt_graph => return None,
+        (Some(named), _) => Meaning::Named(named),
+        (None, _) if is_order => {
+            // Everything. There is no clipboard here for the other orders.
+            let is_all = key.control && !key.alt && letter.is_some_and(|it| "aA".contains(it));
+            return is_all.then(|| Writing::new(Meaning::Character("a".into()), false, true));
+        }
+        (None, Some(letter)) if !letter.is_control() => {
+            return Some(Writing::new(
+                Meaning::Character(letter.into()),
+                key.shift,
+                false,
+            ));
+        }
+        _ => return None,
+    };
+    Some(Writing::new(meaning, key.shift, key.control))
+}
+
 impl View {
     /// What to tell the program, in order.
     pub fn next_message(&mut self) -> Option<FromView> {
@@ -102,14 +142,18 @@ impl View {
     pub fn take(&mut self, event: ToView, now: Duration) {
         // A script alone must not lead a person to another page.
         self.wishes.take_chosen();
-        let is_from_person = matches!(event, ToView::Key { .. } | ToView::Pointer { .. });
+        let is_from_person = match event {
+            ToView::Key { .. } => true,
+            ToView::Pointer { pressed, .. } => pressed != self.is_pressed,
+            _ => false,
+        };
         match event {
             ToView::Open { address, scripts } => self.open(address, scripts),
             ToView::Size { width, height } => self.resize(width, height, now),
             ToView::Shown => self.is_busy = false,
             ToView::Visible(is_visible) => self.is_visible = is_visible,
-            ToView::Key { key, .. } => {
-                if !self.key(key, now) {
+            ToView::Key { key, letter } => {
+                if !self.key(key, letter, now) {
                     self.says.push_back(FromView::Unused(key));
                 }
             }
@@ -149,14 +193,33 @@ impl View {
             ToView::Read => self.tell_content(now),
             ToView::Use { .. } => self.says.push_back(FromView::Used {
                 is_done: false,
-                text: "This page can only be read.".into(),
+                text: "The AI can only read web pages.".into(),
             }),
+            ToView::Cookies { text, is_last } => self.wishes.add_cookies(&text, is_last),
             ToView::Started(started) => self.started = Duration::from_millis(started),
             ToView::Begin | ToView::Parts { .. } | ToView::Value(_) => {}
         }
-        if let Some(address) = self.wishes.take_chosen().filter(|_| is_from_person) {
-            self.says.push_back(FromView::Open { address });
+        self.tell_cookies();
+        if let Some(chosen) = self.wishes.take_chosen().filter(|_| is_from_person) {
+            self.tell_chosen(chosen);
         }
+    }
+
+    fn tell_chosen(&mut self, Chosen { address, content }: Chosen) {
+        let Some(Content { kind, data }) = content else {
+            return self.says.push_back(FromView::Open { address });
+        };
+        // One byte too many says that it was too much.
+        let data = &data[..data.len().min(MAX_CONTENT + 1)];
+        let parts = data.chunks(MAX_TEXT);
+        self.says
+            .extend(parts.map(|part| FromView::Content(part.to_vec())));
+        self.says.push_back(FromView::Send { address, kind });
+    }
+
+    fn tell_cookies(&mut self) {
+        let cookies = self.wishes.take_set_cookies();
+        self.says.extend(cookies.into_iter().map(FromView::Cookie));
     }
 
     fn opening_of(&mut self, id: u32) -> Option<&mut Opening> {
@@ -194,6 +257,8 @@ impl View {
         let Ok(address) = Url::parse(&opening.address) else {
             return;
         };
+        self.wishes
+            .set_old_letters(str::from_utf8(&opening.data).is_err());
         let text = letters(opening.data);
         let since = opening.has_scripts.then_some(self.started);
         let page = Page::new(&text, address, self.wishes.clone(), self.size, now, since);
@@ -235,10 +300,16 @@ impl View {
     }
 
     /// False if the page has no use for it.
-    fn key(&mut self, key: Key, now: Duration) -> bool {
+    fn key(&mut self, key: Key, letter: Option<char>, now: Duration) -> bool {
         let Some(page) = &mut self.page else {
             return false;
         };
+        if page.is_writing()
+            && let Some(writing) = writing(key, letter)
+        {
+            page.write(writing, now);
+            return true;
+        }
         if key.control || key.alt || key.alt_graph {
             return false;
         }
@@ -297,6 +368,8 @@ impl View {
         self.is_changed = false;
         self.ran = now;
         page.arrange(now);
+        let cookies = self.wishes.take_set_cookies();
+        self.says.extend(cookies.into_iter().map(FromView::Cookie));
         if page.has_stopped_scripts() && !mem::replace(&mut self.are_scripts_over, true) {
             self.says.push_back(FromView::Problem(AT_LIMIT.into()));
         }

@@ -941,6 +941,7 @@ dependencies = [
  "data-url",
  "evolos-cell",
  "evolos-protocol",
+ "keyboard-types",
  "linked_list_allocator",
  "parley",
  "peniko",

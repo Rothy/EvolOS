@@ -24,21 +24,36 @@ People want to keep pages they use every day next to the views that a model buil
 
 - The engine is the one that Blitz brings, in `blitz-vibey-script`. The cell gets no right for it. A page without scripts does not start it.
 - Scripts are off. Only the button **JavaScript** above the page switches them on, no model and no page. EvolOS keeps the choice with the page and loads the page again. A page on another site does not get it, also if a link leads there.
-- What a script requests follows the same rules as the page: HTTPS with GET, only sites the person agreed to, no address in the home network, no cookies. Such requests count among the files of the page.
-- A script keeps nothing. It knows the page, the time and the size of its window, but not the chat, other views, the clipboard, or keys that the page does not get anyway.
+- What a script requests follows the same rules as the page: HTTPS with GET, only sites the person agreed to, no address in the home network, and cookies only if the person allowed them. Such requests count among the files of the page.
+- A script keeps nothing but cookies, if the person allowed them. It knows the page, the time and the size of its window, but not the chat, other views, the clipboard, or keys that the page does not get anyway.
 - A script alone cannot open another page. That takes a click or a key of the person.
 
 **A script that does too much ends, and the page stays.** After ten million passes of a loop or 400 calls within calls, all scripts of the page stop. The page stays readable, and the header says so. Timers run at most as often as the page is drawn, and never while nobody sees it. The engine cannot stop everything: many short loops one after the other, endless promises, a very expensive regular expression or memory without end last until the memory is used up or the cell has not answered for 20 seconds. Then the cell ends, and EvolOS switches the scripts of this page off, loads it again and says so.
 
 **Views that a model built run the same way.** They calculated and drew in the cell of the chat, so an error in our interpreter could end the conversation. Now the chat starts a cell for each of them, with the same messages. It hands over the description once, and nothing else can be loaded. The chat still tries a new view in parts before it opens it, with limits for steps and memory.
 
-**What a view says is content.** While a person writes in the line below a view, the chat asks for its text at most once a second. It keeps 64 KiB, removes control characters and everything that looks like the frame around the text. A model uses a view step by step, by the names of its elements. The next step waits for the answer to the last one, and after three seconds without one, or when the view ends, the model stops there. Pages can only be read.
+**What a view says is content.** While a person writes in the line below a view, the chat asks for its text at most once a second. It keeps 64 KiB, removes control characters and everything that looks like the frame around the text. A model uses a view step by step, by the names of its elements. The next step waits for the answer to the last one, and after three seconds without one, or when the view ends, the model stops there. A model can only read web pages so far. It gets their text, but not what a person has written into a field.
 
 **A person agrees to each site before anything is loaded.** A site is a name with everything below it, such as `example.com` with `www.example.com`. Files of a page from other sites are left out until the person agrees to those too. A link to another site asks again and counts until the view is closed. A model can open pages that the person keeps, by their name, but no address that it made up.
 
 **The list of allowed servers stays closed for everybody else.** The cell `web` runs the same program as `fetcher`, and only the chat can reach it. Only for this cell, `network` opens connections to sites that the chat named, on port 443 and never at an address in the home network. The `fetcher` that gets models and shares views keeps its fixed list.
 
-**Pages are only read.** Requests are HTTPS with GET, without cookies, forms or logins. The server learns the address of the PC and that EvolOS asks. A page may load 200 files, 8 MiB each and 32 MiB together.
+**Pages are for use, with everything they can do, as far as possible.** This ADR first said that pages are only read. On 2026-12-28 the user took that back: "Die Idee ist Seiten als Views verwendbar zu machen, möglichst im gesamtem Funktionsumfang" (the idea is to make pages usable as views, if possible with all of their functions). What is missing is a gap that we close, and no rule. This is where it stands:
+
+- A person writes into the fields of a page. Forms that put everything into the address work, such as a search. A form to another site asks first, like a link.
+- Forms also send their content, with POST, at most 64 KiB and without files. To another site, a question names it first, because what somebody entered goes there. That a person agreed to files from that site does not count as an answer. Loading a page again or going back never sends anything a second time.
+- Logins work on pages that need no more than that: "Anmeldungen will ich auch" (I want logins too). Many large sites sign in with scripts that Blitz cannot run yet.
+
+**A server that sends a page on to another site begins a new page.** That one gets a cell of its own and its own choices for scripts and cookies, and the header names it. Otherwise it would act in the name of the first site. The same holds for each link to another site: what a site did to its cell does not reach the next one.
+
+**Cookies are off, and a person allows them for each page.** The user suggested that on 2026-12-28: "Cookies könnten wir aus lassen. Vielleicht per view die Einstellung an / aus?" (we could leave cookies off, maybe with a setting per view). So these rules hold:
+
+- Only the button **Cookies** above the page switches them on, and EvolOS keeps the choice with the page. A page on another site does not get it. Only if the kept page itself sends on to a login elsewhere, the button counts for both, because nobody would ever see the first one. If a login fails without them, the header says why.
+- The chat holds the cookies, for each kept page apart. No other page can use them, also not one of the same site. They go only to the site that they were allowed for and to what is below it, and never to other sites whose files a page loads. If another site leads there, only those go along that the server allows for it: with a link most of them, and with what a form there sends only those marked for that.
+- The cell of the page gets no cookies, unless its scripts may run. Even then it does not get those that the site hides from scripts, and mostly those hold the login.
+- They stay in memory. Switched off, they are gone, and so they are when EvolOS ends. On the stick, whoever finds it would be signed in. Keeping them needs encryption first, and is not decided.
+
+The server learns the address of the PC and that EvolOS asks. A page may load 200 files, 8 MiB each and 32 MiB together.
 
 **A page is kept like any other view.** With its first picture it gets a name, an icon and a place in the menu. The stick keeps the address and the sites the person agreed to, not the content. Every opening loads it again.
 

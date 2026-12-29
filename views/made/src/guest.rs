@@ -227,8 +227,8 @@ impl Guest {
                 let text = text[..text.floor_char_boundary(MAX_TEXT)].into();
                 self.says.push_back(FromView::Used { is_done, text });
             }
-            // It has only one file.
-            ToView::Found { .. } => {}
+            // It has only one file and no cookies.
+            ToView::Cookies { .. } | ToView::Found { .. } => {}
         }
     }
 

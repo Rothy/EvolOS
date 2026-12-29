@@ -1,5 +1,6 @@
 """Two small web sites. Only a `fetcher` that was built for tests trusts them."""
 
+import re
 import ssl
 import struct
 import zlib
@@ -20,10 +21,11 @@ PAGE = """<!doctype html>
 <img src="/picture.png" alt="A brick wall">
 <a class="wide" href="/old">Read about the soil</a>
 <a class="wide" href="https://example.org/">Visit the neighbors</a>
-<img src="https://example.org/shared.png" alt="A path"></body></html>"""
+<img src="https://example.org/shared.png" alt="A path">
+<form action="/find"><input class="wide" name="q"></form></body></html>"""
 STYLE = """body { margin: 0; background: #2060c0; color: #fff; font: 20px sans-serif }
 h1, p { margin: 0; padding: 20px }
-img, .wide { display: block; height: 100px; width: 400px }
+img, .wide { display: block; box-sizing: border-box; border: 0; height: 100px; width: 400px }
 .wide { background: #30a040; color: #fff }
 """
 SOIL = """<!doctype html><html lang="en"><title>The soil</title>
@@ -72,6 +74,7 @@ FILES = {
     "www.example.com/style.css": ("text/css", STYLE.encode()),
     "example.com/picture.png": ("image/png", picture(BRICK)),
     "example.com/soil": ("text/html", SOIL.encode()),
+    "example.com/find?q=soil": ("text/html", SOIL.encode()),
     "example.com/shop": ("text/html", SHOP.encode()),
     "example.com/shop.js": ("text/javascript", SHOP_SCRIPT.encode()),
     "example.com/stock.json": ("application/json", b'{"color": "#2060c0"}'),
@@ -79,6 +82,30 @@ FILES = {
     "example.org/shared.png": ("image/png", picture(SAND)),
 }
 MOVED = {"example.com/old": "/soil"}
+
+LOGIN = """<!doctype html><html lang="en"><title>The club</title>
+<style>body { margin: 0; background: #e0c090 }
+input, button { display: block; box-sizing: border-box; border: 0; height: 100px; width: 400px }
+</style><form action="/login" method="post"><input name="name"><input type="password" name="word">
+<button>Sign in</button></form></html>"""
+MEMBERS = """<!doctype html><html lang="en"><title>Members</title>
+<body style="margin: 0; background: #30a040"><h1>Welcome</h1></html>"""
+SECRET = "session=4711"
+FILES["example.com/club"] = ("text/html", LOGIN.encode())
+
+
+def club(method: str, path: str, fields: dict[str, str], content: str) -> tuple[str, str, bytes] | None:
+    """A part of the site that lets in only who has signed in and kept the cookie."""
+    is_member = fields.get("cookie") == SECRET
+    if (method, path) == ("POST", "/login"):
+        assert fields["origin"] == "https://example.com"
+        assert fields["content-type"] == "application/x-www-form-urlencoded"
+        assert content == "name=me&word=pea", content
+        return "303 See Other", f"Location: /members\r\nSet-Cookie: {SECRET}; Path=/; HttpOnly; Secure\r\n", b""
+    if path == "/members":
+        page = MEMBERS if is_member else LOGIN
+        return "200 OK", "Content-Type: text/html\r\n", page.encode()
+    return None
 
 
 class Asking(Encrypted):
@@ -93,12 +120,16 @@ class FakeSite(FakeGitHub):
     def __init__(self, address: str):
         super().__init__(address)
         self.visits: list[str] = []
+        # What came with each visit.
+        self.cookies: list[str] = []
 
     def talk(self, connection: Asking, data: bytes) -> tuple[bytes, bool]:
         before = len(self.requests)
         answer, is_closed = super().talk(connection, data)
         connection.request += b"".join(self.requests[before:])
-        if is_closed or not connection.request.endswith(b"\r\n\r\n"):
+        head, end, content = connection.request.partition(b"\r\n\r\n")
+        size = re.search(rb"\r\nContent-Length: (\d+)", head)
+        if is_closed or not end or len(content) < int(size[1] if size else 0):
             return answer, is_closed
         connection.tls.write(self.answer(connection.request.decode()))
         try:
@@ -108,14 +139,18 @@ class FakeSite(FakeGitHub):
         return answer + connection.outgoing.read(), True
 
     def answer(self, request: str) -> bytes:
-        first, *fields = request.strip().split("\r\n")
+        head, _, sent = request.partition("\r\n\r\n")
+        first, *lines = head.split("\r\n")
         method, path, _ = first.split(" ")
-        assert method == "GET", request
-        host = next(field.removeprefix("Host: ") for field in fields if field.startswith("Host: "))
-        assert not any(field.lower().startswith(("cookie", "authorization")) for field in fields)
-        address = host + path
+        fields = {name.lower(): value for name, value in (line.split(": ", 1) for line in lines)}
+        address = fields["host"] + path
         self.visits.append(address)
-        if address in MOVED:
+        self.cookies.append(fields.get("cookie", ""))
+        if answer := club(method, path, fields, sent):
+            status, head, content = answer
+        elif method != "GET":
+            raise AssertionError(request)
+        elif address in MOVED:
             status, head, content = "302 Found", f"Location: {MOVED[address]}\r\n", b""
         elif address in FILES:
             kind, content = FILES[address]

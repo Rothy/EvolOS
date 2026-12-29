@@ -1,5 +1,155 @@
 //! What two managers say to each other about the parts that follow device
-//! management, such as [`crate::Follower`].
+//! management, such as [`Follower`]: the copies for the passive managers, and the
+//! messages of a part to the same part on another EvolOS.
+
+use super::*;
+use crate::{
+    follower::Follower,
+    seat::Seat,
+    talk::{KNOWS_PARTS, PART, WINDOW},
+};
+
+/// What has arrived in `Part`s.
+pub(super) enum What {
+    List,
+    Copy,
+}
+
+/// What this side knows of one line.
+#[derive(Default)]
+pub(super) struct Parts {
+    /// The passive manager on the other side said that it knows them.
+    pub is_known: bool,
+    /// The last copy on this line, by [`Seat::changes`]: on the active manager the
+    /// one that it sent, on a passive one the one that it took. From then on,
+    /// messages reach the other side.
+    copy: Option<u32>,
+    /// The passive manager has not said yet that it has the copy.
+    pub is_waiting: bool,
+}
+
+impl Parts {
+    /// Whether the other side should get a copy and has not got it yet.
+    fn lacks(&self, seat: &Seat) -> bool {
+        self.is_known && seat.follower().is_some() && self.copy != Some(seat.changes())
+    }
+}
+
+impl<P: Part> Managers<P> {
+    /// A passive manager says it before its first real [`Talk::Have`].
+    pub(super) fn knows_parts(&self) -> Talk {
+        Talk::Have {
+            version: Some(KNOWS_PARTS),
+            cannot_save: self.cannot_save,
+        }
+    }
+
+    /// Whether somebody still has to get the newest copy.
+    pub(super) fn lacks_copy(&self, id: u32, part: &P) -> bool {
+        self.lines.iter().any(|line| match &line.state {
+            State::Open(open) => line.id == id && open.parts.lacks(part.seat()),
+            _ => false,
+        })
+    }
+
+    /// Sends the newest copy to all that have the newest list. One is never longer
+    /// than a [`WINDOW`], so nobody has to ask for more of it.
+    pub(super) fn share_parts(&mut self, part: &mut P) {
+        const { assert!(Follower::MOST <= PART * WINDOW) };
+        let Some(newest) = part.seat().shared().map(|(version, _)| version) else {
+            return;
+        };
+        let mut messages = Vec::new();
+        let mut copy = None;
+        for line in &mut self.lines {
+            let State::Open(open) = &mut line.state else {
+                continue;
+            };
+            let other = open.secured.other;
+            let is_free = open.leaving.is_none() && !open.parts.is_waiting;
+            // It can be the active manager already.
+            let is_next = self
+                .handover
+                .as_ref()
+                .is_some_and(|it| it.is_sent_to(other));
+            if line.id < FIRST_ACCEPTED
+                || !is_free
+                || is_next
+                || !open.parts.lacks(part.seat())
+                || part.seat_mut().seen(other).has != Some(newest)
+            {
+                continue;
+            }
+            let write = || part.seat().follower().map(Follower::write);
+            let copy = copy.get_or_insert_with(|| write().unwrap_or_default());
+            let size = Talk::Copy(PartName::Automation, copy.len() as u32);
+            messages.push((line.id, open.secured.write(&size)));
+            for piece in copy.chunks(PART) {
+                let piece = Talk::Part(piece.into());
+                messages.push((line.id, open.secured.write(&piece)));
+            }
+            open.parts.copy = Some(part.seat().changes());
+            open.parts.is_waiting = true;
+        }
+        for (id, message) in messages {
+            self.send(id, [message]);
+        }
+    }
+
+    /// A copy from the active manager is here as a whole. One that this EvolOS
+    /// cannot read is confirmed too, so that newer ones follow.
+    pub(super) fn take_copy(&mut self, id: u32, open: &mut Open, copy: &[u8], part: &mut P) {
+        let seat = part.seat_mut();
+        let is_taken = seat.copy_follower(copy, open.secured.other).is_ok();
+        open.parts.copy = is_taken.then_some(seat.changes());
+        let have = open.secured.write(&self.have(part));
+        self.send(id, [have]);
+    }
+
+    /// After anything that can change who is active, or end a line.
+    pub(super) fn settle_parts(&mut self, part: &mut P) {
+        for line in &mut self.lines {
+            if let State::Open(open) = &mut line.state
+                && !is_with_active(part.seat(), line.id, open.secured.other)
+            {
+                open.parts.copy = None;
+                open.parts.is_waiting = false;
+            }
+        }
+        let lines = &self.lines;
+        part.seat_mut().set_known(|key| {
+            let mut open = lines.iter().filter_map(|line| match &line.state {
+                State::Open(open) => Some(open),
+                _ => None,
+            });
+            open.any(|open| open.secured.other == key && open.parts.is_known)
+        });
+    }
+}
+
+/// Whether one side of this line is the active manager, as far as this EvolOS
+/// knows. Only then they have something to say to each other about parts.
+pub(super) fn is_with_active(seat: &Seat, id: u32, other: PublicKey) -> bool {
+    let active = seat.unit().map(|unit| unit.role.active);
+    active.is_some_and(|active| match id >= FIRST_ACCEPTED {
+        true => seat.me() == Some(active),
+        false => other == active,
+    })
+}
+
+/// What a part says to the same part on another EvolOS.
+impl<P: Part> Managers<P> {
+    /// The number of the line on which messages for parts reach this manager now.
+    /// Another number is another line, and what was on its way before is gone.
+    pub fn way(&self, to: PublicKey) -> Option<u32> {
+        let mut lines = self.lines.iter();
+        let found = lines.find(|line| match &line.state {
+            State::Open(open) => open.secured.other == to && open.parts.copy.is_some(),
+            _ => false,
+        });
+        found.map(|line| line.id)
+    }
+}
 
 #[cfg(test)]
 mod tests;

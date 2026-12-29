@@ -238,6 +238,13 @@ impl Seat {
         &mut self.seen[at]
     }
 
+    /// Whose open line said that it knows such parts as [`Follower`].
+    pub(crate) fn set_known(&mut self, is_known: impl Fn(PublicKey) -> bool) {
+        for seen in &mut self.seen {
+            seen.knows_parts = is_known(seen.key);
+        }
+    }
+
     /// Gives a new version to a state that changed. `write` makes the state for
     /// the others, with the unit in it. `stamp` is by chance.
     pub fn count_changes(&mut self, write: impl Fn(&Unit) -> Vec<u8>, stamp: impl FnOnce() -> u32) {

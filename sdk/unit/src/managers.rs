@@ -25,6 +25,7 @@ use crate::{
     unit::Version,
 };
 use leading::{Callee, Handover};
+use parts::{Parts, What};
 
 /// Until the other side has answered.
 const GREETING: Duration = Duration::from_secs(8);
@@ -134,8 +135,9 @@ struct Open {
     secured: Secured,
     /// This side waits for the list.
     joins: bool,
-    arriving: Option<Arriving>,
+    arriving: Option<(What, Arriving)>,
     leaving: Option<Leaving>,
+    parts: Parts,
     pulse: Duration,
 }
 
@@ -224,6 +226,7 @@ impl<P: Part> Managers<P> {
         self.searched();
         self.due = now;
         self.looks_done = 0;
+        self.settle_parts(part);
         self.acts()
     }
 
@@ -291,14 +294,8 @@ impl<P: Part> Managers<P> {
             // The active one cannot leave.
             Order::Leave => {}
         }
+        self.settle_parts(part);
         self.acts()
-    }
-
-    /// The number of the line on which messages for parts reach this manager now.
-    /// Another number is another line, and what was on its way before is gone.
-    pub fn way(&self, _to: PublicKey) -> Option<u32> {
-        // Built in the next step.
-        None
     }
 
     /// For the part with this name on another EvolOS, at most
@@ -398,6 +395,7 @@ impl<P: Part> Managers<P> {
             }
             UnitConnectionEvent::Connection(_) => {}
         }
+        self.settle_parts(part);
         self.acts()
     }
 
@@ -570,8 +568,8 @@ impl<P: Part> Managers<P> {
             return false;
         };
         let mut secured = Secured::new(connection, active);
-        let have = self.have(part);
-        self.send(id, [secured.write(&have)]);
+        let first = [self.knows_parts(), self.have(part)];
+        self.send(id, first.map(|talk| secured.write(&talk)));
         self.set(id, State::Open(Open::new(secured, false, now).into()));
         self.connected(id, active, part);
         true
@@ -647,12 +645,14 @@ impl<P: Part> Managers<P> {
         if self.has_network {
             self.announce(part);
             self.share(part);
+            self.share_parts(part);
             self.pulse(part, now);
             if self.looks(part) && now >= self.due {
                 self.found.clear();
                 self.find();
             }
         }
+        self.settle_parts(part);
         let unit = part.seat().show(|key| part.known(key));
         if self.told.as_ref() != Some(&unit) {
             let is_first = self.told.replace(unit.clone()).is_none();
@@ -726,6 +726,7 @@ impl Open {
             joins,
             arriving: None,
             leaving: None,
+            parts: Parts::default(),
             pulse: now + PULSE,
         }
     }

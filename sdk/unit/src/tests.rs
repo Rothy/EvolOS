@@ -14,7 +14,7 @@ use crate::{Act, Managers, News, Order, Part, Seat, Unit, Unreadable};
 
 const STEP: Duration = Duration::from_millis(250);
 
-fn random(bytes: &mut [u8]) -> bool {
+pub(crate) fn random(bytes: &mut [u8]) -> bool {
     getrandom::fill(bytes).is_ok()
 }
 
@@ -28,7 +28,7 @@ impl Part for Note {
     /// The new text.
     type Told = String;
 
-    const MOST: usize = 10_000;
+    const MOST: usize = 100_000;
 
     fn seat(&self) -> &Seat {
         &self.seat
@@ -81,7 +81,9 @@ pub(crate) struct Pc {
     me: Identity,
     announced: Option<Announcement>,
     is_on: bool,
-    news: Vec<News>,
+    pub news: Vec<News>,
+    /// From the part on another EvolOS.
+    pub messages: Vec<(PublicKey, Vec<u8>)>,
 }
 
 pub(crate) struct Home {
@@ -92,6 +94,8 @@ pub(crate) struct Home {
     now: Duration,
     /// What has not arrived yet, and at which PC. On each line, the order stays.
     on_way: VecDeque<(usize, UnitConnectionEvent)>,
+    /// The line breaks after so many more messages of this PC.
+    pub breaks: Option<(usize, usize)>,
 }
 
 fn address(pc: usize) -> SocketAddr {
@@ -112,6 +116,7 @@ impl Pc {
             announced: None,
             is_on: true,
             news: Vec::new(),
+            messages: Vec::new(),
         }
     }
 }
@@ -124,6 +129,7 @@ impl Home {
             calls: 0,
             now: Duration::ZERO,
             on_way: VecDeque::new(),
+            breaks: None,
         }
     }
 
@@ -173,17 +179,24 @@ impl Home {
         for _ in 0..steps {
             self.now += STEP;
             for pc in 0..self.pcs.len() {
-                let it = &mut self.pcs[pc];
-                if !it.is_on {
-                    continue;
-                }
-                let text = it.note.text.clone();
-                let write = |unit: &Unit| postcard::to_allocvec(&(unit, &text)).unwrap();
-                it.note.seat.count_changes(write, || 1);
-                let acts = it.managers.go_on(&mut it.note, self.now);
-                self.carry(pc, acts);
+                self.go_on(pc);
                 self.deliver();
             }
+        }
+    }
+
+    /// What it sends stays on its way.
+    pub fn go_on(&mut self, pc: usize) {
+        let it = &mut self.pcs[pc];
+        if it.is_on {
+            let text = it.note.text.clone();
+            let write = |unit: &Unit| postcard::to_allocvec(&(unit, &text)).unwrap();
+            let mut stamp = [0; 4];
+            assert!(random(&mut stamp));
+            let stamp = u32::from_be_bytes(stamp);
+            it.note.seat.count_changes(write, || stamp);
+            let acts = it.managers.go_on(&mut it.note, self.now);
+            self.carry(pc, acts);
         }
     }
 
@@ -213,13 +226,18 @@ impl Home {
     }
 
     pub fn deliver(&mut self) {
-        while let Some((pc, event)) = self.on_way.pop_front() {
-            let it = &mut self.pcs[pc];
-            if it.is_on {
-                let acts = it.managers.event(event, &mut it.note, &it.me, self.now);
-                self.carry(pc, acts);
-            }
+        while self.deliver_next().is_some() {}
+    }
+
+    /// At which PC something arrived.
+    pub fn deliver_next(&mut self) -> Option<usize> {
+        let (pc, event) = self.on_way.pop_front()?;
+        let it = &mut self.pcs[pc];
+        if it.is_on {
+            let acts = it.managers.event(event, &mut it.note, &it.me, self.now);
+            self.carry(pc, acts);
         }
+        Some(pc)
     }
 
     pub fn carry(&mut self, pc: usize, acts: Vec<Act<String>>) {
@@ -228,7 +246,7 @@ impl Home {
                 Act::Network(request) => self.network(pc, request),
                 Act::News(news) => self.pcs[pc].news.push(news),
                 Act::Changed(text) => assert_eq!(text, self.pcs[pc].note.text),
-                Act::Message { .. } => {}
+                Act::Message { from, data, .. } => self.pcs[pc].messages.push((from, data)),
             }
         }
     }
@@ -236,7 +254,16 @@ impl Home {
     fn network(&mut self, pc: usize, request: UnitConnectionRequest) {
         let connection = UnitConnectionEvent::Connection;
         match request {
-            UnitConnectionRequest::Announce(unit) => self.pcs[pc].announced = unit,
+            UnitConnectionRequest::Announce(unit) => {
+                if unit.is_none() {
+                    let is_called = |line: &&[(usize, u32); 2]| line[1].0 == pc;
+                    let called = self.lines.iter().filter(is_called).map(|line| line[1].1);
+                    for id in called.collect::<Vec<u32>>() {
+                        self.cut(pc, id);
+                    }
+                }
+                self.pcs[pc].announced = unit;
+            }
             UnitConnectionRequest::Find => {
                 for other in (0..self.pcs.len()).filter(|other| *other != pc) {
                     if let Some(unit) = self.pcs[other].announced.clone() {
@@ -259,6 +286,15 @@ impl Home {
                 self.tell(pc, connection(ConnectionEvent::Opened { id }));
             }
             UnitConnectionRequest::Send { id, data } => {
+                if let Some((who, count)) = &mut self.breaks
+                    && *who == pc
+                {
+                    if *count == 0 {
+                        self.breaks = None;
+                        return self.cut(pc, id);
+                    }
+                    *count -= 1;
+                }
                 if let Some((other, id)) = self.other_end(pc, id) {
                     self.tell(other, connection(ConnectionEvent::Data { id, data }));
                 }
@@ -271,6 +307,21 @@ impl Home {
                 }
             }
         }
+    }
+
+    /// The network ends a line for both. What was sent before still arrives.
+    fn cut(&mut self, pc: usize, id: u32) {
+        let other = self.other_end(pc, id);
+        self.lines.retain(|line| !line.contains(&(pc, id)));
+        for (pc, id) in other.into_iter().chain([(pc, id)]) {
+            let closed = ConnectionEvent::Closed { id };
+            self.tell(pc, UnitConnectionEvent::Connection(closed));
+        }
+    }
+
+    /// How much has not arrived yet.
+    pub fn waiting(&self) -> usize {
+        self.on_way.len()
     }
 
     fn other_end(&self, pc: usize, id: u32) -> Option<(usize, u32)> {

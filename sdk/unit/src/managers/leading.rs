@@ -35,6 +35,11 @@ impl Handover {
     pub fn until(&self) -> Duration {
         self.until
     }
+
+    /// This one may be the active manager already.
+    pub fn is_sent_to(&self, key: PublicKey) -> bool {
+        self.is_sent && self.to == key
+    }
 }
 
 impl<P: Part> Managers<P> {
@@ -136,8 +141,10 @@ impl<P: Part> Managers<P> {
         let newest = part.seat().shared().map(|(version, _)| version);
         let is_ready =
             newest.is_some() && part.seat_mut().seen(to).has == newest && !part.has_orders();
+        // What was wanted last goes along.
+        let lacks_copy = line.is_some_and(|id| self.lacks_copy(id, part));
         match (line, newest) {
-            (Some(id), Some(version)) if is_ready => {
+            (Some(id), Some(version)) if is_ready && !lacks_copy => {
                 self.write(id, &Talk::Lead(version));
                 self.handover = Some(Handover {
                     to,

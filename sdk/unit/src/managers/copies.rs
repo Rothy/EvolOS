@@ -1,7 +1,8 @@
 //! How the passive managers get the list of the active one. It is always sent as
 //! a whole, so there is nothing to merge.
 
-use super::*;
+use super::{parts::is_with_active, *};
+use crate::{follower::Follower, talk::KNOWS_PARTS};
 
 impl<P: Part> Managers<P> {
     /// Only one line for each manager. The newest one counts.
@@ -49,11 +50,20 @@ impl<P: Part> Managers<P> {
         };
         let is_active = id >= FIRST_ACCEPTED;
         let is_fine = match talk {
+            // Only a sign, so it says nothing about the list.
+            Some(Talk::Have {
+                version: Some(KNOWS_PARTS),
+                ..
+            }) if is_active => {
+                open.parts.is_known = true;
+                true
+            }
             Some(Talk::Have {
                 version,
                 cannot_save,
             }) if is_active => {
                 open.leaving.take_if(|list| list.is_sent());
+                open.parts.is_waiting = false;
                 let seen = part.seat_mut().seen(other);
                 (seen.has, seen.cannot_save) = (version, cannot_save);
                 // Otherwise the list follows.
@@ -105,20 +115,32 @@ impl<P: Part> Managers<P> {
                 true
             }
             Some(Talk::List(size)) if !is_active => {
-                open.arriving = Arriving::new(size, P::MOST);
+                open.arriving = Arriving::new(size, P::MOST).map(|list| (What::List, list));
+                open.arriving.is_some()
+            }
+            Some(Talk::Copy(PartName::Automation, size))
+                if !is_active && is_with_active(part.seat(), id, other) =>
+            {
+                open.arriving = Arriving::new(size, Follower::MOST).map(|copy| (What::Copy, copy));
                 open.arriving.is_some()
             }
             Some(Talk::Part(piece)) if !is_active => {
-                match open.arriving.as_mut().and_then(|list| list.add(&piece)) {
-                    Some(Arrived::Part) => true,
-                    Some(Arrived::Window) => {
+                let arriving = open.arriving.as_mut();
+                match arriving.and_then(|(what, all)| Some((what, all.add(&piece)?))) {
+                    Some((_, Arrived::Part)) => true,
+                    Some((_, Arrived::Window)) => {
                         let more = open.secured.write(&Talk::More);
                         self.send(id, [more]);
                         true
                     }
-                    Some(Arrived::Whole(list)) => {
+                    Some((What::List, Arrived::Whole(list))) => {
                         open.arriving = None;
                         self.take_list(id, &mut open, &list, part, now)
+                    }
+                    Some((What::Copy, Arrived::Whole(copy))) => {
+                        open.arriving = None;
+                        self.take_copy(id, &mut open, &copy, part);
+                        true
                     }
                     None => false,
                 }
@@ -151,9 +173,12 @@ impl<P: Part> Managers<P> {
         if let Some(lost) = overruled {
             self.overruled(lost);
         }
+        let joins = core::mem::take(&mut open.joins);
+        let knows = joins.then(|| open.secured.write(&self.knows_parts()));
+        self.send(id, knows);
         let have = open.secured.write(&self.have(part));
         self.send(id, [have]);
-        if core::mem::take(&mut open.joins) {
+        if joins {
             self.wanted = None;
             self.connected(id, other, part);
             self.joining(Joining::Joined);

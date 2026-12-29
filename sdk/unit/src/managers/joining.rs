@@ -202,7 +202,7 @@ impl<P: Part> Managers<P> {
             // Before the person here has agreed, nobody can send a list.
             Heard::Talk(Talk::List(size)) if !is_called && here => {
                 let mut open = Open::new(secured, true, now);
-                open.arriving = Arriving::new(size, P::MOST);
+                open.arriving = Arriving::new(size, P::MOST).map(|list| (What::List, list));
                 let is_fine = open.arriving.is_some();
                 self.set(id, State::Open(open.into()));
                 is_fine

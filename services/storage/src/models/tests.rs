@@ -7,6 +7,7 @@ use crate::{
     },
 };
 use alloc::{collections::BTreeSet, vec};
+use core::mem;
 use evolos_protocol::{BlockEvent, SavedFiles, SettingsEvent, SettingsRequest, StartProblem};
 use evolos_saved::{Id, Record, SETTINGS};
 
@@ -176,14 +177,16 @@ pub struct File {
 fn read_all(stick: &Stick) -> Vec<File> {
     let entries = table(stick, 0);
     assert_eq!(entries, table(stick, 1));
-    let mut used = BTreeSet::from([0, 1]);
+    let mut used = vec![false; entries.len()];
+    used[..2].fill(true);
     let mut files = vec![];
     let mut folders = vec![(2, String::new())];
     let mut follow = |first: u32| {
         let (mut chain, mut cluster) = (vec![], first);
         while cluster < LAST_CLUSTER {
             assert!((2..CLUSTERS + 2).contains(&cluster), "{first}: {cluster}");
-            assert!(used.insert(cluster), "{cluster} is used twice");
+            let is_used = mem::replace(&mut used[cluster as usize], true);
+            assert!(!is_used, "{cluster} is used twice");
             chain.push(cluster);
             cluster = entries[cluster as usize];
         }
@@ -205,17 +208,20 @@ fn read_all(stick: &Stick) -> Vec<File> {
                 let bytes = u32::from_le_bytes(entry[28..].try_into().unwrap()) as usize;
                 let chain = follow(first);
                 assert_eq!(chain.len(), bytes.div_ceil(BLOCK), "{name}");
-                let blocks = chain.iter();
-                let mut content = blocks
-                    .flat_map(|cluster| get(stick, block_of(*cluster)))
-                    .collect::<Vec<_>>();
+                let mut content = Vec::with_capacity(chain.len() * BLOCK);
+                for cluster in chain {
+                    match stick.blocks.get(&block_of(cluster)) {
+                        Some(data) => content.extend_from_slice(data),
+                        None => content.resize(content.len() + BLOCK, 0),
+                    }
+                }
                 content.truncate(bytes);
                 files.push(File { name, content });
             }
         }
     }
-    let taken = (0..).zip(&entries).filter(|(_, entry)| **entry != 0);
-    assert!(taken.map(|(cluster, _)| cluster).eq(used), "some are lost");
+    let taken = entries.iter().map(|entry| *entry != 0);
+    assert!(taken.eq(used), "some are lost");
     files.sort_by(|one, other| one.name.cmp(&other.name));
     files
 }

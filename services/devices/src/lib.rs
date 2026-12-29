@@ -6,13 +6,23 @@
 
 extern crate alloc;
 
+#[cfg(test)]
+mod again_tests;
 mod center;
 #[cfg(test)]
 mod center_tests;
 #[cfg(test)]
 mod changing_tests;
+mod control;
+#[cfg(test)]
+mod control_tests;
 mod device;
 mod devices;
+mod introducing;
+#[cfg(test)]
+mod introducing_tests;
+#[cfg(test)]
+mod joined_tests;
 #[cfg(test)]
 mod leading_tests;
 mod lines;
@@ -40,6 +50,7 @@ mod updating_tests;
 pub use evolos_unit::Unreadable;
 
 pub use center::{Center, Effect};
+pub use control::retry_after;
 pub use devices::{Devices, Input, NotAdded, Output};
 pub use list_file::{Change, ListFile};
 pub use pairing::{Paired, Pairing, Progress, Wanted};

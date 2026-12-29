@@ -82,7 +82,7 @@ impl App {
                 scene.finish()
             }
             View::Made(origin) => self.draw_made(&mut fonts, whole, origin),
-            View::Setup | View::Devices | View::Workshop => {
+            View::Setup | View::Devices | View::Automation | View::Workshop => {
                 let mut items = self.draw_system(&mut fonts, size);
                 let mut scene = self.scene(&mut fonts, whole);
                 self.draw_line(&mut scene, &places);
@@ -100,6 +100,7 @@ impl App {
         }
         self.fonts = fonts;
         (self.hits, self.stops) = (drawn.hits, drawn.stops);
+        self.drawn_question = self.question;
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
         self.focus = self.focus.filter(|&focus| is_there(focus));
         drawn.items
@@ -121,6 +122,10 @@ impl App {
                 self.setup.view(fonts, size, &known)
             }
             View::Devices => self.devices.view(fonts, size),
+            View::Automation => {
+                self.automation.set_paired(self.paired());
+                self.automation.view(fonts, size)
+            }
             View::Workshop => {
                 self.name_strong_model();
                 self.workshop.view(fonts, size)

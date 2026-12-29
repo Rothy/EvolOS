@@ -18,6 +18,7 @@ use crate::{
         Device, Outcome, Wish, is_name,
         leading::{Lead, short_name},
     },
+    introducing::{Introducing, not_introduced},
     saved::SavedList,
     updating::Updating,
 };
@@ -60,6 +61,11 @@ pub enum Output {
     },
     /// The connection to a removed device has to end.
     Disconnect(PublicKey),
+    /// What became of a wish of Automation.
+    Control {
+        number: u32,
+        result: Result<bool, DeviceProblem>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -86,6 +92,7 @@ pub struct Devices {
     /// What the devices were told to know about the unit.
     lead: Option<Rc<Lead>>,
     pub(crate) updating: Updating,
+    pub(crate) introducing: Introducing,
     /// Signs firmware, if it came from another manager of the unit.
     publisher: Option<[u8; 32]>,
 }
@@ -122,6 +129,7 @@ impl Devices {
         }
         new.sort_by(saved.folders);
         new.updating = Updating::from_saved(saved.updates);
+        new.introducing = Introducing::from_saved(saved.introductions, &new.all);
         new.publisher = saved.publisher;
         new
     }
@@ -235,7 +243,8 @@ impl Devices {
     /// Whether somebody waits for something from this device or looks at it.
     pub fn is_busy(&self, key: PublicKey) -> bool {
         let mut all = self.all.iter();
-        self.watched == Some(key) || all.any(|device| device.key == key && device.is_busy())
+        let is_wanted = self.watched == Some(key) || self.introducing.is_running_on(key);
+        is_wanted || all.any(|device| device.key == key && device.is_busy())
     }
 
     pub fn count(&self) -> usize {
@@ -254,6 +263,7 @@ impl Devices {
             devices: self.all.iter().map(Device::to_saved).collect(),
             updates: self.updating.to_saved(&self.all),
             publisher: self.publisher,
+            introductions: self.introducing.to_saved(),
         }
     }
 
@@ -356,7 +366,8 @@ impl Devices {
     /// When [`Input::Nothing`] has something to do at the latest.
     pub fn deadline(&self) -> Option<Duration> {
         let devices = self.all.iter().filter_map(Device::deadline);
-        devices.chain(self.updating_deadline()).min()
+        let more = [self.updating_deadline(), self.introducing_deadline()];
+        devices.chain(more.into_iter().flatten()).min()
     }
 
     pub fn handle(&mut self, input: Input, now: Duration) -> Vec<Output> {
@@ -367,6 +378,7 @@ impl Devices {
                 let folders = DevicesEvent::Folders(self.folders.clone());
                 let devices = self.all.iter().flat_map(Device::show);
                 let events = [folders, self.show_unit()].into_iter().chain(devices);
+                let events = events.chain(self.introducing.show());
                 events.map(Output::Chat).collect()
             }
             Input::Chat(request) => self.request(request, now),
@@ -399,7 +411,12 @@ impl Devices {
                 | DevicesRequest::Switch { id, .. }
                 | DevicesRequest::Describe { id, .. }
                 | DevicesRequest::Setup { id, .. }
-                | DevicesRequest::Update { id, .. } => failed(id, DeviceProblem::Passive),
+                | DevicesRequest::Update { id, .. }
+                | DevicesRequest::EndIntroduction { id, .. } => failed(id, DeviceProblem::Passive),
+                DevicesRequest::Introduce { id, .. } => {
+                    let answer = not_introduced(id, None, DeviceProblem::Passive);
+                    Vec::from([Output::Chat(answer)])
+                }
                 // Only the active manager changes something. The view does not
                 // offer it.
                 _ => Vec::new(),
@@ -494,6 +511,12 @@ impl Devices {
             DevicesRequest::Setup { id, device, setup } => {
                 self.wish(id, device, Wish::Setup(setup), now)
             }
+            DevicesRequest::Introduce { id, introduction } => self.introduce(id, introduction),
+            DevicesRequest::EndIntroduction { id, introduction } => {
+                self.end_introduction(id, &introduction)
+            }
+            // See `Control`.
+            DevicesRequest::Answer { .. } => Vec::new(),
             DevicesRequest::Updates { device, updates } => {
                 self.choose_updates(device, updates);
                 self.with(device, |_| shown())
@@ -509,9 +532,9 @@ impl Devices {
                 let Some(index) = self.all.iter().position(|one| one.key == device) else {
                     return Vec::new();
                 };
-                let events = self.all.remove(index).end().events;
-                let mut outputs: Vec<Output> = events.into_iter().map(Output::Chat).collect();
+                let mut outputs = told(self.all.remove(index).end());
                 outputs.push(Output::Chat(DevicesEvent::Removed(device)));
+                outputs.extend(self.end_introductions_of(device));
                 outputs.push(Output::Disconnect(device));
                 outputs
             }
@@ -544,7 +567,7 @@ impl Devices {
         let Some(device) = self.all.iter_mut().find(|device| device.key == key) else {
             return Vec::new();
         };
-        let outcome = step(device);
+        let mut outcome = step(device);
         if outcome.is_challenged {
             self.seat.challenge();
         }
@@ -552,14 +575,15 @@ impl Devices {
             self.seat.raise(number);
         }
         // The new state comes first, so an answer never contradicts the list.
-        let mut events = if outcome.is_changed {
+        let events = if outcome.is_changed {
             device.show()
         } else {
             Vec::new()
         };
-        events.extend(outcome.events);
+        let send = outcome.send.take();
         let mut outputs: Vec<Output> = events.into_iter().map(Output::Chat).collect();
-        outputs.extend(outcome.send.map(|(number, request)| Output::Send {
+        outputs.extend(told(outcome));
+        outputs.extend(send.map(|(number, request)| Output::Send {
             device: key,
             number,
             request: Box::new(request),
@@ -614,8 +638,10 @@ impl Part for Devices {
             .unzip();
         let overruled = was_active.then_some(names);
         let gone = gone.into_iter().map(DevicesEvent::Removed);
-        let mut outputs: Vec<Output> = gone.map(Output::Chat).collect();
+        let ended = old.introducing.replaced_by(&self.introducing);
+        let mut outputs: Vec<Output> = gone.chain(ended).map(Output::Chat).collect();
         outputs.extend(self.handle(Input::ChatConnected, now));
+        outputs.extend(old.introducing.stopped().map(Output::Chat));
         Ok((outputs, overruled))
     }
 
@@ -628,7 +654,8 @@ impl Part for Devices {
         };
         let old = core::mem::replace(self, new);
         let gone = old.keys().map(DevicesEvent::Removed);
-        let mut outputs: Vec<Output> = gone.map(Output::Chat).collect();
+        let ended = old.introducing.replaced_by(&self.introducing);
+        let mut outputs: Vec<Output> = gone.chain(ended).map(Output::Chat).collect();
         outputs.extend(self.handle(Input::ChatConnected, now));
         outputs
     }
@@ -639,7 +666,7 @@ impl Part for Devices {
 
     /// Somebody waits for a device.
     fn has_orders(&self) -> bool {
-        self.all.iter().any(Device::has_orders)
+        self.introducing.is_running() || self.all.iter().any(Device::has_orders)
     }
 
     /// `None` if no device has said it yet.
@@ -651,6 +678,14 @@ impl Part for Devices {
     }
 }
 
+/// For whoever asked.
+fn told(outcome: Outcome) -> Vec<Output> {
+    let events = outcome.events.into_iter().map(Output::Chat);
+    let control = outcome.control.into_iter();
+    let control = control.map(|(number, result)| Output::Control { number, result });
+    events.chain(control).collect()
+}
+
 fn shown() -> Outcome {
     Outcome {
         is_changed: true,
@@ -658,6 +693,6 @@ fn shown() -> Outcome {
     }
 }
 
-fn failed(id: u32, problem: DeviceProblem) -> Vec<Output> {
+pub fn failed(id: u32, problem: DeviceProblem) -> Vec<Output> {
     Vec::from([Output::Chat(DevicesEvent::Failed { id, problem })])
 }

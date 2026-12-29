@@ -14,6 +14,7 @@ from build import find_cargo, host_target  # noqa: E402
 from fake_server import Connection, FakeServer  # noqa: E402
 
 ADDRESS = "192.168.76.40"
+SECOND_ADDRESS = "192.168.76.41"
 # Made from the number of its card, as a real device does it.
 ADDRESS_6 = "fe80::5055:ff:fe00:40"
 PORT = 48630
@@ -22,10 +23,9 @@ LIGHT = "garden light"
 
 
 class FakeDevice(FakeServer):
-    mac = b"\x52\x55\x00\x00\x00\x40"
-
-    def __init__(self, has_cable: bool = False) -> None:
-        super().__init__(ADDRESS, PORT)
+    def __init__(self, has_cable: bool = False, address: str = ADDRESS) -> None:
+        super().__init__(address, PORT)
+        self.mac = b"\x52\x55\x00\x00\x00" + bytes.fromhex(address[-2:])
         self.is_on = True
         self.lock = threading.Lock()
         self.numbers: dict[Connection, int] = {}
@@ -93,6 +93,32 @@ class FakeDevice(FakeServer):
 
     def is_used(self, pin: int) -> bool:
         return self._do(f"pin {pin}") != "free"
+
+    def permits(self) -> str:
+        """Which other devices may use what here."""
+        return self._do("permits")
+
+    def targets(self) -> str:
+        """Which outputs of other devices it uses, and under which names."""
+        return self._do("targets")
+
+    def add_rule(self, output: str) -> None:
+        assert self._do(f"rule {output}") == "done"
+
+    def call(self, others: "tuple[FakeDevice, ...]") -> bool:
+        """Lets it ask another device for what its rules want there. The bytes go
+        directly from one to the other, without the packets of a network, but only
+        to who has the address. Returns whether it wants something at all."""
+        first = self._do("call")
+        if first == "quiet":
+            return False
+        places, data = first.split()
+        found = (one for one in others if one.is_on and one.address in places.split(","))
+        other, line = next(found, None), Connection(0)
+        while data != "done":
+            answer = other.talk(line, bytes.fromhex(data))[0].hex() if other else ""
+            data = self._do(f"hear {answer}".strip())
+        return True
 
     def receive(self, packet: bytes) -> list[bytes]:
         return super().receive(packet) if self.is_on else []

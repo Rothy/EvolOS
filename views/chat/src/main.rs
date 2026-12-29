@@ -1,7 +1,7 @@
 //! The desktop. It has no access to hardware, only channels to the display,
 //! the picker of models, the network, Wi-Fi, the fetcher, the storage, the clock, the
 //! library of models, the sharing cell, the keys cell, the devices cell, the
-//! workshop, the installer, the cell for updates, the manager, the loaders of
+//! cell with the things for automations, the workshop, the installer, the cell for updates, the manager, the loaders of
 //! web pages and the cells of the open views.
 #![no_std]
 #![no_main]
@@ -17,15 +17,19 @@ use evolos_cell::{
     api::{Error, Rights},
     log, now, wait,
 };
-use evolos_chat::app::{App, Effect, input::Moves};
+use evolos_chat::{
+    app::{App, Effect, input::Moves},
+    turn::Turn,
+};
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
-    Area, DevicesEvent, DevicesRequest, DriverNews, FetchEvent, FetchRequest, FromManager,
-    InstallEvent, KeysEvent, KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent,
-    ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service,
-    SettingsEvent, SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest,
-    ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest, WifiEvent,
-    WifiRequest, WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
+    Area, AutomationEvent, AutomationRequest, DevicesEvent, DevicesRequest, DriverNews, FetchEvent,
+    FetchRequest, FromManager, InstallEvent, KeysEvent, KeysRequest, LibraryEvent, LibraryRequest,
+    Link, MANAGER, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest,
+    NetworkState, ROUND, Service, SettingsEvent, SettingsRequest, SharingEvent, SharingRequest,
+    TimeEvent, TimeRequest, ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent,
+    ViewsRequest, WifiEvent, WifiRequest, WindowEvent, WindowRequest, WorkshopEvent,
+    WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -45,6 +49,7 @@ type Sharing = Link<SharingRequest, SharingEvent>;
 type Keys = Link<KeysRequest, KeysEvent>;
 type Views = Link<ViewsRequest, ViewsEvent>;
 type Devices = Link<DevicesRequest, DevicesEvent>;
+type Automation = Link<AutomationRequest, AutomationEvent>;
 type Workshop = Link<WorkshopRequest, WorkshopEvent>;
 type Updates = Link<UpdateRequest, UpdateState>;
 type Installer = Link<(), InstallEvent>;
@@ -63,6 +68,8 @@ struct Chat {
     manager: Link<ToManager, FromManager>,
     window: Option<Window>,
     moves: Moves,
+    /// Everything that a person did before this time has arrived.
+    heard: Duration,
     model: Option<Model>,
     models: Option<Models>,
     network: Option<Network>,
@@ -75,6 +82,7 @@ struct Chat {
     keys: Option<Keys>,
     views: Option<Views>,
     devices: Option<Devices>,
+    automation: Option<Automation>,
     workshop: Option<Workshop>,
     updates: Option<Updates>,
     installer: Option<Installer>,
@@ -87,6 +95,7 @@ fn main() {
         manager: Link::new(Handle::given(MANAGER)),
         window: None,
         moves: Moves::default(),
+        heard: Duration::ZERO,
         model: None,
         models: None,
         network: None,
@@ -99,6 +108,7 @@ fn main() {
         keys: None,
         views: None,
         devices: None,
+        automation: None,
         workshop: None,
         updates: None,
         installer: None,
@@ -121,6 +131,7 @@ fn main() {
         chat.serve_keys();
         chat.serve_views();
         chat.serve_devices();
+        chat.serve_automation();
         chat.serve_workshop();
         chat.serve_updates();
         chat.serve_installer();
@@ -135,7 +146,7 @@ fn main() {
 }
 
 impl Chat {
-    fn sleep(&self) {
+    fn sleep(&mut self) {
         let mut handles = Vec::from([self.manager.handle()]);
         handles.extend(self.window.as_ref().map(|window| window.link.handle()));
         handles.extend(self.model.as_ref().map(Link::handle));
@@ -150,6 +161,7 @@ impl Chat {
         handles.extend(self.keys.as_ref().map(Link::handle));
         handles.extend(self.views.as_ref().map(Link::handle));
         handles.extend(self.devices.as_ref().map(Link::handle));
+        handles.extend(self.automation.as_ref().map(Link::handle));
         handles.extend(self.workshop.as_ref().map(Link::handle));
         handles.extend(self.updates.as_ref().map(Link::handle));
         handles.extend(self.installer.as_ref().map(Link::handle));
@@ -167,6 +179,7 @@ impl Chat {
             || self.keys.as_ref().is_some_and(Link::is_behind)
             || self.views.as_ref().is_some_and(Link::is_behind)
             || self.devices.as_ref().is_some_and(Link::is_behind)
+            || self.automation.as_ref().is_some_and(Link::is_behind)
             || self.workshop.as_ref().is_some_and(Link::is_behind)
             || self.updates.as_ref().is_some_and(Link::is_behind)
             || self.installer.as_ref().is_some_and(Link::is_behind)
@@ -176,9 +189,15 @@ impl Chat {
         } else {
             self.app.rest()
         };
+        let start = now();
         match wait(&handles, limit) {
             Ok(_) | Err(Error::TimedOut) => {}
             Err(error) => panic!("cannot wait: {error:?}"),
+        }
+        let end = now();
+        // A key or a click would have ended the sleep.
+        if end - start > Duration::from_millis(1) {
+            self.heard = end;
         }
     }
 
@@ -250,6 +269,10 @@ impl Chat {
                         self.devices = Some(Link::new(channel));
                         self.app.devices_lost();
                     }
+                    Service::Automation => {
+                        self.automation = Some(Link::new(channel));
+                        self.app.automation_connected();
+                    }
                     Service::Workshop => {
                         self.workshop = Some(Link::new(channel));
                         self.app.workshop_lost();
@@ -278,6 +301,7 @@ impl Chat {
     }
 
     fn serve_window(&mut self) {
+        self.app.set_late(now().saturating_sub(self.heard));
         for _ in 0..ROUND {
             let Some(window) = &mut self.window else {
                 break;
@@ -289,7 +313,10 @@ impl Chat {
                         self.app.window(event);
                     }
                 }
-                Ok(None) => break,
+                Ok(None) => {
+                    self.heard = now();
+                    break;
+                }
                 Err(_) => self.window = None,
             }
         }
@@ -469,7 +496,8 @@ impl Chat {
     }
 
     fn serve_devices(&mut self) {
-        for _ in 0..ROUND {
+        let mut turn = Turn::begin(now());
+        while turn.goes_on(now()) {
             let Some(devices) = &mut self.devices else {
                 return;
             };
@@ -479,6 +507,23 @@ impl Chat {
                 Err(_) => {
                     self.devices = None;
                     self.app.devices_lost();
+                }
+            }
+        }
+    }
+
+    fn serve_automation(&mut self) {
+        let mut turn = Turn::begin(now());
+        while turn.goes_on(now()) {
+            let Some(automation) = &mut self.automation else {
+                return;
+            };
+            match automation.flush().and_then(|()| automation.receive()) {
+                Ok(Some((event, _))) => self.app.automation(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.automation = None;
+                    self.app.automation_lost();
                 }
             }
         }
@@ -622,6 +667,16 @@ impl Chat {
                         self.app.devices_lost();
                     }
                 }
+                Effect::Automation(request) => {
+                    let sent = self
+                        .automation
+                        .as_mut()
+                        .map(|automation| automation.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.automation = None;
+                        self.app.automation_lost();
+                    }
+                }
                 Effect::Workshop(request) => {
                     let sent = self
                         .workshop
@@ -674,6 +729,9 @@ impl Chat {
         if !area.is_empty() {
             window.picture.paint(&items, area, &mut self.app.fonts);
             window.show(surface, area);
+        } else {
+            // It is there already.
+            self.app.card_is_shown();
         }
         window.items = items;
     }

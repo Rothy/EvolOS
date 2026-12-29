@@ -888,6 +888,74 @@ fn tags_filter_the_list() {
     assert_eq!(count(2), 10, "spare without the room");
 }
 
+/// A small device page has all of these.
+#[test]
+fn after_a_dialog_the_keyboard_goes_on_where_it_was() {
+    let mut fonts = Fonts::new();
+    let press = |view: &mut Devices, fonts: &mut Fonts, usage| {
+        let key = Key {
+            usage,
+            ..Key::default()
+        };
+        if let Some(action) = view.key(fonts, key, Layout::Us) {
+            view.act(action);
+        }
+        view.view(fonts, (1366, 2400));
+    };
+    let on_page = [
+        Action::Switch(1, true),
+        Action::Details(0),
+        Action::AddFunction,
+        Action::EditTags,
+        Action::AskName,
+        Action::AskNetwork,
+        Action::Remove,
+    ];
+    let in_list = [Action::AskFolders, Action::AskMore, Action::AskUnit];
+    for open in on_page.into_iter().chain(in_list) {
+        let mut view = view(Rights::ALL);
+        if in_list.contains(&open) {
+            view.act(Action::Back);
+        }
+        let shown = actions(&mut view, (1366, 2400));
+        assert!(shown.contains(&open), "{open:?}");
+        view.focus = Some(open);
+        press(&mut view, &mut fonts, keys::ENTER);
+        assert!(view.question.is_some() || view.edits_tags, "{open:?}");
+        press(&mut view, &mut fonts, keys::ESCAPE);
+        assert!(view.question.is_none() && !view.edits_tags, "{open:?}");
+        assert_eq!(view.focus, Some(open), "the next Tab begins at the top");
+    }
+
+    // One dialog after the other: both began at the same place.
+    let mut view = view(Rights::ALL);
+    view.act(Action::Back);
+    view.act(Action::AskUnit);
+    view.act(Action::FindUnits);
+    view.act(Action::Cancel);
+    assert_eq!(view.focus, Some(Action::AskUnit));
+
+    // A dialog that the program opens does not lead to what was used before.
+    view.act(Action::Open(KEY));
+    view.view(&mut fonts, SIZE);
+    view.ask_unit();
+    view.act(Action::Cancel);
+    assert_eq!(view.focus, None);
+
+    // Whoever clicks needs no place for the keyboard.
+    view.act(Action::AskName);
+    view.view(&mut fonts, SIZE);
+    let mut hits = view.hits.iter().rev();
+    let hit = hits.find(|(_, action)| *action == Action::Cancel);
+    let (area, _) = *hit.unwrap();
+    let place = (area.x + area.width / 2, area.y + area.height / 2);
+    view.point(&mut fonts, place, true);
+    let clicked = view.point(&mut fonts, place, false);
+    assert_eq!(clicked, Some(Action::Cancel));
+    view.act(Action::Cancel);
+    assert_eq!(view.focus, None);
+}
+
 #[test]
 fn tags_are_written_with_commas() {
     let mut fonts = Fonts::new();

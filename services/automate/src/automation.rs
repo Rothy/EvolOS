@@ -1,0 +1,331 @@
+//! The list of things. Decides what the chat and device management hear next, and
+//! always tells the newest state, however slow the other side is.
+
+use alloc::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    vec::Vec,
+};
+use core::time::Duration;
+use evolos_device::MAX_NAME;
+use evolos_protocol::{
+    AutomationEvent, AutomationRequest, ControlEvent, ControlProblem, ControlRequest, DeviceThing,
+    DevicesState, MAX_THINGS, ThingId, ThingKind,
+};
+
+use crate::{
+    Note,
+    kept::Kept,
+    wishes::{Wish, Wishes},
+};
+
+/// Things that come together are one line in the log.
+const QUIET: Duration = Duration::from_secs(1);
+
+#[derive(Default)]
+pub struct Automation {
+    things: BTreeMap<ThingId, Kept>,
+    wishes: Wishes,
+    /// What device management said about itself on this channel.
+    is_active: Option<bool>,
+    is_complete: bool,
+    /// One line in the log is enough.
+    has_ignored: bool,
+    /// How many things there were in the last line about it.
+    counted: usize,
+    /// When to count again, if there are others since then.
+    count_at: Option<Duration>,
+    /// The last state that the chat heard.
+    told: Option<DevicesState>,
+    /// On the list, and changed since the chat heard of them.
+    changed: BTreeSet<ThingId>,
+    /// Not on the list any more, but the chat still knows them. It hears of them
+    /// before it learns new ones, so there are never more than on a full list.
+    gone: BTreeSet<ThingId>,
+    answers: VecDeque<(ThingId, AutomationEvent)>,
+}
+
+impl Automation {
+    /// A new channel. What device management knew before can be out of date.
+    pub fn devices_connected(&mut self, now: Duration) {
+        self.devices_lost(now);
+        self.has_ignored = false;
+    }
+
+    /// The things stay, with what is desired.
+    pub fn devices_lost(&mut self, now: Duration) {
+        self.is_active = None;
+        self.is_complete = false;
+        for (id, kept) in &mut self.things {
+            let before = kept.thing.clone();
+            kept.lose();
+            if kept.thing != before {
+                self.changed.insert(id.clone());
+            }
+        }
+        for wish in self.wishes.end_sent() {
+            self.failed(wish, ControlProblem::Unconfirmed, now);
+        }
+        for wish in self.wishes.end_unsent() {
+            self.failed(wish, ControlProblem::Unreachable, now);
+        }
+    }
+
+    pub fn devices(&mut self, event: ControlEvent, now: Duration) -> Option<Note> {
+        let before = self.things.len();
+        let note = self.hear(event, now);
+        if let Some(Note::Devices(_, count)) = note {
+            (self.counted, self.count_at) = (count, None);
+        } else if self.things.len() != before {
+            self.count_at = Some(now + QUIET);
+        }
+        note
+    }
+
+    /// How many things there are, once their number has changed and it is quiet.
+    pub fn count(&mut self, now: Duration) -> Option<Note> {
+        self.count_at.take_if(|at| now >= *at)?;
+        let (state, count) = (self.state(), self.things.len());
+        let is_new = state != DevicesState::Missing && count != self.counted;
+        is_new.then(|| {
+            self.counted = count;
+            Note::Devices(state, count)
+        })
+    }
+
+    /// When [`Automation::count`] has something to do.
+    pub fn deadline(&self) -> Option<Duration> {
+        self.count_at
+    }
+
+    fn hear(&mut self, event: ControlEvent, now: Duration) -> Option<Note> {
+        match event {
+            ControlEvent::Active(is_active) => {
+                let before = self.state();
+                self.is_active = Some(is_active);
+                self.note_state(before)
+            }
+            ControlEvent::Complete => {
+                let before = self.state();
+                self.is_complete = true;
+                self.forget_unnamed();
+                self.note_state(before)
+            }
+            ControlEvent::Thing(told) => self.learn(told, now),
+            ControlEvent::Gone(id) => {
+                self.forget(&id);
+                None
+            }
+            ControlEvent::Waiting { id } => {
+                let wish = self.wishes.waits(id)?;
+                let (asked, thing) = (wish.asked, wish.thing.clone());
+                self.answer(asked, thing, |id| AutomationEvent::Waiting { id });
+                Some(Note::Waiting)
+            }
+            ControlEvent::Switched { id, on } => {
+                let wish = self.wishes.end(id)?;
+                Some(self.switched(wish, on, now))
+            }
+            ControlEvent::Failed { id, problem } => {
+                let wish = self.wishes.end(id)?;
+                self.failed(wish, problem, now);
+                Some(Note::NotSwitched(problem))
+            }
+        }
+    }
+
+    pub fn next_for_devices(&mut self) -> Option<ControlRequest> {
+        self.wishes.next()
+    }
+
+    /// A new channel. The chat on it knows nothing yet.
+    pub fn chat_connected(&mut self, now: Duration) {
+        self.chat_lost(now);
+        self.told = None;
+        self.gone.clear();
+        self.changed = self.things.keys().cloned().collect();
+        for kept in self.things.values_mut() {
+            kept.is_told = false;
+        }
+    }
+
+    /// Nobody waits for the answers any more, so what was not sent yet does not
+    /// happen.
+    pub fn chat_lost(&mut self, now: Duration) {
+        self.wishes.forget_chat();
+        for wish in self.wishes.end_unsent() {
+            self.failed(wish, ControlProblem::Unreachable, now);
+        }
+        self.answers.clear();
+    }
+
+    pub fn chat(&mut self, request: AutomationRequest) -> Option<Note> {
+        let AutomationRequest::Switch { id, thing, on } = request;
+        let kind = self.things.get(&thing).map(|kept| kept.thing.kind);
+        let problem = match (self.state(), kind) {
+            (DevicesState::Missing, _) => ControlProblem::Unreachable,
+            (DevicesState::Passive, _) => ControlProblem::Passive,
+            (_, None) => ControlProblem::Unknown,
+            (_, Some(ThingKind::Contact)) => ControlProblem::NotAnOutput,
+            // Whether it is allowed, only device management knows.
+            _ if self.wishes.add(id, thing.clone(), on) => return None,
+            _ => ControlProblem::Busy,
+        };
+        self.answer(Some(id), thing, |id| AutomationEvent::Failed {
+            id,
+            problem,
+        });
+        Some(Note::NotSwitched(problem))
+    }
+
+    /// The state comes first, and an answer comes after what it changed.
+    pub fn next_for_chat(&mut self) -> Option<AutomationEvent> {
+        let state = self.state_for_chat();
+        if self.told != Some(state) {
+            self.told = Some(state);
+            return Some(AutomationEvent::Devices(state));
+        }
+        if let Some(id) = self.gone.pop_first() {
+            return Some(AutomationEvent::Gone(id));
+        }
+        let id = match self.answers.front() {
+            Some((id, _)) if self.changed.contains(id) => id.clone(),
+            Some(_) => return self.answers.pop_front().map(|(_, answer)| answer),
+            None => self.changed.first()?.clone(),
+        };
+        self.changed.remove(&id);
+        let kept = self.things.get_mut(&id)?;
+        kept.is_told = true;
+        Some(AutomationEvent::Thing(kept.thing.clone()))
+    }
+
+    #[cfg(test)]
+    pub fn list(&self) -> impl Iterator<Item = &evolos_protocol::Thing> {
+        self.things.values().map(|kept| &kept.thing)
+    }
+
+    fn state(&self) -> DevicesState {
+        match self.is_active {
+            Some(true) if self.is_complete => DevicesState::Active,
+            Some(false) if self.is_complete => DevicesState::Passive,
+            _ => DevicesState::Missing,
+        }
+    }
+
+    /// The things are ready for the chat only once it has all of them.
+    fn state_for_chat(&self) -> DevicesState {
+        let is_ready = !matches!(self.told, None | Some(DevicesState::Missing));
+        if is_ready || self.changed.is_empty() {
+            self.state()
+        } else {
+            DevicesState::Missing
+        }
+    }
+
+    fn note_state(&self, before: DevicesState) -> Option<Note> {
+        let state = self.state();
+        (state != before).then_some(Note::Devices(state, self.things.len()))
+    }
+
+    fn learn(&mut self, told: DeviceThing, now: Duration) -> Option<Note> {
+        let id = told.id.clone();
+        if !self.has_room(&id) {
+            let is_first = !self.has_ignored;
+            self.has_ignored = true;
+            return is_first.then_some(Note::Ignored);
+        }
+        if told.on.is_some() && told.measured.is_none() {
+            self.wishes.measured(&id);
+        }
+        let Some(kept) = self.things.get_mut(&id) else {
+            self.things.insert(id.clone(), Kept::new(told));
+            self.changed.insert(id);
+            return None;
+        };
+        let before = kept.thing.clone();
+        kept.learn(told);
+        let is_elsewhere = !self.wishes.is_open(&id) && kept.compare(now);
+        if kept.thing != before {
+            self.changed.insert(id);
+        }
+        is_elsewhere.then_some(Note::ChangedElsewhere)
+    }
+
+    fn has_room(&mut self, id: &ThingId) -> bool {
+        if id.name.len() > MAX_NAME {
+            return false;
+        }
+        if self.things.contains_key(id) || self.things.len() < MAX_THINGS {
+            return true;
+        }
+        // Old ones that nobody named again must not keep out the new ones.
+        self.forget_unnamed();
+        self.things.len() < MAX_THINGS
+    }
+
+    fn forget_unnamed(&mut self) {
+        let unnamed = self.things.iter().filter(|(_, kept)| !kept.is_named);
+        let unnamed: Vec<ThingId> = unnamed.map(|(id, _)| id.clone()).collect();
+        unnamed.iter().for_each(|id| self.forget(id));
+    }
+
+    fn forget(&mut self, id: &ThingId) {
+        self.changed.remove(id);
+        if self.things.remove(id).is_some_and(|kept| kept.is_told) {
+            self.gone.insert(id.clone());
+        }
+    }
+
+    fn switched(&mut self, wish: Wish, on: bool, now: Duration) -> Note {
+        let is_open = self.wishes.is_open(&wish.thing);
+        if let Some(kept) = self.things.get_mut(&wish.thing) {
+            kept.wanted(wish.on, Some(on));
+            // Without news, the last state can be from before the wish.
+            if !is_open && wish.has_news {
+                kept.compare(now);
+            }
+            self.changed.insert(wish.thing.clone());
+        }
+        self.answer(wish.asked, wish.thing, |id| AutomationEvent::Switched {
+            id,
+            on,
+        });
+        if on == wish.on {
+            Note::Measured(on)
+        } else {
+            Note::NotAsWanted
+        }
+    }
+
+    fn failed(&mut self, wish: Wish, problem: ControlProblem, now: Duration) {
+        let is_open = self.wishes.is_open(&wish.thing);
+        if let Some(kept) = self.things.get_mut(&wish.thing) {
+            let before = kept.thing.clone();
+            // Nothing else reached the device, so what was desired before stays.
+            // Automation never hears of a yes, only what came of it.
+            if problem == ControlProblem::Unconfirmed && !wish.is_waiting {
+                kept.wanted(wish.on, None);
+            }
+            if !is_open {
+                kept.compare(now);
+            }
+            if kept.thing != before {
+                self.changed.insert(wish.thing.clone());
+            }
+        }
+        self.answer(wish.asked, wish.thing, |id| AutomationEvent::Failed {
+            id,
+            problem,
+        });
+    }
+
+    fn answer(
+        &mut self,
+        asked: Option<u32>,
+        thing: ThingId,
+        event: impl FnOnce(u32) -> AutomationEvent,
+    ) {
+        if let Some(id) = asked {
+            self.answers.push_back((thing, event(id)));
+        }
+    }
+}

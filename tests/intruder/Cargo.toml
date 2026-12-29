@@ -1,0 +1,19 @@
+[package]
+name = "evolos-intruder"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+description = "Test cell that takes the place of Automation and wants to do harm"
+
+[[bin]]
+name = "intruder"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../sdk/cell" }
+evolos-device = { path = "../../sdk/device" }
+evolos-protocol = { path = "../../sdk/protocol" }
+postcard = { version = "1.1", default-features = false, features = ["alloc"] }
+serde = { version = "1.0", default-features = false, features = ["alloc"] }

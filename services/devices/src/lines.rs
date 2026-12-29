@@ -268,7 +268,8 @@ impl Lines {
         let id = line.id;
         match message {
             Some(message) => {
-                line.asked = Some(now);
+                // One more request does not make a silent device answer.
+                line.asked.get_or_insert(now);
                 let mut data = Vec::from((message.len() as u16).to_be_bytes());
                 data.extend_from_slice(message);
                 let send = DeviceConnectionRequest::Send { id, data };

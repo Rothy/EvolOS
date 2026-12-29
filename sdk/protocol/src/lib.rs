@@ -6,9 +6,11 @@
 
 extern crate alloc;
 
+mod automation;
 mod blocks;
 mod camera;
 mod cloud;
+mod control;
 mod devices;
 mod disks;
 mod driver;
@@ -43,6 +45,7 @@ use alloc::{string::String, vec::Vec};
 use core::net::{Ipv4Addr, SocketAddrV4};
 use serde::{Deserialize, Serialize};
 
+pub use automation::{AutomationEvent, AutomationRequest, DevicesState, MAX_THINGS, Thing};
 pub use blocks::{BLOCK, BlockEvent, BlockRequest, ChosenDisk, InnerDisk, MANY_BLOCKS};
 pub use camera::{
     CameraEvent, CameraMode, CameraProblem, CameraRequest, MAX_MODES, MAX_PICTURE, PictureFormat,
@@ -53,13 +56,16 @@ pub use cloud::{
     MAX_KEY_FILE, MAX_PASSPHRASE, MIN_PASSPHRASE, MISTRAL_SERVER, ModelList, OLD_KEY_FILE,
     has_room, is_cloud, is_project,
 };
+pub use control::{
+    ControlEvent, ControlProblem, ControlRequest, DeviceThing, MAX_WISHES, ThingId, ThingKind,
+};
 pub use devices::{
     Board, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind,
     DeviceListEvent, DeviceListRequest, DeviceProblem, DeviceSetup, DevicesEvent, DevicesRequest,
-    FIRST_RIGHTS, FunctionInfo, Harm, JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST,
-    MAX_MANAGERS, MAX_SAID, MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep,
-    PartInfo, Plugged, PluggedState, Said, Standing, UnitInfo, Update, UpdateWait, Updates,
-    unit_name,
+    FIRST_RIGHTS, FunctionInfo, Harm, Introduction, IntroductionInfo, IntroductionState,
+    JoinProblem, Joining, MAX_DEVICES, MAX_FOLDERS, MAX_LOST, MAX_MANAGERS, MAX_SAID,
+    MAX_UNIT_NAME, ManagerInfo, Offers, PairingProblem, PairingStep, PartInfo, Plugged,
+    PluggedState, Question, Said, Standing, UnitInfo, Update, UpdateWait, Updates, unit_name,
 };
 pub use disks::{DiskContent, DiskInfo};
 pub use driver::{Broken, CardLink, Ethernet, InputDriver, NetworkDriver, Started};
@@ -250,6 +256,12 @@ pub enum Service {
     /// The program sends [`UpdateRequest`], the cell `updates` answers with
     /// [`UpdateState`].
     Updates,
+    /// The cell `automate` sends [`ControlRequest`], the cell `devices` answers with
+    /// [`ControlEvent`].
+    Control,
+    /// The program sends [`AutomationRequest`], the cell `automate` answers
+    /// with [`AutomationEvent`].
+    Automation,
     /// The driver of a camera sends [`CameraEvent`], the view answers with
     /// [`CameraRequest`]. The manager connects them while a person looks.
     Camera,
@@ -1183,6 +1195,38 @@ mod tests {
             functions: functions.clone(),
         };
         assert!(link::encode(&describe).len() <= MAX_MESSAGE);
+        let introduced = DevicesEvent::Introduced(IntroductionInfo {
+            introduction: Introduction {
+                asks: evolos_device::PublicKey([u8::MAX; 32]),
+                name: "x".repeat(evolos_device::MAX_NAME),
+                acts: evolos_device::PublicKey([u8::MAX; 32]),
+                function: "x".repeat(evolos_device::MAX_NAME),
+            },
+            state: IntroductionState::Ending {
+                asks: true,
+                acts: true,
+            },
+        });
+        assert!(link::encode(&introduced).len() <= MAX_MESSAGE);
+        let thing = AutomationEvent::Thing(Thing {
+            id: ThingId {
+                owner: [u8::MAX; 16],
+                name: "x".repeat(evolos_device::MAX_NAME),
+            },
+            kind: ThingKind::Contact,
+            // A character can have four bytes.
+            about: "\u{1F4A1}".repeat(MAX_SAID),
+            harm: Harm::Possible,
+            from: "x".repeat(evolos_device::MAX_NAME),
+            room: Some("x".repeat(MAX_TAG)),
+            desired: Some(true),
+            reported: Some(true),
+            measured: Some(core::time::Duration::MAX),
+            changed_elsewhere: Some(core::time::Duration::MAX),
+            is_reached: true,
+            may_switch: true,
+        });
+        assert!(link::encode(&thing).len() <= MAX_MESSAGE);
         let changed = DevicesEvent::Changed {
             device: evolos_device::PublicKey([u8::MAX; 32]),
             functions,

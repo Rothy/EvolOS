@@ -69,6 +69,11 @@ impl Device {
         self.is_connected
     }
 
+    /// Whether it gets new firmware or starts with it.
+    pub fn is_updating(&self) -> bool {
+        self.sending.is_some() || self.is_awaited
+    }
+
     /// What has to happen before nothing would go out because of a restart.
     pub fn waits_until_off(&self) -> Option<UpdateWait> {
         let is_output = |known: &&Known| matches!(known.function.kind, Kind::Output { .. });
@@ -113,7 +118,12 @@ impl Device {
         self.sent_firmware.take()
     }
 
-    /// How much of the firmware the device has, in percent.
+    /// How much of the firmware the device has.
+    pub fn sent_bytes(&self) -> u32 {
+        self.sending.as_ref().map_or(0, |sending| sending.next)
+    }
+
+    /// The same in percent.
     pub fn sent_percent(&self) -> Option<u8> {
         let sending = self.sending.as_ref()?;
         let whole = u64::from(sending.image.content.len() as u32).max(1);
@@ -123,7 +133,7 @@ impl Device {
     /// Asks what it runs now, unless it has something to do.
     pub fn ask_about(&mut self, now: Duration) -> Outcome {
         let mut outcome = Outcome::default();
-        if self.has_line && self.jobs.is_empty() {
+        if self.has_line && self.is_idle() {
             self.add(None, Wish::About, now);
             self.go_on(&mut outcome, now);
         }

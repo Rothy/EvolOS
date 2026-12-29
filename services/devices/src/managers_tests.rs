@@ -34,6 +34,8 @@ pub(crate) struct Pc {
     pub lines: BTreeMap<u32, (usize, u32)>,
     accepted: u32,
     pub events: Vec<DevicesEvent>,
+    /// Its clock started so much earlier than the one of the home.
+    pub ahead: Duration,
 }
 
 pub(crate) type Lie = fn(&mut Vec<u8>);
@@ -41,6 +43,9 @@ pub(crate) type Lie = fn(&mut Vec<u8>);
 pub(crate) struct Home {
     pub pcs: Vec<Pc>,
     pub now: Duration,
+    /// What has to happen next, and on which PC.
+    waiting: VecDeque<(usize, Effect)>,
+    is_following: bool,
     /// Everything that was sent, to look for secrets.
     sent: Vec<Vec<u8>>,
     /// Changes what is sent from this PC.
@@ -80,6 +85,7 @@ fn pc(list: &[u8]) -> Pc {
         lines: BTreeMap::new(),
         accepted: FIRST_ACCEPTED,
         events: Vec::new(),
+        ahead: Duration::ZERO,
     }
 }
 
@@ -88,6 +94,8 @@ impl Home {
         let mut home = Home {
             pcs: (0..count).map(|_| pc(&[])).collect(),
             now: Duration::ZERO,
+            waiting: VecDeque::new(),
+            is_following: false,
             sent: Vec::new(),
             lies: None,
             breaks: None,
@@ -117,22 +125,36 @@ impl Home {
     }
 
     fn start(&mut self, at: usize) {
-        let effects = self.pcs[at].center.units_connected(self.now);
+        let now = self.now_of(at);
+        let effects = self.pcs[at].center.units_connected(now);
         self.follow(at, effects);
     }
 
+    /// On the clock of this PC.
+    pub fn now_of(&self, at: usize) -> Duration {
+        self.now + self.pcs[at].ahead
+    }
+
+    /// What one PC sends arrives in the same order, whatever it leads to.
     pub fn follow(&mut self, at: usize, effects: Vec<Effect>) {
-        for effect in effects {
+        self.waiting
+            .extend(effects.into_iter().map(|effect| (at, effect)));
+        if core::mem::replace(&mut self.is_following, true) {
+            return;
+        }
+        while let Some((at, effect)) = self.waiting.pop_front() {
             match effect {
                 Effect::Chat(event) => self.pcs[at].events.push(event),
                 Effect::Units(request) => self.network(at, request),
                 Effect::Network(request) => self.thing_network(at, request),
             }
         }
+        self.is_following = false;
     }
 
     pub fn connect_things(&mut self, at: usize) {
-        let effects = self.pcs[at].center.network_connected(self.now);
+        let now = self.now_of(at);
+        let effects = self.pcs[at].center.network_connected(now);
         self.follow(at, effects);
     }
 
@@ -166,7 +188,8 @@ impl Home {
                 return;
             }
         };
-        let effects = self.pcs[at].center.network(event, self.now);
+        let now = self.now_of(at);
+        let effects = self.pcs[at].center.network(event, now);
         self.follow(at, effects);
     }
 
@@ -179,7 +202,8 @@ impl Home {
             events.extend(gone.map(|((at, id), _)| (at, ConnectionEvent::Closed { id })));
         }
         for (at, event) in events {
-            let effects = self.pcs[at].center.network(event, self.now);
+            let now = self.now_of(at);
+            let effects = self.pcs[at].center.network(event, now);
             self.follow(at, effects);
         }
     }
@@ -210,12 +234,14 @@ impl Home {
     }
 
     pub fn ask(&mut self, at: usize, request: DevicesRequest) {
-        let effects = self.pcs[at].center.chat(request, self.now);
+        let now = self.now_of(at);
+        let effects = self.pcs[at].center.chat(request, now);
         self.follow(at, effects);
     }
 
     fn tell(&mut self, at: usize, event: UnitConnectionEvent) {
-        let effects = self.pcs[at].center.units(event, self.now);
+        let now = self.now_of(at);
+        let effects = self.pcs[at].center.units(event, now);
         self.follow(at, effects);
     }
 
@@ -312,7 +338,8 @@ impl Home {
             self.now += STEP;
             for at in 0..self.pcs.len() {
                 if self.pcs[at].is_on {
-                    let effects = self.pcs[at].center.go_on(self.now);
+                    let now = self.now_of(at);
+                    let effects = self.pcs[at].center.go_on(now);
                     self.follow(at, effects);
                     self.read_files(at);
                 }
@@ -392,7 +419,10 @@ impl Home {
     }
 
     pub fn switch_on_with(&mut self, at: usize, list: &[u8]) {
-        self.pcs[at] = pc(list);
+        self.pcs[at] = Pc {
+            ahead: self.pcs[at].ahead,
+            ..pc(list)
+        };
         self.start(at);
     }
 
@@ -404,7 +434,8 @@ impl Home {
         let gone: Vec<(usize, u32)> = gone.map(|(line, _)| line).collect();
         for (at, id) in gone {
             let event = ConnectionEvent::Closed { id };
-            let effects = self.pcs[at].center.network(event, self.now);
+            let now = self.now_of(at);
+            let effects = self.pcs[at].center.network(event, now);
             self.follow(at, effects);
         }
     }

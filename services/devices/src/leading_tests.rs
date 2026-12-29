@@ -16,7 +16,11 @@ const PIN: u8 = 8;
 impl Home {
     /// Two managers, and devices that the first one paired.
     pub fn with_things(count: usize, has_list: bool) -> Home {
-        let mut home = Home::with_unit(2, 0);
+        Home::with_pcs_and_things(2, count, has_list)
+    }
+
+    pub fn with_pcs_and_things(pcs: usize, count: usize, has_list: bool) -> Home {
+        let mut home = Home::with_unit(pcs, 0);
         for at in 0..count {
             let mut thing = FakeDevice::new(&[output("light", PIN)]);
             home.pair(0, &mut thing, has_list);
@@ -40,7 +44,7 @@ impl Home {
                 },
             );
         }
-        for at in 0..2 {
+        for at in 0..pcs {
             home.connect_things(at);
         }
         home.pass(5);

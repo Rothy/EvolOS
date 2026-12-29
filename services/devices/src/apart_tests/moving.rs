@@ -115,3 +115,33 @@ fn a_flood_of_states_does_not_hold_up_a_handover() {
     let most = u32::from(quarters) / 8 + 2;
     assert!((2..=most).contains(&count), "{count} of {most}");
 }
+
+#[test]
+fn whoever_leaves_the_unit_forgets_its_notes() {
+    for is_removed in [false, true] {
+        let mut apart = Apart::separated(2, 1);
+        apart.keep(1, b"things of the other home");
+        apart.pass(5);
+        apart.keep(1, b"newer ones");
+        part(&mut apart, 1, b"half", false);
+        let kitchen = apart.home.own_key(1);
+        if is_removed {
+            // It is only refused then, until a person there leaves as well.
+            apart.ask(0, DevicesRequest::RemoveManager(kitchen));
+            apart.pass(5);
+        }
+        apart.ask(1, DevicesRequest::LeaveUnit);
+        apart.pass(5);
+        assert_eq!(apart.center(1).devices.unit(), None);
+        part(&mut apart, 1, b" of one", true);
+        apart.pass(20);
+        assert_eq!(apart.kept(1), b"", "{is_removed}");
+        assert_eq!(apart.minds[1].active, Some(true));
+        assert_eq!(apart.minds[1].state, None);
+        // They stay where the things are.
+        assert!(!apart.kept(0).is_empty());
+        apart.keep(1, b"own ones");
+        apart.pass(1);
+        assert_eq!(apart.kept(1), b"own ones");
+    }
+}

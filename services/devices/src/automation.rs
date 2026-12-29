@@ -172,7 +172,10 @@ impl Automation {
             // The next active manager gets it.
             return;
         }
+        // Those of a unit that this EvolOS has left are about things that stay there.
+        let has_left = old.is_some_and(Place::is_through) && devices.unit().is_none();
         if new.has_devices()
+            && !has_left
             && let Some(newest) = self.keeper.newest()
         {
             devices.seat_mut().keep(newest.into());

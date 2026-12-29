@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 use core::time::Duration;
-use evolos_protocol::{RadioRequest, WifiProblem, split_frame};
+use evolos_protocol::{RadioRequest, Station, WifiProblem, split_frame};
 use p256::ProjectivePoint;
 use zeroize::Zeroizing;
 
@@ -103,7 +103,10 @@ impl Join {
         now: Duration,
         out: &mut Out,
     ) -> Self {
-        out.push(RadioRequest::Tune(access_point.station.clone()));
+        out.push(RadioRequest::Tune(Station {
+            safe_farewells: way.safe_farewells,
+            ..access_point.station.clone()
+        }));
         Self {
             own,
             access_point,

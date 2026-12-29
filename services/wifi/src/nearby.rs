@@ -51,6 +51,7 @@ impl AccessPoint {
             short_preamble: abilities & SHORT_PREAMBLE != 0,
             short_slot: abilities & SHORT_SLOT != 0,
             protect: false,
+            safe_farewells: false,
         };
         let mut name = None;
         for (id, content) in elements(body) {
@@ -260,6 +261,7 @@ mod tests {
             short_preamble: false,
             short_slot: true,
             protect: true,
+            safe_farewells: false,
         };
         assert_eq!(found.station, expected);
         assert_eq!(rate_elements(&expected), element(RATES, &expected.rates));

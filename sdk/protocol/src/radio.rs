@@ -22,6 +22,8 @@ pub struct Station {
     pub short_slot: bool,
     /// Old stations are near, which hear only the slowest rates.
     pub protect: bool,
+    /// Farewells and the like are protected on this connection.
+    pub safe_farewells: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

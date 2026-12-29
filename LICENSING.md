@@ -18,6 +18,8 @@ Unless a file or folder says otherwise, the GPL applies.
 | [`elements/assets/`](elements/assets): the fonts Atkinson Hyperlegible Next and Mono, and symbols from the Noto fonts | [OFL-1.1](elements/assets/OFL.txt) |
 | [`boot/assets/`](boot/assets): the font [Spleen](https://github.com/fcambus/spleen) | [BSD-2-Clause](boot/assets/SPLEEN-LICENSE) |
 | [`drivers/net/e1000e/`](drivers/net/e1000e): steps and constants from [Intel's driver in FreeBSD](drivers/net/e1000e/SOURCES.md) | [BSD-3-Clause](drivers/net/e1000e/LICENSE-INTEL) |
+| [`drivers/net/iwx/`](drivers/net/iwx): steps and constants from [the driver of OpenBSD](drivers/net/iwx/SOURCES.md), parts of it from Intel | [ISC](drivers/net/iwx/LICENSE-OPENBSD) and [BSD-3-Clause](drivers/net/iwx/LICENSE-INTEL) |
+| [Programs of Intel for its Wi-Fi cards](https://gitlab.com/kernel-firmware/linux-firmware), fetched for the build and passed on unchanged with their license, not in the repository | [License of Intel](https://gitlab.com/kernel-firmware/linux-firmware/-/blob/main/LICENSES/LICENCE.iwlwifi-firmware), without source code |
 | [`abilities/time/zones/`](abilities/time/zones): rules from the [IANA time zone database](https://www.iana.org/time-zones) | Public domain |
 | [`embedded/espressif/bootloader/`](embedded/espressif/bootloader): the bootloaders of ESP-IDF, built by Espressif | [Apache-2.0](LICENSES/Apache-2.0.txt) |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), adapted from the [Contributor Covenant](https://www.contributor-covenant.org/version/3/0/) | [CC-BY-SA-4.0](https://creativecommons.org/licenses/by-sa/4.0/) |

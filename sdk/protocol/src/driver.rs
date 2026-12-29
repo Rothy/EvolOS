@@ -108,6 +108,8 @@ pub struct Broken;
 /// What a driver does with its network card. The rest is the same for all.
 pub trait Ethernet {
     fn address(&self) -> [u8; 6];
+    /// Gets what only some drivers need, such as a connection of their own.
+    fn granted(&mut self, _message: FromManager, _handle: Option<Handle>) {}
     /// Asked in every round.
     fn has_cable(&mut self) -> bool;
     /// The card met an error it cannot leave without a reset. Asked in every
@@ -201,7 +203,9 @@ impl NetworkDriver {
         let [a, b, c, d, e, f] = card.address();
         log!("network card {a:02x}:{b:02x}:{c:02x}:{d:02x}:{e:02x}:{f:02x}");
         loop {
-            while self.next_grant().is_some() {}
+            while let Some((message, handle)) = self.next_grant() {
+                card.granted(message, handle);
+            }
             if card.has_stopped(now()) {
                 self.fail("has stopped");
             }
@@ -217,7 +221,7 @@ impl NetworkDriver {
             let manager = self.manager.handle();
             let _ = match &self.network {
                 Some(network) => wait(&[manager, network.link.handle()], Some(POLL)),
-                None => wait(&[manager], None),
+                None => wait(&[manager], Some(POLL)),
             };
         }
     }

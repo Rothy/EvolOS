@@ -140,10 +140,8 @@ impl Wifi {
                 self.stop();
             }
             Input::Person(WifiRequest::Join { name, key }) => self.choose(name, key, now),
-            Input::RadioLost => {
-                self.fault = None;
-                self.lose_card();
-            }
+            // A driver that told of a fault ends after that.
+            Input::RadioLost => self.lose_card(),
             Input::Radio(event) => self.radio(event, now),
             Input::Keys(event) => self.keys(event, now),
         }

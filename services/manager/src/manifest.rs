@@ -13,6 +13,8 @@ pub enum Grant {
     /// Memory for devices. If the PC cannot limit them, they reach all memory.
     Dma,
     ModelFile,
+    /// These files from the stick, for a device that needs them.
+    DeviceFiles(&'static [&'static str]),
     /// The list of network cards.
     NetworkCards,
     /// Where on the stick the saved files are.
@@ -43,6 +45,7 @@ impl Grant {
             Grant::Dma if limits_devices => "device memory (its devices reach nothing else)",
             Grant::Dma => "device memory (its devices can reach all memory)",
             Grant::ModelFile => "read the model file",
+            Grant::DeviceFiles(_) => "read the programs for its device",
             Grant::NetworkCards => "see the list of network cards",
             Grant::SavedFiles => "save where EvolOS runs from (can write to USB disks)",
             Grant::Hardware => "see the list of devices",
@@ -186,6 +189,7 @@ impl Driver {
             Service::Frames => "network",
             Service::Blocks => "storage",
             Service::Serial => "devices",
+            Service::Radio => "wifi",
             _ => "display",
         };
         Connection {
@@ -342,6 +346,16 @@ const SERVICES: &[Manifest] = &[
         priority: Priority::Interactive,
         memory_limit: 16 * MIB,
         grants: &[Grant::Date, Grant::Random],
+        essential: false,
+    },
+    // It reads what everybody nearby can send, so it reaches no card, no disk
+    // and no network.
+    Manifest {
+        name: "wifi",
+        file: "WIFI.ELF",
+        priority: Priority::Interactive,
+        memory_limit: 24 * MIB,
+        grants: &[Grant::Random],
         essential: false,
     },
     view(0),
@@ -604,6 +618,14 @@ const BETWEEN_SERVICES: &[Connection] = &[
         service: Service::Time,
     },
     Connection {
+        cells: ["chat", "wifi"],
+        service: Service::Wifi,
+    },
+    Connection {
+        cells: ["keys", "wifi"],
+        service: Service::WifiKeys,
+    },
+    Connection {
         cells: ["install", "chat"],
         service: Service::Install,
     },
@@ -694,7 +716,10 @@ mod tests {
 
     #[test]
     fn dangerous_rights_stay_where_they_belong() {
-        assert_eq!(holders(Grant::Dma), ["nvme", "e1000e", "virtnet", "usb"]);
+        assert_eq!(
+            holders(Grant::Dma),
+            ["nvme", "e1000e", "iwx", "virtnet", "usb"]
+        );
         assert_eq!(
             holders_of(|grant| matches!(grant, Grant::Device(_))),
             drivers()
@@ -733,7 +758,7 @@ mod tests {
             chat,
             [
                 "display", "picker", "network", "fetcher", "storage", "clock", "library",
-                "sharing", "keys", "devices", "workshop", "updates", "web", "install"
+                "sharing", "keys", "devices", "workshop", "updates", "web", "wifi", "install"
             ]
         );
     }
@@ -741,7 +766,10 @@ mod tests {
     #[test]
     fn the_fetcher_and_the_clock_know_little() {
         assert_eq!(holders(Grant::Date), ["fetcher", "clock", "web"]);
-        assert_eq!(holders(Grant::Random), ["fetcher", "devices", "web"]);
+        assert_eq!(
+            holders(Grant::Random),
+            ["fetcher", "devices", "web", "wifi"]
+        );
         let around: [(&str, &[&str]); 3] = [
             (
                 "fetcher",
@@ -800,7 +828,7 @@ mod tests {
         let keys = CELLS.iter().find(|cell| cell.name == "keys").unwrap();
         assert!(keys.grants.is_empty() && !keys.essential);
         let around: Vec<_> = neighbours("keys").collect();
-        assert_eq!(around, ["chat", "storage", "picker", "fetcher"]);
+        assert_eq!(around, ["chat", "storage", "picker", "fetcher", "wifi"]);
         for (service, cells) in [
             (Service::CloudPosts, ["keys", "fetcher"]),
             (Service::KeyFile, ["storage", "keys"]),
@@ -808,6 +836,37 @@ mod tests {
             let mut all = CONNECTIONS.iter().filter(|it| it.service == service);
             assert_eq!(all.next().unwrap().cells, cells);
             assert!(all.next().is_none());
+        }
+    }
+
+    #[test]
+    fn what_strangers_send_by_radio_reaches_no_device() {
+        let wifi = CELLS.iter().find(|cell| cell.name == "wifi").unwrap();
+        assert_eq!(wifi.grants, [Grant::Random]);
+        assert!(!wifi.essential);
+        let around: Vec<_> = neighbours("wifi").collect();
+        assert_eq!(around, ["chat", "keys", "iwx"]);
+        let around: Vec<_> = neighbours("iwx").collect();
+        assert_eq!(around, ["network", "wifi"]);
+        let readers = holders_of(|grant| matches!(grant, Grant::DeviceFiles(_)));
+        assert_eq!(readers, ["iwx"]);
+        for (service, cells) in [
+            (Service::Radio, ["iwx", "wifi"]),
+            (Service::Wifi, ["chat", "wifi"]),
+            (Service::WifiKeys, ["keys", "wifi"]),
+        ] {
+            let mut all = CONNECTIONS.iter().filter(|it| it.service == service);
+            assert_eq!(all.next().unwrap().cells, cells);
+            assert!(all.next().is_none());
+        }
+    }
+
+    #[test]
+    fn a_driver_gets_device_memory_after_everything_else() {
+        for driver in DRIVERS {
+            let mut grants = driver.cell.grants.iter();
+            let place = grants.position(|grant| *grant == Grant::Dma);
+            assert!(place.is_none_or(|place| place + 1 == driver.cell.grants.len()));
         }
     }
 
@@ -915,7 +974,7 @@ mod tests {
         assert_eq!(
             neighbours("network").collect::<Vec<_>>(),
             [
-                "chat", "picker", "fetcher", "clock", "devices", "web", "e1000e", "virtnet"
+                "chat", "picker", "fetcher", "clock", "devices", "web", "e1000e", "iwx", "virtnet"
             ]
         );
         assert_eq!(neighbours("virtnet").collect::<Vec<_>>(), ["network"]);
@@ -954,6 +1013,9 @@ mod tests {
                 Some("e1000e")
             );
         }
+        for id in [0x2723, 0x2725, 0xA0F0, 0x51F0] {
+            assert_eq!(name_of_driver(device(0x8086, id, 0x02_8000)), Some("iwx"));
+        }
         assert_eq!(name_of_driver(device(0x1AF4, 0x1042, 0x01_0000)), None);
         assert_eq!(name_of_driver(device(0x8086, 0x1041, 0x02_0000)), None);
         assert_eq!(name_of_driver(device(0x8086, 0x1000, 0x02_0000)), None);
@@ -970,7 +1032,7 @@ mod tests {
         assert_eq!(unneeded[..4], VIEW_CELLS);
         assert_eq!(unneeded[4..6], ["install", "trial"]);
         assert_eq!(unneeded[6..10], DRIVER_CELLS);
-        assert_eq!(unneeded[10..], ["nvme", "e1000e", "virtnet", "usb"]);
+        assert_eq!(unneeded[10..], ["nvme", "e1000e", "iwx", "virtnet", "usb"]);
         let waits_for_a_person =
             |cell: &Manifest| cell.is_for_a_person() || VIEW_CELLS.contains(&cell.name);
         let is_right = |cell: &Manifest| cell.is_needed(true) != waits_for_a_person(cell);

@@ -341,6 +341,11 @@ pub enum FromManager {
     Driver(DriverNews),
     /// Comes before any channel. `None` if only the processor can help.
     Random(Option<Seed>),
+    /// Comes with a file from the stick that a device needs, before
+    /// [`FromManager::Dma`].
+    DeviceFile {
+        name: String,
+    },
 }
 
 /// How to find the files that EvolOS may write.

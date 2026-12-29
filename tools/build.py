@@ -7,6 +7,7 @@ import sys
 import tomllib
 from pathlib import Path
 
+from firmware import place
 from versions import KERNEL, LIST_FILE, build_environment, gets_updates, write_list
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -14,7 +15,7 @@ DIST = ROOT / "dist"
 MODEL = ROOT / "models" / "MODEL.GGU"
 KERNEL_TARGET = "x86_64-unknown-uefi"
 CELL_TARGET = "x86_64-unknown-linux-musl"
-SERVICES = ("manager", "display", "chat", "model", "picker", "network", "fetcher", "storage", "clock", "library", "sharing", "keys", "devices", "workshop", "updates", "install")
+SERVICES = ("manager", "display", "chat", "model", "picker", "network", "fetcher", "storage", "clock", "library", "sharing", "keys", "devices", "workshop", "updates", "install", "wifi")
 DRIVERS = tuple(
     tomllib.loads(file.read_text(encoding="utf-8"))["name"]
     for file in sorted((ROOT / "drivers").glob("*/*/driver.toml"))
@@ -78,8 +79,9 @@ def build_system(folder: Path, model: Path | None = MODEL, for_test: dict[str, s
     """Fills a folder with everything a stick needs. It works without a model too."""
     cells = {f"{cell.upper()}.ELF": cell for cell in (*CELLS, INTERPRETER, PAGE, MADE)}
     build_folder(folder, cells, for_test)
+    firmware = place(folder / "EVOLOS")
     if gets_updates(build_environment(for_test)):
-        write_list(folder / "EVOLOS", [KERNEL, *cells])
+        write_list(folder / "EVOLOS", [KERNEL, *cells, *firmware])
     else:
         (folder / "EVOLOS" / LIST_FILE).unlink(missing_ok=True)
     (folder / "EVOLOS" / "MODEL.NRM").unlink(missing_ok=True)

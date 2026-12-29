@@ -280,9 +280,9 @@ fn load_modules(version: &Version) -> Option<(Vec<Module>, Vec<String>, String)>
         state
     };
     // A model can fill all of the memory, so the cells come first.
-    let is_cell = |file: &FileInfo| version.is_copied() && name(file).ends_with(".ELF");
-    for cell in files.iter().filter(|file| is_cell(file)) {
-        add(&mut modules, cell);
+    let is_part = |file: &FileInfo| version.is_copied() && version.has_part(&name(file));
+    for part in files.iter().filter(|file| is_part(file)) {
+        add(&mut modules, part);
     }
     let (chosen, mut lines) = load_chosen_model();
     let is_chosen = chosen.is_some();

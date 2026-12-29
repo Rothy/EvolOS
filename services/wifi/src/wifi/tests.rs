@@ -472,7 +472,12 @@ fn the_card_may_come_and_go() {
     room.tell(Input::Radio(RadioEvent::Card { address: OWN }));
     assert!(room.is_joined(Safety::Wpa2), "it knows the network");
     room.tell(Input::Radio(RadioEvent::Fault("too hot".into())));
-    assert_eq!(*room.state(), WifiState::Broken("too hot".into()));
+    let broken = WifiState::Broken("too hot".into());
+    assert_eq!(*room.state(), broken);
+    room.tell(Input::RadioLost);
+    assert_eq!(*room.state(), broken, "the reason stays");
+    room.tell(Input::Radio(RadioEvent::Card { address: OWN }));
+    assert!(room.is_joined(Safety::Wpa2));
 }
 
 #[test]

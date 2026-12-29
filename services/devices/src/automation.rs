@@ -20,7 +20,8 @@ use crate::{
 
 /// The stick and all copies get a new state at most that often.
 const TO_THE_STICK: Duration = Duration::from_secs(10);
-/// On the way to the active manager, a state may come more often.
+/// On the way to the active manager, a state may come more often. The next one gets
+/// it as often during a handover, but has to confirm each copy before that ends.
 const TO_THE_LEADER: Duration = Duration::from_secs(2);
 
 /// Follows from the unit and the record of the [`Seat`], so it is never saved.
@@ -346,8 +347,12 @@ impl Automation {
             self.keeper.hurry();
         }
         self.is_paused = is_paused;
+        let pause = match is_paused {
+            true => TO_THE_LEADER,
+            false => TO_THE_STICK,
+        };
         if self.place.is_some_and(Place::has_devices)
-            && let Some(state) = self.keeper.due(now, TO_THE_STICK)
+            && let Some(state) = self.keeper.due(now, pause)
         {
             devices.seat_mut().keep(state);
         }

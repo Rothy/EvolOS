@@ -215,6 +215,23 @@ fn nobody_waits_forever() {
     }
 }
 
+/// Nobody has to agree to a look. Whoever says so would only keep this manager from
+/// calling the others.
+#[test]
+fn a_look_waits_for_no_person() {
+    let mut home = Home::together(3);
+    for _ in 0..8 {
+        let number = home.call(0, 1, &Question::Look);
+        home.answer(1, &Answer::Asks);
+        let failed = Err(RemoteRefusal::Unreachable);
+        assert_eq!(home.answers(0), [(number, failed)]);
+        assert_eq!(home.direct_lines(), 0);
+    }
+    let number = home.call(0, 2, &RESTART);
+    home.answer(2, &Answer::Done);
+    assert_eq!(home.answers(0), [(number, Ok(Answer::Done))]);
+}
+
 /// Somebody who only knows the address keeps the connection open.
 #[test]
 fn the_other_side_does_not_wait_forever_either() {

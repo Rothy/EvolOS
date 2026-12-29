@@ -40,8 +40,9 @@ pub(super) struct Asking {
     stage: Stage,
     /// Somebody was there and did not want to talk.
     is_refused: bool,
-    /// Somebody has to agree there first.
-    needs_consent: bool,
+    /// The answer can still be that somebody has to agree first. It counts once, and
+    /// only for an order: whoever waits keeps one of the few places for calls.
+    can_ask: bool,
     until: Duration,
 }
 
@@ -126,7 +127,7 @@ impl<P: Part> Managers<P> {
                 places,
                 stage: Stage::Opening,
                 is_refused: false,
-                needs_consent: false,
+                can_ask: matches!(call, Question::Order(_)),
                 until: now + GREETING,
             };
             self.open_with(first, State::Direct(Direct::Asking(asking).into()), now);
@@ -196,22 +197,19 @@ impl<P: Part> Managers<P> {
         now: Duration,
     ) -> bool {
         let is_fine = match &mut *direct {
-            Direct::Asking(asking) => {
-                match core::mem::replace(&mut asking.stage, Stage::Opening) {
-                    Stage::Opening => false,
-                    Stage::Calling(call) => self.direct_answered(id, asking, *call, message, part),
-                    Stage::Waiting(mut secured) => {
-                        let answer = read::<Answer>(&mut secured, message).flatten();
-                        asking.stage = Stage::Waiting(secured);
-                        // Nobody gets more time by asking for it again.
-                        let is_next = |it: &Answer| it.is_last() || !asking.needs_consent;
-                        if let Some(answer) = answer.filter(is_next) {
-                            return self.take_answer(id, direct, answer, now);
-                        }
-                        false
+            Direct::Asking(asking) => match core::mem::replace(&mut asking.stage, Stage::Opening) {
+                Stage::Opening => false,
+                Stage::Calling(call) => self.direct_answered(id, asking, *call, message, part),
+                Stage::Waiting(mut secured) => {
+                    let answer = read::<Answer>(&mut secured, message).flatten();
+                    asking.stage = Stage::Waiting(secured);
+                    let is_next = |it: &Answer| it.is_last() || asking.can_ask;
+                    if let Some(answer) = answer.filter(is_next) {
+                        return self.take_answer(id, direct, answer, now);
                     }
+                    false
                 }
-            }
+            },
             Direct::Asked(asked) if asked.turn == Turn::Question => {
                 self.hear_question(id, asked, message, part, now)
             }
@@ -257,7 +255,7 @@ impl<P: Part> Managers<P> {
         if answer.is_last() {
             self.close(id);
         } else {
-            asking.needs_consent = true;
+            asking.can_ask = false;
             asking.until = now + AGREEING;
             self.set(id, State::Direct(direct));
         }

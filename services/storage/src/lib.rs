@@ -6,7 +6,7 @@ extern crate alloc;
 
 pub mod clusters;
 mod content;
-mod device_list;
+mod device_files;
 pub mod fat;
 mod file;
 mod firmware;
@@ -36,7 +36,7 @@ use evolos_protocol::{
 };
 use evolos_saved::{CHOICE, ModelFile, SETTINGS};
 
-use device_list::DeviceList;
+use device_files::DeviceList;
 use fat::Disk;
 use file::SavedFile;
 use firmware::FirmwareFiles;

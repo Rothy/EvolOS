@@ -12,7 +12,7 @@ use evolos_actions::Call;
 use evolos_protocol::{
     AutomationRequest, CellInfo, CellState, DevicesRequest, End, FetchEvent, FetchRequest,
     FromManager, InstallEvent, LibraryEvent, ModelRequest, Server, SettingsEvent, SharingRequest,
-    Speed, ToManager, ViewsRequest, WebRequest, WorkshopRequest,
+    Speed, ToManager, UsbDevice, ViewsRequest, WebRequest, WorkshopRequest,
 };
 
 use evolos_automation_view::{Action as ThingChange, Automation};
@@ -255,6 +255,8 @@ pub struct App {
     pub(crate) asked_by_automation: Asked,
     pub(crate) workshop: Workshop,
     pub(crate) drivers: Drivers,
+    /// The one that the person opened last.
+    pub(crate) camera: Option<UsbDevice>,
     pub(crate) listed: ListedDrivers,
     pub(crate) errand: Errand,
     /// Orders for devices without an answer yet.
@@ -362,6 +364,7 @@ impl App {
             asked_by_automation: Asked::default(),
             workshop: Workshop::default(),
             drivers: Drivers::default(),
+            camera: None,
             listed: ListedDrivers::default(),
             errand: Errand::default(),
             ordered: Vec::new(),
@@ -466,6 +469,7 @@ impl App {
         self.automation.tick(now);
         self.open_waiting_question();
         self.watch_click();
+        self.check_newer();
         self.tick_views();
     }
 
@@ -481,6 +485,7 @@ impl App {
             self.rest_of_cells(),
             self.rest_of_steps(),
             self.rest_of_building(),
+            self.rest_of_newer(),
             of_devices,
         ];
         rests.into_iter().flatten().min()
@@ -678,21 +683,29 @@ impl App {
     }
 
     pub(crate) fn show(&mut self, view: View) {
+        // Nothing leads back to a camera, which only a person opens.
+        let before = match self.view {
+            View::Made(Origin::Camera) => View::Chat,
+            before => before,
+        };
+        if view != View::Made(Origin::Camera) {
+            self.close_camera();
+        }
         if view == View::Setup && self.view != View::Setup {
-            self.before_setup = self.view;
+            self.before_setup = before;
         }
         // The workshop leads to the devices, also if it was opened from elsewhere.
         let is_there = |view| matches!(view, View::Devices | View::Workshop);
         if is_there(view) && !is_there(self.view) {
             // Setup could lead back here, and then nothing would lead out.
-            self.before_devices = match self.view {
-                View::Made(_) | View::Automation => self.view,
+            self.before_devices = match before {
+                View::Made(_) | View::Automation => before,
                 _ => View::Chat,
             };
         }
         if view == View::Automation && self.view != View::Automation {
-            self.before_automation = match self.view {
-                View::Made(_) => self.view,
+            self.before_automation = match before {
+                View::Made(_) => before,
                 _ => View::Chat,
             };
         }
@@ -719,7 +732,7 @@ impl App {
 
     /// Leads back to a view that was open before. That one still leads to where it
     /// came from.
-    fn go_back(&mut self, view: View) {
+    fn lead_back(&mut self, view: View) {
         let before = (self.before_devices, self.before_automation);
         self.show(view);
         (self.before_devices, self.before_automation) = before;
@@ -732,7 +745,7 @@ impl App {
             Change::Driver(index) => self.open_driver(index),
             Change::Finish | Change::Close => {
                 self.setup.act(change);
-                self.go_back(self.before_setup);
+                self.lead_back(self.before_setup);
             }
             _ => self.setup.act(change),
         }
@@ -741,10 +754,15 @@ impl App {
     /// Does what the user chose in the view of the devices.
     pub fn change_device(&mut self, change: DeviceChange) {
         match change {
-            DeviceChange::Close => self.go_back(self.before_devices),
+            DeviceChange::Close => self.lead_back(self.before_devices),
             DeviceChange::Build(index) => {
                 if let Some(device) = self.devices.without_driver(index).cloned() {
                     self.open_workshop(device);
+                }
+            }
+            DeviceChange::OpenCamera(index) => {
+                if let Some(camera) = self.devices.without_driver(index).cloned() {
+                    self.open_camera(camera);
                 }
             }
             DeviceChange::StartAgain(index) => self.start_driver_again(index),
@@ -766,7 +784,7 @@ impl App {
     pub fn change_thing(&mut self, change: ThingChange) {
         self.automation.act(change);
         match change {
-            ThingChange::Close => self.go_back(self.before_automation),
+            ThingChange::Close => self.lead_back(self.before_automation),
             ThingChange::ShowDevices => self.show_devices(""),
             ThingChange::ShowCells => self.act(Action::ToggleCells),
             ThingChange::Search | ThingChange::Switch(..) => {}

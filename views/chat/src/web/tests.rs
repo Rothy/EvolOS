@@ -44,7 +44,7 @@ fn link(address: &str) -> FromView {
 
 fn connected() -> App {
     let mut app = started();
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     app.setup.clock.event(time());
     app.network_connected();
     app.views_connected();

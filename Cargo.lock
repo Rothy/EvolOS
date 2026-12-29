@@ -45,6 +45,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "aes-kw"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41ac571010bd60765c56085a4f1d412012a9be2663b1a2f2b19b49318653fd0d"
+dependencies = [
+ "aes",
+ "zeroize",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -255,6 +265,7 @@ dependencies = [
  "cfg-if",
  "cipher",
  "cpufeatures",
+ "rand_core 0.10.1",
  "zeroize",
 ]
 
@@ -280,6 +291,17 @@ dependencies = [
  "crypto-common 0.2.2",
  "inout",
  "zeroize",
+]
+
+[[package]]
+name = "cmac"
+version = "0.8.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac78aa94ce13e432b332a4d1bf2eff167d3a2520188ee05b337180a42fd2e62e"
+dependencies = [
+ "cipher",
+ "dbl",
+ "digest 0.11.3",
 ]
 
 [[package]]
@@ -558,6 +580,15 @@ dependencies = [
  "darling_core 0.24.1",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "dbl"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f0d7a944e61df464668c5f51f56cc667396a8821434273112948ea0b66e405d7"
+dependencies = [
+ "hybrid-array",
 ]
 
 [[package]]
@@ -1553,6 +1584,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-camera"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+]
+
+[[package]]
 name = "evolos-catalog"
 version = "0.2.0"
 dependencies = [
@@ -1628,11 +1667,11 @@ dependencies = [
  "evolos-embedded",
  "evolos-fake-device",
  "evolos-protocol",
+ "evolos-random",
  "evolos-recognize",
  "evolos-saved",
  "evolos-secure",
  "evolos-unit",
- "getrandom 0.4.4",
  "postcard",
  "serde",
  "sha2",
@@ -1647,6 +1686,7 @@ dependencies = [
  "evolos-devices",
  "evolos-fake-device",
  "evolos-protocol",
+ "evolos-random",
  "evolos-secure",
  "getrandom 0.4.4",
  "postcard",
@@ -1677,6 +1717,7 @@ dependencies = [
 name = "evolos-driver"
 version = "0.2.0"
 dependencies = [
+ "evolos-camera",
  "evolos-cell",
  "evolos-protocol",
  "evolos-ps2",
@@ -1763,7 +1804,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
- "getrandom 0.4.4",
+ "evolos-random",
  "rustls",
  "rustls-rustcrypto",
  "serde",
@@ -1775,6 +1816,15 @@ name = "evolos-handbook"
 version = "0.2.0"
 dependencies = [
  "evolos-search",
+]
+
+[[package]]
+name = "evolos-igc"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-e1000e",
+ "evolos-protocol",
 ]
 
 [[package]]
@@ -1796,6 +1846,14 @@ dependencies = [
  "evolos-protocol",
  "postcard",
  "serde",
+]
+
+[[package]]
+name = "evolos-iwx"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
 ]
 
 [[package]]
@@ -1861,6 +1919,7 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
+ "evolos-random",
  "evolos-release",
  "evolos-saved",
  "serde",
@@ -1952,6 +2011,18 @@ version = "0.2.0"
 dependencies = [
  "evolos-cell",
  "evolos-protocol",
+]
+
+[[package]]
+name = "evolos-random"
+version = "0.1.0"
+dependencies = [
+ "chacha20",
+ "evolos-cell",
+ "evolos-protocol",
+ "getrandom 0.4.4",
+ "rdrand",
+ "sha2",
 ]
 
 [[package]]
@@ -2079,6 +2150,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-viewer"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-elements",
+ "evolos-protocol",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "evolos-views"
 version = "0.2.0"
 dependencies = [
@@ -2095,6 +2176,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-wifi"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "aes-kw",
+ "cmac",
+ "evolos-cell",
+ "evolos-protocol",
+ "evolos-random",
+ "hex-literal",
+ "hmac",
+ "p256",
+ "pbkdf2",
+ "sha1",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
 name = "evolos-workshop"
 version = "0.2.0"
 dependencies = [
@@ -2108,8 +2208,11 @@ dependencies = [
 name = "evolos-workshop-view"
 version = "0.1.0"
 dependencies = [
+ "evolos-actions",
+ "evolos-driver-files",
  "evolos-elements",
  "evolos-protocol",
+ "evolos-setup",
 ]
 
 [[package]]
@@ -2262,6 +2365,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "hash2curve"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1eaf40612d7d854743e7189228a6d528f0f6e8502cf6a0cb831d28a218b7f3f6"
+dependencies = [
+ "digest 0.11.3",
+ "elliptic-curve",
+]
+
+[[package]]
 name = "hash32"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2303,6 +2416,12 @@ name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
+
+[[package]]
+name = "hex-literal"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e712f64ec3850b98572bffac52e2c6f282b29fe6c5fa6d42334b30be438d95c1"
 
 [[package]]
 name = "hkdf"
@@ -2644,6 +2763,7 @@ checksum = "d2c9239b2dbc807adbbe147e8cf72ea7450c3a0aabe62cb8e75ff4ec22e1f72a"
 dependencies = [
  "ecdsa",
  "elliptic-curve",
+ "hash2curve",
  "primefield",
  "primeorder",
  "sha2",
@@ -2668,6 +2788,16 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
+name = "pbkdf2"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
+dependencies = [
+ "digest 0.11.3",
+ "hmac",
+]
 
 [[package]]
 name = "pem-rfc7468"
@@ -2904,6 +3034,16 @@ name = "rand_core"
 version = "0.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "63b8176103e19a2643978565ca18b50549f6101881c443590420e4dc998a3c69"
+
+[[package]]
+name = "rdrand"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "84448986e59427c795b929d8dbe12d176275c7d0887ee48098c35b7206f51bae"
+dependencies = [
+ "libc",
+ "rand_core 0.10.1",
+]
 
 [[package]]
 name = "regex-automata"
@@ -3979,3 +4119,18 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zune-core"
+version = "0.5.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a0c9618cb48dd637f299644aee840956c4e0a4c758e53740bed4f0a780c595a"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.5.19"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e39092388c778273591853da532df6a144145767ed5e4f7ab7c909e1bd59ca15"
+dependencies = [
+ "zune-core",
+]

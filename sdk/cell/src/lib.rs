@@ -324,6 +324,13 @@ impl Handle {
         Ok(unsafe { core::slice::from_raw_parts(start, bytes) })
     }
 
+    /// Memory only for this cell, outside of its heap and until it ends.
+    pub fn own_memory(bytes: usize) -> Result<&'static mut [u8], Error> {
+        let start = Self::memory(bytes as u64)?.map(true)?;
+        // SAFETY: The kernel mapped at least this much, and nobody else knows it.
+        Ok(unsafe { core::slice::from_raw_parts_mut(start, bytes) })
+    }
+
     /// Address of DMA memory as a device sees it.
     pub fn physical(&self) -> Result<u64, Error> {
         plain(Call::MemoryPhysical, [self.0.into(), 0, 0, 0])
@@ -336,6 +343,27 @@ impl Handle {
             Call::DeviceMemoryCreate,
             [self.0.into(), address, bytes, combine.into()],
         )
+        .map(|number| Handle(number as u32))
+    }
+
+    /// An authority for memory that only these devices reach. They reach nothing
+    /// else from then on. `Denied` if this PC cannot limit devices.
+    pub fn dma_for(&self, devices: &[u16]) -> Result<Handle, Error> {
+        let numbers: Vec<u32> = devices.iter().map(|&device| device.into()).collect();
+        // SAFETY: The numbers are valid for the call.
+        unsafe {
+            call(
+                Call::DmaLimit,
+                [
+                    self.0.into(),
+                    numbers.as_ptr() as u64,
+                    numbers.len() as u64,
+                    0,
+                    0,
+                    0,
+                ],
+            )
+        }
         .map(|number| Handle(number as u32))
     }
 

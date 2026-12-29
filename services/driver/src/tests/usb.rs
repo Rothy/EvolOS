@@ -233,7 +233,7 @@ fn a_device_that_goes_ends_the_program() {
 
 #[test]
 fn a_program_can_be_checked_without_running_it() {
-    let check = |source: &str| crate::check_usb(source);
+    let check = |source: &str| crate::check_for(Bus::Usb, source);
     assert_eq!(
         check("function start() { usb.endpoints(); } function round() {}"),
         Ok(())
@@ -243,4 +243,10 @@ fn a_program_can_be_checked_without_running_it() {
     let text = check("function start() { ports.read(1); } function round() {}").unwrap_err();
     assert!(text.contains("no right to use ports"), "{text}");
     assert!(check("function start() {").is_err());
+
+    let source = "function start() { registers.read8(memory.take(1)); } function round() {}";
+    assert_eq!(crate::check_for(Bus::Pci, source), Ok(()));
+    assert!(check(source).is_err(), "USB devices have no registers");
+    let source = "function start() { usb.endpoints(); } function round() {}";
+    assert!(crate::check_for(Bus::Pci, source).is_err());
 }

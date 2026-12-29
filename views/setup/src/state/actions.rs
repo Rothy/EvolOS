@@ -10,7 +10,7 @@ use evolos_actions::Call;
 use evolos_elements::flow::Scroll;
 use evolos_protocol::{
     Addressing, FetchRequest, KeysRequest, KeysState, LibraryRequest, ModelList, ModelOffer,
-    ModelState, NetworkRequest, TimeRequest, UpdateRequest,
+    ModelState, NetworkRequest, TimeRequest, UpdateRequest, WifiKey, WifiRequest,
 };
 use evolos_zones::{ZONES, Zone};
 
@@ -31,8 +31,9 @@ impl Setup {
             Call::SetTimeZone(Some(zone)) => self.set_zone(zone),
             Call::CheckNetwork => self.check_network(),
             Call::SetAddress(addressing) => {
-                self.use_addressing(addressing);
-                self.effects.extend(self.settings.address(addressing));
+                let card = network::card_for(addressing, &self.network);
+                self.use_addressing(addressing, card);
+                self.effects.extend(self.settings.address(addressing, card));
             }
             Call::FindModels(computer) if self.models.is_connected => {
                 self.forget_model();
@@ -47,6 +48,7 @@ impl Setup {
             | Call::ShowDevices
             | Call::ReadDevice(_)
             | Call::SwitchDevice(..)
+            | Call::ShowCamera
             | Call::Restart
             | Call::UseView
             | Call::ChangeView
@@ -63,9 +65,9 @@ impl Setup {
         self.effects.push(Effect::Network(request));
     }
 
-    pub(super) fn use_addressing(&mut self, addressing: Addressing) {
-        self.addressing = Some(addressing);
-        self.ask_network(NetworkRequest::Set(addressing));
+    pub(super) fn use_addressing(&mut self, addressing: Addressing, card: Option<[u8; 6]>) {
+        self.addressing = Some((addressing, card));
+        self.ask_network(NetworkRequest::Set { addressing, card });
     }
 
     pub fn check_network(&mut self) {
@@ -82,8 +84,8 @@ impl Setup {
 
     /// Without a working driver there is nothing to check.
     pub(crate) fn can_check(&self) -> bool {
-        let state = self.network.as_ref();
-        state.is_some_and(|state| state.hardware_address.is_some())
+        let mut lines = self.network.iter();
+        lines.any(|line| line.hardware_address.is_some())
     }
 
     /// Without an address there is nobody to find.
@@ -107,7 +109,7 @@ impl Setup {
             && !self.library.is_loading()
     }
 
-    fn ask(&mut self, question: Question) {
+    pub(crate) fn ask(&mut self, question: Question) {
         self.question = Some(question);
         self.dialog = Scroll::default();
         self.focus = Some(Action::Cancel);
@@ -123,6 +125,8 @@ impl Setup {
                 if self.section != section {
                     self.section = section;
                     self.jumps = true;
+                    self.wifi.close();
+                    self.enter_wifi();
                 }
             }
             Action::Finish if self.is_finished => {}
@@ -226,6 +230,10 @@ impl Setup {
             }
             Action::Unlock | Action::LookAgain => {}
             Action::CheckNetwork => self.check_network(),
+            Action::ChooseWifi(place) => self.choose_wifi(place),
+            Action::JoinWifi => self.join_chosen_wifi(),
+            Action::LookForWifi => self.look_for_wifi(),
+            Action::LeaveWifi => self.effects.push(Effect::Wifi(WifiRequest::Leave)),
             Action::Agree => {
                 self.focus = None;
                 match self.question.take() {
@@ -236,6 +244,7 @@ impl Setup {
                     Some(Question::UseModel(index)) => self.use_model(index),
                     Some(Question::Install(disk)) => self.install(disk),
                     Some(Question::CopyKeys(stick)) => self.copy_keys(stick),
+                    Some(Question::OpenNetwork(name)) => self.join_wifi(name, WifiKey::Nothing),
                     None => {}
                 }
             }
@@ -270,11 +279,16 @@ impl Setup {
 mod tests {
     use super::super::tests::*;
     use super::*;
-    use crate::{Consent, Part, Section, models::tests::cloud, network::tests::online};
+    use crate::{
+        Consent, Part, Section,
+        models::tests::cloud,
+        network::tests::{online, second},
+    };
     use alloc::{format, vec};
     use evolos_protocol::{
-        Cloud, FetchEvent, FetchProblem, KeysEvent, LibraryEvent, LibraryProblem, ListProblem,
-        ModelsRequest, NetworkState, RemoteModel, SettingsEvent, SettingsRequest, keys,
+        Address, Cloud, FetchEvent, FetchProblem, KeysEvent, LibraryEvent, LibraryProblem,
+        ListProblem, ModelsRequest, NetworkState, RemoteModel, SettingsEvent, SettingsRequest,
+        keys,
     };
 
     #[test]
@@ -425,7 +439,7 @@ mod tests {
             !screen.is_shown(Action::Load(2)),
             "the old one is too small"
         );
-        screen.setup.network = None;
+        screen.setup.network = Vec::new();
         assert!(screen.is_shown(Action::Next(2)), "also without a network");
     }
 
@@ -460,7 +474,7 @@ mod tests {
         let load = Action::Load(2);
         let hinder: [fn(&mut Setup); 4] = [
             |setup| setup.computer.memory_mib = 6143,
-            |setup| setup.network = None,
+            |setup| setup.network = Vec::new(),
             |setup| setup.library(LibraryEvent::Room(2_499_999_999)),
             |setup| setup.library_lost(),
         ];
@@ -686,15 +700,41 @@ mod tests {
         screen.open(Section::Network);
         assert!(!screen.is_shown(Action::CheckNetwork), "nothing is known");
         let automatic = Action::Run(Call::SetAddress(Addressing::Automatic));
-        screen.setup.network = Some(online());
+        screen.setup.network = vec![online()];
         assert!(screen.is_shown(Action::CheckNetwork) && !screen.is_shown(automatic));
-        screen.setup.network = Some(NetworkState {
+        let own = NetworkState {
             automatic: false,
             ..online()
-        });
+        };
+        screen.setup.network = vec![online(), own];
         screen.click(automatic);
-        let set = Effect::Network(NetworkRequest::Set(Addressing::Automatic));
+        let set = Effect::Network(NetworkRequest::Set {
+            addressing: Addressing::Automatic,
+            card: None,
+        });
         assert_eq!(screen.caused(), [set]);
+    }
+
+    #[test]
+    fn an_address_belongs_to_one_card() {
+        let mut screen = Screen::new();
+        screen.setup.network = vec![online(), second()];
+        let near = Address {
+            ip: [10, 0, 0, 9].into(),
+            prefix: 8,
+        };
+        let addressing = Addressing::Fixed {
+            address: near,
+            router: None,
+            names: None,
+        };
+        let card = second().hardware_address;
+        screen.setup.run(Call::SetAddress(addressing));
+        let set = Effect::Network(NetworkRequest::Set { addressing, card });
+        assert_eq!(screen.setup.take_effects()[0], set);
+        screen.setup.network_lost();
+        screen.setup.network_connected();
+        assert_eq!(screen.setup.take_effects()[0], set, "a new cell is told");
     }
 
     #[test]
@@ -716,6 +756,10 @@ mod tests {
                 Action::LookAgain,
                 Action::Agree,
                 Action::Recommended,
+                Action::ChooseWifi(place),
+                Action::JoinWifi,
+                Action::LookForWifi,
+                Action::LeaveWifi,
                 Action::Cancel,
             ] {
                 screen.setup.act(action);

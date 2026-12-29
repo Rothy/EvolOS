@@ -8,7 +8,7 @@ use alloc::{
 use core::net::Ipv4Addr;
 use evolos_actions::USUAL_PREFIX;
 use evolos_protocol::{
-    Address, Addressing, FetchProblem, NetworkCard, NetworkStage, NetworkState, maker,
+    Address, Addressing, FetchProblem, MAX_TEXT, NetworkCard, NetworkStage, NetworkState, maker,
 };
 
 pub const EXAMPLE: &str = "set address 192.168.1.50/24 router 192.168.1.1";
@@ -54,7 +54,7 @@ pub fn label(stage: NetworkStage) -> &'static str {
     match stage {
         NoCard | NoDriver => "No network",
         Starting | Asking | Checking => "Connecting",
-        NoCable => "No cable",
+        NoCable => "Not connected",
         NoAddress => "No address",
         NoRouter | RouterSilent => "No router",
         NamesFail | NoInternet => "No internet",
@@ -70,6 +70,7 @@ pub fn headline(state: &NetworkState) -> &'static str {
         NoDriver if has_driver(state) => "The network driver does not answer",
         NoDriver => "This network card needs a driver",
         Starting => "The network is starting",
+        NoCable if is_wireless(state) => "This PC is not connected to a Wi-Fi network",
         NoCable => "No network cable is connected",
         Asking => "Asking your network for an address",
         NoAddress => "Your network assigned no address",
@@ -92,6 +93,7 @@ pub fn advice(state: &NetworkState) -> Option<String> {
             "Anyone can add one: the folder drivers in the EvolOS repository shows how. \
              The numbers of the card are below."
         }
+        NoCable if is_wireless(state) => "Choose your network under Wi-Fi.",
         NoCable => "Plug in a cable that leads to your router.",
         NoAddress => {
             return Some(format!(
@@ -125,6 +127,10 @@ pub fn advice(state: &NetworkState) -> Option<String> {
     Some(text.to_string())
 }
 
+fn is_wireless(state: &NetworkState) -> bool {
+    state.card.is_some_and(|card| card.wireless)
+}
+
 fn has_driver(state: &NetworkState) -> bool {
     state.card.is_some_and(|card| card.has_driver)
 }
@@ -133,6 +139,73 @@ pub fn card(card: NetworkCard) -> String {
     let maker = maker(card.vendor).map_or(String::new(), |maker| format!("{maker} "));
     let kind = if card.wireless { "Wi-Fi" } else { "cable" };
     format!("{maker}{:04x}:{:04x}, {kind}", card.vendor, card.device)
+}
+
+/// What kind of line it is, and how fast.
+pub fn title(state: &NetworkState) -> String {
+    let kind = match state.card {
+        Some(card) if card.wireless => "Wi-Fi",
+        _ => "Cable",
+    };
+    match state.speed {
+        Some(megabits) => format!("{kind}, {}", speed(megabits)),
+        None => kind.into(),
+    }
+}
+
+pub fn speed(megabits: u32) -> String {
+    match (megabits / 1000, megabits % 1000 / 100) {
+        (0, _) => format!("{megabits} Mbit/s"),
+        (whole, 0) => format!("{whole} Gbit/s"),
+        (whole, tenth) => format!("{whole}.{tenth} Gbit/s"),
+    }
+}
+
+/// The state of one of several lines.
+pub fn state(state: &NetworkState) -> &'static str {
+    match state.stage {
+        NetworkStage::Online => "Online",
+        _ => headline(state),
+    }
+}
+
+/// What holds for several lines together: that they work at the same time, or
+/// that a person can choose between them.
+pub fn together(lines: &[NetworkState]) -> Option<&'static str> {
+    let is_free = |one: &NetworkState| one.stage == NetworkStage::NoCable;
+    if lines.iter().all(is_free) && lines.iter().any(is_wireless) && !lines.iter().all(is_wireless)
+    {
+        return Some("Choose your network under Wi-Fi, or plug in a cable.");
+    }
+    let online = lines.iter().filter(|one| one.stage == NetworkStage::Online);
+    (online.count() > 1).then_some(
+        "All lines that are online work at the same time. If one fails, new connections use \
+         another one.",
+    )
+}
+
+/// The card that a new address of the user belongs to: the one in the network
+/// of this address, else one that got no address, else the preferred one.
+pub fn card_for(addressing: Addressing, lines: &[NetworkState]) -> Option<[u8; 6]> {
+    let Addressing::Fixed { address, .. } = addressing else {
+        return None;
+    };
+    let is_near = |one: &&NetworkState| {
+        let known = one.address.filter(|known| (1..=32).contains(&known.prefix));
+        known.is_some_and(|known| {
+            (known.ip.to_bits() ^ address.ip.to_bits()) >> (32 - known.prefix) == 0
+        })
+    };
+    let has_none = |one: &&NetworkState| {
+        use NetworkStage::*;
+        one.address.is_none() && !matches!(one.stage, NoCard | NoDriver | NoCable)
+    };
+    let mut near = lines.iter().filter(is_near);
+    let own = near.clone().find(|one| !one.automatic);
+    own.or_else(|| near.next())
+        .or_else(|| lines.iter().find(has_none))
+        .or_else(|| lines.first())?
+        .hardware_address
 }
 
 pub fn address(address: Address) -> String {
@@ -158,6 +231,7 @@ pub fn details(state: &NetworkState) -> Vec<(&'static str, String)> {
     }
     details.extend(state.router.map(|ip| ("Router", ip.to_string())));
     details.extend(state.names.map(|ip| ("Names", ip.to_string())));
+    details.extend(state.speed.map(|megabits| ("Speed", speed(megabits))));
     details.extend(state.card.map(|known| ("Card", card(known))));
     let hardware = state.hardware_address.map(hardware_address);
     details.extend(hardware.map(|text| ("Card address", text)));
@@ -194,23 +268,33 @@ pub fn is_meant(question: &str) -> bool {
 }
 
 /// What the model needs to answer a question about the network.
-pub fn facts(state: Option<&NetworkState>) -> String {
+pub fn facts(lines: &[NetworkState]) -> String {
+    const END: &str = "Whatever I ask about the network of this PC, answer it in one or two short \
+                       sentences and only from these facts.\n";
     let mut facts = String::from("Facts about the network of this PC, measured right now:\n");
-    match state {
-        None => facts.push_str("The network is starting.\n"),
-        Some(state) => {
-            facts += &format!("{}.\n", headline(state));
-            if let Some(advice) = advice(state) {
-                facts += &format!("Advice: {advice}\n");
-            }
-            for (name, value) in details(state) {
-                facts += &format!("{name}: {value}\n");
-            }
+    let Some((first, others)) = lines.split_first() else {
+        return facts + "The network is starting.\n" + END;
+    };
+    facts += &format!("{}.\n", headline(first));
+    if let Some(advice) = advice(first) {
+        facts += &format!("Advice: {advice}\n");
+    }
+    for (name, value) in details(first) {
+        facts += &format!("{name}: {value}\n");
+    }
+    for one in others {
+        let mut line = format!(
+            "Second choice at the same time: {}. {}.",
+            title(one),
+            state(one)
+        );
+        line.extend(one.address.map(|ip| format!(" Address: {}.", address(ip))));
+        line.extend(one.router.map(|ip| format!(" Router: {ip}.")));
+        if facts.len() + line.len() + 1 + END.len() <= MAX_TEXT {
+            facts = facts + &line + "\n";
         }
     }
-    facts += "Whatever I ask about the network of this PC, answer it in one or two short sentences \
-              and only from these facts.\n";
-    facts
+    facts + END
 }
 
 fn words(text: &str) -> impl Iterator<Item = String> + '_ {
@@ -303,7 +387,7 @@ fn settings(words: &[&str]) -> Option<Addressing> {
 pub fn without_inventions(
     addressing: Addressing,
     question: &str,
-    state: Option<&NetworkState>,
+    lines: &[NetworkState],
 ) -> Option<Addressing> {
     let Addressing::Fixed {
         address,
@@ -314,7 +398,7 @@ pub fn without_inventions(
         return Some(addressing);
     };
     let mut known: Vec<Ipv4Addr> = words(question).filter_map(|word| ip(&word)).collect();
-    if let Some(state) = state {
+    for state in lines {
         known.extend(state.address.map(|address| address.ip));
         known.extend(state.router);
         known.extend(state.names);
@@ -330,6 +414,8 @@ pub fn without_inventions(
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use alloc::vec;
+    use evolos_protocol::MAX_LINES;
 
     pub fn online() -> NetworkState {
         NetworkState {
@@ -348,6 +434,7 @@ pub(crate) mod tests {
             }),
             router: Some(Ipv4Addr::new(192, 168, 1, 1)),
             names: Some(Ipv4Addr::new(192, 168, 1, 1)),
+            speed: Some(1000),
             problem: None,
         }
     }
@@ -361,6 +448,36 @@ pub(crate) mod tests {
             router: router.map(Into::into),
             names: names.map(Into::into),
         })
+    }
+
+    #[test]
+    fn a_wireless_card_asks_for_no_cable() {
+        let mut state = online();
+        state.stage = NetworkStage::NoCable;
+        assert!(headline(&state).contains("cable") && advice(&state).unwrap().contains("cable"));
+        state.card.as_mut().unwrap().wireless = true;
+        for text in [headline(&state), &advice(&state).unwrap()] {
+            assert!(!text.contains("cable"), "{text}");
+        }
+    }
+
+    #[test]
+    fn without_a_connection_a_person_can_choose_cable_or_wifi() {
+        let mut cable = online();
+        cable.stage = NetworkStage::NoCable;
+        let mut wireless = cable.clone();
+        wireless.card.as_mut().unwrap().wireless = true;
+        for lines in [
+            [cable.clone(), wireless.clone()],
+            [wireless.clone(), cable.clone()],
+        ] {
+            let text = together(&lines).unwrap();
+            assert!(text.contains("Wi-Fi") && text.contains("cable"), "{text}");
+        }
+        assert_eq!(together(&[cable.clone(), cable]), None);
+        assert_eq!(together(&[wireless.clone(), online()]), None);
+        assert_eq!(together(&[wireless]), None);
+        assert_eq!(together(&[]), None);
     }
 
     const OWN: [u8; 4] = [192, 168, 1, 50];
@@ -440,16 +557,16 @@ pub(crate) mod tests {
         };
         let wanted = addressing(ROUTER);
         let question = "Could I have the address 192.168.1.50/24, the router is 192.168.1.1";
-        for (question, state) in [(question, None), ("Keep my address", Some(&online()))] {
+        for (question, state) in [(question, &[][..]), ("Keep my address", &[online()])] {
             let read = without_inventions(wanted, question, state);
             assert_eq!(read, Some(wanted));
             let invented = addressing([8, 8, 8, 8]);
             assert_eq!(without_inventions(invented, question, state), Some(wanted));
         }
         let automatic = Addressing::Automatic;
-        assert_eq!(without_inventions(automatic, "", None), Some(automatic));
+        assert_eq!(without_inventions(automatic, "", &[]), Some(automatic));
         for question in ["Fix my network", "Use 192.168.1.50", "Use 192.168.1.5"] {
-            assert_eq!(without_inventions(wanted, question, None), None);
+            assert_eq!(without_inventions(wanted, question, &[]), None);
         }
     }
 
@@ -501,8 +618,10 @@ pub(crate) mod tests {
                 assert_eq!(advice(&state).is_some(), {
                     mood(stage) == Mood::Problem || stage == NoDriver
                 });
-                let facts = facts(Some(&state));
-                assert!(facts.len() <= evolos_protocol::MAX_TEXT, "{}", facts.len());
+                for lines in [vec![state.clone()], vec![state; MAX_LINES]] {
+                    let facts = facts(&lines);
+                    assert!(facts.len() <= MAX_TEXT, "{}", facts.len());
+                }
             }
         }
         let failed = NetworkState {
@@ -515,13 +634,94 @@ pub(crate) mod tests {
             details(&failed)[0],
             ("Problem", "The card does not answer".into())
         );
-        assert!(facts(Some(&online())).contains("Router: 192.168.1.1\n"));
+        assert!(facts(&[online()]).contains("Router: 192.168.1.1\n"));
         assert_eq!(
             details(&online())[3..],
             [
+                ("Speed", "1 Gbit/s".into()),
                 ("Card", "VirtIO 1af4:1041, cable".into()),
                 ("Card address", "52:54:00:12:34:56".into()),
             ]
+        );
+    }
+
+    /// Another card in another network.
+    pub fn second() -> NetworkState {
+        NetworkState {
+            hardware_address: Some([0x52, 0x54, 0, 0x12, 0x34, 0x57]),
+            address: Some(Address {
+                ip: [10, 0, 0, 7].into(),
+                prefix: 8,
+            }),
+            router: Some([10, 0, 0, 1].into()),
+            speed: Some(100),
+            ..online()
+        }
+    }
+
+    #[test]
+    fn each_line_is_described() {
+        for (megabits, words) in [
+            (10, "10 Mbit/s"),
+            (1000, "1 Gbit/s"),
+            (2500, "2.5 Gbit/s"),
+            (10_000, "10 Gbit/s"),
+        ] {
+            assert_eq!(speed(megabits), words);
+        }
+        let mut other = second();
+        assert_eq!(title(&other), "Cable, 100 Mbit/s");
+        let words = facts(&[online(), other.clone()]);
+        assert!(words.contains("You are online.\nAddress: 192.168.1.50/24"));
+        assert!(
+            words.contains("Cable, 100 Mbit/s. Online. Address: 10.0.0.7/8. Router: 10.0.0.1.")
+        );
+        assert!(together(&[online(), other.clone()]).is_some());
+        other.stage = NetworkStage::NoCable;
+        other.speed = None;
+        assert_eq!(title(&other), "Cable");
+        assert_eq!(state(&other), "No network cable is connected");
+        assert_eq!(together(&[online(), other]), None);
+    }
+
+    #[test]
+    fn a_new_address_goes_to_the_card_in_its_network() {
+        let card = |address: [u8; 4], lines: &[NetworkState]| match fixed(address, 24, None, None) {
+            Wish::Use(addressing) => card_for(addressing, lines),
+            Wish::Unclear => unreachable!(),
+        };
+        let (first, other) = (online(), second());
+        let [one, two] = [&first, &other].map(|line| line.hardware_address);
+        let both = [first.clone(), other.clone()];
+        assert_eq!(card([192, 168, 1, 9], &both), one);
+        assert_eq!(card([10, 9, 9, 9], &both), two);
+        assert_eq!(card([172, 16, 0, 9], &both), one, "the preferred one");
+        assert_eq!(card([10, 9, 9, 9], &[]), None);
+        assert_eq!(card_for(Addressing::Automatic, &both), None);
+
+        let without = NetworkState {
+            stage: NetworkStage::NoAddress,
+            address: None,
+            ..other.clone()
+        };
+        assert_eq!(
+            card([172, 16, 0, 9], &[first.clone(), without.clone()]),
+            two
+        );
+        let unplugged = NetworkState {
+            stage: NetworkStage::NoCable,
+            ..without
+        };
+        assert_eq!(card([172, 16, 0, 9], &[first.clone(), unplugged]), one);
+        let twin = NetworkState {
+            address: first.address,
+            automatic: false,
+            ..other
+        };
+        assert_eq!(
+            card([192, 168, 1, 9], &[first, twin]),
+            two,
+            "it has one already"
         );
     }
 }

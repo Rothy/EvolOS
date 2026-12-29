@@ -1,5 +1,5 @@
 //! Holds the list of paired devices and the key of this EvolOS, talks to them
-//! and finds out what is plugged in. It has no rights: the network carries its
+//! and finds out what is plugged in. It only gets random numbers: the network carries its
 //! encrypted messages, and the driver opens the ports.
 #![no_std]
 #![no_main]
@@ -46,7 +46,7 @@ struct Cell {
 
 fn main() {
     let mut cell = Cell {
-        center: Center::new(|bytes| getrandom::fill(bytes).is_ok()),
+        center: Center::new(evolos_random::fill),
         manager: Link::new(Handle::given(MANAGER)),
         chat: None,
         events: VecDeque::new(),
@@ -84,6 +84,10 @@ impl Cell {
             let Some((message, handle)) = message else {
                 break;
             };
+            if let FromManager::Random(seed) = message {
+                evolos_random::use_seed(seed);
+                continue;
+            }
             let (
                 FromManager::Connect {
                     service,
@@ -139,7 +143,7 @@ impl Cell {
                         Ok(true) => {
                             log!("found {} devices", self.center.devices.count());
                             if !self.center.has_key() {
-                                log!("this processor offers no secure random numbers");
+                                log!("this PC offers no secure random numbers");
                             }
                             self.show_all();
                         }

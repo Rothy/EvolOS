@@ -29,7 +29,7 @@ pub const DRIVERS_FILE: &str = "DRIVERS.LST";
 pub const DRIVERS_NAMESPACE: &str = "evolos-drivers";
 /// What programs can ask of EvolOS, see `drivers/README.md`. A driver that needs
 /// a higher one waits for a newer EvolOS.
-pub const INTERFACE: u32 = 1;
+pub const INTERFACE: u32 = 2;
 /// The longest program. The stick keeps it like a view, which has 64 KiB.
 pub const MAX_PROGRAM: u32 = 60 << 10;
 
@@ -274,7 +274,7 @@ mod tests {
 
     #[test]
     fn a_driver_that_needs_more_leaves_the_others_alone() {
-        let newer = entry("reader", "08e6:4433").replace("interface 1", "interface 2");
+        let newer = entry("reader", "08e6:4433").replace("interface 1", "interface 3");
         let greedy = entry("disk", "08e6:0002").replace("rights device", "rights device files");
         let list = [newer, greedy, entry("lamp", "08e6:0001")];
         let list = DriverList::read(&(text(&list) + "color red\n")).unwrap();

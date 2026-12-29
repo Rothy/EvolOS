@@ -120,6 +120,30 @@ impl Cells {
         }
     }
 
+    fn open(
+        &mut self,
+        app: &mut App,
+        manager: &mut Link<ToManager, FromManager>,
+        place: usize,
+        message: &ToManager,
+    ) {
+        self.places[place].link = None;
+        self.places[place].is_given = false;
+        self.places[place].is_pressed = false;
+        match Handle::channel() {
+            Ok((ours, theirs)) => {
+                self.places[place].link = Some(Link::new(ours));
+                manager
+                    .give(message, theirs, PASSED_ON)
+                    .expect("the manager is gone");
+            }
+            Err(error) => {
+                log!("no channel for a view: {error:?}");
+                app.view_lost(place);
+            }
+        }
+    }
+
     /// `points` is how many the window has.
     pub fn apply(
         &mut self,
@@ -130,22 +154,18 @@ impl Cells {
     ) {
         match order {
             Order::Open { place, kind } => {
-                self.places[place].link = None;
-                self.places[place].is_given = false;
-                self.places[place].is_pressed = false;
-                match Handle::channel() {
-                    Ok((ours, theirs)) => {
-                        self.places[place].link = Some(Link::new(ours));
-                        let place = place as u8;
-                        manager
-                            .give(&ToManager::OpenView { place, kind }, theirs, PASSED_ON)
-                            .expect("the manager is gone");
-                    }
-                    Err(error) => {
-                        log!("no channel for a view: {error:?}");
-                        app.view_lost(place);
-                    }
-                }
+                let message = ToManager::OpenView {
+                    place: place as u8,
+                    kind,
+                };
+                self.open(app, manager, place, &message);
+            }
+            Order::Camera { place, device } => {
+                let message = ToManager::OpenCamera {
+                    place: place as u8,
+                    device,
+                };
+                self.open(app, manager, place, &message);
             }
             Order::Close { place } => {
                 self.places[place].link = None;

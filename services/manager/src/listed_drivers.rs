@@ -85,7 +85,8 @@ impl Manager {
         if data.is_ok() {
             self.tell_updates(UpdateOrder::DriverTaken);
         }
-        let devices = self.report.unused();
+        // The list has only drivers for USB.
+        let devices = self.report.unused().filter(|device| device.pci.is_none());
         let devices = devices.map(|device| (device.vendor, device.product));
         let answer = data.as_deref().map_err(|problem| *problem);
         for news in self.listed.offer.fetched(answer, &trusted(), devices) {

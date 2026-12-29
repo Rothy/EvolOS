@@ -20,6 +20,10 @@ struct Fake {
     ports: RefCell<Vec<(u16, u64, u64)>>,
     power: RefCell<Vec<PowerAction>>,
     first_cell_ended: bool,
+    /// Devices and memory by the number of the domain.
+    domains: BTreeMap<u16, (Vec<u16>, Vec<Extent>)>,
+    cannot_limit: bool,
+    is_silent: bool,
 }
 
 struct Space {
@@ -116,6 +120,31 @@ impl Machine for Fake {
 
     fn is_device_memory(&self, address: u64, _: u64) -> bool {
         address >= 0xC000_0000
+    }
+
+    fn domain_create(&mut self, devices: &[u16]) -> Result<u16, Error> {
+        if self.cannot_limit {
+            return Err(Error::Denied);
+        }
+        let number = self.domains.keys().max().unwrap_or(&0) + 1;
+        self.domains.insert(number, (devices.into(), Vec::new()));
+        Ok(number)
+    }
+
+    fn domain_add(&mut self, domain: u16, extent: Extent) -> bool {
+        let memory = &mut self.domains.get_mut(&domain).unwrap().1;
+        memory.push(extent);
+        memory.len() <= 2
+    }
+
+    fn domain_remove(&mut self, domain: u16, extent: Extent) -> bool {
+        let memory = &mut self.domains.get_mut(&domain).unwrap().1;
+        memory.retain(|&part| part != extent);
+        !self.is_silent
+    }
+
+    fn domain_end(&mut self, domain: u16) {
+        assert_eq!(self.domains.remove(&domain).unwrap().1, []);
     }
 
     fn context_create(&mut self, _: u64, _: u64, _: u64) -> Context {
@@ -278,6 +307,11 @@ impl Kernel<Fake> {
                             panic!("the peer is no endpoint");
                         };
                         assert_eq!(other.peer, Some(id));
+                    }
+                }
+                Object::Memory(memory) => {
+                    if let Some(authority) = memory.authority {
+                        *references.entry(authority).or_default() += 1;
                     }
                 }
                 _ => {}
@@ -705,13 +739,17 @@ fn a_loaded_file_makes_room_with_its_last_handle() {
 #[test]
 fn a_cell_cannot_fill_the_kernel_with_objects() {
     let mut kernel = system(1);
-    let (left, _) = kernel.channel(0);
-    let mut created = 2;
+    // More queues than handles, so that only the limit for objects can end it.
+    let queues: Vec<_> = (0..MAX_OBJECTS / MAX_QUEUE)
+        .map(|_| kernel.channel(0).0)
+        .collect();
+    let mut created = 2 * queues.len();
     let error = loop {
         match kernel.quick(0, Call::MemoryCreate, &[1]) {
             Ok(memory) => {
+                let queue = queues[created / MAX_QUEUE % queues.len()];
                 created += 1;
-                let _ = kernel.quick(0, Call::Send, &[left, 0, 0, memory, Rights::ALL.0.into()]);
+                let _ = kernel.quick(0, Call::Send, &[queue, 0, 0, memory, Rights::ALL.0.into()]);
             }
             Err(error) => break error,
         }
@@ -808,6 +846,78 @@ fn memory_known_to_a_device_is_never_reused() {
         Err(Error::Limit),
         "the memory is gone, so it still counts"
     );
+}
+
+/// An authority for two devices, made from the general one.
+fn limited(kernel: &mut System) -> Result<u64, Error> {
+    kernel.poke(0, 0x500, &[0xA0, 0, 0, 0, 0x00, 1, 0, 0]);
+    kernel.quick(0, Call::DmaLimit, &[DMA, 0x500, 2])
+}
+
+#[test]
+fn devices_reach_only_the_memory_of_their_authority() {
+    let mut kernel = system(1);
+    let dma = limited(&mut kernel).unwrap();
+    let first = kernel.quick(0, Call::DmaCreate, &[dma, PAGE]).unwrap();
+    let address = kernel.quick(0, Call::MemoryPhysical, &[first]).unwrap();
+    kernel.quick(0, Call::DmaCreate, &[DMA, PAGE]).unwrap();
+    let bytes = PAGE;
+    let expected = (vec![0xA0, 0x100], vec![Extent { address, bytes }]);
+    assert_eq!(kernel.machine.domains[&1], expected);
+
+    kernel.quick(0, Call::Close, &[dma]).unwrap();
+    assert_eq!(kernel.machine.domains.len(), 1, "its memory is still there");
+    let used = kernel.machine.frames.len();
+    kernel.quick(0, Call::Close, &[first]).unwrap();
+    assert!(kernel.machine.domains.is_empty());
+    assert_eq!(
+        kernel.machine.frames.len(),
+        used - 1,
+        "it can be used again"
+    );
+}
+
+#[test]
+fn memory_a_device_may_still_reach_is_never_reused() {
+    let mut kernel = system(1);
+    let dma = limited(&mut kernel).unwrap();
+    kernel.machine.is_silent = true;
+    let memory = kernel.quick(0, Call::DmaCreate, &[dma, PAGE]).unwrap();
+    kernel.quick(0, Call::Close, &[memory]).unwrap();
+    assert_eq!(kernel.machine.frames.len(), 1);
+    let all = kernel.quick(0, Call::MemoryCreate, &[1 << 24]);
+    assert_eq!(all, Err(Error::Limit), "it still counts");
+
+    kernel.machine.is_silent = false;
+    for _ in 0..2 {
+        kernel.quick(0, Call::DmaCreate, &[dma, PAGE]).unwrap();
+    }
+    let third = kernel.quick(0, Call::DmaCreate, &[dma, PAGE]);
+    assert_eq!(third, Err(Error::NoMemory), "the tables are full");
+    assert_eq!(kernel.machine.domains[&1].1.len(), 2);
+    assert_eq!(kernel.machine.frames.len(), 3);
+}
+
+#[test]
+fn only_the_general_authority_chooses_devices() {
+    let mut kernel = system(1);
+    let dma = limited(&mut kernel).unwrap();
+    for (arguments, error) in [
+        ([dma, 0x500, 1], Error::WrongType),
+        ([HARDWARE, 0x500, 1], Error::WrongType),
+        ([DMA, 0x500, 65], Error::TooLarge),
+        ([DMA, MEMORY, 1], Error::BadAddress),
+    ] {
+        assert_eq!(kernel.quick(0, Call::DmaLimit, &arguments), Err(error));
+    }
+    kernel.poke(0, 0x500, &[0, 0, 1, 0]);
+    let strange = kernel.quick(0, Call::DmaLimit, &[DMA, 0x500, 1]);
+    assert_eq!(strange, Err(Error::BadArgument));
+    let none = kernel.quick(0, Call::DmaLimit, &[DMA, 0, 0]);
+    assert!(none.is_ok(), "a driver without a device");
+
+    kernel.machine.cannot_limit = true;
+    assert_eq!(limited(&mut kernel), Err(Error::Denied));
 }
 
 /// Sends the only handles of two channels through each other.

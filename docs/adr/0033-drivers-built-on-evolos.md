@@ -26,12 +26,12 @@ Our drivers are Rust programs, and EvolOS has no compiler. The Rust compiler and
 
 The model, the internet and sharing stay with the cells that have them today. All driver cells use the same small interpreter.
 
-**EvolOS brings the workshop.** For a device without a driver it goes through these steps, and a person sees each of them:
+**EvolOS brings the workshop.** For a device without a driver it goes through these steps, and a person can look at each of them:
 
 1. **Search.** The catalog may have a driver for the device or for its chip family.
-2. **Sources.** The model gets the ids and what the device says about itself, our rules for drivers, a similar driver, and documents. Those come from fixed places in the internet, such as the source code of FreeBSD, or from a file that the person adds. Without a source there is no driver.
+2. **Sources.** The model gets the ids and what the device says about itself, our rules for drivers, a similar driver, and documents. Those come from fixed places in the internet, such as the source code of FreeBSD, or from a file that the person adds. Since [ADR 0062](0062-reviewer-for-drivers.md), a model can also work without them, from what it knows.
 3. **Write.** The model first writes down how the device works, with the source of every constant, and then the program.
-4. **Try.** The person agrees and the driver starts. What it does and where it stops goes back to the model, which corrects it. The person sets how often.
+4. **Try.** After the yes of the person and a review, the driver starts. What it does and where it stops goes back to the model, which corrects it. It may do so three times.
 5. **Confirm.** Only a person can say that the device works.
 6. **Share.** The question from ADR 0024 follows. The program, `driver.toml`, `SOURCES.md` and the report of the test become a pull request in the name of the person.
 

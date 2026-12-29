@@ -74,7 +74,7 @@ On an ESP32-C3 with the settings of our firmware, on 2026-12-26:
 - Whoever gets hold of a device can take it over with a cable. The keys of EvolOS stay safe, only this device is lost.
 - The keys on the device are not encrypted, as its Wi-Fi password.
 - EvolOS keeps its private key on the stick, readable for whoever has the stick. That is part of [issue 5](https://github.com/Rothy/EvolOS/issues/5).
-- EvolOS needs secure random numbers for its key and for each connection. Some old PCs offer none, see [issue 1](https://github.com/Rothy/EvolOS/issues/1). They cannot pair until this is solved.
+- EvolOS needs secure random numbers for its key and for each connection. Some old PCs offer none, see [issue 1](https://github.com/Rothy/EvolOS/issues/1). They cannot pair, unless [the firmware gives the numbers](0061-random-numbers.md).
 - Random numbers on the device can only be trusted while its radio is on, says the [manufacturer's library](https://docs.espressif.com/projects/rust/esp-hal/latest/). So it makes its key only then.
 - `snow` was [audited once](https://github.com/trailofbits/publications/blob/bf5f47b1b4a53560e36b81655142329751230883/reviews/2024-03-agilebits-snow-securityreview.pdf), in 2024. An independent look at our use of it is still needed.
 

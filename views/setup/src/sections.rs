@@ -13,7 +13,8 @@ use evolos_elements::{
     select::Choice,
 };
 use evolos_protocol::{
-    Addressing, KeysState, ModelList, ModelOffer, ModelState, RemoteModel, Server, TimeSource,
+    Addressing, KeysState, ModelList, ModelOffer, ModelState, NetworkStage, RemoteModel, Server,
+    TimeSource,
 };
 
 use crate::{
@@ -25,6 +26,7 @@ use crate::{
     other_keys, size,
     state::{FEW_ZONES, Question, zone_action},
     view::layout_name,
+    wifi,
 };
 
 type Scene<'a> = AnyScene<'a, Action>;
@@ -66,7 +68,11 @@ impl Setup {
                 self.draw_cloud(scene, &mut flow);
                 self.draw_other_models(scene, &mut flow);
             }
-            Section::Network => self.draw_network(scene, &mut flow),
+            Section::Network => {
+                self.draw_network(scene, &mut flow);
+                self.draw_wifi(scene, &mut flow);
+                self.draw_address(scene, &mut flow);
+            }
             Section::Hardware => self.draw_hardware(scene, &mut flow),
             Section::Sharing => self.draw_sharing(scene, &mut flow),
             Section::Place => self.draw_place(scene, &mut flow),
@@ -594,7 +600,7 @@ impl Setup {
     }
 
     fn draw_network(&self, scene: &mut Scene, flow: &mut Flow) {
-        let Some(state) = &self.network else {
+        let Some(state) = self.network.first() else {
             flow.add(|at| scene.body(at, "The network is starting."));
             return;
         };
@@ -604,21 +610,41 @@ impl Setup {
             Mood::Busy => Tone::Info,
             Mood::Problem => Tone::Warning,
         };
-        let advice = network::advice(state).unwrap_or_default();
+        let advice = network::together(&self.network).map(String::from);
+        let advice = advice
+            .or_else(|| network::advice(state))
+            .unwrap_or_default();
         flow.add(|at| scene.alert(at, tone, network::headline(state), &advice));
-        let details = network::details(state);
-        let mut facts: Vec<(&str, &str)> = details
-            .iter()
-            .map(|(name, value)| (*name, value.as_str()))
-            .collect();
-        facts.extend(self.probe.map(|probe| ("GitHub", network::probe(probe))));
-        flow.add(|at| scene.facts(at, &facts));
+    }
+
+    fn draw_address(&self, scene: &mut Scene, flow: &mut Flow) {
+        if self.network.is_empty() {
+            return;
+        }
+        let has_several = self.network.len() > 1;
+        for (place, state) in self.network.iter().enumerate() {
+            let mut facts = Vec::new();
+            if has_several {
+                let title = network::title(state);
+                flow.apart(|at| scene.heading(at, 3, &title));
+                facts.push(("State", network::state(state)));
+                let is_preferred = place == 0 && state.stage == NetworkStage::Online;
+                facts.extend(is_preferred.then_some(("Preferred", "Yes, for new connections")));
+            }
+            let mut details = network::details(state);
+            // The title has it.
+            details.retain(|(name, _)| !(has_several && *name == "Speed"));
+            facts.extend(details.iter().map(|(name, value)| (*name, value.as_str())));
+            let probe = self.probe.filter(|_| place == 0);
+            facts.extend(probe.map(|probe| ("GitHub", network::probe(probe))));
+            flow.add(|at| scene.facts(at, &facts));
+        }
         if !self.can_check() {
             return;
         }
         let automatic = Action::Run(Call::SetAddress(Addressing::Automatic));
         let mut buttons = Vec::from([outlined(Some(Action::CheckNetwork), "Check again")]);
-        if !state.automatic {
+        if self.network.iter().any(|line| !line.automatic) {
             buttons.push(outlined(Some(automatic), "Automatic address"));
         }
         flow.add(|at| scene.buttons(at, &buttons));
@@ -657,9 +683,12 @@ impl Setup {
                 self.draw_missing(scene, flow, &lines);
                 continue;
             }
+            // Of all devices with a driver, only a camera waits for a person.
+            let open = |(index, _)| outlined(Some(Action::Driver(index)), "Open camera");
             let entry = |&(title, detail)| Entry {
                 title,
                 detail,
+                button: self.undriven_at(detail).map(open),
                 ..Entry::default()
             };
             let entries: Vec<Entry<Action>> = lines.iter().map(entry).collect();
@@ -668,8 +697,18 @@ impl Setup {
     }
 
     fn draw_missing(&self, scene: &mut Scene, flow: &mut Flow, lines: &[(&str, &str)]) {
-        let text = "For a USB device, EvolOS can build a driver together with you. Drivers for \
-                    all others come with updates.";
+        let limits = self
+            .hardware
+            .as_deref()
+            .is_some_and(hardware::limits_devices);
+        let text = if limits {
+            "EvolOS can build a driver together with you for USB devices and for some PCI devices. \
+             Drivers for all others come with updates."
+        } else {
+            "EvolOS can build a driver together with you for USB devices. For PCI devices, turn on \
+             Intel VT-d in the firmware of this PC, because they can reach all memory without it. \
+             Drivers for all others come with updates."
+        };
         flow.near(|at| scene.note(at, text));
         let entry = |&(title, detail)| {
             let device = self.undriven_at(detail);
@@ -743,6 +782,7 @@ impl Setup {
                 let text = self.keys_question().into();
                 (title, text, other_keys::COPY.into(), Look::Strong)
             }
+            Some(Question::OpenNetwork(name)) => wifi::open_question(name),
         };
         let mut scroll = take(&mut self.dialog);
         scene.dialog(&title, &mut scroll, |scene, at| {

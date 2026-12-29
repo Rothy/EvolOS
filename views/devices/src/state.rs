@@ -11,9 +11,9 @@ use evolos_elements::{
     paint::Rect,
 };
 use evolos_protocol::{
-    Changing, DeviceDetails, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest, FunctionInfo,
-    Harm, IntroductionInfo, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said, Tag,
-    UnitInfo, Updates, UsbDevice, add_tag, keys, read_tags, tags_text,
+    Changing, DeviceDetails, DeviceIds, DeviceInfo, DeviceKind, DevicesEvent, DevicesRequest,
+    FunctionInfo, Harm, IntroductionInfo, Joining, Key, MAX_TAG, MAX_TAGS, PartInfo, Plugged, Said,
+    Tag, UnitInfo, Updates, UsbDevice, add_tag, keys, read_tags, tags_text,
 };
 use evolos_setup::keyboard;
 
@@ -139,14 +139,16 @@ pub enum Action {
     LookForDriver(usize),
     /// Asks whether to load the driver that was found.
     LoadDriver(usize),
+    /// Shows the picture of a camera. The program does it.
+    OpenCamera(usize),
     /// Opens the workshop for a USB device without a driver. The program does it.
     Build(usize),
     /// Starts the kept driver of such a device again. The program does it.
     StartAgain(usize),
     /// Asks whether to remove the kept driver for these numbers.
-    RemoveDriver(u16, u16),
+    RemoveDriver(DeviceIds),
     /// Shares the kept driver for these numbers. The program does it.
-    ShareDriver(u16, u16),
+    ShareDriver(DeviceIds),
     Write(Field),
     Choose(Choose),
     /// Keeps what the open dialog says.
@@ -219,9 +221,9 @@ pub(crate) enum Question {
     /// The device at this port.
     Pair(u32),
     /// The kept driver for these numbers.
-    RemoveDriver(u16, u16),
+    RemoveDriver(DeviceIds),
     /// The driver from the list for these numbers.
-    LoadDriver(u16, u16),
+    LoadDriver(DeviceIds),
 }
 
 pub(crate) struct Device {
@@ -272,8 +274,8 @@ pub struct Devices {
     pub(crate) kept: Vec<KeptDriver>,
     /// Of the kept drivers, in the order of `unused`.
     pub(crate) states: Vec<Option<DriverState>>,
-    pub(crate) removed: Option<(u16, u16)>,
-    pub(crate) shared: Option<(u16, u16)>,
+    pub(crate) removed: Option<DeviceIds>,
+    pub(crate) shared: Option<DeviceIds>,
     pub(crate) in_workshop: Option<UsbDevice>,
     pub(crate) listed: Listed,
     /// Which device a port became by pairing, as long as it stays plugged in.
@@ -773,21 +775,21 @@ impl Devices {
                 return;
             }
             Action::Agree if self.question == Some(Question::MoreTags) => return self.add_tags(),
-            Action::Agree if let Some(Question::RemoveDriver(vendor, product)) = self.question => {
-                self.removed = Some((vendor, product));
+            Action::Agree if let Some(Question::RemoveDriver(ids)) = self.question => {
+                self.removed = Some(ids);
                 self.close_dialog();
                 return;
             }
-            Action::Agree if let Some(Question::LoadDriver(vendor, product)) = self.question => {
-                return self.agree_to_load(vendor, product);
+            Action::Agree if let Some(Question::LoadDriver(ids)) = self.question => {
+                return self.agree_to_load(ids);
             }
             Action::LoadDriver(index) => return self.ask_to_load(index),
-            Action::ShareDriver(vendor, product) => {
-                self.shared = Some((vendor, product));
+            Action::ShareDriver(ids) => {
+                self.shared = Some(ids);
                 return;
             }
-            Action::RemoveDriver(vendor, product) => {
-                return self.ask(Question::RemoveDriver(vendor, product));
+            Action::RemoveDriver(ids) => {
+                return self.ask(Question::RemoveDriver(ids));
             }
             Action::Cancel => {
                 if self.question.is_some() {
@@ -870,6 +872,7 @@ impl Devices {
             | Action::AskPair(_)
             | Action::LookForDriver(_)
             | Action::LoadDriver(_)
+            | Action::OpenCamera(_)
             | Action::Build(_)
             | Action::StartAgain(_)
             | Action::RemoveDriver(..)

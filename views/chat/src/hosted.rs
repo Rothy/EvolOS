@@ -120,6 +120,12 @@ impl Hosted {
         hosted
     }
 
+    pub fn camera(name: &str) -> Hosted {
+        let mut hosted = Hosted::new(ViewKind::Camera, "", false);
+        hosted.name(name, "");
+        hosted
+    }
+
     fn name(&mut self, title: &str, icon: &str) {
         (self.title, self.icon) = (short(title), short(icon));
     }

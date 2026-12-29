@@ -23,7 +23,7 @@ For maintainers. A PC takes a new version only with the signature of a key it kn
    python tools/release.py "$HOME/.ssh/evolos-updates" --draft
    ```
 
-   Without `--draft`, nothing leaves your PC, and the signed files are in `target/publish`.
+   Without `--draft`, nothing leaves your PC, and the signed files are in `target/publish`. If `ssh-agent` holds your key, nobody has to enter the passphrase. Load the key for a few hours only, for example with `ssh-add -t 4h`.
 3. Try the version on a real PC: copy the folders `EFI` and `EVOLOS` from the zip file onto a stick.
 4. Publish the draft on GitHub as the latest release. Only then other PCs find it.
 
@@ -31,7 +31,7 @@ For maintainers. A PC takes a new version only with the signature of a key it kn
 
 Shared drivers are not part of a version. EvolOS loads them from a signed list when a person asks for it, see [ADR 0054](adr/0054-drivers-from-a-signed-list.md). Your key for versions signs the list too, but a signature counts only for one of both.
 
-1. Merge the drivers into [`drivers/usb`](../drivers/usb). A changed program needs a higher `version` in its `driver.toml`.
+1. Merge the drivers into [`drivers/usb`](../drivers/usb). A changed program needs a higher `version` in its `driver.toml`, and EvolOS then offers it to people who have the old one.
 2. Raise `number` under `[drivers]` in [`release.toml`](../release.toml) and commit it.
 3. Sign and upload the list and the programs:
 

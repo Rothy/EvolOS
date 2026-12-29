@@ -55,7 +55,10 @@ mod tests {
             let mut result = None;
             for part in parts {
                 assert_eq!(result, None);
-                let message = link::encode(&FrameEvent::Frame(part.clone()));
+                let message = link::encode(&FrameEvent::Frame {
+                    card: u8::MAX,
+                    part: part.clone(),
+                });
                 assert!(message.len() <= MAX_MESSAGE);
                 result = join.add(part);
             }

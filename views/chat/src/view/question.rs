@@ -128,6 +128,11 @@ impl App {
                     Call::OpenSettings => ("Open the settings?", "", use_it),
                     Call::ShowHardware => ("Show the hardware?", "", use_it),
                     Call::ShowDevices => ("Show your devices?", "", use_it),
+                    Call::ShowCamera => (
+                        "Open the camera?",
+                        "Only you see the picture. Nothing is stored or sent.",
+                        (Action::Run(call), "Open camera", Look::Strong),
+                    ),
                     Call::ReadDevice(_) => ("Measure this?", "", use_it),
                     Call::SwitchDevice(_, true) => (
                         "Switch this on?",

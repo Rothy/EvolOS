@@ -282,7 +282,7 @@ impl App {
             return gear.x;
         }
 
-        let (network, color) = match &self.setup.network {
+        let (network, color) = match self.setup.network.first() {
             None => ("Network", MUTED),
             Some(state) => {
                 let color = match network::mood(state.stage) {

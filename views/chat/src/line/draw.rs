@@ -15,6 +15,7 @@ use evolos_elements::{
 use super::Places;
 use crate::{
     app::{Action, App, View},
+    made::Origin,
     view::{COLUMN, Scene},
 };
 
@@ -96,8 +97,11 @@ impl App {
             text_width,
             rows * BODY.1,
         );
+        let is_camera = self.view == View::Made(Origin::Camera);
         let placeholder = if changes {
             "What should change?"
+        } else if is_camera {
+            "Write a message"
         } else {
             "Ask about this view"
         };
@@ -133,7 +137,9 @@ impl App {
         if !self.messages.is_empty() {
             return self.draw_messages(scene, area);
         }
-        let text = if let View::Made(_) = self.view {
+        let text = if self.view == View::Made(Origin::Camera) {
+            "The AI does not see the picture of the camera."
+        } else if let View::Made(_) = self.view {
             "Ask about this view, or press Change and say what should be different."
         } else {
             "Ask about what you see here, or say which view you need."

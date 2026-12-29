@@ -22,6 +22,9 @@ struct Driver {
     memory_mib: u64,
     rights: Vec<Right>,
     provides: Vec<Provides>,
+    /// Files from the stick that the device needs, see `tools/firmware.py`.
+    #[serde(default)]
+    files: Vec<String>,
     r#match: Vec<Match>,
 }
 
@@ -39,6 +42,7 @@ enum Provides {
     Frames,
     Blocks,
     Serial,
+    Radio,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +91,8 @@ fn main() {
             files.push(driver.join("driver.toml"));
         }
     }
+    // The manifest names the driver for cameras itself.
+    files.retain(|file| file.exists());
     files.sort();
 
     let mut code = String::from("pub const DRIVERS: &[Driver] = &[\n");
@@ -96,7 +102,7 @@ fn main() {
         let mut driver: Driver =
             toml::from_str(&text).unwrap_or_else(|error| panic!("{}: {error}", file.display()));
         driver.program = Some(file.with_file_name("program.js")).filter(|file| file.exists());
-        if !is_for_usb(&driver) {
+        if !is_shared(&driver, &file) {
             write_driver(&mut code, &driver);
         }
     }
@@ -113,19 +119,27 @@ fn folders(path: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// People load such a program from the signed list, so it is no part of EvolOS.
-fn is_for_usb(driver: &Driver) -> bool {
-    let ids = driver
-        .r#match
-        .iter()
-        .filter_map(|entry| match &entry.device {
-            Device::Usb { vendor, device } => Some((hex(vendor, 4), hex(device, 4))),
-            _ => None,
-        });
-    let count = ids.count();
+/// A program for a device on USB or PCI belongs to the people who have it, so it
+/// is no part of EvolOS.
+fn is_shared(driver: &Driver, file: &Path) -> bool {
+    let is_there = |entry: &Match| match &entry.device {
+        Device::Usb { vendor, device } => Some((hex(vendor, 4), hex(device, 4))),
+        Device::Pci {
+            class: None,
+            vendor: Some(vendor),
+            device: Some(device),
+        } if is_in_folder(file, "pci") => Some((hex(vendor, 4), hex(device, 4))),
+        _ => None,
+    };
+    let count = driver.r#match.iter().filter_map(is_there).count();
+    let rights: &[Right] = if is_in_folder(file, "pci") {
+        &[Right::Device, Right::DeviceMemory]
+    } else {
+        &[Right::Device]
+    };
     let is_fine = driver.program.is_some()
         && driver.provides.is_empty()
-        && driver.rights == [Right::Device]
+        && driver.rights == rights
         && driver.r#match.len() == count;
     assert!(count == 0 || is_fine, "{} asks for too much", driver.name);
     let numbers = [driver.version, driver.interface];
@@ -137,6 +151,11 @@ fn is_for_usb(driver: &Driver) -> bool {
     );
     assert!(!numbers.contains(&Some(0)), "{} begins with 1", driver.name);
     count > 0
+}
+
+fn is_in_folder(file: &Path, name: &str) -> bool {
+    let folder = file.ancestors().nth(2).and_then(Path::file_name);
+    folder.is_some_and(|folder| folder == name)
 }
 
 fn hex(text: &str, digits: usize) -> u32 {
@@ -153,6 +172,9 @@ fn write_driver(code: &mut String, driver: &Driver) {
     );
     let devices: String = driver.r#match.iter().map(describe).collect();
     let mut grants = format!("Grant::Device(&[{devices}]), ");
+    if !driver.files.is_empty() {
+        write!(grants, "Grant::DeviceFiles(&{:?}), ", driver.files).unwrap();
+    }
     // The driver may take this as the sign that it has everything.
     if driver.rights.contains(&Right::DeviceMemory) {
         grants.push_str("Grant::Dma");
@@ -164,7 +186,7 @@ fn write_driver(code: &mut String, driver: &Driver) {
         .map(|it| format!("Service::{it:?}, "));
     let services: String = services.collect();
     let is_fixed = |entry: &Match| matches!(entry.device, Device::Platform { .. });
-    // Until the IOMMU works, a device on PCI could be told to change any memory.
+    // Where VT-d is missing, a device on PCI could be told to change any memory.
     assert!(
         driver.program.is_none() || driver.r#match.iter().all(is_fixed),
         "{name} cannot be a program yet"

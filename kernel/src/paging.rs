@@ -32,7 +32,7 @@ pub fn tables_needed(bytes: u64) -> u64 {
     bytes / LARGE_PAGE + bytes / (LARGE_PAGE * 512) + 8
 }
 
-fn slot(table: u64, address: u64, level: u32) -> *mut u64 {
+pub(crate) fn slot(table: u64, address: u64, level: u32) -> *mut u64 {
     let index = address >> (12 + 9 * level) & 511;
     (table as *mut u64).wrapping_add(index as usize)
 }

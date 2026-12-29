@@ -1,7 +1,7 @@
 //! What a program can do with its USB device. The driver of the controller
 //! checks every request again, because it is the one that knows the device.
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{collections::VecDeque, format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_protocol::{
     MAX_TRANSFER, MAX_USB, UsbEndpoint, UsbEvent, UsbKind, UsbProblem, UsbRequest,
@@ -15,7 +15,7 @@ const FROM_DEVICE: u8 = 0x80;
 /// How long a device may take for what it gets.
 const WRITE: Duration = Duration::from_millis(500);
 
-type Answer = Result<Vec<u8>, UsbProblem>;
+pub type Answer = Result<Vec<u8>, UsbProblem>;
 
 #[derive(Default)]
 pub struct Usb {
@@ -25,6 +25,11 @@ pub struct Usb {
     arrived: Vec<(u8, Answer)>,
     /// Answers that are not complete yet.
     parts: Vec<(u8, Vec<u8>)>,
+    /// The endpoint that sends without an end.
+    streaming: Option<u8>,
+    /// What came from there: the part of the memory and the lengths in it.
+    packets: VecDeque<(u8, Vec<u16>)>,
+    has_broken: bool,
 }
 
 impl Usb {
@@ -35,9 +40,18 @@ impl Usb {
         }
     }
 
-    fn arrive(&mut self, event: UsbEvent) {
+    pub fn arrive(&mut self, event: UsbEvent) {
         let (endpoint, answer) = match event {
             UsbEvent::Device { .. } => return,
+            UsbEvent::Packets { part, lengths, .. } => {
+                return self.packets.push_back((part, lengths));
+            }
+            UsbEvent::Failed { endpoint, .. } if self.streaming == Some(endpoint) => {
+                self.end_stream();
+                self.has_broken = true;
+                return;
+            }
+            UsbEvent::Stream { endpoint } => (endpoint, Ok(Vec::new())),
             UsbEvent::Part { endpoint, bytes } => return self.join(endpoint).extend(bytes),
             UsbEvent::Done { endpoint, bytes } => {
                 let mut all = core::mem::take(self.join(endpoint));
@@ -50,6 +64,29 @@ impl Usb {
             }
         };
         self.arrived.push((endpoint, answer));
+    }
+
+    pub fn begin_stream(&mut self, endpoint: u8) {
+        self.streaming = Some(endpoint);
+    }
+
+    /// Its last packets no longer count.
+    pub fn end_stream(&mut self) {
+        self.streaming = None;
+        self.packets.clear();
+        self.has_broken = false;
+    }
+
+    /// The endpoint, the part of the memory and the lengths in it.
+    pub fn next_packets(&mut self) -> Option<(u8, u8, Vec<u16>)> {
+        let endpoint = self.streaming?;
+        let (part, lengths) = self.packets.pop_front()?;
+        Some((endpoint, part, lengths))
+    }
+
+    /// Whether the stream ended by itself. Says so once.
+    pub fn has_broken(&mut self) -> bool {
+        core::mem::take(&mut self.has_broken)
     }
 
     fn join(&mut self, endpoint: u8) -> &mut Vec<u8> {
@@ -112,6 +149,19 @@ fn answer(state: &mut State, endpoint: u8, time: Duration) -> Result<Option<Answ
     }
 }
 
+/// Sends a request and waits for its answer.
+pub fn transfer(
+    state: &mut State,
+    request: UsbRequest,
+    time: Duration,
+) -> Result<Option<Answer>, String> {
+    let endpoint = request.endpoint();
+    // Nobody waits for an older one any more.
+    while state.usb.take(endpoint).is_some() {}
+    state.outside().borrow_mut().ask(request);
+    answer(state, endpoint, time)
+}
+
 /// Turns the answer into what the program gets, `None` for a failure.
 fn check(state: &mut State, given: &Given, answer: Answer) -> Result<Option<Vec<u8>>, String> {
     let reason = match answer {
@@ -128,6 +178,7 @@ fn check(state: &mut State, given: &Given, answer: Answer) -> Result<Option<Vec<
         }
         Err(UsbProblem::Refused) => "the device refused it",
         Err(UsbProblem::Failed) => "the transfer failed",
+        Err(UsbProblem::Crowded) => "the bus has no room for it",
     };
     state.write(&format!("{}: {reason}", given.call));
     Ok(None)
@@ -152,9 +203,8 @@ fn control(state: &mut State, given: &Given) -> Result<Value, String> {
         data,
         length,
     };
-    state.outside().borrow_mut().ask(request);
     let time = state.left();
-    let Some(result) = answer(state, 0, time)? else {
+    let Some(result) = transfer(state, request, time)? else {
         return Err(state.too_long());
     };
     Ok(match (check(state, given, result)?, reads) {

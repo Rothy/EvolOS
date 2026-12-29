@@ -33,9 +33,15 @@ impl App {
             return;
         }
         let is_state = matches!(event, WorkshopEvent::State(_));
+        let before = self.workshop.step();
         self.workshop.event(event);
         if is_state {
             self.show_in_devices();
+        }
+        let is_new = self.workshop.step() != before && self.workshop.needs_person();
+        if is_new && self.view != View::Workshop {
+            let text = "The workshop needs you. Write \"show devices\" to go on there.";
+            self.hint = Some((text.into(), false));
         }
     }
 
@@ -50,7 +56,10 @@ impl App {
 
     fn show_in_devices(&mut self) {
         // A finished driver belongs to its device, no longer to the workshop.
-        let is_used = !matches!(self.workshop.step(), Step::Empty | Step::Works);
+        let is_used = !matches!(
+            self.workshop.step(),
+            Step::Empty | Step::Impossible | Step::Works
+        );
         let device = is_used.then(|| self.workshop.device().clone());
         self.devices.in_workshop(device);
         self.start_drivers();
@@ -102,10 +111,6 @@ impl App {
         let was_asked = mem::take(&mut self.errand.is_asked);
         if was_asked {
             self.answer_workshop(end);
-            if self.view != View::Workshop {
-                let text = "The workshop has an answer. Write \"show devices\" to go on there.";
-                self.hint = Some((text.into(), false));
-            }
         }
         was_asked
     }
@@ -116,6 +121,9 @@ impl App {
     }
 
     pub(crate) fn effects_of_workshop(&mut self) -> Vec<Effect> {
+        if self.workshop.needs_model() {
+            self.name_strong_model();
+        }
         let orders = self.workshop.take_orders();
         let is_over = orders.contains(&Order::End);
         for order in orders {
@@ -157,6 +165,7 @@ impl App {
             Change::Close | Change::Done => self.show(View::Devices),
             Change::ChooseModel => self.open(Section::Model),
             Change::Works => self.keep_driver(),
+            Change::OpenCamera => self.open_camera(self.workshop.device().clone()),
             _ => {}
         }
     }

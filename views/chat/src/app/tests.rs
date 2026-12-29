@@ -154,6 +154,17 @@ fn the_hardware_is_shown() {
     assert_eq!(app.view, View::Chat);
 }
 
+#[test]
+fn a_wish_for_wifi_opens_the_networks() {
+    for text in ["wifi", "show wifi", "wlan"] {
+        let mut app = started();
+        write(&mut app, text);
+        press(&mut app, keys::ENTER);
+        assert!(is_open(&app, Section::Network), "{text}");
+        assert_eq!(app.take_effects(), []);
+    }
+}
+
 pub(super) fn is_open(app: &App, section: Section) -> bool {
     app.view == View::Setup && app.setup.section() == section
 }
@@ -173,7 +184,10 @@ pub(super) fn usual() -> Addressing {
 pub(super) const AUTOMATIC: Call = Call::SetAddress(Addressing::Automatic);
 
 pub(super) fn set(addressing: Addressing) -> Effect {
-    Effect::Setup(Request::Network(NetworkRequest::Set(addressing)))
+    Effect::Setup(Request::Network(NetworkRequest::Set {
+        addressing,
+        card: None,
+    }))
 }
 
 /// The user asks and the model answers.
@@ -214,7 +228,7 @@ pub(super) fn search() -> Effect {
 
 pub(super) fn with_models() -> App {
     let mut app = started();
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     app.setup.models_connected();
     write(&mut app, "find models\n");
     assert_eq!(app.take_effects(), [search()], "a person asked");
@@ -508,7 +522,7 @@ fn any_screen_and_any_message_is_fine() {
     assert!(app.messages.is_empty());
     write(&mut app, "x\n");
     app.model(text(0, &"unbreakable".repeat(200)));
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     app.setup.clock.event(time());
     for number in 0..200 {
         let name = "long name ".repeat(number % 11);

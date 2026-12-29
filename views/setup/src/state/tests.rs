@@ -53,7 +53,7 @@ impl Screen {
     pub(crate) fn full() -> Self {
         let mut screen = Screen::new();
         let setup = &mut screen.setup;
-        setup.network = Some(online());
+        setup.network = vec![online()];
         setup.computer.memory_mib = 8000;
         setup.models_connected();
         for event in events(three()) {
@@ -282,10 +282,11 @@ fn the_hardware_report_arrives_in_parts() {
 }
 
 #[test]
-fn a_usb_device_leads_to_its_driver() {
+fn a_device_without_driver_leads_to_its_workshop() {
     let report = "EvolOS hardware report 1\n\
         \nNo driver yet\nSound: Intel, 8086:a348, PCI 00:1f.3\nCard reader: 08e6:4433, USB 1-2\n\
-        Card reader: 08e6:4433, USB 1-2.1\n\nWith a driver\nKeyboard: USB 1-3, used as keyboard\n";
+        Card reader: 08e6:4433, USB 1-2.1\n\nWith a driver\nKeyboard: USB 1-3, used as keyboard\n\
+        Webcam: Cam, 046d:0826, USB 1-4\n";
     let undriven = |port: &str, own_driver| Undriven {
         port: port.into(),
         own_driver,
@@ -299,7 +300,7 @@ fn a_usb_device_leads_to_its_driver() {
         (Some(OwnDriver::Stands), 3),
         (Some(OwnDriver::Runs), 2),
     ] {
-        let devices = [("USB 1-2.1", own_driver), ("USB 1-3", None)];
+        let devices = [("PCI 00:1f.3", own_driver), ("USB 1-3", None)];
         let devices = devices.map(|(port, own_driver)| undriven(port, own_driver));
         screen.setup.undriven(devices.into());
         assert_eq!(screen.setup.missing_drivers(), Some(missing));
@@ -307,6 +308,9 @@ fn a_usb_device_leads_to_its_driver() {
         let chosen = screen.click(Action::Driver(0));
         assert_eq!(chosen, Some(Action::Driver(0)));
     }
+    screen.setup.undriven(vec![undriven("USB 1-4", None)]);
+    let chosen = screen.click(Action::Driver(0));
+    assert_eq!(chosen, Some(Action::Driver(0)), "it opens the camera");
     screen.setup.undriven(Vec::new());
     assert!(!screen.is_shown(Action::Driver(0)));
 }
@@ -343,7 +347,10 @@ fn settings_survive_a_restart() {
     setup.take_effects();
     setup.network_connected();
     setup.models_connected();
-    let set = Effect::Network(NetworkRequest::Set(address));
+    let set = Effect::Network(NetworkRequest::Set {
+        addressing: address,
+        card: online().hardware_address,
+    });
     let both = using(&["qwen3:30b", "gemma3:4b"]);
     assert_eq!(setup.take_effects(), [set, allow(), both]);
 

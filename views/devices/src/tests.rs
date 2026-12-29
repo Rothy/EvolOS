@@ -6,15 +6,17 @@ use evolos_device::{
 };
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
-    DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup, DevicesEvent,
-    DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PairingProblem, PairingStep,
-    PartInfo, Plugged, PluggedState, Said, TriedDevice, UsbDevice, keys, read_tags, tags_text,
+    Bus, DeviceDetails, DeviceIds, DeviceInfo, DeviceKind, DeviceProblem, DeviceSetup,
+    DevicesEvent, DevicesRequest, FIRST_RIGHTS, FunctionInfo, Harm, Key, Offers, PairingProblem,
+    PairingStep, PartInfo, Plugged, PluggedState, Said, TriedDevice, UsbDevice, keys, read_tags,
+    tags_text,
 };
 
 use crate::{
     Action, Choose, Devices, DriverState, Field, KeptDriver, Show, Sort, explain, state::Question,
 };
 
+const READER: DeviceIds = DeviceIds::usb(8, 1);
 const KEY: PublicKey = PublicKey([1; 32]);
 const OTHER: PublicKey = PublicKey([2; 32]);
 pub(crate) const SIZE: (i32, i32) = (1366, 768);
@@ -516,15 +518,140 @@ fn a_device_without_a_driver_leads_to_the_workshop() {
 }
 
 #[test]
+fn a_camera_can_be_opened_without_the_workshop() {
+    let device = |product, class| UsbDevice {
+        place: vec![1, 1],
+        vendor: 8,
+        product,
+        classes: vec![class],
+        ..UsbDevice::default()
+    };
+    let mut view = Devices::default();
+    view.unused(Some(device(1, 0x0E_0200)));
+    view.unused(Some(device(2, 0xFF_0000)));
+    view.all_arrived();
+    assert_eq!(view.cameras().count(), 1);
+    let first = [Action::OpenCamera(0), Action::Build(1)];
+    for size in [SIZE, (320, 200)] {
+        assert!(actions(&mut view, size).starts_with(&first));
+    }
+    view.act(Action::OpenCamera(0));
+    assert_eq!(view.take_effects(), []);
+    // Then the person has a program for it that they want to use.
+    view.show_drivers(vec![], vec![Some(DriverState::Running), None]);
+    assert_eq!(view.cameras().count(), 0);
+    let first = [Action::Build(0), Action::Build(1)];
+    assert!(actions(&mut view, SIZE).starts_with(&first));
+}
+
+#[test]
+fn a_camera_with_an_own_driver_can_be_opened_while_it_runs() {
+    let mut view = Devices::default();
+    view.unused(Some(UsbDevice {
+        place: vec![1, 1],
+        vendor: 8,
+        product: 1,
+        classes: vec![0xFF_0000],
+        ..UsbDevice::default()
+    }));
+    view.all_arrived();
+    for (state, is_camera, can_open) in [
+        (DriverState::Running, true, true),
+        (DriverState::Running, false, false),
+        (DriverState::Failed, true, false),
+        (DriverState::OnTrial, true, false),
+    ] {
+        let kept = KeptDriver {
+            is_camera,
+            device: TriedDevice {
+                vendor: 8,
+                product: 1,
+                ..TriedDevice::default()
+            },
+            origin: None,
+            note: None,
+            share: None,
+        };
+        view.show_drivers(vec![kept], vec![Some(state)]);
+        let actions = actions(&mut view, SIZE);
+        assert_eq!(actions.contains(&Action::OpenCamera(0)), can_open);
+        assert!(actions.contains(&Action::Build(0)), "a better one");
+        assert_eq!(view.cameras().count(), usize::from(can_open));
+    }
+}
+
+#[test]
+fn a_pci_device_gets_an_own_driver_but_none_from_the_list() {
+    let card = UsbDevice {
+        place: vec![0, 1, 8],
+        vendor: 8,
+        product: 1,
+        pci: Some(evolos_protocol::PciRange { bar: 1, bytes: 256 }),
+        ..UsbDevice::default()
+    };
+    let mut view = Devices::default();
+    view.show_listed(crate::Search::Ready, Vec::new());
+    view.unused(Some(card.clone()));
+    view.all_arrived();
+    for size in [SIZE, (320, 200)] {
+        let all = actions(&mut view, size);
+        assert!(all.starts_with(&[Action::Build(0)]), "{all:?}");
+        assert!(!all.contains(&Action::LookForDriver(0)));
+    }
+
+    let reader = UsbDevice {
+        product: 2,
+        ..UsbDevice::default()
+    };
+    for device in [None, Some(card.clone()), Some(reader)] {
+        view.unused(device);
+    }
+    view.all_arrived();
+    let order = [1, 0].map(Action::Build);
+    let all = actions(&mut view, SIZE);
+    let builds: Vec<_> = all
+        .iter()
+        .filter(|it| matches!(it, Action::Build(_)))
+        .collect();
+    assert_eq!(builds, order.each_ref(), "USB first");
+    for device in [None, Some(card.clone())] {
+        view.unused(device);
+    }
+    view.all_arrived();
+
+    let driver = |bus| KeptDriver {
+        is_camera: false,
+        device: TriedDevice {
+            bus,
+            vendor: 8,
+            product: 1,
+            ..TriedDevice::default()
+        },
+        origin: None,
+        note: None,
+        share: None,
+    };
+    let remove = Action::RemoveDriver(card.ids());
+    view.show_drivers(vec![driver(Bus::Usb)], vec![None]);
+    assert!(!actions(&mut view, SIZE).contains(&remove));
+    view.show_drivers(vec![driver(Bus::Pci)], vec![Some(DriverState::Running)]);
+    assert!(actions(&mut view, SIZE).starts_with(&[Action::Build(0), remove]));
+    let (title, _) = view.remove_driver_text(card.ids());
+    assert_eq!(title, "Remove the driver for PCI device 0008:0001?");
+}
+
+#[test]
 fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
     let kept = |product, share| KeptDriver {
+        is_camera: false,
         device: TriedDevice {
+            bus: Bus::Usb,
             vendor: 8,
             product,
             name: "Reader".into(),
             works: true,
         },
-        publisher: None,
+        origin: None,
         note: None,
         share,
     };
@@ -537,7 +664,7 @@ fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
     let mut view = Devices::default();
     view.show_drivers(vec![kept(1, None)], vec![]);
     assert!(view.has_any());
-    let remove = Action::RemoveDriver(8, 1);
+    let remove = Action::RemoveDriver(READER);
     for size in [SIZE, (320, 200)] {
         assert!(actions(&mut view, size).starts_with(&[remove]));
     }
@@ -560,13 +687,13 @@ fn a_driver_that_a_person_keeps_is_shown_with_its_device() {
     }
 
     view.act(remove);
-    let (title, _) = view.remove_driver_text(8, 1);
+    let (title, _) = view.remove_driver_text(READER);
     assert_eq!(title, "Remove the driver for Reader?");
     view.act(Action::Cancel);
     assert_eq!(view.take_removed(), None);
     view.act(remove);
     view.act(Action::Agree);
-    assert_eq!(view.take_removed(), Some((8, 1)));
+    assert_eq!(view.take_removed(), Some(READER));
     assert_eq!((view.take_removed(), view.question), (None, None));
     view.act(remove);
     view.show_drivers(vec![], vec![]);
@@ -1121,18 +1248,19 @@ fn the_dialogs_can_be_used_on_every_screen() {
 #[test]
 fn a_kept_driver_can_be_shared_from_its_device() {
     let kept = |note: Option<&str>, share| KeptDriver {
+        is_camera: false,
         device: TriedDevice {
             vendor: 8,
             product: 1,
             name: "Reader".into(),
             ..TriedDevice::default()
         },
-        publisher: None,
+        origin: None,
         note: note.map(Into::into),
         share,
     };
-    let share = Action::ShareDriver(8, 1);
-    let remove = Action::RemoveDriver(8, 1);
+    let share = Action::ShareDriver(READER);
+    let remove = Action::RemoveDriver(READER);
     let mut view = Devices::default();
     view.show_drivers(vec![kept(None, Some("Share"))], vec![]);
     for size in [SIZE, (320, 200)] {
@@ -1141,7 +1269,7 @@ fn a_kept_driver_can_be_shared_from_its_device() {
     view.act(share);
     assert_eq!(
         (view.take_shared(), view.take_shared()),
-        (Some((8, 1)), None)
+        (Some(READER), None)
     );
     assert_eq!(view.question, None, "the program asks");
     view.unused(Some(UsbDevice {

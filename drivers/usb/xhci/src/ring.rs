@@ -34,6 +34,8 @@ const CYCLE: u32 = 1;
 /// Blocks for the controller to read.
 pub struct Ring {
     memory: Shared,
+    /// Without the link back to the start.
+    blocks: usize,
     next: usize,
     cycle: u32,
 }
@@ -47,8 +49,17 @@ impl Ring {
     pub fn new(memory: Shared) -> Ring {
         Ring {
             memory,
+            blocks: Ring::BLOCKS,
             next: 0,
             cycle: CYCLE,
+        }
+    }
+
+    /// Takes over a whole zeroed page.
+    pub fn with_page(memory: Shared) -> Ring {
+        Ring {
+            blocks: PAGE / Block::BYTES - 1,
+            ..Ring::new(memory)
         }
     }
 
@@ -76,10 +87,10 @@ impl Ring {
         let index = self.next;
         self.put(index, block);
         self.next += 1;
-        if self.next == Ring::BLOCKS {
+        if self.next == self.blocks {
             let chain = block.control & 1 << 4;
             let link = Block::new(LINK, self.memory.bus(), 0, TOGGLE | chain);
-            self.put(Ring::BLOCKS, link);
+            self.put(self.blocks, link);
             self.next = 0;
             self.cycle ^= CYCLE;
         }
@@ -90,7 +101,7 @@ impl Ring {
     pub fn index(&self, address: u64) -> Option<usize> {
         let offset = address.checked_sub(self.memory.bus())? as usize;
         let index = offset / Block::BYTES;
-        (offset.is_multiple_of(Block::BYTES) && index < Ring::BLOCKS).then_some(index)
+        (offset.is_multiple_of(Block::BYTES) && index < self.blocks).then_some(index)
     }
 }
 

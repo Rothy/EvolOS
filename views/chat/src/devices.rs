@@ -202,6 +202,7 @@ impl App {
     pub(crate) fn with_device(&self, call: Call, text: &str) -> Result<Call, String> {
         let function = match call {
             Call::ShowDevices if !self.devices.has_any() => return Err(wish::UNUSABLE.into()),
+            Call::ShowCamera if !self.has_camera() => return Err(wish::UNUSABLE.into()),
             Call::ReadDevice(function) | Call::SwitchDevice(function, _) => function,
             _ => return Ok(call),
         };

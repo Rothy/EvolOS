@@ -21,6 +21,7 @@ mod sharing;
 mod state;
 mod updates;
 mod view;
+mod wifi;
 
 pub use sharing::{Consent, Consents, Part};
 pub use state::Setup;
@@ -30,7 +31,7 @@ use alloc::{format, string::String};
 use evolos_actions::Call;
 use evolos_protocol::{
     ChosenDisk, FetchRequest, KeysRequest, LibraryRequest, ModelsRequest, NetworkRequest,
-    SettingsRequest, TimeRequest, UpdateMode, UpdateRequest,
+    SettingsRequest, TimeRequest, UpdateMode, UpdateRequest, WifiRequest,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +73,8 @@ pub enum Field {
     Computer,
     /// Of the file with the keys.
     Passphrase,
+    /// Of the chosen network.
+    WifiPassword,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +126,12 @@ pub enum Action {
     /// [`Setup::undriven`] got.
     Driver(usize),
     /// Does what the open question asks.
+    /// Shows more about this network in the list, or joins it.
+    ChooseWifi(usize),
+    /// With the password in the field.
+    JoinWifi,
+    LookForWifi,
+    LeaveWifi,
     Agree,
     Cancel,
 }
@@ -131,6 +140,7 @@ pub enum Action {
 pub enum Effect {
     Models(ModelsRequest),
     Network(NetworkRequest),
+    Wifi(WifiRequest),
     Fetch(FetchRequest),
     Settings(SettingsRequest),
     Library(LibraryRequest),

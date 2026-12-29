@@ -699,10 +699,6 @@ pub(crate) mod tests {
         add_long(stick, "keys.kdbx", b"KEYS~1  KDB", content);
     }
 
-    pub fn add_source(stick: &mut Stick, content: &[u8]) {
-        add_long(stick, "source.txt", b"SOURCE  TXT", content);
-    }
-
     /// As a person copies EVOLOS/ESP32C3.EFW to the stick.
     pub fn add_firmware(stick: &mut Stick, content: &[u8]) {
         add_long(stick, "esp32c3.efw", b"ESP32C3 EFW", content);

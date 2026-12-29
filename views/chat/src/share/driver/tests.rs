@@ -14,11 +14,11 @@ use evolos_protocol::{
 };
 use std::{vec, vec::Vec};
 
-const IDS: Ids = (0x08E6, 1);
+const IDS: DeviceIds = DeviceIds::usb(0x08E6, 1);
 
 fn connected() -> (App, UsbDevice) {
     let mut app = ready();
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     app.sharing_connected();
     let reader = device(1, 2);
     plug(&mut app, std::slice::from_ref(&reader));
@@ -49,7 +49,7 @@ fn can_share(app: &mut App) -> bool {
 }
 
 fn press_share(app: &mut App) {
-    app.change_device(Change::ShareDriver(IDS.0, IDS.1));
+    app.change_device(Change::ShareDriver(IDS));
 }
 
 /// With a driver that works and a person who did not want to share it yet.
@@ -177,7 +177,7 @@ fn a_person_decides_once_for_all_drivers() {
 #[test]
 fn nothing_is_asked_that_cannot_be_done() {
     let (mut app, reader) = connected();
-    app.setup.network = None;
+    app.setup.network = Vec::new();
     build(&mut app, &reader, "first()");
     app.show(View::Devices);
     assert_eq!(app.question, None);

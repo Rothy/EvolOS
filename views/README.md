@@ -36,6 +36,6 @@ The views here are programs. A language model can also describe a view in data, 
 
 You can share such a view with everybody, from EvolOS or by adding it to the [`catalog`](catalog/README.md). It needs no programming. A small model picks a view from there and fills in the details, instead of building one.
 
-A web page can be a view too. [`page`](page/README.md) shows it in a cell of its own.
+A web page can be a view too. [`page`](page/README.md) shows it in a cell of its own. So does [`camera`](camera) with the picture of a camera, which is on only while you look at it.
 
-Why: [ADR 0006](../docs/adr/0006-abilities-elements-views.md), [ADR 0020](../docs/adr/0020-views-by-the-model.md), [ADR 0022](../docs/adr/0022-ready-made-views.md), [ADR 0026](../docs/adr/0026-views-in-parts.md) and [ADR 0036](../docs/adr/0036-web-pages-as-views.md).
+Why: [ADR 0006](../docs/adr/0006-abilities-elements-views.md), [ADR 0020](../docs/adr/0020-views-by-the-model.md), [ADR 0022](../docs/adr/0022-ready-made-views.md), [ADR 0026](../docs/adr/0026-views-in-parts.md), [ADR 0036](../docs/adr/0036-web-pages-as-views.md) and [ADR 0063](../docs/adr/0063-cameras.md).

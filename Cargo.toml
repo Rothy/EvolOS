@@ -7,6 +7,7 @@ members = [
     "drivers/input/*",
     "drivers/net/*",
     # A driver that somebody shared is only a program and has no crate.
+    "drivers/usb/camera",
     "drivers/usb/xhci",
     "elements",
     "embedded/*",
@@ -38,6 +39,12 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.evolos-elements]
+opt-level = 3
+
+[profile.release.package.evolos-viewer]
+opt-level = 3
+
+[profile.release.package.zune-jpeg]
 opt-level = 3
 
 [profile.release.package.fontdue]

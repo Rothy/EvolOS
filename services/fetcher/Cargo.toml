@@ -13,7 +13,7 @@ test = false
 [dependencies]
 evolos-cell = { path = "../../sdk/cell" }
 evolos-protocol = { path = "../../sdk/protocol" }
-getrandom = "0.4.4"
+evolos-random = { path = "../../sdk/random" }
 rustls = { version = "0.23.49", default-features = false }
 rustls-rustcrypto = { version = "0.1.0-pre.0", default-features = false, features = ["alloc"] }
 serde = { version = "1.0", default-features = false }

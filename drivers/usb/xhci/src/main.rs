@@ -93,7 +93,7 @@ fn main() {
         }
         for controller in &mut controllers {
             controller.check_serial(&mut driver);
-            controller.serve_loans(&mut driver);
+            controller.serve_loans(&mut driver, &dma);
         }
         let lent: Vec<u32> = controllers.iter().flat_map(Controller::loans).collect();
         driver.keep_drivers(&lent);

@@ -35,6 +35,7 @@ NEWEST_LIST = f"{RELEASES}/latest/download/{LIST_FILE}"
 DRIVERS = f"{RELEASES}/download/{drivers.TAG}"
 DRIVER_LIST = f"{DRIVERS}/{drivers.LIST_FILE}"
 READER_RUNS = "[driver 1] The slot is empty."
+NEWEST_READER = "The slot is empty, says version 3."
 REPLY_TIMEOUT = 60
 LOAD_TIMEOUT = 300
 # EvolOS looks by itself a minute after the start.
@@ -161,10 +162,12 @@ def signed(
     return sign(file, key, key.with_suffix(".pub").read_text(encoding="utf-8"), purpose)
 
 
-def listed_reader(stick: Stick, number: int) -> tuple[str, dict[str, bytes]]:
+def listed_reader(
+    stick: Stick, number: int, version: int = 1, program: str = fake_driver.PROGRAM
+) -> tuple[str, dict[str, bytes]]:
     """The text of a list with the driver of a card reader, and its program."""
     folder = stick.folder / f"drivers-{number}"
-    make_driver(folder, "card-reader", "4433", program=fake_driver.PROGRAM)
+    make_driver(folder, "card-reader", "4433", more=f"version = {version}\n", program=program)
     found = drivers.drivers_in(folder)
     files = {f"{DRIVERS}/{driver.file}": driver.program for driver in found}
     return drivers.list_text(found, number), files
@@ -476,6 +479,67 @@ def a_listed_driver_stays(stick: Stick) -> None:
     stick.start(without, fake_driver.DEVICE)
 
 
+def a_newer_driver_replaces_the_old_one(stick: Stick) -> None:
+    # EvolOS has no driver for sound, so the person looks for one and gets the whole list.
+    devices = (*fake_driver.DEVICE, "-audiodev", "none,id=none", "-device", "usb-audio,audiodev=none")
+    newest = fake_driver.PROGRAM.replace("The slot is empty.", NEWEST_READER)
+
+    def put_list(network: FakeNetwork, number: int, version: int, program: str) -> None:
+        text, files = listed_reader(stick, number, version, program)
+        network.github.files = files | {DRIVER_LIST: signed(stick, text, purpose=drivers.PURPOSE)}
+
+    def look_again(owner: Owner, version: int, buttons: int) -> None:
+        """The reader has this many buttons, and the next one looks for a driver."""
+        owner.press("esc")
+        owner.open_devices()
+        for _ in range(buttons):
+            owner.press("tab")
+        owner.press_for("ret", text=f"the list has the driver card-reader {version}")
+        for _ in range(3):
+            owner.press("shift-tab")
+        owner.look()
+
+    def load(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
+        put_list(network, 3, 1, fake_driver.PROGRAM)
+        owner.begin(network)
+        guest.key("esc")
+        owner.open_devices()
+        owner.press_for("ret", text="the list has the driver card-reader 1")
+        owner.press_for("ret", "right", "ret", text=READER_RUNS)
+
+        put_list(network, 4, 2, fake_driver.BROKEN)
+        look_again(owner, 2, buttons=2)
+        network.github.requests.clear()
+        log = len(guest.output)
+        owner.press("ret")
+        question = owner.look()
+        owner.press("ret")  # Enter alone says no.
+        owner.wait("the page", lambda now: now != question)
+        owner.look()
+        assert not network.github.requests, "nobody agreed yet"
+        owner.press("tab")
+        owner.press_for("ret", "right", "ret", text="a driver from the list is loaded")
+        log = guest.expect("The reader refuses the question.", REPLY_TIMEOUT, log)
+        guest.expect(READER_RUNS, REPLY_TIMEOUT, log)
+        owner.look()
+        assert "[storage] saved a view" not in guest.output[log:], "the old one stays"
+
+        put_list(network, 5, 3, newest)
+        look_again(owner, 3, buttons=3)
+        log = len(guest.output)
+        owner.press_for("ret", "right", "ret", text=NEWEST_READER)
+        assert "[storage] saved a view" not in guest.output[log:], "it has to prove itself first"
+        guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
+        owner.look()
+
+    online(stick, load, devices)
+
+    def offline(guest: Guest) -> None:
+        guest.expect(NEWEST_READER, BOOT_TIMEOUT)
+
+    stick.start(offline, devices)
+
+
 def no_false_driver_gets_in(stick: Stick) -> None:
     text, files = listed_reader(stick, 3)
     good = signed(stick, text, purpose=drivers.PURPOSE)
@@ -524,6 +588,7 @@ SCENES: list[tuple[str, Callable[[Stick], None]]] = [
     ("no false list and no false file gets in", nothing_false_gets_in),
     ("off asks nobody", off_asks_nobody),
     ("a driver from the signed list starts at once, stays and can be removed", a_listed_driver_stays),
+    ("a newer driver replaces the old one only if it keeps running", a_newer_driver_replaces_the_old_one),
     ("no changed driver, no false list and no older list of drivers gets in", no_false_driver_gets_in),
     ("an installed EvolOS starts the right version and updates itself", an_installed_evolos_updates_itself),
 ]

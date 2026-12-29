@@ -10,8 +10,8 @@ use alloc::{
     vec::Vec,
 };
 use evolos_protocol::{
-    DriverPart, MAX_DEVICE_NAME, MAX_SOURCE, SOURCE_FILE, SharingProblem, SharingRequest,
-    TriedDevice, parts,
+    Bus, DriverPart, MAX_DEVICE_NAME, MAX_SOURCE, SharingProblem, SharingRequest, TriedDevice,
+    parts,
 };
 
 /// In bytes, as in `tools/shared.py`.
@@ -23,10 +23,14 @@ const DOCUMENTS: &str = "# Sources
 A model wrote the program in the workshop of EvolOS from these documents:
 
 ";
+const KNOWLEDGE: &str = "# Sources
+
+A model wrote the program in the workshop of EvolOS from what it knows, without documents.
+";
 const WORKS: &str = "A person used this driver with this device and confirmed that it works.";
 const UNKNOWN: &str = "Nobody has confirmed yet that it works.";
 
-/// A driver for a USB device, and all that others get to know about it.
+/// A driver from the workshop, and all that others get to know about it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SharedDriver {
     pub device: TriedDevice,
@@ -41,6 +45,11 @@ pub struct File {
     pub name: &'static str,
     /// Without a line break at the end.
     pub text: String,
+}
+
+/// Whether this program is the driver of a camera.
+pub fn is_camera(program: &str) -> bool {
+    program.contains("camera.modes")
 }
 
 impl SharedDriver {
@@ -118,7 +127,7 @@ impl SharedDriver {
         let words: Vec<&str> = name.split_whitespace().collect();
         let name: String = words.join(" ").chars().take(MAX_DEVICE_NAME).collect();
         if name.is_empty() {
-            return "USB device".into();
+            return format!("{} device", self.device.bus.name().to_uppercase());
         }
         name.trim_end().into()
     }
@@ -129,11 +138,20 @@ impl SharedDriver {
         } else {
             "untested"
         };
+        let bus = self.device.bus.name();
+        let interface = match is_camera(&self.program) {
+            true => "interface = 2\n",
+            false => "",
+        };
+        let rights = match self.device.bus {
+            Bus::Usb => r#""device""#,
+            Bus::Pci => r#""device", "device-memory""#,
+        };
         format!(
-            "name = \"{}\"\nmemory_mib = 16\nrights = [\"device\"]\nprovides = []\n\n\
-             [[match]]\nbus = \"usb\"\nvendor = \"{:04x}\"\ndevice = \"{:04x}\"\n\
+            "name = \"{}\"\nmemory_mib = 16\nrights = [{rights}]\nprovides = []\n{interface}\n\
+             [[match]]\nbus = \"{bus}\"\nvendor = \"{:04x}\"\ndevice = \"{:04x}\"\n\
              status = \"{status}\"",
-            name_from(&self.device_name()),
+            name_from(&self.device_name(), bus),
             self.device.vendor,
             self.device.product,
         )
@@ -142,10 +160,13 @@ impl SharedDriver {
     fn sources(&self) -> Result<String, SharingProblem> {
         let documents = clean(&self.documents);
         let description = clean(&self.description);
-        if documents.is_empty() || description.is_empty() {
+        if description.is_empty() {
             return Err(SharingProblem::Driver);
         }
-        let mut text = String::from(DOCUMENTS);
+        let mut text = String::from(match documents.as_str() {
+            "" => KNOWLEDGE,
+            _ => DOCUMENTS,
+        });
         let lines = documents.lines().map(str::trim);
         for line in lines.filter(|line| !line.is_empty()) {
             text += &format!("- {}\n", document(line));
@@ -196,15 +217,13 @@ fn document(line: &str) -> String {
     if path.starts_with("sys/dev/") && path.chars().all(is_plain) {
         let address = "https://github.com/freebsd/freebsd-src/blob/main";
         format!("[`{path}`]({address}/{path}) of FreeBSD{rest}")
-    } else if line == SOURCE_FILE {
-        format!("`{SOURCE_FILE}`, a file of the person. Its title and its author are missing here.")
     } else {
         line.to_string()
     }
 }
 
 /// Of the driver and its folder.
-fn name_from(device: &str) -> String {
+fn name_from(device: &str, bus: &str) -> String {
     let is_between = |letter: char| !letter.is_ascii_alphanumeric();
     let words: Vec<&str> = device
         .split(is_between)
@@ -212,14 +231,8 @@ fn name_from(device: &str) -> String {
         .collect();
     let mut name = words.join("-").to_ascii_lowercase();
     if !name.starts_with(|letter: char| letter.is_ascii_lowercase()) {
-        name.insert_str(
-            0,
-            if name.is_empty() {
-                "usb-device"
-            } else {
-                "usb-"
-            },
-        );
+        let rest = if name.is_empty() { "device" } else { &name };
+        name = format!("{bus}-{rest}");
     }
     name.truncate(LONGEST_NAME);
     name.trim_end_matches('-').into()

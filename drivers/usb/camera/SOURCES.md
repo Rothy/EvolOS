@@ -20,3 +20,7 @@ No code from Linux was used.
 | Requests, proposal and agreement in `standard.rs` | UVC, 4.3.1.1, table 4-75, A.8 and A.9.8 | OpenBSD `uvideo.h`, `uvideo.c` |
 | Head of a payload | UVC, 2.4.3.3, table 2-5 | OpenBSD `uvideo.h` |
 | End of a payload of a bulk endpoint in `camera.rs` | UVC, 2.4.3.2.1 | OpenBSD `uvideo.c` |
+
+## Tested
+
+No real camera has been reported yet. In QEMU, the driver shows the pictures of [`fake_camera.py`](../../../tests/qemu/fake_camera.py), once from an isochronous and once from a bulk endpoint. EvolOS made it itself, so it can share a mistake with this driver.

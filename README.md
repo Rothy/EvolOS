@@ -79,6 +79,7 @@ This is how everything should work here: each task starts with no rights and get
 | Encrypted connection to GitHub | Works in QEMU with the real GitHub |
 | Microcontrollers with [EvolOS Embedded](embedded/README.md): [paired over USB](docs/testing.md#manage-a-device), then used over the home network | Works in QEMU, also with a real ESP32-C3 and ESP32 |
 | A strong AI model [writes a driver](docs/adr/0035-workshop-for-drivers.md) for a USB device after one yes, and a [reviewer](docs/adr/0062-reviewer-for-drivers.md) checks it before it starts. What works [stays with its device](docs/adr/0037-drivers-that-stay.md), and others can load it from a [signed list](docs/adr/0054-drivers-from-a-signed-list.md) | Works in QEMU, also with a program that a real model wrote, ready to try with a real device |
+| The live picture of a [USB camera](docs/adr/0063-cameras.md), on only while you look at it | Works in QEMU with a camera that we wrote ourselves, not tried with a real one |
 | Driver for PS/2 keyboards | Works in QEMU |
 
 The real PCs are an HP and a Lenovo ThinkCentre M710q, both with an Intel Core i5-7400T and 8 GB of memory. They start from a USB stick, with Secure Boot off. [Tell us about yours](CONTRIBUTING.md#ideas-and-questions).

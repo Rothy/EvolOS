@@ -172,7 +172,7 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 
 It could switch every output that a person called harmless, on each device with the right "control", as often as it likes. With this, it could also keep four of the six connections to devices busy, and fill the log. It would know the names and states of all things.
 
-It could also give false notes to keep, one record every ten seconds. The Automation on another EvolOS gets them after a move and reads them with all its limits. They switch nothing.
+It could also give false notes to keep, one record every ten seconds. A whole EvolOS that lies can bring this to one every two seconds, by starting one planned change after the other. The Automation on another EvolOS gets them after a move and reads them with all its limits. They switch nothing.
 
 ### How far it is tested
 

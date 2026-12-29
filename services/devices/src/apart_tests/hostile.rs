@@ -203,3 +203,28 @@ fn a_flood_of_states_reaches_all_sticks_every_ten_seconds() {
     }
     assert_eq!(apart.lines(), lines);
 }
+
+/// It can ask for the devices and refuse them again, as often as it likes and
+/// without any person. Each time, nothing new begins here for a moment.
+#[test]
+fn handovers_do_not_hurry_a_flood_of_states() {
+    let mut apart = Apart::separated(3, 1);
+    let (number, stream) = (apart.number(), 700);
+    apart.claim(1, 0, &ToLeader::Begin { number, stream });
+    let before = apart.center(0).devices.seat().changes();
+    for second in 0..60 {
+        for number in 0..20 {
+            let data = vec![second, number];
+            let last = true;
+            apart.claim(1, 0, &ToLeader::State { stream, data, last });
+            for is_paused in [true, false] {
+                apart.center(0).devices.seat_mut().pause(is_paused);
+                apart.go_on(0);
+            }
+        }
+        apart.pass(1);
+    }
+    let count = apart.center(0).devices.seat().changes() - before;
+    // Every two seconds as in one handover, and once more every ten seconds.
+    assert!(count <= 38, "{count}");
+}

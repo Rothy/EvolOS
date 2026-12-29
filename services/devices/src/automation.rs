@@ -107,6 +107,8 @@ pub struct Automation {
     /// It is active as far as it knows, and got the state with that.
     is_told: bool,
     is_paused: bool,
+    /// No handover makes a state leave at once before that.
+    hurry_at: Duration,
 }
 
 impl Automation {
@@ -125,6 +127,7 @@ impl Automation {
             state: VecDeque::new(),
             is_told: false,
             is_paused: false,
+            hurry_at: Duration::ZERO,
         }
     }
 
@@ -391,8 +394,10 @@ impl Automation {
     /// gets it with the record.
     pub fn keep(&mut self, devices: &mut Devices, now: Duration) {
         let is_paused = devices.seat().is_paused();
-        if is_paused && !self.is_paused {
+        // Another EvolOS can start one handover after the other.
+        if is_paused && !self.is_paused && now >= self.hurry_at {
             self.keeper.hurry();
+            self.hurry_at = now + TO_THE_STICK;
         }
         self.is_paused = is_paused;
         let pause = match is_paused {

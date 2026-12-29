@@ -16,6 +16,7 @@ use evolos_protocol::{
 use evolos_setup::keyboard;
 
 use crate::{
+    apart::Runs,
     rooms::Shown,
     things::{Answer, Kept, Things},
     words::full_name,
@@ -39,6 +40,8 @@ pub enum Action {
     ShowDevices,
     /// Opens the cells. The program does it.
     ShowCells,
+    /// Automation runs on this EvolOS again. The program does it.
+    RunHere,
 }
 
 impl Action {
@@ -94,6 +97,7 @@ pub struct Automation {
     /// The cell with the things is there.
     pub(crate) is_there: bool,
     pub(crate) paired: Paired,
+    pub(crate) runs: Runs,
     pub(crate) wishes: Vec<Wish>,
     last_id: u32,
     /// The names of things whose wishes were lost with the cell, and what is known
@@ -125,6 +129,7 @@ impl Default for Automation {
             devices: DevicesState::Missing,
             is_there: false,
             paired: Paired::Nothing,
+            runs: Runs::Here,
             wishes: Vec::new(),
             last_id: 0,
             unanswered: Vec::new(),
@@ -156,6 +161,10 @@ impl Automation {
 
     pub fn set_paired(&mut self, paired: Paired) {
         self.paired = paired;
+    }
+
+    pub fn set_runs(&mut self, runs: Runs) {
+        self.runs = runs;
     }
 
     /// A new cell sends everything again.
@@ -304,7 +313,7 @@ impl Automation {
             Action::Search => self.go(Some(action)),
             Action::Switch(number, on) => self.switch(number, on),
             Action::Close => self.unanswered.clear(),
-            Action::ShowDevices | Action::ShowCells => {}
+            Action::ShowDevices | Action::ShowCells | Action::RunHere => {}
         }
     }
 

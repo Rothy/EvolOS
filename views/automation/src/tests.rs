@@ -10,7 +10,7 @@ use evolos_protocol::{
     ThingId, ThingKind, keys,
 };
 
-use crate::{Action, Automation, Paired, things::MAX_TEXTS, words::in_order};
+use crate::{Action, Automation, Paired, Return, Runs, things::MAX_TEXTS, words::in_order};
 
 const SIZE: (i32, i32) = (1366, 768);
 const NARROW: (i32, i32) = (480, 640);
@@ -1093,4 +1093,156 @@ fn a_list_after_many_changes_looks_like_a_new_one() {
             assert_eq!(texts(&mut view, size), texts(&mut new, size));
         }
     }
+}
+
+fn elsewhere(back: Return) -> Runs {
+    let on = "Kitchen".into();
+    Runs::Elsewhere { on, back }
+}
+
+fn has(view: &mut Automation, action: Action, size: (i32, i32)) -> bool {
+    view.view(&mut Fonts::new(), size);
+    view.stops.iter().any(|stop| stop.action == action)
+}
+
+const APART: &str = "Automation runs on another EvolOS";
+
+/// With things in the list and without any.
+fn two_views(state: DevicesState) -> [Automation; 2] {
+    let away = Thing {
+        is_reached: false,
+        may_switch: false,
+        ..thing("lamp", Some("Hall"), None)
+    };
+    [Vec::new(), Vec::from([away])].map(|things| {
+        let mut view = with(things);
+        view.set_paired(Paired::Accepted);
+        view.event(AutomationEvent::Devices(state));
+        view
+    })
+}
+
+#[test]
+fn the_active_manager_says_where_automation_runs_and_takes_it_back() {
+    for mut view in two_views(DevicesState::Passive) {
+        view.set_runs(elsewhere(Return::Now));
+        for text in [
+            APART,
+            "See and switch your things there. If it is broken or switched off, run Automation \
+             here again.",
+            "Runs on Kitchen",
+            "Run it here",
+        ] {
+            assert!(says(&mut view, text), "{text}");
+        }
+        assert!(!says(&mut view, "active manager"), "it is this one");
+        for size in [SIZE, NARROW] {
+            assert!(has(&mut view, Action::RunHere, size), "{size:?}");
+        }
+        while view.focus != Some(Action::RunHere) {
+            press(&mut view, keys::TAB);
+        }
+        assert_eq!(press(&mut view, keys::ENTER), Some(Action::RunHere));
+        assert_eq!(view.take_effects(), [], "the program does it");
+        view.set_runs(Runs::Here);
+        assert!(!says(&mut view, APART) && !has(&mut view, Action::RunHere, SIZE));
+    }
+}
+
+#[test]
+fn it_does_not_come_back_while_the_stick_would_forget_that() {
+    for mut view in two_views(DevicesState::Passive) {
+        view.set_runs(elsewhere(Return::NotYet));
+        assert!(says(&mut view, "can save that on its stick"));
+        assert!(!has(&mut view, Action::RunHere, SIZE));
+    }
+}
+
+#[test]
+fn a_passive_manager_only_says_where_automation_runs() {
+    for mut view in two_views(DevicesState::Passive) {
+        view.set_runs(elsewhere(Return::OnActive));
+        for text in [
+            APART,
+            "See and switch your things there. To change that, open the unit on the active \
+             manager.",
+            "Runs on Kitchen",
+        ] {
+            assert!(says(&mut view, text), "{text}");
+        }
+        assert!(!says(&mut view, "Run it here"));
+        assert!(!has(&mut view, Action::RunHere, SIZE));
+    }
+}
+
+#[test]
+fn whoever_runs_automation_says_why_the_devices_are_not_reached() {
+    let runs = || Runs::With {
+        manager: "Cellar".into(),
+    };
+    for mut view in two_views(DevicesState::Missing) {
+        assert!(!says(&mut view, "Managed by"));
+        view.set_runs(runs());
+        for text in [
+            "Your devices are not reached, so nothing can be switched here now. Is the EvolOS \
+             that manages them switched on, in the same network, and as new as this one?",
+            "Managed by Cellar",
+        ] {
+            assert!(says(&mut view, text), "{text}");
+        }
+        assert!(!says(&mut view, "Device management"));
+    }
+    let mut view = with([thing("lamp", None, Some(false))]);
+    let before = texts(&mut view, SIZE);
+    view.set_runs(runs());
+    assert_eq!(texts(&mut view, SIZE), before, "all is well");
+}
+
+/// Devices belong to the other EvolOS, so nobody can pair one here.
+#[test]
+fn whoever_runs_automation_without_things_says_where_to_pair() {
+    let mut view = with([]);
+    view.set_runs(Runs::With {
+        manager: "Cellar".into(),
+    });
+    for paired in [
+        Paired::Nothing,
+        Paired::NothingConnected,
+        Paired::NothingAccepted,
+        Paired::Accepted,
+    ] {
+        view.set_paired(paired);
+        assert!(says(&mut view, "on the EvolOS that manages them"));
+        assert!(says(&mut view, "Managed by Cellar"));
+        assert!(!has(&mut view, Action::ShowDevices, SIZE));
+    }
+}
+
+#[test]
+fn without_a_separation_nothing_is_said_about_it() {
+    for state in [
+        DevicesState::Active,
+        DevicesState::Passive,
+        DevicesState::Missing,
+    ] {
+        for mut view in two_views(state) {
+            for text in [APART, "Runs on", "Managed by", "Run it here"] {
+                assert!(!says(&mut view, text), "{text} with {state:?}");
+            }
+            assert!(!has(&mut view, Action::RunHere, SIZE));
+        }
+    }
+}
+
+/// Somebody presses a switch in the moment in which Automation moves.
+#[test]
+fn a_late_wish_is_told_where_to_go() {
+    let mut view = with([thing("lamp", None, Some(false))]);
+    let id = wish(&mut view);
+    let problem = ControlProblem::Passive;
+    view.event(AutomationEvent::Failed { id, problem });
+    view.event(AutomationEvent::Devices(DevicesState::Passive));
+    view.set_runs(elsewhere(Return::Now));
+    assert!(says(&mut view, "so nothing happened. Switch this there"));
+    assert!(!says(&mut view, "active manager"));
 }

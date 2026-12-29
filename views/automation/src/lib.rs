@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+mod apart;
 mod rooms;
 mod state;
 #[cfg(test)]
@@ -15,4 +16,5 @@ mod things;
 mod view;
 mod words;
 
+pub use apart::{Return, Runs};
 pub use state::{Action, Automation, Paired};

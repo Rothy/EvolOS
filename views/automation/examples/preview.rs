@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use evolos_automation_view::{Action, Automation, Paired};
+use evolos_automation_view::{Action, Automation, Paired, Return, Runs};
 use evolos_elements::{
     font::Fonts,
     paint::{Picture, Rect},
@@ -242,6 +242,72 @@ fn save_empty(folder: &Path) {
     save(&mut view, folder, "15-passive-empty", USUAL);
 }
 
+/// On an EvolOS that cannot use the devices.
+fn passive() -> Automation {
+    let mut view = Automation::default();
+    view.connected();
+    view.event(AutomationEvent::Devices(DevicesState::Passive));
+    for (name, room) in [("lamp", "Kitchen"), ("fan", "Kitchen"), ("pump", "Garden")] {
+        view.event(AutomationEvent::Thing(Thing {
+            is_reached: false,
+            may_switch: false,
+            ..thing(name, "Board", room, None)
+        }));
+    }
+    view
+}
+
+/// Automation runs on another EvolOS than the one with the devices.
+fn save_apart(folder: &Path) {
+    let mut empty = Automation::default();
+    empty.connected();
+    empty.event(AutomationEvent::Devices(DevicesState::Passive));
+    for (name, back) in [
+        ("now", Return::Now),
+        ("not-yet", Return::NotYet),
+        ("on-active", Return::OnActive),
+    ] {
+        let on = "Kitchen PC".to_string();
+        let runs = Runs::Elsewhere { on, back };
+        let mut view = passive();
+        for view in [&mut view, &mut empty] {
+            view.set_runs(runs.clone());
+        }
+        save(&mut view, folder, &format!("16-elsewhere-{name}"), USUAL);
+        save(
+            &mut view,
+            folder,
+            &format!("16-elsewhere-{name}-narrow"),
+            (400, 700),
+        );
+        save(
+            &mut empty,
+            folder,
+            &format!("17-elsewhere-empty-{name}"),
+            USUAL,
+        );
+        save(
+            &mut empty,
+            folder,
+            &format!("17-elsewhere-empty-{name}-tiny"),
+            (320, 200),
+        );
+    }
+    let with = || Runs::With {
+        manager: "The EvolOS that started the unit".into(),
+    };
+    let mut view = home();
+    view.event(AutomationEvent::Devices(DevicesState::Missing));
+    view.set_runs(with());
+    save(&mut view, folder, "18-not-reached", USUAL);
+    save(&mut view, folder, "18-not-reached-narrow", (400, 700));
+    empty.set_runs(with());
+    empty.event(AutomationEvent::Devices(DevicesState::Missing));
+    save(&mut empty, folder, "19-not-reached-empty", USUAL);
+    empty.event(AutomationEvent::Devices(DevicesState::Active));
+    save(&mut empty, folder, "20-pair-there", USUAL);
+}
+
 fn main() {
     let folder = PathBuf::from(std::env::args().nth(1).expect("a folder"));
     std::fs::create_dir_all(&folder).expect("the folder");
@@ -272,17 +338,9 @@ fn main() {
     let mut view = home();
     view.event(AutomationEvent::Devices(DevicesState::Missing));
     save(&mut view, &folder, "6-missing", USUAL);
-    let mut view = Automation::default();
-    view.connected();
-    view.event(AutomationEvent::Devices(DevicesState::Passive));
-    for (name, room) in [("lamp", "Kitchen"), ("fan", "Kitchen"), ("pump", "Garden")] {
-        view.event(AutomationEvent::Thing(Thing {
-            is_reached: false,
-            may_switch: false,
-            ..thing(name, "Board", room, None)
-        }));
-    }
+    let mut view = passive();
     save(&mut view, &folder, "7-passive", USUAL);
+    save_apart(&folder);
 
     let mut view = home();
     fill(&mut view, 400);

@@ -20,13 +20,14 @@ use evolos_elements::{
 use evolos_protocol::{ControlProblem, DevicesState, ThingKind};
 
 use crate::{
+    apart::{MOVED, Runs},
     rooms::Room,
     state::{Action, Automation, Paired},
     things::Kept,
     words::{age, answered, explain, explain_lost, fault, kind_name, origin, state_name},
 };
 
-type Scene<'a> = AnyScene<'a, Action>;
+pub(crate) type Scene<'a> = AnyScene<'a, Action>;
 
 /// From this width on, the list has columns.
 const WIDE: i32 = 920;
@@ -81,6 +82,14 @@ impl Automation {
     fn draw_nothing(&self, scene: &mut Scene, whole: Rect) {
         let cells = (Action::ShowCells, "Show the cells");
         let devices = (Action::ShowDevices, "Show devices");
+        let width = 480.min(whole.width - 2 * MARGIN).max(1);
+        let at = At::new((whole.width - width) / 2, whole.height * 3 / 10, width);
+        if self.is_there && self.is_apart() {
+            let mut flow = Flow::new(at);
+            flow.add(|at| self.draw_nothing_apart(scene, at));
+            flow.add(|at| self.draw_unanswered(scene, at));
+            return;
+        }
         let (title, text, button) = match (self.is_there, self.devices, self.paired) {
             (false, ..) => (
                 "Automation is starting",
@@ -125,8 +134,6 @@ impl Automation {
             ),
         };
         let button = button.map(|(action, label)| Button::new(Some(action), label, Look::Outlined));
-        let width = 480.min(whole.width - 2 * MARGIN).max(1);
-        let at = At::new((whole.width - width) / 2, whole.height * 3 / 10, width);
         let mut flow = Flow::new(at);
         flow.add(|at| scene.empty(at, title, text, button.as_slice()));
         flow.add(|at| self.draw_unanswered(scene, at));
@@ -167,6 +174,10 @@ impl Automation {
         let mut flow = Flow::new(at);
         flow.add(|at| self.draw_unanswered(scene, at));
         let alert = match self.devices {
+            _ if self.is_apart() => {
+                flow.add(|at| self.draw_apart(scene, at));
+                None
+            }
             DevicesState::Missing => Some((
                 Tone::Warning,
                 "Device management has not told everything yet. Until then, nothing can be \
@@ -286,7 +297,11 @@ impl Automation {
         let mut height = height;
         if let Some(problem) = one.problem {
             let place = At::new(at.x + INSET, at.y + height, at.width - 2 * INSET);
-            height += scene.alert(place, Tone::Warning, "", explain(problem)) + BESIDE;
+            let text = match (problem, &self.runs) {
+                (ControlProblem::Passive, Runs::Elsewhere { .. }) => MOVED,
+                _ => explain(problem),
+            };
+            height += scene.alert(place, Tone::Warning, "", text) + BESIDE;
         }
         scene.fill(Rect::new(at.x, at.y + height - 1, at.width, 1), 0, LINE);
         height
@@ -371,6 +386,9 @@ impl Automation {
             return Some((text.into(), MUTED));
         }
         match self.devices {
+            DevicesState::Passive if matches!(self.runs, Runs::Elsewhere { .. }) => {
+                return Some(("With the other EvolOS".into(), MUTED));
+            }
             DevicesState::Passive => return Some(("With the active manager".into(), MUTED)),
             // The list says it once for all of them.
             DevicesState::Missing => return None,

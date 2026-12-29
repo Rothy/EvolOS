@@ -1,0 +1,124 @@
+//! What the view says if a person let Automation run on another EvolOS than the
+//! one that manages the devices, see
+//! docs/adr/0056-automation-beside-devices.md
+
+use alloc::string::String;
+use evolos_elements::{
+    content::Tone,
+    flow::{At, Flow},
+    scene::{Button, Look},
+};
+use evolos_protocol::DevicesState;
+
+use crate::{
+    state::{Action, Automation},
+    view::Scene,
+};
+
+/// Where Automation runs, as device management says. The names are for people.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Runs {
+    /// Together with the devices, so nobody has to know that it is a part of its own.
+    #[default]
+    Here,
+    /// On this EvolOS, with the devices of another one.
+    With { manager: String },
+    /// On another EvolOS than the one with the devices.
+    Elsewhere { on: String, back: Return },
+}
+
+/// Whether a person can run Automation on this EvolOS again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Return {
+    Now,
+    /// The stick here would forget it with a restart.
+    NotYet,
+    /// Only the active manager can change it.
+    OnActive,
+}
+
+const ELSEWHERE: &str = "Automation runs on another EvolOS";
+/// For a wish that came in the moment in which Automation moved.
+pub(crate) const MOVED: &str =
+    "Automation runs on another EvolOS now, so nothing happened. Switch this there.";
+const NOT_REACHED: &str = "Your devices are not reached, so nothing can be switched here now. Is \
+                           the EvolOS that manages them switched on, in the same network, and as \
+                           new as this one?";
+const PAIR_THERE: &str = "Pair devices and accept their functions on the EvolOS that manages them. \
+                          Their outputs and contacts then appear here.";
+
+impl Return {
+    const fn text(self) -> &'static str {
+        match self {
+            Return::Now => {
+                "See and switch your things there. If it is broken or switched off, run Automation \
+                 here again."
+            }
+            Return::NotYet => {
+                "See and switch your things there. Automation can run here again once this EvolOS \
+                 can save that on its stick."
+            }
+            Return::OnActive => {
+                "See and switch your things there. To change that, open the unit on the active \
+                 manager."
+            }
+        }
+    }
+}
+
+impl Automation {
+    /// Whether the separation explains why nothing can be switched here.
+    pub(crate) fn is_apart(&self) -> bool {
+        match self.runs {
+            Runs::Here => false,
+            Runs::With { .. } => {
+                let has_nothing = self.devices == DevicesState::Active && self.things.is_empty();
+                self.devices == DevicesState::Missing || has_nothing
+            }
+            Runs::Elsewhere { .. } => self.devices == DevicesState::Passive,
+        }
+    }
+
+    /// In place of the list.
+    pub(crate) fn draw_nothing_apart(&self, scene: &mut Scene, at: At) -> i32 {
+        let (title, text) = match self.runs {
+            Runs::Here => return 0,
+            Runs::With { .. } if self.devices == DevicesState::Active => {
+                ("Nothing to show yet", PAIR_THERE)
+            }
+            Runs::With { .. } => ("Waiting for your devices", NOT_REACHED),
+            Runs::Elsewhere { back, .. } => (ELSEWHERE, back.text()),
+        };
+        let mut flow = Flow::new(at);
+        flow.add(|at| scene.empty(at, title, text, &[]));
+        flow.add(|at| self.draw_other(scene, at));
+        flow.height()
+    }
+
+    /// Above the list.
+    pub(crate) fn draw_apart(&self, scene: &mut Scene, at: At) -> i32 {
+        let (tone, title, text) = match self.runs {
+            Runs::Here => return 0,
+            Runs::With { .. } => (Tone::Warning, "", NOT_REACHED),
+            Runs::Elsewhere { back, .. } => (Tone::Info, ELSEWHERE, back.text()),
+        };
+        let mut flow = Flow::new(at);
+        flow.add(|at| scene.alert(at, tone, title, text));
+        flow.add(|at| self.draw_other(scene, at));
+        flow.height()
+    }
+
+    /// The name of the other EvolOS, and the way back.
+    fn draw_other(&self, scene: &mut Scene, at: At) -> i32 {
+        let (fact, can_return) = match &self.runs {
+            Runs::Here => return 0,
+            Runs::With { manager } => (("Managed by", manager.as_str()), false),
+            Runs::Elsewhere { on, back } => (("Runs on", on.as_str()), *back == Return::Now),
+        };
+        let button = Button::new(Some(Action::RunHere), "Run it here", Look::Outlined);
+        let mut flow = Flow::new(at);
+        flow.add(|at| scene.facts(at, &[fact]));
+        flow.add(|at| scene.buttons(at, can_return.then_some(button).as_slice()));
+        flow.height()
+    }
+}

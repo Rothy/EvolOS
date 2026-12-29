@@ -121,6 +121,7 @@ impl App {
             }
             View::Automation => {
                 self.automation.set_paired(self.paired());
+                self.automation.set_runs(self.runs());
                 self.automation.view(fonts, size)
             }
             View::Workshop => {

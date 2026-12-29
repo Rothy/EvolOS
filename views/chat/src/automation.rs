@@ -3,6 +3,8 @@
 //! card, so no cell can wear anybody out with questions.
 
 #[cfg(test)]
+mod apart_tests;
+#[cfg(test)]
 mod card_tests;
 #[cfg(test)]
 mod heap_tests;
@@ -14,8 +16,9 @@ use alloc::{
     vec::Vec,
 };
 use core::time::Duration;
-use evolos_automation_view::Paired;
+use evolos_automation_view::{Paired, Return, Runs};
 use evolos_device::PublicKey;
+use evolos_devices_view::manager_name;
 use evolos_elements::{
     flow::{Flow, Scroll},
     scene::{Button, Look},
@@ -89,6 +92,41 @@ impl App {
         } else {
             Paired::NothingAccepted
         }
+    }
+
+    /// Which EvolOS runs Automation. The names come from device management.
+    pub(crate) fn runs(&self) -> Runs {
+        let managers = || {
+            self.devices
+                .unit()
+                .into_iter()
+                .flat_map(|unit| &unit.managers)
+        };
+        let me = managers().find(|one| one.is_me);
+        let active = managers().find(|one| one.is_active);
+        let runs = managers().find(|one| one.runs_automation);
+        let (Some(me), Some(active), Some(runs)) = (me, active, runs) else {
+            return Runs::Here;
+        };
+        if runs.is_active {
+            Runs::Here
+        } else if runs.is_me {
+            let manager = manager_name(active);
+            Runs::With { manager }
+        } else {
+            let on = manager_name(runs);
+            let back = match (me.is_active, me.can_run_automation) {
+                (true, true) => Return::Now,
+                (true, false) => Return::NotYet,
+                (false, _) => Return::OnActive,
+            };
+            Runs::Elsewhere { on, back }
+        }
+    }
+
+    /// The person takes Automation back, which the active manager can do.
+    pub(crate) fn run_automation_here(&mut self) {
+        self.devices.act(evolos_devices_view::Action::RunHere);
     }
 
     /// Follows what a card needs to know about the devices.

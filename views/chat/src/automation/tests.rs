@@ -137,7 +137,7 @@ pub(super) fn answers(app: &mut App) -> Vec<(u32, bool)> {
     answers.collect()
 }
 
-fn texts(app: &mut App) -> Vec<String> {
+pub(super) fn texts(app: &mut App) -> Vec<String> {
     let items = app.view().into_iter();
     let texts = items.filter_map(|item| match item.shape {
         Shape::Text { text, .. } => Some(text),

@@ -787,6 +787,7 @@ impl App {
             ThingChange::Close => self.lead_back(self.before_automation),
             ThingChange::ShowDevices => self.show_devices(""),
             ThingChange::ShowCells => self.act(Action::ToggleCells),
+            ThingChange::RunHere => self.run_automation_here(),
             ThingChange::Search | ThingChange::Switch(..) => {}
         }
     }

@@ -68,10 +68,13 @@ fn a_person_opens_the_camera_in_three_ways() {
     let ways: [fn(&mut App); 3] = [
         |app| enter(app, "open camera"),
         |app| {
-            app.act(Action::OpenDevices);
-            app.change_device(DeviceChange::OpenCamera(0));
+            app.open(Section::Hardware);
+            app.change(Change::OpenCamera(0));
         },
-        |app| app.change(Change::Driver(0)),
+        |app| {
+            enter(app, "show hardware");
+            app.change(Change::OpenCamera(0));
+        },
     ];
     for open in ways {
         let mut app = with(&[camera(1)]);
@@ -165,8 +168,8 @@ fn without_a_camera_the_text_stays() {
 fn with_two_cameras_the_person_chooses() {
     let mut app = with(&[camera(1), camera(2)]);
     enter(&mut app, "open camera");
-    assert_eq!(app.view, View::Devices);
-    app.change_device(DeviceChange::OpenCamera(1));
+    assert_eq!(app.view, View::Setup);
+    app.change(Change::OpenCamera(1));
     app.view();
     assert_eq!(started_cameras(&app.take_effects()), [(0, vec![1, 2])]);
 }
@@ -196,12 +199,9 @@ fn a_driver_of_the_person_comes_first() {
     let mut app = with(std::slice::from_ref(&camera));
     build(&mut app, &camera, "first()");
     app.show(View::Chat);
-    app.change(Change::Driver(0));
-    assert_eq!(app.view, View::Devices);
-    app.show(View::Chat);
     app.sends_when_ready = false;
     enter(&mut app, "open camera");
-    assert_eq!(app.view, View::Devices);
+    assert_eq!(app.view, View::Setup);
 }
 
 const OWN: &str = "function start() { camera.modes([]); }";

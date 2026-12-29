@@ -408,6 +408,7 @@ impl App {
         self.builds = false;
         self.before_setup = View::Chat;
         self.before_devices = View::Chat;
+        self.before_workshop = View::Chat;
         // Their results no longer have a place in the conversation.
         self.ordered.iter_mut().for_each(Ordered::leave_message);
         self.answers_order = None;

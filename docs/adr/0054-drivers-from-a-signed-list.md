@@ -20,7 +20,7 @@ A person can build a driver for a USB device, keep it and share it. After the pu
 
 **It begins at the device.** A USB device without a driver has **Look for a driver** next to **Build a driver**. If the list has one, the question names the device, the driver, the publisher, what it may use and who tested it. Enter alone says no.
 
-**EvolOS never loads a driver unasked.** With automatic updates it looks for one when a person opens the list of the devices, and only shows that there is one. With "Manual" and "Off" it looks only when a person presses the button.
+**EvolOS never loads a driver unasked.** With automatic updates it looks for one when a person opens the [hardware](0068-hardware-and-devices.md), and only shows that there is one. With "Manual" and "Off" it looks only when a person presses the button.
 
 **GitHub does not learn the device.** EvolOS always loads the whole list and looks for the device itself. GitHub sees a request for a program only after a yes.
 

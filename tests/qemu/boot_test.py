@@ -800,6 +800,7 @@ def build_camera_driver(guest: Guest, person: Person, network: fake_odd_camera.C
     person.ask("show hardware")
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.press("right")
+    person.press("tab")
     person.press("ret")  # Build a driver
     log = guest.expect("[workshop] Question\n", REPLY_TIMEOUT, log)
     person.look()
@@ -884,7 +885,7 @@ def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.ask("show hardware")
     person.wait("EvolOS Setup", Picture.shows_setup)
     person.press("right")
-    choose(0, "Question")  # Build a driver
+    choose(1, "Question")  # Build a driver
     assert len(server.conversations) == 1
     assert "on loan" not in guest.output, "nobody agreed yet"
     choose(2, "Runs")  # Yes, build the driver
@@ -932,11 +933,10 @@ def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     log = guest.expect("[driver 1] The slot is empty.", BOOT_TIMEOUT)
     guest.expect("[network] Online", BOOT_TIMEOUT)
     person.wait("the chat", lambda now: not now.shows_setup())
-    before = person.look()
-    person.ask("show devices")
-    person.wait("the devices", lambda now: now != before)
+    person.ask("show hardware")
+    person.wait("EvolOS Setup", Picture.shows_setup)
     person.look()
-    person.press("tab")
+    person.press("right")
     person.press("ret")  # Build again
     guest.expect("[workshop] Question", REPLY_TIMEOUT, log)
     person.look()
@@ -944,6 +944,7 @@ def use_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.look()
     assert "saved a view" not in guest.output, "nothing new works yet"
 
+    person.press("right")
     person.press("tab")  # Share
     person.press("tab")
     person.press("ret")  # Remove
@@ -1025,9 +1026,8 @@ def use_pci_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert f"[driver 1] Address {fake_pci_driver.ADDRESS}" in guest.output
     guest.expect("[network] Online", REPLY_TIMEOUT)
     person.wait("the chat", lambda now: not now.shows_setup())
-    before = person.look()
-    person.ask("show devices")
-    person.wait("the devices", lambda now: now != before)
+    person.ask("show hardware")
+    person.wait("EvolOS Setup", Picture.shows_setup)
     person.look()
     guest.key("esc")
     person.shut_down()

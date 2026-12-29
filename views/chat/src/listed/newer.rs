@@ -3,12 +3,12 @@
 
 use alloc::{format, string::String};
 use core::{mem, time::Duration};
-use evolos_devices_view::{DriverState, Origin};
 use evolos_driver_files::SharedDriver;
 use evolos_protocol::{DeviceIds, ListedDriver};
+use evolos_setup::{DriverState, Origin};
 
 use super::{ListedDrivers, State};
-use crate::app::{App, View};
+use crate::app::App;
 
 /// A driver that does not fit its device fails at its first questions to it.
 const PROOF: Duration = Duration::from_secs(10);
@@ -76,7 +76,7 @@ impl App {
             return;
         };
         let ids = trial.ids();
-        if self.view != View::Devices
+        if !self.is_at_hardware()
             && let Some(old) = self.kept.origin_of(ids)
         {
             let (new, old) = (trial.offer.version, old.version);

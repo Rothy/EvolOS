@@ -237,10 +237,12 @@ pub struct App {
     pub(crate) cells: Vec<CellInfo>,
     pub(crate) view: View,
     /// Where Setup leads back to.
-    before_setup: View,
+    pub(crate) before_setup: View,
     pub setup: Setup,
     /// Where the devices lead back to.
     pub(crate) before_devices: View,
+    /// What Setup leads back to after the workshop, which it opened.
+    pub(crate) before_workshop: View,
     pub(crate) devices: Devices,
     pub(crate) workshop: Workshop,
     pub(crate) drivers: Drivers,
@@ -339,6 +341,7 @@ impl App {
             before_setup: View::default(),
             setup: Setup::default(),
             before_devices: View::default(),
+            before_workshop: View::default(),
             devices: Devices::default(),
             workshop: Workshop::default(),
             drivers: Drivers::default(),
@@ -563,7 +566,7 @@ impl App {
                 }
             }
             FromManager::Hardware { text, last } => self.setup.hardware(&text, last),
-            FromManager::Unused(device) => self.devices.unused(device),
+            FromManager::Unused(device) => self.setup.unused(device),
             FromManager::AllUnused => {
                 self.devices_without_driver();
                 self.look_by_itself();
@@ -659,7 +662,7 @@ impl App {
         if view == View::Setup && self.view != View::Setup {
             self.before_setup = before;
         }
-        if view == View::Devices && !matches!(self.view, View::Devices | View::Workshop) {
+        if view == View::Devices && self.view != View::Devices {
             // Setup could lead back here, and then nothing would lead out.
             self.before_devices = match before {
                 View::Made(_) => before,
@@ -682,21 +685,51 @@ impl App {
         self.focus = None;
         self.hover = None;
         self.pressed = None;
-        if view == View::Devices {
+        if self.is_at_hardware() {
             self.look_by_itself();
         }
+    }
+
+    pub(crate) fn is_at_hardware(&self) -> bool {
+        self.view == View::Setup && self.setup.section() == Section::Hardware
     }
 
     /// Does what the user chose in Setup.
     pub fn change(&mut self, change: Change) {
         match change {
             Change::Run(call) => self.request(call, true),
-            Change::Driver(index) => self.open_driver(index),
+            Change::Build(index) => {
+                if let Some(device) = self.setup.without_driver(index).cloned() {
+                    self.open_workshop(device);
+                }
+            }
+            Change::OpenCamera(index) => {
+                if let Some(camera) = self.setup.without_driver(index).cloned() {
+                    self.open_camera(camera);
+                }
+            }
+            Change::StartAgain(index) => self.start_driver_again(index),
+            Change::LookForDriver(_) => self.look_for_driver(),
             Change::Finish | Change::Close => {
                 self.setup.act(change);
                 self.show(self.before_setup);
             }
+            Change::Open(section) => {
+                self.setup.act(change);
+                if section == Section::Hardware {
+                    self.look_by_itself();
+                }
+            }
             _ => self.setup.act(change),
+        }
+        if let Some(ids) = self.setup.take_removed() {
+            self.remove_driver(ids);
+        }
+        if let Some(driver) = self.setup.take_agreed() {
+            self.load_driver(driver);
+        }
+        if let Some(ids) = self.setup.take_shared() {
+            self.share_driver(ids);
         }
     }
 
@@ -704,28 +737,7 @@ impl App {
     pub fn change_device(&mut self, change: DeviceChange) {
         match change {
             DeviceChange::Close => self.show(self.before_devices),
-            DeviceChange::Build(index) => {
-                if let Some(device) = self.devices.without_driver(index).cloned() {
-                    self.open_workshop(device);
-                }
-            }
-            DeviceChange::OpenCamera(index) => {
-                if let Some(camera) = self.devices.without_driver(index).cloned() {
-                    self.open_camera(camera);
-                }
-            }
-            DeviceChange::StartAgain(index) => self.start_driver_again(index),
-            DeviceChange::LookForDriver(_) => self.look_for_driver(),
             _ => self.devices.act(change),
-        }
-        if let Some(ids) = self.devices.take_removed() {
-            self.remove_driver(ids);
-        }
-        if let Some(driver) = self.devices.take_agreed() {
-            self.load_driver(driver);
-        }
-        if let Some(ids) = self.devices.take_shared() {
-            self.share_driver(ids);
         }
     }
 

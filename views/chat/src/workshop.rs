@@ -36,32 +36,32 @@ impl App {
         let before = self.workshop.step();
         self.workshop.event(event);
         if is_state {
-            self.show_in_devices();
+            self.show_at_device();
         }
         let is_new = self.workshop.step() != before && self.workshop.needs_person();
         if is_new && self.view != View::Workshop {
-            let text = "The workshop needs you. Write \"show devices\" to go on there.";
+            let text = "The workshop needs you. Write \"show hardware\" to go on there.";
             self.hint = Some((text.into(), false));
         }
     }
 
     pub fn workshop_lost(&mut self) {
         self.workshop.lost();
-        self.show_in_devices();
+        self.show_at_device();
         self.forget_question();
         if self.errand.is_asked {
             self.ask_model(ModelRequest::Stop);
         }
     }
 
-    fn show_in_devices(&mut self) {
+    fn show_at_device(&mut self) {
         // A finished driver belongs to its device, no longer to the workshop.
         let is_used = !matches!(
             self.workshop.step(),
             Step::Empty | Step::Impossible | Step::Works
         );
         let device = is_used.then(|| self.workshop.device().clone());
-        self.devices.in_workshop(device);
+        self.setup.in_workshop(device);
         self.start_drivers();
     }
 
@@ -130,7 +130,7 @@ impl App {
             let effect = match order {
                 Order::Tell(request) => Effect::Workshop(request),
                 Order::Start { device, program } => {
-                    let place = self.devices.place_of(&device);
+                    let place = self.setup.place_of(&device);
                     let place = place.unwrap_or(&device.place).to_vec();
                     self.drivers.begin_trial(&place);
                     Effect::Try { place, program }
@@ -155,6 +155,10 @@ impl App {
 
     pub(crate) fn open_workshop(&mut self, device: UsbDevice) {
         self.workshop.open(device);
+        // Setup also helps out the workshop, which must not lead to itself.
+        if self.view == View::Setup && self.before_setup != View::Workshop {
+            self.before_workshop = self.before_setup;
+        }
         self.show(View::Workshop);
     }
 
@@ -162,7 +166,10 @@ impl App {
     pub fn change_workshop(&mut self, change: Change) {
         self.workshop.act(change);
         match change {
-            Change::Close | Change::Done => self.show(View::Devices),
+            Change::Close | Change::Done => {
+                self.open(Section::Hardware);
+                self.before_setup = self.before_workshop;
+            }
             Change::ChooseModel => self.open(Section::Model),
             Change::Works => self.keep_driver(),
             Change::OpenCamera => self.open_camera(self.workshop.device().clone()),

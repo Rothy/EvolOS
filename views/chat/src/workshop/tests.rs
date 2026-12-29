@@ -1,9 +1,9 @@
 use super::*;
 use crate::app::{Action, tests::*};
-use evolos_devices_view::Action as DeviceChange;
 use evolos_protocol::{
     Cloud, FromManager, ModelEvent, Paper, RemoteModel, Server, WindowEvent, WorkshopState, keys,
 };
+use evolos_setup::Action as SetupChange;
 use std::{slice, vec};
 
 fn device() -> UsbDevice {
@@ -46,36 +46,45 @@ fn answered(end: End) -> Effect {
     tell(WorkshopRequest::Answered(end))
 }
 
-#[test]
-fn setup_leads_there_too() {
+/// With a device that has no driver yet, and Setup open there.
+fn at_hardware() -> App {
     let mut app = started();
     app.manager(FromManager::Unused(None));
     app.manager(FromManager::Unused(Some(device())));
     app.manager(FromManager::AllUnused);
-    app.act(Action::Open(evolos_setup::Section::Hardware));
-    app.change(evolos_setup::Action::Driver(1));
-    assert_eq!(app.view, View::Setup, "there is no such device");
-    app.change(evolos_setup::Action::Driver(0));
-    assert_eq!(app.view, View::Workshop);
-    let begin = tell(WorkshopRequest::Begin(device()));
-    assert!(caused(&mut app).contains(&begin));
+    write(&mut app, "show hardware\n");
+    assert!(app.is_at_hardware());
+    app
+}
+
+#[test]
+fn the_workshop_never_leads_around_in_circles() {
+    let mut app = at_hardware();
+    app.change(SetupChange::Build(0));
+    app.change_workshop(Change::ChooseModel);
+    app.change(SetupChange::Open(Section::Hardware));
+    app.change(SetupChange::Build(0));
     app.change_workshop(Change::Close);
-    assert_eq!(app.view, View::Devices);
-    app.change_device(DeviceChange::Close);
-    assert_eq!(app.view, View::Chat, "Setup would lead around in circles");
+    assert!(app.is_at_hardware());
+    app.change(SetupChange::Close);
+    assert_eq!(app.view, View::Chat);
+
+    app.change_workshop(Change::ChooseModel);
+    assert_eq!(app.view, View::Setup);
+    app.change(SetupChange::Close);
+    assert_eq!(
+        app.view,
+        View::Chat,
+        "Setup leads back to where it came from"
+    );
 }
 
 #[test]
 fn a_device_without_a_driver_leads_there_and_back() {
-    let mut app = started();
-    app.manager(FromManager::Unused(None));
-    app.manager(FromManager::Unused(Some(device())));
-    app.manager(FromManager::AllUnused);
-    write(&mut app, "show devices\n");
-    app.change_device(DeviceChange::Build(7));
-    assert_eq!(app.view, View::Devices);
-    press(&mut app, keys::TAB);
-    press(&mut app, keys::ENTER);
+    let mut app = at_hardware();
+    app.change(SetupChange::Build(7));
+    assert_eq!(app.view, View::Setup, "there is no such device");
+    app.change(SetupChange::Build(0));
     assert_eq!(app.view, View::Workshop);
     let begin = tell(WorkshopRequest::Begin(device()));
     assert!(caused(&mut app).contains(&begin));
@@ -85,10 +94,10 @@ fn a_device_without_a_driver_leads_there_and_back() {
     press(&mut app, keys::TAB);
     press(&mut app, keys::ENTER);
     assert_eq!(app.view, View::Setup, "there is no strong model yet");
-    app.change(evolos_setup::Action::Close);
+    app.change(SetupChange::Close);
     assert_eq!(app.view, View::Workshop);
     press(&mut app, keys::ESCAPE);
-    assert_eq!(app.view, View::Devices);
+    assert!(app.is_at_hardware());
     press(&mut app, keys::ESCAPE);
     assert_eq!(app.view, View::Chat);
 }

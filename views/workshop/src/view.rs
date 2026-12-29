@@ -187,7 +187,7 @@ impl Workshop {
         }
         if step == Step::Empty {
             flow.add(|at| scene.heading(at, 1, "The workshop is empty"));
-            let text = "Choose a device under Devices to build a driver for it.";
+            let text = "Choose a device under Hardware in Setup to build a driver for it.";
             flow.add(|at| scene.body(at, text));
             return flow.height();
         }
@@ -232,7 +232,7 @@ impl Workshop {
             Step::Works => {
                 flow.near(|at| draw_stages(scene, at, step));
                 flow.apart(|at| scene.heading(at, 2, "The driver works"));
-                let text = "EvolOS keeps it and starts it with the device. Under Devices you can \
+                let text = "EvolOS keeps it and starts it with the device. Under Hardware in Setup you can \
                             build it again or remove it.";
                 flow.add(|at| scene.body(at, text));
                 self.draw_log(scene, &mut flow, "What it reports");

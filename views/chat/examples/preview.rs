@@ -5,7 +5,6 @@
 use evolos_actions::{Call, Layout};
 use evolos_chat::app::{Action, App};
 use evolos_device::{Function, Kind, PublicKey, Rights};
-use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
     Address, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceIds, DeviceInfo, DeviceKind,
@@ -971,9 +970,9 @@ fn workshop(all: &mut Pictures) {
     all.app.manager(FromManager::Unused(Some(device.clone())));
     all.app.manager(FromManager::Unused(Some(other.clone())));
     all.app.manager(FromManager::AllUnused);
-    all.enter("show devices");
+    all.enter("show hardware");
     all.save("workshop-devices", USUAL);
-    all.app.change_device(DeviceChange::Build(0));
+    all.app.change(Change::Build(0));
     let state = |step| {
         WorkshopEvent::State(WorkshopState {
             step,
@@ -1069,22 +1068,21 @@ round: a card is there";
     all.save("drivers-crashed", USUAL);
     all.save("drivers-crashed-small", SMALL);
     all.save("drivers-crashed-tiny", TINY);
-    all.app
-        .change_device(DeviceChange::RemoveDriver(device.ids()));
+    all.app.change(Change::RemoveDriver(device.ids()));
     all.save("drivers-remove", USUAL);
-    all.app.change_device(DeviceChange::Cancel);
+    all.app.change(Change::Cancel);
     all.app.manager(FromManager::Unused(None));
     all.app.manager(FromManager::AllUnused);
     all.save("drivers-unplugged", USUAL);
     all.app.setup.act(Change::UseThisPc);
-    all.app.change_device(DeviceChange::Close);
+    all.app.change(Change::Close);
 }
 
 fn share_driver(all: &mut Pictures, ids: DeviceIds) {
     let before = core::mem::replace(&mut all.app.setup.network, vec![network()]);
     all.app.sharing_connected();
     all.save("drivers-kept", USUAL);
-    all.app.change_device(DeviceChange::ShareDriver(ids));
+    all.app.change(Change::ShareDriver(ids));
     for size in SIZES.into_iter().chain([TINY]) {
         all.save(&format!("share-driver-{}", size.0), size);
     }

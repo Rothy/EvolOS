@@ -8,6 +8,7 @@ use alloc::{
 use evolos_actions::{about_camera, names_camera};
 use evolos_elements::style::{AMBER, LIVING, MUTED};
 use evolos_protocol::{Step, UsbDevice};
+use evolos_setup::Section;
 
 use crate::{
     app::{App, View},
@@ -39,17 +40,17 @@ impl App {
     }
 
     pub(crate) fn has_camera(&self) -> bool {
-        let mut all = self.devices.all_unused().iter();
-        all.any(UsbDevice::is_camera) || self.devices.cameras().next().is_some()
+        let mut all = self.setup.all_unused().iter();
+        all.any(UsbDevice::is_camera) || self.setup.cameras().next().is_some()
     }
 
     /// With several cameras, or with a driver of their own, the person chooses.
     pub(crate) fn show_camera(&mut self) {
-        let cameras: Vec<&UsbDevice> = self.devices.cameras().collect();
+        let cameras: Vec<&UsbDevice> = self.setup.cameras().collect();
         match cameras[..] {
             [] if !self.has_camera() => self.hint = Some((NONE.into(), true)),
             [camera] => self.open_camera(camera.clone()),
-            _ => self.show_devices(""),
+            _ => self.open(Section::Hardware),
         }
     }
 
@@ -89,7 +90,7 @@ impl App {
 
     /// Where the camera is now, because it can come back at another place.
     pub(crate) fn place_of_camera(&self) -> Vec<u8> {
-        let place = |camera| self.devices.place_of(camera).unwrap_or(&camera.place);
+        let place = |camera| self.setup.place_of(camera).unwrap_or(&camera.place);
         self.camera.as_ref().map(place).unwrap_or_default().to_vec()
     }
 

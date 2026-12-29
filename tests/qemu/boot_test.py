@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests" / "fat32")]
 
 import fake_time  # noqa: E402
+from apart import run_automation_apart  # noqa: E402
 from automation import replace_automation, use_automation, with_intruder  # noqa: E402
 from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system  # noqa: E402
@@ -1834,6 +1835,12 @@ SCENES = [
         join_a_unit,
         None,
         lambda: FakeNetwork(neighbor=FakeNetwork("e1000e")),
+    ),
+    (
+        "runs Automation on another computer and switches a light of the first one",
+        run_automation_apart,
+        None,
+        lambda: FakeNetwork(device=FakeDevice(), neighbor=FakeNetwork("e1000e")),
     ),
     (
         "changes the model while the chat goes on, or says why it cannot",

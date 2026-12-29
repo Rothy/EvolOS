@@ -122,16 +122,16 @@ def choose_switch(person: Person) -> None:
         person.press("tab")
 
 
-def press_switch(guest: Guest, person: Person, device: FakeDevice) -> None:
+def press_switch(guest: Guest, person: Person, device: FakeDevice, is_on: bool = False) -> None:
     """Nobody has said whether the light can do harm, so a person is asked. After
-    that, the focus is on the switch again."""
+    that, the focus is on the switch again. `is_on` says how the light is before."""
     log = len(guest.output)
     person.press("ret")
     guest.expect("[devices] automation: the chat gets a question", REPLY_TIMEOUT, log)
     person.wait("the card", lambda now: now.shows_question(QUESTION))
     person.look()
     time.sleep(TOO_EARLY)
-    assert not device.light_is_on(), "nobody agreed yet"
+    assert device.light_is_on() == is_on, "nobody agreed yet"
 
 
 def say_harmless(person: Person) -> None:

@@ -13,7 +13,7 @@ use crate::{
     automation::Results,
     control::Control,
     devices::{Devices, Output},
-    keeper::Keeper,
+    keeper::{Keeper, Parts},
 };
 
 pub struct Guest {
@@ -30,6 +30,8 @@ struct Visit {
     on_way: u8,
     /// The question that the other EvolOS shows.
     asked: Option<u32>,
+    /// Of its state.
+    parts: Parts,
 }
 
 impl Guest {
@@ -70,13 +72,13 @@ impl Guest {
             let newest = devices.seat().follower().map(|record| record.number());
             if newest == Some(number) {
                 self.end(devices);
-                keeper.forget_parts();
                 self.control.connected(devices);
                 self.visit = Some(Visit {
                     line,
                     stream,
                     on_way: 0,
                     asked: None,
+                    parts: Parts::default(),
                 });
             }
             return Vec::new();
@@ -95,7 +97,9 @@ impl Guest {
                 self.control.wish(id, thing, on, devices, now)
             }
             ToLeader::State { stream, data, last } if stream == visit.stream => {
-                keeper.add(&data, last);
+                if let Some(state) = visit.parts.add(&data, last) {
+                    keeper.add(state);
+                }
                 Vec::new()
             }
             ToLeader::Heard { stream, count } if stream == visit.stream => {

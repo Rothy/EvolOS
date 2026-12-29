@@ -15,7 +15,7 @@ use crate::{
     devices::{Devices, Output},
     guest::Guest,
     host::{Host, Visit},
-    keeper::{Keeper, in_parts},
+    keeper::{Keeper, Parts, in_parts},
 };
 
 /// The stick and all copies get a new state at most that often.
@@ -97,6 +97,8 @@ pub struct Automation {
     guest: Guest,
     host: Host,
     keeper: Keeper,
+    /// Of the state that Automation here is sending.
+    parts: Parts,
     /// What Automation heard so far came from somewhere else.
     is_moved: bool,
     /// The state for it, in parts.
@@ -115,6 +117,7 @@ impl Automation {
             guest: Guest::new(),
             host: Host::default(),
             keeper: Keeper::default(),
+            parts: Parts::default(),
             is_moved: false,
             state: VecDeque::new(),
             is_paused: false,
@@ -174,6 +177,7 @@ impl Automation {
             devices.seat_mut().keep(newest.into());
         }
         self.keeper = Keeper::default();
+        self.parts.drop_begun();
     }
 
     pub fn connected(&mut self, devices: &mut Devices) -> Vec<Output> {
@@ -189,9 +193,7 @@ impl Automation {
     pub fn lost(&mut self, devices: &mut Devices) -> Vec<Output> {
         self.is_connected = false;
         self.state.clear();
-        if self.runs_here() {
-            self.keeper.forget_parts();
-        }
+        self.parts = Parts::default();
         let mut outputs = self.control.lost(devices);
         outputs.extend(self.host.end());
         outputs
@@ -251,8 +253,10 @@ impl Automation {
     ) -> Results {
         match request {
             ControlRequest::Keep { data, last } => {
-                if self.runs_here() {
-                    self.keeper.add(&data, last);
+                // The parts count from the first one, wherever Automation runs.
+                let state = self.parts.add(&data, last);
+                if let Some(state) = state.filter(|_| self.runs_here()) {
+                    self.keeper.add(state);
                 }
                 Results::default()
             }

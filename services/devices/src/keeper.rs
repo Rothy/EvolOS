@@ -5,11 +5,45 @@ use alloc::vec::Vec;
 use core::time::Duration;
 use evolos_unit::Follower;
 
+/// Puts a state together. Each sender of parts needs its own, because the parts of
+/// one state follow each other only there.
+#[derive(Default)]
+pub struct Parts {
+    data: Vec<u8>,
+    /// The next part is not the first one of its state.
+    has_begun: bool,
+    /// The rest of this state does not count.
+    is_dropped: bool,
+}
+
+impl Parts {
+    /// Takes the next part. With the last one, the state is whole. One that is too
+    /// long is dropped.
+    pub fn add(&mut self, data: &[u8], last: bool) -> Option<Vec<u8>> {
+        self.has_begun = true;
+        if self.data.len() + data.len() > Follower::MOST_STATE {
+            self.drop_begun();
+        }
+        if !self.is_dropped {
+            self.data.extend(data);
+        }
+        if !last {
+            return None;
+        }
+        let all = core::mem::take(self);
+        (!all.is_dropped).then_some(all.data)
+    }
+
+    /// What is here of a state does not count, and neither does the rest that still
+    /// comes.
+    pub fn drop_begun(&mut self) {
+        self.data = Vec::new();
+        self.is_dropped = self.has_begun;
+    }
+}
+
 #[derive(Default)]
 pub struct Keeper {
-    /// Still arriving.
-    parts: Vec<u8>,
-    is_too_long: bool,
     /// Only the newest one counts.
     waiting: Option<Vec<u8>>,
     /// The last one that was handed on.
@@ -19,25 +53,10 @@ pub struct Keeper {
 }
 
 impl Keeper {
-    /// Takes the next part. One that is too long is dropped as a whole.
-    pub fn add(&mut self, data: &[u8], last: bool) {
-        self.is_too_long |= self.parts.len() + data.len() > Follower::MOST_STATE;
-        if !self.is_too_long {
-            self.parts.extend(data);
+    pub fn add(&mut self, new: Vec<u8>) {
+        if self.newest() != Some(&new[..]) {
+            self.waiting = Some(new);
         }
-        if last {
-            let new = core::mem::take(&mut self.parts);
-            let is_fine = !core::mem::take(&mut self.is_too_long);
-            if is_fine && self.newest() != Some(&new[..]) {
-                self.waiting = Some(new);
-            }
-        }
-    }
-
-    /// Whoever sent the parts is gone, so the rest never comes.
-    pub fn forget_parts(&mut self) {
-        self.is_too_long = false;
-        self.parts.clear();
     }
 
     /// What it has to remember now, if it said so.
@@ -97,41 +116,41 @@ mod tests {
     fn the_first_goes_at_once_and_then_only_the_newest_of_each_pause() {
         let mut keeper = Keeper::default();
         assert_eq!((keeper.due(at(5), PAUSE), keeper.deadline()), (None, None));
-        keeper.add(b"on", true);
+        keeper.add(b"on".into());
         assert!(keeper.deadline().unwrap() <= at(5));
         assert_eq!(keeper.due(at(5), PAUSE), Some(b"on".into()));
         assert_eq!(keeper.deadline(), None);
         let mut handed_on = Vec::new();
         for second in 6..=35 {
             for number in 0..100 {
-                keeper.add(&[second as u8, number], true);
+                keeper.add(vec![second as u8, number]);
             }
             handed_on.extend(keeper.due(at(second), PAUSE));
         }
         assert_eq!(handed_on, [[15, 99], [25, 99], [35, 99]]);
-        keeper.add(b"on", true);
+        keeper.add(b"on".into());
         assert_eq!(keeper.deadline(), Some(at(45)));
     }
 
     #[test]
     fn it_can_go_at_once() {
         let mut keeper = Keeper::default();
-        keeper.add(b"on", true);
+        keeper.add(b"on".into());
         keeper.due(at(5), PAUSE);
-        keeper.add(b"off", true);
+        keeper.add(b"off".into());
         assert_eq!(keeper.due(at(6), PAUSE), None);
         keeper.hurry();
         assert_eq!(keeper.due(at(6), PAUSE), Some(b"off".into()));
-        keeper.add(b"on", true);
+        keeper.add(b"on".into());
         assert_eq!(keeper.due(at(7), PAUSE), None, "only once");
     }
 
     #[test]
     fn what_was_handed_on_does_not_come_again() {
         let mut keeper = Keeper::default();
-        keeper.add(b"on", true);
+        keeper.add(b"on".into());
         keeper.due(at(5), PAUSE);
-        keeper.add(b"on", true);
+        keeper.add(b"on".into());
         assert_eq!(keeper.deadline(), None);
         assert_eq!(keeper.newest(), Some(&b"on"[..]));
         keeper.repeat(b"on");
@@ -139,7 +158,7 @@ mod tests {
         // The other side has an older one.
         keeper.repeat(b"off");
         assert_eq!(keeper.due(at(15), PAUSE), Some(b"on".into()));
-        keeper.add(b"new", true);
+        keeper.add(b"new".into());
         keeper.repeat(b"off");
         assert_eq!(keeper.due(at(25), PAUSE), Some(b"new".into()));
     }
@@ -154,26 +173,33 @@ mod tests {
 
     #[test]
     fn a_half_one_and_a_too_long_one_are_dropped() {
-        let mut keeper = Keeper::default();
-        keeper.add(b"o", false);
-        assert_eq!((keeper.deadline(), keeper.newest()), (None, None));
-        keeper.forget_parts();
-        keeper.add(b"of", false);
-        keeper.add(b"f", true);
-        assert_eq!(keeper.due(at(5), PAUSE), Some(b"off".into()));
+        let mut parts = Parts::default();
+        assert_eq!(parts.add(b"of", false), None);
+        assert_eq!(parts.add(b"f", true), Some(b"off".into()));
 
         let part = vec![7; 800];
         for _ in 0..200 {
-            keeper.add(&part, false);
-            assert!(keeper.parts.len() <= Follower::MOST_STATE);
+            assert_eq!(parts.add(&part, false), None);
+            assert!(parts.data.len() <= Follower::MOST_STATE);
         }
-        keeper.add(b"on", true);
-        assert_eq!(keeper.deadline(), None, "its end is no new one");
+        assert_eq!(parts.add(b"on", true), None, "its end is no new one");
         let longest = vec![7; Follower::MOST_STATE];
-        keeper.add(&longest, true);
-        assert_eq!(keeper.due(at(50), PAUSE), Some(longest));
+        assert_eq!(parts.add(&longest, true), Some(longest));
         // An empty one is one as well.
-        keeper.add(&[], true);
-        assert_eq!(keeper.due(at(70), PAUSE), Some(Vec::new()));
+        assert_eq!(parts.add(&[], true), Some(Vec::new()));
+    }
+
+    #[test]
+    fn the_rest_of_a_dropped_one_is_no_new_one() {
+        let mut parts = Parts::default();
+        // Nothing has begun, so nothing is left to come.
+        parts.drop_begun();
+        assert_eq!(parts.add(b"on", true), Some(b"on".into()));
+        parts.add(b"begin", false);
+        parts.drop_begun();
+        parts.drop_begun();
+        assert_eq!(parts.add(b"middle", false), None);
+        assert_eq!(parts.add(b"tail", true), None);
+        assert_eq!(parts.add(b"off", true), Some(b"off".into()));
     }
 }

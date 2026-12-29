@@ -2,6 +2,7 @@
 //! real devices and lines that break.
 
 mod alone;
+mod moving;
 
 use std::{
     cell::Cell,

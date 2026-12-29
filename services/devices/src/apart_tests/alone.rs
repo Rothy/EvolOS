@@ -388,6 +388,20 @@ fn a_flood_of_states_reaches_the_stick_every_ten_seconds() {
     assert_eq!(alone.apart.kept(0), b"whole");
 }
 
+/// Half a state of one Automation says nothing about the next one of another.
+#[test]
+fn half_a_state_costs_only_whoever_sent_it() {
+    let mut alone = Alone::leader();
+    alone.begin(1);
+    alone.send(&state(1, b"half", false));
+    let me = alone.apart.home.own_key(0);
+    alone.apart.center(0).devices.seat_mut().run_on(me);
+    alone.go_on();
+    alone.apart.keep(0, b"whole");
+    alone.pass(20);
+    assert_eq!(alone.apart.kept(0), b"whole");
+}
+
 fn event(stream: u32, event: ControlEvent) -> FromLeader {
     FromLeader::Event {
         stream,

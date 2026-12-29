@@ -12,6 +12,7 @@ import time
 import zlib
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests" / "fat32")]
@@ -25,6 +26,7 @@ import fake_odd_camera  # noqa: E402
 from fake_disks import SECRET, FakeDisks  # noqa: E402
 import fake_driver  # noqa: E402
 import fake_pci_driver  # noqa: E402
+import fake_serial_driver  # noqa: E402
 from fake_models import ADDRESS as SERVER  # noqa: E402
 from fake_device import ADDRESS as DEVICE  # noqa: E402
 from fake_device import ADDRESS_6 as DEVICE_6  # noqa: E402
@@ -968,22 +970,51 @@ def without_own_driver(guest: Guest, person: Person, network: FakeNetwork) -> No
 
 def build_pci_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
     """The first program lets its device reach for the memory of others, and gets nothing."""
-    server = network.server
+    build_for_card(guest, person, network.server, fake_pci_driver.ESCAPES)
+    refused = refused_by_vt_d(guest)
+    assert refused and all(f"may not read at {fake_pci_driver.OUTSIDE}" in line for line in refused), refused
+
+
+def build_pci_driver_without_limits(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """The page of the driver gives a hint, and everything else is the same."""
+    asked = build_for_card(guest, person, network.server, fake_pci_driver.BROKEN)
+    assert all("Nothing on this PC keeps the device from the memory" in question for question in asked)
+    assert "devices reach only" not in guest.output
+
+
+def build_for_card(guest: Guest, person: Person, server: ModelServer, first: str) -> list[str]:
+    it = fake_pci_driver
+    asked = build_inside(guest, person, server, it, (first, it.PROGRAM))
+    assert len(asked) == 8
+    assert "The card sent something else." in asked[6]
+    return asked
+
+
+def build_serial_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    it = fake_serial_driver
+    asked = build_inside(guest, person, network.server, it, (it.PROGRAM,))
+    assert len(asked) == 6
+    assert "I/O ports 0 (BAR0), which has 8 bytes" in asked[0]
+
+
+def use_serial_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    guest.expect("[driver 1] The port hears itself.", BOOT_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    person.shut_down()
+
+
+def build_inside(
+    guest: Guest, person: Person, server: ModelServer, it: ModuleType, programs: tuple[str, ...]
+) -> list[str]:
+    """Builds and keeps a driver for a device inside the PC. Returns what the model got."""
     choose_strong_model(guest, person, server)
     server.conversations.clear()
-    programs = (fake_pci_driver.ESCAPES, fake_pci_driver.PROGRAM)
     versions = [
         answer
         for program in programs
-        for answer in (fake_driver.in_block("This is the driver.", program), fake_pci_driver.REVIEW)
+        for answer in (fake_driver.in_block("This is the driver.", program), it.REVIEW)
     ]
-    answers = [
-        fake_pci_driver.GUESS,
-        fake_pci_driver.FILES,
-        fake_pci_driver.DESCRIPTION,
-        fake_pci_driver.CHECK,
-        *versions,
-    ]
+    answers = [it.GUESS, it.FILES, it.DESCRIPTION, it.CHECK, *versions]
     server.first = [in_pieces(answer) for answer in answers]
     log = len(guest.output)
 
@@ -1000,9 +1031,7 @@ def build_pci_driver(guest: Guest, person: Person, network: FakeNetwork) -> None
     log = guest.expect("[workshop] Runs\n", REPLY_TIMEOUT, log)
     person.look()
     asked = [conversation[-1][1] for conversation in server.conversations]
-    assert len(asked) == 8
-    assert all(f"PCI device {fake_pci_driver.IDS}" in question for question in asked)
-    assert "The card sent something else." in asked[6]
+    assert all(f"PCI device {it.IDS}" in question for question in asked)
 
     person.press("tab")
     person.press("tab")
@@ -1016,8 +1045,7 @@ def build_pci_driver(guest: Guest, person: Person, network: FakeNetwork) -> None
     guest.key("esc")
     person.look()
     person.shut_down()
-    refused = refused_by_vt_d(guest)
-    assert refused and all(f"may not read at {fake_pci_driver.OUTSIDE}" in line for line in refused), refused
+    return asked
 
 
 def use_pci_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -1059,6 +1087,11 @@ def pci_driver_networks() -> Iterator[FakeNetwork]:
         more = VT_D + OBEDIENT + fake_pci_driver.DEVICE
         yield FakeNetwork(server=ModelServer(REMOTE_LIST), more=more)
     yield FakeNetwork(card="rtl8139", server=ModelServer(REMOTE_LIST), more=VT_D)
+
+
+def unlimited_pci_driver_networks() -> Iterator[FakeNetwork]:
+    yield FakeNetwork(server=ModelServer(REMOTE_LIST), more=fake_pci_driver.DEVICE)
+    yield FakeNetwork(card="rtl8139", server=ModelServer(REMOTE_LIST))
 
 
 def in_pieces(text: str) -> list[str]:
@@ -2011,7 +2044,6 @@ SCENES = [
         "builds a driver with a stronger model after one yes, keeps it and removes it",
         (build_driver, use_own_driver, without_own_driver),
         {"answer": LIST},
-        # Without VT-d, nobody may build a driver for the PCI device.
         lambda: FakeNetwork(
             server=ModelServer(REMOTE_LIST), more=fake_driver.DEVICE + fake_pci_driver.DEVICE
         ),
@@ -2025,6 +2057,18 @@ SCENES = [
         ),
         {"answer": LIST},
         pci_driver_networks().__next__,
+    ),
+    (
+        "builds the same driver on a PC without VT-d after a hint, and goes online with it",
+        (build_pci_driver_without_limits, go_online_with_pci_driver),
+        {"answer": LIST},
+        unlimited_pci_driver_networks().__next__,
+    ),
+    (
+        "builds a driver for a serial port inside the PC that has only I/O ports",
+        (build_serial_driver, use_serial_driver),
+        {"answer": LIST},
+        lambda: FakeNetwork(server=ModelServer(REMOTE_LIST), more=fake_serial_driver.DEVICE),
     ),
     (
         "opens the keys with a passphrase, and shows them to nobody but the real provider",

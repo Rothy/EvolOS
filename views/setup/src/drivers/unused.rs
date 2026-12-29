@@ -97,13 +97,6 @@ impl Setup {
             if !devices.is_empty() {
                 flow.apart(|at| scene.heading(at, 3, heading));
             }
-            if heading == hardware::BUILT_IN && !devices.is_empty() && !self.limits_devices() {
-                let text = concat!(
-                    "Turn on Intel VT-d in the firmware of this PC, if it has it. ",
-                    "A driver then reaches only its own device."
-                );
-                flow.near(|at| scene.note(at, text));
-            }
             for (index, _) in devices {
                 flow.near(|at| self.draw_unused(scene, at, index));
             }

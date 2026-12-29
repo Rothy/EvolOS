@@ -158,3 +158,7 @@ PASS
 # It lets the card read memory that is not its own.
 ESCAPES = PROGRAM.replace("4 * next, frames + FRAME_ROOM * next)", f"4 * next, {OUTSIDE})")
 assert ESCAPES != PROGRAM
+
+# It sends from the wrong place in its own memory.
+BROKEN = PROGRAM.replace("4 * next, frames + FRAME_ROOM * next)", "4 * next, ring)")
+assert BROKEN != PROGRAM

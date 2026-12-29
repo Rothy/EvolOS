@@ -24,20 +24,7 @@ pub fn sections(report: &str) -> impl Iterator<Item = (&str, impl Iterator<Item 
     })
 }
 
-/// A program may drive a PCI device only if the device reaches no memory of others.
-fn limits_devices(report: &str) -> bool {
-    let mut sections = sections(report);
-    let this_pc = sections.find(|(heading, _)| *heading == THIS_PC);
-    this_pc.is_some_and(|(_, mut lines)| {
-        lines.any(|(name, detail)| name == "Devices" && detail.starts_with("reach only "))
-    })
-}
-
 impl Setup {
-    pub(crate) fn limits_devices(&self) -> bool {
-        self.hardware.as_deref().is_some_and(limits_devices)
-    }
-
     pub(crate) fn draw_hardware(&self, scene: &mut Scene, flow: &mut Flow) {
         let text = match self.missing_drivers() {
             None => "EvolOS is looking for devices.",
@@ -89,30 +76,12 @@ impl Setup {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use alloc::{format, vec::Vec};
+    use alloc::vec::Vec;
 
     pub const REPORT: &str = "EvolOS hardware report 1\n\
         \nThis PC\nModel: Maker: Book 5\n\
         \nNo driver yet\nSound: Intel, 8086:a348\nUnknown\n\
         \nWith a driver\nUSB controller: Intel, 8086:a36d, driver usb\n";
-
-    #[test]
-    fn the_report_says_what_devices_reach() {
-        for (line, limits) in [
-            ("Devices: reach only the memory of their drivers", true),
-            ("Devices: can reach all memory: this PC has no VT-d", false),
-            ("Model: Maker: Devices", false),
-        ] {
-            let report = format!(
-                "EvolOS hardware report 1
-
-This PC
-{line}
-"
-            );
-            assert_eq!(limits_devices(&report), limits, "{line}");
-        }
-    }
 
     #[test]
     fn the_report_has_sections() {

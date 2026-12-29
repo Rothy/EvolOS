@@ -118,7 +118,7 @@ pub use workshop::{
     MAX_SOURCE, MAX_WORDS, Paper, Step, TrialEvent, WorkshopEvent, WorkshopRequest, WorkshopState,
 };
 
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.
@@ -359,6 +359,14 @@ pub enum FromManager {
     /// [`FromManager::Dma`].
     DeviceFile {
         name: String,
+    },
+    /// The registers of a PCI device for a program, which gets no others. Comes
+    /// with the ports, or with the memory pages that hold them from `start` on.
+    LentDevice {
+        vendor: u16,
+        device: u16,
+        range: PciRange,
+        start: u16,
     },
 }
 
@@ -1112,6 +1120,8 @@ mod tests {
             pci: Some(PciRange {
                 bar: u8::MAX,
                 bytes: u32::MAX,
+                are_ports: true,
+                reaches_all_memory: true,
             }),
         };
         let state = WorkshopEvent::State(WorkshopState {

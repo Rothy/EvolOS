@@ -187,7 +187,7 @@ impl World {
     }
 
     /// Opens a connection into the internet and tells over which router it went.
-    fn into_the_internet(&mut self, number: u32) -> usize {
+    fn opens_internet(&mut self, number: u32) -> usize {
         let before = self.connections();
         self.network.open_internet(number, "github.com", self.now);
         let events = self.events(Side::Internet, 1);
@@ -292,7 +292,7 @@ fn both_lines_work_at_the_same_time() {
         expected[number as usize - 1] += 1;
         assert_eq!(world.connections(), expected);
     }
-    assert_eq!(world.into_the_internet(1), 0);
+    assert_eq!(world.opens_internet(1), 0);
 
     // Both carry data at the same time.
     for number in [1, 2] {
@@ -498,7 +498,7 @@ fn a_line_without_internet_is_not_asked_for_it() {
     assert_eq!(world.stages(), stages, "the slower one is preferred");
     assert_eq!(world.preferred(), B);
     assert!(world.network.is_online());
-    assert_eq!(world.into_the_internet(1), 1);
+    assert_eq!(world.opens_internet(1), 1);
     // At home, it is still used.
     let mut allowed = Allowed::default();
     allowed.add(MODELS);
@@ -509,13 +509,13 @@ fn a_line_without_internet_is_not_asked_for_it() {
     world.seconds(120);
     assert_eq!(world.preferred(), A);
     assert_eq!(world.network.take_events(Side::Internet, 9), []);
-    assert_eq!(world.into_the_internet(2), 0);
+    assert_eq!(world.opens_internet(2), 0);
 }
 
 #[test]
 fn a_pulled_cable_moves_only_what_was_there() {
     let mut world = World::two_networks().online();
-    assert_eq!(world.into_the_internet(1), 0);
+    assert_eq!(world.opens_internet(1), 0);
     let mut allowed = Allowed::default();
     let second = SocketAddrV4::new(SECOND, MODELS.port());
     allowed.add(second);
@@ -530,16 +530,16 @@ fn a_pulled_cable_moves_only_what_was_there() {
     );
     let events = world.network.take_events(Side::Internet, 9);
     assert_eq!(events, closed(1), "without a timeout");
-    assert_eq!(world.into_the_internet(2), 1, "at once");
+    assert_eq!(world.opens_internet(2), 1, "at once");
     let stages = [NetworkStage::Online, NetworkStage::NoCable];
     assert_eq!(world.stages(), stages);
 
     world.cable(0, true);
     world.seconds(5);
     assert_eq!(world.stages(), [NetworkStage::Online; 2]);
-    assert_eq!(world.into_the_internet(3), 1, "it has to stay for a while");
+    assert_eq!(world.opens_internet(3), 1, "it has to stay for a while");
     world.seconds(15);
-    assert_eq!(world.into_the_internet(4), 0, "and is preferred again");
+    assert_eq!(world.opens_internet(4), 0, "and is preferred again");
     world.network.send(Side::Home, 1, b"still here".to_vec());
     let data = b"still here".to_vec();
     let events = world.events(Side::Home, 1);
@@ -551,7 +551,7 @@ fn a_pulled_cable_moves_only_what_was_there() {
 fn a_line_that_comes_and_goes_disturbs_nobody() {
     let mut world = World::two_networks().online();
     world.cable(0, false);
-    assert_eq!(world.into_the_internet(1), 1);
+    assert_eq!(world.opens_internet(1), 1);
     for round in 0..40 {
         world.cable(0, round % 2 == 0);
         world.seconds(6);
@@ -563,7 +563,7 @@ fn a_line_that_comes_and_goes_disturbs_nobody() {
 #[test]
 fn a_silent_line_is_noticed_and_left() {
     let mut world = World::two_networks().online();
-    assert_eq!(world.into_the_internet(1), 0);
+    assert_eq!(world.opens_internet(1), 0);
     world.routers[0].is_on = false;
     world.network.open_internet(2, "github.com", world.now);
     world.network.send(Side::Internet, 2, b"hello".to_vec());
@@ -582,7 +582,7 @@ fn a_silent_line_is_noticed_and_left() {
     assert!(is_over);
     let stages = [NetworkStage::Online, NetworkStage::RouterSilent];
     assert_eq!(world.stages(), stages);
-    assert_eq!(world.into_the_internet(3), 1, "at once from now on");
+    assert_eq!(world.opens_internet(3), 1, "at once from now on");
 }
 
 #[test]
@@ -722,7 +722,7 @@ fn only_one_line_gets_a_fixed_address() {
     assert_eq!(automatic(&world), [true, false]);
     // The line that did not change goes on.
     let mut world = World::two_networks().online();
-    assert_eq!(world.into_the_internet(1), 0);
+    assert_eq!(world.opens_internet(1), 0);
     world.network.set(fixed, Some(B), world.now);
     assert_eq!(world.events(Side::Internet, 2), []);
 }

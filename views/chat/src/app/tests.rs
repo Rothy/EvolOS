@@ -154,6 +154,17 @@ fn the_hardware_is_shown() {
     assert_eq!(app.view, View::Chat);
 }
 
+#[test]
+fn a_wish_for_wifi_opens_the_networks() {
+    for text in ["wifi", "show wifi", "wlan"] {
+        let mut app = started();
+        write(&mut app, text);
+        press(&mut app, keys::ENTER);
+        assert!(is_open(&app, Section::Network), "{text}");
+        assert_eq!(app.take_effects(), []);
+    }
+}
+
 pub(super) fn is_open(app: &App, section: Section) -> bool {
     app.view == View::Setup && app.setup.section() == section
 }

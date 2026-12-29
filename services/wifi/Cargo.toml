@@ -1,0 +1,28 @@
+[package]
+name = "evolos-wifi"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+
+[[bin]]
+name = "wifi"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+aes = { version = "0.9.4", default-features = false, features = ["zeroize"] }
+aes-kw = { version = "0.3.1", default-features = false, features = ["zeroize"] }
+cmac = { version = "0.8.0", default-features = false, features = ["zeroize"] }
+evolos-cell = { path = "../../sdk/cell" }
+evolos-protocol = { path = "../../sdk/protocol" }
+evolos-random = { path = "../../sdk/random" }
+hmac = { version = "0.13.0", default-features = false }
+p256 = { version = "0.14.0", default-features = false, features = ["arithmetic", "hash2curve"] }
+pbkdf2 = { version = "0.13.0", default-features = false, features = ["hmac"] }
+sha1 = { version = "0.11.0", default-features = false }
+sha2 = { version = "0.11.3", default-features = false }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+hex-literal = "1.1.0"

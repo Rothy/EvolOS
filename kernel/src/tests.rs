@@ -739,13 +739,17 @@ fn a_loaded_file_makes_room_with_its_last_handle() {
 #[test]
 fn a_cell_cannot_fill_the_kernel_with_objects() {
     let mut kernel = system(1);
-    let (left, _) = kernel.channel(0);
-    let mut created = 2;
+    // More queues than handles, so that only the limit for objects can end it.
+    let queues: Vec<_> = (0..MAX_OBJECTS / MAX_QUEUE)
+        .map(|_| kernel.channel(0).0)
+        .collect();
+    let mut created = 2 * queues.len();
     let error = loop {
         match kernel.quick(0, Call::MemoryCreate, &[1]) {
             Ok(memory) => {
+                let queue = queues[created / MAX_QUEUE % queues.len()];
                 created += 1;
-                let _ = kernel.quick(0, Call::Send, &[left, 0, 0, memory, Rights::ALL.0.into()]);
+                let _ = kernel.quick(0, Call::Send, &[queue, 0, 0, memory, Rights::ALL.0.into()]);
             }
             Err(error) => break error,
         }

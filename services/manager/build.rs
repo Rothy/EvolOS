@@ -22,6 +22,9 @@ struct Driver {
     memory_mib: u64,
     rights: Vec<Right>,
     provides: Vec<Provides>,
+    /// Files from the stick that the device needs, see `tools/firmware.py`.
+    #[serde(default)]
+    files: Vec<String>,
     r#match: Vec<Match>,
 }
 
@@ -39,6 +42,7 @@ enum Provides {
     Frames,
     Blocks,
     Serial,
+    Radio,
 }
 
 #[derive(Deserialize)]
@@ -168,6 +172,9 @@ fn write_driver(code: &mut String, driver: &Driver) {
     );
     let devices: String = driver.r#match.iter().map(describe).collect();
     let mut grants = format!("Grant::Device(&[{devices}]), ");
+    if !driver.files.is_empty() {
+        write!(grants, "Grant::DeviceFiles(&{:?}), ", driver.files).unwrap();
+    }
     // The driver may take this as the sign that it has everything.
     if driver.rights.contains(&Right::DeviceMemory) {
         grants.push_str("Grant::Dma");

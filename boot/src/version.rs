@@ -89,6 +89,14 @@ impl Version {
         Some(modules)
     }
 
+    /// Whether this file from the folder of the stick belongs to the version,
+    /// as a cell or as something a cell needs. The kernel is not meant.
+    pub fn has_part(&self, name: &str) -> bool {
+        let is_listed = |(list, _): &(List, String)| list.file(name).is_some();
+        let is_cell = name.ends_with(".ELF") || name.ends_with(".FW");
+        is_cell || (name != KERNEL && self.list.as_ref().is_some_and(is_listed))
+    }
+
     /// What the next version can take over besides the cells.
     pub fn load_rest(&self, folder: &mut Directory) -> Vec<Module> {
         let Some((_, text)) = &self.list else {

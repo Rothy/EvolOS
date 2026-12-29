@@ -112,6 +112,34 @@ fn a_passphrase_opens_the_keys() {
 }
 
 #[test]
+fn wifi_gets_its_passwords_and_loses_them_with_the_file() {
+    let wifi = |outputs: Vec<Output>| -> Vec<WifiKeysEvent> {
+        let events = outputs.into_iter().filter_map(|output| match output {
+            Output::Wifi(event) => Some(event),
+            _ => None,
+        });
+        events.collect()
+    };
+    let mut world = World::opened();
+    let connected = wifi(world.0.handle(Input::WifiConnected));
+    assert_eq!(connected, [WifiKeysEvent::Clear], "this file has none");
+    let missing = || Input::File(KeyFileEvent::Missing);
+    assert_eq!(wifi(world.0.handle(missing())), []);
+
+    world.0.networks.push(Network {
+        name: "Home".into(),
+        password: Zeroizing::new("secret".into()),
+    });
+    let home = WifiKeysEvent::Network {
+        name: "Home".into(),
+        password: "secret".into(),
+    };
+    let connected = wifi(world.0.handle(Input::WifiConnected));
+    assert_eq!(connected, [WifiKeysEvent::Clear, home]);
+    assert_eq!(wifi(world.0.handle(missing())), [WifiKeysEvent::Clear]);
+}
+
+#[test]
 fn only_another_file_closes_the_keys() {
     let mut world = World::opened();
     assert_eq!(world.file(FILES[0]), None, "the stick came back");

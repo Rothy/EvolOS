@@ -54,7 +54,7 @@ pub fn label(stage: NetworkStage) -> &'static str {
     match stage {
         NoCard | NoDriver => "No network",
         Starting | Asking | Checking => "Connecting",
-        NoCable => "No cable",
+        NoCable => "Not connected",
         NoAddress => "No address",
         NoRouter | RouterSilent => "No router",
         NamesFail | NoInternet => "No internet",
@@ -70,6 +70,7 @@ pub fn headline(state: &NetworkState) -> &'static str {
         NoDriver if has_driver(state) => "The network driver does not answer",
         NoDriver => "This network card needs a driver",
         Starting => "The network is starting",
+        NoCable if is_wireless(state) => "This PC is not connected to a Wi-Fi network",
         NoCable => "No network cable is connected",
         Asking => "Asking your network for an address",
         NoAddress => "Your network assigned no address",
@@ -92,6 +93,7 @@ pub fn advice(state: &NetworkState) -> Option<String> {
             "Anyone can add one: the folder drivers in the EvolOS repository shows how. \
              The numbers of the card are below."
         }
+        NoCable if is_wireless(state) => "Choose your network under Wi-Fi.",
         NoCable => "Plug in a cable that leads to your router.",
         NoAddress => {
             return Some(format!(
@@ -123,6 +125,10 @@ pub fn advice(state: &NetworkState) -> Option<String> {
         }
     };
     Some(text.to_string())
+}
+
+fn is_wireless(state: &NetworkState) -> bool {
+    state.card.is_some_and(|card| card.wireless)
 }
 
 fn has_driver(state: &NetworkState) -> bool {
@@ -163,8 +169,14 @@ pub fn state(state: &NetworkState) -> &'static str {
     }
 }
 
-/// Says that several lines work at the same time, if they do.
+/// What holds for several lines together: that they work at the same time, or
+/// that a person can choose between them.
 pub fn together(lines: &[NetworkState]) -> Option<&'static str> {
+    let is_free = |one: &NetworkState| one.stage == NetworkStage::NoCable;
+    if lines.iter().all(is_free) && lines.iter().any(is_wireless) && !lines.iter().all(is_wireless)
+    {
+        return Some("Choose your network under Wi-Fi, or plug in a cable.");
+    }
     let online = lines.iter().filter(|one| one.stage == NetworkStage::Online);
     (online.count() > 1).then_some(
         "All lines that are online work at the same time. If one fails, new connections use \
@@ -436,6 +448,36 @@ pub(crate) mod tests {
             router: router.map(Into::into),
             names: names.map(Into::into),
         })
+    }
+
+    #[test]
+    fn a_wireless_card_asks_for_no_cable() {
+        let mut state = online();
+        state.stage = NetworkStage::NoCable;
+        assert!(headline(&state).contains("cable") && advice(&state).unwrap().contains("cable"));
+        state.card.as_mut().unwrap().wireless = true;
+        for text in [headline(&state), &advice(&state).unwrap()] {
+            assert!(!text.contains("cable"), "{text}");
+        }
+    }
+
+    #[test]
+    fn without_a_connection_a_person_can_choose_cable_or_wifi() {
+        let mut cable = online();
+        cable.stage = NetworkStage::NoCable;
+        let mut wireless = cable.clone();
+        wireless.card.as_mut().unwrap().wireless = true;
+        for lines in [
+            [cable.clone(), wireless.clone()],
+            [wireless.clone(), cable.clone()],
+        ] {
+            let text = together(&lines).unwrap();
+            assert!(text.contains("Wi-Fi") && text.contains("cable"), "{text}");
+        }
+        assert_eq!(together(&[cable.clone(), cable]), None);
+        assert_eq!(together(&[wireless.clone(), online()]), None);
+        assert_eq!(together(&[wireless]), None);
+        assert_eq!(together(&[]), None);
     }
 
     const OWN: [u8; 4] = [192, 168, 1, 50];

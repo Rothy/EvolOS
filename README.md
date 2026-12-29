@@ -67,6 +67,7 @@ This is how everything should work here: each task starts with no rights and get
 | [Several network cards at the same time](docs/adr/0064-several-lines-at-once.md): new connections prefer the faster one and use another one if it fails | Works in QEMU |
 | Driver for [25 Intel network cards](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |
 | Driver for [14 Intel network cards with 2.5 gigabits](drivers/net/igc/driver.toml), the I225 and I226 | Ready to try, tested only with a simulated card |
+| Wi-Fi with WPA2 and WPA3, and a driver for [Intel cards](drivers/net/iwx/driver.toml) from the AX200 to the AX211 | Ready to try, tested only against a simulated card and network |
 | Driver for NVMe disks: shows size and partitions | Works on a real PC with a Samsung disk (`144d:a804`) |
 | [Installing on an NVMe disk](docs/usb-stick.md#install-evolos-on-a-disk) after a clear yes, starting without the stick, and [updates](docs/adr/0049-updates.md) from GitHub | Works on a real PC, power cuts and going back tested in QEMU |
 | Settings that stay on the stick, even after a power cut | Works on a real PC, power cuts tested in QEMU |

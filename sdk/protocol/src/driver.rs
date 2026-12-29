@@ -108,6 +108,8 @@ pub struct Broken;
 /// What a driver does with its network card. The rest is the same for all.
 pub trait Ethernet {
     fn address(&self) -> [u8; 6];
+    /// Gets what only some drivers need, such as a connection of their own.
+    fn granted(&mut self, _message: FromManager, _handle: Option<Handle>) {}
     /// Asked in every round.
     fn has_cable(&mut self) -> bool;
     /// In megabits per second. Asked in every round after
@@ -124,6 +126,10 @@ pub trait Ethernet {
 impl<C: Ethernet> Ethernet for &mut C {
     fn address(&self) -> [u8; 6] {
         (**self).address()
+    }
+
+    fn granted(&mut self, message: FromManager, handle: Option<Handle>) {
+        (**self).granted(message, handle);
     }
 
     fn has_cable(&mut self) -> bool {
@@ -297,7 +303,12 @@ impl NetworkDriver {
             return;
         }
         loop {
-            while self.next_grant().is_some() {}
+            while let Some((message, handle)) = self.next_grant() {
+                // Only drivers with one card get something of their own.
+                if let Some(one) = cards.first_mut() {
+                    one.card.granted(message, handle);
+                }
+            }
             let time = now();
             for one in &mut cards {
                 if one.card.has_stopped(time) {
@@ -315,7 +326,7 @@ impl NetworkDriver {
             let manager = self.manager.handle();
             let _ = match &self.network {
                 Some(network) => wait(&[manager, network.link.handle()], Some(POLL)),
-                None => wait(&[manager], None),
+                None => wait(&[manager], Some(POLL)),
             };
         }
     }

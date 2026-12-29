@@ -8,7 +8,7 @@ use evolos_release::{Growing, List, Place, Shape, head};
 
 /// Files of cells that keep nothing that anybody would miss. The chat is asked
 /// first. See `docs/adr/0049-updates.md`.
-const REPLACED: [&str; 15] = [
+const REPLACED: [&str; 16] = [
     "CAMERA.ELF",
     "CHAT.ELF",
     "CLOCK.ELF",
@@ -16,6 +16,7 @@ const REPLACED: [&str; 15] = [
     "FETCHER.ELF",
     "IGC.ELF",
     "INSTALL.ELF",
+    "IWX.ELF",
     "LIBRARY.ELF",
     "MADE.ELF",
     "NETWORK.ELF",
@@ -335,6 +336,7 @@ mod tests {
             "SHARING.ELF",
             "DEVICES.ELF",
             "WORKSHOP.ELF",
+            "WIFI.ELF",
             "USB.ELF",
             "NVME.ELF",
             "PS2.ELF",

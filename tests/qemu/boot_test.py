@@ -133,10 +133,10 @@ ENDLESS = ["Again", " and again,", " and on,"]
 # In the order of the panel. The manager does not show itself.
 CELLS = [name for name in ALL_CELLS if name != "manager"]
 # These have no program of their own. The cells of views are only there while one is open.
-at = CELLS.index("install")
-CELLS[at : at + 1] = ["web", "install", "trial"]
-at = CELLS.index("trial") + 1
-WITH_OWN_DRIVER = [*CELLS[:at], "driver 1", *CELLS[at:]]
+CELLS.insert(CELLS.index("wifi"), "web")
+at = CELLS.index("install") + 1
+CELLS.insert(at, "trial")
+WITH_OWN_DRIVER = [*CELLS[: at + 1], "driver 1", *CELLS[at + 1 :]]
 # The driver of each network card that QEMU can emulate.
 DRIVERS = {"virtio-net-pci": "virtnet", "e1000e": "e1000e"}
 
@@ -1146,6 +1146,34 @@ def refused_by_vt_d(guest: Guest) -> list[str]:
     return re.findall(r"device \S+ may not .*", guest.output)
 
 
+def without_wifi_card(guest: Guest, person: Person, network: FakeNetwork) -> None:
+    """QEMU has none that EvolOS knows, so this is all that can be seen here."""
+    guest.expect("[wifi] no Wi-Fi card", BOOT_TIMEOUT)
+    guest.expect("[network] Online", BOOT_TIMEOUT)
+    person.finish_setup()
+    person.ask("show network")
+    person.wait("EvolOS Setup", Picture.shows_setup)
+    section = person.look()
+    person.close_setup()
+    person.ask("join wifi")
+    person.wait("the same section", lambda now: now == section)
+    person.close_setup()
+
+    person.look()
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("wifi")
+    log = guest.expect("start wifi", REPLY_TIMEOUT, log)
+    log = guest.expect("[wifi] no Wi-Fi card", REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.look()
+    person.ask("check network")
+    guest.expect("[fetcher] Identity", REPLY_TIMEOUT, log)
+    person.close_setup()
+    assert "[network] NoCable" not in guest.output, "the cable stays in use"
+    person.shut_down()
+
+
 def with_limits(scene: Callable, crashes: bool = False) -> Callable:
     """Plays it on a PC with VT-d. Devices ask for nothing else, unless their
     driver crashes while they are busy."""
@@ -1870,6 +1898,12 @@ SCENES = [
         own_address,
         None,
         lambda: FakeNetwork(assigns=False),
+    ),
+    (
+        "stays online by cable without a Wi-Fi card, also if the cell for Wi-Fi restarts",
+        without_wifi_card,
+        None,
+        FakeNetwork,
     ),
     (
         "lets a stronger model in the network answer, and answers alone without it",

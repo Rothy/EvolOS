@@ -13,7 +13,8 @@ use evolos_elements::{
     select::Choice,
 };
 use evolos_protocol::{
-    Addressing, KeysState, ModelList, ModelOffer, ModelState, RemoteModel, Server, TimeSource,
+    Addressing, KeysState, ModelList, ModelOffer, ModelState, NetworkStage, RemoteModel, Server,
+    TimeSource,
 };
 
 use crate::{
@@ -25,6 +26,7 @@ use crate::{
     other_keys, size,
     state::{FEW_ZONES, Question, zone_action},
     view::layout_name,
+    wifi,
 };
 
 type Scene<'a> = AnyScene<'a, Action>;
@@ -66,7 +68,11 @@ impl Setup {
                 self.draw_cloud(scene, &mut flow);
                 self.draw_other_models(scene, &mut flow);
             }
-            Section::Network => self.draw_network(scene, &mut flow),
+            Section::Network => {
+                self.draw_network(scene, &mut flow);
+                self.draw_wifi(scene, &mut flow);
+                self.draw_address(scene, &mut flow);
+            }
             Section::Hardware => self.draw_hardware(scene, &mut flow),
             Section::Sharing => self.draw_sharing(scene, &mut flow),
             Section::Place => self.draw_place(scene, &mut flow),
@@ -604,19 +610,26 @@ impl Setup {
             Mood::Busy => Tone::Info,
             Mood::Problem => Tone::Warning,
         };
-        let has_several = self.network.len() > 1;
         let advice = network::together(&self.network).map(String::from);
         let advice = advice
             .or_else(|| network::advice(state))
             .unwrap_or_default();
         flow.add(|at| scene.alert(at, tone, network::headline(state), &advice));
+    }
+
+    fn draw_address(&self, scene: &mut Scene, flow: &mut Flow) {
+        if self.network.is_empty() {
+            return;
+        }
+        let has_several = self.network.len() > 1;
         for (place, state) in self.network.iter().enumerate() {
             let mut facts = Vec::new();
             if has_several {
                 let title = network::title(state);
                 flow.apart(|at| scene.heading(at, 3, &title));
                 facts.push(("State", network::state(state)));
-                facts.extend((place == 0).then_some(("Preferred", "Yes, for new connections")));
+                let is_preferred = place == 0 && state.stage == NetworkStage::Online;
+                facts.extend(is_preferred.then_some(("Preferred", "Yes, for new connections")));
             }
             let mut details = network::details(state);
             // The title has it.
@@ -769,6 +782,7 @@ impl Setup {
                 let text = self.keys_question().into();
                 (title, text, other_keys::COPY.into(), Look::Strong)
             }
+            Some(Question::OpenNetwork(name)) => wifi::open_question(name),
         };
         let mut scroll = take(&mut self.dialog);
         scene.dialog(&title, &mut scroll, |scene, at| {

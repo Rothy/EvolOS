@@ -3,9 +3,10 @@
 
 use super::*;
 
-/// A part of a state, as it comes from the cell `automate`.
+/// A part of a state, as it comes from the cell `automate`. Each one could be the
+/// beginning, so only the order says that it is not.
 fn part(apart: &mut Apart, at: usize, data: &[u8], last: bool) {
-    let data = data.into();
+    let data = written(data);
     apart.tell(at, ControlRequest::Keep { data, last });
 }
 

@@ -62,6 +62,11 @@ pub struct DeviceThing {
 /// always gets one.
 pub const MAX_WISHES: usize = 4;
 
+/// The first byte of what Automation of this version keeps with
+/// [`ControlRequest::Keep`]. With another one, it is from another version, and
+/// Automation does not write over it.
+pub const STATE_FORM: u8 = 1;
+
 /// A number belongs to one wish on one channel and comes back with its answer. A
 /// new channel ends all of them: their answers are dropped, and a question to the
 /// person is taken back. What a device was told already still happens.
@@ -72,8 +77,8 @@ pub enum ControlRequest {
     Switch { id: u32, thing: ThingId, on: bool },
     /// What Automation has to remember, as a whole and in parts of at most
     /// [`crate::MAX_TEXT`] bytes. Only while it is active and after
-    /// [`ControlEvent::Complete`]. Nobody but Automation reads it, and there is no
-    /// answer.
+    /// [`ControlEvent::Complete`]. Begins with [`STATE_FORM`], or it does not count.
+    /// Nobody but Automation reads the rest, and there is no answer.
     Keep { data: Vec<u8>, last: bool },
 }
 
@@ -104,7 +109,9 @@ pub enum ControlEvent {
         problem: ControlProblem,
     },
     /// The last [`ControlRequest::Keep`], from this EvolOS or from another one.
-    /// Comes right after `Active(true)`, and not at all if there is none.
+    /// Comes right after `Active(true)`, and not at all if there is none. Comes once
+    /// more, also an empty one, if device management learns later what there is. Then
+    /// what Automation noted since `Complete` is newer.
     State {
         data: Vec<u8>,
         last: bool,

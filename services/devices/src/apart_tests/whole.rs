@@ -7,6 +7,8 @@ use super::*;
 use evolos_automate::{Automation, Note};
 use evolos_protocol::{AutomationEvent, AutomationRequest, DevicesState, Thing};
 
+use crate::apart::ToLeader;
+
 struct Whole {
     home: Home,
     cells: Vec<Automation>,
@@ -309,4 +311,159 @@ fn what_was_wanted_goes_wherever_automation_goes() {
     assert_eq!([0, 1].map(|thing| whole.shown(2, thing)), [wanted; 2]);
     assert_eq!(whole.shown(1, 0), (None, None, false));
     assert!(whole.is_on(0) && whole.is_on(1));
+}
+
+impl Whole {
+    /// The PC starts, and its stick is too slow for the second file.
+    fn restart_without_record(&mut self, at: usize) {
+        self.home.switch_off(at);
+        self.home.switch_on_without_record(at);
+        self.home.connect_things(at);
+        self.start(at);
+        self.pass(5);
+    }
+
+    /// What the stick has for Automation is there after all.
+    fn read_late(&mut self, at: usize, record: &[u8]) {
+        let center = &mut self.home.pcs[at].center;
+        assert_eq!(center.automation_loaded(record, true), Ok(true));
+        self.pass(15);
+    }
+
+    fn restart(&mut self, at: usize) {
+        self.home.switch_off(at);
+        self.switch_on(at);
+        self.pass(5);
+    }
+
+    /// Whoever took over the cell `automate` there wants this to be kept.
+    fn keep(&mut self, at: usize, data: &[u8]) {
+        let now = self.home.now_of(at);
+        let data = data.into();
+        let keep = ControlRequest::Keep { data, last: true };
+        let effects = self.home.pcs[at].center.control(keep, now);
+        self.home.follow(at, effects);
+        self.pass(15);
+    }
+
+    /// Another EvolOS says this to the first one, whatever its own cells say.
+    fn claim(&mut self, from: usize, message: &ToLeader) {
+        let leader = self.home.own_key(0);
+        let data = postcard::to_allocvec(message).unwrap();
+        let effects = self.home.pcs[from].center.say(leader, &data);
+        assert!(!effects.is_empty(), "there is a line");
+        self.home.follow(from, effects);
+        self.settle();
+    }
+
+    /// A person switches the light on, and after a restart it is still wanted.
+    fn assert_remembers(&mut self, at: usize) {
+        self.switch(at, 0, true, true);
+        self.pass(15);
+        self.restart(at);
+        assert_eq!(self.shown(at, 0), WANTED);
+    }
+}
+
+const WANTED: (Option<bool>, Option<bool>, bool) = (Some(true), Some(true), false);
+
+/// The storage tries again for as long as the stick is there, and a person does not
+/// wait for that.
+#[test]
+fn what_is_read_late_is_known_and_nothing_is_written_over_it() {
+    let mut whole = Whole::new(1, 2);
+    whole.switch(0, 0, true, true);
+    whole.switch(0, 1, true, true);
+    whole.pass(15);
+    let record = whole.home.record(0);
+    whole.restart_without_record(0);
+    assert_eq!(whole.shown(0, 0), (None, Some(true), false));
+    whole.switch(0, 1, false, true);
+    whole.read_late(0, &record);
+    let off = (Some(false), Some(false), false);
+    let shown = |whole: &Whole| [0, 1].map(|thing| whole.shown(0, thing));
+    assert_eq!(shown(&whole), [WANTED, off], "the last switch is newer");
+    whole.restart(0);
+    assert_eq!(shown(&whole), [WANTED, off]);
+
+    // The same if the stick has nothing yet.
+    whole.restart_without_record(0);
+    whole.switch(0, 1, true, true);
+    whole.read_late(0, &[]);
+    whole.restart(0);
+    let expected = [(None, Some(true), false), WANTED];
+    assert_eq!(shown(&whole), expected);
+}
+
+#[test]
+fn a_late_record_that_names_another_evolos_keeps_its_notes() {
+    let mut whole = Whole::new(2, 2);
+    whole.run_on(0, 1);
+    whole.switch(1, 0, true, true);
+    whole.pass(15);
+    let record = whole.home.record(0);
+    whole.home.switch_off(1);
+    whole.restart_without_record(0);
+    // Nobody knows better, so it runs with the devices.
+    whole.switch(0, 1, true, true);
+    whole.read_late(0, &record);
+    assert_eq!(whole.home.record(0), record);
+    whole.switch_on(1);
+    whole.pass(60);
+    assert_eq!(whole.shown(1, 0), WANTED);
+}
+
+/// It would look like the state of a newer version, and nothing is written over
+/// one.
+#[test]
+fn a_taken_over_automation_cannot_keep_the_next_one_from_remembering() {
+    let mut whole = Whole::new(2, 1);
+    whole.keep(0, &[2]);
+    whole.assert_remembers(0);
+    whole.run_on(0, 1);
+    whole.keep(1, &[2, 0]);
+    whole.assert_remembers(1);
+}
+
+/// The way out of a member that lies is to remove it.
+#[test]
+fn without_the_member_that_lies_automation_remembers_again() {
+    for is_moved_first in [false, true] {
+        let mut whole = Whole::new(2, 1);
+        whole.run_on(0, 1);
+        whole.pass(5);
+        let seat = whole.home.pcs[0].center.devices.seat();
+        let number = seat.follower().unwrap().number();
+        let stream = 700;
+        whole.claim(1, &ToLeader::Begin { number, stream });
+        let data = vec![2];
+        let last = true;
+        whole.claim(1, &ToLeader::State { stream, data, last });
+        whole.pass(15);
+        if is_moved_first {
+            whole.run_on(0, 0);
+            whole.pass(5);
+        }
+        let kitchen = whole.home.own_key(1);
+        whole.ask(0, DevicesRequest::RemoveManager(kitchen));
+        whole.pass(5);
+        whole.assert_remembers(0);
+    }
+}
+
+/// It can be from an EvolOS that is only newer, and that still belongs to the unit.
+#[test]
+fn a_state_of_a_newer_version_stays_while_all_members_do() {
+    let mut whole = Whole::new(3, 1);
+    whole.home.switch_off(1);
+    let newer = [&[1, 0, 0][..], &[2, 2, 9]].concat();
+    whole.home.switch_off(0);
+    let list = whole.home.pcs[0].center.devices.save();
+    whole.home.switch_on_from(0, &list, &newer);
+    whole.home.connect_things(0);
+    whole.start(0);
+    whole.pass(30);
+    whole.switch(0, 0, true, true);
+    whole.pass(15);
+    assert_eq!(whole.home.record(0), newer);
 }

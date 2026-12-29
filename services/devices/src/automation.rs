@@ -5,7 +5,7 @@ use alloc::{collections::VecDeque, vec::Vec};
 use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_protocol::{
-    ControlEvent, ControlRequest, DeviceProblem, DevicesEvent, MAX_TEXT, Question,
+    ControlEvent, ControlRequest, DeviceProblem, DevicesEvent, MAX_TEXT, Question, STATE_FORM,
 };
 use evolos_unit::{MOST_MESSAGE, Part, Seat};
 use serde::{Deserialize, Serialize};
@@ -104,6 +104,8 @@ pub struct Automation {
     is_moved: bool,
     /// The state for it, in parts.
     state: VecDeque<ControlEvent>,
+    /// It is active as far as it knows, and got the state with that.
+    is_told: bool,
     is_paused: bool,
 }
 
@@ -121,6 +123,7 @@ impl Automation {
             parts: Parts::default(),
             is_moved: false,
             state: VecDeque::new(),
+            is_told: false,
             is_paused: false,
         }
     }
@@ -132,6 +135,33 @@ impl Automation {
     /// Also if the stick has no record that can be read.
     pub fn record_read(&mut self) {
         self.has_record = true;
+    }
+
+    /// The first record is here. It may be late, and then Automation has to know what
+    /// is in it. What it said until now is only about what happened since the start,
+    /// so it must not replace the rest.
+    pub fn record_came(&mut self, devices: &mut Devices) -> Results {
+        self.record_read();
+        self.keeper = Keeper::default();
+        self.parts.drop_begun();
+        let before = self.place;
+        let results = self.look(devices);
+        if self.place == before {
+            self.tell_state(devices);
+        }
+        results
+    }
+
+    /// Somebody has left the unit who may have left a state here that Automation
+    /// cannot read. It never writes over such a one, so it would remember nothing any
+    /// more.
+    pub fn member_left(&mut self, devices: &mut Devices) {
+        let record = devices.seat().follower();
+        let is_foreign = record.is_some_and(|record| !is_readable(record.state()));
+        if self.place == Some(Place::Here) && is_foreign {
+            devices.seat_mut().keep(Vec::new());
+            self.tell_state(devices);
+        }
     }
 
     /// Whether its wishes go to another EvolOS.
@@ -196,6 +226,7 @@ impl Automation {
 
     pub fn lost(&mut self, devices: &mut Devices) -> Vec<Output> {
         self.is_connected = false;
+        self.is_told = false;
         self.state.clear();
         self.parts = Parts::default();
         let mut outputs = self.control.lost(devices);
@@ -222,14 +253,18 @@ impl Automation {
             return Some(part);
         }
         if core::mem::take(&mut self.is_moved) {
+            self.is_told = false;
             return Some(ControlEvent::Away);
         }
         let event = match place {
             Place::Through(_) => self.host.next(),
             _ => self.control.next(devices),
         };
-        if event == Some(ControlEvent::Active(true)) {
-            self.give_state(devices);
+        if let Some(ControlEvent::Active(is_active)) = event {
+            self.is_told = is_active;
+            if is_active {
+                self.give_state(devices);
+            }
         }
         event
     }
@@ -243,9 +278,18 @@ impl Automation {
         }
         let state = self.keeper.newest().unwrap_or(record);
         if !state.is_empty() {
-            let parts = in_parts(state, MAX_TEXT);
-            let parts = parts.map(|(data, last)| ControlEvent::State { data, last });
-            self.state = parts.collect();
+            self.state = events(state).collect();
+        }
+    }
+
+    /// The state is another one than Automation heard. One that it did not hear yet
+    /// comes with the word that it is active.
+    fn tell_state(&mut self, devices: &Devices) {
+        if self.is_told {
+            let record = devices.seat().follower();
+            let record = record.map_or(&[][..], |record| record.state());
+            let state = self.keeper.newest().unwrap_or(record);
+            self.state.extend(events(state));
         }
     }
 
@@ -259,7 +303,8 @@ impl Automation {
             ControlRequest::Keep { data, last } => {
                 // The parts count from the first one, wherever Automation runs.
                 let state = self.parts.add(&data, last);
-                if let Some(state) = state.filter(|_| self.runs_here()) {
+                let can_be_kept = |state: &Vec<u8>| self.runs_here() && is_readable(state);
+                if let Some(state) = state.filter(can_be_kept) {
                     self.keeper.add(state);
                 }
                 Results::default()
@@ -427,6 +472,16 @@ impl Automation {
         ];
         all.into_iter().flatten().min()
     }
+}
+
+fn events(state: &[u8]) -> impl Iterator<Item = ControlEvent> {
+    in_parts(state, MAX_TEXT).map(|(data, last)| ControlEvent::State { data, last })
+}
+
+/// Whether the cell `automate` of this version can have written it. Nothing else in a
+/// state is looked at.
+fn is_readable(state: &[u8]) -> bool {
+    state.first().is_none_or(|form| *form == STATE_FORM)
 }
 
 fn read<'a, T: Deserialize<'a>>(data: &'a [u8]) -> Option<T> {

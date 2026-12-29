@@ -10,7 +10,7 @@ use evolos_protocol::{
     UnitConnectionRequest,
 };
 use evolos_secure::{Identity, Random};
-use evolos_unit::{Act, Managers, News, Order, PartName, Unit, Unreadable};
+use evolos_unit::{Act, Managers, News, Order, Part, PartName, Unit, Unreadable};
 
 use crate::{
     automation::{Automation, Results},
@@ -90,12 +90,21 @@ impl Center {
     /// Takes a part of what the stick has for Automation. After an error, it stays
     /// on the stick as it is, and everything else works.
     pub fn automation_loaded(&mut self, data: &[u8], last: bool) -> Result<bool, Unreadable> {
+        let had_one = self.devices.seat().follower().is_some();
         let result = self
             .on_stick
             .receive_automation(data, last, &mut self.devices);
-        if result != Ok(false) {
-            self.automation.record_read();
-            self.look();
+        match result {
+            Ok(true) if !had_one => {
+                let results = self.automation.record_came(&mut self.devices);
+                let effects = self.finish(results);
+                self.waiting.extend(effects);
+            }
+            Ok(false) => {}
+            _ => {
+                self.automation.record_read();
+                self.look();
+            }
         }
         result
     }
@@ -104,7 +113,7 @@ impl Center {
     pub fn automation_saved(&mut self, saving: Saving) {
         self.on_stick.automation_saved(saving, &mut self.devices);
         if saving == Saving::Fails {
-            // Then nothing else comes from there.
+            // It can still come later, but nobody knows whether it does.
             self.automation.record_read();
             self.look();
         }
@@ -328,9 +337,19 @@ impl Center {
     /// Other managers and devices change the unit, and nothing else in the list. To
     /// compare all of it after each of their messages would cost too much.
     fn look_at_unit(&mut self) {
-        if self.devices.unit() != self.unit.as_ref() {
-            self.unit = self.devices.unit().cloned();
-            self.changed();
+        let new = self.devices.unit();
+        if new == self.unit.as_ref() {
+            return;
+        }
+        let new = new.cloned();
+        let is_there = |key| new.as_ref().is_some_and(|unit| unit.members.knows(key));
+        let mut before = self.unit.iter().flat_map(|unit| &unit.members.all);
+        let has_left = before.any(|one| !is_there(one.key));
+        self.unit = new;
+        self.changed();
+        if has_left {
+            self.look();
+            self.automation.member_left(&mut self.devices);
         }
     }
 

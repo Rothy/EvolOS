@@ -266,7 +266,10 @@ impl Automation {
         };
         let own = core::mem::take(&mut self.memory.waiting).into_iter();
         let own = own.chain(wanted(self.things.iter()));
-        let mut notes = self.memory.take(notes.unwrap_or_default(), own);
+        // Usually, it comes before all things are named. After a time without the
+        // role, nothing own is left.
+        let is_late = self.is_complete;
+        let mut notes = self.memory.take(notes.unwrap_or_default(), own, is_late);
         for (id, kept) in &mut self.things {
             let before = kept.thing.desired;
             kept.remember(notes.get(id).copied());

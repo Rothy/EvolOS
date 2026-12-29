@@ -95,7 +95,7 @@ The code for this is in a library, [`sdk/unit`](../../sdk/unit/src/lib.rs). Devi
 - **Usually, the record names nobody.** Then Automation runs where the devices are managed and moves along with them, planned and after a failure. Nobody has to know that there are two parts.
 - **A person can separate them,** for example if one PC is stronger. This works on the active manager and only there: *Run Automation there* on the page of another EvolOS, and *Run it here* to take it back. No program does this, and no other EvolOS can ask for it.
 - **The state** is what a person wanted last from each thing, and whether it was measured that way. It is only shown and compared. No copy, no restart and no EvolOS that comes back after weeks switches anything.
-- **Its own file and its own copy.** `AUTOMATE.DAT` holds the record. The cell `devices` saves it and gives a copy to the other members, but does not look into the state. The list of the devices is not in it, and no key that is private, such as the one that signs firmware.
+- **Its own file and its own copy.** `AUTOMATE.DAT` holds the record. The cell `devices` saves it and gives a copy to the other members. Of the state, it looks only at the first byte, which names the version that wrote it. The list of the devices is not in it, and no key that is private, such as the one that signs firmware.
 - **If they are apart, wishes go through the encrypted connection of the unit.** The active manager treats them like those of its own Automation: it checks rights and harm, and asks. The question goes from `devices` to `devices` and appears on the EvolOS where the person pressed the switch. The cell `automate` never sees it, on neither side.
 - **What can be lost:** if Automation moves, what was wanted in the last two seconds. If a PC loses its power or the cell `devices` starts again, about the last ten. If the stick takes nothing, all since it last did. Automation can then call its own last switch "Changed, but not from here". This is only "it should be on", never a switch and never a device. **Before Automation keeps something that a person writes, such as a rule, saving needs an answer, and a planned change has to wait for it.**
 
@@ -131,7 +131,7 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 
 **One list of things.** The cell [`automate`](../../services/automate/src/lib.rs) keeps it, and `show automation` opens it as a [view](../../views/automation/src/lib.rs), sorted by room. It has every output and every contact of a paired device whose functions a person accepted, with the name, the device, the room, and the desired and the reported state. A person can switch an output there. What was not measured is shown as not known.
 
-**The cell has no rights and two channels,** to the chat and to device management. The second one is `Service::Control`, with the messages in [`control.rs`](../../sdk/protocol/src/control.rs). Automation can wish one thing there: switch an output. It can also hand over a state to keep, which device management does not read. No message contains a key, an address or a password. A device has a number there that does not lead back to its key.
+**The cell has no rights and two channels,** to the chat and to device management. The second one is `Service::Control`, with the messages in [`control.rs`](../../sdk/protocol/src/control.rs). Automation can wish one thing there: switch an output. It can also hand over a state to keep. Device management takes it only if its first byte names the version of this EvolOS, and reads nothing else of it. No message contains a key, an address or a password. A device has a number there that does not lead back to its key.
 
 **Device management asks the person itself.** An output that nobody called harmless waits until a person agreed. Device management sends the question to the chat, over its own channel, and believes only the answer from there. Automation learns that it has to wait, and cannot say that somebody agreed. The question ends after a minute, or as soon as something changes that the person looked at.
 
@@ -147,7 +147,7 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 
 ### Automation on another EvolOS
 
-**Device management knows the place.** It follows from the unit and the record, and is never saved: Automation runs here with the devices, or here with the devices of another EvolOS, or there. If neither is here, the list shows the things without states. Nothing is told to `automate` before the list of devices and `AUTOMATE.DAT` were read, or cannot be.
+**Device management knows the place.** It follows from the unit and the record, and is never saved: Automation runs here with the devices, or here with the devices of another EvolOS, or there. If neither is here, the list shows the things without states. Nothing is told to `automate` before the list of devices and `AUTOMATE.DAT` were read, or cannot be. If the stick has the file ready only later, `automate` gets what is in it then. What a person has switched since the start is newer and stays.
 
 **The messages between the two** are in [`apart.rs`](../../services/devices/src/apart.rs). The EvolOS that runs Automation begins a visit with the number of the record that it has. Each new line, each change of the record and each start of `automate` is a new visit, and what belongs to an older one does not count. The active manager gives it a [`Control`](../../services/devices/src/control.rs) of its own, with the same checks and limits as the one for its own Automation: four open wishes, and one question. At most 32 events are on their way.
 
@@ -156,6 +156,8 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 **What was wanted last** is a note for each thing, at most 1000 of them. The first state is saved at once, and then one every ten seconds at most. On the way to the active manager it is one every two seconds, and during a planned change the copies take a new one as often. If a wish was open when the line broke, the own note of `automate` stays, unless somebody else has changed the one that is kept.
 
 **If the stick does not take `AUTOMATE.DAT`,** devices, joining and changing hands work as before. *Run Automation there* is not offered then. The storage tries again every 30 seconds. A file that cannot be read stays as it is.
+
+**The state of a newer version is never written over.** So a member that lies could keep Automation from remembering anything. Therefore, if somebody leaves the unit or is removed while Automation runs with the devices, device management drops a state that this version cannot read. This also loses the notes of a member that was really newer.
 
 **An EvolOS from before** never gets a message that it does not know. It cannot run Automation apart from the devices, and its page in the unit says what can be the reason. `DEVICES.DAT` has not changed.
 

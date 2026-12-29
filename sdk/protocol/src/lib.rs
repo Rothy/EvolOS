@@ -56,7 +56,8 @@ pub use cloud::{
     MISTRAL_SERVER, ModelList, has_room, is_cloud, is_project,
 };
 pub use control::{
-    ControlEvent, ControlProblem, ControlRequest, DeviceThing, MAX_WISHES, ThingId, ThingKind,
+    ControlEvent, ControlProblem, ControlRequest, DeviceThing, MAX_WISHES, STATE_FORM, ThingId,
+    ThingKind,
 };
 pub use devices::{
     Board, ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind,

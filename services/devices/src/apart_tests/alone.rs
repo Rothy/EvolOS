@@ -427,10 +427,11 @@ fn a_member_sends_a_state_every_two_seconds_and_only_if_somebody_listens() {
     let is_state = |message: &&ToLeader| matches!(message, ToLeader::State { .. });
     let count = sent.iter().filter(is_state).count();
     assert!((29..=31).contains(&count), "{count}");
-    let long = vec![9; 2000];
+    let long = vec![9; 1999];
     alone.apart.keep(1, &long);
+    let long = written(&long);
     let sent = to_leader(alone.pass(2));
-    let parts = [&long[..700], &long[..700], &long[..600]];
+    let parts = [&long[..700], &long[700..1400], &long[1400..]];
     let lasts = [false, false, true];
     let expected = parts.iter().zip(lasts);
     let expected: Vec<_> = expected.map(|(part, last)| state(1, part, last)).collect();

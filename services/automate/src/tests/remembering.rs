@@ -521,6 +521,42 @@ fn notes_of_another_version_are_never_written_over() {
     home.kept_once();
 }
 
+/// The stick was slow, so all things were named already, and a person has switched
+/// one of them. Nobody can have noted something newer than that.
+#[test]
+fn a_late_state_adds_to_what_was_wanted_since() {
+    let mut both = Home::with(&["fan", "light"]);
+    both.switch("fan", true);
+    both.switch("light", true);
+    let state = both.kept.pop().unwrap();
+    let mut home = Home::with(&["fan", "light"]);
+    home.measure("light", ON);
+    home.switch("fan", false);
+    home.kept.clear();
+    assert_eq!(home.remember(&state), Some(Note::Remembers(2)));
+    assert_eq!(home.states("light"), (ON, ON, false));
+    assert_eq!(home.states("fan"), (OFF, OFF, false), "not from elsewhere");
+    let state = home.kept_once();
+    let next = Home::another(Some(&state), &[("fan", OFF), ("light", ON)]);
+    assert_eq!(next.states("light"), (ON, ON, false));
+    assert_eq!(next.states("fan"), (OFF, OFF, false));
+    assert_eq!(home.asked.len(), 1);
+}
+
+/// Device management says that there are no notes of another version any more.
+#[test]
+fn after_an_empty_state_notes_are_kept_again() {
+    let mut home = Home::empty();
+    home.automation.devices_connected(home.time);
+    home.tell_all(Some(&[2]), &[("light", OFF)]);
+    home.switch("light", true);
+    assert!(home.kept.is_empty());
+    let (data, last) = (Vec::new(), true);
+    home.tell(ControlEvent::State { data, last });
+    assert_eq!(home.states("light"), (ON, ON, false));
+    assert_eq!(home.kept_once(), light_is_wanted());
+}
+
 #[test]
 fn only_so_many_notes_are_kept() {
     let names: Vec<String> = (0..MOST_NOTES + 5).map(|n| format!("{n:04}")).collect();

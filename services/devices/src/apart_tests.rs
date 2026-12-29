@@ -19,7 +19,7 @@ use evolos_device::{MAX_FUNCTIONS, PublicKey, Request};
 use evolos_fake_device::random;
 use evolos_protocol::{
     ControlEvent, ControlProblem, ControlRequest, DeviceThing, DevicesEvent, DevicesRequest, Harm,
-    MAX_DEVICES, MAX_TEXT, MAX_WISHES, Question, Said, Saving, ThingId,
+    MAX_DEVICES, MAX_TEXT, MAX_WISHES, Question, STATE_FORM, Said, Saving, ThingId,
 };
 use evolos_unit::{Part, Unit};
 
@@ -46,6 +46,17 @@ impl FakeLine {
         let mut ways = self.ways.iter();
         ways.find(|(key, _)| *key == to).map(|(_, line)| *line)
     }
+}
+
+/// A state as the cell `automate` of this version writes it. The tests look only at
+/// what comes after the first byte.
+fn written(state: &[u8]) -> Vec<u8> {
+    [&[STATE_FORM], state].concat()
+}
+
+/// Without the first byte, unless somebody else has written it.
+fn unwritten(state: &[u8]) -> Vec<u8> {
+    state.strip_prefix(&[STATE_FORM]).unwrap_or(state).into()
 }
 
 /// What the cell `automate` knows, and a check of what it is told.
@@ -87,7 +98,7 @@ impl Mind {
                 assert_eq!(self.active, Some(true));
                 self.parts.extend(data);
                 if last {
-                    self.state = Some(core::mem::take(&mut self.parts));
+                    self.state = Some(unwritten(&core::mem::take(&mut self.parts)));
                 }
             }
             ControlEvent::Away => {
@@ -260,6 +271,7 @@ impl Apart {
     }
 
     fn keep(&mut self, at: usize, state: &[u8]) {
+        let state = written(state);
         let parts: Vec<&[u8]> = state.chunks(MAX_TEXT).collect();
         for (number, part) in parts.iter().enumerate() {
             let last = number + 1 == parts.len();
@@ -270,7 +282,7 @@ impl Apart {
 
     fn kept(&mut self, at: usize) -> Vec<u8> {
         let seat = self.center(at).devices.seat();
-        seat.follower().map(|record| record.state().into()).unwrap()
+        unwritten(seat.follower().unwrap().state())
     }
 
     fn say(&mut self, thing: usize, about: &str, harm: Harm) {
@@ -1132,7 +1144,7 @@ fn a_record_that_cannot_be_read_stays_on_the_stick() {
         assert_eq!(result.is_ok(), is_readable);
         center.control_connected();
         assert_eq!(center.next_control(), Some(ControlEvent::Active(true)));
-        let data = b"notes".into();
+        let data = written(b"notes");
         center.control(ControlRequest::Keep { data, last: true }, Duration::ZERO);
         center.go_on(Duration::from_secs(1));
         center.automation_saved(Saving::Done);

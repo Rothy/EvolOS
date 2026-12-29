@@ -6,11 +6,11 @@ use alloc::{
     vec::Vec,
 };
 use evolos_device::MAX_NAME;
-use evolos_protocol::{ControlRequest, MAX_TEXT, ThingId};
+use evolos_protocol::{ControlRequest, MAX_TEXT, STATE_FORM, ThingId};
 use serde::{Deserialize, Serialize};
 
 /// The first byte. Another one belongs to a version that this one cannot read.
-const FORM: u8 = 1;
+const FORM: u8 = STATE_FORM;
 /// More are left out.
 pub const MOST_NOTES: usize = 1000;
 /// The form, their number, and 43 bytes for each of them.
@@ -85,9 +85,15 @@ impl Memory {
 
     /// The notes that count from now on. Those of device management do, unless it has
     /// the same about a thing as before: then the own one is newer, such as that of a
-    /// wish in the moment when the line broke.
-    pub fn take(&mut self, state: Notes, own: impl Iterator<Item = (ThingId, Wanted)>) -> Notes {
-        let newer = own.filter(|(id, _)| state.get(id) == self.kept.get(id));
+    /// wish in the moment when the line broke. With `is_late`, device management did
+    /// not know this state before, so each own note is newer.
+    pub fn take(
+        &mut self,
+        state: Notes,
+        own: impl Iterator<Item = (ThingId, Wanted)>,
+        is_late: bool,
+    ) -> Notes {
+        let newer = own.filter(|(id, _)| is_late || state.get(id) == self.kept.get(id));
         let mut notes = state.clone();
         notes.extend(newer);
         self.kept = state;

@@ -1,6 +1,8 @@
 //! One EvolOS has the devices and another one runs Automation, with the code of
 //! real devices and lines that break.
 
+mod alone;
+
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
@@ -11,7 +13,7 @@ use evolos_device::{MAX_FUNCTIONS, PublicKey, Request};
 use evolos_fake_device::random;
 use evolos_protocol::{
     ControlEvent, ControlProblem, ControlRequest, DeviceThing, DevicesEvent, DevicesRequest,
-    FIRST_ACCEPTED, Harm, MAX_DEVICES, MAX_TEXT, Question, Said, Saving, ThingId,
+    FIRST_ACCEPTED, Harm, MAX_DEVICES, MAX_TEXT, MAX_WISHES, Question, Said, Saving, ThingId,
 };
 use evolos_unit::{Follower, Part, Unit};
 

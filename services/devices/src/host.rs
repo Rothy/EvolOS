@@ -64,9 +64,11 @@ impl Host {
         if self.visit.is_none() {
             self.visit = Some(visit);
             self.stream = self.stream.wrapping_add(1);
+            let stream = self.stream;
+            results.say(to, &ToLeader::Sensors { stream });
             let begin = ToLeader::Begin {
                 number: visit.number,
-                stream: self.stream,
+                stream,
             };
             results.say(to, &begin);
         }
@@ -187,7 +189,13 @@ impl Host {
                 thing.measured = thing.measured.map(ago);
                 ControlEvent::Thing(thing)
             }
-            ControlEvent::Gone(_) | ControlEvent::Complete => event,
+            ControlEvent::Sensor(mut sensor) => {
+                // Before this PC started, its clock has no time for that.
+                let ago = |at| now.checked_sub(sent.saturating_sub(at));
+                sensor.measured = sensor.measured.and_then(ago);
+                ControlEvent::Sensor(sensor)
+            }
+            ControlEvent::Gone(_) | ControlEvent::SensorGone(_) | ControlEvent::Complete => event,
             ControlEvent::Waiting { id } if self.open.contains(&id) => event,
             ControlEvent::Switched { id, on } => {
                 self.close(id)?;

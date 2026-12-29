@@ -57,6 +57,33 @@ pub struct DeviceThing {
     pub may_switch: bool,
 }
 
+/// One value that a part on the bus of a device measures, such as a temperature.
+/// Only with the right to observe and a description that a person accepted.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceSensor {
+    /// Its name is the address of the part, a colon and `what`, such as
+    /// "5F:temperature". No function has a colon in its name.
+    pub id: ThingId,
+    /// The name of its manufacturer for the part, such as "HTS221".
+    pub part: String,
+    /// The part said what it is. Otherwise, only the address fits.
+    pub is_certain: bool,
+    pub what: String,
+    pub unit: String,
+    /// Thousandths of the unit. `None` if the part does not answer, or if nobody
+    /// may know it.
+    pub thousandths: Option<i32>,
+    /// When it was measured, on the steady clock of all cells and right within about
+    /// ten seconds. `None` if nobody knows how old it is.
+    pub measured: Option<Duration>,
+    /// The name of the device.
+    pub device: String,
+    /// The tag of the group "Room".
+    pub room: Option<String>,
+    /// The last visit worked. The value stays if the next one does not.
+    pub is_reached: bool,
+}
+
 /// Wishes of Automation without an answer, for all devices together. More get
 /// [`ControlProblem::Busy`]. These are fewer than the lines to devices, so the chat
 /// always gets one.
@@ -93,7 +120,8 @@ pub enum ControlEvent {
     /// It does not exist any more. A device that is only away keeps its things.
     Gone(ThingId),
     /// All things were sent once on this channel. What was not among them does not
-    /// exist any more.
+    /// exist any more. This does not count for sensors: after a start, nobody knows
+    /// those of a device before its next visit.
     Complete,
     /// A person is asked now. Another answer follows.
     Waiting {
@@ -119,6 +147,13 @@ pub enum ControlEvent {
     /// Another EvolOS has the devices and cannot be reached. After that,
     /// everything comes once more, as on a new channel.
     Away,
+    /// Those that are known come before `Complete`. After that, it comes with every
+    /// change and each time it was measured, also if the number is the same. Only the
+    /// newest one waits for an Automation that is slow.
+    Sensor(DeviceSensor),
+    /// The device was removed, or a person accepted a description without the bus.
+    /// A part that is only gone keeps its sensors, without a value.
+    SensorGone(ThingId),
 }
 
 /// Why something was not switched.

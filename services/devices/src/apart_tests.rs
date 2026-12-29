@@ -5,6 +5,7 @@ mod alone;
 mod hostile;
 mod moving;
 mod old;
+mod sensors;
 mod shown;
 mod sleeping;
 mod whole;
@@ -18,8 +19,9 @@ use std::{
 use evolos_device::{MAX_FUNCTIONS, PublicKey, Request};
 use evolos_fake_device::random;
 use evolos_protocol::{
-    ControlEvent, ControlProblem, ControlRequest, DeviceThing, DevicesEvent, DevicesRequest, Harm,
-    MAX_DEVICES, MAX_TEXT, MAX_WISHES, Question, STATE_FORM, Said, Saving, ThingId,
+    ControlEvent, ControlProblem, ControlRequest, DeviceSensor, DeviceThing, DevicesEvent,
+    DevicesRequest, Harm, MAX_DEVICES, MAX_TEXT, MAX_WISHES, Question, STATE_FORM, Said, Saving,
+    ThingId,
 };
 use evolos_unit::{Part, Unit};
 
@@ -66,6 +68,7 @@ struct Mind {
     active: Option<bool>,
     is_complete: bool,
     things: BTreeMap<ThingId, DeviceThing>,
+    sensors: BTreeMap<ThingId, DeviceSensor>,
     parts: Vec<u8>,
     state: Option<Vec<u8>>,
     /// Wishes without an end.
@@ -90,6 +93,12 @@ impl Mind {
             ControlEvent::Gone(thing) => {
                 self.things.remove(&thing);
             }
+            ControlEvent::Sensor(sensor) => {
+                self.sensors.insert(sensor.id.clone(), sensor);
+            }
+            ControlEvent::SensorGone(sensor) => {
+                self.sensors.remove(&sensor);
+            }
             ControlEvent::Complete => self.is_complete = true,
             ControlEvent::Waiting { id } => assert!(self.open.contains(&id)),
             ControlEvent::Switched { id, on } => self.end(id, Ok(on)),
@@ -106,6 +115,7 @@ impl Mind {
                 self.active = None;
                 self.is_complete = false;
                 self.things.clear();
+                self.sensors.clear();
                 for id in core::mem::take(&mut self.open) {
                     self.ends.push((id, Err(ControlProblem::Unconfirmed)));
                 }

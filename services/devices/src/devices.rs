@@ -66,6 +66,8 @@ pub enum Output {
         number: u32,
         result: Result<bool, DeviceProblem>,
     },
+    /// Its sensors have something new for Automation.
+    Measured(PublicKey),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -104,14 +106,24 @@ impl Devices {
     pub fn load(&mut self, data: &[u8]) -> Result<(), Unreadable> {
         let (saved, unit) = SavedList::read(data)?;
         let private_key = saved.private_key;
-        *self = Devices {
+        let new = Devices {
             seat: self.seat.with_unit(unit),
             ..Devices::from_saved(saved)
         };
+        let mut old = core::mem::replace(self, new);
+        self.take_sensors(&mut old);
         if let Some(key) = private_key {
             self.set_private_key(key);
         }
         Ok(())
+    }
+
+    fn take_sensors(&mut self, old: &mut Devices) {
+        for device in &mut self.all {
+            if let Some(old) = old.all.iter_mut().find(|old| old.key == device.key) {
+                device.take_sensors(old);
+            }
+        }
     }
 
     fn from_saved(saved: SavedList) -> Devices {
@@ -245,6 +257,12 @@ impl Devices {
         let mut all = self.all.iter();
         let is_wanted = self.watched == Some(key) || self.introducing.is_running_on(key);
         is_wanted || all.any(|device| device.key == key && device.is_busy())
+    }
+
+    /// When a visit is due because of the sensors of this device.
+    pub fn measures_at(&self, key: PublicKey) -> Option<Duration> {
+        let device = self.all.iter().find(|device| device.key == key);
+        device?.measures_at()
     }
 
     pub fn count(&self) -> usize {
@@ -586,6 +604,7 @@ impl Devices {
         };
         let send = outcome.send.take();
         let mut outputs: Vec<Output> = events.into_iter().map(Output::Chat).collect();
+        outputs.extend(outcome.has_measured.then_some(Output::Measured(key)));
         outputs.extend(told(outcome));
         outputs.extend(send.map(|(number, request)| Output::Send {
             device: key,
@@ -634,6 +653,7 @@ impl Part for Devices {
         };
         let mut old = core::mem::replace(self, new);
         self.updating.take_files(&mut old.updating);
+        self.take_sensors(&mut old);
         let is_gone = |key: &PublicKey| self.keys().all(|one| one != *key);
         let (gone, names): (Vec<PublicKey>, Vec<String>) = old
             .names()

@@ -45,6 +45,10 @@ pub enum ToLeader {
         number: u32,
         agreed: bool,
     },
+    /// Comes right before the [`ToLeader::Begin`] with the same number: this EvolOS
+    /// knows [`ControlEvent::Sensor`] and [`ControlEvent::SensorGone`]. An older one
+    /// would not count them, and then no more events may be on their way.
+    Sensors { stream: u32 },
 }
 
 /// From the active manager to the EvolOS that runs Automation.
@@ -72,7 +76,7 @@ mod tests {
     use alloc::vec;
     use evolos_device::{MAX_NAME, PublicKey};
     use evolos_protocol::{
-        ControlProblem, DeviceThing, Harm, MAX_SAID, MAX_TAG, MAX_WISHES, ThingKind,
+        ControlProblem, DeviceSensor, DeviceThing, Harm, MAX_SAID, MAX_TAG, MAX_WISHES, ThingKind,
     };
     use evolos_unit::{Follower, MOST_MESSAGE, PART, WINDOW};
     use std::fmt::Debug;
@@ -119,6 +123,7 @@ mod tests {
             agreed: true,
         };
         check(&answer, &[&[4, 5, 0xAC, 2, 1]]);
+        check(&ToLeader::Sensors { stream }, &[&[5, 5]]);
     }
 
     #[test]
@@ -148,7 +153,30 @@ mod tests {
         ];
         let named = named.concat();
         let id = 6;
-        let events: [(ControlEvent, &[u8]); 9] = [
+        let sensor = DeviceSensor {
+            id: lamp(),
+            part: "BH".into(),
+            is_certain: true,
+            what: "light".into(),
+            unit: "lx".into(),
+            thousandths: Some(-2),
+            measured: None,
+            device: "Hall".into(),
+            room: None,
+            is_reached: true,
+        };
+        let measured: [&[u8]; 8] = [
+            &[7; 16],
+            b"\x04lamp",
+            b"\x02BH\x01",
+            b"\x05light",
+            b"\x02lx",
+            &[1, 3, 0],
+            b"\x04Hall",
+            &[0, 1],
+        ];
+        let measured = measured.concat();
+        let events: [(ControlEvent, &[u8]); 11] = [
             (ControlEvent::Active(true), &[0, 1]),
             (ControlEvent::Thing(thing), &[&[1], &named[..]].concat()),
             (
@@ -173,6 +201,14 @@ mod tests {
                 &[7, 2, 8, 9, 1],
             ),
             (ControlEvent::Away, &[8]),
+            (
+                ControlEvent::Sensor(sensor),
+                &[&[9], &measured[..]].concat(),
+            ),
+            (
+                ControlEvent::SensorGone(lamp()),
+                &[&[10], &[7; 16][..], b"\x04lamp"].concat(),
+            ),
         ];
         for (event, bytes) in events {
             let event = FromLeader::Event {
@@ -256,6 +292,26 @@ mod tests {
             sent: Duration::MAX,
             event: ControlEvent::Thing(longest),
         };
+        let sensor = DeviceSensor {
+            id: ThingId {
+                owner: [u8::MAX; 16],
+                name: "x".repeat(3 + 16),
+            },
+            part: "x".repeat(16),
+            is_certain: true,
+            what: "x".repeat(16),
+            unit: "x".repeat(8),
+            thousandths: Some(i32::MIN),
+            measured: Some(Duration::MAX),
+            device: "x".repeat(MAX_NAME),
+            room: Some("x".repeat(MAX_TAG)),
+            is_reached: true,
+        };
+        let measured = FromLeader::Event {
+            stream,
+            sent: Duration::MAX,
+            event: ControlEvent::Sensor(sensor),
+        };
         let question = FromLeader::Question {
             stream,
             question: Some(Question {
@@ -279,12 +335,13 @@ mod tests {
         };
         let lengths = [
             postcard::to_allocvec(&event),
+            postcard::to_allocvec(&measured),
             postcard::to_allocvec(&question),
             postcard::to_allocvec(&state),
             postcard::to_allocvec(&wish),
         ];
         let lengths = lengths.map(|message| message.unwrap().len());
-        assert_eq!(lengths, [306, 111, 709, 53]);
+        assert_eq!(lengths, [306, 184, 111, 709, 53]);
         assert!(lengths.iter().all(|length| *length <= MOST_MESSAGE));
     }
 

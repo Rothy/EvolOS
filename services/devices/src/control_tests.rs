@@ -1,6 +1,8 @@
 //! Device management against an Automation that is slow, broken or taken over,
 //! with the code of real devices at the other end.
 
+mod sensors;
+
 use std::{collections::BTreeMap, time::Duration};
 
 use evolos_device::{Function, Functions, Kind, MAX_FUNCTIONS, PublicKey, Pull, Request, Rights};

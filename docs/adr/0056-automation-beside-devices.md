@@ -133,6 +133,8 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 
 **The cell has no rights and two channels,** to the chat and to device management. The second one is `Service::Control`, with the messages in [`control.rs`](../../sdk/protocol/src/control.rs). Automation can wish one thing there: switch an output. It can also hand over a state to keep. Device management takes it only if its first byte names the version of this EvolOS, and reads nothing else of it. No message contains a key, an address or a password. A device has a number there that does not lead back to its key.
 
+**It also gets what sensors measure,** and does not use it yet. Each value of a part on the bus of a device is one sensor, with the time when it was measured. Firmware before 0.5.0 cannot say that time. Device management reads them every 30 seconds, less often if there are more devices than connections, and more often while the page of the device is open. It needs the right "observe" and a description that a person accepted. A sensor stays while its part or its device is away, and is gone only if the device is removed or a person accepts a description without the bus. After a start of EvolOS or a change of the active manager, a sensor is known once its device was read.
+
 **Device management asks the person itself.** An output that nobody called harmless waits until a person agreed. Device management sends the question to the chat, over its own channel, and believes only the answer from there. Automation learns that it has to wait, and cannot say that somebody agreed. The question ends after a minute, or as soon as something changes that the person looked at.
 
 **The chat shows such a question only for what the person just wanted.** It must be exactly the switch that they used in this view in the last 30 seconds, and it can be asked once. The chat answers every other question with no and shows no card. The names on the card come from device management. So an Automation that somebody took over cannot tire a person with questions or show them a wrong name.
@@ -149,7 +151,7 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 
 **Device management knows the place.** It follows from the unit and the record, and is never saved: Automation runs here with the devices, or here with the devices of another EvolOS, or there. If neither is here, the list shows the things without states. Nothing is told to `automate` before the list of devices and `AUTOMATE.DAT` were read, or cannot be. If the stick has the file ready only later, `automate` gets what is in it then. What a person has switched since the start is newer and stays.
 
-**The messages between the two** are in [`apart.rs`](../../services/devices/src/apart.rs). The EvolOS that runs Automation begins a visit with the number of the record that it has. Each new line, each change of the record and each start of `automate` is a new visit, and what belongs to an older one does not count. The active manager gives it a [`Control`](../../services/devices/src/control.rs) of its own, with the same checks and limits as the one for its own Automation: four open wishes, and one question. At most 32 events are on their way.
+**The messages between the two** are in [`apart.rs`](../../services/devices/src/apart.rs). The EvolOS that runs Automation begins a visit with the number of the record that it has. Each new line, each change of the record and each start of `automate` is a new visit, and what belongs to an older one does not count. The active manager gives it a [`Control`](../../services/devices/src/control.rs) of its own, with the same checks and limits as the one for its own Automation: four open wishes, and one question. At most 32 events are on their way. The EvolOS that runs Automation says first that it knows sensors. An older one gets none, because it would not count them, and soon no other events could follow.
 
 **A question waits until the other EvolOS has the newest list,** so its card shows the names and the harm that count. If the line breaks, the question is over and nobody agreed. A wish that a device has already heard then ends as not confirmed.
 
@@ -170,7 +172,7 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 
 ### What a taken over Automation could do
 
-It could switch every output that a person called harmless, on each device with the right "control", as often as it likes. With this, it could also keep four of the six connections to devices busy, and fill the log. It would know the names and states of all things.
+It could switch every output that a person called harmless, on each device with the right "control", as often as it likes. With this, it could also keep four of the six connections to devices busy, and fill the log. It would know the names and states of all things, and what the sensors measure.
 
 It could also give false notes to keep, one record every ten seconds. A whole EvolOS that lies can bring this to one every two seconds, by starting one planned change after the other. The Automation on another EvolOS gets them after a move and reads them with all its limits. They switch nothing.
 

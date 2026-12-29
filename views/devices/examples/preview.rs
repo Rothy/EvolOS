@@ -18,10 +18,11 @@ use evolos_elements::{
 };
 use evolos_fake_device::{FakeDevice, LIGHT_SENSOR, SCREEN};
 use evolos_protocol::{
-    ChangeProblem, Changing, Contact, DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem,
+    ChangeProblem, Changing, Choice, Contact, DeviceDetails, DeviceInfo, DeviceKind, DeviceProblem,
     DevicesEvent, DevicesRequest, FunctionInfo, Harm, Introduction, IntroductionInfo,
-    IntroductionState, JoinProblem, Joining, ManagerInfo, Offers, PartInfo, Plugged, PluggedState,
-    Said, UnitInfo, Update, UpdateWait, Updates, read_tags,
+    IntroductionState, JoinProblem, Joining, ManagerInfo, Offers, PartInfo, PcOrder, PcSays,
+    PcState, Plugged, PluggedState, RemoteChoice, RemoteRefusal, Said, UnitInfo, Update,
+    UpdateState, UpdateWait, Updates, What, read_tags,
 };
 
 const NOW: Duration = Duration::from_secs(4000);
@@ -636,6 +637,117 @@ fn save_together(folder: &Path) {
     both(&mut view, "65-together-found", usual);
 }
 
+/// What the others may do here, and the page of another computer.
+fn save_computers(folder: &Path) {
+    let both = |view: &mut Devices, name: &str| {
+        save(view, folder, name, (1366, 768));
+        save(view, folder, &format!("{name}-small"), (400, 480));
+    };
+    let remote = |choice, was_asked, can_save| DevicesEvent::Remote {
+        choice,
+        was_asked,
+        can_save,
+    };
+    for (name, is_passive, can_save) in [
+        ("74-access-joined", true, true),
+        ("75-access-not-saved", false, false),
+    ] {
+        let mut view = home();
+        view.act(Action::AskAllow);
+        for letter in "Kitchen PC".chars() {
+            view.write(&mut Fonts::new(), letter);
+        }
+        view.act(Action::Save);
+        view.event(unit(is_passive));
+        view.event(remote(RemoteChoice::default(), false, can_save));
+        view.event(DevicesEvent::Joining(Joining::Joined));
+        both(&mut view, name);
+        if can_save {
+            view.act(Action::Allowed(What::Operate, Choice::Ask));
+            view.act(Action::Save);
+            both(&mut view, "76-access-unit");
+            view.act(Action::AskAccess);
+            both(&mut view, "77-access-change");
+        }
+    }
+
+    let available = UpdateState::Available {
+        version: "0.8.0".into(),
+        bytes: 12_000_000,
+    };
+    let state = |update, comes_back, failed: &[&str]| PcState {
+        update,
+        failed: failed.iter().map(|&name| name.into()).collect(),
+        seconds: 3 * 86_400,
+        comes_back,
+    };
+    let kitchen = PublicKey([2; 32]);
+    let says = |operate, state| DevicesEvent::Pc {
+        key: kitchen,
+        says: Ok(PcSays {
+            version: "0.7.0".into(),
+            level: 1,
+            choice: RemoteChoice::new(operate, operate),
+            state: Some(state),
+        }),
+    };
+    let refuses = |refusal| DevicesEvent::Pc {
+        key: kitchen,
+        says: Err(refusal),
+    };
+    let ordered = |order, result| DevicesEvent::Ordered {
+        to: kitchen,
+        order,
+        result,
+    };
+    let page = |event| {
+        let mut view = home();
+        view.event(unit(false));
+        view.act(Action::AskManager(kitchen));
+        view.event(event);
+        view
+    };
+    let fine = || state(available.clone(), true, &[]);
+    let mut view = page(says(Choice::Always, fine()));
+    both(&mut view, "78-computer");
+    view.act(Action::Order(PcOrder::Restart));
+    both(&mut view, "79-computer-order");
+    view.event(ordered(PcOrder::Restart, Ok(())));
+    view.event(refuses(RemoteRefusal::Unreachable));
+    both(&mut view, "80-computer-restarts");
+    let mut view = page(says(
+        Choice::Ask,
+        state(available.clone(), false, &["model"]),
+    ));
+    both(&mut view, "81-computer-asks");
+    view.act(Action::Order(PcOrder::Install));
+    both(&mut view, "82-computer-agree");
+    view.event(ordered(PcOrder::Install, Err(RemoteRefusal::NoAnswer)));
+    both(&mut view, "83-computer-no-answer");
+    let ready = UpdateState::NextStart {
+        version: "0.8.0".into(),
+    };
+    let mut view = page(says(Choice::Always, state(ready, true, &[])));
+    both(&mut view, "84-computer-ready");
+    let mut view = page(says(Choice::Never, fine()));
+    both(&mut view, "85-computer-never");
+    let mut view = page(refuses(RemoteRefusal::Unreachable));
+    both(&mut view, "86-computer-away");
+    let mut view = page(refuses(RemoteRefusal::TooOld));
+    both(&mut view, "87-computer-old");
+
+    let mut view = home();
+    view.event(unit(true));
+    let first = PublicKey([1; 32]);
+    view.act(Action::AskManager(first));
+    both(&mut view, "88-first-computer-asked");
+    let DevicesEvent::Pc { says, .. } = says(Choice::Always, fine()) else {
+        unreachable!();
+    };
+    view.event(DevicesEvent::Pc { key: first, says });
+    both(&mut view, "89-first-computer");
+}
+
 fn save_unit(folder: &Path) {
     let usual = (1366, 768);
     let mut view = Devices::default();
@@ -657,6 +769,7 @@ fn main() {
     save_unit(&folder);
     save_joining(&folder);
     save_apart(&folder);
+    save_computers(&folder);
     let mut first = Devices::default();
     plug(&mut first);
     save(&mut first, &folder, "19-only-usb", usual);

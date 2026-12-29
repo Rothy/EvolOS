@@ -44,7 +44,7 @@ impl Devices {
     /// The person wants the manager in the open dialog to be the active one.
     pub(crate) fn change_active(&mut self) {
         let request = match self.question {
-            Some(Question::Manager(key)) => DevicesRequest::ChangeActive(key),
+            Some(Question::Manager(key)) if !self.is_passive() => DevicesRequest::ChangeActive(key),
             Some(Question::TakeOver) if !self.is_active_there() => DevicesRequest::TakeOver,
             Some(Question::TakeOver) => match self.manager(|one| one.is_me) {
                 Some(me) => DevicesRequest::ChangeActive(me.key),
@@ -107,7 +107,8 @@ impl Devices {
         }
     }
 
-    /// What the active manager can do with a passive one.
+    /// The page of another EvolOS. Every manager sees how it is, and the active one can
+    /// do more with it.
     pub(crate) fn draw_manager(&mut self, scene: &mut Scene, key: PublicKey) {
         let mut scroll = take(&mut self.dialog);
         if let Some(one) = self.manager(|one| one.key == key) {
@@ -117,8 +118,15 @@ impl Devices {
                 && one.key == key;
             scene.dialog(&manager_name(one), &mut scroll, |scene, at| {
                 let mut flow = Flow::new(at);
+                flow.add(|at| self.draw_computer(scene, at, one));
+                let back = Button::new(Some(Action::AskUnit), "Back", Look::Outlined);
+                if self.is_passive() {
+                    flow.add(|at| scene.buttons(at, &[back]));
+                    return flow.height();
+                }
+                flow.add(|at| scene.heading(at, 3, "Your devices"));
                 let state = self.manager_state(one, false);
-                flow.add(|at| scene.body(at, &state));
+                flow.near(|at| scene.body(at, &state));
                 let text = "Only the active manager uses and changes the devices. If you make this \
                             one active, the EvolOS here becomes passive and keeps a copy.";
                 flow.add(|at| scene.body(at, text));
@@ -133,7 +141,7 @@ impl Devices {
                     let remove = Some(Action::AskRemoveManager(key));
                     let change = is_ready.then_some(Action::ChangeActive);
                     let buttons = [
-                        Button::new(Some(Action::AskUnit), "Back", Look::Outlined),
+                        back,
                         Button::new(remove, "Remove", Look::Danger),
                         Button::new(change, "Make it active", Look::Strong),
                         self.part_button(one),

@@ -236,3 +236,93 @@ fn the_next_file_ends_the_one_before() {
     world.input(Input::Program(WebRequest::Stop));
     assert!(world.worker.deadline().is_none());
 }
+
+#[test]
+fn a_form_is_sent_with_its_cookies_and_its_answer_is_a_page() {
+    let answer = "HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\nContent-Length: 2\r\n\
+        Set-Cookie: a=1; Path=/\r\nset-cookie: b=2\r\n\r\nno";
+    let mut world = World::new(answer);
+    let kind = "application/x-www-form-urlencoded";
+    for part in [
+        WebRequest::Begin {
+            id: 1,
+            address: PAGE.into(),
+            kind: kind.into(),
+        },
+        WebRequest::Origin("https://github.com".into()),
+        WebRequest::Cookies("s=1; ".into()),
+        WebRequest::Cookies("t=2".into()),
+        WebRequest::Content(b"name=me&".to_vec()),
+        WebRequest::Content(b"word=x".to_vec()),
+    ] {
+        world.input(Input::Program(part));
+        assert!(world.opened.is_empty(), "it is not complete");
+    }
+    world.input(Input::Program(WebRequest::Send));
+    let request = &world.requests[0];
+    assert!(request.starts_with("POST /"), "{request}");
+    for field in [
+        "\r\nCookie: s=1; t=2\r\n",
+        "\r\nOrigin: https://github.com\r\n",
+        "\r\nContent-Length: 14\r\n",
+        "\r\n\r\nname=me&word=x",
+    ] {
+        assert!(request.contains(field), "{field} in {request}");
+    }
+    let cookie = |text: &str| WebEvent::Cookie {
+        id: 1,
+        text: text.into(),
+        has_more: false,
+    };
+    assert_eq!(world.events[..2], [cookie("a=1; Path=/"), cookie("b=2")]);
+    world.events.drain(..2);
+    assert_eq!(world.file(), Some(("text/html".into(), b"no".to_vec())));
+}
+
+#[test]
+fn a_moved_form_says_whether_it_has_to_be_sent_again() {
+    for (status, is_same) in [(302, false), (303, false), (307, true), (308, true)] {
+        for kind in ["text/plain", ""] {
+            let answer = format!("HTTP/1.1 {status} Moved\r\nLocation: /x\r\n\r\n");
+            let mut world = World::new(&answer);
+            let (address, kind) = (PAGE.into(), String::from(kind));
+            let has_content = !kind.is_empty();
+            world.input(Input::Program(WebRequest::Begin {
+                id: 1,
+                address,
+                kind,
+            }));
+            world.input(Input::Program(WebRequest::Send));
+            let address = "https://github.com/x".into();
+            let event = match is_same && has_content {
+                true => WebEvent::Again { id: 1, address },
+                false => WebEvent::Moved { id: 1, address },
+            };
+            assert_eq!(world.events, [event]);
+        }
+    }
+}
+
+#[test]
+fn nothing_in_a_form_can_change_the_request() {
+    let long = "x".repeat(MAX_TEXT);
+    for parts in [
+        vec![WebRequest::Cookies("a=1\r\nHost: other".into())],
+        vec![WebRequest::Origin("https://a\nb".into())],
+        vec![WebRequest::Cookies(long); 11],
+        vec![WebRequest::Content(b"POST / HTTP/1.1\r\n".to_vec())],
+    ] {
+        let mut world = World::new("HTTP/1.1 200 OK\r\n\r\n");
+        world.input(Input::Program(WebRequest::Begin {
+            id: 1,
+            address: PAGE.into(),
+            kind: String::new(),
+        }));
+        for part in parts {
+            world.input(Input::Program(part));
+        }
+        world.input(Input::Program(WebRequest::Send));
+        assert_eq!(world.events, [failed(FetchProblem::Address)]);
+        assert!(world.opened.is_empty());
+    }
+}

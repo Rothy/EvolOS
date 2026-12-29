@@ -76,6 +76,19 @@ impl Views {
         }
     }
 
+    /// For these sites. Only the one of the page itself is kept.
+    pub fn set_cookies(&mut self, id: u32, sites: &[String], is_on: bool) {
+        let Some(page) = self.views.iter_mut().find(|view| view.id == id) else {
+            return;
+        };
+        let own = page.address.as_deref().and_then(site);
+        let is_own = own.is_some_and(|own| sites.iter().any(|site| site == own));
+        if is_own && page.has_cookies != is_on {
+            page.has_cookies = is_on;
+            page.is_saved = false;
+        }
+    }
+
     pub fn forget_new(&mut self, is_open: impl Fn(u32) -> bool) {
         self.views.retain(|view| !view.is_new || is_open(view.id));
     }

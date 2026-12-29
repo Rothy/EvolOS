@@ -47,10 +47,11 @@ impl App {
             && let Some(kept) = self.kept.get(id)
             && let Some(address) = kept.address.clone()
         {
-            let has_scripts = kept.has_scripts;
+            let (has_scripts, has_cookies) = (kept.has_scripts, kept.has_cookies);
             let content = Hosted::new(ViewKind::Page, &address, has_scripts);
             let mut page = Page::new(address, kept.sites.clone());
             page.set_scripts(has_scripts);
+            page.set_cookies(has_cookies);
             return Some(Open {
                 origin,
                 is_in_parts: false,

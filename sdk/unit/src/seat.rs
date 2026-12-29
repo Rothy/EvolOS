@@ -302,8 +302,14 @@ impl Seat {
         self.follower.as_ref()
     }
 
-    /// Takes what is on the stick. What came from the active manager before that
-    /// is newer and stays.
+    /// Another number: the follower is another one than before, so it has to be
+    /// saved and sent again. Only for that, and only until EvolOS ends.
+    pub fn changes(&self) -> u32 {
+        self.changes
+    }
+
+    /// Takes what is on the stick, after the unit. What came from the active
+    /// manager before that is newer and stays.
     pub fn load_follower(&mut self, data: &[u8]) -> Result<(), Unreadable> {
         let saved = Follower::read(data)?;
         if self.follower.is_none() {
@@ -381,13 +387,17 @@ impl Seat {
     }
 
     /// The active manager is never named, so that both stay together from now on.
-    /// And whoever left must not run it again only because it joins once more: the
-    /// list and the follower are two files, and only one of them can be saved.
+    /// And nobody must run it again only because it joins once more, this unit or
+    /// the next one: the list and the follower are two files, and a power cut can
+    /// leave an old name in one of them.
     fn forget_old_name(&mut self) {
+        let is_old = |key| {
+            self.unit
+                .as_ref()
+                .is_none_or(|unit| key == unit.role.active || !unit.members.knows(key))
+        };
         let named = self.follower.as_ref().and_then(Follower::active);
-        if let (Some(key), Some(unit)) = (named, &self.unit)
-            && (key == unit.role.active || !unit.members.knows(key))
-        {
+        if named.is_some_and(is_old) {
             self.change(|follower| follower.run_on(None));
         }
     }
@@ -589,6 +599,43 @@ mod tests {
         let left = separated(KITCHEN).left();
         assert!(left.runs_here());
         assert_eq!(left.follower(), Some(&Follower::default()));
+    }
+
+    /// The list is on the stick without the unit, and the power went before the
+    /// follower was saved.
+    #[test]
+    fn an_old_name_does_not_outlive_its_unit() {
+        let restart = |me: PublicKey| {
+            let mut started = Seat::default().with_unit(None);
+            started.set_me(me);
+            let saved = separated(me).follower().unwrap().write();
+            started.load_follower(&saved).unwrap();
+            assert_eq!(started.follower().unwrap().state(), b"on");
+            assert_eq!(number(&started), 2);
+            started.start("New", Some([8; 16]));
+            started
+        };
+        // The cellar ended the unit. The kitchen joins the next one.
+        let mut ended = restart(CELLAR);
+        let unit = ended.own_unit().unwrap();
+        assert!(unit.members.add(KITCHEN, "Kitchen".into()));
+        assert_eq!(ended.runs_on(), Some(CELLAR));
+        // The kitchen left the unit, and hands on the devices of its own one.
+        let mut left = restart(KITCHEN);
+        let unit = left.own_unit().unwrap();
+        assert!(unit.members.add(ATTIC, "Attic".into()));
+        left.lead(ATTIC, 2, 0);
+        assert_eq!(left.runs_on(), Some(ATTIC));
+    }
+
+    #[test]
+    fn an_old_name_goes_if_the_unit_ended_before_it_was_read() {
+        let mut seat = Seat::default().with_unit(seat(CELLAR).unit().cloned());
+        seat.set_me(CELLAR);
+        seat.end();
+        let saved = separated(CELLAR).follower().unwrap().write();
+        seat.load_follower(&saved).unwrap();
+        assert_eq!(seat.follower().unwrap().active(), None);
     }
 
     #[test]

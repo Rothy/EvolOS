@@ -31,12 +31,17 @@ pub(crate) struct Pc {
     pub center: Center,
     pub is_on: bool,
     announced: Option<Announcement>,
+    /// Others can call it, also if it announces nothing.
+    pub listens: bool,
     /// Numbers of its lines, and who has the other end with which number.
     pub lines: BTreeMap<u32, (usize, u32)>,
     accepted: u32,
     pub events: Vec<DevicesEvent>,
     /// For the log.
     pub notes: Vec<&'static str>,
+    pub log: Vec<String>,
+    /// How often it wanted to restart itself without its chat.
+    pub restarts: usize,
     /// Its clock started so much earlier than the one of the home.
     pub ahead: Duration,
 }
@@ -87,11 +92,20 @@ fn pc(list: &[u8], record: &[u8]) -> Pc {
         center,
         is_on: true,
         announced: None,
+        listens: false,
         lines: BTreeMap::new(),
         accepted: FIRST_ACCEPTED,
         events: Vec::new(),
         notes: Vec::new(),
+        log: Vec::new(),
+        restarts: 0,
         ahead: Duration::ZERO,
+    }
+}
+
+impl Pc {
+    fn can_be_called(&self) -> bool {
+        self.announced.is_some() || self.listens
     }
 }
 
@@ -153,6 +167,8 @@ impl Home {
             match effect {
                 Effect::Chat(event) => self.pcs[at].events.push(event),
                 Effect::Note(note) => self.pcs[at].notes.push(note),
+                Effect::Log(line) => self.pcs[at].log.push(line),
+                Effect::Restart => self.pcs[at].restarts += 1,
                 Effect::Units(request) => self.network(at, request),
                 Effect::Network(request) => self.thing_network(at, request),
             }
@@ -264,13 +280,12 @@ impl Home {
     fn network(&mut self, at: usize, request: UnitConnectionRequest) {
         match request {
             UnitConnectionRequest::Announce(unit) => {
-                if unit.is_none() {
-                    let lines: Vec<u32> = self.pcs[at].lines.keys().copied().collect();
-                    for id in lines.into_iter().filter(|id| *id >= FIRST_ACCEPTED) {
-                        self.cut(at, id);
-                    }
-                }
                 self.pcs[at].announced = unit;
+                self.close_if_deaf(at);
+            }
+            UnitConnectionRequest::Listen(listens) => {
+                self.pcs[at].listens = listens;
+                self.close_if_deaf(at);
             }
             UnitConnectionRequest::Find => {
                 for other in (0..self.pcs.len()).filter(|other| *other != at) {
@@ -289,7 +304,7 @@ impl Home {
                 let other = (0..self.pcs.len()).find(|other| place(*other) == to);
                 let other = other.filter(|other| {
                     let other = &self.pcs[*other];
-                    other.is_on && other.announced.is_some() && !is_split
+                    other.is_on && other.can_be_called() && !is_split
                 });
                 let Some(other) = other else {
                     return self.line(at, ConnectionEvent::Closed { id });
@@ -298,6 +313,14 @@ impl Home {
                 self.pcs[other].accepted += 1;
                 self.pcs[at].lines.insert(id, (other, there));
                 self.pcs[other].lines.insert(there, (at, id));
+                let from = place(at).ip();
+                self.tell(
+                    other,
+                    UnitConnectionEvent::CameFrom {
+                        id: there,
+                        at: from,
+                    },
+                );
                 self.line(other, ConnectionEvent::Opened { id: there });
                 self.line(at, ConnectionEvent::Opened { id });
             }
@@ -326,14 +349,23 @@ impl Home {
                     }
                 }
             }
-            // Nobody can be called yet without announcing a unit.
-            UnitConnectionRequest::Listen(_) => {}
             UnitConnectionRequest::Close { id } => {
                 if let Some((other, there)) = self.pcs[at].lines.remove(&id) {
                     self.pcs[other].lines.remove(&there);
                     self.line(other, ConnectionEvent::Closed { id: there });
                 }
             }
+        }
+    }
+
+    /// What others opened ends when nobody can call it any more.
+    fn close_if_deaf(&mut self, at: usize) {
+        if self.pcs[at].can_be_called() {
+            return;
+        }
+        let lines: Vec<u32> = self.pcs[at].lines.keys().copied().collect();
+        for id in lines.into_iter().filter(|id| *id >= FIRST_ACCEPTED) {
+            self.cut(at, id);
         }
     }
 

@@ -42,6 +42,8 @@ mod pairing_tests;
 mod plugged;
 mod queue;
 mod remote;
+#[cfg(test)]
+mod remote_tests;
 mod saved;
 mod stick;
 #[cfg(test)]

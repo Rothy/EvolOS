@@ -86,6 +86,10 @@ impl Cell {
                 evolos_random::use_seed(seed);
                 continue;
             }
+            if let FromManager::Computer(computer) = message {
+                self.center.set_version(computer.version);
+                continue;
+            }
             let (
                 FromManager::Connect {
                     service,
@@ -99,7 +103,8 @@ impl Cell {
             match service {
                 Service::Devices => {
                     self.chat = Some(Link::new(channel));
-                    self.show_all();
+                    let effects = self.center.chat_connected(now());
+                    self.show_all(effects);
                 }
                 Service::DeviceList => {
                     self.storage = Some(Link::new(channel));
@@ -143,7 +148,8 @@ impl Cell {
                             if !self.center.has_key() {
                                 log!("this PC offers no secure random numbers");
                             }
-                            self.show_all();
+                            let effects = self.center.show_all(now());
+                            self.show_all(effects);
                         }
                         Ok(false) => {}
                         Err(_) => log!("the list on the stick cannot be read and stays as it is"),
@@ -170,10 +176,14 @@ impl Cell {
                 Some(Ok(Some((DeviceListEvent::SavingAutomation(saving), _)))) => {
                     self.center.automation_saved(saving);
                 }
-                Some(Ok(Some((
-                    DeviceListEvent::Unit { .. } | DeviceListEvent::SavingUnit(_),
-                    _,
-                )))) => {}
+                Some(Ok(Some((DeviceListEvent::Unit { data, last }, _)))) => {
+                    if self.center.unit_loaded(&data, last).is_err() {
+                        log!("what this PC keeps about its unit cannot be read and stays as it is");
+                    }
+                }
+                Some(Ok(Some((DeviceListEvent::SavingUnit(saving), _)))) => {
+                    self.center.unit_saved(saving);
+                }
                 Some(Err(_)) => self.storage = None,
                 _ => break,
             }
@@ -310,7 +320,7 @@ impl Cell {
                     self.asked(request);
                     self.tell_chat();
                 }
-                Some(Err(_)) => self.chat = None,
+                Some(Err(_)) => self.lose_chat(),
                 _ => break,
             }
         }
@@ -347,9 +357,13 @@ impl Cell {
         }
     }
 
-    fn show_all(&mut self) {
+    fn lose_chat(&mut self) {
+        self.chat = None;
+        self.center.chat_lost(now());
+    }
+
+    fn show_all(&mut self, effects: Vec<Effect>) {
         self.events.clear();
-        let effects = self.center.chat_connected(now());
         self.follow(effects);
         self.events.extend(self.ports.show_all());
     }
@@ -474,6 +488,11 @@ impl Cell {
                     are_units_lost |= matches!(sent, Some(Err(_)));
                 }
                 Effect::Note(note) => log!("{note}"),
+                Effect::Log(line) => log!("{line}"),
+                Effect::Restart => {
+                    let sent = self.manager.send(&ToManager::Restart);
+                    sent.expect("the manager is gone");
+                }
             }
         }
         if is_lost && self.network.is_some() {
@@ -497,7 +516,7 @@ impl Cell {
             result = chat.send(&event);
         }
         if result.is_err() {
-            self.chat = None;
+            self.lose_chat();
         }
     }
 
@@ -608,6 +627,7 @@ fn note(event: &DevicesEvent) {
         // The chat can say no by itself, without showing it to anybody.
         DevicesEvent::Question(Some(_)) => log!("automation: the chat gets a question"),
         DevicesEvent::Question(None) => log!("automation: the question is over"),
+        DevicesEvent::RemoteQuestion(Some(_)) => log!("remote: the chat gets a question"),
         _ => {}
     }
 }

@@ -20,6 +20,7 @@ import fake_time  # noqa: E402
 from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system, find_cargo, host_target  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
+from fake_camera import FakeCamera  # noqa: E402
 from fake_disks import SECRET, FakeDisks  # noqa: E402
 import fake_driver  # noqa: E402
 from fake_models import ADDRESS as SERVER  # noqa: E402
@@ -726,6 +727,49 @@ def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
     person.click(*NOT_NOW)
     person.wait("the chat", lambda now: not now.shows_question(PARTS_QUESTION))
     assert not network.github.names
+
+
+def see_camera(guest: Guest, person: Person, camera: FakeCamera) -> None:
+    """The camera is on only while a person sees its picture."""
+
+    def shows(red: int, green: int, blue: int) -> Callable[[Picture], bool]:
+        """Looks at one place, which has another color in each of the two pictures."""
+        expected = (red, green, blue)
+        return lambda now: all(abs(a - b) < 12 for a, b in zip(now.color(1350, 312), expected))
+
+    def open_in_chat() -> None:
+        person.ask("open the camera")
+
+    def open_in_list() -> None:
+        person.ask("show hardware")
+        person.wait("EvolOS Setup", Picture.shows_setup)
+        person.press("right")
+        person.look()
+        person.press("ret")
+
+    if camera.is_bulk:
+        first, second = shows(0, 0, 255), shows(255, 255, 0)
+    else:
+        first, second = shows(255, 227, 120), shows(33, 33, 69)
+    person.finish_setup()
+    for count, open_camera in enumerate((open_in_chat, open_in_list), 1):
+        assert (camera.starts, camera.is_on) == (count - 1, False), "nobody looks"
+        open_camera()
+        person.wait("the first picture", lambda now: now.shows_view() and first(now))
+        camera.picture = 1
+        person.wait("the second picture", second)
+        camera.picture = 0
+        person.wait("the first picture again", first)
+        person.look()
+        assert (camera.starts, camera.is_on) == (count, True)
+        guest.key("esc")
+        person.wait("the chat", lambda now: not now.shows_view() and not first(now))
+        deadline = time.monotonic() + REPLY_TIMEOUT
+        while camera.is_on:
+            assert time.monotonic() < deadline, "the camera stays on"
+            time.sleep(0.1)
+    person.look()
+    person.shut_down()
 
 
 def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -1805,6 +1849,18 @@ SCENES = [
         with_limits(into_the_internet),
         None,
         lambda: FakeNetwork(more=VT_D + OBEDIENT),
+    ),
+    (
+        "shows the picture of a USB camera, and only while a person looks",
+        see_camera,
+        None,
+        FakeCamera,
+    ),
+    (
+        "shows the picture of a USB camera that sends in bulk",
+        see_camera,
+        None,
+        lambda: FakeCamera(is_bulk=True),
     ),
     (
         "installs itself only on the disk that a person chose, and starts from there",

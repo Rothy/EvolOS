@@ -136,9 +136,12 @@ impl Control {
     }
 
     /// Whether it has as many wishes as it may have, with those whose answers it
-    /// has not taken yet.
+    /// has not taken yet. A word that a person has to decide is no answer: its wish
+    /// is still open, and the other side counts it once.
     pub fn is_full(&self) -> bool {
-        self.wishes.len() + self.answers.len() >= MAX_WISHES
+        let is_end = |event: &ControlEvent| !matches!(event, ControlEvent::Waiting { .. });
+        let ended = self.answers.iter().filter(|(_, event)| is_end(event));
+        self.wishes.len() + ended.count() >= MAX_WISHES
     }
 
     /// Whether [`Control::next`] can have something.

@@ -302,6 +302,19 @@ impl Apart {
         self.home.follow(other, effects);
     }
 
+    /// Only what is on its way already arrives.
+    fn arrive(&mut self) {
+        while !HAS_LIBRARY && self.carry() {}
+    }
+
+    /// One PC does what there is to do, and the others get to know it.
+    fn go_on(&mut self, at: usize) {
+        let now = self.home.now_of(at);
+        let effects = self.center(at).go_on(now);
+        self.home.follow(at, effects);
+        self.arrive();
+    }
+
     fn break_after(&mut self, at: usize, count: usize) {
         if HAS_LIBRARY {
             self.home.breaks = Some((at, count));
@@ -646,6 +659,55 @@ fn count_switches(request: &Request) -> bool {
         SWITCHED.set(SWITCHED.get() + 1);
     }
     false
+}
+
+/// The other one has not said yet that its Automation took the last events, so the
+/// word that a person has to decide cannot leave.
+#[test]
+fn a_fourth_wish_gets_its_answer_too() {
+    let mut apart = Apart::with_harm(2, 2);
+    apart.say(1, "a lamp", Harm::Harmless);
+    apart.home.things[1].0.is_silent = |_| true;
+    let device = apart.home.things[1].0.key();
+    for round in 0..ON_WAY {
+        let about = format!("a lamp {round}");
+        let harm = Harm::Harmless;
+        let function = LIGHT.into();
+        let said = Said { about, harm };
+        let request = DevicesRequest::Say {
+            device,
+            function,
+            said,
+        };
+        apart.home.ask(0, request);
+        apart.go_on(0);
+    }
+    apart.listen(1);
+    let last = &apart.minds[1].things[&apart.light(1)];
+    assert_eq!(last.about, "a lamp 31");
+    for (id, thing) in [(101, 0), (102, 1), (103, 1), (104, 1)] {
+        assert!(apart.center(1).hears_control());
+        apart.minds[1].open.insert(id);
+        let thing = apart.light(thing);
+        apart.tell(
+            1,
+            ControlRequest::Switch {
+                id,
+                thing,
+                on: true,
+            },
+        );
+        apart.arrive();
+        apart.go_on(0);
+    }
+    assert!(!apart.center(1).hears_control());
+    apart.pass(120);
+    let mut ends = apart.minds[1].ends();
+    ends.sort_by_key(|(id, _)| *id);
+    let ids: Vec<u32> = ends.iter().map(|(id, _)| *id).collect();
+    assert_eq!(ids, [101, 102, 103, 104], "{ends:?}");
+    assert_eq!(ends[0].1, Err(ControlProblem::Declined));
+    assert!(apart.center(1).hears_control());
 }
 
 /// The line breaks at each message, in both directions.

@@ -69,6 +69,8 @@ struct Mind {
     is_complete: bool,
     things: BTreeMap<ThingId, DeviceThing>,
     sensors: BTreeMap<ThingId, DeviceSensor>,
+    /// The owners with a bus.
+    buses: BTreeSet<[u8; 16]>,
     parts: Vec<u8>,
     state: Option<Vec<u8>>,
     /// Wishes without an end.
@@ -99,6 +101,13 @@ impl Mind {
             ControlEvent::SensorGone(sensor) => {
                 self.sensors.remove(&sensor);
             }
+            ControlEvent::Bus { owner, is_accepted } => {
+                let is_new = match is_accepted {
+                    true => self.buses.insert(owner),
+                    false => self.buses.remove(&owner),
+                };
+                assert!(is_new, "only a change is told");
+            }
             ControlEvent::Complete => self.is_complete = true,
             ControlEvent::Waiting { id } => assert!(self.open.contains(&id)),
             ControlEvent::Switched { id, on } => self.end(id, Ok(on)),
@@ -116,6 +125,7 @@ impl Mind {
                 self.is_complete = false;
                 self.things.clear();
                 self.sensors.clear();
+                self.buses.clear();
                 for id in core::mem::take(&mut self.open) {
                     self.ends.push((id, Err(ControlProblem::Unconfirmed)));
                 }

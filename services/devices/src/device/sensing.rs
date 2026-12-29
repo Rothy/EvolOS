@@ -1,5 +1,8 @@
 //! What the parts on the bus measure, for Automation. An open page asks more
 //! often, and Automation gets that too.
+//!
+//! By itself, it reads them in rounds: it compares the functions, then it looks for
+//! the parts, and then it asks each one.
 
 use evolos_device::{AllHealth, Values};
 use evolos_protocol::DeviceSensor;
@@ -7,10 +10,13 @@ use evolos_protocol::DeviceSensor;
 use super::*;
 use crate::updating::number;
 
-/// While no page is open.
+/// From the start of one round to the next.
 const ROUND: Duration = Duration::from_secs(30);
+/// At least so long after a round. A slow device needs longer than [`ROUND`] for one,
+/// and others wait for its line.
+const PAUSE: Duration = Duration::from_secs(10);
 /// All parts with a driver have fewer together. A device that always invents new
-/// names gets no further.
+/// names gets no further, until a person accepts it anew.
 pub(crate) const MAX_SENSORS: usize = 32;
 /// The first firmware that drops a part without new values, after ten seconds. So
 /// what it answers is no older.
@@ -21,12 +27,22 @@ const KNOWS_AGE: [u32; 3] = [0, 8, 0];
 #[derive(Default)]
 pub(super) struct Sensing {
     due: Duration,
-    /// The next answer about the bus leads to a question to each part.
-    is_round: bool,
+    round: Round,
     /// When the part at each address had new values, as the device said last.
     times: Vec<(u8, Duration)>,
     /// In the order in which they came. One that is known stays.
     sensors: Vec<Sensor>,
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum Round {
+    /// None is running.
+    #[default]
+    None,
+    /// The parts follow if the device still is what a person accepted.
+    Compares,
+    /// Each part that is found gets a question.
+    Reads,
 }
 
 struct Sensor {
@@ -41,13 +57,16 @@ struct Sensor {
     value: Option<(i32, Option<Duration>)>,
     /// How often it was measured, to tell apart what looks the same.
     count: u32,
+    /// Not measured since a person accepted the device anew, so it gives its place to
+    /// a new one if there is no other.
+    can_go: bool,
 }
 
 impl Sensing {
     /// Nobody may know the values any more. They are asked for as soon as somebody
     /// may.
     pub(super) fn forget(&mut self) {
-        self.due = Duration::ZERO;
+        (self.due, self.round) = (Duration::ZERO, Round::None);
         self.sensors.iter_mut().for_each(|one| one.value = None);
     }
 
@@ -58,21 +77,37 @@ impl Sensing {
     }
 }
 
+impl Job {
+    /// Nobody waits for it, and the next round asks again.
+    fn is_of_round(&self) -> bool {
+        self.id.is_none() && matches!(self.wish, Wish::Search | Wish::Health | Wish::Measure(_))
+    }
+}
+
 impl Device {
     pub(super) fn bus(&self) -> Option<&Function> {
         let mut all = self.known.iter().map(|known| &known.function);
         all.find(|function| matches!(function.kind, Kind::Bus { .. }))
     }
 
+    pub fn has_bus(&self) -> bool {
+        self.bus().is_some()
+    }
+
     /// Only what a person accepted counts.
     fn may_sense(&self) -> bool {
-        self.rights.observe && self.changed.is_none() && self.bus().is_some()
+        self.rights.observe && self.changed.is_none() && self.has_bus()
+    }
+
+    /// An open page asks more often, but not while the device gets new firmware.
+    fn page_asks(&self) -> bool {
+        self.watch.is_some() && !self.jobs.iter().any(|job| job.wish.is_update())
     }
 
     /// Whether it asks the parts by itself, once that is due.
     fn asks_parts(&self) -> bool {
         let is_free = self.jobs.iter().all(Job::can_wait);
-        self.has_line && self.has_looked && self.watch.is_none() && is_free && self.may_sense()
+        self.has_line && self.has_looked && !self.page_asks() && is_free && self.may_sense()
     }
 
     pub(super) fn sensing_deadline(&self) -> Option<Duration> {
@@ -82,9 +117,42 @@ impl Device {
     pub(super) fn ask_parts(&mut self, now: Duration) {
         if self.asks_parts() && now >= self.sensing.due {
             self.sensing.due = now + ROUND;
-            self.sensing.is_round = true;
+            self.sensing.round = Round::Compares;
+            self.add(None, Wish::Look, now);
+        }
+    }
+
+    /// The device has just said its functions. After a connection, this is a round too.
+    pub(super) fn compared(&mut self, now: Duration) {
+        let is_next = match self.sensing.round {
+            Round::None => now >= self.sensing.due && !self.page_asks(),
+            Round::Compares => true,
+            Round::Reads => false,
+        };
+        if is_next && self.may_sense() {
+            self.sensing.due = now + ROUND;
+            self.sensing.round = Round::Reads;
             self.add(None, Wish::Search, now);
         }
+    }
+
+    /// Right after the last answer, so that others can get the line then.
+    pub(super) fn end_round(&mut self, now: Duration) {
+        if self.sensing.round != Round::None && self.jobs.iter().all(Job::can_wait) {
+            self.sensing.round = Round::None;
+            self.sensing.due = self.sensing.due.max(now + PAUSE);
+        }
+    }
+
+    /// The line is gone, and the rest of the round with it.
+    pub(super) fn stop_round(&mut self) {
+        self.sensing.round = Round::None;
+        self.jobs.retain(|job| !job.is_of_round());
+    }
+
+    /// Whether nothing but a round keeps its line.
+    pub fn is_only_measured(&self) -> bool {
+        self.jobs.iter().all(Job::is_of_round) && !self.is_updating()
     }
 
     /// When the next visit is due because of its sensors. `None` if none of them
@@ -113,7 +181,7 @@ impl Device {
 
     /// The device has looked for its parts, or cannot do that.
     pub(super) fn found_parts(&mut self, now: Duration, outcome: &mut Outcome) {
-        let is_round = core::mem::take(&mut self.sensing.is_round);
+        let is_round = self.sensing.round == Round::Reads;
         for wish in self.measure(|one| is_round || one.values.is_empty()) {
             self.add(None, wish, now);
         }
@@ -177,11 +245,17 @@ impl Device {
                 is_certain,
                 value: Some((value.thousandths, measured)),
                 count: known.map_or(0, |at| sensing.sensors[at].count.wrapping_add(1)),
+                can_go: false,
             };
-            match known {
+            let is_full = sensing.sensors.len() >= MAX_SENSORS;
+            let place = known.or_else(|| {
+                let mut all = sensing.sensors.iter().filter(|_| is_full);
+                all.position(|one| one.can_go)
+            });
+            match place {
                 Some(at) => sensing.sensors[at] = new,
-                None if sensing.sensors.len() < MAX_SENSORS => sensing.sensors.push(new),
-                None => continue,
+                None if is_full => continue,
+                None => sensing.sensors.push(new),
             }
             outcome.has_measured = true;
         }
@@ -218,7 +292,7 @@ impl Device {
     /// Another list takes the place of the one with `old`. Sensors are not in it, and
     /// they are not gone because of that.
     pub fn take_sensors(&mut self, old: &mut Device) {
-        if self.bus().is_some() {
+        if self.has_bus() {
             self.sensing.sensors = core::mem::take(&mut old.sensing.sensors);
             self.sensing.forget();
         }
@@ -227,10 +301,12 @@ impl Device {
     /// A person accepted what the device has now. `before` was its bus.
     pub(super) fn bus_accepted(&mut self, before: Option<&Function>) {
         match self.bus() {
-            None => self.sensing = Sensing::default(),
+            None => return self.sensing = Sensing::default(),
             Some(bus) if Some(bus) != before => self.sensing.forget(),
             Some(_) => {}
         }
+        let sensors = self.sensing.sensors.iter_mut();
+        sensors.for_each(|one| one.can_go = true);
     }
 }
 

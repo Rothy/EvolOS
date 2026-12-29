@@ -504,6 +504,7 @@ impl Device {
         (self.picture, self.coming) = (None, None);
         self.forget_states();
         self.end_jobs(&mut outcome);
+        self.stop_round();
         self.go_on(&mut outcome, now);
         outcome
     }
@@ -513,6 +514,7 @@ impl Device {
         self.has_line = false;
         self.sent = None;
         self.stop_seeing();
+        self.stop_round();
         Outcome {
             is_changed: true,
             ..Outcome::default()
@@ -892,6 +894,7 @@ impl Device {
             self.answered(job, reply, now, &mut outcome);
         }
         self.go_on(&mut outcome, now);
+        self.end_round(now);
         // The page changes once for each round, not with every value.
         if self.is_idle()
             && let Some(watch) = &mut self.watch
@@ -936,7 +939,8 @@ impl Device {
             return self.fail(&job, given_up(&job.wish, false), outcome);
         }
         if job.wish == Wish::Look {
-            return self.read_all(now);
+            self.read_all(now);
+            return self.compared(now);
         }
         let request = request(&job.wish);
         self.jobs.push_front(job);
@@ -967,6 +971,11 @@ impl Device {
         if matches!(reply, Reply::Refused(Refusal::NotLeading { .. })) && job.id.is_some() {
             // Somebody else took over since the last question.
             self.claims = self.lead.is_some();
+        }
+        // The person may have taken the right back in the meantime.
+        let is_missing = Err(DeviceProblem::Missing(Right::Observe));
+        if job.id.is_none() && self.check(&job.wish) == is_missing {
+            return;
         }
         match (job.wish, reply) {
             (Wish::About, Reply::About(about)) => {
@@ -1171,6 +1180,7 @@ impl Device {
             }
             self.fail(&job, given_up(&job.wish, !sent.is_look), &mut outcome);
         }
+        self.end_round(now);
         self.ask_news(now);
         self.ask_parts(now);
         self.go_on(&mut outcome, now);

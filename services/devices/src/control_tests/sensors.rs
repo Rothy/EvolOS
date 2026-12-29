@@ -1,5 +1,7 @@
 //! What Automation gets of the parts on the bus of a device.
 
+mod slow;
+
 use std::{
     collections::BTreeSet,
     sync::atomic::{AtomicU32, Ordering},
@@ -267,6 +269,7 @@ fn only_a_description_without_the_bus_ends_a_sensor() {
     let gone = ControlEvent::SensorGone(home.sensor(0));
     assert_eq!(events.iter().filter(|event| **event == gone).count(), 1);
     assert_eq!(sensors(&events).len(), 0);
+    assert_eq!(events.last(), Some(&home.has_bus(0, false)));
     home.seconds(60);
     assert_eq!(hear(&mut home.center), []);
 }
@@ -349,6 +352,7 @@ fn a_device_that_is_away_keeps_its_value_and_a_removed_one_nothing() {
         let gone = [
             ControlEvent::Gone(home.light(0)),
             ControlEvent::SensorGone(home.sensor(0)),
+            home.has_bus(0, false),
         ];
         assert_eq!(hear(&mut home.center), gone);
         home.seconds(60);
@@ -739,7 +743,23 @@ fn wishes_come_before_the_sensors() {
     talk.now += Duration::from_secs(60);
     talk.asked.clear();
     // The search is on its way, and its answer leads to a question for each part.
-    let sent = talk.devices.handle(Input::Nothing, talk.now);
+    let mut sent = talk.devices.handle(Input::Nothing, talk.now);
+    while let [
+        Output::Send {
+            number, request, ..
+        },
+    ] = &sent[..]
+        && **request != Request::Search
+    {
+        let (number, reply) = (*number, Box::new((talk.answer)(request)));
+        let input = Input::Reply {
+            device,
+            number,
+            reply,
+        };
+        sent = talk.devices.handle(input, talk.now);
+        sent.retain(|output| matches!(output, Output::Send { .. }));
+    }
     let [
         Output::Send {
             number, request, ..
@@ -788,4 +808,158 @@ fn another_list_does_not_end_a_sensor() {
         ..before
     };
     assert_eq!(sensors(&talk.hear()), [&unknown]);
+}
+
+/// A person has to agree first, whenever somebody describes it.
+#[test]
+fn no_value_of_a_bus_that_nobody_accepted_arrives() {
+    for wait in 0..32 {
+        let mut home = Home::with_sensors(1, 1, NEWEST);
+        home.connect_control();
+        home.seconds(40 + wait);
+        hear(&mut home.center);
+        let mut moved = bus();
+        moved.pin += 2;
+        home.describe(0, &[output(LIGHT, PIN), moved]);
+        home.things[0].device.board.shine(60);
+        home.work(0);
+        let mut events = Vec::new();
+        for _ in 0..60 {
+            home.seconds(1);
+            events.extend(hear(&mut home.center));
+        }
+        let told = sensors(&events);
+        let is_old = |one: &&DeviceSensor| one.thousandths == Some(100_000);
+        assert!(told.iter().rev().skip(1).all(is_old), "{wait}: {told:?}");
+        assert_eq!(told.last().expect("the end").thousandths, None, "{wait}");
+    }
+}
+
+/// It got good firmware again, and a person accepted what it has now.
+#[test]
+fn made_up_names_make_room_after_a_person_accepted_the_device_anew() {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let new_names = |request: &Request| match request {
+        Request::Measure(_) => {
+            let names = (0..8).map(|_| {
+                let count = COUNT.fetch_add(1, Ordering::Relaxed);
+                value(&format!("new {count}"), "")
+            });
+            Reply::Measured(names.collect())
+        }
+        request => with_light_sensor(request),
+    };
+    let moved = || Function { pin: 9, ..bus() };
+    let mut talk = Talk::new(1, new_names);
+    talk.control.connected(&mut talk.devices);
+    let mut known = BTreeSet::new();
+    let mut follow = |talk: &mut Talk| {
+        let mut newest = None;
+        for event in talk.hear() {
+            match event {
+                ControlEvent::Sensor(sensor) => {
+                    known.insert(sensor.id.name.clone());
+                    newest = Some(sensor);
+                }
+                ControlEvent::SensorGone(id) => assert!(known.remove(&id.name)),
+                _ => {}
+            }
+        }
+        (known.clone(), newest)
+    };
+    for light in 0..10 {
+        talk.measure(light);
+    }
+    let (made_up, _) = follow(&mut talk);
+    assert_eq!(made_up.len(), MAX_SENSORS);
+
+    talk.answer = with_light_sensor;
+    talk.measure(5);
+    assert_eq!(follow(&mut talk).0, made_up, "nobody has accepted that");
+    talk.answer = |request| match request {
+        Request::Functions => {
+            let functions = [Function { pin: 9, ..bus() }];
+            Reply::Functions(Functions::from_slice(&functions).unwrap())
+        }
+        request => with_light_sensor(request),
+    };
+    talk.measure(5);
+    let device = managers_tests::device(0);
+    let functions = vec![moved()];
+    talk.input(Input::Chat(DevicesRequest::Accept { device, functions }));
+    talk.input(Input::Nothing);
+    let (now, newest) = follow(&mut talk);
+    let newest = newest.expect("the light");
+    assert_eq!(
+        (&*newest.id.name, newest.thousandths),
+        ("23:light", Some(5))
+    );
+    // Only as many as the new ones need.
+    assert_eq!(now.len(), MAX_SENSORS);
+    assert_eq!(made_up.difference(&now).count(), 1);
+    // Whoever takes it over now does not get more either.
+    talk.answer = |request| match request {
+        Request::Functions => {
+            let functions = [Function { pin: 9, ..bus() }];
+            Reply::Functions(Functions::from_slice(&functions).unwrap())
+        }
+        Request::Measure(_) => {
+            let count = COUNT.fetch_add(1, Ordering::Relaxed);
+            let new = value(&format!("more {count}"), "");
+            Reply::Measured([new].into_iter().collect())
+        }
+        request => with_light_sensor(request),
+    };
+    let mut all = BTreeSet::new();
+    for light in 0..200 {
+        talk.measure(light);
+        all.extend(follow(&mut talk).0);
+    }
+    assert!(all.len() < 2 * MAX_SENSORS, "{}", all.len());
+}
+
+/// The search was on its way when the person took the right away.
+#[test]
+fn the_page_shows_no_parts_without_the_right_to_observe() {
+    let mut talk = Talk::new(1, with_light_sensor);
+    let device = managers_tests::device(0);
+    talk.input(Input::Chat(DevicesRequest::Watch(Some(device))));
+    let outputs = talk.devices.handle(Input::Nothing, talk.now);
+    let mut waiting = std::collections::VecDeque::from(outputs);
+    let mut parts = 0;
+    let mut is_allowed = true;
+    for _ in 0..200 {
+        let Some(output) = waiting.pop_front() else {
+            talk.now += SECOND;
+            waiting.extend(talk.devices.handle(Input::Nothing, talk.now));
+            continue;
+        };
+        match output {
+            Output::Chat(DevicesEvent::Part { .. }) if !is_allowed => parts += 1,
+            Output::Send {
+                number, request, ..
+            } => {
+                if is_allowed && *request == Request::Search {
+                    is_allowed = false;
+                    let observe = false;
+                    let rights = Rights {
+                        observe,
+                        ..Rights::ALL
+                    };
+                    let allow = DevicesRequest::Allow { device, rights };
+                    waiting.extend(talk.devices.handle(Input::Chat(allow), talk.now));
+                }
+                let reply = Box::new((talk.answer)(&request));
+                let input = Input::Reply {
+                    device,
+                    number,
+                    reply,
+                };
+                waiting.extend(talk.devices.handle(input, talk.now));
+            }
+            _ => {}
+        }
+    }
+    assert!(!is_allowed);
+    assert_eq!(parts, 0);
 }

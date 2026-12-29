@@ -342,8 +342,8 @@ impl Lines {
             }
         }
         waiting.sort_by_key(|&(is_idle, due, _)| (is_idle, due));
-        for (_, _, device) in waiting {
-            if self.all.len() >= MOST_LINES && !self.make_room(devices, now, steps) {
+        for (is_idle, _, device) in waiting {
+            if self.all.len() >= MOST_LINES && !self.make_room(devices, !is_idle, now, steps) {
                 return;
             }
             let visit = self.visits.iter().find(|visit| visit.device == device);
@@ -368,11 +368,17 @@ impl Lines {
     }
 
     /// Ends the visit that has lasted longest, if nobody needs it.
-    fn make_room(&mut self, devices: &Devices, now: Duration, steps: &mut Vec<Step>) -> bool {
+    fn make_room(
+        &mut self,
+        devices: &Devices,
+        for_needed: bool,
+        now: Duration,
+        steps: &mut Vec<Step>,
+    ) -> bool {
         let can_leave = |line: &&Line| {
             matches!(line.state, State::Open(_))
                 && now >= line.since + STAY
-                && !devices.is_busy(line.device)
+                && devices.can_leave(line.device, for_needed)
         };
         let oldest = self.all.iter().filter(can_leave);
         let oldest = oldest.min_by_key(|line| line.since);

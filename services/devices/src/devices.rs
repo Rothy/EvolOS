@@ -255,8 +255,19 @@ impl Devices {
     /// Whether somebody waits for something from this device or looks at it.
     pub fn is_busy(&self, key: PublicKey) -> bool {
         let mut all = self.all.iter();
-        let is_wanted = self.watched == Some(key) || self.introducing.is_running_on(key);
-        is_wanted || all.any(|device| device.key == key && device.is_busy())
+        self.is_wanted(key) || all.any(|device| device.key == key && device.is_busy())
+    }
+
+    fn is_wanted(&self, key: PublicKey) -> bool {
+        self.watched == Some(key) || self.introducing.is_running_on(key)
+    }
+
+    /// Whether this device can lose its line. It may finish reading its sensors, unless
+    /// somebody needs the other device.
+    pub fn can_leave(&self, key: PublicKey, for_needed: bool) -> bool {
+        let mut all = self.all.iter();
+        let is_measured = |device: &Device| device.key == key && device.is_only_measured();
+        !self.is_busy(key) || for_needed && !self.is_wanted(key) && all.any(is_measured)
     }
 
     /// When a visit is due because of the sensors of this device.

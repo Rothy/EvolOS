@@ -195,7 +195,10 @@ impl Host {
                 sensor.measured = sensor.measured.and_then(ago);
                 ControlEvent::Sensor(sensor)
             }
-            ControlEvent::Gone(_) | ControlEvent::SensorGone(_) | ControlEvent::Complete => event,
+            ControlEvent::Gone(_)
+            | ControlEvent::SensorGone(_)
+            | ControlEvent::Bus { .. }
+            | ControlEvent::Complete => event,
             ControlEvent::Waiting { id } if self.open.contains(&id) => event,
             ControlEvent::Switched { id, on } => {
                 self.close(id)?;

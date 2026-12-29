@@ -10,7 +10,7 @@ use core::ops::Bound;
 use evolos_device::PublicKey;
 use evolos_protocol::{ControlEvent, DeviceSensor};
 
-use crate::devices::Devices;
+use crate::{device::things::owner, devices::Devices};
 
 type Key = [u8; 32];
 
@@ -18,6 +18,8 @@ type Key = [u8; 32];
 pub struct Sensors {
     /// What Automation knows, and which measurement that was.
     told: BTreeMap<Key, Vec<(u32, DeviceSensor)>>,
+    /// The devices that have a bus, as far as it knows.
+    buses: BTreeSet<Key>,
     stale: BTreeSet<Key>,
     /// The device whose turn it is, and the next one of its sensors.
     turn: Option<(Key, usize)>,
@@ -44,7 +46,9 @@ impl Sensors {
         self.turn.take_if(|(key, _)| *key == device.0);
         let gone = self.told.remove(&device.0).unwrap_or_default();
         let gone = gone.into_iter();
-        gone.map(|(_, sensor)| ControlEvent::SensorGone(sensor.id))
+        let gone = gone.map(|(_, sensor)| ControlEvent::SensorGone(sensor.id));
+        let had_bus = self.buses.remove(&device.0);
+        gone.chain(had_bus.then(|| bus(device, false)))
     }
 
     /// The first time, each device has one turn. With `again`, they begin anew.
@@ -65,6 +69,9 @@ impl Sensors {
                 self.turn = None;
                 continue;
             };
+            if device.has_bus() && self.buses.insert(key) {
+                return Some(bus(device.key, true));
+            }
             let told = self.told.entry(key).or_default();
             let gone = told
                 .iter()
@@ -72,6 +79,9 @@ impl Sensors {
             if let Some(gone) = gone {
                 let (_, old) = told.swap_remove(gone);
                 return Some(ControlEvent::SensorGone(old.id));
+            }
+            if !device.has_bus() && self.buses.remove(&key) {
+                return Some(bus(device.key, false));
             }
             let Some(new) = device.sensor(index, is_active) else {
                 self.turn = None;
@@ -92,5 +102,12 @@ impl Sensors {
         let next = self.stale.range((start, Bound::Unbounded)).next();
         next.or_else(|| self.stale.first().filter(|_| again))
             .copied()
+    }
+}
+
+fn bus(device: PublicKey, is_accepted: bool) -> ControlEvent {
+    ControlEvent::Bus {
+        owner: owner(&device),
+        is_accepted,
     }
 }

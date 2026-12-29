@@ -116,6 +116,11 @@ impl Home {
         }
     }
 
+    fn has_bus(&self, number: usize, is_accepted: bool) -> ControlEvent {
+        let owner = owner(&self.key(number));
+        ControlEvent::Bus { owner, is_accepted }
+    }
+
     fn wish(&mut self, id: u32, thing: ThingId, on: bool) {
         let request = ControlRequest::Switch { id, thing, on };
         let effects = self.center.control(request, self.now);
@@ -262,7 +267,11 @@ fn automation_gets_what_a_person_accepted() {
     };
     assert_eq!(
         events,
-        [ControlEvent::Thing(light), ControlEvent::Thing(window)],
+        [
+            ControlEvent::Thing(light),
+            ControlEvent::Thing(window),
+            home.has_bus(0, true)
+        ],
         "a bus is no thing"
     );
 }

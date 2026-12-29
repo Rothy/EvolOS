@@ -74,7 +74,9 @@ pub struct DeviceSensor {
     /// may know it.
     pub thousandths: Option<i32>,
     /// When it was measured, on the steady clock of all cells and right within about
-    /// ten seconds. `None` if nobody knows how old it is.
+    /// ten seconds. While the network to another EvolOS with the devices fails, a value
+    /// can come up to half a minute late, and looks that much newer. `None` if nobody
+    /// knows how old it is.
     pub measured: Option<Duration>,
     /// The name of the device.
     pub device: String,
@@ -121,7 +123,7 @@ pub enum ControlEvent {
     Gone(ThingId),
     /// All things were sent once on this channel. What was not among them does not
     /// exist any more. This does not count for sensors: after a start, nobody knows
-    /// those of a device before its next visit.
+    /// those of a device before its next visit. See [`ControlEvent::Bus`] for them.
     Complete,
     /// A person is asked now. Another answer follows.
     Waiting {
@@ -152,8 +154,17 @@ pub enum ControlEvent {
     /// newest one waits for an Automation that is slow.
     Sensor(DeviceSensor),
     /// The device was removed, or a person accepted a description without the bus.
-    /// A part that is only gone keeps its sensors, without a value.
+    /// A part that is only gone keeps its sensors, without a value. If the device had
+    /// more names than there is room for, one that a person accepted anew can also lose
+    /// those that it does not measure any more.
     SensorGone(ThingId),
+    /// Whether the device with this [`ThingId::owner`] has a bus that a person accepted.
+    /// Each one that has comes before `Complete`, and then each change. Without one, the
+    /// device has no sensors, also none that Automation knows from an earlier channel.
+    Bus {
+        owner: [u8; 16],
+        is_accepted: bool,
+    },
 }
 
 /// Why something was not switched.

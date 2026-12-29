@@ -107,6 +107,64 @@ fn a_handover_ends_no_sensor() {
     assert_eq!((&new.id, new.thousandths), (&id, Some(100_000)));
 }
 
+/// Nobody saved the sensors, but what can have one is known before the end.
+#[test]
+fn after_a_start_the_bus_comes_before_the_end_and_the_sensor_after_it() {
+    let mut apart = Apart::new(2, 1).with_sensors();
+    let owner = apart.the_sensor(0).id.owner;
+    apart.home.switch_off(0);
+    apart.home.switch_on(0);
+    apart.start(0);
+    apart.pass(1);
+    // It takes a moment until the first device is there.
+    apart.home.connect_things(0);
+    apart.pass(3);
+    let heard = &apart.minds[0].heard;
+    let place = |is_it: &dyn Fn(&ControlEvent) -> bool| heard.iter().position(is_it).unwrap();
+    let is_accepted = true;
+    let bus = place(&|event| *event == ControlEvent::Bus { owner, is_accepted });
+    let end = place(&|event| *event == ControlEvent::Complete);
+    let sensor = place(&|event| matches!(event, ControlEvent::Sensor(_)));
+    assert!(bus < end && end < sensor, "{heard:?}");
+}
+
+/// Automation can know a sensor from before that, and nobody else does any more.
+#[test]
+fn what_ended_during_a_break_has_no_bus() {
+    // Automation was off when the device was removed.
+    let mut apart = Apart::separated(2, 1).with_sensors();
+    apart.pass(35);
+    assert_eq!(apart.minds[1].buses.len(), 1);
+    apart.home.switch_off(1);
+    let device = apart.home.things[0].0.key();
+    apart.ask(0, DevicesRequest::Remove { device });
+    apart.home.switch_on(1);
+    apart.start(1);
+    apart.pass(60);
+    let mind = &apart.minds[1];
+    assert!(mind.is_complete);
+    assert_eq!((mind.buses.len(), mind.sensors.len()), (0, 0));
+
+    // The PC was off when somebody took the bus out of the description.
+    let mut apart = Apart::new(2, 1).with_sensors();
+    let owner = apart.the_sensor(0).id.owner;
+    apart.home.switch_off(0);
+    let functions = vec![crate::tests::output(LIGHT, PIN)];
+    let device = &mut apart.home.things[0].0;
+    let described = Functions::from_slice(&functions).unwrap();
+    device.over_cable(Request::Describe(described));
+    let device = device.key();
+    apart.home.switch_on(0);
+    apart.home.connect_things(0);
+    apart.start(0);
+    apart.pass(15);
+    assert!(apart.minds[0].buses.contains(&owner), "nobody accepted it");
+    apart.ask(0, DevicesRequest::Accept { device, functions });
+    let is_accepted = false;
+    let gone = ControlEvent::Bus { owner, is_accepted };
+    assert_eq!(apart.minds[0].heard.last(), Some(&gone));
+}
+
 /// The second PC does nothing more by itself after that.
 fn leader() -> Alone {
     let mut alone = Alone::leader();

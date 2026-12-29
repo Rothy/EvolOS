@@ -46,8 +46,9 @@ pub enum ToLeader {
         agreed: bool,
     },
     /// Comes right before the [`ToLeader::Begin`] with the same number: this EvolOS
-    /// knows [`ControlEvent::Sensor`] and [`ControlEvent::SensorGone`]. An older one
-    /// would not count them, and then no more events may be on their way.
+    /// knows [`ControlEvent::Sensor`], [`ControlEvent::SensorGone`] and
+    /// [`ControlEvent::Bus`]. An older one would not count them, and then no more events
+    /// may be on their way.
     Sensors { stream: u32 },
 }
 
@@ -176,7 +177,11 @@ mod tests {
             &[0, 1],
         ];
         let measured = measured.concat();
-        let events: [(ControlEvent, &[u8]); 11] = [
+        let bus = ControlEvent::Bus {
+            owner: [7; 16],
+            is_accepted: true,
+        };
+        let events: [(ControlEvent, &[u8]); 12] = [
             (ControlEvent::Active(true), &[0, 1]),
             (ControlEvent::Thing(thing), &[&[1], &named[..]].concat()),
             (
@@ -209,6 +214,7 @@ mod tests {
                 ControlEvent::SensorGone(lamp()),
                 &[&[10], &[7; 16][..], b"\x04lamp"].concat(),
             ),
+            (bus, &[&[11], &[7; 16][..], &[1]].concat()),
         ];
         for (event, bytes) in events {
             let event = FromLeader::Event {

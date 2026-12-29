@@ -359,6 +359,8 @@ pub struct FakeDevice {
     pub calling: Option<Calling>,
     /// Of which requests the answers get lost.
     pub is_silent: fn(&Request) -> bool,
+    /// What it says in place of its own answer, as if somebody had taken it over.
+    pub claims: fn(&Request) -> Option<Reply>,
     /// Every new firmware crashes on this device.
     pub is_broken: bool,
 }
@@ -374,6 +376,7 @@ impl FakeDevice {
             cable: Receiver::new(),
             calling: None,
             is_silent: |_| false,
+            claims: |_| None,
             is_broken: false,
         };
         let functions = Functions::from_slice(functions).expect("few functions");
@@ -465,6 +468,8 @@ impl FakeDevice {
             // Somebody can be removed while still connected.
             self.node.knows(key).then_some(())?;
             let reply = self.node.answer(Asker::Owner(*key), &request);
+            let claimed = request.content.as_ref().and_then(self.claims);
+            let reply = claimed.unwrap_or(reply);
             if request.content.as_ref().is_some_and(self.is_silent) {
                 continue;
             }

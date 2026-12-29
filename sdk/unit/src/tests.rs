@@ -2,7 +2,7 @@
 //! unit share. The encryption is real, the network exists only in memory.
 
 use alloc::{collections::VecDeque, string::String, vec::Vec};
-use core::{net::SocketAddr, time::Duration};
+use core::{cell::Cell, net::SocketAddr, time::Duration};
 use evolos_device::PublicKey;
 use evolos_protocol::{
     Announcement, Changing, ConnectionEvent, FIRST_ACCEPTED, Joining, UNIT_PORT,
@@ -14,8 +14,14 @@ use crate::{Act, Managers, News, Order, Part, Seat, Unit, Unreadable};
 
 const STEP: Duration = Duration::from_millis(250);
 
+/// Not random, but not the same twice, so that a failure comes again.
 pub(crate) fn random(bytes: &mut [u8]) -> bool {
-    getrandom::fill(bytes).is_ok()
+    thread_local!(static COUNT: Cell<u64> = const { Cell::new(7) });
+    for byte in bytes {
+        let count = COUNT.replace(COUNT.get() + 1);
+        *byte = (count.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as u8;
+    }
+    true
 }
 
 #[derive(Default)]
@@ -96,6 +102,10 @@ pub(crate) struct Home {
     on_way: VecDeque<(usize, UnitConnectionEvent)>,
     /// The line breaks after so many more messages of this PC.
     pub breaks: Option<(usize, usize)>,
+    /// Its power goes instead, and it starts again.
+    pub restarts: bool,
+    /// Nothing that it still wanted to do happens.
+    without_power: Option<usize>,
 }
 
 fn address(pc: usize) -> SocketAddr {
@@ -130,6 +140,8 @@ impl Home {
             now: Duration::ZERO,
             on_way: VecDeque::new(),
             breaks: None,
+            restarts: false,
+            without_power: None,
         }
     }
 
@@ -203,6 +215,7 @@ impl Home {
     pub fn turn_off(&mut self, pc: usize) {
         self.pcs[pc].is_on = false;
         self.pcs[pc].announced = None;
+        self.on_way.retain(|(to, _)| *to != pc);
         let is_its = |line: &mut [(usize, u32); 2]| line.iter().any(|end| end.0 == pc);
         for [caller, called] in self.lines.extract_if(.., is_its) {
             let (other, id) = if caller.0 == pc { called } else { caller };
@@ -226,22 +239,57 @@ impl Home {
     }
 
     pub fn deliver(&mut self) {
-        while self.deliver_next().is_some() {}
+        loop {
+            if let Some(pc) = self.without_power.take() {
+                self.restart(pc);
+            }
+            if self.deliver_next().is_none() {
+                return;
+            }
+        }
+    }
+
+    /// With what is on its stick, and without its lines.
+    pub fn restart(&mut self, pc: usize) {
+        self.turn_off(pc);
+        let it = &mut self.pcs[pc];
+        let old = core::mem::take(&mut it.note.seat);
+        let mut new = Seat::default().with_unit(old.unit().cloned());
+        new.set_me(old.me().unwrap());
+        if let Some(follower) = old.follower() {
+            new.load_follower(&follower.write()).unwrap();
+        }
+        it.note.seat = new;
+        it.managers = Managers::new(random);
+        self.turn_on(pc);
     }
 
     /// At which PC something arrived.
     pub fn deliver_next(&mut self) -> Option<usize> {
         let (pc, event) = self.on_way.pop_front()?;
+        self.arrived(pc, event);
+        Some(pc)
+    }
+
+    /// What was sent last overtakes what comes from others.
+    pub fn deliver_last(&mut self) {
+        let (pc, event) = self.on_way.pop_back().unwrap();
+        self.arrived(pc, event);
+    }
+
+    fn arrived(&mut self, pc: usize, event: UnitConnectionEvent) {
         let it = &mut self.pcs[pc];
         if it.is_on {
             let acts = it.managers.event(event, &mut it.note, &it.me, self.now);
             self.carry(pc, acts);
         }
-        Some(pc)
     }
 
     pub fn carry(&mut self, pc: usize, acts: Vec<Act<String>>) {
         for act in acts {
+            if self.without_power == Some(pc) {
+                return;
+            }
             match act {
                 Act::Network(request) => self.network(pc, request),
                 Act::News(news) => self.pcs[pc].news.push(news),
@@ -291,6 +339,10 @@ impl Home {
                 {
                     if *count == 0 {
                         self.breaks = None;
+                        if self.restarts {
+                            self.without_power = Some(pc);
+                            return;
+                        }
                         return self.cut(pc, id);
                     }
                     *count -= 1;

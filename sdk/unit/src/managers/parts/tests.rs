@@ -4,7 +4,6 @@
 use super::super::*;
 use crate::{
     follower::Follower,
-    seat::Seat,
     talk::{KNOWS_PARTS, PART, WINDOW},
     tests::{Home, Pc},
 };
@@ -25,13 +24,21 @@ impl Pc {
 impl Home {
     /// This one sends whatever it likes.
     fn send_bytes(&mut self, from: usize, to: usize, plain: &[u8]) {
+        self.put_on_way(from, to, &[plain]);
+        self.deliver();
+    }
+
+    /// All of it at once.
+    fn put_on_way(&mut self, from: usize, to: usize, all: &[&[u8]]) {
         let key = self.key(to);
         let line = self.pcs[from].open(key);
         let State::Open(open) = &mut line.state else {
             unreachable!("it is open");
         };
-        let (id, data) = (line.id, open.secured.encrypt(plain));
-        self.send_raw(from, id, data);
+        let all = all.iter().map(|plain| open.secured.encrypt(plain));
+        let (data, id) = (all.collect::<Vec<_>>().concat(), line.id);
+        let send = UnitConnectionRequest::Send { id, data };
+        self.carry(from, Vec::from([Act::Network(send)]));
     }
 
     fn send_raw(&mut self, from: usize, id: u32, data: Vec<u8>) {
@@ -74,21 +81,10 @@ impl Home {
         assert_eq!(there.is_some(), back.is_some());
         there.is_some()
     }
+}
 
-    /// With what is on its stick.
-    fn restart(&mut self, pc: usize) {
-        self.turn_off(pc);
-        let it = &mut self.pcs[pc];
-        let old = core::mem::take(&mut it.note.seat);
-        let mut new = Seat::default().with_unit(old.unit().cloned());
-        new.set_me(old.me().unwrap());
-        if let Some(follower) = old.follower() {
-            new.load_follower(&follower.write()).unwrap();
-        }
-        it.note.seat = new;
-        it.managers = Managers::new(crate::tests::random);
-        self.turn_on(pc);
-    }
+fn bytes(talk: &Talk) -> Vec<u8> {
+    postcard::to_allocvec(talk).unwrap()
 }
 
 #[test]
@@ -108,10 +104,6 @@ fn an_unknown_message_is_skipped_and_a_changed_one_ends_the_line() {
         home.send_raw(from, id, crate::talk::frame(&[7; 30]));
         assert!(!home.are_connected(0, 1));
     }
-}
-
-fn bytes(talk: &Talk) -> Vec<u8> {
-    postcard::to_allocvec(talk).unwrap()
 }
 
 #[test]
@@ -443,6 +435,58 @@ fn after_a_change_the_old_lines_have_no_way() {
     assert!(home.messages(0).is_empty());
 }
 
+/// It only claims that. In the middle of the list, the copy would replace it.
+#[test]
+fn whoever_claims_to_have_the_list_does_not_stop_it() {
+    let mut home = Home::ready(2);
+    let text = "x".repeat(PART * WINDOW * 2);
+    home.write(0, &text);
+    home.keep(0, b"on");
+    home.go_on(0);
+    let (version, _) = home.pcs[0].note.seat.shared().unwrap();
+    let claims = Talk::Have {
+        version: Some(version),
+        cannot_save: false,
+    };
+    let sent = home.waiting();
+    home.put_on_way(1, 0, &[&bytes(&claims)]);
+    // The claim overtakes the list, so nobody has asked for more yet.
+    home.deliver_last();
+    home.go_on(0);
+    assert_eq!(home.waiting(), sent + 2, "only the answer");
+    home.pass(4);
+    assert_eq!(home.texts()[1], text);
+    assert_eq!(home.states(), [b"on", b"on"]);
+}
+
+/// It could be active already, and takes a copy from nobody then.
+#[test]
+fn the_next_active_manager_gets_no_copy_any_more() {
+    let mut home = Home::ready(2);
+    home.order(0, Order::ChangeActive(home.key(1)));
+    home.go_on(0);
+    assert_eq!(home.waiting(), 1, "that it is the next one");
+    home.keep(0, b"late");
+    home.go_on(0);
+    assert_eq!(home.waiting(), 1);
+    home.pass(20);
+    assert_eq!(home.active(), [(1, 2)]);
+    assert_eq!(home.states(), [b"", b""]);
+}
+
+#[test]
+fn a_message_right_after_the_change_does_not_count() {
+    let mut home = Home::ready(2);
+    home.order(0, Order::ChangeActive(home.key(1)));
+    home.go_on(0);
+    let leads = bytes(&Talk::Leads(2));
+    let message = bytes(&Talk::Message(AUTOMATION, b"late".into()));
+    home.put_on_way(1, 0, &[&leads, &message]);
+    home.deliver_last();
+    assert_eq!(home.active(), []);
+    assert!(home.messages(0).is_empty());
+}
+
 #[test]
 fn a_person_moves_it_and_all_know() {
     let mut home = Home::ready(3);
@@ -494,4 +538,234 @@ fn only_a_person_at_the_active_manager_moves_it_and_only_if_it_works() {
     home.turn_off(1);
     home.order(0, Order::Run(AUTOMATION, home.key(1)));
     assert_eq!(home.runs(), [0, 0]);
+}
+
+impl Home {
+    /// All have what the active manager has, and there is only one.
+    fn assert_agreed(&mut self) -> usize {
+        let active = self.active();
+        assert_eq!(active.len(), 1, "{active:?}");
+        let active = active[0].0;
+        for pc in 0..self.pcs.len() {
+            assert_eq!(self.follower(pc), self.follower(active), "{pc}");
+            assert_eq!(self.texts()[pc], self.texts()[active], "{pc}");
+            assert!(pc == active || self.has_way(active, pc), "{pc}");
+        }
+        active
+    }
+
+    /// The first one has the devices, the second one runs Automation.
+    fn separated(count: usize) -> Home {
+        let mut home = Home::ready(count);
+        home.keep(0, b"on");
+        home.run_on(0, 1);
+        home.pass(4);
+        assert_eq!(home.runs(), alloc::vec![1; count]);
+        home
+    }
+}
+
+#[test]
+fn whoever_goes_gives_the_role_back() {
+    for leaves in [true, false] {
+        let mut home = Home::separated(3);
+        let key = home.key(1);
+        match leaves {
+            true => home.order(1, Order::Leave),
+            false => home.order(0, Order::Remove(key)),
+        }
+        home.pass(8);
+        let runs = [0, 2].map(|pc| home.pcs[pc].note.seat.runs_on());
+        assert_eq!(runs, [Some(home.key(0)); 2]);
+        assert_eq!(home.follower(0).number(), 2);
+        assert_eq!(home.follower(2), home.follower(0));
+        assert_eq!(home.follower(0).state(), b"on");
+        if !leaves {
+            // It still believes in the old unit, so it has to leave first.
+            home.order(1, Order::Leave);
+        }
+        assert_eq!(home.follower(1), Follower::default());
+        assert!(home.pcs[1].note.seat.runs_here());
+        // With the same key again, it is one like any other.
+        home.pcs[1].news.clear();
+        home.join(1);
+        home.pass(4);
+        assert_eq!(home.assert_agreed(), 0);
+        assert_eq!(home.runs(), [0; 3]);
+    }
+}
+
+#[test]
+fn at_the_end_of_the_unit_it_runs_here() {
+    let mut home = Home::separated(2);
+    home.pcs[0].note.seat.end();
+    home.pass(4);
+    assert!(home.pcs[0].note.seat.runs_here());
+    assert_eq!(home.follower(0).state(), b"on");
+    assert!(!home.are_connected(0, 1));
+    assert!(!home.has_way(0, 1));
+}
+
+#[test]
+fn a_planned_change_keeps_who_runs_it() {
+    for (is_separated, to, runs) in [(false, 1, 1), (true, 1, 1), (true, 2, 1)] {
+        let mut home = match is_separated {
+            true => Home::separated(3),
+            false => Home::ready(3),
+        };
+        home.keep(0, b"last");
+        home.order(0, Order::ChangeActive(home.key(to)));
+        home.pass(40);
+        assert_eq!(home.assert_agreed(), to);
+        assert_eq!(home.runs(), [runs; 3]);
+        assert_eq!(home.states(), [b"last"; 3]);
+        // Together again: from now on, it goes along.
+        if to == runs {
+            home.order(to, Order::ChangeActive(home.key(0)));
+            home.pass(40);
+            assert_eq!(home.assert_agreed(), 0);
+            assert_eq!(home.runs(), [0; 3]);
+        }
+    }
+}
+
+#[test]
+fn after_a_failure_the_record_of_the_new_one_counts() {
+    for (to, runs) in [(1, 1), (2, 1)] {
+        let mut home = Home::separated(3);
+        home.turn_off(0);
+        home.order(to, Order::TakeOver);
+        home.pass(40);
+        home.keep(to, b"new");
+        home.pass(8);
+        // It comes back with an old state, and it ran nothing.
+        home.turn_on(0);
+        home.pass(300);
+        assert_eq!(home.assert_agreed(), to);
+        assert_eq!(home.runs(), [runs; 3]);
+        assert_eq!(home.states(), [b"new"; 3]);
+    }
+}
+
+/// A change of who runs it, a new state and a planned change, one after the
+/// other.
+fn change_all(home: &mut Home) {
+    home.run_on(0, 1);
+    home.pass(4);
+    home.keep(0, b"new");
+    home.pass(4);
+    home.order(0, Order::ChangeActive(home.key(2)));
+    home.pass(8);
+}
+
+/// Each message gets lost once, and with it the line.
+#[test]
+fn whatever_gets_lost_all_have_the_same_in_the_end() {
+    for pc in 0..3 {
+        let mut count = 0;
+        loop {
+            let mut home = Home::ready(3);
+            home.breaks = Some((pc, count));
+            change_all(&mut home);
+            if home.breaks.is_some() {
+                break;
+            }
+            home.pass(400);
+            home.assert_agreed();
+            assert_eq!(home.states(), [b"new"; 3], "{pc} {count}");
+            count += 1;
+        }
+        assert!(count > 3, "{pc} {count}");
+    }
+}
+
+/// Each EvolOS loses its power at each of its messages.
+#[test]
+fn whoever_starts_again_has_the_same_in_the_end() {
+    for pc in 0..3 {
+        let mut count = 0;
+        loop {
+            let mut home = Home::ready(3);
+            home.breaks = Some((pc, count));
+            home.restarts = true;
+            change_all(&mut home);
+            if home.breaks.is_some() {
+                break;
+            }
+            home.pass(400);
+            home.assert_agreed();
+            assert_eq!(home.states(), [b"new"; 3], "{pc} {count}");
+            count += 1;
+        }
+        assert!(count > 3, "{pc} {count}");
+    }
+}
+
+/// With one active manager, the number never gets smaller for anybody.
+#[test]
+fn with_one_active_manager_the_number_only_grows() {
+    let mut chance = Chance(5);
+    let mut home = Home::ready(3);
+    let mut numbers = [0; 3];
+    for step in 0..2000 {
+        match chance.below(6) {
+            0 => home.run_on(0, chance.below(3)),
+            1 => home.keep(0, &u32::to_be_bytes(step)),
+            2 => home.breaks = Some((chance.below(3), chance.below(9))),
+            3 => home.restart(chance.below(3)),
+            _ => home.pass(1 + chance.below(9) as u32),
+        }
+        for (pc, last) in numbers.iter_mut().enumerate() {
+            let number = home.follower(pc).number();
+            assert!(number >= *last, "{step} {pc}");
+            *last = number;
+        }
+    }
+    home.breaks = None;
+    home.pass(400);
+    assert_eq!(home.assert_agreed(), 0);
+    assert!(numbers[0] > 50, "{numbers:?}");
+}
+
+/// Not random, so that a failure comes again.
+struct Chance(u64);
+
+impl Chance {
+    fn below(&mut self, end: usize) -> usize {
+        self.0 = self.0.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(11);
+        (self.0 >> 33) as usize % end
+    }
+}
+
+#[test]
+fn after_any_trouble_all_have_the_record_of_the_active_one() {
+    for seed in 0..40 {
+        let mut chance = Chance(seed);
+        let mut home = Home::ready(3);
+        for step in 0..60 {
+            let (pc, other) = (chance.below(3), chance.below(3));
+            match chance.below(8) {
+                0 => home.run_on(pc, other),
+                1 => {
+                    let state = u32::to_be_bytes(step);
+                    home.pcs[pc].note.seat.keep(state.into());
+                }
+                2 => home.breaks = Some((pc, chance.below(9))),
+                3 => home.restart(pc),
+                4 => home.order(pc, Order::ChangeActive(home.key(other))),
+                5 => home.order(pc, Order::TakeOver),
+                _ => home.pass(1 + chance.below(40) as u32),
+            }
+        }
+        home.breaks = None;
+        home.pass(600);
+        if home.active().is_empty() {
+            // The next one lost its power before it was active. A person decides.
+            for pc in 0..3 {
+                home.order(pc, Order::TakeOver);
+            }
+            home.pass(600);
+        }
+        home.assert_agreed();
+    }
 }

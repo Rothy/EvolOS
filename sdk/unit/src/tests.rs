@@ -10,13 +10,19 @@ use evolos_protocol::{
 };
 use evolos_secure::Identity;
 
+mod old;
+
 use crate::{Act, Managers, News, Order, Part, Seat, Unit, Unreadable};
 
 const STEP: Duration = Duration::from_millis(250);
 
 /// Not random, but not the same twice, so that a failure comes again.
 pub(crate) fn random(bytes: &mut [u8]) -> bool {
-    thread_local!(static COUNT: Cell<u64> = const { Cell::new(7) });
+    // It is `const`, but Clippy does not see that on Windows.
+    thread_local! {
+        #[allow(clippy::missing_const_for_thread_local)]
+        static COUNT: Cell<u64> = const { Cell::new(7) };
+    }
     for byte in bytes {
         let count = COUNT.replace(COUNT.get() + 1);
         *byte = (count.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as u8;
@@ -90,6 +96,8 @@ pub(crate) struct Pc {
     pub news: Vec<News>,
     /// From the part on another EvolOS.
     pub messages: Vec<(PublicKey, Vec<u8>)>,
+    /// It is an EvolOS from before, and only the text is in its note.
+    old: Option<old::Old>,
 }
 
 pub(crate) struct Home {
@@ -127,6 +135,7 @@ impl Pc {
             is_on: true,
             news: Vec::new(),
             messages: Vec::new(),
+            old: None,
         }
     }
 }
@@ -180,9 +189,12 @@ impl Home {
 
     pub fn order(&mut self, pc: usize, order: Order) {
         let it = &mut self.pcs[pc];
-        let acts = it
-            .managers
-            .order(order, &mut it.note, Some(&it.me), self.now);
+        let acts = match &mut it.old {
+            Some(old) => old.order(order, &it.me),
+            None => it
+                .managers
+                .order(order, &mut it.note, Some(&it.me), self.now),
+        };
         self.carry(pc, acts);
         self.deliver();
     }
@@ -200,7 +212,10 @@ impl Home {
     /// What it sends stays on its way.
     pub fn go_on(&mut self, pc: usize) {
         let it = &mut self.pcs[pc];
-        if it.is_on {
+        if let Some(old) = &mut it.old {
+            let acts = old.go_on(&it.note, &it.me, self.now);
+            self.carry(pc, acts);
+        } else if it.is_on {
             let text = it.note.text.clone();
             let write = |unit: &Unit| postcard::to_allocvec(&(unit, &text)).unwrap();
             let mut stamp = [0; 4];
@@ -279,7 +294,10 @@ impl Home {
 
     fn arrived(&mut self, pc: usize, event: UnitConnectionEvent) {
         let it = &mut self.pcs[pc];
-        if it.is_on {
+        if let Some(old) = &mut it.old {
+            let acts = old.event(event, &mut it.note, &it.me);
+            self.carry(pc, acts);
+        } else if it.is_on {
             let acts = it.managers.event(event, &mut it.note, &it.me, self.now);
             self.carry(pc, acts);
         }

@@ -9,7 +9,7 @@ use crate::{
     talk::{KNOWS_PARTS, MOST_MESSAGE, PART, WINDOW},
 };
 
-/// What has arrived in `Part`s.
+/// What is on its way in `Part`s.
 pub(super) enum What {
     List,
     Copy,

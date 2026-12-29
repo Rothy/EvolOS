@@ -5,8 +5,8 @@
 use alloc::{format, string::String, vec, vec::Vec};
 use core::arch::x86_64::_rdtsc;
 use evolos_saved::{
-    AUTOMATE, BLOCK, DEVICES, Id, Layout, ModelFile, REPORT_BYTES, Record, SETTINGS, VIEWS_BYTES,
-    belongs_to, chosen, fill_report, model_name, unfinished_report,
+    AUTOMATE, BLOCK, DEVICES, Id, Layout, ModelFile, REPORT_BYTES, Record, SETTINGS, TASKS,
+    VIEWS_BYTES, belongs_to, chosen, fill_report, model_name, unfinished_report,
 };
 use uefi::{
     CString16,
@@ -52,6 +52,7 @@ pub fn prepare(about: &str) -> Result<String, &'static str> {
     for (layout, lost) in [
         (DEVICES, "paired devices cannot be saved"),
         (AUTOMATE, "the state of Automation cannot be saved"),
+        (TASKS, "tasks cannot be saved"),
     ] {
         let is_there = is_complete(&mut folder, layout, &id);
         if !is_there && create(&mut folder, layout, id).is_none() {

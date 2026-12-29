@@ -2160,6 +2160,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-tasks"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+ "evolos-saved",
+ "postcard",
+ "serde",
+]
+
+[[package]]
 name = "evolos-ti"
 version = "0.1.0"
 

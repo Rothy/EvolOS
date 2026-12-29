@@ -31,6 +31,7 @@ mod serial;
 mod settings;
 mod sharing;
 mod tags;
+mod tasks;
 mod time;
 mod units;
 mod updates;
@@ -108,6 +109,12 @@ pub use sharing::{
     TriedDevice,
 };
 pub use tags::{MAX_TAG, MAX_TAGS, TYPE, Tag, add_tag, read_tags, tags_text};
+pub use tasks::{
+    MAX_LIVE_TASKS, MAX_PAST_TASKS, MAX_TASK_KEY, MAX_TASK_PARTS, MAX_TASK_STEP, MAX_TASK_TEXT,
+    MAX_TASK_THING, MAX_TASK_TITLE, MAX_TASKS, NewTask, Task, TaskEvent, TaskFileEvent,
+    TaskFileRequest, TaskKeeping, TaskPart, TaskProblem, TaskRequest, TaskState, TaskTag,
+    TasksEvent, TasksRequest,
+};
 pub use time::{
     MADE, TIME_SERVERS, TimeEvent, TimeRequest, TimeServerEvent, TimeServerRequest, TimeSource,
 };
@@ -291,6 +298,15 @@ pub enum Service {
     /// The cell `analysis` sends [`PhotosRequest`], the storage answers with
     /// [`PhotosEvent`].
     Photos,
+    /// The program sends [`TasksRequest`], the cell `tasks` answers with
+    /// [`TasksEvent`].
+    Tasks,
+    /// This part of EvolOS sends [`TaskRequest`], the cell `tasks` answers with
+    /// [`TaskEvent`]. The cell `tasks` knows only from here who has the other end.
+    TasksOf(TaskPart),
+    /// The cell `tasks` sends [`TaskFileRequest`], the storage answers with
+    /// [`TaskFileEvent`].
+    TaskFile,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1097,6 +1113,43 @@ mod tests {
         assert!(link::encode(&saved).len() <= MAX_MESSAGE);
         let save = DeviceListRequest::SaveAutomation { data, last };
         assert!(link::encode(&save).len() <= MAX_MESSAGE);
+        let save = TaskFileRequest::Save {
+            data: vec![0xFF; MAX_TEXT],
+            last: true,
+        };
+        assert!(link::encode(&save).len() <= MAX_MESSAGE);
+        let content = TaskFileEvent::Content {
+            data: vec![0xFF; MAX_TEXT],
+            last: true,
+        };
+        assert!(link::encode(&content).len() <= MAX_MESSAGE);
+        let put = TaskRequest::Put(NewTask {
+            key: "x".repeat(MAX_TASK_KEY),
+            title: "x".repeat(MAX_TASK_TITLE),
+            text: "x".repeat(MAX_TASK_TEXT),
+            step: "x".repeat(MAX_TASK_STEP),
+            thing: "x".repeat(MAX_TASK_THING),
+            tags: vec![TaskTag::Operator; TaskTag::COUNT],
+            ago: core::time::Duration::MAX,
+            until: Some(u64::MAX),
+        });
+        assert!(link::encode(&put).len() <= MAX_MESSAGE);
+        let task = TasksEvent::Task(Task {
+            id: u32::MAX,
+            part: TaskPart(u8::MAX),
+            title: "x".repeat(MAX_TASK_TITLE),
+            text: "x".repeat(MAX_TASK_TEXT),
+            step: "x".repeat(MAX_TASK_STEP),
+            thing: "x".repeat(MAX_TASK_THING),
+            tags: vec![TaskTag::Operator; TaskTag::COUNT],
+            state: TaskState::NotNow,
+            is_over: true,
+            by_person: true,
+            since: Some(u64::MAX),
+            finished: Some(u64::MAX),
+            until: Some(u64::MAX),
+        });
+        assert!(link::encode(&task).len() <= MAX_MESSAGE);
         let data = ConnectionEvent::Data {
             id: u32::MAX,
             data: vec![0xFF; MAX_TEXT],

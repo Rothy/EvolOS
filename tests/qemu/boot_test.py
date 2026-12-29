@@ -100,7 +100,7 @@ CHOSEN = "chosen.gguf"
 TO_THE_SECOND_DISK = ["tab", "tab", "tab", "tab", "ret"]
 # From the models that "find models" opens.
 TO_THE_OTHER_KEYS = ["ret", "ret"]
-WITH_AN_ID = {f"/EVOLOS     /SAVED      /{name}" for name in ("SETTINGSDAT", "DEVICES DAT", "AUTOMATEDAT")}
+WITH_AN_ID = {f"/EVOLOS     /SAVED      /{name}" for name in ("SETTINGSDAT", "DEVICES DAT", "AUTOMATEDAT", "TASKS   DAT")}
 HARDWARE = "/EVOLOS     /SAVED      /HARDWARETXT"
 # The firmware has a driver for this source and offers its numbers.
 FIRMWARE_RANDOM = ("-device", "virtio-rng-pci")

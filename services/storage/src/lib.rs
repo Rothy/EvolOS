@@ -10,6 +10,7 @@ mod device_files;
 pub mod fat;
 mod file;
 mod firmware;
+mod kept;
 mod keys;
 mod model_reader;
 mod models;

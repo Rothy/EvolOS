@@ -1785,11 +1785,12 @@ def join_a_unit(guest: Guest, person: Person, network: FakeNetwork) -> None:
         other.look()
         log, there = len(guest.output), len(second.output)
         take_over(other)
-        second.expect("others can connect: true", REPLY_TIMEOUT, there)
-        second.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, there)
         second.expect("[storage] saved the list of devices", REPLY_TIMEOUT, there)
-        guest.expect("changing the active manager: Done", REPLY_TIMEOUT, log)
-        guest.expect("others can connect: false", REPLY_TIMEOUT, log)
+        # Each line after the one before: during the change, both say more about the unit.
+        there = second.expect("others can connect: true", REPLY_TIMEOUT, there)
+        second.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, there)
+        log = guest.expect("changing the active manager: Done", REPLY_TIMEOUT, log)
+        log = guest.expect("others can connect: false", REPLY_TIMEOUT, log)
         log = guest.expect("connected: 1, up to date: 1", REPLY_TIMEOUT, log)
 
     # The new active manager loses its power, and the first one takes over again.

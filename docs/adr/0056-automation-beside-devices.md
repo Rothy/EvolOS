@@ -178,7 +178,7 @@ It could also give false notes to keep, one record every ten seconds. A whole Ev
 
 - On a PC, device management was tested with the code of real devices on boards that exist only in memory. This includes a flood of wishes and an Automation that reads nothing. The list, the view and the card were tested with messages that we wrote.
 - Automation on another EvolOS was tested in the memory of a PC, with two and three EvolOS, the real encryption and the code of real devices. The line breaks at each message, one of the EvolOS lies and floods, and in long stories by chance they move everything, lose their power and start with old files. Nothing was ever switched without a yes where Automation runs, and in the end all agreed. The real `automate` went through the steps of the scene below.
-- The scene `tests/qemu/boot_test.py "runs Automation on another computer"` does the same with two computers in QEMU. It has not been played yet.
+- The scene `tests/qemu/boot_test.py "runs Automation on another computer"` does the same with two computers in QEMU, and passed on 2026-12-29.
 - [`intruder`](../../tests/intruder/src/main.rs) is a cell that takes the place of Automation in EvolOS, lies, floods its channels, logs all it receives and crashes. In QEMU, none of its wishes was carried out, nobody saw a card, and it got no key.
 - In QEMU, a person switches the light of a fake device from the list, after a no and a yes, and again after Automation was ended.
 - On 2026-12-28, EvolOS in QEMU switched an output of a real board from the list, after a yes on the card. An agent watched this with the tool for the cable.

@@ -11,7 +11,7 @@ use evolos_cell::{
     log,
 };
 use evolos_manager::{
-    boot_info::screen_bytes,
+    boot_info::{SCREEN_IN_MEMORY, screen_bytes},
     manifest::{CELLS, Driver, Grant, Match},
     pci,
 };
@@ -40,13 +40,14 @@ impl Manager {
     pub fn grant(&mut self, index: usize, grant: Grant) -> Result<(), Error> {
         match grant {
             Grant::Screen => {
-                let Some((address, screen)) = self.info.screen else {
-                    log!("this PC has no usable screen");
-                    return Err(Error::BadArgument);
+                let (screen, memory) = if let Some((address, screen)) = self.info.screen {
+                    let bytes = screen_bytes(screen);
+                    (screen, self.hardware.device_memory(address, bytes, true)?)
+                } else {
+                    log!("no screen, drawing into memory");
+                    let bytes = screen_bytes(SCREEN_IN_MEMORY);
+                    (SCREEN_IN_MEMORY, Handle::memory(bytes)?)
                 };
-                let memory = self
-                    .hardware
-                    .device_memory(address, screen_bytes(screen), true)?;
                 self.give(index, FromManager::Screen(screen), memory, ENDPOINT)
             }
             Grant::Device(matches) => {

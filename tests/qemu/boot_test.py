@@ -35,6 +35,7 @@ from fat32 import write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
 from hanging import SILENT, hanging_chat, replace_chat  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
+from no_screen import NO_SCREEN, without_screen  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
@@ -1539,11 +1540,14 @@ def saved_records(data: bytes) -> tuple[set[bytes], list[tuple[int, bytes]]]:
     return ids, found
 
 
-def choose_model(folder: Path, model: Path) -> None:
+def save_settings(folder: Path, settings: str) -> None:
     folder.mkdir()
+    (folder / "SETTINGS.DAT").write_bytes(saved_record(1, settings).ljust(SAVED_BYTES, b"\0"))
+
+
+def choose_model(folder: Path, model: Path) -> None:
+    save_settings(folder, CHOICE.format(size=model.stat().st_size, memory=1))
     shutil.copyfile(model, folder / "MODEL1.GGU")
-    choice = CHOICE.format(size=model.stat().st_size, memory=1)
-    (folder / "SETTINGS.DAT").write_bytes(saved_record(1, choice).ljust(SAVED_BYTES, b"\0"))
 
 
 def change_choice(image: Path, counter: int, size: int, memory: int) -> None:
@@ -1743,6 +1747,7 @@ OBEDIENT = tuple(
 SCENES = [
     ("starts, types and shuts down without a model", without_model, None, ()),
     ("does the same with a driver that is a program", driver_as_program, None, ()),
+    ("runs without a screen, and hears the keyboard", without_screen, None, NO_SCREEN),
     ("starts a chat that hangs again, but not for ever", hanging_chat, None, ()),
     (
         "finds the way into the internet again after every fault",
@@ -2021,7 +2026,7 @@ SCENES = [
 
 def report(guest: Guest, folder: Path, picture: Path) -> None:
     print(guest.output[-6000:])
-    if guest.process.poll() is None:
+    if guest.process.poll() is None and guest.has_screen:
         guest.screenshot(folder / picture.name)
         shutil.copyfile(folder / picture.name, picture)
         print(f"The screen: {picture}")
@@ -2067,6 +2072,9 @@ def run(*parts: str) -> None:
                 shutil.copyfile(KEYS, keys)
             if isinstance(scene, tuple) and {open_page, allow_scripts} & set(scene):
                 trust_test_sites(folder / "stick")
+            if scene is without_screen:
+                # Nobody would see that Setup is open.
+                save_settings(saved, "setup finished\n")
             if scene is hanging_chat:
                 replace_chat(folder / "stick")
             if scene is with_intruder:

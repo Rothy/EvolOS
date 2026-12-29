@@ -155,6 +155,7 @@ class Guest:
         if OLD_AMD[1] in devices:
             accelerator = "tcg"
         self.has_stick = True
+        self.has_screen = ("-vga", "none") not in zip(devices, devices[1:])
         self.command = lambda: [
             *command(
                 image if self.has_stick else None,

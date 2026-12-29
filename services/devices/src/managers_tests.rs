@@ -42,6 +42,9 @@ pub(crate) struct Pc {
     pub log: Vec<String>,
     /// How often it wanted to restart itself without its chat.
     pub restarts: usize,
+    /// What its `UNIT.DAT` has, and what is still on the way there.
+    pub unit_file: Vec<u8>,
+    saving: Vec<u8>,
     /// Its clock started so much earlier than the one of the home.
     pub ahead: Duration,
 }
@@ -85,9 +88,10 @@ fn place(pc: usize) -> SocketAddr {
     address(&format!("[fe80::{}]:{UNIT_PORT}", pc + 1))
 }
 
-fn pc(list: &[u8], record: &[u8]) -> Pc {
+fn pc(list: &[u8], record: &[u8], unit_file: &[u8]) -> Pc {
     let mut center = Center::new(random);
     load(&mut center, list, record);
+    assert_eq!(center.unit_loaded(unit_file, true), Ok(true));
     Pc {
         center,
         is_on: true,
@@ -99,6 +103,8 @@ fn pc(list: &[u8], record: &[u8]) -> Pc {
         notes: Vec::new(),
         log: Vec::new(),
         restarts: 0,
+        unit_file: unit_file.into(),
+        saving: Vec::new(),
         ahead: Duration::ZERO,
     }
 }
@@ -112,7 +118,7 @@ impl Pc {
 impl Home {
     fn new(count: usize) -> Home {
         let mut home = Home {
-            pcs: (0..count).map(|_| pc(&[], &[])).collect(),
+            pcs: (0..count).map(|_| pc(&[], &[], &[])).collect(),
             now: Duration::ZERO,
             waiting: VecDeque::new(),
             is_following: false,
@@ -237,8 +243,18 @@ impl Home {
     /// Answers what the storage would.
     pub fn read_files(&mut self, at: usize) {
         while let Some(request) = self.pcs[at].center.next_save() {
-            let DeviceListRequest::Firmware { chip, start } = request else {
-                continue;
+            let (chip, start) = match request {
+                DeviceListRequest::Firmware { chip, start } => (chip, start),
+                DeviceListRequest::SaveUnit { data, last } => {
+                    let pc = &mut self.pcs[at];
+                    pc.saving.extend(data);
+                    if last {
+                        pc.unit_file = core::mem::take(&mut pc.saving);
+                        pc.center.unit_saved(Saving::Done);
+                    }
+                    continue;
+                }
+                _ => continue,
             };
             let file = self.files.get(&chip).map_or(&[][..], Vec::as_slice);
             let rest = file.get(start as usize..).unwrap_or_default();
@@ -475,11 +491,11 @@ impl Home {
         record.map(Follower::write).unwrap_or_default()
     }
 
-    /// With both files of its stick.
+    /// With all files of its stick.
     pub fn switch_on_from(&mut self, at: usize, list: &[u8], record: &[u8]) {
         self.pcs[at] = Pc {
             ahead: self.pcs[at].ahead,
-            ..pc(list, record)
+            ..pc(list, record, &self.pcs[at].unit_file)
         };
         self.start(at);
     }
@@ -492,7 +508,7 @@ impl Home {
         center.automation_saved(Saving::Fails);
         self.pcs[at] = Pc {
             center,
-            ..pc(&[], &[])
+            ..pc(&[], &[], &[])
         };
         self.start(at);
     }
@@ -737,7 +753,7 @@ fn an_active_manager_that_forgot_something_is_still_right() {
     home.pass(1);
     assert_eq!(home.names(1)[0].1, "Lost");
     home.switch_off(0);
-    home.pcs[0] = pc(&old, &[]);
+    home.pcs[0] = pc(&old, &[], &home.pcs[0].unit_file);
     home.start(0);
     home.ask(0, rename("Kept"));
     home.pass(40);

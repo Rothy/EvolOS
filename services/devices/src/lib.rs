@@ -36,6 +36,8 @@ mod lines;
 mod list_file;
 #[cfg(test)]
 mod managers_tests;
+#[cfg(test)]
+mod operating_tests;
 mod pairing;
 #[cfg(test)]
 mod pairing_tests;

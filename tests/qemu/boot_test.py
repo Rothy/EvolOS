@@ -844,7 +844,7 @@ def build_camera_driver(guest: Guest, person: Person, network: fake_odd_camera.C
 def see_own_camera(guest: Guest, person: Person, network: fake_odd_camera.CameraNetwork) -> None:
     """The driver starts with the PC, but the camera only when a person opens it."""
     camera = network.camera
-    guest.expect("[network] Online", BOOT_TIMEOUT)
+    guest.expect("on loan to a driver", BOOT_TIMEOUT)
     person.wait("the chat", lambda now: not now.shows_setup())
     for count in (1, 2):
         assert (camera.starts, camera.is_on) == (count - 1, False), "nobody looks"

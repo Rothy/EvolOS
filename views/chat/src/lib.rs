@@ -7,6 +7,7 @@ extern crate alloc;
 pub mod app;
 mod automation;
 mod camera;
+mod card;
 mod devices;
 mod drivers;
 pub mod hosted;

@@ -13,7 +13,7 @@ use evolos_protocol::{
     ThingKind, WindowEvent, keys,
 };
 use evolos_setup::{Action as Change, Section};
-use std::vec;
+use std::{time::Duration, vec};
 
 pub(super) const HALL: PublicKey = PublicKey([3; 32]);
 

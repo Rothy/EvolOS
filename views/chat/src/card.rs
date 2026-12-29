@@ -1,0 +1,79 @@
+//! Cards that open by themselves, because another cell or another computer wants
+//! something. Whatever a person did before the card was on the screen cannot have
+//! been meant for it.
+
+use core::time::Duration;
+use evolos_elements::flow::Scroll;
+
+use crate::app::{Action, App, Question};
+
+/// A card can appear below a finger that already clicks on something else, or
+/// while somebody goes through the list with the keyboard.
+const TOO_EARLY: Duration = Duration::from_millis(500);
+
+/// Whether a person can have seen the card.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Seen {
+    #[default]
+    No,
+    /// Its picture is on the way to the screen.
+    Drawn,
+    Since(Duration),
+}
+
+impl App {
+    /// Opens a card as soon as no other one is open.
+    pub(crate) fn open_waiting_card(&mut self) {
+        if self.question.is_some() {
+            return;
+        }
+        if self.waits_for_automation() {
+            self.open_card(Question::Automation);
+        }
+    }
+
+    fn open_card(&mut self, question: Question) {
+        self.card_seen = Seen::No;
+        self.question = Some(question);
+        // Whoever presses Enter without reading declines.
+        self.focus = Some(Action::Cancel);
+        self.pressed = None;
+        self.sharing.scroll = Scroll::default();
+        self.automation.let_go();
+    }
+
+    pub(crate) fn close_card(&mut self, question: Question) {
+        if self.question == Some(question) {
+            self.question = None;
+            self.focus = None;
+            self.pressed = None;
+        }
+    }
+
+    pub(crate) fn card_is_drawn(&mut self) {
+        if let Seen::No = self.card_seen {
+            self.card_seen = Seen::Drawn;
+        }
+    }
+
+    /// The picture that was drawn last is on the screen.
+    pub fn card_is_shown(&mut self) {
+        if let Seen::Drawn = self.card_seen {
+            self.card_seen = Seen::Since(self.now);
+        }
+    }
+
+    /// The screen is new, so nothing is on it.
+    pub(crate) fn card_is_hidden(&mut self) {
+        self.card_seen = Seen::No;
+    }
+
+    /// Whether what a person does now cannot have been meant for the card.
+    pub(crate) fn is_card_new(&self) -> bool {
+        let is_known = match self.card_seen {
+            Seen::Since(since) => self.now.saturating_sub(since) >= TOO_EARLY + self.late,
+            Seen::No | Seen::Drawn => false,
+        };
+        self.question == Some(Question::Automation) && !is_known
+    }
+}

@@ -6,6 +6,7 @@ use crate::app::{View, tests::*};
 use evolos_automation_view::Action as ThingChange;
 use evolos_devices_view::Action as DeviceChange;
 use evolos_protocol::{AutomationRequest, Contact, DevicesState, ManagerInfo, UnitInfo, keys};
+use std::time::Duration;
 
 const CELLAR: PublicKey = PublicKey([1; 32]);
 const KITCHEN: PublicKey = PublicKey([2; 32]);

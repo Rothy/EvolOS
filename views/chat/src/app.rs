@@ -30,6 +30,7 @@ use evolos_workshop_view::Workshop;
 
 use crate::{
     automation::Asked,
+    card::Seen,
     devices::Ordered,
     drivers::Drivers,
     hosted::{Order, Places},
@@ -313,6 +314,8 @@ pub struct App {
     /// The cell with its details, while the cells are shown beside the chat.
     pub(crate) shown: Option<usize>,
     pub(crate) question: Option<Question>,
+    /// Of a card that opened by itself.
+    pub(crate) card_seen: Seen,
     /// Cells of a new version wait to take over, the chat among them or not.
     may_replace: Option<bool>,
     /// What the last command did, and whether it is a warning.
@@ -409,6 +412,7 @@ impl App {
             in_words: false,
             shown: None,
             question: None,
+            card_seen: Seen::No,
             hint: None,
             sends_when_ready: false,
             focus: None,
@@ -486,7 +490,7 @@ impl App {
         self.setup.clock.tick(now);
         self.devices.tick(now);
         self.automation.tick(now);
-        self.open_waiting_question();
+        self.open_waiting_card();
         self.watch_click();
         self.check_newer();
         self.tick_views();

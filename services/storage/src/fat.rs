@@ -633,7 +633,10 @@ pub(crate) mod tests {
         /// Another file in EVOLOS/SAVED, in clusters that follow each other.
         pub fn add_file(&mut self, name: &[u8; 11], cluster: u32, content: &[u8]) {
             let to = (cluster, content.len() as u32);
-            self.entry(block_of(4), 1, name, 0x20, to);
+            let entries = self.blocks[&block_of(4)].as_chunks::<ENTRY>().0;
+            let is_its = |entry: &[u8; ENTRY]| entry[0] == 0 || entry.starts_with(name);
+            let place = entries.iter().position(is_its).unwrap();
+            self.entry(block_of(4), place, name, 0x20, to);
             for (index, data) in content.chunks(BLOCK).enumerate() {
                 self.put(block_of(cluster) + index as u64, 0, data);
             }

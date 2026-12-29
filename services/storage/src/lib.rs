@@ -36,7 +36,7 @@ use evolos_protocol::{
 };
 use evolos_saved::{CHOICE, ModelFile, SETTINGS};
 
-use device_files::DeviceList;
+use device_files::DeviceFiles;
 use fat::Disk;
 use file::SavedFile;
 use firmware::FirmwareFiles;
@@ -156,7 +156,7 @@ pub struct Storage {
     other_keys: OtherKeys,
     views: Views,
     versions: Versions,
-    device_list: DeviceList,
+    device_files: DeviceFiles,
     firmware: FirmwareFiles,
     /// Set before the stick was read, so they count more.
     early: BTreeSet<String>,
@@ -261,7 +261,7 @@ impl Storage {
                 self.disks.retain(|waiting| waiting.disk != disk);
                 self.unknown.retain(|(_, waiting)| waiting.disk != disk);
                 if self.open.take_if(|open| open.disk == disk).is_some() {
-                    self.device_list.stick_gone();
+                    self.device_files.stick_gone();
                 }
                 self.start.take_if(|start| *start == disk);
                 self.start_disk.remove(disk);
@@ -344,8 +344,8 @@ impl Storage {
                 let line = self.versions.work(disk, files.start, now);
                 self.notes.extend(line.map(String::from));
                 let disk = disks.disk(open.disk, open.blocks);
-                let line = self.device_list.work(disk, files.start, &files.id, now);
-                self.notes.extend(line.map(String::from));
+                let lines = self.device_files.work(disk, files.start, &files.id, now);
+                self.notes.extend(lines.into_iter().map(String::from));
                 let disk = disks.disk(open.disk, open.blocks);
                 self.firmware.work(disk, files.start, now);
             }
@@ -355,7 +355,7 @@ impl Storage {
             self.key_file.no_stick();
             self.views.no_stick();
             self.versions.no_stick();
-            self.device_list.no_stick();
+            self.device_files.no_stick();
             self.firmware.no_stick();
         }
         if no_more && !self.is_all_sent {
@@ -460,22 +460,23 @@ impl Storage {
     }
 
     pub fn devices_connected(&mut self) {
-        self.device_list.user_connected();
+        self.device_files.user_connected();
         self.firmware.forget();
     }
 
     pub fn device_list_request(&mut self, request: DeviceListRequest) {
         match request {
-            DeviceListRequest::Save { data, last } => self.device_list.save(data, last),
+            DeviceListRequest::Save { data, last } => self.device_files.save_list(data, last),
             DeviceListRequest::Firmware { chip, start } => self.firmware.request(chip, start),
-            // Built in the next step.
-            DeviceListRequest::SaveAutomation { .. } => {}
+            DeviceListRequest::SaveAutomation { data, last } => {
+                self.device_files.save_automation(data, last);
+            }
         }
     }
 
     /// For the cell `devices`, one after the other.
     pub fn next_device_list_event(&mut self) -> Option<DeviceListEvent> {
-        let event = self.device_list.next_event();
+        let event = self.device_files.next_event();
         event.or_else(|| self.firmware.take_event())
     }
 
@@ -588,7 +589,7 @@ impl Storage {
             self.key_file.due(),
             self.views.due(),
             self.versions.due(),
-            self.device_list.due(),
+            self.device_files.due(),
             self.firmware.due(),
             self.model_reader.due(),
         ];
@@ -656,7 +657,7 @@ impl Storage {
         self.key_file.read_again();
         self.views.stick_is_new();
         self.versions.stick_is_new();
-        self.device_list.stick_opened();
+        self.device_files.stick_opened();
         self.firmware.forget();
         self.report_is_new();
     }
@@ -1215,6 +1216,49 @@ mod tests {
         assert_eq!(events(&mut storage), [], "too early");
         storage.work(&mut shelf, 5 * LATER);
         assert_eq!(events(&mut storage), [DONE]);
+    }
+
+    #[test]
+    fn the_cell_devices_has_two_files() {
+        let mut shelf = Shelf([(1, device_files::tests::new_stick())].into());
+        for (state, before) in [(&b"on"[..], &b""[..]), (b"off", b"on")] {
+            let mut storage = Storage::default();
+            storage.devices_connected();
+            storage.files(Some(FILES));
+            storage.disk(plugged(1));
+            storage.work(&mut shelf, Duration::ZERO);
+            let heard = core::iter::from_fn(|| storage.next_device_list_event());
+            let expected = [
+                DeviceListEvent::Content {
+                    data: vec![],
+                    last: true,
+                },
+                DeviceListEvent::Automation {
+                    data: before.into(),
+                    last: true,
+                },
+            ];
+            assert_eq!(heard.collect::<Vec<_>>(), expected);
+            let notes = storage.take_notes();
+            assert!(
+                notes
+                    .iter()
+                    .any(|note| note == "read the state of automation")
+            );
+            storage.device_list_request(DeviceListRequest::SaveAutomation {
+                data: state.into(),
+                last: true,
+            });
+            work_on(&mut storage, &mut shelf);
+            let done = DeviceListEvent::SavingAutomation(Saving::Done);
+            assert_eq!(storage.next_device_list_event(), Some(done));
+            let notes = storage.take_notes();
+            assert!(
+                notes
+                    .iter()
+                    .any(|note| note == "saved the state of automation")
+            );
+        }
     }
 
     #[test]

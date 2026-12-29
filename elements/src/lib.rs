@@ -28,3 +28,4 @@ mod svg;
 mod symbols;
 #[cfg(test)]
 mod tests;
+mod tile;

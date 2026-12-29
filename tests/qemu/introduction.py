@@ -29,7 +29,7 @@ def use_light_of_other(
     guest: Guest, person: Person, balcony: FakeDevice, own: str, hall: FakeDevice
 ) -> None:
     guest.expect("[devices] found 2 devices", BOOT_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     both = (balcony, hall)
     for device in both:
         device.own(own, "observe,control,develop")

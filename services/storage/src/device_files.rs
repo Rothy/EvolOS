@@ -312,18 +312,6 @@ pub(crate) mod tests {
 
     const NOW: Duration = Duration::ZERO;
 
-    impl Disk for &mut Stick {
-        fn read(&mut self, block: u64) -> Option<Vec<u8>> {
-            (**self).read(block)
-        }
-        fn write(&mut self, block: u64, data: &[u8]) -> Option<()> {
-            (**self).write(block, data)
-        }
-        fn flush(&mut self) -> Option<()> {
-            (**self).flush()
-        }
-    }
-
     /// As the boot part creates one.
     fn new_file(stick: &mut Stick, name: &[u8; 11], cluster: u32, layout: Layout) {
         let record = Record {

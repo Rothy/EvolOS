@@ -1908,6 +1908,8 @@ dependencies = [
  "chacha20",
  "evolos-cell",
  "evolos-protocol",
+ "evolos-random",
+ "evolos-saved",
  "hmac",
  "miniz_oxide",
  "roxmltree",

@@ -20,7 +20,7 @@ use super::{Entry, Reader};
 const MOST_CONTENT: usize = 2 << 20;
 const MOST_NODES: u32 = 50_000;
 /// The inner stream that all programs use since version 4.
-const CHACHA20: [u8; 4] = [3, 0, 0, 0];
+pub const CHACHA20: [u8; 4] = [3, 0, 0, 0];
 
 /// Source: RFC 1952. The tags of the blocks have proven that nothing is
 /// damaged, so the checksum at the end does not matter.
@@ -60,21 +60,100 @@ fn packed(data: &[u8]) -> Option<&[u8]> {
 }
 
 pub fn read(data: &[u8]) -> Result<Vec<Entry>, KeyFileFault> {
-    let mut rest = Reader(data);
-    let head = Head::read(&mut rest).ok_or(KeyFileFault::Damaged)?;
-    if head.kind != CHACHA20 {
-        return Err(KeyFileFault::Unsupported);
+    Ok(Content::read(data)?.book()?.entries())
+}
+
+/// The unpacked content.
+pub struct Content<'a> {
+    /// The second head, with its end.
+    pub fields: &'a [u8],
+    head: Head<'a>,
+    text: &'a str,
+}
+
+impl<'a> Content<'a> {
+    pub fn read(data: &'a [u8]) -> Result<Self, KeyFileFault> {
+        let mut rest = Reader(data);
+        let head = Head::read(&mut rest).ok_or(KeyFileFault::Damaged)?;
+        if head.kind != CHACHA20 {
+            return Err(KeyFileFault::Unsupported);
+        }
+        Ok(Content {
+            fields: &data[..data.len() - rest.0.len()],
+            head,
+            text: str::from_utf8(rest.0).map_err(|_| KeyFileFault::Damaged)?,
+        })
     }
-    let text = str::from_utf8(rest.0).map_err(|_| KeyFileFault::Damaged)?;
-    let options = ParsingOptions {
-        nodes_limit: MOST_NODES,
-        ..ParsingOptions::default()
-    };
-    let document = Document::parse_with_options(text, options).map_err(|error| match error {
-        roxmltree::Error::NodesLimitReached => KeyFileFault::TooLarge,
-        _ => KeyFileFault::Damaged,
-    })?;
-    entries(&document, head.stream()).ok_or(KeyFileFault::Damaged)
+
+    /// One stream of bytes hides all protected values, in the order in which
+    /// they are in the document.
+    pub fn stream(&self) -> ChaCha20 {
+        let both = Zeroizing::new(<[u8; 64]>::from(Sha512::digest(self.head.key)));
+        let (key, nonce) = both.split_at(32);
+        ChaCha20::new_from_slices(key, &nonce[..12]).expect("the sizes are right")
+    }
+
+    pub fn book(&self) -> Result<Book<'a>, KeyFileFault> {
+        let options = ParsingOptions {
+            nodes_limit: MOST_NODES,
+            ..ParsingOptions::default()
+        };
+        let document = Document::parse_with_options(self.text, options);
+        let document = document.map_err(|error| match error {
+            roxmltree::Error::NodesLimitReached => KeyFileFault::TooLarge,
+            _ => KeyFileFault::Damaged,
+        })?;
+        Ok(Book {
+            text: self.text,
+            hidden: hidden(&document, self.stream()).ok_or(KeyFileFault::Damaged)?,
+            document,
+        })
+    }
+}
+
+/// The document, and what its protected values are, by the number of their
+/// element.
+pub struct Book<'a> {
+    pub text: &'a str,
+    pub document: Document<'a>,
+    pub hidden: Hidden,
+}
+
+type Hidden = BTreeMap<u32, Zeroizing<String>>;
+
+impl<'a> Book<'a> {
+    fn entries(&self) -> Vec<Entry> {
+        let text = |entry, name| self.value(entry, name).unwrap_or_default();
+        self.used()
+            .map(|entry| Entry {
+                user: text(entry, "UserName").into(),
+                url: text(entry, "URL").into(),
+                password: Zeroizing::new(text(entry, "Password").into()),
+            })
+            .collect()
+    }
+
+    /// The entries that are not in the recycle bin, and no older versions of
+    /// others.
+    pub fn used(&self) -> impl Iterator<Item = Node<'_, 'a>> {
+        let bin = recycle_bin(&self.document);
+        let all = self.document.descendants();
+        all.filter(move |node| node.has_tag_name("Entry") && is_in_use(*node, bin))
+    }
+
+    /// The field of an entry with this name.
+    pub fn string<'n>(&self, entry: Node<'n, 'a>, name: &str) -> Option<Node<'n, 'a>> {
+        let mut fields = entry.children().filter(|it| it.has_tag_name("String"));
+        fields.find(|field| text_of(*field, "Key") == name)
+    }
+
+    pub fn value<'n>(&'n self, entry: Node<'n, 'a>, name: &str) -> Option<&'n str> {
+        let field = self.string(entry, name)?;
+        let value = field.children().find(|it| it.has_tag_name("Value"))?;
+        let hidden = self.hidden.get(&value.id().get());
+        let hidden = hidden.map(|text| text.as_str());
+        Some(hidden.or(value.text()).unwrap_or_default())
+    }
 }
 
 #[derive(Default)]
@@ -95,17 +174,10 @@ impl<'a> Head<'a> {
             }
         }
     }
-
-    fn stream(&self) -> ChaCha20 {
-        let both = Zeroizing::new(<[u8; 64]>::from(Sha512::digest(self.key)));
-        let (key, nonce) = both.split_at(32);
-        ChaCha20::new_from_slices(key, &nonce[..12]).expect("the sizes are right")
-    }
 }
 
-/// One stream of bytes hides all protected values, in the order in which they
-/// are in the document. So also those are read that nobody needs.
-fn entries(document: &Document, mut stream: ChaCha20) -> Option<Vec<Entry>> {
+/// Reads also those that nobody needs, because the stream goes through all.
+fn hidden(document: &Document, mut stream: ChaCha20) -> Option<Hidden> {
     let mut hidden = BTreeMap::new();
     for node in document.descendants() {
         if node.attribute("Protected") == Some("True") {
@@ -117,29 +189,7 @@ fn entries(document: &Document, mut stream: ChaCha20) -> Option<Vec<Entry>> {
             );
         }
     }
-    let bin = recycle_bin(document);
-    let value = |entry: Node, name| {
-        let mut fields = entry.children().filter(|it| it.has_tag_name("String"));
-        let field = fields.find(|field| text_of(*field, "Key") == name);
-        let value = field.and_then(|it| it.children().find(|it| it.has_tag_name("Value")));
-        let text = value.map(|it| match hidden.get(&it.id().get()) {
-            Some(text) => text.clone(),
-            None => Zeroizing::new(it.text().unwrap_or_default().into()),
-        });
-        text.unwrap_or_default()
-    };
-    let entries = document
-        .descendants()
-        .filter(|node| node.has_tag_name("Entry") && is_in_use(*node, bin));
-    Some(
-        entries
-            .map(|entry| Entry {
-                user: value(entry, "UserName").as_str().into(),
-                url: value(entry, "URL").as_str().into(),
-                password: value(entry, "Password"),
-            })
-            .collect(),
-    )
+    Some(hidden)
 }
 
 /// Not in the recycle bin, and not an older version of another entry.

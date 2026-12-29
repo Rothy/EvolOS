@@ -22,7 +22,7 @@ const DELAY: Duration = Duration::from_secs(3);
 /// More than anybody plugs in.
 const MAX_USB: usize = 64;
 /// Devices without a driver that are told one by one.
-const MAX_UNUSED: usize = 16;
+const MAX_UNUSED: usize = 2 * MAX_USB;
 const MAX_DISKS: usize = 32;
 const MAX_PROBLEMS: usize = 8;
 const CUT: &str = "More devices: not shown\n";
@@ -291,7 +291,7 @@ fn usb_line(device: &UsbDevice) -> String {
 }
 
 /// The others are parts of the board that work as the firmware left them.
-fn needs_driver(class: u32) -> bool {
+pub(crate) fn needs_driver(class: u32) -> bool {
     match class >> 16 {
         0x08 => class >> 8 == 0x0805,
         class => !matches!(class, 0x05 | 0x06 | 0x0A | 0x0B),
@@ -553,6 +553,8 @@ mod tests {
         for port in 10..60 {
             hardware.attached(8, usb(&[1, port], 0xFF_0000, "", ""), Duration::ZERO);
         }
+        assert_eq!(hardware.unused().count(), 52, "all of them");
+        hardware.offer(vec![card; 100]);
         assert_eq!(hardware.unused().count(), MAX_UNUSED);
         hardware.detached(8, &[1, 2], Duration::ZERO);
         assert_eq!(hardware.owner(&[1, 2]), None);

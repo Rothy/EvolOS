@@ -14,7 +14,7 @@ fn network(name: &str, signal: i8, safety: Safety) -> WifiNetwork {
     }
 }
 
-fn nearby() -> Vec<WifiNetwork> {
+pub(crate) fn nearby() -> Vec<WifiNetwork> {
     vec![
         network("Lighthouse", -48, Safety::Wpa3),
         network("Harbour", -66, Safety::Wpa2),
@@ -46,7 +46,7 @@ fn failed(name: &str, problem: WifiProblem) -> WifiEvent {
     })
 }
 
-fn joined(name: &str) -> WifiEvent {
+pub(crate) fn joined(name: &str) -> WifiEvent {
     state(WifiState::Joined {
         name: name.into(),
         signal: -50,
@@ -54,7 +54,7 @@ fn joined(name: &str) -> WifiEvent {
     })
 }
 
-fn with(networks: Vec<WifiNetwork>) -> Screen {
+pub(crate) fn with(networks: Vec<WifiNetwork>) -> Screen {
     let mut screen = Screen::full();
     screen.setup.wifi(state(WifiState::Idle));
     screen.setup.wifi(list(networks));

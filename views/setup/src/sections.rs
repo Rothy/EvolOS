@@ -18,9 +18,7 @@ use evolos_protocol::{
 };
 
 use crate::{
-    Action, Consent, Field, Known, OwnModel, Part, Section, Setup,
-    hardware::{self, MISSING, OwnDriver, THIS_PC},
-    install, keys, library, memory,
+    Action, Consent, Field, Known, OwnModel, Part, Section, Setup, install, keys, library, memory,
     models::{self, Standing},
     network::{self, Mood},
     other_keys, size,
@@ -484,7 +482,7 @@ impl Setup {
         }
     }
 
-    fn draw_lock(&mut self, scene: &mut Scene, flow: &mut Flow) {
+    pub(crate) fn draw_lock(&mut self, scene: &mut Scene, flow: &mut Flow) {
         if self.keys.is_opening {
             let text = "This takes a few seconds.";
             flow.add(|at| scene.alert(at, Tone::Info, "Opening your keys", text));
@@ -657,86 +655,9 @@ impl Setup {
         flow.add(|at| scene.note(at, &text));
     }
 
-    fn draw_hardware(&self, scene: &mut Scene, flow: &mut Flow) {
-        let Some(report) = &self.hardware else {
-            flow.add(|at| scene.body(at, "EvolOS is looking for devices."));
-            return;
-        };
-        let text = match self.missing_drivers() {
-            None | Some(0) => "Every device that needs a driver has one.",
-            Some(1) => "One device does not work yet, because it has no driver.",
-            Some(_) => "Some devices do not work yet, because they have no driver.",
-        };
-        flow.add(|at| scene.body(at, text));
-        let text = if self.is_hardware_saved {
-            format!("This list is saved in {}.", hardware::FILE)
-        } else {
-            "This list is not saved yet.".into()
-        };
-        flow.near(|at| scene.note(at, &text));
-        for (heading, lines) in hardware::sections(report) {
-            let lines: Vec<(&str, &str)> = lines.collect();
-            flow.apart(|at| scene.heading(at, 3, heading));
-            if heading == THIS_PC {
-                flow.near(|at| scene.facts(at, &lines));
-                continue;
-            }
-            if heading == MISSING {
-                self.draw_missing(scene, flow, &lines);
-                continue;
-            }
-            // Of all devices with a driver, only a camera waits for a person.
-            let open = |(index, _)| outlined(Some(Action::Driver(index)), "Open camera");
-            let entry = |&(title, detail)| Entry {
-                title,
-                detail,
-                button: self.undriven_at(detail).map(open),
-                ..Entry::default()
-            };
-            let entries: Vec<Entry<Action>> = lines.iter().map(entry).collect();
-            flow.near(|at| scene.list(at, &entries));
-        }
-    }
-
-    fn draw_missing(&self, scene: &mut Scene, flow: &mut Flow, lines: &[(&str, &str)]) {
-        let limits = self
-            .hardware
-            .as_deref()
-            .is_some_and(hardware::limits_devices);
-        let text = if limits {
-            "EvolOS can build a driver together with you for USB devices and for some PCI devices. \
-             Drivers for all others come with updates."
-        } else {
-            "EvolOS can build a driver together with you for USB devices. For PCI devices, turn on \
-             Intel VT-d in the firmware of this PC, because they can reach all memory without it. \
-             Drivers for all others come with updates."
-        };
-        flow.near(|at| scene.note(at, text));
-        let entry = |&(title, detail)| {
-            let device = self.undriven_at(detail);
-            let own = device.and_then(|(_, device)| device.own_driver);
-            let badge = match own {
-                Some(OwnDriver::Runs) => (Tone::Success, "Your driver"),
-                _ => (Tone::Warning, "No driver"),
-            };
-            let label = match own {
-                Some(_) => "Show your driver",
-                None => "Build a driver",
-            };
-            Entry {
-                title,
-                detail,
-                badge: Some(badge),
-                button: device.map(|(index, _)| outlined(Some(Action::Driver(index)), label)),
-                ..Entry::default()
-            }
-        };
-        let entries: Vec<Entry<Action>> = lines.iter().map(entry).collect();
-        flow.near(|at| scene.list(at, &entries));
-    }
-
     /// Lies above everything else.
     pub(crate) fn draw_question(&mut self, scene: &mut Scene) {
+        let mut facts = None;
         let (title, text, button, look) = match &self.question {
             None => return,
             Some(Question::Load(id)) => {
@@ -785,10 +706,27 @@ impl Setup {
                 (title, text, other_keys::COPY.into(), Look::Strong)
             }
             Some(Question::OpenNetwork(name)) => wifi::open_question(name),
+            &Some(Question::RemoveDriver(ids)) => {
+                let (title, text) = self.remove_driver_text(ids);
+                (title, text, "Remove driver".into(), Look::Danger)
+            }
+            &Some(Question::LoadDriver(ids)) => {
+                let Some(load) = self.load_question(ids) else {
+                    return;
+                };
+                facts = Some(load.facts);
+                (load.title, load.text, load.yes.into(), Look::Strong)
+            }
         };
         let mut scroll = take(&mut self.dialog);
         scene.dialog(&title, &mut scroll, |scene, at| {
             let mut flow = Flow::new(at);
+            if let Some(facts) = &facts {
+                let facts = facts
+                    .each_ref()
+                    .map(|(name, value)| (*name, value.as_str()));
+                flow.add(|at| scene.facts(at, &facts));
+            }
             flow.add(|at| scene.body(at, &text));
             let agree = Button::new(Some(Action::Agree), &button, look);
             let buttons = [agree, outlined(Some(Action::Cancel), "Cancel")];

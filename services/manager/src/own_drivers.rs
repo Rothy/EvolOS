@@ -11,7 +11,7 @@ use evolos_cell::{
 use evolos_manager::{
     manifest::{CELLS, KEPT, TRIAL},
     pci::{
-        self,
+        self, Registers,
         lending::{Lendable, choose_card},
     },
 };
@@ -101,11 +101,11 @@ impl Manager {
         let mut provides = Vec::new();
         if owner == MANAGER {
             let device = self.lend_pci(index, &place)?;
-            if device.is_network_card() {
+            if device.is_network_card() && !device.is_wireless() {
                 provides.push(Service::Frames);
-            }
-            if index != TRIAL && device.is_network_card() {
-                self.offer_card(index, &device);
+                if index != TRIAL {
+                    self.offer_card(index, &device);
+                }
             }
         } else {
             let (device, driver) = Handle::channel()?;
@@ -143,18 +143,28 @@ impl Manager {
         if device.wake(&mut pci) {
             pause(WAKING);
         }
-        let bytes = device.registers.bytes.next_multiple_of(PAGE);
-        let address = device.registers.address;
-        let registers = self.hardware.device_memory(address, bytes, false)?;
-        let authority = self.dma.dma_for(&[device.number()])?;
-        // Only now it reaches nothing but the memory of this program.
+        // It may still do what the firmware wanted.
+        if device.take_back(&mut pci) {
+            pause(RESET);
+        }
+        let Registers { address, bytes } = device.registers;
+        let start = if device.are_ports { 0 } else { address % PAGE };
+        let registers = if device.are_ports {
+            self.hardware.ports(address as u16, bytes as u16)?
+        } else {
+            let pages = (start + bytes).next_multiple_of(PAGE);
+            self.hardware.device_memory(address - start, pages, false)?
+        };
+        // Before the device reaches memory at all.
+        self.give_memory_for(index, &[device.number()])?;
         device.switch_on(&mut pci);
-        let about = FromManager::PciDevice {
+        let about = FromManager::LentDevice {
             vendor: device.device.vendor,
             device: device.device.device,
+            range: device.range(!self.info.limits_devices),
+            start: start as u16,
         };
         self.give(index, about, registers, ENDPOINT)?;
-        self.give(index, FromManager::Dma, authority, Rights::MANAGE)?;
         Ok(device.device)
     }
 

@@ -1,6 +1,7 @@
 use super::*;
 use alloc::{format, vec, vec::Vec};
 use argon2::Block;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 /// As in `tests/keys/make.py`.
 pub const PASSPHRASE: &str = "correct horse ä";
@@ -26,8 +27,21 @@ impl Memory for Lender {
     }
 }
 
+/// Never the same twice.
+pub fn random(bytes: &mut [u8]) -> bool {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    for part in bytes.chunks_mut(32) {
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
+        let hash = Sha256::digest(count.to_le_bytes());
+        part.copy_from_slice(&hash[..part.len()]);
+    }
+    true
+}
+
 fn open(data: &[u8], passphrase: &str) -> Result<Vec<[String; 3]>, Refusal> {
-    let entries = Locked::read(data)?.open(passphrase, &mut Lender::new(1 << 10))?;
+    let locked = Locked::read(data)?;
+    let derived = locked.derive(passphrase, &mut Lender::new(1 << 10))?;
+    let entries = locked.open(&derived)?;
     let text = |entry: Entry| [entry.user, entry.url, entry.password.as_str().into()];
     Ok(entries.into_iter().map(text).collect())
 }
@@ -222,7 +236,8 @@ fn a_real_file_opens() {
     let passphrase = std::env::var("EVOLOS_PASSPHRASE").unwrap();
     let start = std::time::Instant::now();
     let locked = Locked::read(&file).ok().unwrap();
-    let entries = locked.open(&passphrase, &mut Lender::new(1 << 18)).unwrap();
+    let derived = locked.derive(&passphrase, &mut Lender::new(1 << 18));
+    let entries = locked.open(&derived.unwrap()).unwrap();
     println!("{} entries after {:?}", entries.len(), start.elapsed());
 }
 

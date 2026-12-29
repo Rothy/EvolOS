@@ -1,17 +1,17 @@
 use super::*;
 use crate::{
     app::{
-        Question, View,
+        Question,
         tests::{caused, click, press},
     },
     drivers::tests::{self, device, plug, ready},
     share::tests::shows,
     wish::tests::online,
 };
-use evolos_devices_view::Action as Change;
 use evolos_protocol::{
     FetchProblem, Paper, SharingEvent, SharingRequest, UsbDevice, WorkshopEvent, keys,
 };
+use evolos_setup::{Action as Change, Section};
 use std::{vec, vec::Vec};
 
 const IDS: DeviceIds = DeviceIds::usb(0x08E6, 1);
@@ -41,7 +41,7 @@ fn build(app: &mut App, device: &UsbDevice, program: &str) {
 }
 
 fn can_share(app: &mut App) -> bool {
-    app.show(View::Devices);
+    app.open(Section::Hardware);
     let is_offered = app.driver_button(IDS).is_some();
     let word = if is_offered { "Share" } else { "Remove" };
     assert!(shows(app, word), "{word}");
@@ -49,7 +49,7 @@ fn can_share(app: &mut App) -> bool {
 }
 
 fn press_share(app: &mut App) {
-    app.change_device(Change::ShareDriver(IDS));
+    app.change(Change::ShareDriver(IDS));
 }
 
 /// With a driver that works and a person who did not want to share it yet.
@@ -59,7 +59,7 @@ fn declined() -> App {
     app.view();
     click(&mut app, Action::Cancel);
     app.take_effects();
-    app.show(View::Devices);
+    app.open(Section::Hardware);
     app
 }
 
@@ -158,7 +158,7 @@ fn a_person_decides_once_for_all_drivers() {
     let (mut app, reader) = connected();
     set(&mut app, Consent::Never);
     build(&mut app, &reader, "first()");
-    app.show(View::Devices);
+    app.open(Section::Hardware);
     assert_eq!((app.question, sent(&mut app)), (None, vec![]));
     assert!(!can_share(&mut app));
 
@@ -180,7 +180,7 @@ fn nothing_is_asked_that_cannot_be_done() {
     let (mut app, reader) = connected();
     app.setup.network = Vec::new();
     build(&mut app, &reader, "first()");
-    app.show(View::Devices);
+    app.open(Section::Hardware);
     assert_eq!(app.question, None);
     assert!(!can_share(&mut app));
 

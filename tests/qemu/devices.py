@@ -108,7 +108,7 @@ def close_page(person: Person) -> None:
 
 def update_device(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
     guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     device.own(own, "observe,control,develop")
     person.wait("a visit", lambda _: device.visits > 0)
     before = person.look()
@@ -140,7 +140,7 @@ def update_device(guest: Guest, person: Person, device: FakeDevice, own: str) ->
 def switch_light(guest: Guest, person: Person, device: FakeDevice, own: str) -> None:
     guest.expect("[devices] found 1 devices", BOOT_TIMEOUT)
     # The device does not know this EvolOS yet, so it tells nothing.
-    person.wait("the chat", lambda now: not now.shows_setup())
+    person.wait_for_chat()
     person.look()
     assert device.visits == 0
     device.own(own, "observe,control,develop")

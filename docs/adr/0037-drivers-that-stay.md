@@ -20,7 +20,7 @@ A driver from the [workshop](0035-workshop-for-drivers.md) was gone when the PC 
 
 **A driver that crashes waits for the person.** It would probably crash again, and each start resets the device. *Start again* is next to it.
 
-**The person removes a driver under Devices,** also when the device is not there. EvolOS ends it and deletes it from the stick.
+**The person removes a driver under [Hardware](0072-hardware-and-devices.md),** also when the device is not there. EvolOS ends it and deletes it from the stick.
 
 **It is saved like a view,** as a text in one of the 32 places of `VIEWS.DAT`. The first line says the version. Then come the name, the ids, the documents, the description and the program, so the driver can still be shared later. A driver never makes room for a view, and only the person can remove it.
 

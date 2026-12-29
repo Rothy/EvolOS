@@ -14,7 +14,7 @@ sys.path[:0] = [str(ROOT / "tools"), str(ROOT / "tests")]
 import drivers  # noqa: E402
 import fake_driver  # noqa: E402
 import versions_on_stick as versions  # noqa: E402
-from boot_test import FAILED, Person, agree_to_install  # noqa: E402
+from boot_test import FAILED, Person, Picture, agree_to_install  # noqa: E402
 from build import build_system  # noqa: E402
 from drivers_test import make_driver  # noqa: E402
 from fake_network import FakeNetwork  # noqa: E402
@@ -92,6 +92,7 @@ class Owner(Person):
         self.open_updates()
 
     def open_updates(self) -> None:
+        self.wait_for_chat()
         self.look()
         self.ask("updates")
         self.look()
@@ -106,13 +107,12 @@ class Owner(Person):
             self.expect(state, log)
         self.look()
 
-    def open_devices(self) -> None:
+    def open_hardware(self) -> None:
         """With the focus on the first button of the device without a driver."""
-        before = self.look()
-        self.ask("show devices")
-        self.wait("the devices", lambda now: now != before)
+        self.ask("show hardware")
+        self.wait("EvolOS Setup", Picture.shows_setup)
         self.look()
-        self.press("tab")
+        self.press("right")
 
     def press_for(self, *keys: str, text: str) -> None:
         """The last key may leave the screen as it was, so only the log counts for it."""
@@ -436,7 +436,7 @@ def a_listed_driver_stays(stick: Stick) -> None:
         network.github.files = {"/nothing": b"nobody published drivers yet"}
         owner.begin(network)
         guest.key("esc")
-        owner.open_devices()
+        owner.open_hardware()
         assert not network.github.names, "nobody asked for it"
         owner.press_for("ret", text="the list of drivers has number 0")
         network.github.files = files | {DRIVER_LIST: signed(stick, text, purpose=drivers.PURPOSE)}
@@ -462,8 +462,8 @@ def a_listed_driver_stays(stick: Stick) -> None:
     def offline(guest: Guest) -> None:
         owner = Owner(guest, stick.folder)
         guest.expect(READER_RUNS, BOOT_TIMEOUT)
-        owner.wait("the chat", lambda now: not now.shows_setup())
-        owner.open_devices()
+        owner.wait_for_chat()
+        owner.open_hardware()
         owner.press("tab")  # Remove
         owner.press("ret")
         owner.look()
@@ -491,7 +491,7 @@ def a_newer_driver_replaces_the_old_one(stick: Stick) -> None:
     def look_again(owner: Owner, version: int, buttons: int) -> None:
         """The reader has this many buttons, and the next one looks for a driver."""
         owner.press("esc")
-        owner.open_devices()
+        owner.open_hardware()
         for _ in range(buttons):
             owner.press("tab")
         owner.press_for("ret", text=f"the list has the driver card-reader {version}")
@@ -503,7 +503,7 @@ def a_newer_driver_replaces_the_old_one(stick: Stick) -> None:
         put_list(network, 3, 1, fake_driver.PROGRAM)
         owner.begin(network)
         guest.key("esc")
-        owner.open_devices()
+        owner.open_hardware()
         owner.press_for("ret", text="the list has the driver card-reader 1")
         owner.press_for("ret", "right", "ret", text=READER_RUNS)
 
@@ -547,7 +547,7 @@ def no_false_driver_gets_in(stick: Stick) -> None:
     def false(guest: Guest, owner: Owner, network: FakeNetwork) -> None:
         owner.begin(network)
         guest.key("esc")
-        owner.open_devices()
+        owner.open_hardware()
         by_a_stranger = signed(stick, text, "test-strange-key", drivers.PURPOSE)
         for_versions = signed(stick, text)
         for list_file in (by_a_stranger, for_versions, good.replace(b"number 3", b"number 4")):
@@ -567,10 +567,9 @@ def no_false_driver_gets_in(stick: Stick) -> None:
         text, files = listed_reader(stick, 2)
         network.github.files = files | {DRIVER_LIST: signed(stick, text, purpose=drivers.PURPOSE)}
         guest.expect("[network] Online", BOOT_TIMEOUT)
-        # Before the reader is found, "show devices" means the parts of this PC.
         guest.expect("[storage] saved the hardware report", BOOT_TIMEOUT)
-        owner.wait("the chat", lambda now: not now.shows_setup())
-        owner.open_devices()
+        owner.wait_for_chat()
+        owner.open_hardware()
         owner.press_for("ret", text="no driver from the list: Older")
         assert "[driver 1]" not in guest.output
 

@@ -3,7 +3,7 @@ use crate::{
     Known, OwnModel,
     clock::tests::{CHRISTMAS_EVE, time},
     disks::tests::disk,
-    hardware::{OwnDriver, Undriven, tests::REPORT},
+    hardware::tests::REPORT,
     library::tests::{events, offer, three},
     models::tests::{cloud, model},
     network,
@@ -14,7 +14,7 @@ use evolos_actions::Call;
 use evolos_elements::font::Fonts;
 use evolos_protocol::{
     Cloud, DiskContent, Key, KeyFileFault, LibraryProblem, LibraryRequest, ListProblem, ModelList,
-    ModelState, ModelsRequest, SettingsRequest, TimeSource, keys,
+    ModelState, ModelsRequest, SettingsRequest, TimeSource, UsbDevice, keys,
 };
 
 pub(crate) const SERVER: &str = "192.168.1.30:11434";
@@ -283,36 +283,17 @@ fn the_hardware_report_arrives_in_parts() {
 
 #[test]
 fn a_device_without_driver_leads_to_its_workshop() {
-    let report = "EvolOS hardware report 1\n\
-        \nNo driver yet\nSound: Intel, 8086:a348, PCI 00:1f.3\nCard reader: 08e6:4433, USB 1-2\n\
-        Card reader: 08e6:4433, USB 1-2.1\n\nWith a driver\nKeyboard: USB 1-3, used as keyboard\n\
-        Webcam: Cam, 046d:0826, USB 1-4\n";
-    let undriven = |port: &str, own_driver| Undriven {
-        port: port.into(),
-        own_driver,
-    };
     let mut screen = Screen::new();
-    screen.setup.hardware(report, true);
+    screen.setup.hardware(REPORT, true);
     screen.open(Section::Hardware);
-    assert!(!screen.is_shown(Action::Driver(0)), "nobody can build one");
-    for (own_driver, missing) in [
-        (None, 3),
-        (Some(OwnDriver::Stands), 3),
-        (Some(OwnDriver::Runs), 2),
-    ] {
-        let devices = [("PCI 00:1f.3", own_driver), ("USB 1-3", None)];
-        let devices = devices.map(|(port, own_driver)| undriven(port, own_driver));
-        screen.setup.undriven(devices.into());
-        assert_eq!(screen.setup.missing_drivers(), Some(missing));
-        assert!(!screen.is_shown(Action::Driver(1)), "it has a driver");
-        let chosen = screen.click(Action::Driver(0));
-        assert_eq!(chosen, Some(Action::Driver(0)));
-    }
-    screen.setup.undriven(vec![undriven("USB 1-4", None)]);
-    let chosen = screen.click(Action::Driver(0));
-    assert_eq!(chosen, Some(Action::Driver(0)), "it opens the camera");
-    screen.setup.undriven(Vec::new());
-    assert!(!screen.is_shown(Action::Driver(0)));
+    assert!(!screen.is_shown(Action::Build(0)), "nobody can build one");
+    screen.setup.unused(Some(UsbDevice::default()));
+    screen.setup.all_arrived();
+    assert!(!screen.is_shown(Action::Build(1)));
+    let chosen = screen.click(Action::Build(0));
+    assert_eq!(chosen, Some(Action::Build(0)));
+    screen.setup.all_arrived();
+    assert!(!screen.is_shown(Action::Build(0)));
 }
 
 #[test]

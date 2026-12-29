@@ -8,7 +8,7 @@ use evolos_cell::{
     api::{Error, ExitReason, Rights, first},
     wait,
 };
-use evolos_protocol::{FromManager, Link, Service, ToManager};
+use evolos_protocol::{FromManager, Link, PciRange, Service, ToManager};
 
 use crate::{FINE, start};
 
@@ -115,9 +115,14 @@ fn registers_and_memory(cell: &mut Manager) -> Result<(), Error> {
     let authority = Handle::given(first::DMA);
     let own = authority.duplicate(Rights::ALL);
     core::mem::forget((hardware, authority));
-    let message = FromManager::PciDevice {
+    let message = FromManager::LentDevice {
         vendor: 0,
         device: 0,
+        range: PciRange {
+            bytes: 4096,
+            ..PciRange::default()
+        },
+        start: 0,
     };
     cell.give(&message, registers?, Rights::ALL)?;
     cell.give(&FromManager::Dma, own?, Rights::MANAGE)

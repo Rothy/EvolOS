@@ -59,7 +59,8 @@ fn sent(app: &mut App) -> Vec<(u32, String)> {
 
 pub(crate) fn shows(app: &mut App, text: &str) -> bool {
     let shown = app.view().into_iter().filter_map(|item| match item.shape {
-        Shape::Text { text, .. } => Some(text),
+        // A line that goes on below ends with a space.
+        Shape::Text { text, .. } => Some(text.trim_end().to_string()),
         _ => None,
     });
     shown.collect::<Vec<_>>().join(" ").contains(text)

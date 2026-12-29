@@ -15,7 +15,7 @@ use evolos_cell::{
 };
 use evolos_protocol::{
     BLOCK, BlockEvent, BlockRequest, DeviceListEvent, DeviceListRequest, FromManager, KeyFileEvent,
-    Link, MANAGER, MANY_BLOCKS, ModelFileEvent, ModelFileRequest, ModelFilesEvent,
+    KeyFileRequest, Link, MANAGER, MANY_BLOCKS, ModelFileEvent, ModelFileRequest, ModelFilesEvent,
     ModelFilesRequest, PIECE, PhotosEvent, PhotosRequest, ROUND, Service, SettingsEvent,
     SettingsRequest, StoreRequest, TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
 };
@@ -56,8 +56,7 @@ struct Blocks {
 
 type User = Option<Link<SettingsEvent, SettingsRequest>>;
 type Library = Option<Link<ModelFilesEvent, ModelFilesRequest>>;
-/// The cell with the keys asks nothing.
-type Keys = Option<Link<KeyFileEvent, ()>>;
+type Keys = Option<Link<KeyFileEvent, KeyFileRequest>>;
 type Photos = Option<Link<PhotosEvent, PhotosRequest>>;
 type Views = Option<Link<ViewsEvent, ViewsRequest>>;
 type Devices = Option<Link<DeviceListEvent, DeviceListRequest>>;
@@ -240,7 +239,14 @@ fn tell(user: &mut User, storage: &mut Storage) {
 }
 
 fn hand_on(keys: &mut Keys, storage: &mut Storage) {
-    keys.take_if(|keys| keys.receive().is_err() || keys.flush().is_err());
+    for _ in 0..ROUND {
+        match keys.as_mut().map(Link::receive) {
+            Some(Ok(Some((request, _)))) => storage.key_request(request),
+            Some(Err(_)) => *keys = None,
+            _ => break,
+        }
+    }
+    keys.take_if(|keys| keys.flush().is_err());
     if keys.as_ref().is_some_and(Link::is_behind) {
         return;
     }

@@ -56,9 +56,10 @@ pub use camera::{
     CameraEvent, CameraMode, CameraProblem, CameraRequest, MAX_MODES, MAX_PICTURE, PictureFormat,
 };
 pub use cloud::{
-    Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeyFileEvent, KeyFileFault, KeysEvent,
-    KeysRequest, KeysState, ListProblem, MAX_CLOUD_MODELS, MAX_KEY_FILE, MAX_PASSPHRASE,
-    MISTRAL_SERVER, ModelList, has_room, is_cloud, is_project,
+    Cloud, CloudEvent, CloudPlace, CloudRequest, KEY_FILE, KeepProblem, Keeping, KeyFileEvent,
+    KeyFileFault, KeyFileRequest, KeysEvent, KeysRequest, KeysState, ListProblem, MAX_CLOUD_MODELS,
+    MAX_KEY_FILE, MAX_PASSPHRASE, MIN_PASSPHRASE, MISTRAL_SERVER, ModelList, OLD_KEY_FILE,
+    has_room, is_cloud, is_project,
 };
 pub use control::{
     ControlEvent, ControlProblem, ControlRequest, DeviceThing, MAX_WISHES, STATE_FORM, ThingId,
@@ -127,13 +128,13 @@ pub use web::{
 };
 pub use wifi::{
     MAX_NETWORKS, MAX_WIFI_PASSWORD, NETWORKS_PER_MESSAGE, Safety, WifiEvent, WifiKey,
-    WifiKeysEvent, WifiNetwork, WifiProblem, WifiRequest, WifiState,
+    WifiKeysEvent, WifiKeysRequest, WifiNetwork, WifiProblem, WifiRequest, WifiState,
 };
 pub use workshop::{
     MAX_SOURCE, MAX_WORDS, Paper, Step, TrialEvent, WorkshopEvent, WorkshopRequest, WorkshopState,
 };
 
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 
 /// Handle of the channel to the manager in every cell. All other rights arrive
 /// through it, each with a message that says what it is.
@@ -210,7 +211,8 @@ pub enum Service {
     /// The program sends [`KeysRequest`], the cell `keys` answers with
     /// [`KeysEvent`].
     Keys,
-    /// The storage sends [`KeyFileEvent`] to the cell `keys` and expects nothing.
+    /// The storage sends [`KeyFileEvent`], the cell `keys` answers with
+    /// [`KeyFileRequest`].
     KeyFile,
     /// The picker sends [`CloudRequest`], the cell `keys` answers with
     /// [`CloudEvent`].
@@ -278,7 +280,8 @@ pub enum Service {
     /// The program sends [`WifiRequest`], the cell `wifi` answers with
     /// [`WifiEvent`].
     Wifi,
-    /// The keys send [`WifiKeysEvent`] to the cell `wifi`.
+    /// The keys send [`WifiKeysEvent`], the cell `wifi` answers with
+    /// [`WifiKeysRequest`].
     WifiKeys,
     /// The program sends [`AnalysisRequest`], the cell `analysis` answers with
     /// [`AnalysisEvent`].
@@ -386,6 +389,14 @@ pub enum FromManager {
     /// [`FromManager::Dma`].
     DeviceFile {
         name: String,
+    },
+    /// The registers of a PCI device for a program, which gets no others. Comes
+    /// with the ports, or with the memory pages that hold them from `start` on.
+    LentDevice {
+        vendor: u16,
+        device: u16,
+        range: PciRange,
+        start: u16,
     },
     /// Asks a cell without which nobody can use the PC whether it still works. It
     /// answers with [`ToManager::Alive`] and this number.
@@ -1053,6 +1064,14 @@ mod tests {
         }
         let open = KeysRequest::Open("x".repeat(MAX_PASSPHRASE));
         assert!(link::encode(&open).len() <= MAX_MESSAGE);
+        let create = KeysRequest::Create("x".repeat(MAX_PASSPHRASE));
+        assert!(link::encode(&create).len() <= MAX_MESSAGE);
+        let file = KeyFileRequest::Save {
+            base: u32::MAX,
+            data: vec![255; MAX_TEXT],
+            last: true,
+        };
+        assert!(link::encode(&file).len() <= MAX_MESSAGE);
         let file = KeyFileEvent::Content {
             data: vec![0xFF; MAX_TEXT],
             last: true,
@@ -1173,6 +1192,8 @@ mod tests {
             pci: Some(PciRange {
                 bar: u8::MAX,
                 bytes: u32::MAX,
+                are_ports: true,
+                reaches_all_memory: true,
             }),
         };
         let state = WorkshopEvent::State(WorkshopState {

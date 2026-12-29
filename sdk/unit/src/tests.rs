@@ -212,7 +212,7 @@ impl Home {
         self.on_way.push_back((pc, event));
     }
 
-    fn deliver(&mut self) {
+    pub fn deliver(&mut self) {
         while let Some((pc, event)) = self.on_way.pop_front() {
             let it = &mut self.pcs[pc];
             if it.is_on {
@@ -285,7 +285,7 @@ impl Home {
             .collect()
     }
 
-    fn texts(&self) -> Vec<&str> {
+    pub fn texts(&self) -> Vec<&str> {
         self.pcs.iter().map(|pc| pc.note.text.as_str()).collect()
     }
 }

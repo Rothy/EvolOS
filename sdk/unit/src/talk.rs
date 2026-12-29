@@ -115,9 +115,13 @@ impl Secured {
     /// Returns the bytes for the network. After an error, the other side cannot
     /// read them and ends the connection.
     pub fn write(&mut self, talk: &Talk) -> Vec<u8> {
-        let plain = postcard::to_allocvec(talk).expect("a message can always be written");
+        self.encrypt(&postcard::to_allocvec(talk).expect("a message can always be written"))
+    }
+
+    /// In a test also what this EvolOS does not know.
+    pub(crate) fn encrypt(&mut self, plain: &[u8]) -> Vec<u8> {
         let mut sent = vec![0; plain.len() + EXTRA];
-        frame(self.connection.write(&plain, &mut sent).unwrap_or(&[]))
+        frame(self.connection.write(plain, &mut sent).unwrap_or(&[]))
     }
 
     pub fn read(&mut self, message: &[u8]) -> Heard {

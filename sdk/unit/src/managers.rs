@@ -7,6 +7,7 @@
 mod copies;
 mod joining;
 mod leading;
+mod parts;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
 use core::{net::SocketAddr, time::Duration};

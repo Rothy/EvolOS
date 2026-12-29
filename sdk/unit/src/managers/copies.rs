@@ -40,8 +40,12 @@ impl<P: Part> Managers<P> {
         let other = open.secured.other;
         let talk = match open.secured.read(message) {
             Heard::Talk(talk) => Some(talk),
-            // An unknown one will be skipped. Built in the next step.
-            Heard::Unknown | Heard::Broken => None,
+            // From a newer EvolOS, which does without an answer.
+            Heard::Unknown => {
+                self.set(id, State::Open(open));
+                return true;
+            }
+            Heard::Broken => None,
         };
         let is_active = id >= FIRST_ACCEPTED;
         let is_fine = match talk {

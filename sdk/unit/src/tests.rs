@@ -19,8 +19,8 @@ fn random(bytes: &mut [u8]) -> bool {
 }
 
 #[derive(Default)]
-struct Note {
-    seat: Seat,
+pub(crate) struct Note {
+    pub seat: Seat,
     text: String,
 }
 
@@ -75,88 +75,101 @@ impl Part for Note {
     }
 }
 
-struct Pc {
-    note: Note,
-    managers: Managers<Note>,
+pub(crate) struct Pc {
+    pub note: Note,
+    pub managers: Managers<Note>,
     me: Identity,
     announced: Option<Announcement>,
     is_on: bool,
     news: Vec<News>,
 }
 
-struct Home {
-    pcs: [Pc; 2],
+pub(crate) struct Home {
+    pub pcs: Vec<Pc>,
     /// Who called with which number, and the number on the other side.
     lines: Vec<[(usize, u32); 2]>,
     calls: u32,
     now: Duration,
+    /// What has not arrived yet, and at which PC. On each line, the order stays.
+    on_way: VecDeque<(usize, UnitConnectionEvent)>,
 }
 
 fn address(pc: usize) -> SocketAddr {
     SocketAddr::from(([10, 0, 0, pc as u8 + 1], UNIT_PORT))
 }
 
+impl Pc {
+    fn new() -> Pc {
+        let me = Identity::new(random).ok().unwrap();
+        let mut note = Note::default();
+        note.seat.set_me(PublicKey(*me.public()));
+        let mut managers = Managers::new(random);
+        managers.network_connected(&mut note, Duration::ZERO);
+        Pc {
+            note,
+            managers,
+            me,
+            announced: None,
+            is_on: true,
+            news: Vec::new(),
+        }
+    }
+}
+
 impl Home {
-    fn new() -> Home {
-        let pc = |_| {
-            let me = Identity::new(random).ok().unwrap();
-            let mut note = Note::default();
-            note.seat.set_me(PublicKey(*me.public()));
-            let mut managers = Managers::new(random);
-            managers.network_connected(&mut note, Duration::ZERO);
-            Pc {
-                note,
-                managers,
-                me,
-                announced: None,
-                is_on: true,
-                news: Vec::new(),
-            }
-        };
+    fn new(count: usize) -> Home {
         Home {
-            pcs: [0, 1].map(pc),
+            pcs: (0..count).map(|_| Pc::new()).collect(),
             lines: Vec::new(),
             calls: 0,
             now: Duration::ZERO,
+            on_way: VecDeque::new(),
         }
     }
 
-    /// The first one founds a unit, and the second one joins it.
-    fn together() -> Home {
-        let mut home = Home::new();
+    /// The first one founds a unit, and the others join it.
+    pub fn together(count: usize) -> Home {
+        let mut home = Home::new(count);
         home.pcs[0].note.seat.start("Home", Some([7; 16]));
         home.write(0, "milk");
         home.pass(1);
-        home.order(0, Order::Allow("Attic".into()));
-        home.order(1, Order::Find);
-        home.order(1, Order::Join([7; 16]));
-        for pc in [0, 1] {
-            let digits = |news: &News| matches!(news, News::Joining(Joining::Digits(_)));
-            assert!(home.pcs[pc].news.iter().any(digits));
+        for pc in 1..count {
+            home.join(pc);
         }
-        home.order(0, Order::SameDigits);
-        home.order(1, Order::SameDigits);
-        home.pass(4);
         home
     }
 
-    fn key(&self, pc: usize) -> PublicKey {
+    pub fn join(&mut self, pc: usize) {
+        self.order(0, Order::Allow("Attic".into()));
+        self.order(pc, Order::Find);
+        self.order(pc, Order::Join([7; 16]));
+        for pc in [0, pc] {
+            let digits = |news: &News| matches!(news, News::Joining(Joining::Digits(_)));
+            assert!(self.pcs[pc].news.iter().any(digits));
+        }
+        self.order(0, Order::SameDigits);
+        self.order(pc, Order::SameDigits);
+        self.pass(4);
+    }
+
+    pub fn key(&self, pc: usize) -> PublicKey {
         PublicKey(*self.pcs[pc].me.public())
     }
 
-    fn write(&mut self, pc: usize, text: &str) {
+    pub fn write(&mut self, pc: usize, text: &str) {
         self.pcs[pc].note.text = text.into();
     }
 
-    fn order(&mut self, pc: usize, order: Order) {
+    pub fn order(&mut self, pc: usize, order: Order) {
         let it = &mut self.pcs[pc];
         let acts = it
             .managers
             .order(order, &mut it.note, Some(&it.me), self.now);
         self.carry(pc, acts);
+        self.deliver();
     }
 
-    fn pass(&mut self, steps: u32) {
+    pub fn pass(&mut self, steps: u32) {
         for _ in 0..steps {
             self.now += STEP;
             for pc in 0..self.pcs.len() {
@@ -169,40 +182,47 @@ impl Home {
                 it.note.seat.count_changes(write, || 1);
                 let acts = it.managers.go_on(&mut it.note, self.now);
                 self.carry(pc, acts);
+                self.deliver();
             }
         }
     }
 
-    fn turn_off(&mut self, pc: usize) {
+    pub fn turn_off(&mut self, pc: usize) {
         self.pcs[pc].is_on = false;
         self.pcs[pc].announced = None;
-        let mut events = VecDeque::new();
-        for [caller, called] in core::mem::take(&mut self.lines) {
+        let is_its = |line: &mut [(usize, u32); 2]| line.iter().any(|end| end.0 == pc);
+        for [caller, called] in self.lines.extract_if(.., is_its) {
             let (other, id) = if caller.0 == pc { called } else { caller };
-            events.push_back((other, ConnectionEvent::Closed { id }));
+            let closed = UnitConnectionEvent::Connection(ConnectionEvent::Closed { id });
+            self.on_way.push_back((other, closed));
         }
-        while let Some((pc, event)) = events.pop_front() {
-            self.tell(pc, UnitConnectionEvent::Connection(event));
-        }
+        self.deliver();
     }
 
     /// Without the lines that it had.
-    fn turn_on(&mut self, pc: usize) {
+    pub fn turn_on(&mut self, pc: usize) {
         let it = &mut self.pcs[pc];
         it.is_on = true;
         let acts = it.managers.network_connected(&mut it.note, self.now);
         self.carry(pc, acts);
+        self.deliver();
     }
 
     fn tell(&mut self, pc: usize, event: UnitConnectionEvent) {
-        let it = &mut self.pcs[pc];
-        if it.is_on {
-            let acts = it.managers.event(event, &mut it.note, &it.me, self.now);
-            self.carry(pc, acts);
+        self.on_way.push_back((pc, event));
+    }
+
+    fn deliver(&mut self) {
+        while let Some((pc, event)) = self.on_way.pop_front() {
+            let it = &mut self.pcs[pc];
+            if it.is_on {
+                let acts = it.managers.event(event, &mut it.note, &it.me, self.now);
+                self.carry(pc, acts);
+            }
         }
     }
 
-    fn carry(&mut self, pc: usize, acts: Vec<Act<String>>) {
+    pub fn carry(&mut self, pc: usize, acts: Vec<Act<String>>) {
         for act in acts {
             match act {
                 Act::Network(request) => self.network(pc, request),
@@ -218,21 +238,24 @@ impl Home {
         match request {
             UnitConnectionRequest::Announce(unit) => self.pcs[pc].announced = unit,
             UnitConnectionRequest::Find => {
-                if let Some(unit) = self.pcs[1 - pc].announced.clone() {
-                    let at = address(1 - pc);
-                    self.tell(pc, UnitConnectionEvent::Found { unit, at });
+                for other in (0..self.pcs.len()).filter(|other| *other != pc) {
+                    if let Some(unit) = self.pcs[other].announced.clone() {
+                        let at = address(other);
+                        self.tell(pc, UnitConnectionEvent::Found { unit, at });
+                    }
                 }
                 self.tell(pc, UnitConnectionEvent::Searched);
             }
             UnitConnectionRequest::Open { id, to } => {
-                assert_eq!(to, address(1 - pc));
-                if self.pcs[1 - pc].announced.is_none() {
+                let mut all = 0..self.pcs.len();
+                let other = all.find(|other| address(*other) == to).unwrap();
+                if self.pcs[other].announced.is_none() {
                     return self.tell(pc, connection(ConnectionEvent::Closed { id }));
                 }
                 self.calls += 1;
                 let accepted = FIRST_ACCEPTED + self.calls;
-                self.lines.push([(pc, id), (1 - pc, accepted)]);
-                self.tell(1 - pc, connection(ConnectionEvent::Opened { id: accepted }));
+                self.lines.push([(pc, id), (other, accepted)]);
+                self.tell(other, connection(ConnectionEvent::Opened { id: accepted }));
                 self.tell(pc, connection(ConnectionEvent::Opened { id }));
             }
             UnitConnectionRequest::Send { id, data } => {
@@ -256,20 +279,20 @@ impl Home {
     }
 
     /// Which of them believe to be active, and the number.
-    fn active(&mut self) -> Vec<(usize, u32)> {
+    pub fn active(&mut self) -> Vec<(usize, u32)> {
         let all = self.pcs.iter_mut().enumerate();
         all.filter_map(|(at, pc)| Some((at, pc.note.seat.own_unit()?.role.version.number)))
             .collect()
     }
 
-    fn texts(&self) -> [&str; 2] {
-        [&self.pcs[0].note.text, &self.pcs[1].note.text]
+    fn texts(&self) -> Vec<&str> {
+        self.pcs.iter().map(|pc| pc.note.text.as_str()).collect()
     }
 }
 
 #[test]
 fn a_part_without_devices_is_copied() {
-    let mut home = Home::together();
+    let mut home = Home::together(2);
     assert_eq!(home.active(), [(0, 1)]);
     assert_eq!(home.texts(), ["milk", "milk"]);
     home.write(0, "milk and bread");
@@ -279,8 +302,11 @@ fn a_part_without_devices_is_copied() {
 
 #[test]
 fn a_part_without_devices_changes_its_active_one() {
-    let mut home = Home::together();
-    let members = |home: &Home| home.pcs.each_ref().map(|pc| pc.note.seat.unit().cloned());
+    let mut home = Home::together(2);
+    let members = |home: &Home| {
+        let units = home.pcs.iter().map(|pc| pc.note.seat.unit().cloned());
+        units.collect::<Vec<Option<Unit>>>()
+    };
     let before = members(&home);
     home.order(1, Order::ChangeActive(home.key(1)));
     home.pass(40);
@@ -297,7 +323,7 @@ fn a_part_without_devices_changes_its_active_one() {
 
 #[test]
 fn a_part_without_devices_survives_a_failure() {
-    let mut home = Home::together();
+    let mut home = Home::together(2);
     home.turn_off(0);
     home.write(0, "only here");
     home.order(1, Order::TakeOver);

@@ -94,6 +94,7 @@ Settings, views, drivers and models are copied and from then on saved on the dis
 | The keyboard does not respond | Try another USB port or a wired keyboard; Bluetooth does not work |
 | EvolOS does not find the keys | The file must be `EVOLOS\keys.kdbx`, not in a folder below. Restart EvolOS after you copied it. If EvolOS runs from a disk, plug in a stick with the file |
 | Some keys produce the wrong character | Open Setup with the gear at the top right and select **Keyboard**, or type `switch keyboard to German` |
+| Nothing reacts any more, not even the mouse pointer | Wait for two minutes. EvolOS notices a chat that hangs and starts it again. If that does not help, switch the PC off and on, and please open an issue |
 | Text on a black screen and nothing else | Please open an issue with a photo of it |
 
 ## Test without a stick

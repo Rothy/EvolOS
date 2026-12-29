@@ -102,7 +102,7 @@ impl Manager {
         let cells = CELLS.iter().zip(&self.cells);
         let cells = cells
             .filter(|(manifest, _)| manifest.speaks_for_the_version())
-            .map(|(manifest, cell)| (manifest.name, cell.state));
+            .map(|(manifest, cell)| (manifest.name, cell.health.for_trial(cell.state)));
         match trial.look(cells, now()) {
             Some(Verdict::Works) => self.choose(Asked::Works, Choice::works),
             Some(Verdict::Fails) if self.go_back() => {}

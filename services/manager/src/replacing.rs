@@ -192,8 +192,9 @@ impl Manager {
             }
             // What a person opened goes on with its old program.
             if manifest.speaks_for_the_version() && other.programs.contains_key(manifest.file) {
-                // How often the other one crashed says nothing about this one.
+                // How often the other one crashed or hung says nothing about this one.
                 self.cells[index].crashes = Policy::CRASHES;
+                self.cells[index].health.forget();
                 if self.cells[index].state == CellState::Restarting {
                     self.cells[index].due = Some(now());
                 }

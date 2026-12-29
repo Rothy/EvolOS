@@ -10,8 +10,11 @@ extern crate alloc;
 
 mod cells;
 
-use alloc::vec::Vec;
-use core::time::Duration;
+use alloc::{rc::Rc, vec::Vec};
+use core::{
+    cell::{Cell, RefCell},
+    time::Duration,
+};
 use evolos_cell::{
     Handle,
     api::{Error, Rights},
@@ -66,6 +69,8 @@ struct Window {
 struct Chat {
     app: App,
     manager: Link<ToManager, FromManager>,
+    /// The last question of the manager that was answered.
+    answered: Rc<Cell<u32>>,
     window: Option<Window>,
     moves: Moves,
     /// Everything that a person did before this time has arrived.
@@ -93,6 +98,7 @@ fn main() {
     let mut chat = Chat {
         app: App::new(),
         manager: Link::new(Handle::given(MANAGER)),
+        answered: Rc::default(),
         window: None,
         moves: Moves::default(),
         heard: Duration::ZERO,
@@ -114,6 +120,7 @@ fn main() {
         installer: None,
         cells: Cells::default(),
     };
+    chat.app.when_at_work(chat.sign());
     loop {
         // Events count from now on, not from before the sleep.
         chat.app.tick(now());
@@ -146,6 +153,24 @@ fn main() {
 }
 
 impl Chat {
+    /// Tells the manager in the middle of long work that this cell does not hang.
+    fn sign(&self) -> impl Fn() + 'static {
+        const BETWEEN: Duration = Duration::from_secs(1);
+        let manager = self.manager.handle().duplicate(Rights::WRITE);
+        let manager = manager.expect("a second way to the manager");
+        let manager = RefCell::new(Link::<ToManager, FromManager>::new(manager));
+        let answered = Rc::clone(&self.answered);
+        let last = Cell::new(Duration::ZERO);
+        move || {
+            if now() >= last.get() + BETWEEN {
+                last.set(now());
+                // The next one comes soon.
+                let alive = ToManager::Alive(answered.get());
+                let _ = manager.borrow_mut().send(&alive);
+            }
+        }
+    }
+
     fn sleep(&mut self) {
         let mut handles = Vec::from([self.manager.handle()]);
         handles.extend(self.window.as_ref().map(|window| window.link.handle()));
@@ -288,6 +313,11 @@ impl Chat {
                     Service::Web => self.cells.web_connected(&mut self.app, channel),
                     _ => {}
                 },
+                (FromManager::Check(number), _) => {
+                    let alive = ToManager::Alive(number);
+                    self.manager.send(&alive).expect("the manager is gone");
+                    self.answered.set(number);
+                }
                 (FromManager::Driver(DriverNews::Loaded { bytes }), Some(memory)) => {
                     // The manager writes there again only for the next wish.
                     let program = evolos_cell::text(&memory).unwrap_or_default();

@@ -289,7 +289,7 @@ impl App {
         let Some(view) = answer.view.as_mut().filter(|it| it.draft.is_in_parts()) else {
             return false;
         };
-        view.draft.finish(&mut answer.text);
+        view.draft.finish(&mut answer.text, &self.at_work);
         if view.draft.problems.is_empty() || view.answers_instead {
             return false;
         }

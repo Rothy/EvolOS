@@ -33,6 +33,7 @@ from fake_network import ANSWER, ROUTER, FakeNetwork  # noqa: E402
 from fake_site import FakeSite  # noqa: E402
 from fat32 import write_image  # noqa: E402
 from files_test import Volume  # noqa: E402
+from hanging import SILENT, hanging_chat, replace_chat  # noqa: E402
 from large_disks import LargeDisks  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
@@ -1742,6 +1743,7 @@ OBEDIENT = tuple(
 SCENES = [
     ("starts, types and shuts down without a model", without_model, None, ()),
     ("does the same with a driver that is a program", driver_as_program, None, ()),
+    ("starts a chat that hangs again, but not for ever", hanging_chat, None, ()),
     (
         "finds the way into the internet again after every fault",
         into_the_internet,
@@ -2028,6 +2030,8 @@ def report(guest: Guest, folder: Path, picture: Path) -> None:
 def play(name: str, scene: Callable, guest: Guest, folder: Path, *more: object) -> None:
     try:
         scene(guest, Person(guest, folder), *more)
+        if scene is not hanging_chat:
+            assert not SILENT.search(guest.output), "nothing hangs"
     except Exception as error:
         report(guest, folder, FAILED)
         sys.exit(f"ERROR: {name}: {error!r}")
@@ -2063,6 +2067,8 @@ def run(*parts: str) -> None:
                 shutil.copyfile(KEYS, keys)
             if isinstance(scene, tuple) and {open_page, allow_scripts} & set(scene):
                 trust_test_sites(folder / "stick")
+            if scene is hanging_chat:
+                replace_chat(folder / "stick")
             if scene is with_intruder:
                 replace_automation(folder / "stick")
             (folder / "stick" / "EVOLOS" / NEW_FIRMWARE).unlink(missing_ok=True)

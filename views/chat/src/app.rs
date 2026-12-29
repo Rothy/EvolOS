@@ -6,7 +6,7 @@ pub mod input;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use alloc::{format, string::String, vec::Vec};
+use alloc::{boxed::Box, format, string::String, vec::Vec};
 use core::time::Duration;
 use evolos_actions::Call;
 use evolos_protocol::{
@@ -339,6 +339,8 @@ pub struct App {
     pub(crate) menu_scroll: Scroll,
 
     pub(crate) effects: Vec<Effect>,
+    /// See [`App::when_at_work`].
+    pub(crate) at_work: Box<dyn Fn()>,
 }
 
 impl Default for App {
@@ -419,7 +421,14 @@ impl App {
             panel_scroll: Scroll::default(),
             menu_scroll: Scroll::default(),
             effects: Vec::new(),
+            at_work: Box::new(|| {}),
         }
+    }
+
+    /// Calls this again and again while something takes so long that this program
+    /// could look as if it hung.
+    pub fn when_at_work(&mut self, call: impl Fn() + 'static) {
+        self.at_work = Box::new(call);
     }
 
     pub fn take_effects(&mut self) -> Vec<Effect> {

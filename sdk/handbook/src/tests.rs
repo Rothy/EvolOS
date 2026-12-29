@@ -98,6 +98,8 @@ fn questions_about_this_computer_find_their_topic() {
         ("How do I open a website?", "web"),
         ("Wie öffne ich eine Webseite?", "web"),
         ("What happens if a cell crashes?", "cells"),
+        ("What do I do if EvolOS freezes?", "cells"),
+        ("Was mache ich, wenn EvolOS hängt?", "cells"),
         ("How do I start a new chat?", "chat"),
         ("How do I update EvolOS?", "update"),
         ("How can I contribute to EvolOS?", "help"),

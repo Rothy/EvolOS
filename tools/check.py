@@ -40,7 +40,7 @@ def main() -> None:
     # Together, they would share the features of their libraries.
     for program in ("start", "boot"):
         clippy(KERNEL_TARGET, "--release", *packages((program,)))
-    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, MADE, *CAMERA, "probe", "intruder")))
+    clippy(CELL_TARGET, "--release", *packages((*CELLS, INTERPRETER, MADE, *CAMERA, "probe", "intruder", "stuck")))
     for chip in CHIPS:
         if has_compiler(chip):
             firmware(chip, "clippy", "--no-deps", "--", "-D", "warnings")

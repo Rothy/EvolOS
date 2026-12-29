@@ -372,6 +372,9 @@ pub enum FromManager {
     DeviceFile {
         name: String,
     },
+    /// Asks a cell without which nobody can use the PC whether it still works. It
+    /// answers with [`ToManager::Alive`] and this number.
+    Check(u32),
 }
 
 /// How to find the files that EvolOS may write.
@@ -478,6 +481,9 @@ pub enum ToManager {
         place: u8,
         device: Vec<u8>,
     },
+    /// The answer to [`FromManager::Check`]. In the middle of long work, the number
+    /// of the last answer again says that the cell does not hang.
+    Alive(u32),
 }
 
 /// The cells for the drivers that a person keeps.

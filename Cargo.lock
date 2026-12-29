@@ -2112,6 +2112,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-stuck"
+version = "0.1.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-protocol",
+]
+
+[[package]]
 name = "evolos-unit"
 version = "0.1.0"
 dependencies = [

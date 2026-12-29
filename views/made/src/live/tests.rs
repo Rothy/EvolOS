@@ -269,6 +269,29 @@ fn long_words_stay_in_their_card() {
     assert!(cut.right <= 110.0 && cut.bottom <= 30.0, "{cut:?}");
 }
 
+/// EvolOS ends a chat that is silent for a minute, and a slow PC needs longer than
+/// that for some views.
+#[test]
+fn the_trial_gives_a_sign_before_each_step() {
+    let processes = "// Counts.\nfunction count(to) { for (let i = 0; i < to; i++) sum += 1; }";
+    let signs = |count: u32| {
+        let view = format!(
+            r#"{{"title": "T", "values": {{"sum": 0}}, "content": [
+                {{"button": "B", "do": "count({count})"}}]}}"#
+        );
+        let signs = core::cell::Cell::new(0);
+        let count = || signs.set(signs.get() + 1);
+        assert_eq!(
+            Live::trial_while(&checked(&view, processes), &count),
+            Ok(())
+        );
+        signs.get()
+    };
+    assert!(signs(1) > 100);
+    // It gets tired, but not without a word.
+    assert!((10..100).contains(&signs(300_000)), "{}", signs(300_000));
+}
+
 #[test]
 fn the_trial_wants_a_reserve() {
     let view = |count: u32| {

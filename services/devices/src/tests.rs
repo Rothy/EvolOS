@@ -13,8 +13,9 @@ use evolos_protocol::{
     DeviceInfo, DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_RIGHTS, Harm,
     MAX_DEVICES, MAX_SAID, MAX_TAGS, Said, Tag, read_tags, tags_text,
 };
+use evolos_unit::Part;
 
-use crate::{Devices, Input, NotAdded, OnStick, Output, Unreadable};
+use crate::{Center, Devices, Input, NotAdded, OnStick, Output, Unreadable};
 
 const KEY: PublicKey = PublicKey([7; 32]);
 const LIGHT: &str = "garden light";
@@ -48,6 +49,17 @@ pub(crate) fn output(name: &str, pin: u8) -> Function {
             active_low: false,
             safe: false,
         },
+    }
+}
+
+/// Reads both files of the stick: the list, and what it has for Automation.
+pub(crate) fn load(center: &mut Center, list: &[u8], record: &[u8]) {
+    assert_eq!(center.loaded(list, true), Ok(true));
+    if center.automation_loaded(record, true) == Ok(false) {
+        // `OnStick` does not hand it on yet.
+        let seat = center.devices.seat_mut();
+        seat.load_follower(record).unwrap();
+        center.look();
     }
 }
 

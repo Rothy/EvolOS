@@ -6,13 +6,17 @@ use std::{collections::BTreeMap, time::Duration};
 use evolos_device::{Function, Functions, Kind, MAX_FUNCTIONS, PublicKey, Pull, Request, Rights};
 use evolos_protocol::{
     ControlEvent, ControlProblem, ControlRequest, DeviceThing, DevicesEvent, DevicesRequest, Harm,
-    MAX_DEVICES, MAX_WISHES, Question, Said, ThingId, ThingKind, read_tags,
+    MAX_DEVICES, MAX_WISHES, Question, Said, Saving, ThingId, ThingKind, read_tags,
 };
 use evolos_unit::Part;
 
 use crate::{
-    Center, Effect, center_tests::Home, device::things::owner, lines::MOST_LINES, managers_tests,
-    retry_after, tests::output,
+    Center, Effect,
+    center_tests::Home,
+    device::things::owner,
+    lines::MOST_LINES,
+    managers_tests, retry_after,
+    tests::{load, output},
 };
 
 const LIGHT: &str = "light";
@@ -191,6 +195,11 @@ fn nothing_is_told_before_the_list_was_read() {
     assert!(!center.hears_control());
     assert_eq!(hear(&mut center), []);
     assert_eq!(center.loaded(&[], true), Ok(true));
+    center.go_on(Duration::from_secs(2));
+    assert_eq!(hear(&mut center), [], "it could run on another EvolOS");
+    assert!(!center.hears_control());
+    // The stick has no such file, or it is broken.
+    center.automation_saved(Saving::Fails);
     let events = hear(&mut center);
     assert_eq!(events, [ControlEvent::Active(true), ControlEvent::Complete]);
     assert!(center.hears_control());
@@ -202,6 +211,7 @@ fn a_list_that_cannot_be_read_tells_nothing() {
     let mut center = Center::new(evolos_fake_device::random);
     center.control_connected();
     assert!(center.loaded(&[0xFF; 40], true).is_err());
+    center.automation_saved(Saving::Fails);
     assert_eq!(hear(&mut center), []);
     assert!(!center.hears_control());
 }
@@ -799,9 +809,9 @@ fn a_new_automation_gets_everything_once() {
 }
 
 /// The most devices with the most functions, and names as long as they can be.
-fn full_center() -> Center {
+pub(crate) fn full_center() -> Center {
     let mut center = Center::new(evolos_fake_device::random);
-    assert_eq!(center.loaded(&[], true), Ok(true));
+    load(&mut center, &[], &[]);
     let functions: Vec<Function> = (0..MAX_FUNCTIONS as u8)
         .map(|at| output(&format!("{at:02}{}", "x".repeat(22)), at))
         .collect();

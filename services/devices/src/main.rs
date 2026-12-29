@@ -164,11 +164,14 @@ impl Cell {
                     },
                     _,
                 )))) => self.center.firmware(&chip, start, length, &data),
-                // Built in the next step.
-                Some(Ok(Some((
-                    DeviceListEvent::Automation { .. } | DeviceListEvent::SavingAutomation(_),
-                    _,
-                )))) => {}
+                Some(Ok(Some((DeviceListEvent::Automation { data, last }, _)))) => {
+                    if self.center.automation_loaded(&data, last).is_err() {
+                        log!("the state of automation cannot be read and stays as it is");
+                    }
+                }
+                Some(Ok(Some((DeviceListEvent::SavingAutomation(saving), _)))) => {
+                    self.center.automation_saved(saving);
+                }
                 Some(Err(_)) => self.storage = None,
                 _ => break,
             }
@@ -441,7 +444,7 @@ impl Cell {
             && !control.is_behind()
             && let Some(event) = self.center.next_control()
         {
-            note_control(&event);
+            note_control(&event, self.center.is_through());
             result = control.send(&event);
         }
         if control.is_behind() {
@@ -469,6 +472,7 @@ impl Cell {
                     let sent = self.units.as_mut().map(|units| units.send(&request));
                     are_units_lost |= matches!(sent, Some(Err(_)));
                 }
+                Effect::Note(note) => log!("{note}"),
             }
         }
         if is_lost && self.network.is_some() {
@@ -607,8 +611,11 @@ fn note(event: &DevicesEvent) {
     }
 }
 
-fn note_control(event: &ControlEvent) {
+/// `is_through`: the devices belong to another EvolOS.
+fn note_control(event: &ControlEvent, is_through: bool) {
     match event {
+        ControlEvent::Active(true) if is_through => log!("automation: the devices answer"),
+        ControlEvent::Away if is_through => log!("automation: the devices are not reached"),
         ControlEvent::Active(true) => log!("automation: the devices are here"),
         ControlEvent::Active(false) => log!("automation: another manager has the devices"),
         ControlEvent::Complete => log!("automation: knows all things"),

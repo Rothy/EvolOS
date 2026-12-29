@@ -15,7 +15,7 @@ use evolos_protocol::{
 use crate::{
     Center, Effect,
     lines::MOST_LINES,
-    tests::{address, output},
+    tests::{address, load, output},
 };
 
 const PIN: u8 = 8;
@@ -58,7 +58,7 @@ pub(crate) struct Home {
 impl Home {
     pub fn new(count: usize) -> Home {
         let mut center = Center::new(random);
-        assert_eq!(center.loaded(&[], true), Ok(true));
+        load(&mut center, &[], &[]);
         assert!(center.has_key());
         let mut home = Home {
             center,
@@ -106,6 +106,7 @@ impl Home {
                 // Without a unit, there is nothing to say about one.
                 Effect::Units(request) => panic!("{request:?}"),
                 Effect::Chat(event) => self.events.push(event),
+                Effect::Note(note) => panic!("{note}"),
                 Effect::Network(request) => {
                     for event in self.network(request) {
                         effects.extend(self.center.network(event, self.now));

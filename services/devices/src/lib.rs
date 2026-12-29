@@ -8,8 +8,10 @@ extern crate alloc;
 
 #[cfg(test)]
 mod again_tests;
-#[cfg_attr(not(test), expect(dead_code, reason = "nobody sends it yet"))]
 mod apart;
+#[cfg(test)]
+mod apart_tests;
+mod automation;
 mod center;
 #[cfg(test)]
 mod center_tests;
@@ -20,12 +22,13 @@ mod control;
 mod control_tests;
 mod device;
 mod devices;
+mod guest;
+mod host;
 mod introducing;
 #[cfg(test)]
 mod introducing_tests;
 #[cfg(test)]
 mod joined_tests;
-#[cfg_attr(not(test), expect(dead_code, reason = "nothing collects it yet"))]
 mod keeper;
 #[cfg(test)]
 mod leading_tests;

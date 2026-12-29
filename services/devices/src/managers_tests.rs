@@ -13,15 +13,16 @@ use evolos_fake_device::{FakeDevice, Place};
 use evolos_protocol::{
     Announcement, ConnectionEvent, Contact, ControlEvent, ControlRequest, DeviceConnectionRequest,
     DeviceListRequest, DeviceProblem, DevicesEvent, DevicesRequest, FIRST_ACCEPTED, JoinProblem,
-    Joining, MAX_WISHES, ManagerInfo, ThingId, UNIT_PORT, UnitConnectionEvent,
+    Joining, MAX_WISHES, ManagerInfo, Saving, ThingId, UNIT_PORT, UnitConnectionEvent,
     UnitConnectionRequest, UnitInfo,
 };
+use evolos_unit::{Follower, Part};
 
 use crate::{
     Center, Effect,
     saved::SavedList,
     talk::{PART, WINDOW},
-    tests::{address, output},
+    tests::{address, load, output},
 };
 
 const STEP: Duration = Duration::from_millis(250);
@@ -34,6 +35,8 @@ pub(crate) struct Pc {
     pub lines: BTreeMap<u32, (usize, u32)>,
     accepted: u32,
     pub events: Vec<DevicesEvent>,
+    /// For the log.
+    pub notes: Vec<&'static str>,
     /// Its clock started so much earlier than the one of the home.
     pub ahead: Duration,
 }
@@ -75,9 +78,9 @@ fn place(pc: usize) -> SocketAddr {
     address(&format!("[fe80::{}]:{UNIT_PORT}", pc + 1))
 }
 
-fn pc(list: &[u8]) -> Pc {
+fn pc(list: &[u8], record: &[u8]) -> Pc {
     let mut center = Center::new(random);
-    assert_eq!(center.loaded(list, true), Ok(true));
+    load(&mut center, list, record);
     Pc {
         center,
         is_on: true,
@@ -85,6 +88,7 @@ fn pc(list: &[u8]) -> Pc {
         lines: BTreeMap::new(),
         accepted: FIRST_ACCEPTED,
         events: Vec::new(),
+        notes: Vec::new(),
         ahead: Duration::ZERO,
     }
 }
@@ -92,7 +96,7 @@ fn pc(list: &[u8]) -> Pc {
 impl Home {
     fn new(count: usize) -> Home {
         let mut home = Home {
-            pcs: (0..count).map(|_| pc(&[])).collect(),
+            pcs: (0..count).map(|_| pc(&[], &[])).collect(),
             now: Duration::ZERO,
             waiting: VecDeque::new(),
             is_following: false,
@@ -145,6 +149,7 @@ impl Home {
         while let Some((at, effect)) = self.waiting.pop_front() {
             match effect {
                 Effect::Chat(event) => self.pcs[at].events.push(event),
+                Effect::Note(note) => self.pcs[at].notes.push(note),
                 Effect::Units(request) => self.network(at, request),
                 Effect::Network(request) => self.thing_network(at, request),
             }
@@ -209,7 +214,7 @@ impl Home {
     }
 
     /// Answers what the storage would.
-    fn read_files(&mut self, at: usize) {
+    pub fn read_files(&mut self, at: usize) {
         while let Some(request) = self.pcs[at].center.next_save() {
             let DeviceListRequest::Firmware { chip, start } = request else {
                 continue;
@@ -419,9 +424,25 @@ impl Home {
     }
 
     pub fn switch_on_with(&mut self, at: usize, list: &[u8]) {
+        let old = &self.pcs[at];
+        let record = old.center.devices.seat().follower();
+        let record = record.map(Follower::write).unwrap_or_default();
         self.pcs[at] = Pc {
-            ahead: self.pcs[at].ahead,
-            ..pc(list)
+            ahead: old.ahead,
+            ..pc(list, &record)
+        };
+        self.start(at);
+    }
+
+    /// Its stick has the list, but nothing can be read or saved for Automation.
+    pub fn switch_on_without_record(&mut self, at: usize) {
+        let list = self.pcs[at].center.devices.save();
+        let mut center = Center::new(random);
+        assert_eq!(center.loaded(&list, true), Ok(true));
+        center.automation_saved(Saving::Fails);
+        self.pcs[at] = Pc {
+            center,
+            ..pc(&[], &[])
         };
         self.start(at);
     }
@@ -666,7 +687,7 @@ fn an_active_manager_that_forgot_something_is_still_right() {
     home.pass(1);
     assert_eq!(home.names(1)[0].1, "Lost");
     home.switch_off(0);
-    home.pcs[0] = pc(&old);
+    home.pcs[0] = pc(&old, &[]);
     home.start(0);
     home.ask(0, rename("Kept"));
     home.pass(40);

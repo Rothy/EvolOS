@@ -87,14 +87,14 @@ impl Device {
         jobs.any(|job| job.id == Some(Asker::Control(number)))
     }
 
-    /// Automation is gone. What the device got already still happens, the rest
-    /// does not.
-    pub fn end_wishes(&mut self) {
+    /// Whoever had the wishes with these numbers is gone. What the device got already
+    /// still happens, the rest does not.
+    pub fn end_wishes(&mut self, is_ended: impl Fn(u32) -> bool) {
         let mut is_first = self.sent.is_some();
         let is_look = self.sent.as_ref().is_some_and(|sent| sent.is_look);
         self.jobs.retain_mut(|job| {
             let is_sent = core::mem::take(&mut is_first);
-            if !matches!(job.id, Some(Asker::Control(_))) {
+            if !matches!(job.id, Some(Asker::Control(number)) if is_ended(number)) {
                 return true;
             }
             // The answer on its way still needs a place.

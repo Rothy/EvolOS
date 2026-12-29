@@ -10,10 +10,10 @@ use evolos_protocol::{
     UnitConnectionRequest,
 };
 use evolos_secure::{Identity, Random};
-use evolos_unit::{Act, Managers, News, Order, PartName, Unreadable};
+use evolos_unit::{Act, Managers, News, Order, PartName, Unit, Unreadable};
 
 use crate::{
-    control::Control,
+    automation::{Automation, Results},
     devices::{Devices, Input, NotAdded, Output},
     lines::{Lines, Step},
     pairing::Paired,
@@ -25,6 +25,8 @@ pub enum Effect {
     Chat(DevicesEvent),
     Network(DeviceConnectionRequest),
     Units(UnitConnectionRequest),
+    /// For the log.
+    Note(&'static str),
 }
 
 pub struct Center {
@@ -32,13 +34,19 @@ pub struct Center {
     pub on_stick: OnStick,
     lines: Lines,
     managers: Managers<Devices>,
-    /// For Automation.
-    control: Control,
+    automation: Automation,
+    /// What a change of its place led to, until the next [`Center::go_on`].
+    waiting: Vec<Effect>,
     /// Other managers may need a newer list.
     may_share: bool,
+    /// As it was when somebody looked last.
+    unit: Option<Unit>,
     random: Random,
     me: Option<Identity>,
     has_network: bool,
+    /// Carries the messages between two EvolOS in place of the library.
+    #[cfg(test)]
+    pub(crate) fake: Option<crate::apart_tests::FakeLine>,
 }
 
 impl Center {
@@ -48,11 +56,15 @@ impl Center {
             on_stick: OnStick::default(),
             lines: Lines::new(random),
             managers: Managers::new(random),
-            control: Control::default(),
+            automation: Automation::new(),
+            waiting: Vec::new(),
             may_share: true,
+            unit: None,
             random,
             me: None,
             has_network: false,
+            #[cfg(test)]
+            fake: None,
         }
     }
 
@@ -69,9 +81,40 @@ impl Center {
             }
             let key = self.devices.private_key();
             self.me = key.map(Identity::from_private);
-            self.control.loaded();
+            self.automation.list_read();
+            self.look();
         }
         Ok(is_new)
+    }
+
+    /// Takes a part of what the stick has for Automation. After an error, it stays
+    /// on the stick as it is, and everything else works.
+    pub fn automation_loaded(&mut self, data: &[u8], last: bool) -> Result<bool, Unreadable> {
+        let result = self
+            .on_stick
+            .receive_automation(data, last, &mut self.devices);
+        if result != Ok(false) {
+            self.automation.record_read();
+            self.look();
+        }
+        result
+    }
+
+    /// What became of the last state of Automation for the stick.
+    pub fn automation_saved(&mut self, saving: Saving) {
+        self.on_stick.automation_saved(saving, &mut self.devices);
+        if saving == Saving::Fails {
+            // Then nothing else comes from there.
+            self.automation.record_read();
+            self.look();
+        }
+    }
+
+    /// Looks where Automation runs now.
+    pub(crate) fn look(&mut self) {
+        let results = self.automation.look(&mut self.devices);
+        let effects = self.finish(results);
+        self.waiting.extend(effects);
     }
 
     /// Something may be different from what others have.
@@ -127,14 +170,51 @@ impl Center {
         for output in outputs {
             match output {
                 Output::Chat(event) => {
-                    self.control.heard(&event);
+                    self.automation.heard(&event);
                     effects.push(Effect::Chat(event));
                 }
-                Output::Control { number, result } => self.control.answered(number, result),
+                Output::Control { number, result } => self.automation.answered(number, result),
                 Output::Send { .. } | Output::Disconnect(_) => {}
             }
         }
         effects
+    }
+
+    /// Hands on what came out of Automation, if none of it is for a device.
+    fn finish(&mut self, results: Results) -> Vec<Effect> {
+        let mut effects = self.told(results.outputs);
+        effects.extend(results.notes.into_iter().map(Effect::Note));
+        for (to, message) in results.messages {
+            effects.extend(self.say(to, &message));
+        }
+        effects
+    }
+
+    /// The line to Automation on another EvolOS, see [`Managers::way`].
+    fn way(&self, to: PublicKey) -> Option<u32> {
+        #[cfg(test)]
+        if let Some(fake) = &self.fake {
+            return fake.way(to);
+        }
+        self.managers.way(to)
+    }
+
+    /// To Automation on another EvolOS.
+    fn say(&mut self, to: PublicKey, message: &[u8]) -> Vec<Effect> {
+        #[cfg(test)]
+        if let Some(fake) = &mut self.fake {
+            fake.said.push((to, message.into()));
+            return Vec::new();
+        }
+        let acts = self
+            .managers
+            .send_message(PartName::Automation, to, message);
+        // A message is on its way or not, and leads to nothing else here.
+        let effects = acts.into_iter().filter_map(|act| match act {
+            Act::Network(request) => Some(Effect::Units(request)),
+            _ => None,
+        });
+        effects.collect()
     }
 
     /// Whether this EvolOS can prove who it is.
@@ -156,55 +236,85 @@ impl Center {
 
     pub fn chat_connected(&mut self, now: Duration) -> Vec<Effect> {
         let acts = self.managers.chat_connected();
-        self.act(acts);
+        self.act(acts, now);
         let mut effects = self.follow(Vec::from([Step::Device(Input::ChatConnected)]), now);
         // It needs the device in its list to show what this is about.
-        let question = self.control.question();
-        effects.extend(self.told(question.into_iter().collect()));
+        let question = self.automation.question();
+        let question = question.map(|question| DevicesEvent::Question(Some(question)));
+        effects.extend(question.map(Effect::Chat));
         effects
     }
 
     pub fn control_connected(&mut self) -> Vec<Effect> {
-        let outputs = self.control.connected(&mut self.devices);
+        let outputs = self.automation.connected(&mut self.devices);
         self.told(outputs)
     }
 
     pub fn control_lost(&mut self) -> Vec<Effect> {
-        let outputs = self.control.lost(&mut self.devices);
+        let outputs = self.automation.lost(&mut self.devices);
         self.told(outputs)
     }
 
     /// Whether Automation may ask for more.
     pub fn hears_control(&self) -> bool {
-        self.control.hears()
+        self.automation.hears()
+    }
+
+    /// Whether Automation here uses the devices of another EvolOS.
+    pub fn is_through(&self) -> bool {
+        self.automation.is_through()
     }
 
     /// The next message for Automation, while it reads.
     pub fn next_control(&mut self) -> Option<ControlEvent> {
-        self.control.next(&self.devices)
+        self.automation.next(&self.devices)
     }
 
-    /// A wish of Automation. It changes nothing in the list.
+    /// A wish of Automation, or what it has to remember. It changes nothing in the
+    /// list.
     pub fn control(&mut self, request: ControlRequest, now: Duration) -> Vec<Effect> {
-        let outputs = self.control.wish(request, &mut self.devices, now);
-        let mut effects = self.follow_all(outputs, now);
+        self.look();
+        let results = self.automation.ask(request, &mut self.devices, now);
+        let mut effects = self.follow_results(results, now);
         effects.extend(self.settle(now));
         effects
     }
 
     fn settle(&mut self, now: Duration) -> Vec<Effect> {
-        let outputs = self.control.settle(&self.devices, now);
+        let outputs = self.automation.settle(&self.devices, now);
         self.told(outputs)
+    }
+
+    /// Something for Automation, from the EvolOS that has the other part.
+    pub(crate) fn message(&mut self, from: PublicKey, data: &[u8], now: Duration) -> Vec<Effect> {
+        self.look();
+        let Some(line) = self.way(from) else {
+            return Vec::new();
+        };
+        let devices = &mut self.devices;
+        let outputs = self.automation.receive(from, data, line, devices, now);
+        self.follow_all(outputs, now)
+    }
+
+    /// Goes on with the EvolOS that has the other part.
+    fn go_on_apart(&mut self, now: Duration) -> Vec<Effect> {
+        self.look();
+        let mut effects = core::mem::take(&mut self.waiting);
+        let partner = self.automation.partner();
+        let line = partner.and_then(|partner| self.way(partner));
+        let results = self.automation.go_on(line, &mut self.devices, now);
+        effects.extend(self.finish(results));
+        effects
     }
 
     pub fn units_connected(&mut self, now: Duration) -> Vec<Effect> {
         let acts = self.managers.network_connected(&mut self.devices, now);
-        self.act(acts)
+        self.act(acts, now)
     }
 
     pub fn units_lost(&mut self, now: Duration) -> Vec<Effect> {
         let acts = self.managers.network_lost(&mut self.devices, now);
-        self.act(acts)
+        self.act(acts, now)
     }
 
     pub fn units(&mut self, event: UnitConnectionEvent, now: Duration) -> Vec<Effect> {
@@ -212,19 +322,31 @@ impl Center {
             return Vec::new();
         };
         let acts = self.managers.event(event, &mut self.devices, me, now);
-        self.changed();
-        self.act(acts)
+        self.act(acts, now)
     }
 
-    fn act(&mut self, acts: Vec<Act<Vec<Output>>>) -> Vec<Effect> {
+    /// Other managers and devices change the unit, and nothing else in the list. To
+    /// compare all of it after each of their messages would cost too much.
+    fn look_at_unit(&mut self) {
+        if self.devices.unit() != self.unit.as_ref() {
+            self.unit = self.devices.unit().cloned();
+            self.changed();
+        }
+    }
+
+    fn act(&mut self, acts: Vec<Act<Vec<Output>>>, now: Duration) -> Vec<Effect> {
         let mut effects = Vec::new();
         for act in acts {
             match act {
                 Act::Network(request) => effects.push(Effect::Units(request)),
                 Act::News(news) => effects.push(Effect::Chat(event(news))),
-                Act::Changed(outputs) => effects.extend(self.told(outputs)),
-                // Built in the next step.
-                Act::Message { .. } => {}
+                Act::Changed(outputs) => {
+                    self.changed();
+                    effects.extend(self.told(outputs));
+                }
+                Act::Message { part, from, data } => match part {
+                    PartName::Automation => effects.extend(self.message(from, &data, now)),
+                },
             }
         }
         effects
@@ -233,8 +355,9 @@ impl Center {
     pub fn chat(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
         let mut effects = match request {
             DevicesRequest::Answer { number, agreed } => {
-                let outputs = self.control.answer(number, agreed, &mut self.devices, now);
-                self.follow_all(outputs, now)
+                let devices = &mut self.devices;
+                let results = self.automation.answer(number, agreed, devices, now);
+                self.follow_results(results, now)
             }
             request => self.asked(request, now),
         };
@@ -245,9 +368,12 @@ impl Center {
     fn asked(&mut self, request: DevicesRequest, now: Duration) -> Vec<Effect> {
         self.changed();
         if let Some(order) = order(&request) {
+            if let Order::Run(..) = order {
+                self.automation.hurry(&mut self.devices, now);
+            }
             let me = self.me.as_ref();
             let acts = self.managers.order(order, &mut self.devices, me, now);
-            return self.act(acts);
+            return self.act(acts, now);
         }
         match request {
             DevicesRequest::StartUnit(name) => {
@@ -286,6 +412,7 @@ impl Center {
             self.changed();
             effects.extend(self.follow_all(outputs, now));
         }
+        self.look_at_unit();
         if core::mem::take(&mut self.may_share) {
             let random = self.random;
             self.devices.count_changes(|| {
@@ -295,14 +422,17 @@ impl Center {
                 u32::from_be_bytes(stamp)
             });
             self.on_stick.changed();
+            self.unit = self.devices.unit().cloned();
         }
+        // The others get the newest state together with who runs Automation.
+        self.look();
+        self.automation.keep(&mut self.devices, now);
         let acts = self.managers.go_on(&mut self.devices, now);
         // Somebody else can be the active manager now.
-        if !acts.is_empty() {
-            self.changed();
-        }
-        effects.extend(self.act(acts));
+        self.look_at_unit();
+        effects.extend(self.act(acts, now));
         effects.extend(self.settle(now));
+        effects.extend(self.go_on_apart(now));
         effects
     }
 
@@ -312,8 +442,8 @@ impl Center {
             .then(|| self.lines.deadline(&self.devices, now))
             .flatten();
         let managers = self.managers.deadline(&self.devices, now);
-        let control = self.control.deadline();
-        let all = [self.devices.deadline(), lines, managers, control];
+        let automation = self.automation.deadline();
+        let all = [self.devices.deadline(), lines, managers, automation];
         all.into_iter().flatten().min()
     }
 
@@ -351,6 +481,13 @@ impl Center {
             let steps = self.carry(output, &mut effects, now);
             effects.extend(self.follow(steps, now));
         }
+        effects
+    }
+
+    fn follow_results(&mut self, mut results: Results, now: Duration) -> Vec<Effect> {
+        let outputs = core::mem::take(&mut results.outputs);
+        let mut effects = self.follow_all(outputs, now);
+        effects.extend(self.finish(results));
         effects
     }
 

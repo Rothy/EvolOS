@@ -4,6 +4,7 @@
 use evolos_device::{Managers, Owner, PublicKey, Refusal, Reply, Request, Rights};
 use evolos_fake_device::FakeDevice;
 use evolos_protocol::{DeviceProblem, DevicesEvent, DevicesRequest, Harm, Said, Standing};
+use evolos_unit::Part;
 
 use crate::{
     device::leading::{knows_managers, short_name},
@@ -289,6 +290,24 @@ fn a_new_unit_goes_on_with_the_number_of_its_devices() {
     home.pass(30);
     assert_eq!(home.list(0).number, 41);
     assert_ne!(home.list(0).leader, Some(me));
+}
+
+/// Nothing else may happen for a long time.
+#[test]
+fn a_higher_number_is_saved_and_shared_at_once() {
+    let mut home = Home::with_things(1, true);
+    home.join(1, "Kitchen");
+    home.pass(30);
+    let now = home.now;
+    let center = &mut home.pcs[0].center;
+    assert_eq!(center.next_save(), None);
+    let seat = center.devices.seat_mut();
+    let old = seat.unit().unwrap().role.version;
+    seat.raise(old.number + 5);
+    center.go_on(now);
+    assert!(center.next_save().is_some());
+    let new = center.devices.unit().unwrap().role.version;
+    assert_eq!((new.number, new.counter), (old.number + 5, old.counter + 1));
 }
 
 #[test]

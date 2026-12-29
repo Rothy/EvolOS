@@ -4,6 +4,9 @@
 //! It has a queue of its own, so an Automation that is slow or broken never
 //! holds up the chat. Things are states: only the newest one is sent, and nothing
 //! piles up here.
+//!
+//! There are two of them if Automation on another EvolOS uses the devices here. The
+//! numbers of their wishes say whose they are.
 
 use alloc::{
     collections::{BTreeMap, BTreeSet, VecDeque},
@@ -12,13 +15,13 @@ use alloc::{
 use core::time::Duration;
 use evolos_device::PublicKey;
 use evolos_protocol::{
-    ControlEvent, ControlProblem, ControlRequest, DeviceProblem, DeviceThing, DevicesEvent,
-    MAX_WISHES, Question, ThingId,
+    ControlEvent, ControlProblem, DeviceProblem, DeviceThing, DevicesEvent, MAX_WISHES, Question,
+    ThingId,
 };
 
 use crate::{
     device::{
-        Asker, Device, Wish,
+        Asker, Wish,
         things::{Basis, owner},
     },
     devices::{Devices, Output},
@@ -29,6 +32,8 @@ const PATIENCE: Duration = Duration::from_secs(60);
 /// Between two tries to send to an Automation that does not read.
 const FIRST_RETRY: Duration = Duration::from_millis(1);
 const LAST_RETRY: Duration = Duration::from_secs(1);
+/// All wishes of another EvolOS have this bit in their number, and no others.
+const ANOTHER: u32 = 1 << 31;
 
 struct Open {
     /// Of this service. Automation could use its own ones twice.
@@ -49,9 +54,10 @@ struct Asked {
 
 #[derive(Default)]
 pub struct Control {
+    is_another: bool,
     is_connected: bool,
-    /// The list was read from the stick.
-    has_list: bool,
+    /// Whether its wishes are carried out. `None` until that is known.
+    serves: Option<bool>,
     /// What Automation was told last. `None` before the first time.
     is_active: Option<bool>,
     is_complete: bool,
@@ -70,9 +76,36 @@ pub struct Control {
 }
 
 impl Control {
-    /// Nothing is sent before that, or all things would look gone.
-    pub fn loaded(&mut self) {
-        self.has_list = true;
+    /// For the Automation of another EvolOS.
+    pub fn for_another() -> Self {
+        Control {
+            is_another: true,
+            serves: Some(true),
+            ..Control::default()
+        }
+    }
+
+    /// Whether a wish with this number came from the Automation of another EvolOS.
+    pub fn is_of_another(number: u32) -> bool {
+        number & ANOTHER != 0
+    }
+
+    /// Whether Automation here may switch something. Nothing is told before that is
+    /// known, or all things would look gone. What no device has heard yet when it
+    /// ends does not happen.
+    pub fn serve(&mut self, serves: bool, devices: &mut Devices) {
+        if self.serves == Some(true) && !serves {
+            self.end_wishes(devices);
+        }
+        self.serves = Some(serves);
+    }
+
+    fn end_wishes(&self, devices: &mut Devices) {
+        let is_another = self.is_another;
+        let is_own = |number| Control::is_of_another(number) == is_another;
+        for device in &mut devices.all {
+            device.end_wishes(is_own);
+        }
     }
 
     /// Somebody new is there. The numbers go on, so nothing old can look like an
@@ -86,11 +119,12 @@ impl Control {
     pub fn lost(&mut self, devices: &mut Devices) -> Vec<Output> {
         let is_asking = self.wishes.iter().any(|wish| wish.asked.is_some());
         *self = Control {
-            has_list: self.has_list,
+            is_another: self.is_another,
+            serves: self.serves,
             count: self.count,
             ..Control::default()
         };
-        devices.all.iter_mut().for_each(Device::end_wishes);
+        self.end_wishes(devices);
         let ended = is_asking.then_some(Output::Chat(DevicesEvent::Question(None)));
         ended.into_iter().collect()
     }
@@ -98,7 +132,22 @@ impl Control {
     /// Whether another wish may arrive. It waits in the channel until Automation
     /// has taken the answers to the last ones.
     pub fn hears(&self) -> bool {
-        self.is_connected && self.has_list && self.answers.is_empty()
+        self.is_connected && self.serves.is_some() && self.answers.is_empty()
+    }
+
+    /// Whether it has as many wishes as it may have, with those whose answers it
+    /// has not taken yet.
+    pub fn is_full(&self) -> bool {
+        self.wishes.len() + self.answers.len() >= MAX_WISHES
+    }
+
+    /// Whether [`Control::next`] can have something.
+    pub fn has_news(&self) -> bool {
+        self.is_connected
+            && !(self.is_complete
+                && self.stale.is_empty()
+                && self.ready.is_empty()
+                && self.answers.is_empty())
     }
 
     /// The chat hears of each change, and so does this.
@@ -127,10 +176,8 @@ impl Control {
 
     /// The next message. Asked for only while Automation reads.
     pub fn next(&mut self, devices: &Devices) -> Option<ControlEvent> {
-        if !self.is_connected || !self.has_list {
-            return None;
-        }
-        let is_active = !devices.is_passive();
+        let serves = self.serves.filter(|_| self.is_connected)?;
+        let is_active = serves && !devices.is_passive();
         if self.is_active != Some(is_active) {
             self.is_active = Some(is_active);
             self.stale = devices.keys().map(|key| key.0).collect();
@@ -174,19 +221,17 @@ impl Control {
 
     pub fn wish(
         &mut self,
-        request: ControlRequest,
+        id: u32,
+        thing: ThingId,
+        on: bool,
         devices: &mut Devices,
         now: Duration,
     ) -> Vec<Output> {
-        let ControlRequest::Switch { id, thing, on } = request else {
-            // Built in the next step.
-            return Vec::new();
-        };
         let mut all = devices.all.iter();
         let device = all.find(|one| one.owner == thing.owner && one.has_thing(&thing.name));
         let device = match device {
             _ if self.wishes.len() >= MAX_WISHES => Err(ControlProblem::Busy),
-            _ if devices.is_fixed() => Err(ControlProblem::Passive),
+            _ if self.is_refused(devices) => Err(ControlProblem::Passive),
             Some(device) => Ok(device.key),
             None => Err(ControlProblem::Unknown),
         };
@@ -198,9 +243,9 @@ impl Control {
                 return Vec::new();
             }
         };
-        self.count = self.count.wrapping_add(1);
+        self.count = self.count.wrapping_add(1) & !ANOTHER;
         let wish = Open {
-            number: self.count,
+            number: self.count | if self.is_another { ANOTHER } else { 0 },
             id,
             device,
             thing,
@@ -269,7 +314,7 @@ impl Control {
     fn no_longer(&self, devices: &Devices, now: Duration) -> Option<(u32, ControlProblem)> {
         let mut wishes = self.wishes.iter();
         let (wish, asked) = wishes.find_map(|wish| Some((wish, wish.asked.as_ref()?)))?;
-        let problem = if devices.is_fixed() {
+        let problem = if self.is_refused(devices) {
             ControlProblem::Passive
         } else {
             match basis(wish, devices) {
@@ -280,6 +325,10 @@ impl Control {
             }
         };
         Some((wish.number, problem))
+    }
+
+    fn is_refused(&self, devices: &Devices) -> bool {
+        devices.is_fixed() || self.serves != Some(true)
     }
 
     /// One question at a time.
@@ -296,7 +345,8 @@ impl Control {
                 wish.asked = Some(Asked { until, basis });
                 let waiting = ControlEvent::Waiting { id: wish.id };
                 self.answers.push_back((Some(wish.device), waiting));
-                self.question()
+                let question = self.question()?;
+                Some(Output::Chat(DevicesEvent::Question(Some(question))))
             }
             Err(problem) => {
                 self.fail(number, reason(&problem));
@@ -305,17 +355,17 @@ impl Control {
         }
     }
 
-    /// For the chat, and once more for a new one.
-    pub fn question(&self) -> Option<Output> {
+    /// What a person has to decide now.
+    pub fn question(&self) -> Option<Question> {
         let mut wishes = self.wishes.iter();
         let wish = wishes.find(|wish| wish.asked.is_some())?;
-        Some(Output::Chat(DevicesEvent::Question(Some(Question {
+        Some(Question {
             number: wish.number,
             thing: wish.thing.clone(),
             device: wish.device,
             function: wish.thing.name.clone(),
             on: wish.on,
-        }))))
+        })
     }
 
     fn fail(&mut self, number: u32, problem: ControlProblem) {
@@ -333,6 +383,9 @@ impl Control {
 
     /// When [`Control::settle`] has something to do at the latest.
     pub fn deadline(&self) -> Option<Duration> {
+        if !self.results.is_empty() {
+            return Some(Duration::ZERO);
+        }
         let mut asked = self.wishes.iter().filter_map(|wish| wish.asked.as_ref());
         asked.next().map(|asked| asked.until)
     }

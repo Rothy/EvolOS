@@ -90,6 +90,10 @@ def bars(first: int) -> bytes:
 class FakeCamera:
     """Shows one of two pictures, so that a test decides when something changes."""
 
+    # Several interfaces belong together.
+    classes = (0xEF, 2, 1)
+    product = PRODUCT
+
     def __init__(self, is_bulk: bool = False):
         self.is_bulk = is_bulk
         self.picture = 0
@@ -171,7 +175,7 @@ class FakeCamera:
         _, length, _ = struct.unpack("<III", source.read(12))
         source.read(length)
         self._describe()
-        device = struct.pack("<BBBBHHH", HIGH_SPEED, 0xEF, 2, 1, VENDOR, PRODUCT, 0x0100)
+        device = struct.pack("<BBBBHHH", HIGH_SPEED, *self.classes, VENDOR, self.product, 0x0100)
         self._send(CONNECT, 0, device)
         while head := source.read(16):
             kind, length, number = struct.unpack("<IIQ", head)
@@ -259,8 +263,8 @@ class FakeCamera:
     def _descriptor(self, what: int) -> bytes | None:
         kind, number = divmod(what, 256)
         if kind == 1:
-            ids = struct.pack("<HHH", VENDOR, PRODUCT, 0x0100)
-            return descriptor(1, word(0x0200), 0xEF, 2, 1, 64, ids, 1, 2, 0, 1)
+            ids = struct.pack("<HHH", VENDOR, self.product, 0x0100)
+            return descriptor(1, word(0x0200), *self.classes, 64, ids, 1, 2, 0, 1)
         if kind == 2:
             return self.configuration
         if kind == 3 and number < len(NAMES):

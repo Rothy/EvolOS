@@ -119,7 +119,7 @@ impl Model for Standard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::descriptor::tests::usual;
+    use crate::{descriptor::tests::usual, picture::tests::empty};
     use evolos_protocol::PictureFormat;
 
     /// Answers like a camera, and remembers what it was told.
@@ -209,7 +209,7 @@ mod tests {
 
     impl Test {
         fn new() -> Test {
-            let mut picture = Picture::default();
+            let mut picture = empty();
             picture.begin(&CameraMode {
                 width: 2,
                 height: 2,

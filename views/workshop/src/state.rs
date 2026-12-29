@@ -42,6 +42,8 @@ pub enum Action {
     /// The model gets what the person wrote.
     Send,
     GoOn,
+    /// Shows the picture of the camera on trial.
+    OpenCamera,
     Works,
     DoesNotWork,
     Stop,
@@ -289,6 +291,7 @@ impl Workshop {
                 }
                 self.tell(WorkshopRequest::Stop);
             }
+            Action::OpenCamera => return,
             Action::ShowWork => {
                 self.shows_work = !self.shows_work;
                 return;

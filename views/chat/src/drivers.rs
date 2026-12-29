@@ -3,7 +3,7 @@
 
 use alloc::vec::Vec;
 use evolos_devices_view::{DriverState, KeptDriver};
-use evolos_driver_files::SharedDriver;
+use evolos_driver_files::{SharedDriver, is_camera};
 use evolos_protocol::{
     CellState, DRIVER_CELLS, DeviceIds, Paper, Step, ToManager, TriedDevice, UsbDevice,
 };
@@ -117,6 +117,7 @@ impl App {
         let kept = self.kept.drivers().iter();
         let kept = kept.map(|it| KeptDriver {
             device: it.driver.device.clone(),
+            is_camera: is_camera(&it.driver.program),
             origin: it.origin.clone(),
             note: it.share.as_ref().and_then(Share::note),
             share: self.driver_button(it.ids()),

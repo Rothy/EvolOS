@@ -1650,6 +1650,7 @@ dependencies = [
 name = "evolos-driver"
 version = "0.2.0"
 dependencies = [
+ "evolos-camera",
  "evolos-cell",
  "evolos-protocol",
  "evolos-ps2",
@@ -2094,6 +2095,7 @@ name = "evolos-workshop-view"
 version = "0.1.0"
 dependencies = [
  "evolos-actions",
+ "evolos-driver-files",
  "evolos-elements",
  "evolos-protocol",
  "evolos-setup",

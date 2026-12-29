@@ -7,7 +7,7 @@ use alloc::{
 };
 use evolos_actions::{about_camera, names_camera};
 use evolos_elements::style::{AMBER, LIVING, MUTED};
-use evolos_protocol::UsbDevice;
+use evolos_protocol::{Step, UsbDevice};
 
 use crate::{
     app::{App, View},
@@ -39,7 +39,8 @@ impl App {
     }
 
     pub(crate) fn has_camera(&self) -> bool {
-        self.devices.all_unused().iter().any(UsbDevice::is_camera)
+        let mut all = self.devices.all_unused().iter();
+        all.any(UsbDevice::is_camera) || self.devices.cameras().next().is_some()
     }
 
     /// With several cameras, or with a driver of their own, the person chooses.
@@ -66,6 +67,13 @@ impl App {
     pub(crate) fn start_camera(&mut self) {
         self.close_camera();
         self.open_from(Origin::Camera);
+    }
+
+    /// Whether the person looks at what the driver on trial shows.
+    pub(crate) fn is_trying_camera(&self) -> bool {
+        let tried = self.workshop.device().ids();
+        let is_tried = self.camera.as_ref().is_some_and(|it| it.ids() == tried);
+        self.view == IS_ON && self.workshop.step() == Step::Runs && is_tried
     }
 
     /// Then its cells end, and nobody has the picture any more.

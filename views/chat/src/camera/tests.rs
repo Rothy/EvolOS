@@ -1,15 +1,18 @@
 use super::*;
 use crate::{
     app::{Action, Effect, tests::*},
-    drivers::tests::{build, device, plug, ready},
+    drivers::tests::{build, cell, device, go_to, plug, ready},
     hosted::{
         Order,
         tests::{closed, opened, paint, told},
     },
 };
 use evolos_devices_view::Action as DeviceChange;
-use evolos_protocol::{End, FromView, Key, ModelRequest, ToView, WindowEvent, keys};
+use evolos_protocol::{
+    CellState, End, FromView, Key, ModelRequest, Paper, ToView, WindowEvent, WorkshopEvent, keys,
+};
 use evolos_setup::Action as Change;
+use evolos_workshop_view::Action as Work;
 use std::vec;
 
 fn camera(port: u8) -> UsbDevice {
@@ -199,6 +202,61 @@ fn a_driver_of_the_person_comes_first() {
     app.sends_when_ready = false;
     enter(&mut app, "open camera");
     assert_eq!(app.view, View::Devices);
+}
+
+const OWN: &str = "function start() { camera.modes([]); }";
+
+#[test]
+fn a_camera_on_trial_leads_back_to_the_workshop() {
+    let camera = device(1, 1);
+    let mut app = with(std::slice::from_ref(&camera));
+    app.workshop(WorkshopEvent::Paper {
+        paper: Paper::Program,
+        text: OWN.into(),
+        first: true,
+    });
+    go_to(&mut app, Step::Question, &camera);
+    app.change_workshop(Work::Yes);
+    go_to(&mut app, Step::Trying, &camera);
+    go_to(&mut app, Step::Runs, &camera);
+    app.show(View::Workshop);
+    app.view();
+    app.take_effects();
+    app.change_workshop(Work::OpenCamera);
+    assert_eq!(app.view, IS_ON);
+    app.view();
+    assert_eq!(started_cameras(&app.take_effects()), [(0, vec![1, 1])]);
+    paint(&mut app, 0);
+    click(&mut app, Action::BackToChat);
+    assert_eq!(app.view, View::Workshop, "does it work?");
+    assert_eq!(closed(&app.take_effects()), [0]);
+}
+
+#[test]
+fn a_camera_with_an_own_driver_opens_like_any_other() {
+    let camera = device(1, 1);
+    let mut app = with(std::slice::from_ref(&camera));
+    assert!(!app.has_camera());
+    build(&mut app, &camera, OWN);
+    for is_kept in [false, true] {
+        if is_kept {
+            app.workshop_lost();
+            app.take_effects();
+            assert!(!app.has_camera(), "it starts");
+            cell(&mut app, 0, CellState::Running);
+        }
+        app.show(View::Chat);
+        app.view();
+        app.take_effects();
+        app.sends_when_ready = false;
+        enter(&mut app, "open camera");
+        assert_eq!(app.view, IS_ON, "{is_kept}");
+        app.view();
+        assert_eq!(started_cameras(&app.take_effects()), [(0, vec![1, 1])]);
+        paint(&mut app, 0);
+        click(&mut app, Action::BackToChat);
+        assert_eq!(app.view, View::Chat);
+    }
 }
 
 const CALL: &str = r#"{"name": "show_camera", "arguments": {}}"#;

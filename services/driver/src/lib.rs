@@ -5,6 +5,7 @@
 extern crate alloc;
 
 mod calls;
+mod camera;
 mod network;
 #[cfg(test)]
 mod tests;
@@ -16,6 +17,7 @@ use core::{
     cell::{RefCell, RefMut},
     time::Duration,
 };
+use evolos_camera::camera::Camera;
 use evolos_protocol::{Bus, InputEvent, UsbEndpoint, UsbEvent, UsbRequest};
 use evolos_script::{Budget, Expression, Fault, Host, Kind, Machine, Program, Value, is_built_in};
 pub use network::Card;
@@ -91,14 +93,22 @@ pub trait Outside {
     /// Waits for the next answer of the USB device, but no longer than this. The
     /// error ends the program.
     fn answer(&mut self, time: Duration) -> Result<Option<UsbEvent>, String>;
+    /// Goes through the packets in this part of the stream, `None` for one that got
+    /// lost.
+    fn packets(&mut self, part: u8, lengths: &[u16], each: &mut dyn FnMut(Option<&[u8]>));
 }
 
 /// A program that drives its device.
 pub struct Driver {
-    machine: Machine,
+    machine: Rc<RefCell<Machine>>,
     start: Expression,
-    round: Expression,
+    /// A camera needs none.
+    round: Option<Expression>,
+    has_go: bool,
+    has_end: bool,
     state: Rc<RefCell<State>>,
+    /// As soon as somebody looked.
+    camera: Option<Camera>,
 }
 
 impl Driver {
@@ -114,25 +124,39 @@ impl Driver {
         let state = calls.state();
         state.borrow_mut().begin(START);
         let mut budget = Budget::new(START.steps);
-        let call = |text| Expression::read(text, &[]).expect("a call");
+        let read = |text| Expression::read(text, &[]).expect("a call");
         let machine = Machine::new(&program, Vec::new(), Box::new(calls), &mut budget);
         Ok(Driver {
-            machine: machine.map_err(|fault| place(&fault))?,
-            start: call("start()"),
-            round: call("round()"),
+            machine: Rc::new(RefCell::new(machine.map_err(|fault| place(&fault))?)),
+            start: read("start()"),
+            round: has(&program, "round").then(|| read("round()")),
+            has_go: has(&program, "go"),
+            has_end: has(&program, "end"),
             state,
+            camera: None,
         })
     }
 
     /// Prepares the device. Returns whether there is one.
     pub fn start(&mut self) -> Result<bool, String> {
-        let found = call(&mut self.machine, &self.state, &self.start, START)?;
+        let machine = &mut self.machine.borrow_mut();
+        let found = call(machine, &self.state, &self.start, &[], START)?;
+        self.state.borrow_mut().sight.is_settled = true;
         Ok(found.as_flag() != Some(false))
     }
 
     /// Looks at the device once. Returns how long to rest after it.
     pub fn round(&mut self) -> Result<Duration, String> {
-        call(&mut self.machine, &self.state, &self.round, ROUND)?;
+        let Some(round) = &self.round else {
+            return Ok(Duration::MAX);
+        };
+        call(
+            &mut self.machine.borrow_mut(),
+            &self.state,
+            round,
+            &[],
+            ROUND,
+        )?;
         // A slow program gets half of a core at most.
         Ok(self.state.borrow().elapsed().max(REST))
     }
@@ -147,11 +171,12 @@ fn call(
     machine: &mut Machine,
     state: &RefCell<State>,
     function: &Expression,
+    values: &[Value],
     limit: Limit,
 ) -> Result<Value, String> {
     state.borrow_mut().begin(limit);
     let mut budget = Budget::new(limit.steps);
-    let result = machine.value(function, &[], &mut budget);
+    let result = machine.value(function, values, &mut budget);
     result.map_err(|fault| place(&fault))
 }
 
@@ -172,19 +197,24 @@ fn parse(source: &str) -> Result<Program, String> {
 /// workshop for a device on this bus.
 pub fn check_for(bus: Bus, source: &str) -> Result<(), String> {
     let abilities: &[&str] = match bus {
-        Bus::Usb => &["time", "log", "usb"],
+        Bus::Usb => &["time", "log", "usb", "camera"],
         Bus::Pci => &["time", "log", "registers", "memory", "network"],
     };
     check(&parse(source)?, abilities)
 }
 
+fn has(program: &Program, function: &str) -> bool {
+    let mut parts = program.parts().iter();
+    parts.any(|part| part.kind == Kind::Function && part.name == function)
+}
+
 /// Finds missing names before anything reaches the device.
 fn check(program: &Program, abilities: &[&str]) -> Result<(), String> {
-    for needed in ["start", "round"] {
-        let mut parts = program.parts().iter();
-        if !parts.any(|part| part.kind == Kind::Function && part.name == needed) {
-            return Err(format!("The program has no function {needed}."));
-        }
+    let has_camera =
+        abilities.contains(&"camera") && program.names().iter().any(|it| it == "camera");
+    let second = if has_camera { "begin" } else { "round" };
+    if let Some(needed) = ["start", second].iter().find(|it| !has(program, it)) {
+        return Err(format!("The program has no function {needed}."));
     }
     let is_missing = |name: &&String| !abilities.contains(&&***name) && !is_built_in(name);
     let Some(name) = program.names().iter().find(is_missing) else {

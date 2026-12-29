@@ -18,9 +18,9 @@ Two things were missing. Most webcams send through isochronous endpoints: the US
 
 **The USB cell receives streams for a driver.** A driver with a device on loan asks for a stream from one endpoint of one setting. The packets land in memory that the USB cell shares with it and that it can only read. It gets one message for many packets and hands each part of the memory back. The controller reserves the bandwidth when the stream starts and frees it when the stream or the driver ends. Cameras with bulk endpoints use the same messages.
 
-**One driver knows the standard,** [`drivers/usb/camera`](../../drivers/usb/camera): UVC 1.0, 1.1 and 1.5 with YUY2, NV12 and JPEG. What all cameras share is separate from what one can do differently. That difference is a small trait in [`model.rs`](../../drivers/usb/camera/src/model.rs): which modes there are, how to start one, and where a picture begins and ends. A camera with a quirk needs its numbers there and the few functions that differ.
+**One driver knows the standard,** [`drivers/usb/camera`](../../drivers/usb/camera): UVC 1.0, 1.1 and 1.5 with YUY2, NV12 and JPEG. What all cameras share is separate from what one can do differently. That difference is a small trait in [`model.rs`](../../drivers/usb/camera/src/model.rs): which modes there are, how to start one, and where a picture begins and ends. A camera with a quirk needs its numbers there and the few functions that differ. A person can also have a program built that says the same, see [ADR 0067](0067-own-drivers-for-cameras.md).
 
-**The interface for cameras does not know USB.** [`camera.rs`](../../sdk/protocol/src/camera.rs) has a list of modes, one picture in shared memory and the order for the next one. Whoever shows the picture asks for each one, so a slow viewer loses pictures and nothing piles up. A program from the workshop or a camera with another connection can offer the same.
+**The interface for cameras does not know USB.** [`camera.rs`](../../sdk/protocol/src/camera.rs) has a list of modes, one picture in shared memory and the order for the next one. Whoever shows the picture asks for each one, so a slow viewer loses pictures and nothing piles up. A camera with another connection can offer the same.
 
 **Two small cells.** The driver has the camera on loan and nothing else. It never looks into a JPEG. The [viewer](../../views/camera) decodes and draws, and has no rights at all. A camera that sends a harmful picture reaches a cell without rights. The kernel did not change.
 
@@ -39,7 +39,6 @@ Two things were missing. Most webcams send through isochronous endpoints: the US
 
 - **Not tried with a real camera.** The tests use a [camera in Python](../../tests/qemu/fake_camera.py) that QEMU connects through `usb-redir`, once with an isochronous and once with a bulk endpoint. It was written together with the driver and can share its mistakes.
 - **No sound.** The microphone of a webcam belongs to another class. The streams of the USB cell are ready for it, the rest is missing.
-- **The workshop cannot use streams yet.** Its language lacks two calls: one that starts a stream and lets the shared part of this driver put the pictures together, and one that hands a picture to the viewer. After that, its [list of limits](../../services/workshop/src/limits.md) has to change, because it still says that EvolOS has no camera.
 - EvolOS chooses the mode. There is no choice of size, brightness or focus yet.
 - One camera can be open at a time.
 - The descriptors of a device count only up to 4096 bytes. A camera with more loses the modes at the end.

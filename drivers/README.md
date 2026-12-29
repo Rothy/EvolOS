@@ -21,7 +21,7 @@ Functions are `disk`, `input`, `net` and `usb` today. Drivers from the workshop 
 3. Keep everything that needs no hardware in the library, so that it can be tested on any PC. [`net/virtio`](net/virtio) is a small example.
 4. Test in QEMU if it can emulate the device, then on a real PC.
 
-**A camera that does not follow the standard** needs no driver of its own. [`usb/camera/src/model.rs`](usb/camera/src/model.rs) has the few functions in which cameras differ, and the place for its numbers.
+**A camera that does not follow the standard** needs no driver of its own in Rust. [`usb/camera/src/model.rs`](usb/camera/src/model.rs) has the few functions in which cameras differ, and the place for its numbers. A program can [do the same](#a-camera).
 
 ## Rules for drivers written with an AI
 
@@ -35,7 +35,7 @@ Functions are `disk`, `input`, `net` and `usb` today. Drivers from the workshop 
 
 A driver can also be a program in the [language of processes](../sdk/script/README.md), which EvolOS runs without compiling it ([ADR 0033](../docs/adr/0033-drivers-built-on-evolos.md)). Each one gets a [cell of its own](../services/driver). The example is [`program.js`](input/ps2/program.js) for PS/2. It does the same as the driver in Rust and runs only if `PS2.ELF` is not on the stick.
 
-A program has two functions:
+A program has two functions, unless it is for [a camera](#a-camera):
 
 - `start()` prepares the device. It returns `false` if there is none.
 - `round()` looks at the device once. The cell calls it about every 5 milliseconds, because cells cannot wait for interrupts yet.
@@ -50,6 +50,7 @@ It can use only what its `driver.toml` names. The rest is missing in its cell, a
 | `registers` | `read8(place)`, `write8(place, value)`, the same with `16` and `32` | `device` on PCI, for drivers from the [workshop](../docs/adr/0065-own-drivers-for-pci-devices.md) |
 | `memory` | `take(bytes)` returns an address for the device. `read8(address)`, `write8(address, value)`, the same with `16` and `32` | `device-memory` |
 | `usb` | `endpoints()`, `control(kind, request, value, index, data or length)`, `read(endpoint, length, milliseconds)` and `write(endpoint, bytes)` | a USB device, for drivers from the [workshop](../docs/adr/0035-workshop-for-drivers.md) or the [signed list](../docs/adr/0054-drivers-from-a-signed-list.md) |
+| `camera` | `modes(list)`, see [below](#a-camera) | a USB device, for drivers from the [workshop](../docs/adr/0067-own-drivers-for-cameras.md) or the [signed list](../docs/adr/0054-drivers-from-a-signed-list.md) |
 | `network` | `card(address, hasCable)`, `receive(address, length)` hands over a frame in `memory`, and `next(address)` writes the next one to send there and returns its length, or 0 | a network card on PCI, for drivers from the [workshop](../docs/adr/0065-own-drivers-for-pci-devices.md#a-network-card-serves-the-network) |
 | `input` | `devices(keyboard, mouse)`, `key(usage, pressed)`, `move(x, y)`, `position(x, y)`, `button(number, pressed)`, `wheel(steps)` | `input` in `provides` |
 
@@ -59,9 +60,19 @@ With `usb`, a program reaches exactly one device, which no other part of EvolOS 
 
 **Devices on PCI:** A program for one runs only while VT-d [limits the devices](../docs/adr/0060-devices-reach-only-their-memory.md). Without it, the program could make its device overwrite any memory. So EvolOS lends such a device only to a driver that a person built and keeps, and only if it is of a [kind that is allowed](../docs/adr/0065-own-drivers-for-pci-devices.md#which-devices-are-offered). The build refuses all other programs for PCI. The program cannot write the configuration of the device.
 
-**Not yet:** The service `blocks` is missing, and `frames` exists only as `network`. Of a USB device, only the first setting of each interface can be used, and only endpoints of the kinds bulk and interrupt. A driver in Rust can also [receive a stream](../docs/adr/0063-cameras.md).
+**Not yet:** The service `blocks` is missing, and `frames` exists only as `network`. Of a USB device, only the first setting of each interface can be used, and only endpoints of the kinds bulk and interrupt, except for the pictures of a camera. Only a driver in Rust can [receive another stream](../docs/adr/0063-cameras.md), such as sound.
 
 **Locked:** For PS/2, the cell knows all commands of the controller and lets only those for keyboard and mouse through. For USB, the cell of the controller lets standard requests only read, and it lets nothing through to the interface for new firmware (class FE, subclass 01). For PCI, VT-d lets the device reach only the memory of its program. No lock can know which registers of a device, which requests that a manufacturer invented, or which commands to a keyboard or mouse, change something for good. There, only the rules above and the person who reads the program protect the hardware.
+
+### A camera
+
+A program for a USB camera sends its requests and describes its packets. EvolOS receives the packets, makes the pictures and shows them ([ADR 0067](../docs/adr/0067-own-drivers-for-cameras.md)). It calls `camera.modes(list)` in `start()` and has these functions. `round()` can be missing.
+
+- `begin(mode)` prepares the camera and returns where the packets come from and how they form a picture, or `false`.
+- `go(mode)` starts a camera that wants to be started only when its packets can arrive. It can be missing.
+- `end()` switches the camera off.
+
+What a model gets explains everything else: the [rules](../services/workshop/src/camera.md) and an [example](../services/workshop/src/camera.js). If the program is wrong, the log says which packets came and how they begin.
 
 ## A driver shared from EvolOS
 
@@ -94,4 +105,4 @@ interface = 1                           # what the program needs of EvolOS
 
 EvolOS offers a higher version to everybody who has a lower one for the same device, and goes back to that one if the new version ends in its first ten seconds.
 
-Interface 1 is everything in the table of [functions](#a-driver-as-a-program). An EvolOS that offers less than a driver needs does not load it.
+Interface 1 is everything in the table of [functions](#a-driver-as-a-program) except `camera`, which needs interface 2. An EvolOS that offers less than a driver needs does not load it.

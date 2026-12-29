@@ -8,6 +8,14 @@ const SECOND: u32 = 10_000_000;
 /// More pictures than this only cost time.
 const BEST_RATE: u32 = 30;
 
+// Descriptors of USB
+const INTERFACE: u8 = 4;
+const ENDPOINT: u8 = 5;
+/// Follows each endpoint of a USB 3 device.
+const COMPANION: u8 = 0x30;
+/// In the address of an endpoint.
+const FROM_DEVICE: u8 = 0x80;
+
 /// How to ask for one mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Choice {
@@ -47,6 +55,61 @@ fn descriptors(mut data: &[u8]) -> impl Iterator<Item = &[u8]> {
         data = rest;
         (length > 2).then_some(first)
     })
+}
+
+/// An endpoint that can send pictures without an end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Way {
+    pub interface: u8,
+    pub setting: u8,
+    pub endpoint: u8,
+    pub is_isochronous: bool,
+    /// Most bytes at once.
+    pub bytes: u32,
+}
+
+/// Of a device of any class. Bulk works only in the setting that is on from the
+/// beginning.
+pub fn ways(configuration: &[u8]) -> Vec<Way> {
+    let mut all: Vec<Way> = Vec::new();
+    let mut place = (0, 0);
+    let mut is_way = false;
+    for descriptor in descriptors(configuration) {
+        let was_way = core::mem::take(&mut is_way);
+        match *descriptor {
+            [_, INTERFACE, number, setting, ..] => place = (number, setting),
+            [_, ENDPOINT, address, kind, low, high, ..] => {
+                let is_isochronous = kind & 3 == 1;
+                let is_bulk = kind & 3 == 2 && place.1 == 0;
+                is_way = address & FROM_DEVICE != 0 && (is_isochronous || is_bulk);
+                if is_way {
+                    all.push(Way {
+                        interface: place.0,
+                        setting: place.1,
+                        endpoint: address,
+                        is_isochronous,
+                        bytes: room([low, high]),
+                    });
+                }
+            }
+            [_, COMPANION, _, _, low, high, ..] if was_way => {
+                let bytes = u32::from(u16::from_le_bytes([low, high]));
+                let last = all.last_mut();
+                if let Some(way) = last.filter(|it| it.is_isochronous && bytes != 0) {
+                    way.bytes = bytes;
+                }
+            }
+            _ => {}
+        }
+    }
+    all.retain(|it| it.bytes != 0);
+    all
+}
+
+/// At high speed, up to three packets at once.
+fn room(size: [u8; 2]) -> u32 {
+    let size = u32::from(u16::from_le_bytes(size));
+    (size & 0x7FF) * ((size >> 11 & 3).min(2) + 1)
 }
 
 fn word(data: &[u8], place: usize) -> Option<u16> {
@@ -106,10 +169,6 @@ fn choice(format: (u8, PictureFormat), frame: &[u8]) -> Option<Choice> {
 
 impl Pictures {
     pub fn read(configuration: &[u8]) -> Option<Pictures> {
-        // Descriptors of USB
-        const INTERFACE: u8 = 4;
-        const ENDPOINT: u8 = 5;
-        const COMPANION: u8 = 0x30;
         // The class for cameras and the two parts of a camera
         const VIDEO: u8 = 0x0E;
         const CONTROL: u8 = 1;
@@ -165,16 +224,13 @@ impl Pictures {
                     pictures.choices.extend(choice.filter(|_| has_room));
                 }
                 [_, ENDPOINT, address, kind, low, high, ..] if address == pictures.endpoint => {
-                    let size = u32::from(u16::from_le_bytes([low, high]));
                     pictures.settings.push(Setting {
                         number: setting,
                         is_isochronous: kind & 3 == 1,
-                        // At high speed, up to three packets at once.
-                        bytes: (size & 0x7FF) * ((size >> 11 & 3).min(2) + 1),
+                        bytes: room([low, high]),
                     });
                     is_endpoint = true;
                 }
-                // Follows each endpoint of a USB 3 device.
                 [_, COMPANION, _, _, low, high, ..] if was_endpoint => {
                     let bytes = u32::from(u16::from_le_bytes([low, high]));
                     let last = pictures.settings.last_mut();
@@ -347,6 +403,31 @@ pub mod tests {
         isochronous.extend(descriptor(&[0x30, 3, 1, 0, 0x20]));
         let all = Pictures::read(&isochronous).unwrap();
         assert_eq!((all.settings[0].number, all.settings[0].bytes), (1, 0x2000));
+    }
+
+    #[test]
+    fn every_way_for_pictures_is_found() {
+        let own = |number, setting| descriptor(&[4, number, setting, 1, 0xFF, 0, 0, 0]);
+        let all = [
+            own(0, 0),
+            endpoint(0x83, 3, 16),
+            endpoint(0x02, 2, 512),
+            endpoint(0x82, 2, 512),
+            endpoint(0x81, 1, 0),
+            own(0, 1),
+            endpoint(0x82, 2, 512),
+            endpoint(0x81, 1, 1023),
+            own(2, 3),
+            endpoint(0x84, 1, 1024 | 1 << 11),
+            descriptor(&[0x30, 3, 0, 0, 0x20]),
+        ];
+        let ways = ways(&all.concat());
+        let short = |it: &Way| (it.interface, it.setting, it.endpoint, it.bytes);
+        let found: Vec<_> = ways.iter().map(short).collect();
+        let right = [(0, 0, 0x82, 512), (0, 1, 0x81, 1023), (2, 3, 0x84, 0x2000)];
+        assert_eq!(found, right);
+        let kinds = ways.iter().map(|it| it.is_isochronous);
+        assert!(kinds.eq([false, true, true]));
     }
 
     #[test]

@@ -89,7 +89,11 @@ impl App {
             color,
             buttons,
         } = self.head(origin, whole.width);
-        let label = if is_narrow { "" } else { "Back to chat" };
+        let label = match is_narrow {
+            true => "",
+            false if self.is_trying_camera() => "Back",
+            false => "Back to chat",
+        };
         // Not the same arrow twice.
         let has_arrow = buttons.iter().any(|button| button.icon == Some(Icon::Left));
         let icon = if is_narrow && has_arrow {

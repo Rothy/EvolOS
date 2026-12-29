@@ -21,6 +21,7 @@ from build import CELLS as ALL_CELLS  # noqa: E402
 from build import build_system, find_cargo, host_target  # noqa: E402
 from chain_model import write_gguf  # noqa: E402
 from fake_camera import FakeCamera  # noqa: E402
+import fake_odd_camera  # noqa: E402
 from fake_disks import SECRET, FakeDisks  # noqa: E402
 import fake_driver  # noqa: E402
 import fake_pci_driver  # noqa: E402
@@ -733,13 +734,24 @@ def play_cards(guest: Guest, person: Person, network: FakeNetwork) -> None:
     assert not network.github.names
 
 
+def shows_camera(red: int, green: int, blue: int) -> Callable[[Picture], bool]:
+    """Looks at one place, which has another color in each of the two pictures."""
+    expected = (red, green, blue)
+    return lambda now: all(abs(a - b) < 12 for a, b in zip(now.color(1350, 312), expected))
+
+
+DAY, NIGHT = shows_camera(255, 227, 120), shows_camera(33, 33, 69)
+
+
+def is_off(camera: FakeCamera) -> None:
+    deadline = time.monotonic() + REPLY_TIMEOUT
+    while camera.is_on:
+        assert time.monotonic() < deadline, "the camera stays on"
+        time.sleep(0.1)
+
+
 def see_camera(guest: Guest, person: Person, camera: FakeCamera) -> None:
     """The camera is on only while a person sees its picture."""
-
-    def shows(red: int, green: int, blue: int) -> Callable[[Picture], bool]:
-        """Looks at one place, which has another color in each of the two pictures."""
-        expected = (red, green, blue)
-        return lambda now: all(abs(a - b) < 12 for a, b in zip(now.color(1350, 312), expected))
 
     def open_in_chat() -> None:
         person.ask("open the camera")
@@ -752,9 +764,9 @@ def see_camera(guest: Guest, person: Person, camera: FakeCamera) -> None:
         person.press("ret")
 
     if camera.is_bulk:
-        first, second = shows(0, 0, 255), shows(255, 255, 0)
+        first, second = shows_camera(0, 0, 255), shows_camera(255, 255, 0)
     else:
-        first, second = shows(255, 227, 120), shows(33, 33, 69)
+        first, second = DAY, NIGHT
     person.finish_setup()
     for count, open_camera in enumerate((open_in_chat, open_in_list), 1):
         assert (camera.starts, camera.is_on) == (count - 1, False), "nobody looks"
@@ -768,12 +780,84 @@ def see_camera(guest: Guest, person: Person, camera: FakeCamera) -> None:
         assert (camera.starts, camera.is_on) == (count, True)
         guest.key("esc")
         person.wait("the chat", lambda now: not now.shows_view() and not first(now))
-        deadline = time.monotonic() + REPLY_TIMEOUT
-        while camera.is_on:
-            assert time.monotonic() < deadline, "the camera stays on"
-            time.sleep(0.1)
+        is_off(camera)
     person.look()
     person.shut_down()
+
+
+def build_camera_driver(guest: Guest, person: Person, network: fake_odd_camera.CameraNetwork) -> None:
+    """The first program describes the packets wrongly. The log of the try tells the model."""
+    server, camera = network.server, network.camera
+    choose_strong_model(guest, person, server)
+    server.conversations.clear()
+    it = fake_odd_camera
+    programs = [fake_driver.in_block("This is the driver.", program) for program in (it.BROKEN, it.PROGRAM)]
+    versions = [answer for program in programs for answer in (program, it.REVIEW)]
+    answers = [it.GUESS, it.FILES, it.DESCRIPTION, it.CHECK, *versions]
+    server.first = [in_pieces(answer) for answer in answers]
+    log = len(guest.output)
+
+    person.ask("show hardware")
+    person.wait("EvolOS Setup", Picture.shows_setup)
+    person.press("right")
+    person.press("ret")  # Build a driver
+    log = guest.expect("[workshop] Question\n", REPLY_TIMEOUT, log)
+    person.look()
+    assert camera.starts == 0, "nobody agreed yet"
+    person.press("tab")
+    person.press("tab")
+    person.press("ret")  # Yes, build the driver
+    log = guest.expect("[workshop] Runs\n", REPLY_TIMEOUT, log)
+    asked = [conversation[-1][1] for conversation in server.conversations]
+    assert len(asked) == 8
+    assert "camera.modes(list)" in asked[4]
+    assert "no whole picture came" in asked[6] and "a5 00 00 00 ff d8" in asked[6].lower(), asked[6]
+    assert (camera.starts, camera.is_on) == (2, False), "on only for the two tries"
+    person.look()
+
+    person.press("tab")
+    person.press("tab")
+    person.press("ret")  # Open camera
+    person.wait("the picture", lambda now: now.shows_view() and DAY(now))
+    camera.picture = 1
+    person.wait("the second picture", NIGHT)
+    camera.picture = 0
+    person.wait("the picture again", DAY)
+    person.look()
+    guest.key("esc")
+    person.wait("the workshop", lambda now: not DAY(now))
+    is_off(camera)
+    person.look()
+    person.press("tab")  # The focus is still on the button for the camera.
+    person.press("ret")  # Yes, it works
+    guest.expect("[storage] saved a view", REPLY_TIMEOUT, log)
+    person.wait("the question", lambda now: now.shows_question(DRIVER_QUESTION))
+    guest.key("ret")  # Do not share.
+    person.wait("the workshop", lambda now: not now.shows_question(DRIVER_QUESTION))
+    guest.key("esc")
+    person.look()
+    guest.key("esc")
+    person.look()
+    person.shut_down()
+
+
+def see_own_camera(guest: Guest, person: Person, network: fake_odd_camera.CameraNetwork) -> None:
+    """The driver starts with the PC, but the camera only when a person opens it."""
+    camera = network.camera
+    guest.expect("[network] Online", BOOT_TIMEOUT)
+    person.wait("the chat", lambda now: not now.shows_setup())
+    for count in (1, 2):
+        assert (camera.starts, camera.is_on) == (count - 1, False), "nobody looks"
+        person.ask("open the camera")
+        person.wait("the picture", lambda now: now.shows_view() and DAY(now))
+        person.look()
+        assert (camera.starts, camera.is_on) == (count, True)
+        guest.key("esc")
+        person.wait("the chat", lambda now: not now.shows_view() and not DAY(now))
+        is_off(camera)
+    person.look()
+    person.shut_down()
+    assert "[camera]" not in guest.output, "the own driver is enough"
 
 
 def build_driver(guest: Guest, person: Person, network: FakeNetwork) -> None:
@@ -1990,6 +2074,12 @@ SCENES = [
         see_camera,
         None,
         lambda: FakeCamera(is_bulk=True),
+    ),
+    (
+        "builds a driver for a camera that does not follow the standard, and shows its picture",
+        (build_camera_driver, see_own_camera),
+        {"answer": LIST},
+        lambda: fake_odd_camera.CameraNetwork(ModelServer(REMOTE_LIST)),
     ),
     (
         "installs itself only on the disk that a person chose, and starts from there",

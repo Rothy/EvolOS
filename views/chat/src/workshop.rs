@@ -165,6 +165,7 @@ impl App {
             Change::Close | Change::Done => self.show(View::Devices),
             Change::ChooseModel => self.open(Section::Model),
             Change::Works => self.keep_driver(),
+            Change::OpenCamera => self.open_camera(self.workshop.device().clone()),
             _ => {}
         }
     }

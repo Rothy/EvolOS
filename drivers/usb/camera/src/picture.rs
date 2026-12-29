@@ -1,50 +1,62 @@
 //! Puts a picture together from the pieces that a camera sends.
 
-use alloc::vec::Vec;
 use evolos_protocol::{CameraMode, MAX_PICTURE};
 
 /// Every JPEG file begins with it.
-const JPEG: [u8; 2] = [0xFF, 0xD8];
+pub const JPEG: [u8; 2] = [0xFF, 0xD8];
+
+struct Room {
+    memory: &'static mut [u8],
+    used: usize,
+}
 
 /// The picture that arrives, and the last whole one.
 pub struct Picture {
-    bytes: Vec<u8>,
-    ready: Vec<u8>,
+    now: Room,
+    ready: Room,
     /// Bytes of a whole picture, unless they differ.
     needed: Option<usize>,
     /// Something of this picture is missing.
     is_spoiled: bool,
 }
 
-impl Default for Picture {
-    /// Takes all its memory at once, so that it cannot run out later.
-    fn default() -> Self {
-        Picture {
-            bytes: Vec::with_capacity(MAX_PICTURE),
-            ready: Vec::with_capacity(MAX_PICTURE),
-            needed: None,
-            is_spoiled: false,
-        }
+impl Room {
+    fn bytes(&self) -> &[u8] {
+        &self.memory[..self.used]
     }
 }
 
 impl Picture {
+    /// Takes memory for two pictures, each with room for [`MAX_PICTURE`], so that
+    /// it cannot run out later.
+    pub fn new(memory: [&'static mut [u8]; 2]) -> Picture {
+        let [now, ready] = memory.map(|memory| Room { memory, used: 0 });
+        Picture {
+            now,
+            ready,
+            needed: None,
+            is_spoiled: false,
+        }
+    }
+
     /// The camera begins to send in this mode.
     pub fn begin(&mut self, mode: &CameraMode) {
         self.needed = mode.format.bytes(mode.width, mode.height);
-        self.bytes.clear();
-        self.ready.clear();
+        self.now.used = 0;
+        self.ready.used = 0;
         self.is_spoiled = false;
     }
 
     /// The next bytes. More than a picture has spoils it.
     pub fn add(&mut self, bytes: &[u8]) {
         let most = self.needed.unwrap_or(MAX_PICTURE).min(MAX_PICTURE);
-        if self.bytes.len() + bytes.len() > most {
+        let end = self.now.used + bytes.len();
+        if end > most {
             self.spoil();
         }
         if !self.is_spoiled {
-            self.bytes.extend_from_slice(bytes);
+            self.now.memory[self.now.used..end].copy_from_slice(bytes);
+            self.now.used = end;
         }
     }
 
@@ -56,36 +68,40 @@ impl Picture {
     /// The picture ends here, and the next one begins.
     pub fn finish(&mut self) {
         let is_whole = match self.needed {
-            Some(needed) => self.bytes.len() == needed,
-            None => self.bytes.starts_with(&JPEG),
+            Some(needed) => self.now.used == needed,
+            None => self.now.bytes().starts_with(&JPEG),
         };
         if is_whole && !self.is_spoiled {
-            core::mem::swap(&mut self.bytes, &mut self.ready);
+            core::mem::swap(&mut self.now, &mut self.ready);
         }
-        self.bytes.clear();
+        self.now.used = 0;
         self.is_spoiled = false;
     }
 
     /// The last whole picture, only once.
     pub fn take(&mut self, use_it: impl FnOnce(&[u8])) {
         if self.is_ready() {
-            use_it(&self.ready);
-            self.ready.clear();
+            use_it(self.ready.bytes());
+            self.ready.used = 0;
         }
     }
 
     pub fn is_ready(&self) -> bool {
-        !self.ready.is_empty()
+        self.ready.used != 0
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use evolos_protocol::PictureFormat::{self, Jpeg, Yuy2};
 
+    pub fn empty() -> Picture {
+        Picture::new([(); 2].map(|()| vec![0; MAX_PICTURE].leak()))
+    }
+
     fn picture(format: PictureFormat) -> Picture {
-        let mut picture = Picture::default();
+        let mut picture = empty();
         picture.begin(&CameraMode {
             width: 2,
             height: 2,

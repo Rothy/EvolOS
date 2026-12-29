@@ -54,6 +54,9 @@ pub trait Model {
     /// Prepares the camera for a mode. Its stream begins afterwards.
     fn start(&mut self, device: &mut dyn Device, mode: usize) -> Result<Source, UsbProblem>;
 
+    /// The stream runs. Some cameras want to be started only now.
+    fn started(&mut self, _device: &mut dyn Device, _mode: usize) {}
+
     /// Adds what the camera sent to the picture, and finishes the picture where
     /// it ends.
     fn read(&mut self, piece: Piece, picture: &mut Picture);
@@ -72,7 +75,7 @@ pub struct About<'a> {
 
 /// The way to talk to this camera, `None` if there is none yet. A camera that
 /// does not follow the standard gets its line here, and its numbers go to
-/// [`evolos_protocol::UsbDevice::is_camera`].
+/// [`evolos_protocol::UsbDevice::is_camera`], or a person builds a driver for it.
 pub fn model_for(about: &About) -> Option<Box<dyn Model>> {
     #[expect(clippy::match_single_binding, reason = "for the first exception")]
     match (about.vendor, about.product) {

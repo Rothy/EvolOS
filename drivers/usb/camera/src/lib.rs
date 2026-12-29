@@ -5,7 +5,9 @@
 extern crate alloc;
 
 pub mod camera;
+pub mod described;
 pub mod descriptor;
 pub mod model;
 pub mod picture;
 pub mod standard;
+pub mod viewer;

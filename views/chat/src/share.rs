@@ -174,6 +174,10 @@ impl App {
 
     /// The user goes from a view to the chat, and knows now what it is worth.
     pub(crate) fn leave_view(&mut self) {
+        if self.is_trying_camera() {
+            // There the person says whether it works.
+            return self.show(View::Workshop);
+        }
         self.show(View::Chat);
         if self.question.is_some() || !self.can_share() {
             return;

@@ -17,8 +17,7 @@ use evolos_protocol::{
     BLOCK, BlockEvent, BlockRequest, DeviceListEvent, DeviceListRequest, FromManager, KeyFileEvent,
     Link, MANAGER, MANY_BLOCKS, ModelFileEvent, ModelFileRequest, ModelFilesEvent,
     ModelFilesRequest, PIECE, PhotosEvent, PhotosRequest, ROUND, Service, SettingsEvent,
-    SettingsRequest, SourceEvent, SourceRequest, StoreRequest, TextJoin, ToManager, VERSION,
-    ViewsEvent, ViewsRequest,
+    SettingsRequest, StoreRequest, TextJoin, ToManager, VERSION, ViewsEvent, ViewsRequest,
 };
 use evolos_storage::{Answer, Disks, Job, Storage, fat::Disk, numbers::Numbers};
 
@@ -59,7 +58,6 @@ type User = Option<Link<SettingsEvent, SettingsRequest>>;
 type Library = Option<Link<ModelFilesEvent, ModelFilesRequest>>;
 /// The cell with the keys asks nothing.
 type Keys = Option<Link<KeyFileEvent, ()>>;
-type Source = Option<Link<SourceEvent, SourceRequest>>;
 type Photos = Option<Link<PhotosEvent, PhotosRequest>>;
 type Views = Option<Link<ViewsEvent, ViewsRequest>>;
 type Devices = Option<Link<DeviceListEvent, DeviceListRequest>>;
@@ -71,7 +69,6 @@ struct Served {
     user: User,
     library: Library,
     keys: Keys,
-    source: Source,
     photos: Photos,
     views: Views,
     devices: Devices,
@@ -135,7 +132,6 @@ fn main() {
                         served.keys = Some(Link::new(channel));
                         storage.keys_connected();
                     }
-                    Service::Source => served.source = Some(Link::new(channel)),
                     Service::Photos => served.photos = Some(Link::new(channel)),
                     Service::Views => {
                         served.views = Some(Link::new(channel));
@@ -172,11 +168,6 @@ fn main() {
                 _ => break,
             }
         }
-        match served.source.as_mut().map(Link::receive) {
-            Some(Ok(Some((request, _)))) => storage.source_request(request),
-            Some(Err(_)) => served.source = None,
-            _ => {}
-        }
         match served.photos.as_mut().map(Link::receive) {
             Some(Ok(Some((request, _)))) => storage.photos_request(request),
             Some(Err(_)) => served.photos = None,
@@ -191,7 +182,6 @@ fn main() {
         storage.look_around(&mut blocks, now());
         tell(&mut served.user, &mut storage);
         hand_on(&mut served.keys, &mut storage);
-        tell_source(&mut served.source, &mut storage);
         tell_photos(&mut served.photos, &mut storage);
         serve_views(&mut served.views, &mut storage);
         tell_devices(&mut served.devices, &mut storage);
@@ -257,13 +247,6 @@ fn hand_on(keys: &mut Keys, storage: &mut Storage) {
     for event in storage.take_key_events() {
         keys.take_if(|keys| keys.send(&event).is_err());
     }
-}
-
-fn tell_source(source: &mut Source, storage: &mut Storage) {
-    for event in storage.take_source_events() {
-        source.take_if(|source| source.send(&event).is_err());
-    }
-    source.take_if(|source| source.flush().is_err());
 }
 
 fn serve_views(views: &mut Views, storage: &mut Storage) {
@@ -338,7 +321,6 @@ fn sleep(
         user,
         library,
         keys,
-        source,
         photos,
         views,
         devices,
@@ -348,7 +330,6 @@ fn sleep(
     let mut handles = Vec::from([manager.handle()]);
     handles.extend(user.as_ref().map(Link::handle));
     handles.extend(keys.as_ref().map(Link::handle));
-    handles.extend(source.as_ref().map(Link::handle));
     handles.extend(photos.as_ref().map(Link::handle));
     handles.extend(views.as_ref().map(Link::handle));
     handles.extend(devices.as_ref().map(Link::handle));
@@ -368,7 +349,6 @@ fn sleep(
         || user.as_ref().is_some_and(Link::is_behind)
         || is_behind(library)
         || keys.as_ref().is_some_and(Link::is_behind)
-        || source.as_ref().is_some_and(Link::is_behind)
         || photos.as_ref().is_some_and(Link::is_behind)
         || views.as_ref().is_some_and(Link::is_behind)
         || devices.as_ref().is_some_and(Link::is_behind)

@@ -1,5 +1,6 @@
-//! Holds the keys for models on the internet. It has no rights: the fetcher
-//! reaches the providers for it, and nobody else ever gets a key.
+//! Holds the keys for models on the internet and the passwords of Wi-Fi
+//! networks. It has no rights: the fetcher reaches the providers for it and
+//! `wifi` joins the networks, and nobody else ever gets a key.
 #![no_std]
 #![no_main]
 
@@ -15,7 +16,7 @@ use evolos_keys::{
 };
 use evolos_protocol::{
     CloudEvent, CloudPlace, CloudRequest, FromManager, KeyFileEvent, KeysEvent, KeysRequest, Link,
-    MANAGER, ModelList, PostEvent, PostRequest, ROUND, Service, ToManager, VERSION,
+    MANAGER, ModelList, PostEvent, PostRequest, ROUND, Service, ToManager, VERSION, WifiKeysEvent,
 };
 
 evolos_cell::main!(main, heap: 16 << 20);
@@ -49,6 +50,7 @@ struct Cell {
     storage: Option<Link<(), KeyFileEvent>>,
     picker: Option<Link<CloudEvent, CloudRequest>>,
     fetcher: Option<Link<PostRequest<CloudPlace>, PostEvent>>,
+    wifi: Option<Link<WifiKeysEvent, ()>>,
 }
 
 fn main() {
@@ -59,6 +61,7 @@ fn main() {
         storage: None,
         picker: None,
         fetcher: None,
+        wifi: None,
     };
     loop {
         cell.serve_manager();
@@ -66,6 +69,7 @@ fn main() {
         cell.serve_chat();
         cell.serve_picker();
         cell.serve_fetcher();
+        cell.wifi.take_if(|wifi| wifi.flush().is_err());
         cell.sleep();
     }
 }
@@ -104,6 +108,10 @@ impl Cell {
                     self.lose_fetcher();
                     self.fetcher = Some(Link::new(channel));
                     self.handle(Input::FetcherConnected);
+                }
+                Service::WifiKeys => {
+                    self.wifi = Some(Link::new(channel));
+                    self.handle(Input::WifiConnected);
                 }
                 _ => {}
             }
@@ -187,6 +195,7 @@ impl Cell {
                 }
                 Output::Picker(event) => self.picker.as_mut().map(|it| it.send(&event)),
                 Output::Fetcher(request) => self.fetcher.as_mut().map(|it| it.send(&request)),
+                Output::Wifi(event) => self.wifi.as_mut().map(|it| it.send(&event)),
             };
             if is_heard.is_some_and(|result| result.is_err()) {
                 log!("a message was lost");
@@ -206,7 +215,8 @@ impl Cell {
         handles.extend(self.chat.as_ref().filter(|_| !chat).map(Link::handle));
         handles.extend(self.picker.as_ref().filter(|_| !fetcher).map(Link::handle));
         handles.extend(self.fetcher.as_ref().filter(|_| !picker).map(Link::handle));
-        let limit = is_behind.contains(&true).then_some(RETRY);
+        let is_late = is_behind.contains(&true) || self::is_behind(&self.wifi);
+        let limit = is_late.then_some(RETRY);
         match wait(&handles, limit) {
             Ok(_) | Err(Error::TimedOut) => {}
             Err(error) => panic!("cannot wait: {error:?}"),

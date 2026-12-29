@@ -11,7 +11,7 @@ use evolos_elements::{
     scene::{Button, Look},
     style::BUTTON,
 };
-use evolos_protocol::{MAX_SHARING, SharingProblem, SignIn};
+use evolos_protocol::{DeviceIds, MAX_SHARING, SharingProblem, SignIn};
 use evolos_setup::{Consent, Part};
 use evolos_views::looks_personal;
 
@@ -21,15 +21,14 @@ use super::{
 };
 use crate::{
     app::{Action, App, Effect},
-    kept::Ids,
     view::Scene,
 };
 
 /// What each file tells others.
 const ABOUT: [&str; 4] = [
     "The name and the number of the device.",
-    "The program, as you read it.",
-    "The documents that it was built from, and what they say.",
+    "The program that runs on your PC.",
+    "What the model worked from, and how it describes the device.",
     "That you used it with this device, and that it works.",
 ];
 
@@ -58,7 +57,7 @@ impl App {
     }
 
     /// The person just said that it works, and knows now what it is worth.
-    pub(crate) fn offer_driver(&mut self, ids: Ids) {
+    pub(crate) fn offer_driver(&mut self, ids: DeviceIds) {
         if self.question.is_some() || !self.may_share_drivers() {
             return;
         }
@@ -73,7 +72,7 @@ impl App {
         }
     }
 
-    pub(crate) fn share_driver(&mut self, ids: Ids) {
+    pub(crate) fn share_driver(&mut self, ids: DeviceIds) {
         if self.driver_button(ids).is_some()
             && let Some(offer) = self.driver_offer(ids)
         {
@@ -81,7 +80,7 @@ impl App {
         }
     }
 
-    fn driver_offer(&mut self, ids: Ids) -> Option<DriverOffer> {
+    fn driver_offer(&mut self, ids: DeviceIds) -> Option<DriverOffer> {
         let driver = self.kept.driver_for(ids)?.clone();
         match driver.files() {
             Ok(files) => Some(DriverOffer { driver, files }),
@@ -101,13 +100,12 @@ impl App {
         let requests = offer.driver.requests(id);
         self.effects
             .extend(requests.into_iter().map(Effect::Sharing));
-        let device = &offer.driver.device;
         self.kept
-            .set_share((device.vendor, device.product), Share::Sent(id));
+            .set_share(offer.driver.device.ids(), Share::Sent(id));
     }
 
     /// What the card of a device offers, if its driver can be shared.
-    pub(crate) fn driver_button(&self, ids: Ids) -> Option<&'static str> {
+    pub(crate) fn driver_button(&self, ids: DeviceIds) -> Option<&'static str> {
         if self.kept.origin_of(ids).is_some() {
             return None;
         }

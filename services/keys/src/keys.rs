@@ -5,12 +5,12 @@ use alloc::{string::String, vec::Vec};
 use evolos_protocol::{
     Cloud, CloudEvent, CloudPlace, CloudRequest, FetchProblem, KeyFileEvent, KeyFileFault,
     KeysEvent, KeysRequest, KeysState, ListProblem, MAX_KEY_FILE, ModelList, PostEvent,
-    PostRequest, RemoteModel, Server,
+    PostRequest, RemoteModel, Server, WifiKeysEvent,
 };
 use zeroize::Zeroizing;
 
 use crate::{
-    entries::{Key, Project, add, usable},
+    entries::{Key, Network, Project, add, networks, usable},
     kdbx::{Locked, Memory, Refusal},
     list::{self, MAX_LIST},
 };
@@ -26,6 +26,7 @@ pub enum Input {
     FetcherConnected,
     Fetcher(PostEvent),
     FetcherLost,
+    WifiConnected,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -33,6 +34,7 @@ pub enum Output {
     Chat(KeysEvent),
     Picker(CloudEvent),
     Fetcher(PostRequest<CloudPlace>),
+    Wifi(WifiKeysEvent),
 }
 
 /// What the fetcher works on. A question goes first.
@@ -59,6 +61,7 @@ pub struct Keys<M> {
     parts: Vec<u8>,
     keys: Vec<Key>,
     projects: Vec<Project>,
+    networks: Vec<Network>,
     job: Option<Job>,
     /// For the fetcher, which wants each number only once.
     posts: u32,
@@ -75,6 +78,7 @@ impl<M: Memory> Keys<M> {
             parts: Vec::new(),
             keys: Vec::new(),
             projects: Vec::new(),
+            networks: Vec::new(),
             job: None,
             posts: 0,
             outputs: Vec::new(),
@@ -112,6 +116,7 @@ impl<M: Memory> Keys<M> {
                     None => {}
                 }
             }
+            Input::WifiConnected => self.tell_wifi(),
         }
         self.look();
         core::mem::take(&mut self.outputs)
@@ -153,6 +158,9 @@ impl<M: Memory> Keys<M> {
         self.file = file;
         self.keys.clear();
         self.projects.clear();
+        if !core::mem::take(&mut self.networks).is_empty() {
+            self.tell_wifi();
+        }
         self.state = state;
         self.tell_chat();
         self.tell_picker();
@@ -163,6 +171,10 @@ impl<M: Memory> Keys<M> {
             let locked = Locked::read(&self.file).map_err(Refusal::Fault);
             match locked.and_then(|file| file.open(passphrase, &mut self.memory)) {
                 Ok(entries) => {
+                    self.networks = networks(&entries);
+                    if !self.networks.is_empty() {
+                        self.tell_wifi();
+                    }
                     (self.keys, self.projects) = usable(entries);
                     self.state = KeysState::Open;
                     self.tell_picker();
@@ -185,6 +197,17 @@ impl<M: Memory> Keys<M> {
         let list = Output::Chat(KeysEvent::List(self.list()));
         let state = Output::Chat(KeysEvent::State(self.state));
         self.outputs.extend([models, list, state]);
+    }
+
+    fn tell_wifi(&mut self) {
+        self.outputs.push(Output::Wifi(WifiKeysEvent::Clear));
+        let networks = self.networks.iter().map(|network| {
+            Output::Wifi(WifiKeysEvent::Network {
+                name: network.name.clone(),
+                password: network.password.as_str().into(),
+            })
+        });
+        self.outputs.extend(networks);
     }
 
     /// Of all projects together.

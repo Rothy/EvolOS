@@ -6,7 +6,7 @@ use evolos_elements::{
     flow::{At, Flow},
     scene::{Button, Look, Scene as AnyScene},
 };
-use evolos_protocol::{ListedDriver, TriedDevice, UsbDevice};
+use evolos_protocol::{Bus, DeviceIds, ListedDriver, TriedDevice, UsbDevice};
 
 use crate::{Action, Devices, plugged::draw_card, state::Question, words::plain};
 
@@ -40,6 +40,8 @@ impl Origin {
 /// A driver that a person built or loaded, and that EvolOS keeps.
 pub struct KeptDriver {
     pub device: TriedDevice,
+    /// EvolOS can open it while the driver runs.
+    pub is_camera: bool,
     /// `None` if the person built it.
     pub origin: Option<Origin>,
     /// How far it is on its way to everybody.
@@ -51,12 +53,12 @@ pub struct KeptDriver {
 impl KeptDriver {
     /// What a person can do with it besides building it again.
     pub(crate) fn share_and_remove<'a>(&self) -> impl Iterator<Item = Button<'a, Action>> {
-        let (vendor, product) = (self.device.vendor, self.device.product);
-        let share = Some(Action::ShareDriver(vendor, product));
+        let ids = self.device.ids();
+        let share = Some(Action::ShareDriver(ids));
         let share = self
             .share
             .map(|label| Button::new(share, label, Look::Quiet));
-        let remove = Some(Action::RemoveDriver(vendor, product));
+        let remove = Some(Action::RemoveDriver(ids));
         let remove = Button::new(remove, "Remove", Look::Quiet);
         share.into_iter().chain([remove])
     }
@@ -98,8 +100,8 @@ impl Devices {
     pub fn show_drivers(&mut self, kept: Vec<KeptDriver>, states: Vec<Option<DriverState>>) {
         self.kept = kept;
         self.states = states;
-        if let Some(Question::RemoveDriver(vendor, product)) = self.question
-            && self.kept_driver(vendor, product).is_none()
+        if let Some(Question::RemoveDriver(ids)) = self.question
+            && self.kept_driver(ids).is_none()
         {
             self.close_dialog();
         }
@@ -107,25 +109,24 @@ impl Devices {
     }
 
     /// The driver that the person agreed to remove.
-    pub fn take_removed(&mut self) -> Option<(u16, u16)> {
+    pub fn take_removed(&mut self) -> Option<DeviceIds> {
         self.removed.take()
     }
 
     /// The driver that the person wants to share. The program asks what is needed.
-    pub fn take_shared(&mut self) -> Option<(u16, u16)> {
+    pub fn take_shared(&mut self) -> Option<DeviceIds> {
         self.shared.take()
     }
 
-    pub(crate) fn kept_driver(&self, vendor: u16, product: u16) -> Option<&KeptDriver> {
+    pub(crate) fn kept_driver(&self, ids: DeviceIds) -> Option<&KeptDriver> {
         let mut kept = self.kept.iter();
-        kept.find(|it| (it.device.vendor, it.device.product) == (vendor, product))
+        kept.find(|it| it.device.ids() == ids)
     }
 
     fn kept_alone(&self) -> impl Iterator<Item = &KeptDriver> {
         let is_there = |kept: &KeptDriver| {
-            let ids = (kept.device.vendor, kept.device.product);
             let mut unused = self.unused.iter();
-            unused.any(|it: &UsbDevice| (it.vendor, it.product) == ids)
+            unused.any(|it: &UsbDevice| it.ids() == kept.device.ids())
         };
         self.kept.iter().filter(move |kept| !is_there(kept))
     }
@@ -143,18 +144,21 @@ impl Devices {
         flow.add(|at| scene.heading(at, 3, "Your drivers"));
         for kept in self.kept_alone() {
             let device = &kept.device;
-            let (title, ids) = title(&device.name, device.vendor, device.product);
-            let text = format!("{ids}. It starts when you plug in the device.");
+            let (title, ids) = title(&device.name, device.ids());
+            let text = match device.bus {
+                Bus::Usb => format!("{ids}. It starts when you plug in the device."),
+                Bus::Pci => format!("{ids}. It starts on a PC that has the device."),
+            };
             let buttons: Vec<_> = kept.share_and_remove().collect();
             flow.near(|at| draw_card(scene, at, &title, &kept.with_note(text), &buttons));
         }
         flow.height()
     }
 
-    pub(crate) fn remove_driver_text(&self, vendor: u16, product: u16) -> (String, String) {
-        let kept = self.kept_driver(vendor, product);
+    pub(crate) fn remove_driver_text(&self, ids: DeviceIds) -> (String, String) {
+        let kept = self.kept_driver(ids);
         let name = kept.map(|it| it.device.name.as_str());
-        let (name, _) = title(name.unwrap_or_default(), vendor, product);
+        let (name, _) = title(name.unwrap_or_default(), ids);
         (
             format!("Remove the driver for {name}?"),
             match kept.is_some_and(|it| it.origin.is_some()) {
@@ -171,11 +175,15 @@ impl Devices {
 }
 
 /// A device can come without a name. The numbers are always there.
-pub(crate) fn title(name: &str, vendor: u16, product: u16) -> (String, String) {
-    let ids = format!("{vendor:04x}:{product:04x}");
+pub(crate) fn title(name: &str, ids: DeviceIds) -> (String, String) {
+    let bus = ids.bus;
+    let ids = format!("{:04x}:{:04x}", ids.vendor, ids.product);
     let name = plain(name);
     let title = match name.trim() {
-        "" => format!("USB device {ids}"),
+        "" => match bus {
+            Bus::Usb => format!("USB device {ids}"),
+            Bus::Pci => format!("PCI device {ids}"),
+        },
         name => name.into(),
     };
     (title, ids)

@@ -38,8 +38,8 @@ def for_test() -> dict[str, str]:
 
 def names_in(folder: Path) -> list[str]:
     """What belongs to a version. Models, settings and keys do not."""
-    cells = sorted(file.name for file in folder.glob("*.ELF"))
-    return [KERNEL, *cells]
+    lines = (folder / LIST_FILE).read_text(encoding="utf-8").splitlines()
+    return [line.split()[1] for line in lines if line.startswith("file ")]
 
 
 def version(folder: Path, number: int, name: str) -> tuple[str, dict[str, bytes]]:

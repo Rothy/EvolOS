@@ -102,6 +102,18 @@ impl Manager {
                     self.tell(index, FromManager::NoModelFile(reason))
                 }
             }
+            Grant::DeviceFiles(names) => {
+                for name in names {
+                    // The driver says which one it misses.
+                    let Some(file) = self.modules.get(*name) else {
+                        continue;
+                    };
+                    let file = file.duplicate(Rights::ALL)?;
+                    let name = (*name).into();
+                    self.give(index, FromManager::DeviceFile { name }, file, Rights::READ)?;
+                }
+                Ok(())
+            }
             Grant::NetworkCards => {
                 self.tell(index, FromManager::NetworkCards(self.network_cards.clone()))
             }

@@ -12,12 +12,14 @@ use smoltcp::{iface::Interface, iface::SocketHandle, socket::tcp};
 
 pub const MOST: usize = 8;
 /// Of those, so many can come from others. The rest is for the own ones.
-const MOST_ACCEPTED: usize = 6;
+pub const MOST_ACCEPTED: usize = 6;
 /// How many others can connect in the same moment.
 const LISTENERS: usize = 2;
+/// How many numbers a line has for connections that others open.
+const NUMBERS: u32 = 1 << 28;
 const SEND: usize = 32 << 10;
 /// Most that may wait for a slow server.
-const MOST_WAITING: usize = 128 << 10;
+pub const MOST_WAITING: usize = 128 << 10;
 /// Notices a server that was switched off.
 const KEEP_ALIVE: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(10);
 const TIMEOUT: smoltcp::time::Duration = smoltcp::time::Duration::from_secs(30);
@@ -77,7 +79,9 @@ pub struct Connections {
     /// The port that others can connect to.
     port: Option<u16>,
     listeners: Vec<SocketHandle>,
-    next_accepted: u32,
+    /// Counts the connections that others opened.
+    first_accepted: u32,
+    accepted: u32,
     events: VecDeque<ConnectionEvent>,
 }
 
@@ -89,9 +93,16 @@ impl Connections {
             all: Vec::new(),
             port: None,
             listeners: Vec::new(),
-            next_accepted: FIRST_ACCEPTED,
+            first_accepted: FIRST_ACCEPTED,
+            accepted: 0,
             events: VecDeque::new(),
         }
+    }
+
+    /// Gives the connections of others numbers that no other line uses.
+    pub fn numbered(mut self, line: u8) -> Connections {
+        self.first_accepted = FIRST_ACCEPTED + u32::from(line) * NUMBERS;
+        self
     }
 
     pub fn open(
@@ -169,8 +180,8 @@ impl Connections {
                 sockets.end(socket);
                 continue;
             };
-            let id = self.next_accepted;
-            self.next_accepted = id.checked_add(1).unwrap_or(FIRST_ACCEPTED);
+            let id = self.first_accepted + self.accepted;
+            self.accepted = (self.accepted + 1) % NUMBERS;
             self.all.push(Connection {
                 id,
                 to,

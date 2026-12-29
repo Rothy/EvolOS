@@ -1,5 +1,5 @@
 //! The desktop. It has no access to hardware, only channels to the display,
-//! the picker of models, the network, the fetcher, the storage, the clock, the
+//! the picker of models, the network, Wi-Fi, the fetcher, the storage, the clock, the
 //! library of models, the sharing cell, the keys cell, the devices cell, the
 //! workshop, the analysis, the installer, the cell for updates, the manager, the loaders of
 //! web pages and the cells of the open views.
@@ -25,7 +25,8 @@ use evolos_protocol::{
     Link, MANAGER, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest,
     NetworkState, ROUND, Service, SettingsEvent, SettingsRequest, SharingEvent, SharingRequest,
     TimeEvent, TimeRequest, ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent,
-    ViewsRequest, WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
+    ViewsRequest, WifiEvent, WifiRequest, WindowEvent, WindowRequest, WorkshopEvent,
+    WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -35,7 +36,8 @@ evolos_cell::main!(main, heap: 48 << 20);
 
 type Model = Link<ModelRequest, ModelEvent>;
 type Models = Link<ModelsRequest, ModelsEvent>;
-type Network = Link<NetworkRequest, NetworkState>;
+type Network = Link<NetworkRequest, Vec<NetworkState>>;
+type Wifi = Link<WifiRequest, WifiEvent>;
 type Files = Link<FetchRequest, FetchEvent>;
 type Settings = Link<SettingsRequest, SettingsEvent>;
 type Clock = Link<TimeRequest, TimeEvent>;
@@ -66,6 +68,7 @@ struct Chat {
     model: Option<Model>,
     models: Option<Models>,
     network: Option<Network>,
+    wifi: Option<Wifi>,
     files: Option<Files>,
     settings: Option<Settings>,
     clock: Option<Clock>,
@@ -90,6 +93,7 @@ fn main() {
         model: None,
         models: None,
         network: None,
+        wifi: None,
         files: None,
         settings: None,
         clock: None,
@@ -112,6 +116,7 @@ fn main() {
         chat.serve_model();
         chat.serve_models();
         chat.serve_network();
+        chat.serve_wifi();
         chat.serve_files();
         chat.serve_settings();
         chat.serve_clock();
@@ -141,6 +146,7 @@ impl Chat {
         handles.extend(self.model.as_ref().map(Link::handle));
         handles.extend(self.models.as_ref().map(Link::handle));
         handles.extend(self.network.as_ref().map(Link::handle));
+        handles.extend(self.wifi.as_ref().map(Link::handle));
         handles.extend(self.files.as_ref().map(Link::handle));
         handles.extend(self.settings.as_ref().map(Link::handle));
         handles.extend(self.clock.as_ref().map(Link::handle));
@@ -158,6 +164,7 @@ impl Chat {
             || self.model.as_ref().is_some_and(Link::is_behind)
             || self.models.as_ref().is_some_and(Link::is_behind)
             || self.network.as_ref().is_some_and(Link::is_behind)
+            || self.wifi.as_ref().is_some_and(Link::is_behind)
             || self.files.as_ref().is_some_and(Link::is_behind)
             || self.settings.as_ref().is_some_and(Link::is_behind)
             || self.clock.as_ref().is_some_and(Link::is_behind)
@@ -217,6 +224,10 @@ impl Chat {
                     Service::Network => {
                         self.network = Some(Link::new(channel));
                         self.app.network_connected();
+                    }
+                    Service::Wifi => {
+                        self.wifi = Some(Link::new(channel));
+                        self.app.setup.wifi_lost();
                     }
                     Service::Files => {
                         self.files = Some(Link::new(channel));
@@ -337,7 +348,7 @@ impl Chat {
                 return;
             };
             match network.flush().and_then(|()| network.receive()) {
-                Ok(Some((state, _))) => self.app.setup.network = Some(state),
+                Ok(Some((lines, _))) => self.app.setup.network = lines,
                 Ok(None) => return,
                 Err(_) => {
                     self.network = None;
@@ -432,6 +443,22 @@ impl Chat {
                 Err(_) => {
                     self.views = None;
                     self.app.views_connected();
+                }
+            }
+        }
+    }
+
+    fn serve_wifi(&mut self) {
+        for _ in 0..ROUND {
+            let Some(wifi) = &mut self.wifi else {
+                return;
+            };
+            match wifi.flush().and_then(|()| wifi.receive()) {
+                Ok(Some((event, _))) => self.app.setup.wifi(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.wifi = None;
+                    self.app.setup.wifi_lost();
                 }
             }
         }
@@ -579,6 +606,13 @@ impl Chat {
                     if !matches!(sent, Some(Ok(()))) {
                         self.library = None;
                         self.app.setup.library_lost();
+                    }
+                }
+                Effect::Setup(Request::Wifi(request)) => {
+                    let sent = self.wifi.as_mut().map(|wifi| wifi.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.wifi = None;
+                        self.app.setup.wifi_lost();
                     }
                 }
                 Effect::Setup(Request::Keys(request)) => {

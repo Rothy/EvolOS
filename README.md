@@ -64,7 +64,10 @@ This is how everything should work here: each task starts with no rights and get
 | Chat with an AI model on the device, without a network | Works on a real PC, about 12 tokens per second |
 | Screen, and a USB driver for keyboard and mouse, each in its own cell | Works on a real PC, even when plugged in while running |
 | Network that finds its address, checks the internet connection and says what is wrong | Works on a real PC, faults tested in QEMU |
+| [Several network cards at the same time](docs/adr/0064-several-lines-at-once.md): new connections prefer the faster one and use another one if it fails | Works in QEMU |
 | Driver for [25 Intel network cards](drivers/net/e1000e/driver.toml), such as the I219 on many mainboards | Online on a real PC with the I219-V (`8086:15b8`), the others are ready to try |
+| Driver for [14 Intel network cards with 2.5 gigabits](drivers/net/igc/driver.toml), the I225 and I226 | Ready to try, tested only with a simulated card |
+| Wi-Fi with WPA2 and WPA3, and a driver for [Intel cards](drivers/net/iwx/driver.toml) from the AX200 to the AX211 | Ready to try, tested only against a simulated card and network |
 | Driver for NVMe disks: shows size and partitions | Works on a real PC with a Samsung disk (`144d:a804`) |
 | [Installing on an NVMe disk](docs/usb-stick.md#install-evolos-on-a-disk) after a clear yes, starting without the stick, and [updates](docs/adr/0049-updates.md) from GitHub | Works on a real PC, power cuts and going back tested in QEMU |
 | Settings that stay on the stick, even after a power cut | Works on a real PC, power cuts tested in QEMU |
@@ -78,7 +81,8 @@ This is how everything should work here: each task starts with no rights and get
 | A crashed cell starts again while the others go on | Works in QEMU |
 | Encrypted connection to GitHub | Works in QEMU with the real GitHub |
 | Microcontrollers with [EvolOS Embedded](embedded/README.md): [paired over USB](docs/testing.md#manage-a-device), then used over the home network | Works in QEMU, also with a real ESP32-C3 and ESP32 |
-| A strong AI model writes a driver for a USB device, and you [approve each step](docs/adr/0035-workshop-for-drivers.md). What works [stays with its device](docs/adr/0037-drivers-that-stay.md), and others can load it from a [signed list](docs/adr/0054-drivers-from-a-signed-list.md) | Works in QEMU with prepared answers and a list for tests, ready to try with a real model and device |
+| A strong AI model [writes a driver](docs/adr/0035-workshop-for-drivers.md) for a USB device, or [with VT-d for some PCI devices](docs/adr/0065-own-drivers-for-pci-devices.md) such as network cards, after one yes, and a [reviewer](docs/adr/0062-reviewer-for-drivers.md) checks it before it starts. What works [stays with its device](docs/adr/0037-drivers-that-stay.md), and others can load it from a [signed list](docs/adr/0054-drivers-from-a-signed-list.md) | Works in QEMU, also with a program that a real model wrote, ready to try with a real device |
+| The live picture of a [USB camera](docs/adr/0063-cameras.md), on only while you look at it. If one does not follow the standard, a model can [write its driver](docs/adr/0067-own-drivers-for-cameras.md) | Works in QEMU with cameras that we wrote ourselves, not tried with a real one |
 | The AI finds a [second life for an old device](upcycling/README.md): it searches the web, asks for photos and leads through what is possible | Ready to try with a real model and device |
 | Driver for PS/2 keyboards | Works in QEMU |
 

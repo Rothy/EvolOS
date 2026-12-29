@@ -2,6 +2,7 @@
 
 use super::{Action, App, Effect, Question, STARTERS, View};
 use crate::{
+    made::Origin,
     share::Page,
     upcycling, web,
     wish::{self, sentence},
@@ -10,7 +11,7 @@ use alloc::{
     format,
     string::{String, ToString},
 };
-use evolos_actions::{Call, Consent, Layout, is_wish_for_change, is_wish_for_view};
+use evolos_actions::{Call, Consent, Layout, is_wish_for_change, is_wish_for_view, wanted_camera};
 use evolos_elements::flow::Scroll;
 use evolos_protocol::{ModelRequest, ToManager};
 use evolos_setup::{Section, clock, models, network};
@@ -178,6 +179,7 @@ impl App {
             }
             Call::ReadDevice(function) => self.order(function, None, agreed),
             Call::SwitchDevice(function, on) => self.order(function, Some(on), agreed),
+            Call::ShowCamera => self.show_camera(),
             Call::Restart => self.effects.push(Effect::Manager(ToManager::Restart)),
             Call::ShutDown => self.effects.push(Effect::Manager(ToManager::ShutDown)),
         }
@@ -243,6 +245,8 @@ impl App {
         } else if let Some(view) = self.kept.named(&text) {
             self.editor.clear();
             self.open_kept(view);
+        } else if let Some(is_on) = wanted_camera(&text) {
+            self.order_camera(is_on);
         } else if let Some(address) = web::typed(&text) {
             self.open_address(address);
         } else if wish::asks_for_time(&text) {
@@ -300,6 +304,7 @@ impl App {
             if is_wish_for_view(&text) {
                 self.ask_view(text, None, false);
             } else if let View::Made(of) = self.view
+                && of != Origin::Camera
                 && is_wish_for_change(&text)
             {
                 self.ask_view(text, Some(of), false);
@@ -338,7 +343,8 @@ fn command(text: &str) -> Option<Action> {
         "hardware" | "show hardware" | "show devices" | "show drivers" | "about this pc" => {
             Some(Action::Run(Call::ShowHardware))
         }
-        "network" | "show network" => Some(Action::Open(Section::Network)),
+        "network" | "show network" | "wifi" | "wi fi" | "wlan" | "show wifi" | "show networks"
+        | "connect to wifi" | "join wifi" => Some(Action::Open(Section::Network)),
         "models" | "show models" => Some(Action::Open(Section::Model)),
         "sharing" | "show sharing" => Some(Action::Open(Section::Sharing)),
         "updates" | "show updates" | "check for updates" => Some(Action::Open(Section::Updates)),
@@ -452,7 +458,7 @@ mod tests {
         let check = [Effect::Setup(Request::Network(NetworkRequest::Check))];
         click(&mut app, Action::Open(Section::Network));
         assert!(is_open(&app, Section::Network));
-        app.setup.network = Some(online());
+        app.setup.network = vec![online()];
         app.change(Change::CheckNetwork);
         assert_eq!(app.take_effects(), check);
         press(&mut app, keys::ESCAPE);
@@ -505,7 +511,7 @@ mod tests {
     #[test]
     fn a_computer_is_asked_by_hand() {
         let mut app = started();
-        app.setup.network = Some(online());
+        app.setup.network = vec![online()];
         enter(&mut app, models::EXAMPLE);
         assert_eq!(app.take_effects(), [], "nobody is there to ask");
         assert!(is_open(&app, Section::Model));

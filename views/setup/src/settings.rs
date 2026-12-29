@@ -7,7 +7,7 @@ use evolos_protocol::{
 };
 use evolos_zones::{Zone, find};
 
-use crate::{Consent, Effect, Part, updates::MODES};
+use crate::{Consent, Effect, Part, network::hardware_address, updates::MODES};
 
 const KEYBOARD: &str = "keyboard";
 const ADDRESS: &str = "address";
@@ -28,7 +28,8 @@ const CLOUDS: [(Cloud, &str); 3] = [
 #[derive(Clone, Debug, PartialEq)]
 pub enum Setting {
     Keyboard(Layout),
-    Address(Addressing),
+    /// With the hardware address of the card, if one was known.
+    Address(Addressing, Option<[u8; 6]>),
     Model(RemoteModel),
     Zone(&'static Zone),
     /// Setup was finished once.
@@ -52,7 +53,7 @@ impl Settings {
         self.set(KEYBOARD.into(), value.into())
     }
 
-    pub fn address(&mut self, addressing: Addressing) -> Vec<Effect> {
+    pub fn address(&mut self, addressing: Addressing, card: Option<[u8; 6]>) -> Vec<Effect> {
         let value = match addressing {
             Addressing::Automatic => "automatic".into(),
             Addressing::Fixed {
@@ -62,7 +63,9 @@ impl Settings {
             } => {
                 let [router, names] =
                     [router, names].map(|ip| ip.map_or("none".into(), |ip| format!("{ip}")));
-                format!("{}/{} {router} {names}", address.ip, address.prefix)
+                let card =
+                    card.map_or(String::new(), |card| format!(" {}", hardware_address(card)));
+                format!("{}/{} {router} {names}{card}", address.ip, address.prefix)
             }
         };
         self.set(ADDRESS.into(), value)
@@ -136,8 +139,8 @@ impl Settings {
                 _ => None,
             },
             ADDRESS => address(value)
-                .filter(Addressing::is_usable)
-                .map(Setting::Address),
+                .filter(|(addressing, _)| addressing.is_usable())
+                .map(|(addressing, card)| Setting::Address(addressing, card)),
             ZONE => find(value).map(Setting::Zone),
             UPDATES => {
                 let mode = MODES.iter().find(|one| one.2 == value)?;
@@ -157,9 +160,9 @@ impl Settings {
     }
 }
 
-fn address(value: &str) -> Option<Addressing> {
+fn address(value: &str) -> Option<(Addressing, Option<[u8; 6]>)> {
     if value == "automatic" {
-        return Some(Addressing::Automatic);
+        return Some((Addressing::Automatic, None));
     }
     let mut words = value.split(' ');
     let (ip, prefix) = words.next()?.split_once('/')?;
@@ -167,14 +170,28 @@ fn address(value: &str) -> Option<Addressing> {
         "none" => Some(None),
         ip => ip.parse().ok().map(Some),
     };
-    Some(Addressing::Fixed {
+    let addressing = Addressing::Fixed {
         address: Address {
             ip: ip.parse().ok()?,
             prefix: prefix.parse().ok()?,
         },
         router: server()?,
         names: server()?,
-    })
+    };
+    let card = match words.next() {
+        Some(word) => Some(card(word)?),
+        None => None,
+    };
+    Some((addressing, card))
+}
+
+fn card(word: &str) -> Option<[u8; 6]> {
+    let mut parts = word.split(':');
+    let mut card = [0; 6];
+    for byte in &mut card {
+        *byte = u8::from_str_radix(parts.next()?, 16).ok()?;
+    }
+    parts.next().is_none().then_some(card)
 }
 
 fn model(value: &str) -> Option<RemoteModel> {
@@ -236,14 +253,14 @@ mod tests {
             saved.extend(lines(settings.keyboard(layout)));
             expected.push(Setting::Keyboard(layout));
         }
-        for addressing in [
-            Addressing::Automatic,
-            fixed(None, None),
-            fixed(router, None),
-            fixed(router, router),
+        for (addressing, card) in [
+            (Addressing::Automatic, None),
+            (fixed(None, None), None),
+            (fixed(router, None), Some([0x52, 0x54, 0, 0x12, 0xAB, 0xFF])),
+            (fixed(router, router), None),
         ] {
-            saved.extend(lines(settings.address(addressing)));
-            expected.push(Setting::Address(addressing));
+            saved.extend(lines(settings.address(addressing, card)));
+            expected.push(Setting::Address(addressing, card));
         }
         for name in ["UTC", "Europe/Berlin"] {
             let zone = find(name).unwrap();
@@ -296,6 +313,9 @@ mod tests {
             ("address", "192.168.1.50/24 none"),
             ("address", "192.168.1.50/240 none none"),
             ("address", "192.168.1.255/24 none none"),
+            ("address", "192.168.1.50/24 none none 52:54:00"),
+            ("address", "192.168.1.50/24 none none 52:54:00:12:34:56:78"),
+            ("address", "192.168.1.50/24 none none card"),
             ("model.1", "192.168.1.30:11434"),
             ("model.1", "192.168.1.30 a"),
             ("model.1", "203.0.113.7:11434 a"),

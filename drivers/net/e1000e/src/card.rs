@@ -3,7 +3,7 @@
 use crate::{
     Family, chipset, i82574,
     registers::*,
-    ring::{Receiving, Sending},
+    ring::{EXTENDED, Receiving, Sending},
 };
 use alloc::{format, string::String, vec::Vec};
 use core::time::Duration;
@@ -97,7 +97,7 @@ impl<R: Memory, P: Fn(Duration), M: DeviceMemory> Card<R, P, M> {
         }
 
         let [receive, send] = memory;
-        let sending = Sending::new(send, &card.registers);
+        let sending = Sending::new(send, &card.registers, &EXTENDED);
         card.write(TIPG, FRAME_GAPS);
         card.write(TIDV, REPORT_DELAY);
         card.write(TADV, REPORT_DELAY);
@@ -118,7 +118,7 @@ impl<R: Memory, P: Fn(Duration), M: DeviceMemory> Card<R, P, M> {
         card.write(RADV, 0);
         card.change(RFCTL, 0, rfctl::EXTENDED);
         card.change(RXCSUM, 7 << 8, 0);
-        let receiving = Receiving::new(receive, &card.registers);
+        let receiving = Receiving::new(receive, &card.registers, &EXTENDED);
         let accepted = rctl::MULTICAST | rctl::BROADCAST;
         card.write(RCTL, rctl::ENABLE | accepted | rctl::STRIP_CHECKSUM);
         receiving.open(&card.registers);
@@ -152,6 +152,16 @@ impl<R: Memory, P: Fn(Duration), M: DeviceMemory> Ethernet for Card<R, P, M> {
             };
         }
         has_cable
+    }
+
+    fn speed(&mut self) -> Option<u32> {
+        match self.connection & (status::LINK | status::SPEED) {
+            connection if connection & status::LINK == 0 => None,
+            connection if connection == status::LINK | status::SPEED_10 => Some(10),
+            connection if connection == status::LINK | status::SPEED_100 => Some(100),
+            // The card describes this speed in two ways.
+            _ => Some(1000),
+        }
     }
 
     fn has_stopped(&mut self, time: Duration) -> bool {
@@ -406,17 +416,18 @@ mod tests {
         let mut card = card.unwrap();
         assert!(!card.has_cable());
         let full = status::LINK | status::FULL_DUPLEX;
-        for (connection, gap, pointers) in [
-            (full | status::SPEED_1000, 0x08, 0x18 << 2),
-            (full | 1 << 6, 0x0C, 0xC023),
-            (full | status::SPEED_10, 0x0C, 0xC023),
-            (status::LINK | status::SPEED_10, 0xFF, 0xC023),
-            (status::LINK | 1 << 6, 0x08, 0xC023),
+        for (connection, speed, gap, pointers) in [
+            (full | status::SPEED_1000, 1000, 0x08, 0x18 << 2),
+            (full | status::SPEED_100, 100, 0x0C, 0xC023),
+            (full | status::SPEED_10, 10, 0x0C, 0xC023),
+            (status::LINK | status::SPEED_10, 10, 0xFF, 0xC023),
+            (status::LINK | status::SPEED_100, 100, 0x08, 0xC023),
         ] {
             fake.set_phy(phy::POINTER_GAP, 0);
             fake.set_phy(phy::ENERGY_EFFICIENT, 0x6001);
             fake.connect(connection);
             assert!(card.has_cable());
+            assert_eq!(card.speed(), Some(speed));
             assert_eq!(fake.get(TIPG), FRAME_GAPS & !0x3FF | gap);
             assert_eq!(fake.phy(phy::POINTER_GAP), pointers);
             assert_eq!(fake.phy(phy::ENERGY_EFFICIENT), 1);
@@ -426,6 +437,7 @@ mod tests {
         }
         fake.connect(0);
         assert!(!card.has_cable());
+        assert_eq!(card.speed(), None);
         fake.connect(u32::MAX);
         assert!(!card.has_cable());
     }

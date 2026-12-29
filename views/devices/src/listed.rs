@@ -6,7 +6,7 @@ use evolos_elements::{
     flow::Flow,
     scene::{Button, Look, Scene as AnyScene},
 };
-use evolos_protocol::{DriverProblem, ListedDriver};
+use evolos_protocol::{Bus, DeviceIds, DriverProblem, ListedDriver};
 
 use crate::{
     Action, Devices, DriverState, KeptDriver, Origin, drivers::title, state::Question, words::plain,
@@ -27,12 +27,12 @@ pub enum Search {
     Done,
     Failed(DriverProblem),
     /// The driver for these numbers.
-    Loading(u16, u16),
-    NotLoaded(u16, u16, DriverProblem),
+    Loading(DeviceIds),
+    NotLoaded(DeviceIds, DriverProblem),
     /// A newer version has to show that it keeps running.
-    Trying(u16, u16),
+    Trying(DeviceIds),
     /// It did not, so the older one runs again.
-    WentBack(u16, u16),
+    WentBack(DeviceIds),
 }
 
 #[derive(Default)]
@@ -43,14 +43,21 @@ pub(crate) struct Listed {
 }
 
 impl Listed {
-    fn offer(&self, ids: (u16, u16)) -> Option<&ListedDriver> {
+    fn offer(&self, ids: DeviceIds) -> Option<&ListedDriver> {
         let mut offers = self.offers.iter();
-        offers.find(|it| (it.vendor, it.product) == ids)
+        offers.find(|it| it.ids() == ids)
     }
 
     /// How it stands for a device without a driver, and what to do about it.
-    pub fn at_device<'a>(&self, index: usize, ids: (u16, u16)) -> At<'a> {
+    pub fn at_device<'a>(&self, index: usize, ids: DeviceIds) -> At<'a> {
         const LOAD: &str = "Load driver";
+        if ids.bus == Bus::Pci {
+            // The list has only drivers for USB.
+            return At {
+                text: None,
+                button: None,
+            };
+        }
         let look = Some(Button::new(
             Some(Action::LookForDriver(index)),
             "Look for a driver",
@@ -65,12 +72,10 @@ impl Listed {
         let is_loading = self.is_busy();
         let (text, button) = match (self.search, self.offer(ids)) {
             (Search::Impossible, _) => (None, None),
-            (Search::Loading(vendor, product), _) if (vendor, product) == ids => {
+            (Search::Loading(it), _) if it == ids => {
                 (Some("EvolOS loads the driver for it."), wait)
             }
-            (Search::NotLoaded(vendor, product, problem), Some(_)) if (vendor, product) == ids => {
-                (Some(why(problem)), load)
-            }
+            (Search::NotLoaded(it, problem), Some(_)) if it == ids => (Some(why(problem)), load),
             (_, Some(offer)) if offer.needs_newer => (
                 Some("There is a driver for it, but it needs a newer version of EvolOS."),
                 None,
@@ -95,7 +100,7 @@ impl Listed {
     /// What the list has for a driver that came from it.
     fn newer<'a>(&'a self, kept: &'a KeptDriver) -> Option<(&'a Origin, &'a ListedDriver)> {
         let origin = kept.origin.as_ref()?;
-        let offer = self.offer((kept.device.vendor, kept.device.product))?;
+        let offer = self.offer(kept.device.ids())?;
         origin.is_older_than(offer).then_some((origin, offer))
     }
 
@@ -108,22 +113,20 @@ impl Listed {
     ) -> Option<AtKept<'a>> {
         let (origin, offer) = self.newer(kept)?;
         let (old, new) = (origin.version, offer.version);
-        let ids = (kept.device.vendor, kept.device.product);
+        let ids = kept.device.ids();
         let load = (!self.is_busy()).then_some(Action::LoadDriver(index));
         let mut button = Some(Button::new(load, LOAD_NEW, Look::Strong));
         let text = match self.search {
             Search::Impossible => return None,
-            Search::Trying(vendor, product) if (vendor, product) == ids => {
+            Search::Trying(it) if it == ids => {
                 let text = format!("Version {new} starts. EvolOS keeps it if it runs.");
                 return Some(AtKept::Instead(text));
             }
-            Search::Loading(vendor, product) if (vendor, product) == ids => {
+            Search::Loading(it) if it == ids => {
                 format!("EvolOS loads version {new}.")
             }
-            Search::NotLoaded(vendor, product, problem) if (vendor, product) == ids => {
-                why(problem).into()
-            }
-            Search::WentBack(vendor, product) if (vendor, product) == ids => {
+            Search::NotLoaded(it, problem) if it == ids => why(problem).into(),
+            Search::WentBack(it) if it == ids => {
                 format!("Version {new} did not keep running, so version {old} is back.")
             }
             _ if offer.needs_newer => {
@@ -181,23 +184,23 @@ impl Devices {
 
     /// Takes the question back if there is nothing to load any more.
     pub(crate) fn check_load_question(&mut self) {
-        if let Some(Question::LoadDriver(vendor, product)) = self.question
-            && self.loadable((vendor, product)).is_none()
+        if let Some(Question::LoadDriver(ids)) = self.question
+            && self.loadable(ids).is_none()
         {
             self.close_dialog();
         }
     }
 
     /// What the list has for a device without a driver or with an older one.
-    fn loadable(&self, ids: (u16, u16)) -> Option<&ListedDriver> {
-        match self.kept_driver(ids.0, ids.1) {
+    fn loadable(&self, ids: DeviceIds) -> Option<&ListedDriver> {
+        match self.kept_driver(ids) {
             Some(kept) => self.listed.newer(kept).map(|(_, offer)| offer),
             None => self.listed.offer(ids),
         }
     }
 
     /// Whether the list has a driver for these numbers.
-    pub fn has_offer(&self, ids: (u16, u16)) -> bool {
+    pub fn has_offer(&self, ids: DeviceIds) -> bool {
         self.listed.offer(ids).is_some()
     }
 
@@ -208,29 +211,29 @@ impl Devices {
 
     pub(crate) fn ask_to_load(&mut self, index: usize) {
         if let Some(device) = self.unused.get(index)
-            && let ids = (device.vendor, device.product)
+            && let ids = device.ids()
             && self.loadable(ids).is_some_and(|it| !it.needs_newer)
         {
-            self.ask(Question::LoadDriver(ids.0, ids.1));
+            self.ask(Question::LoadDriver(ids));
         }
     }
 
-    pub(crate) fn agree_to_load(&mut self, vendor: u16, product: u16) {
-        self.listed.agreed = self.loadable((vendor, product)).cloned();
+    pub(crate) fn agree_to_load(&mut self, ids: DeviceIds) {
+        self.listed.agreed = self.loadable(ids).cloned();
         self.close_dialog();
     }
 
-    pub(crate) fn draw_load(&mut self, scene: &mut Scene, vendor: u16, product: u16) {
-        let Some(offer) = self.loadable((vendor, product)) else {
+    pub(crate) fn draw_load(&mut self, scene: &mut Scene, wanted: DeviceIds) {
+        let Some(offer) = self.loadable(wanted) else {
             return;
         };
-        let kept = self.kept_driver(vendor, product);
+        let kept = self.kept_driver(wanted);
         let old = kept.and_then(|it| it.origin.as_ref()).map(|it| it.version);
         let is_it = |name: &&str| !name.is_empty();
         let mut devices = self.unused.iter();
-        let device = devices.find(|it| (it.vendor, it.product) == (vendor, product));
+        let device = devices.find(|it| it.ids() == wanted);
         let name = device.map(|it| it.name.as_str()).filter(is_it);
-        let (name, ids) = title(name.unwrap_or_default(), vendor, product);
+        let (name, ids) = title(name.unwrap_or_default(), wanted);
         let new = offer.version;
         let (question, text, yes) = match old {
             Some(old) => (
@@ -310,7 +313,7 @@ mod tests {
     use evolos_elements::font::Fonts;
     use evolos_protocol::{Key, TriedDevice, UsbDevice, keys};
 
-    const READER: (u16, u16) = (8, 1);
+    const READER: DeviceIds = DeviceIds::usb(8, 1);
     const SMALL: (i32, i32) = (320, 200);
 
     fn offer(needs_newer: bool) -> ListedDriver {
@@ -318,8 +321,8 @@ mod tests {
             name: "reader".into(),
             version: 2,
             publisher: "EvolOS".into(),
-            vendor: READER.0,
-            product: READER.1,
+            vendor: READER.vendor,
+            product: READER.product,
             bytes: 900,
             tested: None,
             needs_newer,
@@ -363,7 +366,7 @@ mod tests {
             (Search::Failed(problem), &[], &both),
             (Search::Done, &[], &both),
             (Search::Done, &[offer(false)], &found),
-            (Search::NotLoaded(8, 1, problem), &[offer(false)], &found),
+            (Search::NotLoaded(READER, problem), &[offer(false)], &found),
             (Search::Looking, &[offer(false)], &found),
             (
                 Search::Done,
@@ -371,11 +374,15 @@ mod tests {
                 &[Build(0), LookForDriver(1), Build(1)],
             ),
             (
-                Search::Loading(8, 1),
+                Search::Loading(READER),
                 &[offer(false)],
                 &[Build(0), Build(1)],
             ),
-            (Search::Loading(8, 2), &[offer(false)], &[Build(0)]),
+            (
+                Search::Loading(DeviceIds::usb(8, 2)),
+                &[offer(false)],
+                &[Build(0)],
+            ),
         ] {
             begins_with(&mut with(search, offers), expected);
         }
@@ -399,9 +406,12 @@ mod tests {
             };
             let why = Some(why(problem));
             assert_eq!(text(Search::Failed(problem), &[], READER), why);
-            let not_loaded = Search::NotLoaded(8, 1, problem);
+            let not_loaded = Search::NotLoaded(READER, problem);
             assert_eq!(text(not_loaded, &[offer(false)], READER), why);
-            assert_eq!(text(not_loaded, &[offer(false)], (8, 2)), None);
+            assert_eq!(
+                text(not_loaded, &[offer(false)], DeviceIds::usb(8, 2)),
+                None
+            );
         }
     }
 
@@ -467,7 +477,9 @@ mod tests {
 
     fn kept(version: Option<u32>) -> KeptDriver {
         KeptDriver {
+            is_camera: false,
             device: TriedDevice {
+                bus: Bus::Usb,
                 vendor: 8,
                 product: 1,
                 name: "Reader".into(),
@@ -487,13 +499,17 @@ mod tests {
         let mut view = with(Search::Done, &[offer(false)]);
         let running = [Some(DriverState::Running), None];
         view.show_drivers([kept(Some(2))].into(), running.into());
-        let remove = Action::RemoveDriver(8, 1);
+        let remove = Action::RemoveDriver(READER);
         begins_with(&mut view, &[Action::Build(0), remove]);
-        assert!(view.remove_driver_text(8, 1).1.contains("load it again"));
+        assert!(view.remove_driver_text(READER).1.contains("load it again"));
         let noted = view.kept[0].with_note("Your driver runs.".into());
         assert_eq!(noted, "Your driver runs. It is version 2 from EvolOS.");
         view.show_drivers([kept(None)].into(), running.into());
-        assert!(view.remove_driver_text(8, 1).1.contains("build a new one"));
+        assert!(
+            view.remove_driver_text(READER)
+                .1
+                .contains("build a new one")
+        );
     }
 
     fn with_older(search: Search, offers: &[ListedDriver], state: DriverState) -> Devices {
@@ -506,22 +522,22 @@ mod tests {
     fn a_newer_version_is_offered_at_its_device() {
         use Action::{Build, LoadDriver, RemoveDriver, StartAgain};
         use DriverState::{Failed, OnTrial, Running, Waiting};
-        let (load, remove) = (LoadDriver(0), RemoveDriver(8, 1));
+        let (load, remove) = (LoadDriver(0), RemoveDriver(READER));
         let offered = [load, Build(0), remove];
         let alone = [Build(0), remove];
         let problem = DriverProblem::Offline;
         for (search, state, expected) in [
             (Search::Done, Running, &offered[..]),
             (Search::Looking, Running, &offered),
-            (Search::NotLoaded(8, 1, problem), Running, &offered),
-            (Search::WentBack(8, 1), Running, &offered),
+            (Search::NotLoaded(READER, problem), Running, &offered),
+            (Search::WentBack(READER), Running, &offered),
             (Search::Done, Failed, &[load, StartAgain(0), Build(0)]),
             (Search::Done, OnTrial, &alone),
             (Search::Done, Waiting, &alone),
             (Search::Impossible, Running, &alone),
-            (Search::Loading(8, 1), Running, &alone),
-            (Search::Trying(8, 1), Running, &alone),
-            (Search::Trying(8, 2), Running, &alone),
+            (Search::Loading(READER), Running, &alone),
+            (Search::Trying(READER), Running, &alone),
+            (Search::Trying(DeviceIds::usb(8, 2)), Running, &alone),
         ] {
             begins_with(&mut with_older(search, &[offer(false)], state), expected);
         }
@@ -555,12 +571,12 @@ mod tests {
             }
         };
         assert_eq!(text(Search::Done), "The list of EvolOS has version 2.");
-        assert_eq!(text(Search::Loading(8, 1)), "EvolOS loads version 2.");
-        assert!(text(Search::Trying(8, 1)).starts_with("Version 2 starts."));
+        assert_eq!(text(Search::Loading(READER)), "EvolOS loads version 2.");
+        assert!(text(Search::Trying(READER)).starts_with("Version 2 starts."));
         let back = "Version 2 did not keep running, so version 1 is back.";
-        assert_eq!(text(Search::WentBack(8, 1)), back);
+        assert_eq!(text(Search::WentBack(READER)), back);
         let problem = DriverProblem::WrongFile;
-        assert_eq!(text(Search::NotLoaded(8, 1, problem)), why(problem));
+        assert_eq!(text(Search::NotLoaded(READER, problem)), why(problem));
     }
 
     #[test]

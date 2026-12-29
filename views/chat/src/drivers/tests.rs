@@ -27,7 +27,7 @@ pub(crate) fn plug(app: &mut App, devices: &[UsbDevice]) {
     app.manager(FromManager::AllUnused);
 }
 
-fn go_to(app: &mut App, step: Step, device: &UsbDevice) {
+pub(crate) fn go_to(app: &mut App, step: Step, device: &UsbDevice) {
     app.workshop(WorkshopEvent::State(WorkshopState {
         step,
         device: device.clone(),
@@ -55,11 +55,12 @@ pub(crate) fn build(app: &mut App, device: &UsbDevice, program: &str) {
         text: program.into(),
         first: true,
     });
-    go_to(app, Step::Program, device);
-    app.change_workshop(Change::Try);
-    // The workshop answers only after it was told.
-    app.take_effects();
+    go_to(app, Step::Question, device);
+    app.change_workshop(Change::Yes);
     go_to(app, Step::Trying, device);
+    // The driver runs only after it was started.
+    app.take_effects();
+    go_to(app, Step::Runs, device);
     app.change_workshop(Change::Works);
     go_to(app, Step::Works, device);
 }
@@ -152,7 +153,7 @@ fn the_working_version_stays_until_a_new_one_works() {
     caused(&mut app);
 
     // The workshop turns to another device.
-    go_to(&mut app, Step::Source, &device(2, 3));
+    go_to(&mut app, Step::Guessing, &device(2, 3));
     assert_eq!(runs(&caused(&mut app)), [(0, 2, "first()")]);
     cell(&mut app, 0, CellState::Running);
 
@@ -161,13 +162,14 @@ fn the_working_version_stays_until_a_new_one_works() {
         text: "second()".into(),
         first: true,
     });
-    go_to(&mut app, Step::Program, &reader);
-    app.change_workshop(Change::Try);
-    assert_eq!(runs(&caused(&mut app)), []);
+    go_to(&mut app, Step::Question, &reader);
+    app.change_workshop(Change::Yes);
     go_to(&mut app, Step::Trying, &reader);
+    assert_eq!(runs(&caused(&mut app)), []);
     cell(&mut app, 0, CellState::NotNeeded);
     plug(&mut app, std::slice::from_ref(&reader));
     assert_eq!(runs(&caused(&mut app)), [], "the new one has the device");
+    go_to(&mut app, Step::Runs, &reader);
     app.change_workshop(Change::DoesNotWork);
     go_to(&mut app, Step::Writing, &reader);
     let effects = caused(&mut app);
@@ -212,7 +214,7 @@ fn a_removed_driver_ends_and_leaves_the_stick() {
     plug(&mut app, std::slice::from_ref(&reader));
     build(&mut app, &reader, "go()");
     caused(&mut app);
-    let remove = DeviceChange::RemoveDriver(0x08E6, 1);
+    let remove = DeviceChange::RemoveDriver(DeviceIds::usb(0x08E6, 1));
     app.change_device(remove);
     app.change_device(DeviceChange::Cancel);
     assert_eq!(caused(&mut app), []);

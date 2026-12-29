@@ -73,6 +73,8 @@ fn questions_about_this_computer_find_their_topic() {
         ),
         ("Bekommt mein Gerät neue Firmware?", "device-firmware"),
         ("Is my graphics card supported?", "hardware"),
+        ("Can I use my webcam?", "camera"),
+        ("Wie öffne ich die Kamera?", "camera"),
         ("Can you build a driver for my scanner?", "build-a-driver"),
         ("Wie kann ich einen Treiber bauen?", "build-a-driver"),
         ("What can I do with an old device?", "old-devices"),

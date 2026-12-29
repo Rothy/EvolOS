@@ -1,6 +1,6 @@
 use super::*;
 use alloc::{string::ToString, vec};
-use evolos_protocol::TriedDevice;
+use evolos_protocol::{Bus, TriedDevice};
 use serde_json::{Value, json};
 
 const CLIENT: &str = "Iv23 test";
@@ -14,6 +14,7 @@ fn seconds(count: u64) -> Duration {
 pub fn driver() -> SharedDriver {
     SharedDriver {
         device: TriedDevice {
+            bus: Bus::Usb,
             vendor: 0x04b8,
             product: 0x0202,
             name: "Receipt Printer".into(),
@@ -333,9 +334,9 @@ fn a_driver_goes_the_same_way() {
 fn half_a_driver_is_not_sent() {
     let mut world = World::new();
     world.sign_in();
-    let mut without_sources = driver();
-    without_sources.documents.clear();
-    world.share_driver(1, &without_sources);
+    let mut undescribed = driver();
+    undescribed.description.clear();
+    world.share_driver(1, &undescribed);
     assert_eq!(world.told(), [failed(1, SharingProblem::Driver)]);
 
     let mut long = driver();

@@ -33,6 +33,7 @@ use crate::{
     other_keys::OtherKeys,
     settings::{Setting, Settings},
     updates::Updates,
+    wifi::Wifi,
 };
 
 /// Zones below the field before somebody asks for all.
@@ -53,6 +54,8 @@ pub(crate) enum Question {
     Install(DiskInfo),
     /// Whether to copy the keys of the stick with this number.
     CopyKeys(u32),
+    /// Whether to join this network, where everybody nearby can listen.
+    OpenNetwork(String),
 }
 
 pub struct Setup {
@@ -63,9 +66,10 @@ pub struct Setup {
     hardware_parts: TextJoin,
     pub(crate) is_hardware_saved: bool,
     pub(crate) undriven: Vec<Undriven>,
-    pub network: Option<NetworkState>,
+    /// One state for each line, the preferred one first.
+    pub network: Vec<NetworkState>,
     /// What the user chose. A new network cell has to be told.
-    addressing: Option<Addressing>,
+    addressing: Option<(Addressing, Option<[u8; 6]>)>,
     can_fetch: bool,
     pub(crate) probe: Option<Probe>,
     /// Number of the last probe.
@@ -96,6 +100,7 @@ pub struct Setup {
     pub(crate) zone_search: Editor,
     pub(crate) remote: Editor,
     pub(crate) passphrase: Editor,
+    pub(crate) wifi: Wifi,
 
     pub(crate) focus: Option<Action>,
     pub(crate) hover: Option<Action>,
@@ -138,7 +143,7 @@ impl Default for Setup {
             hardware_parts: TextJoin::default(),
             is_hardware_saved: false,
             undriven: Vec::new(),
-            network: None,
+            network: Vec::new(),
             addressing: None,
             can_fetch: false,
             probe: None,
@@ -164,6 +169,7 @@ impl Default for Setup {
             zone_search: Editor::line(40),
             remote: Editor::line(40),
             passphrase: Editor::secret(LONGEST_PASSPHRASE),
+            wifi: Wifi::default(),
             focus: None,
             hover: None,
             pressed: None,
@@ -207,14 +213,14 @@ impl Setup {
     }
 
     pub fn network_connected(&mut self) {
-        if let Some(addressing) = self.addressing {
-            self.ask_network(NetworkRequest::Set(addressing));
+        if let Some((addressing, card)) = self.addressing {
+            self.ask_network(NetworkRequest::Set { addressing, card });
         }
         self.effects.extend(self.models.network_connected());
     }
 
     pub fn network_lost(&mut self) {
-        self.network = None;
+        self.network.clear();
         self.models.network_lost();
     }
 
@@ -378,7 +384,7 @@ impl Setup {
         };
         match self.settings.read(&name, &value) {
             Some(Setting::Keyboard(layout)) => self.layout = layout,
-            Some(Setting::Address(addressing)) => self.use_addressing(addressing),
+            Some(Setting::Address(addressing, card)) => self.use_addressing(addressing, card),
             Some(Setting::Model(model)) => self.effects.extend(self.models.restore(model)),
             Some(Setting::Zone(zone)) => self.clock.zone = zone,
             Some(Setting::Finished) => self.is_finished = true,
@@ -399,6 +405,8 @@ impl Setup {
         self.awaits_models = false;
         self.seeks_keys = false;
         self.passphrase.clear();
+        self.wifi.close();
+        self.enter_wifi();
         self.other_keys.seen();
         self.leave();
         self.button = false;
@@ -469,13 +477,13 @@ impl Setup {
     }
 
     pub(crate) fn has_address(&self) -> bool {
-        let state = self.network.as_ref();
-        state.is_some_and(|state| state.address.is_some())
+        let mut lines = self.network.iter();
+        lines.any(|line| line.address.is_some())
     }
 
     pub fn is_online(&self) -> bool {
-        let state = self.network.as_ref();
-        state.is_some_and(|state| state.stage == NetworkStage::Online)
+        let mut lines = self.network.iter();
+        lines.any(|line| line.stage == NetworkStage::Online)
     }
 
     pub(crate) fn found_zones(&self) -> Vec<&'static Zone> {

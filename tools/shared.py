@@ -8,7 +8,7 @@ on. A view gets the same form as in `views/catalog`:
 - `views/NAME/`: a view in parts, one file for each
 - `elements/NAME/`, `processes/NAME/`: parts without a view
 
-A driver gets the same form as in `drivers`: `usb/NAME/`.
+A driver gets the same form as in `drivers`: `usb/NAME/` or `pci/NAME/`.
 
 What is written is only data here. Whether EvolOS can use it is checked
 afterwards.
@@ -56,13 +56,14 @@ DEVICE = re.compile("con|prn|aux|nul|com[0-9]|lpt[0-9]", re.IGNORECASE)
 DRIVER_FILES = ("driver.toml", "program.js", "SOURCES.md", "REPORT.md")
 MANIFEST = re.compile(
     r'name = "([a-z][a-z0-9-]{0,31})"\n'
-    r'memory_mib = 16\nrights = \["device"\]\nprovides = \[\]\n\n'
-    r'\[\[match\]\]\nbus = "usb"\nvendor = "([0-9a-f]{4})"\ndevice = "([0-9a-f]{4})"\n'
+    r'memory_mib = 16\nrights = \["device"(, "device-memory")?\]\nprovides = \[\]\n\n'
+    r'\[\[match\]\]\nbus = "(?(2)(pci)|(usb))"\nvendor = "([0-9a-f]{4})"\ndevice = "([0-9a-f]{4})"\n'
     r'status = "(tested|untested)"'
 )
 SOURCES = re.compile(
-    r"# Sources\n\nA model wrote the program in the workshop of EvolOS from these documents:\n\n"
-    r"(?:- \S[^\n]*\n)+\n## How the device works\n\n\s*\S.*",
+    r"# Sources\n\nA model wrote the program in the workshop of EvolOS from "
+    r"(?:these documents:\n\n(?:- \S[^\n]*\n)+|what it knows, without documents\.\n)"
+    r"\n## How the device works\n\n\s*\S.*",
     re.DOTALL,
 )
 REPORT = re.compile(
@@ -260,8 +261,8 @@ def contribution(body: str) -> tuple[str, str, dict[str, bytes] | bytes]:
     return "views", view["title"], entry_for(view)
 
 
-def driver_in(text: str) -> tuple[str, dict[str, str]]:
-    """The name of a driver, and its files."""
+def driver_in(text: str) -> tuple[str, str, dict[str, str]]:
+    """The bus and the name of a driver, and its files."""
     files = {}
     at = 0
     for path in DRIVER_FILES:
@@ -275,9 +276,9 @@ def driver_in(text: str) -> tuple[str, dict[str, str]]:
     manifest = MANIFEST.fullmatch(files["driver.toml"])
     if not manifest:
         raise Refused("driver.toml says something else than EvolOS writes")
-    name, vendor, product, status = manifest.groups()
+    name, _, pci, usb, vendor, product, status = manifest.groups()
     if not SOURCES.fullmatch(files["SOURCES.md"]):
-        raise Refused("the driver has no sources")
+        raise Refused("SOURCES.md does not say how the driver was made")
     report = REPORT.fullmatch(files["REPORT.md"])
     if not report or report.group(1, 2, 4) != (vendor, product, RESULTS[status]):
         raise Refused("the report is not about this driver")
@@ -286,7 +287,7 @@ def driver_in(text: str) -> tuple[str, dict[str, str]]:
     for path, longest in (("program.js", LONGEST_PROGRAM), ("SOURCES.md", LONGEST_SOURCES)):
         if len(files[path].encode()) > longest:
             raise Refused(f"{path} is too long")
-    return name, files
+    return pci or usb, name, files
 
 
 def taken_by_drivers() -> set[str]:
@@ -308,10 +309,10 @@ def driver_name(name: str, number: int, taken: set[str]) -> str:
 
 
 def driver_files(body: str, number: int) -> dict[str, bytes]:
-    wanted, files = driver_in(between(body, DRIVER))
+    bus, wanted, files = driver_in(between(body, DRIVER))
     name = driver_name(wanted, number, taken_by_drivers())
     files["driver.toml"] = files["driver.toml"].replace(f'"{wanted}"', f'"{name}"', 1)
-    return {f"usb/{name}/{path}": f"{text}\n".encode() for path, text in files.items()}
+    return {f"{bus}/{name}/{path}": f"{text}\n".encode() for path, text in files.items()}
 
 
 def catalog_files(body: str, number: int) -> dict[str, bytes]:

@@ -17,7 +17,7 @@ const PERSONAL: &str = r#"{"title":"Card","content":[{"text":"ada@example.org"}]
 
 fn connected() -> App {
     let mut app = started();
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     app.sharing_connected();
     app
 }
@@ -225,12 +225,12 @@ fn a_code_that_comes_in_between_waits() {
 #[test]
 fn too_many_views_wait_for_the_next_time() {
     let mut app = connected();
-    app.setup.network = None;
+    app.setup.network = Vec::new();
     for _ in 0..=MAX_SHARING {
         build(&mut app, VIEW);
         leave(&mut app);
     }
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     app.leave_view();
     assert_eq!(app.sharing.offers.len(), MAX_SHARING);
     app.view();
@@ -306,11 +306,11 @@ fn a_problem_is_named_and_can_be_tried_again() {
 fn without_its_cell_or_the_internet_nobody_asks() {
     let mut app = connected();
     build(&mut app, VIEW);
-    app.setup.network = None;
+    app.setup.network = Vec::new();
     leave(&mut app);
     assert_eq!(app.question, None);
     assert!(!is_shown(&mut app, Action::ShareView(1)));
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     click(&mut app, Action::OpenView(1));
     leave(&mut app);
     assert_eq!(app.question, Some(Question::Share), "it is still new");
@@ -365,12 +365,12 @@ fn always_only_asks_when_it_has_to() {
 #[test]
 fn several_views_are_one_question() {
     let mut app = connected();
-    app.setup.network = None;
+    app.setup.network = Vec::new();
     for view in [VIEW, OTHER] {
         build(&mut app, view);
         leave(&mut app);
     }
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     click(&mut app, Action::OpenView(1));
     leave(&mut app);
     assert!(shows(&mut app, "Thing") && shows(&mut app, "Other"));
@@ -617,12 +617,12 @@ fn what_is_too_long_together_cannot_be_sent() {
 #[test]
 fn escape_leads_back_step_by_step() {
     let mut app = connected();
-    app.setup.network = None;
+    app.setup.network = Vec::new();
     for view in [VIEW, PARTS] {
         build(&mut app, view);
         leave(&mut app);
     }
-    app.setup.network = Some(online());
+    app.setup.network = vec![online()];
     app.leave_view();
     assert!(shows(&mut app, "1 view, 1 element, 2 processes"));
     click(&mut app, Action::ShowOffer(1));

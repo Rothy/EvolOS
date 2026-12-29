@@ -4,7 +4,7 @@ use alloc::{string::String, vec::Vec};
 use core::fmt;
 use serde::{Deserialize, Serialize};
 
-use crate::FetchProblem;
+use crate::{Bus, DeviceIds, FetchProblem};
 
 /// Views and drivers that may be on their way at the same time. Even the longest ones fit
 /// into the queue to the sharing cell.
@@ -19,7 +19,7 @@ pub enum SharingRequest {
     /// Forgets everything that has not been sent yet and stops signing in. What
     /// GitHub gets at this moment still has an answer.
     Stop,
-    /// A driver for a USB device, over several messages. The sharing cell writes
+    /// A driver for a USB or PCI device, over several messages. The sharing cell writes
     /// the files from it, so nothing else about the PC can get into them.
     Driver {
         id: u32,
@@ -49,6 +49,17 @@ pub struct TriedDevice {
     pub name: String,
     /// A person used the driver and said so. Nothing else counts as tested.
     pub works: bool,
+    pub bus: Bus,
+}
+
+impl TriedDevice {
+    pub const fn ids(&self) -> DeviceIds {
+        DeviceIds {
+            bus: self.bus,
+            vendor: self.vendor,
+            product: self.product,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

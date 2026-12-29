@@ -35,9 +35,14 @@ const HAS_CABLE_STATE: u32 = 1 << 16;
 const VERSION_1: u32 = 1 << 0;
 /// Bit 33: the device reaches memory only the way the IOMMU allows.
 const OBEYS_IOMMU: u32 = 1 << 1;
+/// Bit 63.
+const HAS_SPEED: u32 = 1 << 31;
 
 const CABLE_STATE: usize = 6;
 const CABLE: u16 = 1;
+const SPEED: usize = 12;
+/// Every larger value means that the speed is unknown.
+const MOST_SPEED: u32 = 0x7FFF_FFFF;
 
 const RECEIVE: u16 = 0;
 const TRANSMIT: u16 = 1;
@@ -63,6 +68,7 @@ struct Prepared<M> {
     /// Where to notify each queue.
     notify: [usize; 2],
     has_cable_state: bool,
+    has_speed: bool,
     address: [u8; 6],
 }
 
@@ -113,7 +119,7 @@ impl<R: Memory, M: DeviceMemory> Card<R, M> {
             common.read::<u32>(common::DEVICE_FEATURE)
         };
         let low = offered(0) & (HAS_ADDRESS | HAS_CABLE_STATE);
-        let high = offered(1) & (VERSION_1 | OBEYS_IOMMU);
+        let high = offered(1) & (VERSION_1 | OBEYS_IOMMU | HAS_SPEED);
         if high & VERSION_1 == 0 {
             return Err("is older than version 1");
         }
@@ -146,6 +152,7 @@ impl<R: Memory, M: DeviceMemory> Card<R, M> {
             sending,
             notify: [first, second],
             has_cable_state: low & HAS_CABLE_STATE != 0,
+            has_speed: high & HAS_SPEED != 0,
             address: core::array::from_fn(|index| structures.device.read(index)),
         })
     }
@@ -163,6 +170,14 @@ impl<R: Memory, M: DeviceMemory> Ethernet for Card<R, M> {
 
     fn has_cable(&mut self) -> bool {
         !self.state.has_cable_state || self.structures.device.read::<u16>(CABLE_STATE) & CABLE != 0
+    }
+
+    fn speed(&mut self) -> Option<u32> {
+        let speed = self
+            .state
+            .has_speed
+            .then(|| self.structures.device.read(SPEED));
+        speed.filter(|speed| (1..=MOST_SPEED).contains(speed))
     }
 
     fn has_stopped(&mut self, _time: Duration) -> bool {
@@ -234,7 +249,7 @@ mod tests {
     const NORMAL: Behavior = Behavior {
         features: [
             HAS_ADDRESS | HAS_CABLE_STATE | 1 << 15,
-            VERSION_1 | OBEYS_IOMMU | 1 << 2,
+            VERSION_1 | OBEYS_IOMMU | HAS_SPEED | 1 << 2,
         ],
         accepts: true,
         resets: true,
@@ -357,7 +372,11 @@ mod tests {
         assert_eq!(card.address(), ADDRESS);
         assert_eq!(setup.common.written(common::STATUS), [0, 1, 3, 11, 15]);
         let accepted = u64::from(HAS_ADDRESS | HAS_CABLE_STATE);
-        assert_eq!(setup.common.written(common::DRIVER_FEATURE), [accepted, 3]);
+        let more = u64::from(HAS_SPEED | OBEYS_IOMMU | VERSION_1);
+        assert_eq!(
+            setup.common.written(common::DRIVER_FEATURE),
+            [accepted, more]
+        );
         assert_eq!(setup.common.written(common::QUEUE_SIZE), [64, 64]);
         assert_eq!(setup.common.written(common::QUEUE_ENABLE), [1, 1]);
         assert_eq!(
@@ -387,6 +406,16 @@ mod tests {
         let setup = Setup::new(NORMAL);
         let mut card = setup.start().unwrap();
         assert!(card.has_cable() && !card.has_stopped(Duration::ZERO));
+        for (value, speed) in [
+            (10_000, Some(10_000)),
+            (MOST_SPEED, Some(MOST_SPEED)),
+            (MOST_SPEED + 1, None),
+            (u32::MAX, None),
+            (0, None),
+        ] {
+            setup.device.ram.write(SPEED, value);
+            assert_eq!(card.speed(), speed);
+        }
         setup.device.ram.write(CABLE_STATE, 0u16);
         assert!(!card.has_cable());
         setup
@@ -401,7 +430,10 @@ mod tests {
         };
         let setup = Setup::new(behavior);
         setup.device.ram.write(CABLE_STATE, 0u16);
-        assert!(setup.start().unwrap().has_cable(), "unknown means yes");
+        setup.device.ram.write(SPEED, 1000u32);
+        let mut card = setup.start().unwrap();
+        assert!(card.has_cable(), "unknown means yes");
+        assert_eq!(card.speed(), None, "the device does not offer it");
     }
 
     #[test]

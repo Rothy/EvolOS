@@ -1,6 +1,6 @@
 # Upcycling
 
-A second life for old devices. Each folder says what is inside a device, what is possible with it, and what somebody has really tried. How we decide: [ADR 0062](../docs/adr/0062-upcycling.md).
+A second life for old devices. Each folder says what is inside a device, what is possible with it, and what somebody has really tried. How we decide: [ADR 0068](../docs/adr/0068-upcycling.md).
 
 **Never open a device with mains voltage inside.** We only work on devices that get a low direct voltage from outside, and only after they are unplugged.
 

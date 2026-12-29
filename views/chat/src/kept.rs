@@ -11,7 +11,7 @@ use core::cmp::Reverse;
 use evolos_protocol::{MAX_TEXT, Saving, ViewsEvent, ViewsRequest};
 use evolos_saved::{MAX_VIEW, MAX_VIEWS};
 
-pub(crate) use driver::{Ids, KeptDriver};
+pub(crate) use driver::KeptDriver;
 pub(crate) use name::is_part_of_an_order;
 pub(crate) use record::one_line;
 

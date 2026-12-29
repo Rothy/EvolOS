@@ -1,4 +1,4 @@
-# ADR 0062: Old devices are analyzed with photos, and the result is shared
+# ADR 0068: Old devices are analyzed with photos, and the result is shared
 
 - **Status:** The points marked with "decided" were decided by the maintainer on 2026-12-28. The rest is proposed. The analysis mode is built
 - **Date:** 2026-12-28

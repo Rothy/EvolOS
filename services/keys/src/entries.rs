@@ -1,10 +1,11 @@
 //! What the entries in the file are for. The address says whose key it is. The
-//! user name says for which models, unless the address is a whole project.
+//! user name says for which models, unless the address is a whole project. With the
+//! address `wifi:`, it is the name of a Wi-Fi network.
 
 use alloc::{string::String, vec::Vec};
 use evolos_protocol::{
-    Cloud, CloudPlace, MAX_MODEL_NAME, MAX_TEXT, ModelList, RemoteModel, Server, has_room,
-    is_project,
+    Cloud, CloudPlace, MAX_MODEL_NAME, MAX_NETWORK_NAME, MAX_NETWORKS, MAX_TEXT, MAX_WIFI_PASSWORD,
+    ModelList, RemoteModel, Server, has_room, is_project,
 };
 use zeroize::Zeroizing;
 
@@ -24,6 +25,25 @@ pub struct Project {
     pub name: String,
     pub key: Zeroizing<String>,
     pub list: ModelList,
+}
+
+pub struct Network {
+    pub name: String,
+    pub password: Zeroizing<String>,
+}
+
+/// The Wi-Fi networks that the file names.
+pub fn networks(entries: &[Entry]) -> Vec<Network> {
+    let is_network = |entry: &&Entry| {
+        entry.url.trim().eq_ignore_ascii_case("wifi:")
+            && (1..=MAX_NETWORK_NAME).contains(&entry.user.len())
+            && (1..=MAX_WIFI_PASSWORD).contains(&entry.password.len())
+    };
+    let networks = entries.iter().filter(is_network).map(|entry| Network {
+        name: entry.user.clone(),
+        password: entry.password.clone(),
+    });
+    networks.take(MAX_NETWORKS).collect()
 }
 
 /// The keys for models that the file names, and the projects.
@@ -240,6 +260,30 @@ mod tests {
             let (keys, projects) = usable(vec![entry(url, "", "key")]);
             assert!(keys.is_empty() && projects.is_empty(), "{url}");
         }
+    }
+
+    #[test]
+    fn a_wifi_network_is_no_key_for_a_model() {
+        let entries = [
+            entry("wifi:", "Home network", "a pass phrase"),
+            entry(" WiFi: ", "Café", "x"),
+            entry("wifi:", "", "no name"),
+            entry("wifi:", "open", ""),
+            entry("wifi:", &"x".repeat(MAX_NETWORK_NAME + 1), "x"),
+            entry("wifi:", "long", &"x".repeat(MAX_WIFI_PASSWORD + 1)),
+            entry("https://wifi:", "other", "x"),
+            entry("https://api.mistral.ai", "small", "key"),
+        ];
+        let known = networks(&entries);
+        let known: Vec<_> = known
+            .iter()
+            .map(|it| (it.name.as_str(), it.password.as_str()))
+            .collect();
+        assert_eq!(known, [("Home network", "a pass phrase"), ("Café", "x")]);
+        assert_eq!(usable(entries.into()).0.len(), 1);
+
+        let many: Vec<_> = (0..100).map(|_| entry("wifi:", "a", "b")).collect();
+        assert_eq!(networks(&many).len(), MAX_NETWORKS);
     }
 
     #[test]

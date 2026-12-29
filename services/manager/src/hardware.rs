@@ -11,6 +11,7 @@ use alloc::{
 use core::time::Duration;
 use evolos_protocol::{
     Computer, MAX_ABOUT, MAX_CLASSES, MAX_DEVICE_NAME, MAX_ENDPOINTS, MAX_PLACE, UsbDevice, maker,
+    pci_port,
 };
 use evolos_saved::{REPORT_BYTES, REPORT_HEADER};
 
@@ -20,7 +21,7 @@ use crate::pci::Device;
 const DELAY: Duration = Duration::from_secs(3);
 /// More than anybody plugs in.
 const MAX_USB: usize = 64;
-/// USB devices without a driver that are told one by one.
+/// Devices without a driver that are told one by one.
 const MAX_UNUSED: usize = 16;
 const MAX_DISKS: usize = 32;
 const MAX_PROBLEMS: usize = 8;
@@ -31,6 +32,8 @@ pub struct Hardware {
     pci: Vec<(Device, Option<&'static str>)>,
     /// By the cell that reported them and their place.
     usb: BTreeMap<(usize, Vec<u8>), UsbDevice>,
+    /// PCI devices that the manager can lend.
+    offered: Vec<UsbDevice>,
     /// Lines by the cell that reported them and its number for the disk.
     disks: BTreeMap<(usize, u32), String>,
     /// With the cells that reported them.
@@ -44,6 +47,7 @@ impl Hardware {
         Hardware {
             pci,
             usb: BTreeMap::new(),
+            offered: Vec::new(),
             disks: BTreeMap::new(),
             problems: BTreeSet::new(),
             due: Some(now + DELAY),
@@ -76,13 +80,17 @@ impl Hardware {
         }
     }
 
-    /// USB devices that wait for a driver.
-    pub fn unused(&self) -> impl Iterator<Item = &UsbDevice> {
-        let all = self.usb.values().filter(|device| device.needs_driver());
-        all.take(MAX_UNUSED)
+    pub fn offer(&mut self, devices: Vec<UsbDevice>) {
+        self.offered = devices;
     }
 
-    /// The cell whose controller has such a device at this place.
+    /// Devices that wait for a driver.
+    pub fn unused(&self) -> impl Iterator<Item = &UsbDevice> {
+        let all = self.usb.values().chain(&self.offered);
+        all.filter(|device| device.needs_driver()).take(MAX_UNUSED)
+    }
+
+    /// The cell whose controller has such a USB device at this place.
     pub fn owner(&self, place: &[u8]) -> Option<usize> {
         let mut all = self.usb.iter();
         all.find(|((_, known), device)| known == place && device.needs_driver())
@@ -165,8 +173,13 @@ impl Hardware {
             }
         }
         for device in self.usb.values() {
-            let is_used = !device.used_as.is_empty();
-            let lines = if is_used { &mut driven } else { &mut missing };
+            // The driver of a camera only runs while a person sees its picture.
+            let has_driver = !device.used_as.is_empty() || device.is_camera();
+            let lines = if has_driver {
+                &mut driven
+            } else {
+                &mut missing
+            };
             lines.push(usb_line(device));
         }
         // Their numbers depend on which one was faster.
@@ -243,15 +256,13 @@ fn pci_line(device: &Device) -> String {
         format!(", subsystem {vendor:04x}:{id:04x}")
     });
     format!(
-        "{}: {maker}{:04x}:{:04x}, class {:06x}, revision {:02x}{subsystem}, PCI {:02x}:{:02x}.{}",
+        "{}: {maker}{:04x}:{:04x}, class {:06x}, revision {:02x}{subsystem}, {}",
         pci_kind(device.class),
         device.vendor,
         device.device,
         device.class,
         device.revision,
-        device.address >> 16 & 0xFF,
-        device.address >> 11 & 31,
-        device.address >> 8 & 7,
+        pci_port((device.address >> 16) as u8, (device.address >> 8) as u8),
     )
 }
 
@@ -291,7 +302,7 @@ const OTHER: &str = "Other device";
 
 /// Source: PCI Code and ID Assignment Specification, checked against the list
 /// on pci-ids.ucw.cz.
-fn pci_kind(class: u32) -> &'static str {
+pub fn pci_kind(class: u32) -> &'static str {
     match (class >> 16, class >> 8 & 0xFF, class & 0xFF) {
         (0x01, 0x01, _) => "IDE disk controller",
         (0x01, 0x04, _) => "RAID disk controller",
@@ -348,6 +359,7 @@ fn usb_kind(class: u32) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use evolos_protocol::PciRange;
 
     fn device(address: u32, class: u32) -> Device {
         Device {
@@ -368,7 +380,7 @@ mod tests {
             classes: vec![class],
             name: name.into(),
             used_as: used_as.into(),
-            endpoints: vec![],
+            ..UsbDevice::default()
         }
     }
 
@@ -422,6 +434,17 @@ mod tests {
              \nNeeds no driver\n\
              Bridge: 1234:a348, class 060400, revision 10, PCI 01:00.0\n"
         );
+    }
+
+    #[test]
+    fn a_camera_has_a_driver_that_nobody_started_yet() {
+        let mut hardware = Hardware::new(vec![], Duration::ZERO);
+        hardware.attached(8, usb(&[1, 3], 0x0E_0200, "Cam", ""), Duration::ZERO);
+        let text = report(&mut hardware, LATER).unwrap();
+        let expected = "\nWith a driver\nWebcam: Cam, 046d:082d, class 0e0200, USB 1-3\n";
+        assert!(text.ends_with(expected), "{text}");
+        assert_eq!(hardware.unused().count(), 1, "a person can open it");
+        assert_eq!(hardware.owner(&[1, 3]), Some(8));
     }
 
     #[test]
@@ -516,6 +539,13 @@ mod tests {
             hardware.attached(8, device, Duration::ZERO);
         }
         assert_eq!(hardware.unused().collect::<Vec<_>>(), [&reader]);
+        let card = UsbDevice {
+            pci: Some(PciRange::default()),
+            ..usb(&[0, 1, 0x13], 0x02_0000, "Network card", "")
+        };
+        hardware.offer(vec![card.clone()]);
+        assert_eq!(hardware.unused().collect::<Vec<_>>(), [&reader, &card]);
+        assert_eq!(hardware.owner(&card.place), None, "no cell has it");
         assert_eq!(hardware.owner(&[1, 2]), Some(8));
         for place in [&[1, 1][..], &[1, 3], &[1, 5], &[1, 2, 1], &[]] {
             assert_eq!(hardware.owner(place), None, "{place:?}");

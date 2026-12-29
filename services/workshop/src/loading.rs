@@ -1,4 +1,4 @@
-//! Loads the files of FreeBSD that the person agreed to.
+//! Loads the files of FreeBSD that the model named.
 
 use alloc::{
     collections::VecDeque,
@@ -26,7 +26,7 @@ pub struct Loading {
 pub enum Progress {
     More(Option<FetchRequest>),
     Done { source: String, files: String },
-    Failed(String),
+    Failed,
 }
 
 impl Loading {
@@ -88,15 +88,15 @@ impl Loading {
                 problem: FetchProblem::Refused(404),
                 ..
             } if !self.rest.is_empty() || !self.source.is_empty() => self.go_on(),
-            FetchEvent::Failed { problem, .. } => Progress::Failed(self.say(problem)),
+            FetchEvent::Failed { .. } => Progress::Failed,
         }
     }
 
     fn finish(&mut self, is_cut: bool) -> Progress {
         let data = core::mem::take(&mut self.data);
         let text = String::from_utf8_lossy(&data);
-        if let Some(problem) = refusal(&text) {
-            return Progress::Failed(problem);
+        if refusal(&text).is_some() {
+            return Progress::Failed;
         }
         let text = start_of(&text, self.room());
         self.source += &format!("==== {} ====\n{text}\n", self.path);
@@ -119,22 +119,5 @@ impl Loading {
             source: core::mem::take(&mut self.source),
             files: self.files.trim_end().to_string(),
         }
-    }
-
-    fn say(&self, problem: FetchProblem) -> String {
-        let reason = match problem {
-            FetchProblem::Refused(404) => "FreeBSD has no such file. Let the model search again.",
-            FetchProblem::Refused(_) => "GitHub does not give the file. Try again later.",
-            FetchProblem::Offline => "This PC is offline.",
-            FetchProblem::Unreachable => "GitHub does not answer. Try again later.",
-            FetchProblem::Date => {
-                "The clock of this PC is wrong, so GitHub cannot prove who it is."
-            }
-            FetchProblem::Identity => "The server could not prove that it is GitHub.",
-            FetchProblem::Address | FetchProblem::Random | FetchProblem::Broken => {
-                "The connection broke off. Try again."
-            }
-        };
-        format!("{} was not loaded. {reason}", self.path)
     }
 }

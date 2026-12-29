@@ -1,6 +1,9 @@
 use super::*;
 use alloc::{collections::VecDeque, format, vec};
+use evolos_protocol::LOST;
 
+mod camera;
+mod network;
 mod ps2;
 mod usb;
 
@@ -10,6 +13,7 @@ const ALL: Rights = Rights {
     memory: true,
     input: true,
     usb: Some(Vec::new()),
+    network: true,
 };
 
 /// Remembers what a program did.
@@ -23,6 +27,8 @@ struct Fake {
     events: Vec<InputEvent>,
     asked: Vec<UsbRequest>,
     answers: VecDeque<UsbEvent>,
+    /// What the packets of a stream hold.
+    stream: VecDeque<Vec<u8>>,
     is_gone: bool,
 }
 
@@ -90,6 +96,13 @@ impl Outside for Fake {
             self.time += time;
         }
         Ok(answer)
+    }
+
+    fn packets(&mut self, _: u8, lengths: &[u16], each: &mut dyn FnMut(Option<&[u8]>)) {
+        for &length in lengths {
+            let packet = (length != LOST).then(|| self.stream.pop_front().unwrap());
+            each(packet.as_deref());
+        }
     }
 }
 
@@ -169,6 +182,8 @@ fn a_right_that_is_missing_is_refused_before_the_start() {
         ("memory", "memory.take(1)"),
         ("input", "input.wheel(1)"),
         ("usb", "usb.read(0x81, 8, 0)"),
+        ("camera", "camera.modes([])"),
+        ("network", "network.next(0)"),
     ] {
         let (result, fake) = start(&format!("log.write('a');\n{call};"), none.clone());
         let expected = format!("start, line 1: This driver has no right to use {ability}.");

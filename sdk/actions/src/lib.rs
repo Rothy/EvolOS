@@ -9,12 +9,14 @@
 extern crate alloc;
 
 mod about;
+mod camera;
 mod computer;
 mod devices;
 mod view;
 mod wish;
 
 pub use about::{about, about_orders, about_talking};
+pub use camera::{CAMERA_ACTIONS, about_camera, names_camera, wanted_camera};
 pub use computer::RemoteComputer;
 pub use devices::{
     DEVICE_ACTIONS, DeviceFunction, FunctionName, about_devices, is_written_in, wanted_state,
@@ -23,6 +25,7 @@ pub use view::{Step, VIEW_ACTIONS, about_view, view_change, view_steps};
 pub use wish::{is_wish_for_change, is_wish_for_view};
 
 use alloc::{collections::BTreeMap, format, string::String, vec::Vec};
+use camera::SHOW_CAMERA;
 use core::net::Ipv4Addr;
 use evolos_protocol::{Address, Addressing};
 use evolos_zones::{Zone, named};
@@ -359,6 +362,7 @@ pub enum Call {
     ShowDevices,
     ReadDevice(DeviceFunction),
     SwitchDevice(DeviceFunction, bool),
+    ShowCamera,
     Restart,
     ShutDown,
 }
@@ -391,6 +395,7 @@ impl Call {
             Call::ShowDevices => "show_devices",
             Call::ReadDevice(_) => "read_device",
             Call::SwitchDevice(..) => "switch_device",
+            Call::ShowCamera => SHOW_CAMERA,
             Call::Restart => "restart",
             Call::ShutDown => "shut_down",
         }
@@ -413,7 +418,8 @@ impl Call {
             | Call::SetTimeZone(Some(_))
             | Call::SetAddress(Addressing::Automatic)
             | Call::FindModels(_)
-            | Call::SwitchDevice(..) => Consent::ForOthers,
+            | Call::SwitchDevice(..)
+            | Call::ShowCamera => Consent::ForOthers,
             Call::SetAddress(_) | Call::Restart | Call::ShutDown => Consent::Always,
         }
     }
@@ -468,9 +474,10 @@ fn written(answer: &str) -> Option<Option<Written>> {
     }
 }
 
-/// Also the ones that a model learns only with a device or an open view.
+/// Also the ones that a model learns only with a device, a camera or an open view.
 fn all() -> impl Iterator<Item = &'static Action> {
-    ACTIONS.iter().chain(&DEVICE_ACTIONS).chain(&VIEW_ACTIONS)
+    let more = DEVICE_ACTIONS.iter().chain(&CAMERA_ACTIONS);
+    ACTIONS.iter().chain(more).chain(&VIEW_ACTIONS)
 }
 
 /// JSON that somebody wanted to read does not name an action.
@@ -573,6 +580,7 @@ impl Written {
                 "off" => Some(Call::SwitchDevice(self.function()?, false)),
                 _ => None,
             },
+            SHOW_CAMERA => Some(Call::ShowCamera),
             "restart" => Some(Call::Restart),
             "shut_down" => Some(Call::ShutDown),
             _ => None,

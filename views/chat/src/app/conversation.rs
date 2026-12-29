@@ -184,7 +184,7 @@ impl App {
             message.text.clear();
             return;
         }
-        let (network, layout) = (self.setup.network.as_ref(), self.setup.layout);
+        let (network, layout) = (&self.setup.network, self.setup.layout);
         let call = match wish::read(&message.text, &self.asked, network, layout) {
             Answer::Words => return,
             // The card that is open was there first.
@@ -351,6 +351,9 @@ impl App {
         }
         let mut before = self.did.clone().unwrap_or_default();
         if !in_words && let Some(facts) = self.device_facts(&text) {
+            before += &facts;
+        }
+        if !in_words && let Some(facts) = self.camera_facts(&text) {
             before += &facts;
         }
         if !in_words {

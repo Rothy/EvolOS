@@ -7,13 +7,13 @@ use alloc::{string::String, vec::Vec};
 use evolos_devices_view::{Origin, Search};
 use evolos_driver_files::SharedDriver;
 use evolos_protocol::{
-    DriverNews, DriverProblem, DriverWish, ListedDriver, ToManager, TriedDevice, UpdateState,
+    Bus, DeviceIds, DriverNews, DriverProblem, DriverWish, ListedDriver, ToManager, TriedDevice,
+    UpdateState, UsbDevice,
 };
 
 use crate::{
     app::{App, Effect, View},
-    drivers::{CANNOT_SAVE, ids},
-    kept::Ids,
+    drivers::CANNOT_SAVE,
 };
 use newer::Trial;
 
@@ -23,7 +23,7 @@ pub(crate) struct ListedDrivers {
     offers: Vec<ListedDriver>,
     arriving: Vec<ListedDriver>,
     /// The devices that were there when it looked last.
-    searched: Vec<Ids>,
+    searched: Vec<DeviceIds>,
 }
 
 #[derive(Default)]
@@ -75,8 +75,10 @@ impl App {
     /// If the person wants EvolOS to look for something new without being asked,
     /// it does so once for each device, as soon as the person opens the devices.
     pub(crate) fn look_by_itself(&mut self) {
-        let unused = self.devices.all_unused().iter().map(ids);
-        let is_new = |it: &Ids| !self.listed.searched.contains(it);
+        let unused = self.devices.all_unused().iter().map(UsbDevice::ids);
+        // The list has only drivers for USB.
+        let unused = unused.filter(|it| it.bus == Bus::Usb);
+        let is_new = |it: &DeviceIds| !self.listed.searched.contains(it);
         let mut missing = unused.filter(|it| self.kept.driver_for(*it).is_none());
         let has_new = missing.any(|it| is_new(&it));
         if has_new && matches!(self.listed.state, State::Done) {
@@ -128,7 +130,7 @@ impl App {
                     self.listed.state = State::Done;
                     self.listed.offers = core::mem::take(&mut self.listed.arriving);
                     let unused = self.devices.all_unused().iter();
-                    self.listed.searched = unused.map(ids).collect();
+                    self.listed.searched = unused.map(UsbDevice::ids).collect();
                 }
             }
             DriverNews::Failed(problem) => {
@@ -155,12 +157,13 @@ impl App {
             }
         };
         self.listed.state = State::Done;
-        let wanted = (driver.vendor, driver.product);
+        let wanted = driver.ids();
         let mut unused = self.devices.all_unused().iter();
-        let device = unused.find(|it| ids(it) == wanted);
+        let device = unused.find(|it| it.ids() == wanted);
         let name = device.map(|it| it.name.clone()).filter(|it| !it.is_empty());
         let shared = SharedDriver {
             device: TriedDevice {
+                bus: Bus::Usb,
                 vendor: driver.vendor,
                 product: driver.product,
                 name: name.unwrap_or_else(|| driver.name.clone()),
@@ -202,12 +205,10 @@ impl App {
             State::Looking { is_asked: true } => Search::Looking,
             State::Done => Search::Done,
             State::Failed(problem) => Search::Failed(*problem),
-            State::Loading(driver) => Search::Loading(driver.vendor, driver.product),
-            State::NotLoaded(driver, problem) => {
-                Search::NotLoaded(driver.vendor, driver.product, *problem)
-            }
-            State::Trying(Trial { offer, .. }) => Search::Trying(offer.vendor, offer.product),
-            State::WentBack(driver) => Search::WentBack(driver.vendor, driver.product),
+            State::Loading(driver) => Search::Loading(driver.ids()),
+            State::NotLoaded(driver, problem) => Search::NotLoaded(driver.ids(), *problem),
+            State::Trying(Trial { offer, .. }) => Search::Trying(offer.ids()),
+            State::WentBack(driver) => Search::WentBack(driver.ids()),
         };
         self.devices.show_listed(search, self.listed.offers.clone());
     }
@@ -223,20 +224,19 @@ pub(crate) mod tests {
     };
     use evolos_devices_view::Action as Change;
     use evolos_protocol::{
-        FromManager, SettingsEvent, SettingsRequest, UpdateMode, UpdateRequest, UsbDevice,
-        ViewsEvent,
+        FromManager, SettingsEvent, SettingsRequest, UpdateMode, UpdateRequest, ViewsEvent,
     };
     use evolos_setup::{Action as SetupAction, Effect as Request};
 
-    pub(super) const IDS: Ids = (0x08E6, 1);
+    pub(super) const IDS: DeviceIds = DeviceIds::usb(0x08E6, 1);
 
     pub(super) fn offer() -> ListedDriver {
         ListedDriver {
             name: "reader".into(),
             version: 2,
             publisher: "EvolOS".into(),
-            vendor: IDS.0,
-            product: IDS.1,
+            vendor: IDS.vendor,
+            product: IDS.product,
             bytes: 4,
             tested: Some("0.1.0".into()),
             needs_newer: false,
@@ -332,7 +332,7 @@ pub(crate) mod tests {
         assert!(shows(&mut app, "It is version 2 from EvolOS."));
         assert_eq!(app.driver_button(IDS), None);
 
-        app.change_device(Change::RemoveDriver(IDS.0, IDS.1));
+        app.change_device(Change::RemoveDriver(IDS));
         app.change_device(Change::Agree);
         assert!(caused(&mut app).contains(&stop(0)));
         assert!(app.kept.driver_for(IDS).is_none());

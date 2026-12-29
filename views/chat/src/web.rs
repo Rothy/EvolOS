@@ -9,7 +9,7 @@ use evolos_protocol::{FetchProblem, FromView, NetworkRequest, ToView, WebEvent};
 use evolos_setup::Effect as Request;
 
 use crate::{
-    app::{Action, App, Effect, Question},
+    app::{Action, App, Effect, Question, View},
     made::{Open, Origin, symbol},
 };
 pub(crate) use address::{is_on, secure, site, typed};
@@ -169,7 +169,7 @@ impl App {
     pub(crate) fn open_from_start(&mut self) {
         let start = self.open.last().and_then(|open| match open.origin {
             Origin::Kept(id) => self.kept.get(id)?.address.clone(),
-            Origin::Message(_) => None,
+            Origin::Message(_) | Origin::Camera => None,
         });
         match start {
             Some(start) if self.shows_page(|page| page.address != start) => self.go_to(start),
@@ -180,6 +180,9 @@ impl App {
 
     /// Loads what failed or changed, in a new cell if the last one is gone.
     pub(crate) fn open_again(&mut self) {
+        if self.view == View::Made(Origin::Camera) {
+            return self.start_camera();
+        }
         if let Some(open) = self.open.last_mut().filter(|open| open.page.is_none()) {
             if open.content.is_over() {
                 self.focus = None;

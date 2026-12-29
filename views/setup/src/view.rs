@@ -18,7 +18,7 @@ use evolos_elements::{
 use evolos_protocol::CellInfo;
 
 use crate::{
-    Action, Section, Setup,
+    Action, Field, Section, Setup,
     hardware::{self, OwnDriver, Undriven},
     map::draw_map,
     network,
@@ -104,6 +104,14 @@ impl Setup {
         if take(&mut self.seeks_keys) {
             self.scroll.by(self.cloud_at - self.scroll.area.y);
             items = self.draw(fonts, whole, known);
+        }
+        if take(&mut self.wifi.seeks_field) {
+            let field = Action::Write(Field::WifiPassword);
+            let stop = self.stops.iter().find(|stop| stop.action == field);
+            if let Some(&stop) = stop {
+                self.show(&stop);
+                items = self.draw(fonts, whole, known);
+            }
         }
         let is_there = |focus| self.stops.iter().any(|stop| stop.action == focus);
         if self.focus.is_some_and(|focus| !is_there(focus)) {
@@ -341,7 +349,7 @@ impl Setup {
                 (None, OwnModel::Starting) => "Starting".into(),
                 (None, OwnModel::Missing) => "None".into(),
             },
-            Section::Network => match &self.network {
+            Section::Network => match self.network.first() {
                 Some(state) => network::label(state.stage).into(),
                 None => "Starting".into(),
             },
@@ -370,7 +378,7 @@ impl Setup {
         }))
     }
 
-    /// The USB device that this line of the report is about.
+    /// The device that this line of the report is about.
     pub(crate) fn undriven_at(&self, detail: &str) -> Option<(usize, &Undriven)> {
         let place = detail.rsplit(", ").next()?;
         let mut all = self.undriven.iter().enumerate();

@@ -18,7 +18,6 @@ mod other_keys;
 pub mod partitions;
 mod photos;
 mod report;
-mod source;
 mod start_disk;
 mod versions;
 mod views;
@@ -34,8 +33,8 @@ use evolos_protocol::{
     BLOCK, BlockEvent, ChosenDisk, DeviceListEvent, DeviceListRequest, DiskContent, DiskInfo,
     InnerDisk, KeyFileEvent, MAX_DEVICE_NAME, MAX_SETTING_NAME, MAX_SETTING_VALUE,
     ModelFileRequest, ModelFilesEvent, ModelFilesRequest, PhotosEvent, PhotosRequest, RunningModel,
-    SavedFiles, Saving, SettingsEvent, SettingsRequest, SourceEvent, SourceRequest, ToManager,
-    ViewsEvent, ViewsRequest, is_offer_id,
+    SavedFiles, Saving, SettingsEvent, SettingsRequest, ToManager, ViewsEvent, ViewsRequest,
+    is_offer_id,
 };
 use evolos_saved::{CHOICE, ModelFile, SETTINGS};
 
@@ -51,7 +50,6 @@ pub use models::NOTE as UNFINISHED_MODEL;
 use models::{Home, Models, NOTE, OLD_KEYS, Settings, is_own};
 use other_keys::OtherKeys;
 use photos::Photos;
-use source::SourceFile;
 use start_disk::StartDisk;
 pub use versions::Job;
 use versions::Versions;
@@ -159,7 +157,6 @@ pub struct Storage {
     model_reader: ModelReader,
     key_file: KeyFile,
     other_keys: OtherKeys,
-    source_file: SourceFile,
     photos: Photos,
     views: Views,
     versions: Versions,
@@ -345,8 +342,6 @@ impl Storage {
                 let line = self.key_file.work(disk, files.start, now);
                 self.notes.extend(line);
                 let disk = disks.disk(open.disk, open.blocks);
-                self.source_file.work(disk, files.start);
-                let disk = disks.disk(open.disk, open.blocks);
                 self.photos.work(disk, files.start);
                 let disk = disks.disk(open.disk, open.blocks);
                 let line = self.views.work(disk, files, now);
@@ -364,7 +359,6 @@ impl Storage {
         let no_more = self.was_read || self.files == Some(None) || now >= limit;
         if no_more && self.open.is_none() {
             self.key_file.no_stick();
-            self.source_file.no_stick();
             self.photos.no_stick();
             self.views.no_stick();
             self.versions.no_stick();
@@ -457,15 +451,6 @@ impl Storage {
     /// For the cell with the keys.
     pub fn take_key_events(&mut self) -> Vec<KeyFileEvent> {
         self.key_file.take_events()
-    }
-
-    pub fn source_request(&mut self, _: SourceRequest) {
-        self.source_file.request();
-    }
-
-    /// For the workshop.
-    pub fn take_source_events(&mut self) -> Vec<SourceEvent> {
-        self.source_file.take_events()
     }
 
     pub fn photos_request(&mut self, request: PhotosRequest) {
@@ -615,7 +600,6 @@ impl Storage {
         let unknown = self.unknown.iter().map(|(_, waiting)| waiting.attempt.due);
         let files = [
             self.key_file.due(),
-            self.source_file.is_wanted().then_some(Duration::ZERO),
             self.photos.is_due().then_some(Duration::ZERO),
             self.views.due(),
             self.versions.due(),
@@ -806,13 +790,13 @@ fn read_own(content: &[u8]) -> Settings {
 mod tests {
     use super::*;
     use crate::{
-        fat::tests::{KEYS, START, Stick, add_keys, add_source},
+        fat::tests::{KEYS, START, Stick, add_keys},
         file::tests::{ID, new_stick},
         partitions::tests::{EFI, with_gpt, with_mbr},
         report::tests::{add_file, content as report_on},
     };
     use alloc::vec;
-    use evolos_protocol::{MAX_KEY_FILE, MAX_SOURCE, MAX_TEXT};
+    use evolos_protocol::{MAX_KEY_FILE, MAX_TEXT};
     use evolos_saved::{REPORT_HEADER, fill_report};
 
     const MAX_CONTENT: usize = SETTINGS.most;
@@ -1059,67 +1043,6 @@ mod tests {
         storage.keys_connected();
         storage.work(&mut shelf, PATIENCE);
         assert!(storage.take_key_events() == [KeyFileEvent::Missing]);
-    }
-
-    #[test]
-    fn a_document_for_a_driver_is_read_when_somebody_asks() {
-        let text = "Gr\u{f6}\u{df}e 0x65\n".repeat(200);
-        for content in [text.as_str(), "", &"a".repeat(MAX_SOURCE)] {
-            let mut stick = new_stick();
-            add_source(&mut stick, content.as_bytes());
-            let mut shelf = Shelf([(1, stick)].into());
-            let mut storage = started(&mut shelf, 1);
-            assert!(storage.take_source_events().is_empty());
-            for _ in 0..2 {
-                storage.source_request(SourceRequest::Read);
-                work_on(&mut storage, &mut shelf);
-                let events = storage.take_source_events();
-                let count = events.len();
-                let mut joined = String::new();
-                for (index, event) in events.into_iter().enumerate() {
-                    let SourceEvent::Part { text, last } = event else {
-                        panic!("{event:?}");
-                    };
-                    assert_eq!(last, index + 1 == count);
-                    joined += &text;
-                }
-                assert_eq!(joined, content);
-            }
-        }
-    }
-
-    #[test]
-    fn a_document_can_be_missing_or_wrong() {
-        for (content, expected) in [
-            (None, SourceEvent::Missing),
-            (Some(&b"%PDF-1.7\n"[..]), SourceEvent::Unreadable),
-            (Some(&b"a\0b\0"[..]), SourceEvent::Unreadable),
-            (Some(&[b'a'; MAX_SOURCE + 1][..]), SourceEvent::TooLong),
-        ] {
-            let mut stick = new_stick();
-            if let Some(content) = content {
-                add_source(&mut stick, content);
-            }
-            let mut shelf = Shelf([(1, stick)].into());
-            let mut storage = started(&mut shelf, 1);
-            storage.source_request(SourceRequest::Read);
-            work_on(&mut storage, &mut shelf);
-            assert_eq!(storage.take_source_events(), [expected]);
-        }
-        let mut stick = new_stick();
-        add_source(&mut stick, b"text");
-        let mut shelf = Shelf([(1, stick)].into());
-        let mut storage = started(&mut shelf, 1);
-        shelf.0.get_mut(&1).unwrap().fails_after = Some(3);
-        storage.source_request(SourceRequest::Read);
-        storage.work(&mut shelf, LATER);
-        assert_eq!(storage.take_source_events(), [SourceEvent::Unreadable]);
-
-        let mut storage = Storage::default();
-        storage.files(None);
-        storage.source_request(SourceRequest::Read);
-        storage.work(&mut Shelf::default(), LATER);
-        assert_eq!(storage.take_source_events(), [SourceEvent::Missing]);
     }
 
     #[test]

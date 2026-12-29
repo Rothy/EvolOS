@@ -1,7 +1,9 @@
 //! Driver for one xHCI controller. Numbers in comments are chapters of the
 //! xHCI specification 1.2.
 
+mod context;
 mod lend;
+mod stream;
 
 use alloc::{
     collections::{BTreeMap, VecDeque},
@@ -27,7 +29,9 @@ use crate::{
     links::Links,
     ring::{Block, Events, PAGE, Ring},
 };
+use context::endpoint_index;
 use lend::Loan;
+use stream::StreamMemory;
 
 const MAX_SLOTS: usize = 32;
 const MAX_INTERFACES: usize = 4;
@@ -89,6 +93,7 @@ mod capability {
     pub const FEATURES: usize = 0x10;
     pub const DOORBELLS: usize = 0x14;
     pub const RUNTIME: usize = 0x18;
+    pub const FEATURES_2: usize = 0x1C;
 }
 
 mod operational {
@@ -113,6 +118,7 @@ mod kind {
     pub const SETUP: u32 = 2;
     pub const DATA: u32 = 3;
     pub const STATUS: u32 = 4;
+    pub const ISOCHRONOUS: u32 = 5;
     pub const ENABLE_SLOT: u32 = 9;
     pub const DISABLE_SLOT: u32 = 10;
     pub const ADDRESS_DEVICE: u32 = 11;
@@ -260,14 +266,6 @@ impl Pipe {
     }
 }
 
-/// An endpoint for the controller to open.
-struct Way {
-    address: u8,
-    is_interrupt: bool,
-    endpoint: Endpoint,
-    ring: Shared,
-}
-
 /// What the driver waits for.
 struct Transfer {
     blocks: [u64; 3],
@@ -325,6 +323,8 @@ pub struct Controller {
     disk_data: Shared,
     /// Memory of loans that are over, for the next ones.
     lending: Vec<Shared>,
+    /// For the one stream at a time, while none flows.
+    streaming: Option<StreamMemory>,
     commands: Ring,
     events: Events,
     /// The command that was waited for, with its result and slot.
@@ -428,6 +428,7 @@ impl Controller {
             memory,
             disk_data,
             lending: Vec::new(),
+            streaming: None,
             commands,
             events,
             pending: None,
@@ -550,6 +551,7 @@ impl Controller {
         if any {
             self.acknowledge_events();
         }
+        self.go_on_streaming(driver);
         let state: u32 = self.registers.read(self.operational + operational::STATUS);
         let fatal = status::HALTED | status::HOST_ERROR | status::CONTROLLER_ERROR;
         if state & fatal != 0 {
@@ -1549,134 +1551,6 @@ impl Controller {
         Ok(())
     }
 
-    /// An input context with the slot as the controller knows it.
-    fn start_input(&self, slot: u8) -> Shared {
-        let input = self.memory.page(INPUT);
-        input.clear(PAGE);
-        let current = self.slot_page(slot, CONTEXT);
-        for offset in (0..16).step_by(4) {
-            let word: u32 = if offset == 12 {
-                0
-            } else {
-                current.read(offset)
-            };
-            input.at(self.context_bytes).write(offset, word);
-        }
-        input.write(4, 1u32);
-        input
-    }
-
-    fn write_control_endpoint(&self, slot: u8, input: Shared, max_packet: u16) {
-        const CONTROL: u32 = 4;
-        const TRIES: u32 = 3;
-        let endpoint = input.at(2 * self.context_bytes);
-        let word = u32::from(max_packet) << 16 | CONTROL << 3 | TRIES << 1;
-        endpoint.write(4, word);
-        endpoint.write(8, self.devices[&slot].control.position());
-        endpoint.write(16, 8u32);
-    }
-
-    fn address(&mut self, driver: &mut Links, slot: u8, max_packet: u16) -> Result<(), Fault> {
-        let Device { place, speed, .. } = self.devices[&slot];
-        let input = self.start_input(slot);
-        input.write(4, 0b11u32);
-        let context = input.at(self.context_bytes);
-        context.write(0, place.route | u32::from(speed) << 20 | 1 << 27);
-        context.write(4, u32::from(place.root) << 16);
-        if let Some((hub, port)) = place.translator {
-            context.write(8, u32::from(hub) | u32::from(port) << 8);
-        }
-        self.write_control_endpoint(slot, input, max_packet);
-        let table = self.memory.page(SLOT_TABLE);
-        let bus = self.slot_page(slot, CONTEXT).bus();
-        table.write(usize::from(slot) * 8, bus);
-        self.command(driver, kind::ADDRESS_DEVICE, slot, input.bus(), 0)?;
-        Ok(())
-    }
-
-    fn change_max_packet(
-        &mut self,
-        driver: &mut Links,
-        slot: u8,
-        max_packet: u16,
-    ) -> Result<(), Fault> {
-        let input = self.start_input(slot);
-        input.write(4, 0b10u32);
-        self.write_control_endpoint(slot, input, max_packet);
-        self.command(driver, kind::EVALUATE_CONTEXT, slot, input.bus(), 0)?;
-        Ok(())
-    }
-
-    fn open_endpoints(
-        &mut self,
-        driver: &mut Links,
-        slot: u8,
-        interfaces: &[Interface],
-    ) -> Result<(), Fault> {
-        let mut ways = Vec::new();
-        for (number, interface) in interfaces.iter().enumerate() {
-            let page = self.slot_page(slot, REPORTS + number);
-            let from = interface.input;
-            let mut input = Way {
-                address: from.number | TO_THE_PC,
-                is_interrupt: true,
-                endpoint: from,
-                ring: page,
-            };
-            if let Class::Storage { output } | Class::Serial { output, .. } = interface.class {
-                input.is_interrupt = false;
-                input.ring = page.at(DISK_INPUT);
-                ways.push(Way {
-                    address: output.number,
-                    is_interrupt: false,
-                    endpoint: output,
-                    ring: page.at(DISK_OUTPUT),
-                });
-            }
-            ways.push(input);
-        }
-        self.configure(driver, slot, &ways)
-    }
-
-    fn configure(&mut self, driver: &mut Links, slot: u8, ways: &[Way]) -> Result<(), Fault> {
-        const BULK: u32 = 2;
-        const INTERRUPT: u32 = 3;
-        const TO_THE_PC: u32 = 4;
-        const TRIES: u32 = 3;
-        let speed = self.devices[&slot].speed;
-        let input = self.start_input(slot);
-        let mut added = 1u32;
-        let mut last = 1;
-        for way in ways {
-            let index = endpoint_index(way.address);
-            added |= 1 << index;
-            last = last.max(index);
-            let place = input.at((index as usize + 1) * self.context_bytes);
-            let info = way.endpoint;
-            let (max_packet, burst) = (u32::from(info.max_packet), u32::from(info.burst));
-            let (mut kind, interval, expected) = if way.is_interrupt {
-                let expected = (max_packet * (burst + 1)).min(0xFFFF);
-                let interval = interval(speed, info.interval);
-                (INTERRUPT, interval, expected << 16 | expected)
-            } else {
-                (BULK, 0, storage::BLOCK as u32)
-            };
-            if way.address >> 7 != 0 {
-                kind |= TO_THE_PC;
-            }
-            place.write(0, interval << 16);
-            place.write(4, max_packet << 16 | burst << 8 | kind << 3 | TRIES << 1);
-            place.write(8, Ring::new(way.ring).position());
-            place.write(16, expected);
-        }
-        input.write(4, added);
-        let context = input.at(self.context_bytes);
-        let word: u32 = context.read(0);
-        context.write(0, word & !(31 << 27) | last << 27);
-        self.command(driver, kind::CONFIGURE_ENDPOINT, slot, input.bus(), 0)?;
-        Ok(())
-    }
-
     /// Brings an interface back that reported an error. If that does not help,
     /// the device starts from the beginning.
     fn repair(&mut self, driver: &mut Links, slot: u8, number: usize) {
@@ -1711,8 +1585,13 @@ impl Controller {
 
     /// Lets both sides of an endpoint start again.
     fn clear_halt(&mut self, driver: &mut Links, slot: u8, address: u8) -> Result<(), Fault> {
-        const HALT: u16 = 0;
         self.restart_endpoint(driver, slot, endpoint_index(address))?;
+        self.clear_feature(driver, slot, address)
+    }
+
+    /// The endpoint in the device is no longer halted.
+    fn clear_feature(&mut self, driver: &mut Links, slot: u8, address: u8) -> Result<(), Fault> {
+        const HALT: u16 = 0;
         let clear = request(0x02, CLEAR_FEATURE, HALT, address.into(), 0);
         self.suggest(driver, slot, clear)
     }
@@ -2123,17 +2002,19 @@ impl Controller {
         for child in children {
             self.remove(driver, child);
         }
+        // Whatever its driver did, a camera must not go on.
+        self.end_stream(driver, slot);
         self.ignored.retain(|port| !behind(port));
         self.port_due.retain(|port, _| !behind(port));
         self.troubles.forget(behind);
         self.broken.retain(|&(other, _)| other != slot);
         self.failed.retain(|&other| other != slot);
         self.changed_hubs.remove(&slot);
-        let mut memory = None;
+        let mut loan = None;
         if let Some(mut device) = self.devices.remove(&slot) {
-            memory = device.loan.as_ref().map(|loan| loan.memory);
+            loan = device.loan.take();
             // Then the device is still there, only its driver ends.
-            if device.loan.is_none() {
+            if loan.is_none() {
                 driver.detach(&self.path(device.place.port));
             }
             for input in device
@@ -2159,7 +2040,12 @@ impl Controller {
         }
         match self.command(driver, kind::DISABLE_SLOT, slot, 0, 0) {
             // Before that, the controller could still write to it.
-            Ok(_) => self.lending.extend(memory),
+            Ok(_) => {
+                if let Some(loan) = loan {
+                    self.lending.push(loan.memory);
+                    self.streaming = loan.stuck.or(self.streaming.take());
+                }
+            }
             Err(fault) => log!("slot {slot} stays in use: {fault:?}"),
         }
     }
@@ -2265,6 +2151,10 @@ impl Device {
         if endpoint == 1 {
             return Some(&self.control);
         }
+        let mut streams = self.loan.iter().filter_map(|loan| loan.stream.as_ref());
+        if let Some(stream) = streams.find(|it| it.index() == endpoint) {
+            return Some(stream.ring());
+        }
         let pipes = self
             .disk
             .iter()
@@ -2357,21 +2247,6 @@ fn take_over(registers: &Registers, features: u32, port_count: u32) -> (Vec<u8>,
         place = if next == 0 { 0 } else { place + next };
     }
     (ports, fast_ports)
-}
-
-/// Number of the endpoint in the lists of the controller.
-fn endpoint_index(address: u8) -> u32 {
-    u32::from(address & 15) * 2 + u32::from(address >> 7)
-}
-
-/// 6.2.3.6: time between two questions, as a power of two of 125 µs.
-fn interval(speed: u8, value: u8) -> u32 {
-    let value = u32::from(value.max(1));
-    if speed >= HIGH_SPEED {
-        value.min(16) - 1
-    } else {
-        (value * 8).ilog2().clamp(3, 10)
-    }
 }
 
 /// Whole packets, because a device that sends more than it described would

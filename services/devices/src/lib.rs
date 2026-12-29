@@ -25,6 +25,8 @@ mod introducing;
 mod introducing_tests;
 #[cfg(test)]
 mod joined_tests;
+#[cfg_attr(not(test), expect(dead_code, reason = "nothing collects it yet"))]
+mod keeper;
 #[cfg(test)]
 mod leading_tests;
 mod lines;

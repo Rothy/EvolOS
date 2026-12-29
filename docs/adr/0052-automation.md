@@ -101,6 +101,19 @@ An automation belongs to EvolOS or to its [unit](0051-units.md), and moves with 
 | 5 | A larger model builds automations from the same parts, and changes the view | [Issue 47](https://github.com/Rothy/EvolOS/issues/47), [issue 48](https://github.com/Rothy/EvolOS/issues/48) |
 | 6 | Things of other centers in the same form | [Issue 46](https://github.com/Rothy/EvolOS/issues/46) |
 
+### What is built
+
+The beginning of the steps 1 to 4, on 2026-12-29:
+
+- **One recipe: watch a temperature.** A paired board with a thermometer gets a card, and the card asks "What is this sensor for?" once. The answer brings the sentence, the limit, the time and the alert. The numbers are in [`purpose.rs`](../../services/automate/src/purpose.rs). Only -12 °C for a freezer comes from this decision. We chose the others: above 10 °C for a fridge, below 5 °C for a room.
+- **A freezer that is still warm is no alert.** EvolOS begins to watch once the sensor was cold there.
+- **The proof** is a rise of 1 °C within five minutes, in the hand of a person. Without it, the card says so.
+- **A sensor that sends nothing for 30 minutes** is an alert too. If no device is reached at all, that is one alert, not one for each sensor.
+- **The alert** stands above every view until somebody has seen it or its reason is gone. It says what happened, since when and what to do. The card can turn alerts off.
+- **An answer counts once it is saved.** The state of Automation has form 2 as soon as a sensor is for something, with at most 200 of them. Without one, it stays as an older EvolOS can read it.
+
+Still missing: the other recipes, automations that a model builds, alerts once a day, the question to somebody who always closes an alert, and a history. EvolOS watches the values itself, because no device can tell a person anything yet. So **nobody hears of anything while EvolOS is off.** After a restart, the time of a value that is too warm begins again. A passive EvolOS shows neither the cards nor the alerts of the active one.
+
 **How we know that it is good:** somebody who does not know EvolOS plugs in a prepared sensor, and within two minutes and without help sees its value and has chosen what it is for. We watch and count where they stop.
 
 ## Alternatives

@@ -153,7 +153,7 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 
 **A question waits until the other EvolOS has the newest list,** so its card shows the names and the harm that count. If the line breaks, the question is over and nobody agreed. A wish that a device has already heard then ends as not confirmed.
 
-**What was wanted last** is a note for each thing, at most 1000 of them. The first state is saved at once, and then one every ten seconds at most. On the way to the active manager it is one every two seconds, each only after the last one has arrived, and during a planned change the copies take a new one as often. If a wish was open when the line broke, the own note of `automate` stays, unless somebody else has changed the one that is kept.
+**What was wanted last** is a note for each thing, at most 1000 of them. If many sensors [are for something](0052-automation.md#what-is-built), these come first, and there is room for fewer notes. The first state is saved at once, and then one every ten seconds at most. On the way to the active manager it is one every two seconds, each only after the last one has arrived, and during a planned change the copies take a new one as often. If a wish was open when the line broke, the own note of `automate` stays, unless somebody else has changed the one that is kept.
 
 **If the stick does not take `AUTOMATE.DAT`,** devices, joining and changing hands work as before. *Run Automation there* is not offered then. An active manager without the file knows no name after a restart and runs Automation itself. The EvolOS that is named in its own copy waits then, and its list says why. The storage tries again every 30 seconds. A file that cannot be read stays as it is.
 
@@ -163,7 +163,7 @@ Step 1 on 2026-12-28, and step 2 on 2026-12-29.
 
 ### What is left out
 
-- Everything in the steps 3 to 6. All accepted outputs and contacts are on the list, nobody chooses. The list shows no measured values such as a temperature.
+- Everything in the steps 3 to 6. All accepted outputs and contacts are on the list, nobody chooses. Of the measured values, only temperatures have [cards](0052-automation.md#what-is-built).
 - Two of the three operations: keeping a rule on a device, and letting a device use another one. A person does the second one on the [page of a device](0050-devices-talk-directly.md#how-evolos-introduces-them), without Automation.
 - **Ending a wish.** If the device has a rule for an output, switching it here stops the rule until the device starts again. The view says so.
 - **Orders and actions of the AI.** An order in the chat, such as "Turn on the garden light", still goes directly to device management, so it works only on the active manager. The AI has no action for things, and none for moving Automation.

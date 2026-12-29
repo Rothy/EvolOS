@@ -42,6 +42,7 @@ from no_screen import NO_SCREEN, without_screen  # noqa: E402
 from old_devices import NEW_BOARD, make_helper  # noqa: E402
 from page_login import sign_in, sign_in_again  # noqa: E402
 from page_script import allow_scripts, find_scripts  # noqa: E402
+from sensors import shorten_minutes, watch_freezer  # noqa: E402
 from introduction import introduce_devices  # noqa: E402
 from qemu import OLD_AMD, Guest, key_name, vt_d  # noqa: E402
 from two_lines import TwoLines, in_one_network, in_two_networks  # noqa: E402
@@ -1978,6 +1979,12 @@ SCENES = [
         lambda: FakeNetwork(device=FakeDevice()),
     ),
     (
+        "asks what a sensor is for, and tells a person before the freezer thaws",
+        watch_freezer,
+        None,
+        lambda: FakeNetwork(device=FakeDevice()),
+    ),
+    (
         "is safe from an Automation that somebody has taken over",
         with_intruder,
         None,
@@ -2189,6 +2196,8 @@ def run(*parts: str) -> None:
                 replace_chat(folder / "stick", REPLACED_CHAT[scene])
             if scene is with_intruder:
                 replace_automation(folder / "stick")
+            if scene is watch_freezer:
+                shorten_minutes(folder / "stick")
             for file in (NEW_FIRMWARE, NEW_BOARD):
                 (folder / "stick" / "EVOLOS" / file).unlink(missing_ok=True)
             image = folder / "stick.img"

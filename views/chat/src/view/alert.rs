@@ -14,6 +14,7 @@ use super::{HEADER, Scene};
 use crate::app::{Action, App, View};
 
 const WIDTH: i32 = 560;
+const PADDING: i32 = 2 * NEAR;
 
 impl App {
     /// The card says the same, and a question has to be answered first.
@@ -27,7 +28,7 @@ impl App {
 pub(super) fn draw_alert(scene: &mut Scene, whole: Rect, alert: &Alert) {
     let width = WIDTH.min(whole.width - 2 * MARGIN).max(1);
     let at = At::new((whole.width - width) / 2, HEADER + NEAR, width);
-    let inner = At::new(at.x + NEAR, at.y + NEAR, width - 2 * NEAR);
+    let inner = At::new(at.x + PADDING, at.y + PADDING, width - 2 * PADDING);
     let buttons = [
         Button::new(Some(Action::ShowAlert), "Show", Look::Strong),
         Button::new(Some(Action::SeeAlert), "Got it", Look::Outlined),
@@ -38,7 +39,7 @@ pub(super) fn draw_alert(scene: &mut Scene, whole: Rect, alert: &Alert) {
         flow.near(|at| scene.buttons(at, &buttons));
         flow.height()
     };
-    let height = scene.measure(draw) + 2 * NEAR;
+    let height = scene.measure(draw) + 2 * PADDING;
     let area = Rect::new(at.x, at.y, width, height);
     scene.fill(area, RADIUS, RAISED_MORE);
     scene.outline(area, RADIUS, EDGE, 1);

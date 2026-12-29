@@ -458,7 +458,7 @@ impl Watching {
         let mut need = 0;
         for (id, one) in &mut self.all {
             if let Some(watch) = &mut one.watch {
-                need += usize::from(one.is_gone || needs_a_person(watch.state(now)));
+                need += usize::from(!one.is_gone && needs_a_person(watch, now));
                 self.changed.insert(id.clone());
             }
         }
@@ -520,11 +520,11 @@ impl Watching {
     }
 }
 
-fn needs_a_person(watched: Watched) -> bool {
-    matches!(
-        watched,
-        Watched::Alert { .. } | Watched::Silent { .. } | Watched::Unproven | Watched::Gone
-    )
+/// As the alerts of the view. A sensor that is only looked at is never one.
+fn needs_a_person(watch: &mut Watch, now: Duration) -> bool {
+    let has_alerts = watch.purpose().limit.is_some() && !watch.purpose().is_quiet;
+    let watched = watch.state(now);
+    has_alerts && matches!(watched, Watched::Alert { .. } | Watched::Silent { .. })
 }
 
 #[cfg(test)]

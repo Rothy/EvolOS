@@ -7,7 +7,14 @@ use evolos_device::MAX_NAME;
 use evolos_protocol::{Limit, Side, ThingId, Use};
 use serde::{Deserialize, Serialize};
 
-const MINUTE: u32 = 60;
+/// A test in QEMU cannot wait for half an hour, so it builds with shorter ones.
+const MINUTE: u32 = match option_env!("EVOLOS_TEST_MINUTE") {
+    Some(seconds) => match u32::from_str_radix(seconds, 10) {
+        Ok(seconds) => seconds,
+        Err(_) => panic!("EVOLOS_TEST_MINUTE is no number"),
+    },
+    None => 60,
+};
 /// In a large home, a value comes only every four to five minutes, because the
 /// devices take turns.
 const SILENCE: RangeInclusive<u32> = 10 * MINUTE..=24 * 60 * MINUTE;

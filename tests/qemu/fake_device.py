@@ -95,6 +95,10 @@ class FakeDevice(FakeServer):
         """From now on, it is a new board at the cable. Returns the signed firmware for it."""
         return bytes.fromhex(self._do("bare"))
 
+    def set_temperature(self, degrees: float) -> None:
+        """A thermometer on the bus measures this from now on."""
+        assert self._do(f"temperature {round(degrees * 1000)}") == "done"
+
     def apply(self, pin: int, millivolts: int) -> None:
         assert self._do(f"apply {pin} {millivolts}") == "done"
 

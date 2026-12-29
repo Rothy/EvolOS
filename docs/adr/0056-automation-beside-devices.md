@@ -1,6 +1,6 @@
 # ADR 0056: Automation is a part of its own, beside device management
 
-- **Status:** Accepted by the maintainer on 2026-12-28. The [first step](#what-is-built) is built, the others are not
+- **Status:** Accepted by the maintainer on 2026-12-28. The [first step](#what-is-built) is built, the others are not. On 2026-12-29, the maintainer decided [who runs Automation](#active-and-passive-once-for-all) if there are several EvolOS. That is being built
 - **Date:** 2026-12-28
 
 ## Context
@@ -86,10 +86,22 @@ If something was switched elsewhere, for example at the wall, that is no fault. 
 
 The unit stays one list of EvolOS that trust each other. **What becomes shared is the role:** for each part, exactly one of them is active, with the [number that only grows](0051-units.md#each-change-of-the-active-manager-has-a-number), a copy for the others, a planned change and one after a failure.
 
-- The code for this is in a library, [`sdk/unit`](../../sdk/unit/src/lib.rs), for device management, automation and [tasks](0059-monitoring-and-tasks.md). A part only says what its state is. So far, only device management uses it.
-- **Usually, one EvolOS is active for everything.** A person can separate the parts, for example if one PC is stronger. If automation and device management are active on different PCs, wishes go through the encrypted connection of the unit.
-- **Each part has a number and a copy of its own.** Devices obey the number of device management. The copy of a part never contains the secrets of another, such as the key that signs firmware.
-- Whoever improves the standard improves it for all parts.
+The code for this is in a library, [`sdk/unit`](../../sdk/unit/src/lib.rs). So far, only device management uses it.
+
+**For Automation, the maintainer decided the following on 2026-12-29.** It is being built and does not work yet, see [issue 71](https://github.com/Rothy/EvolOS/issues/71).
+
+**Device management decides who runs Automation.** Only the active manager can reach the devices, so without it, Automation can do nothing anyway. It therefore keeps one record: which EvolOS runs Automation, a number that grows with each change, and the state of Automation. There is no second election, and two EvolOS can never both switch something for Automation: the active manager carries out the wishes of one.
+
+- **Usually, the record names nobody.** Then Automation runs where the devices are managed and moves along with them, planned and after a failure. Nobody has to know that there are two parts.
+- **A person can separate them,** for example if one PC is stronger. This works on the active manager and only there: *Run Automation there* on the page of another EvolOS, and *Run it here* to take it back. No program does this, and no other EvolOS can ask for it.
+- **The state** is what a person wanted last from each thing, and whether it was measured that way. It is only shown and compared. No copy, no restart and no EvolOS that comes back after weeks switches anything.
+- **Its own file and its own copy.** `AUTOMATE.DAT` holds the record. The cell `devices` saves it and gives a copy to the other members, but does not look into the state. The list of the devices is not in it, and no key that is private, such as the one that signs firmware.
+- **If they are apart, wishes go through the encrypted connection of the unit.** The active manager treats them like those of its own Automation: it checks rights and harm, and asks. The question goes from `devices` to `devices` and appears on the EvolOS where the person pressed the switch. The cell `automate` never sees it, on neither side.
+- **What can be lost:** if Automation moves, what was wanted in the last two seconds. If a PC loses its power, about the last ten. This is only "it should be on", never a switch and never a device. **Before Automation keeps something that a person writes, such as a rule, saving needs an answer, and a planned change has to wait for it.**
+
+A member that runs Automation can claim that its person agreed. The active manager has to believe that, because the screen is there. Each member can take over the devices anyway ([ADR 0051](0051-units.md)). The way out is to remove it.
+
+This has to be looked at again when Automation has things of other systems, because it can then do something without device management.
 
 ### The AI knows what is there
 
@@ -105,7 +117,7 @@ An automation is made in the chat. The AI gets the things, groups and automation
 | | What | Issue | State |
 |---|---|---|---|
 | 1 | Automation as a part of its own, with one list of things | [#70](https://github.com/Rothy/EvolOS/issues/70) | Built, tested in QEMU, and tried with a real board |
-| 2 | One standard for active and passive | [#71](https://github.com/Rothy/EvolOS/issues/71) | The library exists, but works for only one part so far |
+| 2 | One standard for active and passive | [#71](https://github.com/Rothy/EvolOS/issues/71) | Being built. The library works for only one part so far |
 | 3 | Taking in and removing: never, manually, automatically | [#73](https://github.com/Rothy/EvolOS/issues/73) | Not built |
 | 4 | Groups | [#74](https://github.com/Rothy/EvolOS/issues/74) | Not built |
 | 5 | Find systems, and adapters from the community | [#72](https://github.com/Rothy/EvolOS/issues/72), [#46](https://github.com/Rothy/EvolOS/issues/46) | Not built |
@@ -159,13 +171,14 @@ It could switch every output that a person called harmless, on each device with 
 - **Automation inside device management.** Fewer parts, but it would hold the keys of all devices and decide what they do. And things of other systems are no devices of ours.
 - **Each part has active and passive code of its own.** It would work sooner and drift apart.
 - **One role for all parts, never separate.** Simpler, but an error in one part would force all of them to move. The usual case looks the same.
+- **A second election for Automation.** It needs lines, a search and the private key a second time, and could say that Automation is active on two EvolOS that each have a different idea of who has the devices. It gains nothing while Automation acts only through device management.
+- **The record inside the list of devices.** One file fewer, but after the first switch an older EvolOS could not read its devices any more, which [ADR 0049](0049-updates.md) forbids.
 - **Looking for other systems all the time.** It costs power, looks like an attack in a company, and nobody asked for it.
 - **Keeping rules in both systems in step.** Rejected in [ADR 0048](0048-home-automation.md#alternatives).
 
 ## Consequences
 
 - An automation moves with the active one for automation, which is usually the same PC.
-- Being a member of the unit and being active are one saved value today. They have to be separated, with a new form for saving.
 - Each adapter needs a cell. How many fit into the memory of a small PC has to be measured.
 - Adapters depend on systems that change. One that does not understand an answer has to say so and not guess.
 

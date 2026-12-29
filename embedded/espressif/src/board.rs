@@ -13,10 +13,13 @@ use esp_hal::{
     system::Cpu,
     time::{Duration, Instant, Rate},
 };
-use evolos_device::{PART, Pull, Start};
+use evolos_device::{Ear, Heard, PART, Pull, Start, Voltage};
 use evolos_embedded::{Board, Entry, Facts, MAX_KEPT, PinUse, Wires};
 
-use crate::chip::{self, BOOTLOADER, BOOTLOADER_START, PINS};
+use crate::{
+    chip::{self, BOOTLOADER, BOOTLOADER_START, PINS},
+    ear,
+};
 
 const SECTOR: u32 = Flash::<Blocking>::SECTOR_SIZE;
 
@@ -205,6 +208,27 @@ impl Board for Chip {
     fn is_high(&self, pin: u8) -> bool {
         let pin = self.pins.get(usize::from(pin)).and_then(Option::as_ref);
         pin.is_some_and(Flex::is_high)
+    }
+
+    fn voltage(&mut self, pin: u8) -> Option<Voltage> {
+        if !self.may_use(pin) {
+            return None;
+        }
+        self.pins[usize::from(pin)] = None;
+        // SAFETY: The driver of this pin is gone, and `new` rules out others.
+        unsafe { chip::voltage(pin) }
+    }
+
+    fn listen(&mut self, ear: Option<Ear>) {
+        let ear = ear.filter(|ear| self.may_use(ear.pin));
+        if let Some(ear) = ear {
+            self.pins[usize::from(ear.pin)] = None;
+        }
+        ear::listen(ear);
+    }
+
+    fn heard(&mut self, from: u32) -> Heard {
+        ear::heard(from)
     }
 
     fn facts(&self) -> Facts {

@@ -109,6 +109,45 @@ SSD1306 (address 0x3C, probably): works
 
 Why it works this way: [ADR 0031](../docs/adr/0031-parts-on-a-bus.md).
 
+## The helper for old devices
+
+A board with an ESP32-C3 helps to find out what the contacts of an unknown board do. It measures voltages and listens to serial ports, and it never sends. It needs EvolOS Embedded 0.9.0 and no description. Why: [ADR 0071](../docs/adr/0071-one-helper-for-old-devices.md).
+
+**Never use it on a device with mains voltage inside, and never on more than 13 V.** The helper is connected to your PC, so a mistake can reach the PC too.
+
+```text
+unknown board                                 helper (ESP32-C3)
+
+ground   ------------------------------------ G
+
+contact  ----[ 100 kOhm ]----+--------------- pin 3   measuring, up to 13 V
+                             |
+                        [ 22 kOhm ]
+                             |
+                             G
+
+contact  ----[ 1 kOhm ]---------------------- pin 4   listening, up to 3.3 V
+```
+
+A capacitor with 100 nF between pin 3 and G makes the values calmer, but hides short changes.
+
+1. Unplug the unknown board. Connect its ground with G of the helper. The metal around a socket is often the ground.
+2. Plug the unknown board in. Run `voltage` and touch one contact after the other with the wire for measuring. Do not connect two contacts with each other.
+3. A contact with about 3.3 V may be a serial port at rest. If it changes while the board starts, it is a good candidate.
+4. **Only if it never has more than 3.3 V,** connect it to the wire for listening. Run `listen` and start the unknown board again.
+
+```text
+cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- voltage
+cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- listen
+```
+
+- `listen` finds the speed by itself. What arrives before that is lost, so start the board once more to see the beginning.
+- What a board says can contain passwords and network names. Read it before you share it.
+- `voltage` cannot tell the ground from a contact that leads nowhere. Both show 0.0 V.
+- The ESP32 can listen, but not measure yet.
+
+**Not tried on a board yet.** The checks run on a PC.
+
 ## Rules
 
 A device does its work alone, also while your PC and EvolOS are off:

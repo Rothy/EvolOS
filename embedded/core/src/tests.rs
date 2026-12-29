@@ -12,6 +12,7 @@ use super::{
     *,
 };
 
+mod helper;
 mod managers;
 mod neighbors;
 mod rules;
@@ -42,6 +43,8 @@ struct World {
     warm: Option<u8>,
     start: Start,
     wires: Option<Wires>,
+    ear: Option<Ear>,
+    log: Log<1000>,
 }
 
 /// A bus with an HTS221 and a BH1750.
@@ -100,6 +103,8 @@ impl Fake {
             warm: Some(1),
             start: Start::Power,
             wires: None,
+            ear: None,
+            log: Log::new(),
         }));
         Self(world.clone(), FakeBus(world))
     }
@@ -171,6 +176,22 @@ impl Board for Fake {
                 Some(Pin::Input(pull)) => *pull == Pull::Up,
                 None => false,
             })
+    }
+
+    fn voltage(&mut self, pin: u8) -> Option<Voltage> {
+        let mean = 100 * u16::from(pin);
+        let (low, high) = (mean - 1, mean + 1);
+        (1..5).contains(&pin).then_some(Voltage { low, mean, high })
+    }
+
+    fn listen(&mut self, ear: Option<Ear>) {
+        let mut world = self.0.borrow_mut();
+        world.ear = ear;
+        world.log.clear();
+    }
+
+    fn heard(&mut self, from: u32) -> Heard {
+        self.0.borrow().log.heard(from)
     }
 
     fn facts(&self) -> Facts {

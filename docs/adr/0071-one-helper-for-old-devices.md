@@ -1,0 +1,53 @@
+# ADR 0071: One helper measures and listens on old devices
+
+- **Status:** The helper and its place in the documentation were decided by the maintainer on 2026-12-29. How it works is proposed. The first step is built
+- **Date:** 2026-12-29
+- **Builds on:** [ADR 0029](0029-evolos-embedded.md), [ADR 0068](0068-upcycling.md)
+
+## Context
+
+An [analysis](0068-upcycling.md) soon needs more than photos: Which contact is the ground? Which one carries 3.3 V? Does one of them say something while the device starts? People use a meter, an adapter for serial ports and one more adapter for each kind of chip for this. Most have none of them. An ESP32 costs a few euros, and EvolOS Embedded already runs on it.
+
+> "ja generalhelfer bauen und nimm ihn in die Doku auf, das wird unser universal analysetool."
+
+In English: yes, build the general helper and put it into the documentation, it becomes our universal tool for analyzing.
+
+## Decision
+
+**An ESP32 with EvolOS Embedded is the helper.** It is no firmware of its own: every device with EvolOS Embedded 0.9.0 or newer can do it on a free pin, without a description. How to connect it: [embedded/README.md](../../embedded/README.md#the-helper-for-old-devices).
+
+It comes in steps, and each one can do more harm than the one before:
+
+| Step | What it does | State |
+|---|---|---|
+| 1 | Measures a voltage and listens to a serial port | Built, not tried on a board yet |
+| 2 | EvolOS uses it in an analysis: the AI says which contact to touch, and reads the result itself | Open |
+| 3 | Reads memory chips, for a way back before anything changes | Open |
+| 4 | Talks to a chip and loads a program into it | Open |
+
+Rules for step 1:
+
+- **It never sends.** The pin is an input. No message makes the helper drive a contact of an unknown board.
+- **Measure first, then listen.** The wire for measuring has two resistors and takes up to 13 V. The wire for listening takes up to 3.3 V only.
+- **It finds the speed of a serial port by itself,** from the length of the pulses. A person does not have to know what a baud rate is.
+- **A pin with a task is refused,** because it could disturb what is connected to it.
+- **It needs the right to develop,** like a new description. What a device says while it starts can contain passwords.
+- **A chip that cannot measure says so.** So far, only the ESP32-C3 measures. Both chips can listen.
+
+## Alternatives
+
+- **An adapter that can be bought for each task.** They work, but each one is another thing to buy, and the AI cannot read most of them.
+- **A firmware only for the helper.** Then updates, pairing and encryption would exist twice.
+- **The adapter of a manufacturer,** such as the CC Debugger of Texas Instruments. It only fits some chips of that manufacturer.
+
+## Consequences
+
+- The helper has only a few free pins, so it looks at one contact at a time and not at a whole field.
+- It is slower than a real logic analyzer and does not replace one.
+- What is heard before the speed is known is lost. Start the device once more to see the beginning.
+
+## Open
+
+- How EvolOS shows the helper in an analysis
+- Contacts with 1.8 V, which a wire for 3.3 V may not hear
+- Measuring with the ESP32

@@ -218,6 +218,14 @@ pub fn refusal(refusal: &Refusal, sent: Option<&Functions>) -> String {
                 .into()
         }
         Refusal::NotSaved => "The device could not save this. Nothing was changed.".into(),
+        Refusal::PinInUse => {
+            "This pin is in use, or the chip needs it itself. Choose a free one.".into()
+        }
+        Refusal::CannotMeasure => {
+            "This pin cannot measure a voltage. On an ESP32-C3, the pins 0, 1, 3 and 4 can.".into()
+        }
+        Refusal::Speed => crate::helper::speeds(),
+        Refusal::NotListening => "The device does not listen. It may have started again.".into(),
         Refusal::Description { index, problem } => {
             let function = sent.and_then(|sent| sent.get(usize::from(*index)));
             let (name, pin) = function.map_or(("?", "pin ?".into()), |function| {

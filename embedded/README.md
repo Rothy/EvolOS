@@ -143,10 +143,11 @@ cargo run --target x86_64-pc-windows-gnu -p evolos-cable -- listen
 
 - `listen` finds the speed by itself. What arrives before that is lost, so start the board once more to see the beginning.
 - What a board says can contain passwords and network names. Read it before you share it.
+- Without the resistor to G, `voltage` shows random values, because the pin touches nothing.
 - `voltage` cannot tell the ground from a contact that leads nowhere. Both show 0.0 V.
 - The ESP32 can listen, but not measure yet.
 
-**Not tried on a board yet.** The checks run on a PC.
+**Tried on 2026-12-29** on an ESP32-C3 Super Mini without any wires: it takes the update over the cable, measures, listens, and refuses pins that are in use. Nobody has compared a voltage with a meter or listened to another device yet.
 
 ## Rules
 

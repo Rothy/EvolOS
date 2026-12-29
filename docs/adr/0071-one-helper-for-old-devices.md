@@ -20,7 +20,7 @@ It comes in steps, and each one can do more harm than the one before:
 
 | Step | What it does | State |
 |---|---|---|
-| 1 | Measures a voltage and listens to a serial port | Built, not tried on a board yet |
+| 1 | Measures a voltage and listens to a serial port | Built. It runs on an ESP32-C3, but nobody has connected it to another device yet |
 | 2 | EvolOS uses it in an analysis: the AI says which contact to touch, and reads the result itself | Open |
 | 3 | Reads memory chips, for a way back before anything changes | Open |
 | 4 | Talks to a chip and loads a program into it | Open |

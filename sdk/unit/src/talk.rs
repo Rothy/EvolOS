@@ -118,21 +118,29 @@ impl Secured {
         self.encrypt(&postcard::to_allocvec(talk).expect("a message can always be written"))
     }
 
-    /// In a test also what this EvolOS does not know.
+    /// Also what is no [`Talk`]: a direct call, and in a test what this EvolOS does not
+    /// know.
     pub(crate) fn encrypt(&mut self, plain: &[u8]) -> Vec<u8> {
         let mut sent = vec![0; plain.len() + EXTRA];
         frame(self.connection.write(plain, &mut sent).unwrap_or(&[]))
     }
 
     pub fn read(&mut self, message: &[u8]) -> Heard {
-        let mut plain = vec![0; message.len()];
-        match self.connection.read(message, &mut plain) {
-            Ok(plain) => match postcard::take_from_bytes(plain) {
+        match self.decrypt(message) {
+            Some(plain) => match postcard::take_from_bytes(&plain) {
                 Ok((talk, [])) => Heard::Talk(talk),
                 _ => Heard::Unknown,
             },
-            Err(_) => Heard::Broken,
+            None => Heard::Broken,
         }
+    }
+
+    /// `None` if it was changed, repeated or lost on its way.
+    pub(crate) fn decrypt(&mut self, message: &[u8]) -> Option<Vec<u8>> {
+        let mut plain = vec![0; message.len()];
+        let length = self.connection.read(message, &mut plain).ok()?.len();
+        plain.truncate(length);
+        Some(plain)
     }
 }
 

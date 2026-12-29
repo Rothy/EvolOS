@@ -105,7 +105,8 @@ impl OnStick {
 
     /// What became of the last [`DeviceListRequest::SaveAutomation`]. Tells the
     /// seat whether it can be saved. What could not be read stays on the stick, so
-    /// after that, `Done` changes nothing.
+    /// after that, `Done` changes nothing. After `Fails`, nothing is sent again: the
+    /// storage has the content and tries for as long as the stick is there.
     pub fn automation_saved(&mut self, saving: Saving, devices: &mut Devices) {
         let cannot_keep = saving == Saving::Fails || self.automation.content.is_none();
         devices.seat_mut().set_cannot_keep(cannot_keep);

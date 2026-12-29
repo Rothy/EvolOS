@@ -92,7 +92,7 @@ impl DeviceFiles {
             self.automation.work(&mut disk, start, id, now)
         } else {
             // Nobody could use it without the list.
-            if self.list.due().is_none() {
+            if self.list.is_missing {
                 self.automation.no_stick();
             }
             None
@@ -173,7 +173,13 @@ impl Kept {
     fn user_connected(&mut self) {
         self.parts.clear();
         self.told = self.content.is_some().then_some(0);
-        self.saving = self.is_missing.then_some(Saving::Fails);
+        self.saving = self.is_failing().then_some(Saving::Fails);
+    }
+
+    /// What is new now would not get to the stick, as far as anybody knows.
+    fn is_failing(&self) -> bool {
+        let is_gone = self.was_read() && self.file.is_none() && self.attempt.is_none();
+        self.is_missing || is_gone || self.attempt.is_some_and(Attempt::is_slow)
     }
 
     fn stick_opened(&mut self) {
@@ -184,6 +190,9 @@ impl Kept {
     fn stick_gone(&mut self) {
         self.file = None;
         self.attempt = None;
+        if self.was_read() {
+            self.saving = Some(Saving::Fails);
+        }
     }
 
     fn no_stick(&mut self) {
@@ -228,12 +237,23 @@ impl Kept {
             if self.is_missing || self.file.is_none() && self.attempt.is_none() {
                 self.saving = Some(Saving::Fails);
             } else {
-                self.attempt = Some(Attempt::default());
+                // At once, but a change makes a stick that fails no better.
+                self.attempt.get_or_insert_default().due = Duration::ZERO;
             }
         }
     }
 
-    /// Returns a line for the log.
+    /// Goes on for as long as the stick is there: it can get better without being
+    /// plugged in again, and then a person must not have to do that. Returns
+    /// whether the quick tries have ended with this one.
+    fn try_again(&mut self, attempt: Attempt, now: Duration) -> bool {
+        let next = attempt.next_or_slow(now);
+        self.attempt = Some(next);
+        next.is_slow() && !attempt.is_slow()
+    }
+
+    /// Returns a line for the log. The slow tries say only that one worked, or
+    /// they would fill it.
     fn work(
         &mut self,
         disk: &mut Watched<impl Disk>,
@@ -249,11 +269,10 @@ impl Kept {
             // Without one half, the other could be the older one.
             if disk.has_failed {
                 self.file = None;
-                self.attempt = attempt.next(now);
-                if self.attempt.is_none() {
+                if self.try_again(attempt, now) {
                     self.fails();
                 }
-                return Some(lines.cannot_be_read);
+                return (!attempt.is_slow()).then_some(lines.cannot_be_read);
             }
             let Some(file) = &self.file else {
                 self.fails();
@@ -270,11 +289,10 @@ impl Kept {
         }
         let (file, content) = (self.file.as_mut()?, self.content.as_ref()?);
         if file.content() != content && file.save(disk, content.clone()).is_none() {
-            self.attempt = attempt.next(now);
-            if self.attempt.is_none() {
+            if self.try_again(attempt, now) {
                 self.saving = Some(Saving::Fails);
             }
-            return Some(lines.is_not_taken);
+            return (!attempt.is_slow()).then_some(lines.is_not_taken);
         }
         self.saving = Some(Saving::Done);
         Some(lines.was_saved)
@@ -285,6 +303,7 @@ impl Kept {
 pub(crate) mod tests {
     use super::*;
     use crate::{
+        PAUSE, SLOW_PAUSE, TRIES,
         fat::tests::{START, Stick, stick},
         file::{self, tests::ID},
     };
@@ -697,5 +716,185 @@ pub(crate) mod tests {
         work(&mut files, &mut stick);
         let both = [Heard::List(vec![]), Heard::Automation(vec![])];
         assert_eq!(all_heard(&mut files), both);
+    }
+
+    /// Works whenever something is due, until this moment. Returns the lines.
+    fn work_until(
+        files: &mut DeviceFiles,
+        stick: &mut Stick,
+        now: &mut Duration,
+        end: Duration,
+    ) -> Vec<&'static str> {
+        let mut lines = Vec::new();
+        while let Some(due) = files.due().filter(|due| *due <= end) {
+            assert!(due > *now || lines.is_empty(), "it never sleeps");
+            *now = due.max(*now);
+            lines.extend(files.work(&mut *stick, START, &ID, *now));
+        }
+        *now = end;
+        lines
+    }
+
+    #[test]
+    fn a_stick_that_takes_nothing_for_a_while_gets_the_newest_later() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        save(&mut files, b"devices");
+        save_automation(&mut files, b"old");
+        work(&mut files, &mut stick);
+        all_heard(&mut files);
+
+        stick.writes_left = Some(0);
+        let mut now = NOW;
+        save_automation(&mut files, b"new");
+        let lines = work_until(&mut files, &mut stick, &mut now, 10 * PAUSE);
+        assert_eq!(lines, [OF_AUTOMATION.is_not_taken; TRIES as usize]);
+        let fails = [Heard::SavingAutomation(Saving::Fails)];
+        assert_eq!(all_heard(&mut files), fails);
+        // It goes on slowly, and says nothing new about that.
+        for _ in 0..100 {
+            let before = now;
+            let end = now + SLOW_PAUSE;
+            assert!(files.due().is_some_and(|due| due > before && due <= end));
+            let lines = work_until(&mut files, &mut stick, &mut now, end);
+            assert_eq!((lines, all_heard(&mut files)), (vec![], vec![]));
+        }
+        // One more change makes the stick no better.
+        save_automation(&mut files, b"newest");
+        let end = now + PAUSE;
+        let lines = work_until(&mut files, &mut stick, &mut now, end);
+        assert_eq!((lines, all_heard(&mut files)), (vec![], vec![]));
+        // A new cell must not take it for saved.
+        files.user_connected();
+        let known = [
+            Heard::List(b"devices".into()),
+            Heard::Automation(b"newest".into()),
+            Heard::SavingAutomation(Saving::Fails),
+        ];
+        assert_eq!(all_heard(&mut files), known);
+
+        stick.writes_left = None;
+        let end = now + SLOW_PAUSE;
+        let lines = work_until(&mut files, &mut stick, &mut now, end);
+        assert_eq!(lines, [OF_AUTOMATION.was_saved]);
+        let done = [Heard::SavingAutomation(Saving::Done)];
+        assert_eq!((all_heard(&mut files), files.due()), (done.into(), None));
+        assert_eq!(all_heard(&mut opened(&mut stick)), known[..2]);
+        files.user_connected();
+        assert_eq!(all_heard(&mut files), known[..2]);
+    }
+
+    /// Changes that come faster than the tries end must not hide it.
+    #[test]
+    fn many_changes_do_not_hide_that_the_stick_takes_nothing() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        all_heard(&mut files);
+        stick.writes_left = Some(0);
+        for second in 0..TRIES {
+            assert_eq!(all_heard(&mut files), []);
+            save_automation(&mut files, &[second as u8]);
+            files.work(&mut stick, START, &ID, second * PAUSE);
+        }
+        let fails = [Heard::SavingAutomation(Saving::Fails)];
+        assert_eq!(all_heard(&mut files), fails);
+    }
+
+    #[test]
+    fn a_stick_that_cannot_be_read_for_a_while_is_read_later() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        save(&mut files, b"devices");
+        save_automation(&mut files, b"on");
+        work(&mut files, &mut stick);
+        let both = [
+            Heard::List(b"devices".into()),
+            Heard::Automation(b"on".into()),
+        ];
+        let fails = [
+            Heard::Saving(Saving::Fails),
+            Heard::SavingAutomation(Saving::Fails),
+        ];
+
+        // One that was never read here.
+        let mut files = DeviceFiles::default();
+        files.user_connected();
+        files.stick_opened();
+        let mut lines = Vec::new();
+        for _ in 0..TRIES + 3 {
+            stick.fails_after = Some(0);
+            let due = files.due().unwrap();
+            lines.extend(files.work(&mut stick, START, &ID, due));
+        }
+        assert_eq!(lines, [OF_LIST.cannot_be_read; TRIES as usize]);
+        assert_eq!(all_heard(&mut files), fails);
+        stick.fails_after = None;
+        let due = files.due().unwrap();
+        files.work(&mut stick, START, &ID, due);
+        assert_eq!((all_heard(&mut files), files.due()), (both.into(), None));
+
+        // One that was plugged in again. It keeps what is newer here.
+        files.stick_gone();
+        assert_eq!(all_heard(&mut files), fails);
+        files.stick_opened();
+        for _ in 0..TRIES + 3 {
+            // Both files begin to read at the same moment.
+            for file in [&mut files.list, &mut files.automation] {
+                stick.fails_after = Some(0);
+                let due = file.due().unwrap();
+                let mut disk = Watched {
+                    disk: &mut stick,
+                    has_failed: false,
+                };
+                file.work(&mut disk, START, &ID, due);
+            }
+        }
+        assert_eq!(all_heard(&mut files), fails);
+        save_automation(&mut files, b"off");
+        assert_eq!(all_heard(&mut files), fails[1..]);
+        stick.fails_after = None;
+        let due = files.due().unwrap() + SLOW_PAUSE;
+        files.work(&mut stick, START, &ID, due);
+        let done = [
+            Heard::Saving(Saving::Done),
+            Heard::SavingAutomation(Saving::Done),
+        ];
+        assert_eq!((all_heard(&mut files), files.due()), (done.into(), None));
+        let expected = Heard::Automation(b"off".into());
+        assert_eq!(all_heard(&mut opened(&mut stick))[1], expected);
+    }
+
+    #[test]
+    fn a_stick_that_is_pulled_out_cannot_save() {
+        let mut stick = new_stick();
+        let mut files = opened(&mut stick);
+        let content = [Heard::List(vec![]), Heard::Automation(vec![])];
+        assert_eq!(all_heard(&mut files), content);
+        files.stick_gone();
+        let fails = [
+            Heard::Saving(Saving::Fails),
+            Heard::SavingAutomation(Saving::Fails),
+        ];
+        assert_eq!(all_heard(&mut files), fails);
+        assert_eq!(files.due(), None);
+        // A new cell hears it too, after what it has to know.
+        files.user_connected();
+        let known = [
+            Heard::List(vec![]),
+            Heard::Saving(Saving::Fails),
+            Heard::Automation(vec![]),
+            Heard::SavingAutomation(Saving::Fails),
+        ];
+        assert_eq!(all_heard(&mut files), known);
+        files.stick_opened();
+        work(&mut files, &mut stick);
+        let done = [
+            Heard::Saving(Saving::Done),
+            Heard::SavingAutomation(Saving::Done),
+        ];
+        assert_eq!(all_heard(&mut files), done);
+        assert_eq!(stick.writes, 0, "nothing is different");
+        files.user_connected();
+        assert_eq!(all_heard(&mut files), content);
     }
 }

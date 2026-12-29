@@ -61,6 +61,8 @@ const PATIENCE: Duration = Duration::from_secs(20);
 /// A stick that is busy or was just plugged in can fail for a moment.
 const TRIES: u32 = 5;
 const PAUSE: Duration = Duration::from_secs(1);
+/// Between the tries after that, see [`Attempt::next_or_slow`].
+const SLOW_PAUSE: Duration = Duration::from_secs(30);
 /// A device that comes and goes must not wear out the stick.
 const MAX_REPORTS: u32 = 50;
 /// More than anybody plugs in.
@@ -89,6 +91,19 @@ impl Attempt {
             failures,
             due: now + PAUSE,
         })
+    }
+
+    /// Goes on without an end, for what must get there some time.
+    fn next_or_slow(self, now: Duration) -> Attempt {
+        self.next(now).unwrap_or(Attempt {
+            failures: TRIES,
+            due: now + SLOW_PAUSE,
+        })
+    }
+
+    /// Whether all quick ones have failed.
+    fn is_slow(self) -> bool {
+        self.failures >= TRIES
     }
 }
 

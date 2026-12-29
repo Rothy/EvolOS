@@ -173,13 +173,13 @@ impl Devices {
         let is_fine = |device: &&Device| device.info.standing == Standing::Fine;
         let fine = self.all.iter().filter(is_fine).count();
         let ready = format!("{fine} of {count}");
-        let facts = [("Devices", count.as_str()), ("Know all managers", &ready)];
-        let shows = if is_passive || self.all.is_empty() {
-            1
-        } else {
-            2
-        };
-        flow.add(|at| scene.facts(at, &facts[..shows]));
+        let mut facts = Vec::from([("Devices", count.as_str())]);
+        if !is_passive && !self.all.is_empty() {
+            facts.push(("Know all managers", &ready));
+        }
+        let apart = self.runs_apart().map(manager_name);
+        facts.extend(apart.as_deref().map(|name| ("Automation runs on", name)));
+        flow.add(|at| scene.facts(at, &facts));
         flow.height()
     }
 
@@ -218,11 +218,16 @@ impl Devices {
     }
 
     pub(crate) fn remove_manager_text(&self, key: PublicKey) -> (String, String) {
-        let managers = self.unit.iter().flat_map(|unit| &unit.managers);
-        let mut one = managers.filter(|one| one.key == key);
-        let name = one.next().map(manager_name).unwrap_or_default();
-        let text = "It gets no more changes. The copy that it has stays there until somebody \
-                    leaves the unit on it.";
+        let mut managers = self.unit.iter().flat_map(|unit| &unit.managers);
+        let one = managers.find(|one| one.key == key);
+        let name = one.map(manager_name).unwrap_or_default();
+        let text = if one.is_some_and(|one| one.runs_automation) {
+            "It gets no more changes, and Automation runs on this EvolOS again. The copy that it \
+             has stays there until somebody leaves the unit on it."
+        } else {
+            "It gets no more changes. The copy that it has stays there until somebody leaves the \
+             unit on it."
+        };
         (format!("Remove {name} from the unit?"), text.into())
     }
 
@@ -246,7 +251,8 @@ impl Devices {
     }
 }
 
-pub(crate) fn manager_name(one: &ManagerInfo) -> String {
+/// How a person knows this EvolOS.
+pub fn manager_name(one: &ManagerInfo) -> String {
     match (one.is_me, one.name.as_str()) {
         (true, "") => "This EvolOS".into(),
         (true, name) => format!("{name} (this EvolOS)"),

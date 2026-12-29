@@ -22,7 +22,7 @@ const CABLE: &str = "A device that does not accept the new active manager needs 
                      Connect it to that PC by USB and pair it again. It keeps its name and its tags.";
 
 impl Devices {
-    fn manager(&self, wanted: impl Fn(&ManagerInfo) -> bool) -> Option<&ManagerInfo> {
+    pub(crate) fn manager(&self, wanted: impl Fn(&ManagerInfo) -> bool) -> Option<&ManagerInfo> {
         let mut managers = self.unit.iter().flat_map(|unit| &unit.managers);
         managers.find(|one| wanted(one))
     }
@@ -122,6 +122,7 @@ impl Devices {
                 let text = "Only the active manager uses and changes the devices. If you make this \
                             one active, the EvolOS here becomes passive and keeps a copy.";
                 flow.add(|at| scene.body(at, text));
+                flow.add(|at| self.draw_part(scene, at, one));
                 self.draw_readiness(scene, &mut flow, one);
                 if !is_ready {
                     let text = "It can become active as soon as it is connected and has the whole \
@@ -135,6 +136,7 @@ impl Devices {
                         Button::new(Some(Action::AskUnit), "Back", Look::Outlined),
                         Button::new(remove, "Remove", Look::Danger),
                         Button::new(change, "Make it active", Look::Strong),
+                        self.part_button(one),
                     ];
                     scene.buttons(at, &buttons)
                 });

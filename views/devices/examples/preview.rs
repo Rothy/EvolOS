@@ -339,7 +339,7 @@ fn unit(is_passive: bool) -> DevicesEvent {
         cannot_save: false,
         known: Some(4 - u16::from(number)),
         runs_automation: number == 1,
-        can_run_automation: false,
+        can_run_automation: !is_passive && number == 2,
     };
     let managers = Vec::from([
         manager(1, "", Contact::Connected),
@@ -348,6 +348,57 @@ fn unit(is_passive: bool) -> DevicesEvent {
     ]);
     let name = "Zuhause bei Jörg".into();
     DevicesEvent::Unit(Some(UnitInfo { name, managers }))
+}
+
+/// Automation runs on the second one.
+fn apart(is_passive: bool) -> DevicesEvent {
+    let mut unit = unit(is_passive);
+    if let DevicesEvent::Unit(Some(unit)) = &mut unit {
+        for (one, runs) in unit.managers.iter_mut().zip([false, true, false]) {
+            one.runs_automation = runs;
+            one.can_run_automation = !is_passive && one.is_me;
+        }
+    }
+    unit
+}
+
+/// Automation runs on another EvolOS than the one with the devices.
+fn save_apart(folder: &Path) {
+    let usual = (1366, 768);
+    let small = (400, 480);
+    let kitchen = PublicKey([2; 32]);
+    let mut view = home();
+    view.event(unit(false));
+    view.act(Action::AskManager(kitchen));
+    save(&mut view, folder, "66-run-there-small", small);
+    view.act(Action::AskRunThere(kitchen));
+    save(&mut view, folder, "67-run-there-question", usual);
+    save(&mut view, folder, "67-run-there-question-small", small);
+    let mut away = unit(false);
+    if let DevicesEvent::Unit(Some(unit)) = &mut away {
+        unit.managers[1].contact = Contact::Lost(Duration::from_secs(60));
+        unit.managers[1].can_run_automation = false;
+    }
+    view.event(away);
+    save(&mut view, folder, "68-run-there-away", usual);
+    let mut old = unit(false);
+    if let DevicesEvent::Unit(Some(unit)) = &mut old {
+        unit.managers[1].can_run_automation = false;
+    }
+    view.event(old);
+    view.act(Action::AskManager(kitchen));
+    save(&mut view, folder, "69-run-there-old", usual);
+    view.event(apart(false));
+    save(&mut view, folder, "70-runs-there", usual);
+    save(&mut view, folder, "70-runs-there-small", (400, 700));
+    view.act(Action::AskRemoveManager(kitchen));
+    save(&mut view, folder, "71-remove", usual);
+    view.act(Action::AskUnit);
+    save(&mut view, folder, "72-unit-apart", usual);
+    let mut view = home();
+    view.event(apart(true));
+    view.act(Action::AskUnit);
+    save(&mut view, folder, "73-unit-apart-passive", usual);
 }
 
 fn save_joining(folder: &Path) {
@@ -603,6 +654,7 @@ fn main() {
     save(&mut Devices::default(), &folder, "0-nothing", usual);
     save_unit(&folder);
     save_joining(&folder);
+    save_apart(&folder);
     let mut first = Devices::default();
     plug(&mut first);
     save(&mut first, &folder, "19-only-usb", usual);

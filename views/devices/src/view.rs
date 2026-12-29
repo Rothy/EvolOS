@@ -611,6 +611,7 @@ impl Devices {
             Some(Question::Manager(key)) => return self.draw_manager(scene, key),
             Some(Question::TakeOver) => return self.draw_take_over(scene),
             Some(Question::Changing) => return self.draw_changing(scene),
+            Some(Question::RunThere(key)) => return self.draw_run_there(scene, key),
             Some(Question::MoreTags) => return self.draw_more_tags(scene),
             Some(Question::Use) => return self.draw_use_dialog(scene),
             Some(

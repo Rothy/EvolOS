@@ -129,6 +129,10 @@ pub enum Action {
     AskTakeOver,
     /// The manager in the open dialog becomes the active one.
     ChangeActive,
+    /// Asks whether Automation should run on this EvolOS of the unit.
+    AskRunThere(PublicKey),
+    /// Automation runs on the active manager again.
+    RunHere,
     AskName,
     AskNetwork,
     /// Finds out what is at this USB port. Can restart it.
@@ -212,6 +216,8 @@ pub(crate) enum Question {
     TakeOver,
     /// How far that is.
     Changing,
+    /// Whether Automation should run on this one.
+    RunThere(PublicKey),
     /// One of the device, or a new one.
     Function(Option<usize>),
     /// What the open device should use of another one.
@@ -814,6 +820,11 @@ impl Devices {
             Action::AskManager(key) => return self.ask(Question::Manager(key)),
             Action::AskTakeOver => return self.ask_take_over(),
             Action::ChangeActive => return self.change_active(),
+            Action::AskRunThere(key) => return self.ask_run_there(key),
+            Action::RunHere => return self.run_here(),
+            Action::Agree if let Some(Question::RunThere(key)) = self.question => {
+                return self.run_there(key);
+            }
             Action::Agree if let Some(Question::RemoveManager(key)) = self.question => {
                 self.effects.push(DevicesRequest::RemoveManager(key));
                 return self.ask_unit();
@@ -866,6 +877,8 @@ impl Devices {
             | Action::AskManager(_)
             | Action::AskTakeOver
             | Action::ChangeActive
+            | Action::AskRunThere(_)
+            | Action::RunHere
             | Action::AskName
             | Action::AskNetwork
             | Action::Look(_)

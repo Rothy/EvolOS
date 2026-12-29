@@ -8,6 +8,9 @@
 
 extern crate alloc;
 
+mod apart;
+#[cfg(test)]
+mod apart_tests;
 mod board;
 mod drivers;
 mod firmware;
@@ -36,4 +39,5 @@ pub use drivers::{DriverState, KeptDriver, Origin};
 pub use listed::Search;
 pub use setup::{Choose, Sort};
 pub use state::{Action, Devices, Field, Known, Show};
+pub use unit::manager_name;
 pub use words::explain;

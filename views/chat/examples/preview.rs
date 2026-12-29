@@ -23,6 +23,9 @@ use evolos_setup::{Action as Change, Section};
 use evolos_workshop_view::Action as WorkshopChange;
 use std::{net::Ipv4Addr, path::PathBuf, time::Duration};
 
+#[path = "preview/upcycling.rs"]
+mod upcycling;
+
 const HARDWARE: &str = "EvolOS hardware report 1
 
 This PC
@@ -944,6 +947,7 @@ fn main() {
     all.app.change(Change::Close);
     own_devices(&mut all);
     workshop(&mut all);
+    upcycling::show(&mut all);
     cloud_models(&mut all);
     chat(&mut all);
 }

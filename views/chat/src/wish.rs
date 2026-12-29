@@ -253,9 +253,15 @@ pub(crate) mod tests {
             let inside = fs::read_dir(path).unwrap();
             inside.map(|one| read(&one.unwrap().path())).collect()
         }
-        let sources = ["src", "../setup/src", "../devices/src", "../workshop/src"]
-            .map(|folder| read(&Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)))
-            .concat();
+        let sources = [
+            "src",
+            "../setup/src",
+            "../devices/src",
+            "../workshop/src",
+            "../analysis/src",
+        ]
+        .map(|folder| read(&Path::new(env!("CARGO_MANIFEST_DIR")).join(folder)))
+        .concat();
         for topic in handbook::topics() {
             for label in topic.text.split("**").skip(1).step_by(2) {
                 let is_there = sources.contains(&format!("\"{label}\""));

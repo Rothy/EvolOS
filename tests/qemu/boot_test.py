@@ -65,9 +65,9 @@ CLOCK = 120
 DIGITS = (740, 440, 1180, 560)
 QUESTION = (440, 190)
 ADDRESS_QUESTION = (440, 216)
-SHARE_QUESTION = (560, 362)
+SHARE_QUESTION = (560, 412)
 PARTS_QUESTION = (560, 1040)
-DRIVER_QUESTION = (560, 613)
+DRIVER_QUESTION = (560, 663)
 SCREEN = (1920, 1080)
 BACK = (230, 28)
 EVOLOS = (78, 28)
@@ -429,6 +429,30 @@ def driver_as_program(guest: Guest, person: Person) -> None:
     guest.expect(prepared, REPLY_TIMEOUT, log)
     guest.key("esc")
     person.wait("the chat after a restart of the driver", lambda now: now == before)
+    person.shut_down()
+
+
+def second_life(guest: Guest, person: Person) -> None:
+    """Nobody here can pretend to be Claude, so the way ends where it needs a model."""
+    guest.expect("MODEL.GGU is missing", BOOT_TIMEOUT)
+    person.finish_setup()
+    chat = person.look()
+    person.ask("upcycle my old gateway")
+    person.wait("the view for old devices", lambda now: now != chat)
+    view = person.look()
+    person.press("tab")
+    person.press("ret")  # Choose a model
+    person.close_setup()
+    assert person.look() == view, "the way back leads to the device"
+    guest.key("esc")
+    person.wait("the chat", lambda now: now == chat)
+
+    log = len(guest.output)
+    person.open_cells()
+    person.restart_cell("analysis")
+    guest.expect("start analysis", REPLY_TIMEOUT, log)
+    guest.key("esc")
+    person.wait("the chat after a restart of the analysis", lambda now: now == chat)
     person.shut_down()
 
 
@@ -1750,6 +1774,7 @@ SCENES = [
     ("runs without a screen, and hears the keyboard", without_screen, None, NO_SCREEN),
     ("starts a chat that hangs again, but not for ever", hanging_chat, None, ()),
     ("does the same with a chat that reads nothing", deaf_chat, None, ()),
+    ("asks for a model that can see before it looks at an old device", second_life, None, ()),
     (
         "finds the way into the internet again after every fault",
         into_the_internet,

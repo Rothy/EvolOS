@@ -9,6 +9,7 @@ A small firmware of our own for microcontrollers. What is connected to a device 
 | [`core/`](core) | What a device does on every chip, without any hardware. Tested on your PC |
 | [`parts/`](parts) | Drivers for sensors and screens, for every chip and board |
 | [`espressif/`](espressif) | The firmware for chips of this manufacturer. What differs between them is one file per chip in [`src/chip/`](espressif/src/chip) |
+| [`ti/`](ti) | The first steps on a processor of Texas Instruments, for [old devices](../upcycling/README.md). Not tried on a real device yet |
 | [`recognize/`](recognize) | Says [what is connected](#what-is-connected) to a USB port |
 | [`cable/`](cable) | The tool for the development PC |
 | [`../sdk/device/`](../sdk/device) | The messages between both |
@@ -143,6 +144,8 @@ A button on one device can switch a lamp on another one, without EvolOS and with
 ```
 
 The first line introduces them: the device "Button" may switch the output `light` of "Kitchen", and calls it `lamp`. The second one is a normal [rule](#rules).
+
+EvolOS can introduce them too: open the page of the device that should switch, and choose *Use something of another device*. *End* on the same page ends it on both. The rule still needs this tool.
 
 - `state lamp` says what the button wants and what the lamp really does, or that it does not answer.
 - `events` shows the last twelve changes of a device, also those from while you were away.

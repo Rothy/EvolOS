@@ -50,6 +50,8 @@ pub enum Piece {
 /// Reads an answer while it is being written.
 pub struct Stream {
     line: Vec<u8>,
+    /// The rest of this line does not matter.
+    skips: bool,
     reader: Reader,
 }
 
@@ -66,6 +68,7 @@ impl Stream {
         };
         Stream {
             line: Vec::new(),
+            skips: false,
             reader,
         }
     }
@@ -82,8 +85,18 @@ impl Stream {
     pub fn add(&mut self, data: &[u8]) -> Vec<Piece> {
         let mut pieces = Vec::new();
         for part in data.split_inclusive(|byte| *byte == b'\n') {
+            if self.skips {
+                self.skips = !part.ends_with(b"\n");
+                continue;
+            }
             self.line.extend_from_slice(part);
             if self.line.len() > LONGEST_LINE {
+                // Claude sends what it found on the web in one line.
+                if matches!(self.reader, Reader::Claude(_)) {
+                    self.line = Vec::new();
+                    self.skips = !part.ends_with(b"\n");
+                    continue;
+                }
                 pieces.push(Piece::Failed);
                 return pieces;
             }
@@ -112,6 +125,7 @@ impl Stream {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use alloc::format;
 
     /// The text if the answer comes in parts of this size, and its end.
     pub fn read(dialect: Dialect, answer: &str, size: usize) -> (String, Vec<Piece>) {
@@ -134,5 +148,16 @@ pub mod tests {
     fn a_line_without_an_end_is_refused() {
         let long = "x".repeat(LONGEST_LINE + 1);
         assert_eq!(read(Dialect::OpenAi, &long, 1000).1, [Piece::Failed]);
+    }
+
+    #[test]
+    fn what_claude_found_on_the_web_may_be_long() {
+        let found = "x".repeat(LONGEST_LINE * 2);
+        let delta = r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}"#;
+        let answer = format!("data: {found}\ndata: {delta}\ndata: {{\"type\":\"message_stop\"}}\n");
+        for size in [1000, LONGEST_LINE, answer.len()] {
+            let expected = ("Hi".into(), [Piece::End(false)].into());
+            assert_eq!(read(Dialect::Claude, &answer, size), expected);
+        }
     }
 }

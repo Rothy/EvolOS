@@ -10,6 +10,9 @@ use serde::{Serialize, de::DeserializeOwned};
 /// Messages that wait here while the queue of the other side is full.
 const MAX_WAITING: usize = 256;
 
+/// The same for a link on which a photo leaves at once.
+const MAX_WAITING_LONG: usize = 1024;
+
 /// How many of them may hold a handle, because a cell has only a few.
 const MAX_WAITING_HANDLES: usize = 32;
 
@@ -20,6 +23,7 @@ pub const ROUND: usize = 32;
 pub struct Link<Out, In> {
     channel: Handle,
     waiting: Waiting<(Handle, Rights)>,
+    most: usize,
     messages: PhantomData<fn(Out) -> In>,
 }
 
@@ -32,6 +36,7 @@ impl<H> Waiting<H> {
         &mut self,
         data: Vec<u8>,
         mut handle: Option<H>,
+        most: usize,
         mut send: impl FnMut(&[u8], &mut Option<H>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         self.flush(&mut send)?;
@@ -42,7 +47,7 @@ impl<H> Waiting<H> {
             }
         }
         let handles = self.0.iter().filter(|(_, handle)| handle.is_some()).count();
-        if self.0.len() >= MAX_WAITING || handle.is_some() && handles >= MAX_WAITING_HANDLES {
+        if self.0.len() >= most || handle.is_some() && handles >= MAX_WAITING_HANDLES {
             return Err(Error::Full);
         }
         self.0.push_back((data, handle));
@@ -80,7 +85,16 @@ impl<Out: Serialize, In: DeserializeOwned> Link<Out, In> {
         Link {
             channel,
             waiting: Waiting(VecDeque::new()),
+            most: MAX_WAITING,
             messages: PhantomData,
+        }
+    }
+
+    /// Like [`Link::new`], but more messages may wait here.
+    pub fn new_long(channel: Handle) -> Self {
+        Link {
+            most: MAX_WAITING_LONG,
+            ..Link::new(channel)
         }
     }
 
@@ -105,7 +119,7 @@ impl<Out: Serialize, In: DeserializeOwned> Link<Out, In> {
     fn send_with(&mut self, message: &Out, handle: Option<(Handle, Rights)>) -> Result<(), Error> {
         let channel = &self.channel;
         let send = |data: &[u8], handle: &mut _| channel.offer(data, handle);
-        self.waiting.send(encode(message), handle, send)
+        self.waiting.send(encode(message), handle, self.most, send)
     }
 
     pub fn flush(&mut self) -> Result<(), Error> {
@@ -168,7 +182,7 @@ mod tests {
             (5, Some(50)),
         ];
         for (data, handle) in all {
-            let sent = waiting.send(vec![data], handle, |data, handle| {
+            let sent = waiting.send(vec![data], handle, MAX_WAITING, |data, handle| {
                 channel.take(data, handle)
             });
             assert_eq!(sent, Ok(()));
@@ -187,7 +201,7 @@ mod tests {
     fn a_cell_that_never_reads_is_noticed() {
         for (handle, most) in [(None, MAX_WAITING), (Some(1), MAX_WAITING_HANDLES)] {
             let mut waiting = Waiting(VecDeque::new());
-            let mut send = || waiting.send(vec![0], handle, |_, _| Err(Error::Full));
+            let mut send = || waiting.send(vec![0], handle, MAX_WAITING, |_, _| Err(Error::Full));
             assert!((0..most).all(|_| send() == Ok(())));
             assert_eq!(send(), Err(Error::Full));
         }
@@ -196,7 +210,7 @@ mod tests {
     #[test]
     fn a_closed_channel_is_no_slow_one() {
         let mut waiting = Waiting(VecDeque::new());
-        let sent = waiting.send(vec![0], Some(1), |_, _| Err(Error::Closed));
+        let sent = waiting.send(vec![0], Some(1), MAX_WAITING, |_, _| Err(Error::Closed));
         assert_eq!(sent, Err(Error::Closed));
         assert!(waiting.0.is_empty());
     }

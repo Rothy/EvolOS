@@ -377,6 +377,11 @@ impl Line {
         connections.send(id, data, &mut self.sockets);
     }
 
+    /// Whether the servers on the internet are slower than the fetcher.
+    pub fn is_internet_busy(&self) -> bool {
+        self.internet.connections.is_busy()
+    }
+
     pub fn close(&mut self, side: Side, id: u32) {
         match side {
             Side::Home => self.home.close(id, &mut self.sockets),

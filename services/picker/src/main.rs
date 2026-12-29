@@ -90,7 +90,7 @@ impl Cell {
                     self.handle(Input::NetworkConnected);
                 }
                 Service::CloudModels => {
-                    self.cloud = Some(Link::new(channel));
+                    self.cloud = Some(Link::new_long(channel));
                     self.handle(Input::CloudConnected);
                 }
                 _ => {}

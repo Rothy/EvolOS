@@ -1,0 +1,129 @@
+# The pages of the website: where each one gets its text from, and what search engines show.
+# `source` is a file in this repository, `wiki` a page of the wiki, `part` one heading of the source.
+
+[[page]]
+address = "tour"
+name = "Tour"
+title = "EvolOS in pictures: say what you need, and it builds it"
+description = "Screenshots of EvolOS: small tools built in the chat, websites as views, and an AI model that runs on the PC."
+wiki = "EvolOS"
+
+[[page]]
+address = "computers"
+name = "Computers"
+title = "EvolOS for old and new PCs: start from a USB stick"
+description = "Try EvolOS from a USB stick, install it on one disk, get small updates and let an AI model build missing drivers."
+wiki = "Computers"
+picture = "install-question.png"
+
+[[page]]
+address = "upcycling"
+name = "Upcycling"
+title = "Upcycling old devices: a second life for PCs and gadgets"
+description = "What is inside an old device, what is possible with it, and what somebody has really tried. With a page for each device."
+wiki = "Upcycling"
+picture = "device-usb.png"
+devices = true
+
+[[page]]
+address = "embedded"
+name = "Embedded"
+title = "EvolOS Embedded: firmware for ESP32 boards and their sensors"
+description = "A small board that knows its own sensors and outputs. Pair it over USB, then use it in the home network without a cloud."
+wiki = "Embedded"
+picture = "device-page.png"
+
+[[page]]
+address = "device-management"
+name = "Device management"
+title = "Device management with EvolOS: from three devices to three hundred"
+description = "One list for all microcontrollers with EvolOS Embedded, sorted by place and room, with a copy on a second computer."
+wiki = "Device-management"
+picture = "devices.png"
+
+[[page]]
+address = "places"
+name = "Places"
+title = "Homes and buildings with EvolOS: it asks before it acts"
+description = "Say what you want in the chat. EvolOS knows what can do harm, such as a heater, and asks before it switches it."
+wiki = "Places"
+picture = "device-question.png"
+
+[[page]]
+address = "security"
+name = "Trust and security"
+title = "Trust and security: every part of EvolOS runs in its own cell"
+description = "An own microkernel, cells with few rights, and an AI that only proposes. See what protects you and what is not proven yet."
+wiki = "Trust-and-security"
+picture = "cells.png"
+
+[[page]]
+address = "status"
+name = "What works today"
+title = "What works in EvolOS today, and where it was tested"
+description = "The honest list: which parts of EvolOS run on a real PC, which only in QEMU, and what nobody has tried yet."
+source = "README.md"
+part = "What works today"
+
+[[page]]
+address = "answers"
+name = "Questions and answers"
+title = "Questions and answers about EvolOS"
+description = "Short answers on what EvolOS runs on, privacy, installing, models, drivers and devices. The AI in EvolOS answers from the same texts."
+handbook = true
+
+[[page]]
+address = "docs"
+name = "Documentation"
+title = "EvolOS documentation"
+description = "Guides for starting EvolOS from a USB stick, for its architecture, for microcontrollers and for taking part."
+index = true
+
+[[page]]
+address = "docs/usb-stick"
+name = "Start from a USB stick"
+title = "Start EvolOS from a USB stick: a guide"
+description = "What your PC needs, how to prepare the stick, how to start from it, and how to install EvolOS on a disk."
+source = "docs/usb-stick.md"
+
+[[page]]
+address = "docs/architecture"
+name = "Architecture"
+title = "Architecture of EvolOS: microkernel, cells and rights"
+description = "How the Rust microkernel, the isolated cells, their rights and the AI model work together, with the known limits."
+source = "docs/architecture.md"
+
+[[page]]
+address = "docs/plan"
+name = "Plan"
+title = "The plan for EvolOS"
+description = "Where EvolOS is going. Most of the plan is not built yet."
+source = "docs/plan.md"
+
+[[page]]
+address = "docs/testing"
+name = "Test EvolOS"
+title = "Build and test EvolOS on your PC with QEMU"
+description = "What you need to build EvolOS, how to open it in a window and which tests exist."
+source = "docs/testing.md"
+
+[[page]]
+address = "docs/embedded"
+name = "EvolOS Embedded"
+title = "EvolOS Embedded: a guide for ESP32 boards"
+description = "How to put EvolOS Embedded on a board, pair it over USB and use its sensors and outputs."
+source = "embedded/README.md"
+
+[[page]]
+address = "docs/drivers"
+name = "Drivers"
+title = "Drivers for EvolOS, and the rules for writing them"
+description = "How drivers for EvolOS are built, where their facts have to come from, and the rules for drivers written with an AI."
+source = "drivers/README.md"
+
+[[page]]
+address = "docs/contributing"
+name = "Take part"
+title = "Take part in EvolOS"
+description = "Ideas, hardware reports, ready-made views and code: how to contribute to EvolOS."
+source = "CONTRIBUTING.md"

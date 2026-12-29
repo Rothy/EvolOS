@@ -298,6 +298,11 @@ impl Network {
         self.all.iter().any(|one| one.line.is_online())
     }
 
+    /// Whether the servers on the internet are slower than the fetcher.
+    pub fn is_internet_busy(&self) -> bool {
+        self.all.iter().any(|one| one.line.is_internet_busy())
+    }
+
     pub fn receive(&mut self, id: LineId, frame: Vec<u8>) {
         if let Some(entry) = self.entry(id) {
             entry.line.receive(frame);

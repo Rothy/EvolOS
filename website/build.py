@@ -1,0 +1,398 @@
+"""Builds the website from this repository and the wiki, and checks every link inside it."""
+
+import argparse
+import functools
+import html
+import http.server
+import json
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tomllib
+from html.parser import HTMLParser
+from pathlib import Path, PurePosixPath
+from urllib.parse import unquote, urlsplit
+
+from markdown_it import MarkdownIt
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / "tools"))
+
+from upcycling import EVIDENCE, STATES, WAYS  # noqa: E402
+
+TARGET = ROOT / "target" / "website"
+SITE = "https://evolos.org"
+CODE = "https://github.com/Rothy/EvolOS"
+WIKI = f"{CODE}/wiki"
+STRANDS = ("computers", "upcycling", "embedded", "device-management", "places", "security")
+FONTS = ("AtkinsonHyperlegibleNext-Regular.ttf", "AtkinsonHyperlegibleNext-Bold.ttf", "AtkinsonHyperlegibleMono-Regular.ttf")
+STYLES = ("vendor/bootstrap/bootstrap.min.css", "website/style.css")
+SAFETY = "Never open a device with mains voltage inside."
+
+
+def slug(text: str) -> str:
+    """The anchor that GitHub gives a heading."""
+    return re.sub(r"[^\w\- ]", "", text.strip().lower()).replace(" ", "-")
+
+
+def size(file: Path) -> str:
+    """Width and height of a PNG, so that nothing jumps while it loads."""
+    head = file.read_bytes()[:24]
+    if head[:8] != b"\x89PNG\r\n\x1a\n":
+        return ""
+    width, height = struct.unpack(">II", head[16:24])
+    return f' width="{width}" height="{height}"'
+
+
+def part(text: str, heading: str) -> str:
+    """One part of a file, with its heading as the title."""
+    found = re.search(rf"^## {re.escape(heading)}\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    if not found:
+        sys.exit(f"There is no heading {heading!r} any more")
+    return f"# {heading}\n{found[1]}"
+
+
+class Site:
+    def __init__(self, wiki: Path, out: Path, live: bool) -> None:
+        self.wiki, self.out, self.live = wiki, out, live
+        self.pages = tomllib.loads((HERE / "pages.toml").read_text(encoding="utf-8"))["page"]
+        self.devices = [
+            (file.parent, tomllib.loads(file.read_text(encoding="utf-8")))
+            for file in sorted((ROOT / "upcycling").glob("*/**/device.toml"))
+        ]
+        self.by_source = {page["source"]: page for page in self.pages if "source" in page and "part" not in page}
+        self.by_wiki = {page["wiki"]: page for page in self.pages if "wiki" in page}
+        self.addresses: list[str] = []
+        self.markdown = MarkdownIt("commonmark", {"html": True}).enable("table")
+        for kind in ("html_block", "html_inline"):
+            self.markdown.add_render_rule(kind, lambda _self, tokens, index, *_: safe(tokens[index].content))
+
+    # Links and pictures
+
+    def device_address(self, folder: Path) -> str:
+        return folder.relative_to(ROOT).as_posix()
+
+    def in_repository(self, path: str, anchor: str) -> str:
+        """The page for a file of the repository, or the file at GitHub."""
+        path = path.strip("/")
+        if not path or path == "README.md":
+            return "/status/" if anchor == "what-works-today" else CODE + (f"#{anchor}" if anchor else "")
+        end = f"#{anchor}" if anchor else ""
+        page = self.by_source.get(path) or self.by_source.get(f"{path}/README.md")
+        if page:
+            return f"/{page['address']}/{end}"
+        if path in ("upcycling", "upcycling/README.md"):
+            return "/upcycling/"
+        folder = ROOT / path.removesuffix("/README.md")
+        if any(folder == device for device, _ in self.devices):
+            return f"/{self.device_address(folder)}/{end}"
+        if not (ROOT / path).exists():
+            sys.exit(f"A link leads to {path}, which does not exist")
+        return f"{CODE}/{'tree' if (ROOT / path).is_dir() else 'blob'}/main/{path}{end}"
+
+    def link(self, href: str, base: PurePosixPath | None) -> str:
+        """Where a link leads on the website. `base` is the folder of the file, or None in the wiki."""
+        if href.startswith(("#", "/", "mailto:")):
+            return href
+        address, _, anchor = href.partition("#")
+        if address.startswith(f"{WIKI}/") or address == WIKI:
+            name = address.removeprefix(WIKI).strip("/")
+            return f"/{self.by_wiki[name]['address']}/" if name in self.by_wiki else ("/" if not name else href)
+        for start in (f"{CODE}/blob/main/", f"{CODE}/tree/main/"):
+            if address.startswith(start):
+                return self.in_repository(unquote(address.removeprefix(start)), anchor)
+        if address == CODE and anchor:
+            return self.in_repository("", anchor)
+        if urlsplit(href).scheme:
+            return href
+        if base is None:
+            page = self.by_wiki.get(address)
+            return f"/{page['address']}/" if page else f"{WIKI}/{href}"
+        parts: list[str] = []
+        for piece in (base / unquote(address)).parts:
+            parts = parts[:-1] if piece == ".." else [*parts, piece]
+        return self.in_repository("/".join(parts), anchor)
+
+    def picture(self, source: str, base: PurePosixPath | None) -> tuple[str, str]:
+        if source.startswith("wiki:"):
+            source, base = f"images/{source.removeprefix('wiki:')}", None
+        if urlsplit(source).scheme:
+            sys.exit(f"The website shows only its own pictures, not {source}")
+        file = self.wiki / source if base is None else ROOT / base / source
+        place = f"/images/{file.name}"
+        (self.out / "images").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(file, self.out / place[1:])
+        return place, size(file)
+
+    # Text
+
+    def body(self, text: str, base: PurePosixPath | None) -> str:
+        """HTML of a text. It has one title, headings with anchors, and links that lead to the website."""
+        if base is None:
+            text = re.sub(r"\[\[([^\]]+)\]\]", lambda found: f"[{found[1]}]({WIKI}/{found[1].replace(' ', '-')})", text)
+        tokens = self.markdown.parse(text)
+        titles, used, pictures = 0, {}, 0
+        for index, token in enumerate(tokens):
+            if token.type == "heading_open":
+                if token.tag == "h1":
+                    titles += 1
+                    if titles > 1:
+                        token.tag = tokens[index + 2].tag = "h2"
+                name = slug("".join(child.content for child in tokens[index + 1].children or []))
+                count = used.get(name, 0)
+                used[name] = count + 1
+                token.attrSet("id", f"{name}-{count}" if count else name)
+            for child in token.children or []:
+                if child.type == "link_open":
+                    child.attrSet("href", self.link(str(child.attrGet("href")), base))
+                elif child.type == "image":
+                    place, measures = self.picture(str(child.attrGet("src")), base)
+                    pictures += 1
+                    lazy = ' loading="lazy"' if pictures > 1 else ""
+                    child.type, child.content = "html_picture", (
+                        f'<img src="{place}" alt="{html.escape(child.content)}"{measures}{lazy}>'
+                    )
+        self.markdown.renderer.rules["html_picture"] = lambda tokens, index, *_: tokens[index].content
+        result = self.markdown.renderer.render(tokens, self.markdown.options, {})
+        return result.replace("<table>", '<div class="table-responsive"><table class="table">').replace("</table>", "</table></div>")
+
+    def device_list(self) -> str:
+        rows = "".join(
+            f'<li><a href="/{self.device_address(folder)}/">{html.escape(device["name"])}</a> {state(device)}'
+            f'<p>Next: {html.escape(device["next"])}</p></li>'
+            for folder, device in self.devices
+        )
+        return f'<ul class="devices">{rows}</ul>'
+
+    # Pages
+
+    def write(self, address: str, title: str, description: str, content: str, trail: list[tuple[str, str]], kind: str, picture: str = "chat.png") -> None:
+        where = f"{SITE}/{address}/" if address and address != "404" else f"{SITE}/"
+        crumbs = ""
+        about: dict[str, object] = {
+            "@context": "https://schema.org", "@type": "SoftwareApplication", "name": "EvolOS", "url": where,
+            "applicationCategory": "OperatingSystem", "description": description, "isAccessibleForFree": True,
+            "license": "https://www.gnu.org/licenses/gpl-3.0.html", "sameAs": [CODE],
+        }
+        if trail:
+            links = "".join(f'<li class="breadcrumb-item"><a href="{place}">{html.escape(name)}</a></li>' for name, place in trail[:-1])
+            last = f'<li class="breadcrumb-item active" aria-current="page">{html.escape(trail[-1][0])}</li>'
+            crumbs = f'<nav class="container" aria-label="Breadcrumb"><ol class="breadcrumb">{links}{last}</ol></nav>'
+            about = {
+                "@context": "https://schema.org", "@type": "BreadcrumbList",
+                "itemListElement": [
+                    {"@type": "ListItem", "position": place, "name": name, "item": SITE + link}
+                    for place, (name, link) in enumerate(trail, 1)
+                ],
+            }
+        names = {page["address"]: page["name"] for page in self.pages}
+        here = f"/{address}/"
+        menu = "".join(
+            f'<li><a href="/{name}/"{" aria-current=page" if here.startswith(f"/{name}/") else ""}>{names[name]}</a></li>'
+            for name in ("computers", "upcycling", "embedded", "places", "security", "docs")
+        )
+        foot = "".join(f'<li><a href="/{name}/">{names[name]}</a></li>' for name in ("tour", *STRANDS, "status", "answers", "docs"))
+        imprint = '<li><a href="/imprint/">Imprint</a></li>' if (HERE / "imprint.md").exists() else ""
+        hidden = "" if self.live else '<meta name="robots" content="noindex">'
+        values = {
+            "title": html.escape(title), "description": html.escape(description), "where": where,
+            "first": hidden if address == "404" else f'{hidden}<link rel="canonical" href="{where}">',
+            "about": json.dumps(about, ensure_ascii=False).replace("<", "\\u003c"), "menu": menu, "crumbs": crumbs, "content": content,
+            "foot": foot, "imprint": imprint, "kind": kind, "code": CODE, "picture": f"{SITE}/images/{picture}",
+        }
+        text = re.sub(r"\{\{(\w+)\}\}", lambda found: values[found[1]], (HERE / "page.html").read_text(encoding="utf-8"))
+        file = self.out / address / "index.html" if address != "404" else self.out / "404.html"
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(text, encoding="utf-8", newline="\n")
+        if address != "404":
+            self.addresses.append(where)
+
+    def home(self) -> None:
+        """The home page is a talk: each heading is a question, the text below it the answer."""
+        intro, *talk = re.split(r"^## ", (HERE / "home.md").read_text(encoding="utf-8"), flags=re.M)
+        picture, measures = self.picture("docs/images/chat.png", PurePosixPath("."))
+        content = (
+            f'<header class="hero"><div class="container">{self.body(intro, PurePosixPath("."))}'
+            '<p class="actions"><a class="btn btn-primary" href="/docs/usb-stick/">Start it from a USB stick</a>'
+            f'<a class="btn btn-outline-light" href="{CODE}">Code at GitHub</a></p>'
+            f'<figure><img src="{picture}" alt="A chat in EvolOS. The panel on the right shows the cells and how they are connected"{measures}>'
+            "<figcaption>Real screenshot, taken in QEMU. Every part of EvolOS runs in a cell of its own, also the AI.</figcaption></figure></div></header>"
+            '<div class="container talk">'
+        )
+        for turn in talk:
+            question, _, answer = turn.partition("\n")
+            reply = self.body(answer, PurePosixPath(".")).replace("<p>{{devices}}</p>", self.device_list())
+            content += f'<section><h2 id="{slug(question)}"><span>{html.escape(question)}</span></h2><div class="answer">{reply}</div></section>'
+        content += '<p class="origin">The code of EvolOS drew these pictures with example data. The page of the board is a screenshot from QEMU with a real board.</p></div>'
+        self.write("", "EvolOS: the AI-centric operating system for the PC you have", "A free operating system with its own Rust microkernel. An open AI model runs on your PC, without a cloud. Starts from a USB stick, also on older PCs.", content, [], "home")
+
+    def text_of(self, page: dict) -> str:
+        if "wiki" in page:
+            return self.body((self.wiki / f"{page['wiki']}.md").read_text(encoding="utf-8"), None)
+        if page.get("handbook"):
+            topics = [file.read_text(encoding="utf-8") for file in sorted((ROOT / "sdk/handbook/topics").glob("*.md"))]
+            joined = "\n\n".join(re.sub(r"^>.*\n?", "", topic, flags=re.M).replace("# ", "## ", 1) for topic in topics)
+            return self.body("# Questions and answers\n\nThe AI in EvolOS answers from these texts. “This PC” is the one that runs EvolOS.\n\n" + joined, PurePosixPath("sdk/handbook/topics"))
+        if page.get("index"):
+            items = "".join(
+                f'<li><a href="/{other["address"]}/">{other["name"]}</a><p>{html.escape(other["description"])}</p></li>'
+                for other in self.pages if other["address"].startswith("docs/")
+            )
+            return f'<h1>Documentation</h1><ul class="devices">{items}</ul><p>Why things are the way they are is in the <a href="{CODE}/tree/main/docs/adr">decisions</a>.</p>'
+        text = (ROOT / page["source"]).read_text(encoding="utf-8")
+        if "part" in page:
+            text = part(text, page["part"])
+        return self.body(text, PurePosixPath(page["source"]).parent)
+
+    def build(self) -> None:
+        shutil.rmtree(self.out, ignore_errors=True)
+        self.home()
+        names = {page["address"]: page["name"] for page in self.pages}
+        for page in self.pages:
+            content = self.text_of(page)
+            if page.get("devices"):
+                content = content.replace("</h1>", '</h1><p><a href="#devices">See the devices</a></p>', 1)
+                content += f'<h2 id="devices">Devices</h2><p><strong>{SAFETY}</strong> Each page says what a person has really tried.</p>{self.device_list()}<p><a href="{CODE}/tree/main/upcycling#add-a-device">Add a device</a></p>'
+            trail = [("EvolOS", "/")]
+            above, _, _ = page["address"].rpartition("/")
+            if above:
+                trail.append((names[above], f"/{above}/"))
+            trail.append((page["name"], f"/{page['address']}/"))
+            picture = page.get("picture", "chat.png")
+            if picture != "chat.png":
+                self.picture(f"wiki:{picture}", None)
+            self.write(page["address"], page["title"], page["description"], f'<article class="container">{content}</article>', trail, "reading", picture)
+        for folder, device in self.devices:
+            self.device(folder, device)
+        if (HERE / "imprint.md").exists():
+            text = self.body((HERE / "imprint.md").read_text(encoding="utf-8"), PurePosixPath("website"))
+            self.write("imprint", "Imprint", "Who is responsible for this website.", f'<article class="container">{text}</article>', [("EvolOS", "/"), ("Imprint", "/imprint/")], "reading")
+        missing = '<article class="container"><h1>This page does not exist</h1><p>Go to the <a href="/">start</a>, to the <a href="/docs/">documentation</a> or to the <a href="/upcycling/#devices">devices</a>.</p></article>'
+        self.write("404", "This page does not exist", "This page does not exist.", missing, [], "reading")
+        self.files()
+
+    def device(self, folder: Path, device: dict) -> None:
+        address, name = self.device_address(folder), device["name"]
+        base = PurePosixPath(address)
+        text = self.body((folder / "README.md").read_text(encoding="utf-8"), base)
+        rows = "".join(
+            f"<tr><td>{html.escape(piece['what'])}</td><td>{html.escape(piece['name'])}</td><td>{piece['evidence'].capitalize()}</td></tr>"
+            for piece in device["part"] if piece["evidence"] in EVIDENCE
+        )
+        voltage = f"<dt>Voltage from outside</dt><dd>{device['voltage']} V</dd>" if "voltage" in device else ""
+        facts = (
+            f'<dl class="facts"><dt>State</dt><dd>{state(device)}</dd><dt>Way</dt><dd>{WAYS[device["way"]]}</dd>{voltage}</dl>'
+            f'<p class="safety">{SAFETY} Unplug every device before you open it.</p>'
+        )
+        text = text.replace("</h1>", f"</h1>{facts}", 1)
+        more = "".join(
+            f'<li><a href="{CODE}/blob/main/{address}/{file}">{label}</a></li>'
+            for file, label in (("REPORT.md", "Report of a person who tried it"), ("ANALYSIS.md", "Analysis by an AI, not checked"), ("SOURCES.md", "Where the facts come from"))
+            if (folder / file).exists()
+        )
+        text += (
+            '<h2 id="parts">Parts</h2><div class="table-responsive"><table class="table"><thead><tr><th>Part</th><th>Name</th><th>Evidence</th></tr></thead>'
+            f"<tbody>{rows}</tbody></table></div><p>Proven means that a person saw it or the manufacturer says so.</p><h2 id=\"more\">More</h2><ul>{more}</ul>"
+            f'<p>Do you have this device? <a href="{CODE}/issues/new?template=hardware.yml">Tell us what you tried</a>.</p>'
+        )
+        self.write(
+            address, f"{name}: a second life with EvolOS",
+            f"{name}: what is inside, what is possible with EvolOS and what somebody has tried. State today: {STATES[device['state']].lower()}.",
+            f'<article class="container">{text}</article>', [("EvolOS", "/"), ("Upcycling", "/upcycling/"), (name, f"/{address}/")], "reading", "device-usb.png",
+        )
+
+    def files(self) -> None:
+        for font in FONTS:
+            (self.out / "fonts").mkdir(exist_ok=True)
+            shutil.copyfile(ROOT / "elements/assets" / font, self.out / "fonts" / font)
+        for style in STYLES:
+            shutil.copyfile(ROOT / style, self.out / Path(style).name)
+        shutil.copyfile(HERE / "icon.svg", self.out / "icon.svg")
+        rule = f"Allow: /\n\nSitemap: {SITE}/sitemap.xml" if self.live else "Disallow: /"
+        (self.out / "robots.txt").write_text(f"User-agent: *\n{rule}\n", encoding="utf-8", newline="\n")
+        places = "".join(f"<url><loc>{address}</loc></url>" for address in self.addresses)
+        (self.out / "sitemap.xml").write_text(f'<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">{places}</urlset>\n', encoding="utf-8", newline="\n")
+
+
+def state(device: dict) -> str:
+    return f'<span class="state state-{device["state"].replace(" ", "-")}">{STATES[device["state"]]}</span>'
+
+
+def safe(text: str) -> str:
+    """Lets only small print and line breaks through, because others can write in the wiki too."""
+    text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
+    pieces = re.split(r"(</?sub>|<br ?/?>)", text)
+    allowed = {"<sub>": "<small>", "</sub>": "</small>"}
+    return "".join(allowed.get(piece, "" if piece.startswith("<br") else html.escape(piece, quote=False)) for piece in pieces)
+
+
+class Links(HTMLParser):
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.links: list[str] = []
+        self.names: set[str] = set()
+        self.titles = 0
+        self.feed(text)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.titles += tag == "h1"
+        for name, value in attrs:
+            if name == "id" and value:
+                self.names.add(value)
+            elif name in ("href", "src") and value:
+                self.links.append(value)
+
+
+def problems(out: Path) -> list[str]:
+    """Links that lead nowhere, and pages without exactly one title."""
+    pages = {file: Links(file.read_text(encoding="utf-8")) for file in out.rglob("*.html")}
+    found = [f"{file.relative_to(out).as_posix()} has {page.titles} titles" for file, page in pages.items() if page.titles != 1]
+    for file, page in pages.items():
+        for link in page.links:
+            if link.startswith(SITE):
+                link = link.removeprefix(SITE) or "/"
+            if urlsplit(link).scheme:
+                continue
+            address, _, anchor = link.partition("#")
+            goal = file if not address else out / unquote(address).lstrip("/")
+            goal = goal / "index.html" if goal.is_dir() else goal
+            if not goal.is_file() or anchor and anchor not in pages[goal].names:
+                found.append(f"{file.relative_to(out).as_posix()} links to {link}, which does not exist")
+    return found
+
+
+class Server(http.server.ThreadingHTTPServer):
+    request_queue_size = 64
+
+
+def fetch_wiki() -> Path:
+    folder = TARGET / "wiki"
+    command = ["git", "-C", str(folder), "pull", "--quiet", "--ff-only"] if folder.exists() else ["git", "clone", "--quiet", "--depth", "1", f"{CODE}.wiki.git", str(folder)]
+    subprocess.run(command, check=True)
+    return folder
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--wiki", type=Path, help="use this copy of the wiki instead of fetching it")
+    parser.add_argument("--live", action="store_true", help="build for evolos.org, where search engines may read it")
+    parser.add_argument("--serve", action="store_true", help="show the website at http://localhost:8080 afterwards")
+    chosen = parser.parse_args()
+    if chosen.live and not (HERE / "imprint.md").exists():
+        sys.exit("The website goes live only with an imprint in website/imprint.md")
+    site = Site(chosen.wiki or fetch_wiki(), TARGET / "site", chosen.live)
+    site.build()
+    if found := problems(site.out):
+        sys.exit("\n".join(found))
+    print(f"OK: {len(site.addresses)} pages in {site.out}", flush=True)
+    if chosen.serve:
+        handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=site.out)
+        print("http://localhost:8080", flush=True)
+        Server(("127.0.0.1", 8080), handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

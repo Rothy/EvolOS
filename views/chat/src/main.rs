@@ -1,7 +1,7 @@
 //! The desktop. It has no access to hardware, only channels to the display,
 //! the picker of models, the network, Wi-Fi, the fetcher, the storage, the clock, the
 //! library of models, the sharing cell, the keys cell, the devices cell, the
-//! cell with the things for automations, the workshop, the installer, the cell for updates, the manager, the loaders of
+//! cell with the things for automations, the workshop, the analysis, the installer, the cell for updates, the manager, the loaders of
 //! web pages and the cells of the open views.
 #![no_std]
 #![no_main]
@@ -26,13 +26,13 @@ use evolos_chat::{
 };
 use evolos_elements::paint::{Item, Picture, Rect, damage};
 use evolos_protocol::{
-    Area, AutomationEvent, AutomationRequest, DevicesEvent, DevicesRequest, DriverNews, FetchEvent,
-    FetchRequest, FromManager, InstallEvent, KeysEvent, KeysRequest, LibraryEvent, LibraryRequest,
-    Link, MANAGER, ModelEvent, ModelRequest, ModelsEvent, ModelsRequest, NetworkRequest,
-    NetworkState, ROUND, Service, SettingsEvent, SettingsRequest, SharingEvent, SharingRequest,
-    TimeEvent, TimeRequest, ToManager, UpdateRequest, UpdateState, VERSION, ViewsEvent,
-    ViewsRequest, WifiEvent, WifiRequest, WindowEvent, WindowRequest, WorkshopEvent,
-    WorkshopRequest,
+    AnalysisEvent, AnalysisRequest, Area, AutomationEvent, AutomationRequest, DevicesEvent,
+    DevicesRequest, DriverNews, FetchEvent, FetchRequest, FromManager, InstallEvent, KeysEvent,
+    KeysRequest, LibraryEvent, LibraryRequest, Link, MANAGER, ModelEvent, ModelRequest,
+    ModelsEvent, ModelsRequest, NetworkRequest, NetworkState, ROUND, Service, SettingsEvent,
+    SettingsRequest, SharingEvent, SharingRequest, TimeEvent, TimeRequest, ToManager,
+    UpdateRequest, UpdateState, VERSION, ViewsEvent, ViewsRequest, WifiEvent, WifiRequest,
+    WindowEvent, WindowRequest, WorkshopEvent, WorkshopRequest,
 };
 use evolos_setup::Effect as Request;
 
@@ -54,6 +54,7 @@ type Views = Link<ViewsRequest, ViewsEvent>;
 type Devices = Link<DevicesRequest, DevicesEvent>;
 type Automation = Link<AutomationRequest, AutomationEvent>;
 type Workshop = Link<WorkshopRequest, WorkshopEvent>;
+type Analysis = Link<AnalysisRequest, AnalysisEvent>;
 type Updates = Link<UpdateRequest, UpdateState>;
 type Installer = Link<(), InstallEvent>;
 
@@ -89,6 +90,7 @@ struct Chat {
     devices: Option<Devices>,
     automation: Option<Automation>,
     workshop: Option<Workshop>,
+    analysis: Option<Analysis>,
     updates: Option<Updates>,
     installer: Option<Installer>,
     cells: Cells,
@@ -116,6 +118,7 @@ fn main() {
         devices: None,
         automation: None,
         workshop: None,
+        analysis: None,
         updates: None,
         installer: None,
         cells: Cells::default(),
@@ -140,6 +143,7 @@ fn main() {
         chat.serve_devices();
         chat.serve_automation();
         chat.serve_workshop();
+        chat.serve_analysis();
         chat.serve_updates();
         chat.serve_installer();
         chat.cells.serve(&mut chat.app);
@@ -188,6 +192,7 @@ impl Chat {
         handles.extend(self.devices.as_ref().map(Link::handle));
         handles.extend(self.automation.as_ref().map(Link::handle));
         handles.extend(self.workshop.as_ref().map(Link::handle));
+        handles.extend(self.analysis.as_ref().map(Link::handle));
         handles.extend(self.updates.as_ref().map(Link::handle));
         handles.extend(self.installer.as_ref().map(Link::handle));
         handles.extend(self.cells.handles(&self.app));
@@ -206,6 +211,7 @@ impl Chat {
             || self.devices.as_ref().is_some_and(Link::is_behind)
             || self.automation.as_ref().is_some_and(Link::is_behind)
             || self.workshop.as_ref().is_some_and(Link::is_behind)
+            || self.analysis.as_ref().is_some_and(Link::is_behind)
             || self.updates.as_ref().is_some_and(Link::is_behind)
             || self.installer.as_ref().is_some_and(Link::is_behind)
             || self.cells.is_behind();
@@ -250,7 +256,8 @@ impl Chat {
                         });
                     }
                     Service::Model => {
-                        self.model = Some(Link::new(channel));
+                        // A photo is many messages at once.
+                        self.model = Some(Link::new_long(channel));
                         self.app.model_connected();
                     }
                     Service::Models => {
@@ -301,6 +308,10 @@ impl Chat {
                     Service::Workshop => {
                         self.workshop = Some(Link::new(channel));
                         self.app.workshop_lost();
+                    }
+                    Service::Analysis => {
+                        self.analysis = Some(Link::new(channel));
+                        self.app.analysis_connected();
                     }
                     Service::Updates => {
                         self.updates = Some(Link::new(channel));
@@ -575,6 +586,22 @@ impl Chat {
         }
     }
 
+    fn serve_analysis(&mut self) {
+        for _ in 0..ROUND {
+            let Some(analysis) = &mut self.analysis else {
+                return;
+            };
+            match analysis.flush().and_then(|()| analysis.receive()) {
+                Ok(Some((event, _))) => self.app.analysis(event),
+                Ok(None) => return,
+                Err(_) => {
+                    self.analysis = None;
+                    self.app.analysis_lost();
+                }
+            }
+        }
+    }
+
     fn serve_updates(&mut self) {
         for _ in 0..ROUND {
             let Some(updates) = &mut self.updates else {
@@ -715,6 +742,16 @@ impl Chat {
                     if !matches!(sent, Some(Ok(()))) {
                         self.workshop = None;
                         self.app.workshop_lost();
+                    }
+                }
+                Effect::Analysis(request) => {
+                    let sent = self
+                        .analysis
+                        .as_mut()
+                        .map(|analysis| analysis.send(&request));
+                    if !matches!(sent, Some(Ok(()))) {
+                        self.analysis = None;
+                        self.app.analysis_lost();
                     }
                 }
                 Effect::Try { place, program } => match copy(&program) {

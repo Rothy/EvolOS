@@ -17,6 +17,7 @@ use evolos_protocol::{
 use evolos_setup::keyboard;
 
 use crate::{
+    alerts::Cause,
     apart::Runs,
     rooms::Shown,
     sensors::Sensors,
@@ -40,6 +41,10 @@ pub enum Action {
     Switch(u32, bool),
     /// The person says what a sensor is for.
     Choose(u32, Use),
+    /// Ends the automation of a sensor.
+    End(u32),
+    /// Whether the person wants no alerts about a sensor.
+    Quiet(u32, bool),
     /// Asks once more what a sensor is for, or leaves it.
     Change(u32),
     /// The person holds a sensor in the hand.
@@ -100,6 +105,8 @@ pub(crate) struct Wish {
 pub struct Automation {
     pub(crate) things: Things,
     pub(crate) sensors: Sensors,
+    /// The alerts that a person has seen, while their reason lasts.
+    pub(crate) seen: Vec<Cause>,
     /// `None` after a change, until somebody looks at the list.
     pub(crate) shown: Option<Shown>,
     pub(crate) devices: DevicesState,
@@ -135,6 +142,7 @@ impl Default for Automation {
         Automation {
             things: Things::default(),
             sensors: Sensors::default(),
+            seen: Vec::new(),
             shown: None,
             devices: DevicesState::Missing,
             is_there: false,
@@ -227,8 +235,14 @@ impl Automation {
                 }
             }
             AutomationEvent::Switched { id, on } => self.switched(id, on),
-            AutomationEvent::Sensor(sensor) => self.sensors.learn(sensor),
-            AutomationEvent::SensorGone(id) => self.sensors.remove(&id),
+            AutomationEvent::Sensor(sensor) => {
+                self.sensors.learn(sensor);
+                self.forget_seen();
+            }
+            AutomationEvent::SensorGone(id) => {
+                self.sensors.remove(&id);
+                self.forget_seen();
+            }
             AutomationEvent::Chosen { id } => self.sensors.chosen(id, true),
             AutomationEvent::NotChosen { id } => self.sensors.chosen(id, false),
             AutomationEvent::Failed { id, problem } => {
@@ -342,8 +356,15 @@ impl Automation {
             Action::Search => self.go(Some(action)),
             Action::Switch(number, on) => self.switch(number, on),
             Action::Choose(number, what_for) => {
-                let wish = self.sensors.choose(number, what_for, self.now);
+                let wish = self.sensors.choose(number, Some(what_for), self.now);
                 self.effects.extend(wish);
+            }
+            Action::End(number) => {
+                let wish = self.sensors.choose(number, None, self.now);
+                self.effects.extend(wish);
+            }
+            Action::Quiet(number, is_quiet) => {
+                self.effects.extend(self.sensors.quiet(number, is_quiet));
             }
             Action::Change(number) => self.sensors.change(number),
             Action::Prove(number) => self.effects.extend(self.sensors.prove(number)),

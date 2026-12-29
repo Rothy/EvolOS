@@ -194,7 +194,7 @@ impl Automation {
                 self.answer(Some(id), sensor, |id| AutomationEvent::NotChosen { id });
                 return None;
             }
-            AutomationRequest::Prove(_) => return None,
+            AutomationRequest::Prove(_) | AutomationRequest::Quiet { .. } => return None,
         };
         let kind = self.things.get(&thing).map(|kept| kept.thing.kind);
         let problem = match (self.state(), kind) {

@@ -86,6 +86,11 @@ impl App {
             Action::OpenChat => self.leave_view(),
             Action::OpenDevices => self.show_devices(""),
             Action::OpenAutomation => self.show(View::Automation),
+            Action::ShowAlert => {
+                self.automation.see_alert();
+                self.show(View::Automation);
+            }
+            Action::SeeAlert => self.automation.see_alert(),
             Action::SelectCell(index) => self.shown = Some(index),
             Action::Open(section) => self.open(section),
             Action::OpenModels => self.open(Section::Model),

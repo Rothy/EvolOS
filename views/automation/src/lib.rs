@@ -7,6 +7,7 @@
 
 extern crate alloc;
 
+mod alerts;
 mod apart;
 mod cards;
 mod rooms;
@@ -18,5 +19,6 @@ mod things;
 mod view;
 mod words;
 
+pub use alerts::Alert;
 pub use apart::{Return, Runs};
 pub use state::{Action, Automation, Paired};

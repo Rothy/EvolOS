@@ -12,7 +12,7 @@ const FREEZER: Limit = Limit {
     lasts: 1200,
 };
 
-fn sensor(owner: u8, what: &str, thousandths: i32) -> Sensor {
+pub fn sensor(owner: u8, what: &str, thousandths: i32) -> Sensor {
     let is_asked = what == "temperature";
     Sensor {
         id: ThingId {
@@ -29,10 +29,11 @@ fn sensor(owner: u8, what: &str, thousandths: i32) -> Sensor {
         limit: None,
         watched: Watched::Well,
         proof: None,
+        is_quiet: false,
     }
 }
 
-fn freezer(owner: u8, watched: Watched) -> Sensor {
+pub fn freezer(owner: u8, watched: Watched) -> Sensor {
     Sensor {
         what_for: Some(Use::Freezer),
         limit: Some(FREEZER),
@@ -41,7 +42,7 @@ fn freezer(owner: u8, watched: Watched) -> Sensor {
     }
 }
 
-fn measuring(sensors: impl IntoIterator<Item = Sensor>) -> Automation {
+pub fn measuring(sensors: impl IntoIterator<Item = Sensor>) -> Automation {
     let mut view = with([]);
     view.tick(NOW);
     for one in sensors {
@@ -51,13 +52,17 @@ fn measuring(sensors: impl IntoIterator<Item = Sensor>) -> Automation {
 }
 
 /// What can be selected on the cards.
-fn actions(view: &mut Automation) -> Vec<Action> {
+pub fn actions(view: &mut Automation) -> Vec<Action> {
     view.view(&mut Fonts::new(), SIZE);
     let actions = view.stops.iter().map(|stop| stop.action);
     let is_card = |one: &Action| {
         matches!(
             one,
-            Action::Choose(..) | Action::Change(_) | Action::Prove(_)
+            Action::Choose(..)
+                | Action::Change(_)
+                | Action::Prove(_)
+                | Action::End(_)
+                | Action::Quiet(..)
         )
     };
     actions.filter(is_card).collect()

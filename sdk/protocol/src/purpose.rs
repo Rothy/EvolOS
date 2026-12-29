@@ -63,7 +63,11 @@ pub enum Watched {
     Unproven,
     /// EvolOS does not reach any device. That is one cause of its own and says
     /// nothing about this sensor.
-    Away,
+    Away {
+        since: Duration,
+    },
+    /// Somebody removed its device, but its automation is still there.
+    Gone,
 }
 
 /// A person holds the sensor in the hand, and the value has to rise.
@@ -96,4 +100,6 @@ pub struct Sensor {
     pub limit: Option<Limit>,
     pub watched: Watched,
     pub proof: Option<Proof>,
+    /// A person wants no alert about it. The card still says all.
+    pub is_quiet: bool,
 }

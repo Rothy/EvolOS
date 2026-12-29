@@ -1,6 +1,7 @@
 //! What a sensor is for, and what follows from that. A person only chooses the
 //! purpose, the numbers come with it. See docs/adr/0052-automation.md
 
+use alloc::string::String;
 use core::{ops::RangeInclusive, time::Duration};
 use evolos_protocol::{Limit, Side, ThingId, Use};
 use serde::{Deserialize, Serialize};
@@ -22,6 +23,12 @@ pub struct Purpose {
     pub limit: Option<Limit>,
     /// Seconds without a new value after which it does not work any more.
     pub silence: u32,
+    /// It was well once, so it counts from then on. After a restart, a freezer that
+    /// thaws must not look like one that is still warm.
+    pub has_settled: bool,
+    pub is_quiet: bool,
+    /// The name of the device, for a sensor that does not come back.
+    pub from: String,
 }
 
 /// Why something is no automation.
@@ -37,7 +44,7 @@ pub enum Fault {
 
 impl Purpose {
     /// The recipe for this answer.
-    pub fn new(sensor: ThingId, what_for: Use) -> Self {
+    pub fn new(sensor: ThingId, from: String, what_for: Use) -> Self {
         let limit = |side, at, well, minutes| Limit {
             side,
             at,
@@ -56,6 +63,9 @@ impl Purpose {
             what_for,
             limit,
             silence: 30 * MINUTE,
+            has_settled: false,
+            is_quiet: false,
+            from,
         }
     }
 
@@ -108,7 +118,7 @@ mod tests {
             owner: [1; 16],
             name: "5F:temperature".into(),
         };
-        Purpose::new(sensor, what_for)
+        Purpose::new(sensor, "Board".into(), what_for)
     }
 
     #[test]

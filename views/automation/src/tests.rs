@@ -1,3 +1,4 @@
+mod alerts;
 mod cards;
 
 use std::{collections::BTreeSet, time::Duration};

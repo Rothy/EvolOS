@@ -9,9 +9,6 @@ use crate::purpose::{Purpose, is_beyond, is_well};
 #[derive(Clone, Debug)]
 pub struct Watch {
     purpose: Purpose,
-    /// It was well once, so it counts from then on. Has to be saved: after a
-    /// restart, a freezer that thaws must not look like one that is still warm.
-    has_settled: bool,
     value: Option<i32>,
     /// When the last value was measured, as far as anybody knows.
     measured: Option<Duration>,
@@ -19,20 +16,19 @@ pub struct Watch {
     alive: Duration,
     beyond: Option<Duration>,
     is_alert: bool,
-    is_away: bool,
+    away: Option<Duration>,
 }
 
 impl Watch {
-    pub fn new(purpose: Purpose, has_settled: bool, now: Duration) -> Self {
+    pub fn new(purpose: Purpose, now: Duration) -> Self {
         Watch {
             purpose,
-            has_settled,
             value: None,
             measured: None,
             alive: now,
             beyond: None,
             is_alert: false,
-            is_away: false,
+            away: None,
         }
     }
 
@@ -40,8 +36,13 @@ impl Watch {
         &self.purpose
     }
 
-    pub fn has_settled(&self) -> bool {
-        self.has_settled
+    /// It was well once, as somebody else knows.
+    pub fn settle(&mut self, has_settled: bool) {
+        self.purpose.has_settled |= has_settled;
+    }
+
+    pub fn set_quiet(&mut self, is_quiet: bool) {
+        self.purpose.is_quiet = is_quiet;
     }
 
     pub fn value(&self) -> Option<i32> {
@@ -65,7 +66,7 @@ impl Watch {
             return;
         };
         if is_well(&limit, value) {
-            self.has_settled = true;
+            self.purpose.has_settled = true;
             self.is_alert = false;
         }
         if is_beyond(&limit, value) {
@@ -78,14 +79,15 @@ impl Watch {
     /// Whether EvolOS reaches devices at all. Once it does again, each sensor has
     /// its full time for a new value.
     pub fn reach(&mut self, is_reached: bool, now: Duration) {
-        if self.is_away && is_reached {
+        if !is_reached {
+            self.away.get_or_insert(now);
+        } else if self.away.take().is_some() {
             self.alive = now;
         }
-        self.is_away = !is_reached;
     }
 
     pub fn state(&mut self, now: Duration) -> Watched {
-        if self.has_settled
+        if self.purpose.has_settled
             && let (Some(limit), Some(since)) = (self.purpose.limit, self.beyond)
             // Only a value can say it. If none came since then, it is silent.
             && (self.is_alert || self.last(now).saturating_sub(since) >= Duration::from_secs(limit.lasts.into()))
@@ -93,8 +95,8 @@ impl Watch {
             self.is_alert = true;
             return Watched::Alert { since };
         }
-        if self.is_away {
-            return Watched::Away;
+        if let Some(since) = self.away {
+            return Watched::Away { since };
         }
         if now.saturating_sub(self.alive) >= self.purpose.silence() {
             let is_unproven = self.value.is_some() && self.measured.is_none();
@@ -107,7 +109,7 @@ impl Watch {
         match (self.value, self.purpose.limit, self.beyond) {
             (None, ..) => Watched::New,
             (Some(_), None, _) => Watched::Well,
-            (Some(_), Some(_), _) if !self.has_settled => Watched::Settling,
+            (Some(_), Some(_), _) if !self.purpose.has_settled => Watched::Settling,
             (Some(_), Some(_), Some(since)) => Watched::Beyond { since },
             (Some(_), Some(_), None) => Watched::Well,
         }
@@ -142,7 +144,9 @@ mod tests {
             owner: [1; 16],
             name: "5F:temperature".into(),
         };
-        Watch::new(Purpose::new(sensor, what_for), has_settled, at(0))
+        let mut purpose = Purpose::new(sensor, "Board".into(), what_for);
+        purpose.has_settled = has_settled;
+        Watch::new(purpose, at(0))
     }
 
     /// One value a minute.
@@ -193,8 +197,8 @@ mod tests {
     fn a_restart_does_not_hide_a_freezer_that_thaws() {
         let mut before = watch(Use::Freezer, false);
         measure(&mut before, COLD, 0..1);
-        assert!(before.has_settled());
-        let mut after = watch(Use::Freezer, before.has_settled());
+        assert!(before.purpose().has_settled);
+        let mut after = watch(Use::Freezer, before.purpose().has_settled);
         measure(&mut after, WARM, 0..21);
         assert!(needs_a_person(after.state(at(20))));
     }
@@ -248,7 +252,7 @@ mod tests {
         let mut watch = watch(Use::Freezer, true);
         measure(&mut watch, COLD, 0..1);
         watch.reach(false, at(1));
-        assert_eq!(watch.state(at(600)), Watched::Away);
+        assert_eq!(watch.state(at(600)), Watched::Away { since: at(1) });
         watch.reach(true, at(600));
         assert_eq!(watch.state(at(629)), Watched::Well);
         assert_eq!(watch.state(at(630)), Watched::Silent { since: at(600) });

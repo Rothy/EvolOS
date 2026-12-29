@@ -37,6 +37,12 @@ impl Trial {
         self.proof
     }
 
+    /// What a card says. An old result is not worth a word any more.
+    pub fn shown(&mut self, now: Duration) -> Option<Proof> {
+        let is_old = now.saturating_sub(self.began) >= 2 * PATIENCE;
+        (!is_old).then(|| self.look(now))
+    }
+
     pub fn look(&mut self, now: Duration) -> Proof {
         if self.proof == Proof::Waiting && now.saturating_sub(self.began) >= PATIENCE {
             self.proof = Proof::NotProven;
@@ -74,6 +80,8 @@ mod tests {
         assert_eq!(trial.learn(21_999, at(299)), Proof::Waiting);
         assert_eq!(trial.look(at(300)), Proof::NotProven);
         assert_eq!(trial.learn(30_000, at(301)), Proof::NotProven, "too late");
+        assert_eq!(trial.shown(at(599)), Some(Proof::NotProven));
+        assert_eq!(trial.shown(at(600)), None);
     }
 
     #[test]

@@ -28,6 +28,8 @@ pub enum AutomationRequest {
     /// A person holds this sensor in the hand now. Its next state says what comes
     /// of it.
     Prove(ThingId),
+    /// Whether a person wants to hear of this sensor by itself.
+    Quiet { sensor: ThingId, is_quiet: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

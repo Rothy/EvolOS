@@ -1,0 +1,504 @@
+//! All sensors, what a person said about them, and what the chat has to hear of
+//! them. An answer of a person counts only once device management has saved it.
+
+use alloc::{
+    collections::{BTreeMap, BTreeSet, VecDeque},
+    string::String,
+    vec::Vec,
+};
+use core::time::Duration;
+use evolos_device::MAX_NAME;
+use evolos_protocol::{AutomationEvent, MAX_SENSORS, MAX_TAG, Sensor, ThingId, Use, Watched};
+
+use crate::{kept::short, proof::Trial, purpose::Purpose, watch::Watch};
+
+/// More have no room in what device management saves.
+pub const MOST_PURPOSES: usize = 200;
+/// How often time alone can change something, such as a sensor that is silent.
+const LOOK: Duration = Duration::from_secs(10);
+/// It measures only how warm its own chip is.
+const OWN_WARMTH: &str = "MPU6050";
+/// Made to measure the air around it.
+const BEST: &str = "HTS221";
+
+/// What device management says about one value.
+#[derive(Clone, Debug)]
+pub struct Measured {
+    pub id: ThingId,
+    pub part: String,
+    pub what: String,
+    pub unit: String,
+    pub thousandths: Option<i32>,
+    pub measured: Option<Duration>,
+    pub device: String,
+    pub room: Option<String>,
+    pub is_reached: bool,
+}
+
+struct One {
+    /// `None` until device management named it since the last start.
+    told: Option<Measured>,
+    is_gone: bool,
+    watch: Option<Watch>,
+    trial: Option<Trial>,
+    /// What the chat knows.
+    shown: Option<Sensor>,
+}
+
+/// What a person said, until it is saved.
+struct Answer {
+    asked: u32,
+    sensor: ThingId,
+    /// `None` ends the automation.
+    purpose: Option<Purpose>,
+    is_sent: bool,
+}
+
+#[derive(Default)]
+pub struct Watching {
+    all: BTreeMap<ThingId, One>,
+    answers: Vec<Answer>,
+    /// How many answers each state has that device management still has to save.
+    sent: VecDeque<usize>,
+    for_chat: VecDeque<AutomationEvent>,
+    changed: BTreeSet<ThingId>,
+    look_at: Option<Duration>,
+    /// Devices with sensors that a person accepted, as named on this channel.
+    owners: BTreeSet<[u8; 16]>,
+    is_complete: bool,
+}
+
+impl One {
+    fn new() -> One {
+        One {
+            told: None,
+            is_gone: false,
+            watch: None,
+            trial: None,
+            shown: None,
+        }
+    }
+
+    /// How well it fits to the question. `None` if it does not at all.
+    fn rank(&self) -> Option<u8> {
+        if self.watch.is_some() {
+            return Some(0);
+        }
+        let told = self.told.as_ref().filter(|_| !self.is_gone)?;
+        let is_temperature = told.what == "temperature" && told.unit == "°C";
+        match told.part.as_str() {
+            _ if !is_temperature => None,
+            OWN_WARMTH => None,
+            BEST => Some(1),
+            _ => Some(2),
+        }
+    }
+
+    fn sensor(&mut self, id: &ThingId, is_asked: bool, now: Duration) -> Sensor {
+        let watched = match &mut self.watch {
+            Some(_) if self.is_gone => Watched::Gone,
+            Some(watch) => watch.state(now),
+            None => Watched::Well,
+        };
+        let purpose = self.watch.as_ref().map(Watch::purpose);
+        let told = self.told.as_ref();
+        let from = told.map(|told| &told.device);
+        let from = from.or(purpose.map(|purpose| &purpose.from));
+        Sensor {
+            id: id.clone(),
+            what: told.map_or_else(|| "temperature".into(), |told| told.what.clone()),
+            unit: told.map_or_else(|| "°C".into(), |told| told.unit.clone()),
+            thousandths: told.and_then(|told| told.thousandths),
+            from: from.cloned().unwrap_or_default(),
+            room: told.and_then(|told| told.room.clone()),
+            is_asked,
+            what_for: purpose.map(|purpose| purpose.what_for),
+            limit: purpose.and_then(|purpose| purpose.limit),
+            watched,
+            proof: self.trial.as_mut().and_then(|trial| trial.shown(now)),
+            is_quiet: purpose.is_some_and(|purpose| purpose.is_quiet),
+        }
+    }
+}
+
+/// What device management says.
+impl Watching {
+    /// Nothing is known to be new any more, but the values stay until then.
+    pub fn disconnected(&mut self) {
+        self.owners.clear();
+        self.is_complete = false;
+        self.sent.clear();
+        // Perhaps it is saved. Then it comes back with the state.
+        for answer in core::mem::take(&mut self.answers) {
+            self.not_saved(answer.asked);
+        }
+        self.touch_all();
+    }
+
+    /// Every device with sensors was named. Its sensors come with the first visit,
+    /// which can be much later.
+    pub fn complete(&mut self) {
+        self.is_complete = true;
+        let lost = self
+            .all
+            .keys()
+            .filter(|id| !self.owners.contains(&id.owner));
+        let lost: Vec<ThingId> = lost.cloned().collect();
+        lost.iter().for_each(|id| self.gone(id));
+    }
+
+    /// A device has sensors, or none any more.
+    pub fn bus(&mut self, owner: [u8; 16], is_accepted: bool) {
+        if is_accepted {
+            self.owners.insert(owner);
+            for one in self.of(owner) {
+                if let Some(one) = self.all.get_mut(&one) {
+                    one.is_gone = false;
+                }
+                self.changed.insert(one);
+            }
+        } else if self.owners.remove(&owner) || self.is_complete {
+            for id in self.of(owner) {
+                self.gone(&id);
+            }
+        }
+    }
+
+    fn of(&self, owner: [u8; 16]) -> Vec<ThingId> {
+        let all = self.all.keys().filter(|id| id.owner == owner);
+        all.cloned().collect()
+    }
+
+    /// Returns whether there is something new to save.
+    pub fn learn(&mut self, told: Measured, now: Duration) -> bool {
+        let id = told.id.clone();
+        let is_known = self.all.contains_key(&id);
+        if id.name.len() > MAX_NAME || (!is_known && self.all.len() >= MAX_SENSORS) {
+            return false;
+        }
+        let told = Measured {
+            part: short(told.part, MAX_NAME),
+            what: short(told.what, MAX_NAME),
+            unit: short(told.unit, MAX_NAME),
+            device: short(told.device, MAX_NAME),
+            room: told.room.map(|room| short(room, MAX_TAG)),
+            ..told
+        };
+        let one = self.all.entry(id.clone()).or_insert_with(One::new);
+        one.is_gone = false;
+        let mut is_news = false;
+        if let Some(value) = told.thousandths {
+            if let Some(watch) = &mut one.watch {
+                let before = watch.purpose().has_settled;
+                watch.learn(value, told.measured, now);
+                is_news = watch.purpose().has_settled != before;
+            }
+            let last = one.told.as_ref().and_then(|last| last.measured);
+            if let Some(trial) = &mut one.trial
+                && (told.measured.is_none() || told.measured > last)
+            {
+                trial.learn(value, now);
+            }
+        }
+        one.told = Some(told);
+        self.reach(now);
+        self.touch(&id);
+        is_news
+    }
+
+    /// Its device was removed. A purpose never goes silently with it.
+    pub fn gone(&mut self, id: &ThingId) {
+        match self.all.get_mut(id) {
+            Some(one) if one.watch.is_some() => {
+                (one.is_gone, one.trial) = (true, None);
+                self.touch(id);
+            }
+            _ => self.forget(id),
+        }
+    }
+
+    /// If not one of several devices is reached, it is not the fault of any of them.
+    fn reach(&mut self, now: Duration) {
+        let there = self.all.iter().filter(|(_, one)| !one.is_gone);
+        let reached = there.filter_map(|(id, one)| Some((id.owner, one.told.as_ref()?.is_reached)));
+        let mut owners = BTreeSet::new();
+        let mut is_reached = false;
+        for (owner, one) in reached {
+            owners.insert(owner);
+            is_reached |= one;
+        }
+        let is_reached = is_reached || owners.len() < 2;
+        for one in self.all.values_mut() {
+            if let Some(watch) = &mut one.watch {
+                watch.reach(is_reached, now);
+            }
+        }
+    }
+
+    fn forget(&mut self, id: &ThingId) {
+        if let Some(one) = self.all.remove(id)
+            && one.shown.is_some()
+        {
+            self.for_chat
+                .push_back(AutomationEvent::SensorGone(id.clone()));
+        }
+        self.changed.remove(id);
+        self.touch(id);
+    }
+
+    fn ids(&self, wanted: impl Fn(&One) -> bool) -> impl Iterator<Item = ThingId> {
+        let all = self.all.iter().filter(move |(_, one)| wanted(one));
+        all.map(|(id, _)| id.clone())
+    }
+}
+
+/// What has to stay after a restart.
+impl Watching {
+    /// With every answer that is not saved yet, because it asks for that.
+    pub fn purposes(&mut self) -> Vec<Purpose> {
+        let all = self.all.values().filter_map(|one| one.watch.as_ref());
+        let mut purposes: BTreeMap<ThingId, Purpose> = all
+            .map(|watch| (watch.purpose().sensor.clone(), watch.purpose().clone()))
+            .collect();
+        for answer in &self.answers {
+            match &answer.purpose {
+                Some(purpose) => {
+                    purposes.insert(answer.sensor.clone(), purpose.clone());
+                }
+                None => _ = purposes.remove(&answer.sensor),
+            }
+        }
+        purposes.into_values().collect()
+    }
+
+    /// The last state of [`Watching::purposes`] is on its way.
+    pub fn sent(&mut self) {
+        let new = self.answers.iter_mut().filter(|answer| !answer.is_sent);
+        let count = new.map(|answer| answer.is_sent = true).count();
+        self.sent.push_back(count);
+    }
+
+    /// Whether an answer still waits to be sent.
+    pub fn is_waiting(&self) -> bool {
+        self.answers.iter().any(|answer| !answer.is_sent)
+    }
+
+    /// Device management has saved the oldest state that was sent, or it could not.
+    /// Returns whether something has to be saved again.
+    pub fn kept(&mut self, is_saved: bool, now: Duration) -> bool {
+        let count = self.sent.pop_front().unwrap_or_default();
+        let count = count.min(self.answers.len());
+        let answers: Vec<Answer> = self.answers.drain(..count).collect();
+        let is_wrong = !is_saved && !answers.is_empty();
+        for answer in answers {
+            if !is_saved {
+                self.not_saved(answer.asked);
+                continue;
+            }
+            self.set(answer.sensor, answer.purpose, now);
+            let id = answer.asked;
+            self.for_chat.push_back(AutomationEvent::Chosen { id });
+        }
+        is_wrong
+    }
+
+    fn not_saved(&mut self, id: u32) {
+        self.for_chat.push_back(AutomationEvent::NotChosen { id });
+    }
+
+    fn set(&mut self, id: ThingId, purpose: Option<Purpose>, now: Duration) {
+        let Some(purpose) = purpose else {
+            if let Some(one) = self.all.get_mut(&id) {
+                (one.watch, one.trial) = (None, None);
+                if one.is_gone || one.told.is_none() {
+                    self.forget(&id);
+                }
+            }
+            self.touch(&id);
+            return;
+        };
+        let has_limit = purpose.limit.is_some();
+        let one = self.all.entry(id.clone()).or_insert_with(One::new);
+        let mut watch = Watch::new(purpose, now);
+        one.trial = None;
+        if let Some(told) = &one.told
+            && let Some(value) = told.thousandths
+        {
+            watch.learn(value, told.measured, now);
+            one.trial = has_limit.then(|| Trial::new(value, now));
+        }
+        one.watch = Some(watch);
+        one.is_gone = self.is_complete && !self.owners.contains(&id.owner);
+        self.reach(now);
+        self.touch(&id);
+    }
+
+    /// These count from now on. Whatever is not among them has no purpose. Only
+    /// that something was well once is never forgotten.
+    pub fn remember(&mut self, purposes: Vec<Purpose>, now: Duration) {
+        let mut new: BTreeMap<ThingId, Purpose> = purposes
+            .into_iter()
+            .map(|one| (one.sensor.clone(), one))
+            .collect();
+        let old: Vec<ThingId> = self.ids(|one| one.watch.is_some()).collect();
+        for id in old {
+            let known = self.all.get(&id).and_then(|one| one.watch.as_ref());
+            let known = known.map(Watch::purpose);
+            let is_same = |new: &Purpose| {
+                known.is_some_and(|old| (old.what_for, old.limit) == (new.what_for, new.limit))
+            };
+            match new.remove(&id) {
+                // Its watch goes on, or every break would begin its time again.
+                Some(purpose) if is_same(&purpose) => {
+                    if let Some(watch) = self.all.get_mut(&id).and_then(|one| one.watch.as_mut()) {
+                        watch.settle(purpose.has_settled);
+                        watch.set_quiet(purpose.is_quiet);
+                    }
+                    self.touch(&id);
+                }
+                other => self.set_quietly(id, other, now),
+            }
+        }
+        for (id, purpose) in new {
+            self.set_quietly(id, Some(purpose), now);
+        }
+    }
+
+    /// Nobody just chose it, so nobody has to hold the sensor in the hand.
+    fn set_quietly(&mut self, id: ThingId, purpose: Option<Purpose>, now: Duration) {
+        self.set(id.clone(), purpose, now);
+        if let Some(one) = self.all.get_mut(&id) {
+            one.trial = None;
+        }
+    }
+}
+
+/// What the chat wants and hears.
+impl Watching {
+    /// False if it cannot be. Then the answer is on its way already.
+    pub fn choose(&mut self, asked: u32, sensor: ThingId, what_for: Option<Use>) -> bool {
+        let count = self.purposes().len();
+        let one = self.all.get(&sensor);
+        let has_purpose = one.is_some_and(|one| one.watch.is_some());
+        let is_there = one.is_some_and(|one| !one.is_gone && one.rank().is_some());
+        let has_room = has_purpose || count < MOST_PURPOSES;
+        let from = one.and_then(|one| {
+            let told = one.told.as_ref().map(|told| &told.device);
+            told.or_else(|| Some(&one.watch.as_ref()?.purpose().from))
+        });
+        let from = from.cloned();
+        let is_possible = match what_for {
+            Some(_) => is_there && has_room && from.is_some(),
+            None => has_purpose,
+        };
+        if !is_possible {
+            self.not_saved(asked);
+            return false;
+        }
+        let from = from.unwrap_or_default();
+        let purpose = what_for.map(|what_for| Purpose::new(sensor.clone(), from, what_for));
+        self.answers.push(Answer {
+            asked,
+            sensor,
+            purpose,
+            is_sent: false,
+        });
+        true
+    }
+
+    pub fn refuse(&mut self, asked: u32) {
+        self.not_saved(asked);
+    }
+
+    pub fn prove(&mut self, sensor: &ThingId, now: Duration) {
+        if let Some(one) = self.all.get_mut(sensor)
+            && let Some(value) = one.told.as_ref().and_then(|told| told.thousandths)
+            && one.watch.is_some()
+        {
+            one.trial = Some(Trial::new(value, now));
+            self.touch(sensor);
+        }
+    }
+
+    /// Returns whether there is something new to save.
+    pub fn quiet(&mut self, sensor: &ThingId, is_quiet: bool) -> bool {
+        let one = self.all.get_mut(sensor);
+        let Some(watch) = one.and_then(|one| one.watch.as_mut()) else {
+            return false;
+        };
+        watch.set_quiet(is_quiet);
+        self.touch(sensor);
+        true
+    }
+
+    pub fn chat_connected(&mut self) {
+        self.for_chat.clear();
+        for one in self.all.values_mut() {
+            one.shown = None;
+        }
+        self.touch_all();
+    }
+
+    /// What was asked for is still saved, but nobody waits for the answer.
+    pub fn chat_lost(&mut self) {
+        self.for_chat.clear();
+    }
+
+    pub fn next_for_chat(&mut self, now: Duration) -> Option<AutomationEvent> {
+        if self.look_at.is_none_or(|at| now >= at) {
+            self.look_at = Some(now + LOOK);
+            let watched: Vec<ThingId> = self.ids(|one| one.watch.is_some()).collect();
+            self.changed.extend(watched);
+        }
+        // First the sensor, then the answer about it.
+        while let Some(id) = self.changed.pop_first() {
+            let is_asked = self.asked(id.owner) == Some(&id);
+            let Some(one) = self.all.get_mut(&id) else {
+                continue;
+            };
+            let sensor = one.sensor(&id, is_asked, now);
+            if one.shown.as_ref() != Some(&sensor) {
+                one.shown = Some(sensor.clone());
+                return Some(AutomationEvent::Sensor(sensor));
+            }
+        }
+        self.for_chat.pop_front()
+    }
+
+    /// When time alone can change something.
+    pub fn deadline(&self) -> Option<Duration> {
+        let is_watching = self.all.values().any(|one| one.watch.is_some());
+        self.look_at.filter(|_| is_watching)
+    }
+
+    /// The one value of a device that a person is asked about.
+    fn asked(&self, owner: [u8; 16]) -> Option<&ThingId> {
+        let first = ThingId {
+            owner,
+            name: String::new(),
+        };
+        let own = self.all.range(first..);
+        let own = own.take_while(|(id, _)| id.owner == owner);
+        let ranked = own.filter_map(|(id, one)| Some((one.rank()?, id)));
+        ranked.min().map(|(_, id)| id)
+    }
+
+    /// Another value of its device can be the one that is asked about now.
+    fn touch(&mut self, id: &ThingId) {
+        let owner = id.owner;
+        let first = ThingId {
+            owner,
+            name: String::new(),
+        };
+        let own = self.all.range(first..);
+        let own = own.take_while(|(id, _)| id.owner == owner);
+        self.changed.extend(own.map(|(id, _)| id.clone()));
+    }
+
+    fn touch_all(&mut self) {
+        self.changed = self.all.keys().cloned().collect();
+    }
+}
+
+#[cfg(test)]
+mod tests;

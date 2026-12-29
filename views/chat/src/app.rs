@@ -120,6 +120,10 @@ pub enum Action {
     OpenChat,
     OpenDevices,
     OpenAutomation,
+    /// Leads from an alert to its card.
+    ShowAlert,
+    /// The person has seen the alert.
+    SeeAlert,
     /// Opens the menu with the views, for the keyboard.
     ShowViews,
     /// Opens the question whether to share the view of this message.
@@ -520,7 +524,8 @@ impl App {
         // The lists say how long ago something was.
         let has_times = matches!(self.view, View::Devices | View::Automation);
         // A wish without an answer ends after a while, also behind another view.
-        let has_times = has_times || self.automation.is_waiting();
+        let has_times =
+            has_times || self.automation.is_waiting() || self.automation.alert().is_some();
         let of_devices = has_times.then_some(Duration::from_secs(30));
         let rests = [
             self.setup.clock.rest(),
@@ -844,7 +849,9 @@ impl App {
             | ThingChange::Switch(..)
             | ThingChange::Choose(..)
             | ThingChange::Change(_)
-            | ThingChange::Prove(_) => {}
+            | ThingChange::Prove(_)
+            | ThingChange::End(_)
+            | ThingChange::Quiet(..) => {}
         }
     }
 

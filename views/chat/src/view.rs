@@ -1,5 +1,6 @@
 //! Arranges the elements of the chat.
 
+mod alert;
 mod cells;
 mod question;
 
@@ -30,6 +31,8 @@ use evolos_setup::{
     models::described,
     network::{self, Mood},
 };
+
+use alert::draw_alert;
 
 use crate::{
     app::{Action, App, Author, Message, Model, STARTERS, View},
@@ -91,6 +94,14 @@ impl App {
                 Drawn { items, ..line }
             }
         };
+        if let Some(alert) = self.alert_to_show() {
+            let mut scene = self.scene(&mut fonts, whole);
+            draw_alert(&mut scene, whole, &alert);
+            let above = scene.finish();
+            drawn.items.extend(above.items);
+            drawn.hits.extend(above.hits);
+            drawn.stops.extend(above.stops);
+        }
         if let Some(question) = self.question {
             let mut scene = self.scene(&mut fonts, whole);
             self.draw_question(&mut scene, whole, question);

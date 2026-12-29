@@ -30,6 +30,7 @@ const PROVEN: &str = "It works. The value rose in your hand.";
 const NOT_PROVEN: &str = "The value did not rise. Hold the sensor itself, not its case, and try \
                           again.";
 const NOT_SAVED: &str = "This could not be saved, so nothing has changed. Try again.";
+const QUIET: &str = "You turned the alerts off. This card still says how it goes.";
 const ONLY_HERE: &str = "You see it on the screen of this EvolOS, and only while it is on.";
 
 impl Automation {
@@ -85,7 +86,14 @@ impl Automation {
         if let Some((tone, title, text)) = self.watched(sensor) {
             flow.add(|at| scene.alert(at, tone, title, &text));
         }
-        if let Some(promise) = promise(sensor) {
+        if sensor.watched == Watched::Gone {
+            let end = button(Action::End(number), "Remove this card");
+            flow.add(|at| scene.buttons(at, &[end]));
+            return flow.height();
+        }
+        if sensor.is_quiet {
+            flow.add(|at| scene.body(at, QUIET));
+        } else if let Some(promise) = promise(sensor) {
             flow.add(|at| scene.body(at, &promise));
             flow.near(|at| scene.note(at, ONLY_HERE));
         }
@@ -103,6 +111,14 @@ impl Automation {
             buttons.push(button(Action::Prove(number), "Test the sensor"));
         }
         buttons.push(button(Action::Change(number), "Change"));
+        if sensor.limit.is_some() {
+            let (is_quiet, label) = if sensor.is_quiet {
+                (false, "Turn alerts on")
+            } else {
+                (true, "Turn alerts off")
+            };
+            buttons.push(button(Action::Quiet(number, is_quiet), label));
+        }
         flow.add(|at| scene.buttons(at, &buttons));
         flow.height()
     }
@@ -126,7 +142,7 @@ impl Automation {
                 (Tone::Info, "", text)
             }
             Watched::Alert { since } => {
-                let (title, todo) = alert(what_for);
+                let (title, todo) = reason(what_for);
                 let text = match ago(since) {
                     Some(time) => format!("This began {time} ago. {todo}"),
                     None => todo.into(),
@@ -150,7 +166,12 @@ impl Automation {
                  device."
                     .into(),
             ),
-            Watched::Away => (
+            Watched::Gone => (
+                Tone::Warning,
+                "Nobody watches this any more",
+                "Its device was removed. Pair it again, or remove this card.".into(),
+            ),
+            Watched::Away { .. } => (
                 Tone::Warning,
                 "",
                 "EvolOS does not reach your devices now, so it cannot watch this.".into(),
@@ -176,9 +197,13 @@ fn title(group: &Group) -> String {
     let Some(one) = group.one() else {
         return String::new();
     };
-    match group.main.and_then(|(_, sensor)| sensor.what_for) {
-        Some(Use::Other) | None => one.from.clone(),
-        Some(what_for) => format!("{}: {}", name(what_for), one.from),
+    called(group.main.map_or(one, |(_, sensor)| sensor))
+}
+
+pub(crate) fn called(sensor: &Sensor) -> String {
+    match sensor.what_for {
+        Some(Use::Other) | None => sensor.from.clone(),
+        Some(what_for) => format!("{}: {}", name(what_for), sensor.from),
     }
 }
 
@@ -221,7 +246,7 @@ const fn beyond(what_for: Use) -> &'static str {
 }
 
 /// What happened, and what to do.
-const fn alert(what_for: Use) -> (&'static str, &'static str) {
+pub(crate) const fn reason(what_for: Use) -> (&'static str, &'static str) {
     match what_for {
         Use::Freezer => (
             "The freezer is getting warm",

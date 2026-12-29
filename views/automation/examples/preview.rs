@@ -328,6 +328,7 @@ fn sensor(from: &str, what: &str, unit: &str, thousandths: i32) -> Sensor {
         limit: None,
         watched: Watched::Well,
         proof: None,
+        is_quiet: false,
     }
 }
 

@@ -49,7 +49,7 @@ impl Group<'_> {
         match self.main {
             Some((_, sensor)) => match sensor.watched {
                 Watched::Alert { .. } => 0,
-                Watched::Silent { .. } if sensor.limit.is_some() => 1,
+                Watched::Silent { .. } | Watched::Gone if sensor.limit.is_some() => 1,
                 _ if sensor.what_for.is_none() => 2,
                 _ => 3,
             },
@@ -71,6 +71,18 @@ impl Sensors {
             last_id: self.last_id,
             ..Sensors::default()
         };
+    }
+
+    pub fn get(&self, number: u32) -> Option<&Sensor> {
+        let mut all = self.all.values();
+        all.find(|(one, _)| *one == number)
+            .map(|(_, sensor)| sensor)
+    }
+
+    /// Those that a person wants to hear of.
+    pub fn watched(&self) -> impl Iterator<Item = (u32, &Sensor)> {
+        let all = self.all.values().map(|(number, sensor)| (*number, sensor));
+        all.filter(|(_, sensor)| sensor.limit.is_some() && !sensor.is_quiet)
     }
 
     pub fn learn(&mut self, sensor: Sensor) {
@@ -134,7 +146,7 @@ impl Sensors {
     pub fn choose(
         &mut self,
         number: u32,
-        what_for: Use,
+        what_for: Option<Use>,
         now: Duration,
     ) -> Option<AutomationRequest> {
         if self.is_saving(number) {
@@ -152,7 +164,7 @@ impl Sensors {
         Some(AutomationRequest::Choose {
             id,
             sensor,
-            what_for: Some(what_for),
+            what_for,
         })
     }
 
@@ -173,6 +185,11 @@ impl Sensors {
         while let Some(late) = self.choices.iter().find(|one| is_late(one)) {
             self.chosen(late.id, false);
         }
+    }
+
+    pub fn quiet(&self, number: u32, is_quiet: bool) -> Option<AutomationRequest> {
+        let sensor = self.id_of(number)?.clone();
+        Some(AutomationRequest::Quiet { sensor, is_quiet })
     }
 
     pub fn prove(&self, number: u32) -> Option<AutomationRequest> {

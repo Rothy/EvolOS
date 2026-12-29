@@ -71,11 +71,13 @@ struct Arriving {
 enum Content {
     View(String),
     Driver(SharedDriver),
+    OldDevice(String),
 }
 
 enum Part {
     View(String),
     Driver(DriverPart),
+    OldDevice(String),
 }
 
 impl Content {
@@ -83,6 +85,7 @@ impl Content {
         match part {
             Part::View(_) => Content::View(String::new()),
             Part::Driver(_) => Content::Driver(SharedDriver::default()),
+            Part::OldDevice(_) => Content::OldDevice(String::new()),
         }
     }
 
@@ -90,12 +93,16 @@ impl Content {
         match self {
             Content::View(_) => SharingProblem::View,
             Content::Driver(_) => SharingProblem::Driver,
+            Content::OldDevice(_) => SharingProblem::OldDevice,
         }
     }
 
     fn add(&mut self, part: Part) -> Result<(), SharingProblem> {
         match (self, part) {
-            (Content::View(text), Part::View(new)) if text.len() + new.len() <= LONGEST => {
+            (Content::View(text), Part::View(new))
+            | (Content::OldDevice(text), Part::OldDevice(new))
+                if text.len() + new.len() <= LONGEST =>
+            {
                 *text += &new;
                 Ok(())
             }
@@ -108,6 +115,7 @@ impl Content {
         match self {
             Content::View(text) => Contribution::new(text),
             Content::Driver(driver) => Contribution::of_driver(driver),
+            Content::OldDevice(text) => Contribution::of_old_device(text),
         }
     }
 }
@@ -156,6 +164,9 @@ impl Sharing {
             }
             Input::Chat(SharingRequest::Driver { id, part, last }) => {
                 self.arrive(id, Part::Driver(part), last);
+            }
+            Input::Chat(SharingRequest::OldDevice { id, text, last }) => {
+                self.arrive(id, Part::OldDevice(text), last);
             }
             Input::Chat(SharingRequest::Stop) => self.stop(),
             Input::FetcherConnected => self.has_fetcher = true,

@@ -5,8 +5,10 @@
 extern crate alloc;
 
 mod answer;
+mod known;
 pub mod photo;
 mod question;
+mod saved;
 #[cfg(test)]
 mod tests;
 
@@ -64,6 +66,8 @@ pub struct Analysis {
     /// The photo that goes with the last question.
     shown: Option<usize>,
     answer: String,
+    /// What the program kept, until all of it is here.
+    arriving: String,
     /// The model already got a second chance to write in the right form.
     was_unreadable: bool,
 }
@@ -212,6 +216,14 @@ impl Analysis {
                     ..Analysis::default()
                 };
                 self.chat_connected();
+                self.keep("");
+            }
+            AnalysisRequest::Restore { text, last } if step == Step::Empty => {
+                self.arriving += &text;
+                if last || self.arriving.len() > saved::LONGEST {
+                    let text = mem::take(&mut self.arriving);
+                    self.restore(&text);
+                }
             }
             AnalysisRequest::Answer(text) if step == Step::Thinking => {
                 let room = LONGEST_ANSWER.saturating_sub(self.answer.len());
@@ -219,6 +231,28 @@ impl Analysis {
             }
             AnalysisRequest::Answered(end) if step == Step::Thinking => self.answered(end),
             _ => {}
+        }
+    }
+
+    fn keep(&mut self, text: &str) {
+        let mut rest = parts(text).peekable();
+        while let Some(part) = rest.next() {
+            let (text, last) = (part.into(), rest.peek().is_none());
+            self.tell(AnalysisEvent::Keep { text, last });
+        }
+    }
+
+    fn restore(&mut self, text: &str) {
+        let Some(saved) = saved::read(text) else {
+            return;
+        };
+        *self = Analysis {
+            outputs: mem::take(&mut self.outputs),
+            ..saved
+        };
+        self.chat_connected();
+        if self.state.step == AnalysisStep::Photo {
+            self.look();
         }
     }
 
@@ -247,6 +281,7 @@ impl Analysis {
         let photo = self.shown.and_then(|index| self.photos.get(index));
         let known = Known {
             wish: &self.wish,
+            others: known::known(&format!("{} {}", self.wish, self.state.name)),
             notes: &self.notes,
             history: &self.history,
         };
@@ -305,6 +340,7 @@ impl Analysis {
         // Once a device is dangerous, no later answer opens it.
         self.state.stays_closed |= answer.stays_closed;
         self.tell_answer();
+        self.keep(&saved::write(self));
         if answer.step == AnalysisStep::Photo && !self.has_looked {
             self.look();
         }

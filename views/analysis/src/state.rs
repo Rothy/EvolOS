@@ -41,6 +41,10 @@ pub enum Action {
     /// Makes room for another device.
     Clear,
     Details,
+    /// Wants to share the results, or not after all.
+    WantToShare,
+    /// The program shows what others would see, and asks.
+    Share,
 }
 
 /// What the program does for the view.
@@ -49,6 +53,14 @@ pub enum Order {
     Tell(AnalysisRequest),
     /// The model stops its answer.
     StopModel,
+}
+
+/// What the program says about sharing.
+#[derive(Default)]
+pub(crate) struct Sharing {
+    pub is_possible: bool,
+    pub button: Option<&'static str>,
+    pub note: Option<String>,
 }
 
 #[derive(Default)]
@@ -70,6 +82,9 @@ pub struct Analysis {
     /// The model that is asked, empty if none can see and search.
     pub(crate) model: String,
     pub(crate) has_details: bool,
+    /// The person said so before the AI began.
+    pub(crate) wants_to_share: bool,
+    pub(crate) sharing: Sharing,
     /// The height of the bar with the buttons, 0 if they scroll with the rest.
     pub foot: i32,
     orders: Vec<Order>,
@@ -88,6 +103,31 @@ impl Analysis {
     pub fn open(&mut self, device: &str) {
         self.leave_page();
         self.wish = cut(device.trim()).into();
+    }
+
+    /// The name of the device and what the model noted about it, unless it still
+    /// thinks.
+    pub fn results(&self) -> Option<(&str, &str)> {
+        let is_there = self.has_begun && self.state.step != Step::Thinking;
+        let notes = self.notes.trim();
+        (is_there && !notes.is_empty()).then_some((&self.state.name, notes))
+    }
+
+    pub fn wants_to_share(&self) -> bool {
+        self.wants_to_share
+    }
+
+    pub fn set_sharing(
+        &mut self,
+        is_possible: bool,
+        button: Option<&'static str>,
+        note: Option<String>,
+    ) {
+        self.sharing = Sharing {
+            is_possible,
+            button,
+            note,
+        };
     }
 
     pub fn step(&self) -> Step {
@@ -126,6 +166,8 @@ impl Analysis {
                 self.has_begun |=
                     !matches!(state.step, Step::Empty | Step::Thinking | Step::Failed);
                 self.has_begun &= state.step != Step::Empty;
+                // For the next device, the person decides again.
+                self.wants_to_share &= state.step != Step::Empty || self.state.step == Step::Empty;
                 self.state = state;
             }
             AnalysisEvent::Said(text) => {
@@ -153,7 +195,10 @@ impl Analysis {
             } => self.pictures.begin(index.into(), width, height),
             AnalysisEvent::Pixels { index, data } => self.pictures.add(index.into(), &data),
             AnalysisEvent::AllPhotos(0) => self.pictures.clear(),
-            AnalysisEvent::AllPhotos(_) | AnalysisEvent::See(_) | AnalysisEvent::Ask { .. } => {}
+            AnalysisEvent::AllPhotos(_)
+            | AnalysisEvent::See(_)
+            | AnalysisEvent::Ask { .. }
+            | AnalysisEvent::Keep { .. } => {}
         }
     }
 
@@ -162,6 +207,7 @@ impl Analysis {
         self.pictures = old.pictures;
         self.pictures.clear();
         (self.model, self.wish) = (old.model, old.wish);
+        self.wants_to_share = old.wants_to_share;
     }
 
     pub fn set_model(&mut self, name: String) {
@@ -190,6 +236,11 @@ impl Analysis {
                 self.has_details = !self.has_details;
                 return;
             }
+            Action::WantToShare => {
+                self.wants_to_share = !self.wants_to_share;
+                return;
+            }
+            Action::Share => return,
             Action::Close | Action::ChooseModel => {}
             Action::Begin => {
                 let wish = mem::take(&mut self.wish);

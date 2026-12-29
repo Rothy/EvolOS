@@ -5,7 +5,8 @@ use crate::{
 };
 use evolos_elements::{paint::Shape, style::BUTTON};
 use evolos_protocol::{
-    AnalysisState, Cloud, ModelEvent, RemoteModel, Server, WorkshopEvent, WorkshopRequest, keys,
+    AnalysisState, Cloud, ModelEvent, RemoteModel, Server, ViewsEvent, ViewsRequest, WorkshopEvent,
+    WorkshopRequest, keys,
 };
 use std::vec;
 
@@ -102,6 +103,60 @@ fn what_a_person_writes_is_for_the_analysis() {
     press(&mut app, keys::ENTER);
     let say = tell(AnalysisRequest::Say("it is white".into()));
     assert!(caused(&mut app).contains(&say));
+}
+
+#[test]
+fn a_question_is_answered_right_away() {
+    let mut app = started();
+    app.setup.models.restore(with_eyes());
+    write(&mut app, "upcycle\n");
+    go_to(&mut app, AnalysisStep::Question);
+    assert!(shows(&mut app, "Write your answer"));
+    assert_eq!(app.focus, Some(Action::Write));
+    caused(&mut app);
+    write(&mut app, "a meter\n");
+    let say = tell(AnalysisRequest::Say("a meter".into()));
+    assert!(caused(&mut app).contains(&say));
+
+    app.show(View::Chat);
+    app.focus = None;
+    go_to(&mut app, AnalysisStep::Thinking);
+    go_to(&mut app, AnalysisStep::Question);
+    assert_eq!(app.focus, None, "the person is somewhere else");
+}
+
+#[test]
+fn an_analysis_waits_on_the_stick() {
+    let keep = |text: &str, last| AnalysisEvent::Keep {
+        text: text.into(),
+        last,
+    };
+    let restore = [tell(AnalysisRequest::Restore {
+        text: "one two".into(),
+        last: true,
+    })];
+    let mut app = started();
+    app.analysis_connected();
+    app.views_connected();
+    app.views(ViewsEvent::AllSent);
+    caused(&mut app);
+    app.analysis(keep("one ", false));
+    assert_eq!(caused(&mut app), []);
+    app.analysis(keep("two", true));
+    let [Effect::Views(ViewsRequest::Save { place, data, .. })] = &caused(&mut app)[..] else {
+        panic!("it is not saved");
+    };
+    app.analysis_connected();
+    assert_eq!(caused(&mut app), restore, "the cell began again");
+
+    let mut next = started();
+    next.analysis_connected();
+    next.views_connected();
+    assert_eq!(caused(&mut next), []);
+    let (place, data, last) = (*place, data.clone(), true);
+    next.views(ViewsEvent::Content { place, data, last });
+    next.views(ViewsEvent::AllSent);
+    assert_eq!(caused(&mut next), restore, "once");
 }
 
 /// The baseline of the first line that begins with these words.

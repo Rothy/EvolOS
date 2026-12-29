@@ -102,7 +102,7 @@ impl Analysis {
                 quiet(Action::CannotShow, "I cannot take this photo"),
                 another,
             ]),
-            Step::Choice => Vec::from([another]),
+            Step::Choice | Step::Question => Vec::from([another]),
             Step::Task => Vec::from([
                 strong(Action::Done, "Done"),
                 other(Action::DidNotWork, "It did not work"),
@@ -135,6 +135,7 @@ impl Analysis {
         flow.add(|at| self.draw_findings(scene, at));
         flow.apart(|at| self.draw_now(scene, at));
         flow.apart(|at| self.draw_details(scene, at));
+        flow.add(|at| self.draw_sharing(scene, at));
         flow.height()
     }
 
@@ -163,6 +164,14 @@ impl Analysis {
             self.model
         );
         flow.near(|at| scene.note(at, &text));
+        if self.sharing.is_possible {
+            let label = "Share the results with everybody";
+            let action = Some(Action::WantToShare);
+            flow.apart(|at| scene.checkbox(at, label, self.wants_to_share, action));
+            let text = "The next person with this device does not have to begin again. You read \
+                        everything before it is sent. Your photos are not part of it.";
+            flow.near(|at| scene.note(at, text));
+        }
     }
 
     /// What is confirmed, and what a photo still has to show.
@@ -228,6 +237,7 @@ impl Analysis {
                 flow.add(|at| self.draw_safety(scene, at));
                 flow.add(|at| scene.alert(at, Tone::Warning, "", &self.problem));
                 self.draw_photos(scene, &mut flow);
+                flow.near(|at| scene.note(at, "If words are enough, write them below."));
             }
             Step::Choice => {
                 flow.add(|at| scene.heading(at, 2, "What it can become"));
@@ -240,6 +250,12 @@ impl Analysis {
                 flow.add(|at| self.draw_safety(scene, at));
                 let text = "If something looks different, write it below.";
                 flow.add(|at| scene.note(at, text));
+            }
+            Step::Question => {
+                flow.add(|at| scene.heading(at, 2, "A question for you"));
+                flow.near(|at| scene.body(at, &self.task));
+                flow.add(|at| scene.note(at, "Write your answer below and press Enter."));
+                flow.add(|at| self.draw_safety(scene, at));
             }
             Step::End => flow.add(|at| scene.heading(at, 2, "That was it")),
             Step::Failed => {
@@ -320,6 +336,16 @@ impl Analysis {
         for (index, way) in self.ways.iter().enumerate() {
             flow.add(|at| draw_way(scene, at, way, Action::Choose(index as u8)));
         }
+        flow.height()
+    }
+
+    fn draw_sharing(&self, scene: &mut Scene, at: At) -> i32 {
+        let mut flow = Flow::new(at);
+        if let Some(label) = self.sharing.button {
+            let button = Button::new(Some(Action::Share), label, Look::Outlined);
+            flow.add(|at| scene.buttons(at, &[button]));
+        }
+        flow.near(|at| scene.note(at, self.sharing.note.as_deref().unwrap_or_default()));
         flow.height()
     }
 

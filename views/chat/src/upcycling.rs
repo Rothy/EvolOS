@@ -13,7 +13,7 @@ use evolos_protocol::{
 };
 use evolos_setup::{Section, models::described};
 
-use crate::app::{App, Effect, Model, View};
+use crate::app::{Action, App, Effect, Model, View};
 
 /// A question of the analysis on its way.
 #[derive(Default)]
@@ -22,6 +22,10 @@ pub(crate) struct Lookup {
     question: String,
     photo: Vec<u8>,
     is_complete: bool,
+    /// What the stick should keep, until all of it is here.
+    keeping: String,
+    /// The analysis runs and nobody has told it yet what the stick kept.
+    needs_restoring: bool,
     /// The model has it.
     pub(crate) is_asked: bool,
 }
@@ -35,12 +39,55 @@ impl App {
                 self.lookup.is_complete |= last;
                 self.go_on_errand();
             }
-            _ => self.analysis.event(event),
+            AnalysisEvent::Keep { text, last } => {
+                self.lookup.keeping.push_str(&text);
+                if last {
+                    let text = mem::take(&mut self.lookup.keeping);
+                    self.lookup.needs_restoring = false;
+                    self.kept.keep_analysis(text);
+                    self.save_views();
+                }
+            }
+            _ => {
+                let was_asking = self.is_analysis_asking();
+                self.analysis.event(event);
+                if self.is_analysis_asking() && !was_asking && self.question.is_none() {
+                    self.focus = Some(Action::Write);
+                }
+                let is_done = self.analysis.step() == AnalysisStep::End;
+                if is_done && self.view == View::Analysis {
+                    self.offer_old_device();
+                }
+            }
         }
+    }
+
+    pub fn analysis_connected(&mut self) {
+        self.analysis_lost();
+        self.lookup.needs_restoring = true;
+        self.restore_analysis();
+    }
+
+    /// The analysis and the stick can come in any order.
+    pub(crate) fn restore_analysis(&mut self) {
+        let Some(text) = self.kept.analysis().filter(|_| self.lookup.needs_restoring) else {
+            return;
+        };
+        let mut rest = parts(text).peekable();
+        while let Some(part) = rest.next() {
+            self.effects
+                .push(Effect::Analysis(AnalysisRequest::Restore {
+                    text: part.into(),
+                    last: rest.peek().is_none(),
+                }));
+        }
+        self.lookup.needs_restoring = false;
     }
 
     pub fn analysis_lost(&mut self) {
         self.analysis.lost();
+        self.lookup.keeping.clear();
+        self.lookup.needs_restoring = false;
         self.forget_lookup();
         if self.lookup.is_asked {
             self.ask_model(ModelRequest::Stop);
@@ -132,10 +179,14 @@ impl App {
 
     /// Does what the user chose in the view.
     pub fn change_analysis(&mut self, change: Change) {
+        if matches!(change, Change::Close | Change::Clear | Change::Replace) {
+            self.offer_old_device();
+        }
         self.analysis.act(change);
         match change {
             Change::Close => self.show(View::Chat),
             Change::ChooseModel => self.open(Section::Model),
+            Change::Share => self.share_old_device(),
             _ => {}
         }
     }
@@ -156,6 +207,11 @@ impl App {
     /// The person wrote something while nobody can listen.
     pub(crate) fn is_analysis_busy(&self) -> bool {
         self.view == View::Analysis && self.analysis.step() == AnalysisStep::Thinking
+    }
+
+    /// It waits for an answer in words, and the person sees that.
+    pub(crate) fn is_analysis_asking(&self) -> bool {
+        self.view == View::Analysis && self.analysis.step() == AnalysisStep::Question
     }
 
     /// The model that sees and searches.

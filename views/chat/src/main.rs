@@ -264,7 +264,7 @@ impl Chat {
                     }
                     Service::Analysis => {
                         self.analysis = Some(Link::new(channel));
-                        self.app.analysis_lost();
+                        self.app.analysis_connected();
                     }
                     Service::Updates => {
                         self.updates = Some(Link::new(channel));

@@ -202,6 +202,123 @@ fn a_person_can_say_something_at_any_time() {
 }
 
 #[test]
+fn nobody_begins_again_with_a_known_device() {
+    let mut world = World::default();
+    world.give(Input::ChatConnected);
+    world.request(AnalysisRequest::Begin("IKEA Tradfri gateway".into()));
+    let (question, _) = world.asked();
+    assert!(question.contains("Polybus_5C"));
+    let (question, _) = World::begun().asked();
+    assert!(!question.contains("Others shared"), "nobody knows this one");
+}
+
+/// What the program would keep now.
+fn kept(world: &World) -> Option<String> {
+    let mut text = String::new();
+    let mut all = None;
+    for event in &world.chat {
+        if let AnalysisEvent::Keep { text: part, last } = event {
+            text += part;
+            if *last {
+                all = Some(mem::take(&mut text));
+            }
+        }
+    }
+    all
+}
+
+fn restored(text: &str) -> World {
+    let mut world = World::default();
+    world.give(Input::ChatConnected);
+    let mut rest = parts(text).peekable();
+    while let Some(part) = rest.next() {
+        let (text, last) = (part.into(), rest.peek().is_none());
+        world.request(AnalysisRequest::Restore { text, last });
+    }
+    world
+}
+
+#[test]
+fn an_analysis_goes_on_after_a_restart() {
+    for step in ["photo", "choice", "task", "question", "end"] {
+        let mut world = World::begun();
+        world.answers(step);
+        let text = kept(&world).unwrap();
+        let mut after = restored(&text);
+        assert_eq!(after.step(), world.step());
+        assert_eq!(after.analysis.notes, world.analysis.notes);
+        assert_eq!(after.analysis.ways, world.analysis.ways);
+        let looks = after.storage == [PhotosRequest::First];
+        assert_eq!(looks, step == "photo", "photos are not kept");
+        after.request(AnalysisRequest::Say("hello".into()));
+        let (question, _) = after.asked();
+        assert!(question.contains("my old gateway") && question.contains("likely X1"));
+    }
+}
+
+#[test]
+fn a_dangerous_device_stays_closed_after_a_restart() {
+    let mut world = World::begun();
+    world.answers("photo");
+    world.analysis.state.stays_closed = true;
+    let text = saved::write(&world.analysis);
+    assert!(restored(&text).analysis.state.stays_closed);
+}
+
+#[test]
+fn nothing_is_left_of_a_device_that_is_forgotten() {
+    let mut world = World::begun();
+    world.answers("task");
+    world.request(AnalysisRequest::Clear);
+    assert_eq!(kept(&world).unwrap(), "");
+}
+
+#[test]
+fn what_is_kept_can_be_anything() {
+    let mut world = World::begun();
+    world.answers("task");
+    let text = kept(&world).unwrap();
+    let thinking = text.replace("Task", "Thinking");
+    let long = "x".repeat(saved::LONGEST + MAX_TEXT);
+    for text in ["", "{}", &text[..text.len() / 2], &thinking, &long] {
+        assert_eq!(restored(text).step(), AnalysisStep::Empty);
+    }
+    let old = "{}";
+    world.request(AnalysisRequest::Restore {
+        text: old.into(),
+        last: true,
+    });
+    assert_eq!(world.step(), AnalysisStep::Task, "a running one stays");
+}
+
+#[test]
+fn a_changed_file_cannot_flood_the_program() {
+    let mut world = World::begun();
+    world.answers("choice");
+    let (finding, way) = (
+        world.analysis.findings[0].clone(),
+        world.analysis.ways[0].clone(),
+    );
+    world.analysis.said = "x".repeat(9000);
+    world.analysis.findings = vec![finding; 99];
+    world.analysis.ways = vec![way; 99];
+    let after = restored(&saved::write(&world.analysis)).analysis;
+    assert_eq!(after.said.len(), MAX_REMARK);
+    assert_eq!((after.findings.len(), after.ways.len()), (6, 3));
+}
+
+#[test]
+fn a_question_needs_no_photo() {
+    let mut world = World::begun();
+    world.answers("question");
+    assert_eq!(world.step(), AnalysisStep::Question);
+    assert_eq!(world.storage, []);
+    world.chat.clear();
+    world.request(AnalysisRequest::Say("a meter".into()));
+    assert!(world.asked().0.contains("The person said: a meter\n"));
+}
+
+#[test]
 fn an_answer_that_makes_no_sense_gets_one_more_try() {
     let mut broken = answer("photo");
     broken["task"] = "".into();

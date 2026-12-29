@@ -7,7 +7,7 @@ use evolos_protocol::{
 use crate::{Action, Analysis, Order};
 
 const SIZE: (i32, i32) = (1366, 768);
-const STEPS: [Step; 7] = [
+const STEPS: [Step; 8] = [
     Step::Empty,
     Step::Thinking,
     Step::Photo,
@@ -15,6 +15,7 @@ const STEPS: [Step; 7] = [
     Step::Task,
     Step::End,
     Step::Failed,
+    Step::Question,
 ];
 
 fn go_to(view: &mut Analysis, step: Step) {
@@ -91,6 +92,27 @@ fn words(view: &mut Analysis, size: (i32, i32)) -> String {
 fn told(view: &mut Analysis, action: Action) -> Vec<Order> {
     view.act(action);
     view.take_orders()
+}
+
+#[test]
+fn each_device_is_shared_only_if_the_person_said_so() {
+    let mut view = at(Step::Empty);
+    let sharing = |view: &mut Analysis| view.set_sharing(true, Some("Share"), None);
+    assert!(
+        !actions(&mut view).contains(&Action::WantToShare),
+        "nobody can"
+    );
+    sharing(&mut view);
+    assert!(actions(&mut view).contains(&Action::WantToShare));
+    view.act(Action::WantToShare);
+    assert!(view.wants_to_share() && view.results().is_none());
+    go_to(&mut view, Step::Thinking);
+    assert_eq!(view.results(), None, "it still thinks");
+    go_to(&mut view, Step::Task);
+    assert_eq!(view.results(), Some(("Small gateway", "Chip X1, likely")));
+    assert!(actions(&mut view).contains(&Action::Share));
+    go_to(&mut view, Step::Empty);
+    assert!(!view.wants_to_share());
 }
 
 #[test]

@@ -36,7 +36,7 @@ impl App {
                     self.stop_sharing();
                 }
                 self.web.asked = None;
-                self.sharing.forget_driver();
+                self.sharing.forget_offer();
                 self.focus = None;
             }
             Action::Starter(index) => {

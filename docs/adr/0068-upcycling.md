@@ -43,9 +43,20 @@ How it is built:
 - **[`analysis`](../../services/analysis) holds no rights.** It reads photos of any origin and answers that quote the web, so it must not reach anything else. The storage reads the photos for it, and its questions go through the chat to the model, like those of the [workshop](0035-workshop-for-drivers.md).
 - **It makes each photo new.** So the place, the time and all other data in the file stay on the PC. A photo leaves the PC only when the person selects it.
 - **The rules for safety are in the program and not only in the question to the model.** The warning about mains voltage is on every page that asks for something. An answer that does not say whether the device has to stay closed counts as none.
+- **What others know comes first.** The folders of [`upcycling/`](../../upcycling) are part of `analysis`. If the words of the person fit a device there, the model reads its folder with the first question. So nobody begins again, no server learns which device a person has, and photos still have to confirm that it is the same version. New folders arrive with the next version of EvolOS.
+- **An analysis stays.** After each answer, the chat puts it next to the views on the stick, without the photos. Only `analysis` knows what the text means. One device at a time.
+- **Words are enough where they are enough.** For a question such as which tools a person has, there is a page of its own with the field for the answer, and no photo.
 - **The model remembers nothing.** Each question brings its own notes and what happened so far. So a conversation in the chat and an analysis do not mix.
 
 ### What is shared
+
+**The person is asked at the beginning whether they want to share the results. Decided** on 2026-12-29:
+
+> "Vielleicht sollte beim ersten Schritt upcycling nachgefragt werden, ob man die Ergbenisse mit der Community teilen möchte, das sparte allen beim nächsten Mal Zeit."
+
+In English: perhaps the first step should ask whether the person wants to share the results with the community, which saves everybody time the next time.
+
+It is a box to tick, and it is empty at first. A tick sends nothing by itself: when the person leaves the device or is done, EvolOS shows every letter of the text and asks. Whoever did not tick it finds the button **Share** in the analysis. The text is the name of the device and the notes of the AI. It goes the way of [views and drivers](0024-sharing.md), as an issue in the name of the person. No program turns it into a folder yet, so a maintainer reads it and does that. The setting for sharing has no kind of its own for this, because the box asks each time.
 
 **Each device gets a folder in [`upcycling/`](../../upcycling), and the photos are not in it. Decided.** They are public in the storage of the website, and the folder only links to them. So the repository stays small.
 
@@ -74,8 +85,8 @@ How it is built:
 ## Open
 
 - How a photo gets from EvolOS into the storage without a key for everybody
-- Saving an analysis. Today it is gone after a restart
-- Making a folder for [`upcycling/`](../../upcycling) from the notes, and sharing it
+- Making a folder for [`upcycling/`](../../upcycling) from a shared issue with a program
+- Sharing photos
 - Photos from a phone without carrying the stick, and photos with a [camera](0063-cameras.md) at the PC, which today shows its picture to no other cell
 - Under which license people share their photos
 - The storage itself. The website is not decided yet

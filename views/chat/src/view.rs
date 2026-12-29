@@ -124,6 +124,7 @@ impl App {
             }
             View::Analysis => {
                 self.name_model_with_eyes();
+                self.show_old_device_share();
                 self.analysis.view(fonts, size)
             }
             View::Chat | View::Made(_) => Vec::new(),

@@ -26,6 +26,9 @@ pub enum SharingRequest {
         part: DriverPart,
         last: bool,
     },
+    /// What an AI found out about an old device, over several messages: its name,
+    /// an empty line and the notes.
+    OldDevice { id: u32, text: String, last: bool },
 }
 
 /// Each text can come in several messages, one after another.
@@ -112,6 +115,8 @@ pub enum SharingProblem {
     TooLong,
     /// The driver has no sources, EvolOS cannot run it, or too much waits already.
     Driver,
+    /// It says nothing about an old device.
+    OldDevice,
 }
 
 /// GitHub takes no longer text in an issue, in letters.

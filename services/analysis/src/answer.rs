@@ -5,9 +5,9 @@ use alloc::{string::String, vec::Vec};
 use evolos_protocol::{AnalysisStep, Effort, Finding, MAX_REMARK, Way};
 use serde::Deserialize;
 
-const MOST_FINDINGS: usize = 6;
-const MOST_WAYS: usize = 3;
-const LONGEST_NAME: usize = 80;
+pub const MOST_FINDINGS: usize = 6;
+pub const MOST_WAYS: usize = 3;
+pub const LONGEST_NAME: usize = 80;
 const LONGEST_NOTES: usize = 12 << 10;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -54,6 +54,7 @@ enum RawStep {
     Photo,
     Choice,
     Task,
+    Question,
     End,
 }
 
@@ -103,6 +104,7 @@ pub fn read(text: &str) -> Option<Answer> {
             RawStep::Photo => AnalysisStep::Photo,
             RawStep::Choice => AnalysisStep::Choice,
             RawStep::Task => AnalysisStep::Task,
+            RawStep::Question => AnalysisStep::Question,
             RawStep::End => AnalysisStep::End,
         },
         task: line(&raw.task, MAX_REMARK),
@@ -110,7 +112,9 @@ pub fn read(text: &str) -> Option<Answer> {
         notes: cut(raw.notes.trim(), LONGEST_NOTES).into(),
     };
     let leads_on = match answer.step {
-        AnalysisStep::Photo | AnalysisStep::Task => !answer.task.is_empty(),
+        AnalysisStep::Photo | AnalysisStep::Task | AnalysisStep::Question => {
+            !answer.task.is_empty()
+        }
         AnalysisStep::Choice => !answer.ways.is_empty(),
         _ => !answer.say.is_empty(),
     };

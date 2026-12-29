@@ -12,13 +12,16 @@ sheet, the chip inside is a CYW43907 with a Cortex-R4 and 2 MB of memory (murata
 The radio for the lamps is an EFR32MG1P (photo, proven).";
 
 pub fn show(all: &mut Pictures) {
+    all.app.sharing_connected();
     all.enter("upcycle my gateway");
     all.save("upcycling-no-model", USUAL);
     all.app.setup.models.restore(RemoteModel {
         server: Server::Cloud(Cloud::Claude),
         name: "claude-sonnet-5-6".into(),
     });
+    all.app.change_analysis(Action::WantToShare);
     save(all, "start");
+    all.app.change_analysis(Action::WantToShare);
     all.app.change_analysis(Action::Begin);
 
     go_to(all, AnalysisStep::Thinking, "gateway");
@@ -84,6 +87,21 @@ pub fn show(all: &mut Pictures) {
     save(all, "task");
     all.app.change_analysis(Action::Details);
     save(all, "details");
+    all.app.change_analysis(Action::Details);
+    say(
+        all,
+        "Good, that is clear now. Next we look for the right contacts.",
+    );
+    let task = "Which of these do you have: a multimeter, a fine soldering iron, a USB serial \
+                adapter?";
+    all.app.analysis(AnalysisEvent::Task(task.into()));
+    find(all, [true, true, true]);
+    note(all);
+    go_to(all, AnalysisStep::Question, "IKEA gateway for lamps");
+    save(all, "question");
+    all.app.change_analysis(Action::Share);
+    save(all, "share");
+    all.app.act(evolos_chat::app::Action::Cancel);
     say(all, "Your gateway works again, and it belongs to you.");
     go_to(all, AnalysisStep::End, "IKEA gateway for lamps");
     save(all, "end");

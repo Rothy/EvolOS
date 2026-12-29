@@ -39,6 +39,12 @@ pub enum AnalysisRequest {
     /// Part of the answer to [`AnalysisEvent::Ask`].
     Answer(String),
     Answered(End),
+    /// Part of what [`AnalysisEvent::Keep`] once said. Goes on from there if
+    /// there is no device yet.
+    Restore {
+        text: String,
+        last: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -73,6 +79,9 @@ pub enum AnalysisEvent {
     See(Vec<u8>),
     /// Part of a question that only a model can answer that sees and searches.
     Ask { text: String, last: bool },
+    /// Part of what the program keeps until the next start. Replaces what it
+    /// kept before. Without any text, there is nothing to keep.
+    Keep { text: String, last: bool },
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +112,8 @@ pub enum AnalysisStep {
     End,
     /// The model did not answer.
     Failed,
+    /// The person answers a question in words.
+    Question,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

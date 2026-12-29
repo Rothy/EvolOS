@@ -1,5 +1,5 @@
-//! What everybody will see: an issue with a view, with parts of one or with a
-//! driver.
+//! What everybody will see: an issue with a view, with parts of one, with a
+//! driver or with what is known about an old device.
 
 use alloc::{
     format,
@@ -11,6 +11,7 @@ use evolos_view_parts::Parts;
 use serde_json::{Value, json};
 
 mod driver;
+mod old_device;
 
 /// GitHub allows more, but nobody reads more.
 const MOST_TITLE: usize = 200;

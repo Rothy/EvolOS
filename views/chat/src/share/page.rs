@@ -25,7 +25,7 @@ use crate::{
 };
 
 pub(super) const LIST: i32 = 560;
-const CODE: i32 = 860;
+pub(super) const LETTERS: i32 = 860;
 /// Where the text next to a checkbox begins.
 const BESIDE_MARK: i32 = 32;
 /// A checkbox has room above and below its line of text.
@@ -57,6 +57,9 @@ impl App {
             (Question::SignIn, _) => self.draw_sign_in(scene, &mut scroll),
             _ if let Some(driver) = &self.sharing.driver => {
                 self.draw_driver(scene, &mut scroll, driver);
+            }
+            _ if let Some(offer) = &self.sharing.old_device_offer => {
+                self.draw_old_device(scene, &mut scroll, offer);
             }
             (_, Page::Part(offer, part)) => self.draw_part(scene, &mut scroll, offer, part),
             (_, page) => self.draw_offers(scene, &mut scroll, page, &mut open),
@@ -176,17 +179,19 @@ impl App {
 
 /// Every letter that others will see.
 pub(super) fn draw_text(scene: &mut Scene, scroll: &mut Scroll, title: &str, text: &str) {
-    let body = |scene: &mut Scene, at: At| {
-        let width = (at.width - 2 * INSET).max(1);
-        let page = plain(scene.fonts, text, SMALL, Face::Mono, width);
-        let height = page.height + 2 * INSET;
-        scene.fill(Rect::new(at.x, at.y, at.width, height), RADIUS, GROUND);
-        scene.page(&page, (at.x + INSET, at.y + INSET), MUTED);
-        height
-    };
-    scene.dialog_with_foot(CODE, title, scroll, body, |scene, at| {
+    let body = |scene: &mut Scene, at: At| draw_letters(scene, at, text);
+    scene.dialog_with_foot(LETTERS, title, scroll, body, |scene, at| {
         scene.buttons(at, &[back()])
     });
+}
+
+pub(super) fn draw_letters(scene: &mut Scene, at: At, text: &str) -> i32 {
+    let width = (at.width - 2 * INSET).max(1);
+    let page = plain(scene.fonts, text, SMALL, Face::Mono, width);
+    let height = page.height + 2 * INSET;
+    scene.fill(Rect::new(at.x, at.y, at.width, height), RADIUS, GROUND);
+    scene.page(&page, (at.x + INSET, at.y + INSET), MUTED);
+    height
 }
 
 fn back() -> Button<'static, Action> {

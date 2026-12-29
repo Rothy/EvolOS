@@ -8,10 +8,11 @@ use evolos_script::{Host, Value};
 
 use crate::{
     Area, Limit, Outside, PAGE, Port, Rights, START,
+    network::{Card, network},
     usb::{Usb, usb},
 };
 
-pub const ALL: [&str; 7] = [
+pub const ALL: [&str; 8] = [
     "time",
     "log",
     "ports",
@@ -19,6 +20,7 @@ pub const ALL: [&str; 7] = [
     "memory",
     "input",
     "usb",
+    "network",
 ];
 
 const MOST_MEMORY: usize = 1 << 20;
@@ -41,6 +43,8 @@ pub struct State {
     /// Address and size of each block of memory.
     blocks: Vec<(u64, usize)>,
     pub usb: Usb,
+    /// As soon as the program tells about its network card.
+    pub card: Option<Card>,
 }
 
 impl State {
@@ -91,13 +95,32 @@ impl State {
     }
 
     /// Finds the block that holds these bytes, and their place in it.
-    fn block(&self, address: u64, bytes: u8) -> Option<(Area, usize)> {
+    pub fn block(&self, address: u64, bytes: usize) -> Result<(Area, usize), String> {
         let mut blocks = self.blocks.iter().enumerate();
-        blocks.find_map(|(index, &(start, size))| {
+        let found = blocks.find_map(|(index, &(start, size))| {
             let place = address.checked_sub(start)?;
-            let is_inside = place + u64::from(bytes) <= size as u64;
+            let is_inside = place + bytes as u64 <= size as u64;
             is_inside.then_some((Area::Memory(index), place as usize))
+        });
+        found.ok_or_else(|| {
+            format!("The address 0x{address:X} is not in memory that this program has taken.")
         })
+    }
+
+    pub fn copy_from(&self, address: u64, bytes: usize) -> Result<Vec<u8>, String> {
+        let (area, start) = self.block(address, bytes)?;
+        let mut outside = self.outside.borrow_mut();
+        let places = start..start + bytes;
+        Ok(places.map(|at| outside.read(area, at, 1) as u8).collect())
+    }
+
+    pub fn copy_to(&self, address: u64, bytes: &[u8]) -> Result<(), String> {
+        let (area, start) = self.block(address, bytes.len())?;
+        let mut outside = self.outside.borrow_mut();
+        for (at, &byte) in bytes.iter().enumerate() {
+            outside.write(area, start + at, 1, byte.into());
+        }
+        Ok(())
     }
 }
 
@@ -115,6 +138,7 @@ impl Calls {
             "memory" => rights.memory,
             "input" => rights.input,
             "usb" => rights.usb.is_some(),
+            "network" => rights.network,
             _ => true,
         };
         Calls {
@@ -128,6 +152,7 @@ impl Calls {
                 lines: 0,
                 blocks: Vec::new(),
                 usb: Usb::new(rights.usb.unwrap_or_default()),
+                card: None,
             })),
         }
     }
@@ -156,6 +181,7 @@ impl Host for Calls {
             "registers" => registers(state, self.registers, function, &given),
             "memory" => memory(state, function, &given),
             "usb" => usb(state, function, &given),
+            "network" => network(state, function, &given),
             _ => input(state, function, &given),
         }
     }
@@ -282,12 +308,7 @@ fn memory(state: &mut State, function: &str, given: &Given) -> Result<Value, Str
     let Some(access) = Access::of(function) else {
         return given.unknown("memory.take, read8, read16, read32, write8, write16 and write32");
     };
-    let address = given.whole(0, "the address", 0..=1 << 53)? as u64;
-    let Some(place) = state.block(address, access.bytes) else {
-        return Err(format!(
-            "The address 0x{address:X} is not in memory that this program has taken."
-        ));
-    };
+    let place = state.block(given.address(0)?, access.bytes.into())?;
     access.run(state, place, given)
 }
 
@@ -373,7 +394,12 @@ impl Given<'_> {
         self.wrong(&needed, name, index)
     }
 
-    fn flag(&self, index: usize, name: &str) -> Result<bool, String> {
+    pub fn address(&self, index: usize) -> Result<u64, String> {
+        let address = self.whole(index, "the address", 0..=1 << 53)?;
+        Ok(address as u64)
+    }
+
+    pub fn flag(&self, index: usize, name: &str) -> Result<bool, String> {
         let flag = self.value(index).as_flag();
         flag.map_or_else(|| self.wrong("true or false", name, index), Ok)
     }

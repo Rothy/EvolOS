@@ -11,6 +11,7 @@ const RIGHTS: Rights = Rights {
     memory: false,
     input: true,
     usb: None,
+    network: false,
 };
 
 /// A controller with a keyboard and a mouse.

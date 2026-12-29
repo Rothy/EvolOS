@@ -3,8 +3,8 @@ use core::time::Duration;
 use evolos_cell::{Handle, api::Error, log, now, wait};
 
 use crate::{
-    CardState, FrameEvent, FrameJoin, FrameRequest, FromManager, InputEvent, Link, MANAGER,
-    MAX_LINES, ROUND, Service, ToManager, VERSION, WindowEvent, split_frame,
+    CardState, DeviceIds, FrameEvent, FrameJoin, FrameRequest, FromManager, InputEvent, Link,
+    MANAGER, MAX_LINES, ROUND, Service, ToManager, VERSION, WindowEvent, split_frame,
 };
 
 /// The part every driver of an input device has in common: its connections to
@@ -121,6 +121,32 @@ pub trait Ethernet {
     fn send(&mut self, frame: &[u8]) -> Result<bool, Broken>;
 }
 
+impl<C: Ethernet> Ethernet for &mut C {
+    fn address(&self) -> [u8; 6] {
+        (**self).address()
+    }
+
+    fn has_cable(&mut self) -> bool {
+        (**self).has_cable()
+    }
+
+    fn speed(&mut self) -> Option<u32> {
+        (**self).speed()
+    }
+
+    fn has_stopped(&mut self, time: Duration) -> bool {
+        (**self).has_stopped(time)
+    }
+
+    fn receive(&mut self) -> Result<Option<Vec<u8>>, Broken> {
+        (**self).receive()
+    }
+
+    fn send(&mut self, frame: &[u8]) -> Result<bool, Broken> {
+        (**self).send(frame)
+    }
+}
+
 const BREAKS: &str = "breaks the rules";
 const POLL: Duration = Duration::from_millis(4);
 /// How long a driver that gives up waits for somebody to tell.
@@ -138,11 +164,11 @@ pub struct Started<C> {
 /// The part every driver of network cards has in common.
 pub struct NetworkDriver {
     manager: Link<ToManager, FromManager>,
-    network: Option<Network>,
+    network: Option<CardLink>,
 }
 
-/// The connection to the network.
-struct Network {
+/// The connection of a card to the network.
+pub struct CardLink {
     link: Link<FrameEvent, FrameRequest>,
     joins: [FrameJoin; MAX_LINES],
     /// What it knows about each card.
@@ -208,12 +234,7 @@ impl NetworkDriver {
                     },
                     Some(channel),
                 ) => {
-                    self.network = Some(Network {
-                        link: Link::new(channel),
-                        joins: Default::default(),
-                        states: Default::default(),
-                        faults: 0,
-                    });
+                    self.network = Some(CardLink::new(channel));
                 }
                 other => return Some(other),
             }
@@ -300,7 +321,8 @@ impl NetworkDriver {
     }
 }
 
-enum Problem {
+/// Who broke the rules or is gone.
+pub enum Problem {
     Card(FrameEvent),
     Network,
 }
@@ -311,7 +333,27 @@ impl From<Error> for Problem {
     }
 }
 
-impl Network {
+impl CardLink {
+    pub fn new(channel: Handle) -> Self {
+        CardLink {
+            link: Link::new(channel),
+            joins: Default::default(),
+            states: Default::default(),
+            faults: 0,
+        }
+    }
+
+    /// Passes on what waits on both sides, for a driver with one card.
+    pub fn serve_one(&mut self, ids: DeviceIds, card: &mut impl Ethernet) -> Result<(), Problem> {
+        let one = Working {
+            number: 0,
+            vendor: ids.vendor,
+            device: ids.product,
+            card,
+        };
+        self.serve(&mut [one], &[])
+    }
+
     fn tell(&mut self, faults: &[FrameEvent]) -> Result<(), Error> {
         while let Some(fault) = faults.get(self.faults) {
             self.link.send(fault)?;

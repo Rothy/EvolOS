@@ -206,12 +206,18 @@ impl Workshop {
                 self.draw_log(scene, &mut flow, "What it reports");
                 let label = "What is wrong?";
                 flow.add(|at| draw_field(scene, at, label, words));
-                let text = format!(
-                    "If it works, EvolOS keeps the driver. If not, {} corrects it with up to {} \
-                     questions.",
-                    self.model(),
-                    MOST_CORRECTIONS - 1
-                );
+                let (model, questions) = (self.model(), MOST_CORRECTIONS - 1);
+                let text = match self.state.device.is_network_card() {
+                    true => format!(
+                        "If it works, EvolOS keeps the driver. After a restart, it uses the card \
+                         for your network. If something is wrong, \
+                         {model} corrects it with up to {questions} questions."
+                    ),
+                    false => format!(
+                        "If it works, EvolOS keeps the driver. If not, {model} corrects it with \
+                         up to {questions} questions."
+                    ),
+                };
                 flow.near(|at| scene.note(at, &text));
             }
             Step::Works => {
@@ -416,7 +422,10 @@ fn draw_stages(scene: &mut Scene, at: At, step: Step) -> i32 {
 fn title(device: &UsbDevice) -> String {
     let name = device.name.replace(char::is_control, " ");
     match name.trim() {
-        "" => format!("USB device {:04x}:{:04x}", device.vendor, device.product),
+        "" => {
+            let bus = device.ids().bus.name().to_uppercase();
+            format!("{bus} device {:04x}:{:04x}", device.vendor, device.product)
+        }
         name => name.into(),
     }
 }

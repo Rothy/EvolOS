@@ -10,7 +10,8 @@ use alloc::{
     vec::Vec,
 };
 use evolos_protocol::{
-    DriverPart, MAX_DEVICE_NAME, MAX_SOURCE, SharingProblem, SharingRequest, TriedDevice, parts,
+    Bus, DriverPart, MAX_DEVICE_NAME, MAX_SOURCE, SharingProblem, SharingRequest, TriedDevice,
+    parts,
 };
 
 /// In bytes, as in `tools/shared.py`.
@@ -29,7 +30,7 @@ A model wrote the program in the workshop of EvolOS from what it knows, without 
 const WORKS: &str = "A person used this driver with this device and confirmed that it works.";
 const UNKNOWN: &str = "Nobody has confirmed yet that it works.";
 
-/// A driver for a USB device, and all that others get to know about it.
+/// A driver from the workshop, and all that others get to know about it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SharedDriver {
     pub device: TriedDevice,
@@ -121,7 +122,7 @@ impl SharedDriver {
         let words: Vec<&str> = name.split_whitespace().collect();
         let name: String = words.join(" ").chars().take(MAX_DEVICE_NAME).collect();
         if name.is_empty() {
-            return "USB device".into();
+            return format!("{} device", self.device.bus.name().to_uppercase());
         }
         name.trim_end().into()
     }
@@ -132,11 +133,16 @@ impl SharedDriver {
         } else {
             "untested"
         };
+        let bus = self.device.bus.name();
+        let rights = match self.device.bus {
+            Bus::Usb => r#""device""#,
+            Bus::Pci => r#""device", "device-memory""#,
+        };
         format!(
-            "name = \"{}\"\nmemory_mib = 16\nrights = [\"device\"]\nprovides = []\n\n\
-             [[match]]\nbus = \"usb\"\nvendor = \"{:04x}\"\ndevice = \"{:04x}\"\n\
+            "name = \"{}\"\nmemory_mib = 16\nrights = [{rights}]\nprovides = []\n\n\
+             [[match]]\nbus = \"{bus}\"\nvendor = \"{:04x}\"\ndevice = \"{:04x}\"\n\
              status = \"{status}\"",
-            name_from(&self.device_name()),
+            name_from(&self.device_name(), bus),
             self.device.vendor,
             self.device.product,
         )
@@ -208,7 +214,7 @@ fn document(line: &str) -> String {
 }
 
 /// Of the driver and its folder.
-fn name_from(device: &str) -> String {
+fn name_from(device: &str, bus: &str) -> String {
     let is_between = |letter: char| !letter.is_ascii_alphanumeric();
     let words: Vec<&str> = device
         .split(is_between)
@@ -216,14 +222,8 @@ fn name_from(device: &str) -> String {
         .collect();
     let mut name = words.join("-").to_ascii_lowercase();
     if !name.starts_with(|letter: char| letter.is_ascii_lowercase()) {
-        name.insert_str(
-            0,
-            if name.is_empty() {
-                "usb-device"
-            } else {
-                "usb-"
-            },
-        );
+        let rest = if name.is_empty() { "device" } else { &name };
+        name = format!("{bus}-{rest}");
     }
     name.truncate(LONGEST_NAME);
     name.trim_end_matches('-').into()

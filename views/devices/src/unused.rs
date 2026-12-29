@@ -1,4 +1,4 @@
-//! USB devices that EvolOS has no driver for, and the ways to one.
+//! Devices that EvolOS has no driver for, and the ways to one.
 
 use alloc::{format, vec::Vec};
 use core::mem;
@@ -56,7 +56,7 @@ impl Devices {
 
     /// Where this device is now, because it can come back at another place.
     pub fn place_of(&self, wanted: &UsbDevice) -> Option<&[u8]> {
-        let mut same = self.unused.iter().filter(|it| is_same(it, wanted));
+        let mut same = self.unused.iter().filter(|it| it.ids() == wanted.ids());
         let first = same.clone().next();
         let same = same.find(|it| it.place == wanted.place).or(first)?;
         Some(&same.place)
@@ -69,14 +69,14 @@ impl Devices {
 
     pub(crate) fn draw_unused(&self, scene: &mut Scene, at: At, index: usize) -> i32 {
         let device = &self.unused[index];
-        let (vendor, product) = (device.vendor, device.product);
-        let (title, ids) = title(&device.name, vendor, product);
-        let is_there = |it: &UsbDevice| is_same(it, device);
+        let numbers = device.ids();
+        let (title, ids) = title(&device.name, numbers);
+        let is_there = |it: &UsbDevice| it.ids() == numbers;
         let is_begun = self.in_workshop.as_ref().is_some_and(is_there);
         let state = self.states.get(index).copied().flatten();
-        let kept = self.kept_driver(vendor, product);
+        let kept = self.kept_driver(numbers);
         let kept = kept.filter(|_| state.is_some());
-        let listed = self.listed.at_device(index, (vendor, product));
+        let listed = self.listed.at_device(index, numbers);
         let text = match state {
             Some(state) => state.text(),
             None if let Some(text) = listed.text => text,
@@ -119,8 +119,4 @@ impl Devices {
         }
         draw_card(scene, at, &title, &text, &buttons)
     }
-}
-
-fn is_same(one: &UsbDevice, other: &UsbDevice) -> bool {
-    (one.vendor, one.product) == (other.vendor, other.product)
 }

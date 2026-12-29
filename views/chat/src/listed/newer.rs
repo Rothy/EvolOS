@@ -5,13 +5,10 @@ use alloc::{format, string::String};
 use core::{mem, time::Duration};
 use evolos_devices_view::{DriverState, Origin};
 use evolos_driver_files::SharedDriver;
-use evolos_protocol::ListedDriver;
+use evolos_protocol::{DeviceIds, ListedDriver};
 
 use super::{ListedDrivers, State};
-use crate::{
-    app::{App, View},
-    kept::Ids,
-};
+use crate::app::{App, View};
 
 /// A driver that does not fit its device fails at its first questions to it.
 const PROOF: Duration = Duration::from_secs(10);
@@ -24,8 +21,8 @@ pub(super) struct Trial {
 }
 
 impl Trial {
-    fn ids(&self) -> Ids {
-        (self.offer.vendor, self.offer.product)
+    fn ids(&self) -> DeviceIds {
+        self.offer.ids()
     }
 }
 
@@ -38,7 +35,7 @@ impl ListedDrivers {
     }
 
     /// What runs instead of the kept program.
-    pub(crate) fn tried_program(&self, ids: Ids) -> Option<&String> {
+    pub(crate) fn tried_program(&self, ids: DeviceIds) -> Option<&String> {
         let trial = self.trial().filter(|trial| trial.ids() == ids)?;
         Some(&trial.driver.program)
     }
@@ -46,7 +43,7 @@ impl ListedDrivers {
 
 impl App {
     pub(super) fn try_newer(&mut self, offer: ListedDriver, driver: SharedDriver) {
-        let ids = (offer.vendor, offer.product);
+        let ids = offer.ids();
         self.listed.state = State::Trying(Trial {
             offer,
             driver,
@@ -55,14 +52,14 @@ impl App {
         self.start_with(ids);
     }
 
-    fn start_with(&mut self, ids: Ids) {
+    fn start_with(&mut self, ids: DeviceIds) {
         self.drivers.forget_ids(ids);
         self.start_drivers();
         self.show_listed();
     }
 
     /// The cell of a driver for these numbers changed.
-    pub(crate) fn newer_changed(&mut self, ids: Ids, state: DriverState) {
+    pub(crate) fn newer_changed(&mut self, ids: DeviceIds, state: DriverState) {
         let now = self.now;
         match &mut self.listed.state {
             State::Trying(trial) if trial.ids() == ids => match state {

@@ -130,7 +130,7 @@ fn a_program_that_does_not_fit_changes_nothing() {
 #[test]
 fn it_waits_for_all_devices_of_the_same_kind() {
     let (mut app, reader) = offered();
-    plug(&mut app, &[reader, device(IDS.1, 4)]);
+    plug(&mut app, &[reader, device(IDS.product, 4)]);
     assert_eq!(runs(&caused(&mut app)), [(1, 4, "old()")]);
     app.change_device(Change::LoadDriver(0));
     app.change_device(Change::Agree);
@@ -162,7 +162,7 @@ fn a_device_that_is_gone_keeps_its_old_version() {
 fn the_person_can_remove_it_meanwhile() {
     let (mut app, _) = trying();
     cell(&mut app, 0, CellState::Running);
-    app.change_device(Change::RemoveDriver(IDS.0, IDS.1));
+    app.change_device(Change::RemoveDriver(IDS));
     app.change_device(Change::Agree);
     assert!(caused(&mut app).contains(&stop(0)));
     app.tick(START + PROOF);
@@ -192,8 +192,8 @@ fn a_kept_driver_alone_never_asks_for_the_list() {
             version: 2,
         };
         let device = evolos_protocol::TriedDevice {
-            vendor: IDS.0,
-            product: IDS.1,
+            vendor: IDS.vendor,
+            product: IDS.product,
             ..Default::default()
         };
         let driver = SharedDriver {

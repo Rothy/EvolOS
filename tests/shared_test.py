@@ -211,7 +211,8 @@ PROGRAM = ROOT / "services" / "workshop" / "src" / "example.js"
 
 
 def driver_from_evolos(*words: str) -> str:
-    script = [*cargo_example("evolos-sharing", "driver"), str(PROGRAM), *words]
+    program = PROGRAM.with_name("pci.js") if "pci" in words else PROGRAM
+    script = [*cargo_example("evolos-sharing", "driver"), str(program), *words]
     issue = json.loads(subprocess.run(script, cwd=ROOT, stdout=subprocess.PIPE, check=True).stdout)
     assert issue["title"] == "Driver: Receipt Printer (04b8:0202)"
     return issue["body"]
@@ -242,6 +243,14 @@ def check_drivers() -> None:
 
     alone = run(driver_from_evolos("alone"))
     assert b"from what it knows, without documents.\n\n## How" in alone[f"{folder}/SOURCES.md"]
+
+    folder = "pci/receipt-printer"
+    files = run(driver_from_evolos("pci"))
+    assert sorted(files) == [f"{folder}/{name}" for name in names], list(files)
+    manifest = tomllib.loads(files[f"{folder}/driver.toml"].decode())
+    assert manifest["rights"] == ["device", "device-memory"] and manifest["match"][0]["bus"] == "pci"
+    answer = subprocess.run([*check, str(WORK / "shared" / folder)], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    assert (answer.returncode, answer.stdout.strip()) == (0, "receipt-printer: fine"), answer.stdout
 
     renamed = run(text.replace('"receipt-printer"', '"nvme"'))
     assert b'name = "nvme-107"\n' in renamed["usb/nvme-107/driver.toml"]
@@ -280,7 +289,7 @@ def check_refused_drivers() -> None:
     for old, *new in (
         ('"receipt-printer"', '"../x"', '"a/b"', '"A"', '""', '"-a"', '"a b"', '"' + "a" * 33 + '"', '"a"\nx = "b"'),
         ("`program.js`", "`../program.js`", "`program.rs`", "`Program.js`"),
-        ('["device"]', '["device", "files"]', "[]"),
+        ('["device"]', '["device", "files"]', '["device", "device-memory"]', "[]"),
         ("provides = []", 'provides = ["disk"]'),
         ("memory_mib = 16", "memory_mib = 4096"),
         ('bus = "usb"', 'bus = "pci"'),

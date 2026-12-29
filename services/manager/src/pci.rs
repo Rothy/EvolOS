@@ -4,6 +4,8 @@ use alloc::vec::Vec;
 use evolos_cell::api::PAGE;
 use evolos_protocol::VirtioPart;
 
+pub mod lending;
+
 /// Access to the configuration of all devices. Addresses are laid out as the
 /// port 0xCF8 expects them, without the highest bit.
 pub trait Configuration {
@@ -169,24 +171,13 @@ impl Capability {
 /// The structures the device names in its list of capabilities.
 fn capabilities(pci: &mut impl Configuration, device: &Device) -> Vec<Capability> {
     const VENDOR_SPECIFIC: u32 = 0x09;
-    /// The list lies behind the first 64 bytes, so more is a loop.
-    const MOST: usize = (256 - 64) / 4;
     const LAST: u32 = 0xEC;
     let mut found = Vec::new();
-    if pci.read(device.address | COMMAND) & HAS_CAPABILITIES == 0 {
-        return found;
-    }
-    let mut next = pci.read(device.address | FIRST_CAPABILITY) & 0xFC;
-    for _ in 0..MOST {
-        if !(0x40..=LAST).contains(&next) {
-            break;
-        }
-        let start = device.address | next;
-        let head = pci.read(start);
-        next = head >> 8 & 0xFC;
-        if head & 0xFF != VENDOR_SPECIFIC {
+    for (at, head) in capability_list(pci, device) {
+        if head & 0xFF != VENDOR_SPECIFIC || at > LAST {
             continue;
         }
+        let start = device.address | at;
         let part = match head >> 24 {
             1 => VirtioPart::Common,
             2 => VirtioPart::Notify {
@@ -208,6 +199,23 @@ fn capabilities(pci: &mut impl Configuration, device: &Device) -> Vec<Capability
     found
 }
 
+/// Where each capability is, and its first word.
+fn capability_list(pci: &mut impl Configuration, device: &Device) -> Vec<(u32, u32)> {
+    /// The list lies behind the first 64 bytes, so more is a loop.
+    const MOST: usize = (256 - 64) / 4;
+    let mut found = Vec::new();
+    if pci.read(device.address | COMMAND) & HAS_CAPABILITIES == 0 {
+        return found;
+    }
+    let mut next = pci.read(device.address | FIRST_CAPABILITY) & 0xFC;
+    while next >= 0x40 && found.len() < MOST {
+        let head = pci.read(device.address | next);
+        found.push((next, head));
+        next = head >> 8 & 0xFC;
+    }
+    found
+}
+
 /// The device must not react while its memory ranges are measured.
 fn pause(pci: &mut impl Configuration, device: &Device) -> u32 {
     // The upper half holds events that are cleared by writing a one.
@@ -222,8 +230,13 @@ fn activate(pci: &mut impl Configuration, device: &Device, command: u32) {
     pci.write(device.address | COMMAND, command);
 }
 
-/// Reads and measures a memory range of a paused device.
+/// A memory range of a paused device that fills whole pages.
 fn memory_range(pci: &mut impl Configuration, device: &Device, bar: u32) -> Option<Registers> {
+    measure(pci, device, bar).filter(|registers| registers.bytes >= PAGE)
+}
+
+/// Reads and measures a memory range of a paused device.
+fn measure(pci: &mut impl Configuration, device: &Device, bar: u32) -> Option<Registers> {
     let lower = device.address | (FIRST_BAR + bar * 4);
     let upper = lower + 4;
     let low = pci.read(lower);
@@ -248,7 +261,7 @@ fn memory_range(pci: &mut impl Configuration, device: &Device, bar: u32) -> Opti
     let bytes = size.wrapping_neg();
     let plausible = address != 0
         && bytes.is_power_of_two()
-        && (PAGE..=MAX_BYTES).contains(&bytes)
+        && bytes <= MAX_BYTES
         && address.is_multiple_of(bytes);
     plausible.then_some(Registers { address, bytes })
 }
@@ -261,10 +274,12 @@ mod tests {
     const XHCI: u32 = 0x0C_0330;
 
     #[derive(Default)]
-    struct Fake {
-        values: HashMap<u32, u32>,
+    pub struct Fake {
+        pub values: HashMap<u32, u32>,
         /// Sizes of the memory ranges by the address of their first register.
         sizes: HashMap<u32, u64>,
+        /// The upper half of the command stays, as with a real device.
+        pub has_status: bool,
     }
 
     impl Fake {
@@ -272,13 +287,13 @@ mod tests {
             self.sizes.contains_key(&register) && self.values[&register] >> 1 & 3 == 2
         }
 
-        fn device(&mut self, address: u32, ids: u32, class: u32) {
+        pub fn device(&mut self, address: u32, ids: u32, class: u32) {
             for (offset, value) in [(0, ids), (COMMAND, 0xFFFF_0002), (CLASS, class << 8 | 0x31)] {
                 self.values.insert(address | offset, value);
             }
         }
 
-        fn range(&mut self, device: u32, bar: u32, address: u64, bytes: u64) {
+        pub fn range(&mut self, device: u32, bar: u32, address: u64, bytes: u64) {
             let register = device | (FIRST_BAR + 4 * bar);
             self.values.insert(register, address as u32 | 4);
             self.values.insert(register + 4, (address >> 32) as u32);
@@ -291,7 +306,7 @@ mod tests {
         }
 
         /// Appends to the list of capabilities.
-        fn capability(&mut self, device: u32, at: u32, words: &[u32]) {
+        pub fn capability(&mut self, device: u32, at: u32, words: &[u32]) {
             let mut pointer = device | FIRST_CAPABILITY;
             let mut shift = 0;
             while let Some(next) = self
@@ -331,7 +346,9 @@ mod tests {
             if is_range {
                 assert_eq!(command & MEMORY, 0, "changed while it was active");
             }
-            let stored = if let Some(size) = self.sizes.get(&address) {
+            let stored = if self.has_status && address & 0xFF == COMMAND {
+                command & 0xFFFF_0000 | value & 0xFFFF
+            } else if let Some(size) = self.sizes.get(&address) {
                 value & !(size - 1) as u32 | self.values[&address] & 15
             } else if is_range && self.is_wide(address - 4) {
                 value & (!(self.sizes[&(address - 4)] - 1) >> 32) as u32

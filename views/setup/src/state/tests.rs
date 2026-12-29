@@ -282,7 +282,7 @@ fn the_hardware_report_arrives_in_parts() {
 }
 
 #[test]
-fn a_usb_device_leads_to_its_driver() {
+fn a_device_without_driver_leads_to_its_workshop() {
     let report = "EvolOS hardware report 1\n\
         \nNo driver yet\nSound: Intel, 8086:a348, PCI 00:1f.3\nCard reader: 08e6:4433, USB 1-2\n\
         Card reader: 08e6:4433, USB 1-2.1\n\nWith a driver\nKeyboard: USB 1-3, used as keyboard\n\
@@ -300,7 +300,7 @@ fn a_usb_device_leads_to_its_driver() {
         (Some(OwnDriver::Stands), 3),
         (Some(OwnDriver::Runs), 2),
     ] {
-        let devices = [("USB 1-2.1", own_driver), ("USB 1-3", None)];
+        let devices = [("PCI 00:1f.3", own_driver), ("USB 1-3", None)];
         let devices = devices.map(|(port, own_driver)| undriven(port, own_driver));
         screen.setup.undriven(devices.into());
         assert_eq!(screen.setup.missing_drivers(), Some(missing));

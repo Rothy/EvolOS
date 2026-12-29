@@ -12,7 +12,7 @@ drivers/<function>/<driver or chip family>/
   REPORT.md       what a person saw who tried it, if it was shared from EvolOS
 ```
 
-Functions are `disk`, `input`, `net` and `usb` today. Others such as `graphics` and `audio` start with their first driver. Vendor and device ids are data and not folders, see [ADR 0005](../docs/adr/0005-folders-by-function.md).
+Functions are `disk`, `input`, `net` and `usb` today. Drivers from the workshop are in `usb` or `pci`, by the bus of their device. Others such as `graphics` and `audio` start with their first driver. Vendor and device ids are data and not folders, see [ADR 0005](../docs/adr/0005-folders-by-function.md).
 
 ## Add a driver
 
@@ -47,24 +47,27 @@ It can use only what its `driver.toml` names. The rest is missing in its cell, a
 | `time` | `now()` and `wait(milliseconds)` | |
 | `log` | `write(text)` | |
 | `ports` | `read(port)` and `write(port, value)` with `"data"` or `"command"` | `device` and PS/2 |
-| `registers` | `read8(place)`, `write8(place, value)`, the same with `16` and `32` | `device` on PCI |
+| `registers` | `read8(place)`, `write8(place, value)`, the same with `16` and `32` | `device` on PCI, for drivers from the [workshop](../docs/adr/0065-own-drivers-for-pci-devices.md) |
 | `memory` | `take(bytes)` returns an address for the device. `read8(address)`, `write8(address, value)`, the same with `16` and `32` | `device-memory` |
 | `usb` | `endpoints()`, `control(kind, request, value, index, data or length)`, `read(endpoint, length, milliseconds)` and `write(endpoint, bytes)` | a USB device, for drivers from the [workshop](../docs/adr/0035-workshop-for-drivers.md) or the [signed list](../docs/adr/0054-drivers-from-a-signed-list.md) |
+| `network` | `card(address, hasCable)`, `receive(address, length)` hands over a frame in `memory`, and `next(address)` writes the next one to send there and returns its length, or 0 | a network card on PCI, for drivers from the [workshop](../docs/adr/0065-own-drivers-for-pci-devices.md#a-network-card-serves-the-network) |
 | `input` | `devices(keyboard, mouse)`, `key(usage, pressed)`, `move(x, y)`, `position(x, y)`, `button(number, pressed)`, `wheel(steps)` | `input` in `provides` |
 
 With `usb`, a program reaches exactly one device, which no other part of EvolOS uses. `endpoints()` lists its endpoints with `address`, `kind`, `size` and `interface`. Bytes are lists of numbers. For a kind from 0x80 on, `control` takes a length and returns the bytes of the device. Otherwise it takes the bytes for the device and returns whether the device took them. `read` returns `null` if nothing came in time, and the next call goes on waiting for the same transfer.
 
 **Limits:** `start()` has 10 seconds and 5 million steps, `round()` 1 second, 200,000 steps and 128 messages. A transfer with `usb` has up to 4096 bytes, or 512 bytes for a request to the device. A program is at most 64 KiB long, or 60 KiB in the signed list, and can take 1 MiB of memory for its device. If it breaks a rule or a limit, its cell ends, the log names the function and the line, and the manager starts it again after a pause. A program cannot catch this with `try`.
 
-**Not yet:** Programs for devices on PCI, which `registers` and `memory` are for. On a PC that cannot [limit its devices](../docs/adr/0060-devices-reach-only-their-memory.md), they could make their device overwrite any memory, so the build still refuses them. The services `frames` and `blocks` are missing as well. Of a USB device, a program can use only the first setting of each interface, and only endpoints of the kinds bulk and interrupt. A driver in Rust can also [receive a stream](../docs/adr/0063-cameras.md).
+**Devices on PCI:** A program for one runs only while VT-d [limits the devices](../docs/adr/0060-devices-reach-only-their-memory.md). Without it, the program could make its device overwrite any memory. So EvolOS lends such a device only to a driver that a person built and keeps, and only if it is of a [kind that is allowed](../docs/adr/0065-own-drivers-for-pci-devices.md#which-devices-are-offered). The build refuses all other programs for PCI. The program cannot write the configuration of the device.
 
-**Locked:** For PS/2, the cell knows all commands of the controller and lets only those for keyboard and mouse through. For USB, the cell of the controller lets standard requests only read, and it lets nothing through to the interface for new firmware (class FE, subclass 01). It cannot know which registers of another device, which requests that a manufacturer invented, or which commands to a keyboard or mouse, change something for good. There, only the rules above and the person who reads the program protect the hardware.
+**Not yet:** The service `blocks` is missing, and `frames` exists only as `network`. Of a USB device, only the first setting of each interface can be used, and only endpoints of the kinds bulk and interrupt. A driver in Rust can also [receive a stream](../docs/adr/0063-cameras.md).
+
+**Locked:** For PS/2, the cell knows all commands of the controller and lets only those for keyboard and mouse through. For USB, the cell of the controller lets standard requests only read, and it lets nothing through to the interface for new firmware (class FE, subclass 01). For PCI, VT-d lets the device reach only the memory of its program. No lock can know which registers of a device, which requests that a manufacturer invented, or which commands to a keyboard or mouse, change something for good. There, only the rules above and the person who reads the program protect the hardware.
 
 ## A driver shared from EvolOS
 
-A driver from the [workshop](../docs/adr/0035-workshop-for-drivers.md) can become a pull request in the name of the person who built it ([ADR 0038](../docs/adr/0038-shared-drivers.md)). Its folder in `usb` has only `driver.toml`, `program.js`, `SOURCES.md` and `REPORT.md`. A [workflow](../.github/workflows/shared.yml) checks these files without running the program. The model may have worked [from what it knows](../docs/adr/0062-reviewer-for-drivers.md), and `SOURCES.md` says so. The other rules above apply as well, and the maintainer who merges it answers for them.
+A driver from the [workshop](../docs/adr/0035-workshop-for-drivers.md) can become a pull request in the name of the person who built it ([ADR 0038](../docs/adr/0038-shared-drivers.md)). Its folder in `usb` or `pci` has only `driver.toml`, `program.js`, `SOURCES.md` and `REPORT.md`. A [workflow](../.github/workflows/shared.yml) checks these files without running the program. The model may have worked [from what it knows](../docs/adr/0062-reviewer-for-drivers.md), and `SOURCES.md` says so. The other rules above apply as well, and the maintainer who merges it answers for them.
 
-After the merge, the maintainer puts it into the [signed list of drivers](../docs/release.md#drivers). Whoever has the device can then load it in EvolOS, without a new version ([ADR 0054](../docs/adr/0054-drivers-from-a-signed-list.md)). A driver for several devices cannot be in the list yet, because the report of a person names only one.
+After the merge, the maintainer puts a driver for USB into the [signed list of drivers](../docs/release.md#drivers). Whoever has the device can then load it in EvolOS, without a new version ([ADR 0054](../docs/adr/0054-drivers-from-a-signed-list.md)). The list cannot have drivers for PCI yet. It also cannot have a driver for several devices, because the report of a person names only one.
 
 ## `driver.toml`
 
@@ -80,7 +83,7 @@ class = "0c0330"                        # or vendor and device
 status = "tested"                       # tested, reported or untested
 ```
 
-`bus` is `pci`, `virtio` with an `id`, or `platform` for fixed devices such as PS/2. Shared drivers have `usb` with `vendor` and `device`. If several drivers match a device, the most exact match wins. If two are equally exact, the check fails. New buses and services need a change in the [manager](../services/manager/build.rs).
+`bus` is `pci`, `virtio` with an `id`, or `platform` for fixed devices such as PS/2. Shared drivers have `usb` or `pci` with `vendor` and `device`. If several drivers match a device, the most exact match wins. If two are equally exact, the check fails. New buses and services need a change in the [manager](../services/manager/build.rs).
 
 A shared driver can also have these two lines before `[[match]]`, which count as 1 if they are missing:
 

@@ -1,8 +1,8 @@
 What a driver in EvolOS can do today:
-- It talks to one USB device with control requests, and with endpoints of the kinds bulk and interrupt.
+- {can}
 - It shows what it finds out as lines of text on the page of the driver. The owner of the device reads them there.
-
+{network}
 What it cannot do yet:
-- Isochronous endpoints. Most webcams, microphones, speakers and headsets send their picture and sound through them.
-- Give other programs a camera, sound, Bluetooth, a network, a disk, a printer or keys. There is only the text on the page.
+- {cannot}
+- Give other programs a camera, sound, Bluetooth, {a_network}a disk, a printer or keys.
 - Bring a file with firmware that the device needs after each start.

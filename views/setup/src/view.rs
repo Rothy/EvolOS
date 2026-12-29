@@ -370,7 +370,7 @@ impl Setup {
         }))
     }
 
-    /// The USB device that this line of the report is about.
+    /// The device that this line of the report is about.
     pub(crate) fn undriven_at(&self, detail: &str) -> Option<(usize, &Undriven)> {
         let place = detail.rsplit(", ").next()?;
         let mut all = self.undriven.iter().enumerate();

@@ -214,7 +214,7 @@ fn a_removed_driver_ends_and_leaves_the_stick() {
     plug(&mut app, std::slice::from_ref(&reader));
     build(&mut app, &reader, "go()");
     caused(&mut app);
-    let remove = DeviceChange::RemoveDriver(0x08E6, 1);
+    let remove = DeviceChange::RemoveDriver(DeviceIds::usb(0x08E6, 1));
     app.change_device(remove);
     app.change_device(DeviceChange::Cancel);
     assert_eq!(caused(&mut app), []);

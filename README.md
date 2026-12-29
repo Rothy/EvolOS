@@ -79,7 +79,7 @@ This is how everything should work here: each task starts with no rights and get
 | A crashed cell starts again while the others go on | Works in QEMU |
 | Encrypted connection to GitHub | Works in QEMU with the real GitHub |
 | Microcontrollers with [EvolOS Embedded](embedded/README.md): [paired over USB](docs/testing.md#manage-a-device), then used over the home network | Works in QEMU, also with a real ESP32-C3 and ESP32 |
-| A strong AI model [writes a driver](docs/adr/0035-workshop-for-drivers.md) for a USB device after one yes, and a [reviewer](docs/adr/0062-reviewer-for-drivers.md) checks it before it starts. What works [stays with its device](docs/adr/0037-drivers-that-stay.md), and others can load it from a [signed list](docs/adr/0054-drivers-from-a-signed-list.md) | Works in QEMU, also with a program that a real model wrote, ready to try with a real device |
+| A strong AI model [writes a driver](docs/adr/0035-workshop-for-drivers.md) for a USB device, or [with VT-d for some PCI devices](docs/adr/0065-own-drivers-for-pci-devices.md) such as network cards, after one yes, and a [reviewer](docs/adr/0062-reviewer-for-drivers.md) checks it before it starts. What works [stays with its device](docs/adr/0037-drivers-that-stay.md), and others can load it from a [signed list](docs/adr/0054-drivers-from-a-signed-list.md) | Works in QEMU, also with a program that a real model wrote, ready to try with a real device |
 | The live picture of a [USB camera](docs/adr/0063-cameras.md), on only while you look at it | Works in QEMU with a camera that we wrote ourselves, not tried with a real one |
 | Driver for PS/2 keyboards | Works in QEMU |
 

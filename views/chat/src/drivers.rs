@@ -4,13 +4,14 @@
 use alloc::vec::Vec;
 use evolos_devices_view::{DriverState, KeptDriver};
 use evolos_driver_files::SharedDriver;
-use evolos_protocol::{CellState, DRIVER_CELLS, Paper, Step, ToManager, TriedDevice, UsbDevice};
+use evolos_protocol::{
+    CellState, DRIVER_CELLS, DeviceIds, Paper, Step, ToManager, TriedDevice, UsbDevice,
+};
 use evolos_setup::hardware::{OwnDriver, Undriven};
 use evolos_workshop_view::Action as Change;
 
 use crate::{
     app::{App, Effect},
-    kept::Ids,
     share::Share,
 };
 
@@ -27,12 +28,8 @@ pub(crate) struct Drivers {
 
 struct Run {
     place: Vec<u8>,
-    ids: Ids,
+    ids: DeviceIds,
     state: DriverState,
-}
-
-pub(crate) const fn ids(device: &UsbDevice) -> Ids {
-    (device.vendor, device.product)
 }
 
 impl Drivers {
@@ -48,11 +45,11 @@ impl Drivers {
         }
     }
 
-    pub(crate) fn forget_ids(&mut self, ids: Ids) {
+    pub(crate) fn forget_ids(&mut self, ids: DeviceIds) {
         self.forget(|run| run.ids == ids);
     }
 
-    pub(crate) fn states(&self, ids: Ids) -> impl Iterator<Item = DriverState> {
+    pub(crate) fn states(&self, ids: DeviceIds) -> impl Iterator<Item = DriverState> {
         let runs = self.runs.iter().flatten();
         runs.filter(move |run| run.ids == ids).map(|run| run.state)
     }
@@ -69,7 +66,7 @@ impl App {
         for device in self.devices.all_unused() {
             let is_served = self.drivers.trial.as_ref() == Some(&device.place)
                 || self.drivers.at(&device.place).is_some();
-            let Some(driver) = self.kept.driver_for(ids(device)).filter(|_| !is_served) else {
+            let Some(driver) = self.kept.driver_for(device.ids()).filter(|_| !is_served) else {
                 continue;
             };
             let mut runs = self.drivers.runs.iter_mut().zip(0..);
@@ -78,7 +75,7 @@ impl App {
             };
             *run = Some(Run {
                 place: device.place.clone(),
-                ids: ids(device),
+                ids: device.ids(),
                 state: DriverState::Starting,
             });
             self.effects.push(Effect::Run {
@@ -86,7 +83,7 @@ impl App {
                 place: device.place.clone(),
                 program: self
                     .listed
-                    .tried_program(ids(device))
+                    .tried_program(device.ids())
                     .unwrap_or(&driver.program)
                     .clone(),
             });
@@ -97,7 +94,7 @@ impl App {
 
     pub(crate) fn show_drivers(&mut self) {
         let state = |device: &UsbDevice| {
-            self.kept.driver_for(ids(device))?;
+            self.kept.driver_for(device.ids())?;
             if self.drivers.trial.as_ref() == Some(&device.place) {
                 return Some(match self.workshop.step() {
                     Step::Works => DriverState::Running,
@@ -133,7 +130,7 @@ impl App {
         self.devices.all_arrived();
         let all = self.devices.all_unused();
         self.drivers.forget(|run| {
-            let is_there = |it: &UsbDevice| it.place == run.place && ids(it) == run.ids;
+            let is_there = |it: &UsbDevice| it.place == run.place && it.ids() == run.ids;
             // A driver also ends when its device is unplugged for a moment.
             run.state == DriverState::Ended || !all.iter().any(is_there)
         });
@@ -165,10 +162,11 @@ impl App {
     /// The person said that the driver on trial works.
     pub(crate) fn keep_driver(&mut self) {
         let device = self.workshop.device();
-        let ids = ids(device);
+        let ids = device.ids();
         let paper = |paper| self.workshop.paper(paper).into();
         let driver = SharedDriver {
             device: TriedDevice {
+                bus: ids.bus,
                 vendor: device.vendor,
                 product: device.product,
                 name: device.name.clone(),
@@ -188,8 +186,8 @@ impl App {
         self.offer_driver(ids);
     }
 
-    pub(crate) fn remove_driver(&mut self, wanted: Ids) {
-        let is_open = ids(self.workshop.device()) == wanted;
+    pub(crate) fn remove_driver(&mut self, wanted: DeviceIds) {
+        let is_open = self.workshop.device().ids() == wanted;
         if is_open && self.workshop.step() == Step::Works {
             self.workshop.act(Change::Stop);
         }
@@ -218,7 +216,7 @@ impl App {
         let Some(device) = self.devices.without_driver(index) else {
             return;
         };
-        let ids = ids(device);
+        let ids = device.ids();
         let has_own = self.kept.driver_for(ids).is_some();
         if device.is_camera() && !has_own {
             self.open_camera(device.clone());

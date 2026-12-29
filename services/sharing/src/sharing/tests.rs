@@ -1,6 +1,6 @@
 use super::*;
 use alloc::{string::ToString, vec};
-use evolos_protocol::TriedDevice;
+use evolos_protocol::{Bus, TriedDevice};
 use serde_json::{Value, json};
 
 const CLIENT: &str = "Iv23 test";
@@ -14,6 +14,7 @@ fn seconds(count: u64) -> Duration {
 pub fn driver() -> SharedDriver {
     SharedDriver {
         device: TriedDevice {
+            bus: Bus::Usb,
             vendor: 0x04b8,
             product: 0x0202,
             name: "Receipt Printer".into(),

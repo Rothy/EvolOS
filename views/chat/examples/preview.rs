@@ -8,7 +8,7 @@ use evolos_device::{Function, Kind, PublicKey, Rights};
 use evolos_devices_view::Action as DeviceChange;
 use evolos_elements::paint::Picture;
 use evolos_protocol::{
-    Address, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceInfo, DeviceKind,
+    Address, CellInfo, CellState, Cloud, Computer, DRIVER_CELLS, DeviceIds, DeviceInfo, DeviceKind,
     DevicesEvent, DiskContent, DiskInfo, End, FromManager, FunctionInfo, Harm, InnerDisk,
     InstallEvent, Key, KeyFileFault, KeysEvent, KeysState, LibraryEvent, LibraryProblem,
     ListProblem, ModelEvent, ModelList, ModelOffer, ModelState, ModelsEvent, NetworkCard,
@@ -951,7 +951,7 @@ round: a card is there";
     }
     all.app.change_workshop(WorkshopChange::Close);
     all.save("drivers", USUAL);
-    share_driver(all, (device.vendor, device.product));
+    share_driver(all, device.ids());
     // The next one takes the workshop, and the first crashes in its own cell.
     all.app.workshop(WorkshopEvent::State(WorkshopState {
         step: Step::Question,
@@ -966,16 +966,15 @@ round: a card is there";
             name: DRIVER_CELLS[0].into(),
             state: CellState::Failed,
             restarts: 0,
-            rights: "use the one USB device that you chose".into(),
+            rights: "use the one device that you chose, a network card for the network".into(),
             talks_to: "none".into(),
         },
     });
     all.save("drivers-crashed", USUAL);
     all.save("drivers-crashed-small", SMALL);
     all.save("drivers-crashed-tiny", TINY);
-    let ids = (device.vendor, device.product);
     all.app
-        .change_device(DeviceChange::RemoveDriver(ids.0, ids.1));
+        .change_device(DeviceChange::RemoveDriver(device.ids()));
     all.save("drivers-remove", USUAL);
     all.app.change_device(DeviceChange::Cancel);
     all.app.manager(FromManager::Unused(None));
@@ -985,12 +984,11 @@ round: a card is there";
     all.app.change_device(DeviceChange::Close);
 }
 
-fn share_driver(all: &mut Pictures, (vendor, product): (u16, u16)) {
+fn share_driver(all: &mut Pictures, ids: DeviceIds) {
     let before = core::mem::replace(&mut all.app.setup.network, vec![network()]);
     all.app.sharing_connected();
     all.save("drivers-kept", USUAL);
-    all.app
-        .change_device(DeviceChange::ShareDriver(vendor, product));
+    all.app.change_device(DeviceChange::ShareDriver(ids));
     for size in SIZES.into_iter().chain([TINY]) {
         all.save(&format!("share-driver-{}", size.0), size);
     }

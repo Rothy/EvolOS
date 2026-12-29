@@ -12,7 +12,7 @@ use evolos_secure::Identity;
 
 mod old;
 
-use crate::{Act, Managers, News, Order, Part, Seat, Unit, Unreadable};
+use crate::{Act, Follower, Managers, News, Order, Part, Seat, Unit, Unreadable};
 
 const STEP: Duration = Duration::from_millis(250);
 
@@ -25,7 +25,12 @@ pub(crate) fn random(bytes: &mut [u8]) -> bool {
     }
     for byte in bytes {
         let count = COUNT.replace(COUNT.get() + 1);
-        *byte = (count.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as u8;
+        // Mixed well: with only a few different stamps, two states of a long story
+        // would have the same version.
+        let mixed = count.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        *byte = (mixed >> 40) as u8;
     }
     true
 }
@@ -112,8 +117,20 @@ pub(crate) struct Home {
     pub breaks: Option<(usize, usize)>,
     /// Its power goes instead, and it starts again.
     pub restarts: bool,
+    /// Then these files are from before, see [`Home::stick_with`].
+    pub old_files: Option<(Stick, [bool; 2])>,
+    /// Whoever hears something goes on at once, before the next message arrives.
+    pub is_busy: bool,
     /// Nothing that it still wanted to do happens.
     without_power: Option<usize>,
+}
+
+/// What an EvolOS has after a start. The list and the follower are two files, so
+/// each of them can be older than the other one.
+#[derive(Clone)]
+pub(crate) struct Stick {
+    pub list: (Option<Unit>, String),
+    pub follower: Option<Vec<u8>>,
 }
 
 fn address(pc: usize) -> SocketAddr {
@@ -150,16 +167,24 @@ impl Home {
             on_way: VecDeque::new(),
             breaks: None,
             restarts: false,
+            old_files: None,
+            is_busy: false,
             without_power: None,
         }
     }
 
-    /// The first one founds a unit, and the others join it.
-    pub fn together(count: usize) -> Home {
+    /// The first one founds a unit, and nobody has joined it.
+    pub fn founded(count: usize) -> Home {
         let mut home = Home::new(count);
         home.pcs[0].note.seat.start("Home", Some([7; 16]));
         home.write(0, "milk");
         home.pass(1);
+        home
+    }
+
+    /// The first one founds a unit, and the others join it.
+    pub fn together(count: usize) -> Home {
+        let mut home = Home::founded(count);
         for pc in 1..count {
             home.join(pc);
         }
@@ -167,6 +192,14 @@ impl Home {
     }
 
     pub fn join(&mut self, pc: usize) {
+        self.compare(pc);
+        self.order(0, Order::SameDigits);
+        self.order(pc, Order::SameDigits);
+        self.pass(4);
+    }
+
+    /// Both screens show the digits, and nobody has agreed yet.
+    pub fn compare(&mut self, pc: usize) {
         self.order(0, Order::Allow("Attic".into()));
         self.order(pc, Order::Find);
         self.order(pc, Order::Join([7; 16]));
@@ -174,9 +207,6 @@ impl Home {
             let digits = |news: &News| matches!(news, News::Joining(Joining::Digits(_)));
             assert!(self.pcs[pc].news.iter().any(digits));
         }
-        self.order(0, Order::SameDigits);
-        self.order(pc, Order::SameDigits);
-        self.pass(4);
     }
 
     pub fn key(&self, pc: usize) -> PublicKey {
@@ -188,6 +218,12 @@ impl Home {
     }
 
     pub fn order(&mut self, pc: usize, order: Order) {
+        self.decide(pc, order);
+        self.deliver();
+    }
+
+    /// What it sends stays on its way.
+    pub fn decide(&mut self, pc: usize, order: Order) {
         let it = &mut self.pcs[pc];
         let acts = match &mut it.old {
             Some(old) => old.order(order, &it.me),
@@ -196,7 +232,6 @@ impl Home {
                 .order(order, &mut it.note, Some(&it.me), self.now),
         };
         self.carry(pc, acts);
-        self.deliver();
     }
 
     pub fn pass(&mut self, steps: u32) {
@@ -222,7 +257,9 @@ impl Home {
             assert!(random(&mut stamp));
             let stamp = u32::from_be_bytes(stamp);
             it.note.seat.count_changes(write, || stamp);
+            let before = it.managers.copies();
             let acts = it.managers.go_on(&mut it.note, self.now);
+            self.assert_list_was_first(pc, &before);
             self.carry(pc, acts);
         }
     }
@@ -256,25 +293,59 @@ impl Home {
     pub fn deliver(&mut self) {
         loop {
             if let Some(pc) = self.without_power.take() {
-                self.restart(pc);
+                let stick = match self.old_files.take() {
+                    Some((before, is_old)) => self.stick_with(pc, before, is_old),
+                    None => self.stick(pc),
+                };
+                self.restart_with(pc, stick);
             }
-            if self.deliver_next().is_none() {
+            let Some(pc) = self.deliver_next() else {
                 return;
+            };
+            if self.is_busy && self.without_power != Some(pc) {
+                self.go_on(pc);
             }
         }
     }
 
-    /// With what is on its stick, and without its lines.
+    /// Everything that it knows now.
+    pub fn stick(&self, pc: usize) -> Stick {
+        let note = &self.pcs[pc].note;
+        Stick {
+            list: (note.seat.unit().cloned(), note.text.clone()),
+            follower: note.seat.follower().map(Follower::write),
+        }
+    }
+
+    /// The same, but the list or the follower is from before.
+    pub fn stick_with(&self, pc: usize, before: Stick, is_old: [bool; 2]) -> Stick {
+        let now = self.stick(pc);
+        let [is_list_old, is_follower_old] = is_old;
+        Stick {
+            list: if is_list_old { before.list } else { now.list },
+            follower: match is_follower_old {
+                true => before.follower,
+                false => now.follower,
+            },
+        }
+    }
+
+    /// All of it was on its stick. Its lines are gone.
     pub fn restart(&mut self, pc: usize) {
+        self.restart_with(pc, self.stick(pc));
+    }
+
+    /// The power went before the stick had what is newer than this.
+    pub fn restart_with(&mut self, pc: usize, stick: Stick) {
         self.turn_off(pc);
         let it = &mut self.pcs[pc];
-        let old = core::mem::take(&mut it.note.seat);
-        let mut new = Seat::default().with_unit(old.unit().cloned());
-        new.set_me(old.me().unwrap());
-        if let Some(follower) = old.follower() {
-            new.load_follower(&follower.write()).unwrap();
+        let (unit, text) = stick.list;
+        let mut seat = Seat::default().with_unit(unit);
+        seat.set_me(PublicKey(*it.me.public()));
+        if let Some(follower) = stick.follower {
+            seat.load_follower(&follower).unwrap();
         }
-        it.note.seat = new;
+        it.note = Note { seat, text };
         it.managers = Managers::new(random);
         self.turn_on(pc);
     }
@@ -394,9 +465,14 @@ impl Home {
         self.on_way.len()
     }
 
-    fn other_end(&self, pc: usize, id: u32) -> Option<(usize, u32)> {
+    pub fn other_end(&self, pc: usize, id: u32) -> Option<(usize, u32)> {
         let line = self.lines.iter().find(|line| line.contains(&(pc, id)))?;
         line.iter().find(|end| **end != (pc, id)).copied()
+    }
+
+    /// How many calls there were.
+    pub fn calls(&self) -> u32 {
+        self.calls
     }
 
     /// Which of them believe to be active, and the number.

@@ -5,8 +5,20 @@ use super::super::*;
 use crate::{
     follower::Follower,
     talk::{KNOWS_PARTS, PART, WINDOW},
-    tests::{Home, Pc},
+    tests::{Home, Note, Pc},
 };
+
+impl Managers<Note> {
+    /// The last copy on each line that somebody else opened.
+    pub(crate) fn copies(&self) -> Vec<(u32, u32)> {
+        let lines = self.lines.iter().filter(|line| line.id >= FIRST_ACCEPTED);
+        let copies = lines.filter_map(|line| match &line.state {
+            State::Open(open) => Some((line.id, open.parts.copy?)),
+            _ => None,
+        });
+        copies.collect()
+    }
+}
 
 impl Pc {
     fn open(&mut self, to: PublicKey) -> &mut Line {
@@ -22,6 +34,22 @@ impl Pc {
 }
 
 impl Home {
+    /// Whoever got a copy just now has the newest list. Otherwise names or rights
+    /// could be older than what refers to them.
+    pub(crate) fn assert_list_was_first(&self, active: usize, before: &[(u32, u32)]) {
+        let copies = self.pcs[active].managers.copies();
+        for (id, _) in copies.iter().filter(|copy| !before.contains(copy)) {
+            // It may have lost its power in the meantime.
+            if let Some((other, _)) = self.other_end(active, *id) {
+                let [newest, has] = [active, other].map(|pc| {
+                    let unit = self.pcs[pc].note.seat.unit();
+                    unit.map(|unit| unit.role.version)
+                });
+                assert_eq!(has, newest, "a copy came before the list");
+            }
+        }
+    }
+
     /// This one sends whatever it likes.
     fn send_bytes(&mut self, from: usize, to: usize, plain: &[u8]) {
         self.put_on_way(from, to, &[plain]);
@@ -156,6 +184,67 @@ fn the_list_always_comes_first() {
         assert!(has_waited);
         assert_eq!(home.states(), [b"on", b"on"]);
     }
+}
+
+/// What the active manager knows of it from an earlier line is wrong then.
+#[test]
+fn after_a_power_cut_the_list_comes_first_too() {
+    for is_separated in [false, true] {
+        let mut home = Home::ready(2);
+        home.is_busy = true;
+        let stick = home.stick(1);
+        home.write(0, "bread");
+        home.keep(0, b"new");
+        home.pass(4);
+        if is_separated {
+            home.run_on(0, 1);
+            home.pass(4);
+        }
+        assert_eq!(home.texts(), ["bread", "bread"]);
+        home.restart_with(1, stick);
+        home.pass(40);
+        assert_eq!(home.assert_agreed(), 0);
+        assert_eq!(home.texts(), ["bread", "bread"]);
+        assert_eq!(home.states(), [b"new", b"new"]);
+        assert_eq!(home.runs(), [usize::from(is_separated); 2]);
+    }
+}
+
+/// Its old list names the manager from before, so it would refuse the copy.
+#[test]
+fn with_a_list_from_before_a_change_one_line_is_enough() {
+    let mut home = Home::ready(3);
+    home.is_busy = true;
+    let stick = home.stick(2);
+    home.order(0, Order::ChangeActive(home.key(1)));
+    home.pass(40);
+    home.keep(1, b"new");
+    home.pass(4);
+    let calls = home.calls();
+    home.restart_with(2, stick);
+    home.pass(60);
+    assert_eq!(home.assert_agreed(), 1);
+    assert_eq!(home.states(), [b"new"; 3]);
+    assert_eq!(home.calls(), calls + 1);
+}
+
+/// Nobody knows yet whether it has the newest copy, or whether it knows copies.
+#[test]
+fn a_handover_waits_for_the_first_word_on_a_new_line() {
+    let mut home = Home::ready(2);
+    home.turn_off(1);
+    home.keep(0, b"new");
+    home.turn_on(1);
+    let key = home.key(1);
+    while !home.pcs[0].has_line(key) {
+        home.go_on(1);
+        home.deliver_next();
+    }
+    home.decide(0, Order::ChangeActive(key));
+    home.go_on(0);
+    home.pass(40);
+    assert_eq!(home.active(), [(1, 2)]);
+    assert_eq!(home.states(), [b"new", b"new"]);
 }
 
 #[test]
@@ -554,6 +643,22 @@ impl Home {
         active
     }
 
+    fn leads(&mut self, pc: usize) -> bool {
+        self.pcs[pc].note.seat.own_unit().is_some()
+    }
+
+    /// The next active manager can lose its power before it knows that it is
+    /// one. A person decides then.
+    fn agree(&mut self) -> usize {
+        if self.active().is_empty() {
+            for pc in 0..self.pcs.len() {
+                self.order(pc, Order::TakeOver);
+            }
+            self.pass(600);
+        }
+        self.assert_agreed()
+    }
+
     /// The first one has the devices, the second one runs Automation.
     fn separated(count: usize) -> Home {
         let mut home = Home::ready(count);
@@ -701,18 +806,62 @@ fn whoever_starts_again_has_the_same_in_the_end() {
     }
 }
 
-/// With one active manager, the number never gets smaller for anybody.
+/// The same, but the stick has one or both files only from before.
+#[test]
+fn whoever_starts_again_with_old_files_agrees_in_the_end() {
+    let old_files = [[true, false], [false, true], [true, true]];
+    for (pc, is_old) in (0..3).flat_map(|pc| old_files.map(|is_old| (pc, is_old))) {
+        let mut count = 0;
+        loop {
+            let mut home = Home::ready(3);
+            home.is_busy = true;
+            let before = home.stick(pc);
+            home.write(0, "bread");
+            home.pass(4);
+            home.breaks = Some((pc, count));
+            home.restarts = true;
+            home.old_files = Some((before, is_old));
+            change_all(&mut home);
+            if home.breaks.is_some() {
+                break;
+            }
+            home.pass(400);
+            home.agree();
+            if pc == 1 {
+                // It was never the active one, so nothing is lost.
+                assert_eq!(home.states(), [b"new"; 3], "{is_old:?} {count}");
+                assert_eq!(home.texts(), ["bread"; 3], "{is_old:?} {count}");
+            }
+            count += 1;
+        }
+        assert!(count > 3, "{pc} {count}");
+    }
+}
+
+/// With one active manager, the number never gets smaller for anybody, except for
+/// one that lost its power until it has the copy again.
 #[test]
 fn with_one_active_manager_the_number_only_grows() {
     let mut chance = Chance(5);
     let mut home = Home::ready(3);
+    home.is_busy = true;
     let mut numbers = [0; 3];
+    let mut before = [0, 1, 2].map(|pc| home.stick(pc));
     for step in 0..2000 {
-        match chance.below(6) {
+        match chance.below(8) {
             0 => home.run_on(0, chance.below(3)),
-            1 => home.keep(0, &u32::to_be_bytes(step)),
+            1 => {
+                home.write(0, &alloc::format!("{step}"));
+                home.keep(0, &u32::to_be_bytes(step));
+            }
             2 => home.breaks = Some((chance.below(3), chance.below(9))),
             3 => home.restart(chance.below(3)),
+            4 => before = [0, 1, 2].map(|pc| home.stick(pc)),
+            5 => {
+                let pc = 1 + chance.below(2);
+                home.restart_with(pc, before[pc].clone());
+                numbers[pc] = 0;
+            }
             _ => home.pass(1 + chance.below(9) as u32),
         }
         for (pc, last) in numbers.iter_mut().enumerate() {
@@ -742,9 +891,11 @@ fn after_any_trouble_all_have_the_record_of_the_active_one() {
     for seed in 0..40 {
         let mut chance = Chance(seed);
         let mut home = Home::ready(3);
-        for step in 0..60 {
+        home.is_busy = seed % 2 == 0;
+        let mut before = [0, 1, 2].map(|pc| home.stick(pc));
+        for step in 0..80 {
             let (pc, other) = (chance.below(3), chance.below(3));
-            match chance.below(8) {
+            match chance.below(11) {
                 0 => home.run_on(pc, other),
                 1 => {
                     let state = u32::to_be_bytes(step);
@@ -754,18 +905,28 @@ fn after_any_trouble_all_have_the_record_of_the_active_one() {
                 3 => home.restart(pc),
                 4 => home.order(pc, Order::ChangeActive(home.key(other))),
                 5 => home.order(pc, Order::TakeOver),
+                6 if home.leads(pc) => {
+                    // After a start, it counts from what the stick had.
+                    home.go_on(pc);
+                    home.write(pc, &alloc::format!("{step}"));
+                    home.go_on(pc);
+                }
+                7 => before[pc] = home.stick(pc),
+                8 => {
+                    // Whoever forgets that it is the active one leaves the others
+                    // without one. Only a person can help then.
+                    let old = before[pc].list.0.as_ref().map(|unit| unit.role.rank());
+                    let new = home.pcs[pc].note.seat.unit().map(|unit| unit.role.rank());
+                    let can_be_old = !home.leads(pc) || old == new;
+                    let is_old = [can_be_old && chance.below(2) == 0, chance.below(2) == 0];
+                    let stick = home.stick_with(pc, before[pc].clone(), is_old);
+                    home.restart_with(pc, stick);
+                }
                 _ => home.pass(1 + chance.below(40) as u32),
             }
         }
         home.breaks = None;
         home.pass(600);
-        if home.active().is_empty() {
-            // The next one lost its power before it was active. A person decides.
-            for pc in 0..3 {
-                home.order(pc, Order::TakeOver);
-            }
-            home.pass(600);
-        }
-        home.assert_agreed();
+        home.agree();
     }
 }

@@ -24,8 +24,9 @@ pub(super) struct Parts {
     /// one that it sent, on a passive one the one that it took. From then on,
     /// messages reach the other side.
     copy: Option<u32>,
-    /// The passive manager has not said yet that it has the copy.
-    pub is_waiting: bool,
+    /// The passive manager said on this line what it has, and once more after the
+    /// last copy. What it said on an earlier line can be wrong after a power cut.
+    pub has_answered: bool,
 }
 
 impl Parts {
@@ -44,10 +45,13 @@ impl<P: Part> Managers<P> {
         }
     }
 
-    /// Whether somebody still has to get the newest copy.
+    /// Whether somebody has not confirmed the newest copy, or has said nothing yet
+    /// on this line.
     pub(super) fn lacks_copy(&self, id: u32, part: &P) -> bool {
         self.lines.iter().any(|line| match &line.state {
-            State::Open(open) => line.id == id && open.parts.lacks(part.seat()),
+            State::Open(open) => {
+                line.id == id && (!open.parts.has_answered || open.parts.lacks(part.seat()))
+            }
             _ => false,
         })
     }
@@ -66,7 +70,7 @@ impl<P: Part> Managers<P> {
                 continue;
             };
             let other = open.secured.other;
-            let is_free = open.leaving.is_none() && !open.parts.is_waiting;
+            let is_free = open.leaving.is_none() && open.parts.has_answered;
             // It can be the active manager already.
             let is_next = self
                 .handover
@@ -89,7 +93,7 @@ impl<P: Part> Managers<P> {
                 messages.push((line.id, open.secured.write(&piece)));
             }
             open.parts.copy = Some(part.seat().changes());
-            open.parts.is_waiting = true;
+            open.parts.has_answered = false;
         }
         for (id, message) in messages {
             self.send(id, [message]);
@@ -113,7 +117,6 @@ impl<P: Part> Managers<P> {
                 && !is_with_active(part.seat(), line.id, open.secured.other)
             {
                 open.parts.copy = None;
-                open.parts.is_waiting = false;
             }
         }
         let lines = &self.lines;

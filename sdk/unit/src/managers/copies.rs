@@ -63,7 +63,7 @@ impl<P: Part> Managers<P> {
                 cannot_save,
             }) if is_active => {
                 open.leaving.take_if(|list| list.is_sent());
-                open.parts.is_waiting = false;
+                open.parts.has_answered = true;
                 let seen = part.seat_mut().seen(other);
                 (seen.has, seen.cannot_save) = (version, cannot_save);
                 // Otherwise the list follows.

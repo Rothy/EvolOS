@@ -1751,6 +1751,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "evolos-igc"
+version = "0.2.0"
+dependencies = [
+ "evolos-cell",
+ "evolos-e1000e",
+ "evolos-protocol",
+]
+
+[[package]]
 name = "evolos-install"
 version = "0.2.0"
 dependencies = [

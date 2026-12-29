@@ -1,0 +1,17 @@
+[package]
+name = "evolos-igc"
+version = "0.2.0"
+edition = "2024"
+license = "GPL-3.0-or-later AND BSD-3-Clause"
+publish = false
+
+[[bin]]
+name = "igc"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+evolos-cell = { path = "../../../sdk/cell" }
+# Both kinds of cards use the same rings.
+evolos-e1000e = { path = "../e1000e" }
+evolos-protocol = { path = "../../../sdk/protocol" }
